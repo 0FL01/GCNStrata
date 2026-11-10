@@ -139,7 +139,7 @@ class MaxTokens(unittest.TestCase):
             with self.subTest(api=api):
                 s, b, _, _ = self.call(api, max_tokens=CTX)
                 self.assertEqual(s, 400)
-                self.assertIn("exceeds the context", b["error"]["message"])
+                self.assertIn("request exceeds the context window: ", b["error"]["message"])
                 self.assertIn("\"fit_max_tokens\": true", b["error"]["message"])     # #545: says how to get past it
                 self.assertRegex(b["error"]["message"], r"at most \d+ here")
 
@@ -160,6 +160,7 @@ class MaxTokens(unittest.TestCase):
                 s, b, _, _ = self.call(api, text=text)
                 self.assertEqual(s, 400, b)
                 self.assertIn("no room to answer", b["error"]["message"])
+                self.assertIn("request exceeds the context window: ", b["error"]["message"])
 
     def test_debug_log_shows_the_resolved_budget(self):
         import contextlib
@@ -213,6 +214,7 @@ class FitMaxTokens(unittest.TestCase):
         s, b, _, _ = self.call("openai", text="y" * (CTX - CTX_SLACK - overhead), max_tokens=100)
         self.assertEqual(s, 400, b)
         self.assertIn("no room to answer", b["error"]["message"])
+        self.assertIn("request exceeds the context window: ", b["error"]["message"])
 
 
 class VisionTempFiles(unittest.TestCase):
