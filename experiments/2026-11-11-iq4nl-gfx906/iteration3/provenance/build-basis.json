@@ -1,0 +1,51 @@
+{
+  "iteration": 3,
+  "hypothesis": "the deployed P binary is the externally replaced code-identical 53e6c6a5 release build; a source build of that commit reproduces its token stream on the current IQ fixture",
+  "control": {
+    "source_commit": "53e6c6a5e9aa1d934469b499a881cef6c446905c",
+    "source_worktree": "/home/radneon/strata-rd/src-53e6c6a5",
+    "binary": "/home/radneon/strata-rd/builds/source-53e6c6a5-workpath/strata",
+    "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0",
+    "binary_bytes": 30608680,
+    "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+    "build_options": [
+      "CMAKE_BUILD_TYPE=Release",
+      "STRATA_HIP_GFX906=ON",
+      "CMAKE_HIP_ARCHITECTURES=gfx906",
+      "STRATA_GGML_DIR=/work/source/third_party/llama.cpp",
+      "STRATA_BUILD_TESTS=ON",
+      "STRATA_GFX906_HC_BF16_N4=ON",
+      "STRATA_GFX906_HC_F16_EXACT=ON"
+    ],
+    "historical_manifest": "/home/radneon/strata-rd/results/20261103T063807Z-source53e6-abba2/manifest.json",
+    "historical_analysis": "/home/radneon/strata-rd/results/20261103T063807Z-source53e6-abba2/analysis.json",
+    "historical_evidence": "/home/radneon/strata-rd/baseline-private/evidence/replaced-20261103T092429Z.md",
+    "historical_result": "exact text/token parity with P on the older shefowl workload; aggregate +0.452% wall, one per-case delta 0.011 pp outside its own spread, so the old strict performance gate did not pass"
+  },
+  "p": {
+    "binary": "/home/radneon/strata/releases/gfx906-bounds-main-53e6c6a5/strata",
+    "binary_sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234",
+    "binary_bytes": 30586040,
+    "note": "external code-identical replacement; loaded .text equals the preserved original .text 654430c4..."
+  },
+  "binary_difference": {
+    "text_bytes_p": 781624,
+    "text_bytes_control": 781684,
+    "adapt_symbol_p_size": 7090,
+    "adapt_symbol_control_size": 7189,
+    "struct_layout": "in RemoteExpertOpt::adapt, the layers_present_ vector sits at 0x228 in P and 0x280 in the source build (0x58 = 88 bytes later); all other named function sizes match",
+    "candidate_cause": "source/build difference localized to RemoteExpertOpt::adapt and RemoteExperts layout; not proven causal for the 0.7% TG offset",
+    "no_blind_rebuild": "no new source patch was applied; the historical binary was used as the control"
+  },
+  "pinned_hashes": {
+    "control_binary": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0",
+    "labctl": "fd85a7e8c36f64bffa3798f63ae7aa04ca7169c03fbc386718179833b32e9cc8",
+    "prefix_script": "see controller/prefix.py"
+  },
+  "artifacts": {
+    "lab_root": "/home/radneon/strata-rd/iq4nl-20261111-iter3",
+    "qualification": "evidence/qualification.json",
+    "prefix": "evidence/prefix-comparison.json",
+    "runs": "runs/p53-1,b53-1,b53-2,p53-2"
+  }
+}

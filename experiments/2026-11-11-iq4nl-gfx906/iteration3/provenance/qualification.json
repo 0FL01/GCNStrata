@@ -1,0 +1,145 @@
+{
+  "iteration": 3,
+  "purpose": "qualify a provenance-correct source control against deployed P",
+  "source_commit": "53e6c6a5e9aa1d934469b499a881cef6c446905c",
+  "control_binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0",
+  "p_binary_sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234",
+  "prompt_tokens": 22107,
+  "generated_tokens": 13000,
+  "order": [
+    "p53-1",
+    "b53-1",
+    "b53-2",
+    "p53-2"
+  ],
+  "arms": {
+    "p53-1": {
+      "tag": "p53-1",
+      "mode": 16,
+      "passed": true,
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_read": 22107,
+      "reused": 0,
+      "finish": "length",
+      "pp_tok_s": 603.9751383102247,
+      "tg_tok_s": 41.80597973439053,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_bytes": 52000,
+      "placement_sha256": "ceb6106f15ec35f2f334000ca2f104b3ffaf8c37b4ba9c9c447b5a0f7e771ab1",
+      "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+    },
+    "b53-1": {
+      "tag": "b53-1",
+      "mode": 16,
+      "passed": true,
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_read": 22107,
+      "reused": 0,
+      "finish": "length",
+      "pp_tok_s": 606.7017948295735,
+      "tg_tok_s": 41.637493730354315,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_bytes": 52000,
+      "placement_sha256": "ceb6106f15ec35f2f334000ca2f104b3ffaf8c37b4ba9c9c447b5a0f7e771ab1",
+      "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+    },
+    "b53-2": {
+      "tag": "b53-2",
+      "mode": 16,
+      "passed": true,
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_read": 22107,
+      "reused": 0,
+      "finish": "length",
+      "pp_tok_s": 604.9105371601191,
+      "tg_tok_s": 41.43135780120597,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_bytes": 52000,
+      "placement_sha256": "ceb6106f15ec35f2f334000ca2f104b3ffaf8c37b4ba9c9c447b5a0f7e771ab1",
+      "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+    },
+    "p53-2": {
+      "tag": "p53-2",
+      "mode": 16,
+      "passed": true,
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_read": 22107,
+      "reused": 0,
+      "finish": "length",
+      "pp_tok_s": 605.9036342706792,
+      "tg_tok_s": 41.86226541835538,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "ids_bin_bytes": 52000,
+      "placement_sha256": "ceb6106f15ec35f2f334000ca2f104b3ffaf8c37b4ba9c9c447b5a0f7e771ab1",
+      "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+    }
+  },
+  "ids": {
+    "all_sha256": [
+      "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd"
+    ],
+    "all_ids_bin_sha256": [
+      "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd"
+    ],
+    "exact": true
+  },
+  "placement_same": true,
+  "pp_tok_s": {
+    "P": [
+      603.9751383102247,
+      605.9036342706792
+    ],
+    "B": [
+      606.7017948295735,
+      604.9105371601191
+    ],
+    "P_mean": 604.9393862904519,
+    "B_mean": 605.8061659948463,
+    "P_spread": 0.0031879160196201005,
+    "B_spread": 0.00295681650336585,
+    "delta_vs_P": 0.0014328372793008803,
+    "abs_delta_vs_P": 0.0014328372793008803,
+    "gate_spread": 0.0031879160196201005,
+    "within_spread": true
+  },
+  "tg_tok_s": {
+    "P": [
+      41.80597973439053,
+      41.86226541835538
+    ],
+    "B": [
+      41.637493730354315,
+      41.43135780120597
+    ],
+    "P_mean": 41.834122576372955,
+    "B_mean": 41.53442576578014,
+    "P_spread": 0.001345449133350144,
+    "B_spread": 0.004963013821613472,
+    "delta_vs_P": -0.007163932028111275,
+    "abs_delta_vs_P": 0.007163932028111275,
+    "gate_spread": 0.004963013821613472,
+    "within_spread": false
+  },
+  "formulas": {
+    "between_arm_delta": "meanB/meanP - 1 (P is the qualification baseline)",
+    "qualification_abs_delta": "abs(meanB/meanP - 1)",
+    "within_arm_spread": "abs(X1-X2)/mean(X1,X2)",
+    "gate": "abs(meanB/meanP - 1) <= max(P_spread, B_spread)"
+  },
+  "ids_exact": true,
+  "pp_within_spread": true,
+  "tg_within_spread": false,
+  "pass": false,
+  "verdict": "FAIL: exact IDs and PP pass; TG delta magnitude exceeds the measured within-arm spread; candidate work stopped; no deployment",
+  "candidate_runs": [],
+  "long_runs_used_iter3": 4,
+  "long_runs_used_campaign": 8
+}

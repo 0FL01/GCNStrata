@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "utc": "2026-11-11T17:21:39Z",
+  "same_container": true,
+  "config_unchanged": true,
+  "binary_unchanged": true,
+  "health": {
+    "loaded": true,
+    "context": {
+      "native": 262144,
+      "max_positions": 262144
+    },
+    "vision": {
+      "enabled": true,
+      "available": true,
+      "error": null
+    },
+    "ready": true
+  },
+  "failures": [],
+  "docker_start_attempted": true
+}

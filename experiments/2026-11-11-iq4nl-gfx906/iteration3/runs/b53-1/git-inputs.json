@@ -1,0 +1,7 @@
+{
+  "setup_sha256": "c68321b3b13664995bd9e6de62ad32172b1f342a5775bb5b45d931e9dbb19613",
+  "config_sha256": "55960348257ace6ad9b574482430f90e6968313fe22f7f343599d017b0bdb39e",
+  "binary_path": "/home/radneon/strata/releases/gfx906-bounds-main-53e6c6a5/strata",
+  "binary_sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234",
+  "build_strata_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+}
