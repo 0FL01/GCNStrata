@@ -1,0 +1,24 @@
+{
+  "purpose": "confirm the previously lost build exit status without changing the measured B2",
+  "command": "flock -n /home/radneon/strata-rd/gpu.lock /home/radneon/strata-rd/iq4nl-20261111-iter2/recheck-build.sh",
+  "inner_command": "timeout 1800 cmake --build /work/build -j2 --target strata native_expert_bench native_grouped_parity gguf_reader_test",
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "network": "none",
+  "gpu_devices": "none",
+  "production_state": "running; not stopped for this build",
+  "shell_exit": 0,
+  "container_exit": 0,
+  "result": "incremental no-op; all four targets reported Built; binaries identical",
+  "before_sha256": {
+    "strata": "d6d29971f143670f1d3bbea999c39252a49c23b9bfb13677d4afd53f48d28112",
+    "native_expert_bench": "6e2392466686343e65bddefdc3a5845c3d514b7e0349b702b0164d6b7f63c380",
+    "native_grouped_parity": "06f9a5feb96c95519221a0fa6ea076baa973a4af0ca774995878b9968667749f",
+    "gguf_reader_test": "f23bd47e2bf4681b09b80317750d46b214b6c52b6ac3648ddd2ebd34f2642d0b"
+  },
+  "after_sha256": {
+    "strata": "d6d29971f143670f1d3bbea999c39252a49c23b9bfb13677d4afd53f48d28112",
+    "native_expert_bench": "6e2392466686343e65bddefdc3a5845c3d514b7e0349b702b0164d6b7f63c380",
+    "native_grouped_parity": "06f9a5feb96c95519221a0fa6ea076baa973a4af0ca774995878b9968667749f",
+    "gguf_reader_test": "f23bd47e2bf4681b09b80317750d46b214b6c52b6ac3648ddd2ebd34f2642d0b"
+  }
+}

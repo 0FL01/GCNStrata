@@ -1,0 +1,20 @@
+[  4%] Built target strata_core
+[ 11%] Built target ggml-base
+[ 16%] Built target strata_spec
+[ 28%] Built target ggml-cpu
+[ 64%] Built target strata_kernels
+[ 76%] Built target strata_mmq
+[ 83%] Built target strata_kernels_cpu
+[ 97%] Built target strata_engine
+[100%] Built target strata_prefill
+[100%] Built target strata
+[  7%] Built target strata_core
+[ 17%] Built target ggml-base
+[ 71%] Built target strata_kernels
+[ 89%] Built target ggml-cpu
+[100%] Built target strata_kernels_cpu
+[100%] Built target native_expert_bench
+[ 11%] Built target strata_core
+[ 94%] Built target strata_kernels
+[100%] Built target native_grouped_parity
+[100%] Built target gguf_reader_test
