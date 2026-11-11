@@ -1,0 +1,3 @@
+intermediates: layer=0 seed=17 gate_up_h_diff=0 quant_bytes_diff=0 max_abs=0
+layer  0 iq2_xxs/iq4_nl G 8 T 3 | mode 16: all   244.0 us  gu   195.1 us ( 35 GB/s)  down   51.5 us (143 GB/s) | mode 17: all   243.0 us  gu   195.1 us ( 35 GB/s)  down   50.7 us (146 GB/s) | bitwise equal
+native_expert_bench: 0 differing

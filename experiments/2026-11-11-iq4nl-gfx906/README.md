@@ -1,6 +1,15 @@
 # IQ4_NL grouped-down reuse experiment (gfx906)
 
-Status: **blocked / not measured / baseline provenance blocker**. The candidate was not deployed.
+**Current result (iteration 4):** the candidate was rejected at the pre-frozen micro usefulness
+gate. Reuse is present and bitwise-exact, but the median down-phase gain was 0.5988% on GPU0 and
+0.4662% on GPU1, both below the 1.0% threshold, so no prefix or long P/C arms were run and no
+candidate was deployed. Production was restored with unchanged identities. See
+[iteration4/README.md](iteration4/README.md), [iteration3/README.md](iteration3/README.md) and
+[iteration2/README.md](iteration2/README.md); the sections below describe the historical
+iterations 1-3 outcomes, including the retained B53 TG -0.7164% FAIL.
+
+Historical iteration-1 status: **blocked / not measured / baseline provenance blocker**.
+That blocker was later repaired; iteration 4 supersedes the overall status as recorded above.
 Production was restored to the original container, config and binary.
 
 This is one opt-in experiment, not a general IQ solution and not evidence about the original

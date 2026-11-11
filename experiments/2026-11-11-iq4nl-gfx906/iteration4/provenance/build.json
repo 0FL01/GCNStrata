@@ -1,0 +1,58 @@
+{
+  "iteration": 4,
+  "method": "explicitly approved direct P/C; C = pinned source 53e6c6a5 + only the reviewed IQ4_NL down-reuse and finite bench gate at the actual owner",
+  "base_source": {
+    "worktree": "/home/radneon/strata-rd/iq4nl-20261111-iter4/src",
+    "commit": "53e6c6a5e9aa1d934469b499a881cef6c446905c",
+    "vendor_commit": "3cf03257f219afbe7334045ff7c6a06ac68c627d",
+    "vendor_source": "/home/radneon/strata-rd/iq4nl-20261111-iter2/src/third_party/llama.cpp (clean nested checkout copied in)"
+  },
+  "task_patch": {
+    "path": "artifacts/task-iq4nl-53e6.patch",
+    "sha256": "19b30c658ada4b86b107b6b2a9d99292bd4e8e846184206f35011baef48a7362",
+    "files": [
+      "src/kernels/cuda/iq_kernels.cu",
+      "src/kernels/native_expert_bench.cpp"
+    ],
+    "diff_check": "git diff --check clean"
+  },
+  "actual_owner": {
+    "production_mode": 16,
+    "dispatch": "STRATA_EXP_MODE=16 -> q2_mode=16 -> em0=7 -> native_down_lds_kernel<20> for d_type==20 (IQ4_NL)",
+    "mode17_normalization": "requested_mode==17 -> mode16=16 -> same q2_mode/em0; IQ4_REUSE selects native_down_lds_kernel<20,true> only in the em0d==7||8 d_type==20 branch; singleton NTC==1 falls through"
+  },
+  "build": {
+    "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+    "command": "controller/build.sh (docker, network none, pinned image, configure Release gfx906 + build strata native_expert_bench native_grouped_parity, -j2)",
+    "configure_exit": 0,
+    "build_exit": 0,
+    "binaries": {
+      "strata": {
+        "sha256": "eb6cedb3fac06ff7811128792ff087bbf0c2fdfbb4bcf6dd28a1b0e00be63da3",
+        "bytes": 31111216
+      },
+      "native_expert_bench": {
+        "sha256": "cf2565af9e139b182e8c3595c72f8aa1a6435c0ab84fc4464adee7416215d210",
+        "bytes": 8187408
+      },
+      "native_grouped_parity": {
+        "sha256": "65dce7b1299c7da6b6bacdcdbc2c6ad7e62d42c9c9843210d2f91c6518ef44c4",
+        "bytes": 3814856
+      }
+    },
+    "note": "binaries rebuilt identically after the CUDA compile guard fix; hashes unchanged"
+  },
+  "review": {
+    "agent": "Review-Sol-Global",
+    "session": "ses_e34cce391ffew2X7YS029woT3m",
+    "verdict": "PASS (after fix)",
+    "initial_block": "undeclared iq4_reuse in the non-gfx906 CUDA branch",
+    "fix": "reuse launch compiled only under #if defined(STRATA_HIP_GFX906); CUDA keeps native_down_lds_kernel<20> as before; gfx906 binary hashes unchanged",
+    "scope": "only the two declared files differ; no vendor or foreign changes"
+  },
+  "isa": {
+    "summary": "provenance/isa-summary.json",
+    "command": "controller/isa.sh: clang++ -O3 --offload-arch=gfx906 -Rpass-analysis=kernel-resource-usage --save-temps=obj -x hip -c src/kernels/cuda/iq_kernels.cu",
+    "result": "mode16_no_reuse and mode17_reuse: SGPR 54 / VGPR 60 / spills 0 / occupancy 4 / LDS 0; identical instruction mix (v_dot4 80, ds_bpermute 100, ds_read2 20, ds_read 10, s_waitcnt 143); reuse body 1546 vs 1558 asm lines"
+  }
+}

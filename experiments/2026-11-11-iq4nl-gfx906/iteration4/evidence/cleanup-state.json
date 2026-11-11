@@ -1,0 +1,33 @@
+{
+  "utc": "2026-11-11T20:35:15Z",
+  "method": "direct docker run --rm micro cells; no labctl arm container was created in iteration 4",
+  "last": {
+    "child_exited": true,
+    "query_ok": true,
+    "absent": true,
+    "lab_image_remaining": [
+      "2d43d18b75c5"
+    ],
+    "pgrep_rc": 1,
+    "pgrep_matches": []
+  },
+  "lab_query_ok": true,
+  "lab_remaining": [],
+  "raw": {
+    "docker_ps_lab": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "docker_ps_image": {
+      "rc": 0,
+      "stdout": "2d43d18b75c5",
+      "stderr": ""
+    },
+    "pgrep": {
+      "rc": 1,
+      "stdout": "",
+      "stderr": ""
+    }
+  }
+}

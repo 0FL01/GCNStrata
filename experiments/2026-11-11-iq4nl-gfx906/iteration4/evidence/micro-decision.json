@@ -1,0 +1,416 @@
+{
+  "rule": "median down-phase speedup over T2/T3/T4 cells on both GPUs >= 1.0% and exceeds the largest absolute T1 (singleton, unpatched) down-phase delta; all cells finite and bitwise equal",
+  "per_gpu": {
+    "0": {
+      "cells": [
+        {
+          "layer": 0,
+          "T": 1,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 34.6,
+          "down17_us": 34.7,
+          "speedup_pct": -0.28901734104047616,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 0,
+          "T": 2,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 42.9,
+          "down17_us": 42.6,
+          "speedup_pct": 0.6993006993006978,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 0,
+          "T": 3,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 51.6,
+          "down17_us": 50.8,
+          "speedup_pct": 1.5503875968992276,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 0,
+          "T": 4,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 67.5,
+          "down17_us": 67.1,
+          "speedup_pct": 0.5925925925926001,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 1,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 34.5,
+          "down17_us": 34.7,
+          "speedup_pct": -0.5797101449275477,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 2,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 42.8,
+          "down17_us": 42.6,
+          "speedup_pct": 0.4672897196261627,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 3,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 51.2,
+          "down17_us": 50.4,
+          "speedup_pct": 1.562500000000011,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 4,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 66.8,
+          "down17_us": 66.4,
+          "speedup_pct": 0.5988023952095634,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 1,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 34.5,
+          "down17_us": 34.7,
+          "speedup_pct": -0.5797101449275477,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 2,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 42.9,
+          "down17_us": 42.7,
+          "speedup_pct": 0.4662004662004615,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 3,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 51.2,
+          "down17_us": 50.4,
+          "speedup_pct": 1.562500000000011,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 4,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 66.8,
+          "down17_us": 66.4,
+          "speedup_pct": 0.5988023952095634,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        }
+      ],
+      "mixed_t8": [
+        {
+          "layer": 0,
+          "T": 8,
+          "mixed": true,
+          "down16_us": 79.4,
+          "down17_us": 78.7,
+          "speedup_pct": 0.8816120906801062,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true
+        },
+        {
+          "layer": 16,
+          "T": 8,
+          "mixed": true,
+          "down16_us": 79.0,
+          "down17_us": 78.3,
+          "speedup_pct": 0.8860759493670933,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true
+        },
+        {
+          "layer": 2,
+          "T": 8,
+          "mixed": true,
+          "down16_us": 78.9,
+          "down17_us": 78.2,
+          "speedup_pct": 0.8871989860583018,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true
+        }
+      ],
+      "ctest_mode17": {
+        "passed": true,
+        "summary": [
+          "100% tests passed out of 1"
+        ]
+      },
+      "median_down_speedup_pct_t2_t3_t4": 0.5988,
+      "max_abs_t1_down_delta_pct": 0.5797,
+      "all_bitwise_finite_exit_ok": true
+    },
+    "1": {
+      "cells": [
+        {
+          "layer": 0,
+          "T": 1,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 34.5,
+          "down17_us": 34.6,
+          "speedup_pct": -0.28985507246377384,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 0,
+          "T": 2,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 42.8,
+          "down17_us": 42.5,
+          "speedup_pct": 0.7009345794392496,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 0,
+          "T": 3,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 51.5,
+          "down17_us": 50.7,
+          "speedup_pct": 1.5533980582524198,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 0,
+          "T": 4,
+          "gu_type": "iq2_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 67.3,
+          "down17_us": 67.0,
+          "speedup_pct": 0.4457652303120341,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 1,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 34.6,
+          "down17_us": 34.8,
+          "speedup_pct": -0.5780346820809079,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 2,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 42.9,
+          "down17_us": 42.7,
+          "speedup_pct": 0.4662004662004615,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 3,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 51.0,
+          "down17_us": 50.3,
+          "speedup_pct": 1.3725490196078494,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 16,
+          "T": 4,
+          "gu_type": "iq3_xxs",
+          "d_type": "iq4_nl",
+          "down16_us": 66.7,
+          "down17_us": 66.4,
+          "speedup_pct": 0.4497751124437732,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 1,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 34.6,
+          "down17_us": 34.7,
+          "speedup_pct": -0.28901734104047616,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 2,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 42.8,
+          "down17_us": 42.7,
+          "speedup_pct": 0.2336448598130758,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 3,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 51.1,
+          "down17_us": 50.4,
+          "speedup_pct": 1.3698630136986356,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        },
+        {
+          "layer": 2,
+          "T": 4,
+          "gu_type": "iq2_s",
+          "d_type": "iq4_nl",
+          "down16_us": 66.7,
+          "down17_us": 66.4,
+          "speedup_pct": 0.4497751124437732,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true,
+          "stderr_bytes": 0
+        }
+      ],
+      "mixed_t8": [
+        {
+          "layer": 0,
+          "T": 8,
+          "mixed": true,
+          "down16_us": 79.1,
+          "down17_us": 78.4,
+          "speedup_pct": 0.8849557522123797,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true
+        },
+        {
+          "layer": 16,
+          "T": 8,
+          "mixed": true,
+          "down16_us": 78.8,
+          "down17_us": 78.1,
+          "speedup_pct": 0.8883248730964466,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true
+        },
+        {
+          "layer": 2,
+          "T": 8,
+          "mixed": true,
+          "down16_us": 78.8,
+          "down17_us": 78.2,
+          "speedup_pct": 0.761421319796951,
+          "bitwise_equal": true,
+          "nonfinite": false,
+          "bench_exit_ok": true
+        }
+      ],
+      "ctest_mode17": {
+        "passed": true,
+        "summary": [
+          "100% tests passed out of 1"
+        ]
+      },
+      "median_down_speedup_pct_t2_t3_t4": 0.4662,
+      "max_abs_t1_down_delta_pct": 0.578,
+      "all_bitwise_finite_exit_ok": true
+    }
+  },
+  "verdict": "REJECT: no useful measured micro gain under the frozen rule; no prefix/long runs",
+  "all_parity_ok": true,
+  "useful_micro_gain": false
+}

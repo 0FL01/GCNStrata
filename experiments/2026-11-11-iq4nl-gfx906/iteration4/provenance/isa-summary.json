@@ -1,0 +1,40 @@
+{
+  "mode16_no_reuse": {
+    "SGPR": 54,
+    "VGPR": 60,
+    "SGPR_spill": 0,
+    "VGPR_spill": 0,
+    "scratch": 0,
+    "occupancy": 4,
+    "lds": 0,
+    "asm_lines": 1558,
+    "instr": {
+      "v_dot4_i32_i8": 80,
+      "ds_bpermute_b32": 100,
+      "ds_read2_b32": 20,
+      "ds_read_b32": 10,
+      "global_load_dword": 11,
+      "flat_load_dwordx2": 8,
+      "s_waitcnt": 143
+    }
+  },
+  "mode17_reuse": {
+    "SGPR": 54,
+    "VGPR": 60,
+    "SGPR_spill": 0,
+    "VGPR_spill": 0,
+    "scratch": 0,
+    "occupancy": 4,
+    "lds": 0,
+    "asm_lines": 1546,
+    "instr": {
+      "v_dot4_i32_i8": 80,
+      "ds_bpermute_b32": 100,
+      "ds_read2_b32": 20,
+      "ds_read_b32": 10,
+      "global_load_dword": 11,
+      "flat_load_dwordx2": 8,
+      "s_waitcnt": 143
+    }
+  }
+}
