@@ -65,10 +65,10 @@ mismatch.
 
 ## What differs between P and the source build
 
-The binaries are behaviorally exact on this fixture but not byte-identical: P .text 781,624 B vs
-control 781,684 B. Symbol-level comparison shows all named function sizes equal except
+The binaries are behaviorally exact on this fixture but not byte-identical: P .text 7,869,988 B vs
+control 7,870,084 B (96 B delta). Symbol-level comparison shows all named function sizes equal except
 strata::core::RemoteExpertOpt::adapt (7,090 B in P, 7,189 B in the control). In that function the
-layers_present_ vector is at offset 0x228 in P and 0x280 in the control (0x58 = 88 bytes later),
+vector used as the layer bound (layers_present_ by source mapping) begins at 0x228 in P and 0x280 in the control (0x58 = 88 bytes later),
 so the source/build differs in RemoteExperts layout. This is a precise lead, not a proven cause of
 the 0.7% TG offset; no source patch was applied and the historical binary was used as-is.
 

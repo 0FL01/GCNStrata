@@ -28,7 +28,7 @@
       "ids_bin_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
       "ids_bin_bytes": 52000,
       "placement_sha256": "ceb6106f15ec35f2f334000ca2f104b3ffaf8c37b4ba9c9c447b5a0f7e771ab1",
-      "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+      "binary_sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234"
     },
     "b53-1": {
       "tag": "b53-1",
@@ -79,7 +79,7 @@
       "ids_bin_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
       "ids_bin_bytes": 52000,
       "placement_sha256": "ceb6106f15ec35f2f334000ca2f104b3ffaf8c37b4ba9c9c447b5a0f7e771ab1",
-      "binary_sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0"
+      "binary_sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234"
     }
   },
   "ids": {
