@@ -1,0 +1,10 @@
+gguf_reader_test
+  distinct names: the file opens and find() sees both tensors        ok
+  the same name twice: refused at open                               ok
+    the error names the tensor                                       ok
+    the error names the file                                         ok
+  (GGUF: duplicate tensor name 'blk.0.attn_q.weight' in /tmp/strata_gguf_reader_test.gguf)
+  metadata-only shard: opens and clamps the data start to EOF        ok
+  a tensor-bearing shard with no data section is still refused       ok
+  a truncated metadata-only shard is still refused                   ok
+gguf_reader_test: all passed

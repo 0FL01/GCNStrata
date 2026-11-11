@@ -1,0 +1,18 @@
+{
+  "script": "labctl.py",
+  "executed_for_stop_and_restore_sha256": "fd85a7e8c36f64bffa3798f63ae7aa04ca7169c03fbc386718179833b32e9cc8",
+  "iteration1_reviewed_sha256": "fd85a7e8c36f64bffa3798f63ae7aa04ca7169c03fbc386718179833b32e9cc8",
+  "changed_since_iteration1": false,
+  "real_commands": [
+    "LABCTL_ROOT=$L python3 controller/labctl.py preflight",
+    "LABCTL_ROOT=$L python3 controller/labctl.py stop",
+    "LABCTL_ROOT=$L python3 controller/labctl.py arm --tag p16-1 --exe P --mode 16 --bound 5400",
+    "LABCTL_ROOT=$L python3 controller/labctl.py arm --tag b16-1 --exe B --mode 16 --bound 5400",
+    "LABCTL_ROOT=$L python3 controller/labctl.py arm --tag b16-2 --exe B --mode 16 --bound 5400",
+    "LABCTL_ROOT=$L python3 controller/labctl.py arm --tag p16-2 --exe P --mode 16 --bound 5400",
+    "LABCTL_ROOT=$L python3 controller/labctl.py restore",
+    "LABCTL_ROOT=$L python3 controller/labctl.py selftest"
+  ],
+  "selftest": "5/5 passed, exit 0 (evidence/selftest.txt)",
+  "boundary": "SIGKILL/host/Docker crash needs manual recovery; the window is not an atomic external-writer lock."
+}

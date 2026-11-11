@@ -1,0 +1,108 @@
+--- a/include/strata/artifact/gguf_reader.hpp
++++ b/include/strata/artifact/gguf_reader.hpp
+@@ -455,7 +455,14 @@
+             if (a->u) align = a->u;
+         alignment_ = align;
+         data_start_ = (c.pos() + align - 1) / align * align;
+-        if (data_start_ > size_) throw std::runtime_error("GGUF: data section starts past EOF");
++        if (data_start_ > size_) {
++            // A split model's metadata-only first shard may end at its header, before the aligned
++            // data start: no tensor payload is read there, and llama.cpp's gguf-py reads such files.
++            // Only a file with tensors needs its data section; the clamp keeps file_size()-data_start()
++            // at 0 instead of wrapping.
++            if (n_tensors != 0) throw std::runtime_error("GGUF: data section starts past EOF");
++            data_start_ = size_;
++        }
+     }
+ 
+     std::string path_;
+--- a/src/artifact/gguf_reader_test.cpp
++++ b/src/artifact/gguf_reader_test.cpp
+@@ -37,7 +37,7 @@
+ }
+ 
+ // A GGUF v3 file of F32[8] tensors named `names`, laid out 32 bytes apart from a 32-byte-aligned data start.
+-std::filesystem::path write_gguf(const std::vector<std::string>& names) {
++std::filesystem::path write_gguf(const std::vector<std::string>& names, bool with_data = true) {
+     std::vector<uint8_t> b;
+     put<uint32_t>(b, 0x46554747u);   // "GGUF"
+     put<uint32_t>(b, 3);
+@@ -50,11 +50,30 @@
+         put<uint32_t>(b, 0);         // F32
+         put<uint64_t>(b, 32 * i);    // offset from data_start
+     }
+-    b.resize((b.size() + 31) / 32 * 32 + 32 * names.size(), 0);
++    if (with_data) b.resize((b.size() + 31) / 32 * 32 + 32 * names.size(), 0);
+     const auto path = std::filesystem::temp_directory_path() / "strata_gguf_reader_test.gguf";
+     std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), (std::streamsize)b.size());
+     return path;
+ }
++
++// A split model's metadata-only first shard: GGUF v3, no tensors, metadata that ends before the
++// 32-byte-aligned data start.  `cut_value` truncates the last metadata byte to prove the reader
++// still refuses genuinely truncated input.
++std::filesystem::path write_meta_only(bool cut_value = false) {
++    std::vector<uint8_t> b;
++    put<uint32_t>(b, 0x46554747u);
++    put<uint32_t>(b, 3);
++    put<uint64_t>(b, 0);             // n_tensors
++    put<uint64_t>(b, 1);             // n_kv
++    put_str(b, "general.name");
++    put<uint32_t>(b, 8);             // STRING
++    put_str(b, "metadata-only");
++    if (cut_value) b.pop_back();
++    const auto path = std::filesystem::temp_directory_path() /
++                      (cut_value ? "strata_gguf_meta_truncated.gguf" : "strata_gguf_meta_only.gguf");
++    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), (std::streamsize)b.size());
++    return path;
++}
+ }  // namespace
+ 
+ int main() {
+@@ -88,6 +107,46 @@
+         check(err.find(path.filename().string()) != std::string::npos, "  the error names the file");
+         if (!err.empty()) std::printf("  (%s)\n", err.c_str());
+     }
++    {
++        const auto path = write_meta_only();
++        std::string err;
++        size_t n = 99;
++        uint64_t ds = 0, fs = 0;
++        try {
++            strata::GgufFile g(path.string());
++            n = g.tensors().size();
++            ds = g.data_start();
++            fs = g.file_size();
++        } catch (const std::exception& e) {
++            err = e.what();
++        }
++        std::filesystem::remove(path);
++        check(err.empty() && n == 0 && ds == fs,
++              "metadata-only shard: opens and clamps the data start to EOF");
++    }
++    {
++        const auto path = write_gguf({"blk.0.attn_q.weight"}, false);
++        std::string err;
++        try {
++            strata::GgufFile g(path.string());
++        } catch (const std::exception& e) {
++            err = e.what();
++        }
++        std::filesystem::remove(path);
++        check(err.find("data section starts past EOF") != std::string::npos,
++              "a tensor-bearing shard with no data section is still refused");
++    }
++    {
++        const auto path = write_meta_only(true);
++        std::string err;
++        try {
++            strata::GgufFile g(path.string());
++        } catch (const std::exception& e) {
++            err = e.what();
++        }
++        std::filesystem::remove(path);
++        check(!err.empty(), "a truncated metadata-only shard is still refused");
++    }
+     std::printf(g_fail ? "gguf_reader_test: %d FAILED\n" : "gguf_reader_test: all passed\n", g_fail);
+     return g_fail ? 1 : 0;
+ }

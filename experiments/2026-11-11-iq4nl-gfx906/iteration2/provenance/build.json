@@ -1,0 +1,79 @@
+{
+  "iteration": 2,
+  "source_root": "/home/radneon/strata-rd/iq4nl-20261111-iter2/src",
+  "source_base_snapshot": "/home/radneon/strata-rd/iq4nl-20261111/src",
+  "source_head": "ab495ec341ec4848cd08aee8a655bf73274de14f",
+  "foreign_tracked_patch_sha256": "1c1628f405c04f586c9c0e3747f4b3eec6b55d4f36c2687f2ee29826e15f7df7",
+  "reader_compat_patch_sha256": "89d3449f36fbde64a6fa0852e8643b0eda81bb55227448c838879cbb590658d0",
+  "combined_task_patch_sha256": "3c9c3f217e01c50d2a51bd89d5fd1b198ce30bdd5d3df7420274d3a013d5575a",
+  "combined_task_patch_base": "pre-IQ baseline (live ab495ec + foreign tracked patch + four untracked inputs); NOT S1",
+  "iq_patch_sha256": "08333472de281b86608adf50cb525a66b8678159122d6feaff28c53980ea566a",
+  "vendor": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111-iter2/src/third_party/llama.cpp",
+    "head": "3cf03257f219afbe7334045ff7c6a06ac68c627d",
+    "clean": true
+  },
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "configure": [
+    "cmake",
+    "-S",
+    "/work/source",
+    "-B",
+    "/work/build",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DSTRATA_HIP_GFX906=ON",
+    "-DCMAKE_HIP_ARCHITECTURES=gfx906",
+    "-DSTRATA_ENABLE_HIP=OFF",
+    "-DSTRATA_BUILD_TESTS=ON",
+    "-DSTRATA_GGML_DIR=/work/source/third_party/llama.cpp",
+    "-DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang",
+    "-DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++",
+    "-DCMAKE_HIP_COMPILER=/opt/rocm/lib/llvm/bin/clang++"
+  ],
+  "build_targets": [
+    "strata",
+    "native_expert_bench",
+    "native_grouped_parity",
+    "gguf_reader_test"
+  ],
+  "build_jobs": 2,
+  "reader_test": "gguf_reader_test: all passed (7 checks, exit 0)",
+  "notes": "S2 = copy of immutable S1 (which already contains the IQ patch) + reader clamp + reader test. B2 rebuilt from S2 in the pinned image, network none, out-of-source. The combined patch is the S0->S2 union; the S1->S2 delta is reader-compat.patch.",
+  "strata": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111-iter2/build/strata",
+    "sha256": "d6d29971f143670f1d3bbea999c39252a49c23b9bfb13677d4afd53f48d28112",
+    "bytes": 22943016
+  },
+  "native_expert_bench": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111-iter2/build/native_expert_bench",
+    "sha256": "6e2392466686343e65bddefdc3a5845c3d514b7e0349b702b0164d6b7f63c380",
+    "bytes": 4746880
+  },
+  "native_grouped_parity": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111-iter2/build/native_grouped_parity",
+    "sha256": "06f9a5feb96c95519221a0fa6ea076baa973a4af0ca774995878b9968667749f",
+    "bytes": 2135232
+  },
+  "gguf_reader_test": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111-iter2/build/gguf_reader_test",
+    "sha256": "f23bd47e2bf4681b09b80317750d46b214b6c52b6ac3648ddd2ebd34f2642d0b",
+    "bytes": 55096
+  },
+  "logs": {
+    "configure.log": {
+      "sha256": "57bbe1abd051fe30f79026f0b02e9b71564adf50d6ef83071fb1e698da73f8c1",
+      "bytes": 3822
+    },
+    "build.log": {
+      "sha256": "84a524e3513247ef3a063ab3aafe6d5e41bec470c64c01c9146f45fcba8c5cea",
+      "bytes": 1164003
+    }
+  },
+  "compiler_banner": [
+    "-- The CXX compiler identification is Clang 23.0.0",
+    "-- Detecting CXX compiler ABI info",
+    "-- Detecting CXX compiler ABI info - done",
+    "-- Check for working CXX compiler: /opt/rocm/llvm/bin/clang++ - skipped",
+    "-- Detecting CXX compile features"
+  ]
+}

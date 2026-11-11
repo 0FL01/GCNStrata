@@ -1,0 +1,2 @@
+selftest: 5/5 passed (cleanup success, cleanup query failure, config/binary mismatch, daemon query failure, unconfirmed docker child exit)
+EXIT=0

@@ -1,0 +1,74 @@
+strata generate: layer split across 2 GPUs: CUDA0, then CUDA1 (split 27)
+strata generate: this CPU has no AVX-512: the expert kernels run on AVX-2 (multi-token for the i-quant gate/up rows)
+strata generate: native pack: /models/qwen38-flash-next-ud-q2_k_xl/pack experts (largest blob 2.18 MB), token embedding IQ4_XS in mapped host memory (322 MiB, 0.5 s)
+strata generate: layer split: CUDA0 loads the dense weights of layers 0-26 only
+strata generate: 856 MiB of weights loaded from /models/qwen38-flash-next-ud-q2_k_xl/pack in 1.3 s (638 canonical tensors skipped: served natively)
+strata generate: 168 native projection matrices, 1519.16 MiB of weights, in 3.3 s
+strata generate: PLE table locked in RAM (--ple-io ram) in 2.1 s
+strata generate: layer split: CUDA1 loads the dense weights of layers 27-47 only
+strata generate: layer split: CUDA1 holds its weights; 13.92 GiB free (its session follows the split search)
+strata generate: profile /src/data/expert-profile.bin: 24576 ranked pairs, built for 24576 slots
+strata generate: KV streaming: 32768 of 262144 cells per QSA layer in VRAM, the K/V in 1.55 GiB of pinned RAM
+strata generate: PLE on, table 320001536 rows of /sata/shefowl-qwen38-hybrid/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_XXS-Q2_0-00002-of-00002.gguf
+strata generate: layer split: CUDA1 holds its weights, session [27, 48) and the head; 12.93 GiB free
+strata mtp: draft layer loaded, 814 MiB of VRAM (experts 675, dense 111), files read in 2.79 s (281 MiB/s)
+strata generate: GPU 0: AMD Radeon Pro VII, compute capability 9.0
+strata generate: expert arena read through the file cache (buffered (not Windows))
+strata generate: STRATA_ARENA_MMAP: could NOT write /models/qwen38-flash-next-ud-q2_k_xl/pack/experts.bin (the next start maps it)
+strata generate: expert arena: cudaHostRegister PORTABLE ok; MAP_HUGETLB unavailable (needed 21952 2 MiB pages, vm.nr_hugepages=0); transparent huge pages requested (MADV_HUGEPAGE)
+strata generate: loaded 42.87 GiB at 0.86 GiB/s
+strata generate: 15 pool workers on logical processors 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15, the host thread on 0 (draining too) (--host-core first)
+strata generate: --pipeline-windows 2: 290 MiB of CUDA0 kept out of the expert cache (the second verifier, the GDN snapshots)
+strata generate: WARNING: layer split: --expert-cache 9900 leaves no room for the prompt path's buffers (0 MiB) and the 909 MiB reserve on CUDA0: 5765 slots instead (a smaller --vram-reserve-mib leaves more of them)
+strata generate: expert cache 6827 slots, 11.68 GiB of VRAM; policy is
+strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,
+                 so a reply can differ slightly from a run without the cache (same quality:
+                 bench/results/2026-09-27-cache-parity).
+                 PROFILE, ranked by routing frequency, no eviction.
+strata generate: pre-filled 6827 of 6827 slots from the profile in 1.0 s (12640 MB/s); slot 0 verified
+strata generate: layer split, CUDA1: 12.12 GiB free of 15.98, room for experts 10.76 GiB
+strata generate: layer split: CUDA1 runs layers 27-47, expert cache 6011 slots (10.76 GiB), 6011 of its 10752 profiled pairs; slot 0 verified
+strata generate: layer split: CUDA0 runs layers 0-26
+strata generate: R4 hit path ON - resident experts are computed on the GPU
+strata generate: 15 expert-pool workers + the host thread
+strata generate: session is up (engine 0.1.40)
+strata generate: token graph hit path: 12838 resident experts, decided on the device
+strata serve: the prompt path borrows 1721 CUDA0 cache slots (2.94 GiB)
+strata serve:   CUDA1 prompt path borrows 1634 of its 6011 slots (2.94 GiB)
+strata hc: CUDA1: the hyper-connection read runs as staged (the norm per token and stream, the down projection's activations staged ahead by cp.async); checked bit for bit against the plain read on this card (STRATA_HC_SPLIT=1 or 0 for the earlier ones)
+strata verify: window up to 6 tokens, 68.4 MiB of device buffers
+strata serve: layer split: layers 0-26 (CUDA0), 27-47 (CUDA1), one hand-off per window
+strata verify: window up to 6 tokens, 68.4 MiB of device buffers
+strata hc: CUDA0: the hyper-connection read runs as staged (the norm per token and stream, the down projection's activations staged ahead by cp.async); checked bit for bit against the plain read on this card (STRATA_HC_SPLIT=1 or 0 for the earlier ones)
+strata verify: window up to 6 tokens, 68.4 MiB of device buffers
+strata verify: window up to 6 tokens, 68.4 MiB of device buffers
+strata mtp: draft head over 58963 tokens (118.1 MiB)
+strata serve: --pipeline-windows 2: two verifiers per stage, the stages overlap across windows (decode too; the GDN snapshots beside the window)
+strata serve: 888 MiB of VRAM free with everything loaded
+strata verify: captured the 1-token window (upload no error, sync no error)
+strata verify: captured the 2-token window (upload no error, sync no error)
+strata verify: captured the 3-token window (upload no error, sync no error)
+strata verify: captured the 4-token window (upload no error, sync no error)
+strata verify: captured the 5-token window (upload no error, sync no error)
+strata verify: captured the 6-token window (upload no error, sync no error)
+strata verify: captured the 1-token window (upload no error, sync no error)
+strata verify: captured the 2-token window (upload no error, sync no error)
+strata verify: captured the 3-token window (upload no error, sync no error)
+strata verify: captured the 4-token window (upload no error, sync no error)
+strata verify: captured the 5-token window (upload no error, sync no error)
+strata verify: captured the 6-token window (upload no error, sync no error)
+strata verify: captured the 1-token window (upload no error, sync no error)
+strata verify: captured the 2-token window (upload no error, sync no error)
+strata verify: captured the 3-token window (upload no error, sync no error)
+strata verify: captured the 4-token window (upload no error, sync no error)
+strata verify: captured the 5-token window (upload no error, sync no error)
+strata verify: captured the 6-token window (upload no error, sync no error)
+strata verify: captured the 1-token window (upload no error, sync no error)
+strata verify: captured the 2-token window (upload no error, sync no error)
+strata verify: captured the 3-token window (upload no error, sync no error)
+strata verify: captured the 4-token window (upload no error, sync no error)
+strata verify: captured the 5-token window (upload no error, sync no error)
+strata verify: captured the 6-token window (upload no error, sync no error)
+strata serve: prompt 64 tokens = 0 reused + 64 read in 1107 ms (57.8 tok/s), 8 generated in 225 ms (35.5 tok/s), drafts accepted 3 of 4, 0 checkpoints
+strata serve: decode expert cache hit rate: 66.7% (3323 hits / 4980 lookups)
+strata serve: KV streaming: 97.56% of 4422 block reads hit VRAM, 0.4 MiB read from RAM

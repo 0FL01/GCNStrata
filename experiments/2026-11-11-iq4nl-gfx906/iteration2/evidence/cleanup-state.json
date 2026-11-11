@@ -1,0 +1,14 @@
+{
+  "utc": "2026-11-11T15:07:27Z",
+  "last": {
+    "name": "strata-lab-iq4nl-p16-2",
+    "child_exited": true,
+    "removed": true,
+    "query_ok": true,
+    "absent": true,
+    "remaining": "",
+    "cleanup_ok": true
+  },
+  "lab_query_ok": true,
+  "lab_remaining": []
+}

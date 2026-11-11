@@ -1,0 +1,14 @@
+INFO context=262144 kv=int8 kv_resident=32768 expert_slots=12838 expert_cache_mib=22982 expert_slots_primary=6827 expert_cache_primary_mib=11962 spec=6 mtp_max=2 lookup=0 vram_free_mib=888 cvec=0 arena_mib=43900 pool_workers=15 pcie_frac=0.00 spec_min_p=0.50 conversation_cache_mib=16384 conversation_cache_slots=8 conversation_cache_min_free_mib=8192 tail_role_token=-1 vram_elastic=0 engine=0.1.40
+READY 262144 stop
+RESUME 0
+PP 63 64 1107 56.9
+REUSED 0
+T 198
+T 262
+T 364
+T 343
+T 303
+T 248046
+T 198
+T 248045
+DONE 8 64 1106.9 225.1 length 3 4 0 3323 4980 0 0 0.0 64 0

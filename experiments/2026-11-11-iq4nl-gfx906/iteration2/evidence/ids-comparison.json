@@ -1,0 +1,12 @@
+{
+  "p16_1_vs_p16_2": "identical",
+  "b16_1_vs_b16_2": "identical",
+  "p16_1_vs_b16_1": {
+    "identical": false,
+    "differences": 12711,
+    "first_index": 79,
+    "p_token_at_first": 781,
+    "b_token_at_first": 279
+  },
+  "note": "The deployed binary P is deterministic in both arms and the source-built B is deterministic in both arms, but their token streams differ. This is a baseline/source-vs-deployed-binary provenance mismatch, not an IQ4 mode17 measurement."
+}
