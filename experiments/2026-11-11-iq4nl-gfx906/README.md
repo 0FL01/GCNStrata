@@ -1,11 +1,11 @@
 # IQ4_NL grouped-down reuse experiment (gfx906)
 
-**Current result (iteration 4):** the candidate is bitwise-exact and finite, but its 3-entry
-micro case is unreachable in the current production decode window (at most 2 rows at
---mtp-max-t 2 / --spec 6); the reachable 2-entry case is small and mostly not present. The
-historical executor micro-filter (median T2/T3/T4 >= 1.0%) FAILs and is retained as history; it
-is not a user-approved gate. No prefix or long P/C arms were run and no candidate was deployed;
-production remains running with unchanged identities. See
+**Current result (iteration 4):** the direct P16/C17/C17/P16 comparison completed. All four
+arms reproduced the exact 13,000 known P IDs; PP +0.228% within spread PASS; TG mean +1.273%
+(C 42.084 vs P 41.555 tok/s), positive in both pairs but below the 1.368% max within-arm control
+spread => TG gate FAIL by 0.095 pp. No deployment; original P restored unchanged. 12/12 long
+runs used. The historical executor micro-filter FAIL is retained as history, not a user gate; the
+steady decode window is <=2 rows, while T3/T4 are prefill cases. See
 [iteration4/README.md](iteration4/README.md), [iteration3/README.md](iteration3/README.md) and
 [iteration2/README.md](iteration2/README.md); the sections below describe the historical
 iterations 1-3 outcomes, including the retained B53 TG -0.7164% FAIL.

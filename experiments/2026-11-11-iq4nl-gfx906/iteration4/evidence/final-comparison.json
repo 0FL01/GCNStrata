@@ -1,0 +1,259 @@
+{
+  "tags": [
+    "p16-1",
+    "c17-1",
+    "c17-2",
+    "p16-2"
+  ],
+  "order": "P16 / C17 / C17 / P16",
+  "ids_sha256": {
+    "p16-1": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+    "c17-1": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+    "c17-2": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+    "p16-2": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd"
+  },
+  "known_p_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+  "ids_exact": true,
+  "counts_ok": true,
+  "finite_positive": true,
+  "placement": {
+    "p16-1": [
+      "strata generate: layer split across 2 GPUs: CUDA0, then CUDA1 (split 27)",
+      "strata generate: layer split: CUDA0 loads the dense weights of layers 0-26 only",
+      "strata generate: note: --pipeline-windows 2 on a layer split of two stages without the draft layer on the first card (STRATA_MTP_STAGE0=1 asks for it): the draft chain then shares the last card with its window and the pipeline lost to the serial loop on 2x R9700 before 0.1.44 (docs/MULTI_GPU.md); ke",
+      "strata generate: layer split: CUDA1 loads the dense weights of layers 27-47 only",
+      "strata generate: layer split: CUDA1 holds its weights; 13.92 GiB free (its session follows the split search)",
+      "strata generate: layer split: CUDA1 holds its weights, session [27, 48) and the head; 12.93 GiB free",
+      "strata generate: GPU 0: AMD Radeon Pro VII, compute capability 9.0",
+      "strata generate: GPU host-callback thread started before host-core pinning",
+      "strata generate: WARNING: layer split: --expert-cache 9900 leaves no room for the prompt path's buffers (0 MiB) and the 909 MiB reserve on CUDA0: 5765 slots instead (a smaller --vram-reserve-mib leaves more of them)",
+      "strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,",
+      "strata generate: layer split, CUDA1: 12.13 GiB free of 15.98, room for experts 10.77 GiB",
+      "strata generate: layer split: CUDA1 runs layers 27-47, expert cache 6012 slots (10.76 GiB), 6012 of its 10752 profiled pairs; slot 0 verified",
+      "strata generate: layer split: CUDA0 runs layers 0-26",
+      "strata generate: R4 hit path ON - resident experts are computed on the GPU",
+      "strata generate: token graph hit path: 12839 resident experts, decided on the device",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=1 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=0 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "strata serve: layer split: layers 0-26 (CUDA0), 27-47 (CUDA1), one hand-off per window",
+      "strata serve: adaptive overlap: off: not on a layer split",
+      "STRATA_HC_BF16_CLONE_V1 stage_lb=27 stage_le=48 device=1 run_n=4096 pos0=0 down=14 up=32"
+    ],
+    "c17-1": [
+      "strata generate: layer split across 2 GPUs: CUDA0, then CUDA1 (split 27)",
+      "strata generate: layer split: CUDA0 loads the dense weights of layers 0-26 only",
+      "strata generate: note: --pipeline-windows 2 on a layer split of two stages without the draft layer on the first card (STRATA_MTP_STAGE0=1 asks for it): the draft chain then shares the last card with its window and the pipeline lost to the serial loop on 2x R9700 before 0.1.44 (docs/MULTI_GPU.md); ke",
+      "strata generate: layer split: CUDA1 loads the dense weights of layers 27-47 only",
+      "strata generate: layer split: CUDA1 holds its weights; 13.92 GiB free (its session follows the split search)",
+      "strata generate: layer split: CUDA1 holds its weights, session [27, 48) and the head; 12.93 GiB free",
+      "strata generate: GPU 0: AMD Radeon Pro VII, compute capability 9.0",
+      "strata generate: GPU host-callback thread started before host-core pinning",
+      "strata generate: WARNING: layer split: --expert-cache 9900 leaves no room for the prompt path's buffers (0 MiB) and the 909 MiB reserve on CUDA0: 5765 slots instead (a smaller --vram-reserve-mib leaves more of them)",
+      "strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,",
+      "strata generate: layer split, CUDA1: 12.13 GiB free of 15.98, room for experts 10.77 GiB",
+      "strata generate: layer split: CUDA1 runs layers 27-47, expert cache 6012 slots (10.76 GiB), 6012 of its 10752 profiled pairs; slot 0 verified",
+      "strata generate: layer split: CUDA0 runs layers 0-26",
+      "strata generate: R4 hit path ON - resident experts are computed on the GPU",
+      "strata generate: token graph hit path: 12839 resident experts, decided on the device",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=1 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=0 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "strata serve: layer split: layers 0-26 (CUDA0), 27-47 (CUDA1), one hand-off per window",
+      "strata serve: adaptive overlap: off: not on a layer split",
+      "STRATA_HC_BF16_CLONE_V1 stage_lb=27 stage_le=48 device=1 run_n=4096 pos0=0 down=14 up=32"
+    ],
+    "c17-2": [
+      "strata generate: layer split across 2 GPUs: CUDA0, then CUDA1 (split 27)",
+      "strata generate: layer split: CUDA0 loads the dense weights of layers 0-26 only",
+      "strata generate: note: --pipeline-windows 2 on a layer split of two stages without the draft layer on the first card (STRATA_MTP_STAGE0=1 asks for it): the draft chain then shares the last card with its window and the pipeline lost to the serial loop on 2x R9700 before 0.1.44 (docs/MULTI_GPU.md); ke",
+      "strata generate: layer split: CUDA1 loads the dense weights of layers 27-47 only",
+      "strata generate: layer split: CUDA1 holds its weights; 13.92 GiB free (its session follows the split search)",
+      "strata generate: layer split: CUDA1 holds its weights, session [27, 48) and the head; 12.93 GiB free",
+      "strata generate: GPU 0: AMD Radeon Pro VII, compute capability 9.0",
+      "strata generate: GPU host-callback thread started before host-core pinning",
+      "strata generate: WARNING: layer split: --expert-cache 9900 leaves no room for the prompt path's buffers (0 MiB) and the 909 MiB reserve on CUDA0: 5765 slots instead (a smaller --vram-reserve-mib leaves more of them)",
+      "strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,",
+      "strata generate: layer split, CUDA1: 12.13 GiB free of 15.98, room for experts 10.77 GiB",
+      "strata generate: layer split: CUDA1 runs layers 27-47, expert cache 6012 slots (10.76 GiB), 6012 of its 10752 profiled pairs; slot 0 verified",
+      "strata generate: layer split: CUDA0 runs layers 0-26",
+      "strata generate: R4 hit path ON - resident experts are computed on the GPU",
+      "strata generate: token graph hit path: 12839 resident experts, decided on the device",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=1 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=0 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "strata serve: layer split: layers 0-26 (CUDA0), 27-47 (CUDA1), one hand-off per window",
+      "strata serve: adaptive overlap: off: not on a layer split",
+      "STRATA_HC_BF16_CLONE_V1 stage_lb=27 stage_le=48 device=1 run_n=4096 pos0=0 down=14 up=32"
+    ],
+    "p16-2": [
+      "strata generate: layer split across 2 GPUs: CUDA0, then CUDA1 (split 27)",
+      "strata generate: layer split: CUDA0 loads the dense weights of layers 0-26 only",
+      "strata generate: note: --pipeline-windows 2 on a layer split of two stages without the draft layer on the first card (STRATA_MTP_STAGE0=1 asks for it): the draft chain then shares the last card with its window and the pipeline lost to the serial loop on 2x R9700 before 0.1.44 (docs/MULTI_GPU.md); ke",
+      "strata generate: layer split: CUDA1 loads the dense weights of layers 27-47 only",
+      "strata generate: layer split: CUDA1 holds its weights; 13.92 GiB free (its session follows the split search)",
+      "strata generate: layer split: CUDA1 holds its weights, session [27, 48) and the head; 12.93 GiB free",
+      "strata generate: GPU 0: AMD Radeon Pro VII, compute capability 9.0",
+      "strata generate: GPU host-callback thread started before host-core pinning",
+      "strata generate: WARNING: layer split: --expert-cache 9900 leaves no room for the prompt path's buffers (0 MiB) and the 909 MiB reserve on CUDA0: 5765 slots instead (a smaller --vram-reserve-mib leaves more of them)",
+      "strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,",
+      "strata generate: layer split, CUDA1: 12.13 GiB free of 15.98, room for experts 10.77 GiB",
+      "strata generate: layer split: CUDA1 runs layers 27-47, expert cache 6012 slots (10.76 GiB), 6012 of its 10752 profiled pairs; slot 0 verified",
+      "strata generate: layer split: CUDA0 runs layers 0-26",
+      "strata generate: R4 hit path ON - resident experts are computed on the GPU",
+      "strata generate: token graph hit path: 12839 resident experts, decided on the device",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=1 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "STRATA_HC_BF16_CLONE_INIT_V1 device=0 enabled=1 arch=gfx906:sramecc+:xnack-",
+      "strata serve: layer split: layers 0-26 (CUDA0), 27-47 (CUDA1), one hand-off per window",
+      "strata serve: adaptive overlap: off: not on a layer split",
+      "STRATA_HC_BF16_CLONE_V1 stage_lb=27 stage_le=48 device=1 run_n=4096 pos0=0 down=14 up=32"
+    ]
+  },
+  "placement_same": true,
+  "mtp": {
+    "p16-1": {
+      "accepted": 5631,
+      "offered": 7079
+    },
+    "c17-1": {
+      "accepted": 5631,
+      "offered": 7079
+    },
+    "c17-2": {
+      "accepted": 5631,
+      "offered": 7079
+    },
+    "p16-2": {
+      "accepted": 5631,
+      "offered": 7079
+    }
+  },
+  "cache": {
+    "p16-1": {
+      "hits": 3904537,
+      "lookups": 7145540
+    },
+    "c17-1": {
+      "hits": 3903463,
+      "lookups": 7144340
+    },
+    "c17-2": {
+      "hits": 3903859,
+      "lookups": 7144790
+    },
+    "p16-2": {
+      "hits": 3904443,
+      "lookups": 7145390
+    }
+  },
+  "pp_tok_s": {
+    "P": [
+      598.6708840191947,
+      605.757532579984
+    ],
+    "C": [
+      604.6557425474476,
+      602.5183287454689
+    ],
+    "P_mean": 602.2142082995892,
+    "C_mean": 603.5870356464583,
+    "P_spread": 0.011767654205302016,
+    "C_spread": 0.0035411857375125377,
+    "delta_C_vs_P": 0.0022796329411511884,
+    "abs_delta_C_vs_P": 0.0022796329411511884,
+    "gate_spread": 0.011767654205302016
+  },
+  "tg_tok_s": {
+    "P": [
+      41.27105974874814,
+      41.83959022949015
+    ],
+    "C": [
+      42.03172295792107,
+      42.13661143205164
+    ],
+    "P_mean": 41.55532498911914,
+    "C_mean": 42.08416719498635,
+    "P_spread": 0.01368129068635311,
+    "C_spread": 0.002492350000526189,
+    "delta_C_vs_P": 0.012726219949084294,
+    "abs_delta_C_vs_P": 0.012726219949084294,
+    "gate_spread": 0.01368129068635311
+  },
+  "tg_pairs": {
+    "pair1_C1_vs_P1": 0.7606632091729324,
+    "pair2_C2_vs_P2": 0.29702120256148845
+  },
+  "formulas": {
+    "within_arm_spread": "abs(X1-X2)/mean(X1,X2)",
+    "tg_gain": "mean(C)/mean(P) - 1; must exceed max(P_spread,C_spread) and be positive in both ordered pairs",
+    "pp_gate": "abs(mean(C)/mean(P)-1) <= max(P_spread,C_spread)",
+    "ids": "all four output_ids_sha256 equal the known P 13000-token SHA"
+  },
+  "tg_gate": false,
+  "pp_gate": true,
+  "pass": false,
+  "runs": {
+    "p16-1": {
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_ms": 36926.8,
+      "decode_ms": 314990.7,
+      "finish": "length",
+      "drafts_accepted": 5631,
+      "drafts_offered": 7079,
+      "hits": 3904537,
+      "lookups": 7145540,
+      "pp_tok_s": 598.6708840191947,
+      "tg_tok_s": 41.27105974874814,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "mode": 16,
+      "tag": "p16-1"
+    },
+    "c17-1": {
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_ms": 36561.3,
+      "decode_ms": 309290.2,
+      "finish": "length",
+      "drafts_accepted": 5631,
+      "drafts_offered": 7079,
+      "hits": 3903463,
+      "lookups": 7144340,
+      "pp_tok_s": 604.6557425474476,
+      "tg_tok_s": 42.03172295792107,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "mode": 17,
+      "tag": "c17-1"
+    },
+    "c17-2": {
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_ms": 36691.0,
+      "decode_ms": 308520.3,
+      "finish": "length",
+      "drafts_accepted": 5631,
+      "drafts_offered": 7079,
+      "hits": 3903859,
+      "lookups": 7144790,
+      "pp_tok_s": 602.5183287454689,
+      "tg_tok_s": 42.13661143205164,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "mode": 17,
+      "tag": "c17-2"
+    },
+    "p16-2": {
+      "generated": 13000,
+      "prompt_tokens": 22107,
+      "prompt_ms": 36494.8,
+      "decode_ms": 310710.5,
+      "finish": "length",
+      "drafts_accepted": 5631,
+      "drafts_offered": 7079,
+      "hits": 3904443,
+      "lookups": 7145390,
+      "pp_tok_s": 605.757532579984,
+      "tg_tok_s": 41.83959022949015,
+      "output_ids_sha256": "0ed356d9edb2f2a0734a84fda72f227785894adf6dd4b03ae5bce8e6b8572ffd",
+      "mode": 16,
+      "tag": "p16-2"
+    }
+  }
+}

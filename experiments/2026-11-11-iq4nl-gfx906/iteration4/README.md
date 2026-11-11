@@ -1,10 +1,12 @@
 # Iteration 4 - direct P/C: IQ4_NL down reuse on pinned 53e6c6a5
 
-Status: **historical executor micro-filter FAIL; production-relevant case not established**.
-The candidate is bitwise-exact and finite, but the 3-entry bench case is unreachable in the
-production decode window (at most 2 rows at --mtp-max-t 2 / --spec 6). No C17 prefix, no long
-P/C/C/P arms and no deployment were run; production remains running and was not stopped for
-this revision. Long-run budget remains 8/12 used. See provenance/ntc-relevance.md.
+Status: **direct P/C measured: REJECT at the unchanged TG gate**. All four arms
+(P16/C17/C17/P16) reproduced the exact 13,000 known P IDs with full 22,107-token prompt read,
+finish=length and valid timings/placement. PP +0.228% within its spread PASS; TG mean +1.273%
+(C 42.084 vs P 41.555 tok/s), positive in both pairs but below the max within-arm TG spread of
+1.368% (P arms 41.271/41.840) => TG gate FAIL by 0.095 pp. No deployment; original P restored.
+Long-run budget now 12/12 used. The historical executor median rule remains history, not a gate.
+See the final result section and provenance/ntc-relevance.md.
 
 ## What was built
 
@@ -110,21 +112,53 @@ in provenance/ntc-relevance.md):
 - The DONE counts agree: prefix 200 generated, 100 offered, 72 accepted (128 rounds); long
   13,000 generated, 7,079 offered, 5,631 accepted (7,369 rounds); offered < rounds in both,
   consistent with the 1-draft cap.
+- Review-Sol-Global PASS (session ses_e34cce391ffew2X7YS029woT3m) on the bounded check: the
+  steady-decode window is <=2 and cn<=2, and the T3/T4 cases are reachable in prefill windows
+  (verify.cpp:1076 with the prefill window's T), not in decode.
 - The T3 and mixed T8 cells are therefore synthetic for this setting. T2 is the closest
   reachable maximum, but the bench sets every group to 2 entries; production groups are mostly
   1 entry (uniform top-10-of-512 estimate: about 1% two-entry groups). The T2 gain is small and
   not clearly above the T1 noise floor; the T3 gain is above it but is not a production case.
 
-Consequence: the production-relevant micro evidence does not support spending the remaining
-four long slots. This is a workload fact, not a new percentage threshold. A different setting
-(for example --mtp-max-t 3) or a demonstrated router overlap would make the 3-entry or 2-entry
-case relevant; the same C binary eb6cedb3... and the same review cover it without a new patch.
+Consequence: the T3/T4 gain is a prefill signal; the steady decode TG case is T<=2 and its
+uniform-bench gain is small. This is a workload fact, not a new percentage threshold. The final
+P16/C17/C17/P16 comparison is the authoritative measurement and may still reject the version;
+the gates are unchanged. The same C binary eb6cedb3... and the same review cover it without a
+new patch.
 
-## Production disposition (iteration-4 micro run)
+## Final direct P/C result (P16 / C17 / C17 / P16)
 
-- This revision did not stop production: no GPU work was needed. A final read-only check shows
-  the same container/config/binary and healthy service.
-- Production was stopped after the controller idle gate (started 2026-11-11T20:25Z, quiesced
+| arm | mode | pp_tok_s | tg_tok_s | output IDs |
+|---|---|---|---|---|
+| P16-1 | 16 | 598.671 | 41.271 | exact 0ed356d9... |
+| C17-1 | 17 | 604.656 | 42.032 | exact 0ed356d9... |
+| C17-2 | 17 | 602.518 | 42.137 | exact 0ed356d9... |
+| P16-2 | 16 | 605.758 | 41.840 | exact 0ed356d9... |
+
+All four arms: generated 13,000, prompt_tokens/prompt_read 22,107, reused 0, finish=length,
+MTP accepted/offered 5,631/7,079, and identical layer-split placement (CUDA0 0-26, CUDA1 27-47).
+
+Gate arithmetic (frozen before the runs):
+
+- TG: mean P 41.5553, mean C 42.0842, delta mean(C)/mean(P)-1 = +1.2726%; P within-arm spread
+  1.3681%, C spread 0.2492%, max 1.3681%. The gain is positive in both ordered pairs (+0.761
+  and +0.297 tok/s) but is smaller than the max within-arm spread, so the TG gate FAILS by
+  0.095 pp. Both C arms individually exceed both P arms, but the frozen gate uses the mean gain
+  against the control spread; no rerun and no gate relaxation.
+- PP: mean P 602.214, mean C 603.587, delta +0.2280%; spreads 1.1768%/0.3541%; abs delta is
+  within the max spread, so the no-regression gate PASSES.
+- IDs/counts/placement/finite: PASS for all four arms.
+- Overall: FAIL. No deployment; original P restored. The long gain is a combined-version gain;
+  IQ-only attribution remains the direct micro T3 (prefill) and T2 (decode) evidence, not the
+  long comparison.
+
+## Production disposition
+
+- Final P/C run: production stopped after the controller idle gate at 2026-11-11T21:07:27Z
+  (quiesced 21:07:41Z); the prefix and four long arms ran under the host-wide lock; restore
+  passed at 2026-11-11T21:56:18Z with the same container 2d43d18b..., config 55960348... and
+  binary 67877d40... unchanged, health ready (native 262144, vision enabled); no deployment.
+- Earlier iteration-4 micro run: production was stopped after the controller idle gate (started 2026-11-11T20:25Z, quiesced
   20:26:09Z) and restored at 2026-11-11T20:37:30Z: same container
   2d43d18b75c572eeb3fb69f9f173f0b36dd564722c756c78b0b517e9b4c40f31, config 55960348... and
   binary 67877d40... unchanged, health ready (native 262144, vision enabled).
@@ -132,15 +166,16 @@ case relevant; the same C binary eb6cedb3... and the same review cover it withou
   expects the arm cleanup attestation, controller/cleanup_attest.py recorded the direct-run
   cleanup evidence (no lab containers, no bench/docker processes, only the known stopped
   production container uses the image); every restore guard was then re-run live and passed.
-- No candidate binary was deployed; no long slots were consumed (campaign 8/12).
+- No candidate binary was deployed. The earlier micro phase used no long slots; the final P/C run used the remaining four, so the campaign is now 12/12.
 
 ## Limits
 
 - This is a historical-micro-filter FAIL plus a bounded workload finding, not a general IQ4_NL
   conclusion. Reuse is present and bitwise-exact; the 3-entry case is unreachable in the current
   production decode and the reachable 2-entry case is small and mostly not present.
-- The direct P/C gain was not measured because the production-relevant micro precondition was
-  not established; the historical B53 TG -0.7164% FAIL remains recorded and is not reinterpreted.
+- The direct P/C gain was measured and rejected at the TG gate (+1.273% vs 1.368% control
+  spread); it is a combined-version gain, not IQ-only. The historical B53 TG -0.7164% FAIL
+  remains recorded and is not reinterpreted. Long-run budget is now 12/12 used.
 - Push to the existing origin remains blocked by missing write credentials; the local commit
   and bundle are the publication artifacts.
 
@@ -154,4 +189,7 @@ case relevant; the same C binary eb6cedb3... and the same review cover it withou
 - provenance/ - build.json, isa-summary.json, ntc-relevance.md, configure/build exits.
 - evidence/ntc-check.json - production args, code references and the prefix/long DONE counts
   used by the bounded NTC check.
+- evidence/final-comparison.json, prefix-final-comparison.json, stop-final.json,
+  restore-final.json and runs/{p16-1,c17-1,c17-2,p16-2}/ - final gate arithmetic, exact prefix,
+  disposal and per-arm result/IDs.
 

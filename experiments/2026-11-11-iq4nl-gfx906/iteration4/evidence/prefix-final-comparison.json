@@ -1,0 +1,17 @@
+{
+  "p_tokens": 200,
+  "c_tokens": 200,
+  "compared": 200,
+  "first_mismatch_index": null,
+  "mismatch_count": 0,
+  "p_first_mismatch_token": null,
+  "c_first_mismatch_token": null,
+  "exact_prefix_match": true,
+  "known_p_prefix_len": 200,
+  "known_p_first_mismatch_index": null,
+  "p_matches_known_p": true,
+  "p_pp_tok_s": 604.4391705673913,
+  "c_pp_tok_s": 601.8752960778869,
+  "p_tg_tok_s": 48.27885868778062,
+  "c_tg_tok_s": 49.804517269716364
+}
