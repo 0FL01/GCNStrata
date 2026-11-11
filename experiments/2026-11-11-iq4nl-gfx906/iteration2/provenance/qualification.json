@@ -19,7 +19,8 @@
     "B_mean": 537.9998557725726,
     "P_spread": 0.001913561236012444,
     "B_spread": 0.029695755368289372,
-    "rel_diff": 0.11755691693175098,
+    "delta_vs_P": -0.11103070334665277,
+    "abs_delta_vs_P": 0.11103070334665277,
     "gate_spread": 0.029695755368289372
   },
   "tg_tok_s": {
@@ -35,8 +36,15 @@
     "B_mean": 46.14880521655063,
     "P_spread": 0.01476715609735344,
     "B_spread": 0.002958131943050285,
-    "rel_diff": 0.10272917610658565,
+    "delta_vs_P": 0.10829152571457756,
+    "abs_delta_vs_P": 0.10829152571457756,
     "gate_spread": 0.01476715609735344
+  },
+  "formulas": {
+    "between_arm_delta": "meanB/meanP - 1 (P is the qualification baseline)",
+    "qualification_abs_delta": "abs(meanB/meanP - 1)",
+    "within_arm_spread": "abs(X1-X2)/mean(X1,X2)",
+    "candidate_long_gain": "mean(B mode17)/mean(A mode16) - 1 (not used; no candidate long run)"
   },
   "pp_within_spread": false,
   "tg_within_spread": false,

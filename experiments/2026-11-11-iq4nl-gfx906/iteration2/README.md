@@ -83,25 +83,30 @@ positive native timings, cleanup proven.
     B2     530.012    46.217     b29651d6bf434eff
     P2     605.774    41.947     0ed356d9edb2f2a0
 
-Gate evaluation (evidence/qualification.json):
+Gate evaluation (evidence/qualification.json; raw per-arm numbers are in provenance/qualification.json):
+- Formulas: between-arm delta = meanB/meanP - 1 (P is the qualification baseline);
+  qualification abs delta = abs(meanB/meanP - 1); within-arm spread = abs(X1-X2)/mean(X1,X2)
+  unchanged. The candidate long gain formula mean(B)/mean(A) - 1 was not used because no candidate
+  long run exists.
 - exact IDs: FAIL. P is deterministic in both arms; B is deterministic in both arms; P != B.
   12,711 of 13,000 tokens differ, first at index 79: P token 781, B token 279.
-- PP: P mean 605.195, B mean 537.999, relative difference 11.76%; max within-arm spread 2.97%.
-  FAIL.
-- TG: P mean 41.640, B mean 46.149, relative difference 10.27%; max within-arm spread 1.48%.
-  FAIL.
+- PP: P mean 605.195, B mean 537.999, delta = -11.10% (537.999/605.195 - 1); abs delta 11.10%
+  versus max within-arm spread 2.97%. FAIL.
+- TG: P mean 41.640, B mean 46.149, delta = +10.83% (46.149/41.640 - 1); abs delta 10.83%
+  versus max within-arm spread 1.48%. FAIL.
 - placement: same layer split across CUDA0/CUDA1.
 - Overall: FAIL. Per the frozen contract this is a baseline/source-vs-deployed-binary provenance
   blocker, not evidence against the IQ4 mode17 candidate, and candidate GPU work stops. No
   micro matrix, no CTest regression, no direct bench, no candidate ABBA was run. Long-run budget:
-  4 of 8 used, all qualification.
+  4 of 8 used, all qualification. The higher B TG number belongs to a different token stream and
+  is not IQ profit.
 
-The reader fix is not a plausible cause of the token-stream difference: it acts only during the
-metadata-only zero-tensor shard open, changes no tensor bytes or offsets, and the build is
-deterministic across B1/B2. The deployed P and the dirty ab495 source already differ in more than
-the reader (the DONE lines also have different optional fields). The exact prerequisite is a source
-build that reproduces P's token stream; this is outside the authorized reader repair. No gate was
-relaxed and no alternate source tree was substituted.
+The reviewed reader fix acts only during the metadata-only zero-tensor shard open and changes no
+tensor bytes or offsets; that is a scope argument from the reviewed diff, not a causality proof.
+The deployed P and the dirty ab495 source already differ in more than the reader (the DONE lines
+also have different optional fields). The exact prerequisite is a source build that reproduces P's
+token stream; this is outside the authorized reader repair. No gate was relaxed and no alternate
+source tree was substituted.
 
 ## 4. Production disposition
 
@@ -121,9 +126,12 @@ and the SIGKILL/manual-recovery boundary are those reviewed in iteration 1.
 ## 6. Evidence map
 
 - artifacts/reader-compat.patch, combined-task.patch
-- provenance/build.json (configure, targets, hashes), qualification.json (per-arm metrics and gate
-  evaluation), controller.json
-- evidence/gguf_reader_test.stdout/.exit, smoke-B16.json/.stdout/.stderr
+- provenance/build.json (configure, targets, hashes), build-recheck.json (foreground incremental
+  no-op, explicit exit 0, before/after identical hashes), qualification.json (per-arm metrics and
+  gate evaluation), controller.json
+- evidence/gguf_reader_test.stdout/.exit, smoke-B16.json/.stdout/.stderr,
+  build-recheck.before.sha, build-recheck.after.sha, build-recheck.exit,
+  build-recheck.shell-exit, build-recheck.log.txt.txt
 - evidence/ids-comparison.json, stop.json, restore.json, final-status.json, final-container.txt,
   setup.json, preflight.json, cleanup-state.json, selftest.txt
 - controller/analyze_qual.py, smoke.py
