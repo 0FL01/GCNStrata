@@ -116,12 +116,13 @@ in provenance/ntc-relevance.md):
   steady-decode window is <=2 and cn<=2, and the T3/T4 cases are reachable in prefill windows
   (verify.cpp:1076 with the prefill window's T), not in decode.
 - The T3 and mixed T8 cells are therefore synthetic for this setting. T2 is the closest
-  reachable maximum, but the bench sets every group to 2 entries; production groups are mostly
-  1 entry (uniform top-10-of-512 estimate: about 1% two-entry groups). The T2 gain is small and
-  not clearly above the T1 noise floor; the T3 gain is above it but is not a production case.
+  reachable maximum, but the bench sets every group to 2 entries (a uniform model); the actual
+  production group frequency was not measured. The T2 gain is small and not clearly above the
+  T1 noise floor; the T3 gain is above it but is not a production case.
 
-Consequence: the T3/T4 gain is a prefill signal; the steady decode TG case is T<=2 and its
-uniform-bench gain is small. This is a workload fact, not a new percentage threshold. The final
+Consequence: the T3/T4 gain is a prefill signal; the steady decode TG case is T<=2, the
+production group frequency is unmeasured, and the uniform-bench gain is small. This is a
+workload fact, not a new percentage threshold. The final
 P16/C17/C17/P16 comparison is the authoritative measurement and may still reject the version;
 the gates are unchanged. The same C binary eb6cedb3... and the same review cover it without a
 new patch.
@@ -172,7 +173,8 @@ Gate arithmetic (frozen before the runs):
 
 - This is a historical-micro-filter FAIL plus a bounded workload finding, not a general IQ4_NL
   conclusion. Reuse is present and bitwise-exact; the 3-entry case is unreachable in the current
-  production decode and the reachable 2-entry case is small and mostly not present.
+  production decode and the reachable 2-entry case is small; its production frequency was not
+  measured.
 - The direct P/C gain was measured and rejected at the TG gate (+1.273% vs 1.368% control
   spread); it is a combined-version gain, not IQ-only. The historical B53 TG -0.7164% FAIL
   remains recorded and is not reinterpreted. Long-run budget is now 12/12 used.

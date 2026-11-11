@@ -42,10 +42,10 @@ can receive cn = 3 entries in a decode window (the hypothesis "2 drafts + target
    - The T3 cells (51.6 -> 50.8 us, etc.) and mixed T8 cells are synthetic for this
      production setting. They measure a 3-entry group that the decode loop cannot produce.
    - The T2 cells are the closest reachable maximum, but they are uniform (every group has
-     2 entries). Production groups are mostly 1 entry: with top-10 of 512 experts and 2
-     tokens, a uniform estimate gives ~0.2 two-entry groups per layer-window (about 1% of
-     groups, ~2% of entries); the exact router overlap was not measured. The T2 per-group
-     gain therefore applies only to a small part of the real down work.
+     2 entries). The actual number of entries per production group was not measured; with a
+     2-token window NTC=2 is reachable when both tokens select the same expert, but the router
+     overlap distribution was not collected. The T2 per-group gain therefore cannot be scaled
+     to the real workload without that data.
    - The T1 cells fall through the unchanged path and measure the noise floor (~0.58% max).
      The T2 gains (0.23-0.70%) are positive but not clearly above that floor; the T3 gain
      (1.37-1.56%) is above it but is not a production case.
