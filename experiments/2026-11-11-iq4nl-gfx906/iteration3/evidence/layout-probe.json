@@ -1,0 +1,74 @@
+{
+  "purpose": "localize the 7090 vs 7189 byte RemoteExpertOpt::adapt difference and test whether a simple source/build reconciliation to P exists",
+  "method": "CPU-only clang -fdump-record-layouts-complete with the pinned image and the recorded HIP defines/includes; one translation unit compile for adapt size; no GPU devices, no production stop",
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "source_repo": "/home/radneon/strata-rd/src-53e6c6a5",
+  "binary_p": {
+    "path": "/home/radneon/strata/releases/gfx906-bounds-main-53e6c6a5/strata",
+    "sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234",
+    "adapt_bytes": 7090,
+    "layers_present_offset": 552,
+    "layers_present_offset_hex": "0x228"
+  },
+  "binary_control": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111-iter3/build/strata",
+    "sha256": "c8d0e663887af711746541ea0b06ec8cba4f9f47b43626ed07d9a64383a247c0",
+    "adapt_bytes": 7189,
+    "layers_present_offset": 640,
+    "layers_present_offset_hex": "0x280"
+  },
+  "probed_commits": [
+    {
+      "commit": "fb58e0db",
+      "date": "2026-10-08",
+      "adapt_bytes": 7083,
+      "layers_present_offset": 488,
+      "note": "pre-f71c branch state"
+    },
+    {
+      "commit": "ccba2d5f",
+      "date": "2026-10-08",
+      "adapt_bytes": 7090,
+      "layers_present_offset": 536,
+      "note": "adapt size matches P exactly; layout still 16 bytes short"
+    },
+    {
+      "commit": "f71c5307",
+      "date": "2026-10-09",
+      "adapt_bytes": null,
+      "layers_present_offset": 488,
+      "note": "adds note_async_read fence; layout probe only"
+    },
+    {
+      "commit": "268647d2",
+      "date": "2026-10-09",
+      "adapt_bytes": null,
+      "layers_present_offset": 536,
+      "note": "adds read_stream_/read_mu_"
+    },
+    {
+      "commit": "53e6c6a5",
+      "date": "2026-10-26",
+      "adapt_bytes": 7189,
+      "layers_present_offset": 640,
+      "note": "current recovered control"
+    }
+  ],
+  "adapt_source_history": {
+    "file": "src/core/remote_expert_opt.cu",
+    "only_post_intro_change": "f71c5307 Stage buffers: fence a pinned buffer queued copy before the buffer is recycled (#1237)",
+    "change": "inside the swap loop, stores in_blob, passes it to fill_slot, and calls source.note_async_read(in_blob, r.stream_)",
+    "semantics": "prevents recycling a pinned staging buffer before an asynchronous copy completes; a correctness fence, not a performance-only setting",
+    "p_match": "P adapt 7090 matches the pre-fence ccba2d5f compile exactly; the 99-byte growth is consistent with the note_async_read fence, but P exact commit is not established",
+    "not_a_simple_reconciliation": "reverting f71c5307 would remove the #1237 fence; selecting an earlier source state is not a build-setting change and the probed states do not match P layout"
+  },
+  "identity": {
+    "full_sha_equal": false,
+    "text_bytes_p": 7869988,
+    "text_bytes_control": 7870084,
+    "text_delta": 96,
+    "named_functions_equal_except_adapt": true,
+    "conclusion": "no full binary identity; the source build is behaviorally exact on the fixture but not byte-identical; no escalation to use measurements as an identical-P control"
+  },
+  "cost": "CPU-only probes; no GPU, no production stop, no long runs"
+}

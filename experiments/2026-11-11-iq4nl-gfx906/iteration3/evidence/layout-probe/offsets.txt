@@ -1,0 +1,10 @@
+=== fb58e0db 2026-10-08 Stage buffers: pinning is opt-in (STRATA_STAGE_PIN=1); on by default it corrupted IQ3_S decode after a long prompt in the release gate
+=== f71c5307 2026-10-09 Stage buffers: fence a pinned buffer's queued copy before the buffer is recycled (#1237)
+=== 268647d2 2026-10-09 prefill: take expert blobs from a helper's VRAM cache when it holds them
+offset 536
+=== 962beb84 2026-09-28 multi-GPU: the helper spins instead of sleeping, and reads/writes its staging zero-copy
+=== 89bad9a4 2026-10-03 Hot VRAM resize, opt-in: a segmented expert cache, VRAM <reserve>, POST /v1/vram (#533)
+=== 5cc53cdd 2026-10-03 core: optimize remote expert helper decode
+=== 109a209e 2026-09-26 Add optional multi-GPU expert caches and compact transfers
+=== 53e6c6a5 2026-10-26 fix: validate native request budgets before admission and reserve
+offset 640

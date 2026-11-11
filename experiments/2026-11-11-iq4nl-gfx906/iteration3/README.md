@@ -72,6 +72,25 @@ vector used as the layer bound (layers_present_ by source mapping) begins at 0x2
 so the source/build differs in RemoteExperts layout. This is a precise lead, not a proven cause of
 the 0.7% TG offset; no source patch was applied and the historical binary was used as-is.
 
+## Bounded lead check: adapt and layout (no rebuild)
+
+A CPU-only checkpoint (pinned image, no GPU devices, no production stop) localized the
+7,090 vs 7,189 B RemoteExpertOpt::adapt difference and the 0x58 layout shift:
+
+- The only post-introduction change to adapt is f71c5307 (2026-10-09), which adds
+  source.note_async_read(in_blob, r.stream_) inside the swap loop to fence a pinned
+  staging buffer before recycling (#1237). P's 7,090 B matches the pre-fence source state
+  compiled from ccba2d5f exactly; the 53e6c6a5 control's 7,189 B includes the fence. This
+  is the best-supported explanation, not proof of P's exact source commit.
+- The layer-bound vector offset is 0x228 (552) in P and 0x280 (640) in 53e6c6a5. Probed
+  commits give 488 (fb58e0db), 536 (ccba2d5f/268647d2), and 640 (53e6c6a5); none matches
+  P's 552. The remaining 88 bytes are a source/merge state, not a compiler setting.
+- The fence is a correctness fix; reverting it would remove #1237 protection and is not a
+  simple reconciliation. Full binary identity is not achieved: SHA differs, .text is
+  7,869,988 vs 7,870,084 B, and adapt/layout differ. No rebuild, no GPU/long runs, no gate
+  change. Details: provenance/lead-check.md, evidence/layout-probe.json,
+  evidence/adapt-source-diff.txt.
+
 ## Run accounting and production
 
 - Iteration 3 long runs: 4 qualification, 0 candidate. Campaign total: 8 of the allowed 12.

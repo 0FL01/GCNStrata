@@ -1,0 +1,16 @@
+=== 89bad9a4 2026-10-03 Hot VRAM resize, opt-in: a segmented expert cache, VRAM <reserve>, POST /v1/vram (#533)
+=== 31da8f5d 2026-10-02 Opt-in: keep what the expert cache learned across restarts (--expert-profile-save, #477)
+=== 004b15cd 2026-10-02 core: #409 unified-memory free-memory accounting (device_free_bytes), its integrated-GPU sizing part
+=== 68072d30 2026-09-29 D-4: refill the prompt path's lent cache slots with queued copies and one wait
+=== 9e3dbfe7 2026-10-01 Elastic K/V (--kv-grow): the K/V takes VRAM as the context grows, the expert cache holds the rest
+offset 488
+sizeof            | [sizeof=680, dsize=680, align=8,
+=== abe8919c 2026-10-04 expert plan: a helper GPU's experts are not part of the PCIe share
+offset 480
+sizeof            | [sizeof=672, dsize=672, align=8,
+=== ccba2d5f 2026-10-08 core: write reduced helper output directly to mapped host memory
+offset 536
+sizeof            | [sizeof=728, dsize=728, align=8,
+=== f71c5307 2026-10-09 Stage buffers: fence a pinned buffer's queued copy before the buffer is recycled (#1237)
+offset 488
+sizeof            | [sizeof=680, dsize=680, align=8,

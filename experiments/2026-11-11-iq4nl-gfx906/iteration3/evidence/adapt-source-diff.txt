@@ -1,0 +1,17 @@
+Source history of RemoteExpertOpt::adapt (git log -L :adapt:src/core/remote_expert_opt.cu)
+Only one commit after the function's introduction changes it:
+
+f71c5307 2026-10-09 Stage buffers: fence a pinned buffer's queued copy before the buffer is recycled (#1237)
+
+-        for (const auto& s : swaps)
+-            if (!r.cache_.fill_slot(r.cache_.slot_of(s.layer, s.out), source.blob(s.layer, s.in),
++        for (const auto& s : swaps) {
++            const uint8_t* in_blob = source.blob(s.layer, s.in);
++            if (!r.cache_.fill_slot(r.cache_.slot_of(s.layer, s.out), in_blob,
+                                     r.stream_, err, (int64_t) lay.blob_bytes(s.layer))) return false;
++            source.note_async_read(in_blob, r.stream_);   // #1237
++        }
+
+P's adapt is 7,090 B and matches the pre-fence source state compiled from ccba2d5f exactly.
+The 53e6c6a5 control is 7,189 B because it includes this fence. Reverting the fence would
+remove the #1237 protection and is not a simple reconciliation.
