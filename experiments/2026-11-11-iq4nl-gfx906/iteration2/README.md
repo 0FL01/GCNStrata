@@ -131,7 +131,7 @@ and the SIGKILL/manual-recovery boundary are those reviewed in iteration 1.
   gate evaluation), controller.json
 - evidence/gguf_reader_test.stdout/.exit, smoke-B16.json/.stdout/.stderr,
   build-recheck.before.sha, build-recheck.after.sha, build-recheck.exit,
-  build-recheck.shell-exit, build-recheck.log.txt.txt
+  build-recheck.shell-exit, build-recheck.log.txt
 - evidence/ids-comparison.json, stop.json, restore.json, final-status.json, final-container.txt,
   setup.json, preflight.json, cleanup-state.json, selftest.txt
 - controller/analyze_qual.py, smoke.py
