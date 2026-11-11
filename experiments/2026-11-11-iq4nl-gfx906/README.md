@@ -1,9 +1,11 @@
 # IQ4_NL grouped-down reuse experiment (gfx906)
 
-**Current result (iteration 4):** the candidate was rejected at the pre-frozen micro usefulness
-gate. Reuse is present and bitwise-exact, but the median down-phase gain was 0.5988% on GPU0 and
-0.4662% on GPU1, both below the 1.0% threshold, so no prefix or long P/C arms were run and no
-candidate was deployed. Production was restored with unchanged identities. See
+**Current result (iteration 4):** the candidate is bitwise-exact and finite, but its 3-entry
+micro case is unreachable in the current production decode window (at most 2 rows at
+--mtp-max-t 2 / --spec 6); the reachable 2-entry case is small and mostly not present. The
+historical executor micro-filter (median T2/T3/T4 >= 1.0%) FAILs and is retained as history; it
+is not a user-approved gate. No prefix or long P/C arms were run and no candidate was deployed;
+production remains running with unchanged identities. See
 [iteration4/README.md](iteration4/README.md), [iteration3/README.md](iteration3/README.md) and
 [iteration2/README.md](iteration2/README.md); the sections below describe the historical
 iterations 1-3 outcomes, including the retained B53 TG -0.7164% FAIL.

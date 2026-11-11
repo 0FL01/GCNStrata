@@ -1,9 +1,10 @@
 # Iteration 4 - direct P/C: IQ4_NL down reuse on pinned 53e6c6a5
 
-Status: **REJECT at the frozen micro usefulness gate**. The candidate is bitwise-exact and
-finite, but its measured down-phase gain is below the pre-frozen threshold on both GPUs.
-No C17 prefix, no long P/C/C/P arms and no deployment were run; production was restored.
-Long-run budget remains 8/12 used.
+Status: **historical executor micro-filter FAIL; production-relevant case not established**.
+The candidate is bitwise-exact and finite, but the 3-entry bench case is unreachable in the
+production decode window (at most 2 rows at --mtp-max-t 2 / --spec 6). No C17 prefix, no long
+P/C/C/P arms and no deployment were run; production remains running and was not stopped for
+this revision. Long-run budget remains 8/12 used. See provenance/ntc-relevance.md.
 
 ## What was built
 
@@ -32,11 +33,14 @@ Long-run budget remains 8/12 used.
   s_waitcnt 143). The reuse body is 1546 vs 1558 asm lines. Static counts do not show a
   reduction; timing decided the question below.
 
-## Frozen micro rule
+## Historical executor micro rule (not a user-approved gate)
 
-All cells must be finite and bitwise equal; proceed only if the median down-phase speedup over
-T2/T3/T4 cells on both GPUs is >= 1.0% and exceeds the largest absolute T1 (singleton,
-unpatched) down-phase delta. The rule was fixed before any micro run.
+This numeric rule was introduced by the executor before the iteration-4 micro runs. It is not
+present in the user-approved direct P/C method (section 1c), in R3, or in the question approval,
+which contain no numeric median minimum and no equal weighting of T2/T3/T4. Its FAIL is retained
+as history; it is not the authoritative acceptance gate. The rule was: all cells finite and
+bitwise equal; proceed only if the median down-phase speedup over T2/T3/T4 cells on both GPUs is
+>= 1.0% and exceeds the largest absolute T1 (singleton) down-phase delta.
 
 Commands (per GPU sequentially, under the host-wide GPU lock; native_expert_bench <shard2> L 8 T
 16 17 200, seed 17; shard2 = UD-Q2_K_XL shard 2):
@@ -87,11 +91,39 @@ Mixed T8 down-phase speedups:
 
 All 24 T1-T4 cells and 6 mixed cells were bitwise equal and finite with bench exit 0; both
 CTests passed. GPU1 median is also below its own T1 singleton delta, so that residual is
-consistent with measurement noise rather than a usable reuse gain. The frozen rule fails on
-both GPUs, so the candidate is rejected without a prefix or long comparison.
+consistent with measurement noise rather than a usable reuse gain. The historical filter FAILs
+as recorded on both GPUs; that alone is not the authoritative decision. The bounded runtime
+check below determines whether the measured case is production-relevant.
 
-## Production disposition
+## Bounded runtime relevance check
 
+Read-only check against the actual 53e6c6a5 runtime and the existing DONE counts (full details
+in provenance/ntc-relevance.md):
+
+- At --spec 6 and --mtp-max-t 2, S_mtp = min(2, 6) = 2 and mtp.set_max_drafts(S_mtp - 1) = 1
+  (generate.cpp:11289-11291, mtp.hpp:56). Both serve loops start at T = S_mtp and can only
+  reduce it (generate.cpp:14623-14628, 15161-15165); the prompt-merge first window is disabled
+  for max_new=13000 and --pipeline-windows 2; suffix and lookup-chain extensions are off.
+- The down kernel's cn is min(LDS_NT=4, group entries), and group entries are the tokens of
+  that window (iq_kernels.cu:3903, 4017-4018, 4069-4073). With at most 2 rows, cn is at most 2:
+  the 3-entry case is unreachable in steady decode.
+- The DONE counts agree: prefix 200 generated, 100 offered, 72 accepted (128 rounds); long
+  13,000 generated, 7,079 offered, 5,631 accepted (7,369 rounds); offered < rounds in both,
+  consistent with the 1-draft cap.
+- The T3 and mixed T8 cells are therefore synthetic for this setting. T2 is the closest
+  reachable maximum, but the bench sets every group to 2 entries; production groups are mostly
+  1 entry (uniform top-10-of-512 estimate: about 1% two-entry groups). The T2 gain is small and
+  not clearly above the T1 noise floor; the T3 gain is above it but is not a production case.
+
+Consequence: the production-relevant micro evidence does not support spending the remaining
+four long slots. This is a workload fact, not a new percentage threshold. A different setting
+(for example --mtp-max-t 3) or a demonstrated router overlap would make the 3-entry or 2-entry
+case relevant; the same C binary eb6cedb3... and the same review cover it without a new patch.
+
+## Production disposition (iteration-4 micro run)
+
+- This revision did not stop production: no GPU work was needed. A final read-only check shows
+  the same container/config/binary and healthy service.
 - Production was stopped after the controller idle gate (started 2026-11-11T20:25Z, quiesced
   20:26:09Z) and restored at 2026-11-11T20:37:30Z: same container
   2d43d18b75c572eeb3fb69f9f173f0b36dd564722c756c78b0b517e9b4c40f31, config 55960348... and
@@ -104,11 +136,11 @@ both GPUs, so the candidate is rejected without a prefix or long comparison.
 
 ## Limits
 
-- This is a negative micro result for this exact workload/card/pin, not a general IQ4_NL
-  conclusion. Reuse is present and bitwise-exact, but the measured down-phase effect is below
-  the pre-frozen 1.0% usefulness threshold.
-- The direct P/C gain was not measured because the micro precondition failed; the historical
-  B53 TG -0.7164% FAIL remains recorded and is not reinterpreted.
+- This is a historical-micro-filter FAIL plus a bounded workload finding, not a general IQ4_NL
+  conclusion. Reuse is present and bitwise-exact; the 3-entry case is unreachable in the current
+  production decode and the reachable 2-entry case is small and mostly not present.
+- The direct P/C gain was not measured because the production-relevant micro precondition was
+  not established; the historical B53 TG -0.7164% FAIL remains recorded and is not reinterpreted.
 - Push to the existing origin remains blocked by missing write credentials; the local commit
   and bundle are the publication artifacts.
 
@@ -119,5 +151,7 @@ both GPUs, so the candidate is rejected without a prefix or long comparison.
   setup.json.
 - evidence/ - stop/restore JSON, micro-decision.json (parsed cells), micro-all.log and every
   per-cell bench/CTest output, binary hashes before/after.
-- provenance/ - build.json, isa-summary.json, configure/build exits.
+- provenance/ - build.json, isa-summary.json, ntc-relevance.md, configure/build exits.
+- evidence/ntc-check.json - production args, code references and the prefix/long DONE counts
+  used by the bounded NTC check.
 
