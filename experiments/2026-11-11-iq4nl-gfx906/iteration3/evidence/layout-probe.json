@@ -23,28 +23,28 @@
       "date": "2026-10-08",
       "adapt_bytes": 7083,
       "layers_present_offset": 488,
-      "note": "pre-f71c branch state"
+      "note": "pre-fence state; adapt 7083"
     },
     {
       "commit": "ccba2d5f",
       "date": "2026-10-08",
       "adapt_bytes": 7090,
       "layers_present_offset": 536,
-      "note": "adapt size matches P exactly; layout still 16 bytes short"
+      "note": "post-fence descendant (includes f71c5307); adapt 7090 matches P; layout 16 B short of P"
     },
     {
       "commit": "f71c5307",
       "date": "2026-10-09",
       "adapt_bytes": null,
       "layers_present_offset": 488,
-      "note": "adds note_async_read fence; layout probe only"
+      "note": "adds note_async_read fence; post-fence, layout 488"
     },
     {
       "commit": "268647d2",
       "date": "2026-10-09",
       "adapt_bytes": null,
       "layers_present_offset": 536,
-      "note": "adds read_stream_/read_mu_"
+      "note": "post-fence; layout 536"
     },
     {
       "commit": "53e6c6a5",
@@ -59,8 +59,10 @@
     "only_post_intro_change": "f71c5307 Stage buffers: fence a pinned buffer queued copy before the buffer is recycled (#1237)",
     "change": "inside the swap loop, stores in_blob, passes it to fill_slot, and calls source.note_async_read(in_blob, r.stream_)",
     "semantics": "prevents recycling a pinned staging buffer before an asynchronous copy completes; a correctness fence, not a performance-only setting",
-    "p_match": "P adapt 7090 matches the pre-fence ccba2d5f compile exactly; the 99-byte growth is consistent with the note_async_read fence, but P exact commit is not established",
-    "not_a_simple_reconciliation": "reverting f71c5307 would remove the #1237 fence; selecting an earlier source state is not a build-setting change and the probed states do not match P layout"
+    "p_match": "P adapt 7090 matches the post-fence ccba2d5f compile; P exact commit is not established",
+    "not_a_simple_reconciliation": "the 99-byte ccba2d5f-to-53e6c6a5 growth is layout-induced with identical adapt source, not the #1237 fence; the remaining 88-byte layout gap is a source/merge state",
+    "source_identical_ccba2d5f_53e6c6a5": true,
+    "source_hash": "31bc39476c8267f8931ad5384b0e475647918f2eebe369b6833249ee824d827e"
   },
   "identity": {
     "full_sha_equal": false,

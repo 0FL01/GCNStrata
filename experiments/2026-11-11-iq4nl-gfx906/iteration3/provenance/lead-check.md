@@ -8,22 +8,29 @@ Method: CPU-only record-layout dump and one-TU compile with the pinned image and
 recorded HIP defines/includes. No GPU devices, no production stop, no long runs.
 
 Findings:
-- The only source change to adapt after its introduction is f71c5307 (2026-10-09), which
-  stores in_blob and calls source.note_async_read(in_blob, r.stream_) to fence a pinned
-  staging buffer before recycling (#1237). The 53e6c6a5 control includes it; P does not.
-- P's adapt is 7,090 B, and ccba2d5f's pre-fence source compiles to exactly 7,090 B. This is
-  consistent with the fence accounting for the 99-byte growth, but P's exact source commit
-  is not established; the fence is the best-supported explanation, not proof of byte
-  identity. It is a correctness fix, not a build flag, and reverting it is not an
-  acceptable reconciliation.
-- The layout offset of the vector used as the layer bound is 0x228 (552) in P and 0x280
-  (640) in 53e6c6a5, an 88-byte source-state difference. Probed commits give 488
-  (fb58e0db), 536 (ccba2d5f/268647d2), and 640 (53e6c6a5); none matches P's 552. Some of
-  the difference is a merge/branch state, not a compiler setting.
+- The adapt source is identical at ccba2d5f and 53e6c6a5 (sha256 31bc3947... for the
+  extracted function). The only post-introduction change is f71c5307, which adds
+  source.note_async_read(in_blob, r.stream_) to fence a pinned staging buffer (#1237).
+  f71c5307 is an ancestor of ccba2d5f, so ccba2d5f is a post-fence state, not pre-fence.
+- Pre-fence fb58e0db compiles adapt to 7,083 B; post-fence ccba2d5f compiles it to 7,090 B;
+  53e6c6a5 compiles it to 7,189 B. The 99-byte growth from ccba2d5f to 53e6c6a5 cannot be
+  the fence: the adapt source text is identical, and the layout of the surrounding
+  RemoteExperts/ExpertCache changed (layer-bound vector at 0x218/536 in ccba2d5f vs
+  0x280/640 in 53e6c6a5). The size delta is a layout/codegen effect, not a source change
+  inside adapt. The small fb58-to-ccba2d5f difference includes 628 commits between them
+  and is not a controlled measurement of the fence alone.
+- P's adapt is 7,090 B, which matches the post-fence ccba2d5f compile; this is consistent
+  with P being a post-fence state and does not establish that P lacks the fence. P's exact
+  source commit is not identified.
+- P's layer-bound vector offset is 0x228 (552). Probed commits give 480 (abe8919c), 488
+  (fb58e0db/f71c5307), 536 (ccba2d5f/268647d2), and 640 (53e6c6a5); none matches 552.
+  P is 16 bytes above ccba2d5f and 88 bytes below 53e6c6a5. This is a source/merge state,
+  not a compiler flag.
 - Full binary identity is not achieved: SHA differs (67877d40... vs c8d0e663...), .text is
   7,869,988 vs 7,870,084 B (96 B), and adapt/layout differ. The source build remains
   behaviorally exact on the fixture, not byte-identical.
 
-Conclusion: the lead is localized and explained, but it does not yield a simple
-reconciliation or a source-built artifact identical to P. No rebuild is justified, no GPU
-or long runs were spent, and no gate is relaxed.
+Conclusion: the 99-byte adapt growth is layout-induced, not the #1237 fence. The remaining
+88-byte layout gap and P's 16-byte offset are a source/merge state; no simple
+reconciliation or source-built artifact identical to P is demonstrated. No rebuild is
+justified, no GPU or long runs were spent, and no gate is relaxed.

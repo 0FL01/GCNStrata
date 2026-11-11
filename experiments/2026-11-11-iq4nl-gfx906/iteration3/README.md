@@ -79,12 +79,16 @@ A CPU-only checkpoint (pinned image, no GPU devices, no production stop) localiz
 
 - The only post-introduction change to adapt is f71c5307 (2026-10-09), which adds
   source.note_async_read(in_blob, r.stream_) inside the swap loop to fence a pinned
-  staging buffer before recycling (#1237). P's 7,090 B matches the pre-fence source state
-  compiled from ccba2d5f exactly; the 53e6c6a5 control's 7,189 B includes the fence. This
-  is the best-supported explanation, not proof of P's exact source commit.
+  staging buffer before recycling (#1237). f71c5307 is an ancestor of ccba2d5f, so
+  ccba2d5f is post-fence. Pre-fence fb58e0db compiles adapt to 7,083 B, post-fence
+  ccba2d5f to 7,090 B, and 53e6c6a5 to 7,189 B. The adapt source text is identical at
+  ccba2d5f and 53e6c6a5 (sha256 31bc3947...), so the 99-byte growth follows the changed
+  RemoteExperts/ExpertCache layout, not the fence. P's 7,090 B matches the post-fence
+  ccba2d5f compile; P's exact source commit is not established.
 - The layer-bound vector offset is 0x228 (552) in P and 0x280 (640) in 53e6c6a5. Probed
-  commits give 488 (fb58e0db), 536 (ccba2d5f/268647d2), and 640 (53e6c6a5); none matches
-  P's 552. The remaining 88 bytes are a source/merge state, not a compiler setting.
+  commits give 480 (abe8919c), 488 (fb58e0db/f71c5307), 536 (ccba2d5f/268647d2), and 640
+  (53e6c6a5); none matches P's 552. The remaining 88 bytes are a source/merge state, not a
+  compiler setting.
 - The fence is a correctness fix; reverting it would remove #1237 protection and is not a
   simple reconciliation. Full binary identity is not achieved: SHA differs, .text is
   7,869,988 vs 7,870,084 B, and adapt/layout differ. No rebuild, no GPU/long runs, no gate

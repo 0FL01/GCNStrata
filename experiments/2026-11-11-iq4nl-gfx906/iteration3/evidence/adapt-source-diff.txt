@@ -12,6 +12,10 @@ f71c5307 2026-10-09 Stage buffers: fence a pinned buffer's queued copy before th
 +            source.note_async_read(in_blob, r.stream_);   // #1237
 +        }
 
-P's adapt is 7,090 B and matches the pre-fence source state compiled from ccba2d5f exactly.
-The 53e6c6a5 control is 7,189 B because it includes this fence. Reverting the fence would
-remove the #1237 protection and is not a simple reconciliation.
+Topology: f71c5307 is an ancestor of ccba2d5f (628 commits apart), and the adapt source
+extracted from ccba2d5f and 53e6c6a5 has the same sha256 31bc3947...
+Objects: fb58e0db (pre-fence) adapt 7,083 B; ccba2d5f (post-fence) 7,090 B;
+53e6c6a5 7,189 B. The 99-byte ccba2d5f-to-53e6c6a5 growth is therefore not the fence; it
+follows the changed RemoteExperts/ExpertCache layout with identical adapt source.
+P's 7,090 B matches the post-fence ccba2d5f compile; P's exact source commit is not
+established. No simple reconciliation is demonstrated.
