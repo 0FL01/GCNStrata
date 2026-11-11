@@ -23,7 +23,7 @@
       "date": "2026-10-08",
       "adapt_bytes": 7083,
       "layers_present_offset": 488,
-      "note": "pre-fence state; adapt 7083"
+      "note": "pre-fence state; adapt 7083; layout 488 inherited from the f71c5307 probe (fb58 layout dump lacked the RemoteExperts record; f71c changes no struct layout)"
     },
     {
       "commit": "ccba2d5f",
