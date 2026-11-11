@@ -1,0 +1,67 @@
+{
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "source_root": "/home/radneon/strata-rd/iq4nl-20261111/src",
+  "source_head": "ab495ec341ec4848cd08aee8a655bf73274de14f",
+  "foreign_tracked_patch_sha256": "1c1628f405c04f586c9c0e3747f4b3eec6b55d4f36c2687f2ee29826e15f7df7",
+  "task_patch_sha256": "08333472de281b86608adf50cb525a66b8678159122d6feaff28c53980ea566a",
+  "vendor": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111/src/third_party/llama.cpp",
+    "head": "3cf03257f219afbe7334045ff7c6a06ac68c627d",
+    "clean": true
+  },
+  "configure": [
+    "cmake",
+    "-S",
+    "/work/source",
+    "-B",
+    "/work/build",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DSTRATA_HIP_GFX906=ON",
+    "-DCMAKE_HIP_ARCHITECTURES=gfx906",
+    "-DSTRATA_ENABLE_HIP=OFF",
+    "-DSTRATA_BUILD_TESTS=ON",
+    "-DSTRATA_GGML_DIR=/work/source/third_party/llama.cpp",
+    "-DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang",
+    "-DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++",
+    "-DCMAKE_HIP_COMPILER=/opt/rocm/lib/llvm/bin/clang++"
+  ],
+  "build_targets": [
+    "strata",
+    "native_expert_bench",
+    "native_grouped_parity"
+  ],
+  "build_jobs": 2,
+  "strata": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111/build/strata",
+    "sha256": "734c74ce51f8ec4e589a2fa41c0dbf8f69fa7a442166b7de8302dd93e85e523a",
+    "bytes": 22942984
+  },
+  "native_expert_bench": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111/build/native_expert_bench",
+    "sha256": "ae1ee572174fab55d104097003c7d49090509904557689483355cc9f43d26609",
+    "bytes": 4746848
+  },
+  "native_grouped_parity": {
+    "path": "/home/radneon/strata-rd/iq4nl-20261111/build/native_grouped_parity",
+    "sha256": "06f9a5feb96c95519221a0fa6ea076baa973a4af0ca774995878b9968667749f",
+    "bytes": 2135232
+  },
+  "logs": {
+    "configure.log": {
+      "sha256": "bb9f852561261ff6eaaf2be6e26a4ca8a6d3686bb3b713a2cf62f8c06f8b303a",
+      "bytes": 3822
+    },
+    "build.log": {
+      "sha256": "f8f3219e85015e25dd3c915300e53362a9aefe9d59d7495b0e6a81fe06347148",
+      "bytes": 1163824
+    }
+  },
+  "compiler_banner": [
+    "-- The CXX compiler identification is Clang 23.0.0",
+    "-- Detecting CXX compiler ABI info",
+    "-- Detecting CXX compiler ABI info - done",
+    "-- Check for working CXX compiler: /opt/rocm/llvm/bin/clang++ - skipped"
+  ],
+  "build_wall_seconds_approx": 386,
+  "notes": "Snapshot S = git archive HEAD + foreign tracked patch (hash above) + four untracked build inputs; nested llama.cpp cloned and detached at the pinned commit with clean status. Build ran in the pinned image, network none, out-of-source; no local or gateway build."
+}

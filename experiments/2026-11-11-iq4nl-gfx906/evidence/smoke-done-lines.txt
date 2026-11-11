@@ -1,0 +1,7 @@
+# Transcribed from the executor session. The smoke stdout files were not retained;
+# the surrounding stderr and the failing-B stderr are in this directory.
+# P (deployed binary 67877d40...), mode16, first 64 fixture ids, GEN 8:
+DONE 8 64 813.8 247.5 length 3 5 0 4460 6660 0 0 0.0 64 0 chunk=0 experts_streamed=0
+# Historical source-53e6 build, same request:
+DONE 8 64 1949.3 251.5 length 3 5 0 4452 6640 0 0 0.0 64 0 chunk=0 experts_streamed=0
+# Both exited 0; B (this build) never reached READY.

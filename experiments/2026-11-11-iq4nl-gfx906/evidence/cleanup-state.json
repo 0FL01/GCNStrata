@@ -1,0 +1,15 @@
+{
+  "utc": "2026-11-11T12:49:44Z",
+  "last": {
+    "name": "strata-lab-iq4nl-smoke-s53",
+    "child_exited": true,
+    "removed": true,
+    "query_ok": true,
+    "absent": true,
+    "remaining": "",
+    "cleanup_ok": true
+  },
+  "lab_query_ok": true,
+  "lab_remaining": [],
+  "source": "last 8-token diagnostic arm; cleanup printed by labctl.cleanup_container; live query repeated at restore"
+}

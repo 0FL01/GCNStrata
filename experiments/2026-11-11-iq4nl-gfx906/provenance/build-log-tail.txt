@@ -1,0 +1,40 @@
+      |                  ^
+/work/source/src/kernels/native_grouped_parity.cpp:148:69: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  148 |         cudaFree(ptr); cudaFree(start); cudaFree(n); cudaFree(dst); cudaFree(tok);
+      |                                                                     ^~~~~~~~~~~~~
+/work/source/include/strata/platform/hip_compat/strata_hip.h:103:18: note: expanded from macro 'cudaFree'
+  103 | #define cudaFree hipFree
+      |                  ^
+/work/source/src/kernels/native_grouped_parity.cpp:269:29: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  269 |         for (auto* p : ptr) cudaFree(p);
+      |                             ^~~~~~~~~~~
+/work/source/include/strata/platform/hip_compat/strata_hip.h:103:18: note: expanded from macro 'cudaFree'
+  103 | #define cudaFree hipFree
+      |                  ^
+/work/source/src/kernels/native_grouped_parity.cpp:270:9: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  270 |         cudaFree(arena);
+      |         ^~~~~~~~~~~~~~~
+/work/source/include/strata/platform/hip_compat/strata_hip.h:103:18: note: expanded from macro 'cudaFree'
+  103 | #define cudaFree hipFree
+      |                  ^
+/work/source/src/kernels/native_grouped_parity.cpp:342:5: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  342 |     cudaEventDestroy(e0);
+      |     ^~~~~~~~~~~~~~~~~~~~
+/work/source/include/strata/platform/hip_compat/strata_hip.h:140:26: note: expanded from macro 'cudaEventDestroy'
+  140 | #define cudaEventDestroy hipEventDestroy
+      |                          ^
+/work/source/src/kernels/native_grouped_parity.cpp:343:5: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  343 |     cudaEventDestroy(e1);
+      |     ^~~~~~~~~~~~~~~~~~~~
+/work/source/include/strata/platform/hip_compat/strata_hip.h:140:26: note: expanded from macro 'cudaEventDestroy'
+  140 | #define cudaEventDestroy hipEventDestroy
+      |                          ^
+/work/source/src/kernels/native_grouped_parity.cpp:364:5: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  364 |     cudaStreamDestroy(s);
+      |     ^~~~~~~~~~~~~~~~~~~~
+/work/source/include/strata/platform/hip_compat/strata_hip.h:130:27: note: expanded from macro 'cudaStreamDestroy'
+  130 | #define cudaStreamDestroy hipStreamDestroy
+      |                           ^
+15 warnings generated.
+[100%] Linking HIP executable native_grouped_parity
+[100%] Built target native_grouped_parity

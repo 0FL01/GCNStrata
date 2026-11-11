@@ -1,0 +1,14 @@
+{
+  "script": "labctl.py",
+  "executed_for_stop_and_restore_sha256": "ff48b73bc443835ac4ab410a2e75a4f14fb3570991adc6d3f57b729a4a2f6e59",
+  "delivered_sha256": "fd85a7e8c36f64bffa3798f63ae7aa04ca7169c03fbc386718179833b32e9cc8",
+  "delta_between_them": "CPU-only selftest isolates hooks per case and asserts each failure reason; cmd_restore moves setup/cleanup-state/inspect/key reads inside the marker-writing try. No change to stop/arm/restore guard semantics.",
+  "selftest": "5/5 passed: cleanup success, cleanup query failure, config/binary mismatch, daemon query failure, unconfirmed docker child exit",
+  "real_commands": [
+    "LABCTL_ROOT=$L python3 controller/labctl.py preflight",
+    "LABCTL_ROOT=$L python3 controller/labctl.py stop",
+    "LABCTL_ROOT=$L python3 controller/labctl.py restore",
+    "LABCTL_ROOT=$L python3 controller/labctl.py selftest"
+  ],
+  "boundary": "SIGKILL/host/Docker crash needs manual recovery; the maintenance window is not an atomic lock on arbitrary external runtime-asset writers."
+}

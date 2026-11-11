@@ -1,0 +1,63 @@
+{
+  "source": "src/kernels/cuda/iq_kernels.cu",
+  "toolchain_image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "command": "clang++ <build flags> -Rpass-analysis=kernel-resource-usage --save-temps=obj -x hip -c iq_kernels.cu",
+  "symbols": {
+    "mode16_no_reuse": "_ZN6strata7kernels22native_down_lds_kernelILi20ELb0ELb0EEEvPKyPKiS5_S5_PK10block_q8_1NS0_18NativeExpertLayoutEPf",
+    "mode17_reuse": "_ZN6strata7kernels22native_down_lds_kernelILi20ELb0ELb1EEEvPKyPKiS5_S5_PK10block_q8_1NS0_18NativeExpertLayoutEPf"
+  },
+  "resource_usage": {
+    "mode16_no_reuse": {
+      "SGPR": 54,
+      "VGPR": 60,
+      "SGPR_spill": 0,
+      "VGPR_spill": 0,
+      "scratch_bytes_per_lane": 0,
+      "occupancy_waves_per_simd": 4,
+      "LDS_bytes_per_block": 0
+    },
+    "mode17_reuse": {
+      "SGPR": 54,
+      "VGPR": 60,
+      "SGPR_spill": 0,
+      "VGPR_spill": 0,
+      "scratch_bytes_per_lane": 0,
+      "occupancy_waves_per_simd": 4,
+      "LDS_bytes_per_block": 0
+    }
+  },
+  "instruction_mix": {
+    "mode16_no_reuse": {
+      "v_dot4_i32_i8": 80,
+      "flat_load_dwordx2": 8,
+      "flat_load_ushort": 8,
+      "ds_bpermute_b32": 100,
+      "ds_read2_b32": 20,
+      "ds_read_b32": 10,
+      "ds_write_b32": 1,
+      "global_load_dword": 11,
+      "s_waitcnt": 143
+    },
+    "mode17_reuse": {
+      "v_dot4_i32_i8": 80,
+      "flat_load_dwordx2": 8,
+      "flat_load_ushort": 8,
+      "ds_bpermute_b32": 100,
+      "ds_read2_b32": 20,
+      "ds_read_b32": 10,
+      "ds_write_b32": 1,
+      "global_load_dword": 11,
+      "s_waitcnt": 143
+    }
+  },
+  "normalized_body_lines": {
+    "mode16_no_reuse": 1414,
+    "mode17_reuse": 1402
+  },
+  "finding": "The compiler already hoists the two Split<20> weight loads out of the per-token loop: the reuse source variant has the same weight-load, LDS, dp4a and waitcnt counts as the default variant. Only scheduling/register naming differs (12 fewer normalized assembly lines). Source-level reuse is therefore not evidence of reduced compiled work; micro/long timing, which was not entered because qualification failed, would be expected to show noise at best.",
+  "artifacts": {
+    "isa_dir": "/home/radneon/strata-rd/iq4nl-20261111/isa",
+    "isa_file": "/home/radneon/strata-rd/iq4nl-20261111/isa/iq_kernels-hip-amdgcn-amd-amdhsa-gfx906.s",
+    "resource_log": "/home/radneon/strata-rd/iq4nl-20261111/isa/resource.txt"
+  }
+}

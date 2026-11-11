@@ -1,0 +1,222 @@
+{
+  "prepared_utc": "2026-11-11T12:36:16Z",
+  "setup": {
+    "prepared_utc": "2026-11-11T12:36:16Z",
+    "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+    "production_container_id": "2d43d18b75c572eeb3fb69f9f173f0b36dd564722c756c78b0b517e9b4c40f31",
+    "config_path": "/home/radneon/strata/configs/unsloth-q2-k-xl-20261111.json",
+    "config_sha256": "55960348257ace6ad9b574482430f90e6968313fe22f7f343599d017b0bdb39e",
+    "binary_path": "/home/radneon/strata/releases/gfx906-bounds-main-53e6c6a5/strata",
+    "binary_sha256": "67877d40ee363a4f33e7d9cd35da73e1d7c6ac284f5c9ee26870315552a52234",
+    "mounts": [
+      {
+        "Source": "/home/radneon/models-nvme/shared-engram",
+        "Destination": "/home/radneon/models-nvme/shared-engram",
+        "RW": false
+      },
+      {
+        "Source": "/home/radneon/strata",
+        "Destination": "/src",
+        "RW": true
+      },
+      {
+        "Source": "/home/radneon/strata/releases/gfx906-bounds-main-53e6c6a5/strata",
+        "Destination": "/qualified-strata",
+        "RW": false
+      },
+      {
+        "Source": "/home/radneon/models-nvme",
+        "Destination": "/models",
+        "RW": false
+      },
+      {
+        "Source": "/home/radneon/models",
+        "Destination": "/sata",
+        "RW": false
+      }
+    ],
+    "host_config": {
+      "IpcMode": "host",
+      "Runtime": "runc",
+      "ShmSize": 67108864,
+      "User": null,
+      "GroupAdd": [
+        "video"
+      ],
+      "Ulimits": [
+        {
+          "Name": "memlock",
+          "Hard": -1,
+          "Soft": -1
+        }
+      ],
+      "SecurityOpt": [
+        "label=disable"
+      ],
+      "Devices": [
+        {
+          "PathOnHost": "/dev/kfd",
+          "PathInContainer": "/dev/kfd",
+          "CgroupPermissions": "rwm"
+        },
+        {
+          "PathOnHost": "/dev/dri",
+          "PathInContainer": "/dev/dri",
+          "CgroupPermissions": "rwm"
+        }
+      ]
+    },
+    "args": [
+      "--pack",
+      "/models/qwen38-flash-next-ud-q2_k_xl/pack",
+      "--native",
+      "/models/qwen38-flash-next-ud-q2_k_xl/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00004.gguf",
+      "--ple-gguf",
+      "/sata/shefowl-qwen38-hybrid/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_XXS-Q2_0-00002-of-00002.gguf",
+      "--expert-profile",
+      "/src/data/expert-profile.bin",
+      "--expert-cache",
+      "9900",
+      "--prefill",
+      "4096",
+      "--spec",
+      "6",
+      "--spec-min-p",
+      "0.5",
+      "--mtp",
+      "/src/runtime/mtp",
+      "--max-context",
+      "262144",
+      "--kv",
+      "int8",
+      "--kv-resident",
+      "32768",
+      "--vram-reserve-mib",
+      "909",
+      "--pcie-frac",
+      "0",
+      "--ple-io",
+      "ram",
+      "--conversation-cache-mib",
+      "16384",
+      "--conversation-cache-slots",
+      "8",
+      "--conversation-cache-min-free-mib",
+      "8192",
+      "--mtp-window",
+      "16384",
+      "--vram-reserve-later-mib",
+      "1138",
+      "--adapt-every",
+      "0",
+      "--layer-split",
+      "27",
+      "--prompt-cache",
+      "32",
+      "--prompt-cache-every",
+      "16384",
+      "--mtp-max-t",
+      "2",
+      "--suffix-draft",
+      "0",
+      "--vision",
+      "--pipeline-windows",
+      "2",
+      "--no-coupled-draft",
+      "--mtp-draft-vocab",
+      "/src/data/draft_vocab_cyrillic.bin",
+      "--native-dense-gguf",
+      "/models/qwen38-flash-next-ud-q2_k_xl/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00004.gguf",
+      "--native-dense-gguf",
+      "/models/qwen38-flash-next-ud-q2_k_xl/Qwen3.8-Flash-Next-UD-Q2_K_XL-00002-of-00004.gguf",
+      "--native-dense-gguf",
+      "/models/qwen38-flash-next-ud-q2_k_xl/Qwen3.8-Flash-Next-UD-Q2_K_XL-00003-of-00004.gguf",
+      "--native-dense-gguf",
+      "/models/qwen38-flash-next-ud-q2_k_xl/Qwen3.8-Flash-Next-UD-Q2_K_XL-00004-of-00004.gguf"
+    ],
+    "env_names": [
+      "AMDGPU_TARGETS",
+      "DO_NOT_TRACK",
+      "HF_HUB_DISABLE_TELEMETRY",
+      "HIP_VISIBLE_DEVICES",
+      "PATH",
+      "PYTHONDONTWRITEBYTECODE",
+      "ROCM_BUILD",
+      "ROCM_PATH",
+      "STRATA_API_KEY",
+      "STRATA_API_ONLY",
+      "STRATA_ARENA_MMAP",
+      "STRATA_DISABLE_TELEMETRY",
+      "STRATA_EXP_MODE",
+      "STRATA_GDN_CONVL2",
+      "STRATA_GDN_HEAD",
+      "STRATA_GDN_NOY",
+      "STRATA_GDN_PP",
+      "STRATA_GFX906_TOPK_REG",
+      "STRATA_GR_UP_EXACT",
+      "STRATA_HIP_SWIGLU_FUSED",
+      "STRATA_HTTP_AUX_CPUS",
+      "STRATA_MMVF_ROWS",
+      "STRATA_MMVF_RPB",
+      "STRATA_Q2_AVX2_SPREAD",
+      "STRATA_STAGE_TRIM",
+      "STRATA_TSUM"
+    ],
+    "fixture": {
+      "path": "/home/radneon/strata/deploy/unsloth-q2-k-xl-20261111/prompt-65536.ids.json",
+      "sha256": "63ce3d4042027a00b2193feab143f1d9443b5c31a863a962ec9543ccb54d9695",
+      "count": 65536,
+      "prompt_tokens": 22107,
+      "generated_tokens": 13000
+    },
+    "methodology": {
+      "mode_control": 16,
+      "mode_candidate": 17,
+      "seed": 12345,
+      "sampling": {
+        "temperature": 1,
+        "top_p": 0.95,
+        "top_k": 20
+      },
+      "eos_sentinel": 2147483647,
+      "fresh_engine_per_arm": true,
+      "network": "none",
+      "src_mount": "read-only superset of production; engine writes nothing",
+      "qualification_order": [
+        "P16-1",
+        "B16-1",
+        "B16-2",
+        "P16-2"
+      ],
+      "candidate_order": [
+        "B16-3",
+        "B17-1",
+        "B17-2",
+        "B16-4"
+      ],
+      "micro_rule": "all cells finite and bitwise equal; proceed to long runs only if median down-phase speedup over T2/T3/T4 cells on both GPUs is >= 1.0% and exceeds the largest absolute T1 (singleton, unpatched) down-phase delta; rule fixed before any micro run"
+    }
+  },
+  "gpu": [
+    {
+      "device": "/sys/devices/pci0000:00/0000:00:02.0/0000:03:00.0/0000:04:00.0/0000:05:00.0",
+      "busy_percent": 0,
+      "vram_used_bytes": 16590860288
+    },
+    {
+      "device": "/sys/devices/pci0000:00/0000:00:03.0/0000:06:00.0/0000:07:00.0/0000:08:00.0",
+      "busy_percent": 0,
+      "vram_used_bytes": 16379535360
+    }
+  ],
+  "kfd_pids": [
+    1831780
+  ],
+  "listening_8080": true,
+  "disk": 121262989312,
+  "container_state": "running",
+  "restart_policy": {
+    "Name": "unless-stopped",
+    "MaximumRetryCount": 0
+  }
+}
