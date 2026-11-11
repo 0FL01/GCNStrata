@@ -54,7 +54,7 @@
     "mode16_no_reuse": 1414,
     "mode17_reuse": 1402
   },
-  "finding": "The compiler already hoists the two Split<20> weight loads out of the per-token loop: the reuse source variant has the same weight-load, LDS, dp4a and waitcnt counts as the default variant. Only scheduling/register naming differs (12 fewer normalized assembly lines). Source-level reuse is therefore not evidence of reduced compiled work; micro/long timing, which was not entered because qualification failed, would be expected to show noise at best.",
+  "finding": "The reuse source variant has the same weight-load, LDS, dp4a and waitcnt counts as the default variant, and the same register/spill/occupancy numbers. The equal weight-load counts indicate the default variant already performs the same number of weight loads. The normalized bodies differ (1414 vs 1402 lines), so they are not instruction-for-instruction identical. Static counts show no reduction in compiled work; the runtime effect was not measured because qualification failed.",
   "artifacts": {
     "isa_dir": "/home/radneon/strata-rd/iq4nl-20261111/isa",
     "isa_file": "/home/radneon/strata-rd/iq4nl-20261111/isa/iq_kernels-hip-amdgcn-amd-amdhsa-gfx906.s",

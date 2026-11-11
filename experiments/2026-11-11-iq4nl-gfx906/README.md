@@ -17,8 +17,8 @@ allowed 8 long runs were used and the 16-vs-17 micro matrix was not started. The
 performance claim and no deployment.
 
 The task patch is complete and was reviewed: it compiles, the generated ISA/resource comparison
-is recorded, and the bench now rejects non-finite outputs independently of memcmp. Its expected
-gain is at most scheduling noise because the compiler already hoists the weight loads.
+is recorded, and the bench now rejects non-finite outputs independently of memcmp. Compiled static
+counts/resources show no reduction; the runtime effect was not measured.
 
 ## Contract and scope
 
@@ -31,7 +31,7 @@ work; no deployment without all gates.
 
 - Remote repo: /home/radneon/strata, HEAD ab495ec341ec4848cd08aee8a655bf73274de14f, branch
   deploy/hybrid-qualified. The working tree carries a foreign tracked patch
-  SHA256 1c1628f405c04f586c9c0e3747f4b3eec6b55d4f36c2687f2ee29826e15f7df7 (16 files) and the
+  SHA256 1c1628f405c04f586c9c0e3747f4b3eec6b55d4f36c2687f2ee29826e15f7df7 (17 files) and the
   index is empty. That foreign patch is not part of this deliverable.
 - Snapshot S: git archive HEAD + the foreign patch + four untracked build inputs
   (src/kernels/gr_up_exact_check.cpp, src/kernels/kv_append_dma_probe.cpp,
@@ -72,8 +72,8 @@ Generated ISA/resource comparison (same pin, -Rpass-analysis=kernel-resource-usa
 both down kernel variants have SGPR 54, VGPR 60, 0 SGPR/VGPR spills, 0 scratch, occupancy 4
 waves/SIMD, and identical counts: v_dot4_i32_i8 80, flat_load_dwordx2 8, flat_load_ushort 8,
 ds_bpermute_b32 100, ds_read2_b32 20, ds_read_b32 10, ds_write_b32 1, s_waitcnt 143. The reuse
-variant's normalized body is 1402 lines versus 1414; only scheduling/register naming differs.
-Source-level reuse therefore does not reduce compiled work in this build; timing was not entered
+variant's normalized body is 1402 lines versus 1414; the instruction-mix counts are equal but the
+bodies are not identical. The static counts show no reduction in this build; timing was not entered
 because qualification failed.
 
 ## Qualification attempt and blocker
