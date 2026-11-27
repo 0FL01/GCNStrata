@@ -965,8 +965,12 @@ __device__ __forceinline__ void stage_htile(const GrMulti& m, int T, int h, floa
 }
 
 // the body: down block `bx` (blockIdx.x) of the tokens from k0; `hbuf` = 2 buffers x [T][2][160] float4 of shared memory
-template <int MAX_T, bool EXACT_T>
-__device__ __forceinline__ void down_staged_body(const GrMulti& m, float4* hbuf, const int bx, const int k0) {
+#if defined(STRATA_HIP_GFX906)
+__device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
+#endif
+template <int MAX_T, bool EXACT_T, bool PREFETCH_FIRST = false>
+__device__ __forceinline__ void down_staged_body(const GrMulti& m, float4* hbuf, const int bx, const int k0,
+                                               unsigned* norm_word = nullptr, unsigned norm_count = 0) {
     const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int T = EXACT_T ? MAX_T : m.T;
     const bool inject_block = bx == DOWN_BLOCKS;
@@ -983,6 +987,19 @@ __device__ __forceinline__ void down_staged_body(const GrMulti& m, float4* hbuf,
 #pragma unroll
         for (int q = 0; q < HQ; ++q) wv[q] = __ldg(w4 + lane + 32 * q);
     }
+#if defined(STRATA_HIP_GFX906)
+    if constexpr (PREFETCH_FIRST) {
+        // Materialize the immutable first weight tile before polling; xn loads still follow the acquire.
+        if (active) {
+#pragma unroll
+            for (int q = 0; q < HQ; ++q)
+                asm volatile("" : "+v"(wv[q].x), "+v"(wv[q].y), "+v"(wv[q].z), "+v"(wv[q].w) :: "memory");
+        }
+        one_wait(norm_word, norm_count);
+    }
+#else
+    (void) norm_word; (void) norm_count;
+#endif
     stage_htile(m, T, 0, hbuf, t, k0);
     cp_async_commit();
     stage_htile(m, T, 1, hbuf + buf_f4, t, k0);
@@ -1570,9 +1587,10 @@ __global__ void __launch_bounds__(THREADS) gr_up_fast_kernel(GrMulti m) {
 //                        (token b / 4, stream b % 4) - norm_split_fast_body, which every down block waits for
 //   [41 T, 41 T + 160 U) up block (u % 160) of the tokens (u / 160) * UPT .. + UPT - 1 (U = T / UPT), which waits for
 //                        those tokens' down blocks
-// The kernel boundaries become counters in the caller's per-instance sync words: [0] norm items done, [16 + k] down
-// blocks of token k done, [32] up blocks done; the last up block (kHcOneDown: the last down block) zeroes them for the
-// next read on the instance's stream.  A block only waits for blocks of lower index or (the norm wait) for one of the
+// The kernel boundaries are counters in the caller's per-instance sync words: [0] norm items done (or [k] for
+// token k under STRATA_HC_TOKNORM), [16 + k] down blocks of token k done, [32] up blocks done. The last up block
+// (kHcOneDown: the last down block) zeroes them for the next read on the instance's stream. A block only waits for
+// blocks of lower index or (the norm wait) for one of the
 // first 4 T <= 16 blocks, and blocks are dispatched in index order, so the read cannot deadlock even when not all of
 // its blocks are resident.  fused_gr_check compares it with the
 // plain read bit for bit on the card before it is used.
@@ -1603,19 +1621,23 @@ __device__ __forceinline__ void one_reset(unsigned* sy) {
 // 2 waves - 119 VGPRs, 120 blocks - T1 45.7 us; 3 waves 38.8 us; 4 waves spills: 70 us)
 #define STRATA_HC_ONE_WPE 3
 #endif
-template <int T, bool UP, int UPT, bool UCOL = true>
+template <int T, bool UP, int UPT, bool UCOL = true, bool TOKEN_NORM = false, bool PREFETCH_FIRST = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
+    static_assert(!PREFETCH_FIRST || (UP && T == 1));
+    static_assert(!TOKEN_NORM || (UP && (T == 2 || T == 3) && UPT == 1 && UCOL));
     unsigned* sy = m.sync;
     const int b = blockIdx.x;
     if (b < ONE_ND * T) {
         if (b < HC * T) {
             norm_split_fast_body(m, b / HC, b % HC);
-            one_signal(sy);
+            one_signal(sy + (TOKEN_NORM ? b / HC : 0));
         }
-        one_wait(sy, HC * T);
-        if constexpr (T == 1) down_staged_body<1, true>(m, hbuf, b, 0);   // (constant token: no register spilled)
+        unsigned* ns = sy + (TOKEN_NORM ? b / ONE_ND : 0);
+        constexpr unsigned nn = TOKEN_NORM ? HC : HC * T;
+        if constexpr (!PREFETCH_FIRST) one_wait(ns, nn);
+        if constexpr (T == 1) down_staged_body<1, true, PREFETCH_FIRST>(m, hbuf, b, 0, ns, nn);
         else down_staged_body<1, true>(m, hbuf, b % ONE_ND, b / ONE_ND);
         if (UP) {
             one_signal(sy + 16 + b / ONE_ND);
@@ -1639,8 +1661,11 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
         up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
         if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
-                                    (unsigned) (UPM_BLOCKS * (T / UPT) - 1))
+                                    (unsigned) (UPM_BLOCKS * (T / UPT) - 1)) {
             one_reset(sy);   // every block has passed its waits: the words are free for the next read
+            if constexpr (TOKEN_NORM)
+                for (int k = 1; k < T; ++k) __hip_atomic_store(sy + k, 0u, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
+        }
     }
 }
 // STRATA_HC_ONE_UPT: tokens per up block - 1 (default: the T = 1 block per token, the second token's w_up from L2) or
@@ -1649,16 +1674,46 @@ int one_upt() {
     static const int v = [] { const char* e = std::getenv("STRATA_HC_ONE_UPT"); return e != nullptr ? std::atoi(e) : 1; }();
     return v;
 }
+bool hc_one_toknorm() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_HC_TOKNORM");
+        return e && std::strcmp(e, "1") == 0;
+    }();
+    return on;
+}
+bool hc_one_prefetch1() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_HC_PREFETCH1");
+        return e && std::strcmp(e, "1") == 0;
+    }();
+    return on;
+}
 template <int T>
 void launch_one_t(const GrMulti& m, bool up, cudaStream_t st) {
     const size_t smem = (size_t) 2 * H_TILE * sizeof(float);
     if (!up) { gr_one_kernel<T, false, T><<<ONE_ND * T, THREADS, smem, st>>>(m); return; }
     static const bool ucol = [] { const char* e = std::getenv("STRATA_HC_ONE_UCOL"); return e == nullptr || std::atoi(e) != 0; }();
-    if (T > 1 && one_upt() == 1) {
-        if (ucol) gr_one_kernel<T, true, 1, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
-        else gr_one_kernel<T, true, 1, false><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
+    if constexpr (T == 1) {
+        if (hc_one_prefetch1()) {
+            gr_one_kernel<1, true, 1, true, false, true><<<(ONE_ND + UPM_BLOCKS), THREADS, smem, st>>>(m);
+            return;
+        }
+    } else if (one_upt() == 1) {
+        // Only the default column-major, one-token-per-up-CTA layout is qualified for token norm.
+        if (!ucol) {
+            gr_one_kernel<T, true, 1, false><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
+            return;
+        }
+        if constexpr (T == 2 || T == 3) {
+            if (hc_one_toknorm()) {
+                gr_one_kernel<T, true, 1, true, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
+                return;
+            }
+        }
+        gr_one_kernel<T, true, 1, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
+        return;
     }
-    else gr_one_kernel<T, true, T><<<ONE_ND * T + UPM_BLOCKS, THREADS, smem, st>>>(m);
+    gr_one_kernel<T, true, T><<<ONE_ND * T + UPM_BLOCKS, THREADS, smem, st>>>(m);
 }
 bool launch_one(const GrMulti& m, int variant, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0) {
     if (m.sync == nullptr || m.T < 1 || m.T > kHcOneMaxT || m.a[0].s_down != nullptr || m.a[0].q8_mixed != nullptr ||
