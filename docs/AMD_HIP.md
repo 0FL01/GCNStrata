@@ -318,6 +318,20 @@ was 3.27% slower overall. This is opt-in, not a general coding-speed recommendat
 [report, per-run data and standalone score/ID check](../bench/results/2026-10-11-gfx1100-qsa-scores/README.md)
 give the settings, exact-parity checks and limits. `STRATA_SCORES_THREAD_TRACE=1` prints an engagement line.
 
+### gfx906 extended prefill envelope (opt-in)
+
+`STRATA_GFX906_SCORES_LONG=1` extends gfx906's existing exact scorer past the default
+16,385 live-block ceiling, up to 98,305 live blocks (393216 cells). It still requires
+256 query rows and at least 4,097 active blocks; the actual extent, not the reserved
+context capacity, selects the path. `STRATA_SCORES_THREAD=0` disables it. With the new
+flag unset, the original dispatch remains unchanged. Decode, score arithmetic, tail
+handling, top-k, scratch allocation and expert placement are not changed by this flag.
+
+This is separate from `STRATA_SELECT_SIMT=1`, which changes score bits. The V8 lab's
+actual-activation replays compare every valid score and selected ID against the existing
+path. The [V8 benchmark receipt](../bench/results/2026-11-29-gfx906-qsa-long/README.md)
+records end-to-end qualification and its limits; kernel speed alone is not a release gate.
+
 ## Deep contexts: the prompt's top-k selection (0.1.45, #1749)
 
 Past ~135K cells (and from ~90K cells on a prompt read) the prompt's top-k selection runs the wide kernel, as on CUDA, instead of the four-pass

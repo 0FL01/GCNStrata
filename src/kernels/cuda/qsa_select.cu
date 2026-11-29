@@ -2059,10 +2059,16 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
         const char* value = std::getenv("STRATA_SCORES_THREAD");
         return value == nullptr ? -1 : (std::atoi(value) == 1 ? 1 : 0);
     }();
-    // The bound is the ACTUAL live extent. A reserved 256K context never enables this by itself.
+    static const bool gfx906_long = [] {
+        const char* value = std::getenv("STRATA_GFX906_SCORES_LONG");
+        return value != nullptr && std::strcmp(value, "1") == 0;
+    }();
+    // The bound is the ACTUAL live extent. A reserved context never enables this by itself.
     // Four gfx906: at 256 rows the exact scorer crosses over between 4K and 16K cells.
-    // Use the live block count, not the configured capacity. Preserve the other HIP backends' rule.
-    const bool mi50 = thread_env != 0 && nq == 256 && active_blocks >= 4097 && active_blocks <= 16385 &&
+    // The opt-in long envelope reaches 393216 cells; the kernel, tail and top-k are unchanged.
+    // Keep the original default and the other HIP backends' rule.
+    const bool mi50 = thread_env != 0 && nq == 256 && active_blocks >= 4097 &&
+                      (active_blocks <= 16385 || (gfx906_long && active_blocks <= 98305)) &&
                       scores_thread_arch() == 3;
     if (thread_env != 0 && active_blocks <= max_blocks && (mi50 || (active_blocks >= 16385 && nq >= 64 &&
         (scores_thread_arch() == 2 || (thread_env == 1 && scores_thread_arch() == 1))))) {
