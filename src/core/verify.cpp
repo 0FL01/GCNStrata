@@ -161,6 +161,20 @@ inline bool g_qdedup() { static const bool on = [] { const char* v = std::getenv
 // S26 STRATA_QFUSE=1: activation q8_1 images written by their producers (the GDN output norm) - the same bytes
 // fork F4 (Eddoursul): 2-4 token dense projections read an interleaved copy of the q8_1 activations (bitwise the same
 // outputs); STRATA_MMVQ_IL=0 keeps native_mmvq's multi-column kernels
+// Lab-only exact GDN grouping. Keep the established GDN_SEG dispatch as a prerequisite.
+// This changes only two independent projection launches into one existing segmented launch.
+inline bool g_gdn_qkv_z() {
+#if defined(STRATA_HIP_GFX906)
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_GDN_QKV_Z");
+        const char* s = std::getenv("STRATA_GDN_SEG");
+        return e && e[0] == '1' && !e[1] && s && s[0] == '1' && !s[1];
+    }();
+    return on;
+#else
+    return false;
+#endif
+}
 inline bool g_mmvq_il() { static const bool on = [] { const char* v = std::getenv("STRATA_MMVQ_IL"); return v == nullptr || v[0] != '0'; }(); return on; }
 // 143-amdk: STRATA_QFUSE_HC - only the hyper-connection read writes its consumer's q8_1 image (not the GDN recurrence): gfx12 default (=0 / 1 forces off / on)
 inline bool g_qfuse_hc() {
@@ -1398,6 +1412,38 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (cudaEventRecord(mjoin_, side_) != cudaSuccess) { err = "verify: the GDN gates' branch could not join"; return false; }
                 }
                 if (!q8_attn) quant_in(xm, (int) N);
+                bool qkv_z_grouped = false;
+#if defined(STRATA_HIP_GFX906)
+                // Both projections consume this same immutable packed Q8_1 image. z has no
+                // dependency on conv/AB; only the recurrence below reads it. The existing
+                // kernel keeps each segment's row stride and per-row lane/FMA/reduction order.
+                // Exclude every branch/split/batch and the diagnostic stage profiler. A
+                // rejected descriptor launches nothing, so the original paths remain intact.
+                if (g_gdn_qkv_z() && T == 2 && n == 2 && G == 1 && tb == 0 && te == 2 &&
+                    !batch_rec_ && !side_mixer && !side_proj && !df_branch_ && !prof_on_ &&
+                    N == 2560 && C == 10240 && ZV == 6144 && HK == 16 && HV == 48 &&
+                    g.ssm_state_size == 128 && g.ssm_d_conv == 4 &&
+                    wqkv->native_type == 2 && wg->native_type == 2) {
+                    MmvqSegments seg{};
+                    seg.count = 2;
+                    seg.w[0] = wqkv->native_data;
+                    seg.w[1] = wg->native_data;
+                    seg.x[0] = seg.x[1] = xq_;
+                    seg.y[0] = qkv + (size_t) tb * C;
+                    seg.y[1] = z;
+                    seg.rows[0] = (int) C;
+                    seg.rows[1] = (int) ZV;
+                    qkv_z_grouped = native_inkling_q4_0_segments_cols(seg, (int) N, n, cs);
+                    if (qkv_z_grouped && device_ >= 0 && device_ < 32) {
+                        // Capture-time admission receipt only: no callback, counter, or
+                        // extra launch is added to a replayed decode graph.
+                        static std::atomic<unsigned> logged{0};
+                        const unsigned bit = 1u << device_;
+                        if (!(logged.fetch_or(bit, std::memory_order_relaxed) & bit))
+                            std::fprintf(stderr, "STRATA_GDN_QKV_Z admitted device=%d T=2 qkv=10240 z=6144 rows=4 tiles=1024 existing_kernel=1\n", device_);
+                    }
+                }
+#endif
                 if (side_proj) {   // the gate projection (compute-bound for i-quants) beside qkv and the conv
                     // the branch reads F4's interleaved copy too (written on cs before the fork; bitwise native_mmvq's
                     // output), and qkv is recorded before the branch's launch, so its grid is dispatched first and the
@@ -1426,7 +1472,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
                 const bool fuse_ab = fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;   // the side mixer computes the gates on its branch
-                if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
+                if (!side_proj && !qkv_z_grouped) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj or grouping: above
                 stamp(l, 2, grp);
                 if (batch_rec_) {   // contiguous rows may be proposals for the same slot
                     for (int t = tb; t < te;) {
@@ -1459,7 +1505,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N, (int) HV,
                              n, cs);
                 stamp(l, 4, grp);
-                if (!side_proj) gdn_mm(wg, z, (int) N, (int) ZV);
+                if (!side_proj && !qkv_z_grouped) gdn_mm(wg, z, (int) N, (int) ZV);
                 stamp(l, 5, grp);
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
