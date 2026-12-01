@@ -14,7 +14,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
-#include <set>
+#include <map>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -195,29 +195,52 @@ uint64_t lock_gpu_shared_mappings() {
     static std::mutex& mu = *new std::mutex;
     // shared mappings already locked, by start and inode: a buffer freed and made again at the same address is a new
     // shmem object (a new inode) and is locked again
-    static std::set<std::pair<uintptr_t, unsigned long>>& done = *new std::set<std::pair<uintptr_t, unsigned long>>;
+    // Keep only successfully locked VMAs from the last complete scan; unmapping already unlocks them.
+    // The epoch avoids allocating new tracking nodes on ordinary scans of unchanged mappings.
+    using Locked = std::map<std::pair<uintptr_t, unsigned long>, uint64_t>;
+    static Locked& done = *new Locked;
+    static uint64_t epoch = 0;
     const std::lock_guard<std::mutex> lock(mu);
     std::FILE* f = std::fopen("/proc/self/maps", "r");
     if (f == nullptr) return 0;
     uint64_t newly = 0;
     int failed = 0;
-    char line[512];
-    while (std::fgets(line, sizeof line, f) != nullptr) {
+    ++epoch;
+    // getline keeps a long pathname in one record. Only evict on a complete, well-formed procfs snapshot.
+    char* line = nullptr;
+    size_t cap = 0;
+    ssize_t n;
+    bool complete = true, saw_vma = false;
+    while ((n = ::getline(&line, &cap, f)) > 0) {
         unsigned long a = 0, e = 0, off = 0, inode = 0;
         char perms[8] = {0}, dev[16] = {0};
-        if (std::sscanf(line, "%lx-%lx %7s %lx %15s %lu", &a, &e, perms, &off, dev, &inode) != 6 ||
-            std::strcmp(perms, "rw-s") != 0)
+        if (line[n - 1] != '\n' ||
+            std::sscanf(line, "%lx-%lx %7s %lx %15s %lu", &a, &e, perms, &off, dev, &inode) != 6 || e <= a) {
+            complete = false;
             continue;
-        if (std::strstr(line, " /dev/zero (deleted)") == nullptr) continue;
-        if (!done.insert({(uintptr_t) a, inode}).second) continue;
+        }
+        saw_vma = true;
+        if (std::strcmp(perms, "rw-s") != 0 || std::strstr(line, " /dev/zero (deleted)") == nullptr) continue;
+        const auto [it, inserted] = done.try_emplace({(uintptr_t) a, inode}, epoch);
+        if (!inserted) {
+            it->second = epoch;
+            continue;
+        }
         // MLOCK_ONFAULT: the pages the GPU maps are resident already; nothing else is touched
         if (mlock2((void*) a, (size_t) (e - a), MLOCK_ONFAULT) != 0 && mlock((void*) a, (size_t) (e - a)) != 0) {
-            done.erase({(uintptr_t) a, inode});
+            done.erase(it);
             ++failed;
             continue;
         }
         newly += e - a;
     }
+    if (complete && saw_vma && std::feof(f) && !std::ferror(f)) {
+        for (auto it = done.begin(); it != done.end();) {
+            if (it->second != epoch) it = done.erase(it);
+            else ++it;
+        }
+    }
+    std::free(line);
     std::fclose(f);
     static bool said = false;
     if (failed > 0 && !said) {
