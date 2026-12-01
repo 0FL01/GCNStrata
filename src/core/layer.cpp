@@ -528,7 +528,10 @@ uint64_t g_kv_host_bytes = 0;
 // staging buffers. Elsewhere cudaHostAlloc stays first. Either way the other method is the fallback when the first
 // is refused. STRATA_KV_HOST_REGISTER=1/0 forces registering first or cudaHostAlloc first. Like the cudaHostAlloc
 // copy it lives as long as the process.
-uint8_t* kv_host_alloc(uint64_t bytes) {
+uint8_t* kv_host_alloc(uint64_t bytes, bool& registered) {
+    // A device alias is not a host owner. Track where this allocation came from
+    // so a failed alias lookup undoes exactly what the allocator did.
+    registered = false;
     auto host_alloc = [](uint64_t n) -> uint8_t* {
         uint8_t* h = nullptr;
         if (cudaHostAlloc((void**) &h, n, cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess) return h;
@@ -543,7 +546,7 @@ uint8_t* kv_host_alloc(uint64_t bytes) {
         if (e != nullptr && (e[0] == '0' || e[0] == '1')) return e[0] == '1';
         return std::filesystem::exists("/dev/dxg");
     }();
-    auto register_anon = [](uint64_t n) -> uint8_t* {
+    auto register_anon = [&registered](uint64_t n) -> uint8_t* {
         void* m = mmap(nullptr, (size_t) n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m == MAP_FAILED) return nullptr;
         if (cudaHostRegister(m, (size_t) n, cudaHostRegisterPortable | cudaHostRegisterMapped) != cudaSuccess) {
@@ -556,6 +559,7 @@ uint8_t* kv_host_alloc(uint64_t bytes) {
             std::fprintf(stderr, "strata: KV streaming: the host copy is pinned with cudaHostRegister\n");
             said = true;
         }
+        registered = true;
         return (uint8_t*) m;
     };
     if (register_first) {
@@ -565,6 +569,28 @@ uint8_t* kv_host_alloc(uint64_t bytes) {
     if (uint8_t* h = host_alloc(bytes)) return h;
     return register_anon(bytes);
 #endif
+}
+
+// Only used before this state's staging/pool has ever been submitted to a GPU.
+void kv_host_discard_failed_init(uint8_t* base, uint64_t bytes, bool registered) {
+    if (!base) return;
+#ifndef _WIN32
+    if (registered) {
+        const auto rc = cudaHostUnregister(base);
+        if (rc != cudaSuccess) {
+            // Never unmap memory which the driver may still have registered.
+            std::fprintf(stderr, "strata: KV init rollback: cannot unregister host mapping: %s\n", cudaGetErrorString(rc));
+            return;
+        }
+        if (munmap(base, (size_t) bytes) != 0) std::perror("strata: KV init rollback: munmap");
+        return;
+    }
+#else
+    (void) bytes; (void) registered;
+#endif
+    const auto rc = cudaFreeHost(base);
+    if (rc != cudaSuccess)
+        std::fprintf(stderr, "strata: KV init rollback: cannot free pinned allocation: %s\n", cudaGetErrorString(rc));
 }
 
 // ---- the elastic K/V (--kv-grow): one VMM range per state, each pool array at a chunk boundary in it
@@ -839,12 +865,17 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.attention_status = c.take<int32_t>(1);
     st.pos_dev = c.take<int32_t>((uint64_t) s.n_head);
     // the pinned staging the uploads copy FROM - see the note on `host_step` in the header
-    if (cudaHostAlloc((void**) &st.host_step, strata::kernels::qsa_step_bytes() + sizeof(int32_t),
-                      cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess ||
-        cudaHostAlloc((void**) &st.host_pos, (size_t) s.n_head * 4, cudaHostAllocMapped | cudaHostAllocPortable) !=
-            cudaSuccess) {
-        return 0;   // the caller sees a zero byte count; a half-built state is worse than none
+    int32_t* step = nullptr;
+    int32_t* pos = nullptr;
+    if (cudaHostAlloc((void**) &step, strata::kernels::qsa_step_bytes() + sizeof(int32_t),
+                      cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) return 0;
+    if (cudaHostAlloc((void**) &pos, (size_t) s.n_head * 4,
+                      cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess) {
+        kv_host_discard_failed_init((uint8_t*) step, 0, false);
+        return 0;
     }
+    st.host_step = step;
+    st.host_pos = pos;
     st.host_step[strata::kernels::kStepCount] = 0;
     // KV streaming: the authoritative K/V of every cell, pinned and device-mapped, in the identity layout
     st.host = strata::kernels::KvHostPools{};
@@ -853,8 +884,15 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         const uint64_t bytes = (uint64_t) pages * strata::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
         uint8_t* h = nullptr;
         uint8_t* d = nullptr;
-        if ((h = kv_host_alloc(bytes)) == nullptr ||
+        bool registered = false;
+        if ((h = kv_host_alloc(bytes, registered)) == nullptr ||
             cudaHostGetDevicePointer((void**) &d, h, 0) != cudaSuccess) {
+            // The MTP caller can retry and keep the process alive. None of these
+            // pointers has reached a graph, kernel, peer or copy yet.
+            kv_host_discard_failed_init(h, bytes, registered);
+            kv_host_discard_failed_init((uint8_t*) st.host_pos, 0, false);
+            kv_host_discard_failed_init((uint8_t*) st.host_step, 0, false);
+            st.host_pos = st.host_step = nullptr;
             // both cudaHostRegister and cudaHostAlloc were refused (kv_host_alloc): usually not enough free RAM
             if (p.mode == 1) std::fprintf(stderr, "strata: KV streaming: cannot pin %.2f GiB of RAM for a layer's KV copy "
                                  "(%.2f GiB pinned so far): RAM or the driver refused to pin it - lower the context, "
