@@ -391,5 +391,27 @@ class ByteCache(unittest.TestCase):
             self.assertEqual(list(pool.map(decode, texts)), texts)
 
 
+class MergeRankStorage(unittest.TestCase):
+    def test_non_raw_rules_share_vocabulary_strings(self):
+        tokens = ["alpha", "beta", "gamma"]
+        tk = ST.Tokenizer(tokens, ["alpha beta", "alpha gamma"])
+        self.assertEqual(tk.ranks, {("alpha", "beta"): 0, ("alpha", "gamma"): 1})
+        for left, right in tk.ranks:
+            self.assertIs(left, tokens[tk.ids[left]])
+            self.assertIs(right, tokens[tk.ids[right]])
+
+    def test_non_raw_rejects_missing_operand_and_duplicate_vocabulary(self):
+        for rule in ("missing alpha", "alpha missing"):
+            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "merge 0 names a token outside"):
+                ST.Tokenizer(["alpha"], [rule])
+        with self.assertRaisesRegex(ValueError, "vocabulary has duplicate tokens"):
+            ST.Tokenizer(["alpha", "alpha"], [])
+
+    def test_raw_rules_need_not_be_vocabulary_words(self):
+        tk = ST.Tokenizer(["a", "b", "ab"], ["missing b", "a b"], [1, 1, 1], pre="gemma4")
+        self.assertEqual(tk.ranks, {("missing", "b"): 0, ("a", "b"): 1})
+        self.assertEqual(tk.encode("ab"), [2])
+
+
 if __name__ == "__main__":
     unittest.main()
