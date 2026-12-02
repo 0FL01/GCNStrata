@@ -478,10 +478,10 @@ __device__ __forceinline__ void warp_first(float& bv, int& bi) {
 /// callers clamp, read `sel_ids[-1]` in the old tail; it reads `sel_ids[0]` here.)
 /// kProb (the coupled draft only): lane 0 also writes the pick's probability under the final distribution to
 /// `*prob_out`.  The sampler's own calls take kProb = false, whose code is the tail above, unchanged.
-template <bool kProb = false>
+template <bool kProb = false, bool kShadow = false>
 __device__ void sampled_tail_warp(const int* sel_ids, const float* sel_logit, int k, const SamplerParams& p, int t,
                                   int* __restrict__ out, double* ex, float* prob_out = nullptr,
-                                  const int32_t* __restrict__ sub_to_id = nullptr) {
+                                  const int32_t* __restrict__ sub_to_id = nullptr, CoupledShadow* shadow = nullptr) {
     const int lane = (int) (threadIdx.x & 31);
     const float inv_t = p.temperature > 0.0f ? 1.0f / p.temperature : 0.0f;
     int n_keep = k;
@@ -533,10 +533,24 @@ __device__ void sampled_tail_warp(const int* sel_ids, const float* sel_logit, in
         int pick = sel_ids[pi];
         if (p.gumbel) {
             double best = -1.0;
+            double second = -1.0;
+            int ri = -1;
             for (int i = 0; i < n_keep; ++i) {
                 const int id = sub_to_id != nullptr ? sub_to_id[sel_ids[i]] : sel_ids[i];
                 const double r = ex[i] / gumbel_exp(p.seed, p.counter + (uint64_t) t, (uint32_t) id);
-                if (r > best) { best = r; pick = sel_ids[i]; pi = i; }
+                if (r > best) {
+                    if constexpr (kShadow) { if (best > 0.0 && sel_ids[i] != pick) { second = best; ri = pi; } }
+                    best = r; pick = sel_ids[i]; pi = i;
+                } else if constexpr (kShadow) {
+                    if (r > 0.0 && r > second && sel_ids[i] != pick) { second = r; ri = i; }
+                }
+            }
+            if constexpr (kShadow) {
+                if (best >= 0.0) {
+                    const int runner = ri < 0 ? -1 : (sub_to_id != nullptr ? sub_to_id[sel_ids[ri]] : sel_ids[ri]);
+                    *shadow = {runner, n_keep, pi, ri, sel_logit[pi], ri < 0 ? 0.0f : sel_logit[ri],
+                               (float) ex[pi], ri < 0 ? 0.0f : (float) ex[ri], best, second};
+                }
             }
         } else {
             const float u = philox_uniform(p.seed, p.counter + (uint64_t) t);
@@ -848,11 +862,12 @@ __global__ void coupled_penalize_kernel(float* __restrict__ logits, int nv, cons
 /// The merge of `sampler_split_merge_kernel` (lists of `kpart` entries, the request's top_k taken from them), then
 /// `sampled_tail_warp` with the counter of the row that will verify this draft.  Lane 0 maps the pick to its token
 /// id, writes it and its probability, and appends it to the ring for the next draft's penalty window.
+template <bool kShadow>
 __global__ void __launch_bounds__(32)
 coupled_merge_kernel(const int2* __restrict__ cand, int n_blocks, int nv, int kpart,
                      const SamplerParams* __restrict__ dp, const int* __restrict__ step_rec,
                      const int* __restrict__ sub_to_id, int* __restrict__ ring, int cap, int j, int* __restrict__ out_id,
-                     float* __restrict__ out_prob, int gate_top1, float tscale) {
+                     float* __restrict__ out_prob, int gate_top1, float tscale, CoupledShadow* shadow) {
     const int lane = (int) threadIdx.x;
     SamplerParams p = *dp;
     p.counter = strata::core::coupled_draft_counter((int64_t) step_rec[0]);
@@ -864,6 +879,7 @@ coupled_merge_kernel(const int2* __restrict__ cand, int n_blocks, int nv, int kp
     __shared__ double ex[kSelMax];
     __shared__ int pick[1];
     __shared__ float prob[1];
+    if constexpr (kShadow) { if (lane == 0) *shadow = {-1, 0, -1, -1, 0, 0, 0, 0, -1, -1}; }
     for (int e = lane; e < n_blocks * kpart; e += 32) lists[e] = cand[e];
     __syncwarp();
     warp_merge_lists(lists, n_blocks, kpart, k, nv, [&](int i, float v, int id) {
@@ -873,7 +889,7 @@ coupled_merge_kernel(const int2* __restrict__ cand, int n_blocks, int nv, int kp
     if (p.greedy || p.temperature <= 0.0f) {   // never launched for greedy requests; the argmax, defensively
         if (lane == 0) { pick[0] = sel_ids[0]; prob[0] = 1.0f; }
     } else {
-        sampled_tail_warp<true>(sel_ids, sel_logit, k, p, 0, pick, ex, prob, sub_to_id);
+        sampled_tail_warp<true, kShadow>(sel_ids, sel_logit, k, p, 0, pick, ex, prob, sub_to_id, shadow);
         // STRATA_COUPLED_GATE=top1: report q's top probability (how sure the draft head is) instead of the pick's
         // own - a Gumbel pick below the top is still likely the target's when q is close to p
         __syncwarp();
@@ -1332,7 +1348,7 @@ void coupled_draft_stage(const SamplerParams* mapped_params, const int32_t* mapp
 
 void coupled_draft_sample(float* logits, int nv, const int32_t* sub_to_id, const int32_t* id_to_sub, int id_vocab,
                           const SamplerParams* params, int32_t* ring, int cap, int j, const int32_t* step_rec,
-                          void* scratch, int32_t* out_id, float* out_prob, void* stream) {
+                          void* scratch, int32_t* out_id, float* out_prob, void* stream, CoupledShadow* shadow) {
     const cudaStream_t s = (cudaStream_t) stream;
     const int n_blocks = coupled_blocks(nv), kpart = coupled_kpart(nv);
     if (nv <= 0 || n_blocks > kSplitMaxBlocks || scratch == nullptr) {
@@ -1358,8 +1374,12 @@ void coupled_draft_sample(float* logits, int nv, const int32_t* sub_to_id, const
         const float v = e != nullptr ? (float) std::atof(e) : 1.0f;
         return v > 0.0f ? v : 1.0f;
     }();
-    coupled_merge_kernel<<<1, 32, 0, s>>>((const int2*) scratch, n_blocks, nv, kpart, params, step_rec, sub_to_id, ring,
-                                          cap, j, out_id, out_prob, gate_top1, tscale);
+    if (shadow != nullptr)
+        coupled_merge_kernel<true><<<1, 32, 0, s>>>((const int2*) scratch, n_blocks, nv, kpart, params, step_rec,
+                                                   sub_to_id, ring, cap, j, out_id, out_prob, gate_top1, tscale, shadow);
+    else
+        coupled_merge_kernel<false><<<1, 32, 0, s>>>((const int2*) scratch, n_blocks, nv, kpart, params, step_rec,
+                                                    sub_to_id, ring, cap, j, out_id, out_prob, gate_top1, tscale, nullptr);
     coupled_check("coupled_draft merge");
 }
 

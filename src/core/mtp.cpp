@@ -166,7 +166,7 @@ MtpDrafter::~MtpDrafter() {
     if (head_borrow_reservation_) cudaFree(head_borrow_reservation_);
     if (ev_chain_) cudaEventDestroy(ev_chain_);
     for (cudaEvent_t e : ev_step_) if (e) cudaEventDestroy(e);
-    void* hosts[] = {h_tok_, h_step_, h_pos_, h_row_, h_out_, h_prob_, h_force_};
+    void* hosts[] = {h_tok_, h_step_, h_pos_, h_row_, h_out_, h_prob_, h_force_, h_shadow_};
     for (void* h : hosts) if (h) cudaFreeHost(h);
 }
 
@@ -390,6 +390,8 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
               mapped(T * 4 + 64, (void**) &h_out_, (void**) &m_out_) &&
               mapped(T * 4 + 64, (void**) &h_prob_, (void**) &m_prob_) &&
               (!force_on_ || mapped(64, (void**) &h_force_, (void**) &m_force_));
+    if (ok && force_on_ && std::getenv("STRATA_PIPELINE_SHADOW") != nullptr)
+        ok = mapped(T * sizeof(kernels::CoupledShadow), (void**) &h_shadow_, (void**) &m_shadow_);
     if (!ok) { err = "mtp: mapped staging failed"; return false; }
     if (h_force_ != nullptr) for (int j = 0; j < 16; ++j) h_force_[j] = -1;
     auto carve = [&](Bump& b) {
@@ -1362,7 +1364,8 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
                                   spec_gate_pick(), spec_draft_temp_scale(), cs);
             else
                 coupled_draft_sample(head_logits_, (int) nv, sub ? dvocab_ : nullptr, sub ? dinv_ : nullptr, (int) n_vocab_,
-                                     cparams_, cring_, kCoupledHistCap, coupled_j_, step, cscratch_, out_ids_, probs_, cs);
+                                     cparams_, cring_, kCoupledHistCap, coupled_j_, step, cscratch_, out_ids_, probs_, cs,
+                                     m_shadow_ == nullptr ? nullptr : m_shadow_ + coupled_j_);
             return true;
         }
         if (argmax_rows_wanted()) {

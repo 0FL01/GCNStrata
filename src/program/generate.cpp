@@ -14715,6 +14715,16 @@ int main(int argc, char** argv) {
                     bool sfx = false;      // a lookup window (the suffix drafter's drafts)
                     int sfx_match = 0;
                 };
+                struct BonusShadow {
+                    strata::kernels::CoupledShadow draw{};
+                    double anchor_ms = 0.0, ready_ms = 0.0;
+                    int kind = 0, base = 0, a_fr = 0;
+                    bool a_last = false;
+                } b_shadow;
+                static const char* pl_shadow_path = pipe_dbg_env("STRATA_PIPELINE_SHADOW");
+                std::string pl_shadow;
+                double step_ready_ms[8] = {};
+                int shadow_seen = 0;
                 // front stage `st`'s verifier of w's parity, and the last stage's
                 auto VF = [&](int st, const PW& w) -> strata::core::Verifier& { return stage_ver_p(st, w.seq & 1); };
                 auto V1 = [&](const PW& w) -> strata::core::Verifier& { return *PV[1][w.seq & 1]; };
@@ -15056,6 +15066,10 @@ int main(int argc, char** argv) {
                         const int k = r == 1 ? chain_n : k_ready;
                         const int32_t* oc = mtp.chain_tok();
                         const float* op = mtp.chain_prob();
+                        if (pl_shadow_path != nullptr && mtp.chain_shadow() != nullptr && shadow_seen < k) {
+                            const double seen_ms = ms_now();
+                            while (shadow_seen < k) step_ready_ms[shadow_seen++] = seen_ms;
+                        }
                         if (r == 1 && chain_kind == 2 && !early_used) {
                             A.T = t_rule(op, 0, std::min(chain_n, S_mtp - 1));
                             for (int i = 1; i < A.T; ++i) {
@@ -15088,6 +15102,10 @@ int main(int argc, char** argv) {
                                     for (int i = 0; i + 1 < A.T; ++i) pa *= A.prob[i];
                                 }
                                 if (!A.sfx) make_b(oc, op, base, k, pa);   // a lookup window's bonus is not the chain's
+                                if (pl_shadow_path != nullptr && B.made && !A.sfx && force_miss == 0) {
+                                    if (const auto* shadow = mtp.chain_shadow(); shadow != nullptr && base < shadow_seen)
+                                        b_shadow = {shadow[base], step_ready_ms[base], ms_now(), chain_kind, base, A.fr, A.s1};
+                                }
                                 // stage B now (its PLE rows from the tokens before it as they will be once A is
                                 // committed whole), so its launch behind A is only the graph launch (never while a
                                 // rollback is pending: B's verifier is the one the undo commit reads)
@@ -15203,6 +15221,20 @@ int main(int argc, char** argv) {
                     else if (stop_req.load()) finish = "cancel";
                     const bool last = nf || eos || produced_n >= max_new || stop_req.load();
                     const bool on = !nf && B.launched && a == A.T - 1 && B.tok[0] == outp[(size_t) A.T - 1];
+                    if (pl_shadow_path != nullptr && !last && B.made && b_shadow.kind != 0 && b_shadow.draw.keep > 0) {
+                        const auto& d = b_shadow.draw;
+                        const int target = a == A.T - 1 ? outp[(size_t) a] : -1;
+                        char line[512];
+                        const int len = std::snprintf(line, sizeof line,
+                            "%d %lld %d %d %d %d %d %d %d %d %.8g %d %d %d %.8g %.8g %.8g %.8g %.17g %.17g %.3f %.3f %.3f %d %d %d\n",
+                            A.seq, (long long) A.p, A.T, B.T, a, b_shadow.kind, b_shadow.base,
+                            B.tok[0], d.runner, target, (double) B.p_on, d.keep, d.pick_rank, d.runner_rank,
+                            (double) d.pick_logit, (double) d.runner_logit, (double) d.pick_prob, (double) d.runner_prob,
+                            d.winner_score, d.runner_score, b_shadow.anchor_ms, b_shadow.ready_ms, ms_now(),
+                            b_shadow.a_fr, (int) b_shadow.a_last, (int) B.launched);
+                        if (len > 0 && (size_t) len < sizeof line) pl_shadow.append(line, (size_t) len);
+                    }
+                    b_shadow.kind = 0;
                     if (B.made) {   // the gate's calibration: would B have been on the path, by its estimate p_on
                         const bool would = a == A.T - 1 && B.tok[0] == outp[(size_t) A.T - 1];
                         const int bin = std::min(9, std::max(0, (int) (B.p_on * 10.0f)));
@@ -15240,6 +15272,7 @@ int main(int argc, char** argv) {
                         if (!mtp.chain_launch(A.T, outp.data(), A.p, a, B.tok + 1, B.T - 1, chain_n, chain_n, err))
                             return die(err);
                         chain_kind = 1;
+                        shadow_seen = 0;
                         tre("CL", A.seq, 1);
                         early_used = false;
                         b_done = false;
@@ -15269,6 +15302,7 @@ int main(int argc, char** argv) {
                             if (!mtp.chain_launch(A.T, outp.data(), A.p, a, nullptr, 0, chain_n, chain_n, err))
                                 return die(err);
                             chain_kind = 2;
+                            shadow_seen = 0;
                             tre("CL", A.seq, 2);
                             early_used = false;
                             b_done = false;
@@ -15298,6 +15332,13 @@ int main(int argc, char** argv) {
                     if (std::FILE* f = std::fopen(pl_trace_path, "a")) {
                         std::fprintf(f, "# request p0=%lld\n", (long long) (n - 1));
                         std::fwrite(pl_trace.data(), 1, pl_trace.size(), f);
+                        std::fclose(f);
+                    }
+                }
+                if (pl_shadow_path != nullptr && !pl_shadow.empty()) {
+                    if (std::FILE* f = std::fopen(pl_shadow_path, "a")) {
+                        std::fprintf(f, "# request p0=%lld seed=%llu\n", (long long) (n - 1), (unsigned long long) req_sp.seed);
+                        std::fwrite(pl_shadow.data(), 1, pl_shadow.size(), f);
                         std::fclose(f);
                     }
                 }

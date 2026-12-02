@@ -58,6 +58,12 @@ size_t coupled_draft_scratch_bytes(int nv);
 // coupled_hist_len(penalty_last_n, cap).  `mapped_*` are mapped host memory.
 void coupled_draft_stage(const SamplerParams* mapped_params, const int32_t* mapped_hist, SamplerParams* params,
                          int32_t* ring, int cap, void* stream);
+// Diagnostic only: the second Gumbel pick and the score gap for the same draw.
+struct CoupledShadow {
+    int32_t runner, keep, pick_rank, runner_rank;
+    float pick_logit, runner_logit, pick_prob, runner_prob;
+    double winner_score, runner_score;
+};
 // Draft j of the chain from ONE row of `nv` logits (modified in place: the penalties): the target's chain with
 // `*params`, the penalty window ring[cap + j - h, cap + j), Philox counter coupled_draft_counter(step_rec[0]).
 // `sub_to_id` / `id_to_sub` map the draft head's subset to token ids and back (null: the whole vocabulary,
@@ -65,7 +71,7 @@ void coupled_draft_stage(const SamplerParams* mapped_params, const int32_t* mapp
 // the id to ring[cap + j].
 void coupled_draft_sample(float* logits, int nv, const int32_t* sub_to_id, const int32_t* id_to_sub, int id_vocab,
                           const SamplerParams* params, int32_t* ring, int cap, int j, const int32_t* step_rec,
-                          void* scratch, int32_t* out_id, float* out_prob, void* stream);
+                          void* scratch, int32_t* out_id, float* out_prob, void* stream, CoupledShadow* shadow = nullptr);
 
 // ---- PROBABILISTIC DRAFT ACCEPTANCE (include/strata/core/spec_prob.hpp, STRATA_SPEC_PROB=1).  Device pointers.
 // The drafter's last step in this mode: as coupled_draft_sample, but the draft is drawn from the chain's distribution
