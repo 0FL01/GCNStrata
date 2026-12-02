@@ -43,7 +43,7 @@ __global__ void norm(const float* x, const float* weight, float* out, float* rms
 }
 
 // Every wave covers a projection row.  This avoids a workgroup barrier per rank/output pair.
-template <bool TwoInputs>
+template <bool TwoInputs, bool Ahead>
 __global__ void project(const float* x, int x_stride, const float* x1, const float* a,
                         float* low, int in, int rank, int rows) {
     const int rid = blockIdx.x*(kThreads/kWave) + threadIdx.x/kWave;
@@ -53,7 +53,25 @@ __global__ void project(const float* x, int x_stride, const float* x1, const flo
     const float* xv = x + size_t(tok)*x_stride;
     const float* av = a + size_t(rid%rank)*in*(TwoInputs ? 2 : 1);
     float s0 = 0.0f, s1 = 0.0f;
-    for (int j = lane; j < in; j += kWave) {
+    int j = lane;
+    if constexpr (Ahead) {
+        // Keep four independent memory reads in flight without changing the order of the FMA chain.
+        for (; j+3*kWave < in; j+=4*kWave) {
+            float xx[4], aa[4], xx1[4], aa1[4];
+            #pragma unroll
+            for (int u=0; u<4; ++u) {
+                const int i=j+u*kWave;
+                xx[u]=xv[i]; aa[u]=av[i];
+                if constexpr (TwoInputs) { xx1[u]=x1[size_t(tok)*in+i]; aa1[u]=av[in+i]; }
+            }
+            #pragma unroll
+            for (int u=0; u<4; ++u) {
+                s0=fmaf(xx[u],aa[u],s0);
+                if constexpr (TwoInputs) s1=fmaf(xx1[u],aa1[u],s1);
+            }
+        }
+    }
+    for (; j < in; j += kWave) {
         s0 = fmaf(xv[j], av[j], s0);
         if constexpr (TwoInputs) s1 = fmaf(x1[size_t(tok)*in+j], av[in+j], s1);
     }
@@ -96,6 +114,15 @@ hipblasStatus_t gemm(hipblasHandle_t h, const float* a, int lda, const float* x,
 
 int grid(int n, int threads = kThreads) { return (n + threads - 1)/threads; }
 
+template <bool TwoInputs>
+void project_rows(const float* x, int stride, const float* x1, const float* a, float* low,
+                  int in, int rank, int rows, hipStream_t stream, bool decode_ahead) {
+    const int groups=grid(rows*rank,kThreads/kWave);
+    if (decode_ahead && rows<=2)
+        project<TwoInputs,true><<<groups,kThreads,0,stream>>>(x,stride,x1,a,low,in,rank,rows);
+    else project<TwoInputs,false><<<groups,kThreads,0,stream>>>(x,stride,x1,a,low,in,rank,rows);
+}
+
 __global__ void expand_half(const __half* x, float* y, int cols, int stride, int rows) {
     const int i = blockIdx.x*kThreads + threadIdx.x;
     if (i < cols*rows) y[i] = __half2float(x[(i/cols)*stride + i%cols]);
@@ -132,7 +159,7 @@ hipError_t shared_scale(float* out,const float* gate,int width,int rows,hipStrea
 }
 
 hipError_t workspace(const Workspace& w, const float* anchor, const float* prev, float* out,
-                     Scratch s, int rows, hipStream_t stream, hipblasHandle_t h) {
+                     Scratch s, int rows, hipStream_t stream, hipblasHandle_t h, bool decode_ahead) {
     constexpr int n = kWidth, r = kWorkspaceRank;
     if (rows < 1 || rows > 8192) return hipErrorInvalidValue;
     norm<<<rows*kHC,kThreads,0,stream>>>(prev,w.norm_prev,s.wide0,nullptr);
@@ -144,7 +171,7 @@ hipError_t workspace(const Workspace& w, const float* anchor, const float* prev,
         finish<Epilogue::Entry,r,true><<<grid(rows*n),kThreads,0,stream>>>(
             anchor,s.wide0,s.rms,w.state,w.mix,s.wide1,nullptr,out,n,n,rows);
     } else {
-        project<true><<<grid(rows*r,kThreads/kWave),kThreads,0,stream>>>(s.wide0,n,s.wide1,w.a,s.low,n,r,rows);
+        project_rows<true>(s.wide0,n,s.wide1,w.a,s.low,n,r,rows,stream,decode_ahead);
         finish<Epilogue::Entry,r,false><<<grid(rows*n),kThreads,0,stream>>>(
             anchor,s.wide0,s.rms,w.state,w.mix,s.low,w.b,out,n,n,rows);
     }
@@ -152,7 +179,7 @@ hipError_t workspace(const Workspace& w, const float* anchor, const float* prev,
 }
 
 hipError_t mixer(const Mixer& w, const float* x, const float* prev, float* out,
-                 Scratch s, int rows, hipStream_t stream, hipblasHandle_t h) {
+                 Scratch s, int rows, hipStream_t stream, hipblasHandle_t h, bool decode_ahead) {
     constexpr int n = kWidth, r = kWorkspaceRank;
     if (rows < 1 || rows > 8192) return hipErrorInvalidValue;
     norm<<<rows*kHC,kThreads,0,stream>>>(prev,w.norm,s.wide0,nullptr);
@@ -162,7 +189,7 @@ hipError_t mixer(const Mixer& w, const float* x, const float* prev, float* out,
         finish<Epilogue::Mixer,r,true><<<grid(rows*n),kThreads,0,stream>>>(
             x,nullptr,nullptr,w.gamma,w.kappa,s.wide1,nullptr,out,n,n,rows);
     } else {
-        project<false><<<grid(rows*r,kThreads/kWave),kThreads,0,stream>>>(s.wide0,n,nullptr,w.a,s.low,n,r,rows);
+        project_rows<false>(s.wide0,n,nullptr,w.a,s.low,n,r,rows,stream,decode_ahead);
         finish<Epilogue::Mixer,r,false><<<grid(rows*n),kThreads,0,stream>>>(
             x,nullptr,nullptr,w.gamma,w.kappa,s.low,w.b,out,n,n,rows);
     }
@@ -170,7 +197,7 @@ hipError_t mixer(const Mixer& w, const float* x, const float* prev, float* out,
 }
 
 hipError_t lora_add(const Lora& w, const float* x, int x_stride, float* y, int y_stride, float* low,
-                    int rows, hipStream_t stream, hipblasHandle_t h) {
+                    int rows, hipStream_t stream, hipblasHandle_t h, bool decode_ahead) {
     constexpr int r = kLoraRank;
     if (rows < 1 || rows > 8192 || w.in < 1 || w.in > 12288 || w.out < 1 || w.out > 12288 ||
         x_stride < w.in || y_stride < w.out) return hipErrorInvalidValue;
@@ -179,7 +206,7 @@ hipError_t lora_add(const Lora& w, const float* x, int x_stride, float* y, int y
             gemm(h,w.b,w.out,low,r,y,y_stride,w.out,rows,r,1.0f,HIPBLAS_OP_N) != HIPBLAS_STATUS_SUCCESS)
             return hipErrorUnknown;
     } else {
-        project<false><<<grid(rows*r,kThreads/kWave),kThreads,0,stream>>>(x,x_stride,nullptr,w.a,low,w.in,r,rows);
+        project_rows<false>(x,x_stride,nullptr,w.a,low,w.in,r,rows,stream,decode_ahead);
         finish<Epilogue::Lora,r,false><<<grid(rows*w.out),kThreads,0,stream>>>(
             nullptr,nullptr,nullptr,nullptr,nullptr,low,w.b,y,w.out,y_stride,rows);
     }
@@ -187,11 +214,11 @@ hipError_t lora_add(const Lora& w, const float* x, int x_stride, float* y, int y
 }
 
 hipError_t lora_add_f16(const Lora& w, const uint16_t* x, int x_stride, float* y, int y_stride,
-                        float* low, float* f32, int rows, hipStream_t stream, hipblasHandle_t h) {
+                        float* low, float* f32, int rows, hipStream_t stream, hipblasHandle_t h, bool decode_ahead) {
     if (rows < 1 || rows > 8192 || w.in < 1 || w.in > kWidth || x_stride < w.in) return hipErrorInvalidValue;
     expand_half<<<grid(rows*w.in),kThreads,0,stream>>>(reinterpret_cast<const __half*>(x),f32,w.in,x_stride,rows);
     const auto rc = hipPeekAtLastError();
-    return rc == hipSuccess ? lora_add(w,f32,w.in,y,y_stride,low,rows,stream,h) : rc;
+    return rc == hipSuccess ? lora_add(w,f32,w.in,y,y_stride,low,rows,stream,h,decode_ahead) : rc;
 }
 
 } // namespace strata::kernels::loop_gfx906

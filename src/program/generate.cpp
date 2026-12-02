@@ -7424,6 +7424,8 @@ int main(int argc, char** argv) {
                 }
                 for (int i=0;i<loop_plan.n_owners;++i) {
                     const strata::core::OnDevice on(dev(i));
+                    const char* project4=std::getenv("STRATA_LOOP_DECODE_PROJECT4");
+                    native_rows[i].set_decode_project4(project4 && std::strcmp(project4,"1")==0);
                     if (!native_rows[i].init(loop_weights[i],loop_plan.owners[i],rows_cap,stage(i)?stage(i)->stream:main_stream,false,err)) {
                         std::fprintf(stderr,"strata Loop: %s\n",err.c_str());
                         return 1;

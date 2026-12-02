@@ -248,10 +248,10 @@ hipError_t LoopRows::before(const LoopStep& step, float* r, int rows, int anchor
         const auto h = n >= 128 ? blas_ : nullptr;
         const size_t off = size_t(base)*width;
         if (entry) {
-            const auto e = lk::workspace(*entry,anchor+off,prev_+off,r+off,scratch_,n,stream_,h);
+            const auto e = lk::workspace(*entry,anchor+off,prev_+off,r+off,scratch_,n,stream_,h,decode_project4_);
             if (e != hipSuccess) return e;
         }
-        const auto e = lk::mixer(*mix,r+off,prev_+off,r+off,scratch_,n,stream_,h);
+        const auto e = lk::mixer(*mix,r+off,prev_+off,r+off,scratch_,n,stream_,h,decode_project4_);
         if (e != hipSuccess) return e;
     }
     return hipSuccess;
@@ -271,7 +271,7 @@ hipError_t LoopRows::add(const LoopStep& step, LoopTarget target, const float* x
     for (int base = 0; base < rows; base += tile_) {
         const int n = std::min(rows-base,tile_);
         const auto e = lk::lora_add(*w,x+size_t(base)*xs,xs,y+size_t(base)*ys,ys,scratch_.low,n,stream_,
-                                    n >= 512 ? blas_ : nullptr);
+                                    n >= 512 ? blas_ : nullptr,decode_project4_);
         if (e != hipSuccess) return e;
     }
     return hipSuccess;
@@ -285,7 +285,7 @@ hipError_t LoopRows::add_f16(const LoopStep& step, LoopTarget target, const uint
     for (int base = 0; base < rows; base += tile_) {
         const int n = std::min(rows-base,tile_);
         const auto e = lk::lora_add_f16(*w,x+size_t(base)*xs,xs,y+size_t(base)*ys,ys,scratch_.low,scratch_.wide0,n,stream_,
-                                        n >= 512 ? blas_ : nullptr);
+                                        n >= 512 ? blas_ : nullptr,decode_project4_);
         if (e != hipSuccess) return e;
     }
     return hipSuccess;

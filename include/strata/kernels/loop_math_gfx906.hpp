@@ -31,13 +31,13 @@ struct Scratch { float *wide0, *wide1, *low, *rms; };
 
 /// A null BLAS handle selects the wave64 GEMV/epilogue path; otherwise the caller binds the handle to stream.
 hipError_t workspace(const Workspace&, const float* anchor, const float* prev, float* out,
-                     Scratch, int rows, hipStream_t stream, hipblasHandle_t blas = nullptr);
+                     Scratch, int rows, hipStream_t stream, hipblasHandle_t blas = nullptr, bool decode_ahead = false);
 hipError_t mixer(const Mixer&, const float* x, const float* prev, float* out,
-                 Scratch, int rows, hipStream_t stream, hipblasHandle_t blas = nullptr);
+                 Scratch, int rows, hipStream_t stream, hipblasHandle_t blas = nullptr, bool decode_ahead = false);
 hipError_t lora_add(const Lora&, const float* x, int x_stride, float* y, int y_stride, float* low,
-                    int rows, hipStream_t stream, hipblasHandle_t blas = nullptr);
+                    int rows, hipStream_t stream, hipblasHandle_t blas = nullptr, bool decode_ahead = false);
 hipError_t lora_add_f16(const Lora&, const uint16_t* x, int x_stride, float* y, int y_stride,
-                        float* low, float* f32, int rows, hipStream_t stream, hipblasHandle_t blas = nullptr);
+                        float* low, float* f32, int rows, hipStream_t stream, hipblasHandle_t blas = nullptr, bool decode_ahead = false);
 hipError_t gdn_ab(float* alpha, float* beta, const float* dt, const float* a, int heads, int rows, hipStream_t);
 hipError_t swiglu(float* gate, const float* up, int cells, hipStream_t);
 hipError_t shared_scale(float* out, const float* gate, int width, int rows, hipStream_t);

@@ -74,6 +74,7 @@ class LoopRows {
 
     bool init(const LoopDeviceWeights&, const LoopOwner&, int rows, hipStream_t, bool batched, std::string&,
               int anchor_slots = 1);
+    void set_decode_project4(bool on) { decode_project4_ = on; }
     hipError_t import_message(const float* pinned_host, int rows);
     hipError_t before(const LoopStep&, float* residual, int rows, int anchor_slot = 0);
     hipError_t after(const LoopStep&, const float* residual, int rows);
@@ -83,6 +84,7 @@ class LoopRows {
   private:
     const LoopDeviceWeights* w_ = nullptr;
     int rows_ = 0, tile_ = 0, dev_ = -1, anchor_slots_ = 0;
+    bool decode_project4_ = false;
     hipStream_t stream_ = nullptr;
     hipblasHandle_t blas_ = nullptr;
     float *base_ = nullptr, *anchor_ = nullptr, *prev_ = nullptr;
