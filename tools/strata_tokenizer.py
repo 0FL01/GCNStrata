@@ -166,9 +166,15 @@ class Tokenizer:
             if len(parts) != 2:
                 raise ValueError("merge %d is not a pair: %r" % (i, m))
             # (a UTF-8 vocabulary's merges pass through pieces it does not keep, as llama.cpp accepts)
-            if not self.raw and (parts[0] not in self.ids or parts[1] not in self.ids):
-                raise ValueError("merge %d names a token outside the vocabulary: %r" % (i, m))
-            self.ranks[(parts[0], parts[1])] = i
+            left, right = parts
+            if not self.raw:
+                # Non-raw merge operands must already be vocabulary words. Retain those strings
+                # instead of the two equal strings that split() would otherwise keep for every rule.
+                try:
+                    left, right = tokens[self.ids[left]], tokens[self.ids[right]]
+                except KeyError:
+                    raise ValueError("merge %d names a token outside the vocabulary: %r" % (i, m)) from None
+            self.ranks[(left, right)] = i
         self.pre_sequence = PRE_SEQUENCES.get(pre)
         self.pre_pattern = self.pre_sequence[-1] if self.pre_sequence else PRE_PATTERNS.get(pre, QWEN35_PATTERN)
         self.ignore_merges = pre in IGNORE_MERGES
