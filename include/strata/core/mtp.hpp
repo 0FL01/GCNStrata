@@ -47,8 +47,6 @@ public:
               int64_t window = 32768, const MtpDrafter* shared = nullptr);
     /// The prompt's length: prefill() skips the cells the attention window can never reach again.
     void set_prompt_len(int64_t n) { prompt_len_ = n; }
-    // A longer lookahead allocation need not change the prompt's arithmetic shape.
-    void set_prefill_group_cap(int rows) { prefill_group_cap_=rows; }
     /// STRATA_ROUTE_RESIDENT_MTP=1 (EXPERIMENTAL, opt-in, changes the output): the draft layer's router is biased like
     /// the verifier's STRATA_ROUTE_RESIDENT, with `res_row` (a device residency row of 512 experts: slot or -1) as the
     /// table.  nullptr switches it off.
@@ -136,7 +134,7 @@ public:
     // a window already in flight), each output read once the event after its step has completed.
     /// Before `load`: the round/step graphs get the forcing kernel (a no-op while its token is -1), and the drafter's
     /// stream the highest priority (STRATA_MTP_PRIORITY=0: the default priority).
-    void set_force_capture(bool on) { force_on_ = on; }
+    void set_force_capture(bool on, int minimum_outputs=0) { force_on_=on; chain_min_outputs_=minimum_outputs; }
     /// The rows the next round reads (null: the bound `window_R`), copied into the bound buffer before the round.
     void set_source_R(const float* rows) { src_R_ = rows; }
     /// Capture the round graphs for T = 1..max_t and every step graph now (a capture syncs the drafter's stream).
@@ -175,7 +173,8 @@ public:
     }
 
 private:
-    int prefill_group_cap_=0;
+    // Lengthen the metadata/output tape, NOT the catch-up residuals, experts or LM head.
+    int chain_min_outputs_=0, chain_rows_=0;
     bool audit_head_borrow_memory(const char* phase, std::string& err) const;
     bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err);
     /// The layer's front for T rows at step rows [row0, +T): the embedding, the fc projections, the attention

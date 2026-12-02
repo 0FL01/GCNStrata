@@ -5649,9 +5649,8 @@ int main(int argc, char** argv) {
         const strata::core::OnDevice on_mtp(last_st && !mtp_first ? last_st->dev : -1);
         // --pipeline-windows 2: 8 rows (the chain runs on past the window in flight: its drafts, its bonus token and
         // the next window's drafts), and the round/step graphs carry the forcing kernel
-        const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : loop_shadow ? 4 : o.spec;
-        if (o.pipeline_windows >= 2 || loop_shadow) mtp.set_force_capture(true);
-        if (loop_shadow) mtp.set_prefill_group_cap(o.spec);
+        const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : o.spec;
+        if (o.pipeline_windows >= 2 || loop_shadow) mtp.set_force_capture(true,loop_shadow ? 3 : 0);
         if (!o.mtp.empty() && !mtp.load(o.mtp, draft_geometry, last_st && !mtp_first ? last_st->ss : ss, mtp_t, err, o.mtp_window)) { std::fprintf(stderr, "strata generate: %s%s\n", err.c_str(), vram_free_note().c_str()); return 1; }
         mtp.set_ple_session(&ss);
         if (batch_mtp) {
@@ -7381,7 +7380,7 @@ int main(int argc, char** argv) {
                                                         head_q8(nullptr,free_device);
             if (!alloc_device(hist,(size_t)rows_cap*hist_cap*sizeof(int32_t)) ||
                 !alloc_device(nf,(size_t)rows_cap*kNonfiniteBlocks*sizeof(uint32_t)) ||
-                (use_mtp && (!alloc_device(draft_r,(size_t)(loop_shadow ? 4 : rows_cap)*width*sizeof(float)) ||
+                (use_mtp && (!alloc_device(draft_r,(size_t)rows_cap*width*sizeof(float)) ||
                              !alloc_device(head_mix,(size_t)rows_cap*g.n_embd*sizeof(float)) ||
                              !alloc_device(head_q8,(size_t)rows_cap*(g.n_embd/32)*36)))) {
                 std::fprintf(stderr,"strata Loop: sampling buffers do not fit\n");
