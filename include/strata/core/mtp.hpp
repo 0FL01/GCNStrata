@@ -47,6 +47,8 @@ public:
               int64_t window = 32768, const MtpDrafter* shared = nullptr);
     /// The prompt's length: prefill() skips the cells the attention window can never reach again.
     void set_prompt_len(int64_t n) { prompt_len_ = n; }
+    // A longer lookahead allocation need not change the prompt's arithmetic shape.
+    void set_prefill_group_cap(int rows) { prefill_group_cap_=rows; }
     /// STRATA_ROUTE_RESIDENT_MTP=1 (EXPERIMENTAL, opt-in, changes the output): the draft layer's router is biased like
     /// the verifier's STRATA_ROUTE_RESIDENT, with `res_row` (a device residency row of 512 experts: slot or -1) as the
     /// table.  nullptr switches it off.
@@ -173,6 +175,7 @@ public:
     }
 
 private:
+    int prefill_group_cap_=0;
     bool audit_head_borrow_memory(const char* phase, std::string& err) const;
     bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err);
     /// The layer's front for T rows at step rows [row0, +T): the embedding, the fc projections, the attention

@@ -1597,6 +1597,7 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
     // 32768, mixed load (chats, 32K and 7K prompts, deep follow-ups): E-4 hung in the first round on 2 of 2 tries,
     // the old loop ran 30 of 30 rounds clean, prompt speed unchanged.
     const bool per_group_sync = prefill_per_group_sync();
+    const int group=prefill_group_cap_>0 ? std::min(prefill_group_cap_,max_t_) : max_t_;
     const int64_t NHp = g_->n_head, per_row = 1 + 4 + NHp;
     if (!per_group_sync && n > 0) {
         if (pf_cap_ < n * per_row) {
@@ -1629,8 +1630,8 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
         const int32_t* d_tk = pf_dev_;
         const int32_t* d_stp = d_tk + n;
         const int32_t* d_ps = d_stp + 4 * n;
-        for (int64_t c = 0; c < n; c += max_t_) {
-            const int T = (int) std::min<int64_t>(max_t_, n - c);
+        for (int64_t c = 0; c < n; c += group) {
+            const int T = (int) std::min<int64_t>(group, n - c);
             if (cell0 + c + T <= first_needed) continue;
             if (!capture_prefill_dev(T, err)) return false;
             if (cudaMemcpyAsync(tok_, d_tk + c, (size_t) T * 4, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
@@ -1655,8 +1656,8 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
         ms_prefill += ms_since(t0);
         return true;
     }
-    for (int64_t c = 0; c < n; c += max_t_) {
-        const int T = (int) std::min<int64_t>(max_t_, n - c);
+    for (int64_t c = 0; c < n; c += group) {
+        const int T = (int) std::min<int64_t>(group, n - c);
         if (cell0 + c + T <= first_needed) continue;
         if (!capture_prefill(T, err)) return false;
         for (int t = 0; t < T; ++t) {

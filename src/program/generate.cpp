@@ -3072,6 +3072,11 @@ int main(int argc, char** argv) {
     std::vector<int> split_devs;
     const char* const loop_lab = std::getenv("STRATA_LOOP_LAB");
     const bool loop_serving = !o.loop_adapter.empty();
+    const char* shadow_mode=std::getenv("STRATA_LOOP_SHADOW_MTP");
+    const bool loop_shadow=loop_serving && shadow_mode && std::strcmp(shadow_mode,"1")==0;
+    if (loop_shadow && (o.mtp.empty() || o.spec!=2 || o.mtp_max_t!=2)) {
+        std::fprintf(stderr,"Loop shadow requires the serial native W2 MTP path\n"); return 2;
+    }
     const bool loop_lab_on = loop_serving || (loop_lab && loop_lab[0]);
     const bool loop_lab_stock = !loop_serving && loop_lab_on && std::strcmp(loop_lab,"stock") == 0;
     bool split_auto = false, split_same = false;
@@ -5644,8 +5649,9 @@ int main(int argc, char** argv) {
         const strata::core::OnDevice on_mtp(last_st && !mtp_first ? last_st->dev : -1);
         // --pipeline-windows 2: 8 rows (the chain runs on past the window in flight: its drafts, its bonus token and
         // the next window's drafts), and the round/step graphs carry the forcing kernel
-        const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : o.spec;
-        if (o.pipeline_windows >= 2) mtp.set_force_capture(true);
+        const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : loop_shadow ? 4 : o.spec;
+        if (o.pipeline_windows >= 2 || loop_shadow) mtp.set_force_capture(true);
+        if (loop_shadow) mtp.set_prefill_group_cap(o.spec);
         if (!o.mtp.empty() && !mtp.load(o.mtp, draft_geometry, last_st && !mtp_first ? last_st->ss : ss, mtp_t, err, o.mtp_window)) { std::fprintf(stderr, "strata generate: %s%s\n", err.c_str(), vram_free_note().c_str()); return 1; }
         mtp.set_ple_session(&ss);
         if (batch_mtp) {
@@ -7375,7 +7381,7 @@ int main(int argc, char** argv) {
                                                         head_q8(nullptr,free_device);
             if (!alloc_device(hist,(size_t)rows_cap*hist_cap*sizeof(int32_t)) ||
                 !alloc_device(nf,(size_t)rows_cap*kNonfiniteBlocks*sizeof(uint32_t)) ||
-                (use_mtp && (!alloc_device(draft_r,(size_t)rows_cap*width*sizeof(float)) ||
+                (use_mtp && (!alloc_device(draft_r,(size_t)(loop_shadow ? 4 : rows_cap)*width*sizeof(float)) ||
                              !alloc_device(head_mix,(size_t)rows_cap*g.n_embd*sizeof(float)) ||
                              !alloc_device(head_q8,(size_t)rows_cap*(g.n_embd/32)*36)))) {
                 std::fprintf(stderr,"strata Loop: sampling buffers do not fit\n");
@@ -7393,6 +7399,9 @@ int main(int argc, char** argv) {
                         static_cast<float*>(draft_r.get()),err) || !mtp.release_head_borrow_reservation(err)) {
                     std::fprintf(stderr,"strata Loop: serial MTP needs the B3 Q6_K head: %s\n",err.c_str());
                     return 1;
+                }
+                if (loop_shadow && !mtp.prepare_chain(err)) {
+                    std::fprintf(stderr,"Loop shadow chain preparation: %s\n",err.c_str()); return 1;
                 }
                 for (int i=0; i<loop_plan.n_owners; ++i) {
                     const strata::core::OnDevice on(dev(i));
@@ -7642,6 +7651,7 @@ int main(int argc, char** argv) {
                 bool grouped=grouped_default;
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
+                int shadow_outputs=0;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7667,6 +7677,7 @@ int main(int argc, char** argv) {
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
+                    else if (loop_shadow && (word=="shadow=1" || word=="shadow=3")) shadow_outputs=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7778,6 +7789,17 @@ int main(int argc, char** argv) {
                 const char* finish = "length";
                 long long produced = 0;
                 long long offered=0, accepted=0, rewound=0;
+                // Public fixture diagnostic. Do not retain token IDs in receipts. Each row
+                // describes A, its proposal for the next window, then the actual next inputs.
+                struct ShadowRound {
+                    int T=0,keep=0,predicted=0,b0=-1,b1=-1,next_T=0,ancestry=0,row0=0,row1=0;
+                    int64_t pos=0;
+                    double start=0,ready_a=0,ready_b=0,verdict=0,visit[6]{};
+                };
+                std::vector<ShadowRound> tape;
+                if (shadow_outputs && (!verify_native || min_draft_p!=0 || cap>4096 || loop_plan.n_visits!=6))
+                    { err="shadow needs bounded serial six-visit W2 with spec_min_p=0"; return fail("probe configuration"); }
+                if (shadow_outputs) tape.reserve((size_t)cap);
                 double draft_ms=0, target_ms=0, rewind_ms=0;
                 double verify_ms[2]={}, commit_ms=0;
                 int verify_n[2]={}, partial_commits=0;
@@ -7806,6 +7828,8 @@ int main(int argc, char** argv) {
                 while (produced<cap && std::strcmp(finish,"length")==0 && !input->stop_req.load()) {
                     strata::core::progress_beat();
                     const int64_t pos=(int64_t)live.size();
+                    ShadowRound sr{};
+                    if (shadow_outputs) { sr.start=elapsed(tg_start); sr.pos=pos; }
                     int ndraft=0;
                     if (use_mtp) {
                         const auto t=Clock::now();
@@ -7815,7 +7839,28 @@ int main(int argc, char** argv) {
                             draft_feed.assign(live.end()-h,live.end());
                             mtp.set_draft_history(draft_feed.data(),h,next);
                             mtp.set_max_drafts(wanted);
-                            if (!mtp.draft_first(1,tail->ss.R,next,pos-1,proposals.data(),err,nullptr,
+                            if (shadow_outputs) {
+                                // Same T=1 catch-up as draft_first. Extra steps write only future
+                                // causal draft cells; ring includes window + 4*max_t + 64 slack.
+                                // Never execute target B or use the prediction for a target pick.
+                                const int count=(shadow_outputs==3 && cap-produced>=4 && pos+2<o.max_context)?3:1;
+                                mtp.set_source_R(tail->ss.R);
+                                if (!mtp.chain_launch(1,&next,pos-1,0,nullptr,0,count,count,err)) return fail("shadow launch");
+                                for (;;) {
+                                    const int k=mtp.chain_outputs_ready(err);
+                                    if (k<0) return fail("shadow ready");
+                                    if (k>=1 && sr.ready_a==0) sr.ready_a=elapsed(tg_start);
+                                    if (k==count) break;
+                                    if (elapsed(t)>20000) { err="chain deadline"; return fail("shadow readiness"); }
+                                    std::this_thread::yield();
+                                }
+                                if (count==3) sr.ready_b=elapsed(tg_start);
+                                int rc=0; while ((rc=mtp.chain_poll(err))==0 && elapsed(t)<20000) std::this_thread::yield();
+                                if (rc!=1) return fail("shadow chain drain");
+                                mtp.set_source_R(nullptr);
+                                const auto* tok=mtp.chain_tok(); proposals[0]=tok[0]; ndraft=1;
+                                if (count==3) { sr.b0=tok[1]; sr.b1=tok[2]; sr.predicted=2; }
+                            } else if (!mtp.draft_first(1,tail->ss.R,next,pos-1,proposals.data(),err,nullptr,
                                                  min_draft_p,&ndraft)) return fail("MTP draft");
                             if (ndraft<0 || ndraft>wanted) return fail("MTP draft length");
                         } else if (!mtp.prefill(tail->ss.R,&next,1,pos-1,err)) return fail("MTP committed cell");
@@ -7824,6 +7869,15 @@ int main(int argc, char** argv) {
                     if (input->stop_req.load()) break;
                     for (int j=0; j<ndraft; ++j) if (proposals[j]<0 || proposals[j]>=n_vocab) { ndraft=j; break; }
                     const int T=1+ndraft;
+                    if (shadow_outputs) {
+                        sr.T=T;
+                        if (!tape.empty()) {
+                            auto& parent=tape.back(); parent.next_T=T;
+                            parent.ancestry=parent.T==2 && parent.keep==2 && pos==parent.pos+2;
+                            parent.row0=parent.b0==next;
+                            parent.row1=ndraft==1 && parent.b1==proposals[0];
+                        }
+                    }
                     const auto t=Clock::now();
                     if (T>1 && !verify_native)
                         for (int i=0; i<loop_plan.n_owners; ++i)
@@ -7853,6 +7907,7 @@ int main(int argc, char** argv) {
                                 return fail("native verify");
                             }
                             visit_ms[vi]+=elapsed(tv);
+                            if (shadow_outputs) sr.visit[vi]=elapsed(tv);
                         }
                         verify_ms[T>1]+=elapsed(t);
                         ++verify_n[T>1];
@@ -7873,6 +7928,7 @@ int main(int argc, char** argv) {
                     }
                     if (!keep && std::strcmp(finish,"nonfinite")==0) break;
                     accepted+=commit-1;
+                    if (shadow_outputs) { sr.keep=commit; sr.verdict=elapsed(tg_start); tape.push_back(sr); }
                     if (verify_native) {
                         const auto tc=Clock::now();
                         for (auto& v:native) if (!v->commit(commit,err) || !v->wait_commit(err)) return fail("native commit");
@@ -7900,6 +7956,10 @@ int main(int argc, char** argv) {
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
                 if (!keep) live.clear();
                 const double tg_ms=elapsed(tg_start);
+                if (shadow_outputs) for (const auto& r:tape)
+                    std::fprintf(stderr,"LOOP_SHADOW nout=%d pos=%lld T=%d keep=%d pred=%d next=%d ancestry=%d row0=%d row1=%d start=%.3f a=%.3f b=%.3f verdict=%.3f visits=%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+                        shadow_outputs,(long long)r.pos,r.T,r.keep,r.predicted,r.next_T,r.ancestry,r.row0,r.row1,
+                        r.start,r.ready_a,r.ready_b,r.verdict,r.visit[0],r.visit[1],r.visit[2],r.visit[3],r.visit[4],r.visit[5]);
                 if (use_mtp) std::fprintf(stderr,"STRATA_LOOP_MTP accepted=%lld offered=%lld rewinds=%lld draft_ms=%.2f target_ms=%.2f replay_ms=%.2f draft_pp_ms=%.2f\n",
                                           accepted,offered,rewound,draft_ms,target_ms,rewind_ms,mtp_pp_ms);
                 if (verify_native) {
