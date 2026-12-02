@@ -4591,6 +4591,29 @@ int Verifier::service(PoolMultiFn pool, void* user, std::string& err) {
         if (pool != nullptr)
             pool(user, h_x_ + (size_t) tb * g.n_embd, h_ids_ + (size_t) tb * ss.k, n, ss.k,
                  h_ymiss_ + (size_t) tb * ss.k * g.n_embd, l);
+        // Bench-only bounded route tape. Captures only already-published inputs while
+        // the stock CPU-ready wait still owns this mailbox. Never use this arm for timing.
+        if (const char* tape_path = std::getenv("STRATA_MOE_TAPE")) {
+            static std::mutex tape_mutex;
+            static int tape_counts[48][3] = {};
+            if (*tape_path && always_publish_ && h_w_ != nullptr && l >= 0 && l < 48 && n >= 1 && n <= 2 && ss.k == 10 && g.n_embd == 2560 &&
+                *(volatile uint32_t*) h_flagA_ == want && sink_.counts[1] == n * ss.k && sink_.counts[2] == 0) {
+                std::lock_guard<std::mutex> guard(tape_mutex);
+                if (tape_counts[l][n] < 8) {
+                    if (std::FILE* tf = std::fopen(tape_path, "ab")) {
+                        const int32_t header[10] = {0x4d4f4531, int32_t(l), n, int32_t(ss.k), int32_t(g.n_embd),
+                            sink_.counts[0], sink_.counts[1], sink_.counts[2], int32_t(last_pos0_), tape_counts[l][n]};
+                        bool ok = std::fwrite(header, sizeof(header), 1, tf) == 1;
+                        ok = ok && std::fwrite(h_x_ + size_t(tb) * g.n_embd, sizeof(float), size_t(n) * g.n_embd, tf) == size_t(n) * g.n_embd;
+                        ok = ok && std::fwrite(h_ids_ + size_t(tb) * ss.k, sizeof(int32_t), size_t(n) * ss.k, tf) == size_t(n) * ss.k;
+                        ok = ok && std::fwrite(h_w_ + size_t(tb) * ss.k, sizeof(float), size_t(n) * ss.k, tf) == size_t(n) * ss.k;
+                        ok = std::fclose(tf) == 0 && ok;
+                        if (ok) ++tape_counts[l][n];
+                        else std::fprintf(stderr, "MOE_TAPE write failed\n");
+                    }
+                }
+            }
+        }
         if (g_trace) trace_ev(*(volatile uint32_t*) h_flagA_ == want ? "SERVED" : "SERVED-NO-PLAN-YET", fl_k_, l,
                               (int64_t) ms_since(b));
         progress_tick();
