@@ -60,6 +60,7 @@ build-vision-cuda12.bat
 .cursor/
 
 /.ccache/
+/.wt/
 /.rocm-win/
 
 # local Windows HIP packaging output
