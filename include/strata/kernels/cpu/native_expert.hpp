@@ -36,6 +36,15 @@ struct NativeFmt {
 constexpr int kNvfp4Type = 40;
 constexpr size_t kNvfp4Tail = 16;
 
+/// Separate read-only GGUF slices, validated against NativeFmt before pool dispatch.
+struct NativeRoleView { const uint8_t *gate = nullptr, *up = nullptr, *down = nullptr; };
+
+/// The generic ggml row dots, also used by packed native experts after specialized dispatch.
+void native_gu_dot(const NativeFmt& f, const uint8_t* gate, const uint8_t* up, const void* const* act,
+                   int nt, float* const* ff, int r0, int r1, float sg, float su);
+void native_down_dot(const NativeFmt& f, const uint8_t* down, const void* const* hq, int nt,
+                     float* const* out, int r0, int r1, float sd);
+
 /// Whether this build has the ggml-cpu path.
 bool native_experts_available() noexcept;
 /// Fills `f` for a layer; false (with a reason) when ggml-cpu has no dot product for a type.

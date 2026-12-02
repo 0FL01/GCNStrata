@@ -7365,6 +7365,10 @@ int main(int argc, char** argv) {
             const char* native_env=std::getenv("STRATA_LOOP_NATIVE_VERIFY");
             const bool native_default=native_env && native_env[0]=='1';
             const bool native_ab=std::getenv("STRATA_LOOP_VERIFY_AB")!=nullptr;
+            const char* view_env=std::getenv("STRATA_LOOP_CPU_ROLE_VIEW");
+            const bool view_default=view_env && std::strcmp(view_env,"1")==0;
+            const bool view_source=loop_drive && loop_drive->d.src==&src && o.mmap_experts && !o.resident_cpu_experts &&
+                                   !src.unbuffered() && !src.io_prefetch() && !src.io_stats();
             const bool prefill_ab=bulk_pipeline && std::getenv("STRATA_LOOP_PREFILL_SERVE_AB");
             std::unique_ptr<void,decltype(free_device)> hist(nullptr,free_device), bias(nullptr,free_device), nf(nullptr,free_device);
             std::unique_ptr<void,decltype(free_device)> draft_r(nullptr,free_device), head_mix(nullptr,free_device),
@@ -7635,6 +7639,7 @@ int main(int argc, char** argv) {
                 bool keep = o.prompt_cache > 0;
                 bool grouped=grouped_default;
                 bool verify_native=native_default;
+                bool cpu_view=view_default;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7659,6 +7664,7 @@ int main(int argc, char** argv) {
                     else if (key == "spec_min_p") min_draft_p=std::clamp(std::strtof(v,nullptr),0.0f,1.0f);
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
+                    else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7773,6 +7779,14 @@ int main(int argc, char** argv) {
                 double draft_ms=0, target_ms=0, rewind_ms=0;
                 double verify_ms[2]={}, commit_ms=0;
                 int verify_n[2]={}, partial_commits=0;
+                auto pool_prices=[&]() -> std::array<double,6> {
+                    if (!loop_drive) return {};
+                    const auto& d=loop_drive->d;
+                    return {d.ms_jobs,d.ms_run,(double)d.multi_misses,(double)d.cpu_view_jobs[0],
+                            (double)d.cpu_view_jobs[1],(double)src.file_blob_bytes()};
+                };
+                const auto pool_before=pool_prices();
+                if (loop_drive) loop_drive->d.q4_cpu_view=verify_native && cpu_view && view_source;
                 std::array<double,strata::core::LoopPlan::kCapacity> visit_ms{};
                 auto emit = [&](int32_t token) {
                     std::printf("T %d\n",token);
@@ -7887,6 +7901,12 @@ int main(int argc, char** argv) {
                 if (use_mtp) std::fprintf(stderr,"STRATA_LOOP_MTP accepted=%lld offered=%lld rewinds=%lld draft_ms=%.2f target_ms=%.2f replay_ms=%.2f draft_pp_ms=%.2f\n",
                                           accepted,offered,rewound,draft_ms,target_ms,rewind_ms,mtp_pp_ms);
                 if (verify_native) {
+                    if (native_ab || view_default) {
+                        auto delta=pool_prices();
+                        for (size_t j=0;j<delta.size();++j) delta[j]-=pool_before[j];
+                        std::fprintf(stderr,"STRATA_LOOP_CPU_VIEW on=%d jobs_ms=%.2f run_ms=%.2f distinct=%.0f q40=%.0f q41=%.0f staged_bytes=%.0f\n",
+                                     loop_drive->d.q4_cpu_view,delta[0],delta[1],delta[2],delta[3],delta[4],delta[5]);
+                    }
                     std::fprintf(stderr,"STRATA_LOOP_VERIFY w1=%d w1_ms=%.2f wide=%d wide_ms=%.2f partial=%d commit_ms=%.2f visits_ms=",
                                  verify_n[0],verify_ms[0],verify_n[1],verify_ms[1],partial_commits,commit_ms);
                     for (int vi=0;vi<loop_plan.n_visits;++vi) std::fprintf(stderr,"%s%.2f",vi?",":"",visit_ms[vi]);

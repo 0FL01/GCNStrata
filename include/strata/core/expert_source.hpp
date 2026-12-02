@@ -447,6 +447,8 @@ struct ExpertDispatch {
     int64_t layers = 0;
     int64_t experts = 0;
     int64_t missing = 0;
+    bool q4_cpu_view = false;     ///< native Loop verify, static GGUF placement only
+    int64_t cpu_view_jobs[2] = {};  ///< distinct views with Q4_0 / Q4_1 down
 
     // ================================ R4: THE VRAM TIER, MEASURED BEFORE IT IS USED ================================
     //

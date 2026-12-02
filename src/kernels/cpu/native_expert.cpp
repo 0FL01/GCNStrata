@@ -232,10 +232,16 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
         nvfp4_256_gu_rows(blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1, sg, su);
         return;
     }
+    native_gu_dot(f, blob, blob + f.up_off, act, nt, ff, r0, r1, sg, su);
+}
+
+void native_gu_dot(const NativeFmt& f, const uint8_t* gate, const uint8_t* up, const void* const* act,
+                   int nt, float* const* ff, int r0, int r1, float sg, float su) {
+    const int n = (int) f.n_embd;
     const ggml_vec_dot_t dot = traits(f.gu_type)->vec_dot;
     for (int r = r0; r < r1; ++r) {
-        const uint8_t* gr = blob + (size_t) r * f.gu_row;
-        const uint8_t* ur = blob + f.up_off + (size_t) r * f.gu_row;
+        const uint8_t* gr = gate + (size_t) r * f.gu_row;
+        const uint8_t* ur = up + (size_t) r * f.gu_row;
         for (int t = 0; t < nt; ++t) {
             float g = 0.f, u = 0.f;
             dot(n, &g, 0, gr, 0, act[t], 0, 1);
@@ -284,9 +290,15 @@ void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const
         nvfp4_256_rows(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1, sd);
         return;
     }
+    native_down_dot(f, blob + f.down_off, hq, nt, out, r0, r1, sd);
+}
+
+void native_down_dot(const NativeFmt& f, const uint8_t* down, const void* const* hq, int nt,
+                     float* const* out, int r0, int r1, float sd) {
+    const int n = (int) f.n_ff;
     const ggml_vec_dot_t dot = traits(f.d_type)->vec_dot;
     for (int r = r0; r < r1; ++r) {
-        const uint8_t* dr = blob + f.down_off + (size_t) r * f.d_row;
+        const uint8_t* dr = down + (size_t) r * f.d_row;
         for (int t = 0; t < nt; ++t) {
             float s = 0.f;
             dot(n, &s, 0, dr, 0, hq[t], 0, 1);

@@ -729,7 +729,9 @@ void ExpertPool::drain(int id, ExpertScratch& scratch, uint32_t epoch) {
                 } else if (mode_ == 5) {
                     float* ff[MAXT];
                     for (int t = 0; t < mjobs_[e].nt; ++t) ff[t] = sb.ff[t];
-                    native_gu_rows(*nfmt_, mjobs_[e].blob, mjobs_[e].nact, mjobs_[e].nt, ff, r0, r1);
+                    const auto& job = mjobs_[e];
+                    if (job.view.gate) native_gu_dot(*nfmt_, job.view.gate, job.view.up, job.nact, job.nt, ff, r0, r1, 1.f, 1.f);
+                    else native_gu_rows(*nfmt_, job.blob, job.nact, job.nt, ff, r0, r1);
                 } else if (q2_native_kernels(nfmt_->d_type)) {
                     // Q2_0 down (most IQ layers): the AVX-512 kernel, ggml-cpu has only a scalar one on x86
                     const ActQ* a2[MAXT];
@@ -739,7 +741,9 @@ void ExpertPool::drain(int id, ExpertScratch& scratch, uint32_t epoch) {
                 } else {
                     const void* hq[MAXT];
                     for (int t = 0; t < mjobs_[e].nt; ++t) hq[t] = sb.hq[t];
-                    native_down_rows(*nfmt_, mjobs_[e].blob, hq, mjobs_[e].nt, mjobs_[e].out, r0, r1);
+                    const auto& job = mjobs_[e];
+                    if (job.view.down) native_down_dot(*nfmt_, job.view.down, hq, job.nt, job.out, r0, r1, 1.f);
+                    else native_down_rows(*nfmt_, job.blob, hq, job.nt, job.out, r0, r1);
                 }
                 r += r1 - r0;
             }

@@ -4012,16 +4012,33 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         }
     }
     const auto c2 = std::chrono::steady_clock::now();
+    int njobs = 0;
     if (any_cpu) {   // CS-T: the experts the CPU computes, fetched together (the GGUF in place reads them on several threads)
         static thread_local std::vector<int64_t> miss;
         miss.clear();
-        for (int64_t i = 0; i < n_tok * k; ++i)
-            if (kind[i] == -1 && ids[i] >= 0 && ids[i] < d.n_expert &&
-                std::find(miss.begin(), miss.end(), (int64_t) ids[i]) == miss.end())
-                miss.push_back(ids[i]);
-        d.src->prefetch(d.layers, miss.data(), (int64_t) miss.size());
+        const auto* fmt = d.q4_cpu_view && native && n_tok <= 2 ? &lay.fmt[(size_t)d.layers] : nullptr;
+        const bool view = fmt && fmt->gu_type == 2 && (fmt->d_type == 2 || fmt->d_type == 3) && !fmt->tail_off;
+        // A failed previous window need not have reached its normal cleanup.
+        for (int64_t i = 0; i < n; ++i)
+            if (kind[i] == -1 && ids[i] >= 0 && ids[i] < d.n_expert) d.job_of[(size_t)ids[i]] = -1;
+        for (int64_t i = 0; i < n; ++i) {
+            const int32_t e = ids[i];
+            if (kind[i] != -1 || e < 0 || e >= d.n_expert || d.job_of[(size_t)e] >= 0) continue;
+            d.job_of[(size_t)e] = (int16_t)njobs;
+            auto& job = d.jobs_multi[(size_t)njobs++];
+            job.blob = nullptr;
+            job.nt = 0;
+            job.view = {};
+            BlobPart p[3];
+            if (view && d.src->blob_parts(d.layers, e, p) == 3 && p[0].p && p[1].p && p[2].p &&
+                p[0].at == 0 && p[0].n == fmt->up_off && p[1].at == fmt->up_off &&
+                p[1].n == fmt->down_off - fmt->up_off && p[2].at == fmt->down_off && p[2].n == fmt->bytes - fmt->down_off) {
+                job.view = {p[0].p, p[1].p, p[2].p};
+                ++d.cpu_view_jobs[fmt->d_type == 3];
+            } else miss.push_back(e);
+        }
+        if (!miss.empty()) d.src->prefetch(d.layers, miss.data(), (int64_t) miss.size());
     }
-    int njobs = 0;
     for (int64_t t = 0; t < n_tok; ++t)
         for (int64_t j = 0; j < k; ++j) {
             const int64_t i = t * k + j;
@@ -4051,10 +4068,10 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                 continue;
             }
             ++d.cache_refused;
-            int16_t& jo = d.job_of[(size_t) e];
-            if (jo < 0) {
-                const uint8_t* b = d.src->blob(d.layers, e);
-                if (b == nullptr) {
+            ExpertJobMulti& jb = d.jobs_multi[(size_t)d.job_of[(size_t)e]];
+            if (!jb.view.gate && !jb.blob) {
+                jb.blob = d.src->blob(d.layers, e);
+                if (!jb.blob) {
                     d.failed = true;
                     d.fail = "the expert source could not produce a blob";
                     d.fail_layer = d.layers;
@@ -4062,12 +4079,7 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                     ++d.missing;
                     return;
                 }
-                jo = (int16_t) njobs++;
-                ExpertJobMulti& nj = d.jobs_multi[(size_t) jo];
-                nj.blob = b;
-                nj.nt = 0;
             }
-            ExpertJobMulti& jb = d.jobs_multi[(size_t) jo];
             jb.act[jb.nt] = &d.act_multi[(size_t) t];
             jb.nact[jb.nt] = native ? d.nact_multi.data() + (size_t) t * kNativeActBytes : nullptr;
             jb.out[jb.nt] = row;
