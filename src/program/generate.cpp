@@ -11389,6 +11389,12 @@ int main(int argc, char** argv) {
         if (use_mtp && S_mtp < S) mtp.set_max_drafts(S_mtp - 1);
         // --pipeline-windows 2 loads the drafter with 8 rows: the serial loop's chain keeps its own length
         else if (use_mtp && mtp.max_t() > S_mtp) mtp.set_max_drafts(S_mtp - 1);
+        const char* chain_cap = std::getenv("STRATA_PIPELINE_CHAIN_CAP");
+        // A uses at most S_mtp - 1 outputs; B uses its anchor and at most S_mtp - 1 more.
+        // A lookup window can be wider, so keep the original chain when lookup is configured.
+        const int fresh_chain_n = chain_cap != nullptr && std::strcmp(chain_cap, "1") == 0 &&
+                                  o.suffix_draft == 0 && o.lookup_chain == 0
+            ? std::clamp(2 * S_mtp - 1, 1, strata::kernels::kVerifyMaxT - 1) : strata::kernels::kVerifyMaxT - 1;
         strata::spec::SuffixDrafter sfx(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
         strata::spec::DraftPolicy policy(S);   // MTP or lookup window, learned over the whole process
         // The vision path (--vision): GENI <max_new> <embeddings file> <id,id,...> carries images.  The file is one
@@ -15265,7 +15271,7 @@ int main(int argc, char** argv) {
                         B = PW{};
                         if (!last) {
                             mtp.set_source_R(V1(A).final_R(0));
-                            chain_n = strata::kernels::kVerifyMaxT - 1;
+                            chain_n = fresh_chain_n;
                             if (!mtp.chain_launch(A.T, outp.data(), A.p, a, nullptr, 0, chain_n, chain_n, err))
                                 return die(err);
                             chain_kind = 2;
