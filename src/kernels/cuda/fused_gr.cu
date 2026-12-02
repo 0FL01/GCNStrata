@@ -8,6 +8,10 @@
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "s26_tsum.cuh"
+#if defined(STRATA_HC_PRODUCER_REPLAY)
+#include "../hc_producer_replay.hpp"
+#include "native_moe_k10.cuh"
+#endif
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -213,6 +217,9 @@ struct GrMulti {
     float* xn;
     int T;
     unsigned* sync = nullptr;   // gfx906 one-kernel read (kHcOne*): the caller's per-instance sync words, zeroed
+#if defined(STRATA_HC_PRODUCER_REPLAY)
+    const float* prepared_part = nullptr;   // [T][HC][WARPS], in canonical warp order
+#endif
 };
 
 
@@ -851,6 +858,13 @@ __global__ void __launch_bounds__(THREADS) gr_norm_split_kernel(GrMulti m) {
     for (int d = t; d < N; d += THREADS) xn[c * N + d] *= rs;
 }
 
+__device__ __forceinline__ float4 gr_apply4(const float4 r, const float4 b, const float gw) {
+    return make_float4(fmaf(b.x, gw, r.x), fmaf(b.y, gw, r.y), fmaf(b.z, gw, r.z), fmaf(b.w, gw, r.w));
+}
+__device__ __forceinline__ float gr_square4(const float4 r) {
+    return r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w;
+}
+
 // 143-amdk: gr_norm_split_kernel with the loads of a thread's (at most three) float4 issued together and the scaled
 // product written once from registers.  The same elements go through the same operations in the same order (the
 // thread's own sum of squares ascends in k; the warp sum, part[] sum and rsqrt are the kernel's), so rs and xn are
@@ -879,8 +893,7 @@ __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int
             g[j] = *reinterpret_cast<const float4*>(a.w_norm + i);
             if (a.apply) {
                 const float4 b = *reinterpret_cast<const float4*>(a.bo_prev + (i - c * N));
-                r[j].x = fmaf(b.x, gw, r[j].x); r[j].y = fmaf(b.y, gw, r[j].y);
-                r[j].z = fmaf(b.z, gw, r[j].z); r[j].w = fmaf(b.w, gw, r[j].w);
+                r[j] = gr_apply4(r[j], b, gw);
             }
         }
     }
@@ -888,7 +901,7 @@ __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int
 #pragma unroll
     for (int j = 0; j < KS; ++j) {
         if (ok[j]) {
-            const float sq = r[j].x * r[j].x + r[j].y * r[j].y + r[j].z * r[j].z + r[j].w * r[j].w;
+            const float sq = gr_square4(r[j]);
             ss += sq;
             r[j] = make_float4(r[j].x * g[j].x, r[j].y * g[j].y, r[j].z * g[j].z, r[j].w * g[j].w);
         }
@@ -1558,6 +1571,82 @@ __global__ void __launch_bounds__(THREADS) gr_up_fast_kernel(GrMulti m) {
 #endif
 
 #if defined(STRATA_HIP_GFX906)
+#if defined(STRATA_HC_PRODUCER_REPLAY)
+constexpr int kProducerThreads = HC * 32;
+constexpr int kProducerColumns4 = N / 4;
+constexpr int kProducerRounds = (kProducerColumns4 + THREADS - 1) / THREADS;
+constexpr int kProducerExperts = 10;
+static_assert(kProducerRounds <= HC && N % 4 == 0 && kProducerColumns4 % THREADS == THREADS / 2);
+
+// Each CTA owns 32 consecutive residues of the column/4 modulo 256. Its first 2 or 3 logical warps
+// run the combine, one per round; then each logical warp applies one HC stream across all its rounds.
+__global__ void __launch_bounds__(kProducerThreads) hc_producer_prepare_kernel(
+    GrMulti m, const float4* parts, const float* weights, const float4* shared, float4* bo, float* partials) {
+    __shared__ float4 tile[kProducerRounds][32];
+    const int tok = blockIdx.y, group = blockIdx.x;
+    const int lane = threadIdx.x % 32, stream = threadIdx.x / 32;
+    const int residue = 32 * group + lane;
+    const int d4 = residue + stream * THREADS;
+    if (stream < kProducerRounds && d4 < kProducerColumns4) {
+        const float4 value = detail::moe_k10_vec4(parts + tok * kProducerExperts * kProducerColumns4,
+                                                 weights + tok * kProducerExperts, shared + tok * kProducerColumns4,
+                                                 kProducerColumns4, d4);
+        tile[stream][lane] = value;
+        bo[tok * kProducerColumns4 + d4] = value;
+    }
+    __syncthreads();
+
+    const FusedGrArgs& a = m.a[tok];
+    const int first4 = stream * kProducerColumns4;
+    const auto* r = reinterpret_cast<const float4*>(a.R) + first4;
+    const auto* w = reinterpret_cast<const float4*>(a.w_norm) + first4;
+    auto* rout = reinterpret_cast<float4*>(a.R_out) + first4;
+    auto* xn = reinterpret_cast<float4*>(m.xn + tok * D) + first4;
+    const float gw = 2.0f * sigmoidf_(a.inj_prev[stream] / (float) HC);
+    float ss = 0.0f;
+#pragma unroll
+    for (int round = 0; round < kProducerRounds; ++round) {
+        const int col = residue + round * THREADS;
+        if (col < kProducerColumns4) {
+            const float4 v = gr_apply4(r[col], tile[round][lane], gw);
+            const float sq = gr_square4(v);
+            ss += sq;
+            const float4 g = w[col];
+            xn[col] = make_float4(v.x * g.x, v.y * g.y, v.z * g.z, v.w * g.w);
+            rout[col] = v;
+        }
+    }
+    const float sum = warp_sum(ss);
+    if (lane == 0) {
+        // Canonical norm assigns absolute float4 indices to lanes, not stream-local indices.
+        // A B3 stream is 640 float4s, so the logical warp rotates by four on odd streams.
+        const int canonical = (group + first4 / 32) % WARPS;
+        partials[(tok * HC + stream) * WARPS + canonical] = sum;
+    }
+}
+
+// Retain the existing norm→down boundary; its four CTAs/token only finish RMS and scale xn.
+// The producer's R_out is already visible at this launch boundary, so up uses apply=false.
+__device__ __forceinline__ void norm_prepared_body(const GrMulti& m, const int tok, const int c) {
+    __shared__ float s_rs;
+    const FusedGrArgs& a = m.a[tok];
+    if (threadIdx.x == 0) {
+        const float* part = m.prepared_part + (tok * HC + c) * WARPS;
+        float s = 0.0f;
+        for (int w = 0; w < WARPS; ++w) s += part[w];
+        s_rs = rsqrtf(s / (float) N + a.eps);
+        a.rs[c] = s_rs;
+    }
+    __syncthreads();
+    auto* xn = reinterpret_cast<float4*>(m.xn + tok * D + c * N);
+    const float rs = s_rs;
+    for (int d = threadIdx.x; d < kProducerColumns4; d += THREADS) {
+        const float4 v = xn[d];
+        xn[d] = make_float4(v.x * rs, v.y * rs, v.z * rs, v.w * rs);
+    }
+}
+#endif
+
 // ---- gfx906: the hyper-connection read as ONE kernel, bitwise the staged read (kHcOneDown / kHcOne).
 // The staged read is three launches (norm T x 4 blocks, down 41 blocks, up 160 blocks): every boundary is a drain and
 // a launch gap, and while the 41 down blocks stream w_down 19 of the 60 CUs idle.  Here the down and up blocks of the
@@ -1603,7 +1692,11 @@ __device__ __forceinline__ void one_reset(unsigned* sy) {
 // 2 waves - 119 VGPRs, 120 blocks - T1 45.7 us; 3 waves 38.8 us; 4 waves spills: 70 us)
 #define STRATA_HC_ONE_WPE 3
 #endif
-template <int T, bool UP, int UPT, bool UCOL = true>
+template <int T, bool UP, int UPT, bool UCOL = true
+#if defined(STRATA_HC_PRODUCER_REPLAY)
+          , bool PREPARED = false
+#endif
+          >
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1611,6 +1704,10 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
     const int b = blockIdx.x;
     if (b < ONE_ND * T) {
         if (b < HC * T) {
+#if defined(STRATA_HC_PRODUCER_REPLAY)
+            if constexpr (PREPARED) norm_prepared_body(m, b / HC, b % HC);
+            else
+#endif
             norm_split_fast_body(m, b / HC, b % HC);
             one_signal(sy);
         }
@@ -2717,6 +2814,76 @@ bool fused_gr_selftest(bool ok_variant[6], std::string why[6]) {
 }
 
 }  // namespace
+
+#if defined(STRATA_HC_PRODUCER_REPLAY)
+namespace hc_producer {
+namespace {
+
+GrMulti multi_args(const FusedGrArgs* args, int t, float* xn) {
+    GrMulti m{};
+    for (int row = 0; row < t; ++row) m.a[row] = args[row];
+    m.T = t;
+    m.xn = xn;
+    return m;
+}
+
+template <int T>
+void launch_prepared(const GrMulti& m, cudaStream_t stream) {
+    gr_one_kernel<T, true, 1, true, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, 2 * H_TILE * sizeof(float), stream>>>(m);
+}
+
+template <typename Kernel>
+void print_kernel(const char* name, Kernel kernel, int grid, int threads, size_t lds) {
+    hipFuncAttributes attr{};
+    int blocks = 0;
+    if (hipFuncGetAttributes(&attr, reinterpret_cast<const void*>(kernel)) != hipSuccess ||
+        hipOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, kernel, threads, lds) != hipSuccess) {
+        std::fprintf(stderr, "occupancy query failed for %s\n", name);
+        std::exit(2);
+    }
+    std::printf("RESOURCE %-16s grid=%d threads=%d blocks_per_cu=%d vgpr=%d lds=%zu private_bytes=%zu\n",
+                name, grid, threads, blocks, attr.numRegs, attr.sharedSizeBytes + lds, attr.localSizeBytes);
+}
+
+template <int T>
+void print_readers() {
+    constexpr int grid = (ONE_ND + UPM_BLOCKS) * T;
+    constexpr size_t lds = 2 * H_TILE * sizeof(float);
+    print_kernel("stock-hc", gr_one_kernel<T, true, 1, true>, grid, THREADS, lds);
+    print_kernel("prepared-hc", gr_one_kernel<T, true, 1, true, true>, grid, THREADS, lds);
+}
+
+}  // namespace
+
+void prepare(const FusedGrArgs* args, int t, const float* parts, const float* weights,
+             const float* shared, float* bo, float* xn, float* partials, void* stream) {
+    hc_producer_prepare_kernel<<<dim3(WARPS, t), kProducerThreads, 0, static_cast<cudaStream_t>(stream)>>>(
+        multi_args(args, t, xn), reinterpret_cast<const float4*>(parts), weights, reinterpret_cast<const float4*>(shared),
+        reinterpret_cast<float4*>(bo), partials);
+}
+
+void read_prepared(const FusedGrArgs* args, int t, float* xn, const float* partials, unsigned* sync, void* stream) {
+    GrMulti m = multi_args(args, t, xn);
+    m.prepared_part = partials;
+    m.sync = sync;
+    for (int row = 0; row < t; ++row) {
+        m.a[row].R = args[row].R_out;
+        m.a[row].apply = false;
+    }
+    const auto st = static_cast<cudaStream_t>(stream);
+    if (t == 1) launch_prepared<1>(m, st);
+    else launch_prepared<2>(m, st);
+}
+
+void print_resources(int t) {
+    std::printf("RESOURCES T=%d (occupancy is the API limit, not achieved residency)\n", t);
+    print_kernel("producer-prep", hc_producer_prepare_kernel, WARPS * t, kProducerThreads, 0);
+    if (t == 1) print_readers<1>();
+    else print_readers<2>();
+}
+
+}  // namespace hc_producer
+#endif
 
 int fused_gr_variant() {
     int dev = 0;

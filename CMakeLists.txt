@@ -1118,6 +1118,17 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     add_executable(gdn_a3_bench EXCLUDE_FROM_ALL src/kernels/gdn_a3_bench.cpp)
     target_include_directories(gdn_a3_bench PRIVATE ${_strata_gpu_include_directories})
     target_link_libraries(gdn_a3_bench PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+
+    # Standalone replay: compile the production kernels and bench-only arms without linking the engine.
+    option(STRATA_BUILD_HC_PRODUCER_REPLAY "Enable the standalone gfx906 HC producer replay target" OFF)
+    if(STRATA_BUILD_HC_PRODUCER_REPLAY)
+      add_executable(hc_producer_replay EXCLUDE_FROM_ALL src/kernels/hc_producer_replay.cpp
+          src/kernels/cuda/fused_gr.cu src/kernels/cuda/native_moe.cu)
+      target_compile_definitions(hc_producer_replay PRIVATE STRATA_HC_PRODUCER_REPLAY=1)
+      set_target_properties(hc_producer_replay PROPERTIES HIP_STANDARD 20 HIP_STANDARD_REQUIRED ON)
+      target_include_directories(hc_producer_replay PRIVATE include third_party/ggml ${_strata_gpu_include_directories})
+      target_link_libraries(hc_producer_replay PRIVATE ${_strata_gpu_runtime_target})
+    endif()
   endif()
   add_executable(fused_gr_bench src/kernels/fused_gr_bench.cpp)
   target_include_directories(fused_gr_bench PRIVATE ${_strata_gpu_include_directories})
