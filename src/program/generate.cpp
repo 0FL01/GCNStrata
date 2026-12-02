@@ -7676,7 +7676,7 @@ int main(int argc, char** argv) {
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
-                    else if (loop_shadow && (word=="shadow=1" || word=="shadow=3")) shadow_outputs=v[0]-'0';
+                    else if (loop_shadow && (word=="shadow=1" || word=="shadow=3" || word=="shadow=4")) shadow_outputs=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7793,6 +7793,7 @@ int main(int argc, char** argv) {
                 struct ShadowRound {
                     int T=0,keep=0,predicted=0,b0=-1,b1=-1,next_T=0,ancestry=0,row0=0,row1=0;
                     int64_t pos=0;
+                    bool early_front=false;
                     double start=0,ready_a=0,ready_b=0,verdict=0,visit[6]{};
                 };
                 std::vector<ShadowRound> tape;
@@ -7811,6 +7812,17 @@ int main(int argc, char** argv) {
                 const auto pool_before=pool_prices();
                 if (loop_drive) loop_drive->d.q4_cpu_view=verify_native && cpu_view && view_source;
                 std::array<double,strata::core::LoopPlan::kCapacity> visit_ms{};
+                auto native_visit=[&](int vi,int T,const int32_t* tk,int64_t pos,double& ms) {
+                    auto& ver=*native[vi]; auto* st=stage(loop_plan.visits[vi].owner); auto& cache=st?st->cache:xcache;
+                    auto& d=loop_drive->d; d.plan=ver.plan_sink(); d.cache_base=cache.device_slot(0);
+                    d.cache_slot_off=cache.slot_offsets(); d.pcie_num=0; d.failed=false;
+                    strata::core::progress_beat(); const auto tv=Clock::now();
+                    if (!ver.run(T,tk,pos,&drive_pool_multi,loop_drive,picked.data(),err) || d.failed) {
+                        if (d.failed && d.fail) err=d.fail;
+                        (void)ver.release_gpu_waits(5000); return false;
+                    }
+                    ms=elapsed(tv); visit_ms[vi]+=ms; return true;
+                };
                 auto emit = [&](int32_t token) {
                     std::printf("T %d\n",token);
                     std::fflush(stdout);
@@ -7828,6 +7840,7 @@ int main(int argc, char** argv) {
                     strata::core::progress_beat();
                     const int64_t pos=(int64_t)live.size();
                     ShadowRound sr{};
+                    double early_target_ms=0;
                     if (shadow_outputs) { sr.start=elapsed(tg_start); sr.pos=pos; }
                     int ndraft=0;
                     if (use_mtp) {
@@ -7842,18 +7855,31 @@ int main(int argc, char** argv) {
                                 // Same T=1 catch-up as draft_first. Extra steps write only future
                                 // causal draft cells; ring includes window + 4*max_t + 64 slack.
                                 // Never execute target B or use the prediction for a target pick.
-                                const int count=(shadow_outputs==3 && cap-produced>=4 && pos+2<o.max_context)?3:1;
+                                const int count=(shadow_outputs>=3 && cap-produced>=4 && pos+2<o.max_context)?3:1;
                                 mtp.set_source_R(tail->ss.R);
                                 if (!mtp.chain_launch(1,&next,pos-1,0,nullptr,0,count,count,err)) return fail("shadow launch");
                                 for (;;) {
                                     const int k=mtp.chain_outputs_ready(err);
                                     if (k<0) return fail("shadow ready");
-                                    if (k>=1 && sr.ready_a==0) sr.ready_a=elapsed(tg_start);
+                                    if (k>=1 && sr.ready_a==0) {
+                                        sr.ready_a=elapsed(tg_start);
+                                        if (k==3) sr.ready_b=sr.ready_a;
+                                        if (shadow_outputs==4 && count==3 && !input->stop_req.load()) {
+                                            // Start senior A as soon as its draft lands. The other two
+                                            // graph outputs have no host dependency and use only GPU3.
+                                            const int32_t front[2]={next,mtp.chain_tok()[0]};
+                                            if (front[1]<0 || front[1]>=n_vocab || !native_visit(0,2,front,pos,early_target_ms)) {
+                                                std::string ignored; (void)mtp.idle(ignored); return fail("early senior visit");
+                                            }
+                                            sr.visit[0]=early_target_ms;
+                                            sr.early_front=true;
+                                        }
+                                    }
                                     if (k==count) break;
                                     if (elapsed(t)>20000) { err="chain deadline"; return fail("shadow readiness"); }
                                     std::this_thread::yield();
                                 }
-                                if (count==3) sr.ready_b=elapsed(tg_start);
+                                if (count==3 && !sr.ready_b) sr.ready_b=elapsed(tg_start); // host visibility, not device timestamp
                                 int rc=0; while ((rc=mtp.chain_poll(err))==0 && elapsed(t)<20000) std::this_thread::yield();
                                 if (rc!=1) return fail("shadow chain drain");
                                 mtp.set_source_R(nullptr);
@@ -7863,7 +7889,7 @@ int main(int argc, char** argv) {
                                                  min_draft_p,&ndraft)) return fail("MTP draft");
                             if (ndraft<0 || ndraft>wanted) return fail("MTP draft length");
                         } else if (!mtp.prefill(tail->ss.R,&next,1,pos-1,err)) return fail("MTP committed cell");
-                        draft_ms+=elapsed(t);
+                        draft_ms+=elapsed(t)-early_target_ms;
                     }
                     if (input->stop_req.load()) break;
                     for (int j=0; j<ndraft; ++j) if (proposals[j]<0 || proposals[j]>=n_vocab) { ndraft=j; break; }
@@ -7888,31 +7914,15 @@ int main(int argc, char** argv) {
                         if (!upload_history(T,tokens.data(),sample.penalty_last_n)) return fail("verify penalty upload");
                         native.back()->set_history(sample.penalty_last_n ? static_cast<int32_t*>(hist.get()) : nullptr,
                                                    sample.penalty_last_n);
-                        for (int vi=0;vi<loop_plan.n_visits;++vi) {
-                            auto& ver=*native[vi];
-                            const int owner=loop_plan.visits[vi].owner;
-                            auto* st=stage(owner);
-                            auto& cache=st?st->cache:xcache;
-                            loop_drive->d.plan=ver.plan_sink();
-                            loop_drive->d.cache_base=cache.device_slot(0);
-                            loop_drive->d.cache_slot_off=cache.slot_offsets();
-                            loop_drive->d.pcie_num=0;
-                            loop_drive->d.failed=false;
-                            strata::core::progress_beat();
-                            const auto tv=Clock::now();
-                            if (!ver.run(T,tokens.data(),pos,&drive_pool_multi,loop_drive,picked.data(),err) || loop_drive->d.failed) {
-                                if (loop_drive->d.failed && loop_drive->d.fail) err=loop_drive->d.fail;
-                                (void)ver.release_gpu_waits(5000);
-                                return fail("native verify");
-                            }
-                            visit_ms[vi]+=elapsed(tv);
-                            if (shadow_outputs) sr.visit[vi]=elapsed(tv);
+                        for (int vi=sr.early_front?1:0;vi<loop_plan.n_visits;++vi) {
+                            double ms=0; if (!native_visit(vi,T,tokens.data(),pos,ms)) return fail("native verify");
+                            if (shadow_outputs) sr.visit[vi]=ms;
                         }
-                        verify_ms[T>1]+=elapsed(t);
+                        verify_ms[T>1]+=elapsed(t)+early_target_ms;
                         ++verify_n[T>1];
                         final_rows=native.back()->final_R_all();
                     } else if (!read(tk.data(),T,pos) || !score(T,pos,tokens.data(),sample)) return fail("MTP target");
-                    target_ms+=elapsed(t);
+                    target_ms+=elapsed(t)+early_target_ms;
                     if (input->stop_req.load()) break;
                     offered+=ndraft;
                     int commit=0;
@@ -7956,8 +7966,8 @@ int main(int argc, char** argv) {
                 if (!keep) live.clear();
                 const double tg_ms=elapsed(tg_start);
                 if (shadow_outputs) for (const auto& r:tape)
-                    std::fprintf(stderr,"LOOP_SHADOW nout=%d pos=%lld T=%d keep=%d pred=%d next=%d ancestry=%d row0=%d row1=%d start=%.3f a=%.3f b=%.3f verdict=%.3f visits=%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
-                        shadow_outputs,(long long)r.pos,r.T,r.keep,r.predicted,r.next_T,r.ancestry,r.row0,r.row1,
+                    std::fprintf(stderr,"LOOP_SHADOW arm=%d early=%d pos=%lld T=%d keep=%d pred=%d next=%d ancestry=%d row0=%d row1=%d start=%.3f a=%.3f b=%.3f verdict=%.3f visits=%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+                        shadow_outputs,(int)r.early_front,(long long)r.pos,r.T,r.keep,r.predicted,r.next_T,r.ancestry,r.row0,r.row1,
                         r.start,r.ready_a,r.ready_b,r.verdict,r.visit[0],r.visit[1],r.visit[2],r.visit[3],r.visit[4],r.visit[5]);
                 if (use_mtp) std::fprintf(stderr,"STRATA_LOOP_MTP accepted=%lld offered=%lld rewinds=%lld draft_ms=%.2f target_ms=%.2f replay_ms=%.2f draft_pp_ms=%.2f\n",
                                           accepted,offered,rewound,draft_ms,target_ms,rewind_ms,mtp_pp_ms);
