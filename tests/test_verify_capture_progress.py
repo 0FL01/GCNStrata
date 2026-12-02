@@ -24,6 +24,7 @@ method = src[start:pos]
 
 preamble = r'''
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <map>
 #include <string>
@@ -67,6 +68,13 @@ const char* hipKernelNameRefByPtr(void*, void*) { std::abort(); }
 
 struct Verifier {
     bool ar_off_ = false;
+    using Clock = std::chrono::steady_clock;
+    double ms_since(Clock::time_point) { return 0; }
+    struct Step { int pass=0; };
+    Step* loop_steps_=nullptr;
+    int device_=0, lb_=0;
+    bool always_publish_=false;
+    bool hs_setup(std::string&) { return true; }
     cudaGraphExec_t exec_[4] = {}, exec_nr_[4] = {};
     void* cs_ = nullptr;
     bool capture(int T, std::string& err);
@@ -136,6 +144,14 @@ int main() {
         }
     }
     std::puts("PASS: begin/record/end/instantiate/upload/sync failures never beat; error behavior preserved");
+    Verifier::Step loop;
+    for (Failure f : {upload,sync}) {
+        Verifier v; v.loop_steps_=&loop; v.always_publish_=true; failure=f;
+        expected_t=2; beats_before=progress().beats.load(); calls.clear(); std::string err;
+        CHECK(!v.capture(expected_t,err) && !err.empty());
+        CHECK(progress().beats.load()==beats_before && calls==completed);
+    }
+    std::puts("PASS: reentrant Loop refuses an incompletely uploaded graph");
 }
 '''
 
