@@ -66,6 +66,7 @@
 #if defined(STRATA_HIP_GFX906)
 #include "../core/dflash2_qwen.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
+#include "strata/core/loop_wave.hpp"
 #endif
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -7409,16 +7410,23 @@ int main(int argc, char** argv) {
             std::unique_ptr<float,decltype(free_host)> native_hand(nullptr,free_host), native_msg(nullptr,free_host);
             std::array<strata::core::LoopRows,strata::core::LoopPlan::kMaxOwners> native_rows;
             std::vector<std::unique_ptr<strata::core::Verifier>> native;
+            const char* wave_env=std::getenv("STRATA_LOOP_KNOWN_WAVE");
+            const bool wave_lab=wave_env && std::strcmp(wave_env,"1")==0;
+            const char* stage_pin=std::getenv("STRATA_STAGE_PIN");
+            if (wave_lab && ((stage_pin && std::atoi(stage_pin)!=0) || !native_default || !use_mtp || rows_cap!=2 || !share_message ||
+                             loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || tail->head.split().n!=0)) {
+                std::fprintf(stderr,"Loop known-wave needs a four-owner native W2 unsplit head and pageable stage supply\n"); return 2;
+            }
             if (native_default || native_ab) {
-                auto pinned=[&](auto& p,float*& mapped) {
+                auto pinned=[&](auto& p,float*& mapped,int edges=1) {
                     float* h=nullptr;
-                    if (cudaHostAlloc((void**)&h,width*(size_t)rows_cap*4,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess)
+                    if (cudaHostAlloc((void**)&h,width*(size_t)rows_cap*edges*sizeof(float),cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess)
                         return false;
                     p.reset(h);
                     return cudaHostGetDevicePointer((void**)&mapped,h,0)==cudaSuccess;
                 };
                 float *hd=nullptr,*md=nullptr;
-                if (!loop_drive || !loop_dres || !loop_res || !pinned(native_hand,hd) || (share_message && !pinned(native_msg,md))) {
+                if (!loop_drive || !loop_dres || !loop_res || !pinned(native_hand,hd,wave_lab ? loop_plan.n_visits-1 : 1) || (share_message && !pinned(native_msg,md))) {
                     std::fprintf(stderr,"strata Loop: native verify requires static expert residency and mapped handoffs\n");
                     return 1;
                 }
@@ -7446,7 +7454,9 @@ int main(int argc, char** argv) {
                     h.cache_base=cache.device_slot(0); h.blob=loop_drive->d.cache_blob;
                     h.slot_off=cache.slot_offsets(); h.n_slots=cache.slots();
                     auto ver=std::make_unique<strata::core::Verifier>();
-                    float* out=final?nullptr:last.save_message_after&&share_message?md:hd;
+                    float* out=final?nullptr:last.save_message_after&&share_message?md:
+                               hd+(wave_lab ? vi*width*rows_cap : 0);
+                    if (wave_lab) ver->set_always_publish(true);
                     ver->set_stage(first->layer,last.layer+1,in,out);
                     ver->set_stream(st?st->stream:main_stream);
                     ver->set_loop_visit(first,v.end-v.begin,native_rows[owner],
@@ -7461,10 +7471,10 @@ int main(int argc, char** argv) {
                 // Shape capture is independent of request state. A width may
                 // first appear many turns in (e.g. the first W1 after W2 only).
                 // Price eager capture separately from READY and GPU execution.
-                if (const char* eager=std::getenv("STRATA_LOOP_EAGER_VERIFY"); eager && std::strcmp(eager,"1")==0) {
+                if (const char* eager=std::getenv("STRATA_LOOP_EAGER_VERIFY"); wave_lab || (eager && std::strcmp(eager,"1")==0)) {
                     const auto began=Clock::now();
                     for (size_t vi=0;vi<native.size();++vi) {
-                        if (!native[vi]->capture_all(err)) {
+                        if ((wave_lab && !native[vi]->pipeline_shapes_supported()) || !native[vi]->capture_all(err)) {
                             std::fprintf(stderr,"strata Loop: eager capture visit %zu: %s\n",vi,err.c_str());
                             return 1;
                         }
@@ -7481,6 +7491,9 @@ int main(int argc, char** argv) {
                 }
                 return true;
             };
+            if (wave_lab && !mtp.reserve_prefill(2,err,true)) {
+                std::fprintf(stderr,"Loop known-wave MTP preparation: %s\n",err.c_str()); return 1;
+            }
             auto fail = [&](const char* phase) {
                 std::printf("ERR strata Loop: %s: %s\n",phase,err.empty() ? "GPU operation failed" : err.c_str());
                 std::fflush(stdout);
@@ -7642,6 +7655,7 @@ int main(int argc, char** argv) {
                 bool grouped=grouped_default;
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
+                int wave_k=0;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7667,6 +7681,7 @@ int main(int argc, char** argv) {
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
+                    else if (wave_lab && key=="wave_k" && word.size()==8 && v[0]>='1' && v[0]<='4') wave_k=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7758,7 +7773,85 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                     return true;
                 };
-                if (run_credits>1 && n-resume>o.prefill_chunk && !input->stop_req.load()) {
+                if (verify_native && wave_k && n>resume && n-resume<=512 && !input->stop_req.load()) {
+                    // Known tokens ONLY. No speculative state or output is published. One graph per
+                    // visit, fixed mapped edges, no verifier/weight clones. The DAG fences even the
+                    // local L31 message on its producing owner until the last mixer has consumed it.
+                    const int windows=(int)((n-resume+1)/2);
+                    strata::core::wave::KnownWave wave(loop_plan,wave_k,windows);
+                    auto abort_wave=[&](const char* why) {
+                        // Include attempted launches: a failed event-record may leave a running graph.
+                        // Raise EVERY wait before waiting on a stream shared by two visits.
+                        for (auto& v:native) v->signal_gpu_waits();
+                        bool drained=true;
+                        for (auto& v:native) drained=v->release_gpu_waits(5000) && drained;
+                        // MTP may have submitted a read of final_R before reporting a launch error.
+                        const strata::core::OnDevice on(mtp.device());
+                        const auto t=Clock::now(); cudaError_t q;
+                        while ((q=cudaStreamQuery(mtp.stream()))==cudaErrorNotReady && elapsed(t)<5000)
+                            std::this_thread::yield();
+                        if (!drained || q!=cudaSuccess) {
+                            fail(why); std::fflush(stderr); std::_Exit(1); // don't free a still-live arena
+                        }
+                        return fail(why);
+                    };
+                    native.back()->set_head_sampling(false);
+                    loop_drive->d.q4_cpu_view=cpu_view && view_source;
+                    loop_drive->d.failed=false;
+                    int peak=0, busy_peak=0;
+                    const auto began=Clock::now();
+                    try { while (!wave.finished()) {
+                        if (input->stop_req.load()) wave.close_admission();
+                        for (int vi=loop_plan.n_visits-1;vi>=0;--vi) if (wave.active(vi)) {
+                            auto& v=*native[vi]; auto* st=stage(loop_plan.visits[vi].owner);
+                            auto& cache=st?st->cache:xcache;
+                            // Single host service thread, static residency; dispatch joins its CPU
+                            // jobs before returning. No callback retains this mutable binding.
+                            auto& d=loop_drive->d;
+                            d.plan=v.plan_sink(); d.cache_base=cache.device_slot(0);
+                            d.cache_slot_off=cache.slot_offsets(); d.pcie_num=0;
+                            if (v.service(&drive_pool_multi,loop_drive,err)<0 || d.failed) {
+                                if (d.failed && d.fail) err=d.fail;
+                                return abort_wave("known-wave service");
+                            }
+                            if (!v.done(err)) { if (!err.empty()) return abort_wave("known-wave event"); continue; }
+                            const int64_t q=resume+2*wave.next(vi).value;
+                            const int T=(int)std::min<int64_t>(2,n-q);
+                            if (!v.pl_finish(nullptr,err)) return abort_wave("known-wave finish");
+                            if (vi+1==loop_plan.n_visits && v.nonfinite_row()>=0) {
+                                err="nonfinite known-token target"; return abort_wave("known-wave");
+                            }
+                            if (!v.pl_commit_async(T,err)) return abort_wave("known-wave commit");
+                            if (vi+1==loop_plan.n_visits) {
+                                if (!finish_prompt_chunk(v.final_R_all(),T,q,err)) return abort_wave("known-wave MTP");
+                                if (q+T==n && cudaMemcpyAsync(tail->ss.R,v.final_R(T-1),width*sizeof(float),
+                                        cudaMemcpyDeviceToDevice,stream)!=cudaSuccess) return abort_wave("known-wave tail R");
+                            }
+                            wave.complete(vi);
+                        }
+                        if (input->stop_req.load()) wave.close_admission();
+                        int busy=0;
+                        for (int vi=loop_plan.n_visits-1;vi>=0;--vi) {
+                            if (wave.launch(vi)) {
+                                const int64_t q=resume+2*wave.next(vi).value;
+                                const int T=(int)std::min<int64_t>(2,n-q);
+                                const int32_t tk[2]={(int32_t)ids[q],T==2?(int32_t)ids[q+1]:0};
+                                if (!native[vi]->pl_launch(T,tk,q,err)) return abort_wave("known-wave launch");
+                            }
+                            busy+=wave.active(vi);
+                        }
+                        busy_peak=std::max(busy_peak,busy); peak=std::max(peak,wave.pending());
+                    } } catch (const std::exception& ex) { err=ex.what(); return abort_wave("known-wave exception"); }
+                    for (int i=0;i<loop_plan.n_owners;++i) {
+                        const strata::core::OnDevice on(dev(i));
+                        if (cudaStreamSynchronize(stage(i)?stage(i)->stream:main_stream)!=cudaSuccess)
+                            return abort_wave("known-wave commit drain");
+                    }
+                    if (!mtp.idle(err)) return abort_wave("known-wave draft drain");
+                    native.back()->set_head_sampling(true);
+                    std::fprintf(stderr,"STRATA_LOOP_KNOWN rows=%lld k=%d peak=%d busy=%d stop=%d ms=%.3f\n",
+                                 (long long)(n-resume),wave_k,peak,busy_peak,(int)input->stop_req.load(),elapsed(began));
+                } else if (run_credits>1 && n-resume>o.prefill_chunk && !input->stop_req.load()) {
                     on_prompt_chunk=finish_prompt_chunk;
                     const bool ok=read(ids.data()+resume,n-resume,resume,&input->stop_req);
                     on_prompt_chunk={};
