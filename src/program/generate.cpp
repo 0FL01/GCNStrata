@@ -14936,6 +14936,14 @@ int main(int argc, char** argv) {
             }
             if (pl_want && pl_serial == nullptr && !cancelled && produced_n < max_new) {
                 pl_ran = true;
+                // Research opt-in: service other PP4 windows while the ordinary
+                // target sampler runs, instead of blocking the coordinator.
+                static const bool async_sample_want = [] {
+                    const char* e = std::getenv("STRATA_PP4_ASYNC_SAMPLE");
+                    return e != nullptr && std::atoi(e) != 0;
+                }();
+                const bool async_sample = async_sample_want && penalty_shape;
+                int64_t async_sample_submits = 0;
                 const uint32_t prompt_shapes[2] = {0, 0};
                 const auto shapes = strata::program::pipeline_shape_plan(pl_shape_eligible, S, S_mtp, o.suffix_draft, prompt_shapes);
                 if (!pl_prepare(shapes, err)) {
@@ -15238,8 +15246,10 @@ int main(int argc, char** argv) {
                         if (v.done(err)) {
                             // Only A reaches the head. Rebuild even on a parity-reusing retry: consumed
                             // excludes A.tok[0] (the last emitted pick) and any doomed front-stage inputs.
-                            // pl_finish samples and syncs this stream before either staging buffer is reused.
-                            if (hist_n > 0) {
+                            // Both history buffers stay owned by A until sampling
+                            // completed. No later request or verdict can reuse them.
+                            const bool sample_queued = v.pl_sampling();
+                            if (hist_n > 0 && !sample_queued) {
                                 strata::kernels::penalty_rows(consumed.data(), (int64_t) consumed.size(), A.tok, A.T,
                                                               hist_n, hist_stage.data());
                                 const strata::core::OnDevice on_h(hist_dev);
@@ -15247,9 +15257,14 @@ int main(int argc, char** argv) {
                                                     cudaMemcpyHostToDevice, v.stream()) != cudaSuccess)
                                     return die("the target penalty history upload failed");
                             }
-                            if (!v.pl_finish(outp.data(), err)) return die(err);
-                            A.s1_done = true;
-                            tre("F1", A.seq, A.T);
+                            if (async_sample && !sample_queued) {
+                                if (!v.pl_sample_async(err)) return die(err);
+                                ++async_sample_submits;
+                            } else {
+                                if (!v.pl_finish(outp.data(), err)) return die(err);
+                                A.s1_done = true;
+                                tre("F1", A.seq, A.T);
+                            }
                         } else if (!err.empty()) return die(err);
                     }
                     if (drive.d.failed) return die(drive.d.fail ? drive.d.fail : "the expert pool failed");
@@ -15569,6 +15584,9 @@ int main(int argc, char** argv) {
                 mtp.set_source_R(ver.final_R_all());   // the serial loop's rows again
                 const double pl_ms = std::chrono::duration<double, std::milli>(Clock::now() - pl_t0).count();
                 dt_run += pl_ms;
+                if (async_sample)
+                    std::fprintf(stderr, "strata pipeline: asynchronous target sampling, %lld submits\n",
+                                 (long long) async_sample_submits);
                 if (dec_timing) {
                     auto avg = [](double s_, double n_) { return n_ > 0 ? s_ / n_ : 0.0; };
                     std::fprintf(stderr, "strata pipeline: %lld windows in %.0f ms (%.2f ms/window): %lld speculative, %lld on "

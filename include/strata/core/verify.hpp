@@ -327,6 +327,12 @@ public:
     bool done(std::string& err);
     /// After `done`: the profile, the last stage's host sampling and picks (`out` may be null on an earlier stage).
     bool pl_finish(int32_t* out, std::string& err);
+    /// After done(), enqueue the last stage's ordinary sampler without blocking.
+    /// History buffers must stay unchanged until done() is true again and
+    /// pl_finish() collects. A second submit is rejected. The existing event is
+    /// recorded after sampling, so ordinary draining waits/collects exactly once.
+    bool pl_sample_async(std::string& err);
+    bool pl_sampling() const { return pl_sample_pending_; }
     /// The commit without a host sync; `ss.ple_prev` advances now (host side).  A second call for the same window
     /// (after its state was restored) replays it with another count.
     bool pl_commit_async(int n_keep, std::string& err);
@@ -449,6 +455,7 @@ private:
     cudaEvent_t ev_done_ = nullptr, ev_commit_ = nullptr;
     unsigned long long* prof_pin_ = nullptr;   ///< pinned host copy of the stamps (pipelined windows)
     bool fl_active_ = false, fl_prof_ = false, fl_ple_ = false, commit_live_ = false, pl_prestaged_ = false;
+    bool pl_sample_pending_ = false;
     int fl_T_ = 0;
     int64_t fl_k_ = 0, fl_total_ = 0;
     double fl_since_ms_ = 0, fl_flush_ms_ = 0, fl_launch_ms_ = 0;

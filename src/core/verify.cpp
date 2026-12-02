@@ -4483,6 +4483,7 @@ bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_
 bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
     const OnDevice on_device(device_);
     if (fl_active_) { err = "verify: a window is already in flight on this verifier"; return false; }
+    if (pl_sample_pending_) { err = "verify: an asynchronous sample was not collected"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
     SessionState& ss = *ss_;
@@ -4636,10 +4637,45 @@ bool Verifier::done(std::string& err) {
     return true;
 }
 
+bool Verifier::pl_sample_async(std::string& err) {
+    using namespace strata::kernels;
+    const OnDevice on_device(device_);
+    if (!fl_active_ || fl_k_ < fl_total_ || pl_sample_pending_ || le_ != g_->n_layers) {
+        err = "verify: invalid asynchronous sample boundary";
+        return false;
+    }
+    // Caller observed done(), including profile-copy and head-peer completion.
+    // Reuse that event only after the completed-graph observation.
+    const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
+    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
+        SamplerParams sp = sampling_;
+        sp.counter = (uint64_t) last_pos0_;
+        sample_tokens(head_logits_, fl_T_, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);
+    }
+    if (cudaEventRecord(ev_done_, cs_) != cudaSuccess) {
+        err = "verify: asynchronous sample event record failed";
+        return false;
+    }
+    pl_sample_pending_ = true;
+    (void) cudaStreamQuery(cs_);
+    return true;
+}
+
 bool Verifier::pl_finish(int32_t* out, std::string& err) {
     using namespace strata::kernels;
     const OnDevice on_device(device_);
     const ModelGeometry& g = *g_;
+    // done() now covers the ordinary sampler. Keep legacy callers, including
+    // pl_drain, on this collect so cancellation cannot sample a second time.
+    const bool sample_queued = pl_sample_pending_;
+    if (sample_queued) {
+        const cudaError_t q = cudaEventQuery(ev_done_);
+        if (q != cudaSuccess) {
+            err = std::string("verify: asynchronous sample not complete: ") + cudaGetErrorString(q);
+            return false;
+        }
+        pl_sample_pending_ = false;
+    }
     fl_active_ = false;
     if (fl_prof_) accumulate_profile(prof_pin_);
     ++windows;
@@ -4647,7 +4683,7 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     if (le_ < g.n_layers) return true;   // an earlier stage: the hand-off is written
     const int T = fl_T_;
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
-    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
+    if (!sample_queued && head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) last_pos0_;
         sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);
