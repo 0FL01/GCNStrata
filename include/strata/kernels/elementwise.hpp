@@ -112,6 +112,12 @@ void copy_rows_from_mapped(float* dst, const float* src, int64_t rows, int64_t w
 /// wait_flag_ge launch it replaces is one dependent kernel node, ~2.4 us on a gfx1201 graph).
 void copy_rows_from_mapped_after(const uint32_t* flag, uint32_t value, float* dst, const float* src, int64_t rows,
                                  int64_t width, const int32_t* hit_rows, const int32_t* count, void* stream);
+#if defined(STRATA_HIP_GFX906)
+// Sample only row block 0's in-kernel wait, retaining the same grid, copy, and publication fence.
+void copy_rows_from_mapped_after_recon(const uint32_t* flag, uint32_t value, float* dst, const float* src, int64_t rows,
+                                       int64_t width, const int32_t* hit_rows, const int32_t* count,
+                                       unsigned long long* ns, void* stream);
+#endif
 
 /// Plan v0.3 P3: the doorbell's payload and its ring in ONE kernel.  Copies `x` (n floats), `ids` and `weights`
 /// (k each) into the mapped host regions, fences, and increments the mapped sequence number - replacing three

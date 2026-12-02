@@ -14781,6 +14781,15 @@ int main(int argc, char** argv) {
                 static const char* pl_trace_path = pipe_dbg_env("STRATA_PIPELINE_TRACE");
                 std::string pl_trace;
                 const Clock::time_point pl_tr0 = Clock::now();
+#if defined(STRATA_HIP_GFX906)
+                const char* moe_recon_path = strata::core::Verifier::moe_recon_path();
+                const int64_t moe_recon_request_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    pl_tr0.time_since_epoch()).count();
+                if (moe_recon_path != nullptr)
+                    for (int st = 0; st < n_stages; ++st)
+                        for (int par = 0; par < 2; ++par)
+                            stage_ver_p(st, par).moe_recon_begin(max_new);
+#endif
                 auto tre = [&](const char* ev, int seq, int x0 = 0, int x1 = 0) {
                     if (pl_trace_path == nullptr) return;
                     char b[96];
@@ -15112,7 +15121,7 @@ int main(int argc, char** argv) {
                         if (st == 0 && A.p + A.T > o.max_context) { ending = true; continue; }
                         if (ajob && st == 0) a_gap(0);   // --adapt-async: stage 0 is idle until this launch
                         if (!snap_take(st, A.seq)) return die("the GDN snapshot failed");
-                        if (!VF(st, A).pl_launch(A.T, A.tok, A.p, err)) return die(err);
+                        if (!VF(st, A).pl_launch(A.T, A.tok, A.p, err, A.seq, A.spec)) return die(err);
                         A.fl = true;
                         if (st == 0) A.launched = true;
                         tre("L0", A.seq, A.T, st);
@@ -15142,7 +15151,7 @@ int main(int argc, char** argv) {
                                 undo_ple[1] = ss.ple_prev[1];
                             }
                             if (!VF(st, A).pl_commit_async(A.T, err) || !snap_take(st, B.seq) ||
-                                !VF(st, B).pl_launch(B.T, B.tok, B.p, err))
+                                !VF(st, B).pl_launch(B.T, B.tok, B.p, err, B.seq, true))
                                 return die(err.empty() ? std::string("the GDN snapshot failed") : err);
                             A.com |= 1u << st;
                             B.fl = true;
@@ -15161,7 +15170,7 @@ int main(int argc, char** argv) {
                     if (A.finished && !A.s1) {
                         if (chain_kind == 1 && !B.ready) ++pl_late;   // stage 0 idles until the chain has B
                         if (ajob) a_gap(1);   // --adapt-async: stage 1 is idle until this launch
-                        if (!V1(A).pl_launch(A.T, A.tok, A.p, err)) return die(err);
+                        if (!V1(A).pl_launch(A.T, A.tok, A.p, err, A.seq, A.spec)) return die(err);
                         A.s1 = true;
                         tre("L1", A.seq, A.T);
                     }
@@ -15297,6 +15306,10 @@ int main(int argc, char** argv) {
                 if (pl_trace_path != nullptr && !pl_trace.empty()) {
                     if (std::FILE* f = std::fopen(pl_trace_path, "a")) {
                         std::fprintf(f, "# request p0=%lld\n", (long long) (n - 1));
+#if defined(STRATA_HIP_GFX906)
+                        if (moe_recon_path != nullptr)
+                            std::fprintf(f, "# moe_recon_request_ns=%lld\n", (long long) moe_recon_request_ns);
+#endif
                         std::fwrite(pl_trace.data(), 1, pl_trace.size(), f);
                         std::fclose(f);
                     }
@@ -15311,6 +15324,22 @@ int main(int argc, char** argv) {
                 mtp.set_source_R(ver.final_R_all());   // the serial loop's rows again
                 const double pl_ms = std::chrono::duration<double, std::milli>(Clock::now() - pl_t0).count();
                 dt_run += pl_ms;
+#if defined(STRATA_HIP_GFX906)
+                if (moe_recon_path != nullptr) {
+                    std::FILE* f = std::fopen(moe_recon_path, "a");
+                    if (f != nullptr)
+                        std::fputs("# request_ns\tstage\tdevice\tparity\tlaunch_ns\tseq\tpos\tT\tspeculative\tlayer\tgroup\tn\trouted\t"
+                                   "vram_groups\tvram_entries\tcpu_jobs\tall_hit\tskipped\tfused\tgpu_a_ns\tgpu_cpu_ns\t"
+                                   "host_service_ns\thost_plan_ns\thost_pool_ns\thost_rows_ns\n", f);
+                    else
+                        std::fprintf(stderr, "strata MoE RECON: cannot append to %s\n", moe_recon_path);
+                    for (int st = 0; st < n_stages; ++st)
+                        for (int par = 0; par < 2; ++par)
+                            stage_ver_p(st, par).moe_recon_write(f, moe_recon_request_ns, st, par);
+                    if (f != nullptr && std::fclose(f) != 0)
+                        std::fprintf(stderr, "strata MoE RECON: write failed: %s\n", moe_recon_path);
+                }
+#endif
                 if (dec_timing) {
                     auto avg = [](double s_, double n_) { return n_ > 0 ? s_ / n_ : 0.0; };
                     std::fprintf(stderr, "strata pipeline: %lld windows in %.0f ms (%.2f ms/window): %lld speculative, %lld on "

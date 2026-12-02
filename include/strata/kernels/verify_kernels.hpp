@@ -74,6 +74,11 @@ void wait_flag_ge(const uint32_t* flag, uint32_t value, void* stream);
 /// kernel costs ~2.4 us on a gfx1201 graph whatever it does.  n <= 128 * k for any k (a strided loop).
 void wait_copy_i32_from_mapped(const uint32_t* flag, uint32_t value, int32_t* dst, const int32_t* src, int64_t n,
                                void* stream);
+#if defined(STRATA_HIP_GFX906)
+void wait_flag_ge_recon(const uint32_t* flag, uint32_t value, unsigned long long* ns, void* stream);
+void wait_copy_i32_from_mapped_recon(const uint32_t* flag, uint32_t value, int32_t* dst, const int32_t* src, int64_t n,
+                                     unsigned long long* ns, void* stream);
+#endif
 
 /// Layer split, overlapped hand-off (STRATA_SPLIT_OVERLAP): dst (mapped) = [a (na) | b (nb) | c (nc)] with volatile
 /// stores, then the LAST block to finish raises *flag = 1 (mapped) after a system fence, so the next stage's GPU can

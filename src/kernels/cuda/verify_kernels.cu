@@ -11,6 +11,7 @@
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "moe_recon_wait.cuh"
 
 #include <algorithm>
 #include <atomic>
@@ -1566,6 +1567,33 @@ void wait_copy_i32_from_mapped(const uint32_t* flag, uint32_t value, int32_t* ds
     wait_copy_i32_kernel<<<1, 128, 0, (cudaStream_t) stream>>>(flag, value, dst, src, (int) n);
     check("wait_copy_i32_from_mapped");
 }
+
+#if defined(STRATA_HIP_GFX906)
+namespace {
+__global__ void wait_flag_ge_recon_kernel(const volatile uint32_t* flag, uint32_t value, unsigned long long* ns) {
+    moe_recon_wait(flag, value, ns);
+    __threadfence_system();
+}
+__global__ void wait_copy_i32_recon_kernel(const volatile uint32_t* flag, uint32_t value, int32_t* __restrict__ dst,
+                                           const volatile int32_t* src, int n, unsigned long long* ns) {
+    if (threadIdx.x == 0) {
+        moe_recon_wait(flag, value, ns);
+        __threadfence_system();
+    }
+    __syncthreads();
+    for (int i = threadIdx.x; i < n; i += blockDim.x) dst[i] = src[i];
+}
+}  // namespace
+void wait_flag_ge_recon(const uint32_t* flag, uint32_t value, unsigned long long* ns, void* stream) {
+    wait_flag_ge_recon_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, ns);
+    check("wait_flag_ge_recon");
+}
+void wait_copy_i32_from_mapped_recon(const uint32_t* flag, uint32_t value, int32_t* dst, const int32_t* src, int64_t n,
+                                     unsigned long long* ns, void* stream) {
+    wait_copy_i32_recon_kernel<<<1, 128, 0, (cudaStream_t) stream>>>(flag, value, dst, src, (int) n, ns);
+    check("wait_copy_i32_from_mapped_recon");
+}
+#endif
 
 void wait_flag_ge(const uint32_t* flag, uint32_t value, void* stream) {
     wait_flag_ge_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value);

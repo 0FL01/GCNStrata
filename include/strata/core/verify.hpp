@@ -315,7 +315,13 @@ public:
     bool pipeline_capture_ready(std::string& err) const;
     /// This experiment excludes the all-resident/alternate graph-cache lifetime.
     bool pipeline_shapes_supported() const { return !all_resident_ && !ar_off_; }
-    bool pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err);
+    bool pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err,
+                   int recon_seq = -1, bool recon_spec = false);
+#if defined(STRATA_HIP_GFX906)
+    static const char* moe_recon_path();
+    void moe_recon_begin(int64_t max_new);
+    void moe_recon_write(std::FILE* f, int64_t request_ns, int stage, int parity);
+#endif
     /// Stage a window ahead of its launch (positions, and the PLE rows from `ple_prev` = the two tokens before the
     /// window as they WILL be, their pages prefetched).  A later `pl_launch` of the same window (T, pos0, tokens, and
     /// `ss.ple_prev` equal to `ple_prev` by then) skips the staging; anything else stages again.
@@ -533,6 +539,30 @@ private:
     std::vector<unsigned long long> prof_h_;
     double prof_sum_[2][kProfPer] = {};   // [GDN / QSA layers][stage]
     int64_t prof_windows_ = 0;
+
+#if defined(STRATA_HIP_GFX906)
+    struct MoeReconVisit {
+        int64_t service_ns = -1, plan_ns = -1, pool_ns = -1, rows_ns = -1;
+        int32_t vram_groups = -1, vram_entries = -1, cpu_jobs = -1;
+        bool skipped = false;
+    };
+    struct MoeReconRow {
+        MoeReconVisit host;
+        int64_t launch_ns, pos;
+        unsigned long long gpu_a_ns, gpu_cpu_ns;
+        int seq, T, layer, group, n, fused;
+        bool speculative;
+    };
+    unsigned long long *h_moe_recon_ = nullptr, *m_moe_recon_ = nullptr;
+    std::vector<MoeReconVisit> moe_recon_visits_;  // [ring - 1]
+    std::vector<MoeReconRow> moe_recon_rows_;     // exported after the request drains
+    size_t moe_recon_limit_ = 0, moe_recon_dropped_ = 0;
+    int64_t* moe_recon_plan_ns_ = nullptr;       // only during this verifier's pool callback
+    int64_t moe_recon_launch_ns_ = 0;
+    int moe_recon_seq_ = -1, moe_recon_fused_[9] = {};   // [T]: bit 0 = plan, bit 1 = CPU rows
+    bool moe_recon_spec_ = false;
+    void moe_recon_finish();
+#endif
 
     const WeightTable* wt_ = nullptr;
     const ModelGeometry* g_ = nullptr;

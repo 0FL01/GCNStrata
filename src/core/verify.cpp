@@ -91,6 +91,11 @@ namespace {
 constexpr float EPS = 1e-6f;
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+#if defined(STRATA_HIP_GFX906)
+int64_t moe_recon_ns(Clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+}
+#endif
 const bool g_dbg = std::getenv("STRATA_VERIFY_DEBUG") != nullptr;
 inline bool g_lfuse() { static const bool on = [] { const char* v = std::getenv("STRATA_LFUSE"); return v != nullptr && v[0] == '1'; }(); return on; }
 // STRATA_ROUTE_RESIDENT=<margin logits> (+ STRATA_ROUTE_RESIDENT_RANKS=lo-hi, default 6-9): residency-biased routing.
@@ -635,6 +640,9 @@ Verifier::~Verifier() {
     hs_free();   // STRATA_GFX906_HEAD_SPLIT
     if (arena_) cudaFree(arena_);
     if (hcount_d_) cudaFree(hcount_d_);
+#if defined(STRATA_HIP_GFX906)
+    if (h_moe_recon_) (void) cudaFreeHost(h_moe_recon_);
+#endif
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_w_, h_seq_, h_flag_, h_ymiss_,
                      h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
     for (void* h : hosts)
@@ -1030,6 +1038,18 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
+#if defined(STRATA_HIP_GFX906)
+    // Only the stock no-PCIe B3 pipeline. Profiling that disables fusions would measure another graph.
+    if (moe_recon_path() && always_publish_ && no_pcie_group_ && !all_resident_ && !device_plan_ &&
+        !prof_on_ && !g_trace && g.n_embd == 2560 && g.n_expert == 512) {
+        moe_recon_visits_.resize((size_t) (le_ - lb_) * 2);
+        const size_t bytes = moe_recon_visits_.size() * 2 * sizeof(unsigned long long);
+        if (!mapped(bytes, (void**) &h_moe_recon_, (void**) &m_moe_recon_)) {
+            err = "verify: MoE RECON wait buffer allocation failed";
+            return false;
+        }
+    }
+#endif
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
                  all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : "");
@@ -2086,18 +2106,32 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
         } else {
+#if defined(STRATA_HIP_GFX906)
+            unsigned long long* recon = m_moe_recon_ && !batch_rec_ ? m_moe_recon_ + 2 * (ring - 1) : nullptr;
+            if (recon != nullptr) moe_recon_fused_[T] = 0;
+#endif
             if (device_plan_) {   // E-6: skipped when the device planned this group (all its experts resident)
                 wait_flag_ge_or(m_flagA_, ring, skip_ + grp, cs);
                 copy_i32_from_mapped_unless(pl, m_plan_ + (size_t) grp * (size_t) plan_i32_, plan_i32_, skip_ + grp, ring, cs);
             } else {
                 if (fuse_wait_on() && !prof_on_ && m_bal_ == nullptr) {   // 143-amdk: one launch for the wait and the copy
-                    wait_copy_i32_from_mapped(m_flagA_, ring, pl, m_plan_ + (size_t) grp * (size_t) plan_i32_, plan_i32_, cs);
+#if defined(STRATA_HIP_GFX906)
+                    if (recon != nullptr) {
+                        moe_recon_fused_[T] |= 1;
+                        wait_copy_i32_from_mapped_recon(m_flagA_, ring, pl, m_plan_ + (size_t) grp * (size_t) plan_i32_,
+                                                         plan_i32_, recon, cs);
+                    } else
+#endif
+                        wait_copy_i32_from_mapped(m_flagA_, ring, pl, m_plan_ + (size_t) grp * (size_t) plan_i32_, plan_i32_, cs);
                 } else {
-                if (m_bal_ != nullptr)   // set_pcie_balance: the GPU's share starts as the plan arrives
-                    wait_flag_ge_stamped(m_flagA_, ring, nullptr, m_bal_ + ((l - lb_) * 2 + grp) * 4, cs);
-                else
-                    wait_flag_ge(m_flagA_, ring, cs);              // the pool published this group's GPU plan
-                copy_i32_from_mapped(pl, m_plan_ + (size_t) grp * (size_t) plan_i32_, plan_i32_, cs);
+                    if (m_bal_ != nullptr)   // set_pcie_balance: the GPU's share starts as the plan arrives
+                        wait_flag_ge_stamped(m_flagA_, ring, nullptr, m_bal_ + ((l - lb_) * 2 + grp) * 4, cs);
+#if defined(STRATA_HIP_GFX906)
+                    else if (recon != nullptr) wait_flag_ge_recon(m_flagA_, ring, recon, cs);
+#endif
+                    else
+                        wait_flag_ge(m_flagA_, ring, cs);          // the pool published this group's GPU plan
+                    copy_i32_from_mapped(pl, m_plan_ + (size_t) grp * (size_t) plan_i32_, plan_i32_, cs);
                 }
             }
             stamp(l, 19, grp);
@@ -2129,16 +2163,26 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!fuse_rows) {
                     if (m_bal_ != nullptr)   // set_pcie_balance: ... and ends as it waits for the CPU's rows
                         wait_flag_ge_stamped(m_flag_, ring, m_bal_ + ((l - lb_) * 2 + grp) * 4 + 2, nullptr, cs);
+#if defined(STRATA_HIP_GFX906)
+                    else if (recon != nullptr) wait_flag_ge_recon(m_flag_, ring, recon + 1, cs);
+#endif
                     else
                         wait_flag_ge(m_flag_, ring, cs);           // the CPU's share is in the mapped rows
                 }
                 stamp(l, 23, grp);
                 if (remote_opt_)   // #578: the helper's rows come back reduced; skip them as well
                     remote_opt_->copy_rows(parts_out, m_ymiss_ + (size_t) tb * K * N, tb, n, p_dst, p_counts + 1, cs);
-                else if (fuse_rows)   // the wait folded into the copy's blocks
-                    copy_rows_from_mapped_after(m_flag_, ring, parts_out, m_ymiss_ + (size_t) tb * K * N, (int64_t) n * K, N,
-                                                p_dst, p_counts + 1, cs);
-                else if (dec_batch)   // only the CPU rows cross PCIe (p_dst[0, counts[1]) = the GPU's own rows)
+                else if (fuse_rows) {  // the wait folded into the copy's blocks
+#if defined(STRATA_HIP_GFX906)
+                    if (recon != nullptr) {
+                        moe_recon_fused_[T] |= 2;
+                        copy_rows_from_mapped_after_recon(m_flag_, ring, parts_out, m_ymiss_ + (size_t) tb * K * N,
+                                                          (int64_t) n * K, N, p_dst, p_counts + 1, recon + 1, cs);
+                    } else
+#endif
+                        copy_rows_from_mapped_after(m_flag_, ring, parts_out, m_ymiss_ + (size_t) tb * K * N,
+                                                     (int64_t) n * K, N, p_dst, p_counts + 1, cs);
+                } else if (dec_batch)   // only the CPU rows cross PCIe (p_dst[0, counts[1]) = the GPU's own rows)
                     copy_rows_from_mapped(parts_out, m_ymiss_ + (size_t) tb * K * N, (int64_t) n * K, N,
                                           p_dst, p_counts + 1, cs);
                 else
@@ -3431,6 +3475,9 @@ void Verifier::publish_plan(void* ctx) {
     }
     _mm_sfence();
     *(volatile uint32_t*) v->h_flagA_ = v->cur_layer_ + 1;
+#if defined(STRATA_HIP_GFX906)
+    if (v->moe_recon_plan_ns_) *v->moe_recon_plan_ns_ = moe_recon_ns(Clock::now());
+#endif
 }
 
 bool Verifier::window_logprobs(const int32_t* targets, int T, int64_t pos0, int32_t extra_id, std::FILE* out,
@@ -4480,7 +4527,63 @@ bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_
     return true;
 }
 
-bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
+#if defined(STRATA_HIP_GFX906)
+const char* Verifier::moe_recon_path() {
+    static const char* path = std::getenv("STRATA_MOE_RECON");
+    return path != nullptr && path[0] != '\0' && std::strcmp(path, "0") != 0 ? path : nullptr;
+}
+
+void Verifier::moe_recon_begin(int64_t max_new) {
+    if (h_moe_recon_ == nullptr) return;
+    moe_recon_rows_.clear();
+    moe_recon_dropped_ = 0;
+    // Bound diagnostic memory and avoid growth in the scheduler. Leave room for rejected attempts.
+    const size_t windows = (size_t) std::clamp<int64_t>(max_new, 1, 1024) + 1;
+    moe_recon_limit_ = windows * moe_recon_visits_.size();
+    moe_recon_rows_.reserve(moe_recon_limit_);
+}
+
+void Verifier::moe_recon_finish() {
+    if (moe_recon_launch_ns_ == 0) return;
+    const int G = groups_[fl_T_];
+    const volatile unsigned long long* gpu = h_moe_recon_;   // ev_done_ already completed this launch's stores
+    for (int64_t k = 0; k < fl_total_; ++k) {
+        if (moe_recon_rows_.size() >= moe_recon_limit_) {
+            moe_recon_dropped_ += (size_t) (fl_total_ - k);
+            break;
+        }
+        const int grp = (int) (k % G);
+        const int n = G == 1 ? fl_T_ : (grp == 0 ? (fl_T_ + 1) / 2 : fl_T_ / 2);
+        moe_recon_rows_.push_back({moe_recon_visits_[(size_t) k], moe_recon_launch_ns_, last_pos0_, gpu[2 * k],
+                                  gpu[2 * k + 1], moe_recon_seq_, fl_T_, (int) (lb_ + k / G), grp, n,
+                                  moe_recon_fused_[fl_T_], moe_recon_spec_});
+    }
+    moe_recon_launch_ns_ = 0;
+}
+
+void Verifier::moe_recon_write(std::FILE* f, int64_t request_ns, int stage, int parity) {
+    if (f != nullptr) {
+        std::fprintf(f, "# request %lld stage %d parity %d eligible %d rows %zu dropped %zu\n", (long long) request_ns,
+                     stage, parity, h_moe_recon_ != nullptr, moe_recon_rows_.size(), moe_recon_dropped_);
+        const auto gpu_ns = [](unsigned long long ns) { return ns == ~0ull ? -1ll : (long long) ns; };
+        for (const auto& r : moe_recon_rows_) {
+            const auto& h = r.host;
+            const int entries = r.n * (int) ss_->k;
+            const int all_hit = h.vram_entries < 0 ? -1 : (int) (h.vram_entries == entries && h.cpu_jobs == 0);
+            std::fprintf(f, "%lld\t%d\t%d\t%d\t%lld\t%d\t%lld\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d"
+                            "\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\n",
+                         (long long) request_ns, stage, device_, parity, (long long) r.launch_ns, r.seq,
+                         (long long) r.pos, r.T, (int) r.speculative, r.layer, r.group, r.n, entries, h.vram_groups,
+                         h.vram_entries, h.cpu_jobs, all_hit, (int) h.skipped, r.fused, gpu_ns(r.gpu_a_ns), gpu_ns(r.gpu_cpu_ns),
+                         (long long) h.service_ns, (long long) h.plan_ns, (long long) h.pool_ns, (long long) h.rows_ns);
+        }
+    }
+    moe_recon_rows_.clear();
+    moe_recon_limit_ = 0;
+}
+#endif
+
+bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err, int recon_seq, bool recon_spec) {
     const OnDevice on_device(device_);
     if (fl_active_) { err = "verify: a window is already in flight on this verifier"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
@@ -4505,10 +4608,24 @@ bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string
     fl_k_ = 0;
     fl_total_ = (le_ - lb_) * G;
     fl_prof_ = prof_on_ && G == 1 && prof_pin_ != nullptr;
+#if defined(STRATA_HIP_GFX906)
+    const bool recon = moe_recon_limit_ > 0 && recon_seq >= 0;
+    if (recon) {
+        std::fill_n(h_moe_recon_, 2 * fl_total_, ~0ull);
+        moe_recon_seq_ = recon_seq;
+        moe_recon_spec_ = recon_spec;
+    }
+#else
+    (void) recon_seq;
+    (void) recon_spec;
+#endif
     if (trace_h_ != nullptr) std::memset(trace_h_, 0, trace_n_ * 8);   // #649: this window's breadcrumbs only
     std::atomic_thread_fence(std::memory_order_seq_cst);
     trace_ev("WINDOW (pipelined)", -1, -1, pos0 * 16 + T);
     ms_host += ms_since(t0);
+#if defined(STRATA_HIP_GFX906)
+    moe_recon_launch_ns_ = recon ? moe_recon_ns(Clock::now()) : 0;
+#endif
     const cudaError_t le = cudaGraphLaunch(exec_[T], cs_);
     trace_ev("LAUNCHED", -1, -1, (int64_t) le);
     if (le != cudaSuccess) { err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
@@ -4588,9 +4705,25 @@ int Verifier::service(PoolMultiFn pool, void* user, std::string& err) {
         set_plan_slot(grp);
         const int tb = gtb[grp], n = gte[grp] - gtb[grp];
         progress_at("verify window (pipelined): the CPU experts of layer", l);
+#if defined(STRATA_HIP_GFX906)
+        MoeReconVisit* visit = nullptr;
+        if (moe_recon_launch_ns_ != 0) {
+            visit = &moe_recon_visits_[(size_t) fl_k_];
+            *visit = MoeReconVisit{};
+            visit->service_ns = moe_recon_ns(b);
+            visit->skipped = pool == nullptr;
+            moe_recon_plan_ns_ = &visit->plan_ns;
+        }
+#endif
         if (pool != nullptr)
             pool(user, h_x_ + (size_t) tb * g.n_embd, h_ids_ + (size_t) tb * ss.k, n, ss.k,
                  h_ymiss_ + (size_t) tb * ss.k * g.n_embd, l);
+#if defined(STRATA_HIP_GFX906)
+        if (visit != nullptr) {
+            moe_recon_plan_ns_ = nullptr;
+            visit->pool_ns = moe_recon_ns(Clock::now()) - visit->service_ns;
+        }
+#endif
         if (g_trace) trace_ev(*(volatile uint32_t*) h_flagA_ == want ? "SERVED" : "SERVED-NO-PLAN-YET", fl_k_, l,
                               (int64_t) ms_since(b));
         progress_tick();
@@ -4608,6 +4741,17 @@ int Verifier::service(PoolMultiFn pool, void* user, std::string& err) {
         }
         if (fl_k_ == 0 && !gather_ple()) return -1;
         *(volatile uint32_t*) h_flag_ = want;
+#if defined(STRATA_HIP_GFX906)
+        if (visit != nullptr) {
+            visit->rows_ns = moe_recon_ns(Clock::now()) - visit->service_ns;
+            if (visit->plan_ns >= 0) {
+                visit->plan_ns -= visit->service_ns;
+                visit->vram_groups = sink_.counts[0];
+                visit->vram_entries = sink_.counts[1];   // no PCIe: the plan's entries are all VRAM hits
+                visit->cpu_jobs = sink_.cpu_jobs;
+            }
+        }
+#endif
         ++fl_k_;
         ms_pool += ms_since(b);
         fl_since_ms_ = fl_flush_ms_ = now_ms();
@@ -4644,7 +4788,12 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     if (fl_prof_) accumulate_profile(prof_pin_);
     ++windows;
     trace_ev("DONE (pipelined)", -1, -1, (int64_t) (now_ms() - fl_launch_ms_));
-    if (le_ < g.n_layers) return true;   // an earlier stage: the hand-off is written
+    if (le_ < g.n_layers) {   // an earlier stage: the hand-off is written
+#if defined(STRATA_HIP_GFX906)
+        moe_recon_finish();
+#endif
+        return true;
+    }
     const int T = fl_T_;
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
     if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
@@ -4660,6 +4809,9 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     if (out != nullptr)
         for (int t = 0; t < T; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
     note_nonfinite(T, nullptr);
+#if defined(STRATA_HIP_GFX906)
+    moe_recon_finish();
+#endif
     progress_beat();
     return true;
 }
