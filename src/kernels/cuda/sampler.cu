@@ -848,6 +848,7 @@ __global__ void coupled_penalize_kernel(float* __restrict__ logits, int nv, cons
 /// The merge of `sampler_split_merge_kernel` (lists of `kpart` entries, the request's top_k taken from them), then
 /// `sampled_tail_warp` with the counter of the row that will verify this draft.  Lane 0 maps the pick to its token
 /// id, writes it and its probability, and appends it to the ring for the next draft's penalty window.
+template <bool kLiveOnly>
 __global__ void __launch_bounds__(32)
 coupled_merge_kernel(const int2* __restrict__ cand, int n_blocks, int nv, int kpart,
                      const SamplerParams* __restrict__ dp, const int* __restrict__ step_rec,
@@ -864,7 +865,16 @@ coupled_merge_kernel(const int2* __restrict__ cand, int n_blocks, int nv, int kp
     __shared__ double ex[kSelMax];
     __shared__ int pick[1];
     __shared__ float prob[1];
-    for (int e = lane; e < n_blocks * kpart; e += 32) lists[e] = cand[e];
+    if (kLiveOnly && k < kpart) {
+        // KDEV writes exactly k entries (including sentinels) per block, at stride kpart. The merge only opens
+        // existing lists at entry 0 and advances them while pos < k. Keep the stride but skip each unwritten tail.
+        for (int b = 0; b < n_blocks; ++b) {
+            const int base = b * kpart;
+            for (int i = lane; i < k; i += 32) lists[base + i] = cand[base + i];
+        }
+    } else {
+        for (int e = lane; e < n_blocks * kpart; e += 32) lists[e] = cand[e];
+    }
     __syncwarp();
     warp_merge_lists(lists, n_blocks, kpart, k, nv, [&](int i, float v, int id) {
         if (lane == 0) { sel_ids[i] = id < nv ? id : 0; sel_logit[i] = v; }
@@ -1358,8 +1368,14 @@ void coupled_draft_sample(float* logits, int nv, const int32_t* sub_to_id, const
         const float v = e != nullptr ? (float) std::atof(e) : 1.0f;
         return v > 0.0f ? v : 1.0f;
     }();
-    coupled_merge_kernel<<<1, 32, 0, s>>>((const int2*) scratch, n_blocks, nv, kpart, params, step_rec, sub_to_id, ring,
-                                          cap, j, out_id, out_prob, gate_top1, tscale);
+    // Select at graph capture so the replay retains its variant. The live-copy experiment requires KDEV.
+    if (kdev && env_flag("STRATA_COUPLED_KDEV_LIVE")) {
+        coupled_merge_kernel<true><<<1, 32, 0, s>>>((const int2*) scratch, n_blocks, nv, kpart, params, step_rec,
+                                                  sub_to_id, ring, cap, j, out_id, out_prob, gate_top1, tscale);
+    } else {
+        coupled_merge_kernel<false><<<1, 32, 0, s>>>((const int2*) scratch, n_blocks, nv, kpart, params, step_rec,
+                                                   sub_to_id, ring, cap, j, out_id, out_prob, gate_top1, tscale);
+    }
     coupled_check("coupled_draft merge");
 }
 
