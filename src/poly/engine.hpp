@@ -557,10 +557,9 @@ protected:
                float (*fix)(float) = nullptr);
     Dev upload_as(const TensorInfo* t, const std::string& name, int64_t n_in, int64_t n_out, Want want,
                   float (*fix)(float));
-    /// Upload half of a 2D tensor for TP2 (tp_rank in {0, 1}): slice_cols=false halves n_out (rows),
-    /// slice_cols=true halves n_in (contiguous columns). n_in and n_out are the full GGUF dimensions.
+    /// Upload one equal TP shard of a 2D tensor, by rows or contiguous block-aligned columns.
     Dev upload_slice(const TensorInfo* t, const std::string& name, int64_t n_in, int64_t n_out, Want want,
-                     int tp_rank, bool slice_cols);
+                     int tp_rank, bool slice_cols, int ranks);
     Dev upload_row_range(const TensorInfo* t, const std::string& name, int64_t n_in, int64_t n_out,
                          int64_t row_start, int64_t row_count, Want want);
     float global_scale(const TensorInfo& t) const;

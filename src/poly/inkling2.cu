@@ -33,6 +33,12 @@ constexpr int kKvWidth = 1024;    // Inkling2::kKey
 constexpr int kValueTile = 128;
 int div_up(int a, int b) { return (a + b - 1) / b; }
 
+struct DevGuard {
+    int prev = 0;
+    bool ok = cudaGetDevice(&prev) == cudaSuccess;
+    ~DevGuard() { if (ok) (void) cudaSetDevice(prev); }
+};
+
 template <bool Maximum> __device__ float wave_reduce(float x) {
     for (int d = 16; d > 0; d /= 2) {
         const float y = __shfl_down(x, d, 32);
@@ -738,177 +744,184 @@ void Inkling2::load_geometry() {
         std::fprintf(stderr, "strata-poly: DSpark drafter %s: up to %d guesses a window\n", opt_.draft_model.c_str(),
                      ds_rows_);
     }
-    if (tp_size_ == 2) {
-        if (tp_rank_ == 1 && window > 1) opt_.window = std::min(window, kDsBlock);
-        n_heads_ = kHeads / 2;
-        n_kv_ = kKv / 2;
+    if (tp_size_ > 1) {
+        if (tp_rank_ != 0 && window > 1) opt_.window = std::min(window, kDsBlock);
+        n_heads_ = kHeads / tp_size_;
+        n_kv_ = kKv / tp_size_;
         n_query_ = n_heads_ * kHead;
         n_key_ = n_kv_ * kHead;
         conv_floats_ = (kTaps - 1) * (2 * n_key_ + 2 * kWidth);
-        n_ff_exp_ /= 2;
+        n_ff_exp_ /= tp_size_;
         moe_tail_ = false;   // all_reduce #2 needs the summed local MoE output in fo_ before conv_add
     }
 }
 
-Inkling2::~Inkling2() { stop_peer_thread(); }
+Inkling2::~Inkling2() { stop_peer_threads(); }
 
-std::unique_ptr<Engine> Inkling2::open_tp2(const Options& o) {
-    struct DevGuard {
-        int prev = 0;
-        bool ok = false;
-        DevGuard() { ok = (cudaGetDevice(&prev) == cudaSuccess); }
-        ~DevGuard() { if (ok) { (void) cudaSetDevice(prev); } }
-    } guard;
+std::unique_ptr<Engine> Inkling2::open_tp(const Options& o, int ranks) {
+    DevGuard guard;
+    if (ranks == 4 && (o.batch > 0 || !o.layer_split.empty()))
+        throw std::runtime_error("TP4 requires one sequence and cannot combine with layer split");
     const int max_floats = std::max(o.prompt_batch, 8) * kWidth;
-    auto comm = Tp2Comm::create(0, 1, max_floats);
-
-    auto r0 = std::make_unique<Inkling2>();
-    r0->device_ = 0;
-    r0->split_ = true;
-    r0->tp_size_ = 2;
-    r0->tp_rank_ = 0;
-    r0->tp2_ = comm;
-
-    auto r1 = std::make_unique<Inkling2>();
-    r1->device_ = 1;
-    r1->split_ = true;
-    r1->tp_size_ = 2;
-    r1->tp_rank_ = 1;
-    r1->tp2_ = comm;
-
-    Options o0 = o;
-    o0.tp = 2;
-    Options o1 = o;
-    o1.tp = 2;
-    o1.draft = false;
-    o1.draft_model.clear();
-    if (o.draft && !o.draft_model.empty()) o1.window = o.window > 0 ? std::min(o.window, kDsBlock) : kDsBlock;
-
-    ck(cudaSetDevice(0), "tp2 setDevice 0");
-    r0->load(o0);
-    ck(cudaSetDevice(1), "tp2 setDevice 1");
-    r1->load(o1);
-    ck(cudaSetDevice(0), "tp2 setDevice 0");
-    r0->peer_ = std::move(r1);
-    r0->start_peer_thread();
-    return r0;
+    auto tp2 = ranks == 2 ? Tp2Comm::create(0, 1, max_floats) : nullptr;
+    auto tp4 = ranks == 4 ? Tp4Comm::create(max_floats) : nullptr;
+    auto load = [&](int rank) {
+        auto card = std::make_unique<Inkling2>();
+        card->device_ = card->tp_rank_ = rank;
+        card->split_ = true;
+        card->tp_size_ = ranks;
+        card->tp2_ = tp2;
+        card->tp4_ = tp4;
+        auto opt = o;
+        opt.tp = ranks;
+        if (rank) {
+            opt.draft = false;
+            opt.draft_model.clear();
+            if (o.draft && !o.draft_model.empty()) opt.window = o.window > 0 ? std::min(o.window, kDsBlock) : kDsBlock;
+        }
+        ck(cudaSetDevice(rank), "select Inkling TP device");
+        card->load(opt);
+        return card;
+    };
+    auto root = load(0);
+    for (int rank = 1; rank < ranks; ++rank) root->peers_[rank - 1].card = load(rank);
+    ck(cudaSetDevice(0), "select Inkling TP root");
+    for (auto& peer : root->peers_) if (peer.card) root->start_peer_thread(peer);
+    return root;
 }
 
-void Inkling2::start_peer_thread() {
-    if (!peer_) return;
+void Inkling2::abort_tp() {
+    if (tp4_) tp4_->abort();
+    else if (tp2_) tp2_->abort_barrier();
+}
+
+void Inkling2::broadcast_tp(float* data, int n) {
+    if (tp4_) tp4_->broadcast(tp_rank_, data, n, st_);
+    else tp2_->broadcast_from_0(tp_rank_, data, n, st_);
+}
+
+void Inkling2::start_peer_thread(Peer& peer) {
     bool started = false;
     std::exception_ptr start_err;
-    peer_thread_ = std::thread([this, &started, &start_err] {
+    peer.thread = std::thread([this, &peer, &started, &start_err] {
+        auto& card = *peer.card;
         try {
-            ck(cudaSetDevice(peer_->device_), "tp2 peer setDevice");
+            ck(cudaSetDevice(card.device_), "select Inkling TP peer device");
         } catch (...) {
             {
-                std::lock_guard<std::mutex> lk(peer_mu_);
+                std::lock_guard<std::mutex> lk(peer.mu);
                 start_err = std::current_exception();
                 started = true;
             }
-            peer_cv_.notify_one();
+            peer.cv.notify_one();
             return;
         }
         {
-            std::lock_guard<std::mutex> lk(peer_mu_);
+            std::lock_guard<std::mutex> lk(peer.mu);
             started = true;
         }
-        peer_cv_.notify_one();
+        peer.cv.notify_one();
         while (true) {
             PeerCmd cmd = PeerCmd::kIdle;
             int n = 0;
             size_t snap_idx = 0;
             {
-                std::unique_lock<std::mutex> lk(peer_mu_);
-                peer_cv_.wait(lk, [&] { return peer_cmd_ != PeerCmd::kIdle; });
-                cmd = peer_cmd_;
-                n = peer_arg_n_;
-                snap_idx = peer_arg_snap_;
-                peer_cmd_ = PeerCmd::kIdle;
+                std::unique_lock<std::mutex> lk(peer.mu);
+                peer.cv.wait(lk, [&] { return peer.cmd != PeerCmd::kIdle; });
+                cmd = peer.cmd;
+                n = peer.rows;
+                snap_idx = peer.snap_idx;
+                peer.cmd = PeerCmd::kIdle;
             }
             if (cmd == PeerCmd::kStop) break;
             std::exception_ptr err;
             try {
                 if (cmd == PeerCmd::kRunVisits) {
-                    peer_->pos_ = pos_;
-                    peer_->windowed_ = windowed_;
-                    peer_->snap_bits_ = snap_bits_;
-                    peer_->snap_at_ = windowed_ && snap_bits_ ? peer_->snap_ + (snap_at_ - snap_) : nullptr;
-                    peer_->cover(pos_ + n);
-                    tp2_->broadcast_from_0(1, peer_->r_, n * kWidth, peer_->st_);
-                    peer_->run_visits_local(n);
+                    card.pos_ = pos_;
+                    card.windowed_ = windowed_;
+                    card.snap_bits_ = snap_bits_;
+                    card.snap_at_ = windowed_ && snap_bits_ ? card.snap_ + (snap_at_ - snap_) : nullptr;
+                    card.cover(pos_ + n);
+                    card.broadcast_tp(card.r_, n * kWidth);
+                    card.run_visits_local(n);
+                    if (tp4_) { ck(cudaStreamSynchronize(cs(card.st_)), "TP4 peer visits"); tp4_->check(); }
                 } else if (cmd == PeerCmd::kLogits) {
-                    tp2_->broadcast_from_0(1, peer_->xn_, n * kWidth, peer_->st_);
-                    peer_->lin(peer_->output_, peer_->xn_, peer_->tp2_logits_half_, n);
-                    tp2_->gather_from_1(1, nullptr, peer_->tp2_logits_half_, n * peer_->tp2_vocab_n_, peer_->st_);
+                    card.broadcast_tp(card.xn_, n * kWidth);
+                    card.lin(card.output_, card.xn_, card.tp2_logits_half_, n);
+                    if (tp4_) tp4_->gather(card.tp_rank_, nullptr, card.tp2_logits_half_, n * card.tp2_vocab_lo_,
+                                            n * card.tp2_vocab_n_, card.st_);
+                    else tp2_->gather_from_1(1, nullptr, card.tp2_logits_half_, n * card.tp2_vocab_n_, card.st_);
                 } else if (cmd == PeerCmd::kKeepSnap) {
-                    ck(cudaMemcpyAsync(peer_->state_, peer_->snap_ + snap_idx * peer_->rec_n_,
-                                       peer_->rec_n_ * sizeof(float), cudaMemcpyDeviceToDevice, cs(peer_->st_)),
-                       "tp2 peer keep");
+                    ck(cudaMemcpyAsync(card.state_, card.snap_ + snap_idx * card.rec_n_,
+                                       card.rec_n_ * sizeof(float), cudaMemcpyDeviceToDevice, cs(card.st_)),
+                       "Inkling TP peer keep");
                 } else if (cmd == PeerCmd::kReset) {
-                    peer_->reset();
+                    card.reset();
                 }
             } catch (const std::exception& e) {
-                std::fprintf(stderr, "strata-poly: TP2 peer exception: %s\n", e.what());
-                tp2_->abort_barrier();
+                std::fprintf(stderr, "strata-poly: Inkling TP rank %d exception: %s\n", card.tp_rank_, e.what());
+                abort_tp();
                 err = std::current_exception();
             } catch (...) {
-                tp2_->abort_barrier();
+                abort_tp();
                 err = std::current_exception();
             }
             {
-                std::lock_guard<std::mutex> lk(peer_mu_);
-                peer_err_ = err;
-                peer_done_ = true;
+                std::lock_guard<std::mutex> lk(peer.mu);
+                peer.error = err;
+                peer.done = true;
             }
-            peer_cv_.notify_one();
+            peer.cv.notify_one();
         }
     });
-    std::unique_lock<std::mutex> lk(peer_mu_);
-    peer_cv_.wait(lk, [&] { return started; });
+    std::unique_lock<std::mutex> lk(peer.mu);
+    peer.cv.wait(lk, [&] { return started; });
     if (start_err) {
         lk.unlock();
-        if (peer_thread_.joinable()) peer_thread_.join();
+        peer.thread.join();
         std::rethrow_exception(start_err);
     }
 }
 
-void Inkling2::stop_peer_thread() {
-    if (!peer_thread_.joinable()) return;
-    {
-        std::lock_guard<std::mutex> lk(peer_mu_);
-        peer_cmd_ = PeerCmd::kStop;
+void Inkling2::stop_peer_threads() {
+    for (auto& peer : peers_) if (peer.thread.joinable()) {
+        {
+            std::lock_guard<std::mutex> lk(peer.mu);
+            peer.cmd = PeerCmd::kStop;
+        }
+        peer.cv.notify_one();
+        peer.thread.join();
     }
-    peer_cv_.notify_one();
-    peer_thread_.join();
 }
 
 void Inkling2::peer_dispatch(PeerCmd cmd, int n, size_t snap_idx) {
-    {
-        std::lock_guard<std::mutex> lk(peer_mu_);
-        peer_done_ = false;
-        peer_err_ = nullptr;
-        peer_arg_n_ = n;
-        peer_arg_snap_ = snap_idx;
-        peer_cmd_ = cmd;
+    for (auto& peer : peers_) if (peer.card) {
+        {
+            std::lock_guard<std::mutex> lk(peer.mu);
+            peer.done = false;
+            peer.error = nullptr;
+            peer.rows = n;
+            peer.snap_idx = snap_idx;
+            peer.cmd = cmd;
+        }
+        peer.cv.notify_one();
     }
-    peer_cv_.notify_one();
 }
 
 void Inkling2::peer_wait() {
     std::exception_ptr err;
-    {
-        std::unique_lock<std::mutex> lk(peer_mu_);
-        peer_cv_.wait(lk, [&] { return peer_done_; });
-        err = peer_err_;
-        peer_err_ = nullptr;
+    for (auto& peer : peers_) if (peer.card) {
+        std::unique_lock<std::mutex> lk(peer.mu);
+        peer.cv.wait(lk, [&] { return peer.done; });
+        if (!err) err = peer.error;
+        peer.error = nullptr;
     }
     if (err) std::rethrow_exception(err);
 }
 
 void Inkling2::on_loaded() {
-    if (tp_size_ == 2 && all_cached()) {
+    if (tp_size_ == 4 && !all_cached()) throw std::runtime_error("TP4 requires every expert shard to fit in VRAM");
+    if (tp_size_ > 1 && all_cached()) {
         for (size_t il = 0; il < layers_.size(); ++il) {
             layers_[il].exp_gate = nullptr;
             layers_[il].exp_up = nullptr;
@@ -920,7 +933,7 @@ void Inkling2::on_loaded() {
 }
 
 void Inkling2::on_reset() {
-    if (!peer_) return;
+    if (!has_peers()) return;
     peer_dispatch(PeerCmd::kReset);
     peer_wait();
 }
@@ -936,29 +949,48 @@ __global__ void interleave_logits_kernel(const float* __restrict__ h0, const flo
     out[idx] = c < n0 ? h0[(size_t) r * n0 + c] : h1[(size_t) r * n1 + (c - n0)];
 }
 
+__global__ void interleave_tp4_logits(const float* __restrict__ staged, float* __restrict__ out, int vocab, int rows) {
+    const size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= (size_t) rows * vocab) return;
+    const int col = i % vocab, row = i / vocab;
+    const int rank = ((col + 1)*4 - 1) / vocab;
+    const int lo = rank*vocab/4, width = (rank+1)*vocab/4 - lo;
+    out[i] = staged[(size_t) rows*lo + (size_t) row*width + col - lo];
+}
+
 void Inkling2::on_keep_snap(size_t snap_idx) {
-    if (!peer_) return;
+    if (!has_peers()) return;
     peer_dispatch(PeerCmd::kKeepSnap, 0, snap_idx);
     peer_wait();
 }
 
 Dev Inkling2::load_output_matrix(const TensorInfo* t, int64_t file_vocab) {
-    if (tp_size_ != 2) return Engine::load_output_matrix(t, file_vocab);
-    const int half0 = n_vocab_ / 2;
-    tp2_vocab_lo_ = tp_rank_ == 0 ? 0 : half0;
-    tp2_vocab_n_ = tp_rank_ == 0 ? half0 : (n_vocab_ - half0);
+    if (tp_size_ == 1) return Engine::load_output_matrix(t, file_vocab);
+    tp2_vocab_lo_ = (int64_t) tp_rank_ * n_vocab_ / tp_size_;
+    tp2_vocab_n_ = (int64_t) (tp_rank_ + 1) * n_vocab_ / tp_size_ - tp2_vocab_lo_;
     return upload_row_range(t, "output.weight", n_embd_, file_vocab, tp2_vocab_lo_, tp2_vocab_n_, kAnyMat);
 }
 
 void Inkling2::project_logits(const float* h, float* out, int rows) {
-    if (!peer_ || rows > std::max(kDsBlock, opt_.window)) {
+    if (tp4_ && (!has_peers() || rows < 1 || rows > std::max(kDsBlock, opt_.window)))
+        throw std::logic_error("invalid TP4 logit projection");
+    if (!has_peers() || rows > std::max(kDsBlock, opt_.window)) {
         Engine::project_logits(h, out, rows);
         return;
     }
     peer_dispatch(PeerCmd::kLogits, rows);
     try {
-        tp2_->broadcast_from_0(0, const_cast<float*>(h), rows * kWidth, st_);
-        if (rows == 1) {
+        broadcast_tp(const_cast<float*>(h), rows * kWidth);
+        if (tp4_) {
+            float* dst = rows == 1 ? out : tp2_logits_peer_;
+            lin(output_, h, dst, rows);
+            tp4_->gather(0, dst, nullptr, 0, 0, st_);
+            if (rows > 1) {
+                const size_t total = (size_t) rows * n_vocab_;
+                interleave_tp4_logits<<<(total+255)/256,256,0,cs(st_)>>>(dst, out, n_vocab_, rows);
+                ck(cudaGetLastError(), "TP4 interleave logits");
+            }
+        } else if (rows == 1) {
             lin(output_, h, out, 1);
             tp2_->gather_from_1(0, out + tp2_vocab_n_, nullptr, n_vocab_ - tp2_vocab_n_, st_);
         } else {
@@ -969,7 +1001,7 @@ void Inkling2::project_logits(const float* h, float* out, int rows) {
                 tp2_logits_half_, tp2_logits_peer_, out, tp2_vocab_n_, n_vocab_ - tp2_vocab_n_, rows);
         }
     } catch (...) {
-        tp2_->abort_barrier();
+        abort_tp();
         peer_wait();
         throw;
     }
@@ -987,6 +1019,7 @@ void Inkling2::load_drafter_shape(const Shards& g) {
     need(arch && arch->s == "dflash", "its architecture is not 'dflash'");
     const bool precomp_head = g.find("markov_w2.weight") && g.find("markov_w2.bias") && g.find("markov_ctx_mix.weight");
     const bool legacy_head = g.find("dspark_hidden_out.weight") && g.find("dspark_fuse.weight");
+    need(tp_size_ != 4 || precomp_head, "TP4 needs the precomputed Markov head");
     need((precomp_head || legacy_head) && g.find("markov_w1.weight") && g.find("joint_proj.weight"),
          "no Inkling2 DSpark head (markov_w1, joint_proj, and markov_w2 or dspark_hidden_out)");
     const auto must = [&](const char* key) -> const MetaValue& {
@@ -1062,17 +1095,25 @@ void Inkling2::load_moe_tp2(int il) {
     Layer& L = layers_[(size_t) il];
     L.moe = true;
     L.gate_inp = upload(tensor(il, "ffn_gate_inp.weight"), blk(il, "ffn_gate_inp.weight"), n_embd_, n_expert_, kAnyMat);
-    const int full_ff = n_ff_exp_ * 2;
+    const int full_ff = n_ff_exp_ * tp_size_;
     const TensorInfo* td = tensor(il, "ffn_down_exps.weight");
     const TensorInfo* gu = tensor(il, "ffn_gate_up_exps.weight");
     if (!td || !gu) throw std::runtime_error(blk(il, "TP2 requires ffn_gate_up_exps and ffn_down_exps"));
+    if (tp_size_ == 4) {
+        auto q4 = [](uint32_t t) { return t == GGML_TYPE_Q4_0 || t == GGML_TYPE_Q4_1; };
+        const std::vector<uint64_t> down_shape{(uint64_t) full_ff, (uint64_t) n_embd_, (uint64_t) n_expert_};
+        const std::vector<uint64_t> gu_shape{(uint64_t) n_embd_, (uint64_t) 2 * full_ff, (uint64_t) n_expert_};
+        if (!q4(gu->type) || !q4(td->type) || gu->shape != gu_shape || td->shape != down_shape ||
+            n_ff_exp_ % 32 != 0)
+            throw std::runtime_error(blk(il, "TP4 requires whole-block Q4_0/Q4_1 fused GU and down shards"));
+    }
     const size_t full_d_bytes = home(*td).payload(*td) / (size_t) n_expert_;
     const size_t full_gu_stride = home(*gu).payload(*gu) / (size_t) n_expert_;
     const size_t half_gu_exp = full_gu_stride / 2;   // all gate rows (or all up rows) of one expert
-    const size_t quarter_gu = half_gu_exp / 2;       // half of gate (or half of up) for this rank
+    const size_t quarter_gu = half_gu_exp / tp_size_; // one equal shard of gate (or up)
 
     L.d_type = td->type;
-    L.d_bytes = full_d_bytes / 2;
+    L.d_bytes = full_d_bytes / tp_size_;
     L.gu_type = gu->type;
     L.gu_bytes = quarter_gu;
     L.gu_stride = 2 * quarter_gu;
@@ -1090,8 +1131,8 @@ void Inkling2::load_moe_tp2(int il) {
         auto& d_dst = tp2_exp_down_[(size_t) il];
         d_dst.resize((size_t) n_expert_ * L.d_bytes);
         const size_t full_row = full_d_bytes / (size_t) n_embd_;
-        const size_t half_row = full_row / 2;
-        if (full_row % 2 != 0) throw std::runtime_error(blk(il, "TP2 ffn_down_exps odd row bytes"));
+        const size_t half_row = full_row / tp_size_;
+        if (full_row % tp_size_ != 0) throw std::runtime_error(blk(il, "Inkling TP ffn_down_exps unaligned rows"));
 
         const int n_thr = std::min(8, std::max(1, n_expert_));
         std::vector<std::thread> pool;
@@ -1138,7 +1179,6 @@ void Inkling2::load_moe_tp2(int il) {
         one("ffn_up_exps.scale", L.u_type, L.s_up, L.h_s_up);
     }
     one("ffn_down_exps.scale", L.d_type, L.s_down, L.h_s_down);
-    (void) full_ff;
     L.slot.assign((size_t) n_expert_, nullptr);
     ++n_moe_;
 }
@@ -1150,11 +1190,11 @@ void Inkling2::load_layer(int il) {
         return upload(tensor(il, name), blk(il, name), cols, rows, want);
     };
     const auto row_sh = [&](const char* name, int cols, int rows, Want want = kF32) {
-        return tp_size_ == 2 ? upload_slice(tensor(il, name), blk(il, name), cols, rows, want, tp_rank_, false)
+        return tp_size_ > 1 ? upload_slice(tensor(il, name), blk(il, name), cols, rows, want, tp_rank_, false, tp_size_)
                              : part(name, cols, rows, want);
     };
     const auto col_sh = [&](const char* name, int cols, int rows, Want want = kF32) {
-        return tp_size_ == 2 ? upload_slice(tensor(il, name), blk(il, name), cols, rows, want, tp_rank_, true)
+        return tp_size_ > 1 ? upload_slice(tensor(il, name), blk(il, name), cols, rows, want, tp_rank_, true, tp_size_)
                              : part(name, cols, rows, want);
     };
     b.q = row_sh("attn_q.weight", kWidth, kQuery, kAnyMat);
@@ -1184,7 +1224,7 @@ void Inkling2::load_layer(int il) {
     L.ffn_norm = part("ffn_norm.weight", kWidth);
     if (!tensor(il, "ffn_gate_up_exps.weight"))
         throw std::runtime_error(blk(il, "ffn_gate_up_exps.weight is required for Inkling-2-Mini"));
-    if (tp_size_ == 2) load_moe_tp2(il);
+    if (tp_size_ > 1) load_moe_tp2(il);
     else load_moe(il, false);
     if ((L.gu_type == GGML_TYPE_NVFP4 && L.h_s_gate.empty()) ||
         (L.d_type == GGML_TYPE_NVFP4 && L.h_s_down.empty()))
@@ -1286,7 +1326,7 @@ size_t Inkling2::kv_bytes() const {
     return 2 * (q8() ? n_key_ + (n_key_ / 32) * sizeof(uint16_t) : n_key_ * sizeof(uint16_t));
 }
 size_t Inkling2::card_row_bytes() const {
-    return kVisits / kBlock * kv_bytes() * (peer_ ? 2 : 1) + (draft_ ? ds_row_bytes() : 0);
+    return kVisits / kBlock * kv_bytes() * (has_peers() ? tp_size_ : 1) + (draft_ ? ds_row_bytes() : 0);
 }
 
 void Inkling2::alloc_caches() {
@@ -1335,11 +1375,11 @@ void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
             ck(cudaMemcpy(dst, p.data + first * p.stride, bytes, cudaMemcpyDeviceToHost), "save DSpark rows");
             dst += bytes;
         }
-    if (peer_) {
-        int prev = 0; cudaGetDevice(&prev);
-        ck(cudaSetDevice(peer_->device_), "save peer rows");
-        peer_->save_card_rows(first, n, dst);
-        cudaSetDevice(prev);
+    for (auto& peer : peers_) if (peer.card) {
+        DevGuard guard;
+        ck(cudaSetDevice(peer.card->device_), "save peer rows");
+        peer.card->save_card_rows(first, n, dst);
+        dst += (size_t) n * peer.card->card_row_bytes();
     }
 }
 
@@ -1362,18 +1402,19 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
                           cudaMemcpyHostToDevice), "load DSpark rows");
             src += (size_t) count * p.stride;
         }
-    if (peer_) {
-        int prev = 0; cudaGetDevice(&prev);
-        ck(cudaSetDevice(peer_->device_), "load peer rows");
-        peer_->load_card_rows(src, from, count, first, n);
-        cudaSetDevice(prev);
+    for (auto& peer : peers_) if (peer.card) {
+        DevGuard guard;
+        ck(cudaSetDevice(peer.card->device_), "load peer rows");
+        peer.card->load_card_rows(src, from, count, first, n);
+        src += (size_t) count * peer.card->card_row_bytes();
     }
 }
 
 size_t Inkling2::extra_bytes() const {
-    return (kVisits - kVisits / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes() +
-           (draft_ ? 2 * (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes() : 0) +
-           (peer_ ? peer_->card_state_bytes() : 0);
+    size_t bytes = (kVisits - kVisits / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes() +
+                   (draft_ ? 2 * (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes() : 0);
+    for (const auto& peer : peers_) if (peer.card) bytes += peer.card->card_state_bytes();
+    return bytes;
 }
 
 void Inkling2::ring_state(int visit, int64_t pos, const uint8_t* src, uint8_t* dst) {
@@ -1426,15 +1467,16 @@ void Inkling2::save_card_state(uint8_t* dst) {
         return;
     }
     Engine::save_card_state(dst);
-    if (peer_) {
-        const size_t r0_extra = (kVisits - kVisits / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes() +
-                                (draft_ ? 2 * (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes() : 0);
-        int prev = 0; (void) cudaGetDevice(&prev);
-        ck(cudaSetDevice(peer_->device_), "save peer state");
-        ck(cudaStreamSynchronize(cs(peer_->st_)), "save peer state");
-        peer_->pos_ = pos_;
-        peer_->save_card_state(dst + state_n_ * sizeof(float) + r0_extra);
-        (void) cudaSetDevice(prev);
+    size_t offset = state_n_ * sizeof(float) +
+                    (kVisits - kVisits / kBlock) * (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes() +
+                    (draft_ ? 2 * (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes() : 0);
+    for (auto& peer : peers_) if (peer.card) {
+        DevGuard guard;
+        ck(cudaSetDevice(peer.card->device_), "save peer state");
+        ck(cudaStreamSynchronize(cs(peer.card->st_)), "save peer state");
+        peer.card->pos_ = pos_;
+        peer.card->save_card_state(dst + offset);
+        offset += peer.card->card_state_bytes();
     }
 }
 
@@ -1535,19 +1577,21 @@ void Inkling2::load_extra(const uint8_t* src, int64_t pos) {
                 ds_ring(l, pos, src, nullptr);
                 src += (size_t) std::min(opt_.max_context, kWindow) * ds_row_bytes();
             }
-    if (peer_) {
-        int prev = 0; (void) cudaGetDevice(&prev);
-        ck(cudaSetDevice(peer_->device_), "load peer state");
-        peer_->load_state(src, pos);
-        (void) cudaSetDevice(prev);
+    for (auto& peer : peers_) if (peer.card) {
+        DevGuard guard;
+        ck(cudaSetDevice(peer.card->device_), "load peer state");
+        peer.card->load_state(src, pos);
+        src += peer.card->card_state_bytes();
     }
 }
 
 void Inkling2::assign_scratch() {
     const size_t n = rows_, width = n * kWidth;
-    q_ = fbuf(n * n_query_);
-    k_ = fbuf(n * n_key_);
-    v_ = fbuf(n * n_key_);
+    // The drafter's kept context is full-width even when the base model's projections are sharded.
+    const int context_width = tp4_ && draft_ ? kKey : 0;
+    q_ = fbuf(n * std::max(n_query_, context_width));
+    k_ = fbuf(n * std::max(n_key_, context_width));
+    v_ = fbuf(n * std::max(n_key_, context_width));
     att_ = fbuf(n * n_query_);
     gate_ = fbuf(n * n_query_);
     rel_ = fbuf(n * n_heads_ * kRelative);
@@ -1586,10 +1630,10 @@ void Inkling2::assign_scratch() {
     rank_ = fbuf(n * kRank);
     gain_ = fbuf(width);
     forget_ = fbuf(width);
-    if (tp_size_ == 2) {
+    if (tp_size_ > 1) {
         const size_t max_r = (size_t) std::max(kDsBlock, opt_.window);
-        tp2_logits_half_ = fbuf(max_r * (size_t) tp2_vocab_n_);
-        if (tp_rank_ == 0) tp2_logits_peer_ = fbuf(max_r * (size_t) (n_vocab_ - tp2_vocab_n_));
+        if (!tp4_ || tp_rank_ != 0) tp2_logits_half_ = fbuf(max_r * (size_t) tp2_vocab_n_);
+        if (tp_rank_ == 0) tp2_logits_peer_ = fbuf(max_r * (size_t) (tp4_ ? n_vocab_ : n_vocab_ - tp2_vocab_n_));
     }
     if (!draft_) return;
     ds_taps_ = fbuf(3 * width);
@@ -1798,18 +1842,19 @@ void Inkling2::run_visits(int n) {
     struct Lanes {
         ~Lanes() { kernels::iq_set_slot_lanes(false); }
     } lanes;
-    if (peer_) {
+    if (has_peers()) {
         peer_dispatch(PeerCmd::kRunVisits, n);
         try {
-            tp2_->broadcast_from_0(0, r_, n * kWidth, st_);
+            broadcast_tp(r_, n * kWidth);
             run_visits_local(n);
+            if (tp4_) { ck(cudaStreamSynchronize(cs(st_)), "TP4 root visits"); tp4_->check(); }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "strata-poly: TP2 rank0 exception: %s\n", e.what());
-            tp2_->abort_barrier();
+            abort_tp();
             peer_wait();
             throw;
         } catch (...) {
-            tp2_->abort_barrier();
+            abort_tp();
             peer_wait();
             throw;
         }
@@ -1942,7 +1987,8 @@ void Inkling2::layer_head(Layer& L, int il, int n) {
     dbg("Kcur", visit_, k_, n_key_);
     attention(b, n);
     lin(b.o, att_, ao_, n, fused(n) ? attq_ : nullptr);   // attend_decode() quantized it
-    if (tp2_) tp2_->all_reduce(tp_rank_, ao_, n * kWidth, st_);
+    if (tp4_) tp4_->all_reduce(tp_rank_, ao_, n * kWidth, st_);
+    else if (tp2_) tp2_->all_reduce(tp_rank_, ao_, n * kWidth, st_);
     if (fused(n))
         conv_add_kernel<<<div_up(kWidth, kThreads), kThreads, 0, cs(st_)>>>(
             ao_, nullptr, hist + 6 * n_key_, fp(b.aconv), r_, il % kBlock == 0 ? depth_[depth_n_++] : nullptr, kWidth,
@@ -2019,7 +2065,8 @@ void Inkling2::moe_add(int n) {
 }
 
 void Inkling2::layer_tail(Layer&, int il, int n) {
-    if (tp2_) tp2_->all_reduce(tp_rank_, fo_, n * kWidth, st_);
+    if (tp4_) tp4_->all_reduce(tp_rank_, fo_, n * kWidth, st_);
+    else if (tp2_) tp2_->all_reduce(tp_rank_, fo_, n * kWidth, st_);
     float* hist = state_ + (size_t) visit_ * conv_floats_ + 6 * n_key_ + 3 * kWidth;
     if (fused(n)) {
         // with the record's experts summed here (STRATA_INKLING_TAIL_MOE), moe() launched nothing for them

@@ -12,23 +12,24 @@
 namespace strata::poly::inkling {
 namespace {
 
+// The gfx906 exchanges stay within each eight-lane query slice; the 2-KV grid uses the same mapping as 4-KV.
 template <bool Q8, int KvHeads, int X> __device__ __forceinline__ float lean_add(float v) {
 #if defined(__gfx906__)
-    if constexpr (Q8 && KvHeads == 4) return v + tp2_lean_xor<X>(v);
+    if constexpr (Q8 && (KvHeads == 2 || KvHeads == 4)) return v + tp2_lean_xor<X>(v);
 #endif
     return add_xor8<X>(v);
 }
 
 template <bool Q8, int KvHeads, int X> __device__ __forceinline__ float lean_max(float v) {
 #if defined(__gfx906__)
-    if constexpr (Q8 && KvHeads == 4) return fmaxf(v, tp2_lean_xor<X>(v));
+    if constexpr (Q8 && (KvHeads == 2 || KvHeads == 4)) return fmaxf(v, tp2_lean_xor<X>(v));
 #endif
     return max_xor8<X>(v);
 }
 
 template <bool Q8, int KvHeads> __device__ __forceinline__ float lean_prob(float v, int owner) {
 #if defined(__gfx906__)
-    if constexpr (Q8 && KvHeads == 4) return tp2_lean_broadcast(v, owner);
+    if constexpr (Q8 && (KvHeads == 2 || KvHeads == 4)) return tp2_lean_broadcast(v, owner);
 #endif
     return lean_broadcast8(v, owner);
 }
@@ -204,8 +205,12 @@ void attend_flash_lean(const Attend& a, cudaStream_t st) {
             flash_lean_kernel<false, Kv><<<grid, kFlashThreads, 0, st>>>(a.q, a.rel, a.table, a.sink, a.gate, a.k, a.v,
                                                                          a.pos, a.n, a.window, a.ring, a.out);
     };
-    if (a.kv_heads == 4) run.template operator()<4>();
-    else run.template operator()<8>();
+    switch (a.kv_heads) {
+        case 2: run.template operator()<2>(); break;
+        case 4: run.template operator()<4>(); break;
+        case 8: run.template operator()<8>(); break;
+        default: throw std::runtime_error("Inkling lean flash attention: unsupported KV head count");
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) throw std::runtime_error(std::string("Inkling lean flash attention: ") + cudaGetErrorString(e));
 }

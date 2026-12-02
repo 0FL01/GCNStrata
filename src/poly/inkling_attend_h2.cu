@@ -204,8 +204,12 @@ void attend_flash_h2(const Attend& a, cudaStream_t st) {
         flash_h2_kernel<true, Kv><<<grid, kFlashThreads, 0, st>>>(a.q, a.rel, a.table, a.sink, a.gate, a.k, a.v, a.pos,
                                                                   a.n, a.window, a.ring, a.out);
     };
-    if (a.kv_heads == 4) run.template operator()<4>();
-    else run.template operator()<8>();
+    switch (a.kv_heads) {
+        case 2: throw std::runtime_error("Inkling half flash attention: 2 KV heads are not supported");
+        case 4: run.template operator()<4>(); break;
+        case 8: run.template operator()<8>(); break;
+        default: throw std::runtime_error("Inkling half flash attention: unsupported KV head count");
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) throw std::runtime_error(std::string("Inkling half flash attention: ") + cudaGetErrorString(e));
 }

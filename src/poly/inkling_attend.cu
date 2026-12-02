@@ -620,13 +620,12 @@ __global__ void decode_kernel(const float* q, const float* rel, const float* tab
     }
 }
 
-// attend_decode() with Q8_0 K/V: a block a chunk of keys and every K/V group, a wave a group, so the block reads each
-// key's whole row of the cache (8 groups of 128 bytes) at once. In a wave eight lanes take a key, 16 dimensions a
-// lane (one 16-byte load of K and one of V, inside one Q8_0 block), so a wave's load is four keys' 128-byte rows
-// whole; decode_kernel read a key a thread, 1,024 bytes apart across the threads. The eight lanes add their parts of
-// the 3 heads' scores and relative terms by shuffles; each group of eight lanes keeps its own running
-// maximum, sum and values, and the four groups of a wave fold together at the end. Same output as decode_kernel
-// (decode_combine_kernel reads it), other sums.
+// attend_decode() with Q8_0 K/V: a block takes a chunk of keys and every K/V group, with 32 lanes per group. On
+// gfx906 the width-32 shuffles keep the two halves of a wave64 independent, including when KvHeads == 2. Eight
+// lanes take a key, 16 dimensions a lane (one 16-byte load of K and one of V, inside one Q8_0 block), so 32 lanes
+// load one whole 128-byte group from each of four keys. The eight lanes add their parts of the three heads' scores and
+// relative terms by shuffles, and keep their own running maximum, sum and values. The four sets of eight lanes
+// fold together at the end. Same output layout as decode_kernel (decode_combine_kernel reads it), other sums.
 constexpr int kAttWaves = kKv, kAttThreads = 32 * kAttWaves, kAttUnroll = 2;
 template <int KvHeads = kKv>
 __global__ void __launch_bounds__(32 * KvHeads, 2)
@@ -836,8 +835,12 @@ void attend_plain(const Attend& a, float* scores, float* partial, int tiles, cud
             gate_kernel<Kv><<<hp, kHead, 0, st>>>(partial, parts, a.gate + off, a.out + off);
         }
     };
-    if (a.kv_heads == 4) run.template operator()<4>();
-    else run.template operator()<8>();
+    switch (a.kv_heads) {
+        case 2: run.template operator()<2>(); break;
+        case 4: run.template operator()<4>(); break;
+        case 8: run.template operator()<8>(); break;
+        default: throw std::runtime_error("Inkling plain attention: unsupported KV head count");
+    }
 }
 
 size_t decode_floats() { return (size_t) kDecodeBlocks * kChunkFloats; }
@@ -867,8 +870,12 @@ void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8) {
         decode_combine_kernel<Kv><<<dim3(Heads, a.n), kHead, 0, st>>>(scratch, chunks, a.sink, a.gate, a.out,
                                                                       static_cast<Q81*>(q8));
     };
-    if (a.kv_heads == 4) run.template operator()<4>();
-    else run.template operator()<8>();
+    switch (a.kv_heads) {
+        case 2: run.template operator()<2>(); break;
+        case 4: run.template operator()<4>(); break;
+        case 8: run.template operator()<8>(); break;
+        default: throw std::runtime_error("Inkling decode attention: unsupported KV head count");
+    }
     check("Inkling decode attention");
 }
 
@@ -937,8 +944,12 @@ void attend_flash(const Attend& a, cudaStream_t st) {
                                                                                a.out);
         }
     };
-    if (a.kv_heads == 4) run.template operator()<4>();
-    else run.template operator()<8>();
+    switch (a.kv_heads) {
+        case 2: run.template operator()<2>(); break;
+        case 4: run.template operator()<4>(); break;
+        case 8: run.template operator()<8>(); break;
+        default: throw std::runtime_error("Inkling flash attention: unsupported KV head count");
+    }
     check("Inkling flash attention");
 }
 

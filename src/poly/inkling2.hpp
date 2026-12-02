@@ -3,6 +3,7 @@
 
 #include "engine.hpp"
 #include "tp2_comm.hpp"
+#include "tp4_comm.hpp"
 
 #include <array>
 #include <condition_variable>
@@ -16,7 +17,7 @@ namespace strata::poly {
 
 class Inkling2 final : public Engine {
 public:
-    static std::unique_ptr<Engine> open_tp2(const Options& o);
+    static std::unique_ptr<Engine> open_tp(const Options& o, int ranks);
     ~Inkling2() override;
 
     bool sees() const override { return true; }
@@ -66,22 +67,29 @@ private:
     int n_heads_ = kHeads, n_kv_ = kKv, n_query_ = kQuery, n_key_ = kKey;
     int conv_floats_ = kConvFloats;
     std::shared_ptr<Tp2Comm> tp2_;
-    std::unique_ptr<Inkling2> peer_;
+    std::shared_ptr<Tp4Comm> tp4_;
     enum class PeerCmd { kIdle, kRunVisits, kLogits, kKeepSnap, kReset, kStop };
+    struct Peer {
+        std::unique_ptr<Inkling2> card;
+        std::thread thread;
+        std::mutex mu;
+        std::condition_variable cv;
+        PeerCmd cmd = PeerCmd::kIdle;
+        int rows = 0;
+        size_t snap_idx = 0;
+        bool done = false;
+        std::exception_ptr error;
+    };
+    std::array<Peer, 3> peers_{};
     int tp2_vocab_lo_ = 0, tp2_vocab_n_ = 0;
     float *tp2_logits_half_ = nullptr, *tp2_logits_peer_ = nullptr;
-    std::thread peer_thread_;
-    std::mutex peer_mu_;
-    std::condition_variable peer_cv_;
-    PeerCmd peer_cmd_ = PeerCmd::kIdle;
-    int peer_arg_n_ = 0;
-    size_t peer_arg_snap_ = 0;
-    bool peer_done_ = true;
-    std::exception_ptr peer_err_;
     std::array<std::vector<uint8_t>, kPhysical> tp2_exp_gu_, tp2_exp_down_;
 
-    void start_peer_thread();
-    void stop_peer_thread();
+    bool has_peers() const { return peers_[0].card != nullptr; }
+    void start_peer_thread(Peer& peer);
+    void stop_peer_threads();
+    void abort_tp();
+    void broadcast_tp(float* data, int n);
     void peer_dispatch(PeerCmd cmd, int n = 0, size_t snap_idx = 0);
     void peer_wait();
     void run_visits_local(int n);

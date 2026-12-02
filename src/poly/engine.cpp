@@ -1690,8 +1690,8 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
 #if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
         int tp = o.tp;
         if (const char* v = std::getenv("STRATA_TP"); v && *v && tp <= 1) tp = std::atoi(v);
-        if (tp == 2) return Inkling2::open_tp2(o);
-        if (tp != 1) throw std::runtime_error("Inkling-2-Mini supports --tp 1 or --tp 2 (got " + std::to_string(tp) + ")");
+        if (tp == 2 || tp == 4) return Inkling2::open_tp(o, tp);
+        if (tp != 1) throw std::runtime_error("Inkling-2-Mini supports --tp 1, 2 or 4 (got " + std::to_string(tp) + ")");
         auto engine = std::make_unique<Inkling2>();
         engine->load(o);
         return engine;
@@ -1875,17 +1875,21 @@ Dev Engine::upload_as(const TensorInfo* t, const std::string& name, int64_t n_in
 }
 
 Dev Engine::upload_slice(const TensorInfo* t, const std::string& name, int64_t n_in, int64_t n_out, Want want,
-                         int tp_rank, bool slice_cols) {
+                         int tp_rank, bool slice_cols, int ranks) {
     if (!t) throw std::runtime_error("the GGUF has no tensor " + name);
     const uint64_t rest = t->elements() / std::max<uint64_t>(t->shape[0], 1);
     if ((int64_t) t->shape[0] != n_in || (int64_t) rest != n_out)
         throw std::runtime_error(t->name + " is " + shape_of(*t) + ", expected [" + std::to_string(n_in) + ", " +
                                  std::to_string(n_out) + "]");
-    const int64_t s_in = slice_cols ? n_in / 2 : n_in;
-    const int64_t s_out = slice_cols ? n_out : n_out / 2;
+    if ((slice_cols ? n_in : n_out) % ranks != 0)
+        throw std::runtime_error("unaligned tensor shard: " + t->name);
+    const int64_t s_in = slice_cols ? n_in / ranks : n_in;
+    const int64_t s_out = slice_cols ? n_out : n_out / ranks;
+    if (slice_cols && s_in % ggml_blck_size((ggml_type) t->type) != 0)
+        throw std::runtime_error("tensor shard cuts a quantization block: " + t->name);
     const size_t full_bytes = home(*t).payload(*t);
     const size_t row_bytes = full_bytes / (size_t) n_out;
-    const size_t half_bytes = full_bytes / 2;
+    const size_t half_bytes = full_bytes / ranks;
     const size_t half_count = (size_t) s_in * (size_t) s_out;
     const bool as_is = (t->type == kTypeF32 || (want != kF32 && t->type == kTypeBF16) ||
                         (want == kAnyMat && kernels::native_mmvq_supported((int) t->type)));
@@ -1904,8 +1908,7 @@ Dev Engine::upload_slice(const TensorInfo* t, const std::string& name, int64_t n
     if (!slice_cols) {
         ptr = src + (size_t) tp_rank * half_bytes;
     } else {
-        const size_t half_row = row_bytes / 2;
-        if (row_bytes % 2 != 0) throw std::runtime_error("upload_slice: odd row_bytes for " + t->name);
+        const size_t half_row = row_bytes / ranks;
         raw.resize(half_bytes);
         for (int64_t r = 0; r < n_out; ++r)
             std::memcpy(raw.data() + (size_t) r * half_row, src + (size_t) r * row_bytes + (size_t) tp_rank * half_row,
@@ -4905,8 +4908,10 @@ void Engine::moe_rows(Layer& L, int il, int n) {
         return v && v[0] == '1' && v[1] == '\0';
     }();
     // Every pick has a GPU row: the tok segment can hold the inverse map with no extra transfer.
-    const bool scatter_pack = want_scatter && opt_.tp == 2 && n >= 2047 && n <= 2048 && n_used_ == 8 &&
-                              n_embd_ == 2304 && n_ff_exp_ == 576 && L.gu_type == GGML_TYPE_Q4_0 && !L.mixed() &&
+    const bool scatter_shape = (opt_.tp == 2 && n_ff_exp_ == 576) ||
+                               (opt_.tp == 4 && n_ff_exp_ == 288 && n_expert_ == 128 && n_chan == n_expert_);
+    const bool scatter_pack = want_scatter && scatter_shape && n >= 2047 && n <= 2048 && n_used_ == 8 &&
+                              n_embd_ == 2304 && L.gu_type == GGML_TYPE_Q4_0 && !L.mixed() &&
                               n_round == 0 && n_cpu == 0 && rg == rr;
 #else
     constexpr bool scatter_pack = false;

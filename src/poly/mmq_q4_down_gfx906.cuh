@@ -1,15 +1,16 @@
-// Included by poly/mmq.cu: grouped Inkling TP2 Q4 down on gfx906.
+// Included by poly/mmq.cu: grouped Inkling TP2/TP4 Q4 down on gfx906.
 #pragma once
 #include <climits>
 
 namespace strata::poly {
 namespace {
 
-constexpr int kQ4DownM = 2304, kQ4DownK = 576, kQ4DownI = 64, kQ4DownThreads = 256, kQ4Experts = 128;
+constexpr int kQ4DownM = 2304, kQ4DownI = 64, kQ4DownThreads = 256, kQ4Experts = 128;
+constexpr int kQ4DownTp2K = 576, kQ4DownTp4K = 288;
 constexpr int kQ4Words = sizeof(block_q8_1_mmq) / sizeof(int);
 
-// Keep ggml's weight loader and the dot order for K=0..639. The Q8_1 half starting at K=640 is padding.
-template <ggml_type T, int J>
+// Keep ggml's weight loader and dot order. Only the last Q8_1 half is all padding (at 640 or 384).
+template <ggml_type T, int J, int K>
 __global__ __launch_bounds__(kQ4DownThreads, ggml_cuda_mmq_get_occupancy(T, J, false))
 void q4_down_tail_gfx906(const char* x, const int* y, const int32_t* ids, const int32_t* bounds, float* dst,
                         int stride_expert, int ncols_y, int dst_stride) {
@@ -41,25 +42,29 @@ void q4_down_tail_gfx906(const char* x, const int* y, const int32_t* ids, const 
         dot(tx, ty, sum, half * MMQ_TILE_NE_K);
         __syncthreads();
     };
-    constexpr int stride_row = kQ4DownK / qk;
+    constexpr int stride_row = K / qk;
     for (int kb = 0; kb < stride_row; kb += 256 / qk) {
         load(x, tx, expert * stride_expert + row * stride_row + kb, kQ4DownI - 1, stride_row);
         half_tile(kb * qk, 0);
-        if (kb * qk + QK8_1_MMQ < kQ4DownK) half_tile(kb * qk, 1);
+        if (kb * qk + QK8_1_MMQ < K) half_tile(kb * qk, 1);
     }
     write(sum, q4_down_shared, dst + row, nullptr, dst_stride, kQ4DownI - 1, rem - 1);
 #endif
 }
 
 template <ggml_type T> bool try_q4_down_tail(const mmq_args& a, cudaStream_t s) {
-    constexpr int row_blocks = kQ4DownK / 32;
-    if (a.nrows_x != kQ4DownM || a.ncols_x != kQ4DownK || a.stride_row_x != row_blocks || a.y_scale ||
+    const bool tp4_width = a.ncols_x == kQ4DownTp4K;
+    if (!tp4_width && a.ncols_x != kQ4DownTp2K) return false;
+    const int row_blocks = a.ncols_x / 32;
+    const int load_pad = 8 - row_blocks % 8;  // the stock 256-wide loader reads into the weight guard
+    if (a.nrows_x != kQ4DownM || a.stride_row_x != row_blocks || a.y_scale ||
         !a.expert_bounds || !a.ids_dst || a.nchannels_x != kQ4Experts || a.nchannels_y != kQ4Experts ||
         a.nsamples_x != 1 || a.nsamples_y != 1 || a.nrows_dst != kQ4DownM || a.ncols_max <= 0 ||
         a.ncols_max > a.ncols_y || a.ncols_y > INT_MAX / (8 * kQ4Words) || a.ncols_opt <= 0 ||
         a.ncols_opt > INT_MAX - 128 || a.stride_channel_x < kQ4DownM * row_blocks ||
-        a.stride_channel_x > (INT_MAX - kQ4DownM * row_blocks - 6) / (kQ4Experts - 1)) return false;
+        a.stride_channel_x > (INT_MAX - kQ4DownM * row_blocks - load_pad) / (kQ4Experts - 1)) return false;
     static const bool asked = [] {
+        // Use the existing opt-in for both exact widths so either can fall back to stock MMQ.
         const char* v = std::getenv("STRATA_TP2_PREFILL_Q4_TAIL");
         return v && v[0] == '1' && v[1] == '\0';
     }();
@@ -74,19 +79,21 @@ template <ggml_type T> bool try_q4_down_tail(const mmq_args& a, cudaStream_t s) 
         const int n = (a.ncols_opt + cfg.J - 1) / cfg.J;
         if (n < tiles) { best = j; tiles = n; }
     }
-    const auto run = [&]<int J>() {
+    const auto run = [&]<int J, int K>() {
         const auto cfg = ggml_cuda_mmq_get_config(T, J, false, dev.cc);
         if (cfg.I != kQ4DownI || cfg.J != J || cfg.nthreads != kQ4DownThreads || cfg.K_vram != 256 ||
             cfg.stream_k || cfg.use_mma_data_layout(dev.cc)) return false;
         const int lds = mmq_get_nbytes_shared(cfg, dev.cc);
-        CUDA_SET_SHARED_MEMORY_LIMIT((q4_down_tail_gfx906<T, J>), lds);
+        CUDA_SET_SHARED_MEMORY_LIMIT((q4_down_tail_gfx906<T, J, K>), lds);
         const dim3 grid(kQ4DownM / kQ4DownI, (a.ncols_max + J - 1) / J, a.nchannels_y);
-        q4_down_tail_gfx906<T, J><<<grid, dim3(64, 4), lds, s>>>(
+        q4_down_tail_gfx906<T, J, K><<<grid, dim3(64, 4), lds, s>>>(
             a.x, a.y, a.ids_dst, a.expert_bounds, a.dst, a.stride_channel_x, a.ncols_y, a.nrows_dst);
         return true;
     };
-    if (best == 32) return run.template operator()<32>();
-    if (best == 64) return run.template operator()<64>();
+    if (best == 32) return tp4_width ? run.template operator()<32, kQ4DownTp4K>()
+                                     : run.template operator()<32, kQ4DownTp2K>();
+    if (best == 64) return tp4_width ? run.template operator()<64, kQ4DownTp4K>()
+                                     : run.template operator()<64, kQ4DownTp2K>();
     return false;
 }
 
