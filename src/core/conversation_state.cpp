@@ -1,4 +1,5 @@
 #include "strata/core/conversation_snapshot.hpp"
+#include "strata/core/loop_plan.hpp"
 #include "conversation_checked.hpp"
 #include "conversation_copy.hpp"
 
@@ -185,9 +186,27 @@ bool conversation_session_sizes(const ModelGeometry& g, const SessionState& ss, 
                                 std::string& error) {
     if (!conversation_state_sizes(g, z, error)) return false;
     const int64_t n_gdn = g.n_gdn_layers(), n_qsa = g.n_qsa_layers();
-    if (ss.gdn_alloc < 0 || ss.gdn_alloc > n_gdn || ss.qsa_ord0 < 0 || ss.qsa_alloc < 0 ||
-        ss.qsa_ord0 > n_qsa || ss.qsa_alloc > n_qsa - ss.qsa_ord0)
+    if (ss.extra_gdn || ss.extra_qsa) {
+        // A Loop carve's extra slots are numbered locally after the base slots,
+        // not part of the global physical layer ordinal range.
+        if (g.family!=ModelFamily::Qwen4Exp || g.n_layers!=LoopPlan::kLayers || g.qsa_interval!=4 ||
+            ss.layer_lo<0 || ss.layer_hi>g.n_layers || ss.layer_lo>=ss.layer_hi)
+            return fail(error, "invalid Loop session layer range");
+        const auto qsa = [](int64_t lo,int64_t hi) { return hi/4-lo/4; };
+        const int64_t base_qsa=qsa(ss.layer_lo,ss.layer_hi);
+        const int64_t lo=std::max<int64_t>(ss.layer_lo,LoopPlan::kStart);
+        const int64_t hi=std::min<int64_t>(ss.layer_hi,LoopPlan::kEnd);
+        const int64_t repeat_qsa=lo<hi ? qsa(lo,hi) : 0;
+        const int64_t repeat_gdn=std::max<int64_t>(0,hi-lo)-repeat_qsa;
+        if (ss.extra_qsa!=repeat_qsa || ss.extra_gdn!=repeat_gdn ||
+            ss.qsa_ord0!=ss.layer_lo/4 || ss.gdn_ord0!=ss.layer_lo-ss.qsa_ord0 ||
+            ss.qsa_alloc!=std::max<int64_t>(1,base_qsa)+repeat_qsa ||
+            ss.gdn_alloc!=ss.layer_hi-ss.layer_lo-base_qsa+repeat_gdn)
+            return fail(error, "invalid Loop session state slots");
+    } else if (ss.gdn_alloc < 0 || ss.gdn_alloc > n_gdn || ss.qsa_ord0 < 0 || ss.qsa_alloc < 0 ||
+               ss.qsa_ord0 > n_qsa || ss.qsa_alloc > n_qsa - ss.qsa_ord0) {
         return fail(error, "invalid session layer carve");
+    }
     // z.gdn is n_gdn whole rows; the session holds gdn_alloc of them (all of them for the default full range)
     z.gdn = n_gdn > 0 ? z.gdn / (size_t) n_gdn * (size_t) ss.gdn_alloc : 0;
     return true;

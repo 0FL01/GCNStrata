@@ -17,12 +17,13 @@
 #include "strata/core/weights.hpp"
 
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <future>
 #include <memory>
 #include <string>
 
-namespace strata::core { class PeerExperts; }
+namespace strata::core { class PeerExperts; class LoopDeviceWeights; struct LoopPlan; }
 namespace strata::kernels::cpu { class ExpertPool; }
 
 namespace strata::prefill {
@@ -181,6 +182,26 @@ public:
     /// first, -1 for none) and is advanced to the last two of these.
     bool run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
 
+#if defined(STRATA_HIP_GFX906)
+    /// Internal serial itinerary. Configure a physical owner's range before init,
+    /// then bind its plan and optional adapter (both outlive the Prefill).
+    void set_serial_stage(int lb, int le) { set_stage(lb,le,nullptr); serial_stage_ = true; }
+    void set_loop_short_grouped(bool on) { loop_short_grouped_ = on; }
+    bool attach_loop(const core::LoopPlan&, int owner, const core::LoopDeviceWeights*, std::string& err, int credits = 1);
+    /// One chunk, one visit. Pinned input/output may alias. If this visit ends
+    /// first-pass L31, output may also serve as the immutable message for other owners.
+    bool run_visit(int visit, const int64_t* tokens, int64_t n, int64_t pos0,
+                   const float* input, float* output, const float* message, std::string& err, int credit = -1);
+    /// Bounded pipeline, one worker and one compute arena per owner.
+    /// Attach the same itinerary to every owner with matching anchor capacity.
+    /// The caller supplies a portable pinned slab of 2 * credits * chunk * hc_dim floats.
+    /// On stop, do not launch more visits. Drain in-flight visits before returning;
+    /// the caller must discard reuse because owners may have advanced unevenly.
+    static bool run_loop_pipeline(Prefill* owners, const core::LoopPlan&, const int64_t* tokens,
+                                  int64_t n, int64_t pos0, int64_t chunk, int credits, float* slab, std::string& err,
+                                  const std::atomic<bool>* stop = nullptr);
+#endif
+
     const PrefillStats& stats() const { return stats_; }
 
     /// multi-GPU: the experts the peer GPU holds are computed THERE for every prompt chunk (up to `cap_rows` routed
@@ -257,10 +278,13 @@ private:
     kernels::cpu::ExpertPool* cpu_pool_ = nullptr;   ///< set_cpu_pool
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
-    bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
+    bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err, int visit = -1,
+                  const float* loop_message = nullptr, int loop_anchor = 0);
     bool drain_pipeline(std::string& err);
 
     int64_t stage_lb_ = 0, stage_le_ = -1;
+    bool serial_stage_ = false;
+    bool loop_short_grouped_ = false;
     Prefill* next_ = nullptr;
     Prefill* helper_ = nullptr;         ///< set_stage_helper
     bool single_chunk_ = false;         ///< a later stage: the prompt is one chunk (set by the stage before)

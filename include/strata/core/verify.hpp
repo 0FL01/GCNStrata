@@ -62,6 +62,8 @@ struct AdaptGate {
 };
 
 class NativeHead;
+struct LoopStep;
+class LoopRows;
 class RemoteExpertOpt;
 
 /// The CPU pool for a window: x_f (n_tok, n_embd), ids (n_tok, k) -> out (n_tok * k, n_embd), hit rows zeroed.
@@ -176,6 +178,13 @@ public:
     void set_stage(int64_t layer_begin, int64_t layer_end, const float* handoff_in, float* handoff_out) {
         lb_ = layer_begin; le_ = layer_end; hand_in_ = handoff_in; hand_out_ = handoff_out;
     }
+#if defined(STRATA_HIP_GFX906)
+    /// One contiguous serial visit. All visits of an owner share its state,
+    /// stream, adapter rows and expert cache, but capture their own graph.
+    void set_loop_visit(const LoopStep* steps, int count, LoopRows& rows, const float* message) {
+        loop_steps_ = steps; loop_count_ = count; loop_rows_ = &rows; loop_message_ = message;
+    }
+#endif
     /// The rows the hand-off buffers of `set_stage` hold (0: kVerifyMaxT, the default).  More than --batch's 8 slots on a
     /// layer split: the pipelined slot groups write their rows at hbase = group * rows-per-group, one row per slot.
     void set_handoff_rows(int rows) { handoff_rows_ = rows; }
@@ -496,6 +505,12 @@ private:
     int handoff_rows_ = 0;               ///< set_handoff_rows (0: kVerifyMaxT)
     const float* hand_in_ = nullptr;
     float* hand_out_ = nullptr;
+    const LoopStep* loop_steps_ = nullptr;
+#if defined(STRATA_HIP_GFX906)
+    LoopRows* loop_rows_ = nullptr;
+    const float* loop_message_ = nullptr;
+    int loop_count_ = 0;
+#endif
     uint32_t* hflag_in_h_ = nullptr;     ///< set_handoff_flags: the incoming hand-off's ready word (host / device)
     uint32_t* hflag_in_d_ = nullptr;
     uint32_t* hflag_out_h_ = nullptr;    ///< ... and the outgoing one's

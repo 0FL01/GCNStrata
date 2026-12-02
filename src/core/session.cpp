@@ -36,6 +36,26 @@ constexpr uint64_t SESSION_STATE_ALIGN = 256;
 
 uint64_t align_up(uint64_t n, uint64_t a) { return (n + a - 1) / a * a; }
 
+struct SessionCarve {
+    int64_t qsa_ord0, gdn_ord0, qsa_alloc, gdn_alloc;
+};
+
+bool session_carve(const ModelGeometry& g, int64_t lo, int64_t hi, const LoopOwner* loop, SessionCarve& c) {
+    const int64_t q = std::max<int64_t>(1,g.qsa_interval);
+    const int64_t base_qsa = hi/q - lo/q;
+    const int64_t base_gdn = std::max<int64_t>(0,hi-lo-base_qsa);
+    int eq = 0, eg = 0;
+    if (loop) {
+        if (loop->lo != lo || loop->hi != hi || loop->base_qsa != base_qsa || loop->base_gdn != base_gdn ||
+            loop->extra_qsa < 0 || loop->extra_qsa > base_qsa || loop->extra_gdn < 0 || loop->extra_gdn > base_gdn ||
+            g.family != ModelFamily::Qwen4Exp || g.n_layers != LoopPlan::kLayers || q != 4) return false;
+        eq = loop->extra_qsa;
+        eg = loop->extra_gdn;
+    }
+    c = {lo/q, lo-lo/q, std::max<int64_t>(base_qsa,g.n_qsa_layers() > 0 ? 1 : 0) + eq, base_gdn + eg};
+    return true;
+}
+
 /// The floats one GDN layer's recurrent + conv state needs.  `gdn_buffers_bytes` carves them for ONE layer and
 /// `GdnBuffers::state`/`conv_state` point INTO that carve, so a session with 36 GDN layers has to give each one
 /// its own - they cannot share, because the recurrence is the whole point.
@@ -52,20 +72,18 @@ static uint64_t ple_hist_bytes() {
     return (uint64_t) strata::kernels::NG_HIST * strata::kernels::NG_HC_DIM * sizeof(float);
 }
 
-uint64_t session_bytes(const ModelGeometry& g, int64_t max_cells, int64_t k, int64_t layer_lo, int64_t layer_hi) {
+uint64_t session_bytes(const ModelGeometry& g, int64_t max_cells, int64_t k, int64_t layer_lo, int64_t layer_hi,
+                       const LoopOwner* loop_owner) {
     if (layer_hi < 0 || layer_hi > g.n_layers) layer_hi = g.n_layers;
     if (layer_lo < 0) layer_lo = 0;
-    // QSA layers are `l % interval == interval-1`, so exactly `bound / interval` of them live below `bound`
-    const int64_t I = std::max<int64_t>(g.qsa_interval, 1);
-    const int64_t q_lo = layer_lo / I, q_hi = layer_hi / I;
-    const int64_t q_n = std::max<int64_t>(q_hi - q_lo, g.n_qsa_layers() > 0 ? 1 : 0);
-    const int64_t gdn_n = std::max<int64_t>((layer_hi - layer_lo) - std::max<int64_t>(q_hi - q_lo, 0), 0);
+    SessionCarve carve;
+    if (!session_carve(g, layer_lo, layer_hi, loop_owner, carve)) return 0;
     uint64_t n = 0;
     n += gdn_buffers_bytes(g);
-    n += (uint64_t) gdn_n * gdn_state_floats(g) * 4;
+    n += (uint64_t) carve.gdn_alloc * gdn_state_floats(g) * 4;
     // One QSA state carries the RoPE table; the others borrow it (P7: 64 MiB per layer at 262K).
     if (g.n_qsa_layers() > 0)
-        n += qsa_state_bytes(g, max_cells, true) + (uint64_t) (q_n - 1) * qsa_state_bytes(g, max_cells, false);
+        n += qsa_state_bytes(g, max_cells, true) + (uint64_t) (carve.qsa_alloc - 1) * qsa_state_bytes(g, max_cells, false);
     n += qsa_buffers_bytes(g, max_cells);
     n += moe_buffers_bytes(g, k);
     n += block_buffers_bytes(g);
@@ -74,9 +92,11 @@ uint64_t session_bytes(const ModelGeometry& g, int64_t max_cells, int64_t k, int
 }
 
 uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void* base, SessionState& s,
-                      int64_t layer_lo, int64_t layer_hi) {
+                      int64_t layer_lo, int64_t layer_hi, const LoopOwner* loop_owner) {
     if (layer_hi < 0 || layer_hi > g.n_layers) layer_hi = g.n_layers;
     if (layer_lo < 0) layer_lo = 0;
+    SessionCarve carve;
+    if (!session_carve(g, layer_lo, layer_hi, loop_owner, carve)) return 0;
     uint8_t* p = (uint8_t*) base;
     uint64_t used = 0;
     auto take = [&](uint64_t bytes) {
@@ -89,12 +109,12 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
     s.k = k;
     s.layer_lo = layer_lo;
     s.layer_hi = layer_hi;
-    const int64_t I = std::max<int64_t>(g.qsa_interval, 1);
-    const int64_t q_n_range = layer_hi / I - layer_lo / I;
-    s.qsa_ord0 = layer_lo / I;
-    s.qsa_alloc = std::max<int64_t>(q_n_range, g.n_qsa_layers() > 0 ? 1 : 0);
-    s.gdn_ord0 = layer_lo - layer_lo / I;
-    s.gdn_alloc = std::max<int64_t>((layer_hi - layer_lo) - q_n_range, 0);
+    s.qsa_ord0 = carve.qsa_ord0;
+    s.qsa_alloc = carve.qsa_alloc;
+    s.gdn_ord0 = carve.gdn_ord0;
+    s.gdn_alloc = carve.gdn_alloc;
+    s.extra_qsa = loop_owner ? loop_owner->extra_qsa : 0;
+    s.extra_gdn = loop_owner ? loop_owner->extra_gdn : 0;
 
     gdn_buffers_init(g, take(gdn_buffers_bytes(g)), s.gdn);
     s.gdn_state = (float*) take((uint64_t) s.gdn_alloc * gdn_state_floats(g) * 4);
@@ -106,7 +126,8 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
     // owns the RoPE table that the others - and the prefill staging identity, and the MTP drafter - borrow.
     const uint64_t first = qsa_state_bytes(g, max_cells, true), rest = qsa_state_bytes(g, max_cells, false);
     s.qsa_state_arena = take(g.n_qsa_layers() > 0 ? first + (uint64_t) (s.qsa_alloc - 1) * rest : 0);
-    s.qsa_states = new QsaState[(size_t) g.n_qsa_layers()]();
+    const int64_t capacity = std::max(g.n_qsa_layers(), s.qsa_ord0 + s.qsa_alloc);
+    s.qsa_states = new QsaState[(size_t) capacity]();
     s.qsa_buf_arena = take(qsa_buffers_bytes(g, max_cells));
 
     uint8_t* qp = (uint8_t*) s.qsa_state_arena;
