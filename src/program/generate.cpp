@@ -7369,6 +7369,15 @@ int main(int argc, char** argv) {
             const bool grouped_ab=std::getenv("STRATA_LOOP_MTP_AB")!=nullptr;
             const char* native_env=std::getenv("STRATA_LOOP_NATIVE_VERIFY");
             const bool native_default=native_env && native_env[0]=='1';
+            const char* pw_env=std::getenv("STRATA_LOOP_FRONT_CREDIT");
+            const bool pw_lab=pw_env && std::strcmp(pw_env,"1")==0;
+            const char* pin_stage=std::getenv("STRATA_STAGE_PIN");
+            if (pw_lab && (!loop_shadow || !native_default || rows_cap!=2 || loop_plan.n_visits!=6 ||
+                    loop_plan.owners[0].hi!=10 || tail->head.split().n || !loop_drive || !loop_res ||
+                    loop_drive->d.host_res!=loop_res || loop_drive->d.fs || loop_drive->d.peer || loop_drive->d.remote_count ||
+                    o.adapt_every!=0 || o.pcie_frac!=0 || (pin_stage && std::atoi(pin_stage)!=0))) {
+                std::fprintf(stderr,"Loop front credit needs static native W2 PP4 with an adapter-free first owner\n"); return 2;
+            }
             const bool native_ab=std::getenv("STRATA_LOOP_VERIFY_AB")!=nullptr;
             const char* view_env=std::getenv("STRATA_LOOP_CPU_ROLE_VIEW");
             const bool view_default=view_env && std::strcmp(view_env,"1")==0;
@@ -7405,7 +7414,7 @@ int main(int argc, char** argv) {
                 for (int i=0; i<loop_plan.n_owners; ++i) {
                     const strata::core::OnDevice on(dev(i));
                     auto* st=stage(i);
-                    if (!trial[(size_t)i].init(g,ses(i),rows_cap,st ? st->stream : main_stream,err)) {
+                    if (!trial[(size_t)i].init(g,ses(i),pw_lab && i==0 ? 4 : rows_cap,st ? st->stream : main_stream,err)) {
                         std::fprintf(stderr,"strata Loop: %s\n",err.c_str());
                         return 1;
                     }
@@ -7415,8 +7424,11 @@ int main(int argc, char** argv) {
             // captures one visit, and its raw history is private until commit.
             // The adapter's saved anchor and L31 message live on the owner.
             std::unique_ptr<float,decltype(free_host)> native_hand(nullptr,free_host), native_msg(nullptr,free_host);
+            std::unique_ptr<float,decltype(free_host)> child_hand(nullptr,free_host);
             std::array<strata::core::LoopRows,strata::core::LoopPlan::kMaxOwners> native_rows;
             std::vector<std::unique_ptr<strata::core::Verifier>> native;
+            std::unique_ptr<strata::core::Verifier> child;
+            Drive child_drive;
             if (native_default || native_ab) {
                 auto pinned=[&](auto& p,float*& mapped) {
                     float* h=nullptr;
@@ -7425,8 +7437,9 @@ int main(int argc, char** argv) {
                     p.reset(h);
                     return cudaHostGetDevicePointer((void**)&mapped,h,0)==cudaSuccess;
                 };
-                float *hd=nullptr,*md=nullptr;
-                if (!loop_drive || !loop_dres || !loop_res || !pinned(native_hand,hd) || (share_message && !pinned(native_msg,md))) {
+                float *hd=nullptr,*md=nullptr,*child_out=nullptr;
+                if (!loop_drive || !loop_dres || !loop_res || !pinned(native_hand,hd) || (share_message && !pinned(native_msg,md)) ||
+                    (pw_lab && !pinned(child_hand,child_out))) {
                     std::fprintf(stderr,"strata Loop: native verify requires static expert residency and mapped handoffs\n");
                     return 1;
                 }
@@ -7454,6 +7467,7 @@ int main(int argc, char** argv) {
                     h.cache_base=cache.device_slot(0); h.blob=loop_drive->d.cache_blob;
                     h.slot_off=cache.slot_offsets(); h.n_slots=cache.slots();
                     auto ver=std::make_unique<strata::core::Verifier>();
+                    if (pw_lab) ver->set_always_publish(true);
                     float* out=final?nullptr:last.save_message_after&&share_message?md:hd;
                     ver->set_stage(first->layer,last.layer+1,in,out);
                     ver->set_stream(st?st->stream:main_stream);
@@ -7465,14 +7479,27 @@ int main(int argc, char** argv) {
                     }
                     in=out;
                     native.push_back(std::move(ver));
+                    if (pw_lab && vi==0) {
+                        child=std::make_unique<strata::core::Verifier>();
+                        child->set_always_publish(true); child->set_stage(0,last.layer+1,nullptr,child_out);
+                        child->set_stream(main_stream); child->set_loop_visit(first,v.end-v.begin,native_rows[0],nullptr);
+                        if (!child->init(wt,g,ses(0),h,nullptr,2,err) || !child->pipeline_shapes_supported() || !child->capture_all(err)) {
+                            std::fprintf(stderr,"Loop front credit: %s\n",err.c_str()); return 1;
+                        }
+                        // Private CPU jobs/quantized rows/plan binding. Only constant residency,
+                        // file source and the *synchronously joined* worker pool are shared.
+                        child_drive=*loop_drive; child_drive.routing=nullptr; child_drive.d.plan=child->plan_sink();
+                        child_drive.d.cache_base=cache.device_slot(0); child_drive.d.cache_slot_off=cache.slot_offsets();
+                        child_drive.d.pcie_num=0;
+                    }
                 }
                 // Shape capture is independent of request state. A width may
                 // first appear many turns in (e.g. the first W1 after W2 only).
                 // Price eager capture separately from READY and GPU execution.
-                if (const char* eager=std::getenv("STRATA_LOOP_EAGER_VERIFY"); eager && std::strcmp(eager,"1")==0) {
+                if (const char* eager=std::getenv("STRATA_LOOP_EAGER_VERIFY"); pw_lab || (eager && std::strcmp(eager,"1")==0)) {
                     const auto began=Clock::now();
                     for (size_t vi=0;vi<native.size();++vi) {
-                        if (!native[vi]->capture_all(err)) {
+                        if ((pw_lab && !native[vi]->pipeline_shapes_supported()) || !native[vi]->capture_all(err)) {
                             std::fprintf(stderr,"strata Loop: eager capture visit %zu: %s\n",vi,err.c_str());
                             return 1;
                         }
@@ -7490,6 +7517,24 @@ int main(int argc, char** argv) {
                 return true;
             };
             auto fail = [&](const char* phase) {
+                if (pw_lab) {
+                    // A failed enqueue/event can leave work running without setting fl_active_.
+                    // Signal even the idle-looking verifiers, before entering the driver.
+                    child->signal_gpu_waits(); for (auto& v:native) v->signal_gpu_waits();
+                    bool ok=child->release_gpu_waits(5000);
+                    for (auto& v:native) ok=v->release_gpu_waits(5000) && ok;
+                    if (use_mtp && mtp.stream()) {
+                        const strata::core::OnDevice on(mtp.device());
+                        const auto deadline=Clock::now()+std::chrono::seconds(5);
+                        for (;;) {
+                            const auto state=cudaStreamQuery(mtp.stream());
+                            if (state==cudaSuccess) break;
+                            if (state!=cudaErrorNotReady || Clock::now()>=deadline) { ok=false; break; }
+                            std::this_thread::yield();
+                        }
+                    }
+                    if (!ok) { std::fprintf(stderr,"Loop fatal: %s (%s); GPU drain not confirmed\n",phase,err.c_str()); std::fflush(stderr); std::_Exit(1); }
+                }
                 std::printf("ERR strata Loop: %s: %s\n",phase,err.empty() ? "GPU operation failed" : err.c_str());
                 std::fflush(stdout);
                 return 1;   // never serve from a partially advanced owner after a failure
@@ -7624,7 +7669,7 @@ int main(int argc, char** argv) {
                 }
                 return true;
             };
-            while (input->next(line)) {
+            try { while (input->next(line)) {
                 if (line == "QUIT") break;
                 if (line.rfind("SAVE ",0)==0 || line.rfind("RESTORE ",0)==0) {
                     std::printf("SERR invalid 0 disk snapshots are not supported in serial Loop\n");
@@ -7651,6 +7696,7 @@ int main(int argc, char** argv) {
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
                 int shadow_outputs=0;
+                bool pw=false,stop_on_child=false; int force_miss=-1;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7677,6 +7723,9 @@ int main(int argc, char** argv) {
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
                     else if (loop_shadow && (word=="shadow=1" || word=="shadow=3" || word=="shadow=4")) shadow_outputs=v[0]-'0';
+                    else if (pw_lab && word=="pw2=1") pw=true;
+                    else if (pw_lab && word=="pw_test_stop=1") stop_on_child=true;
+                    else if (pw_lab && (word=="pw_miss=0" || word=="pw_miss=1")) force_miss=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7797,9 +7846,11 @@ int main(int argc, char** argv) {
                     double start=0,ready_a=0,ready_b=0,verdict=0,visit[6]{};
                 };
                 std::vector<ShadowRound> tape;
+                if (pw) shadow_outputs=4;
                 if (shadow_outputs && (!verify_native || min_draft_p!=0 || cap>4096 || loop_plan.n_visits!=6))
                     { err="shadow needs bounded serial six-visit W2 with spec_min_p=0"; return fail("probe configuration"); }
-                if (shadow_outputs) tape.reserve((size_t)cap);
+                const bool record_shadow=shadow_outputs && !pw;
+                if (record_shadow) tape.reserve((size_t)cap);
                 double draft_ms=0, target_ms=0, rewind_ms=0;
                 double verify_ms[2]={}, commit_ms=0;
                 int verify_n[2]={}, partial_commits=0;
@@ -7811,6 +7862,9 @@ int main(int argc, char** argv) {
                 };
                 const auto pool_before=pool_prices();
                 if (loop_drive) loop_drive->d.q4_cpu_view=verify_native && cpu_view && view_source;
+                if (pw) child_drive.d.q4_cpu_view=loop_drive->d.q4_cpu_view;
+                const double child_cpu_before=child_drive.cpu_ms;
+                const auto child_jobs_before=child_drive.d.multi_misses;
                 std::array<double,strata::core::LoopPlan::kCapacity> visit_ms{};
                 auto native_visit=[&](int vi,int T,const int32_t* tk,int64_t pos,double& ms) {
                     auto& ver=*native[vi]; auto* st=stage(loop_plan.visits[vi].owner); auto& cache=st?st->cache:xcache;
@@ -7819,7 +7873,7 @@ int main(int argc, char** argv) {
                     strata::core::progress_beat(); const auto tv=Clock::now();
                     if (!ver.run(T,tk,pos,&drive_pool_multi,loop_drive,picked.data(),err) || d.failed) {
                         if (d.failed && d.fail) err=d.fail;
-                        (void)ver.release_gpu_waits(5000); return false;
+                        if (!pw_lab) (void)ver.release_gpu_waits(5000); return false;
                     }
                     ms=elapsed(tv); visit_ms[vi]+=ms; return true;
                 };
@@ -7836,11 +7890,18 @@ int main(int argc, char** argv) {
                     else if (!input->stop_req.load()) emit(picked[0]);
                 }
                 int32_t next=picked[0];
+                // Only this generation owns the speculative credit. No host handoff, verifier
+                // journal or token ID survives the request. The store is materialized by THREE
+                // conditions next round: position and BOTH input rows (after a full parent keep).
+                struct FrontCredit { int64_t pos=-1; std::array<int32_t,2> rows{}; } credit;
+                int launched=0,promoted=0,wrong_parent=0,wrong_input=0,terminal=0;
+                double child_wall=0,uncovered_drain=0;
                 while (produced<cap && std::strcmp(finish,"length")==0 && !input->stop_req.load()) {
                     strata::core::progress_beat();
                     const int64_t pos=(int64_t)live.size();
                     ShadowRound sr{};
                     double early_target_ms=0;
+                    bool paired=false,hit=false;
                     if (shadow_outputs) { sr.start=elapsed(tg_start); sr.pos=pos; }
                     int ndraft=0;
                     if (use_mtp) {
@@ -7855,7 +7916,7 @@ int main(int argc, char** argv) {
                                 // Same T=1 catch-up as draft_first. Extra steps write only future
                                 // causal draft cells; ring includes window + 4*max_t + 64 slack.
                                 // Never execute target B or use the prediction for a target pick.
-                                const int count=(shadow_outputs>=3 && cap-produced>=4 && pos+2<o.max_context)?3:1;
+                                const int count=(shadow_outputs>=3 && credit.pos<0 && cap-produced>=4 && pos+4<=o.max_context)?3:1;
                                 mtp.set_source_R(tail->ss.R);
                                 if (!mtp.chain_launch(1,&next,pos-1,0,nullptr,0,count,count,err)) return fail("shadow launch");
                                 for (;;) {
@@ -7868,8 +7929,9 @@ int main(int argc, char** argv) {
                                             // Start senior A as soon as its draft lands. The other two
                                             // graph outputs have no host dependency and use only GPU3.
                                             const int32_t front[2]={next,mtp.chain_tok()[0]};
+                                            if (pw && !trial[0].save(pos,4,err)) return fail("front journal");
                                             if (front[1]<0 || front[1]>=n_vocab || !native_visit(0,2,front,pos,early_target_ms)) {
-                                                std::string ignored; (void)mtp.idle(ignored); return fail("early senior visit");
+                                                if (!pw_lab) { std::string ignored; (void)mtp.idle(ignored); } return fail("early senior visit");
                                             }
                                             sr.visit[0]=early_target_ms;
                                             sr.early_front=true;
@@ -7894,7 +7956,7 @@ int main(int argc, char** argv) {
                     if (input->stop_req.load()) break;
                     for (int j=0; j<ndraft; ++j) if (proposals[j]<0 || proposals[j]>=n_vocab) { ndraft=j; break; }
                     const int T=1+ndraft;
-                    if (shadow_outputs) {
+                    if (record_shadow) {
                         sr.T=T;
                         if (!tape.empty()) {
                             auto& parent=tape.back(); parent.next_T=T;
@@ -7910,13 +7972,75 @@ int main(int argc, char** argv) {
                     std::array<int64_t,8> tk{};
                     tk[0]=tokens[0]=next;
                     for (int j=0;j<ndraft;++j) tk[j+1]=tokens[j+1]=proposals[j];
+                    if (credit.pos>=0) {
+                        hit=pos==credit.pos && T==2 && tokens[0]==credit.rows[0] && tokens[1]==credit.rows[1] && force_miss!=1;
+                        if (hit) {
+                            // Child completion was observed before the parent verdict. Only now
+                            // may its immutable output become visit 1's captured mapped input.
+                            std::memcpy(native_hand.get(),child_hand.get(),2*width*sizeof(float)); ++promoted;
+                        } else ++wrong_input;
+                        credit.pos=-1;
+                    }
                     if (verify_native) {
                         if (!upload_history(T,tokens.data(),sample.penalty_last_n)) return fail("verify penalty upload");
                         native.back()->set_history(sample.penalty_last_n ? static_cast<int32_t*>(hist.get()) : nullptr,
                                                    sample.penalty_last_n);
-                        for (int vi=sr.early_front?1:0;vi<loop_plan.n_visits;++vi) {
-                            double ms=0; if (!native_visit(vi,T,tokens.data(),pos,ms)) return fail("native verify");
-                            if (shadow_outputs) sr.visit[vi]=ms;
+                        const bool admit=pw && sr.early_front && sr.predicted==2 && T==2 && sr.b0>=0 && sr.b0<n_vocab && sr.b1>=0 && sr.b1<n_vocab;
+                        bool active=false; auto child_start=Clock::now();
+                        auto pump_child=[&]() {
+                            if (!active) return true;
+                            if (child->service(&drive_pool_multi,&child_drive,err)<0 || child_drive.d.failed) {
+                                if (child_drive.d.failed && child_drive.d.fail) err=child_drive.d.fail;
+                                return false;
+                            }
+                            if (!child->done(err)) return err.empty();
+                            if (!child->pl_finish(nullptr,err)) return false;
+                            active=false; child_wall+=elapsed(child_start); return true;
+                        };
+                        for (int vi=(hit || sr.early_front)?1:0;vi<loop_plan.n_visits;++vi) {
+                            if (pw && input->stop_req.load()) break; // pump launched work below, admit no new visit
+                            double ms=0;
+                            if (active || (admit && vi==2 && !input->stop_req.load())) {
+                                // Senior goes first. There is NO rendezvous: proceed to the next
+                                // senior visit immediately when it finishes, even if B still runs.
+                                auto& a=*native[vi]; auto* st=stage(loop_plan.visits[vi].owner);
+                                auto& d=loop_drive->d; d.plan=a.plan_sink(); d.cache_base=st->cache.device_slot(0);
+                                d.cache_slot_off=st->cache.slot_offsets(); d.pcie_num=0;
+                                const auto tv=Clock::now();
+                                if (!a.pl_launch(T,tokens.data(),pos,err)) return fail("senior launch");
+                                if (!paired) {
+                                    credit.rows={sr.b0,sr.b1};
+                                    if (force_miss>=0) credit.rows[force_miss]=(credit.rows[force_miss]+1)%n_vocab;
+                                    // The full A prefix is provisional on owner 0 ONLY. No junior
+                                    // has access to either repeated owner's anchor or message.
+                                    if (!native[0]->pl_commit_async(2,err) || !child->pl_launch(2,credit.rows.data(),pos+2,err))
+                                        return fail("junior launch");
+                                    child_start=Clock::now(); active=paired=true; ++launched;
+                                    if (stop_on_child) input->stop_req.store(true);
+                                }
+                                for (;;) {
+                                    if (a.service(&drive_pool_multi,loop_drive,err)<0 || d.failed) {
+                                        if (d.failed && d.fail) err=d.fail;
+                                        return fail("senior service");
+                                    }
+                                    if (a.done(err)) break;
+                                    if (!err.empty() || !pump_child()) return fail("front service");
+                                }
+                                if (!a.pl_finish(picked.data(),err)) return fail("senior finish");
+                                ms=elapsed(tv); visit_ms[vi]+=ms;
+                            } else if (!native_visit(vi,T,tokens.data(),pos,ms)) return fail("native verify");
+                            if (record_shadow) sr.visit[vi]=ms;
+                        }
+                        if (paired) {
+                            const auto td=Clock::now(); while (active) if (!pump_child()) return fail("front drain");
+                            uncovered_drain+=elapsed(td);
+                            // Always restore the real pre-A recurrent state; A.commit below then
+                            // applies its *actual* keep. The child's separate verifier still owns
+                            // its raw GDN/QSA/PLE journal and mapped R. Future positional KV is
+                            // causally unreachable on discard; the next real input overwrites it.
+                            if (!trial[0].rewind(err)) return fail("front rewind");
+                            const strata::core::OnDevice on(primary_device);
+                            if (cudaStreamSynchronize(main_stream)!=cudaSuccess) return fail("front rewind fence");
                         }
                         verify_ms[T>1]+=elapsed(t)+early_target_ms;
                         ++verify_n[T>1];
@@ -7937,10 +8061,13 @@ int main(int argc, char** argv) {
                     }
                     if (!keep && std::strcmp(finish,"nonfinite")==0) break;
                     accepted+=commit-1;
-                    if (shadow_outputs) { sr.keep=commit; sr.verdict=elapsed(tg_start); tape.push_back(sr); }
+                    if (record_shadow) { sr.keep=commit; sr.verdict=elapsed(tg_start); tape.push_back(sr); }
                     if (verify_native) {
                         const auto tc=Clock::now();
-                        for (auto& v:native) if (!v->commit(commit,err) || !v->wait_commit(err)) return fail("native commit");
+                        for (int vi=0;vi<loop_plan.n_visits;++vi) {
+                            auto& v=vi==0 && hit ? child : native[vi];
+                            if (!v->commit(commit,err) || !v->wait_commit(err)) return fail("native commit");
+                        }
                         if (cudaMemcpyAsync(tail->ss.R,native.back()->final_R(commit-1),width*sizeof(float),
                                             cudaMemcpyDeviceToDevice,stream)!=cudaSuccess ||
                             cudaStreamSynchronize(stream)!=cudaSuccess) return fail("native committed residual");
@@ -7960,12 +8087,28 @@ int main(int argc, char** argv) {
                     if (input->stop_req.load()) break;
                     for (int j=0;j<commit;++j) emit(picked[j]);
                     next=picked[commit-1];
+                    if (paired) {
+                        if (produced>=cap || std::strcmp(finish,"length")) ++terminal;
+                        else if (commit!=2 || next!=credit.rows[0] || force_miss==0) ++wrong_parent;
+                        else credit.pos=pos+2;
+                    }
                 }
                 if (input->stop_req.load()) { finish="cancel"; keep=false; }
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
                 if (!keep) live.clear();
                 const double tg_ms=elapsed(tg_start);
-                if (shadow_outputs) for (const auto& r:tape)
+                if (pw) std::fprintf(stderr,"LOOP_FRONT launched=%d promoted=%d wrong_parent=%d wrong_input=%d terminal=%d child_wall_ms=%.3f uncovered_drain_ms=%.3f child_cpu_ms=%.3f child_jobs=%lld\n",
+                                     launched,promoted,wrong_parent,wrong_input,terminal,child_wall,uncovered_drain,
+                                     child_drive.cpu_ms-child_cpu_before,(long long)(child_drive.d.multi_misses-child_jobs_before));
+                if (pw_lab) {
+                    static bool priced=false;
+                    if (!priced) for (int i=0;i<loop_plan.n_owners;++i) {
+                        const strata::core::OnDevice on(dev(i)); size_t f=0,all=0;
+                        if (cudaMemGetInfo(&f,&all)==cudaSuccess) std::fprintf(stderr,"FRONT_MEMORY owner=%d free=%zu total=%zu\n",i,f,all);
+                    }
+                    priced=true;
+                }
+                if (record_shadow) for (const auto& r:tape)
                     std::fprintf(stderr,"LOOP_SHADOW arm=%d early=%d pos=%lld T=%d keep=%d pred=%d next=%d ancestry=%d row0=%d row1=%d start=%.3f a=%.3f b=%.3f verdict=%.3f visits=%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
                         shadow_outputs,(int)r.early_front,(long long)r.pos,r.T,r.keep,r.predicted,r.next_T,r.ancestry,r.row0,r.row1,
                         r.start,r.ready_a,r.ready_b,r.verdict,r.visit[0],r.visit[1],r.visit[2],r.visit[3],r.visit[4],r.visit[5]);
@@ -7992,7 +8135,7 @@ int main(int argc, char** argv) {
                             pp_ms,tg_ms,finish,accepted,offered,(long long)resume,(long long)read_n,
                             (long long)std::min(read_n,o.prefill_chunk));
                 std::fflush(stdout);
-            }
+            } } catch (const std::exception& ex) { if (!pw_lab) throw; err=ex.what(); return fail("front transaction"); }
             return 0;
         }
         if (loop_pp_abba) {

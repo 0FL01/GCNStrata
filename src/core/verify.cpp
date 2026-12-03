@@ -440,6 +440,7 @@ void diag_active_verifier(std::FILE* f) {
 constexpr int kLiveMax = 16;
 std::atomic<Verifier*> g_live[kLiveMax];
 void release_live_verifiers(std::FILE* f) {
+    for (auto& slot : g_live) if (auto* v=slot.load()) v->signal_gpu_waits();
     for (auto& slot : g_live)
         if (Verifier* v = slot.load()) {
             const Clock::time_point t0 = Clock::now();
@@ -490,9 +491,8 @@ const int64_t g_test_drop = [] {
 }();
 }  // namespace
 
-bool Verifier::release_gpu_waits(int timeout_ms) {
+void Verifier::signal_gpu_waits() {
     released_.store(true);
-    trace_ev("RELEASE", -1, -1, timeout_ms);
     // the words the spin kernels read (wait_flag_ge, wait_flag_ge_or) are mapped host memory, so a store here
     // reaches them with no API call; UINT32_MAX is past every ring.  (E-6's skip words are device memory, but
     // wait_flag_ge_or also returns on its flag.)  A host function raising flag B later only raises.
@@ -500,11 +500,19 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
         if (p != nullptr) *(volatile uint32_t*) p = UINT32_MAX;
     std::atomic_thread_fence(std::memory_order_seq_cst);
     _mm_sfence();
+}
+
+bool Verifier::release_gpu_waits(int timeout_ms) {
+    signal_gpu_waits();
+    trace_ev("RELEASE", -1, -1, timeout_ms);
     const OnDevice on_device(device_);
     const Clock::time_point t0 = Clock::now();
     for (cudaStream_t s : {cs_, copy_}) {
         if (s == nullptr) continue;
-        while (cudaStreamQuery(s) == cudaErrorNotReady) {
+        for (;;) {
+            const auto state=cudaStreamQuery(s);
+            if (state==cudaSuccess) break;
+            if (state!=cudaErrorNotReady) return false;
             if (hs_triggered_ < hs_launched_) {   // STRATA_GFX906_HEAD_SPLIT: a released window's head still needs its slots
                 std::string e2;
                 (void) hs_poll(e2);
@@ -2808,6 +2816,7 @@ bool Verifier::capture(int T, std::string& err) {
     // First-request pipeline preparation captures every shape on each stage/parity.
     // Completed graphs are progress; a single stalled capture still has the ordinary watchdog deadline.
     if (ue == cudaSuccess && us == cudaSuccess) progress_beat();
+    else if (loop_steps_ && always_publish_) { err="known-wave target graph upload failed"; return false; }
     return true;
 }
 
@@ -2938,6 +2947,10 @@ bool Verifier::capture_commit(std::string& err) {
         return false;
     }
     cudaGraphDestroy(graph);
+    if (loop_steps_ && always_publish_ &&
+        (cudaGraphUpload(commit_exec_,cs_)!=cudaSuccess || cudaStreamSynchronize(cs_)!=cudaSuccess)) {
+        err="known-wave commit graph upload failed"; return false;
+    }
     return true;
 }
 
