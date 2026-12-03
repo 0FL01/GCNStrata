@@ -7364,6 +7364,8 @@ int main(int argc, char** argv) {
             const bool grouped_ab=std::getenv("STRATA_LOOP_MTP_AB")!=nullptr;
             const char* native_env=std::getenv("STRATA_LOOP_NATIVE_VERIFY");
             const bool native_default=native_env && native_env[0]=='1';
+            const char* width_env=std::getenv("STRATA_LOOP_WIDTH_SWEEP");
+            const bool width_sweep=use_mtp && native_default && width_env && std::strcmp(width_env,"1")==0;
             const bool native_ab=std::getenv("STRATA_LOOP_VERIFY_AB")!=nullptr;
             const char* view_env=std::getenv("STRATA_LOOP_CPU_ROLE_VIEW");
             const bool view_default=view_env && std::strcmp(view_env,"1")==0;
@@ -7642,6 +7644,7 @@ int main(int argc, char** argv) {
                 bool grouped=grouped_default;
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
+                int window_limit=M;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7667,6 +7670,7 @@ int main(int argc, char** argv) {
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
+                    else if (width_sweep && key=="width" && word.size()==7 && v[0]>='1' && v[0]<='0'+M) window_limit=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7781,6 +7785,7 @@ int main(int argc, char** argv) {
                 double draft_ms=0, target_ms=0, rewind_ms=0;
                 double verify_ms[2]={}, commit_ms=0;
                 int verify_n[2]={}, partial_commits=0;
+                std::array<int,8> offered_rank{},kept_rank{};
                 auto pool_prices=[&]() -> std::array<double,6> {
                     if (!loop_drive) return {};
                     const auto& d=loop_drive->d;
@@ -7809,7 +7814,7 @@ int main(int argc, char** argv) {
                     int ndraft=0;
                     if (use_mtp) {
                         const auto t=Clock::now();
-                        const int wanted=min_draft_p>=1 ? 0 : (int)std::min<long long>(M-1,cap-produced-1);
+                        const int wanted=min_draft_p>=1 ? 0 : (int)std::min<long long>(window_limit-1,cap-produced-1);
                         if (wanted>0) {
                             const int h=(int)std::min<int64_t>(sample.penalty_last_n,pos);
                             draft_feed.assign(live.end()-h,live.end());
@@ -7873,6 +7878,7 @@ int main(int argc, char** argv) {
                     }
                     if (!keep && std::strcmp(finish,"nonfinite")==0) break;
                     accepted+=commit-1;
+                    if (width_sweep) for (int j=1;j<T;++j) { ++offered_rank[j]; kept_rank[j]+=j<commit; }
                     if (verify_native) {
                         const auto tc=Clock::now();
                         for (auto& v:native) if (!v->commit(commit,err) || !v->wait_commit(err)) return fail("native commit");
@@ -7900,6 +7906,11 @@ int main(int argc, char** argv) {
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
                 if (!keep) live.clear();
                 const double tg_ms=elapsed(tg_start);
+                if (width_sweep) {
+                    std::fprintf(stderr,"LOOP_WIDTH W=%d",window_limit);
+                    for (int j=1;j<window_limit;++j) std::fprintf(stderr," rank%d=%d/%d",j,kept_rank[j],offered_rank[j]);
+                    std::fprintf(stderr,"\n");
+                }
                 if (use_mtp) std::fprintf(stderr,"STRATA_LOOP_MTP accepted=%lld offered=%lld rewinds=%lld draft_ms=%.2f target_ms=%.2f replay_ms=%.2f draft_pp_ms=%.2f\n",
                                           accepted,offered,rewound,draft_ms,target_ms,rewind_ms,mtp_pp_ms);
                 if (verify_native) {
