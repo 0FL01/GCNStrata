@@ -1953,6 +1953,21 @@ __device__ __forceinline__ float q6_hoist_dot(const Q6HoistW& w, const Q6HoistX&
     return w.d * sumf;
 }
 
+
+#if defined(STRATA_HIP_GFX906)
+// Decode signed Q6 bytes once per weight load. Retain the stock wave64 K
+// loop, FP32 expression boundaries and XOR reduction; no extra workspace.
+struct Q6KTraitsSigned : Q6KTraits {
+    using W = Q6HoistW;
+    __device__ __forceinline__ static W load(const Block* w, int q) {
+        return q6_hoist_w(w, q);
+    }
+    __device__ __forceinline__ static float apply(const W& w, const Q81Block* x, int q) {
+        return q6_hoist_dot(w, q6_hoist_x(x, q));
+    }
+};
+#endif
+
 // R counts *output weight rows per wave*, T counts verifier token rows. Stock
 // R1 already shares its raw loads across T and stages LDS. Here the decoded
 // signed packed bytes and the scales stay live across T; x/u/ds loads are
@@ -2276,6 +2291,45 @@ void wave_launch(const void* weights, const void* x_q8_1, float* y, int n_in, in
         default: throw std::invalid_argument("native MMVQ (wave) requires 1 <= ncols <= 8");
     }
 }
+
+// gfx906 UD dense W2: signed unpack with two weight rows for large
+// K2560 projections, one row for narrow/output projections. Hardware-screened
+// shapes only; W1, head/Inkling, LDS and other architectures keep their paths.
+// Opt-in until model qualification; no allocation, tensor conversion or state.
+int q6_dense_rows(int k, int n, int cols) {
+    if (g_wave_off || g_wave_lds || cols != 2) return 0;
+    int rows = 0;
+    if (k == 2560 && (n == 6144 || n == 10240 || n == 12288)) rows = 2;
+    else if ((k == 2560 && (n == 512 || n == 640)) || (k == 6144 && n == 2560)) rows = 1;
+    if (!rows) return 0;
+    static const bool enabled = [] {
+        const char* e = std::getenv("STRATA_GFX906_Q6_DENSE");
+        return e && e[0] == '1' && !e[1];
+    }();
+    if (!enabled) return 0;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) return 0;
+    static thread_local int cached_device = -1;
+    static thread_local bool arch_ok = false;
+    if (device != cached_device) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, device) != cudaSuccess) return 0;
+        arch_ok = p.warpSize == 64 && gfx_arch_is(p.gcnArchName, "gfx906");
+        cached_device = device;
+    }
+    return arch_ok ? rows : 0;
+}
+
+template<typename F, int R>
+void q6_dense_w12(const void* weights, const void* xq, float* y, int k, int n, int cols, void* stream) {
+    const auto* w = static_cast<const typename F::Block*>(weights);
+    const auto* x = static_cast<const Q81Block*>(xq);
+    const auto s = static_cast<cudaStream_t>(stream);
+    const unsigned blocks = unsigned((std::size_t(n) + 4 * R - 1) / (4 * R));
+    if (cols == 1) native_mmvq_wave_kernel<F, 1, R><<<blocks, 256, 0, s>>>(w, x, y, k, n, n);
+    else native_mmvq_wave_kernel<F, 2, R><<<blocks, 256, 0, s>>>(w, x, y, k, n, n);
+}
+
 bool q5_head_r2_enabled() {
     const char* e = std::getenv("STRATA_GFX906_Q5_HEAD_R2");
     if (!e || std::string(e) != "1") return false;
@@ -3267,6 +3321,12 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
             wave_launch<Q6KTraits, 4>(weights, x_q8_1, y, n_in, n_out, ncols, stream); launch_check(); return;
         }
     }
+    if (const int rows = q6_dense_rows(n_in, n_out, ncols)) {
+        if (rows == 2) q6_dense_w12<Q6KTraitsSigned, 2>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
+        else q6_dense_w12<Q6KTraitsSigned, 1>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
+        launch_check();
+        return;
+    }
 #endif
     STRATA_WAVE_MMVQ(Q6KTraits)
     if (ncols > 1) {
@@ -3286,6 +3346,34 @@ void native_q6_k_mmvq(const void* weights, const void* x_q8_1, float* y,
     }
     launch_check();
 }
+
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_UD_Q6_DENSE_PROBE)
+// Probe-only forced components; same kernels as the guarded serving path.
+bool ud_q6_dense_dispatch_selected(int n_in, int n_out, int ncols) {
+    return q6_dense_rows(n_in, n_out, ncols) != 0;
+}
+int ud_q6_dense_dispatch_rows(int n_in, int n_out, int ncols) {
+    return q6_dense_rows(n_in, n_out, ncols);
+}
+void ud_q6_dense_component(int arm, const void* weights, const void* x_q8_1, float* y,
+                           int n_in, int n_out, int ncols, void* stream) {
+    validate_shape(n_in, ncols, 256);
+    if (g_wave_off || g_wave_lds || (n_in != 2560 && n_in != 6144) ||
+        n_out <= 0 || n_out > 12288 || (ncols != 1 && ncols != 2))
+        throw std::invalid_argument("UD Q6 probe requires plain wave64 K2560/6144 W1/W2, 0<N<=12288");
+    validate_pointer(weights); validate_pointer(x_q8_1); validate_pointer(y); validate_stream(stream);
+    switch (arm) {
+    case 0: q6_dense_w12<Q6KTraits, 1>(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 1: q6_dense_w12<Q6KTraitsX, 1>(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 2: q6_dense_w12<Q6KTraitsX, 2>(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 4: q6_dense_w12<Q6KTraitsX, 4>(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 8: q6_dense_w12<Q6KTraitsSigned, 1>(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 9: q6_dense_w12<Q6KTraitsSigned, 2>(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    default: throw std::invalid_argument("UD Q6 probe arm must be 0,1,2,4,8,9");
+    }
+    launch_check();
+}
+#endif
 
 void native_q6_k_f32(const void* weights, const float* x, void* scratch_q8_1,
                      float* y, int n_in, int n_out, int ncols, void* stream) {

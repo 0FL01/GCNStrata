@@ -91,3 +91,52 @@ checkpoint pins, receipts and promotion gates. Raw research artifacts live
 under `artifacts/ud-loopfast-20261203` on nc-lab; they are not automatically
 staged into Git. A passing component probe alone never authorizes a quality
 claim or checkpoint promotion.
+
+
+## Signed Q6 dense W2
+
+The gfx906 serving opt-in `STRATA_GFX906_Q6_DENSE=1` reuses signed
+Q6 unpacking across two verifier tokens. For K2560/N6144,10240,12288 it
+uses two weight rows per wave; K2560/N512,640 and K6144/N2560 retain one.
+W1, other widths/shapes, head/Inkling, LDS and non-gfx906 paths retain
+their existing dispatch. Original weights, FP32 expression boundaries,
+K loop and XOR reduction remain unchanged. There is no extra workspace.
+
+Build `ud_q6_dense_probe` with `STRATA_HIP_GFX906=ON` and
+`STRATA_UD_Q6_DENSE_PROBE=ON`, retaining the qualified baseline flags.
+The probe target is excluded from the default build. Prepare immutable
+actual-weight extracts outside the original checkpoint directory:
+
+~~~sh
+python3 bench/ud_loopfast/q6_fixture.py --weights ORIGINAL_UD_DIRECTORY --out NEW_FIXTURE
+python3 bench/ud_loopfast/q6_fixture.py --verify NEW_FIXTURE
+python3 bench/ud_loopfast/q6_probe.py --binary BUILD/ud_q6_dense_probe --fixture NEW_FIXTURE --out NEW_RESULTS --device 0 --runtime-dense 1 --signed-arms
+~~~
+
+`q6_fixture_plan.json` pins 24 real matrices and their bounded GGUF ranges,
+source header hashes and payload hashes (302,131,200 bytes total).
+The original files are read-only. Default inputs are deterministic
+synthetic finite FP32 values quantized once to Q8_1, not captured model
+activations. N/N-1/N-3, W1/W2, canaries, input immutability, independent W1
+columns and changed-input graph replay are checked. `--captured-q8-dir`
+can supply separately captured Q8 inputs; preserve their provenance.
+Component measurements use rotating weight copies larger than L2.
+
+On MI50 owners0/2, all 1728 strict and 1168 graph checks passed per run.
+The broad X/R1 candidate regressed W2 by1.28–2.05x and was rejected.
+The selected signed policy reduced component graph time by roughly10–16%;
+this does not imply the same model gain.
+
+Same-ELF D0/D1/D1/D0 qualification on UD+slider had identical token,
+finish, resume, MTP and frozen-input fields, plus unchanged15887 slots
+and CPU expert workload. The493-token C04 TG median was11.73865s →
+11.32840s (−3.495%,41.998→43.519tok/s). The same response still failed
+two one-shot requirements; this is not an AgentOps success score.
+Prefill/TTFT did not improve materially. A separate diagnostic H0/H1/H2
+run matched committed LOOP/GDN/PLE/index/KV/MTP state. Diagnostic wall
+times are excluded from performance results.
+
+`analyze_q6_abba.py RUN --reference I1_REQUESTS --state-run STATE_RUN
+--out RESULT.json` requires the frozen ABBA, direct-state and same-work
+gates before summarizing model timings. Real repository tests-pass
+qualification is recorded separately in the goal document.
