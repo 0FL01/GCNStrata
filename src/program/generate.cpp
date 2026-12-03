@@ -7715,6 +7715,8 @@ int main(int argc, char** argv) {
                 bool cpu_view=view_default;
                 int shadow_outputs=0;
                 bool pw=false,extend=false; int stop_on_child=0,force_miss=-1;
+                bool owner_commit=false;
+                bool stop_commit=false;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7743,6 +7745,8 @@ int main(int argc, char** argv) {
                     else if (loop_shadow && (word=="shadow=1" || word=="shadow=3" || word=="shadow=4")) shadow_outputs=v[0]-'0';
                     else if (pw_lab && word=="pw2=1") pw=true;
                     else if (core_lab && word=="pw2=2") pw=extend=true;
+                    else if (pw_lab && word=="owner_commit=1") owner_commit=true;
+                    else if (pw_lab && word=="owner_commit_stop=1") stop_commit=true;
                     else if (pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
                     else if (pw_lab && (word=="pw_miss=0" || word=="pw_miss=1")) force_miss=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
@@ -7915,6 +7919,7 @@ int main(int argc, char** argv) {
                 struct FrontCredit { int64_t pos=-1; int depth=0; std::array<int32_t,2> rows{}; } credit;
                 int launched=0,promoted=0,wrong_parent=0,wrong_input=0,terminal=0;
                 int core_launches=0,core_promotions=0;
+                int joined_rounds=0;
                 double child_wall=0,uncovered_drain=0;
                 while (produced<cap && std::strcmp(finish,"length")==0 && !input->stop_req.load()) {
                     strata::core::progress_beat();
@@ -8111,13 +8116,25 @@ int main(int argc, char** argv) {
                     if (record_shadow) { sr.keep=commit; sr.verdict=elapsed(tg_start); tape.push_back(sr); }
                     if (verify_native) {
                         const auto tc=Clock::now();
+                        // Only the always-publish single-owner graphs prepared while idle;
+                        // keep ordinary commit hooks when an external tap observer is active.
+                        const bool join=owner_commit && !strata::kernels::dflash_qwen::taps_dump_enabled() &&
+                                        !strata::kernels::dflash_qwen::sink_enabled();
                         for (int vi=0;vi<loop_plan.n_visits;++vi) {
                             auto& v=vi<skip ? (vi==0?child:core_child) : native[vi];
-                            if (!v->commit(commit,err) || !v->wait_commit(err)) return fail("native commit");
+                            if (join ? !v->pl_commit_async(commit,err) : (!v->commit(commit,err) || !v->wait_commit(err)))
+                                return fail("native commit");
                         }
+                        if (join && stop_commit) input->stop_req.store(true);
                         if (cudaMemcpyAsync(tail->ss.R,native.back()->final_R(commit-1),width*sizeof(float),
-                                            cudaMemcpyDeviceToDevice,stream)!=cudaSuccess ||
-                            cudaStreamSynchronize(stream)!=cudaSuccess) return fail("native committed residual");
+                                            cudaMemcpyDeviceToDevice,stream)!=cudaSuccess) return fail("native committed residual");
+                        // Same-owner pass commits are FIFO. All owner suffixes, including tail
+                        // publication on GPU3, must complete before MTP reads or any output.
+                        for (int i=join?0:loop_plan.n_owners-1;i<loop_plan.n_owners;++i) {
+                            const strata::core::OnDevice on(dev(i));
+                            if (cudaStreamSynchronize(i?stage(i)->stream:main_stream)!=cudaSuccess) return fail("native commit fence");
+                        }
+                        joined_rounds+=join;
                         commit_ms+=elapsed(tc);
                         partial_commits+=commit<T;
                     } else if (commit<T) {
@@ -8144,6 +8161,7 @@ int main(int argc, char** argv) {
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
                 if (!keep) live.clear();
                 const double tg_ms=elapsed(tg_start);
+                if (owner_commit) std::fprintf(stderr,"LOOP_OWNER_COMMIT joined=%d\n",joined_rounds);
                 if (extend) std::fprintf(stderr,"LOOP_CORE launched=%d promoted=%d\n",core_launches,core_promotions);
                 if (pw) std::fprintf(stderr,"LOOP_FRONT launched=%d promoted=%d wrong_parent=%d wrong_input=%d terminal=%d child_wall_ms=%.3f uncovered_drain_ms=%.3f child_cpu_ms=%.3f child_jobs=%lld\n",
                                      launched,promoted,wrong_parent,wrong_input,terminal,child_wall,uncovered_drain,
