@@ -140,3 +140,50 @@ times are excluded from performance results.
 --out RESULT.json` requires the frozen ABBA, direct-state and same-work
 gates before summarizing model timings. Real repository tests-pass
 qualification is recorded separately in the goal document.
+
+
+## BF16 router/indexer W2
+
+`STRATA_GFX906_BF16_DENSE_W2=1` selects the existing RPB4/NT2 kernel
+only for contiguous K2560/N512/W2 projections on gfx906 wave64. This
+covers router and indexer query. It is independent of the global
+`STRATA_MMVF_ROWS` policy; W1, other shapes/strides and TSUM retain
+their existing dispatch. FP32 FMA/reduction order, slider corrections,
+router protocol, weights and workspace are unchanged.
+
+The standalone target requires the qualified gfx906 build configuration
+plus `STRATA_UD_BF16_DENSE_PROBE=ON`. Production qualification builds
+keep this optional lab wrapper **OFF**. The component launches forced
+stock/RPB4 kernels; it does not prove the serving flag was selected.
+
+~~~sh
+cmake --build BUILD --target bf16_dense_probe -j3
+python3 bench/ud_loopfast/bf16_fixture.py --pack-dense PACK/dense.bin --gguf-dir ORIGINAL_UD_DIRECTORY --out NEW_FIXTURE
+python3 bench/ud_loopfast/bf16_probe.py --elf BUILD/bf16_dense_probe --fixture NEW_FIXTURE --out NEW_RESULTS --device 0 --rounds 4 --reps 64
+~~~
+
+The pinned plan extracts six actual BF16 matrices (15 MiB): router
+layers0/16/31/39 and indexer query3/31. It verifies bounded original
+GGUF ranges against the pack source offsets. Router F32 values must be
+exactly BF16-representable; no rounding is allowed. The original weights
+are never written. The collector requires the ordered canonical fixture
+list, pinned payload hashes, complete checks and zero process exit.
+
+On owners0/2,48 W2 cases,12 changed-input graph cases,40 router checks
+and61,440 FP32 values passed bit equality against independent W1 calls.
+Rotating graph median was58.454/58.483us →13.446/13.455us. Stock/candidate
+had no private/spilled registers; actual VGPR16/23, static LDS256/1024B.
+These are resource metadata and component times, not measured occupancy
+or whole-model speed.
+
+The same-ELF F0/F1/F1/F0 model screen preserved all40 request output,
+resume, MTP and frozen-input fields,15887 cache slots and26472 CPU expert
+jobs. The493-token TG median11.36175s →10.67900s is−6.009% latency
+(43.391→46.165tok/s); C04 remained the same41/43 one-shot answer.
+Cached append32 TTFT did not improve:1.167s →1.175s; its16-token TG
+fell421.85→401.55ms. Do not present decode-only gain as a prefill gain.
+
+`analyze_bf16_abba.py RUN --reference I2_REQUESTS --state-run STATE_RUN
+--out RESULT.json` separately requires committed-state and diagnostic
+non-interference checks. State and real tests-pass promotion status are
+recorded in the goal document; component success alone is insufficient.

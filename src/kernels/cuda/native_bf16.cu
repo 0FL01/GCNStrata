@@ -342,6 +342,37 @@ int mmvf_block_size(int64_t n_in) {
     return best;
 }
 
+#if defined(STRATA_HIP_GFX906)
+// Independent narrow opt-in: do not enable the global MMVF_ROWS policy.
+// Router and indexer query share this exact contiguous W2 geometry.
+bool bf16_dense_w2_selected(int64_t n_in, int64_t n_out, int n_tok,
+                            int64_t ldx, int64_t ldy) {
+    if (n_tok != 2 || n_in != 2560 || n_out != 512 || ldx != n_in || ldy != n_out)
+        return false;
+    static const bool enabled = [] {
+        const char* e = std::getenv("STRATA_GFX906_BF16_DENSE_W2");
+        return e && e[0] == '1' && !e[1];
+    }();
+    static const bool ts = [] {
+        const char* e = std::getenv("STRATA_TSUM");
+        return e && e[0] == '1';
+    }();
+    if (!enabled || ts) return false;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) return false;
+    static thread_local int cached_device = -1;
+    static thread_local bool arch_ok = false;
+    if (device != cached_device) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, device) != cudaSuccess) return false;
+        const std::string arch(p.gcnArchName);
+        arch_ok = p.warpSize == 64 && (arch == "gfx906" || arch.rfind("gfx906:", 0) == 0);
+        cached_device = device;
+    }
+    return arch_ok;
+}
+#endif
+
 }  // namespace
 
 bool bf16_gemv_fp32_mmvf_multi_aux(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
@@ -377,6 +408,15 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         w == nullptr || y == nullptr || (reinterpret_cast<uintptr_t>(x) & 7u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi: 1..8 rows, even n_in/ldx, aligned pointers");
     const cudaStream_t st = (cudaStream_t) stream;
+#if defined(STRATA_HIP_GFX906)
+    if (bf16_dense_w2_selected(n_in, n_out, n_tok, ldx, ldy)) {
+        bf16_f32_mmvf_rows_kernel<256, 2, 4><<<128, 256, 0, st>>>(x, ldx, w, y, ldy, 2560, 512, 2);
+        const cudaError_t result = cudaGetLastError();
+        if (result != cudaSuccess)
+            throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf dense W2 launch: ") + cudaGetErrorString(result));
+        return;
+    }
+#endif
     static const bool rows = [] { const char* v = std::getenv("STRATA_MMVF_ROWS"); return v && v[0] == '1'; }();
     if (rows && n_out >= 64) {
 #if defined(STRATA_HIP_GFX906)
@@ -521,4 +561,21 @@ bool router_chain_fused(const float* x, const uint16_t* w, float* logits, int32_
     return false;
 #endif
 }
+
+#if defined(STRATA_BF16_DENSE_PROBE) && defined(STRATA_HIP_GFX906)
+// Lab-only entry: exact existing stock / RPB4-NT2 kernels, no environment policy.
+void bf16_dense_probe_launch(int arm,const float* x,const uint16_t* w,float* y,void* stream) {
+    if (!x || !w || !y || arm<0 || arm>2) throw std::invalid_argument("BF16 dense probe arguments");
+    const cudaStream_t st=(cudaStream_t)stream;
+    if (arm==0)
+        launch_pdl(bf16_f32_mmvf_multi_kernel<256,2,true>,dim3(512),dim3(256),0,st,
+                   x,int64_t(2560),w,y,int64_t(512),2560,2);
+    else if (arm==1)
+        bf16_f32_mmvf_rows_kernel<256,2,4><<<128,256,0,st>>>(x,2560,w,y,512,2560,512,2);
+    else
+        for (int t=0;t<2;++t) bf16_f32_mmvf_kernel<256><<<512,256,0,st>>>(x+t*2560,w,y+t*512,2560);
+    const cudaError_t e=cudaGetLastError();
+    if (e!=cudaSuccess) throw std::runtime_error(std::string("BF16 dense probe launch: ")+cudaGetErrorString(e));
+}
+#endif
 }  // namespace strata::kernels
