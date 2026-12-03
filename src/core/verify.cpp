@@ -681,10 +681,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                     const NativeHead* head, int max_t, std::string& err) {
     g_diag_verifier.store(this);
     diag_verify_fn().store(&diag_active_verifier);
+    bool registered=false;
     for (auto& slot : g_live) {
         Verifier* none = nullptr;
-        if (slot.load() == this || slot.compare_exchange_strong(none, this)) break;
+        if (slot.load() == this || slot.compare_exchange_strong(none, this)) { registered=true; break; }
     }
+    if (loop_steps_ && always_publish_ && !registered) { err="Loop verifier exceeds the #267 peer registry"; return false; }
     release_gpu_fn().store(&release_live_verifiers);
     const bool device_ok = cudaGetDevice(&device_) == cudaSuccess;   // this stage's actual device
     // Dynamic PCIe balancing can request a nonempty share; retain its original graph.
