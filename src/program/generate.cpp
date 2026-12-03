@@ -7406,6 +7406,16 @@ int main(int argc, char** argv) {
             const bool view_source=loop_drive && loop_drive->d.src==&src && o.mmap_experts && !o.resident_cpu_experts &&
                                    !src.unbuffered() && !src.io_prefetch() && !src.io_stats();
             const bool prefill_ab=bulk_pipeline && std::getenv("STRATA_LOOP_PREFILL_SERVE_AB");
+            // Lab-only: serve bounded hot appends using the ordinary prefill arithmetic and arenas,
+            // independent of the allocated bulk width. The default still reads them as one chunk.
+            const char* append_tile_env=std::getenv("STRATA_LOOP_APPEND_TILE");
+            const auto tile_size=[](std::string_view s) {
+                return s=="0" ? 0 : s=="16" ? 16 : s=="32" ? 32 : s=="64" ? 64 : -1;
+            };
+            const int append_tile_default=append_tile_env ? tile_size(append_tile_env) : 0;
+            if (append_tile_env && (append_tile_default<0 || !bulk_pipeline || o.prefill_chunk<64)) {
+                std::fprintf(stderr,"Loop append tile lab needs PP credits and tile 0,16,32,64\n"); return 2;
+            }
             std::unique_ptr<void,decltype(free_device)> hist(nullptr,free_device), bias(nullptr,free_device), nf(nullptr,free_device);
             std::unique_ptr<void,decltype(free_device)> draft_r(nullptr,free_device), head_mix(nullptr,free_device),
                                                         head_q8(nullptr,free_device);
@@ -7787,6 +7797,7 @@ int main(int argc, char** argv) {
                 bool carry_bad=false;
                 bool owner_commit=false;
                 bool stop_commit=false;
+                int append_tile=append_tile_default;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7824,6 +7835,8 @@ int main(int argc, char** argv) {
                     else if (!target_pw2 && pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
                     else if (!target_pw2 && pw_lab && (word=="pw_miss=0" || word=="pw_miss=1")) force_miss=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
+                    else if (append_tile_env && key=="append_tile" && tile_size(word.substr(eq+1))>=0)
+                        append_tile=tile_size(word.substr(eq+1));
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
                 }
@@ -7923,11 +7936,16 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                     return true;
                 };
-                if (run_credits>1 && n-resume>o.prefill_chunk && !input->stop_req.load()) {
+                const bool short_tiles=append_tile>0 && resume>0 && n-resume>=2*append_tile && n-resume<=128;
+                if (run_credits>1 && (n-resume>o.prefill_chunk || short_tiles) && !input->stop_req.load()) {
                     on_prompt_chunk=finish_prompt_chunk;
-                    const bool ok=read(ids.data()+resume,n-resume,resume,&input->stop_req);
+                    const bool ok=short_tiles ? strata::prefill::Prefill::run_loop_pipeline(
+                        pf.data(),loop_plan,ids.data()+resume,n-resume,resume,append_tile,run_credits,credits.get(),err,&input->stop_req)
+                        : read(ids.data()+resume,n-resume,resume,&input->stop_req);
                     on_prompt_chunk={};
                     if (!ok) return fail("pipelined prefill/MTP");
+                    if (short_tiles) std::fprintf(stderr,"LOOP_APPEND_TILE rows=%lld tile=%d credits=%d stop=%d\n",
+                        (long long)(n-resume),append_tile,run_credits,(int)input->stop_req.load());
                 } else while ((int64_t)live.size()<n && !input->stop_req.load()) {
                     const int64_t pos = (int64_t)live.size(), rows = std::min(n-pos,o.prefill_chunk);
                     if (!read(ids.data()+pos,rows,pos) || !finish_prompt_chunk(final_rows,rows,pos,err))
