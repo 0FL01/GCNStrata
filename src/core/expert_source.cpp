@@ -4016,7 +4016,9 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     if (any_cpu) {   // CS-T: the experts the CPU computes, fetched together (the GGUF in place reads them on several threads)
         static thread_local std::vector<int64_t> miss;
         miss.clear();
-        const auto* fmt = d.q4_cpu_view && native && n_tok <= 2 ? &lay.fmt[(size_t)d.layers] : nullptr;
+        // A role is a weight view, not a row buffer: the same three immutable
+        // GGUF ranges feed all four independently indexed activation/output rows.
+        const auto* fmt = d.q4_cpu_view && native && n_tok <= 4 ? &lay.fmt[(size_t)d.layers] : nullptr;
         const bool view = fmt && fmt->gu_type == 2 && (fmt->d_type == 2 || fmt->d_type == 3) && !fmt->tail_off;
         // A failed previous window need not have reached its normal cleanup.
         for (int64_t i = 0; i < n; ++i)
