@@ -2836,21 +2836,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     if (m.pp) pe.dev = m.pp->dev; else pe.on = false;
     const cudaStream_t cs = (cudaStream_t) m.cs;
     WeightStationaryProbe* p1 = nullptr;
-    if (WeightStationaryProbe::settings().on && visit >= 0 && (n == 2048 || n == 4096) &&
-        n <= C && pos0 >= 0 && pos0 % n == 0 && pos0 + n <= WeightStationaryProbe::extent) {
+    const bool p1_next = weight_reuse_mode_ >= 0;
+    const int p1_layer = p1_next ? WeightStationaryProbe::next_layer : WeightStationaryProbe::initial_layer;
+    const int p1_extent = p1_next ? weight_reuse_extent_ : WeightStationaryProbe::initial_extent;
+    if ((p1_next || WeightStationaryProbe::settings().on) && visit >= 0 && (n == 4096 || (!p1_next && n == 2048)) &&
+        n <= C && pos0 >= 0 && pos0 % n == 0 && pos0 + n <= p1_extent) {
         for (int64_t vi = 0; vi < visits; ++vi) {
-            if (layer_of(vi) != WeightStationaryProbe::layer || step_of(vi).pass != 0) continue;
+            if (layer_of(vi) != p1_layer || step_of(vi).pass != (p1_next ? 1 : 0)) continue;
             const auto& layout = strata::kernels::cpu::expert_layout();
-            const auto l = WeightStationaryProbe::layer;
-            if (!layout.native || layout.fmt[(size_t)l].gu_type != 2 || layout.fmt[(size_t)l].d_type != 2 ||
-                layout.fmt[(size_t)l].tail_off || !m.cache || !m.host_res || !m.src || m.pp || m.fused_bufs ||
-                m.ring <= STAGE || n < stream_all_min() || g.n_expert != NE || !mmq_plan().layer[(size_t)l]) {
-                err = "prefill P1: expected local streamed B3 Q4_0 MMQ in the Loop prelude";
+            if (!layout.native || layout.fmt[(size_t)p1_layer].gu_type != 2 || layout.fmt[(size_t)p1_layer].d_type != 2 ||
+                layout.fmt[(size_t)p1_layer].tail_off || !m.cache || !m.host_res || !m.src || m.pp || m.fused_bufs ||
+                m.ring <= STAGE || n < stream_all_min() || g.n_expert != NE || !mmq_plan().layer[(size_t)p1_layer]) {
+                err = "prefill P1: expected local streamed B3 Q4_0 MMQ";
                 return false;
             }
             if (!m.p1) m.p1 = std::make_unique<WeightStationaryProbe>();
             p1 = m.p1.get();
-            if (!p1->begin(pos0, layout.blob_bytes(l), m.host_res + (size_t)l * NE, err)) return false;
+            if (!p1->begin(pos0, layout.blob_bytes(p1_layer), m.host_res + (size_t)p1_layer * NE,
+                           weight_reuse_mode_, p1_extent, err)) return false;
         }
     }
     // the MMQ row table lives in the borrowed cache slots, which the refill after a prompt overwrites with experts:
@@ -3143,7 +3146,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 for (int32_t e = 0; e < m.g->n_expert; ++e) {
                     if (m.host_res && m.cache && m.host_res[(size_t) l * m.g->n_expert + e] >= 0) continue;
                     if (m.pp && m.pp->peer && m.pp->peer->has(l, e)) continue;   // multi-GPU: computed on (or read from) the peer
-                    const int keep = p1 && l == WeightStationaryProbe::layer ? p1->slot(e) : -1;
+                    const int keep = p1 && l == p1_layer ? p1->slot(e) : -1;
                     if (keep >= 0 && p1->valid[keep]) {
                         seq.push_back({(int32_t) l, e, nullptr, -1, keep, true});
                         continue;
@@ -3182,7 +3185,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             ~StagerDone() { if (st) st->finish(); }
         } chunk_stager_done{stream_all ? m.stager.get() : nullptr};
         auto stage = [&](const StreamEntry& en, int sl, size_t bytes) {
-            WeightStationaryProbe* probe = en.l == WeightStationaryProbe::layer ? p1 : nullptr;
+            WeightStationaryProbe* probe = en.l == p1_layer ? p1 : nullptr;
             if (en.hit) {
                 // This logical credit now addresses an immutable blob, so no ring overwrite or host staging.
                 // Record the marker on the same stream: the group's latest event still covers earlier real copies.
@@ -3322,7 +3325,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         };
         for (int64_t vi = 0; vi < visits; ++vi) {
             const int64_t l = layer_of(vi);
-            WeightStationaryProbe* probe = l == WeightStationaryProbe::layer ? p1 : nullptr;
+            WeightStationaryProbe* probe = l == p1_layer ? p1 : nullptr;
             if (probe) probe->full.begin(cs);
             core::progress_beat();   // the serve watchdog: a prompt chunk of 8192 tokens is still moving
             if (vi > 0) pf_step("reading the prompt (batched, step sync): the experts and the rest of layer", layer_of(vi-1));
@@ -5321,6 +5324,30 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             if (probe) {
                 probe->full.finish(cs);
                 probe->audit("residual", m.R, T * D, true, p0, T, cs);
+                if (p1_next && probe->check_rows) {
+                    const core::QsaState& state = ss.qsa_states[qsa_index - 1];
+                    if (!state.kv_int8 || state.kv_q4 || state.kv_hybrid || !state.host.present() ||
+                        p0 % s.page_size != 0 || T % s.page_size != 0) {
+                        err = "prefill P1: QSA audit requires complete pages in the INT8 host mirror";
+                        return false;
+                    }
+                    const size_t off = (size_t)p0 * s.n_head_kv * s.head_dim;
+                    const size_t cells = (size_t)T * s.n_head_kv * s.head_dim;
+                    probe->audit("qsa-k", state.host.k_q + off, cells / 4, false, p0, T, cs, true);
+                    probe->audit("qsa-v", state.host.v_q + off, cells / 4, false, p0, T, cs, true);
+                    probe->audit("qsa-k-scale", state.host.k_scale + off / 64, cells / 128, false, p0, T, cs, true);
+                    probe->audit("qsa-v-scale", state.host.v_scale + off / 64, cells / 128, false, p0, T, cs, true);
+                    probe->audit("qsa-index-tail", state.idx_tail, (s.idx_block - 1) * s.idx_dim, true, p0, T, cs);
+                    probe->audit("qsa-index-dead", state.idx_dead, s.idx_dim, true, p0, T, cs);
+                    probe->audit("qsa-index-pooled", state.idx_pooled, (p0 + T) / s.idx_block * s.idx_dim, true, p0, T, cs);
+                    probe->audit("qsa-index-pos", state.idx_block_pos, 1, false, p0, T, cs);
+                }
+            }
+            if (p1_next && p1 && p1->check_rows && l == 28) {
+                // This post-MoE witness belongs to the adjacent repeated GDN layer, not a treated layer.
+                const auto* state = ss.gdn_state + (size_t)(gdn_index - 1 - ss.gdn_ord0) * gdn_floats;
+                p1->audit("l28-gdn", state, gdn_floats, true, p0, T, cs);
+                p1->audit("l28-residual", m.R, T * D, true, p0, T, cs);
             }
 #if defined(STRATA_HIP_GFX906)
             if (stp && stp->save_message_after &&
@@ -5475,7 +5502,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         err = std::string("prefill: expert copy stream: ") + cudaGetErrorString(cst);
         return false;
     }
-    if (p1) p1->report(m.device, pos0, n, m.region_bytes);
+    if (p1) p1->report(m.device, visit, pos0, n, m.region_bytes);
     if (kv_prefetch) {
         if (const cudaError_t cst = cudaStreamSynchronize(m.kv_copy); cst != cudaSuccess) {
             err = std::string("prefill: KV prefetch stream: ") + cudaGetErrorString(cst);

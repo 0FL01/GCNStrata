@@ -7406,6 +7406,23 @@ int main(int argc, char** argv) {
             const bool view_source=loop_drive && loop_drive->d.src==&src && o.mmap_experts && !o.resident_cpu_experts &&
                                    !src.unbuffered() && !src.io_prefetch() && !src.io_stats();
             const bool prefill_ab=bulk_pipeline && std::getenv("STRATA_LOOP_PREFILL_SERVE_AB");
+            const char* p1_env=std::getenv("STRATA_P1_NEXT");
+            const bool p1_next_lab=p1_env && std::strcmp(p1_env,"1")==0;
+            if (p1_next_lab) {
+                bool qsa=false, gdn=false;
+                if (loop_plan.n_owners==4 && loop_plan.n_visits>4 && loop_plan.visits[4].owner==2) {
+                    const auto& v=loop_plan.visits[4];
+                    for (int i=v.begin; i<v.end; ++i) {
+                        const auto& step=loop_plan.steps[(size_t)i];
+                        qsa |= step.layer==27 && step.pass==1 && step.qsa;
+                        gdn |= step.layer==28 && step.pass==1 && !step.qsa;
+                    }
+                }
+                if (!qsa || !gdn || !bulk_pipeline || loop_credits!=4 || o.prefill_chunk!=4096 || o.adapt_every!=0) {
+                    std::fprintf(stderr,"Loop P1 next needs L27/L28 pass 1 on owner 2 visit 4, static PP4096/K4\n");
+                    return 2;
+                }
+            }
             std::unique_ptr<void,decltype(free_device)> hist(nullptr,free_device), bias(nullptr,free_device), nf(nullptr,free_device);
             std::unique_ptr<void,decltype(free_device)> draft_r(nullptr,free_device), head_mix(nullptr,free_device),
                                                         head_q8(nullptr,free_device);
@@ -7590,6 +7607,7 @@ int main(int argc, char** argv) {
                         "prefill_cap=%lld prefill_stages=%d loop_prefill_credits=%d loop_passes=2 engine=" STRATA_VERSION "\n",
                         (long long)o.max_context,(long long)(first_qsa.kv_mode==1 ? first_qsa.n_slots*4 : 0),
                         use_mtp ? rows_cap : 0,use_mtp ? M : 0,o.spec_min_p,(long long)o.prefill_chunk,loop_plan.n_owners,loop_credits);
+            if (p1_next_lab) std::puts("INFO p1_next=1");
             std::printf("READY %lld stop\n",(long long)o.max_context);
             std::fflush(stdout);
             std::vector<int64_t> live, ids;
@@ -7788,6 +7806,7 @@ int main(int argc, char** argv) {
                 bool owner_commit=false;
                 bool stop_commit=false;
                 run_credits=loop_credits;
+                int p1_mode=-1;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
                 for (;;) {
@@ -7824,6 +7843,8 @@ int main(int argc, char** argv) {
                     else if (!target_pw2 && pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
                     else if (!target_pw2 && pw_lab && (word=="pw_miss=0" || word=="pw_miss=1")) force_miss=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
+                    else if (p1_next_lab && key=="p1_next")
+                        p1_mode=word.size()==eq+2 && v[0]>='0' && v[0]<='3' ? v[0]-'0' : -2;
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
                 }
@@ -7868,6 +7889,15 @@ int main(int argc, char** argv) {
                 } busy;
                 const auto pp_start = Clock::now();
                 const bool reuse = !live.empty() && live.size()<=ids.size() && std::equal(live.begin(),live.end(),ids.begin());
+                if (p1_next_lab) {
+                    if (p1_mode==-2 || (p1_mode>=0 && (reuse || keep || run_credits!=4 ||
+                        (ids.size()!=8192 && ids.size()!=16384)))) {
+                        std::puts("ERR P1 next needs mode 0..3, ckpt=0, K4 and 8192 or 16384 cold rows");
+                        std::fflush(stdout);
+                        continue;
+                    }
+                    for (auto& owner: pf) owner.set_weight_reuse_probe(p1_mode,(int)ids.size());
+                }
                 const LoopPrefix* saved=nullptr;
                 int64_t reused=reuse ? (int64_t)live.size() : 0;
                 if (keep) for (auto it=prefixes.rbegin();it!=prefixes.rend();++it) {

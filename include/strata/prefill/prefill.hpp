@@ -187,6 +187,8 @@ public:
     /// then bind its plan and optional adapter (both outlive the Prefill).
     void set_serial_stage(int lb, int le) { set_stage(lb,le,nullptr); serial_stage_ = true; }
     void set_loop_short_grouped(bool on) { loop_short_grouped_ = on; }
+    /// Lab request selection; install only while the whole prompt pipeline is idle.
+    void set_weight_reuse_probe(int mode, int extent) { weight_reuse_mode_ = mode; weight_reuse_extent_ = extent; }
     bool attach_loop(const core::LoopPlan&, int owner, const core::LoopDeviceWeights*, std::string& err, int credits = 1);
     /// One chunk, one visit. Pinned input/output may alias. If this visit ends
     /// first-pass L31, output may also serve as the immutable message for other owners.
@@ -285,6 +287,7 @@ private:
     int64_t stage_lb_ = 0, stage_le_ = -1;
     bool serial_stage_ = false;
     bool loop_short_grouped_ = false;
+    int weight_reuse_mode_ = -1, weight_reuse_extent_ = 0;
     Prefill* next_ = nullptr;
     Prefill* helper_ = nullptr;         ///< set_stage_helper
     bool single_chunk_ = false;         ///< a later stage: the prompt is one chunk (set by the stage before)
