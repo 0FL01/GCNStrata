@@ -66,6 +66,7 @@
 #if defined(STRATA_HIP_GFX906)
 #include "../core/dflash2_qwen.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
+#include "strata/core/loop_wave.hpp"
 #endif
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -7384,6 +7385,15 @@ int main(int argc, char** argv) {
             const bool carry_default=target_pw2 && carry_env && std::strcmp(carry_env,"1")==0;
             const char* join_env=std::getenv("STRATA_LOOP_JOIN_COMMITS");
             const bool join_default=target_pw2 && join_env && std::strcmp(join_env,"1")==0;
+            // Separate route for *known* prompt rows. No target-child credit is live during prefill.
+            int append_max=0;
+            if (const char* value=std::getenv("STRATA_LOOP_KNOWN_APPEND_MAX")) {
+                char* end=nullptr; long limit=std::strtol(value,&end,10);
+                if (end==value || *end || limit<0 || limit>256 || (limit && (!target_pw2 || !share_message || loop_plan.n_owners!=4))) {
+                    std::fprintf(stderr,"Loop known append needs PP4 target credits 2 and a limit in 0..256\n"); return 2;
+                }
+                append_max=(int)limit;
+            }
             if (third_lab && (loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || !share_message ||
                 message_owner!=2 || loop_plan.visits[2].owner!=2 || loop_plan.visits[4].owner!=2 ||
                 !loop_plan.steps[loop_plan.visits[2].end-1].save_message_after)) {
@@ -7456,15 +7466,15 @@ int main(int argc, char** argv) {
             std::unique_ptr<strata::core::Verifier> message_child;
             Drive child_drive;
             if (native_default || native_ab) {
-                auto pinned=[&](auto& p,float*& mapped) {
+                auto pinned=[&](auto& p,float*& mapped,int edges=1) {
                     float* h=nullptr;
-                    if (cudaHostAlloc((void**)&h,width*(size_t)rows_cap*4,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess)
+                    if (cudaHostAlloc((void**)&h,width*(size_t)rows_cap*edges*sizeof(float),cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess)
                         return false;
                     p.reset(h);
                     return cudaHostGetDevicePointer((void**)&mapped,h,0)==cudaSuccess;
                 };
                 float *hd=nullptr,*md=nullptr,*child_out=nullptr,*core_out=nullptr,*message_out=nullptr;
-                if (!loop_drive || !loop_dres || !loop_res || !pinned(native_hand,hd) || (share_message && !pinned(native_msg,md)) ||
+                if (!loop_drive || !loop_dres || !loop_res || !pinned(native_hand,hd,append_max ? loop_plan.n_visits-1 : 1) || (share_message && !pinned(native_msg,md)) ||
                     (pw_lab && !pinned(child_hand,child_out)) || (core_lab && !pinned(core_hand,core_out)) ||
                     (third_lab && !pinned(message_hand,message_out))) {
                     std::fprintf(stderr,"strata Loop: native verify requires static expert residency and mapped handoffs\n");
@@ -7495,7 +7505,7 @@ int main(int argc, char** argv) {
                     h.slot_off=cache.slot_offsets(); h.n_slots=cache.slots();
                     auto ver=std::make_unique<strata::core::Verifier>();
                     if (pw_lab) ver->set_always_publish(true);
-                    float* out=final?nullptr:last.save_message_after&&share_message?md:hd;
+                    float* out=final?nullptr:last.save_message_after&&share_message?md:hd+(append_max ? vi*width*rows_cap : 0);
                     ver->set_stage(first->layer,last.layer+1,in,out);
                     ver->set_stream(st?st->stream:main_stream);
                     ver->set_loop_visit(first,v.end-v.begin,native_rows[owner],
@@ -7552,6 +7562,9 @@ int main(int argc, char** argv) {
                 }
                 return true;
             };
+            if (append_max && !mtp.reserve_prefill(2,err,true)) {
+                std::fprintf(stderr,"Loop known append MTP preparation: %s\n",err.c_str()); return 1;
+            }
             auto fail = [&](const char* phase) {
                 if (pw_lab) {
                     // A failed enqueue/event can leave work running without setting fl_active_.
@@ -7923,7 +7936,70 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                     return true;
                 };
-                if (run_credits>1 && n-resume>o.prefill_chunk && !input->stop_req.load()) {
+                if (verify_native && resume>0 && n>resume && n-resume<=append_max && !input->stop_req.load()) {
+                    // Known tokens ONLY. No speculative state or output is published. One graph per
+                    // visit, fixed mapped edges, no verifier/weight clones. The DAG fences even the
+                    // local L31 message on its producing owner until the last mixer has consumed it.
+                    const int windows=(int)((n-resume+1)/2);
+                    strata::core::wave::KnownWave wave(loop_plan,3,windows);
+                    native.back()->set_head_sampling(false);
+                    loop_drive->d.q4_cpu_view=cpu_view && view_source;
+                    loop_drive->d.failed=false;
+                    int peak=0, busy_peak=0;
+                    const auto began=Clock::now();
+                    try { while (!wave.finished()) {
+                        strata::core::progress_beat();
+                        if (input->stop_req.load()) wave.close_admission();
+                        for (int vi=loop_plan.n_visits-1;vi>=0;--vi) if (wave.active(vi)) {
+                            auto& v=*native[vi]; auto* st=stage(loop_plan.visits[vi].owner);
+                            auto& cache=st?st->cache:xcache;
+                            // Single host service thread, static residency; dispatch joins its CPU
+                            // jobs before returning. No callback retains this mutable binding.
+                            auto& d=loop_drive->d;
+                            d.plan=v.plan_sink(); d.cache_base=cache.device_slot(0);
+                            d.cache_slot_off=cache.slot_offsets(); d.pcie_num=0;
+                            if (v.service(&drive_pool_multi,loop_drive,err)<0 || d.failed) {
+                                if (d.failed && d.fail) err=d.fail;
+                                return fail("known-wave service");
+                            }
+                            if (!v.done(err)) { if (!err.empty()) return fail("known-wave event"); continue; }
+                            const int64_t q=resume+2*wave.next(vi).value;
+                            const int T=(int)std::min<int64_t>(2,n-q);
+                            if (!v.pl_finish(nullptr,err)) return fail("known-wave finish");
+                            if (vi+1==loop_plan.n_visits && v.nonfinite_row()>=0) {
+                                err="nonfinite known-token target"; return fail("known-wave");
+                            }
+                            if (!v.pl_commit_async(T,err)) return fail("known-wave commit");
+                            if (vi+1==loop_plan.n_visits) {
+                                if (!finish_prompt_chunk(v.final_R_all(),T,q,err)) return fail("known-wave MTP");
+                                if (q+T==n && cudaMemcpyAsync(tail->ss.R,v.final_R(T-1),width*sizeof(float),
+                                        cudaMemcpyDeviceToDevice,stream)!=cudaSuccess) return fail("known-wave tail R");
+                            }
+                            wave.complete(vi);
+                        }
+                        if (input->stop_req.load()) wave.close_admission();
+                        int busy=0;
+                        for (int vi=loop_plan.n_visits-1;vi>=0;--vi) {
+                            if (wave.launch(vi)) {
+                                const int64_t q=resume+2*wave.next(vi).value;
+                                const int T=(int)std::min<int64_t>(2,n-q);
+                                const int32_t tk[2]={(int32_t)ids[q],T==2?(int32_t)ids[q+1]:0};
+                                if (!native[vi]->pl_launch(T,tk,q,err)) return fail("known-wave launch");
+                            }
+                            busy+=wave.active(vi);
+                        }
+                        busy_peak=std::max(busy_peak,busy); peak=std::max(peak,wave.pending());
+                    } } catch (const std::exception& ex) { err=ex.what(); return fail("known-wave exception"); }
+                    for (int i=0;i<loop_plan.n_owners;++i) {
+                        const strata::core::OnDevice on(dev(i));
+                        if (cudaStreamSynchronize(stage(i)?stage(i)->stream:main_stream)!=cudaSuccess)
+                            return fail("known-wave commit drain");
+                    }
+                    if (!mtp.idle(err)) return fail("known-wave draft drain");
+                    native.back()->set_head_sampling(true);
+                    std::fprintf(stderr,"STRATA_LOOP_KNOWN rows=%lld k=%d peak=%d busy=%d stop=%d ms=%.3f\n",
+                                 (long long)(n-resume),3,peak,busy_peak,(int)input->stop_req.load(),elapsed(began));
+                } else if (run_credits>1 && n-resume>o.prefill_chunk && !input->stop_req.load()) {
                     on_prompt_chunk=finish_prompt_chunk;
                     const bool ok=read(ids.data()+resume,n-resume,resume,&input->stop_req);
                     on_prompt_chunk={};
@@ -8102,7 +8178,8 @@ int main(int argc, char** argv) {
                             skip=credit.depth;
                             // Visit 3 reads the same immutable L31 handoff twice: its residual
                             // and imported message. Owner2 already has B's local copy for visit 4.
-                            std::memcpy(skip==3?native_msg.get():native_hand.get(),skip==1?child_hand.get():skip==2?core_hand.get():message_hand.get(),2*width*sizeof(float));
+                            float* edge=skip==3?native_msg.get():native_hand.get()+(append_max ? (skip-1)*width*rows_cap : 0);
+                            std::memcpy(edge,skip==1?child_hand.get():skip==2?core_hand.get():message_hand.get(),2*width*sizeof(float));
                             ++promoted; core_promotions+=skip>=2; message_promotions+=skip==3;
                         } else if (pw) ++wrong_input;
                         credit.pos=-1;

@@ -1550,21 +1550,30 @@ static bool prefill_per_group_sync() {
     return v;
 }
 
-bool MtpDrafter::reserve_prefill(int64_t n, std::string& err) {
+bool MtpDrafter::reserve_prefill(int64_t n, std::string& err, bool strict) {
     const OnDevice on_device(device_);
+    auto ready=[&](cudaGraphExec_t* graphs) {
+        if (!strict) return true;
+        for (int t=1;t<=max_t_;++t) if (cudaGraphUpload(graphs[t],cs_)!=cudaSuccess) {
+            err="mtp prefill graph upload failed"; return false;
+        }
+        return idle(err);
+    };
     if (prefill_per_group_sync()) {
         for (int T = 1; T <= max_t_; ++T)
             if (!capture_prefill(T, err)) return false;
-        return true;
+        return ready(prefill_exec_);
     }
-    if (!prepare_prefill(err)) return false;
+    if (!prepare_prefill(err) || !ready(prefill_dev_exec_)) return false;
     const int64_t per_row = 1 + 4 + g_->n_head;
     if (n <= 0) return true;
     // the records' pinned upload slots too (#1996's ring grows a slot at its first larger upload: a pinned free and
     // allocation, which take the driver's lock)
-    if (!pf_ring_.reserve((size_t) (n * per_row) * sizeof(int32_t)))
+    if (!pf_ring_.reserve((size_t) (n * per_row) * sizeof(int32_t))) {
+        if (strict) { err="mtp prefill: pinned upload reservation failed"; return false; }
         std::fprintf(stderr, "strata mtp: the prompt records' pinned upload slots could not be reserved (they grow at "
                              "first use)\n");
+    }
     if (pf_cap_ >= n * per_row) return true;
     if (pf_dev_) cudaFree(pf_dev_);
     pf_dev_ = nullptr;
