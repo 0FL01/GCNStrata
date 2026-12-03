@@ -60,6 +60,7 @@ struct WeightStationaryProbe {
 
     std::array<int, NE> index{};
     std::array<bool, 256> valid{};
+    std::array<bool, 256> queued{};
     uint8_t* pool = nullptr;
     size_t stride = 0, bytes = 0, free = 0, total = 0;
     int next_slot = 0, request = 0;
@@ -83,6 +84,7 @@ struct WeightStationaryProbe {
             return false;
         }
         last_end = -1;  // publish continuity only after both streams prove completion
+        queued.fill(false);
         check_rows = settings().audit && request == 1;
         detail = settings().audit && request <= 2;
         h2d = hits = resident = ndma = ngroup = 0;
@@ -106,6 +108,11 @@ struct WeightStationaryProbe {
                 return false;
             }
             check(cudaMemGetInfo(&free, &total));
+        }
+        if (free < floor) {
+            err = "prefill P1: measured free HBM is below the 2 GiB floor (free=" +
+                  std::to_string(free) + ", pool=" + std::to_string(bytes) + ")";
+            return false;
         }
         return true;
     }
@@ -154,6 +161,9 @@ struct WeightStationaryProbe {
                      (unsigned long long)placement, (unsigned long long)resident, (unsigned long long)h2d,
                      (unsigned long long)hits, region_bytes, bytes, total - free, full.ms(), stage_host_ms,
                      dma_ms, gu_ms, down_ms, combine.ms());
+        // The caller joined the issuer and drained both streams. A successful record alone
+        // proves ordering, not completion of the upload into the immutable slot.
+        for (int i = 0; i < next_slot; ++i) valid[i] = valid[i] || queued[i];
         last_end = pos + rows;
     }
 

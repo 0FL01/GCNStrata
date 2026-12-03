@@ -710,8 +710,9 @@ struct Stager {
         return buf[j % kRing];
     }
     /// The launching thread queued job j's DMA on `copy`: its buffer is free once that is done.
-    void issued_one(int j, cudaStream_t copy) {
-        cudaEventRecord(dma_done[j % kRing], copy);
+    void issued_one(int j, cudaStream_t copy, bool probe = false) {
+        const auto recorded = cudaEventRecord(dma_done[j % kRing], copy);
+        if (probe) WeightStationaryProbe::check(recorded);
         issued.store(j + 1, std::memory_order_release);
 #if defined(STRATA_ATOMIC_WAIT)
         issued.notify_all();
@@ -3188,6 +3189,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 probe->check(cudaEventRecord(m.copied[sl], m.copy));
                 return;
             }
+            if (m.stage_live[sl]) {
+                const auto wait = cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
+                if (probe) probe->check(wait);
+            }
             uint8_t* dst = en.keep >= 0 ? probe->data(en.keep) : m.stage_dev[sl];
             const auto started = probe ? Clock::now() : Clock::time_point{};
             const uint8_t* source = en.job < 0 ? en.blob : m.stager->wait(en.job);
@@ -3198,10 +3203,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 probe->h2d += bytes;
                 probe->stage_host_ms += ms_since(started);
                 if (probe->detail) probe->dma[probe->ndma++].finish(m.copy);
-                if (en.keep >= 0) probe->valid[en.keep] = true;
             }
-            if (en.job >= 0) m.stager->issued_one(en.job, m.copy);
-            cudaEventRecord(m.copied[sl], m.copy);
+            if (en.job >= 0) m.stager->issued_one(en.job, m.copy, probe != nullptr);
+            const auto copied = cudaEventRecord(m.copied[sl], m.copy);
+            if (probe) {
+                probe->check(copied);
+                if (en.keep >= 0) probe->queued[en.keep] = true;
+            }
             m.stage_live[sl] = true;
         };
         auto issue_until = [&](size_t limit) {
@@ -3211,7 +3219,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const int sl = (int) (issued % (size_t) m.ring);
                 const auto th = Clock::now();
                 const size_t bytes = (size_t) lay0.blob_bytes(en.l);
-                if (!en.hit && m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
                 stage(en, sl, bytes);
                 stats_.ms_experts_host += ms_since(th);
                 stats_.experts_dma += !en.hit && en.job < 0;
@@ -3269,7 +3276,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     const int sl = (int) (idx % (size_t) m.ring);
                     const auto th = Clock::now();
                     const size_t bytes = (size_t) lay0.blob_bytes(en.l);
-                    if (!en.hit && m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
                     stage(en, sl, bytes);
                     iss_ms += ms_since(th);
                     iss_dma += !en.hit && en.job < 0;
@@ -4794,7 +4800,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             const auto& f = lay.fmt[(size_t) l];
                             if (gg_nslots > 0) {   // the copies land in order: the last one covers the others
                                 pt.mark(kPfWaitCopy, cs);
-                                cudaStreamWaitEvent(m.cs, m.copied[gg_slots[gg_nslots - 1]], 0);
+                                const auto wait = cudaStreamWaitEvent(m.cs, m.copied[gg_slots[gg_nslots - 1]], 0);
+                                if (probe) probe->check(wait);
                                 pt.mark(kPfDequant, cs);
                             }
                             // NVFP4: each expert's scales go next to its group slot in the same launch
@@ -4811,7 +4818,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                             if (gg_nslots > 0) {
                                 const int rel = gg_slots[gg_nslots - 1];
-                                cudaEventRecord(m.used[rel], m.cs);
+                                const auto used = cudaEventRecord(m.used[rel], m.cs);
+                                if (probe) probe->check(used);
                                 for (int i = 0; i < gg_nslots; ++i) m.used_of[gg_slots[i]] = rel;
                             }
                             gg_nslots = 0;
@@ -4870,7 +4878,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                last_of_group && !gd.n ? MMQ_TAIL : 0);
                                         }
                                     }
-                                    if (slot >= 0 && !gg_now) { cudaEventRecord(m.used[slot], m.cs); m.used_of[slot] = slot; }
+                                    if (slot >= 0 && !gg_now) {
+                                        const auto used = cudaEventRecord(m.used[slot], m.cs);
+                                        if (probe) probe->check(used);
+                                        m.used_of[slot] = slot;
+                                    }
                                     if (q + 1 < MMQ_GROUP && j + 1 < order.size()) return true;
                                     if (gg_now) {   // also when the last entry was direct (a no-op without gathers)
                                         flush(gd.n ? 0 : MMQ_TAIL);
@@ -4898,7 +4910,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         cudaMemsetAsync(m.grp_d + (size_t) (q + 1) * mmq_db, 0, MMQ_TAIL, m.cs);
                                     }
                                 }
-                                if (slot >= 0 && !gg_now) { cudaEventRecord(m.used[slot], m.cs); m.used_of[slot] = slot; }
+                                    if (slot >= 0 && !gg_now) {
+                                        const auto used = cudaEventRecord(m.used[slot], m.cs);
+                                        if (probe) probe->check(used);
+                                        m.used_of[slot] = slot;
+                                    }
                                 if (q + 1 < MMQ_GROUP && j + 1 < order.size()) return true;
                                 }
                                 // the group's products: gate/up, swiglu, the group's H to q8_1, down
@@ -5106,7 +5122,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     // No compute read was enqueued for this entry. Its copy is ordered on
                                     // m.copy; the prior reader's used_of event still protects the slot.
                                     if (!prune) {
-                                        cudaEventRecord(m.used[sl], m.cs);
+                                        const auto used = cudaEventRecord(m.used[sl], m.cs);
+                                        if (probe) probe->check(used);
                                         m.used_of[sl] = sl;
                                     }
                                     consumed = ++k;
@@ -5129,7 +5146,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     wait_issued(k);
                                     if (!group_gather) {
                                         pt.mark(kPfWaitCopy, cs);
-                                        cudaStreamWaitEvent(m.cs, m.copied[sl], 0);
+                                        const auto wait = cudaStreamWaitEvent(m.cs, m.copied[sl], 0);
+                                        if (probe) probe->check(wait);
                                     }
                                     bool hold = false;
                                     if (ring_layer) {
