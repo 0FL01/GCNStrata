@@ -205,6 +205,9 @@ __global__ void prep_group_kernel(GuardTab g, int64_t guard, uint8_t* tail_gu, u
 #endif
 
 #if defined(STRATA_GFX906_Q4_TAB)
+#if defined(STRATA_GFX906_UD_TAB)
+#include "moe_mmq_gfx906_ud.cuh"
+#endif
 #include "moe_mmq_gfx906_q4.cuh"
 #elif defined(STRATA_MMQ_TAB) && !defined(__HIPCC__)
 // the pointer-table MMQ per type: the native packs' nine types (CMake's _strata_mmq_tab_types, all of them checked
@@ -516,6 +519,20 @@ void Context::run(const Product& p, void* stream) {
             std::exit(1);
         }
 #elif defined(STRATA_GFX906_Q4_TAB)
+#if defined(STRATA_GFX906_UD_TAB)
+        if (t == GGML_TYPE_IQ3_XXS) {
+            GGML_ASSERT(ud_tab_requested() && !p.last_tile && p.w_rows == 1280 && p.w_cols == 2560);
+            run_ud_tab<GGML_TYPE_IQ3_XXS>(a, *p.tab, s);
+        } else if (t == GGML_TYPE_IQ4_NL) {
+            GGML_ASSERT(ud_tab_requested() && p.last_tile && p.w_rows == 2560 && p.w_cols == 640);
+            run_ud_tab<GGML_TYPE_IQ4_NL>(a, UdDownTabs{*p.tab, *p.last_tile}, s);
+#if defined(STRATA_ORCA_Q4KS_MMQ)
+        } else if (t == GGML_TYPE_Q5_0) {
+            GGML_ASSERT(ud_tab_requested() && p.last_tile && p.w_rows == 2560 && p.w_cols == 640);
+            run_ud_tab<GGML_TYPE_Q5_0>(a, UdDownTabs{*p.tab, *p.last_tile}, s);
+#endif
+        } else
+#endif
         if (p.last_tile) {
             const DownTabs tabs{*p.tab, *p.last_tile};
             if (t == GGML_TYPE_Q4_0) run_q4_tab<GGML_TYPE_Q4_0>(a, tabs, s);
@@ -697,6 +714,57 @@ void q4_down_shadows(const WeightTab& down, unsigned mask, int n, int ns, void* 
     q4_down_shadow_kernel<<<dim3(blocks(rows / 16 + kShadowPad16), copied), 256, 0, (cudaStream_t)stream>>>(
         sources, (uint4*)tail, (unsigned)(rows / 16), ns > 0);
     ck(cudaGetLastError(), "q4_down_shadows");
+}
+
+// The 88-byte Q5_0 K640 overread needs six uint4, not Q4's five.
+// A whole last128 stripe handles both I64 and I128 without touching the hot K loop.
+#if defined(STRATA_GFX906_UD_TAB)
+constexpr unsigned kUdShadowPad16 = 6;
+__global__ void ud_down_shadow_kernel(WeightTab sources, uint4* tail, unsigned rows16, bool compact) {
+    const unsigned j = blockIdx.y, v = blockIdx.x * blockDim.x + threadIdx.x;
+    uint4* out = tail + kUdShadowPad16 + j * (rows16 + kUdShadowPad16);
+    if (v < rows16) out[v] = ((const uint4*)sources.p[j])[v];
+    else if (v < rows16 + kUdShadowPad16) out[v] = make_uint4(0, 0, 0, 0);
+    if (compact && j == 0 && v < kUdShadowPad16) tail[v] = make_uint4(0, 0, 0, 0);
+}
+#endif
+
+bool ud_direct_requested() {
+#if defined(STRATA_GFX906_UD_TAB)
+    return ud_tab_requested();
+#else
+    return false;
+#endif
+}
+
+void ud_down_shadows(const WeightTab& down, unsigned mask, int n, int ns, void* compact,
+                     size_t matrix, WeightTab& last128, void* stream) {
+#if defined(STRATA_GFX906_UD_TAB)
+    // Native 2560x640 IQ4_NL or Q5_0 only. Each direct entry leaves a whole
+    // matrix slot unused. One stripe plus its two guards is smaller than that.
+    constexpr size_t pad = kUdShadowPad16 * sizeof(uint4);
+    const size_t rows = matrix / (2560 / 128);
+    GGML_ASSERT(ud_tab_requested() && ns >= 0 && ns < n && n <= kGatherGroupMax &&
+                (mask >> n) == 0 && matrix % 20 == 0 &&
+                rows + 2*pad <= matrix && rows % 16 == 0);
+    uint8_t* tail = (uint8_t*)compact + ns * matrix;
+    WeightTab sources{};
+    int copied = 0;
+    for (int q = 0; q < n; ++q) {
+        const uint8_t* src = (const uint8_t*)down.p[q] + matrix - rows;
+        if (mask & (1u << q)) {
+            sources.p[copied] = src;
+            last128.p[q] = tail + pad + copied++ * (rows + pad);
+        } else last128.p[q] = src;
+    }
+    GGML_ASSERT(ns + copied == n);
+    ud_down_shadow_kernel<<<dim3(blocks(rows / 16 + kUdShadowPad16), copied), 256, 0,
+                             (cudaStream_t)stream>>>(sources, (uint4*)tail, (unsigned)(rows / 16), ns > 0);
+    ck(cudaGetLastError(), "ud_down_shadows");
+#else
+    (void)down; (void)mask; (void)n; (void)ns; (void)compact; (void)matrix; (void)last128; (void)stream;
+    GGML_ABORT("gfx906 UD direct was not built");
+#endif
 }
 #endif
 

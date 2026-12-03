@@ -187,3 +187,62 @@ fell421.85→401.55ms. Do not present decode-only gain as a prefill gain.
 --out RESULT.json` separately requires committed-state and diagnostic
 non-interference checks. State and real tests-pass promotion status are
 recorded in the goal document; component success alone is insufficient.
+
+
+## Direct resident UD MMQ
+
+Build with `STRATA_GFX906_UD_DIRECT_MMQ=ON` and opt in at runtime with
+`STRATA_MMQ_DIRECT=1 STRATA_MMQ_DIRECT_UD=1`. The qualified configuration
+sets **`STRATA_MMQ_RING_DIRECT=0`**: direct access to transient staging-ring
+slots is a separate, unqualified scope. The default build/runtime remain off.
+
+This subset covers native IQ3_XXS gate/up with IQ4_NL or Q5_0 down at
+H2560/FF640 (38 of the 48 physical layers in this UD checkpoint).
+It reuses the pinned GGML MMQ arithmetic, tile selection and activations.
+Resident expert addresses replace the compact gather buffer. A last128-row
+down shadow with 96 zero bytes handles K640 tile overread inside the
+existing scratch allocation. No expert slot or original weight is padded,
+modified, requantized or duplicated persistently. Sparse/unsupported
+tiles retain gather. This changes the prefill path, not decode dispatch.
+
+The optional target `ud_direct_mmq_probe` additionally requires
+`STRATA_UD_DIRECT_MMQ_PROBE=ON`; Q5 uses the existing
+`STRATA_ORCA_Q4KS_MMQ=ON` and `STRATA_Q5_0_MMQ=1`.
+Its raw fixture contains 16 original experts in literal gate/up/down order,
+without inter-expert padding. The frozen extracts use layer12 (IQ4_NL down)
+and layer24 (Q5_0 down), expert IDs `(5 + 37*i) % 512`, i=0..15.
+Their payload hashes are respectively
+`62868ce25cce3953aae9e7567a5b54c8e9262bb38bf3a1c69b8bf9f2aae4ce4a`
+and `be8d3143416f44fe795792e5ba9afd9481c98b6e79e08e685e5600db8fd42444`.
+The bounded extractor, original source offsets and per-role hashes are
+preserved with the research receipts; no fixture weights are committed.
+
+~~~sh
+STRATA_MMQ_DIRECT_UD=1 STRATA_Q5_0_MMQ=1 BUILD/ud_direct_mmq_probe --blob L12_RAW --down-type 20 --experts 16 --device 0 --reps 9
+STRATA_MMQ_DIRECT_UD=1 STRATA_Q5_0_MMQ=1 BUILD/ud_direct_mmq_probe --blob L24_RAW --down-type 6 --experts 16 --device 2 --reps 9
+~~~
+
+The GPU0/2 screen passed 80 strict arithmetic/canary cases, including
+empty experts, swapped tables, last-only hits and I128/512-thread tiles.
+At 50–75% resident hits the gather+compute chain improved about8–15%
+for short rows and2.6–4.2% for wide rows. These are component timings,
+with original weights and synthetic activations, not model throughput.
+
+The full C0/D1/D1/C0 run retained all40 output/protocol/MTP records,
+the same15887 cache slots and the same CPU expert work. PP241 mean
+2932.95→2860.85ms; correct cached append32 TTFT1159.039→1133.324ms
+(−2.219%) and native-wire request wall1560.029→1534.827ms (−1.615%).
+PP6144 improved0.334%; fixed493-token decode did not improve.
+C04 remained the same incorrect41/43 one-shot response.
+
+A separate H0/H1/H2 diagnostic matched40 owner fingerprints and10 tails;
+its wall times are excluded. Actual direct counters were positive, with
+ring-direct0 in both arms. Cumulative avoided-gather bytes describe removed
+copy work, not measured HBM or PCIe bandwidth.
+
+~~~sh
+python3 bench/ud_loopfast/analyze_direct_abba.py MODEL_RUN --state-run STATE_RUN --out ANALYSIS.json
+~~~
+
+Real repository tests-pass and deployment qualification remain separate
+gates recorded in the living goal. Component parity alone is insufficient.

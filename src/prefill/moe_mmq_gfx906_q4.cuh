@@ -31,7 +31,13 @@ __global__ void gfx906_q4_tab(Tabs tab, const int* xq, const int32_t* bounds, co
 // Check every selectable tile before the plan permits skipping gather. An unfamiliar device,
 // shape or scheduler keeps the original contiguous path for the entire layer.
 bool tab_has_type(int t) {
-    if (t != GGML_TYPE_Q4_0 && t != GGML_TYPE_Q4_1) return false;
+    if (t != GGML_TYPE_Q4_0 && t != GGML_TYPE_Q4_1) {
+#if defined(STRATA_GFX906_UD_TAB)
+        return ud_tab_has_type(t);
+#else
+        return false;
+#endif
+    }
     const auto& info = ggml_cuda_info();
     for (int id = 0; id < info.device_count; ++id) {
         const auto& d = info.devices[id];

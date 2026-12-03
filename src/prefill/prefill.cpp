@@ -107,6 +107,8 @@ size_t direct_slot_guard() { return 0; }
 void prep_group(const GuardTab&, size_t, void*, void*, size_t, void*) {}
 #if defined(STRATA_HIP_GFX906)
 void q4_down_shadows(const WeightTab&, unsigned, int, int, void*, size_t, WeightTab&, void*) {}
+bool ud_direct_requested() { return false; }
+void ud_down_shadows(const WeightTab&, unsigned, int, int, void*, size_t, WeightTab&, void*) {}
 #endif
 }  // namespace strata::prefill::mmq
 #endif
@@ -1234,12 +1236,15 @@ const MmqPlan& mmq_plan() {
                 const auto& f = lay.fmt[(size_t) l];
                 const int gt = f.gu_type, dt = f.d_type;
 #if defined(STRATA_HIP_GFX906)
-                // Only the B3 native Q4 pair: literal [gate|up|down], with no scales or pack tail.
-                if (gt != 2 || (dt != 2 && dt != 3) || f.n_embd != N || f.n_ff != 640 || f.tail_off) continue;
+                // First UD subset: IQ3_XXS gate/up with IQ4_NL or Q5_0 down.
+                // Keep the existing B3 pair and require a literal native blob for both.
+                const bool b3 = gt == 2 && (dt == 2 || dt == 3);
+                const bool ud = mmq::ud_direct_requested() && gt == 18 && (dt == 20 || dt == 6);
+                if ((!b3 && !ud) || f.n_embd != N || f.n_ff != 640 || f.tail_off) continue;
 #endif
                 if (!mmq::tab_fits(gt, 1280) || !mmq::tab_fits(dt, N)) continue;
 #if defined(STRATA_HIP_GFX906)
-                if (mmq::overread_bytes(gt, N) != 0 || mmq::overread_bytes(dt, 640) != (dt == 2 ? 72 : 80)) continue;
+                if (mmq::overread_bytes(gt, N) != 0 || mmq::overread_bytes(dt, 640) != (dt == 6 ? 88 : dt == 3 ? 80 : 72)) continue;
 #else
                 if (mmq::overread_bytes(gt, N) != 0 || mmq::overread_bytes(dt, 640) > mmq::kSlotGuard) continue;
 #endif
@@ -4797,7 +4802,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #if defined(STRATA_HIP_GFX906)
                                         shadow_mask |= 1u << q;
                                         ++gd.n;
-                                        const auto skipped = f.bytes - mmq_db / 40; // exclude the 64 copied shadow rows
+                                        const auto skipped = f.bytes - mmq_db / ((mmq_dt == 20 || mmq_dt == 6) ? 20 : 40); // UD128 / B3 64 shadow rows
                                         if (hold) {
                                             held[nheld++] = slot;
                                             ++stats_.mmq_ring_direct;
@@ -4932,7 +4937,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 mmq::WeightTab last;
                                 if (table) {
                                     // After the last gather, on this group's compute stream, and before down reads it.
-                                    mmq::q4_down_shadows(td, shadow_mask, ngx, ns, m.grp_d, mmq_db, last, m.cs);
+                                    if (mmq_dt == 20 || mmq_dt == 6)
+                                        mmq::ud_down_shadows(td, shadow_mask, ngx, ns, m.grp_d, mmq_db, last, m.cs);
+                                    else
+                                        mmq::q4_down_shadows(td, shadow_mask, ngx, ns, m.grp_d, mmq_db, last, m.cs);
                                     dn.last_tile = &last;
                                 }
 #endif

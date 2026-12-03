@@ -103,6 +103,8 @@ if(STRATA_Q6K_EXPERTS)
   add_compile_definitions(STRATA_Q6K_EXPERTS=1)
 endif()
 option(STRATA_ORCA_Q4KS_MMQ "Build the GGML Q5_0 MMQ instance for OrcaRouter Q4_K_S" OFF)
+option(STRATA_GFX906_UD_DIRECT_MMQ "Build the isolated gfx906 IQ3_XXS direct-MMQ subset" OFF)
+option(STRATA_UD_DIRECT_MMQ_PROBE "Build the real-weight UD direct MMQ parity/perf probe" OFF)
 option(STRATA_UD_Q5_MMQ_PROBE "Build the isolated gfx906 Q5_0 numerical screen and microbenchmark" OFF)
 if(STRATA_UD_Q5_MMQ_PROBE AND (NOT STRATA_HIP_GFX906 OR NOT STRATA_ORCA_Q4KS_MMQ))
   message(FATAL_ERROR "UD Q5 probe requires STRATA_HIP_GFX906=ON and STRATA_ORCA_Q4KS_MMQ=ON")
@@ -2262,6 +2264,24 @@ if(STRATA_UD_Q5_MMQ_PROBE)
     ${CMAKE_CURRENT_SOURCE_DIR}/include/strata/platform/hip_compat ${_strata_gpu_include_directories})
   target_link_libraries(ud_q5_mmq_probe PRIVATE
     strata_prefill strata_mmq strata_kernels ggml-base ${_strata_gpu_runtime_target})
+endif()
+
+# Restricted opt-in subset; no extra code objects in the default build.
+if(STRATA_GFX906_UD_DIRECT_MMQ)
+  if(NOT STRATA_HIP_GFX906 OR NOT TARGET strata_mmq)
+    message(FATAL_ERROR "UD direct MMQ requires gfx906 and the MMQ library")
+  endif()
+  target_compile_definitions(strata_mmq PRIVATE STRATA_GFX906_UD_TAB=1)
+endif()
+if(STRATA_UD_DIRECT_MMQ_PROBE)
+  if(NOT STRATA_GFX906_UD_DIRECT_MMQ)
+    message(FATAL_ERROR "UD direct probe requires STRATA_GFX906_UD_DIRECT_MMQ=ON")
+  endif()
+  add_executable(ud_direct_mmq_probe EXCLUDE_FROM_ALL bench/ud_loopfast/ud_direct_mmq_probe.cpp)
+  target_include_directories(ud_direct_mmq_probe BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/strata/platform/hip_compat
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
+  target_link_libraries(ud_direct_mmq_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
 endif()
 
 # ---- HIP gfx906: every CUDA source of the tree (and the ggml-cuda MMQ sources) is compiled as HIP ----

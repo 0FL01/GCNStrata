@@ -84,7 +84,7 @@ struct Product {
     // Host provenance: only the original local, full-routing FP32 expert prefill calls set this.
     bool local_full_routing_prefill = false;
     int tile_hint = 0;  ///< Optional tile-selection width. max_rows still bounds the grid for the largest expert.
-    const WeightTab* last_tile = nullptr; ///< gfx906 direct down only: start of the final 64 rows for each expert
+    const WeightTab* last_tile = nullptr; ///< gfx906 down: final64 for Q4, final128 for opt-in UD subset
 };
 
 /// The launch context (llama.cpp's MMQ keeps a small scratch pool for its stream-k fixup).  One per prompt path.
@@ -141,10 +141,10 @@ void f16_to_f32(const uint16_t* x, float* y, int64_t n, void* stream);
 void set_bounds(int32_t* dst, int32_t rows, void* stream);
 
 // ---- STRATA_MMQ_DIRECT: the prompt MMQ reads resident experts in place (docs/DETAILS.md, "STRATA_MMQ_DIRECT") ----
-/// This build has the pointer-table MMQ: gfx906 Q4, or CUDA with STRATA_MMQ_TAB and a matching scheduler.
+/// Pointer-table MMQ: gfx906 Q4 plus its opt-in UD subset, or CUDA STRATA_MMQ_TAB.
 bool tab_built();
 /// `tab_built`, `fits`, rows a multiple of 128 (no fallback tiles) and a pointer-table instance for the type (the
-/// nine native types on CUDA; Q4_0 and Q4_1 on gfx906 with its non-stream-k wave64 tiles).
+/// nine CUDA native types; gfx906 Q4 and opt-in IQ3_XXS/IQ4_NL/Q5_0 non-stream-k wave64 tiles).
 bool tab_fits(int ggml_type, int64_t w_rows);
 /// The bytes past a [rows, cols] matrix that its last row's final K tile reads (the largest over-read of any
 /// config on any visible GPU): 72 for IQ4_NL and 136 for Q8_0 at 640 columns, 0 for IQ3_S at 2560 (sm_86).  0 without MMQ.
@@ -174,6 +174,12 @@ void prep_group(const GuardTab& g, size_t guard_bytes, void* tail_gu, void* tail
 /// for every expert, whether copied here or already gathered. No read or write past a cache slot.
 void q4_down_shadows(const WeightTab& down, unsigned mask, int n, int ns, void* compact, size_t matrix,
                      WeightTab& last, void* stream);
+/// STRATA_MMQ_DIRECT_UD=1 and the opt-in gfx906 UD direct build; read once per process.
+bool ud_direct_requested();
+/// UD IQ4_NL/Q5_0 down: final128 rows plus 96 zero bytes per direct expert, in
+/// pre-existing compact group scratch. last128 points to the stripe, not the final I tile.
+void ud_down_shadows(const WeightTab& down, unsigned mask, int n, int ns, void* compact, size_t matrix,
+                     WeightTab& last128, void* stream);
 #endif
 
 }  // namespace strata::prefill::mmq
