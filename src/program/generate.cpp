@@ -3073,7 +3073,12 @@ int main(int argc, char** argv) {
     const char* const loop_lab = std::getenv("STRATA_LOOP_LAB");
     const bool loop_serving = !o.loop_adapter.empty();
     const char* shadow_mode=std::getenv("STRATA_LOOP_SHADOW_MTP");
-    const bool loop_shadow=loop_serving && shadow_mode && std::strcmp(shadow_mode,"1")==0;
+    const char* credit_setting=std::getenv("STRATA_LOOP_TARGET_CREDITS");
+    const bool target_pw2=loop_serving && credit_setting && std::strcmp(credit_setting,"2")==0;
+    if (loop_serving && credit_setting && !target_pw2 && std::strcmp(credit_setting,"1")) {
+        std::fprintf(stderr,"STRATA_LOOP_TARGET_CREDITS expects 1 (serial) or 2 (transactional W2)\n"); return 2;
+    }
+    const bool loop_shadow=target_pw2 || (loop_serving && shadow_mode && std::strcmp(shadow_mode,"1")==0);
     if (loop_shadow && (o.mtp.empty() || o.spec!=2 || o.mtp_max_t!=2)) {
         std::fprintf(stderr,"Loop shadow requires the serial native W2 MTP path\n"); return 2;
     }
@@ -7370,9 +7375,9 @@ int main(int argc, char** argv) {
             const char* native_env=std::getenv("STRATA_LOOP_NATIVE_VERIFY");
             const bool native_default=native_env && native_env[0]=='1';
             const char* pw_env=std::getenv("STRATA_LOOP_FRONT_CREDIT");
-            const bool pw_lab=pw_env && std::strcmp(pw_env,"1")==0;
+            const bool pw_lab=target_pw2 || (pw_env && std::strcmp(pw_env,"1")==0);
             const char* core_env=std::getenv("STRATA_LOOP_CORE_CREDIT");
-            const bool core_lab=pw_lab && core_env && std::strcmp(core_env,"1")==0;
+            const bool core_lab=target_pw2 || (pw_lab && core_env && std::strcmp(core_env,"1")==0);
             if (core_lab && (loop_plan.owners[1].lo!=10 || loop_plan.owners[1].hi!=23 || loop_plan.n_visits!=6 ||
                              loop_plan.visits[1].owner!=1 || loop_plan.visits[3].owner!=1)) {
                 std::fprintf(stderr,"Loop second speculative visit needs the priced 10/23 core boundary\n"); return 2;
@@ -7740,11 +7745,11 @@ int main(int argc, char** argv) {
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
-                    else if (loop_shadow && (word=="shadow=1" || word=="shadow=3" || word=="shadow=4")) shadow_outputs=v[0]-'0';
-                    else if (pw_lab && word=="pw2=1") pw=true;
-                    else if (core_lab && word=="pw2=2") pw=extend=true;
-                    else if (pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
-                    else if (pw_lab && (word=="pw_miss=0" || word=="pw_miss=1")) force_miss=v[0]-'0';
+                    else if (!target_pw2 && loop_shadow && (word=="shadow=1" || word=="shadow=3" || word=="shadow=4")) shadow_outputs=v[0]-'0';
+                    else if (!target_pw2 && pw_lab && word=="pw2=1") pw=true;
+                    else if (!target_pw2 && core_lab && word=="pw2=2") pw=extend=true;
+                    else if (!target_pw2 && pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
+                    else if (!target_pw2 && pw_lab && (word=="pw_miss=0" || word=="pw_miss=1")) force_miss=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7755,6 +7760,9 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                     continue;
                 }
+                // A probability-threshold request uses the original drafter. Lookahead
+                // never changes the requested gate, penalty history or output cap.
+                if (target_pw2) pw=extend=verify_native && min_draft_p==0 && cap>=5;
                 std::vector<float> dense;
                 if (bias_text) {
                     if (!strata::core::parse_logit_bias(*bias_text,(int)n_vocab,dense,err)) {
@@ -7866,7 +7874,7 @@ int main(int argc, char** argv) {
                 };
                 std::vector<ShadowRound> tape;
                 if (pw) shadow_outputs=4;
-                if (shadow_outputs && (!verify_native || min_draft_p!=0 || cap>4096 || loop_plan.n_visits!=6))
+                if (shadow_outputs && (!verify_native || min_draft_p!=0 || (!target_pw2 && cap>4096) || loop_plan.n_visits!=6))
                     { err="shadow needs bounded serial six-visit W2 with spec_min_p=0"; return fail("probe configuration"); }
                 const bool record_shadow=shadow_outputs && !pw;
                 if (record_shadow) tape.reserve((size_t)cap);
