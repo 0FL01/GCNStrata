@@ -3154,11 +3154,14 @@ int main(int argc, char** argv) {
         return 2;
     }
     const bool loop_pp_abba = !loop_serving && loop_credits>1 && std::getenv("STRATA_LOOP_PREFILL_ABBA");
+    const char* bulk8_switch=std::getenv("STRATA_LOOP_BULK8_LAB");
+    const bool bulk8=loop_serving && loop_credits==4 && !o.mtp.empty() && o.spec==2 && o.prefill_chunk==8192 &&
+                     bulk8_switch && std::strcmp(bulk8_switch,"1")==0;
     if (loop_lab_on && (o.serve != loop_serving || split_auto || split_same || split_devs.size() >= loop_weights.size() ||
                         remote_caches || o.peer_device >= 0 || o.batch || o.prefill_pipe > 0 ||
                         o.pipeline_windows > 0 || o.vram_elastic || o.kv_grow ||
                         o.prefill_head_alias || o.vision || o.remote_expert_opt ||
-                        o.prefill_auto || o.prefill_chunk < 1 || o.prefill_chunk > (loop_serving && loop_credits==1 ? 2048 : 4096) ||
+                        o.prefill_auto || o.prefill_chunk < 1 || o.prefill_chunk > (bulk8?8192:loop_serving && loop_credits==1 ? 2048 : 4096) ||
                         (!loop_serving && (o.spec>=2 || !o.mtp.empty() || o.tokens.empty() || o.max_new < 1 ||
                                            o.max_new > 64 || o.logits_stride != 1)) ||
                         (loop_serving && ((loop_lab && loop_lab[0]) || !multi_gpu || split_devs.size()!=3 || o.kv!="int8" ||
@@ -7229,6 +7232,27 @@ int main(int argc, char** argv) {
         auto dev = [&](int i) { return i == 0 ? primary_device : stage(i)->dev; };
         std::array<strata::prefill::Prefill,strata::core::LoopPlan::kMaxOwners> pf;
         int64_t gdn_slots = 0, qsa_slots = 0;
+        if (bulk8) {
+            // Count all four L31 message+anchor histories and the persistent pinned
+            // credits before allocating any 8K owner workspace. Same configured
+            // HBM and RAM reserve; never shrink the context or lower a guard to fit.
+            bool fit=true;
+            const uint64_t host_credits=width*2*loop_credits*(size_t)o.prefill_chunk*sizeof(float);
+            if (!strata::core::conversation_memory_admit(strata::core::available_host_bytes(),host_credits,
+                        (uint64_t)o.conversation_cache_min_free_mib<<20)) {
+                std::fprintf(stderr,"Loop 8192 pinned credits exceed the host reservation\n"); return 2;
+            }
+            for (int i=0;i<loop_plan.n_owners;++i) {
+                const strata::core::OnDevice on(dev(i));
+                size_t free=0,all=0;if (cudaMemGetInfo(&free,&all)!=cudaSuccess) return 1;
+                const size_t buffers=strata::prefill::Prefill::bytes_needed_owned(g,ses(i),8192,srcp!=nullptr);
+                const size_t adapter=strata::core::LoopRows::storage_bytes(loop_weights[i],loop_plan.owners[i],8192,loop_credits);
+                const uint64_t guard=uint64_t(i && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib:o.vram_reserve_mib)<<20;
+                bool ok=free>=guard && buffers<=free-guard && adapter<=free-guard-buffers; fit=fit && ok;
+                std::fprintf(stderr,"LOOP_BULK8_ADMIT owner=%d free=%zu prefill=%zu adapter=%zu reserve=%llu fit=%d\n",i,free,buffers,adapter,(unsigned long long)guard,ok);
+            }
+            if (!fit) { std::fprintf(stderr,"Loop 8192 exceeds an owner reservation; no 8K graph or slab launched\n"); return 2; }
+        }
         for (int i = 0; i < loop_plan.n_owners; ++i) {
             auto& p = pf[(size_t)i];
             auto& s = ses(i);
@@ -7280,6 +7304,10 @@ int main(int argc, char** argv) {
         if (bulk_pipeline) {
             if (!share_message) { std::fprintf(stderr,"Loop prefill pipeline needs a cross-owner core message\n"); return 2; }
             const auto began=Clock::now();
+            if (bulk8 && !strata::core::conversation_memory_admit(strata::core::available_host_bytes(),
+                    width*2*loop_credits*(size_t)o.prefill_chunk*sizeof(float),(uint64_t)o.conversation_cache_min_free_mib<<20)) {
+                std::fprintf(stderr,"Loop 8192 pinned credits exceed the host reservation\n"); return 2;
+            }
             if (!alloc_host(credits,2*loop_credits*o.prefill_chunk)) {
                 std::fprintf(stderr,"STRATA_LOOP_LAB: pinned pipeline credits: %s\n",err.c_str());
                 return 1;
@@ -7292,13 +7320,14 @@ int main(int argc, char** argv) {
         float* const hand_rows=bulk_pipeline ? credits.get() : hand.get();
         float* const msg_rows=bulk_pipeline ? credits.get()+width*(size_t)o.prefill_chunk : message.get();
         int run_credits=bulk_pipeline ? loop_credits : 1;
+        int64_t tile_rows=o.prefill_chunk;
         auto read = [&](const int64_t* tk,int64_t n,int64_t pos,const std::atomic<bool>* stop=nullptr) {
             if (!multi_gpu) return pf[0].run(tk,n,pos,err);
-            if (run_credits>1 && n>o.prefill_chunk)
-                return strata::prefill::Prefill::run_loop_pipeline(pf.data(),loop_plan,tk,n,pos,o.prefill_chunk,
+            if (run_credits>1 && n>tile_rows)
+                return strata::prefill::Prefill::run_loop_pipeline(pf.data(),loop_plan,tk,n,pos,tile_rows,
                                                                   run_credits,credits.get(),err,stop);
-            for (int64_t c = 0; c < n; c += o.prefill_chunk) {
-                const int64_t rows = std::min(n-c,o.prefill_chunk);
+            for (int64_t c = 0; c < n; c += tile_rows) {
+                const int64_t rows = std::min(n-c,tile_rows);
                 const float* in = nullptr;
                 for (int vi = 0; vi < loop_plan.n_visits; ++vi) {
                     const auto& v = loop_plan.visits[(size_t)vi];
@@ -7643,6 +7672,7 @@ int main(int argc, char** argv) {
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
                 run_credits=loop_credits;
+                tile_rows=o.prefill_chunk;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
                 for (;;) {
@@ -7668,6 +7698,7 @@ int main(int argc, char** argv) {
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
+                    else if (bulk8 && word=="pp_tile=4096") tile_rows=4096;
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
                 }
@@ -7758,13 +7789,13 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                     return true;
                 };
-                if (run_credits>1 && n-resume>o.prefill_chunk && !input->stop_req.load()) {
+                if (run_credits>1 && n-resume>tile_rows && !input->stop_req.load()) {
                     on_prompt_chunk=finish_prompt_chunk;
                     const bool ok=read(ids.data()+resume,n-resume,resume,&input->stop_req);
                     on_prompt_chunk={};
                     if (!ok) return fail("pipelined prefill/MTP");
                 } else while ((int64_t)live.size()<n && !input->stop_req.load()) {
-                    const int64_t pos = (int64_t)live.size(), rows = std::min(n-pos,o.prefill_chunk);
+                    const int64_t pos = (int64_t)live.size(), rows = std::min(n-pos,tile_rows);
                     if (!read(ids.data()+pos,rows,pos) || !finish_prompt_chunk(final_rows,rows,pos,err))
                         return fail("prefill/MTP");
                 }
@@ -7921,7 +7952,7 @@ int main(int argc, char** argv) {
                 }
                 std::printf("DONE %lld %lld %.1f %.1f %s %lld %lld %lld 0 0 0 0 0.0 %lld 0 chunk=%lld\n",produced,(long long)n,
                             pp_ms,tg_ms,finish,accepted,offered,(long long)resume,(long long)read_n,
-                            (long long)std::min(read_n,o.prefill_chunk));
+                            (long long)std::min(read_n,tile_rows));
                 std::fflush(stdout);
             }
             return 0;

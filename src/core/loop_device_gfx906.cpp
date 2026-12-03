@@ -190,6 +190,13 @@ LoopRows::~LoopRows() {
     }
 }
 
+size_t LoopRows::storage_bytes(const LoopDeviceWeights& w,const LoopOwner& o,int rows,int anchor_slots) {
+    if (o.hi<=LoopPlan::kStart || o.lo>=LoopPlan::kCodaEnd) return 0;
+    const size_t tile=std::min(rows,512);
+    const int saved=(w.workspace()?anchor_slots:0)+(o.extra_gdn+o.extra_qsa!=0);
+    return (size_t(saved)*rows*lk::kWidth+tile*(2*lk::kWidth+lk::kWorkspaceRank+lk::kHC))*sizeof(float);
+}
+
 bool LoopRows::init(const LoopDeviceWeights& w, const LoopOwner& o, int rows, hipStream_t stream, bool batched,
                     std::string& err, int anchor_slots) {
     if (dev_ >= 0 || !stream || rows < 1 || rows > 8192 || anchor_slots < 1 || anchor_slots > LoopPlan::kMaxPrefillCredits) {
@@ -211,7 +218,7 @@ bool LoopRows::init(const LoopDeviceWeights& w, const LoopOwner& o, int rows, hi
     w_ = &w;
     if (o.hi <= LoopPlan::kStart || o.lo >= LoopPlan::kCodaEnd) return true;
     const size_t saved = (size_t(anchor_slots_)+size_t(message))*ck;
-    rc = hipMalloc(reinterpret_cast<void**>(&base_),(saved+2*wide+lo+size_t(tile_)*lk::kHC)*sizeof(float));
+    rc = hipMalloc(reinterpret_cast<void**>(&base_),storage_bytes(w,o,rows,anchor_slots));
     if (rc != hipSuccess) { err = "loop scratch: " + std::string(hipGetErrorString(rc)); return false; }
     anchor_ = anchor_slots_ ? base_ : nullptr;
     prev_ = message ? base_+size_t(anchor_slots_)*ck : nullptr;

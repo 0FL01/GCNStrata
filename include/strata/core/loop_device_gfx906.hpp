@@ -72,6 +72,8 @@ class LoopRows {
     LoopRows(const LoopRows&) = delete;
     LoopRows& operator=(const LoopRows&) = delete;
 
+    static size_t storage_bytes(const LoopDeviceWeights&,const LoopOwner&,int rows,int anchor_slots);
+
     bool init(const LoopDeviceWeights&, const LoopOwner&, int rows, hipStream_t, bool batched, std::string&,
               int anchor_slots = 1);
     void set_decode_project4(bool on) { decode_project4_ = on; }
