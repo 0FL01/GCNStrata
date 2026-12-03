@@ -3074,6 +3074,8 @@ int main(int argc, char** argv) {
     const bool loop_serving = !o.loop_adapter.empty();
     const char* compact_env=std::getenv("STRATA_LOOP_MTP_COMPACT_ROWS");
     const bool compact_rows=loop_serving && compact_env && std::strcmp(compact_env,"1")==0 && (o.spec==3 || o.spec==4);
+    const char* forecast_env=std::getenv("STRATA_LOOP_WIDE_FORECAST");
+    const bool wide_forecast=compact_rows && forecast_env && std::strcmp(forecast_env,"1")==0;
     const bool loop_lab_on = loop_serving || (loop_lab && loop_lab[0]);
     const bool loop_lab_stock = !loop_serving && loop_lab_on && std::strcmp(loop_lab,"stock") == 0;
     bool split_auto = false, split_same = false;
@@ -5647,7 +5649,7 @@ int main(int argc, char** argv) {
         // --pipeline-windows 2: 8 rows (the chain runs on past the window in flight: its drafts, its bonus token and
         // the next window's drafts), and the round/step graphs carry the forcing kernel
         const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : compact_rows ? 2 : o.spec;
-        if (compact_rows) mtp.set_chain_capacity(o.spec-1);
+        if (compact_rows) mtp.set_chain_capacity(wide_forecast?2*o.spec-1:o.spec-1);
         if (o.pipeline_windows >= 2) mtp.set_force_capture(true);
         if (!o.mtp.empty() && !mtp.load(o.mtp, draft_geometry, last_st && !mtp_first ? last_st->ss : ss, mtp_t, err, o.mtp_window)) { std::fprintf(stderr, "strata generate: %s%s\n", err.c_str(), vram_free_note().c_str()); return 1; }
         mtp.set_ple_session(&ss);
@@ -7648,6 +7650,7 @@ int main(int argc, char** argv) {
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
                 int window_limit=M;
+                bool forecast=false;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7674,6 +7677,7 @@ int main(int argc, char** argv) {
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
                     else if (width_sweep && key=="width" && word.size()==7 && v[0]>='1' && v[0]<='0'+M) window_limit=v[0]-'0';
+                    else if (wide_forecast && word=="forecast=1") forecast=true;
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7786,6 +7790,10 @@ int main(int argc, char** argv) {
                 long long produced = 0;
                 long long offered=0, accepted=0, rewound=0;
                 double draft_ms=0, target_ms=0, rewind_ms=0;
+                struct Forecast { int64_t pos=0; int width=0,keep=0,count=0,matched=-1,ancestry=0,next=0; std::array<int32_t,4> proposed{}; double visits[3]{}; };
+                std::vector<Forecast> forecast_tape;
+                if (forecast && (!verify_native || window_limit<2 || window_limit>4 || min_draft_p!=0 || cap>4096)) return fail("invalid wide forecast lab shape");
+                if (forecast) forecast_tape.reserve((size_t)cap);
                 double verify_ms[2]={}, commit_ms=0;
                 int verify_n[2]={}, partial_commits=0;
                 std::array<int,8> offered_rank{},kept_rank{};
@@ -7814,6 +7822,7 @@ int main(int argc, char** argv) {
                 while (produced<cap && std::strcmp(finish,"length")==0 && !input->stop_req.load()) {
                     strata::core::progress_beat();
                     const int64_t pos=(int64_t)live.size();
+                    Forecast price; price.pos=pos;
                     int ndraft=0;
                     if (use_mtp) {
                         const auto t=Clock::now();
@@ -7822,10 +7831,13 @@ int main(int argc, char** argv) {
                             const int h=(int)std::min<int64_t>(sample.penalty_last_n,pos);
                             draft_feed.assign(live.end()-h,live.end());
                             mtp.set_draft_history(draft_feed.data(),h,next);
-                            mtp.set_max_drafts(wanted);
+                            const bool ahead=forecast && cap-produced>=2*window_limit && pos+2*window_limit<=o.max_context;
+                            const int draw=ahead?2*window_limit-1:wanted;
+                            mtp.set_max_drafts(draw);
                             if (!mtp.draft_first(1,tail->ss.R,next,pos-1,proposals.data(),err,nullptr,
                                                  min_draft_p,&ndraft)) return fail("MTP draft");
-                            if (ndraft<0 || ndraft>wanted) return fail("MTP draft length");
+                            if (ndraft<0 || ndraft>draw || (ahead && ndraft!=draw)) return fail("MTP draft length");
+                            if (ahead) { price.count=window_limit;std::copy_n(proposals.data()+wanted,window_limit,price.proposed.data());ndraft=wanted; }
                         } else if (!mtp.prefill(tail->ss.R,&next,1,pos-1,err)) return fail("MTP committed cell");
                         draft_ms+=elapsed(t);
                     }
@@ -7839,6 +7851,10 @@ int main(int argc, char** argv) {
                     std::array<int64_t,8> tk{};
                     tk[0]=tokens[0]=next;
                     for (int j=0;j<ndraft;++j) tk[j+1]=tokens[j+1]=proposals[j];
+                    if (forecast && !forecast_tape.empty()) {
+                        auto& a=forecast_tape.back();a.next=T;a.ancestry=a.width==window_limit && a.keep==a.width && a.pos+a.width==pos;
+                        if (a.count==T && a.ancestry) {a.matched=0;while(a.matched<T && a.proposed[a.matched]==tokens[a.matched]) ++a.matched;}
+                    }
                     if (verify_native) {
                         if (!upload_history(T,tokens.data(),sample.penalty_last_n)) return fail("verify penalty upload");
                         native.back()->set_history(sample.penalty_last_n ? static_cast<int32_t*>(hist.get()) : nullptr,
@@ -7860,7 +7876,7 @@ int main(int argc, char** argv) {
                                 (void)ver.release_gpu_waits(5000);
                                 return fail("native verify");
                             }
-                            visit_ms[vi]+=elapsed(tv);
+                            const double ms=elapsed(tv);visit_ms[vi]+=ms;if (forecast && vi<3) price.visits[vi]=ms;
                         }
                         verify_ms[T>1]+=elapsed(t);
                         ++verify_n[T>1];
@@ -7881,6 +7897,7 @@ int main(int argc, char** argv) {
                     }
                     if (!keep && std::strcmp(finish,"nonfinite")==0) break;
                     accepted+=commit-1;
+                    if (forecast) {price.width=T;price.keep=commit;forecast_tape.push_back(price);}
                     if (width_sweep) for (int j=1;j<T;++j) { ++offered_rank[j]; kept_rank[j]+=j<commit; }
                     if (verify_native) {
                         const auto tc=Clock::now();
@@ -7909,6 +7926,7 @@ int main(int argc, char** argv) {
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
                 if (!keep) live.clear();
                 const double tg_ms=elapsed(tg_start);
+                if (forecast) for(const auto& r:forecast_tape) std::fprintf(stderr,"WIDE_FORECAST pos=%lld w=%d keep=%d count=%d next=%d ancestry=%d matched=%d visits=%.3f,%.3f,%.3f\n",(long long)r.pos,r.width,r.keep,r.count,r.next,r.ancestry,r.matched,r.visits[0],r.visits[1],r.visits[2]);
                 if (width_sweep) {
                     std::fprintf(stderr,"LOOP_WIDTH W=%d",window_limit);
                     for (int j=1;j<window_limit;++j) std::fprintf(stderr," rank%d=%d/%d",j,kept_rank[j],offered_rank[j]);
