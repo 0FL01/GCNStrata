@@ -7412,6 +7412,14 @@ int main(int argc, char** argv) {
             std::vector<std::unique_ptr<strata::core::Verifier>> native;
             const char* wave_env=std::getenv("STRATA_LOOP_KNOWN_WAVE");
             const bool wave_lab=wave_env && std::strcmp(wave_env,"1")==0;
+            int append_max=0;
+            if (const char* value=std::getenv("STRATA_LOOP_KNOWN_APPEND_MAX")) {
+                char* end=nullptr; long limit=std::strtol(value,&end,10);
+                if (!wave_lab || end==value || *end || limit<0 || limit>512) {
+                    std::fprintf(stderr,"Loop append selection needs known-wave and a row limit in 0..512\n"); return 2;
+                }
+                append_max=(int)limit;
+            }
             const char* stage_pin=std::getenv("STRATA_STAGE_PIN");
             if (wave_lab && ((stage_pin && std::atoi(stage_pin)!=0) || !native_default || !use_mtp || rows_cap!=2 || !share_message ||
                              loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || tail->head.split().n!=0)) {
@@ -7655,7 +7663,7 @@ int main(int argc, char** argv) {
                 bool grouped=grouped_default;
                 bool verify_native=native_default;
                 bool cpu_view=view_default;
-                int wave_k=0;
+                int wave_k=-1;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7681,7 +7689,7 @@ int main(int argc, char** argv) {
                     else if (grouped_ab && key=="short_grouped") grouped=std::atoi(v)!=0;
                     else if (native_ab && key=="native_verify") verify_native=std::atoi(v)!=0;
                     else if (native_ab && key=="cpu_role_view") cpu_view=std::atoi(v)!=0;
-                    else if (wave_lab && key=="wave_k" && word.size()==8 && v[0]>='1' && v[0]<='4') wave_k=v[0]-'0';
+                    else if (wave_lab && key=="wave_k" && word.size()==8 && v[0]>='0' && v[0]<='4') wave_k=v[0]-'0';
                     else if (prefill_ab && key=="pp_credits") run_credits=std::clamp(std::atoi(v),1,loop_credits);
                     else if (key == "logit_bias") bias_text = std::string(word.substr(eq+1));
                     else if (key == "ckpt" && std::atoi(v)==0) keep = false;
@@ -7773,6 +7781,7 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                     return true;
                 };
+                if (wave_k<0) wave_k=resume>0 && n-resume<=append_max ? 3 : 0;
                 if (verify_native && wave_k && n>resume && n-resume<=512 && !input->stop_req.load()) {
                     // Known tokens ONLY. No speculative state or output is published. One graph per
                     // visit, fixed mapped edges, no verifier/weight clones. The DAG fences even the

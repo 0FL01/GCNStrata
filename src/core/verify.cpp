@@ -509,7 +509,10 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
     const Clock::time_point t0 = Clock::now();
     for (cudaStream_t s : {cs_, copy_}) {
         if (s == nullptr) continue;
-        while (cudaStreamQuery(s) == cudaErrorNotReady) {
+        for (;;) {
+            const auto state=cudaStreamQuery(s);
+            if (state==cudaSuccess) break;
+            if (state!=cudaErrorNotReady) return false;
             if (hs_triggered_ < hs_launched_) {   // STRATA_GFX906_HEAD_SPLIT: a released window's head still needs its slots
                 std::string e2;
                 (void) hs_poll(e2);
