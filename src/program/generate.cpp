@@ -7380,6 +7380,8 @@ int main(int argc, char** argv) {
             const bool core_lab=target_pw2 || (pw_lab && core_env && std::strcmp(core_env,"1")==0);
             const char* third_env=std::getenv("STRATA_LOOP_MESSAGE_CREDIT");
             const bool third_lab=core_lab && third_env && std::strcmp(third_env,"1")==0;
+            const char* carry_env=std::getenv("STRATA_LOOP_CARRY_PROPOSAL");
+            const bool carry_default=target_pw2 && carry_env && std::strcmp(carry_env,"1")==0;
             if (third_lab && (loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || !share_message ||
                 message_owner!=2 || loop_plan.visits[2].owner!=2 || loop_plan.visits[4].owner!=2 ||
                 !loop_plan.steps[loop_plan.visits[2].end-1].save_message_after)) {
@@ -7779,6 +7781,8 @@ int main(int argc, char** argv) {
                 int shadow_outputs=0;
                 bool pw=false,extend=false; int stop_on_child=0,force_miss=-1;
                 bool extend_message=false;
+                bool carry=false;
+                bool carry_bad=false;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7807,6 +7811,8 @@ int main(int argc, char** argv) {
                     else if (!target_pw2 && loop_shadow && (word=="shadow=1" || word=="shadow=3" || word=="shadow=4")) shadow_outputs=v[0]-'0';
                     else if (!target_pw2 && pw_lab && word=="pw2=1") pw=true;
                     else if (!target_pw2 && core_lab && word=="pw2=2") pw=extend=true;
+                    else if (!target_pw2 && core_lab && word=="carry=1") carry=true;
+                    else if (!target_pw2 && core_lab && word=="carry_bad=1") carry_bad=true;
                     else if (!target_pw2 && third_lab && word=="pw2=3") pw=extend=extend_message=true;
                     else if (!target_pw2 && third_lab && word=="pw_test_stop=3") stop_on_child=3;
                     else if (!target_pw2 && pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
@@ -7826,6 +7832,7 @@ int main(int argc, char** argv) {
                 if (target_pw2) {
                     pw=extend=verify_native && min_draft_p==0 && cap>=5;
                     extend_message=pw && third_lab;
+                    carry=pw && carry_default;
                 }
                 std::vector<float> dense;
                 if (bias_text) {
@@ -7938,10 +7945,10 @@ int main(int argc, char** argv) {
                     double start=0,ready_a=0,ready_b=0,verdict=0,visit[6]{};
                 };
                 std::vector<ShadowRound> tape;
-                if (pw) shadow_outputs=4;
+                if (pw || carry) shadow_outputs=4;
                 if (shadow_outputs && (!verify_native || min_draft_p!=0 || (!target_pw2 && cap>4096) || loop_plan.n_visits!=6))
                     { err="shadow needs bounded serial six-visit W2 with spec_min_p=0"; return fail("probe configuration"); }
-                const bool record_shadow=shadow_outputs && !pw;
+                const bool record_shadow=shadow_outputs && !pw && !carry;
                 if (record_shadow) tape.reserve((size_t)cap);
                 double draft_ms=0, target_ms=0, rewind_ms=0;
                 double verify_ms[2]={}, commit_ms=0;
@@ -7990,6 +7997,7 @@ int main(int argc, char** argv) {
                 int core_launches=0,core_promotions=0;
                 int message_launches=0,message_promotions=0;
                 auto branch_ver=[&](int vi)->strata::core::Verifier& { return *(vi==0?child:vi==1?core_child:message_child); };
+                int carried=0,survived=0,carry_rejected=0,first_carry_after=-1,last_pair=0;
                 double child_wall=0,uncovered_drain=0;
                 while (produced<cap && std::strcmp(finish,"length")==0 && !input->stop_req.load()) {
                     strata::core::progress_beat();
@@ -7997,13 +8005,23 @@ int main(int argc, char** argv) {
                     ShadowRound sr{};
                     double early_target_ms=0;
                     bool paired=false,hit=false;
+                    bool carried_row=false,logical_pair=false;
                     int skip=0;
                     if (shadow_outputs) { sr.start=elapsed(tg_start); sr.pos=pos; }
                     int ndraft=0;
                     if (use_mtp) {
                         const auto t=Clock::now();
                         const int wanted=min_draft_p>=1 ? 0 : (int)std::min<long long>(M-1,cap-produced-1);
-                        if (wanted>0) {
+                        if (wanted==1 && carry && force_miss<0 && credit.pos==pos && credit.rows[0]==next) {
+                            // A kept both rows, and its real next pick confirmed this anchor. Adopt
+                            // B1 as a *proposal*, not as a target verdict or an assertion that it
+                            // equals a fresh MTP draw. The canonical draft cell still needs the real
+                            // final residual. Full-depth target sampling and rejection below are unchanged.
+                            if (!mtp.prefill(tail->ss.R,&next,1,pos-1,err)) return fail("carried MTP cell");
+                            proposals[0]=credit.rows[1]; ndraft=1; carried_row=true; ++carried;
+                            if (first_carry_after<0) first_carry_after=(int)produced;
+                            last_pair+=cap-produced==2;
+                        } else if (wanted>0) {
                             const int h=(int)std::min<int64_t>(sample.penalty_last_n,pos);
                             draft_feed.assign(live.end()-h,live.end());
                             mtp.set_draft_history(draft_feed.data(),h,next);
@@ -8042,7 +8060,7 @@ int main(int argc, char** argv) {
                                 if (rc!=1) return fail("shadow chain drain");
                                 mtp.set_source_R(nullptr);
                                 const auto* tok=mtp.chain_tok(); proposals[0]=tok[0]; ndraft=1;
-                                if (count==3) { sr.b0=tok[1]; sr.b1=tok[2]; sr.predicted=2; }
+                                if (count==3) { sr.b0=tok[1]; sr.b1=carry && carry_bad ? 17 : tok[2]; sr.predicted=2; }
                             } else if (!mtp.draft_first(1,tail->ss.R,next,pos-1,proposals.data(),err,nullptr,
                                                  min_draft_p,&ndraft)) return fail("MTP draft");
                             if (ndraft<0 || ndraft>wanted) return fail("MTP draft length");
@@ -8069,7 +8087,7 @@ int main(int argc, char** argv) {
                     tk[0]=tokens[0]=next;
                     for (int j=0;j<ndraft;++j) tk[j+1]=tokens[j+1]=proposals[j];
                     if (credit.pos>=0) {
-                        hit=pos==credit.pos && T==2 && tokens[0]==credit.rows[0] && tokens[1]==credit.rows[1] && force_miss!=1;
+                        hit=pw && pos==credit.pos && T==2 && tokens[0]==credit.rows[0] && tokens[1]==credit.rows[1] && force_miss!=1;
                         if (hit) {
                             // Child completion was observed before the parent verdict. Only now
                             // may its immutable output become visit 1's captured mapped input.
@@ -8078,14 +8096,18 @@ int main(int argc, char** argv) {
                             // and imported message. Owner2 already has B's local copy for visit 4.
                             std::memcpy(skip==3?native_msg.get():native_hand.get(),skip==1?child_hand.get():skip==2?core_hand.get():message_hand.get(),2*width*sizeof(float));
                             ++promoted; core_promotions+=skip>=2; message_promotions+=skip==3;
-                        } else ++wrong_input;
+                        } else if (pw) ++wrong_input;
                         credit.pos=-1;
                     }
                     if (verify_native) {
                         if (!upload_history(T,tokens.data(),sample.penalty_last_n)) return fail("verify penalty upload");
                         native.back()->set_history(sample.penalty_last_n ? static_cast<int32_t*>(hist.get()) : nullptr,
                                                    sample.penalty_last_n);
-                        const bool admit=pw && sr.early_front && sr.predicted==2 && T==2 && sr.b0>=0 && sr.b0<n_vocab && sr.b1>=0 && sr.b1<n_vocab;
+                        const bool ready=sr.early_front && sr.predicted==2 && T==2 && sr.b0>=0 && sr.b0<n_vocab && sr.b1>=0 && sr.b1<n_vocab;
+                        const bool admit=pw && ready;
+                        // Synchronous same-proposal control: store IDs only. Never skip a target visit.
+                        logical_pair=carry && !pw && ready;
+                        if (logical_pair) { credit.rows={sr.b0,sr.b1}; credit.depth=0; }
                         bool active=false; auto child_start=Clock::now();
                         auto bind_child=[&](strata::core::Verifier& v,int owner) {
                             auto* st=stage(owner);auto& cache=st?st->cache:xcache;
@@ -8185,6 +8207,9 @@ int main(int argc, char** argv) {
                     }
                     if (!keep && std::strcmp(finish,"nonfinite")==0) break;
                     accepted+=commit-1;
+                    survived+=carried_row && commit==2;
+                    carry_rejected+=carried_row && commit==1 && picked[0]!=tokens[1] &&
+                        std::find(o.eos_ids.begin(),o.eos_ids.end(),picked[0])==o.eos_ids.end();
                     if (record_shadow) { sr.keep=commit; sr.verdict=elapsed(tg_start); tape.push_back(sr); }
                     if (verify_native) {
                         const auto tc=Clock::now();
@@ -8211,7 +8236,7 @@ int main(int argc, char** argv) {
                     if (input->stop_req.load()) break;
                     for (int j=0;j<commit;++j) emit(picked[j]);
                     next=picked[commit-1];
-                    if (paired) {
+                    if (paired || logical_pair) {
                         if (produced>=cap || std::strcmp(finish,"length")) ++terminal;
                         else if (commit!=2 || next!=credit.rows[0] || force_miss==0) ++wrong_parent;
                         else credit.pos=pos+2;
@@ -8221,6 +8246,8 @@ int main(int argc, char** argv) {
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
                 if (!keep) { live.clear(); live_ancestor=0; }
                 const double tg_ms=elapsed(tg_start);
+                if (carry) std::fprintf(stderr,"LOOP_CARRY adopted=%d verified_second=%d computed_child=%d rejected_non_eos=%d first_after=%d last_pair=%d\n",
+                                        carried,survived,(int)pw,carry_rejected,first_carry_after,last_pair);
                 if (extend) std::fprintf(stderr,"LOOP_CORE launched=%d promoted=%d\n",core_launches,core_promotions);
                 if (extend_message) std::fprintf(stderr,"LOOP_MESSAGE launched=%d promoted=%d\n",message_launches,message_promotions);
                 if (pw) std::fprintf(stderr,"LOOP_FRONT launched=%d promoted=%d wrong_parent=%d wrong_input=%d terminal=%d child_wall_ms=%.3f uncovered_drain_ms=%.3f child_cpu_ms=%.3f child_jobs=%lld\n",
