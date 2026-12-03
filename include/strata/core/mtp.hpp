@@ -53,7 +53,10 @@ public:
     void set_route_resident(const int32_t* res_row, float margin, int lo, int hi) {
         rr_res_ = res_row; rr_margin_ = margin; rr_lo_ = lo; rr_hi_ = hi;
     }
-    /// At most this many drafts per round (below max_t - 1): a window longer than the MTP's comes from elsewhere.
+    /// Optional before load: grow the one-row chain tape, not the catch-up workspace. In this
+    /// mode draft()/draft_first() callers supply capacity for at least minimum_outputs IDs/probs.
+    void set_chain_capacity(int minimum_outputs) { chain_min_outputs_=minimum_outputs; }
+    /// At most this many drafts per round, bounded by the allocated output tape.
     void set_max_drafts(int k) { max_drafts_ = k; }
     /// --mtp-hnorm stream (opt-in; before the first draft or prefill): pre_fc_norm_hidden normalizes each
     /// hyper-connection stream on its own, as llama.cpp's qwen4exp MTP graph does, instead of one RMS over all four.
@@ -134,7 +137,7 @@ public:
     // a window already in flight), each output read once the event after its step has completed.
     /// Before `load`: the round/step graphs get the forcing kernel (a no-op while its token is -1), and the drafter's
     /// stream the highest priority (STRATA_MTP_PRIORITY=0: the default priority).
-    void set_force_capture(bool on) { force_on_ = on; }
+    void set_force_capture(bool on) { force_on_=on; }
     /// The rows the next round reads (null: the bound `window_R`), copied into the bound buffer before the round.
     void set_source_R(const float* rows) { src_R_ = rows; }
     /// Capture the round graphs for T = 1..max_t and every step graph now (a capture syncs the drafter's stream).
@@ -173,6 +176,8 @@ public:
     }
 
 private:
+    // Lengthen the metadata/output tape, NOT the catch-up residuals, experts or LM head.
+    int chain_min_outputs_=0, chain_rows_=0;
     bool audit_head_borrow_memory(const char* phase, std::string& err) const;
     bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err);
     /// The layer's front for T rows at step rows [row0, +T): the embedding, the fc projections, the attention

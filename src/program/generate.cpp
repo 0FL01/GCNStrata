@@ -3072,6 +3072,8 @@ int main(int argc, char** argv) {
     std::vector<int> split_devs;
     const char* const loop_lab = std::getenv("STRATA_LOOP_LAB");
     const bool loop_serving = !o.loop_adapter.empty();
+    const char* compact_env=std::getenv("STRATA_LOOP_MTP_COMPACT_ROWS");
+    const bool compact_rows=loop_serving && compact_env && std::strcmp(compact_env,"1")==0 && (o.spec==3 || o.spec==4);
     const bool loop_lab_on = loop_serving || (loop_lab && loop_lab[0]);
     const bool loop_lab_stock = !loop_serving && loop_lab_on && std::strcmp(loop_lab,"stock") == 0;
     bool split_auto = false, split_same = false;
@@ -5644,7 +5646,8 @@ int main(int argc, char** argv) {
         const strata::core::OnDevice on_mtp(last_st && !mtp_first ? last_st->dev : -1);
         // --pipeline-windows 2: 8 rows (the chain runs on past the window in flight: its drafts, its bonus token and
         // the next window's drafts), and the round/step graphs carry the forcing kernel
-        const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : o.spec;
+        const int mtp_t = o.pipeline_windows >= 2 ? strata::kernels::kVerifyMaxT : compact_rows ? 2 : o.spec;
+        if (compact_rows) mtp.set_chain_capacity(o.spec-1);
         if (o.pipeline_windows >= 2) mtp.set_force_capture(true);
         if (!o.mtp.empty() && !mtp.load(o.mtp, draft_geometry, last_st && !mtp_first ? last_st->ss : ss, mtp_t, err, o.mtp_window)) { std::fprintf(stderr, "strata generate: %s%s\n", err.c_str(), vram_free_note().c_str()); return 1; }
         mtp.set_ple_session(&ss);
