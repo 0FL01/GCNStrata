@@ -503,6 +503,11 @@ void Verifier::signal_gpu_waits() {
 }
 
 bool Verifier::release_gpu_waits(int timeout_ms) {
+    // service()/done() can get here before control returns to the Loop driver.
+    // Its peers may be waiting for this same host thread. Wake every registered
+    // wait word before any device switch or stream query on this fatal path.
+    if (loop_steps_ && always_publish_)
+        for (auto& slot : g_live) if (auto* v=slot.load()) v->signal_gpu_waits();
     signal_gpu_waits();
     trace_ev("RELEASE", -1, -1, timeout_ms);
     const OnDevice on_device(device_);
