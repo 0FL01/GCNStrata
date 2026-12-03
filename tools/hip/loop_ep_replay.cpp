@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,7 +19,11 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 namespace {
 namespace K = strata::kernels;
@@ -256,11 +261,69 @@ Weights layer_weights(const std::vector<std::unique_ptr<strata::GgufFile>>& shar
     return result;
 }
 
+auto open_shards(char** paths) {
+    std::vector<std::unique_ptr<strata::GgufFile>> shards;
+    for (int i = 0; i < 3; ++i) shards.push_back(std::make_unique<strata::GgufFile>(paths[i]));
+    return shards;
+}
+
+void model_preflight(const Tape& tape, char** paths) {
+    const auto shards = open_shards(paths);
+    unsigned probe = 0;
+    for (int layer = 0; layer < Cuts[4]; ++layer) {
+        const auto weights = layer_weights(shards, layer);
+        require(weights.cpu.bytes == static_cast<size_t>(tape.begin()->second.at({layer, 0, 0}).bytes),
+                "tape versus GGUF weight bytes");
+        // Fault in each tensor's first and last byte through the actual role-view mmap, as the run's UID.
+        const auto first = weights.view(0), last = weights.view(Experts - 1);
+        probe += first.gate[0] + first.up[0] + first.down[0];
+        probe += last.gate[weights.cpu.up_off - 1] + last.up[weights.cpu.down_off - weights.cpu.up_off - 1] +
+                 last.down[weights.cpu.bytes - weights.cpu.down_off - 1];
+    }
+    std::printf("MODEL_PREFLIGHT uid=%u mapped_roles=%d edge_byte_sum=%u\n",
+                static_cast<unsigned>(geteuid()), Cuts[4] * 3, probe);
+}
+
 struct Plan {
     unsigned long long ptr[Cap];
     int32_t start[Cap + 1], dst[Cap], tok[Cap], original[Cap];
     int32_t groups = 0, entries = 0;
 };
+
+constexpr std::array HostBuffers{sizeof(Plan), sizeof(Plan), MaxWidth * RowBytes,
+                                 Cap * RowBytes, Cap * RowBytes, 2 * Cap * sizeof(int32_t)};
+
+size_t page_size() {
+    const long page = sysconf(_SC_PAGESIZE);
+    require(page > 0, "could not determine host page size");
+    return static_cast<size_t>(page);
+}
+
+size_t page_round(size_t bytes, size_t page) { return ((bytes + page - 1) / page) * page; }
+
+size_t host_lock_budget(size_t page) {
+    size_t bytes = 0;
+    // Include the worst possible leading page offset for each HIP allocation.
+    for (size_t size : HostBuffers) bytes += page_round(size + page - 1, page);
+    require(bytes < (1u << 20), "mapped host buffers must fit below 1 MiB");
+    return bytes;
+}
+
+void memlock_preflight() {
+    const size_t bytes = host_lock_budget(page_size());
+    rlimit limit{};
+    if (getrlimit(RLIMIT_MEMLOCK, &limit) != 0)
+        throw std::system_error(errno, std::generic_category(), "getrlimit(RLIMIT_MEMLOCK)");
+    std::printf("MEMLOCK_PREFLIGHT uid=%u soft_bytes=%llu hard_bytes=%llu budget_bytes=%zu\n",
+                static_cast<unsigned>(geteuid()), static_cast<unsigned long long>(limit.rlim_cur),
+                static_cast<unsigned long long>(limit.rlim_max), bytes);
+    require(limit.rlim_cur == RLIM_INFINITY || limit.rlim_cur >= bytes, "RLIMIT_MEMLOCK below mapped host buffer budget");
+    void* memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED) throw std::system_error(errno, std::generic_category(), "mmap memlock preflight");
+    const int lock_error = mlock(memory, bytes) != 0 ? errno : 0;
+    if (munmap(memory, bytes) != 0) throw std::system_error(errno, std::generic_category(), "munmap memlock preflight");
+    if (lock_error) throw std::system_error(lock_error, std::generic_category(), "mlock preflight (#267)");
+}
 
 Plan plan(const Case& c, const std::array<bool, Cap>& use, const std::array<const uint8_t*, Experts>& weights,
           bool compact) {
@@ -329,11 +392,26 @@ private:
 
 class Host {
 public:
-    ~Host() { for (void* p : allocations) (void)hipHostFree(p); }
+    ~Host() {
+        // Device destructors have drained their streams. hipHostFree unmaps the pages and drops the OS locks.
+        for (size_t i = 0; i < used; ++i) (void)hipHostFree(allocations[i]);
+    }
     template <class T> T* alloc(size_t bytes) {
+        require(used < HostBuffers.size() && bytes == HostBuffers[used], "unbudgeted mapped host allocation");
         void* p = nullptr;
-        HIP(hipHostMalloc(&p, bytes, hipHostMallocMapped | hipHostMallocPortable));
-        allocations.push_back(p);
+        constexpr unsigned Flags = hipHostMallocMapped | hipHostMallocPortable | hipHostMallocCoherent;
+        HIP(hipHostMalloc(&p, bytes, Flags));
+        const auto address = reinterpret_cast<uintptr_t>(p);
+        const size_t offset = address % page;
+        const size_t span = page_round(bytes + offset, page);
+        // HIP maps user pages but does not stop reclaim or compaction from moving them (#267).
+        if (mlock(reinterpret_cast<void*>(address - offset), span) != 0) {
+            const int why = errno;
+            (void)hipHostFree(p);
+            throw std::system_error(why, std::generic_category(), "mlock GPU-mapped host allocation (#267)");
+        }
+        allocations[used++] = p;
+        locked += span;
         return static_cast<T*>(p);
     }
     template <class T> static T* alias(const Device& device, T* p) {
@@ -343,8 +421,12 @@ public:
         return static_cast<T*>(d);
     }
 
+    size_t locked_bytes() const { return locked; }
+
 private:
-    std::vector<void*> allocations;
+    const size_t page = page_size();
+    std::array<void*, HostBuffers.size()> allocations{};
+    size_t used = 0, locked = 0;
 };
 
 struct GpuWork {
@@ -370,23 +452,40 @@ struct GpuWork {
 };
 
 bool probe_p2p(GpuWork& owner, GpuWork& helper) {
+    const std::array directions{std::pair{&owner, &helper}, std::pair{&helper, &owner}};
     bool available = true;
-    for (const auto& [to, from] : {std::pair{&owner, &helper}, std::pair{&helper, &owner}}) {
+    for (const auto& [to, from] : directions) {
         int access = 0;
         HIP(hipDeviceCanAccessPeer(&access, to->d.ordinal, from->d.ordinal));
         std::printf("P2P_CAP from=%d to=%d access=%d\n", from->d.ordinal, to->d.ordinal, access);
         available &= access != 0;
     }
     if (!available) return false;
-    for (const auto& [to, from] : {std::pair{&owner, &helper}, std::pair{&helper, &owner}}) {
+    std::array<bool, directions.size()> enabled_here{};
+    auto disable = [&] {
+        for (size_t i = 0; i < directions.size(); ++i) {
+            if (!enabled_here[i]) continue;
+            const auto [to, from] = directions[i];
+            to->d.use();
+            HIP(hipDeviceDisablePeerAccess(from->d.ordinal));
+        }
+        return false;
+    };
+    // The helper stream initiates both copies. Enable both directions before either sentinel so
+    // a copy cannot silently take the staging path while access has only been set up on the owner.
+    for (size_t i = 0; i < directions.size(); ++i) {
+        const auto [to, from] = directions[i];
         to->d.use();
         const auto status = hipDeviceEnablePeerAccess(from->d.ordinal, 0);
         if (status != hipSuccess && status != hipErrorPeerAccessAlreadyEnabled) {
             std::printf("P2P_DISABLE enable=%s\n", hipGetErrorString(status));
             (void)hipGetLastError();
-            return false;
+            return disable();
         }
         (void)hipGetLastError();
+        enabled_here[i] = status == hipSuccess;
+    }
+    for (const auto& [to, from] : directions) {
         std::array<int, H> sentinel{}, back{};
         for (int i = 0; i < H; ++i) sentinel[i] = i * 8191 + 1;
         from->d.use();
@@ -399,14 +498,14 @@ bool probe_p2p(GpuWork& owner, GpuWork& helper) {
         if (sent != hipSuccess) {
             std::printf("P2P_DISABLE copy=%s\n", hipGetErrorString(sent));
             (void)hipGetLastError();
-            return false;
+            return disable();
         }
         helper.d.wait();
         to->d.use();
         HIP(hipMemcpy(back.data(), to->x, RowBytes, hipMemcpyDeviceToHost));
         if (back != sentinel) {
             std::printf("P2P_DISABLE sentinel_mismatch from=%d to=%d\n", from->d.ordinal, to->d.ordinal);
-            return false;
+            return disable();
         }
     }
     return true;
@@ -664,13 +763,23 @@ void bench_layer(Replay& replay, const Tape& tape, const Ranking& rank, const Ca
 int main(int argc, char** argv) {
     try {
         setvbuf(stdout, nullptr, _IOLBF, 0);
-        require(argc == 4 || argc >= 11, "usage: loop_ep_replay routes.bin profile.bin --census | "
+        if (argc == 2 && std::string(argv[1]) == "--memlock-check") {
+            memlock_preflight();
+            return 0;
+        }
+        require(argc == 4 || argc == 7 || argc >= 11, "usage: loop_ep_replay --memlock-check | "
+                "routes.bin profile.bin --census | routes.bin profile.bin --model-check shard1 shard2 shard3 | "
                 "routes.bin profile.bin owner helper repeats workers shard1 shard2 shard3 layer [layer ...]");
         const auto profile = read_profile(argv[2]);
         const auto tape = read_tape(argv[1], profile.resident);
         if (argc == 4) {
             require(std::string(argv[3]) == "--census", "expected --census");
             for (int owner = 0; owner < 4; ++owner) census(tape, train(tape, owner, profile), owner);
+            return 0;
+        }
+        if (argc == 7) {
+            require(std::string(argv[3]) == "--model-check", "expected --model-check");
+            model_preflight(tape, argv + 4);
             return 0;
         }
         const int owner = std::stoi(argv[3]), helper = std::stoi(argv[4]);
@@ -685,15 +794,17 @@ int main(int argc, char** argv) {
         }
         const auto rank = train(tape, owner, profile);
         census(tape, rank, owner);
-        std::vector<std::unique_ptr<strata::GgufFile>> shards;
-        for (int i = 7; i <= 9; ++i) shards.push_back(std::make_unique<strata::GgufFile>(argv[i]));
+        const auto shards = open_shards(argv + 7);
         std::map<int, Weights> model;
         size_t max_blob = 0;
         for (int l = Cuts[owner]; l < Cuts[owner + 1]; ++l) {
             model.emplace(l, layer_weights(shards, l));
             max_blob = std::max(max_blob, model.at(l).cpu.bytes);
         }
+        memlock_preflight();
         Replay replay(owner, helper, workers);
+        std::printf("MEMLOCK_ACTUAL uid=%u locked_bytes=%zu coherent=1\n",
+                    static_cast<unsigned>(geteuid()), replay.host.locked_bytes());
         const auto affinity = CPU::pin_current_thread(CPU::planned_host_core());
         const bool p2p = probe_p2p(replay.local, replay.remote);
         std::printf("CONFIG owner=%d helper=%d p2p=%d repeats=%d workers=%d host_pin=%d rounds=%zu\n", owner, helper,
