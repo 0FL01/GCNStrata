@@ -7960,11 +7960,12 @@ int main(int argc, char** argv) {
                 double draft_ms=0, target_ms=0, rewind_ms=0;
                 double verify_ms[2]={}, commit_ms=0;
                 int verify_n[2]={}, partial_commits=0;
-                auto pool_prices=[&]() -> std::array<double,6> {
+                auto pool_prices=[&]() -> std::array<double,9> {
                     if (!loop_drive) return {};
                     const auto& d=loop_drive->d;
                     return {d.ms_jobs,d.ms_run,(double)d.multi_misses,(double)d.cpu_view_jobs[0],
-                            (double)d.cpu_view_jobs[1],(double)src.file_blob_bytes()};
+                            (double)d.cpu_view_jobs[1],(double)d.cpu_view_jobs[2],(double)d.cpu_view_jobs[3],
+                            (double)d.cpu_view_jobs[4],(double)src.file_blob_bytes()};
                 };
                 const auto pool_before=pool_prices();
                 if (loop_drive) loop_drive->d.q4_cpu_view=verify_native && cpu_view && view_source;
@@ -8292,8 +8293,8 @@ int main(int argc, char** argv) {
                     if (native_ab || view_default) {
                         auto delta=pool_prices();
                         for (size_t j=0;j<delta.size();++j) delta[j]-=pool_before[j];
-                        std::fprintf(stderr,"STRATA_LOOP_CPU_VIEW on=%d jobs_ms=%.2f run_ms=%.2f distinct=%.0f q40=%.0f q41=%.0f staged_bytes=%.0f\n",
-                                     loop_drive->d.q4_cpu_view,delta[0],delta[1],delta[2],delta[3],delta[4],delta[5]);
+                        std::fprintf(stderr,"STRATA_LOOP_CPU_VIEW on=%d jobs_ms=%.2f run_ms=%.2f distinct=%.0f q40=%.0f q41=%.0f iq4nl=%.0f q50=%.0f q20=%.0f staged_bytes=%.0f\n",
+                                     loop_drive->d.q4_cpu_view,delta[0],delta[1],delta[2],delta[3],delta[4],delta[5],delta[6],delta[7],delta[8]);
                     }
                     std::fprintf(stderr,"STRATA_LOOP_VERIFY w1=%d w1_ms=%.2f wide=%d wide_ms=%.2f partial=%d commit_ms=%.2f visits_ms=",
                                  verify_n[0],verify_ms[0],verify_n[1],verify_ms[1],partial_commits,commit_ms);

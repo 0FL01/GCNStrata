@@ -721,8 +721,8 @@ void ExpertPool::drain(int id, ExpertScratch& scratch, uint32_t epoch) {
                     float* up[MAXT];
                     for (int t = 0; t < mjobs_[e].nt; ++t) { gp[t] = gbuf[t]; up[t] = ubuf[t]; }
                     const int nbk = (int) (nfmt_->n_embd / 64);
-                    q2_rows_any(mjobs_[e].blob, nfmt_->gu_row, nbk, mjobs_[e].act, mjobs_[e].nt, gp, r0, r1);
-                    q2_rows_any(mjobs_[e].blob + nfmt_->up_off, nfmt_->gu_row, nbk, mjobs_[e].act, mjobs_[e].nt, up, r0, r1);
+                    q2_rows_any(mjobs_[e].view.gate ? mjobs_[e].view.gate : mjobs_[e].blob, nfmt_->gu_row, nbk, mjobs_[e].act, mjobs_[e].nt, gp, r0, r1);
+                    q2_rows_any(mjobs_[e].view.up ? mjobs_[e].view.up : mjobs_[e].blob + nfmt_->up_off, nfmt_->gu_row, nbk, mjobs_[e].act, mjobs_[e].nt, up, r0, r1);
                     for (int t = 0; t < mjobs_[e].nt; ++t)
                         for (int r = r0; r < r1; ++r)
                             sb.ff[t][r] = (gbuf[t][r] / (1.f + std::exp(-gbuf[t][r]))) * ubuf[t][r];
@@ -730,20 +730,20 @@ void ExpertPool::drain(int id, ExpertScratch& scratch, uint32_t epoch) {
                     float* ff[MAXT];
                     for (int t = 0; t < mjobs_[e].nt; ++t) ff[t] = sb.ff[t];
                     const auto& job = mjobs_[e];
-                    if (job.view.gate) native_gu_dot(*nfmt_, job.view.gate, job.view.up, job.nact, job.nt, ff, r0, r1, 1.f, 1.f);
-                    else native_gu_rows(*nfmt_, job.blob, job.nact, job.nt, ff, r0, r1);
+                    native_gu_rows(*nfmt_, job.blob, job.nact, job.nt, ff, r0, r1,
+                                   job.view.gate ? &job.view : nullptr);
                 } else if (q2_native_kernels(nfmt_->d_type)) {
                     // Q2_0 down (most IQ layers): the AVX-512 kernel, ggml-cpu has only a scalar one on x86
                     const ActQ* a2[MAXT];
                     for (int t = 0; t < mjobs_[e].nt; ++t) a2[t] = &sb.a2[t];
-                    q2_rows_any(mjobs_[e].blob + nfmt_->down_off, nfmt_->d_row, (int) (nfmt_->n_ff / 64), a2,
+                    q2_rows_any(mjobs_[e].view.down ? mjobs_[e].view.down : mjobs_[e].blob + nfmt_->down_off, nfmt_->d_row, (int) (nfmt_->n_ff / 64), a2,
                                 mjobs_[e].nt, mjobs_[e].out, r0, r1);
                 } else {
                     const void* hq[MAXT];
                     for (int t = 0; t < mjobs_[e].nt; ++t) hq[t] = sb.hq[t];
                     const auto& job = mjobs_[e];
-                    if (job.view.down) native_down_dot(*nfmt_, job.view.down, hq, job.nt, job.out, r0, r1, 1.f);
-                    else native_down_rows(*nfmt_, job.blob, hq, job.nt, job.out, r0, r1);
+                    native_down_rows(*nfmt_, job.blob, hq, job.nt, job.out, r0, r1,
+                                     job.view.down ? &job.view : nullptr);
                 }
                 r += r1 - r0;
             }

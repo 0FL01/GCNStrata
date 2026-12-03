@@ -95,6 +95,10 @@ if(STRATA_Q6K_EXPERTS)
   add_compile_definitions(STRATA_Q6K_EXPERTS=1)
 endif()
 option(STRATA_ORCA_Q4KS_MMQ "Build the GGML Q5_0 MMQ instance for OrcaRouter Q4_K_S" OFF)
+option(STRATA_UD_Q5_MMQ_PROBE "Build the isolated gfx906 Q5_0 numerical screen and microbenchmark" OFF)
+if(STRATA_UD_Q5_MMQ_PROBE AND (NOT STRATA_HIP_GFX906 OR NOT STRATA_ORCA_Q4KS_MMQ))
+  message(FATAL_ERROR "UD Q5 probe requires STRATA_HIP_GFX906=ON and STRATA_ORCA_Q4KS_MMQ=ON")
+endif()
 # CUDA: the pointer-table MMQ behind STRATA_MMQ_DIRECT=1 (the prompt path's MMQ reads resident experts in their cache
 # slots through a Strata-side copy of llama.cpp's MMQ scheduler, src/prefill/moe_mmq_tab.cuh).  Off by default, like
 # the K-quant options above: the engine loads every kernel when it starts (CUDA_MODULE_LOADING=EAGER), and these nine
@@ -2227,6 +2231,19 @@ if(STRATA_NATIVE_EXPERTS AND STRATA_HIP_GFX906)
   endif()
 endif()
 
+# Isolated UD diagnostic, after both backend branches have created their libraries.
+# gfx906 takes STRATA_ENABLE_CUDA through the HIP compatibility layer, not the wave32 HIP branch.
+if(STRATA_UD_Q5_MMQ_PROBE)
+  if(NOT TARGET strata_prefill OR NOT TARGET strata_mmq OR NOT TARGET ggml-base)
+    message(FATAL_ERROR "UD Q5 probe needs the native expert/MMQ libraries")
+  endif()
+  add_executable(ud_q5_mmq_probe EXCLUDE_FROM_ALL bench/ud_loopfast/q5_mmq_probe.cpp)
+  target_include_directories(ud_q5_mmq_probe BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/strata/platform/hip_compat ${_strata_gpu_include_directories})
+  target_link_libraries(ud_q5_mmq_probe PRIVATE
+    strata_prefill strata_mmq strata_kernels ggml-base ${_strata_gpu_runtime_target})
+endif()
+
 # ---- HIP gfx906: every CUDA source of the tree (and the ggml-cuda MMQ sources) is compiled as HIP ----
 if(STRATA_HIP_GFX906)
   file(GLOB_RECURSE _strata_cu CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cu ${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/*.cu
@@ -2250,3 +2267,13 @@ set_property(SOURCE src/prefill/prefill.cpp APPEND PROPERTY COMPILE_DEFINITIONS 
 # Isolated fixed-J48 prefill candidate. Runtime is default OFF.
 set_property(SOURCE src/prefill/moe_mmq.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_GFX906_PREFILL_J48_BUILT=1)
 set_property(SOURCE src/prefill/prefill.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_GFX906_PREFILL_J48_BUILT=1)
+
+# Opt-in CPU discriminator: the default build and runtime are unchanged.
+option(STRATA_UD_CPU_ROLE_PROBE "Build the POSIX CPU expert role-view parity/perf probe" OFF)
+if(STRATA_UD_CPU_ROLE_PROBE)
+  if(NOT UNIX OR NOT STRATA_NATIVE_EXPERTS OR NOT TARGET strata_kernels_cpu)
+    message(FATAL_ERROR "UD CPU role probe requires POSIX and STRATA_NATIVE_EXPERTS")
+  endif()
+  add_executable(ud_cpu_role_probe EXCLUDE_FROM_ALL bench/ud_loopfast/cpu_role_view_probe.cpp)
+  target_link_libraries(ud_cpu_role_probe PRIVATE strata_kernels_cpu)
+endif()

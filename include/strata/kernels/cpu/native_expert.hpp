@@ -39,6 +39,10 @@ constexpr size_t kNvfp4Tail = 16;
 /// Separate read-only GGUF slices, validated against NativeFmt before pool dispatch.
 struct NativeRoleView { const uint8_t *gate = nullptr, *up = nullptr, *down = nullptr; };
 
+/// Narrow admission for role mappings: legacy Q4 and the UD GU/down combinations.
+/// No scale-tail, K-quant, or NVFP4 view is admitted by this prototype.
+bool native_role_view_supported(const NativeFmt& f) noexcept;
+
 /// The generic ggml row dots, also used by packed native experts after specialized dispatch.
 void native_gu_dot(const NativeFmt& f, const uint8_t* gate, const uint8_t* up, const void* const* act,
                    int nt, float* const* ff, int r0, int r1, float sg, float su);
@@ -60,9 +64,9 @@ void native_quant_h(const NativeFmt& f, const float* h, void* dst);
 int native_gu_mt_min(int gu_type);
 /// ff[t][r] = silu(gate_r . a[t]) * (up_r . a[t]) for rows r in [r0, r1), `nt` tokens.
 void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,
-                    int r0, int r1);
+                    int r0, int r1, const NativeRoleView* role_view = nullptr);
 /// out[t][r] = down_r . hq[t] for rows r in [r0, r1).
 void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const* hq, int nt, float* const* out,
-                      int r0, int r1);
+                      int r0, int r1, const NativeRoleView* role_view = nullptr);
 
 }  // namespace strata::kernels::cpu

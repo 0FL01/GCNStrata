@@ -272,11 +272,20 @@ bool supported(int t) {
             return enabled && std::strcmp(enabled, "1") == 0;
         }
 #endif
+#ifdef STRATA_ORCA_Q4KS_MMQ
+        case GGML_TYPE_Q5_0: {
+#if defined(STRATA_HIP_GFX906)
+            // UD discriminator: adding the instance does not silently change prompt arithmetic.
+            // Read before the process-wide MMQ plan is made; use a fresh process per arm.
+            const char* enabled = std::getenv("STRATA_Q5_0_MMQ");
+            return enabled && std::strcmp(enabled, "1") == 0;
+#else
+            return true; // preserve the existing Orca CUDA build behavior
+#endif
+        }
+#endif
         case GGML_TYPE_Q2_0:
         case GGML_TYPE_Q4_1:   // bartowski Q4_1 experts: grouped MMQ prompt path (FP16 dequant + GEMM was 3.5x slower)
-#ifdef STRATA_ORCA_Q4KS_MMQ
-        case GGML_TYPE_Q5_0:   // #296 (Q4_K and Q5_1: STRATA_MMQ_KQUANTS)
-#endif
         case GGML_TYPE_IQ2_XXS: case GGML_TYPE_IQ2_XS: case GGML_TYPE_IQ2_S:
         case GGML_TYPE_IQ3_XXS: case GGML_TYPE_IQ3_S: case GGML_TYPE_IQ4_NL: case GGML_TYPE_IQ4_XS:
         case GGML_TYPE_Q8_0:   // the draft layer's dense matrices (E-9)

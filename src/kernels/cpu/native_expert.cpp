@@ -15,6 +15,7 @@
 #include "ggml-cpu.h"
 
 #include <cmath>
+#include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,13 @@ void init_once() {
 }  // namespace
 
 bool native_experts_available() noexcept { return true; }
+
+bool native_role_view_supported(const NativeFmt& f) noexcept {
+    return !f.tail_off &&
+        ((f.gu_type == 2 && (f.d_type == 2 || f.d_type == 3)) ||
+         ((f.gu_type == 18 || f.gu_type == 22 || f.gu_type == 23) &&
+          (f.d_type == 6 || f.d_type == 20 || f.d_type == 42)));
+}
 
 // The "is this format handled by that kernel" questions, answered here and not next to the kernels: iq_avx512.cpp is
 // compiled for AVX-512 and iq_avx2.cpp / kq_avx2.cpp for AVX2, and native_gu_rows asks these on every CPU before it
@@ -142,7 +150,10 @@ int native_gu_mt_min(int gu_type) {
 }
 
 void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,
-                    int r0, int r1) {
+                    int r0, int r1, const NativeRoleView* role_view) {
+    assert(!role_view || (native_role_view_supported(f) && role_view->gate && role_view->up && role_view->down));
+    const uint8_t* gate = role_view ? role_view->gate : blob;
+    const uint8_t* up = role_view ? role_view->up : blob + f.up_off;
     // the multi-token kernels decode the weights once for all tokens: 2.0-2.4x ggml-cpu at three tokens, no faster
     // at one (all are bound by the codebook lookups, ~5 GB/s per core), measured by native_expert_parity.  AVX-512
     // first, then the AVX-2 one (Zen 2/3, Intel 12th-14th gen).  STRATA_NO_IQ512 drops an AVX-512 CPU to the
@@ -178,7 +189,7 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
         (f.gu_type == 16 || f.gu_type == 17 || f.gu_type == 18 || f.gu_type == 21 || f.gu_type == 22)) {
         static std::once_flag announced;
         std::call_once(announced, [] { std::fprintf(stderr, "strata ab: GATE=STRATA_CPU_IQ_ALL_EXACT1 active=1\n"); });
-        iq256_gu_rows_exact_one(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act[0], ff[0], r0, r1);
+        iq256_gu_roles_exact_one(f.gu_type, gate, up, f.gu_row, (int) f.n_embd, act[0], ff[0], r0, r1);
         return;
     }
     const int mt_min = native_gu_mt_min(f.gu_type);   // #152
@@ -196,16 +207,16 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
     static const bool cpu512 = cpu_avx512_ok();
     if (nt >= mt_min && (iq512_supported(f.gu_type) || (!cpu512 && iq256_supported(f.gu_type)))) {
         if (avx512 && iq512_supported(f.gu_type)) {
-            iq512_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act, nt, ff, r0, r1);
+            iq512_gu_roles(f.gu_type, gate, up, f.gu_row, (int) f.n_embd, act, nt, ff, r0, r1);
             return;
         }
         if (avx2 && iq256_supported(f.gu_type)) {
-            iq256_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act, nt, ff, r0, r1);
+            iq256_gu_roles(f.gu_type, gate, up, f.gu_row, (int) f.n_embd, act, nt, ff, r0, r1);
             return;
         }
     }
     if (avx1 && nt >= mt_min && iq128_supported(f.gu_type)) {
-        iq128_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act, nt, ff, r0, r1);
+        iq128_gu_roles(f.gu_type, gate, up, f.gu_row, (int) f.n_embd, act, nt, ff, r0, r1);
         return;
     }
     const int n = (int) f.n_embd;
@@ -232,7 +243,7 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
         nvfp4_256_gu_rows(blob, f.gu_row, f.up_off, n, act, nt, ff, r0, r1, sg, su);
         return;
     }
-    native_gu_dot(f, blob, blob + f.up_off, act, nt, ff, r0, r1, sg, su);
+    native_gu_dot(f, gate, up, act, nt, ff, r0, r1, sg, su);
 }
 
 void native_gu_dot(const NativeFmt& f, const uint8_t* gate, const uint8_t* up, const void* const* act,
@@ -254,7 +265,9 @@ void native_gu_dot(const NativeFmt& f, const uint8_t* gate, const uint8_t* up, c
 }
 
 void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const* hq, int nt, float* const* out,
-                      int r0, int r1) {
+                      int r0, int r1, const NativeRoleView* role_view) {
+    assert(!role_view || (native_role_view_supported(f) && role_view->gate && role_view->up && role_view->down));
+    const uint8_t* down = role_view ? role_view->down : blob + f.down_off;
     // IQ4_NL down rows: the AVX-2 multi-token kernel decodes the nibbles and absolutises the weights once per
     // block instead of once per token; ggml-cpu's dot is single-token.  STRATA_NO_IQ4NL falls back to it.
     static const bool iq4nl_mt = std::getenv("STRATA_NO_IQ4NL") == nullptr;
@@ -264,17 +277,17 @@ void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const
     // so a CPU without AVX2 has to reach ggml-cpu's vec_dot instead - same reasoning as the gate/up
     // rows above, where `avx512` tested cpu_avx512_ok() and `avx2` did not.
     if (cpu_avx2_ok() && kq && nt >= 2 && (f.d_type == 7 || f.d_type == 8)) {   // Q5_1 / Q8_0 down: bit-exact, any group size
-        kq256_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
+        kq256_rows(f.d_type, down, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
     if (cpu_avx2_ok() && nt >= mt_min && f.d_type == 20 && iq4nl_mt) {   // #152: the same rule as the gate/up rows
-        iq4nl256_down_rows(blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
+        iq4nl256_down_rows(down, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
     // the older-CPU tier: IQ4_NL and Q2_0 down rows in 128-bit (ggml-cpu's dots for both are scalar here)
     static const bool avx1 = !cpu_avx2_ok() && cpu_avx1_ok() && std::getenv("STRATA_NO_IQ128") == nullptr;
     if (avx1 && iq128_down_supported(f.d_type)) {
-        iq128_down_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
+        iq128_down_rows(f.d_type, down, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
     const int n = (int) f.n_ff;
@@ -282,15 +295,15 @@ void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const
     if (f.tail_off) std::memcpy(&sd, blob + f.tail_off + 2 * sizeof(float), sizeof sd);
     static const bool nvfp4_512 = cpu_avx512_ok() && std::getenv("STRATA_NO_NVFP4_512") == nullptr;
     if (f.d_type == kNvfp4Type && nvfp4_512 && nvfp4_512_fits(n)) {
-        nvfp4_512_rows(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1, sd);
+        nvfp4_512_rows(down, f.d_row, n, hq, nt, out, r0, r1, sd);
         return;
     }
     static const bool nvfp4_256 = cpu_avx2_ok() && std::getenv("STRATA_NO_NVFP4_256") == nullptr;   // see above
     if (f.d_type == kNvfp4Type && nvfp4_256 && nvfp4_256_fits(n)) {
-        nvfp4_256_rows(blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1, sd);
+        nvfp4_256_rows(down, f.d_row, n, hq, nt, out, r0, r1, sd);
         return;
     }
-    native_down_dot(f, blob + f.down_off, hq, nt, out, r0, r1, sd);
+    native_down_dot(f, down, hq, nt, out, r0, r1, sd);
 }
 
 void native_down_dot(const NativeFmt& f, const uint8_t* down, const void* const* hq, int nt,

@@ -1,0 +1,663 @@
+# GCNStrata — UD LoopFast T2 / Full GPU Residency / gfx906
+
+## Живое состояние — 3 декабря 2026
+
+**Текущий этап: I / P0. KPI: качество AgentOps и wall-clock time до tests-pass.**
+
+Основной инструмент и точка входа — SSH nc-lab. На MI50 используется только указанная пользователем SSH-команда через ProxyCommand.
+
+Новый изолированный worktree: /home/opencode/ai/strata-mi50-lain/llama-mi50-lain/.wt/ud-loopfast-20261203, ветка research/ud-loopfast-20261203, исходный commit d779cbb4bffd98635b8edce9b8d8df2ca0ad8121. В этом документе root обновляет измерения, решения, текущий production baseline и следующий эксперимент после значимых результатов.
+
+Проверенный стартовый production: LOOP T2 d779cbb4, ELF SHA256 f6332a20843df24e05ef55de5d76fc0f73b1c57a08cb6bc58be416ad4024c0cc, loaded/healthy, in-flight/queued0; GPU labs не обнаружены. Это RECON snapshot, его нужно обновлять после каждого lease/restore и deployment.
+
+Первичный root RECON нового UD:144 routed tensors, expert payload56,177,459,200 bytes;192 layer HC и два output HC Q8_0; head Q6_K. Значения являются фактическим tensor inventory, не доказательством полного GPU fit. В отдельном pack восстановлены все 194 оригинальных BF16 HC из pinned donor payload, без Q8→BF16 подмены.
+
+Slider: current revision e494c4da2b1461e128e3034f1a006148dbd50d9f, raw ckpt_final.safetensors, SHA25643d88b48fac6721978301cb424fdf7fffc5617653df03fd211b2a4fa467aca81,280,990,760 bytes. На MI50 проверены полный payload, 863 конечных F32 tensors и соответствие names/shapes/offsets d779 loader. T2, raw seven-row pass/rem conditioning, LoopCD0. Первый native P0 прогон завершён, но qualification нового production checkpoint не пройдена. Не использовать BF16 prefolded MLX sidecar вместо raw FP32 checkpoint.
+
+Первый Stage-I candidate прошёл bounded qualification: CPU exact ABBA; Q5 numerical ABBA; wide360bitcases + exact modelABBA;3 repository AgentOps tasks; отдельный frozen C04 iterative43/43; long-context10/10 вплоть до256K. C04 run192830 job/lease0, B3f633 restored/healthy/auth smoke. Root проверил итоговые patches. Следующее действие — commit/push main, fresh production build с проверкой ELF==qualified4b6f, prepare/cutover с rollback и фактическая проверка API/ELF/context. До успешного cutover production остаётся B3f633. Первый candidate:UD original-HC194+raw FP32 sliderv3.1 T2, CPU_IQ1/Q5_MMQ1/DEQUANT_WIDE1, expert payload unchanged, прежние split/reserves/context/MTP. Основной кандидат slider; alesha — контроль. Не смешивать backbone/adapter/runtime/placement эффекты.
+
+Операционное правило: root владеет MI50 lifecycle и единственным GPU lease. Не более одного сабагента одновременно. Успешные квалифицированные оптимизации последовательно интегрируются, коммитятся, пушатся в main и деплоятся; неуспешные не продвигаются. Прод должен восстанавливаться между циклами.
+
+## Журнал значимых решений
+
+- C04 iterative AgentOps run192830: B3_AL43/43 за159.115236910s, UD_SL+wide43/43 за147.576514538s (−7.25%), оба6turns; tools9/7, argument_errors0/0. Это отдельная legacy function-implementation fixture, не четвёртая repository regression. Original43-case oracle и prompt byte-for-byte; full golden integrity gate PASS. Root проверил обе реализации: пустой/whitespace→[], ASCII digits, endpoints/descending/malformed handling корректны; ограничение10000 в исходнике является обещанием о valid inputs. UD не обходил tests. Успех iterative loop не стирает one-shot41/43. Job/lease0, f633 restored/healthy/auth smoke. Не складывать aggregate3tasks(wideoff) и этотcase(wideon) в новый якобы однородный benchmark.
+- Wide-dequant run191629:360synthetic bitcases PASS, actual-model W0/W1/W1/W0 exact tokens/finish/resume/MTP all4. Q6 large-shape micro5.843→0.130ms (~45x kernel, не model). Model mean PP2413558.6→2933.45ms (−17.57%), PP614417774.65→17017.8ms (−4.26%), live append32 PP1784.9→1163.9ms (−34.79%), correct lookup wall2216.337→1595.226ms (−28.02%), remount32wall2385.692→1768.604ms (−25.87%). TG493tokens11692.2→11595.05ms (−0.83%, отдельный decode gain не объявляем). Исходные веса/placement/HBM не меняются; в кандидате включить existing STRATA_DEQUANT_WIDE=1. Archive53902B SHA45d9ff75fc571574f366818f4a92fdc16301b381397ab7235ed3d153c861b731. bench/analyze_wide_abba.py воспроизводит расчёт; historical wire проверяет read_n при выполнении, но не сохраняет поле в JSONL, поэтому analyzer проверяет protocol-pass и доступные поля без подделки raw data.
+- Пользователь подтвердил root/package access на MI50. Для GPU остаются обязательными существующие lease/restore и automatic recovery; установка пакетов не требует повторного разрешения. Повторный RECON перед каждым lifecycle, без параллельных GPU experiments.
+- Полный long-context gate185529: PP10K24058.4ms,64K107074.9ms,128K209229.3ms,256K424720.1ms (~617.2tok/s на256K). Все четыре cold-prefix retrieval и пять live cached additions4096/512/405/141/32 + remount32 дали правильный ответ, exact resume/read_n; LoopT2/MTPW2/context393216 сохранены. Это тёплые веса и холодный prefix, не cold SATA load и не полная393216 evaluation. Все10 semantics PASS; job/lease0; исходный f633 production восстановлен. Archive29247B SHA82ba1773c5986dd380fd83563f94435740d592e6130e873d844b923d95b766e9.
+- Natural profile analysis-final.json SHA88f8b20be1763d31081e7f3dcbad938c7a33b586388c07ce4fa5c072bffd2bef: PP scalar Q6 dequant278calls/636.129ms,17.54% traced PP241; normal dense Q6 decode31776calls/982.520ms sum/951.426ms union; HC785.064ms sum/761.936ms union. Trace adds13.18% TG; sums не causal wall fractions. Existing STRATA_DEQUANT_WIDE first discriminator: нулевой дополнительный HBM, неизменные веса. Probe built3.07s, SHA2344f33e08ec423d23f07cde7aa746dc6034f7ce6c50ee1208d866460252faa4; engine4b6f unchanged. Wide ещё не квалифицирован. Single general готовит отдельный actual-payload dense Q6 TraitsX micro на NC, без MI50 activity.
+- После natural profile приоритет уточняется по времени, а не количеству kernels: routed SwiGLU + весь generic Q8 quantization inventory дают loose ceiling86.10ms из4938ms decode (<1.75%); хвост fusion не главный bottleneck. Проверяемые следующие варианты: existing Q6KTraitsX для non-head dense W1/W2 (сейчас X специализация только head; та же integer arithmetic, нужны real-weight parity и paired microtimings); secondary exact scratch price с dry ledger; подготовленный direct-resident IQ3 MMQ subset. Возможная shared Q6 gate/up pair — только после shape attribution. Ни один из этих новых профитов пока не измерен.
+- Natural profiler v3/184621: trace завершён без диагностических STRATA_VERIFY_PROFILE/PREFILL_TIMING; before/traced/after C04 cap192 exact по outputs/finish/resume/MTP. Wall7937.897/8563.954/7943.331ms, около7.9% instrumentation overhead. v2 подтвердил обязательность ROCP_TOOL_ATTACH=1; v3 использовал этот флаг. После успешного after ROCprofiler destructor не смог удалить root-owned /tmp/rocprofv3_attach_7.pkl (helper запущен UID0, engineUID1000), поэтому job/lease1. Это SDK cleanup failure, не доказательство model instability. Production f633 restored/healthy/auth smoke PASS. Следующий attach helper запускать тем же UID1000. Raw archive9,619,383B SHA7c8b8a4b67661ee5b1628972768cac26e15045eebdb37e7e41a3b15e220fbbe0; все3 попытки сохранены, offline analyzer отделяет union wall от сумм перекрывающихся работ.
+- Memory discriminator audit: --expert-cache3300 задаёт3300×max_blob budget, а не3300 фактических slots; primary UD реально4271. Full owner payload10.547/14.587/14.111/13.074GiB, текущий полный fit не доказан и одним увеличением primary cap не достигается. Q5 MMQ освободил248MiB/GPU, но cache counts не выросли. Flat secondary prefill reserve3143MiB; source estimate exact owned+margin2482MiB (−661MiB/secondary), runtime ledger ещё не снят. Reserves1600/2300 не уменьшать. LoopRows owner1≈840MiB включает640MiB anchors,160MiB previous message и40MiB scratch; anchors нужны residual arithmetic, не считать их удаляемыми low-rank hoisting.
+- C04 iterative follow-up frozen отдельно от прежнего3-task benchmark: archiveSHAa10dfd218309a6227d4e93f21414328e2cf692b704b403d45381f6a136807439, bundleSHAa18ebe0d277944c040c3b1edce62c8185f917385bcc1ca518a766d830fc0980c. Старый oracle byte-for-byte,43original cases, reference только offline qualification, model-visible stub. На MI50 тот же immutable CPU image: stubFAIL43/43, referencePASS43/43. Модельных прогонов ещё нет; B3_AL/UD_SL driver подготовлен. Eventual iterative PASS не стирает one-shot41/43.
+- Все прежние журнальные строки с «активный/готовится/ещё выполняется» ниже являются историческими снимками. Актуальный lifecycle указан в верхнем разделе и новых receipts.
+
+- AgentOps checkpoint screen завершён: B3_AL/UD_AL/UD_SL каждый PASS3/3. Суммы tests-pass:652.249/471.626/484.874s. Slider относительно B3 −25.661%, относительно UD alesha +2.809%; это checkpoint+runtime E2E comparison, не чистый TG gain и не статистическое доказательство преимущества slider. По задачам slider157.478/162.265/165.132s, alesha164.314/185.980/121.332s. Root просмотрел все6 UD patches: реальные исправления функций, без обхода golden tests. Frozen bundle/sampling/limits/image/checker совпадают. Native one-shot C04 остаётся41/43 на UD; ограничение качества явно сохраняется. Raw archive SHA6183b5d3ea7d5761860276ee4811939807cde2d199a289bda67743934eae6799; compare outputs b3-vs-ud-alesha-agentops.json, b3-vs-ud-slider-agentops.json, ud-alesha-vs-slider-agentops.json. AgentOps v2 job/lease0; f633 production healthy/auth smoke restored.
+- Natural profiler v1/184044: bounded Q5 component запущен через image-native ROCprofiler7.14. HIP/HSA initialized, но finalization отказалась писать /app/.rocprofv3 под обычным UID и завершилась SIGABRT. Root остановил только подтверждённый own failed probe container; native model не запускался. Fresh v2 меняет diagnostic cwd на writable /trace, ждёт полного restore перед запуском. STRATA_VERIFY_PROFILE намеренно отсутствует: этот presence flag меняет fusions, его старые phase sums не являются natural graph attribution.
+- Long-context harness reviewed: all five live append sizes, затем один remount32; его PP/TTFT включает новый full snapshot save. Pinned oracle manifest SHAe8c653ffb8f177f4293d7c7a5611eaf1ad441704b6b3666fa30f53dfeb296761. Checks INFO loop_passes2, read_n, exact expected resume, live/remount outputs/MTP, strict JSON oracle; semantic failure даёт ненулевой exit. Полный gate требует4 context sizes и10 semantic checks. Первоначальный прогноз equal-length snapshot→append0 оказался неверен: conversation_prefix уже отвергает n>=prompt.size(); ложная гипотеза не используется.
+
+- AgentOps v1/180144: B3_AL прошёл 3/3 frozen repair tasks: parser-hold 241.528s, tokenizer-spans 227.441s, runconfig-atomic 183.281s до tests-pass, всего 652.249s. Root проверил patches: исправлены функции, golden tests не менялись. Переход к UD_AL остановился до model launch на bare socket bind после закрытого HTTP server (Address already in use); активного listener при последующей проверке не было. Lease восстановил исходный f633, healthy/auth smoke PASS. Это orchestration failure, не отказ модели. Fresh agentops-model-v2/181549 повторяет только недостающие UD_AL/UD_SL с SO_REUSEADDR для preflight, теми же budgets/fixtures/runtime; активный GPU lease. UD_AL parser-hold уже PASS за164.314s, остальные результаты ещё не завершены.
+- Long-context fixture v1 frozen: exact 10240/65536/131072/262144 tokens, SHA d91d812ef31cce4e21b794d3f93e5e02e03e1f9c812048adac7f2109b67cf170. 64K — оригинальный I08; 128/256K сохраняют все original records и распределяют target revisions по контексту среди новых distractors. Цель retrieval/context/cache stability, не broad coding score. Harness long-context-model-v1 подготовлен на NC, hardware run ещё не выполнен.
+- Direct resident UD MMQ: child подготовил ограниченный core/probe для IQ3_XXS GU + IQ4_NL/Q5_0 down (38/48 layers, 51/64 T2 visits), root прочитал wrapper/shadows/admission. Сохраняет исходную GGML tile arithmetic, последний128-row down stripe +96B guard в existing scratch; resident weights/cache layout не меняются. Core-only patch d544e479; full-model integration отдельным patch b36127e2, пока не применяется. HIP compile/GPU parity/perf ещё не выполнены, speedup не заявлен. Отдельный runtime-v2 build script подготовлен, не запущен во время timed AgentOps.
+
+- CPU ABBA173343 завершён: все4 arms exact по tokens/finish/resume/MTP accepted/offered, включая live/remount. C04 mean TG25.74165→17.62495s (725 outputs; 28.16→41.14tok/s, TG latency−31.53%). Это прежний неправильный41/43 ответ, не tests-pass KPI. CPU jobs6.01s→11.98ms, run3.118→3.056s, staged CPU blob bytes≈44.8GB→0; VRAM/placement неизменны. Корректный lookup после append32 wall3.684→3.061s (−16.92%). Raw/analysis: artifacts/ud-loopfast-20261203/cpu-runtime-receipts.tar.gz и cpu-runtime-analysis.json. Lease/job0; production f633 restored/healthy/auth smoke PASS.
+- Q5 ABBA174848 завершён на том же ELF, CPU role-view включён в обеих arms. Повторы каждой arm exact; Q0↔Q1 numerical. PP241 = 5.607→3.572s (−36.30%); PP6144 = 21.082→17.783s (−15.65%); live append32 PP2.635→1.784s (−32.29%), correct-response wall3.066→2.216s (−27.70%); remount PP2.862→1.954s. I01/I06 правильны и outputs совпадают между arms. C04725→493 outputs, все4 arms41/43: уменьшение общего coding времени не выдаётся за чистое TG ускорение/quality PASS. Expert cache15887slots и direct0/48 не изменились. Lease/job0; production f633 restored/healthy/auth smoke PASS.
+- Настоящий AgentOps harness подготовлен независимо и проверен root на MI50: parser-hold/tokenizer-spans/runconfig-atomic, deliberate regressions реального d779 source, frozen tests5/5/6. Все reference PASS и все mutated FAIL. Bundle SHAe6d76348; pinned CPU imagee760829a; generated code только в ограниченном CPU Docker с immutable golden tests. Это mutation benchmark, не внешний SWE-bench. agentops-model-v1 запускает отдельные B3_AL/UD_AL/UD_SL arms с одинаковыми budgets, измеряя checkout→patch→реальный tests-pass. Текущий GPU lease занят этим screen; runtime deploy пока не выполнен.
+
+- CPU role-view MI50 qualification: 84/84 bit-exact cases PASS (27 synthetic E1, 30 real UD/legacy-Q4 role payload, 27 synthetic E32; W1/W2/grouped32). Реальные IQ2_S/IQ3_XXS/IQ4_XS gate/up, Q5_0/IQ4_NL/Q2_0 down, cross-shard layer38, оба legacy Q4 down. E32 median W1 blob17.477ms→view5.220ms, W2 18.048→6.101ms; isolated CPU component, не E2E throughput. Исходные tensor bytes не менялись.
+- Полный HIP build ud-loopfast-v1 завершён за188.99s: ELF SHA2564b6f791d7945464d06105a3b881e279370303de21a6be79efd3f39cfabd6436f. Pinned build image bccb7ee7, exact d779 source + independent-role-pointer patch + default-off gfx906 Q5 MMQ gate. loop_plan/loop_wave/conversation_validation ctest3/3 PASS. Runtime flags разделяют две оптимизации независимо.
+- Q5_0 GPU microbench на MI50: same-code FP64 oracle relative error<=8.64e-8; zero-row и empty-expert PASS. 16 experts: quant+MMQ0.120640ms vs old dequant+FP16 2.127678ms при1 row/expert; 0.122079vs2.136638 при8; 0.652799vs1.394399 при80. Это resident component, не весь prefill. Q8 activation quantization численно меняет путь (relative L2 около0.00055 против FP16), требует quality gate. Lease173102 завершён0, f633 production restored/healthy/authenticated smoke PASS.
+- CPU whole-model ABBA lease173343: C0 и два C1 уже завершены, последний C0 выполняется. Пока все tokens/finish/resume/MTP acceptance точны. Coding C04: C0 TG26.1229s, C1 17.7671/17.4828s при тех же725 outputs; PP около5.6s неизменен. Это ускоряет прежний ответ41/43, не квалифицированное tests-pass ускорение. Полные результаты фиксировать после обратного C0 и restore.
+- Прогрев отделён от замера: первый warm-host6144 имел29,282 major faults и7.27GB disk reads; C04 всех завершённых arms имел0 major faults. P0 cold UD_SL38.65s TG нельзя использовать как denominator нового runtime-ускорения.
+
+- P0 завершён: /home/radneon/strata-rd/qwen38-looped-20261201/mtp-serve-run-20261203-165720, p0-screen-v1/job.exit=0 и lease.exit=0. Исходный production ELF f633 восстановлен, healthy/authenticated smoke PASS. B3_AL, UD_AL, UD_SL прошли native protocol и exact live/remount cache gates. Инструментированный UD_SL_PROFILE используется только как профиль, не как clean throughput.
+- C04 natural EOS: B3_AL 459 outputs / 10.2329s TG / 3.1909s PP; UD_AL 475 / 42.4586s / 5.4482s; UD_SL 725 / 38.6527s / 5.4367s. Это первый cold/order-sensitive discriminator, не warmed ABBA. В первом UD_AL наблюдались существенные SATA major faults; разницу UD_AL/UD_SL нельзя приписывать чистому эффекту адаптера. Cached append32: B3 1.370s TTFT, UD_AL 2.621s, UD_SL около2.598s. Точные rows и outputs в requests.jsonl.
+- Frozen C04 quality (43 заранее существовавших case): B3_AL 43/43, UD_AL и UD_SL 41/43 — обе UD версии нарушают empty/whitespace-only→[]. Новый bench/ud_loopfast/check_c04.py сохраняет frozen checker SHA и hashes ответов. Это одна coding задача, не полный AgentOps и не интерактивное tests-pass время. Slider пока не доказал преимущество.
+- CPU bottleneck: C04 UD_AL jobs21,490.07ms + run2,564.30ms, staged37,673,164,800 bytes. Существующий role-view принимает только Q4, IQ/Q2 маршрутизируются через allocation/thread/memcpy blob. Предложение independent gate/up/down pointers сохраняет AVX dispatch и FP32 arithmetic, включая Q2_0 down при blob=nullptr; opt-in STRATA_LOOP_CPU_ROLE_VIEW_IQ. MI50 base/candidate ExpertPool собраны из exact d779 archive; 27 synthetic E1 W1/W2/grouped32 случаев bit parity PASS. Реальные payload/E32 ещё проверяются. Переноса в production нет.
+- Prefill bottleneck: production ELF не содержит MMQ type6 Q5_0 (STRATA_ORCA_Q4KS_MMQ=OFF). 20 физических слоёв UD имеют Q5_0 down; pair-level fits заставляет и gate/up идти через dequant+FP16. Это 28 из64 логических visits. Отдельный opt-in Q5 MMQ probe готовится; его numerical отличие и изменение allocator (Xs/Hh при исчезновении fallback) нужно измерять раздельно.
+- Direct resident MMQ в P0: 0/48. Hard guard поддерживает Q4 layout; простое расширение enum небезопасно из-за tile geometry и K640 overread. Не маскировать эту проблему включением Q5 staged MMQ. Приоритет первого discriminator — Q5 fallback, затем direct layout по новому профилю.
+
+- P0 assets PASS: весь slider FP32 payload SHA256 43d88b48fac6721978301cb424fdf7fffc5617653df03fd211b2a4fa467aca81 проверен на MI50, 863/863 tensors конечны. Новый отдельный native pack assets/ud-original-hc194-pack содержит 194 оригинальных BF16 HC, включая два output HC из pinned Qwen 812d96e1 через HTTP206 Range. Все 194 payload проверены SHA после записи; GGUF и 56,177,459,200 bytes routed experts не изменены. Из остальных conversion 264 exact и 2 rounded (PLE conv F32→F16, PLE value Q8→BF16), это явно не заявляется original BF16.
+- Tokenizer vocabulary/merges/special IDs UD и B3 совпали; chat template различается. Pack использует оригинальный UD template. N-gram и MTP переиспользованы; новый backbone не заимствует ablated B3 dense projections. Пакет python3-regex установлен на MI50 по явному разрешению пользователя, без обновления ROCm/системы.
+- Начат p0-screen-v1: B3_AL / UD_AL / UD_SL / UD_SL_PROFILE, один неизменный qualified d779 ELF, прежний profile, split10,23,36, 393216 capacity, PP4096, W2. Это protocol/quality discriminator и диагностический профиль, ещё не AgentOps tests-pass или promotion. Native code benchmark: bench/ud_loopfast/native_screen.py; pack preparation: bench/ud_loopfast/prepare_pack.py. Логи переживают SSH в /home/radneon/strata-rd/ud-loopfast-20261203 и last-run каждого lease.
+- Подготовительные launcher ошибки сохранены с явными именами; пустой запуск и SyntaxError не считаются успешной сборкой. pack194-build.exit=0 подтверждён только вместе с реальными index/dense/receipt/SHA256SUMS. GPU до первого p0 lease не занимались, production оставался исходным.
+- RECON подтвердил текущий main/prod d779; старый локальный main отстаёт, работа начата в новом worktree. SSH git fetch по ключу не прошёл, read-only HTTPS fetch main прошёл; это не меняет состояние production.
+- Независимый slider audit не нашёл schema blocker. Merged v3.1 — continual training merge, не заранее сложенные pass/rem factors. Native loader уже специализирует T2 slot0. Header PASS не является payload/quality/performance PASS.
+- bettercallcaleb/gguf-loopadapter — donor shared-storage/logical-views механизма, но наблюдённая реализация имеет другую Qwen3.5 geometry и не квалифицирует наши MTP/multi-GPU пути. Не переносить её геометрию слепо.
+- Ни одной новой модели/оптимизации в production на этом checkpoint не продвинуто. Последующие результаты дописывать здесь.
+
+## Исходная постановка пользователя
+
+Ниже сохранена полная постановка с нормализованным Markdown. Это карта гипотез и правила работы; живой план и подтверждённые результаты находятся выше и обновляются по ходу исследования.
+
+---
+
+# Цель: GCNStrata — UD LoopFast T2 / Full GPU Residency / gfx906
+
+Новая большая цель: переход на Unsloth UD-Q3_K_XL Dynamic 3.1 + Looped T2 от sliderforthewin, глубокая специализация prefill/decode под наш стенд 4× MI50 gfx906, а после этого исследование полной физической residency экспертов и устранение оставшихся inference overhead.
+
+Основной KPI — качество AgentOps и время до правильного результата (tests-pass), а не просто tok/s.
+
+Работы разделены на два больших этапа. Сначала занимайся ЭТАПОМ I, закрепляй успешные результаты в проде, после переходи к ЭТАПУ II. Внутри этапов приоритеты свободно меняй по результатам исследований.
+
+Не останавливайся между этапами для получения разрешения, работай автономно.
+
+## Исходные данные
+
+Подключение к MI50 хосту, используй именно этот способ для работы:
+
+~~~bash
+ssh -o BatchMode=yes -o ConnectTimeout=8 -i ~/.ssh/lain -o 'ProxyCommand=ssh -o BatchMode=yes -i ~/.ssh/lain -p 1109 -W %h:%p lain@193.181.210.172' -p 2222 radneon@127.0.0.1
+~~~
+
+Веса уже скачаны на SATA SSD:
+
+~~~text
+/home/radneon/models/qwen38-flash-next-ud-q3_k_xl/UD-Q3_K_XL/
+~~~
+
+Все 4 шарда прошли SHA256 verification.
+
+Vision, N-gram переиспользуй существующие, ничего повторно не скачивай без необходимости. MTP также сначала попробуй переиспользовать существующий.
+
+Модель:
+
+https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF
+
+Адаптер, на котором делаем основной фокус:
+
+https://huggingface.co/sliderforthewin/Looped-Qwen3.8-Flash-Next
+
+Движок:
+
+https://github.com/0FL01/GCNStrata
+
+Используй актуальный merged v3.1 FP32 checkpoint от sliderforthewin, T2, LoopCD off. Проверь schema, pass/rem conditioning и совместимость с текущим движком.
+
+Версию alesha используй как контроль, но не считай её эталоном качества по умолчанию. Основной кандидат — slider. Самостоятельно проверь его преимущества на наших задачах.
+
+Рабочий контекст 256K, YaRN 384K — страховка. Не жертвуй эффективным контекстом, качеством, LOOP и MTP ради красивых цифр throughput.
+
+Перед началом проверь фактический стейт remote, последние коммиты, production binary, конфигурацию и незавершённые R&D. Не предполагай что стейт остался прежним.
+
+---
+
+# ЭТАП I. UD 3.1 + Slider LoopFast T2
+
+## RECON
+
+Изучи последние коммиты GCNStrata, текущий стейт прода, существующие цели, бенчмарки, незаконченные R&D и доноров.
+
+Особенно изучи свежие эксперименты loop-rnd-20261203:
+
+- combined-model-v1;
+- demand-holdout-v1;
+- lora-model-screen-v1;
+- arena/refill;
+- HC и mixer-stack;
+- short-prefill;
+- conversation cache и COW.
+
+Не повторяй уже проверенные гипотезы без причины, подхватывай результаты и развивай их.
+
+Во время RECON ТЕБЕ нужно проводить реальное профилирование, писать временные скрипты, microbenchmarks и прототипы, что бы на уровне ядра и execution graph оценивать утечки.
+
+Изучение исходников это только треть дела.
+
+Нас интересует где реально теряется время: kernel dispatch, HBM, CPU fallback, PCIe, dequant, occupancy, графовые зависимости, лишние синхронизации, повторные вычисления LOOP, MTP verify.
+
+Изучай доноров не ради слепого копирования кода, а ради идей и механизмов, которые можно адаптировать под gfx906.
+
+Доноры:
+
+- https://github.com/iamwavecut/ninfer-all
+- https://huggingface.co/WaveCut/Looped-Qwen3.8-Flash-Next-Adapter-NInfer-v3
+- https://github.com/bettercallcaleb/gguf-loopadapter
+- https://huggingface.co/sliderforthewin/Looped-Qwen3.8-Flash-Next
+- https://github.com/alesha-pro/Strata/tree/feat/looped-qwen4exp
+- https://github.com/ValerioDolci/capy-flash
+
+## P0. UD-Q3_K_XL + slider v3.1
+
+Заведи новый backbone и адаптер на актуальном движке, сохрани существующие оптимизации B3 там где они применимы.
+
+Проверь реальные tensor types, native IQ kernels, AVX2 fallback, expert blob layout, direct resident MMQ, prefill/decode paths.
+
+Не ориентируйся на название Q3_K_XL, внутри это смешанный набор квантов, включая IQ2_S, IQ3_XXS, IQ4_XS, IQ4_NL, Q5_0 и Q2_0.
+
+Если текущие kernels неэффективны на этих форматах — оптимизируй их. Не соглашайся на медленный fallback только потому что модель загрузилась.
+
+Пересчитай оптимальный layer split, expert residency, routing profile и VRAM budget с учётом повторного посещения центральных GPU.
+
+Предыдущий offline replay на B3 routing trace показал потенциальный рост expert cache hit rate с 88% до 93,5% при том же бюджете HBM. Это гипотеза, которую нужно подтвердить на реальном UD + slider.
+
+Исследуй восстановление оригинальных BF16 HC из имеющихся доноров. Не деквантизируй Q8_0 в BF16 ради вида, нужен оригинальный high-precision payload.
+
+Получи baseline нового кванта и сравни с актуальным оптимизированным B3.
+
+Разделяй эффект смены backbone, адаптера, expert placement и runtime оптимизаций. Не смешивай всё сразу в один эксперимент.
+
+## P1. Selective merge + возвращение fast paths
+
+Изучи возможность запекания части LoRA непосредственно в веса.
+
+Не сливай LoRA во все физические слои бездумно. Core 16–31 на первом проходе должен использовать исходные веса, на втором — адаптированные. Coda 32–39 можно специализировать под фиксированный T2.
+
+Routed experts должны оставаться общими, без дублирования. Исходные UD expert tensors на этом этапе сохраняй byte-for-byte.
+
+Начни с GDN alpha/beta selective merge, там минимальный расход HBM и возможность восстановить fused conv+AB.
+
+Изучи step.lora / adapted guards в verify и prefill. Замени слишком глобальные ограничения на target-specific dispatch, что бы возвращать fast paths независимо друг от друга.
+
+Исследуй:
+
+- fused GDN conv+AB;
+- router chain projection + top10 + doorbell;
+- shared expert paired MMVQ;
+- fused SwiGLU + Q8_1;
+- переиспользование activations;
+- устранение промежуточных буферов;
+- уменьшение количества kernel launches.
+
+Не предполагай что существующий fast path действительно быстрый на MI50. Измеряй.
+
+Особенно cross-stream events, которые на HIP могут стоить дороже самого kernel.
+
+Для router сравни high-precision merge и fused low-rank correction. Не потеряй routing quality и MTP acceptance.
+
+Shared gate/up можно исследовать в Q8_0 для existing paired MMVQ, либо расширить paired kernel под нужные UD types.
+
+При merge исследуй оригинальные BF16 donor weights через HTTP Range, не скачивай весь BF16 checkpoint.
+
+Не переквантуй весь backbone. Сравни clean merge с quant-preserving merge.
+
+Если можно получить тот же профит через fusion без изменения весов — предпочитай такой путь.
+
+## P2. LoRA execution specialization
+
+Мы используем фиксированный адаптер, T2, фиксированную геометрию. Не нужен универсальный LoRA serving path там где можно сделать специализированный.
+
+Исследуй grouped A projections для GDN QKV/Z/A/B, QSA Q/K/V, router/shared gate/up.
+
+Мелкие rank16 kernels могут недоиспользовать CU на wave64.
+
+Исследуй fusion B epilogue с native projection, прямой F16 input без expand_half, переиспользование low-rank intermediates, сокращение graph nodes и materialization.
+
+Проверяй возможность сохранить исходную арифметику и точность FP32.
+
+Если можно ускорить overlay без merge и без вытеснения экспертов из HBM — это предпочтительнее.
+
+Большие dense матрицы запекай только там где реальный профит превышает дополнительный VRAM cost.
+
+Отдельно исследуй selective Coda merge, поскольку эти слои не требуют дублирования весов между проходами.
+
+## P3. Workspace и cross-pass mixers
+
+Изучи зависимости recurrent message. В T2 previous-pass message фиксируется и используется всеми core mixers.
+
+Проверь возможность hoisting, grouped projections, предварительного вычисления mixer corrections или rank128 intermediates, переиспользования RMS normalization четырёх HC streams.
+
+Для W1/W2 можно хранить широкие corrections, для prefill — компактные low-rank intermediates.
+
+Изучи уже имеющиеся mixer-stack и HC эксперименты, не дублируй работу.
+
+Главное — вынести независимые вычисления с критического пути, сохранив корректность speculative commit/rollback, prefix reuse и состояние каждого pass.
+
+## P4. Prefill/decode specialization
+
+Отдельно оптимизируй cold prefill, cached append и sustained decode.
+
+Для prefill исследуй wide LoRA tiles, grouped GEMM, FP16 packed arithmetic с FP32 accumulation, short-prefill dequant overhead, direct resident execution, overlap CPU grouping и GPU work.
+
+Для decode исследуй W1/W2 graph execution, native MMVQ под wave64, fused epilogues, routing, CPU misses, repeated layer visits, работу MTP.
+
+Не переноси слепо оптимизации CDNA/RDNA4 на Vega20.
+
+Если освободился VRAM budget — исследуй куда выгоднее его направить: expert residency, KV residency, prefill buffers или pipeline credits.
+
+После существенных оптимизаций перепрофилируй весь бинарник, bottleneck может переместиться.
+
+Учитывай закон Амдала. Не оптимизируй бесконечно ядро которое уже не находится на критическом пути.
+
+## P5. Loop-aware GGUF
+
+Если selective merge или специализированный layout действительно дают профит — упакуй победивший вариант в GGUF.
+
+Идея: общий UD backbone + pass-specific dense tensors + workspace/mixers + оставшиеся low-rank factors.
+
+Не дублируй MoE блоки и N-gram.
+
+Не делай packaging самостоятельной целью, если оно не даёт выигрыша в скорости, качестве или упрощении runtime.
+
+Нам нужен специализированный быстрый inference path, а не новый формат ради нового формата.
+
+Закрепи успешные результаты ЭТАПА I в main и проде. После переходи к ЭТАПУ II.
+
+---
+
+# ЭТАП II. Full GPU Residency + устранение LOOP coordination overhead
+
+После реализации и квалификации перспективных гипотез первого этапа переходи к следующему большому раунду.
+
+На Google Drive есть полный архив предыдущего R&D:
+
+https://drive.google.com/file/d/1fc8MXWJWBW2W0qaNzurSsTdvJz3Ip9f1/view?usp=drivesdk
+
+Архив: qwen38_loop_t2_mi50_rnd_20261203.zip
+
+Размер: 6340670 bytes.
+
+MD5: 6cb6f7d34c9d4b89ed817c6aa14c8794
+
+SHA256: 11601077f2f1dfacdaaf2dd65daa7b889cba4f77f5ddb2966cffd79d09e5206f
+
+У тебя есть доступ к Google Drive. Скачай архив, распакуй и изучи исходники, патчи, сырые замеры, результаты, отрицательные гипотезы и следующий executor prompt.
+
+В первую очередь:
+
+- REPORT_RU.md
+- NEXT_EXECUTOR_PROMPT_RU.md
+- FINAL_PRODUCTION_STATUS.json
+- support/quant-storage/architecture-executor-plan.md
+- support/combined-final-analysis/README_RU.md
+- support/demand-holdout-analysis/REPORT_RU.md
+
+Используй этот архив как накопленный опыт, а не как указание вернуться на старый B3.
+
+К этому моменту у тебя уже должен быть новый квалифицированный baseline из ЭТАПА I. Адаптируй старые гипотезы и патчи под актуальный UD + slider.
+
+Не откатывай успешные оптимизации первого этапа ради буквального исполнения старого плана.
+
+## Что уже известно из предыдущего R&D
+
+На B3 Looped T2 были получены следующие результаты.
+
+### Arena512
+
+Двухъярусная организация памяти: постоянный scratch для 512 rows, большой prefill временно заимствует expert cache.
+
+Expert cache вырос на 5,50 GiB, дополнительно 2124 эксперта.
+
+Natural decode:
+
+- 41,33 → 44,36 tok/s;
+- обратный порядок после перезагрузки: 41,39 → 44,34 tok/s.
+
+Около +7% наблюдаемого throughput. Но между политиками менялись ответы и MTP acceptance.
+
+### Parallel refill
+
+Возврат около 6,1 GB expert weights после большого prefill раньше добавлял ~2,05 с к TTFT.
+
+Параллельный refill по четырём GPU owners сократил эту цену до 0,48–0,51 с.
+
+Это ускорение prefill → decode transition, а не самого decode.
+
+### Combined arena512 + parallel refill + wide LoRA
+
+ABBA:
+
+- Cold 10K: 23,929 → 24,007 с.
+- Cached append4096: 15,830 → 16,014 с.
+- Cached append32: 1,596 → 1,323 с.
+
+Большой prefill почти вернулся к baseline, короткий TTFT ускорился примерно на 17%.
+
+Но combined decode gain не доказан, semantic gate всей связки не пройден.
+
+### CPU short-prefill
+
+Изолированные результаты:
+
+- append32: 1368 → 802 ms;
+- append141: 3176 → 1857 ms;
+- append405: 5106 → 3285 ms.
+
+CPU512 + HC + COW дали −7,27% HTTP wall time, но контроль прошёл 6/8 требований, кандидат 5/8.
+
+Не считай это квалифицированным ускорением правильной агентной задачи.
+
+Отдельный идентичный и правильный tool call ускорен с 2,295 до 1,366 с.
+
+CPU-short shortcut заточен под Q4, его профит нельзя автоматически переносить на UD/IQ2/Q2.
+
+### T2 expert placement
+
+Существующий placement был обучен на T1.
+
+Новый T2 profile при том же размере cache:
+
+- 41,89 → 44,66 tok/s;
+- window 43,77 → 39,02 ms;
+- short prefill стал медленнее примерно на 0,45 с.
+
+Изменились output trajectory и acceptance. Оба варианта неправильно решили C04.
+
+Следовательно, placement нужно оптимизировать под реальную стоимость агентного цикла, а не просто raw routing frequency.
+
+### Неудачные гипотезы
+
+Дополнительный speculative visit дал всего +0,30% throughput.
+
+Работа занимала 5,86 ms при доступном окне overlap 2,62 ms.
+
+Не зацикливайся на ещё более сложной speculative orchestration, если она не убирает underlying bottleneck.
+
+Все эти результаты относятся к старому B3. Не складывай проценты на бумаге и не выдавай их за результаты нового UD.
+
+## P6. Динамическая организация VRAM
+
+Перенеси и переоцени успешные механизмы предыдущего раунда на новом backbone.
+
+Исследуй:
+
+- arena512 / owned4096;
+- elastic expert cache;
+- parallel refill;
+- exact memory ledger;
+- увеличение primary cache slots;
+- T2-aware placement;
+- phase-adaptive expert residency;
+- распределение памяти между expert cache, KV и prefill scratch.
+
+Не предполагай что arena512 автоматически является оптимальным решением для UD.
+
+На другом tensor mix может измениться цена refill, размер blobs, производительность CPU fallback и требуемый scratch.
+
+Сравни разные политики на одном checkpoint.
+
+Учитывай рабочую нагрузку OpenCode: короткие additions после tools, длинные prefill после переключения контекста, повторные conversation snapshots, sustained reasoning/decode.
+
+Особенно исследуй возможность занимать память под экспертов во время decode, не платя затем лишними секундами TTFT при следующем tool call.
+
+## P7. Full GPU Residency
+
+Главная архитектурная гипотеза второго этапа: добиться полной физической residency routed experts, убрать CPU expert misses и затем измерить сколько времени остаётся в LOOP coordination.
+
+На B3 expert payload составлял около 63,57 GiB. У UD-Q3_K_XL — около 52,32 GiB.
+
+Сначала проверь реальный allocator budget нового движка после оптимизаций первого этапа. Возможно удастся существенно улучшить fit без дополнительной деградации кванта.
+
+Не считай полный fit доказанным по арифметике общего размера GGUF.
+
+Если UD-Q3_K_XL целиком не влезает, исследуй selective mixed quantization исключительно routed experts, сохранив качественные non-expert tensors нового baseline.
+
+Изучи донора:
+
+https://huggingface.co/RESMP-DEV/Qwen3.8-Flash-Next-IQ2_XS-Q2_0-iMatrix-Calibrated-256x2048-GGUF
+
+Pinned provenance:
+
+https://huggingface.co/RESMP-DEV/Qwen3.8-Flash-Next-IQ2_XS-Q2_0-iMatrix-Calibrated-256x2048-GGUF/resolve/d80233332687dd87fe3a41292b7d500c966dbb63/provenance.json
+
+Известная гипотеза:
+
+IQ2_XS gate/up + Q2_0 down даёт приблизительно 32,23 GiB expert payload вместо 63,57 GiB B3.
+
+Донор интересен форматом и conversion recipe, но не является квалифицированным quality checkpoint для нашей модели.
+
+У него есть история преобразования уже квантованных весов, не повторяй это бездумно.
+
+Исследуй промежуточные варианты между UD-Q3_K_XL и агрессивным IQ2_XS/Q2_0.
+
+Возможно оптимальнее понизить precision только части слоёв или экспертов, сохранив более высокую точность важных down projections, чувствительных слоёв и повторяемого T2-core.
+
+Проверяй sensitivity, calibration, влияние на routing и качество. Где возможно используй оригинальные высокоточные donor weights и imatrix, а не quant-of-quant.
+
+Нам нужна максимально качественная модель, которая помещается в HBM, а не минимальный GGUF любой ценой.
+
+Полная residency это сильная гипотеза, а не обязательство уничтожить качество ради 100% cache hit rate.
+
+## P8. Реальная квалификация полного размещения
+
+В предыдущем R&D найдены три ограничения.
+
+Первое: --expert-cache 3300 ограничивает primary GPU, даже если свободной памяти хватает. При текущем split первому owner нужно 5120 slots.
+
+Второе: arena512 может скрывать часть expert slots под постоянный scratch.
+
+Третье: STRATA_VERIFY_ALL_RESIDENT shortcut несовместим с текущими LOOP credits.
+
+Поэтому первый эксперимент полного размещения проведи с:
+
+~~~text
+arena0
+owned4096
+primary expert cache = 5120 (если split остался 10,23,36)
+STRATA_VERIFY_ALL_RESIDENT=0
+existing VRAM reserves
+~~~
+
+При другом split пересчитай требуемые slots по каждому owner.
+
+Сними фактический memory ledger каждого GPU. Проверь real physical residency, а не только логическое количество slots.
+
+Если allocator admission блокируется завышенной оценкой scratch, исследуй точный расчёт secondary allocations. Резервы вслепую не уменьшай.
+
+Проверь fit и стабильность на 256K, cold prefill, cached append и MTP decode.
+
+Сравни одну и ту же новую quant-модель с частичной и полной residency. Это позволит отделить выигрыш от размещения весов от изменения арифметики.
+
+Только после этого сравнивай её с предыдущим production baseline по качеству и E2E скорости.
+
+Если полный fit требует неприемлемого ухудшения качества — ищи более разумный компромисс, не зацикливайся на полном fit любой ценой.
+
+## P9. Zero-doorbell LOOP
+
+После доказанного полного размещения экспертов переходи к устранению оставшегося CPU/host coordination.
+
+Изучи текущий verifier, device-resident expert plan, doorbell protocol, carry, journals, MTP verify, speculative child, owner commits.
+
+Исследуй:
+
+- all-resident LOOP execution;
+- device-side routing и resident plan;
+- устранение CPU expert callbacks;
+- устранение ненужного doorbell/polling;
+- уменьшение host/device synchronization;
+- прямой GPU dispatch;
+- graph specialization под W1/W2;
+- уменьшение handoff overhead между повторно посещаемыми GPU;
+- балансировку физических слоёв с учётом всех 64 логических visits.
+
+Не удаляй защитные условия ALL_RESIDENT только ради включения fast path. Нужно реализовать корректный протокол LOOP, сохраняющий все зависимости, commit/rollback и независимое состояние passes.
+
+Если возможно, исследуй частичный zero-doorbell fast path для all-hit layer visits, даже когда модель ещё не полностью помещается в HBM.
+
+После перехода к GPU-resident execution перепрофилируй всё. Bottleneck скорее всего переместится в dense projections, HC, QSA, GDN, LoRA, graph dependencies или межкарточные handoffs.
+
+Работай уже с новой картиной критического пути, а не продолжай оптимизировать исчезнувшие CPU misses.
+
+## P10. Дальнейшая специализация
+
+После устранения основного bottleneck свободно исследуй следующие сильные гипотезы.
+
+NInfer показывает Flash-Next LOOP T2 на UD-IQ2_XS с MTP/DFlash2. Изучи их memory layout, scheduling, grouped execution, speculative paths.
+
+Изучи alesha-pro/Strata и Capy-flash в контексте разделения prefill/decode storage, expert residency и фактической cache policy.
+
+Не переноси чужие цифры tok/s на наш стенд.
+
+DFlash2, новые verifier widths, более глубокое speculative execution и прочие механизмы рассматривай только если они оправданы новым профилем и не создают очередной слой координационных overhead.
+
+---
+
+# Как работать на протяжении всей цели
+
+Переходи от RECON к реализации цели.
+
+План работ это GPS навигатор, а не рельсы. План мнём как глину (глиномес).
+
+Используй план как карту гипотез, свободно меняй приоритеты внутри этапов по результатам экспериментов.
+
+Работай автономно длинными циклами:
+
+профилирование -> гипотеза -> временный прототип/бенчмарк -> измерение -> анализ -> реализация -> следующий эксперимент.
+
+При неудачах выясняй почему ожидания не подтвердились, пересматривай гипотезы и пробуй другие подходы.
+
+Не зацикливайся на одном направлении.
+
+Не занимайся бесконечным RECON вместо реализации. Но и не реализуй дорогие гипотезы, пока дешёвый discriminator не показал потенциального профита.
+
+Сначала microbenchmark, потом интеграция и E2E. Не гоняй огромную матрицу тестов после каждого чиха.
+
+После существенных изменений перепрофилируй бинарник, утечка может переместиться.
+
+## Качество и измерения
+
+Измеряй:
+
+- cold PP;
+- cached append TTFT;
+- sustained TG;
+- ms/token и ms/verify window;
+- MTP acceptance;
+- expert hit rate;
+- CPU misses;
+- HBM/PCIe overhead;
+- peak VRAM;
+- wall-clock time до правильного результата.
+
+Рабочие контексты 10K/64K/128K/256K. Cached append 32/141/405/512/4096. Длительный decode.
+
+Полные дорогие прогоны делай на перспективных кандидатах.
+
+Для AgentOps нужны настоящие задачи: checkout -> понимание задачи -> patch -> tests -> tests-pass.
+
+Проверяй coding, reasoning, tool calls, аргументы инструментов, соблюдение требований, работу с длинным контекстом, conversation cache и remount.
+
+Не выдавай более короткий неправильный ответ за ускорение задачи.
+
+Не подгоняй benchmark под желаемый результат.
+
+Различай exact и numerical оптимизации. Exact проверяй на совпадение outputs и state. Numerical — на качество, routing, MTP, tool calls и реальный task success.
+
+## Итеративные commit / push / deploy
+
+Это обязательная часть работы, а не действие только в финале.
+
+Если детерминированно получен профит, качество и стабильность прошли квалификацию:
+
+1. Интегрируй оптимизацию.
+2. Сделай коммит и пуш в main GCNStrata.
+3. Собери production binary.
+4. Деплой в прод.
+5. Проверь фактически запущенный ELF, health, authenticated smoke, контекст и работу API.
+6. Закрепи результат как новый baseline.
+7. Переходи к следующей гипотезе.
+
+Делай так итеративно на протяжении всей цели.
+
+Не копи десятки успешных правок в экспериментальной ветке до финала.
+
+Если правка не прошла квалификацию — не продвигай её в прод, выясняй причину, исправляй или отбрасывай.
+
+Не пушь мусор, временные файлы, незавершённые изменения и чужие несвязанные правки.
+
+Для GPU экспериментов используй существующий механизм lease/restore. Сохраняй возможность быстрого rollback.
+
+Не перезаписывай исходные веса.
+
+Прод должен оставаться работоспособным между экспериментальными циклами.
+
+## SSH / аварийное восстановление
+
+На MI50 хосте реализовано автоматическое аварийное восстановление на четырёх уровнях.
+
+Сеть может штормить, SSH может отваливаться, это нормально.
+
+Если SSH отвалился при работе — подожди 2–3 минуты и продолжай подключаться той же командой.
+
+Не считай первый сетевой обрыв причиной завершать всю задачу.
+
+После восстановления соединения проверь фактический стейт: reboot, процессы, GPU owners, активный lease, статус сборки/бенчмарка, production health и восстановленные receipts.
+
+Не запускай второй экземпляр эксперимента, пока не выяснил судьбу первого.
+
+Не вмешивайся без необходимости в автоматическое recovery, не отключай защитные механизмы ради очередного бенчмарка.
+
+Продолжай с последнего подтверждённого состояния.
+
+Длинные операции организуй так, что бы потеря SSH не уничтожала результаты. Сохраняй логи и прогресс на remote.
+
+## Сабагенты
+
+Используй @general для независимого RECON, сложных гипотез, поиска доноров и ревью.
+
+МАКСИМУМ ОДИН сабагент одновременно.
+
+Можешь последовательно вызывать general сколько потребуется, но не распараллеливай пачки сабагентов и не создавай сложную систему оркестрации.
+
+Сам веди основной цикл исследования и реализации.
+
+Результаты сабагента самостоятельно проверяй на реальном стенде.
+
+## Документация
+
+Делай копию этой подсказки и плана в цель в репозитории.
+
+Помни что документ с целью это глина, её можно мять как угодно по ходу работ.
+
+В эту глину пиши измерения, удачи/неудачи, что оказалось плацебо, текущий baseline и следующие гипотезы.
+
+Обновляй цель после значимых результатов, что бы после compaction, перезапуска или сетевого обрыва можно было продолжить без повторного RECON.
+
+Не разводи бюрократию. Не создавай отдельный отчёт на каждый чих.
+
+Один живой документ цели, воспроизводимые бенчмарки, нужные receipts и работающий код. Этого достаточно.
+
+Временный мусор после RECON и экспериментов убирай, полезные исходники и результаты сохраняй.
+
+## Завершение
+
+Не останавливайся на составлении плана, первом удачном эксперименте, первом коммите или первом деплое.
+
+Продолжай исследование и реализацию пока остаются перспективные проверяемые гипотезы.
+
+Сначала доведи ЭТАП I, после переходи к ЭТАПУ II и развивай новый baseline дальше.
+
+В финале покажи измеренные результаты относительно исходного и промежуточных production baselines, качество AgentOps, время до tests-pass, неудачные подходы, оставшиеся bottlenecks, итоговый checkpoint, коммиты, собранный бинарник и фактический стейт прода.
+
+Приступай к RECON, затем переходи к реализации цели.
+
+Глиномес.

@@ -49,4 +49,15 @@ void iq4nl256_down_rows(const uint8_t* w, size_t row_bytes, int n, const void* c
 void iq4nl256_down_rows_v(int variant, const uint8_t* w, size_t row_bytes, int n, const void* const* hq, int nt,
                           float* const* out, int r0, int r1);
 
+
+/// Same arithmetic/dispatch as iq256_gu_rows, with independent immutable role mappings.
+/// Caller preserves the existing 1..8-token group size; no pointer difference is formed.
+void iq256_gu_roles(int ggml_type, const uint8_t* gate, const uint8_t* up, size_t gu_row, int n,
+                      const void* const* act, int nt, float* const* ff, int r0, int r1);
+
+void iq256_gu_roles_v(int variant, int ggml_type, const uint8_t* gate, const uint8_t* up,
+                     size_t gu_row, int n, const void* const* act, int nt, float* const* ff, int r0, int r1);
+void iq256_gu_roles_exact_one(int ggml_type, const uint8_t* gate, const uint8_t* up,
+                             size_t gu_row, int n, const void* act, float* ff, int r0, int r1);
+
 }  // namespace strata::kernels::cpu

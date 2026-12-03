@@ -15,4 +15,10 @@ void iq512_gu_rows(int ggml_type, const uint8_t* blob, size_t gu_row, size_t up_
 void iq512_rows(int ggml_type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt,
                 float* const* out, int r0, int r1);
 
+
+/// Same arithmetic/dispatch as iq512_gu_rows, with independent immutable role mappings.
+/// Caller preserves the existing 1..8-token group size; no pointer difference is formed.
+void iq512_gu_roles(int ggml_type, const uint8_t* gate, const uint8_t* up, size_t gu_row, int n,
+                      const void* const* act, int nt, float* const* ff, int r0, int r1);
+
 }  // namespace strata::kernels::cpu

@@ -34,4 +34,10 @@ void iq128_down_rows(int ggml_type, const uint8_t* w, size_t row_bytes, int n, c
 /// copy of q8k_quant_avx2 (no 256-bit integer ops, no FMA).  q8k_quant_parity checks the bytes.
 void q8k_quant_avx1(const float* x, void* y, int64_t n);
 
+
+/// Same arithmetic/dispatch as iq128_gu_rows, with independent immutable role mappings.
+/// Caller preserves the existing 1..8-token group size; no pointer difference is formed.
+void iq128_gu_roles(int ggml_type, const uint8_t* gate, const uint8_t* up, size_t gu_row, int n,
+                      const void* const* act, int nt, float* const* ff, int r0, int r1);
+
 }  // namespace strata::kernels::cpu

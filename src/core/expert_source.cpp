@@ -4019,7 +4019,14 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         // A role is a weight view, not a row buffer: the same three immutable
         // GGUF ranges feed all four independently indexed activation/output rows.
         const auto* fmt = d.q4_cpu_view && native && n_tok <= 4 ? &lay.fmt[(size_t)d.layers] : nullptr;
-        const bool view = fmt && fmt->gu_type == 2 && (fmt->d_type == 2 || fmt->d_type == 3) && !fmt->tail_off;
+        // Second gate: existing Q4 view behavior is unchanged without explicit UD opt-in.
+        // Do not widen the native verifier's window or prefill grouping here.
+        static const bool mixed_view = [] {
+            const char* v = std::getenv("STRATA_LOOP_CPU_ROLE_VIEW_IQ");
+            return v && v[0] == '1' && v[1] == 0;
+        }();
+        const bool view = fmt && strata::kernels::cpu::native_role_view_supported(*fmt) &&
+                          (fmt->gu_type == 2 || mixed_view);
         // A failed previous window need not have reached its normal cleanup.
         for (int64_t i = 0; i < n; ++i)
             if (kind[i] == -1 && ids[i] >= 0 && ids[i] < d.n_expert) d.job_of[(size_t)ids[i]] = -1;
@@ -4036,7 +4043,9 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                 p[0].at == 0 && p[0].n == fmt->up_off && p[1].at == fmt->up_off &&
                 p[1].n == fmt->down_off - fmt->up_off && p[2].at == fmt->down_off && p[2].n == fmt->bytes - fmt->down_off) {
                 job.view = {p[0].p, p[1].p, p[2].p};
-                ++d.cpu_view_jobs[fmt->d_type == 3];
+                const int view_counter = fmt->d_type == 2 ? 0 : fmt->d_type == 3 ? 1 :
+                                         fmt->d_type == 20 ? 2 : fmt->d_type == 6 ? 3 : 4;
+                ++d.cpu_view_jobs[view_counter];
             } else miss.push_back(e);
         }
         if (!miss.empty()) d.src->prefetch(d.layers, miss.data(), (int64_t) miss.size());
