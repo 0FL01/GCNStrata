@@ -60,9 +60,11 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <string>
@@ -146,6 +148,7 @@ using Clock = std::chrono::steady_clock;
 constexpr float EPS = 1e-6f;
 constexpr int64_t N = 2560, HC = 4, D = N * HC, LR = 320, K = 10, NE = 512;
 constexpr int64_t C = 10240, ZV = 6144, HV = 48;
+#include "weight_stationary_probe.hpp"
 // plan v0.3 P6: staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) strata::kernels::cpu::expert_layout().max_blob; }
 constexpr int STAGE = 8;           // host->device expert staging ring (chunks below stream_all_min())
@@ -957,6 +960,7 @@ struct Prefill::Impl {
     float* row_sd = nullptr;          // NVFP4 in MMQ: each Dm row's s_down, applied by the combine as it reads the row
     std::vector<int32_t> bounds_host;
     std::unique_ptr<mmq::Context> mmq_ctx;
+    std::unique_ptr<WeightStationaryProbe> p1;
     std::vector<int32_t> ids_host, slot_host, src_host, cnt, off;
     // set_cpu_pool: a small chunk's CPU experts. The layer's MoE input (T x N, from `mixed`), the rows the pool writes
     // (Dm's tail, in Dm's row order), ones for row_sd (the CPU's rows carry s_down already), all pinned; and the
@@ -1119,6 +1123,7 @@ void Prefill::release() {
     if (impl_->cs) cudaStreamSynchronize(impl_->cs);
 #endif
     if (impl_->copy) cudaStreamSynchronize(impl_->copy);
+    impl_->p1.reset();
     if (impl_->kv_copy) cudaStreamSynchronize(impl_->kv_copy);
     for (int i = 0; i < RING_MAX; ++i) {
         if (impl_->copied[i]) cudaEventDestroy(impl_->copied[i]);
@@ -2829,6 +2834,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     PeTimer pe;
     if (m.pp) pe.dev = m.pp->dev; else pe.on = false;
     const cudaStream_t cs = (cudaStream_t) m.cs;
+    WeightStationaryProbe* p1 = nullptr;
+    if (WeightStationaryProbe::settings().on && visit >= 0 && (n == 2048 || n == 4096) &&
+        n <= C && pos0 >= 0 && pos0 % n == 0 && pos0 + n <= WeightStationaryProbe::extent) {
+        for (int64_t vi = 0; vi < visits; ++vi) {
+            if (layer_of(vi) != WeightStationaryProbe::layer || step_of(vi).pass != 0) continue;
+            const auto& layout = strata::kernels::cpu::expert_layout();
+            const auto l = WeightStationaryProbe::layer;
+            if (!layout.native || layout.fmt[(size_t)l].gu_type != 2 || layout.fmt[(size_t)l].d_type != 2 ||
+                layout.fmt[(size_t)l].tail_off || !m.cache || !m.host_res || !m.src || m.pp || m.fused_bufs ||
+                m.ring <= STAGE || n < stream_all_min() || g.n_expert != NE || !mmq_plan().layer[(size_t)l]) {
+                err = "prefill P1: expected local streamed B3 Q4_0 MMQ in the Loop prelude";
+                return false;
+            }
+            if (!m.p1) m.p1 = std::make_unique<WeightStationaryProbe>();
+            p1 = m.p1.get();
+            if (!p1->begin(pos0, layout.blob_bytes(l), m.host_res + (size_t)l * NE, err)) return false;
+        }
+    }
     // the MMQ row table lives in the borrowed cache slots, which the refill after a prompt overwrites with experts:
     // write it again for every prompt (a layout is reused as long as the chunk and the slots are the same)
     if (m.ids_identity != nullptr) mmq::iota(m.ids_identity, m.T * K, m.cs);
@@ -3098,7 +3121,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 p_issue_until(P.pk + (size_t) P.RP);
             }
         };
-        struct StreamEntry { int32_t l, e; const uint8_t* blob; int job; };
+        struct StreamEntry { int32_t l, e; const uint8_t* blob; int job, keep; bool hit; };
         std::vector<StreamEntry> seq;
         std::vector<size_t> seq_start;
         size_t issued = 0, consumed = 0;
@@ -3119,6 +3142,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 for (int32_t e = 0; e < m.g->n_expert; ++e) {
                     if (m.host_res && m.cache && m.host_res[(size_t) l * m.g->n_expert + e] >= 0) continue;
                     if (m.pp && m.pp->peer && m.pp->peer->has(l, e)) continue;   // multi-GPU: computed on (or read from) the peer
+                    const int keep = p1 && l == WeightStationaryProbe::layer ? p1->slot(e) : -1;
+                    if (keep >= 0 && p1->valid[keep]) {
+                        seq.push_back({(int32_t) l, e, nullptr, -1, keep, true});
+                        continue;
+                    }
                     int job = -1;
                     const uint8_t* b = nullptr;
                     if (m.src->transient(l, e)) {   // CS-T: copied by the source into the stager's buffer
@@ -3141,7 +3169,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             js.push_back({b, (size_t) lay0.blob_bytes(l)});
                         }
                     }
-                    seq.push_back({(int32_t) l, e, b, job});
+                    seq.push_back({(int32_t) l, e, b, job, keep, false});
                 }
             }
             seq_start[(size_t)visits] = seq.size();
@@ -3152,6 +3180,30 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             Stager* st;
             ~StagerDone() { if (st) st->finish(); }
         } chunk_stager_done{stream_all ? m.stager.get() : nullptr};
+        auto stage = [&](const StreamEntry& en, int sl, size_t bytes) {
+            WeightStationaryProbe* probe = en.l == WeightStationaryProbe::layer ? p1 : nullptr;
+            if (en.hit) {
+                // This logical credit now addresses an immutable blob, so no ring overwrite or host staging.
+                // Record the marker on the same stream: the group's latest event still covers earlier real copies.
+                probe->check(cudaEventRecord(m.copied[sl], m.copy));
+                return;
+            }
+            uint8_t* dst = en.keep >= 0 ? probe->data(en.keep) : m.stage_dev[sl];
+            const auto started = probe ? Clock::now() : Clock::time_point{};
+            const uint8_t* source = en.job < 0 ? en.blob : m.stager->wait(en.job);
+            if (probe && probe->detail) probe->dma[probe->ndma].begin(m.copy);
+            const auto result = cudaMemcpyAsync(dst, source, bytes, cudaMemcpyHostToDevice, m.copy);
+            if (probe) {
+                probe->check(result);
+                probe->h2d += bytes;
+                probe->stage_host_ms += ms_since(started);
+                if (probe->detail) probe->dma[probe->ndma++].finish(m.copy);
+                if (en.keep >= 0) probe->valid[en.keep] = true;
+            }
+            if (en.job >= 0) m.stager->issued_one(en.job, m.copy);
+            cudaEventRecord(m.copied[sl], m.copy);
+            m.stage_live[sl] = true;
+        };
         auto issue_until = [&](size_t limit) {
             limit = std::min(limit, seq.size());
             while (issued < limit) {
@@ -3159,19 +3211,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const int sl = (int) (issued % (size_t) m.ring);
                 const auto th = Clock::now();
                 const size_t bytes = (size_t) lay0.blob_bytes(en.l);
-                if (m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
-                if (en.job < 0) {
-                    cudaMemcpyAsync(m.stage_dev[sl], en.blob, bytes, cudaMemcpyHostToDevice, m.copy);
-                    ++stats_.experts_dma;
-                } else {
-                    const uint8_t* hb = m.stager->wait(en.job);
-                    cudaMemcpyAsync(m.stage_dev[sl], hb, bytes, cudaMemcpyHostToDevice, m.copy);
-                    m.stager->issued_one(en.job, m.copy);
-                }
-                cudaEventRecord(m.copied[sl], m.copy);
-                m.stage_live[sl] = true;
+                if (!en.hit && m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
+                stage(en, sl, bytes);
                 stats_.ms_experts_host += ms_since(th);
-                ++stats_.experts_streamed;
+                stats_.experts_dma += !en.hit && en.job < 0;
+                stats_.experts_streamed += !en.hit;
                 ++issued;
             }
         };
@@ -3225,19 +3269,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     const int sl = (int) (idx % (size_t) m.ring);
                     const auto th = Clock::now();
                     const size_t bytes = (size_t) lay0.blob_bytes(en.l);
-                    if (m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
-                    if (en.job < 0) {
-                        cudaMemcpyAsync(m.stage_dev[sl], en.blob, bytes, cudaMemcpyHostToDevice, m.copy);
-                        ++iss_dma;
-                    } else {
-                        const uint8_t* hb = m.stager->wait(en.job);
-                        cudaMemcpyAsync(m.stage_dev[sl], hb, bytes, cudaMemcpyHostToDevice, m.copy);
-                        m.stager->issued_one(en.job, m.copy);
-                    }
-                    cudaEventRecord(m.copied[sl], m.copy);
-                    m.stage_live[sl] = true;
+                    if (!en.hit && m.stage_live[sl]) cudaStreamWaitEvent(m.copy, m.used[m.used_of[sl]], 0);
+                    stage(en, sl, bytes);
                     iss_ms += ms_since(th);
-                    ++iss_streamed;
+                    iss_dma += !en.hit && en.job < 0;
+                    iss_streamed += !en.hit;
                     a_issued.store(idx + 1, std::memory_order_release);
                 }
             });
@@ -3280,6 +3316,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         };
         for (int64_t vi = 0; vi < visits; ++vi) {
             const int64_t l = layer_of(vi);
+            WeightStationaryProbe* probe = l == WeightStationaryProbe::layer ? p1 : nullptr;
+            if (probe) probe->full.begin(cs);
             core::progress_beat();   // the serve watchdog: a prompt chunk of 8192 tokens is still moving
             if (vi > 0) pf_step("reading the prompt (batched, step sync): the experts and the rest of layer", layer_of(vi-1));
             core::progress_at("reading the prompt (batched): layer", l, p0);   // #251: a stall names layer and chunk
@@ -4039,6 +4077,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         core::progress_at("reading the prompt (batched): waiting for the GPU (attention, router) at layer",
                                           l, p0);
                         cudaStreamSynchronize(m.cs);
+                        if (probe) {
+                            probe->audit("ids", m.ids, T * K, false, p0, T, cs);
+                            probe->audit("weights", m.w, T * K, true, p0, T, cs);
+                            probe->audit("input", m.mixed, T * N, true, p0, T, cs);
+                        }
                         core::progress_at("reading the prompt (batched): layer", l, p0);
                         if (cpu_maybe) {   // the rows buffer, once, at its largest (an expert takes at most MAXT tokens' rows)
                             const size_t cap = (size_t) std::min<int64_t>(T * K, (int64_t) strata::kernels::cpu::MAXT * m.g->n_expert) * N;
@@ -4912,12 +4955,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #if defined(STRATA_GFX906_PREFILL_J48_BUILT) && STRATA_GFX906_PREFILL_J48_BUILT == 1 && defined(STRATA_HIP_GFX906)
                                 gu.local_full_routing_prefill = local_full_routing_prefill;
 #endif
+                                const bool profile_group = probe && probe->detail;
+                                if (profile_group) probe->gu[probe->ngroup].begin(cs);
                                 m.mmq_ctx->run(gu, m.cs);
                                 if (lay.native && lay.fmt[(size_t) l].tail_off)   // gate/up scales applied as read
                                     mmq::swiglu_scaled(m.GU + r0 * 1280, m.H + r0 * 640, nr, 640, m.bounds_dev + j0, ngx,
                                                        m.grp_tail, r0, m.cs);
                                 else
                                     mmq::swiglu(m.GU + r0 * 1280, m.H + r0 * 640, nr, 640, !lay.native, m.cs);
+                                if (profile_group) {
+                                    probe->gu[probe->ngroup].finish(cs);
+                                    probe->down[probe->ngroup].begin(cs);
+                                }
                                 pt.mark(kPfGemmD, cs);
                                 mmq::quantize(m.H + r0 * 640, nullptr, m.Hq, mmq_dt, 640, 640, nr, m.cs, m.Hscale);
                                 mmq::Product dn;
@@ -4940,6 +4989,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 dn.local_full_routing_prefill = local_full_routing_prefill;
 #endif
                                 m.mmq_ctx->run(dn, m.cs);
+                                if (profile_group) probe->down[probe->ngroup++].finish(cs);
                                 if (nheld) {
                                     const int rel = held[nheld - 1];
                                     // The down product is the last reader. Install the release dependency for
@@ -5094,7 +5144,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         hold = fits && (((uintptr_t) m.stage_dev[sl] | f.down_off) & 15) == 0;
                                         if (!hold) ++stats_.mmq_ring_gather;
                                     }
-                                    if (!compute(j, m.stage_dev[sl], sl, -1, hold)) return false;
+                                    const auto& entry = seq[k];
+                                    const uint8_t* weights = entry.keep >= 0 ? probe->data(entry.keep) : m.stage_dev[sl];
+                                    if (entry.hit) ++probe->hits;
+                                    if (!compute(j, weights, sl, -1, hold)) return false;
                                     consumed = ++k;
                                     if (!nheld && (!group_gather || gg_nslots == 0)) give_back(consumed);
                                 } else {
@@ -5146,9 +5199,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         moe_combine_peer16(m.Dm, m.slot_dev, m.w, m.shared, m.sg, m.pp->host_sum16, m.pp->back_at, m.bo, T, m.cs);
                     else if (peer_now && m.pp->sums)
                         moe_combine_peer(m.Dm, m.slot_dev, m.w, m.shared, m.sg, m.pp->host_sum, m.pp->back_at, m.bo, T, m.cs);
-                    else
+                    else {
+                        if (probe) probe->combine.begin(cs);
                         moe_combine(m.Dm, m.slot_dev, m.w, m.shared, m.sg, m.bo, T, m.cs,
                                     use_mmq && !fused_l && lay.native && lay.fmt[(size_t) l].tail_off ? m.row_sd : nullptr);
+                        if (probe) {
+                            probe->combine.finish(cs);
+                            probe->audit("combine", m.bo, T * N, true, p0, T, cs);
+                        }
+                    }
                     // debug: STRATA_DBG_NAN=1 reports the first layer of a chunk whose MoE produced non-finite values
                     if (static const bool dbg = std::getenv("STRATA_DBG_NAN") != nullptr; dbg) {
                         cudaStreamSynchronize(m.cs);
@@ -5240,6 +5299,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 if (steered && !cv_fused)   // --control-vector-scaled
                     strata::kernels::cvec_apply(m.R, l, T, D, nullptr, 0, nullptr, 0, false, m.cs);
+            }
+            if (probe) {
+                probe->full.finish(cs);
+                probe->audit("residual", m.R, T * D, true, p0, T, cs);
             }
 #if defined(STRATA_HIP_GFX906)
             if (stp && stp->save_message_after &&
@@ -5394,6 +5457,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         err = std::string("prefill: expert copy stream: ") + cudaGetErrorString(cst);
         return false;
     }
+    if (p1) p1->report(m.device, pos0, n, m.region_bytes);
     if (kv_prefetch) {
         if (const cudaError_t cst = cudaStreamSynchronize(m.kv_copy); cst != cudaSuccess) {
             err = std::string("prefill: KV prefetch stream: ") + cudaGetErrorString(cst);
