@@ -503,6 +503,11 @@ void Verifier::signal_gpu_waits() {
 }
 
 bool Verifier::release_gpu_waits(int timeout_ms) {
+    // service()/done() can get here before control returns to the Loop driver.
+    // Its peers may be waiting for this same host thread. Wake every registered
+    // wait word before any device switch or stream query on this fatal path.
+    if (loop_steps_ && always_publish_)
+        for (auto& slot : g_live) if (auto* v=slot.load()) v->signal_gpu_waits();
     signal_gpu_waits();
     trace_ev("RELEASE", -1, -1, timeout_ms);
     const OnDevice on_device(device_);
@@ -676,10 +681,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                     const NativeHead* head, int max_t, std::string& err) {
     g_diag_verifier.store(this);
     diag_verify_fn().store(&diag_active_verifier);
+    bool registered=false;
     for (auto& slot : g_live) {
         Verifier* none = nullptr;
-        if (slot.load() == this || slot.compare_exchange_strong(none, this)) break;
+        if (slot.load() == this || slot.compare_exchange_strong(none, this)) { registered=true; break; }
     }
+    if (loop_steps_ && always_publish_ && !registered) { err="Loop verifier exceeds the #267 peer registry"; return false; }
     release_gpu_fn().store(&release_live_verifiers);
     const bool device_ok = cudaGetDevice(&device_) == cudaSuccess;   // this stage's actual device
     // Dynamic PCIe balancing can request a nonempty share; retain its original graph.
