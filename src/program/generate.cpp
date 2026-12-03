@@ -7382,6 +7382,8 @@ int main(int argc, char** argv) {
             const bool third_lab=core_lab && third_env && std::strcmp(third_env,"1")==0;
             const char* carry_env=std::getenv("STRATA_LOOP_CARRY_PROPOSAL");
             const bool carry_default=target_pw2 && carry_env && std::strcmp(carry_env,"1")==0;
+            const char* join_env=std::getenv("STRATA_LOOP_JOIN_COMMITS");
+            const bool join_default=target_pw2 && join_env && std::strcmp(join_env,"1")==0;
             if (third_lab && (loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || !share_message ||
                 message_owner!=2 || loop_plan.visits[2].owner!=2 || loop_plan.visits[4].owner!=2 ||
                 !loop_plan.steps[loop_plan.visits[2].end-1].save_message_after)) {
@@ -7783,6 +7785,8 @@ int main(int argc, char** argv) {
                 bool extend_message=false;
                 bool carry=false;
                 bool carry_bad=false;
+                bool owner_commit=false;
+                bool stop_commit=false;
                 run_credits=loop_credits;
                 float min_draft_p=(float)o.spec_min_p;
                 std::optional<std::string> bias_text;
@@ -7813,6 +7817,8 @@ int main(int argc, char** argv) {
                     else if (!target_pw2 && core_lab && word=="pw2=2") pw=extend=true;
                     else if (!target_pw2 && core_lab && word=="carry=1") carry=true;
                     else if (!target_pw2 && core_lab && word=="carry_bad=1") carry_bad=true;
+                    else if (!target_pw2 && pw_lab && word=="owner_commit=1") owner_commit=true;
+                    else if (!target_pw2 && pw_lab && word=="owner_commit_stop=1") stop_commit=true;
                     else if (!target_pw2 && third_lab && word=="pw2=3") pw=extend=extend_message=true;
                     else if (!target_pw2 && third_lab && word=="pw_test_stop=3") stop_on_child=3;
                     else if (!target_pw2 && pw_lab && (word=="pw_test_stop=1" || word=="pw_test_stop=2")) stop_on_child=v[0]-'0';
@@ -7833,6 +7839,7 @@ int main(int argc, char** argv) {
                     pw=extend=verify_native && min_draft_p==0 && cap>=5;
                     extend_message=pw && third_lab;
                     carry=pw && carry_default;
+                    owner_commit=verify_native && join_default;
                 }
                 std::vector<float> dense;
                 if (bias_text) {
@@ -7998,6 +8005,7 @@ int main(int argc, char** argv) {
                 int message_launches=0,message_promotions=0;
                 auto branch_ver=[&](int vi)->strata::core::Verifier& { return *(vi==0?child:vi==1?core_child:message_child); };
                 int carried=0,survived=0,carry_rejected=0,first_carry_after=-1,last_pair=0;
+                int joined_rounds=0;
                 double child_wall=0,uncovered_drain=0;
                 while (produced<cap && std::strcmp(finish,"length")==0 && !input->stop_req.load()) {
                     strata::core::progress_beat();
@@ -8213,13 +8221,25 @@ int main(int argc, char** argv) {
                     if (record_shadow) { sr.keep=commit; sr.verdict=elapsed(tg_start); tape.push_back(sr); }
                     if (verify_native) {
                         const auto tc=Clock::now();
+                        // Only the always-publish single-owner graphs prepared while idle;
+                        // keep ordinary commit hooks when an external tap observer is active.
+                        const bool join=owner_commit && !strata::kernels::dflash_qwen::taps_dump_enabled() &&
+                                        !strata::kernels::dflash_qwen::sink_enabled();
                         for (int vi=0;vi<loop_plan.n_visits;++vi) {
                             auto& v=vi<skip ? branch_ver(vi) : *native[vi];
-                            if (!v.commit(commit,err) || !v.wait_commit(err)) return fail("native commit");
+                            if (join ? !v.pl_commit_async(commit,err) : (!v.commit(commit,err) || !v.wait_commit(err)))
+                                return fail("native commit");
                         }
+                        if (join && stop_commit) input->stop_req.store(true);
                         if (cudaMemcpyAsync(tail->ss.R,native.back()->final_R(commit-1),width*sizeof(float),
-                                            cudaMemcpyDeviceToDevice,stream)!=cudaSuccess ||
-                            cudaStreamSynchronize(stream)!=cudaSuccess) return fail("native committed residual");
+                                            cudaMemcpyDeviceToDevice,stream)!=cudaSuccess) return fail("native committed residual");
+                        // Same-owner pass commits are FIFO. All owner suffixes, including tail
+                        // publication on GPU3, must complete before MTP reads or any output.
+                        for (int i=join?0:loop_plan.n_owners-1;i<loop_plan.n_owners;++i) {
+                            const strata::core::OnDevice on(dev(i));
+                            if (cudaStreamSynchronize(i?stage(i)->stream:main_stream)!=cudaSuccess) return fail("native commit fence");
+                        }
+                        joined_rounds+=join;
                         commit_ms+=elapsed(tc);
                         partial_commits+=commit<T;
                     } else if (commit<T) {
@@ -8248,6 +8268,7 @@ int main(int argc, char** argv) {
                 const double tg_ms=elapsed(tg_start);
                 if (carry) std::fprintf(stderr,"LOOP_CARRY adopted=%d verified_second=%d computed_child=%d rejected_non_eos=%d first_after=%d last_pair=%d\n",
                                         carried,survived,(int)pw,carry_rejected,first_carry_after,last_pair);
+                if (owner_commit) std::fprintf(stderr,"LOOP_OWNER_COMMIT joined=%d\n",joined_rounds);
                 if (extend) std::fprintf(stderr,"LOOP_CORE launched=%d promoted=%d\n",core_launches,core_promotions);
                 if (extend_message) std::fprintf(stderr,"LOOP_MESSAGE launched=%d promoted=%d\n",message_launches,message_promotions);
                 if (pw) std::fprintf(stderr,"LOOP_FRONT launched=%d promoted=%d wrong_parent=%d wrong_input=%d terminal=%d child_wall_ms=%.3f uncovered_drain_ms=%.3f child_cpu_ms=%.3f child_jobs=%lld\n",
