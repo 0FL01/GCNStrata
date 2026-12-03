@@ -7580,6 +7580,7 @@ int main(int argc, char** argv) {
             // live state can be longer; a branch must restore every owner,
             // the draft K/V and the boundary residual together.
             struct LoopPrefix {
+                uint64_t image_id=0;
                 std::array<strata::core::SavedConversation,strata::core::LoopPlan::kMaxOwners> owners;
                 strata::core::ConversationKv draft;
                 std::vector<float> tail;
@@ -7592,6 +7593,9 @@ int main(int argc, char** argv) {
             const uint64_t cache_budget=(uint64_t)o.conversation_cache_mib*1024*1024;
             const uint64_t cache_floor=(uint64_t)o.conversation_cache_min_free_mib*1024*1024;
             uint64_t cache_bytes=0;
+            uint64_t last_image=0,live_ancestor=0;
+            const char* incremental_env=std::getenv("STRATA_LOOP_INCREMENTAL_PREFIX");
+            const bool incremental=incremental_env && std::strcmp(incremental_env,"1")==0;
             std::deque<LoopPrefix> prefixes;
             std::vector<int32_t> hist_host((size_t)rows_cap*hist_cap), draft_feed;
             std::array<uint32_t,8*kNonfiniteBlocks> nonfinite{};
@@ -7661,31 +7665,72 @@ int main(int argc, char** argv) {
                         if (estimate>cache_budget || size>cache_budget-estimate) return true;
                         estimate+=size;
                     }
+                    std::array<strata::core::ConversationKvReuse,strata::core::LoopPlan::kMaxOwners> donor;
+                    strata::core::ConversationKv draft_donor;
+                    int64_t extent=0; size_t reused_bytes=0;
                     while (!prefixes.empty() && (cache_bytes>cache_budget-estimate ||
                            prefixes.size()>=(size_t)o.conversation_cache_slots)) {
-                        cache_bytes-=prefixes.front().bytes();
+                        auto& old=prefixes.front(); cache_bytes-=old.bytes();
+                        // No extra eviction. Only the exact generation saved from/restored to
+                        // THIS live session may donate its complete unchanged pages. An equal
+                        // token prefix on another arithmetic path is not a state identity.
+                        if (incremental && old.image_id==live_ancestor) {
+                            extent=(int64_t)old.owners[0].live.ids.size();
+                            if (extent<=0 || extent>=(int64_t)ids.size()) { err="invalid prefix donor extent"; return false; }
+                            for (int i=0;i<loop_plan.n_owners;++i) {
+                                donor[i].kv=std::move(old.owners[i].kv);
+                                donor[i].captured_tokens=donor[i].unchanged_tokens=extent;
+                            }
+                            draft_donor=std::move(old.draft); live_ancestor=0;
+                        }
                         prefixes.pop_front();
                     }
-                    if (!strata::core::conversation_memory_admit(strata::core::available_host_bytes(),estimate,cache_floor))
+                    bool admitted=false;
+                    if (extent) {
+                        // Charge segmented growth, transient directories and the host floor. If
+                        // retention would change FIFO admission, fall back to ordinary capture.
+                        size_t peak=sizeof(LoopPrefix)+width*sizeof(float),part=0,held=draft_donor.bytes();
+                        auto add=[&](size_t v) { if (v>SIZE_MAX-peak) return false; peak+=v; return true; };
+                        bool fits=true;
+                        for (int i=0;i<loop_plan.n_owners;++i) {
+                            if (!strata::core::conversation_snapshot_capture_bytes(donor[i],view,ses(i),g,nullptr,part,err)) return false;
+                            fits=add(part) && fits;
+                            if (donor[i].bytes()>SIZE_MAX-held) fits=false; else held+=donor[i].bytes();
+                        }
+                        if (draft_bytes) {
+                            if (!strata::core::conversation_kv_capture_bytes(draft_donor,mtp.kv_state(),draft_geometry,draft_n,false,part,err)) return false;
+                            fits=add(part) && fits;
+                        }
+                        admitted=fits && held<=peak && peak<=cache_budget-cache_bytes &&
+                            strata::core::conversation_memory_admit(strata::core::available_host_bytes(),peak-held,cache_floor);
+                        if (!admitted) { for (auto& d:donor) d={}; draft_donor={}; extent=0; }
+                    }
+                    if (!admitted && !strata::core::conversation_memory_admit(strata::core::available_host_bytes(),estimate,cache_floor))
                         return true;
                     LoopPrefix image;
+                    image.draft=std::move(draft_donor);
                     image.tail.resize(width);
                     for (int i=0;i<loop_plan.n_owners;++i) {
                         const strata::core::OnDevice on(dev(i));
-                        if (!strata::core::conversation_snapshot_save(image.owners[i],view,ses(i),g,nullptr,err)) return false;
+                        if (!strata::core::conversation_snapshot_save(image.owners[i],view,ses(i),g,nullptr,err,
+                                                                     std::move(donor[i]),&reused_bytes)) return false;
                     }
                     // The last draft cell needs the next prompt token. Restore
                     // only n-1 draft cells; MTP prefix handoff fills that cell.
                     if (draft_bytes && (!mtp.idle(err) || !strata::core::conversation_kv_save(
-                            image.draft,mtp.kv_state(),draft_geometry,draft_n,false,err))) return false;
+                            image.draft,mtp.kv_state(),draft_geometry,draft_n,false,err,std::max<int64_t>(0,extent-1),&reused_bytes))) return false;
                     if (cudaMemcpyAsync(image.tail.data(),tail->ss.R,width*sizeof(float),cudaMemcpyDeviceToHost,stream)!=cudaSuccess ||
                         cudaStreamSynchronize(stream)!=cudaSuccess) return false;
                     const auto bytes=image.bytes();
                     if (bytes<=cache_budget-cache_bytes) {
+                        if (++last_image==0) { err="prefix generation overflow"; return false; }
+                        image.image_id=last_image;
                         prefixes.push_back(std::move(image));
+                        live_ancestor=last_image;
                         cache_bytes+=bytes;
                         std::fprintf(stderr,"STRATA_LOOP_PREFIX save tokens=%zu bytes=%zu resident=%zu ms=%.2f\n",
                                      ids.size(),bytes,prefixes.size(),elapsed(t));
+                        if (incremental) std::fprintf(stderr,"LOOP_PREFIX_DELTA tokens=%zu ancestor=%lld reused_bytes=%zu\n",ids.size(),(long long)extent,reused_bytes);
                     }
                 } catch (const std::bad_alloc&) {
                     std::fprintf(stderr,"strata Loop: skipping prefix save (host allocation failed)\n");
@@ -7809,8 +7854,9 @@ int main(int argc, char** argv) {
                     if (cudaMemcpyAsync(tail->ss.R,saved->tail.data(),width*sizeof(float),cudaMemcpyHostToDevice,stream)!=cudaSuccess ||
                         cudaStreamSynchronize(stream)!=cudaSuccess) return fail("Loop prefix residual restore");
                     live.assign(ids.begin(),ids.begin()+reused);
+                    live_ancestor=saved->image_id;
                     std::fprintf(stderr,"STRATA_LOOP_PREFIX restore tokens=%lld ms=%.2f\n",(long long)reused,elapsed(t));
-                } else if (!reuse) { live.clear(); if (!reset()) return fail("reset"); }
+                } else if (!reuse) { live.clear(); live_ancestor=0; if (!reset()) return fail("reset"); }
                 const int64_t resume = (int64_t)live.size(), n = (int64_t)ids.size();
                 live.reserve(ids.size()+(size_t)cap);
                 const double mtp_pp_start=use_mtp ? mtp.ms_prefill : 0.0;
@@ -8150,7 +8196,7 @@ int main(int argc, char** argv) {
                 }
                 if (input->stop_req.load()) { finish="cancel"; keep=false; }
                 if (std::strcmp(finish,"nonfinite")==0) { prefixes.clear(); cache_bytes=0; }
-                if (!keep) live.clear();
+                if (!keep) { live.clear(); live_ancestor=0; }
                 const double tg_ms=elapsed(tg_start);
                 if (extend) std::fprintf(stderr,"LOOP_CORE launched=%d promoted=%d\n",core_launches,core_promotions);
                 if (pw) std::fprintf(stderr,"LOOP_FRONT launched=%d promoted=%d wrong_parent=%d wrong_input=%d terminal=%d child_wall_ms=%.3f uncovered_drain_ms=%.3f child_cpu_ms=%.3f child_jobs=%lld\n",
