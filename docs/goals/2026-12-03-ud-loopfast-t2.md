@@ -1787,3 +1787,67 @@ question. Actual image exposes public hipblasSetWorkspace. If large PP fails,
 a narrow PP-Gemm-only real workspace binding is a discriminator, not an
 already-qualified fix. No unsafe hipblas-to-rocblas handle casting.
 Support:fullcache-phase-controller-i10-v1-support/pp-lazy-allocations.md.
+
+
+### Full-cache PP4 / PP STOP / reuse qualification
+
+Fullcache-phase-i10-pp4-v1/run131500 passed job0/lease0, eight frozen requests.
+Original UD bytes, split13/25/37, KVresident20480, logical393216, PP4 and native
+W1/W2 were unchanged. First cold6144 completed; real STOP sent after PP4096
+left read_n4096, zero output tokens, zero native calls, accepted/offered0.
+All workers drained, tail canaries passed, original payload refilled before
+canceled DONE. Cancellation latency7325.456ms includes in-flight PP plus serial
+diagnostic fill/readback; it is not an isolated cancellation-kernel time.
+Postcancel6144 and cold-I01 repeats matched complete output/MTP/state.
+
+Retained6112+append32 and detour/equal-prefix remount6144 matched outputs,
+MTP and all active owner/tail state. Before freeze source+existing receipts
+proved one explicit metadata difference: only foreign owners1..3 ple_prev
+must be -1,-1 on live path and248069,271 after snapshot restore. These owners
+do not contain physical PLE layer1. All other fields, owner0 PLE, ple_token,
+extra LOOP slots, KV/GDN/QSA and MTP were strict. Raw metadata was retained;
+this is not a blanket exception or cross-arm parity relaxation.
+Thirteen positive/twenty rejecting host harness checks passed.
+
+Nine raw quiescent fdinfo snapshots: requested=total=resident, evicted0.
+Peak sampled process VRAM[16167686144,17008873472,15907106816,16023339008]B;
+minimum physical free[900624384,38461440,1131933696,1023995904]B.
+All24576 experts audited before/after18 captures and across8 refill rounds;
+actual callback totals128 W1/1280entries and2048 W2/40960entries, misses0.
+Twenty-eight owner/seven tail fingerprints retained.
+Archive145390B/48files
+SHA87fd64554f5af3176ee26fa13bf86d9485b3f6a92a0c6866c70af38dbf90f1dc.
+Root independently verified allfiles, raw native protocol including actual
+partial STOP, phases, state and raw fdinfo. Reproducible verifier:
+fullcache-phase-i10-pp4-v1-root-verify.py; root analysis
+4c0bd6a5c8e1f4071a95c9036dc792d8362d28e33e7e78ffc53d5e65f42a74b1.
+I10 actual7a1b/healthy/authenticated restored. Still no sustained256K,
+AgentOps, speed or production-admission claim for the full-cache candidate.
+
+### Refill, not a dense-scratch-only rewrite, is the next discriminator
+
+Source calculator reproduces all7 previous short-screen epochs and28 owner
+main/LoopRows/whole-slot refill records byte-for-byte. PP32/end32 main
+301603072B/owner and totalrefill1227955200B; append141/end173 main332415488B
+andrefill1401113600B. Computed append405/end6144 main432550912B and
+refill1933414400B has NOT been run on hardware. Fixed floor includes dense
+dequant64MiB, nominal BLAS32MiB, FP16 expert18.75MiB, gather43.75MiB and
+staging87.5MiB. Existing GDN/QSA/MoE buffers already alias via max.
+
+Owner1 LoopRows alone:32=9191936B,141=40501968B,405=116335440B.
+Even optimistically removing every fixed weight/workspace array and planner
+slack leaves44110336B for current cold32 bindings, above observed free39239680B
+in short screen. At256K, current whole-prefix KV staging for append32 is
+about264MiB; selected-row stage is only available atT<=8. This is a bound
+for this layout, not proof that every alternative algorithm is impossible.
+Dense N-tiling alone cannot eliminate refill here; do not build it on that
+false premise. Support short-prefill-memory.md SHA014177b49c0c3d36d5159daa75df5ac0929fff2346593740485cc827bf7e315e.
+
+Next default-off experiment separates serial vs four-owner parallel refill
+with identical payload readback, then disables hot readback separately while
+retaining full startup/final audits. Review found that actual GGUF
+blob_stable returns globally recycled unpinned stage storage: concurrent
+owners must use private copy_blob buffers, not retain those shared pointers.
+Every hot mode uses the same private source-copy path for a fair concurrency
+comparison. All launched owners must join even on source/copy/verify/launch
+failure before any full-map publication. No GPU result for this mechanism yet.

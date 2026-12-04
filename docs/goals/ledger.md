@@ -106,6 +106,27 @@ notes describe the measured campaign, not the live service.
 - **Evidence:** [LOOP phase arena](2026-12-03-loop-phase-arena.md).
 - **Tags:** prefill arena, expert residency, prototype, unverified.
 
+
+### H-ud-full-expert-phase — original UD full-cache execution is feasible in a bounded lab
+
+- **Verdict:** correctness/physical proof only; no production or performance qualification.
+- **Conditions:** original UD-Q3_K_XL + BF16 HC194 + slider v3.1 T2, four16GiB gfx906,
+  I10-based lab controller, split13/25/37, KVresident20480, logical393216.
+- **Result:**24576 original experts/52.319GiB physically resident at quiescent
+  boundaries; short and6144-row PP4, actual PP4096 STOP, postcancel replay,
+  append32 and equal-prefix remount passed. Source payload and active state
+  were audited; all observed native callback routes hit, no VRAM eviction.
+- **Limit:** owner1 free about37MiB, not sustained256K/AgentOps/full production
+  admission. Serial diagnostic refill/readback still adds seconds.
+- **Why:** request-bounded borrowed main/LoopRows storage can share the expert
+  tail when every host consumer drains before GPU fencing, park, refill and
+  map publication. Old global scratch admission is not proof of actual fit.
+- **Next:** isolate four-owner parallel refill, then hot readback cost; private
+  GGUF source buffers are required because blob_stable storage can be recycled.
+  Dense-scratch-only cuts cannot eliminate short refill under current bindings.
+- **Evidence:** [UD LoopFast](2026-12-03-ud-loopfast-t2.md).
+- **Tags:** UD, Loop T2, physical residency, phase storage, bounded proof.
+
 ## Prefill, context and memory
 
 ### H-prefill-v7-agentops — phase-adaptive prefill cut the AgentOps wall
