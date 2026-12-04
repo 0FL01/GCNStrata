@@ -359,3 +359,39 @@ ordinary-engine exact output/protocol/MTP requests; fresh10K/64K/128K/256K
 semantic10/10 plus append4096/512/405/141/32 and remount. The configured393216
 capacity was not fully exercised. Existing I6 three-task AgentOps qualification
 is inherited; no new task speed claim is made.
+
+
+## HTTP reasoning-budget continuation (I8)
+
+`STRATA_HTTP_BUDGET_NATURAL_DONE=1` is an opt-in server policy for greedy,
+serial native LOOP text requests. The native GEN cap follows the existing
+reasoning budget and the iterator is drained through natural DONE before the
+unchanged wrap-up. This retains the committed live prefix. Default-off,
+sampled, parallel and vision requests keep the prior path. Cancellation,
+disconnects, stop strings and forced tool opening still interrupt generation.
+
+The cap and retained state can change terminal MTP arithmetic and later output
+trajectory; this is a **numerical** optimization, not a native state-parity
+claim. The HTTP output cap and reasoning budget are unchanged.
+
+Host control-flow/protocol tests (scripted engine is not a quality benchmark):
+
+```sh
+python3 -B bench/ud_loopfast/test_http_budget_natural_done.py
+```
+
+Replay independent native-DONE and real three-task receipts:
+
+```sh
+python3 -B bench/ud_loopfast/analyze_http_budget_natural_done.py \
+  --screen /path/http-budget-i7-screen-v1-raw/run \
+  --agentops /path/http-budget-i7-agentops-v1-raw/run
+```
+
+Screen: identical API message, native continuation read6657→19, HTTP
+91.5955→75.1456s; decode time unchanged. Real checkout/patch/tests:
+all3 tasks pass, total tests-pass440.6800→414.0563s (one pair,−6.04%).
+Parser/runconfig trajectories and final sources match. Tokenizer takes6
+rather than5 turns; final source bytes differ only in comments (AST matches).
+All golden tests pass and tool argument errors remain0. No universal task
+success or throughput claim; no new full-context GPU qualification is implied.

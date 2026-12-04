@@ -4972,13 +4972,40 @@ class Service:
                     before = getattr(self.engine, "last", None)
                     last_print = time.time()
                     prompt, thought = ids, 0            # thought: the reasoning tokens so far (the budget's count)
+                    # Lab opt-in: a serial native LOOP budget ends at a natural DONE, so its
+                    # committed live prefix survives the HTTP wrap-up. Sampled requests keep
+                    # the old path: an extra GEN would otherwise choose another default seed.
+                    budget_env = os.environ
+                    if isinstance(self.engine, StrataEngine) and self.engine.spawn[4] is not None:
+                        budget_env = self.engine.spawn[4]  # model cfg.env belongs to the engine, not this Python process
+                    budget_done = (isinstance(self.engine, StrataEngine)
+                                   and budget_env.get("STRATA_HTTP_BUDGET_NATURAL_DONE") == "1"
+                                   and not par and not emb
+                                   and "--native" in self.engine.spawn[1]
+                                   and "--loop-adapter" in self.engine.spawn[1]
+                                   and float((sampling or {}).get("temperature") or 0) <= 0)
+                    budget_tail_steps = 0
                     for ev in opening:
                         yield "event", ev
                     while True:
                         segment_before = getattr(self.engine, "last", None)
                         segments_before = len(segments)     # (#879: a pass sent again leaves no segment)
-                        gen = self.engine.generate(prompt, max_new - n, sampling, cancel, embeddings=emb) if emb \
-                            else self.engine.generate(prompt, max_new - n, sampling, cancel)
+                        segment_limit = max_new - n
+                        cap_budget = (budget_done and bool(budget) and parser.state == "reasoning"
+                                      and float((sampling or {}).get("temperature") or 0) <= 0)
+                        if cap_budget and thought >= budget:
+                            # A tag/UTF-8 fragment can straddle the cap. Advance one actual
+                            # token per natural DONE; a malformed long fragment falls back to
+                            # the old interrupt path without truncating or dropping output.
+                            budget_tail_steps += 1
+                            if budget_tail_steps > 64:
+                                budget_done = cap_budget = False
+                                print("[strata] budget natural DONE: dirty-boundary fallback", flush=True)
+                        if cap_budget:
+                            segment_limit = min(segment_limit, max(1, budget - thought))
+                        gen = self.engine.generate(prompt, segment_limit, sampling, cancel, embeddings=emb) if emb \
+                            else self.engine.generate(prompt, segment_limit, sampling, cancel)
+                        natural_end = False
                         recover_prompt = None
                         seg, wrap, leaving = [], False, False   # this pass's tokens; the budget is reached; closed
                         nonfinite = False               # #879: the engine ended this pass on non-finite logits
@@ -4995,6 +5022,8 @@ class Service:
                                     last_out = time.perf_counter()
                                     yield "ping", None
                                     continue
+                                if cap_budget and len(seg) >= segment_limit:
+                                    raise EngineDied("native budget generation exceeded its token cap")
                                 n += 1
                                 if trace is not None and trace["first_token_s"] is None:
                                     with self.status_lock:
@@ -5051,13 +5080,23 @@ class Service:
                                     # at a clean point: no tag held back, no character split across tokens
                                     if thought >= budget and not parser.buf and not detok.pending():
                                         wrap = True
-                                        break
+                                        if not cap_budget or len(seg) < segment_limit:
+                                            break
+                                        # Resume the generator past its final T: close() here
+                                        # would still send STOP before reading the queued DONE.
                                 if force:
                                     if any(ev.kind in ("tool_start", "tool_call") for ev in evs):
                                         force = None    # the model is writing a call of its own
                                     elif parser.state == "content" and not parser.buf and not detok.pending():
                                         opens = True
                                         break
+                            else:
+                                natural_end = True
+                                if cap_budget and not cancel.is_set():
+                                    done = getattr(self.engine, "last", None)
+                                    if (done is segment_before or not done or done.get("finish") != "length"
+                                            or done.get("generated") != segment_limit or len(seg) != segment_limit):
+                                        raise EngineDied("native budget generation ended without its complete length DONE")
                         except EngineNonFinite:
                             nonfinite = True
                         except EngineDied as e:
@@ -5147,6 +5186,15 @@ class Service:
                                         yield "event", ev
                                 prompt = prompt + seg + extra
                                 finish = "length"
+                                continue
+                        if cap_budget and natural_end and not cancel.is_set():
+                            print(f"[strata] budget natural DONE: cap={segment_limit} generated={len(seg)} "
+                                  f"thought={thought} action={'wrap' if wrap else 'continue'}", flush=True)
+                            if not (wrap or opens) and n < max_new:
+                                # Reasoning may have ended before the cap, or a tag may still
+                                # be held. Preserve parser/detokenizer state and the original
+                                # HTTP output limit; this is another leg of the same request.
+                                prompt = prompt + seg
                                 continue
                         if not (wrap or opens) or cancel.is_set():
                             break

@@ -1025,3 +1025,131 @@ Actual long run metrics (milliseconds; warm weights/cold prefix, one observation
 
 Release will add only STRATA_VERIFY_NO_PCIE_STAGING=1. Measuredafterrequests
 physicalfreed415285248B; no additionalexpert slots admitted and no TG gain inferred.
+
+
+### I7 deployed / next HTTP hardware screen
+
+Main75756bf802c043fb3530e46421e8adf31f1771b1,tree185dc1967e47e3a2960d926d5abb1bb382865afd.
+Canonical4974files matched publishedarchive; rebuild19.7087s, ELF37d54452
+unchanged bit-for-bit, kernel6a14e454 unchanged. Config197bd8add47f9e7e7b24c29a671837f76aa2ed7f492ff15ed071807d5daf40ec;
+Composebf2a22c4c5016c866d509b8aa3d6cfd0e9c384a0e756b1e9ba5ee6b867bad9f4;
+qualification9ea2dac96c0afa1b167ab65a4bb7ca51b29e85d401919df16163f37de25a9a55.
+Releasegfx906-ud-loopfast-i7-75756bf8-20261203. ActualELF/noPCIflag/all9omissions/
+slots4271,4004,3992,3620/mixer/equal/context393216/T2/MTPW2 verified.
+Health/auth401/oldB3alias19tokensstop passed. Deployment0.
+Receiptdeploy-i7-75756bf8-20261204T050907Z; rollbackComposebefore-ud-i7 sameid.
+Productionarchive19942B SHA20c53a767be574c6f3a10bf65fa552105b94403de3678ac919f396e095c70910.
+
+Active http-budget-i7-screen-v1: C0 originalserver vs N1 opt-in candidate
+e6f87ae43a330dd0077395154b4f2e7d3f64dbe499da2407799d42c14a537d51, sameI7ELF/
+noPCI1/mixer1/equal1 and original first5parser-hold requests. No tools executed.
+Sourcepatchce4792d76f86c986ab52c6024a1954e15f6eee71e7f3a20aff662bc817d32690;
+18newhost+37oldregressionsPASS. Per-native-DONE lab observer only, no generator
+wrapping. Actual secondleg read19vs6657 is the hardwarediscriminator, notyetresult.
+Bundled258ce441012dcfc0492acb9bb306aa49cc7c8bda681d8cb12b4604e48947049,
+manifest8d20fff5789cd7c2227b510ffb9277cb930881c0078d4177c215f53c2b52425c.
+Serveroptimization defaultoff, greedyserialnativeLOOP/textonly; cfg.env selector
+readsactualengineenv. Sampled/vision/batch unchanged. Quality/AgentOps pending.
+
+
+### HTTP natural DONE: measured screen081132, real AgentOps082121 active
+
+Same I7 native ELF37d/noPCI1/equal1/mixer1; original serverbf51 versus
+candidatee6f87ae4, flag STRATA_HTTP_BUDGET_NATURAL_DONE=1. Frozen first5
+parser-hold requests with recorded tool results; no tools executed in screen.
+First4 canonicalmessages match original I6. Target5 API message including
+reasoning/tool arguments exact,3181 API tokens. HTTP91.595495388→75.145602019s
+(−17.959%); prompt23464.6→6958.6ms; decode68113.7→68170.0ms, no decode gain.
+Native second leg read6657→19, cache0→6638, PP17739.8→1115.3ms.
+Control firstleg3073/cancel; candidate3072/length then unchanged wrap.
+MTP accepted1414→1412 of1748, so do not infer GPU state/bitexactness.
+Both job/lease0 and actual I7 production restored. Archive355750B,
+SHAb6a45700b68f59499748b77f94a869409cc09adbbbb40ef5a7508dae8b370c64.
+
+Active real3-task checkout→patch→tests-pass:
+http-budget-i7-agentops-v1, PID702999, run082121.
+C0 original server/N1 candidate; ordinary production native ELF and no DONE
+observer. All3 tasks required to pass; application trajectories/source hashes
+recorded separately. Bundle142588B,
+SHAafca74e5ffa7c6c3366894cbbd671c9e9db3744779ba25e4593ccdc240fe0997,
+manifest5a9800bb16a74a37117c6ea55542ef192dd06a9bc6ce5412b21348bc2385de5f.
+Control parser143.2688s/7turn and tokenizer148.1620s/5turn passed; runconfig
+still active at checkpoint. No promotion until complete quality result.
+
+### Stage II memory/lifetime followup: retain qualified checkpoint
+
+Updated full-residency-kv-lifetime-i6-audit-v1 uses actual noPCI afterrequest
+physical ledger plus older measured whole-PP-retire delta (projection, not fit).
+3120 six-visit splits recomputed deterministically. Best13/25/37 owner1 remains
+−94.465MiB at KV32768, or−32.297MiB at existingminimumKV20480. Key-onlylate
+foreign PLE release26.5625MiB/secondary would still leave−5.735MiB.
+FullforeignPLE39.2578MiB/secondary gives only+6.961MiB hypothetical margin.
+Initial admission still fails with unchanged reserves. No all-resident claim.
+KV20480 retains logical393216/hostKV/format, but can increase PCIe misses;
+no hardware/quality result yet. PP LoopRows are separate from Prefill::relayout
+and must also participate in any future phase loan; preserve native/trial/tail
+and MTP state. Full object destruction costs about0.34s/toolturn and is closed
+as production path. Retained-object arena must account actual refill bytes.
+
+Two independent default-off source prototypes, not built or GPU-tested:
+- foreign-ple-key-late-i6-v1: STRATA_UD_FOREIGN_PLE_KEY_LATE,
+  native Q8 PLE key only, after original admission/allocation before every
+  graph capture; original shared canonical arena retained. Requested
+  83558400B across3foreignowners. Patch40dd861b2e97647d68275a5c09364c0f8c76a27799e6c36d45a4fbb1fe9bb233.
+  23 extracted host API ASan/UBSan cases pass, not HIP proof.
+- gemm-unused-workspace-i6-v1: STRATA_GFX906_SKIP_UNUSED_GEMM_WS,
+  only ownedserial Prefill32MiB+256B perowner, unchanged bytes_needed/admission
+  and relayout. Requested134218752B total, NOT additive to fullPPretire.
+  Patchf8ea1c47f766cc3d4387ec23cd82b54ab751c6494db5d578c258298658beb757.
+  Root read Gemm::init_external: nullptr/0 merely stored and passed to no-op
+  compatibility cublasSetWorkspace. Actual I7 flags.make has
+  STRATA_HIP_GFX906 and neither HIPBLASLT_AVAILABLE nor ROCBLAS_AVAILABLE.
+  Both candidates must preserve slots/identities/state; physical ledger TBD.
+
+Single NC subagent audits next HTTP turn cache loss. Canonical current input
+3567 tokenprefix is retained in nextprompt6834. Re-encoded full reasoning+wrap
+ends at6647, while actual native synthetic checkpoint6657 contains3072 raw
+generated+18wrap tokens. This proves identity mismatch potential, not which
+raw-token BPE/parser normalization caused every token. Raw native T IDs absent.
+strata_checkpoint=false currently also skips restore and clears live; it is
+not a save-only switch. Lower snapshotmin1024 is a cheap numerical fallback
+discriminator; generation-aware token identity preservation is separate.
+
+
+### I8 qualification complete — integrate/publish next
+
+http-budget-i7-agentops-v1 native082121 finished job0/lease0; I7 restored with
+actualELF/health/authenticated smoke. Both arms3/3 tasks, zero argument errors.
+Actual tests-pass seconds:
+- parser-hold143.231681416→126.399921488 (7→7turn, exacttrajectory/source).
+- tokenizer-spans148.121874841→139.126171077 (5→6turn, trajectory/sourcebytes
+  differ; root reviewed actualpatch, ASTidentical and commentsdiffer).
+- runconfig-atomic149.326455317→148.530206064 (12→12turn, exacttrajectory/source).
+Total440.680011574→414.056298629s, ratio0.93958493182 (−6.0415%, onepair).
+The main mechanism is less PP: parser65996.3→49211.8ms and tokenizer
+60137.9→50956.1ms. Decode is not the claimed improvement.
+Archive3789947B SHA f6d904f29d5fe6cc3dbb060aeb892c50669d780bc435d747895109f9bfd199b6,
+836files, verified after NC transfer. Public analyzer checks rawDONE fields
+against parsedstats; corruptedread count negative gate rejected.
+Analysis SHA74a2629de4237c02fcaccc4c6a9f33f8ffb65dbcddfc675a4c4c3b4b03d5ad45.
+No fullnative state parity claim, changedMTP acceptance expected.
+NativeELF and quant/placement/context remain I7; long256K gate inherited.
+Promote with immutable release-specific server.py overlay and budgetflag1;
+hostbasePython remains rollback source. Main/build/deploy not yet completed.
+
+Followup actual canonical tokenaudit archive39735B
+SHAe883ea86b9952dbb6fdfafb589bd2956363430689458f7a0de60d802944c65ce.
+Raw synthetic6657 vs canonical6647 confirmed; rawT firstmismatch NOT_PROVEN.
+Next discriminator min1024 or guarded retained rawprefix through reasoning,
+not tool XML. Never label changedtokenization exact.
+
+Official IQ2 bounded component fetched on NC:30 exactHTTP206 ranges,
+17459200B,10 guardedexpertblobs,5formatpairs. FixtureSHA
+f9853a2739126fe2aeca94c77da9f4ce36a4f21ec54d61a4c706d40694a98c33;
+miniGGUF17460640B SHA1b1ef95fa08400162246e8ea978bfe441cd9d2447da73a856e1006249e63ca49.
+All localhashes/guards verified, no requantization. GPU/qualityNOT_RUN,
+no full42GB download or productioncheckpointchange.
+Memory-retain-i7-build-input prepared4842B
+SHAdce5c17d06a728020e07a51b86f4744a25336c236a140657e20859aba06860f7;
+builder641a5a7f5f660612a4fde7ecd2ed74b66fc332007ffd97160ae1d862010f5ac3.
+Two independent flagsdefaultoff; notbuilt/GPUtested at checkpoint.
