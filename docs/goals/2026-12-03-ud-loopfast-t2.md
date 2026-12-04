@@ -1,12 +1,12 @@
 # GCNStrata — UD LoopFast T2 / Full GPU Residency / gfx906
 
-## Живое состояние — production I11
+## Живое состояние — production I12
 
-**Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
+**Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. N4 short fully qualified: state/shadow, normalABBA, actualAgentOps3/3 и long26/10oracles до256K PASS. I12 интегрирован; canonicalbuild/deploy pending, production пока I11/cde8. ShortTTFT append32−3.714%/remount−3.461%; actualtests-pass337.544436→337.297034s, практическиunchanged/однапара. Следующие separate numerical branches: joinedHC (normalELFf5a46711, GPUshadowNOT_RUN), medium prompt tiling512/1024 на existingPP4 (sourceonly, no hardware claim). OriginalUD/HC194/sliderT2/MTP/context preserved. Fullcache normaladmission/AgentOps speed всё ещё неqualified.
+**Активная работа:** Этап II. Следующий discriminator — medium prompt tiling512/1024 через existingPP4 приcapacity4096, на отдельном numericalcandidate из I12. Source review/rootreplayPASS, CPUbuild запущен, GPUmodelNOT_RUN; scope реальныеadditions3571/2841+cold1016+STOP/reset/remount. JoinedHC остаётся отдельным numericalcandidate f5a46711, actualmodelshadowNOT_RUN. Fullcachev10 originalUD все24576experts/52.319GiB resident на READY/DONE/TG и256KlongPASS, но normaladmission и общийAgentOpsgain неqualified; PP заимствуетcachetails. Исходные веса/эффективныйконтекст/LOOP/MTP сохраняются.
 
-**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
+**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
 Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
@@ -3368,3 +3368,47 @@ Longrun20261205-001425 completejob0/lease0/I11authenticatedrestore:26requests/10
 LongrawarchiveSHAc6de3f439f8c36fb7283c44fea435b65f8d1a00f182b980e31051f26fc88a8f9; rootanalysisSHAc327ade7d2eb3203145e2bc453b215371f792e81ce54d0da4c874d20621e5214.
 
 Reproduction: preserved hc-n4-short-i11-{state,model-abba,agentops,long}-v1 frozen harnesses, raw archives and verify_hc_n4_short_i11_* root verifiers under NC artifacts/ud-loopfast-20261203; onMI50same experiment names plus last-run. Build from publishedtree must match alreadyqualifiedab6460; deployment must verify actual/procELF,4owners,15887slots,T2/MTP2/context393216/authAPI andN4SHORT1 before becoming baseline.
+
+
+## I12 — canonical build and production cutover verified
+
+Runtime/main0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112;
+treec9e9aa1f5f7d4d24315ed2b57f4d4322b591c01d.
+Freshcanonical5095files verified; CPU19.4055s, fiveN4CTest casesPASS.
+ELFab6460d9fa7c5e4af9573b10f516d960f44965e7d91abf50105439e3bb9b53b3
+bit-identical to the fullyqualified candidate; kernelbf34 unchanged.
+Onlyproductionenvdelta STRATA_HC_BF16_N4_SHORT=1; no newGPUallocation.
+N4shadow off, originalUD/HC194/rawFP32slider/T2/MTP/split/context/placement unchanged.
+
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203.
+ConfigSHA928ac2c3db386768d375c4a6e23009f908df2c6614d1f74268dbb7acd7de74fc;
+ComposeSHA0fa71c73935436e31a51cc2f3d304e10a3e3da7c7a07c55e5cd2060f6dab548b;
+qualificationSHA393585c1afaf0cee106539e10fdceb8f671ffa958123a878755b94b6cfd807ac.
+Deployreceipt deploy-i12-0f181006-20261204T213333Z, bothdeployexit0.
+Actual/procELF, allconfigenv, healthy/authenticated/401, oldalias19tokens,
+naturalDONEbudget32, token_count69vsoldpolicy66, T2/4owners6visits/MTPW2,
+carry28/joined68 and fourN4SHORT_PREPARE enabled/supported1 PASS.
+FinalN4take counters are emitted atQUIT; liveproduction count is not claimed.
+Actualexpert slots4271/4004/3992/3620; total15887 unchanged.
+Rollback compose.yaml.before-ud-i12-0f181006-20261204T213334Z restoresI11.
+Archive224082B/24files SHA44fdb6e5776db13057b2b923c737897816060a7bf07334b1e4fdcfefa0b154f9,
+allfilesreverified onNC. NewI12collector separatelypins restoredELF/healthy/auth.
+
+Freshlong singlearm descriptive PP:
+10K22801.9ms,64K102353.6ms,128K200309.7ms,256K407126.0ms.
+TTFT live4096/512/405/141/32:
+15451.595/4439.527/3930.680/2458.761/1079.404ms;
+remount32=1325.957ms.
+Differentlongfixture/context fromshortABBA: do not mix them into speedgain.
+27READY/DONEsamples, no transientpeak or full393216qualification claim.
+
+Next modelscreen uses original actualAgentOps encoded prompts:
+cold1016, add3571(total4677,prefix1106), add2841(total4562,prefix1721).
+SamecandidateELF policy0/512/1024, N4SHORT1 andQ5ON inallarms,
+unchanged4096capacity/4credits andnativeMTP scheduler.
+Prime reads<=512 preserve commonorigin; output/remount equality withinpolicy,
+toolsemantics acrosspolicies, partialSTOP→reset→remount required.
+This is a cheapreplay discriminator, not realtests-pass AgentOps evidence.
+Historical32→2x16 slowdown9.58% remains negativeevidence; no tinytilingrepeat.
+Root independentreview replay includes reportfilehashes separately;
+review_files is metadata, no validators were relaxed.
