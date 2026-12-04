@@ -1695,3 +1695,95 @@ a throughput or full-context qualification. Construction-only fit is proven at
 one boundary; lazy execution allocations and the tight owner1 ~77MiB physical
 headroom remain real risks to test. Source review/host tests precede native build.
 Production remains qualified I10 until actual correctness, quality and E2E gates.
+
+### Full-cache phase v1: first PP/refill resident, odd-row guard defect isolated
+
+Composed source manifest8654137347581b21d585cea98e84c1031c4e74d69151672cb0df799d7ebe5113,
+full canonical-I10 patch15ea5ee6584ee1aa3f1e65aafc8e634f3c08ac434ed4faece48c9461816f4930.
+Host/source review passed; source archive527763B
+SHAc7eb5eca49e852ba8fb27b3924d5dd430ccbe80f27342ea298a6022c46f2c1e1.
+Native build89.311738s/0, ELFfaab2fc6cb00b0849d89f1b320588d013cd0128cdc7f8aaa23446b977e9df525,
+kernel6a14 identical, source receipt6ca411ea6abeef76d28bb23dd42383b8ccbf50150b120d9489b3c49bf73037f2.
+
+Seven-request screen-v1/run124000 reached READY after all24576 original blobs
+were verified before and after18 captures. Actual PP32 completed, MTP consumed
+its rows, all owners drained/parked,1227955200B of original expert payload
+restored/read back and full device maps republished. First cap1 DONE succeeded.
+Root verified quiescent fdinfo at READY and this DONE: total=requested=resident,
+evicted0 on all four GPUs. After PP32 process VRAM bytes
+[16165462016,16971300864,15869550592,15978762240]; physical free
+[902848512,76034048,1169489920,1068572672]B. This proves the first prompt/refill
+transition with original weights physically resident, not native TG or sustained fit.
+
+Next append141/end173 failed BEFORE masking/writing: whole_tail_loan incorrectly
+required loop length multiple256. Actual LoopBorrowLayout includes16*tile bytes
+at its end, making rows141 size modulo256=208. Arena and main/LoopRows start
+addresses remain256-aligned; the exact storage length is only4-aligned. Root
+and independent source reviewer reached the same cause. No observed OOM or
+weight damage. First32/4096 host cases happened to satisfy the wrong predicate;
+new regression must cover actual141/173/241/405 layouts, not padded substitutes.
+Narrow fix preserves raw active length, exact loop_loan_bytes equality, whole-slot
+masking, all bounds and canaries; validates4-byte length alignment while retaining
+256-byte start/main/slot alignment. Frozen v1 is retained.
+
+Screen failure archive129726B/47files
+SHAaaf38a478c52c054caa0b7d38e4f6de4885f03b665049a8ab1c769c3bfad6195.
+Root verified every file and independently reevaluated both raw fdinfo snapshots.
+job1/lease1 retained; I10 actual7a1b/healthy/authenticated restored. No speed,
+quality, W1/W2 execution, STOP or production admission claim. A repaired source
+will repeat the same frozen seven inputs before any broader test.
+
+
+### Full-cache phase v2: original UD executes PP and native W1/W2 with all experts resident
+
+The isolated length-alignment fix changes only the required LoopRows length
+multiple from256 to4; start/main/slot alignment remains256. Host tests
+148730 assertions per plain/ASan/UBSan mode,96 actual layouts and explicit
+old-header regression passed. Source manifesta190e21afcab214557f06c8253c8ecf7f64646921de4e5170151e14234c5395e,
+full patch2e29b767249c91abfafd632288fa048ec7a267deb114889d157a4353a2116a1a.
+Native ELFef87abccd6e8e6996c2a322436e3ac8720aef1f54b064da0e0417e2707bf2a73,
+kernel6a14 unchanged.
+
+Screen-v2/run125006 passed all7 frozen requests, job0/lease0:
+cold32 -> retained append141 -> appended68/native64, then two identical
+cold W1/I01 and W2/C04 pairs. All24576 original expert blobs,56177459200B,
+were verified before/after18 graph captures;8 startup/request refill rounds
+completed. Both cold pairs matched tokens, MTP acceptance and all canonical
+owner/tail state fields. Actual native callback witnesses counted320 W1 calls
+(3200 routed entries) and6912 W2 calls(138240 entries), misses0. These count
+senior plus speculative-child callbacks, not distinct committed tokens.
+All8 READY/DONE fdinfo snapshots showed requested=total=resident, evicted0.
+Peak sampled process VRAM bytes[16171397120,17008095232,15906357248,15990579200];
+minimum physical free[896913408,39239680,1132683264,1056755712]B.
+Owner1 has only37.42MiB physical headroom after short lazy execution.
+
+Receipt139372B/49files
+SHAc13b2215da92d94d184d7088c4767f6e4f012bbc3de9cba3676599cfb1ecd67f.
+Root independently verified every file, raw protocol, all state fields,
+phase evidence and raw fdinfo; analysis79eae2efae24d4401b7706a4ff3a13ded8af53ce304c21216c599c6c449a9731.
+I10 actual7a1b/healthy/authenticated restored. This is short native execution
+with diagnostic policy_admission0, not ordinary production admission,
+AgentOps, sustained/full-context qualification or a speed result.
+
+### Next discriminator: original full cache + existing PP4 + PP STOP/reuse
+
+Controller-v3 mode2 restores existing run_credits4 for >4096 new rows;
+mode1 retains the qualified short serial path. Paired storage was already4;
+no arithmetic, native graph or commit changes. Source
+cff656f35b718706e8a8db267a17aa61db56c59fa0d2517b752dbcfafb4d9935,
+full patch3c7bc96e233a67fb1f101a7ee83170b6b20945d30c15b9f1fd389a014ce68de7.
+NoGPU build85.146721s/0, ELF824d9df1ba962eb78824dd3234c186ff07f9cd6e29e7b951c48f0e87190a8970,
+source receiptc694847bb4d62680bcde8527c568ea972d2e31e0cf473da66eb95a16e4ede261.
+PP4 gate:6144 cold/STOP after observed PP4096/postcancel cold, W1 repeat,
+6112+32 live append, detour and equal-prefix remount. STOP read_n is actual
+committed PP progress, distinct from requested rows used for loan/worker sizing.
+
+Actual GGML headers at3cf03257f219afbe7334045ff7c6a06ac68c627d show all66
+UD/gfx906 MMQ configs stream_k=false: additional pool workspace T32->4096
+is0B. Large GU/H/Dm/Xq/Hq buffers already belong to the loan. The selected
+platform/hip_compat/cublas_v2.h cublasSetWorkspace is a no-op, so internal
+hipBLAS workspace and lazy modules remain the real unbounded allocation
+question. Actual image exposes public hipblasSetWorkspace. If large PP fails,
+a narrow PP-Gemm-only real workspace binding is a discriminator, not an
+already-qualified fix. No unsafe hipblas-to-rocblas handle casting.
+Support:fullcache-phase-controller-i10-v1-support/pp-lazy-allocations.md.
