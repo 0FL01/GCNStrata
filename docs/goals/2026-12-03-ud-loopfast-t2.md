@@ -1850,4 +1850,49 @@ blob_stable returns globally recycled unpinned stage storage: concurrent
 owners must use private copy_blob buffers, not retain those shared pointers.
 Every hot mode uses the same private source-copy path for a fair concurrency
 comparison. All launched owners must join even on source/copy/verify/launch
-failure before any full-map publication. No GPU result for this mechanism yet.
+failure before any full-map publication. Hardware result follows below.
+
+
+Refill-v4 source frozen at42388dc1f11aef98c1e22745627efae2a6d2ac5b519eb925b4d56c7e3b72b431,
+full patch90d7a9b05a9d4cb631d8dfcc5d22743f9399a0c66e415e9306bf09f1abff1c7f.
+Actual extracted audit/refill host tests:9 positive/25negative per plain and
+ASan/UBSan mode; private source-copy lifetime and all-owner joins checked.
+Source archive514891B SHA f1dcdcc9ac1e193e264490af3534f176a0863d90735f65beb37162d58ab79e1e.
+NoGPU build84.783794s/0, ELF5fc87eff2386928e3987ab8aa2e0ca1ce7a72fa716340896ef85f34ef4786210,
+source receiptf9071d4b05518750b94dc46b1387164bc190f8ba2d84ff2268404de8fec38433,
+kernel6a14 unchanged. Completed lease fullcache-refill-i10-state-v1/PID92833
+on bootcff06aea-3ff4-4c4f-bb04-b6177944335e; source, logs and inputs retained onMI50.
+Three arms S0/P1/F2 each replay the same8 PP4/STOP/reuse requests and require
+exact noncancel tokens/MTP/all canonical fields against the previousv3 gate.
+Frozen input archive91921B SHA7092ebc1e537e952062aa959eb5d100d7aeece1decf7d1c825ff49b307574f09,
+manifest a418c7ff4ab63a03ae057d3c209b513a879959c395d0b6a5c3df37812c45546e.
+Run133514 completed job0/lease0; production I10 was restored and authenticated
+smoke passed. All24 requests passed: each arm has28 owner/7tail canonical state
+records,9 physical-residency snapshots, real PP STOP at4096 and successful
+postcancel/cache/reuse. Every noncancel token/MTP/state field is exact across
+v3 and all three modes. Canonical state SHA3766fe8016303ca72b9bab9b31b83077b757d906800be8993c564c743e2134cb.
+Initial/postcapture full original payload audits passed; P1/F2 also verified all
+24576 original expert blobs at explicit QUIT after all requests.
+
+Measured host-wall refill subphase for9,420,544,000B, mean of four events:
+S0 serial+readback5298.805ms; P1 parallel+readback5167.343ms;
+F2 parallel/no-hot-readback2597.751ms. For append32 refill1,253,888,000B:
+700.638 /688.349 /347.685ms. This is not an ABBA E2E performance result.
+Parallel ownership alone barely helped. Source and blocking default-stream
+copy calls inflate under concurrency; inspect explicit-stream/batched DMA
+before treating four host threads as four independent transfers.
+
+All76 receipt files verified and raw protocol/state/fdinfo independently
+replayed by fullcache-refill-i10-state-v1-root-verify.py.
+Archive258056B SHA0cb82958e4696a08517a317d3f5b7db3c2f70faf35ab1c50c87ece635b419ab3;
+root analysis9d8ede9bccd850b433c4c8a527c1ba85c87401c7fda0ae3c7b14f336f4e655bc.
+
+The diagnostic state hash adds roughly4s outside native PP/TG timers at6K
+read0 remount; its resident consistency check alone performs at least76172
+blocking copies. Next cheap discriminator reuses this ELF with HASH0, retaining
+all phase fences/maps/canaries, F2 and startup/final audits. Compare production
+geometry, matched partial geometry, and full residency in reverse order too.
+No full-context, AgentOps, sustained fit or production-admission claim yet.
+Legacy reserve admission is still bypassed: the audit describes an explicit
+specialized future-allocation policy, not relabeling policy_admission0 as1.
+Support fullcache-admission-review.md SHA5092aabfe328a63621cbede81ed95950a5d6a8e7adaa25ac0e2de2f11cefb4c3.
