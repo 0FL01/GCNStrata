@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Оба HC short sweeps T1..512 завершены: N4 strict exact во всех3162checks; joinedN324 down exact, inject numerical во всех512T (maxNRMSE1.502e−6). Canonical partialI11 N4 runtime реализован изолированно, normalELFab6460 и diagnostic05d857 собраны; прежний N4 kernel7cc1 и kernel librarybf34 unchanged. Заимствуется dead m.lo только на время вызова, дополнительная device allocation отсутствует. Real C0/S1/N1 state+shadow gate сейчас run233017 через lease, восстанавливающий I11/cde8; аппаратный результат пока не заявлен. Затем normal same-ELF ABBA и pathfixed AgentOps до возможного main/deploy. Fullcache NativeDense+pinned26/26 до256K уже exact, но normal admission и AgentOps speed остаются не квалифицированы; в prod остаётся partial I11.
+**Активная работа:** Этап II. Canonical N4 short прошёл actual state C0/S1/N1:48requests, все committed states/protocol/MTP exact,1,035,776 shadow FP32 words exact. Normal C0/N1/N1/C0:40exact, append32 TTFT1143.547→1101.074ms (−3.714%), remount1322.217→1276.457ms (−3.461%), cold171−1.045%; оба N1 быстрее обоих C0. Long6K практически unchanged, TG gain не заявлен. Теперь идёт pathfixed O/T AgentOps run235517/PID477122, normalELFab6460/SHORT0→1, Q5ON/HASH0, same canonical Python. После качества — long256K и возможный I12 main/build/deploy. Joined HC runtime отдельно написан: original contiguous BF16down+inject, oneN324GEMM/twoD2D, deadgated reuse, zero newdevicebuffer; host actual-loader/lifetime14modes PASS, hardware не запускался. Fullcache NativeDense+pinned26/26 до256K exact, normal admission/AgentOps speed ещё не квалифицированы. Production baseline остаётся partial I11; lease вернётcde8.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -3233,3 +3233,56 @@ are preregistered requirements, NOT completed hardware results.
 Next: finish actual gate/restore, then HASH0 normal C0/N1/N1/C0,
 then real pathfixed AgentOps if a deterministic shortTTFT gain appears.
 JoinedN324 remains separate numerical direction, no production promotion.
+
+ 
+## Stage II — N4 short: actual state и обычный ABBA завершены
+
+State hc-n4-short-i11-state-v1 /run233017, diagnostic05d857:
+48requests C0/S1/N1, job0/lease0, actual I11/cde8 restored/authenticated.
+Каждый arm:15noncancel outputs/protocol/MTP и60owner+15tail states exact
+actual Q5-on reference; inactivePLE exceptions отсутствуют.
+19PPchunks:32×2,171×3,241×6,2016×1,2048×3,4096×4.
+2432HCcalls/arm, S1/N1 по1408shorttakes/all4owners; S1 проверил
+1,035,776 finiteFP32words без единого отличия.
+Archive730834B/125files SHA88b05b1ecd5b36febf4d18a2c3b13b4e593d2cf7a7a3c965428dc55efb7253b5;
+root3b06133e39f079c1070f25ea9b9f6353c56c005c49066b909597f81e692eaacb.
+Diagnostic timings не используются для speed claim.
+
+Normal hc-n4-short-i11-model-abba-v1 /run234126:
+sameELFab6460, C0/N1/N1/C0, onlySHORT0/1, Q5ON/HASH0/shadow0.
+40/40 outputs/protocol/MTP exact, capture shape counts equal,
+896actualshorttakes perN1; longfallback preserved. job0/lease0/cde8 restored.
+Mean TTFTms:
+- cold171:2772.428341→2743.458945 (−1.04491%);
+- live32/reuse6112:1143.547288→1101.074258 (−3.71415%);
+- remount32/reuse6112:1322.217107→1276.457427 (−3.46083%).
+Для всех трёх обаcandidate samples быстрее обоихcontrols.
+Corresponding live/remount HTTP-independent native wall−2.794%/−2.680%.
+6K PP16909.05→16909.35ms (+0.00177%), no largePP gain.
+C04 fixedwrong493tokens/229of263MTP:PP−0.958%,TG−0.10246%.
+Последнее не считается decode gain или task-quality evidence.
+No CI from two samples/arm, no AgentOps improvement inferred.
+Archive282795B/104files SHA9567701a2722f86abdb852001c4b00237def92fb01f1a8b8c069040ec6109082;
+root9fcadc2adeb75f7803a1e66af8b514de9e2a7d89d373203059d0419817b30a4f.
+
+Fresh AgentOps hc-n4-short-i11-agentops-v1 frozen after actual prerequisites:
+input345224B/78files SHAf18b5a0e985728469ace4891707d8028d3f549ef77d92d264a656d63d96e7898,
+manifest0f6f1ca279334cdfc6271b29a2b8226fec23d56ac23d9d8582bed775e06585e3.
+Canonical parser-hold/tokenizer-spans/runconfig-atomic, same sampling,
+same productionPython9a591/f682, normalELFab6460 O/T, SHORT onlydelta.
+Actual runtime admission/fixture/golden/mutant/source/protocol gates;
+NC18positive46negative checks PASS. run235517/PID477122 started.
+Result pending; no task speed or promotion claim at this checkpoint.
+
+Joined HC sourceprototype hc-down-inject-short-runtime-i11-v1:
+same owned serial LOOP, T1..512. Canonical load publishes checked pool span
+only after success+sync. Adjacent originalBF16down320+inject4 interpreted
+asN324 without copying/requantizing weights. Dead gated holds324*T outputs;
+same-stream two2Dunpacks precede gr_silu/HCup; HCup overwrites scratch.
+No newdeviceallocation/retainedpointer. OFF path returns beforedevicecalls.
+Shadow runs original separate projections afterward, leaves original state,
+checks down finite/allwords and records numericalinject errors; it cannot
+qualify output-on numerical routing/MTP/AgentOps.
+Actual loader + plain/ASan/UBSan lifetime/canaries/failure14modes PASS.
+Source independently reviewed for canonical partialI11; no MI50build/modelrun,
+no fullcache borrowedattachment qualification, no new production bits.
