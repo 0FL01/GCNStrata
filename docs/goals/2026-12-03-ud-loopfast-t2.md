@@ -1153,3 +1153,231 @@ Memory-retain-i7-build-input prepared4842B
 SHAdce5c17d06a728020e07a51b86f4744a25336c236a140657e20859aba06860f7;
 builder641a5a7f5f660612a4fde7ecd2ed74b66fc332007ffd97160ae1d862010f5ac3.
 Two independent flagsdefaultoff; notbuilt/GPUtested at checkpoint.
+
+
+### I8 production verified; next cache threshold and retained-memory builds
+
+Mainfb436c1a824f372e333641ab245ffe983dfffdd9, tree5178a10b300ea177bb7c3d333fbab3ba6ca99294.
+Canonical4976files match publishedarchive; build20.3384s/exit0. NativeELF37d54452
+and kernel6a14e454 unchanged. HTTP servere6f87ae4 immutableoverlay enabled via
+config STRATA_HTTP_BUDGET_NATURAL_DONE=1. Actual server mount/fileSHA and native
+/proc ELF/env/CLI verified; original hostserverbf51 retained for rollback.
+Config5a2a56d1c6c201573c28f584f42b20986254ff9b4b8ea8831b1788327f4a849d;
+Compose7a879afd0b55d9f858f1eaab4bd4af5d0009d6f4a27e56efe43f3463be253070;
+qualification97091f31cbe8fa7e51e3cc3524523e0c0fb112128048b80375641d4769babd30.
+Releasegfx906-ud-loopfast-i8-fb436c1a-20261203. Deploy0,
+receiptdeploy-i8-fb436c1a-20261204T054405Z,
+rollbackcompose.yaml.before-ud-i8-fb436c1a-20261204T054405Z→I7.
+Health/auth401/oldB3alias19tokensstop passed; separate greedy budget32 smoke
+engaged naturalDONE cap32/generated32/actionwrap,128tokens/length. This smoke
+is a dispatch check, not a reasoning-quality benchmark. T2/4owners/6visits/
+configured393216/MTPW2/slots4271,4004,3992,3620/mixer/equal/noPCI verified.
+Productionreceiptarchive153440B SHA12f245f1e34e1d427c7dc95a872c8a58f73f55aeaa24d08a0d45214b9f531d33,
+23files; archivedactualservercode and whitelistedreceipts, noCompose/config/env.
+
+Active CPU-only build ud-memory-retain-i7-v1 PID719067 on priorcanonicalI7
+(same native sourceasI8), two independent opt-in memorypatches default0.
+No GPUbenchmark overlaps thisbuild. CandidateELF/state/ledger pending.
+Prepared next http-cache-min-i8-screen-v1 bundle34287B
+SHA8b8157ddc3682c485c1474bfcba267b56f53c67897ddc215f45b1e4b5b56c6b4,
+manifest8335812ff8cb0f9b9ac8aa47b0af72ddd6dff25a3855dc5f73d5e339a8ecbb05.
+N0min4096/K1min1024 on I8;7frozenparserrequests/no tools, expectedturn06
+restore3567/read3267 instead0/6834. Capture actual GEN-input IDs via ordinary
+function returning originalgenerator unchanged, no yield wrapper. Await independent
+review and completion ofbuild before GPUlease. No thresholdchangeinprod.
+Generation-identity-cache-audit-v1 archive13950B
+SHA24b6d546b6c9d3459e56cdc1cf084c86057e53a2633d25a4fba7218b9a6eac3a:
+28hostguardsPASS on synthetic ordinary-token splits. Actualraweligibility
+NOT_AVAILABLE untilGENinput capture. Samebytes alone insufficient; plain/special
+boundaries, actual emitted fields/callID/provenance/engineepoch required. Native
+prompt6844 versuscanonical6834 requires honest usage/accounting on any rewrite.
+
+
+### I8 continuation discriminator084903 and exact reasoning-literal root cause
+
+http-cache-min-i8-screen-v1 run084903 completed job0/lease0/I8restore.
+Seven original parser requests, recorded tool results; no tools executed.
+Same I8 server/native/flags, only snapshot minimum4096→1024.
+Turn06 HTTP19.471880337→15.174204230s; PP17884.1→13585.1ms;
+read6834→3267, restore0→3567; same canonical targetmessage/finish.
+Seven-turn HTTP124.123480431→120.714488166s (−2.746%, onepair).
+Extra early saves consume part of the target-turn benefit. No AgentOps
+qualification or production minimumchange. Artifact160files/526259B,
+SHA1178310315d8744a0b4f3e0fa8d916b4a16022909004527577762d7e8245d9ac.
+
+Actual second GEN6657 IDs captured without generator wrapping/advancing.
+File SHA127cb2fcbd790ade52da3938b3c5b5ab4f0613a4a934b853293eed1a134a2501.
+Strict unchanged generation-identity guard REJECTS this actual fixture:
+special_marker_signature_changed. Do not weaken the guard; alias proposal
+is closed for this fixture. Prior28 hostcases tested synthetic cases only.
+Root and independent agent reproduced first mismatch at4961. Old canonical
+input inserts9 type4 tool_call tokens248058 inside quoted reasoning, where
+native generation emitted ordinary text. Equal25818 decoded bytes alone
+was insufficient. frontend.mark_think_literals excludes TOOL_LITERAL_TAGS
+from plain spans for all assistant fields, including reasoning_content.
+
+Narrow reasoning-only tool-literal plain counterfactual gives nextprompt6844
+instead6834; its first6657 IDs exactly equal actual raw GEN input, tail187.
+Visible text unchanged. Real tool XML, assistantcontent and userfields must
+retain old policy. This is a numerical model-input policy, not a bitexact
+runtime optimization. Candidate is per-model/defaultfalse and independent
+of sampling/budget. Host34tests pass including actual IDs, model switch,
+counter_for/unloadedmodel, real count_tokens, original cancel/budget/forcedtools.
+Native _run/generate/prepare/serve unchanged. Hardware and realAgentOps pending.
+Next screen must keep cache minimum4096 on BOTH arms to separate mechanisms.
+
+### Retained-memory candidates compiled; diagnostic hardware085957 active
+
+Ordinary sourcecandidate built102.984s/0, ELF
+13aa73a8518c76cf6e9156f36311f21e3083c77ec82e01208dd10c642e8481ce.
+Two defaultoff flags independent: foreign PLE key late and unusedGEMM workspace.
+Existing native source I7==I8; no cache admission/arithmetic changes intended.
+Diagnostic build81.921s/0, ELF
+907c8e778466fe745496525dc6a54d98ac6cd460c7ed8d99ae15d61981f12306;
+unchanged173-line committed-state body SHA
+dcf04cf431e998a37d28bd5a9c92e54b1593ec9d32bf6294ba38d151fcb139da.
+
+memory-retain-i8-state-v1 run085957 PID729342: B4both first, thenH0baseline
+without hash/H1baseline with hash/P2PLEonly/G3workspaceonly.16requests/arm,
+15normal plus realSTOP, W1/W2/reset/fullEqual. First B4 completed with original
+10 signatures and60owner/15tail hashes exact, including PLE, no exceptions.
+Other arms and actualphysical savings still pending. Diagnostics excluded
+from timing claims. Expectedrequestfrees83558400B+134218752B are not measured
+physical savings yet; workspace is already included in wholePPretire, so do
+not double-count it in fullresidency projections. Same original slots15887.
+No builds/extraction/compression run concurrently with GPU experiment.
+Bundle23529B SHA55c7b1815a19212fe851b1af12c482859923c1cd7795e02de5e0105842ae7a96,
+manifestd7490ac829000294df8c33135bec183806a74959a028338703e47c47f2a0c451.
+
+
+### Retained-memory085957 PASS; serialization hardware091613 active
+
+memory-retain-i8-state-v1 completed all5armsB4/H0/H1/P2/G3, job0/lease0,
+I8 restored healthy/authenticated/actualELF37d. All75normal outputs/protocol/MTP
+match (5actual STOP checked separately). Every enabled arm60owner/15tail canonical
+hashes strict exact includingPLE; noexceptions, actualW1/W2/fullEqual/reset.
+Original10 signatures andstate unchanged. One KFD engine perphysical ledger.
+Measuredafterrequests freegain versusH1:
+- PLEonly: [12288,29392896,29360128,29380608]B; total88145920B.
+- Workspaceonly: [35622912,35655680,35622912,35655680]B; total142557184B.
+- Both: [35672064,65011712,64995328,64999424]B; total230678528B(~220MiB).
+Requestedfrees217777152B differ from actualdriverallocationgranularity.
+Slots15887 unchanged; no throughput or fullfit claim. Workspace saving is NOT
+additive to oldwholePPretire. Receiptarchive323036B/105files
+SHAb10df7d3421096c22736ec395eaae7fa68e3c72cb3fd46b4a59620234c9b1255.
+Ordinary13aa model-long gate prepared but NOTRUN; source notyetpublished.
+
+Frozenreasoningcandidate source server9a591aa2/frontendf68254d4,
+34hosttests independently repeated byroot PASS. Artifact202534B
+SHA30bacf4100c0e8464884648e9a0875d52450bd460d02efc92a8fd1b3e0f59bfc.
+Screenhttp-reasoning-plain-i8-screen-v1 PID737730/run091613 active:
+same twooverlaysC0false/R1true; solemodelpolicychange, minimum4096both,
+ordinaryI8ELF37d. Sevenfrozenrequests/no actualtools. Bothrawobserversreturn
+originalgeneratorunchanged. Independentreview no blockers. Bundle194216B
+SHA693d3a936652a4f370178c9815b39fd23ba319eb7ef0e27012ec5ea5be08faf1,
+manifest3cbab3c72cf09e3a519539a8150a4a0c2055628aefcc47b7a6d95efb32e81f6c.
+Real3task numericalgate prepared170324B
+SHA12f9ce61db5ac26f9c00838497feb89f24512299492163bb4f270507815d1546,
+manifest7bf71473427eb34652b5c2aa4fd5ac6cfa6ca4adf9cf7b2c184dd1261d605efb;
+notrun beforepositive restoredscreen.
+
+New source discriminator: actualI3trace native/prefill/indexerRoPE TAB=false,
+currentI8modelconfig omits STRATA_ROPE_TABLE; rootread soleactiveKFDpid734316
+alsoUNSET. Candidatealternative to mappedtable: currentnative_rope/indexer
+paths may neverread96MiB/card Sessioncos/sin. Sourceconsumer/ownershipproof
+anddefaultoff no-unused-table prototype inprogress, nohardwareclaim. Never
+switchTABLE1 orrecomputeangles justtomakebenchmarkmeaningful. Existing
+session_release qsa_ord0 indexingissue recorded separately, notsilentlymixed.
+
+### Reasoning literal screen: measured live-prefix win, original validator error retained
+
+Run091613 completed all14 HTTP requests. All7 assistant messages/finishes equal
+between C0/R1 and frozen history. Target request: HTTP19.598232257→4.177364848s,
+PP18009.5→2622.5ms, native read6834→97, reused0→6747. Target69generated and
+MTP32/36 both. Seven-request HTTP total124.387627051→109.174267458s
+(−12.2306%). These are replay requests, not actual tools or AgentOps success.
+
+Original job/lease exited1: checker expected read187@6657 snapshot, but native
+correctly reused a LONGER live prefix6747. Original failure is retained, SHA
+b1534841a7a748ac85267bd1f3489403e163d4264097433e64ffd0de48dcf688.
+Source proof: input6657 + generated91 − first uncommitted output1 = live6747;
+next GEN requires std::equal for the whole live prefix. Normal DONE preserves
+live; STOP clears it. No identity guard weakened. Independent raw-DONE analyzer
+checks the exact known failure, source/config pins, live equation and all7 messages;
+3 negative corruptions rejected. I8 restored healthy/authenticated/actualELF37d.
+Archive686401B/159files SHAb084eea76d9bd9f8bbc9f2655c2082c3da744463c7d858369d4af4115888080b.
+
+Public analyzer source3c43bdc168dab0f7c67056c07b20ee58347474579286221811b749fbf014af49,
+screen resultf8bd14dd909a35aaec531966e6837f03c43ec280866d65c1527ed673304d2441.
+Public tiny-tokenizer regression8PASS; previously reviewed34host tests alsoPASS.
+Corrected screen-v2 recipe prepared, NOTRUN; no need to rerun all14 requests merely
+to change validator status. Actual AgentOps-v2 is a separate ordinary-service gate.
+
+Real3task http-reasoning-plain-i8-agentops-v2 active run092641/PID743848,
+bundlee7e735ff598df9d59f670fe1528c8798eb752d2b756858483f4efa17feda7fc4,
+manifest22cc868eb533576d575ec376cdf8fb18b0950b9744753765bcc8044a2c7bb5ff.
+Prerequisite permits only the pinned snapshot-expectation error plus independent
+raw proof and successful production restore. C0 all3passed, zero argument errors.
+Candidate parser passed111.358230541s vs126.829900916, same7turns. Remaining tasks
+pending at this checkpoint; no promotion before all3 qualify. Both arms use same
+I8ELF/candidatePython overlays; sole delta per-model reasoning_tool_literals_plain.
+
+### Next memory gate: combine three unused allocations before one expensive long test
+
+RoPE candidate frozen c0370cb0bd29487efa91ceb628382f5928d66e1831a347de1be655bf308e0fd3,
+3source files +185/−3. Flag STRATA_UD_UNUSED_ROPE_TABLE defaultoff. Currentnative
+TAB=false consumes no cos/sin tables; remove96MiB/owner from Session, preserve
+original admission with touched GPU hold, release after PP/MTP/trial allocations
+and before native LOOP capture. Every qsa_ord0+j plus draft pointer checked null.
+32guard/carve+90size+14hold lifecycle host cases PASS; HIP/hardware NOTRUN.
+No kernel math, TABLE policy, context capacity or expert identity change intended.
+
+Combined frozen source A/unused-memory-i8-source-v1 includes this plus PLE-late
+and unusedGEMM. Exact apply/reverse bytes verified outside ancestorGit. Native
+generate455f6b7aef43301ebb71bd17837eb8c229051ffb9d6c7f83fab22ac99de4b3b1;
+combined diff8581938dd4b645652fce8806e00f87fe49a4dc20990b835b935185c6d80dfb2f.
+Diagnostic body unchanged, relocated generate4e8865a7bcf91cfefae55d1a31b6d4bad6081697f94148a4edd440742ebf8cd9.
+Source tar833556B SHA88c5ce6dd348cd5716805e2755a463f4d2752ee8883cf08529d1973360ed1225.
+Build jobs prepared only. No MI50 builds/extraction/compression while AgentOps lease
+is active. Next: normal+diagnostic build, baseline/PLE+WS/all3 state discrimination,
+then ordinary22 and ten long semantic checks through256K on full candidate.
+Existing two-patch ordinary/long recipe deliberately NOTRUN to avoid duplicate
+expensive gates; neither memory candidate is yet production-qualified.
+
+### Fresh donor delta checked while GPU qualification runs
+
+NInfer advanced d9ff6806→5e19e3d50f57efc8e54cb80f3bf32d068235634f.
+Four new commits add frontend tool-call stop/penalty protection/reasoning-effort-off,
+and Windows EcoQoS/overlapped reads/spill warning. No new gfx906 kernel or LOOP
+scheduling mechanism in this delta. Not blindly merged into our input policy.
+Pinned compare A/ninfer-delta-i8-v1/compare.json SHA
+affdbbb191a1b976e678e36efcf04f12a5643127111ec800a9a978e9b7e6f90c.
+Slider e494c4da, Unsloth f5d175de, alesha aebf1cfa, Capy c95b81ef unchanged.
+
+
+### I9 qualification complete: real tasks preserve result, total −4.18%
+
+Actual ordinary AgentOps run092641 completed job0/lease0; I8 restored healthy,
+API auth smoke and actualELF37d verified. Both arms3/3passed with identical
+application trajectories and final source bytes; zero tool-argument errors.
+Parser126.829900916→111.358230541s (7/7turns), tokenizer140.005562131→139.172557179s
+(6/6), runconfig149.949719086→148.832975326s (12/12).
+Sum tests-pass416.785182133→399.363763046s, ratio0.9582004835 (−4.17995%).
+One real-task pair, not a distribution estimate. ParserPP49630.7→34217.7ms;
+TG75126.4→75060.0ms. The causal win is serialization/prefix reuse, not decode.
+
+Archive3841191B/843files SHA5c5749ffff29798a5d8240bf986a93e55e26c5b7e948667b1a1552406f685e0a;
+all extracted hashes independently verified. Complete public analyzer result
+6d847098e545facfbc197c06a77da9bc6f4263947c2ba0989f44d91346f35cd9.
+Original screen validator failure remains explicit; no arbitrary failure accepted.
+Integrated candidate server9a591/frontendf682, public8 regressions and public
+receipt analyzer3c43. Repo import path8PASS plus prior naturalDONE18PASS;
+git diff --check PASS. Default false, model configuration opt-in true only after
+qualification. Source guard/count_tokens/model-switch tests cover this numerical
+policy; native ELF/context and existing256K qualification inherited unchanged.
+
+Publish/build/release preparation next. Release must carry BOTH immutable Python
+overlays; ELF alone cannot identify this HTTP change. Host checkout serverbf51
+and frontendb2 remain unchanged; rollback selects existing I8 Compose/servere6.
+No memory candidate enabled in I9. New three-allocation hardware gate follows
+with current production restored between experiments.

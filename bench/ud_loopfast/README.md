@@ -395,3 +395,30 @@ Parser/runconfig trajectories and final sources match. Tokenizer takes6
 rather than5 turns; final source bytes differ only in comments (AST matches).
 All golden tests pass and tool argument errors remain0. No universal task
 success or throughput claim; no new full-context GPU qualification is implied.
+
+
+### I9: literal tool tags in assistant reasoning
+
+`reasoning_tool_literals_plain: true` is a per-model JSON setting, default false.
+It treats quoted tool tags inside string `assistant.reasoning_content` as ordinary
+text, retaining generated-token identity across the next HTTP request. Real tool
+calls, assistant content, other roles, tokenizer controls and context admission
+keep their existing paths. This is a numerical serialization policy, independent
+of sampling and the I8 natural-DONE budget continuation.
+
+`python3 -B bench/ud_loopfast/test_reasoning_tool_literals.py` runs eight no-GPU
+regressions using a small real tokenizer. For actual hardware/task receipts use:
+
+```bash
+python3 -B bench/ud_loopfast/analyze_reasoning_tool_literals.py \
+  --screen /path/to/mtp-serve-run-20261204-091613 \
+  --agentops /path/to/mtp-serve-run-20261204-092641
+```
+
+The original screen completed all fourteen HTTP calls, then failed its validator:
+it expected snapshot6657/read187, while the native exact live prefix was6747/read97.
+The analyzer retains that specific hashed failure and independently verifies raw
+DONE/input identities, source/config pins, all seven canonical messages and tool
+arguments. It never accepts arbitrary failed runs. The actual three AgentOps tasks
+are a separate ordinary-service run with real checkout, edits and tests. Timing
+comparison is a single pair; native state parity is not inferred from API text.

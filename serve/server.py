@@ -3236,6 +3236,7 @@ class Service:
         self.drop_oldest = False                      # #17 (opt-in): a conversation too long loses its oldest turns
         self.truncate_middle = False                  # opt-in: keep a prompt's beginning and ending when it will not fit
         self.preserve_thinking = False                # #25 (opt-in): earlier turns keep their thinking in the prompt
+        self.reasoning_tool_literals_plain = False   # per-model serialization policy, independent of sampling
         self.reasoning_memory: collections.OrderedDict[str, str] = collections.OrderedDict()   # remember_reasoning()
         self.aliases: list[str] = []                  # #297: other names of the model (the config's `aliases`)
         self.answer_room = True                       # 0.1.45: see ANSWER_ROOM_MIN_CAP (the config's "answer_room": false turns it off)
@@ -4416,7 +4417,8 @@ class Service:
         prompts without adding or replacing one."""
         inkling = self.call_format == "inkling"
         tags = inkling_literal_tags(messages, tools, self.literals) if inkling else self.literals
-        marked, marked_tools, changed = mark_think_literals(messages, tools, tags)
+        marked, marked_tools, changed = mark_think_literals(
+            messages, tools, tags, reasoning_tool_literals_plain=self.reasoning_tool_literals_plain)
         json_literals = None
         if inkling:
             json_literals = {"tags": tags, "changed": False}
@@ -7531,6 +7533,7 @@ def model_settings(cfg: dict, overrides: dict | None = None) -> dict:
         "drop_oldest": cfg.get("drop_oldest") is True,                       # #17: opt-in, off by default
         "truncate_middle": cfg.get("truncate_middle") is True,               # opt-in, off by default
         "preserve_thinking": cfg.get("preserve_thinking") is True,           # #25: opt-in, off by default
+        "reasoning_tool_literals_plain": flag("reasoning_tool_literals_plain"),
         "config_effort": effort,
         "codex_thread_titles": cfg.get("codex_thread_titles") is True,       # #923: opt-in, off by default
         "codex_compaction_cache": cfg.get("codex_compaction_cache") is True,  # #924: opt-in, off by default
