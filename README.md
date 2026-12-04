@@ -201,7 +201,8 @@ Some inherited setup instructions target the upstream project rather than the qu
   transfers, reproducible kernel and end-to-end benchmarks.
 
 Performance changes are evaluated on real hardware with paired controls, output/state correctness
-checks and documented negative results. See [AGENTS.md](AGENTS.md) for development and qualification rules.
+checks and documented negative results. See the [goal map](docs/goals/README.md) and
+[hypothesis ledger](docs/goals/ledger.md) for prior experiments, and [AGENTS.md](AGENTS.md) for qualification rules.
 
 ## Credits and license
 

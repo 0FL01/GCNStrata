@@ -1,0 +1,500 @@
+# Hypothesis Ledger
+
+Reusable findings from the [GCNStrata goal map](README.md), first consolidated on 2026-12-03.
+This is an index of decisions and their evidence, not a new goal, experiment
+queue or replacement for the goal records. No new inference runs were made for
+this consolidation. Stable `H-` IDs name mechanisms; update an entry when
+comparable evidence changes it, retaining the old conditions and links. Deployment
+notes describe the measured campaign, not the live service.
+
+## Reading the ledger
+
+- **Verdict:** `accepted` within the stated conditions; `rejected` for the tested
+  mechanism and conditions, not forever; `partial` for a bounded win or
+  incomplete qualification; `inconclusive` where the evidence cannot decide.
+  Completed research can have a rejected or inconclusive result.
+- **Evidence:** **E2E** = full engine/protocol/service path; **MICRO** = isolated
+  operator or component; **TRACE** = instrumentation or captured state;
+  **SIM** = replay/oracle/model using recorded inputs; **EST** = extrapolation;
+  **UNVERIFIED** = untested assumption or explanation. A source reading
+  establishes dependencies, not timing. A fixed-input replay does not establish
+  live performance.
+- Unless stated otherwise, measurements concern `benchmark host`: four AMD Radeon
+  Instinct MI50 (`gfx906`, 16 GiB each), HIP, the stated model and quantization.
+  A result on one placement, quantization or client policy is not a family-wide
+  claim.
+- Keep model, quantization, placement, context/YaRN, sampling and verifier policy
+  attached to every number. Qwen3.8 B3 Q4_0, Inkling-2-Mini Q4_0, UD-Q2/Q3,
+  IQ3_XXS and the various Tideglass/Bartowski records are different baselines.
+- Do not sum gains from different series. Separate component time from end-to-end
+  wall, cold start from warm reuse, TTFT from decode, and token throughput from
+  time to a correct task.
+
+## Loop T2 carry-join and follow-up experiments
+
+### H-loop-carry-join — carry-join T2 is the qualified Loop baseline
+
+- **Verdict:** accepted and deployed in the 2026-12-03 campaign.
+- **Conditions:** four gfx906 16 GiB, Qwen3.8 B3 Q4_0, 393216 / YaRN 1.5, native
+  W2; the same eight AgentOps turns; same ELF and policy.
+- **Result:** **E2E** strict T2 → carry-join **57.229 → 56.101 s**, 717 identical
+  output IDs; sustained **41.546 t/s**; pooled 64K **42.390 TG / 523.15 PP**;
+  full fresh boundary **572.78 PP**. ABBA was **57.421/56.193/56.009/57.037 s**
+  (strict/carry/carry/strict). Live `d779cbb4`, ELF `f6332a20…`.
+- **Why:** carry-join removes a redundant target pass while preserving the
+  committed state and policy. The gain is task-wall, not an isolated kernel.
+- **Revisit:** only a different state/commit mechanism. Do not repeat the
+  unchanged ABBA or promote a component result from a different policy.
+- **Evidence:** [parallel-loop completion](2026-12-03-parallel-loop-gfx906.md),
+  [wavefront completion](2026-12-02-loop-wavefront-gfx906.md).
+- **Tags:** Loop, carry-join, production baseline, Qwen B3.
+
+### H-loop-route-flags — GDN + empty-route flags are a manual baseline, not defaults
+
+- **Verdict:** accepted as measured manual choices in the same ELF.
+- **Conditions:** four gfx906, B3, 393216 / YaRN, native W2, current loops; the
+  route experiment kept placement, IDs and penalties fixed.
+- **Result:** **E2E** mirrored HTTP means: P2 **58.546 s**, +GDN **58.083 s**,
+  GDN+empty **57.823 s**; p95 gaps **53.18 / 52.46 / 51.88 ms**. Both small gains
+  survived order reversal. The compiler-side win was a reduction in graph nodes,
+  not proof that every removed node is exposed.
+- **Why:** GDN segmentation and removing the empty PCIe branch shorten the
+  repeated path without changing arithmetic. The result does not justify making
+  them global defaults for other policies.
+- **Revisit:** only with a different route graph or a new critical-path profile;
+  keep the flags explicit in the release config.
+- **Evidence:** [Loop T2 implementation](2026-12-02-loop-t2-decode-implementation-gfx906.md).
+- **Tags:** Loop, route flags, GDN, PCIe, same-ELF.
+
+### H-loop-parallel-taskwall — component wins did not become a task-wall win
+
+- **Verdict:** rejected for the tested task-wall paths; individual components are
+  real but too small or not additive.
+- **Conditions:** four gfx906, B3/AgentOps and 32K/64K traces, fixed placement;
+  P1 weight retention, P2 helper experts, P3 selective TP, P5 short append.
+- **Result:** **E2E/MICRO** P1 L10 cut submitted bytes **1,437,696,000 →
+  729,907,200** and the clean layer **377.10 → 342.00 ms**, but full 8192 PP was
+  **20.967 → 21.030 s** (no gain). P1 L27 cut bytes **3.108 → 2.046 GB** and the
+  layer **1492.07 → 1460.71 ms (−2.1%)**, while the full request A/B/B/A was
+  **33.451/33.438/35.369/33.418 s** (no reproducible gain). P2's 25 eligible
+  components offered only **0.67 ms mapped / 0.91 ms P2P** of a **~42 ms**
+  target window. P3's split projection was **87.68 µs local vs 92.16–113.16 µs**
+  split. P5's +32 path reached **1572.83 → 621.17 ms TTFT** but changed or
+  truncated outputs.
+- **Why:** saving bytes or launches did not proportionally reduce exposed
+  critical-path work, and helper/transport costs were paid inside the same
+  window. A subsecond append that changes the answer is not a task win.
+- **Revisit:** only with a mechanism that reduces exposed layer work or preserves
+  complete task outcomes; do not extend the same width/transport grids.
+- **Evidence:** [parallel-loop completion](2026-12-03-parallel-loop-gfx906.md).
+- **Tags:** weight retention, helper EP, selective TP, short append, no-go.
+
+### H-loop-prefill-arena — promising byte ledger, not yet a device result
+
+- **Verdict:** inconclusive; source prototype only.
+- **Conditions:** Loop T2, B3, four gfx906, default-off
+  `STRATA_LOOP_PREFILL_ARENA=512`; CPU API/lifecycle checks only.
+- **Result:** the prototype lends a 512-row tail from the 4096-row main prefill
+  arena. Its accounting estimates **5.501 GiB** of usable expert-space gain before
+  rounding, moving payload capacity toward **~62.14%**; a 4096 suffix would need
+  a **5.689 GiB** temporary refill. No HIP build, device execution, speed claim or
+  production qualification was recorded.
+- **Why:** the benefit depends on residency and CPU/GPU arithmetic mix, so the
+  arithmetic ledger is not a performance result.
+- **Revisit:** build and run the documented HIP harness; qualify refill cost,
+  routing hit rate, numerical parity and same-policy state before any deployment.
+- **Evidence:** [LOOP phase arena](2026-12-03-loop-phase-arena.md).
+- **Tags:** prefill arena, expert residency, prototype, unverified.
+
+## Prefill, context and memory
+
+### H-prefill-v7-agentops — phase-adaptive prefill cut the AgentOps wall
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** Inkling-2-Mini Q4_0, TP2 target on GPU0/1, DFlash2 backbone and
+  context on GPU2, split draft head on GPU2/3; sampled AgentOps, nine turns.
+- **Result:** **E2E** V7-R4 `023f973c` cut AgentOps PP **26.71 → 16.56 s
+  (−38.0%)**, total wall **44.96 → 34.75 s (−22.7%)**, with **8/8 `serve6` and
+  9/9 `agent5` output SHAs identical**. Cold 19K PP fell **43.3%**;
+  `append2k` −30.3%, `detour` −26.9%, `restore` −30.3%, 64K long −36.0%.
+- **Why:** the gain came from phase-aware staging and scheduling, not a single
+  faster kernel. Exact output SHAs rule out a policy change in this window.
+- **Revisit:** reprofile after the next scheduler change; do not transplant the
+  percentage to a different model, quantization or placement.
+- **Evidence:** [Prefill V7](2026-11-26-prefill-v7-phase-adaptive-agentops-gfx906.md).
+- **Tags:** prefill, AgentOps, phase-adaptive, production.
+
+### H-prefill-qsa-v8 — native QSA prefill scales with context; page-major/CPU path did not
+
+- **Verdict:** partial; native path accepted, page-major/CPU mechanism not.
+- **Conditions:** Qwen3.8 B3 V8, four gfx906, native cold 128K/384K; 26 fresh
+  retained outputs and cold signatures.
+- **Result:** **E2E** native cold **128K −5.767%**, **384K −18.811%**; short
+  controls and decode neutral. **26/26** retained outputs and all cold signatures
+  exact. No page-major or CPU-assisted speedup is claimed. Qualified ELF
+  `48362526…d98` was deployed.
+- **Why:** the native QSA path benefits from longer context; the alternative
+  staging adds host/transfer work that did not produce an end-to-end win.
+- **Revisit:** a different offload/overlap mechanism, not another variant of the
+  same page-major staging.
+- **Evidence:** [QSA V8](2026-11-29-qwen38-cpu-assisted-page-major-qsa-prefill-v8-gfx906.md).
+- **Tags:** QSA, prefill, long context, no page-major win.
+
+### H-context-384k — 384K is deployed, with a narrow quality claim
+
+- **Verdict:** partial; deployment and retention verified, broad quality not.
+- **Conditions:** unchanged V7 ELF, 393216 / YaRN 1.5, OpenCode client; synthetic
+  functional check plus one real compaction trajectory.
+- **Result:** **E2E** production advertised 393216; health, auth/401 and live SHA
+  passed. The client retained the ledger facts through a completed remote summary
+  and reduced input from **263232 to 1158** tokens. The initial reply contained
+  only the stop code, not the other two identifiers recovered after compaction.
+- **Why:** surviving one compaction trajectory proves the path is reachable, not
+  that every long-context task retains the right facts.
+- **Revisit:** independent long-context tasks, repeated time-to-correct results
+  and a separate YaRN quality/performance study.
+- **Evidence:** [384K context](2026-11-29-qwen38-384k-agent-context-gfx906.md).
+- **Tags:** YaRN, context, compaction, partial qualification.
+
+### H-ram-ple-mmap — PLE `mmap` buys memory headroom, not speed
+
+- **Verdict:** accepted for the warm memory trade; speed neutral.
+- **Conditions:** Qwen3.8 B3 V8, four gfx906, PLE `ram` vs `mmap` vs `ram` on the
+  same V8; 64K PP, 384 output IDs, no global page-cache drop.
+- **Result:** **E2E** PSS **100.575 / 74.993 / 100.532 GiB**, Locked
+  **99.547 / 72.724 / 99.547 GiB**, minimum MemAvailable
+  **12.311 / 39.142 / 12.329 GiB**; 64K PP **36.499 / 36.509 / 36.502 s**; all
+  384 IDs and counters matched. The change releases PLE pinning; it is not a leak
+  fix. Tokenizer work separately reduced Pss_Anon **145128 → 116056 KiB** in five
+  pairs. PLE `ram` was retained after this A/B.
+- **Why:** `mmap` trades page-cache pressure for the same compute path. The warm
+  measurement does not establish cold behavior.
+- **Revisit:** long mixed `adapt4`, parked restore and cold-page behavior without
+  drop-caches; otherwise do not switch on the memory number alone.
+- **Evidence:** [RAM goal](2026-12-01-qwen38-ram-gfx906.md).
+- **Tags:** PLE, mmap, PSS, Locked, tokenizer, memory headroom.
+
+## Speculative decode and Inkling
+
+### H-spec-dflash2 — row-shared verification is exact; context lifecycle is the next boundary
+
+- **Verdict:** accepted for the deployed row-shared/native-DFlash2 path.
+- **Conditions:** Inkling-2-Mini Q4_0, four gfx906, DFlash2 Q8_0 + lookup,
+  width-invariant row-shared verifier; V4 `9ad07d5e` + `56d2bdb6`, then V5-R3
+  `563779dd`.
+- **Result:** **E2E** V5-R3 vs pre-V5 in the same window: AgentOps TG **−8.0%**
+  warm, **−11.9%** cold, **−14.8%** on `tool1`; cold PP **−2.3%**; all eight
+  `serve5` phase token SHAs and all nine `agent5` text SHAs identical.
+- **Why:** sharing one verifier read and keeping the committed row policy exact
+  removed repeated work without changing outputs. Per-window parity is necessary
+  but not sufficient for live policy changes.
+- **Revisit:** a live W1-equivalent verifier, repair/commit/rollback and
+  acceptance cadence still need their own gates; do not infer them from frozen
+  window parity.
+- **Evidence:** [Spec V4](2026-11-26-specv4-row-shared-dflash2-gfx906.md),
+  [Spec V5](2026-11-26-specv5-dflash2-context-verifier-gfx906.md).
+- **Tags:** DFlash2, verifier, row-shared, exactness.
+
+### H-spec-serial-df2 — serial DFlash2 did not beat production MTP
+
+- **Verdict:** rejected for the tested Qwen serial path.
+- **Conditions:** Qwen3.8 B3, same production model and proposal policy, serial
+  DFlash2 vs production MTP `pw2`; not a W1-equivalent verifier study.
+- **Result:** **E2E** serial DF2 was **25–45% slower** than production MTP `pw2`;
+  changes that were no-ops by default did not justify a release.
+- **Why:** the serial drafter/verifier cost exceeded the value of its accepted
+  tokens at the measured widths. A smaller drafter or a cheaper verifier is a
+  different mechanism.
+- **Revisit:** only a serial path whose proposal cost is below the measured
+  acceptance value, with a same-policy target verifier.
+- **Evidence:** [Qwen DFlash2 V2](2026-11-27-qwen38-dflash2-wide-verifier-v2-gfx906.md),
+  [cross-architecture record](2026-11-27-qwen38-dflash2-cross-architecture-gfx906.md).
+- **Tags:** Qwen, DFlash2, MTP, no-go.
+
+### H-inkling-tp2 — TP2 is the qualified Inkling topology
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** Inkling-2-Mini UD-Q4_K_M, two MI50 (`gfx906`), 32 GiB HBM2,
+  same prompts and greedy settings; production `737a6fab`.
+- **Result:** **E2E** T1 decode **34.77 → 60.91 tok/s (+75.2%)**; DSpark 3
+  **53.99 → 104.68 tok/s (+93.9%)**; 4K prefill **282.5 → 427.7 tok/s
+  (+51.4%)**; **3072/3072** expert VRAM hits, **0.0 ms/token** CPU spill; 0 ID
+  differences in the measured rows.
+- **Why:** splitting the target across two cards lets the whole expert working set
+  stay resident and removes CPU spill. The result is a topology change, not a
+  kernel-only claim.
+- **Revisit:** four-card TP4 is a separate goal with its own numerical barrier;
+  do not extrapolate this percentage to TP4.
+- **Evidence:** [Inkling TP2](2026-11-23-inkling2-tp2-gfx906.md).
+- **Tags:** Inkling, TP2, expert residency, production.
+
+### H-inkling-tp4 — TP4 remained behind a numerical barrier
+
+- **Verdict:** unmet for production; lab measurements only.
+- **Conditions:** Inkling-2-Mini on four gfx906; TP4 collective and kernel
+  experiments, with the TP2 production path as control.
+- **Result:** the lab measured TP4 components, but the numerical/qualification
+  barrier was not passed; production stayed TP2. The record explicitly does not
+  claim TP4 E2E, TTFT or a production-proven rank-failure path.
+- **Why:** a faster collective or a lower component time does not establish
+  equivalent target arithmetic or a safe production topology.
+- **Revisit:** only with a complete numerical contract, TP2 control and failure
+  qualification; do not treat lab TP4 data as a deployment result.
+- **Evidence:** [Inkling TP4](2026-11-24-inkling2-tp4-gfx906.md).
+- **Tags:** Inkling, TP4, numerical barrier, no deployment.
+
+### H-inkling-loop — loop architecture raises TG; the full wall gain is smaller
+
+- **Verdict:** accepted for the deployed loop releases; do not read the TG
+  percentage as a full-prompt gain.
+- **Conditions:** Inkling-2-Mini Q4_0, Q8 KV, TP2, DSpark3 + lookup; same weights
+  and policy; production `f4422227` → `385e7530`.
+- **Result:** **E2E** TG **+6.70%** at 2K/64, **+12.52%** at 19K code/64,
+  **+31.14%** at 64K/256, all compared IDs matching. The full 64K prompt+decode
+  wall moved **84.381–84.408 → 82.904–82.934 s**, only **−1.75%**, because
+  prefill still dominates that workload.
+- **Why:** the loop change reduces repeated decode work; it does not remove
+  prompt processing. Mixing the TG percentage with the full wall overstates the
+  user-visible gain.
+- **Revisit:** long-prompt workloads need a separate prefill result; short
+  requests may not use the helper path at all.
+- **Evidence:** [Inkling loop implementation](2026-11-25-inkling-loop-implementation.md).
+- **Tags:** Inkling, loop, TG, full-wall caution.
+
+### H-inkling-phase-transition — migration cost must be paid before a phase switch
+
+- **Verdict:** partial; the mechanism is measured, the production switch is not
+  justified by the current record.
+- **Conditions:** four gfx906, Inkling loop architecture, 19K/64K/256K state;
+  paired full-plane migration vs serial; 48/48 exact.
+- **Result:** paired migration **25.20 / 71.44 / 266.23 ms** vs serial
+  **43.15 / 121.78 / 453.06 ms** at 19K/64K/256K. Last-2048-rows only was
+  **7.81–7.88 ms**, conditional on correctly preseeded history. At the measured
+  19K T1 penalty, a full transition needs about **56–59** later output advances
+  to pay off.
+- **Why:** a cheaper migration is not free; the switch also has to preserve
+  canonical state and beat staying staged on the real task.
+- **Revisit:** measure true transition + continue vs stay staged vs the deployed
+  release, including a long append and a divergent restore.
+- **Evidence:** [Inkling phase-adaptive](2026-11-25-inkling-phase-adaptive-gfx906.md).
+- **Tags:** Inkling, phase switch, migration, state.
+
+## Quantization and arithmetic
+
+### H-quant-q5-defect — Q5 had a real source/GPU defect; the fix was not deployed
+
+- **Verdict:** accepted defect, corrected candidate not released.
+- **Conditions:** Q5_0 on gfx906, same-input expert invocations, 635 fixed
+  prefixes; Q2_K_XL + IQ4_NL production as the restored baseline.
+- **Result:** **MICRO** the original implementation failed the numerical audit;
+  the corrected candidate passed all **27** numerical invocations and removed the
+  same-input expert error. Q3 full-vocabulary logits changed over **635** fixed
+  prefixes. Production restored the original `d398fe48…` binary; the candidate
+  was not deployed.
+- **Why:** a correct operator is necessary but not sufficient for a release; the
+  quality delta and the full workload still needed their own gates.
+- **Revisit:** a Q5 release only with a task-quality series, matched 64K/512
+  performance and broader format coverage.
+- **Evidence:** [Q5 audit](2026-11-14-q5-numerical-audit.md).
+- **Tags:** Q5, numerical audit, defect, not deployed.
+
+### H-quant-q3-comparison — IQ3 was faster but not universally stable
+
+- **Verdict:** partial; comparison accepted, stability claim rejected.
+- **Conditions:** UD-Q2_K_XL, UD-Q3_K_XL and UD-IQ3_XXS + IQ4_NL, same saved 65536
+  prompt / 512 outputs / seed / four GPUs / FP16 / MTP; caches off.
+- **Result:** **E2E** Q3_K_XL about **1156 PP / 57.3 TG**; IQ3_XXS about
+  **1253 PP / 66.2 TG**; each quant's two successful runs were output-identical.
+  IQ3's short 128-token smoke hit verify-window #267 while both full 64K runs
+  passed. The Q2 variation remained unexplained.
+- **Why:** one short failure and a format-specific prefill gap mean the faster
+  IQ3 series cannot be called universally stable.
+- **Revisit:** a wider stability series and a separate quality study before
+  choosing IQ3 for production.
+- **Evidence:** [Q3 comparison](2026-11-14-unsloth-q3-k-xl.md).
+- **Tags:** IQ3, Q3, quantization, stability, partial.
+
+### H-q4_0-decode-once — decode-once restored Q4_0 bandwidth without changing sums
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** B3 Q4_0 + BF16 HC, four gfx906, same HTTP harness, 4×3000
+  tokens; static greedy and production `adapt4` sampled.
+- **Result:** **E2E** static window **25.23 → 23.2 ms**, TG **60.3 → 65.8 tok/s
+  (+9%); `adapt4` window **26.60 → 23.83 ms**, TG **52.2 → 59.7 tok/s** (+14%);
+  texts identical 4/4; **26/26** fixtures token-identical. Production
+  `2445f174`.
+- **Why:** legacy 32-element decode kernels were latency-bound at one row per
+  wavefront and re-decoded expert weights per token; more rows per wavefront and
+  decode-once recovered bandwidth with bitwise sums.
+- **Revisit:** the remaining small-matrix latency floor needs a different kernel
+  shape; do not repeat weight-alignment changes.
+- **Evidence:** [Q4_0 TG](2026-11-18-q4-0-tg-gfx906.md).
+- **Tags:** Q4_0, decode-once, Q6_K head, bitwise, production.
+
+## Kernel and architecture boundaries
+
+### H-hc-one-kernel — fusing the HC read helped only when the grid stayed resident
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** B3 Q4_0 + BF16 HC on gfx906; fused norm + down + up with
+  in-kernel dependencies; static greedy and `adapt4`.
+- **Result:** **E2E** HC read **51.2 → 39.6 µs** cold T1; static window **−2.3%**
+  (22.79 → 22.27 ms), `adapt4` **−5.7%** (23.98 → 22.62 ms); **26/26**
+  token-identical. Fusing the norm alone saved only ~1 µs; the gain came from
+  one grid and occupancy.
+- **Why:** kernel boundaries and occupancy, not the norm arithmetic, were the
+  limiter. The fused grid only wins while it fits the SIMD/wave budget.
+- **Revisit:** a different tiling or register budget; do not generalize the
+  fusion to grids that spill occupancy.
+- **Evidence:** [HC one kernel](2026-11-18-hc-one-kernel-gfx906.md).
+- **Tags:** HC, fusion, occupancy, bitwise.
+
+### H-head-split — the Q6_K head and pick were latency-bound, not bandwidth-bound
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** B3 Q4_0, gfx906, Q6_K head 248320×2560, greedy and sampled;
+  same texts and row masks.
+- **Result:** **MICRO/E2E** head **1.079 → 0.911 ms** T1 and **1.451 → 1.279 ms**
+  T2; pick + nonfinite guard **91.7 → 12.6 µs**; window **−1.5%** static /
+  **−2.1%** `adapt4`; **26/26** token-identical. Deployed.
+- **Why:** a byte-wise saturating subtract that never saturated and paired u16
+  loads dominated; fewer instructions won without changing the result.
+- **Revisit:** only a different head layout or a wider multi-column path; the
+  single-column latency floor is already exposed.
+- **Evidence:** [Head split](2026-11-19-head-split-gfx906.md).
+- **Tags:** Q6_K, head, sampler, latency, production.
+
+### H-layer-chain — small router/QSA kernels were worth more than their kernel time
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** B3 Q4_0, gfx906, serial router → bell → plan path; T1/T2 and
+  static/`adapt4`.
+- **Result:** **E2E** router chain **31.7/27.0 → 24.0 µs** T1; QSA wide top-k
+  **70.7/61.1/64.6 → 20.2/27.1/36.9 µs** at 4K/11K/20K; window **−4.2%**;
+  **26/26** token-identical. Deployed.
+- **Why:** the small single-block kernels cost more in the serial window than
+  their isolated time suggests; shortening the chain removed exposed waits.
+- **Revisit:** a different chain decomposition; do not add isolated kernel wins
+  that leave the serial dependency intact.
+- **Evidence:** [Layer chain](2026-11-19-layer-chain-gfx906.md).
+- **Tags:** router, QSA, layer chain, production.
+
+### H-tp-decode — tensor parallelism lost on this decode shape
+
+- **Verdict:** rejected for the tested decode topology.
+- **Conditions:** B3 Q4_0, four gfx906, one window over multiple cards; TP4
+  projection and a direct TP2 port with current kernels.
+- **Result:** **MICRO/E2E** TP4 projection **−11..+2%**; direct TP2 was slower per
+  layer (split HC GEMVs, generic expert kernel, replicated floors, six hops).
+  User stopped TP work on 2026-11-19; no TP integration.
+- **Why:** the split added communication and lost the resident-expert/kernel
+  shape that makes the current single-card layer fast.
+- **Revisit:** only a different collective/overlap contract or a layer where the
+  split removes a measured exposed wait; do not port the same TP2 kernel set.
+- **Evidence:** [TP decode](2026-11-19-tp-decode-gfx906.md).
+- **Tags:** TP2, TP4, no-go, decode.
+
+### H-decode-hedge — static gains can disappear under production sampling
+
+- **Verdict:** rejected for production `adapt4`; static result accepted.
+- **Conditions:** B3 Q4_0, gfx906, hedge/branch-draft variant; static sampled with
+  fixed seed and production `adapt4`.
+- **Result:** **E2E** static **+2.7–4.0%** with bitwise sampled text; `adapt4`
+  showed a −1.5..−2.9% window but 2–4% fewer tokens per window, leaving tok/s
+  within noise of both baselines. Not deployed.
+- **Why:** production sampling changes the accepted trajectory and the number of
+  tokens per window; a fixed-seed static win is not a production win.
+- **Revisit:** only a policy change that preserves the production acceptance
+  distribution or a different hedge mechanism.
+- **Evidence:** [Decode architecture](2026-11-19-decode-arch-gfx906.md).
+- **Tags:** hedge, sampling, static vs adapt4, no-go.
+
+### H-prefill-pipe — pipeline depth 3000 was the measured prefill operating point
+
+- **Verdict:** accepted, deployed.
+- **Conditions:** B3 Q4_0, gfx906, `--prefill-pipe` values 1000/2000/3000/5000/8000;
+  matched reads and appends.
+- **Result:** **E2E** `3000` cut 4–16K reads **10–17%**, 60K appends **15–22%**
+  and 32K about **4%**; other values were worse, and 8000 did not split at
+  4K/16K. Deployed in production. The per-request HTTP tuning knob did not reach
+  the engine.
+- **Why:** the pipeline depth balances overlap against staging cost at this
+  model/placement; it is not a universal constant.
+- **Revisit:** a new placement or prefill kernel needs a fresh sweep; do not
+  copy 3000 blindly.
+- **Evidence:** [Prefill/decode vectors](2026-11-19-pp-tg-vectors-gfx906.md).
+- **Tags:** prefill, pipeline, configuration, production.
+
+## Serving, memory and measurement
+
+### H-serving-agentops-cache — hot-session cache helped the client; distributed head did not ship
+
+- **Verdict:** partial; cache accepted, distributed head/decode-tail rejected.
+- **Conditions:** Qwen3.8 B3, four gfx906, same eight-turn wire trajectories;
+  production cache settings; learned profile.
+- **Result:** **E2E** cache release `705ddab9` deployed. Whole client trajectory
+  **26.732 → 26.302 s** (greedy) and **24.924 → 24.254 s** (sampled); hot TTFT
+  sum **6.233 → 5.438 s** and **5.925 → 5.275 s**; decode and MTP counts
+  unchanged. Distributed head and both decode-tail experiments stayed out of
+  production.
+- **Why:** the cache reduced repeated prompt work; the head/tail changes did not
+  produce a repeatable whole-task gain.
+- **Revisit:** a different cache ownership or a task-level head change; do not
+  re-run the same distributed head without a new critical-path argument.
+- **Evidence:** [AgentOps hot session](2026-11-28-qwen38-agentops-hot-session-distributed-head-v5-gfx906.md).
+- **Tags:** AgentOps, cache, distributed head, partial.
+
+### H-measurement-noise — small deltas need paired, same-policy controls
+
+- **Verdict:** accepted as a measurement rule.
+- **Conditions:** multiple gfx906 campaigns with static and `adapt4` sampling;
+  same model/placement but different runs.
+- **Result:** engine switches in the four-GPU tuning round were within **±5%** or
+  slower; static run-to-run spread was about **±0.5%**, while `adapt4` spread was
+  several percent. Several component wins of 0.2–0.3 ms did not survive the
+  window spread. A/A and order reversal exposed the difference.
+- **Why:** first-run tails, placement, host scheduling and sampling policy can
+  exceed a small candidate gain. A single arm or a component timer is not enough.
+- **Revisit:** every performance claim needs same-day paired controls, the same
+  outputs, and an explicit statement of what was not measured.
+- **Evidence:** [Four-GPU tuning](2026-11-13-strata-four-gpu-perf.md),
+  [layer bandwidth](2026-11-19-layer-bw-gfx906.md).
+- **Tags:** measurement, A/A, noise, methodology.
+
+### H-four-gpu-clocks — 1500 MHz/1000 mV was not a safe operating point
+
+- **Verdict:** rejected for production; settled clocks are the baseline.
+- **Conditions:** four MI50 `gfx906` on `benchmark host`, paired PP/TG runs; 1500 MHz /
+  1000 mV trial after 1400/1000 and 1350/1000 observations.
+- **Result:** **E2E** 1500/1000 gave PP 1202–1265 and TG up to 66, but on the
+  eighth run card `0b` failed with ECC, all four cards disappeared from the bus,
+  the amdgpu driver failed during recovery and the host hung. The settled
+  operating point became **1300 MHz / 925 mV**, written at boot; engine switches
+  at that point were within noise.
+- **Why:** a short performance win is not a stable operating point; the failure
+  was host-wide, not a single benchmark outlier.
+- **Revisit:** only with a hardware-level safety case and a recovery plan;
+  otherwise do not reopen clock tuning for a few percent.
+- **Evidence:** [Four-GPU performance](2026-11-13-strata-four-gpu-perf.md),
+  [undervolt goal](2026-11-13-gfx906-undervolt-baseline.md).
+- **Tags:** clocks, undervolt, ECC, host stability.
+
+## Historical media (outside current inference scope)
+
+### H-media-pipelines — the media stack is reproducible but not an inference baseline
+
+- **Verdict:** accepted as historical media results; outside the current
+  text-inference scope.
+- **Conditions:** two MI50 / ComfyUI for Qwen-Image; 2×gfx906 for MiniMax H3.
+- **Result:** **E2E** H3 found 832×480×56 as a sweet spot and a two-pass
+  992×576 path without seams; Qwen-Image ran an INT8 ConvRot ComfyUI stack and
+  produced 1024×1024 images. These are separate pipelines with their own model
+  weights, not evidence for the current B3/Inkling serving path.
+- **Why:** the media work shares hardware but not the text engine, quantization
+  or task metrics.
+- **Revisit:** only for a media-specific goal; do not cite these numbers as
+  text-inference performance.
+- **Evidence:** [H3 video](2026-09-21-improve-h3-video-quality.md),
+  [Qwen-Image](2026-09-24-qwen-image-2.1-mi50.md),
+  [Turbo r128](2026-09-25-qwen-turbo-r128-ab.md).
+- **Tags:** media, ComfyUI, historical, out of scope.

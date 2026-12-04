@@ -12,6 +12,7 @@ Use the manual gfx906 source-build route in [README.md](README.md) and [docs/AMD
 
 ## Working on the code
 
+- Keep goals and hypothesis decisions in this repo. Before starting an experiment, read the [goal map](docs/goals/README.md) and search the [ledger](docs/goals/ledger.md) for prior results and their conditions. These records are not live deployment status.
 - gfx906 experiments use separate Git worktrees; local `main` can lag `origin/main` while holding unfinished work.
   Before resuming, use `git worktree list` and `git status -sb -uall` in the relevant tree. For unrelated work,
   fetch `origin` and create a new worktree from `origin/main`; leave dirty trees and their untracked files in place.
