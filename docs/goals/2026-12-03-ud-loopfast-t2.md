@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I10 — runtime6af4178b94189a77d0eaeda1fcc02cdd48dfd72d, actual ELF7a1bf284, immutable server9a591aa2/frontendf68254d4. I1–I10 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B (I9):3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). I10 точен относительно I9, освобождает ~604MiB HBM; дополнительного выигрыша скорости не заявлено.**
 
-**Активная работа:** Этап II. Original full-cache v5 технически исполняет T2/W2 с 24576 experts/56,177,459,200B в HBM и нулём native expert misses. Однако исправленный симметричный O/F AgentOps v3 дал3/3 обоим и340.390s→381.126s tests-pass (+11.967% хуже, одна численная пара), поэтому кандидат не продвигается. Текущий фокус: native-token forensic потери prefix cache и phase-aware physical layout, чтобы PP loan не вытеснял repeated-core экспертов. KV capacity300/306 strict PASS и public hipBLAS probe8GEMM PASS сохранены; последний наблюдал +32MiB HIP free при binding, не модельный gain. Full-cache256K/admission остаются открыты. I10 actual7a1b восстановлен после workspace probe, текущий forensic lease обязан восстановить его.
+**Активная работа:** Этап II. Full-cache v5 держит исходные24576experts/56,177,459,200B и zero native misses, но O/F AgentOpsv3 обе3/3:340.390→381.126s (+11.967% хуже), поэтому не продвигается. Native-token forensic подтвердил ошибку HTTP parsing: ordinary </think> внутри Python string превращается в служебную границу, nextrequest перечитывает4059tokens; исправление готовится отдельно. Owner1 physical-order v6 собран ELF1f19cdbd/kernel6a14, сейчас strict16-request state gate PID182315. KV300/306 и publicBLAS8GEMM component PASS остаются отдельными гипотезами. Fullcache256K/admission открыты; текущий production baseline I10, lease обязан его восстановить.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i10-6af4178b-20261203. Configf498c943, Compose333cf3c5, qualification2bf34c76; detailed full hashes и deployment proof ниже. Новые leases должны восстанавливать I10: actual ELF7a1bf284 плюс оба Python overlay, health/authenticated smoke. Контекст393216/свежая рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots и reserves1600/2300 сохранены. Перед любым следующим запуском заново проверить фактический lease/процессы/прод.
 
@@ -2232,3 +2232,70 @@ uses expert→slot mapping, not fixed global layer order. Protecting L24 also
 preserves direct IQ3_XXS/Q5 path; L15 IQ4_XS lacks that direct path.
 Independent isolated v6 opt-in prototype/host proof is being prepared; no GPU
 integration or quality result yet. KV/workspace/layout effects stay separate.
+
+### Native-token forensic: confirmed literal reasoning boundary defect
+
+Completed http-prefix-forensics-i10-full-v1/run154627, original job1/lease1:
+all five fixed HTTP responses exactly reproduced and native/full payload/final
+QUIT/physical audits passed. The original trace validator incorrectly rejected
+a consumer STOP after the pump had already queued DONE. It also omitted normal
+RESUME/PP/REUSED records in a stricter root replay; root validation now verifies
+those against DONE. Original failed receipt and validator remain immutable.
+I10 actual7a1b restored, health/authenticated smoke/401 confirmed.
+
+Raw receipt417480B/93files SHA431842fae5eb46320014f7af9c57269e25d79059db4acd06977c9ace598b1970.
+Root http-prefix-forensics-i10-full-v1-root-verify.py rehashed all files, replayed
+4251 wire events/7native segments/6HTTP requests, five negative mutations and
+all prior runtime/physical/restore checks. Analysis
+7f23d4d2fd064c7a55b7869ac0d3ab1e2a120c659866d06cccbb017b4b59bfcd.
+
+The3072-token reasoning segment contains six text spellings of </think> and
+zero special248069 tokens. OutputParser treated the first ordinary sequence
+[510,26003,29] inside a Python string as the reasoning end. Next rendered prompt
+first differs at absolute token12123: ordinary close became [198,248069,271]
+(newline, actual special close, blank line). The following883-token native
+segment contains the actual special248069. Next request14423 tokens reuses10364
+and reads4059; this is measured native protocol, not a hypothesis from text.
+No tools ran in the fixed replay, and diagnostic timings are not task speed.
+
+Existing tokenizer five files copied from MI50 to NC for real token-byte replay;
+manifest995be6b294a5f2cff495d9c35414e9788e4f004826079a1a31014c1e65a139e6.
+No tokenizer reconstruction or model redownload. A narrow opt-in token-aware
+function-format parser is under development. Correct reasoning state may also
+activate the intended3072-token wrap budget; resulting model trajectory must
+be qualified semantically, not called an exact numerical optimization.
+
+### Owner1 physical order v6: independently checked and built, strict gate active
+
+Frozen fullcache-phase-controller-i10-v6 source manifest
+972bc3ca13f84b9569e6292155c392caa687d8f91369ee885fff6b5e9655fd0b;
+full patchb2330e7d552b61e01f07fc08c27fdbb264413d49b7c9cd5aecef8106dff1377a;
+packet516667B SHA71d1b2dd1da3b2bfa4fb9bc73f5eea6741b42e52fe0c6aeb18d9c9439c1a5e03.
+Only state.hpp/start.inc differ fromv5; other11files exact. Runtime flag
+STRATA_UD_FULLCACHE_OWNER1_ORDER0/1 changes initial physical owner1 order only,
+with one mapping for sizes/admit/audits/native route witness.
+
+Root reviewed the full incremental diff, independently reconstructed both
+patches/all13hashes, reran actual extracted host startup/mapping plain+ASan/UBSan:
+24576identities×3layouts,141negative,768W1/W2witness,64tail/layoutcases PASS.
+Root host receipt8f585918cd02b339413cd804384e66e55913836f256440cb22d106c9bd022dce.
+No GPU fit or original-byte readback is inferred from host mocks.
+
+Actual pinned HIP build85.859s, noGPUdevices. ELF
+1f19cdbd82b96a1fcc30425d3694f40fa28cb391517713754b6afbbdfb2efeea;
+kernel archive6a14e454 unchanged; build receipt
+01de3c976539c003b603ce82077f9607c9d35bf759669e3d54a13689aad78a9e;
+source receipt13cfd37a6b9ab07fdfa80e0fd29a9fd4e10ac7086d3188b1126145502bfbb238.
+An initial launcher quoting SyntaxError occurred before remote code executed;
+corrected detached launch completed successfully.
+
+Active fullcache-order-i10-state-v1/PID182315: samev6ELF off/on,
+phase2/refill2/AUX1 both. Sixteen unchanged native requests, strict previous
+canonical state/output/MTP checks, full initial/postcapture/final expert audits,
+9drained physical snapshots per arm. Frozen existing STOP/live/remount contracts
+are unchanged. New mask validator replayed64actualv5 masks,64explicitly synthetic
+on-records,18negative controls and2owned-env cases before launch.
+Runner manifest324921957c0e6fdb165778229da74346cd044a51b0eec88ece021f496d7fa241;
+source93221B SHA9fd57f071bb80873db7e00552f569563846eca5dc842307ed8c3615224db6d6f.
+No automatic weakening on mismatch, no speed/AgentOps/256K/admission claim.
+Existing lease restores actual I10. Do not build/extract on MI50 during this gate.
