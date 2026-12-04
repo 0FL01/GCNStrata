@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Original fullcache v8:26/26 requests и10/10 semantic oracles до256K, полный24,576-expert payload наdecode-boundaries; owner1 physicalfree лишь51,838,976B. Bounded pinned backing same1.189GB ABBA142.664→49.573ms exact (copy-only). V9 runtime full11GB backing source/guards сейчас готовятся; build/model NOT_RUN. Public HIP VMM capability и stable captured-graph growth6K→256K→393216 проверены наGPU; synthetic five-pool actualsaving~80MiB при256K, engine raw-carve estimate~70MiB, full393K savingнет. Не включать engine-wide VMM stub по одному component PASS. Последний pooled-memory lease210335 завершён0, I11 restored/auth. Перед новым GPU/build сначала сверить фактический lease/процессы/ELF.
+**Активная работа:** Этап II. Original fullcache v8 прошёл26/26 requests/10oracles до256K; owner1 physicalfree51,838,976B. V9 immutable pinned backing11.05GB теперь построен и прошёл16-request PP4/STOP/cache/remount exact-state gate; HIPfree во всех9 paired boundaries неизменен, host VmLck +11,053,907,968B. Это ещё не TTFT/AgentOps qualification: чистый P0/P1/P1/P0 native ABBA сейчас запущен, PID398263. NativeDense owner1 allocator component наGPU доказал fresh-process saving65,019,904B (~62MiB),300full-bytechecks/600guards; engine packing следующий кандидат. Public pooled VMM6K→256K→393216 graph-growth PASS остаётся отдельным опытом, engine-wide VMM не включён. NativeDense lease213538 завершён0/restore I11/auth, actualI11 PID396462 проверен непосредственно перед ABBA. Текущий lease сначала проверить перед новым GPU/build; никаких параллельных стендовых запусков.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -2759,3 +2759,116 @@ A/verify_hip_vmm_pooled_memory_i11_v1.py.
 Параллельно source review native dense per-allocation rounding может дать
 постоянную экономию памяти: текущие68.86MB/owner1 из NVIDIA-derived estimator
 не считаются доказанным MI50 saving. Сначала actual allocator discriminator.
+
+
+## Stage II — v9 immutable pinned backing: модель, состояние и память
+
+Root froze v9 поверх v8, исходные UD routed tensors byte-for-byte.
+STRATA_UD_FULLCACHE_PINNED_BACKING default0, строгие0/1.
+В варианте1 каждый GPU-owner получает immutable pinned copy только максимального
+заимствуемого хвоста. Общий host payload11,053,900,800B /4819experts.
+Startup напрямую собирает оригинальные blobs в эти buffers; hot refill делает
+один blocking H2D suffix/owner, без повторного source-copy и staging.
+Маски/credits, drain, fences, park canaries, публикация mappings и final original
+audit сохранены. Никакой копии payload в дополнительной HBM.
+
+CPU-only build86.510s: actual ELF
+b298f89104584921b102add814ef9ce9362a63e441489e113572682f45e04722.
+Kernel library bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1
+побитово совпадает с I11. Source15 overlay files / source-manifest
+20af297b66d61fd8955ab9058fa3f5ab474a5713e68b8c7eaaf6a06bdc83a037.
+Frozen full-patch a42da52842c4d8e7cbe5fdbdbbaf5d9de6fdb8061d3fabe125d86ae67ef4bdcd.
+Build receipt35cc57132dcd4d1886c3ced1ffc40f405ad19dcf783b97672fb024fe327821e2.
+Source receipt6681268b7f70b4681d91f8cc9dc10cc998a01cb9ad683803d14ce595e368ec70.
+Первый shipping остановился на SHA embedded builder string, до build/GPU.
+Raw-byte stdin retry прошёл; verified archive не перезаписывался.
+Failure receipt A/fullcache-pinned-backing-i11-v9-transfer-failure.json.
+Это ошибка переноса скрипта, не model/runtime failure.
+
+fullcache-pinned-backing-i11-state-v1 /run212507: job0/lease0.
+P0/P1 same ELF и fixed Q5/publicworkspace/sharedBLAS/order/refill2/AUX1.
+16/16requests,14 noncancel states,56 owner records/14tailrecords exact с original
+PP4 lineage и между arms. Cold6144, W1, STOP после4096PP, recovery, snapshot prime,
+live32, detour, equal remount. Ни CPU expert misses, ни physical eviction.
+Initial/postcapture/final independent original audits всех24,576experts /
+56,177,459,200B прошли. Четыре pinned buffers освобождены после final audit.
+
+18 quiescent physical snapshots. HIPfree во всех9 matched epochs и на всех4GPU
+совпадает точно; физические DRM/system differences лишь десяткиKiB.
+Minimum short-state physical free:
+P0 [934129664,105574400,1199022080,1091100672]B;
+P1 [934199296,105570304,1199042560,1091096576]B.
+Pinned не отнял заметной HBM в этом gate; это не гарантия для всех lazy allocations.
+VmLck вырос ровно на11,053,907,968B, requested payload+7168B rounding.
+Минимум sampled MemAvailable P1=102,496,026,624B; SwapFree неизменен.
+Первичная pin+gather цена зафиксирована отдельно от hot requests.
+
+Диагностический refill9.421GB наблюдался около901–957→443ms,
+append32 suffix1.254GB111.709→49.186ms. Это state/observer run, не timing qualification.
+Следующий frozen native ABBA отключает state hashing и concurrent resource sampler,
+оставляя controller safety и quiescent physical ledger. Inputs11×4 одинаковы;
+все outputs/MTP/cache reads должны совпасть, положительный speed delta не является
+условием integrity PASS.
+
+State archive224942B/76files:
+b8b342fdf2a506fde5ba012429c0720a0549feb710769248d943d7856b60ef13.
+Summary c10d99d8a3678de6cda3da19daf2d2259d73ca03e83440a97e86fdbb4753c00e.
+Root replay1ea6859a0e931de2f0db43ca9d1035d1ff1690f62481e714f72b8606e6edda1c,
+A/verify_fullcache_pinned_backing_i11_state_v1.py.
+Restored actualI11 PID392496/ELF cde8, health/auth/unauth rejection PASS.
+V9 ещё не production admission, не новый256K/sustained и не AgentOps result.
+
+## Stage II — actual NativeDense allocation price на MI50
+
+Source audit owner1 L13..24:75 permanent matrices,54Q6_K+21Q8_0,
+635,781,120B =606.328125MiB, every request256B-aligned, zero arena padding.
+Отдельно scratch6912B и late-free foreignPLE27,852,800B.
+RTX-derived estimator для75allocs704,643,072B противonearena637,534,208B:
+64MiB estimated difference, а не доказательство для MI50.
+
+Actual pack index93,560B получен read-only с MI50 и независимо проверен:
+f5cdf71dc369cbf128a4babca32e6a9342365d75e2afbc944c91a6c90acfa651.
+Все75 native shapes совпали с shape-only canonical metadata и original GGUF types.
+A/original-ud-hc194-index-verified.txt /
+A/native-dense-packing-i11-actual-pack-review.json.
+Ни модель, ни quant payload при component не читались/не менялись.
+
+Root до freeze исправил error cleanup: failed HIP API защёлкивается; после
+неоднозначного failed free/drain повторного free/drain нет, resources quarantine
+до process exit. Success-path allocation/layout/copy неизменны.
+Host actual layout95assertions/8reject plain+ASan/UBSan и6positive/23negative
+receipt checks PASS. Original prepared package сохранён отдельно.
+
+native-dense-packing-i11-component-v1 /run213538: job0/lease0.
+Fresh AB и BA на actual GPU1/0000:08:00.0/gfx906; ordinary64MiB copy/memset warmup.
+300 complete matrix readbacks/600 embedded boundaries,4 scratch checks,
+14drained physical snapshots,2308raw records root replay PASS.
+No eviction, payload полностью физически resident в каждом live sample.
+Synthetic contents соответствуют точным original allocation sizes/order.
+HIP71460850, pinned image bccb7ee7, no graph/custom compute kernel.
+
+Fresh-process normalized A−B:
+process-resident65,019,904B, sysfs65,019,904B, HIPfree65,011,712B.
+Within-process differences: AB60,817,408B; BA65,011,712B.
+Старые раздельные allocations оставляют около4.2MB runtime BO; residual сохранён
+в отчёте, не принудительно обнулён. Наблюдаемая экономия около58–62MiB зависит
+от предшествующего allocator state. Это сильный discriminator для runtime arena,
+но пока не доказанный engine memory gain и тем более не ускорение decode.
+
+Build5.779s, ELF
+a24d20bc7d9885ff73b6cefc0872c63d8ed7b3c25a7097a929599c6a48b65a3f.
+Frozen component manifest276386f5446b345b6e6b802617431f0dc18df3f562a819f8d62fd23452cb4f6c,
+root probe f600412b83a2c48fac5563bc63889250a3331d375f53db8c3b95af92fb5fbc72.
+Archive167670B/81files
+21e20b9ab19863a3c1e94dc92a072cb4c3f90851cb97a263ec23cbe03e1ef210.
+Summary8abab18828defc03f82c54c78122635314c2e53a32908863cc7490bd977a5cbc.
+Root ec4517b3104b22baccd6ba636f2c35b8f50314986c35185fa45284d99b9ed771,
+A/verify_native_dense_packing_i11_component_v1.py.
+
+Next: stable NativeDense arena с explicit owner/non-owning views, foreignPLE
+оставить separately owned для существующего late-free. Не перемещать arena после
+capture, не free interior pointers; optional Q8-packed/HC paths и failed-init
+требуют явной обработки. До сравнения памяти фиксировать cache geometry/map,
+иначе allocator saving сам изменит placement/арифметику.
+LoRA/workspace/mixer tensors уже объединены в owner-local allocation: повторное
+объединение этой области — пустая гипотеза, actual source audit продолжается.
