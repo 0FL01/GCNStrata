@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I10 — runtime6af4178b94189a77d0eaeda1fcc02cdd48dfd72d, actual ELF7a1bf284, immutable server9a591aa2/frontendf68254d4. I1–I10 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B (I9):3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). I10 точен относительно I9, освобождает ~604MiB HBM; дополнительного выигрыша скорости не заявлено.**
 
-**Активная работа:** full-original-UD startup fit/readback probe, новый split13/25/37 и KVresident20480 при прежней логической ёмкости393216. Прототип паркует borrowed Prefill/LoopRows и создаёт полный cache до captures; отдельные стадии payload и runtime-construction, обязательный выход до READY/GEN. Runtime serving, full physical fit и zero-doorbell пока НЕ доказаны. Root независимо проверил storage component на CPU; HIP build/стенд следующими. На момент этого checkpoint активных GPU leases/builds нет, прод I10 healthy.
+**Активная работа:** Этап II. Full-original-UD construction residency доказана в v4: все24576 experts/56177459200B byte-identical до/после18captures; два stable per-process DRM fdinfo snapshots на всех4 GPU requested=resident=total, evicted0; native/job/lease exit0. I10 restored actual7a1b/healthy/auth smoke. Узкий owner1 имеет только81039360B физически свободной HBM. Следующий discriminator: фактическое исполнение borrowed Prefill+LoopRows (сначала exact parity при фиксированной placement), затем phase refill и native decode. Serving/steady execution/256K full-resident пока НЕ квалифицированы; PP bind/park prototype не в main. Старый global netdelta gate остаётся HBM_UNCONFIRMED и не переписан; положительный вывод опирается на отдельные данные драйвера.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i10-6af4178b-20261203. Configf498c943, Compose333cf3c5, qualification2bf34c76; detailed full hashes и deployment proof ниже. Новые leases должны восстанавливать I10: actual ELF7a1bf284 плюс оба Python overlay, health/authenticated smoke. Контекст393216/свежая рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots и reserves1600/2300 сохранены. Перед любым следующим запуском заново проверить фактический lease/процессы/прод.
 
@@ -1544,3 +1544,60 @@ all extracted hashes verified. No Compose/config/env/weight payload exported.
 Native sourceR/main-i10-source is the next lab base. Experimental fullcache probe
 must restore this release and must distinguish real VRAM/GTT residency from merely
 successful allocation/byte readback. Exact interphase sampling barriers proposed.
+
+
+### I10 original-UD full-cache discriminator: native build and active recovery checkpoint
+
+Root independently reviewed frozen startup probe source/driver/physical barriers.
+Canonical native base is I10 6af4178b; source manifest
+c18239f3609e127f19766c8480333fc70e240f7f4f0bdaf6956172d7a313fd4a,
+patch106669530621b7bd561064361b628063a6fd0f0b33c5e3f3eb64e252817b68ef.
+Native build completed112.913s/0, ELF
+90a5b0164a6018a4d74252bccc124b9a102de408f6d2354a2db3aaa5274c25b1,
+kernel6a14 unchanged. Source receipt5d3def0720a356fa35eb695d42ce510aa45adf23cfa9b42d366724e9760754b5.
+Probe cannot reach READY/GEN; no serving or speed qualification.
+
+First lease fullcache-fit-i10-v1/run105703 failed before launching the engine:
+historical inner command omitted explicit --no-prefill-borrow required by the
+new driver. Original LOOP already forces owned admission internally, but the
+probe requires the explicit CLI witness. Preserved failure archive785968B/62files
+SHAe331bf127059fcbadfd4dc2a636bfb709144882cb107c559734c1fb2d4f82977.
+I10 actual7a1b/health/authenticated smoke restored; job1/lease1 correctly retained.
+
+Fresh fullcache-fit-i10-v2 changes only lease command to add the explicit flag;
+source and frozen driver unchanged. Launch manifest8473dfb71ea5d6abf24a3549e2d93af1ab3ea3d430617275d2a7b949aad68749,
+jobPID800085, runmtp-serve-run-20261204-105846. All four full original caches
+allocated/touched with split13/25/37, slots6656/6144/6144/5632, payload56177459200B.
+Persistent borrowed PP resources initialized/parked. First owner initial full
+readback passed6656slots/14326169600B. This is only an intermediate witness.
+Owner1 PP-parked free: HIP253755392B, sysfs174198784B, before native obligations.
+
+Physical accounting caveat: closed_old_caches sysfs did not reflect release of
+old cache BOs before the next allocation, although the logical cache was closed.
+The strict net-VRAM-delta test can therefore be HBM_UNCONFIRMED. Do not weaken it
+or equate readback to physical residency; inspect actual per-process/BO accounting.
+At this checkpoint SSH dropped during a read-only accounting investigation.
+The detached bounded lease owns the experiment and restore. No second run may
+start until its fate, boot/processes/KFD/lease and actual I10 production are checked.
+
+
+### Full-original UD fit: reboot v2, completed construction v3, physical discriminator v4
+
+v2 (run105846) interrupted by host reboot after initial full expert readback and all18 graph captures, before final post-capture readback. Original job/lease exits unavailable; no fabricated exit receipts. Boot after reboot cff06aea-3ff4-4c4f-bb04-b6177944335e. Saved journal has no proved root cause; pstore empty. A simultaneous read-only DRM debugfs/fdinfo investigation hung, so it is a confounder, not a proved cause. Do not read amdgpu_vm_info concurrently with GPU construction. Auto recovery preserved intentionally-stopped workload state; normal GPU-lock-guarded stratactl start restored selected I10, recovery exit0, actual7a1b/healthy/auth401+smoke. Recovery protections unchanged.
+
+v2 interrupted archive818808B/71files SHA9440a1267fe8a4680b4323ec2957969b1493ce3065d835a4752d56bc9bbc74c9, all bytes copied/verified on nc-lab; original272NUL engine-log tail retained. Recovery scriptSHA007b82a7c2673e7a4e4d863bd7bbffd7eb1a4035f8fa044ce856dfea08351832.
+
+v3 (run111228) changes only durable marker/phase receipts; no external observer. Same90a5b016 native ELF, native exit0/wall153.894125219s (startup only, excluded performance). All24576 expert slots/56177459200B verified both initially and after captures;18 real graph frames,4 positive mixer-stack graphs W1/W2; six senior+three child and MTP constructed. Final HIP free bytes per owner: [922746880,111149056,1203765248,1107296256]. No PP execution/GEN/lazy-workspace/serving admission or speed claim.
+
+v3 strict global accounting remains HBM_UNCONFIRMED: original closed-cache sysfs snapshot still includes old retained BOs, so net growth is smaller than replacement payload. Driver job1/lease1 correctly retained, native itself0; I10 restored with actual7a1b/authenticated smoke. Archive818764B/70files SHA554c08c556f9aa252b221cacb346d046a82c6c8ec247b22004c1d5737a924be5, all per-file hashes verified on nc-lab.
+
+v4 does not weaken or rewrite that netdelta result. It adds a bounded sudo helper reading only the actual engine's four DRM proc fdinfo descriptors at the final drained FIT_ACK barrier. PID/startticks/boot/actualELF and PCI owner identities bound; two stable samples; require total=requested=resident VRAM, zero evicted VRAM, enough bytes for known unchanged cache, physical global counters consistent. No debugfs, no concurrent GPU work. Actual I10 fdinfo schema read successfully (8 records, roughly75–111us each); decoder22 negative cases rejected plus two synthetic positives/duplicate-alias dedup. These are host tests, not yet v4 GPU proof. Launch tar788506B SHAab9eb4fc67ad83c85ec0b936dbe42248b1b559d689b8edaa119377d2b9ccba54; launch manifest7e24759a95d348665b07a8dd1d907107f9fe7ad6126da88f0e67620837c1d90b; driver99895487e5bd13f283ad7b5ec1c436b43c64432713f101ed02a1dd62c9042e6e; fdinfo helperabf475681c9b80d70ee8cfa9870d3872a58872232af2f3cb9159ab5dac623bff. Quiescent construction residency, if proven, is not steady execution qualification.
+
+
+### v4 actual construction residency — root-validated, production I10 restored
+
+Run mtp-serve-run-20261204-112744, native/job/lease0, unchanged90a5b016 ELF/source, no reboot. Independent final drained fdinfo snapshots agree: resident/requested/total VRAM bytes per process [16156495872,16966295552,15865126912,15972564992], evicted0 each; physical free [911814656,81039360,1173913600,1074769920]B. Known fixed hipMalloc cache payloads [14326169600,14994636800,13932953600,12923699200]B plus two all-slot byte audits and18 captures. This proves construction residency at the paused boundary, not steady PP/decode, per-BO GPUVA mapping, production admission, lazy execution workspace or latency. Original global-delta diagnostic HBM_UNCONFIRMED retained verbatim.
+
+Archived826810B/75files SHA31c9c5b112de82d635b54aa7069ebbd599ed1d102d3224f31e665eaa8159e8be. Root copied and verified every file, reran native capture/byte parser and independent fdinfo evaluator against raw receipts. Saved fullcache-fit-i10-v4-root-analysis.json. I10 selected unchanged and restored with actual7a1b/healthy/authenticated smoke.
+
+Source-only alternative split13/24/36 is unattractive: moves L24=1162MiB experts owner1→owner2 and L36=1062MiB owner2→owner3; accounting delta free approximately [0,+1269.411,-116.744,-1152.666]MiB including dense/HC/adapter/repeated state/trials/verifier/mixer differences. This likely overfills owner3; not a hardware result and not launched. Current positive construction uses13/25/37, KVresident20480, logical393216, original experts/HC194/slider FP32, old reserves1600/2300 parameters and separate diagnostic admission.
