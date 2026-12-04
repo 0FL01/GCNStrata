@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Fullcache v8 завершил26/26 requests и10/10 semantic oracles до256K; исходные24,576 экспертов/56,177,459,200B наdecode-boundaries, no CPU misses/evictions. Short shared-BLAS memory gate дал96MiB total; после256K owner1 minimumphysicalfree51,838,976B, поэтому production admission ещё не квалифицирован. Bounded immutable pinned tail backing component: same1.189GB ABBA142.664→49.573ms (−65.25%), all bytes/guards exact; это copy-only, не E2E выигрыш. Следом full11GB backing/runtime integration и bounded HIP VMM capability discriminator. Последний lease завершён0, prodI11 restored/auth/actualELF cde8; перед новой работой повторно проверить фактическое состояние.
+**Активная работа:** Этап II. Original fullcache v8:26/26 requests и10/10 semantic oracles до256K, полный24,576-expert payload наdecode-boundaries; owner1 physicalfree лишь51,838,976B. Bounded pinned backing same1.189GB ABBA142.664→49.573ms exact (copy-only). V9 runtime full11GB backing source/guards сейчас готовятся; build/model NOT_RUN. Public HIP VMM capability и stable captured-graph growth6K→256K→393216 проверены наGPU; synthetic five-pool actualsaving~80MiB при256K, engine raw-carve estimate~70MiB, full393K savingнет. Не включать engine-wide VMM stub по одному component PASS. Последний pooled-memory lease210335 завершён0, I11 restored/auth. Перед новым GPU/build сначала сверить фактический lease/процессы/ELF.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -2701,3 +2701,61 @@ Production остаётся квалифицированным I11. Финаль
 требует local file path. Повторная проверка exec/apply_patch также вернула
 No usable execution environment is available; файлы надёжно сохранены наNC/MI50,
 goal вmain. Не подменять это публичной выгрузкой или заявлением об успешной загрузке.
+
+## Stage II — public HIP VMM: capability и pooled-storage/graph discriminator
+
+hip-vmm-capability-i11-v1 / mtp-serve-run-20261204-205313: job0/lease0,
+I11 restored/auth/actual PID371528 ELF cde8.
+GPU1 PCI0000:08:00.0/gfx906/HIP71460850 сообщил capability1 и minimum granule4096.
+Две4096-byte allocations, полные byte checks, stable unmap/release/remap и checked
+cleanup PASS. Это8KiB requested, но HIP free вернул4MiB после cleanup; before→after
+остаток153,092,096B ещё не отделял ordinary runtime warmup от VMM-specific cost.
+Не называть4KiB API granule реальной ценой физического allocation.
+
+Build4.374830s, ELF0375fece99a5a2267469ac81b27be5de278e7aa351872f83e9c7523a9d069808.
+Archive866016B/82files SHA1514eb368963145d76ec60734fac486a8283dd97b3bca156fc234ad258dfb127.
+Root56d77f1a10153560b09efeae2a73abc2d37c70c542023448de24359e214e1f17,
+A/verify_hip_vmm_capability_i11_v1.py.
+
+Следующий root component hip-vmm-pooled-memory-i11-v1 /run210335:
+job0/lease0, I11 restored. Пять synthetic pools соответствуют original owner1
+idx_pooled geometry:50332672B/state, пять states, full logical393216.
+До baseline прогреты ordinary large malloc/memset/H2D/D2H/kernel/graph paths;
+первый VMM setup теперь добавил лишь16,384B actual process-resident VRAM.
+Таким образом153MB прежнего cold probe нельзя приписывать самому VMM.
+
+Один candidate graph захвачен при6K, затем без recapture replay на256K и393216
+после отображения новых2MiB-aligned ranges. 32 full-prefix byte/guard checks,
+16 zeroed-new-range checks,4 graph-output checks,9 drained memory epochs PASS.
+Каждый epoch содержит HIP free, sysfs и два совпавших own-process DRM fdinfo reads.
+Ни evictions, ни debugfs, ни native model/math execution.
+
+Actual resident charge synthetic five separate full pools262279168B.
+Candidate:
+-6K10620928B, saving251658240B (~240MiB);
+-256K178462720B, saving83816448B (~79.934MiB);
+-393216262348800B, overhead69632B.
+После candidate cleanup осталось69632B runtime bookkeeping относительно
+virtual-reserved baseline; plain cleanup residual0.
+
+В actual engine pooled payload вырезан из более крупных state arenas, поэтому
+изолированные malloc savings не являются engine savings.
+Raw carved payload минус запрошенный VMM backing при256K =73405440B (~70.005MiB);
+при393216 =−10480640B из-за округления. Context capacity не сокращается.
+Будущий runtime потребует mapped-extent reset/zero, high-water с uncommitted W1/W2,
+snapshot/restore/STOP checks и отдельный exact state/memory gate. Текущий HIP
+VmmRange всё ещё stub; компонент не включает автоматически engine-wide VMM.
+
+Build5.378633s, ELF313c8c3955dcf3d6c85215d76dfe8b2a98167353babb7d446b7a8097ae51a4a2.
+Frozen input18103B/17files SHA1b4e2e36b64dc5efdd6675a9576b8c51086c64a5bef934835fa119fd28221fd6,
+manifestf7575080c532fb94516364b896bfa783905ab80c84b2f46c16ef7796f7041843.
+Archive30122B/43files SHA75b833a62bbfc7edd09fa0c764d3f7bed16db6674034b08ee3aa26e2a9ad1840.
+Summary887c61b4ca8cf1e440f8ad1e96122617caf09872543c2f98f7c25716e8ba946d.
+Root analysise1a4178935ec4f559f9d6a053f99e836879758f5535b3ca72f806d6c9a009dc1,
+A/verify_hip_vmm_pooled_memory_i11_v1.py.
+
+Приоритет: full maximum-tail pinned backing v9 source integration поверх v8.
+Это наиболее прямой путь проверить перенос−65% copy-only wall в реальные PP/TTFT.
+Параллельно source review native dense per-allocation rounding может дать
+постоянную экономию памяти: текущие68.86MB/owner1 из NVIDIA-derived estimator
+не считаются доказанным MI50 saving. Сначала actual allocator discriminator.
