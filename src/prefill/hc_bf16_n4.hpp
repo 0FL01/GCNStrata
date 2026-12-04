@@ -200,4 +200,113 @@ struct State {
         }
     }
 };
+
+
+// Serial LOOP short-prefill only. Each call borrows the current carve's dead
+// FP32 down rows after gr_silu/HC up; no device pointer is retained or owned.
+// The existing owned State and its allocation/headroom rules remain unchanged.
+struct ShortState {
+    struct Counts { uint64_t calls=0, takes=0, fallback=0, shadow=0, words=0; } counts[513];
+    int owner = -1;
+    bool prepared=false, enabled=false, supported=false, shadow=false, report=false;
+    std::vector<uint32_t> candidate, reference;
+
+    bool prepare(int device, std::string& err) {
+        if (prepared) return true;
+        bool valid=true;
+        enabled=State::flag("STRATA_HC_BF16_N4_SHORT",valid);
+        shadow=State::flag("STRATA_HC_BF16_N4_SHORT_SHADOW",valid);
+        if (!valid || (shadow && !enabled)) {
+            err="prefill HC N4 short: switches must be 0/1 and shadow requires ON";
+            return false;
+        }
+        owner=device; prepared=true;
+        report=std::getenv("STRATA_HC_BF16_N4_SHORT") || std::getenv("STRATA_HC_BF16_N4_SHORT_SHADOW");
+        if (enabled) {
+            DeviceScope on(owner,true);
+            const int rc=strata_hc_bf16_n4_supported(owner);
+            if (rc<0) { err="prefill HC N4 short: architecture query failed"; return false; }
+            supported=rc!=0;
+        }
+        if (report) std::fprintf(stderr,
+            "HC_N4_SHORT_PREPARE owner=%d enabled=%d supported=%d shadow=%d requested_device_bytes=0 scratch=call_scoped_lo min_t=1 max_t=512\n",
+            owner,int(enabled),int(supported),int(shadow));
+        return true;
+    }
+
+    // 0 means no launch; -1 is an error which the serial visit drains. Once
+    // launch starts, failure is fatal and may never become a library fallback.
+    template<class Project>
+    int call(Project& gm,const core::WeightRef* w,const uint16_t* x,float* y,
+             float* partial,size_t capacity_bytes,int64_t carved_rows,int64_t t,
+             bool f16,const uint16_t* low,int64_t ldx,void* stream,std::string& err) {
+        if (!report && !enabled) return 0;
+        Counts& c=counts[t>=1 && t<=512 ? size_t(t) : 0]; ++c.calls;
+        bool take=prepared && enabled && supported && t>=1 && t<=512 &&
+            carved_rows>=t && carved_rows<=4096 && !f16 && !low && ldx==10240 &&
+            stream && gm.stream()==stream && w && w->resident && !w->q8_scale &&
+            !w->hc_q8 && !w->native_data && !w->quantized() &&
+            w->kind==core::WeightKind::Bf16InF32 && w->data &&
+            w->ne0==10240 && w->ne1==4 && w->elements==40960 && w->bytes==81920 &&
+            capacity_bytes==uint64_t(carved_rows)*320*sizeof(float) &&
+            capacity_bytes>=uint64_t(t)*12*sizeof(float);
+        uintptr_t xb=0,xe=0,wb=0,we=0,yb=0,ye=0,pb=0,pe=0;
+        if (take) take=
+            State::span(partial,capacity_bytes,pb,pe) && !(pb&255) &&
+            State::span(x,uint64_t(t)*10240*2,xb,xe) && !(xb&1) &&
+            State::span(w->data,81920,wb,we) && !(wb&1) &&
+            State::span(y,uint64_t(t)*4*sizeof(float),yb,ye) && !(yb&3) &&
+            State::disjoint(pb,pe,xb,xe) && State::disjoint(pb,pe,wb,we) && State::disjoint(pb,pe,yb,ye) &&
+            State::disjoint(xb,xe,wb,we) && State::disjoint(xb,xe,yb,ye) && State::disjoint(wb,we,yb,ye);
+        if (!take) { ++c.fallback; return 0; }
+        int current=-1;
+        if (cudaGetDevice(&current)!=cudaSuccess || current!=owner) {
+            err="prefill HC N4 short: current owner differs"; return -1;
+        }
+        const size_t words=size_t(t)*4,bytes=words*sizeof(uint32_t);
+        if (shadow) {
+            try { candidate.resize(words);reference.resize(words); }
+            catch (...) { err="prefill HC N4 short: bounded shadow host allocation";return -1; }
+        }
+        if (strata_hc_bf16_n4_launch(x,static_cast<const uint16_t*>(w->data),y,partial,int(t),stream)!=int(cudaSuccess))
+            fatal("short candidate launch failed; cannot fall back after launch");
+        ++c.takes;
+        if (shadow) {
+            const auto st=static_cast<cudaStream_t>(stream);
+            const auto copy=cudaMemcpyAsync(candidate.data(),y,bytes,cudaMemcpyDeviceToHost,st);
+            const auto sync=cudaStreamSynchronize(st);
+            if (copy!=cudaSuccess || sync!=cudaSuccess) fatal("short candidate shadow copy/sync failed");
+            // Leave the original library result in Y, preserving the control
+            // trajectory while testing real activations and each actual weight.
+            gm.bf16(x,static_cast<const uint16_t*>(w->data),y,t,4,10240,4,0.0f,0);
+            if (cudaGetLastError()!=cudaSuccess) fatal("short reference shadow launch failed");
+            const auto rcopy=cudaMemcpyAsync(reference.data(),y,bytes,cudaMemcpyDeviceToHost,st);
+            const auto rsync=cudaStreamSynchronize(st);
+            if (rcopy!=cudaSuccess || rsync!=cudaSuccess) fatal("short reference shadow copy/sync failed");
+            for(size_t i=0;i<words;++i)
+                if(candidate[i]!=reference[i] || (candidate[i]&0x7f800000u)==0x7f800000u)
+                    fatal("short shadow full-word/finite comparison failed");
+            ++c.shadow;c.words+=words;
+        }
+        return 1;
+    }
+
+    ~ShortState() {
+        // No device free or retained borrowed pointer: run_visit already owns
+        // exception/error drains and the caller owns park/refill/teardown.
+        for(auto* v:{&candidate,&reference}) {
+            volatile uint32_t* p=v->data();
+            for(size_t i=0;i<v->size();++i)p[i]=0;
+        }
+        if(!report)return;
+        for(int t=0;t<=512;++t) {
+            const auto& c=counts[t];
+            if(c.calls)std::fprintf(stderr,
+                "HC_N4_SHORT owner=%d T=%d calls=%llu takes=%llu fallback=%llu shadow=%llu words=%llu requested_device_bytes=0\n",
+                owner,t,(unsigned long long)c.calls,(unsigned long long)c.takes,
+                (unsigned long long)c.fallback,(unsigned long long)c.shadow,(unsigned long long)c.words);
+        }
+    }
+};
+
 }  // namespace strata::prefill::hc_n4

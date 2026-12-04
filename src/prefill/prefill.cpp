@@ -917,6 +917,7 @@ struct Prefill::Impl {
 #endif
 #if defined(STRATA_HC_BF16_N4_BUILT)
     hc_n4::State hc_n4;  // independent owned slack; never part of carve/relayout/loans
+    hc_n4::ShortState hc_n4_short;  // serial LOOP; call-scoped dead lo, no device allocation
     bool hc_n4_chain = false;  // this or a descendant owns scratch; covers asymmetric refusals
 #endif
     // chunk buffers
@@ -1761,6 +1762,9 @@ bool Prefill::attach_loop(const core::LoopPlan& plan, int owner, const core::Loo
         if (!scratch->init(*w,o,(int)m.T_max,m.cs,true,err,credits)) return false;
         m.loop_rows = std::move(scratch);
     }
+#if defined(STRATA_HC_BF16_N4_BUILT)
+    if (!m.hc_n4_short.prepare(m.device,err)) return false;
+#endif
     m.loop_plan = &plan;
     m.loop_owner = owner;
     return true;
@@ -3489,7 +3493,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
 #if defined(STRATA_HC_BF16_N4_BUILT)
                 if (!hcd) {
-                    const int n4 = m.hc_n4.call(m.gemm, wi, m.xn16, m.inj, T, m.f16_io || xf16, m.xn16_lo, ldx, m.cs, err);
+                    int n4=0;
+#if defined(STRATA_HIP_GFX906)
+                    // run_visit validates the owner/visit, serializes this carve,
+                    // and drains m.cs on error before any park/refill. FP32 lo
+                    // was last read by gr_silu; HC up reads separate lo16.
+                    if (serial_stage_ && loop && visit>=0 && !m.pp && !m.help_pp && !helper_ &&
+                        !cpu_share_on() && !split_help_env())
+                        n4=m.hc_n4_short.call(m.gemm,wi,m.xn16,m.inj,m.lo,
+                            uint64_t(m.T)*LR*sizeof(float),m.T,T,m.f16_io||xf16,m.xn16_lo,ldx,m.cs,err);
+                    if (n4<0) return false;
+#endif
+                    if (!n4) n4=m.hc_n4.call(m.gemm,wi,m.xn16,m.inj,T,m.f16_io||xf16,m.xn16_lo,ldx,m.cs,err);
                     if (n4 < 0) return false;
                     if (!n4 && !bf16_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, m.xn16_lo, ldx != D ? ldx : 0, m.cs, xf16)) return false;
                 }

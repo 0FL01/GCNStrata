@@ -345,6 +345,18 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(hc_bf16_n4_owned_test BEFORE PRIVATE
     tests/prefill/hc_n4_fake_runtime src/prefill include)
   target_link_libraries(hc_bf16_n4_owned_test PRIVATE Threads::Threads)
+  # Short serial LOOP view: never owns the dead FP32 lo buffer it borrows.
+  add_executable(hc_bf16_n4_short_test tests/prefill/hc_bf16_n4_short_test.cpp)
+  target_include_directories(hc_bf16_n4_short_test BEFORE PRIVATE
+    tests/prefill/hc_n4_fake_runtime src/prefill include)
+  add_test(NAME hc_bf16_n4_short COMMAND hc_bf16_n4_short_test)
+  add_test(NAME hc_bf16_n4_short_shadow COMMAND hc_bf16_n4_short_test shadow)
+  add_test(NAME hc_bf16_n4_short_launch_failure COMMAND hc_bf16_n4_short_test launch-failure)
+  add_test(NAME hc_bf16_n4_short_sync_failure COMMAND hc_bf16_n4_short_test sync-failure)
+  add_test(NAME hc_bf16_n4_short_shadow_mismatch COMMAND hc_bf16_n4_short_test shadow-mismatch)
+  set_tests_properties(hc_bf16_n4_short_launch_failure hc_bf16_n4_short_sync_failure
+    hc_bf16_n4_short_shadow_mismatch PROPERTIES WILL_FAIL TRUE)
+
   add_test(NAME hc_bf16_n4_owned COMMAND hc_bf16_n4_owned_test)
   add_test(NAME hc_bf16_n4_shadow_order COMMAND hc_bf16_n4_owned_test shadow)
   add_test(NAME hc_bf16_n4_launch_failure COMMAND hc_bf16_n4_owned_test launch-failure)

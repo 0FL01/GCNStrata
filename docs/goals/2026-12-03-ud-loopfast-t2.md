@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. N4 short: actual48-request state/shadow exact,40-request normalABBA exact; append32 TTFT−3.714%/remount−3.461%. Fresh AgentOps завершён: обе3/3, identical trajectories/source/usage/cache/MTP,337.544436→337.297034s доtests-pass (−0.0733%, однапара, практически unchanged). Сейчас long26requests/10oracles до256K run20261205-001425/PID489047 через I11lease. ПриPASS — integrate/build/deployI12 (тот жеqualifiedELFab6460, толькоSHORT1). JoinedHC numericalprototype уже CPU-built ELFf5a46711,119.509s, kernelbf34/N4object7cc1 unchanged; modelshadow ещё NOT_RUN. Следующий архитектурный discriminator — medium prompt tiling512/1024 в existingPP4 при неизменнойcapacity4096, sourceonly/review; это продолжение прежнего APPEND_TILE, чей32→2×16 былno-go, а не новый механизм. Fullcache normaladmission/AgentOps speed ещё неqualified; production partialI11/cde8.
+**Активная работа:** Этап II. N4 short fully qualified: state/shadow, normalABBA, actualAgentOps3/3 и long26/10oracles до256K PASS. I12 интегрирован; canonicalbuild/deploy pending, production пока I11/cde8. ShortTTFT append32−3.714%/remount−3.461%; actualtests-pass337.544436→337.297034s, практическиunchanged/однапара. Следующие separate numerical branches: joinedHC (normalELFf5a46711, GPUshadowNOT_RUN), medium prompt tiling512/1024 на existingPP4 (sourceonly, no hardware claim). OriginalUD/HC194/sliderT2/MTP/context preserved. Fullcache normaladmission/AgentOps speed всё ещё неqualified.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -3356,3 +3356,15 @@ ChangingT changes reduction/backend and can affect routing/MTP: numerical.
 AfterI12 N4SHORT also applies to512tiles; measuredpolicy profit is not
 automatically attributable solely to multiGPU overlap. Reject diagnostic
 PREFILL_SERVE_AB in gate to retain actualfourcredits.
+
+
+## I12 — qualified exact N4 short path integrated, canonical deploy pending
+
+Original BF16 HC injection N4 now reuses call-scoped dead LoRA scratch for serial owned LOOP T1..512; no new device allocation, no expert payload change. Global default remainsoff; production opt-in planned via STRATA_HC_BF16_N4_SHORT=1. Long/borrowed/helper/unsupported cases retain existing path. Original kernel math and Q5/Q6/BF16/MMQ/mixer/prefix optimizations unchanged.
+
+Actual state48requests: all15 noncancel outputs/60owner+15tail states per arm exact I11; shadow1,035,776 finiteFP32words exact. NormalABBA40requests sameoutputs/MTP: live32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%);6Kunchanged. AgentOpsboth3/3 exacttrajectories/source/usage/MTP,337.544436→337.297034s(−0.0733%,essentiallyunchanged). No sustaineddecodegain claim.
+
+Longrun20261205-001425 completejob0/lease0/I11authenticatedrestore:26requests/10oracles exactqualifiedI11; cold10K/64K/128K/256K,append4096/512/405/141/32 andremount. Actual139PPchunks/18short;17792HCcalls,2304N4takes acrossallowners,shadow0. NormalELFab6460d9fa7c5e4af9573b10f516d960f44965e7d91abf50105439e3bb9b53b3. READY/DONE27boundarysamples, no transientpeak/speed/full393K/sustained256K claim.
+LongrawarchiveSHAc6de3f439f8c36fb7283c44fea435b65f8d1a00f182b980e31051f26fc88a8f9; rootanalysisSHAc327ade7d2eb3203145e2bc453b215371f792e81ce54d0da4c874d20621e5214.
+
+Reproduction: preserved hc-n4-short-i11-{state,model-abba,agentops,long}-v1 frozen harnesses, raw archives and verify_hc_n4_short_i11_* root verifiers under NC artifacts/ud-loopfast-20261203; onMI50same experiment names plus last-run. Build from publishedtree must match alreadyqualifiedab6460; deployment must verify actual/procELF,4owners,15887slots,T2/MTP2/context393216/authAPI andN4SHORT1 before becoming baseline.
