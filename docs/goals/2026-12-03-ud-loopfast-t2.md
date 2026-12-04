@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Квалифицированный прод I12/Slider восстановлен. Medium1024 screen и joinedHC shadow сохранены; их E2E/output-on followups ещё не квалифицированы. Донорский HyperLoop strict854/863 loader прошёл host50calls, 11 полных byte comparisons и независимый FP32 folding oracle на Slider + трёх оригинальных adapters. Отдельные HIP normal/state кандидаты собраны на I12; GPU kernels побитно прежние. Все три adapter payload на MI50 SHA-verified. Готовится ограниченный native state screen Slider/synth/rlvr2/s1b2k с T2/LoopCD0/MTPW2 и исходным UD/HC194; GPU gate ещё не запущен. Новый checkpoint, качество AgentOps или ускорение пока не квалифицированы. Production runtime0f181006/actualELFab6460d9, все новые leases restoreI12.
+**Активная работа:** Этап II. Production baseline I12/Slider остаётся квалифицированным. HyperLoop strict854/863 loader прошёл actual native-v2: Slider/synth/rlvr2/s1b2k,64 requests,240 owner+60tail records; root raw replay PASS, Slider exact I12 lineage. I12 восстановлен после native cycle. Запущен отдельный AgentOps screen четырёх checkpoints на одной normal ELF683129d1:3 real checkout/patch/tests задачи на arm, PID556568 bootcff06aea, без observers. Новый checkpoint, AgentOps gain и long-context quality ещё не квалифицированы; loader не в main runtime/проде. Medium1024 и joinedHC output-on followups сохраняются как unqualified hypotheses. Все leases restoreI12, runtime0f181006/ELFab6460d9.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3590,3 +3590,80 @@ checkpoints, strict Slider lineage + отдельная numerical проверк
 W1/W2/STOP/reset/remount/PLE. После успешного smoke — настоящие frozen AgentOps
 задачи и quality/long-context gates перспективных кандидатов. GPU model run,
 новый checkpoint quality, AgentOps gain и production promotion пока NOT_RUN.
+
+
+## HyperLoop actual native gate — four original T2 checkpoints; real AgentOps started
+
+Native-v2 run `mtp-serve-run-20261205-015947`, PID548442, bootcff06aea:
+job0/lease0, actual I12 ELF/healthy/authenticated restore. Последовательность
+Slider/synth/rlvr2/s1b2k, по16 неизменных requests, всего64. Один diagnostic
+ELFb7cb71a6, original UD/HC194, raw FP32 adapters, T2/CD0/MTPW2,
+split10/23/36, KV32768/logical393216, исходные reserves и15887cache slots.
+N4SHORT1/shadow0 и Q5ON во всех arms; только adapter path меняется.
+
+Root повторно сверил158 archive files, фактические READY ELF, raw GEN/RESUME/PP/
+REUSED/T/DONE/STOP/QUIT, all15 noncancel outputs and canonical states per arm.
+Slider точно повторил qualified N4-on02-N1 outputs/MTP и60owner+15tail records.
+Новые checkpoints numerical: cross-checkpoint equality не требуется. Cold
+repeats exact внутри каждого checkpoint; cache/restored output/MTP и активное
+состояние exact. Foreign owners1–3 PLE metadata имеет лишь source-proved
+переход из -1,-1 в последние2 actual input prefix IDs при restore. Все поля
+проверены; произвольного допуска или удаления PLE/KV/recurrence нет.
+Owner0 PLE вычислен из actual GEN + emitted[:-1], ple_token=-1 проверен.
+
+Каждый arm:19 actual PP chunks,2432 HCcalls,1408 N4takes,1024fallback,
+shadow0/words0. Actual W1/W2 и одинаковые Q5 graph node shapes подтверждены.
+Итого240 canonical owner records+60tail records, natural QUIT0 у всех4.
+Это protocol/state compatibility screen, не hidden-FP32-finiteness proof,
+не AgentOps/quality, не256K qualification и не performance measurement.
+Diagnostic timings исключены из speed claims.
+
+Evidence:
+
+- A/hyperloop-loader-i12-native-screen-v2-raw, run015947;
+- archive520114B/158files SHAea864e1bb8fc4720158f4bca2d68fab4f780666438c2985b84b80742014b1a51;
+- input224612B SHA7d60547634b95a622d9a08bc9fa03b56850e741f5a8969bb4b3435e87c3e8ca5;
+- frozen manifest e7a41ab56d4d1db5587f5565664ab52489fef9053bb13d2c9dd7717c3a44ef73;
+- root replay `hyperloop-loader-i12-native-screen-v2-root-analysis.json`, SHA4d9334b23d2ba76c2bc3b991c94c21ec5f73f15a761418682384b0d560fe2d35;
+- verifier A/verify_hyperloop_native_i12_v2.py.
+
+Первый native-v1 run015600 сохранил job1/lease1 и исходный failure846e6dbc:
+до candidate load/GEN новый harness guard неверно трактовал bare Docker
+`-e NAME` с отсутствующей inherited variable как присутствующее пустое значение.
+Actual lease всегда передаёт такие legacy timing names. V2 исправляет только
+их разбор: unset key остаётся отсутствующим; explicit-empty/present запрещены.
+Original owned-environment helper уже удалял эти flags перед запуском.
+13 дополнительных positive/15 negative cases плюс прежние20/19 прошли.
+Движок, веса и state/quality oracle не менялись; v1 raw archive238960B
+SHAfd96da03d8166278868296a97c1b8adf198cb81b40778b5517621b3ab0dcb3ad сохранён,
+candidate requests0, I12 восстановлен. Raw fail не переписан в PASS.
+
+### Next active E2E cycle
+
+A/R/hyperloop-loader-i12-agentops-v1, PID556568, bootcff06aea, one normal ELF
+683129d16d46bd73aafbaa4cde42d037b46b6a48879d73fe1e96bb286b3d4a4f.
+Четыре sequential arms, original parser-hold/tokenizer-spans/runconfig-atomic:
+81 frozen reference files, реальные checkout/edit/run_tests, прежние golden и
+mutant qualification. Limits12turns/4096tokens/high/task900/request240/tests45,
+seed1234 unchanged. Canonical I12 server9a591/frontendf682, same DONE logger and
+graceful QUIT; generate/input/iterator не оборачиваются. N4/Q5ON,
+mediumtile/joinedHC/fullcache/profiling выключены. Между задачами unload нет.
+
+Host12positive/11negative, root replay PASS. В host mocks используются synthetic
+task reports для проверки driver orchestration, это не model execution.
+Native prerequisites заполнены только после actual root screen. Actual remote
+readonly preflight34326047 PASS перед lease. Input319985B
+SHA005476c49fbceffe3b20cb39f28020bd4276bfc8738418449aeb43c67e4060a8,
+frozen manifest12d6cf9b9c4c2874f5d128057561b1af0059188170336aa4ec686ca6c73f3f85.
+Обычный quality failure позволяет собрать остальные arms, но оставляет exit1.
+Infrastructure failure останавливает цикл с completed/missing/not_run и restore.
+Неуспешная задача не получает qualified tests-pass time и не считается быстрее.
+Новый checkpoint не продвинут; eventual winner требует повторного сравнения и
+quality/long-context gates. В pinned lease нет общего TTL; named waits sum
+20492s не является строгим upper bound, task budget10800s на4arms не увеличен.
+
+Original Drive ZIP восстановлен в A/previous-rnd-20261203, exact6340670B,
+MD56cb6f7d34c9d4b89ed817c6aa14c8794,
+SHA11601077f2f1dfacdaaf2dd65daa7b889cba4f77f5ddb2966cffd79d09e5206f.
+1014 entries/22770648B uncompressed проверены; старые holdout/report доступны
+для reuse. Это чтение прежнего архива, не подтверждение загрузки нового ZIP.
