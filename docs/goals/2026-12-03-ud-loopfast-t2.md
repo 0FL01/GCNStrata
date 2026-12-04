@@ -2,7 +2,7 @@
 
 ## Живое состояние — 3 декабря 2026
 
-**Текущий этап: II / production I5, mixer I6 полностью квалифицирован и готовится к публикации/канонической сборке/деплою. Native ABBA +1.062% tok/s, strict60owner/15tail, три правильные AgentOps-задачи с прежними траекториями. COW пока source/host-only. Arena512, secondary admission, GPU0 helper и Q8 R2 отклонены. Полный GPU fit не доказан; 158 MiB прежнего offline cut не являются реальным fit margin. KPI: качество AgentOps и wall-clock time до tests-pass.**
+**Текущий этап: II / production I6 deployed: mixer stack + все успешные I1–I5. Три реальные AgentOps-задачи3/3 с exact trajectories/sources, strict60owner/15tail; incremental native decode+1.062%tok/s. COW build/discriminator готовится. Routing trace доказал0/305 wholly-all-hit visits4; E6 whole-visit shortcut не обоснован. Arena512, secondary admission, GPU0 helper, Q8 R2 отклонены; full physical residency пока не достигнута. KPI: tests-pass и wall-clock.**
 
 Основной инструмент и точка входа — SSH nc-lab. На MI50 используется только указанная пользователем SSH-команда через ProxyCommand.
 
@@ -14,7 +14,11 @@
 
 Slider: current revision e494c4da2b1461e128e3034f1a006148dbd50d9f, raw ckpt_final.safetensors, SHA25643d88b48fac6721978301cb424fdf7fffc5617653df03fd211b2a4fa467aca81,280,990,760 bytes. На MI50 проверены полный payload, 863 конечных F32 tensors и соответствие names/shapes/offsets d779 loader. T2, raw seven-row pass/rem conditioning, LoopCD0. Квалификация первого Stage-I checkpoint и production cutover завершены; следующие изменения проверяются относительно него. Не использовать BF16 prefolded MLX sidecar вместо raw FP32 checkpoint.
 
-**Текущий production baseline I5:** main f71a4bae28cc417d83353e3600526331ae951b4c, tree84a63f119428b6a98c0a129e3434a3b1ecb04997, actual ELF2aa8fcb2fc64699f60fdd53cf62a5f58aebd1e223c73861bb4ca02e56a36e7b8. К I4 добавлен только serial LOOP full-snapshot reuse, STRATA_LOOP_EQUAL_PREFIX=1. Fresh canonical build19.4426s,4972files verified, ELF bit-identical qualified candidate; kernel6a14 неизменна. Assets, expert bytes, placement/reserves/context/MTP unchanged.
+**Текущий production baseline I6:** main/runtime efc34d3074911d3922de409c6478380de82c43b0, treefd2c5eb6d23a4820af615270caf3d5b5a178a7b6, actual ELF37d54452a36a4c498fc55c7f78a13f67098c4c277cb88c5f55de2fc64f0c4fc3. Fresh canonical4973files/19.888s/ELF bit-identical; libkernels6a14 unchanged. К I5 добавлен только STRATA_LOOP_DECODE_MIXER_STACK=1, requested1,327,104B owners1/2 после admission, исходные UD experts/raw slider/HC/context/placement/reserves/MTP unchanged.
+
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i6-efc34d30-20261203, configSHA1e7e0efada6fe6ab4dc814ef00e96d4ee809fccd0c00980ac3e86fd2d2d1b58f, ComposeSHA27c24e8d24b3a7790db225a3e18454c629a42b3dd58af50bd52648209c665cad, qualificationSHAe64e5a114d18821d9efdd8f56dec44cef3ebca9f0b4e2ae84ccb6022a45f0fbf. Deploy receipt deploy-i6-efc34d30-20261204T042053Z, production-i6-deploy-v1.exit0. Actual /proc ELF/config env/MIXER1/EQUAL1; healthy/authenticated smoke/401/oldalias19tokens; context393216/T2/4owners6visits/MTPW2/carry4/joined10; actual mixer banks580608/746496B PASS. Rollback compose.yaml.before-ud-i6-efc34d30-20261204T042053Z возвращаетI5. Production archive23590B SHA8990a4f9193d7c00ae1ef9d6a45241568ef451f51eff38105a98ec6add70494d. Все новые leases восстанавливают I6. Fresh256K I6 пока не выполнялась, прежняя long qualificationI1 унаследована. Первичный launcher prepare_release имел SyntaxError до запуска release script; исправленный launcherv2exit0, production selection до cutover не менялась.
+
+**Промежуточный production baseline I5:** main f71a4bae28cc417d83353e3600526331ae951b4c, tree84a63f119428b6a98c0a129e3434a3b1ecb04997, actual ELF2aa8fcb2fc64699f60fdd53cf62a5f58aebd1e223c73861bb4ca02e56a36e7b8. К I4 добавлен только serial LOOP full-snapshot reuse, STRATA_LOOP_EQUAL_PREFIX=1. Fresh canonical build19.4426s,4972files verified, ELF bit-identical qualified candidate; kernel6a14 неизменна. Assets, expert bytes, placement/reserves/context/MTP unchanged.
 
 Release /home/radneon/strata/releases/gfx906-ud-loopfast-i5-f71a4bae-20261203; configSHA6f2093af0081effc4487101111f8d6d6b8d24217799c347f6230a90721b26bdc, ComposeSHA7f9a7b1e41363f1a5684ab5e43504c9d475d66ca09f25180592bf9794b96ac6b. Deploy receipt deploy-i5-f71a4bae-20261204T032326Z, production-i5-deploy-v1.exit0. Actual /proc ELF/all config env/EQUAL1, healthy/authenticated smoke/401/oldalias19tokens, context393216/T2/4owners/6visits/MTPW2/carry4/joined10 PASS. Rollback compose.yaml.before-ud-i5-f71a4bae-20261204T032326Z возвращает I4. Archive18122B SHA992039fafca8490d727ae2682dae5e99759f97c81adf24dff81f7ced76975ea6. Все новые leases должны восстанавливать I5.
 
@@ -906,3 +910,118 @@ Job/lease0, actual I5 ELF/health/auth smoke restored. Archive3638018B SHA9415345
 Параллельно только наNC подготовлены следующие discriminators, без смешивания с timed hardware: COW source54b27279/host4772+101+158fail-injection+sanitizerPASS; сначала новыйELF flag0 противстарого, затем isolated retained-save. Его более консервативный logical charge может менять FIFO/resume, поэтому нельзя универсально объявлять COW exact при любом memory pressure. Routing I5 diagnostic launched657267; trace-off/on, graceful QUIT перед чтением binary trace, fixed original10 +actualW1. Это измерение all-hit visits, не speed test и не новый profile.
 
 Stage-II source/ledger revision: прежний split14/25/37 −158MiB предполагал полный retire PP и замораживал старые dense/session allocations. Новый source пересчёт ещё не hardware fit. Existing STRATA_VERIFY_NO_PCIE_STAGING может убрать около394MiB поздних verifier buffers при NO_PCIE_GROUP, но не увеличивает уже прошедший initial admission. Official Unsloth UD-IQ2_XS header-only audit pinnedf5d175de2cf7f720d45d6064019a81fcf056e986: routed39.379883GiB, GU IQ2_S40/IQ2_XXS8, downIQ4_NL24/Q2_023/Q5_01. Original UD non-experts предполагаются сохранёнными. Это byte-only frontier, без загрузки expert checkpoint/quality/fit и без доказанной BF16 conversion chain; не считать новым baseline. Подробные воспроизводимые artifacts сохранены, веса пока не меняются.
+
+
+### Actual UD routing discriminator — all-hit visits не равны entry hit rate
+
+Run mtp-serve-run-20261204-071200, qualified I5ELF2aa8/EQUAL1/MIXER0, trace-off/on, original10+actualW1 request. Все22 output/protocol/MTP exact; gracefulQUIT exit0 before trace parse, job/lease0/I5restored. Binary trace30464rows×88B, SHAfd6f9741a15a3fc271ba4530c0457a20e2f6dd11a5e5dd0f9a46c6e86cd00e92. Static membership15887slots reconstructed from actual profile/fill receipts; per-request unique CPU miss groups exactly match CPU_VIEW.distinct. Child/MTP-drafter/prefill routing IDs absent; all senior rejected rows included. Timing instrumentation excluded from all speed claims.
+
+C04 senior demand264320entries/13216callbacks:234172hits (88.594128%),3930all-hit callbacks (29.736683%),26472distinct CPU groups. Whole11-request diagnostic total87.685%entryhit/28.347%all-hit callbacks. Repeated owner2 visit4 coverage is complete (no child substitution): W2 hit84.9657%, all-hit18.8880% (3939callbacks); wholevisit4 **0/305** all-hit. Six whole-visit all-hit counts [15/173,0/173,0/173,3/305,0/305,0/305]. Therefore wholesale no-doorbell visit bypass has no measured opportunity on the dominant repeated owner2 in this workload; per-layer miss-only protocol remains separate and requires correct mailbox/commit/PLE semantics. No new expert profile trained or installed.
+
+Archive583993B SHA3561f6ac2bbcc2a95d393c3475a9143503dcd4253f3402cc5e8912ee605a7b23,52files. Parser and input hashes in routing-i5-model-v1-raw/run/01-R1/routing-analysis.json. One-shotC04 remains41/43; demand sample not broad AgentOps traffic.
+
+Full-residency-split-i5-audit-v1 frozen92896B SHA716097222b950798e885bb4c530d216974ed2b6d87d341889e0aa2f16ab236d0. Root read/reviewed: source-based bestcut13/25/37 still−222MiB onowner1 after measured wholePPretire, or−91MiB with requested NO_PCIE savings; alternatepricing−214/−83MiB, notHIPfit proof. Current PP-zero initial admission stillaggregate−5438MiB with originalreserves. No split/credit guard removed. Nextmemorydiscriminator existingNO_PCIE_STAGING1, sameELF/placement9verifiers2/3/3/1, requested412874496B saved; actualgloballedger/state hardware pending. OfficialIQ2 all-experts39.38GiB +UDnonexperts still needsphase/admission work; payload notdownloaded.
+
+
+## Stage II checkpoint: exact empty PCIe staging + HTTP continuation discriminator
+
+I6 remains deployed: efc34d3074911d3922de409c6478380de82c43b0,
+ELF37d54452a36a4c498fc55c7f78a13f67098c4c277cb88c5f55de2fc64f0c4fc3.
+No new expert checkpoint or placement. No full-residency or zero-doorbell claim.
+
+### no-pcie-i6-state-v1 / native073216
+
+Existing STRATA_VERIFY_NO_PCIE_STAGING=1, only with noPCIe grouping and
+zero PCIe fraction. H0flag0/hash0,H1flag0/hash1,N2flag1/hash1; mixer/equal1.
+48 requests including STOP/reset, actual W1/W2; all noncancel output/protocol/
+MTP fields equal. 60owner+15tail canonical fingerprints exact, including PLE,
+no exceptions. Original10 signatures5d73246d unchanged. Slots15887 unchanged.
+Nine actual allocations omitted, owner counts2/3/3/1,45874944B each;
+requested raw saving412874496B. Physical sysfs freed415215616B atREADY,
+415281152B afterwarm,415285248B afterrequests; latter perGPU
+92282880/138412032/138432512/46157824B. Physical delta includes allocator
+rounding and is not a computed slot count. No timing claim from diagnostics.
+Job0/lease0; I6 actualELF/health/authenticated smoke restored.
+Archive198193B SHA87d79454083f829883fe300e26091871416eb6d0151e733a823df301c9ff204a.
+
+Active followup no-pcie-i6-model-long-v1 PID681365: ordinary I6 ELF, no state
+hash or graph diagnostics. C0flag0/N1flag1 exact11 native requests each, then
+L1flag1 unchanged semantic10K/64K/128K/256K+append4096/512/405/141/32/remount.
+Bundle11678B SHA2fe93a445d375ac932012ac82e23d59ab232dd269ec7cb9b909def50627681ae,
+manifest501f265a2594413065983970b83c15bae1e4f1e463f069ed3001fd10c3c18a50.
+Promotion pending this noninstrumented/working-context qualification.
+
+### COW screen072439: positive bounded discriminator, not qualified promotion
+
+O0oldI6/N0newflag0/C1newflag1, candidateELF0ddf58765e018b83961d0a24b996f88dbca10a13478e7240a959d1c54accdda8.
+42 outputs/protocol/MTP exact; original10 frozen signatures unchanged.
+6112 firstsave293.99ms(newoff) versus296.56ms(on), no gain.
+6144 retained childsave178.15→105.49ms, shared122235776B.
+Remount+newchildsave TTFT1314.761327→1246.866574ms;
+wall1712.871728→1648.196256ms. Single comparison, not ABBA.
+No-save append and fullchildreuse show no gain; C04 decode unchanged.
+New descriptors add8064B off; COW child accounting adds15310144B at6K,
+so memory pressure/FIFO and eventual trajectory still need explicit coverage.
+Actual cache admission1→2 unchanged in this screen. No claim for32K or AgentOps.
+Job0/lease0/I6restore; archive69080B
+SHAe18eb3b50c0d117ba6e55cbc238f7deaa23e78566b8ff629139d080bf3ab9f69.
+COW ABBA/state/pressure/AgentOps deferred for larger HTTP loss discriminator.
+
+### New root cause: reasoning-budget STOP destroys live LOOP continuation
+
+Verified source chain: serve/server.py budget break→gen.close()→native STOP
+unless DONE consumed; src/program/generate.cpp stop_req sets keep=false,
+clears live/live_ancestor. Existing HTTP comment promises prefix continuation
+but active live prefix is invalidated at this boundary.
+Production server and canonicalI6 server identical:
+bf51c1515399951a2ddf0754da3385b6314c1502461778b36165d5b2ce0f85ff.
+Actual I6 AgentOps receipts contain two3072-token budget wraps:
+parser-hold turn05 rereads full6657 tokens(4096+2561); tokenizer-spans turn04
+restores original10364snapshot then reads3090(3072reasoning+18wrap).
+These are native engine receipts, not merely aggregate HTTP metrics.
+Prompt_ms sums initial plus internal continuation PP. First_output_s is
+not an exact first-leg PP measurement. API predicted_n includes injected
+wrap tokens, so dividing it by native decode_ms slightly misstates nativeTG.
+
+Investigate opt-in greedy serial text LOOP native GEN cap at the same
+reasoning boundary, consume natural DONE, then append the unchanged wrap.
+Maintain max_tokens/reasoningbudget/toolforce/cancel/parser/detok semantics.
+Early reasoning end and dirty tokenizer/parser boundary need transparent
+continuation. Natural cap may change terminal W1/W2 arithmetic/acceptance:
+Python tests alone cannot establish numerical equivalence. NC-only agent
+prototype; original server/engine untouched. Hardware discriminator then
+real3-task checkout→patch→tests gate required before publishing.
+
+Official IQ2 metadata/fit audit remains preserved,17.46MB component ranges
+prepared but not downloaded. Full42GB expert transfer deferred: current
+admission still fails/arena512 masks permanent experts; a temporary whole
+prefill arena loan requires a correct lifecycle implementation first.
+
+
+### I7 no-PCIe qualification completed; publication/cutover next
+
+no-pcie-i6-model-long-v1 native074255: C0/N1 ordinary engine22 exact
+requests, W1/W2/resume/MTP unchanged; L1 fresh256K context and10/10 semantic
+checks passed. All5 append sizes and remount32 passed. Both job andlease0,
+I6 ELF/health/authenticated smoke restored. Weights/slots/profile/reserves unchanged.
+Archive82484B SHAab75536e37f4dc0678a83d297f570be45f9c63cbf1b01d9e65d7f0cb8db1a63f.
+Public analyze_no_pcie_staging.py replayed actual state/physical ledgers/ordinary
+outputs and long semantic receipts. CorruptedPLE and inconsistentphysicalfree
+negative checks rejected. Fresh256K does not mean full393216 qualification.
+No newAgentOps timing claim: existing3-taskI6 qualification is inherited for
+this unused-allocation-only change; native ELF, arithmetic and placement unchanged.
+
+Actual long run metrics (milliseconds; warm weights/cold prefix, one observation):
+- cold-10240: PP 22832.3, TG 408.5, TTFT 22837.45373199781, wall 23244.67919399467.
+- live-4096: PP 15467.2, TG 394.5, TTFT 15472.249738995743, wall 15865.538197002024.
+- live-512: PP 4435.0, TG 390.6, TTFT 4439.6358680023695, wall 4828.910069998528.
+- live-405: PP 3960.8, TG 393.1, TTFT 3964.903262000007, wall 4356.74429100618.
+- live-141: PP 2478.8, TG 393.7, TTFT 2483.740151001257, wall 2876.160763997177.
+- live-32: PP 1110.9, TG 391.4, TTFT 1116.112140000041, wall 1506.2761709996266.
+- restored-32: PP 1355.1, TG 390.5, TTFT 1359.938104993489, wall 1749.1192139932537.
+- cold-65536: PP 102819.0, TG 636.4, TTFT 102840.14218700031, wall 103475.22800600564.
+- cold-131072: PP 200747.3, TG 546.8, TTFT 200789.31973900035, wall 201334.8863880019.
+- cold-262144: PP 408266.5, TG 525.3, TTFT 408334.46889100014, wall 408858.5141970034.
+
+Release will add only STRATA_VERIFY_NO_PCIE_STAGING=1. Measuredafterrequests
+physicalfreed415285248B; no additionalexpert slots admitted and no TG gain inferred.

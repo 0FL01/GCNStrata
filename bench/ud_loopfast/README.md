@@ -341,3 +341,21 @@ python3 bench/ud_loopfast/analyze_mixer_stack.py --model-run MODEL_RUN --state-r
 The analyzer pins frozen native outputs, unchanged admission, actual capture,
 strict committed state and application correctness before summarizing timings.
 Raw receipts, actual deployment and subsequent baselines remain in the goal.
+
+
+## Empty PCIe staging on I6
+
+`analyze_no_pcie_staging.py --state-run PATH --model-long-run PATH` replays
+the bounded no-pcie-i6-state-v1 and no-pcie-i6-model-long-v1 receipts. With
+PCIe grouping disabled and PCIe fraction zero, the existing opt-in
+`STRATA_VERIFY_NO_PCIE_STAGING=1` removes nine unused staging allocations.
+Requested saving412874496B; measured physical after-request saving415285248B
+across fourMI50. Expert slots15887, weights, routing profile and arithmetic
+remain unchanged. This is a memory result, not a throughput or full-residency
+claim. Default runtime behavior remains unchanged outside the selected config.
+
+Qualification: strict60owner/15tail state includingPLE andSTOP/reset;22
+ordinary-engine exact output/protocol/MTP requests; fresh10K/64K/128K/256K
+semantic10/10 plus append4096/512/405/141/32 and remount. The configured393216
+capacity was not fully exercised. Existing I6 three-task AgentOps qualification
+is inherited; no new task speed claim is made.
