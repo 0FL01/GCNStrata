@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Medium prompt0/512/1024 screen завершён:51/51, tools/STOP/reset/remount PASS, I12 восстановлен. Policy512 проиграла medium additions;1024 дала наблюдаемые TTFT −14.57%/−10.98% на3571/2841, но AgentOps и устойчивый gain пока не доказаны. Подготовлен numerical AgentOps O/T, notfrozen/notrun. JoinedHC C0/S1 original-output shadow/state сейчас на отдельном lease PID517955/run005835; output-on и скорость не qualified. Все новыеleases restoreI12; baseline/runtime/веса не переключены.
+**Активная работа:** Этап II, production I12 восстановлен после обоих новых gates. Medium0/512/1024 screen51/51:1024 наблюдаемо ускоряет additions3571/2841 на14.57%/10.98%, но общийAgentOps gain неqualified;512 rejected. JoinedHC shadow32requests завершён; исходный FAIL coveragevalidator сохранён, root offline correction доказал exact original-output/state и корректное распределение joined/N4 вызовов. Output-on/скорость неqualified. MediumAgentOps иpeer-backed weights подготовлены/parked, новыхGPUgates нет. Идёт NC-only проверка нового HyperLoop донора:854sameFP32 shapes, отсутствуют9unusedbridges; payload/качество пока неqualified. Всеleases restoreI12, текущийruntime0f181006/ELFab6460d9.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3464,3 +3464,52 @@ run mtp-serve-run-20261205-005835 is still running at this checkpoint.
 No output-on/quality/speed claim. A transfer-helper syntax error happened
 before remote execution and was corrected; no lease or production change
 occurred during that failed staging attempt.
+
+
+## I12 — joined HC shadow completed; original validator failure retained
+
+Run mtp-serve-run-20261205-005835: bothC0/S1 completed16requests and
+naturalQUITexit0 on same diagnostice0be7435; N4SHORT0/Q5ON both.
+The driver then failed at S1 N4 coverage accounting. Original job/lease1
+and failure6ecdd277e12878aa0fa17a0d10a5fb8d4bb313d64f9edd644798d9d7adf74840
+are preserved; actual I12/healthy/auth restored. No GPU rerun.
+
+Pinned source shows successful joined call sets hcd=true; entire N4 call
+is inside if(!hcd). Therefore each owner/T must satisfy
+N4.calls = Joined.calls - Joined.takes, with N4 disabled/takes0/shadow0.
+Actual19chunks comprise11short and8long. C0:2432N4fallback;
+S1:1408joinedshorttakes+1024N4longfallback. Corrected checker rejects
+unexpected N4short, missingjoinedtake, duplicateowner, wronggeometry,
+missinglongcall and enabledN4. This is a validator correction, not a
+relaxed runtime gate; original source and frozen harness remain unchanged.
+
+Root independently recomputed15noncancel outputs/finish/reuse/MTP,
+60owner+15tail committed fingerprints perarm, strictPLE, priorI11Q5ON
+lineage, W1/W2, capture shapes, STOP/reset/remount and actualELF.
+All original-output/state checks PASS after counter correction.
+On realactivations:82,862,080 downFP32words bitexact and finite;
+1,035,776 injectwords finite,1,007,977 bitdifferent,
+maxabs0.00040435791015625, maxpercallNRMSE2.060991606400414e-6.
+The model used original separateBLAS outputs in shadow. Numerical
+output-on quality, AgentOps speed and productionpromotion remain false.
+
+Archive320873B/105files SHA
+e7469011468063bc953e65bbd137224d6b62004c1d3982feb4af71eed885c3d9.
+Counterchecker70362bf775b220cc9d04fb9375b95186bf063df6db29bd77a29b4c2033e0d12b,
+independentreplay780e98b00c2f4ad65a5a92b9e3fbd5c1b8e574ca991c93bb385f14f9ad5e0bce.
+Root A/verify_hc_down_inject_short_i12_state_v1.py, resultSHA 00df770de593a5d0077417a04bdb504390cd1692fe0659af756e6cdeeca7c818.
+
+Prepared mediumAgentOps numerical O/T remains notfrozen/notrun:
+samecandidatea4b93, tile0/1024, N4/Q5ON, unchanged canonicalPython and
+frozen actual three-task suite. Host8positive/14negative PASS.
+Peer-backed weight component source checkpoint remains parked, unbuilt,
+unrun; no capacity or PCIe latency claim.
+
+Additional donor RECON (NC-only): HyperLoop pinnedHF30e00b4e,
+SGlang6398fe0a. Actual HTTP206 headers of synth/rlvr2/s1b2k are identical:
+854F32 tensors/69,232,256params,277,027,153B each fullfile.
+Actual originalSlider header comparison finds exactly9missingdflashbridges,
+no added keys or changed common shapes/dtypes. Payloads not downloaded,
+finite payload checks/model quality NOT_RUN. Coda is32..39 per forward.
+Donor default BF16folding and FP32 addition-association differ from current
+runtime; do not claim cross-engine bit parity or silently change Slider math.
