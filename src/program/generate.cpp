@@ -7870,8 +7870,18 @@ int main(int argc, char** argv) {
                 const bool reuse = !live.empty() && live.size()<=ids.size() && std::equal(live.begin(),live.end(),ids.begin());
                 const LoopPrefix* saved=nullptr;
                 int64_t reused=reuse ? (int64_t)live.size() : 0;
+                static const bool equal_prefix = [] {
+                    const char* e=std::getenv("STRATA_LOOP_EQUAL_PREFIX");
+                    return e && !std::strcmp(e,"1");
+                }();
                 if (keep) for (auto it=prefixes.rbegin();it!=prefixes.rend();++it) {
-                    const auto n=strata::core::conversation_prefix(it->owners[0].live,ids,no_images);
+                    auto n=strata::core::conversation_prefix(it->owners[0].live,ids,no_images);
+                    // Serial LOOP snapshots already include the final residual,
+                    // committed pass states and n-1 draft cells. Its first sample
+                    // scores that residual, unlike the generic verify reader.
+                    const auto& prefix=it->owners[0].live.ids;
+                    if (equal_prefix && !ids.empty() && prefix.size()==ids.size() &&
+                        std::equal(prefix.begin(),prefix.end(),ids.begin())) n=(int64_t)ids.size();
                     if (n>reused) { reused=n; saved=&*it; }
                 }
                 if (saved) {
@@ -7889,6 +7899,8 @@ int main(int argc, char** argv) {
                     live.assign(ids.begin(),ids.begin()+reused);
                     live_ancestor=saved->image_id;
                     std::fprintf(stderr,"STRATA_LOOP_PREFIX restore tokens=%lld ms=%.2f\n",(long long)reused,elapsed(t));
+                    if (equal_prefix && reused==(int64_t)ids.size())
+                        std::fprintf(stderr,"STRATA_LOOP_PREFIX_EQUAL tokens=%lld source=snapshot\n",(long long)reused);
                 } else if (!reuse) { live.clear(); live_ancestor=0; if (!reset()) return fail("reset"); }
                 const int64_t resume = (int64_t)live.size(), n = (int64_t)ids.size();
                 live.reserve(ids.size()+(size_t)cap);

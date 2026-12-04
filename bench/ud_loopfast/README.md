@@ -246,3 +246,51 @@ python3 bench/ud_loopfast/analyze_direct_abba.py MODEL_RUN --state-run STATE_RUN
 
 Real repository tests-pass and deployment qualification remain separate
 gates recorded in the living goal. Component parity alone is insufficient.
+
+## Full serial LOOP snapshot reuse
+
+`STRATA_LOOP_EQUAL_PREFIX=1` allows a saved serial LOOP snapshot to match
+the entire nonempty prompt. The generic conversation-prefix matcher needs
+a final prompt token for verification, but this LOOP path already saves
+the final residual, committed per-pass state and n-1 draft cells. It can
+score that residual and fill the next draft cell through the existing path.
+The switch defaults off and does not change the generic matcher, weights,
+expert placement, context capacity or ordinary appended-token execution.
+
+The frozen C0/E1/E1/C0 native run uses one perf ELF,13 requests per arm,
+the original10 I4 requests and two identical full6144 repeats after a
+detour. A previous6112 snapshot exists in this native experiment:
+control restores6112 and reads32; candidate restores6144 and reads0.
+All output IDs, finish reasons and MTP counters match. The16-token JSON
+answer is correct. Snapshot restore is included in measured TTFT/wall.
+Remount TTFT1142.764→52.267ms and wall1544.628→451.487ms; immediate
+repeat TTFT1140.920→51.863ms and wall1544.557→450.481ms. Both orders
+agree. These numbers apply to full saved-prompt reuse, not ordinary
+append32, cold prefill, decode throughput or whole AgentOps execution.
+
+Separate H0/H1/E1 state evidence covers STOP/reset, edited input, real
+W1/W2 and return to the original snapshot.72 committed owner records and
+18 tails compare exactly for active state. Six predeclared differences
+are confined to unused `ple_prev` metadata on owners1–3 at the two full
+remounts; these owners do not own PLE layer1. Owner0 PLE, ple_token,
+GDN/QSA/KV and complete tail/draft hashes remain strict. Raw fingerprints
+and the source proof are retained; diagnostic timings are excluded.
+
+~~~sh
+python3 bench/ud_loopfast/analyze_equal_prefix.py MODEL_RUN --state-run STATE_RUN --out ANALYSIS.json
+~~~
+
+The analyzer pins the frozen input transcript and original I4 signatures,
+checks actual restore/verify/equal markers and rejects state diagnostics
+in performance logs. HTTP full6144 retries without a partial snapshot
+and real parser-hold tests-pass are separate promotion gates. Their
+results and deployment status are recorded in the living goal.
+
+The separate HTTP/AgentOps gate passed. Without a partial6112 snapshot,
+control reprocessed all6144 tokens; candidate restored the complete snapshot.
+HTTP first-content TTFT16.952479→0.054354s and fullwall17.359571→0.459895s
+on remount; the second repeat agreed. Raw SSE/metrics and new W2 verify
+reports rule out HTTP response caching. Cold first request was unchanged.
+Both parser-hold tasks passed with the same7 turns/tools and final source:
+144.722773→144.413014s, essentially unchanged. This is a paired
+noninterference gate, not an AgentOps speedup or broad quality claim.
