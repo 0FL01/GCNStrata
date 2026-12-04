@@ -422,3 +422,15 @@ DONE/input identities, source/config pins, all seven canonical messages and tool
 arguments. It never accepts arbitrary failed runs. The actual three AgentOps tasks
 are a separate ordinary-service run with real checkout, edits and tests. Timing
 comparison is a single pair; native state parity is not inferred from API text.
+
+
+### Three unused native allocations (I10)
+
+`analyze_unused_memory.py --state-run STATE/run --model-long-run MODEL/run`
+replays the completed receipts for late foreign PLE key release, omitted owned
+compatibility GEMM workspace and unused native RoPE tables. It independently
+checks raw token/DONE/STOP protocol, all committed state fields, the fixed expert
+slots, actual physical memory ledger and original256K/cached-append semantic
+oracle. Diagnostic timings are excluded. These opt-ins do not imply full expert
+residency or more slots. All remain default off; unsupported geometry/consumers
+fail closed. Final production qualification is recorded in the living goal.

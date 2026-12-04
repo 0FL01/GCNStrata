@@ -520,6 +520,17 @@ namespace {
 int64_t g_kv_resident = 0;
 uint64_t g_kv_host_bytes = 0;
 
+// Startup-only omission: every production consumer must keep the native TAB=false path.
+bool g_omit_unused_rope_tables = false;
+bool unused_rope_supported(const ModelGeometry& g) {
+    const char* table = std::getenv("STRATA_ROPE_TABLE");
+    return (!table || std::strcmp(table,"0")==0) &&
+           strata::kernels::native_rope_enabled() && strata::kernels::native_qsa_indexer_enabled() &&
+           g.family==ModelFamily::Qwen4Exp && g.n_layers==48 && g.qsa_interval==4 &&
+           g.n_embd==2560 && g.n_head==24 && g.n_head_kv==2 && g.head_dim==256 && g.n_rot==64 &&
+           g.idx_q_heads==4 && g.idx_key_dim==128 && g.idx_block==4 && g.idx_top_k==2048;
+}
+
 // The KV host copy: pinned and device-mapped. cudaHostAlloc is the default, but under WSL2 the driver caps what
 // cudaHostAlloc(Mapped) may pin at about 1 GiB in all, while cudaHostRegister of ordinary memory is not capped there:
 // the expert arena registers tens of GiB the same way (pinned.cu). So under WSL2, detected as generate.cpp's
@@ -738,6 +749,20 @@ uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool hybrid, bool int8
 }
 }  // namespace
 
+bool qsa_omit_unused_rope_tables(const ModelGeometry& g, std::string& err) {
+#if defined(STRATA_HIP_GFX906)
+    if (!g_omit_unused_rope_tables && unused_rope_supported(g)) {
+        g_omit_unused_rope_tables = true;
+        err.clear();
+        return true;
+    }
+#else
+    (void)g;
+#endif
+    err = "unused RoPE omission needs fresh gfx906 Qwen4Exp native rope/indexer with TABLE=0";
+    return false;
+}
+
 void qsa_set_kv_resident(int64_t cells) { g_kv_resident = cells > 0 ? cells : 0; }
 int64_t qsa_kv_resident() { return g_kv_resident; }
 int64_t qsa_kv_resident_min() { return 20480; }
@@ -756,7 +781,7 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
     n += (uint64_t) s.idx_dim * 4;                                             // dead
     n += (uint64_t) p.pooled_rows * s.idx_dim * 4;                             // pooled
     n += 16;                                                                   // block_pos
-    if (with_rope) n += (uint64_t) max_cells * (s.n_rot / 2) * 4 * 2;          // cos + sin tables
+    if (with_rope && !g_omit_unused_rope_tables) n += (uint64_t) max_cells * (s.n_rot / 2) * 4 * 2;          // cos + sin tables
     n += strata::kernels::qsa_step_bytes() + 16;                               // counts and aligned attention status
     n += (uint64_t) s.n_head * 4;                                              // pos_dev
     return align_up16(n) + 256;
@@ -764,6 +789,9 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
 
 uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, QsaState& st,
                         const QsaState* share_rope, int64_t ring_cells) {
+    if (g_omit_unused_rope_tables && (!unused_rope_supported(g) || max_cells!=393216 ||
+        st.cos_tab || st.sin_tab || st.owns_rope ||
+        (share_rope && (share_rope->cos_tab || share_rope->sin_tab || share_rope->owns_rope)))) return 0;
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
     const int64_t pages = p.pages;
@@ -854,7 +882,10 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.idx_pooled_rows = p.pooled_rows;
     st.idx_pooled = c.take<float>((uint64_t) p.pooled_rows * s.idx_dim);
     st.idx_block_pos = c.take<int32_t>(1);
-    if (share_rope != nullptr) {
+    if (g_omit_unused_rope_tables) {
+        st.cos_tab = st.sin_tab = nullptr;
+        st.owns_rope = false;
+    } else if (share_rope != nullptr) {
         st.cos_tab = share_rope->cos_tab;
         st.sin_tab = share_rope->sin_tab;
     } else {
@@ -923,7 +954,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     // frequencies in float64 and reproducing that on device means double-precision `pow`/`cos` that need not
     // agree with the host's libm.  A table shorter than the sequence would have the rotation read past it.
     // The process's rope scaling (none by default) is INSIDE the table - the rotation kernels cannot tell.
-    if (share_rope == nullptr) {
+    if (share_rope == nullptr && !g_omit_unused_rope_tables) {
         std::vector<float> hc((size_t) max_cells * (s.n_rot / 2)), hs((size_t) max_cells * (s.n_rot / 2));
         strata::kernels::build_rope_table((int) s.n_rot, strata::kernels::rope_scaling(), (int) max_cells,
                                           hc.data(), hs.data());

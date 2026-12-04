@@ -3958,6 +3958,23 @@ int main(int argc, char** argv) {
     // only be trimmed once the split is known).  Every other run keeps the 0.1.39 order: weights first, then the
     // search - so without the trim nothing about a split moves.
     const bool late_weights = trim_asked && multi_gpu && split_auto;
+    // Retire LATE: original weight loads, cache admission prices and profile fill stay unchanged.
+    const char* foreign_ple_env = std::getenv("STRATA_UD_FOREIGN_PLE_KEY_LATE");
+    const bool foreign_ple_late = foreign_ple_env && std::strcmp(foreign_ple_env,"1")==0;
+    if (foreign_ple_env && std::strcmp(foreign_ple_env,"0")!=0 && !foreign_ple_late) {
+        std::fprintf(stderr,"STRATA_UD_FOREIGN_PLE_KEY_LATE expects 0 or 1\n"); return 2;
+    }
+#if !defined(STRATA_HIP_GFX906)
+    if (foreign_ple_late) {
+        std::fprintf(stderr,"foreign PLE key late release needs gfx906\n"); return 2;
+    }
+#endif
+    if (foreign_ple_late && (!loop_serving || !o.serve || !native_pack || !stage_trim ||
+        split_at.size()!=3 || split_devs.size()!=3 || split_at[0]<=1 ||
+        g.n_layers!=48 || g.n_embd!=2560 || g.hc!=4 || !o.native_ple_key || o.no_ple ||
+        o.native_dense_gguf.empty() || o.adapt_every!=0)) {
+        std::fprintf(stderr,"foreign PLE key late release needs static native UD T2 with four explicit owners\n"); return 2;
+    }
     // keep_routers: CUDA0 with --mmap-experts keeps every layer's router (ffn_gate_inp, ~2.5 MiB a layer) - the file
     // tier's routing-aware prefetch (RouterLookahead, below) copies all of them from CUDA0's arena, and would
     // otherwise turn itself off
@@ -5369,6 +5386,101 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+    // Source-only lab discriminator. Preserve the ORIGINAL admission charge with an owned,
+    // touched allocation on each owner, then release it before native LOOP capture.
+    const char* unused_rope_env = std::getenv("STRATA_UD_UNUSED_ROPE_TABLE");
+    const bool unused_rope = unused_rope_env && std::strcmp(unused_rope_env,"1")==0;
+    if (unused_rope_env && std::strcmp(unused_rope_env,"0")!=0 && !unused_rope) {
+        std::fprintf(stderr,"STRATA_UD_UNUSED_ROPE_TABLE expects 0 or 1\n"); return 2;
+    }
+    struct UnusedRopeHold {
+        int device = -1;
+        void* ptr = nullptr;
+        uint64_t requested = 0, old_session = 0, new_session = 0;
+        UnusedRopeHold() = default;
+        UnusedRopeHold(const UnusedRopeHold&) = delete;
+        UnusedRopeHold& operator=(const UnusedRopeHold&) = delete;
+        ~UnusedRopeHold() {
+            if (ptr) {
+                const strata::core::OnDevice on(device);
+                int current = -1;
+                if (cudaGetDevice(&current)==cudaSuccess && current==device) (void)cudaFree(ptr);
+            }
+        }
+        bool acquire() {
+            int current = -1;
+            if (ptr || !requested || old_session!=new_session+requested ||
+                cudaGetDevice(&current)!=cudaSuccess || current!=device) return false;
+            return cudaMalloc(&ptr,(size_t)requested)==cudaSuccess &&
+                   cudaMemset(ptr,0,(size_t)requested)==cudaSuccess;
+        }
+        bool retire(size_t& before, size_t& after) {
+            int current = -1;
+            size_t total = 0;
+            if (!ptr || cudaGetDevice(&current)!=cudaSuccess || current!=device ||
+                cudaDeviceSynchronize()!=cudaSuccess || cudaMemGetInfo(&before,&total)!=cudaSuccess ||
+                cudaFree(ptr)!=cudaSuccess) return false;
+            ptr = nullptr;  // no second free, including a later diagnostic failure
+            return cudaDeviceSynchronize()==cudaSuccess && cudaMemGetInfo(&after,&total)==cudaSuccess;
+        }
+    };
+    std::array<UnusedRopeHold,4> unused_rope_holds;
+    if (unused_rope) {
+#if !defined(STRATA_HIP_GFX906)
+        std::fprintf(stderr,"unused RoPE omission needs gfx906\n"); return 2;
+#else
+        const char* native = std::getenv("STRATA_LOOP_NATIVE_VERIFY");
+        const char* all_resident = std::getenv("STRATA_VERIFY_ALL_RESIDENT");
+        if (!loop_serving || !o.serve || !native_pack || o.native_preset.empty() ||
+            !multi_gpu || split_auto || split_same || primary_device!=0 || stages.size()!=3 ||
+            split_at!=std::vector<int64_t>{10,23,36} || split_devs!=std::vector<int>{1,2,3} ||
+            loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || loop_plan.n_steps!=64 ||
+            !o.native_rope || !o.native_qsa_indexer || !o.native_qsa || !native || std::strcmp(native,"1")!=0 ||
+            std::getenv("STRATA_LOOP_VERIFY_AB") || o.mtp.empty() || o.spec!=2 || o.mtp_max_t!=2 ||
+            o.max_context!=393216 || o.kv!="int8" || o.kv_resident<strata::core::qsa_kv_resident_min() ||
+            o.vision || o.batch || o.kv_grow || o.vram_elastic || !o.no_prefill_borrow ||
+            o.adapt_every!=0 || o.pcie_frac!=0 || !pcie_given || o.expert_profile.empty() ||
+            (all_resident && std::strcmp(all_resident,"0")!=0)) {
+            std::fprintf(stderr,"unused RoPE omission requires fixed native T2/W2, split10/23/36, ctx393216, "
+                                "INT8 streamed KV, owned PP, static placement, ALL_RESIDENT=0\n"); return 2;
+        }
+        constexpr uint64_t rope_bytes = uint64_t(393216)*32*sizeof(float)*2;
+        for (int i=0;i<4;++i) {
+            cudaDeviceProp prop{};
+            if (cudaGetDeviceProperties(&prop,i)!=cudaSuccess ||
+                !strata::program::pipeline_shape_gfx906(prop.gcnArchName,prop.warpSize)) {
+                std::fprintf(stderr,"unused RoPE omission requires four gfx906 wave64 owners\n"); return 2;
+            }
+            auto& h=unused_rope_holds[(size_t)i];
+            const auto& owner=loop_plan.owners[(size_t)i];
+            h.device=i; h.requested=rope_bytes;
+            h.old_session=strata::core::session_bytes(g,o.max_context,K,owner.lo,owner.hi,&owner);
+        }
+        if (!strata::core::qsa_omit_unused_rope_tables(g,err)) {
+            std::fprintf(stderr,"unused RoPE omission: %s\n",err.c_str()); return 2;
+        }
+        for (int i=0;i<4;++i) {
+            auto& h=unused_rope_holds[(size_t)i];
+            const auto& owner=loop_plan.owners[(size_t)i];
+            h.new_session=strata::core::session_bytes(g,o.max_context,K,owner.lo,owner.hi,&owner);
+            if (!h.new_session || h.old_session!=h.new_session+h.requested) {
+                std::fprintf(stderr,"unused RoPE omission: unexpected Session carve delta\n"); return 2;
+            }
+        }
+#endif
+    }
+    auto acquire_unused_rope_hold = [&](size_t owner) {
+        if (!unused_rope) return true;
+        auto& h=unused_rope_holds.at(owner);
+        if (!h.acquire()) {
+            std::fprintf(stderr,"unused RoPE admission hold allocation failed on owner%zu\n",owner); return false;
+        }
+        std::fprintf(stderr,"UD_UNUSED_ROPE_HOLD owner=%zu device=%d requested_bytes=%llu "
+                            "session_old=%llu session_new=%llu\n",owner,h.device,
+                     (unsigned long long)h.requested,(unsigned long long)h.old_session,
+                     (unsigned long long)h.new_session);
+        return true;
+    };
     // ---- CUDA0's session, and the stages' sessions: sized to each device's own layer range (the carve).  A
     // stage that runs [lb, le) carves only those layers' GDN rows and QSA pools - before the carve every stage
     // held all 48 layers' state whatever layers it ran, which is the same disease the chunked-QSA-prefill PR
@@ -5396,6 +5508,7 @@ int main(int argc, char** argv) {
             strata::core::qsa_set_kv_elastic(on, iv != nullptr && std::atoll(iv) > 0 ? std::atoll(iv) : 16384);
             strata::core::ExpertCache::set_vmm(on);
         }
+        if (!acquire_unused_rope_hold(0)) return 1;
         if (cudaMalloc(&sbuf, strata::core::session_bytes(g, o.max_context, K, 0, hi0, loop_owner)) != cudaSuccess) {
             std::fprintf(stderr, "strata generate: session state allocation failed\n");
             return 1;
@@ -5433,6 +5546,7 @@ int main(int argc, char** argv) {
         const strata::core::OnDevice on(st.dev);
         void* sbuf_s = nullptr;
         const auto* loop_owner = loop_owner_for(i+1);
+        if (!acquire_unused_rope_hold(i+1)) return 1;
         if (cudaMalloc(&sbuf_s, strata::core::session_bytes(g, o.max_context, K, st.lb, st.le, loop_owner)) != cudaSuccess ||
             strata::core::session_init(g, o.max_context, K, sbuf_s, st.ss, st.lb, st.le, loop_owner) == 0) {
             std::fprintf(stderr, "strata generate: layer split, CUDA%d: the session state failed\n", st.dev);
@@ -7412,6 +7526,11 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr,"Loop decode mixer stack needs native W2, split10/23/36 and fixed T2 visits\n");
                 return 2;
             }
+            if (foreign_ple_late && (!native_default || native_ab || !use_mtp || rows_cap!=2 ||
+                loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || loop_plan.n_steps!=64 ||
+                loop_plan.owners[0].lo!=0 || loop_plan.owners[0].hi<=1 || stages.size()!=3 || !ss.ple.ready())) {
+                std::fprintf(stderr,"foreign PLE key late release needs native W2 and primary-only active PLE\n"); return 2;
+            }
             const char* view_env=std::getenv("STRATA_LOOP_CPU_ROLE_VIEW");
             const bool view_default=view_env && std::strcmp(view_env,"1")==0;
             const bool view_source=loop_drive && loop_drive->d.src==&src && o.mmap_experts && !o.resident_cpu_experts &&
@@ -7451,6 +7570,84 @@ int main(int argc, char** argv) {
                         std::fprintf(stderr,"strata Loop: %s\n",err.c_str());
                         return 1;
                     }
+                }
+            }
+            if (foreign_ple_late) {
+                // All cache admissions/fills, Prefills and trial allocations have completed.
+                // No request or native LOOP capture has started. A foreign Session never wires PLE.
+                for (size_t i=0;i<stages.size();++i) {
+                    auto& st=*stages[i];
+                    const auto& owner=loop_plan.owners[i+1];
+                    const auto& p=st.ss.ple;
+                    if (st.dev<=0 || st.lb!=owner.lo || st.le!=owner.hi || st.lb<=1 ||
+                        p.table || p.ready() || p.w.key_codes || p.w.key_scales || p.w.key_bf16 ||
+                        p.w.key_native_data || p.w.value_bf16 || p.w.norm_key || p.w.norm_query ||
+                        p.w.norm_conv || p.w.conv1d_f16 || st.cache.resident()<=0) {
+                        std::fprintf(stderr,"foreign PLE key: unexpected owner or wired consumer\n"); return 2;
+                    }
+                    const strata::core::OnDevice on(st.dev);
+                    size_t before=0,after=0,total=0;
+                    uint64_t released=0;
+                    if (cudaDeviceSynchronize()!=cudaSuccess || cudaMemGetInfo(&before,&total)!=cudaSuccess ||
+                        !st.dense.release_foreign_ple_key(st.wt,st.dev,st.lb,st.le,released,err) ||
+                        cudaDeviceSynchronize()!=cudaSuccess || cudaMemGetInfo(&after,&total)!=cudaSuccess) {
+                        std::fprintf(stderr,"foreign PLE key late release failed: %s\n",err.c_str()); return 1;
+                    }
+                    std::fprintf(stderr,"UD_FOREIGN_PLE_KEY_RELEASE owner=%zu device=%d requested_bytes=%llu "
+                                 "free_before=%llu free_after=%llu free_delta=%lld slots=%lld resident=%lld\n",
+                                 i+1,st.dev,(unsigned long long)released,(unsigned long long)before,
+                                 (unsigned long long)after,(long long)after-(long long)before,
+                                 (long long)st.cache.slots(),(long long)st.cache.resident());
+                }
+            }
+            if (unused_rope) {
+                // Cache admission/fill, owned PP, MTP and trials are complete. The holds have
+                // never been graph inputs. No native LOOP verifier/child capture exists yet.
+                if (!native_default || native_ab || !use_mtp || rows_cap!=2 ||
+                    loop_plan.n_owners!=4 || loop_plan.n_steps!=64 || loop_plan.n_visits!=6) {
+                    std::fprintf(stderr,"unused RoPE: unsupported late protocol\n"); return 2;
+                }
+                const auto empty_rope = [](const strata::core::QsaState& q) {
+                    return !q.cos_tab && !q.sin_tab && !q.owns_rope && q.max_cells==393216;
+                };
+                if (!empty_rope(mtp.kv_state())) {
+                    std::fprintf(stderr,"unused RoPE: draft retained a table\n"); return 2;
+                }
+                // Validate EVERY owner's initialized range before releasing the first hold.
+                for (int i=0;i<4;++i) {
+                    auto& s=ses(i);
+                    const auto& h=unused_rope_holds[(size_t)i];
+                    auto* st=stage(i);
+                    const auto& cache=st ? st->cache : xcache;
+                    if (h.device!=dev(i) || !h.ptr || !s.qsa_states || s.qsa_alloc<=0 ||
+                        cache.slots()<=0 || cache.resident()<=0) {
+                        std::fprintf(stderr,"unused RoPE: invalid owner/hold/admission\n"); return 2;
+                    }
+                    for (int64_t j=0;j<s.qsa_alloc;++j)
+                        if (!empty_rope(s.qsa_states[s.qsa_ord0+j])) {
+                            std::fprintf(stderr,"unused RoPE: owner%d has a table consumer\n",i); return 2;
+                        }
+                }
+                for (int i=0;i<4;++i) {
+                    const strata::core::OnDevice on(dev(i));
+                    if (cudaDeviceSynchronize()!=cudaSuccess) {
+                        std::fprintf(stderr,"unused RoPE: owner%d did not drain\n",i); return 1;
+                    }
+                }
+                for (int i=0;i<4;++i) {
+                    const strata::core::OnDevice on(dev(i));
+                    auto& h=unused_rope_holds[(size_t)i];
+                    auto* st=stage(i);
+                    const auto& cache=st ? st->cache : xcache;
+                    size_t before=0,after=0;
+                    if (!h.retire(before,after)) {
+                        std::fprintf(stderr,"unused RoPE: drained hold release failed on owner%d\n",i); return 1;
+                    }
+                    std::fprintf(stderr,"UD_UNUSED_ROPE_RELEASE owner=%d device=%d requested_bytes=%llu "
+                                        "free_before=%llu free_after=%llu free_delta=%lld slots=%lld resident=%lld\n",
+                                 i,dev(i),(unsigned long long)h.requested,(unsigned long long)before,
+                                 (unsigned long long)after,(long long)after-(long long)before,
+                                 (long long)cache.slots(),(long long)cache.resident());
                 }
             }
             // The serial itinerary is already shared with prefill. Each graph

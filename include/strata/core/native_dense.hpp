@@ -52,6 +52,11 @@ public:
     /// event wait on an outside event is illegal). The scratches are allocated by `load`, never on first use.
     static const uint16_t* hc_bf16_view(const WeightRef& w, void* stream, int slot, int cls);
     static void hc_bf16_release(void* stream, int slot, int cls);
+    /// Lab-only: after admission, before native LOOP capture, release ONLY the
+    /// unused foreign owner's separate UD Q8_0 PLE key. Canonical arena and shared
+    /// native activation scratch remain owned/alive. Caller proves no PLE consumer.
+    bool release_foreign_ple_key(WeightTable& table, int owner_device, int64_t lb, int64_t le,
+                                 uint64_t& released_bytes, std::string& err);
     uint64_t weight_bytes() const { return bytes_; }
     /// What the device lost to `load`: each matrix rounded up to the granule `cudaMalloc` backs it with.
     uint64_t allocated_bytes() const { return allocated_; }

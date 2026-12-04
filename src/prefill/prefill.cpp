@@ -1335,6 +1335,20 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
                    core::ExpertSource* src, const core::ExpertCache* cache, const int32_t* host_res, int64_t chunk,
                    void* stream, std::string& err, void* borrow, uint64_t borrow_bytes, bool borrow_spill) {
     Impl& m = *impl_;
+    const char* unused_ws_env=std::getenv("STRATA_GFX906_SKIP_UNUSED_GEMM_WS");
+    const bool skip_unused_ws=unused_ws_env && std::strcmp(unused_ws_env,"1")==0;
+    if (unused_ws_env && std::strcmp(unused_ws_env,"0")!=0 && !skip_unused_ws) {
+        err="STRATA_GFX906_SKIP_UNUSED_GEMM_WS expects 0 or 1"; return false;
+    }
+#if !defined(STRATA_HIP_GFX906) || defined(STRATA_HIPBLASLT_AVAILABLE) || defined(STRATA_ROCBLAS_AVAILABLE)
+    if (skip_unused_ws) {
+        err="unused GEMM workspace: only the gfx906 no-op cuBLAS shim is qualified"; return false;
+    }
+#endif
+    if (skip_unused_ws && (borrow || borrow_spill || !serial_stage_ || g.n_layers!=48 ||
+                           g.n_embd!=2560 || g.hc!=4)) {
+        err="unused GEMM workspace: owned native LOOP Prefill geometry required"; return false;
+    }
 #if defined(STRATA_GPU_METAL)
     (void) wt; (void) src; (void) cache; (void) host_res; (void) stream; (void) borrow;
     (void) borrow_bytes;
@@ -1485,9 +1499,14 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     o.owned = &m.owned;
     {
         uint16_t* gs = o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
-        void* ws = o.take<uint8_t>(GEMM_WS, ok);
+        // Admission/bytes_needed keeps the old 32 MiB price. Only this late, owned
+        // allocation disappears; the gfx906 cublasSetWorkspace macro is a no-op.
+        void* ws = skip_unused_ws ? nullptr : o.take<uint8_t>(GEMM_WS, ok);
         if (!ok) { err = "prefill: GEMM scratch does not fit"; return false; }
-        if (!m.gemm.init_external(stream, gs, GEMM_SCRATCH, ws, GEMM_WS, err)) return false;
+        if (!m.gemm.init_external(stream, gs, GEMM_SCRATCH, ws, skip_unused_ws ? 0 : GEMM_WS, err)) return false;
+        if (skip_unused_ws)
+            std::fprintf(stderr,"UD_UNUSED_GEMM_WS owner_device=%d omitted_request_bytes=%llu admission_price_unchanged=1\n",
+                         m.device,(unsigned long long)(GEMM_WS+256));
         // this stage's device decides, once, here (init runs on the stage's own device): its gr_* kernels write the
         // image its GEMMs read, and set_act_f16 writes that device's symbol
         const core::OnDevice on_stage(m.device);

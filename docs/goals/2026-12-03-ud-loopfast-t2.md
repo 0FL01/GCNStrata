@@ -2,7 +2,13 @@
 
 ## Живое состояние — 3 декабря 2026
 
-**Текущий этап: II / production I6 deployed: mixer stack + все успешные I1–I5. Три реальные AgentOps-задачи3/3 с exact trajectories/sources, strict60owner/15tail; incremental native decode+1.062%tok/s. COW build/discriminator готовится. Routing trace доказал0/305 wholly-all-hit visits4; E6 whole-visit shortcut не обоснован. Arena512, secondary admission, GPU0 helper, Q8 R2 отклонены; full physical residency пока не достигнута. KPI: tests-pass и wall-clock.**
+**Текущий этап: II. Прод I9 — main/runtime9753c18f, actual ELF37d54452, immutable server9a591aa2/frontendf68254d4. I1–I9 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B:3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). Это выигрыш prefix reuse; decode не объявляется ускоренным этим изменением.**
+
+**Активная работа:** I10 три неиспользуемые allocations:45 normal+3STOP и strict60owner/15tail PASS, физически +633311232B свободной HBM при прежних15887slots; ordinary22 и256K long10 PASS. Lab ELF7a1bf284, всё ещё не production. Lease unused-memory-i9-model-long-v1/run100532 завершён0/0 и восстановил I9. Сейчас canonical main build/deploy I10, затем full-original-UD startup fit/readback probe. Не запускать второй lease или MI50 build, пока не проверена судьба первого.
+
+**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i9-9753c18f-20261203. Config957b8c86, Compose7f8a7284, qualification0c96833c; detailed full hashes и deployment proof ниже. Restore должен проверять оба Python overlays, actual ELF, health и authenticated smoke. Контекст393216/рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes сохранены. Full residency и zero-doorbell LOOP пока не доказаны.
+
+Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
 Основной инструмент и точка входа — SSH nc-lab. На MI50 используется только указанная пользователем SSH-команда через ProxyCommand.
 
@@ -14,19 +20,19 @@
 
 Slider: current revision e494c4da2b1461e128e3034f1a006148dbd50d9f, raw ckpt_final.safetensors, SHA25643d88b48fac6721978301cb424fdf7fffc5617653df03fd211b2a4fa467aca81,280,990,760 bytes. На MI50 проверены полный payload, 863 конечных F32 tensors и соответствие names/shapes/offsets d779 loader. T2, raw seven-row pass/rem conditioning, LoopCD0. Квалификация первого Stage-I checkpoint и production cutover завершены; следующие изменения проверяются относительно него. Не использовать BF16 prefolded MLX sidecar вместо raw FP32 checkpoint.
 
-**Текущий production baseline I6:** main/runtime efc34d3074911d3922de409c6478380de82c43b0, treefd2c5eb6d23a4820af615270caf3d5b5a178a7b6, actual ELF37d54452a36a4c498fc55c7f78a13f67098c4c277cb88c5f55de2fc64f0c4fc3. Fresh canonical4973files/19.888s/ELF bit-identical; libkernels6a14 unchanged. К I5 добавлен только STRATA_LOOP_DECODE_MIXER_STACK=1, requested1,327,104B owners1/2 после admission, исходные UD experts/raw slider/HC/context/placement/reserves/MTP unchanged.
+**Промежуточный production baseline I6:** main/runtime efc34d3074911d3922de409c6478380de82c43b0, treefd2c5eb6d23a4820af615270caf3d5b5a178a7b6, actual ELF37d54452a36a4c498fc55c7f78a13f67098c4c277cb88c5f55de2fc64f0c4fc3. Fresh canonical4973files/19.888s/ELF bit-identical; libkernels6a14 unchanged. К I5 добавлен только STRATA_LOOP_DECODE_MIXER_STACK=1, requested1,327,104B owners1/2 после admission, исходные UD experts/raw slider/HC/context/placement/reserves/MTP unchanged.
 
-Release /home/radneon/strata/releases/gfx906-ud-loopfast-i6-efc34d30-20261203, configSHA1e7e0efada6fe6ab4dc814ef00e96d4ee809fccd0c00980ac3e86fd2d2d1b58f, ComposeSHA27c24e8d24b3a7790db225a3e18454c629a42b3dd58af50bd52648209c665cad, qualificationSHAe64e5a114d18821d9efdd8f56dec44cef3ebca9f0b4e2ae84ccb6022a45f0fbf. Deploy receipt deploy-i6-efc34d30-20261204T042053Z, production-i6-deploy-v1.exit0. Actual /proc ELF/config env/MIXER1/EQUAL1; healthy/authenticated smoke/401/oldalias19tokens; context393216/T2/4owners6visits/MTPW2/carry4/joined10; actual mixer banks580608/746496B PASS. Rollback compose.yaml.before-ud-i6-efc34d30-20261204T042053Z возвращаетI5. Production archive23590B SHA8990a4f9193d7c00ae1ef9d6a45241568ef451f51eff38105a98ec6add70494d. Все новые leases восстанавливают I6. Fresh256K I6 пока не выполнялась, прежняя long qualificationI1 унаследована. Первичный launcher prepare_release имел SyntaxError до запуска release script; исправленный launcherv2exit0, production selection до cutover не менялась.
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i6-efc34d30-20261203, configSHA1e7e0efada6fe6ab4dc814ef00e96d4ee809fccd0c00980ac3e86fd2d2d1b58f, ComposeSHA27c24e8d24b3a7790db225a3e18454c629a42b3dd58af50bd52648209c665cad, qualificationSHAe64e5a114d18821d9efdd8f56dec44cef3ebca9f0b4e2ae84ccb6022a45f0fbf. Deploy receipt deploy-i6-efc34d30-20261204T042053Z, production-i6-deploy-v1.exit0. Actual /proc ELF/config env/MIXER1/EQUAL1; healthy/authenticated smoke/401/oldalias19tokens; context393216/T2/4owners6visits/MTPW2/carry4/joined10; actual mixer banks580608/746496B PASS. Rollback compose.yaml.before-ud-i6-efc34d30-20261204T042053Z возвращаетI5. Production archive23590B SHA8990a4f9193d7c00ae1ef9d6a45241568ef451f51eff38105a98ec6add70494d. На этапе I6 leases восстанавливали I6. Fresh256K I6 пока не выполнялась, прежняя long qualificationI1 унаследована. Первичный launcher prepare_release имел SyntaxError до запуска release script; исправленный launcherv2exit0, production selection до cutover не менялась.
 
 **Промежуточный production baseline I5:** main f71a4bae28cc417d83353e3600526331ae951b4c, tree84a63f119428b6a98c0a129e3434a3b1ecb04997, actual ELF2aa8fcb2fc64699f60fdd53cf62a5f58aebd1e223c73861bb4ca02e56a36e7b8. К I4 добавлен только serial LOOP full-snapshot reuse, STRATA_LOOP_EQUAL_PREFIX=1. Fresh canonical build19.4426s,4972files verified, ELF bit-identical qualified candidate; kernel6a14 неизменна. Assets, expert bytes, placement/reserves/context/MTP unchanged.
 
-Release /home/radneon/strata/releases/gfx906-ud-loopfast-i5-f71a4bae-20261203; configSHA6f2093af0081effc4487101111f8d6d6b8d24217799c347f6230a90721b26bdc, ComposeSHA7f9a7b1e41363f1a5684ab5e43504c9d475d66ca09f25180592bf9794b96ac6b. Deploy receipt deploy-i5-f71a4bae-20261204T032326Z, production-i5-deploy-v1.exit0. Actual /proc ELF/all config env/EQUAL1, healthy/authenticated smoke/401/oldalias19tokens, context393216/T2/4owners/6visits/MTPW2/carry4/joined10 PASS. Rollback compose.yaml.before-ud-i5-f71a4bae-20261204T032326Z возвращает I4. Archive18122B SHA992039fafca8490d727ae2682dae5e99759f97c81adf24dff81f7ced76975ea6. Все новые leases должны восстанавливать I5.
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i5-f71a4bae-20261203; configSHA6f2093af0081effc4487101111f8d6d6b8d24217799c347f6230a90721b26bdc, ComposeSHA7f9a7b1e41363f1a5684ab5e43504c9d475d66ca09f25180592bf9794b96ac6b. Deploy receipt deploy-i5-f71a4bae-20261204T032326Z, production-i5-deploy-v1.exit0. Actual /proc ELF/all config env/EQUAL1, healthy/authenticated smoke/401/oldalias19tokens, context393216/T2/4owners/6visits/MTPW2/carry4/joined10 PASS. Rollback compose.yaml.before-ud-i5-f71a4bae-20261204T032326Z возвращает I4. Archive18122B SHA992039fafca8490d727ae2682dae5e99759f97c81adf24dff81f7ced76975ea6. На этапе I5 leases восстанавливали I5.
 
 I5 qualification:52native requests в ABBA,72owner/18tail active committed-state fingerprints, STOP/reset/edited/W1/W2; два отдельно scoped inactivePLE remount различия owners1–3. Native full-repeat TTFT~1.14s→52ms, правильный16-token response wall~1.545s→0.451s. HTTP full6144 повтор без partial snapshot16.952s→54ms TTFT/17.360s→0.460s wall, actualW2verify/MTP/JSON identical. Parser-hold144.723→144.413s, identical7turns/7tools/source/tests-pass; практически без общего task speedup. ColdPP/decode/ordinaryappend не объявляются ускоренными. 256K inherited I1/I4, fresh I5 long qualification пока не выполнялась.
 
 **Промежуточный production baseline I4:** main e822ab5abda8d5a9133c5d4515243711ce5568aa, tree12d6d44fbfa6e14742b5c8920707c68377160849, actual ELF912f0cfd0c211ceb22358656bcd3efca70280fe261a0a9fbffc5979d7658d9a5. К I3 добавлен direct resident UD MMQ (38/48 физических слоёв), runtime DIRECT1/UD1/ring-direct0. Kernel library6a14e454 неизменна. Fresh canonical build19.256s,4971 файлов source сверены. Assets, expert bytes, placement, reserves, context, LOOP/MTP не менялись.
 
-Release /home/radneon/strata/releases/gfx906-ud-loopfast-i4-e822ab5a-20261203; configSHAde7b47499bd836e0f8b401359197ba988ccb4c37c8719d3b2483c86a8c1be975, ComposeSHA057c7a92beb48d4e9c4d558e01f9fd75b7146b0b93952fcc54a78b33cae35cc8. Deploy receipt deploy-i4-e822ab5a-20261203T230915Z, production-i4-deploy-v1.exit0. Actual /proc ELF, healthy/authenticated smoke/401/oldalias19tokens, context393216/T2/4owners/6visits/MTPW2, carry4/joined10 PASS. Rollback compose.yaml.before-ud-i4-e822ab5a-20261203T230916Z возвращает I3. Все новые leases обязаны восстанавливать I4.
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i4-e822ab5a-20261203; configSHAde7b47499bd836e0f8b401359197ba988ccb4c37c8719d3b2483c86a8c1be975, ComposeSHA057c7a92beb48d4e9c4d558e01f9fd75b7146b0b93952fcc54a78b33cae35cc8. Deploy receipt deploy-i4-e822ab5a-20261203T230915Z, production-i4-deploy-v1.exit0. Actual /proc ELF, healthy/authenticated smoke/401/oldalias19tokens, context393216/T2/4owners/6visits/MTPW2, carry4/joined10 PASS. Rollback compose.yaml.before-ud-i4-e822ab5a-20261203T230916Z возвращает I3. На этапе I4 leases восстанавливали I4.
 
 Квалификация I4:80 component exact/canary cases на GPU0/2;40 exact ABBA outputs/protocol/MTP;40 owner+10 tail state fingerprints; real parser-hold7turns/7tools exact trajectory/final source/tests-pass. Correct append32 native-wire TTFT1159.039→1133.324ms (−2.219%), wall1560.029→1534.827ms (−1.616%). TG fixed493 +0.165%, выигрыша decode нет. Real task143.632345→143.509574s (−0.0855%), фактически без изменения: не заявлять ускорение полной задачи. State diagnostic counter329,723,136,000B avoided gather — счётчик пропущенных копий, не измерение bandwidth. Полная 256K qualification унаследована из I1 при exact арифметике/неизменных allocations, заново после I4 не прогонялась.
 
@@ -1381,3 +1387,131 @@ overlays; ELF alone cannot identify this HTTP change. Host checkout serverbf51
 and frontendb2 remain unchanged; rollback selects existing I8 Compose/servere6.
 No memory candidate enabled in I9. New three-allocation hardware gate follows
 with current production restored between experiments.
+
+### I9 main/build/deploy completed; current production baseline
+
+Main9753c18f43c7e967057eb37ae7a0159d0129f790/tree85fbfc329ffad01b74fc1917f38c76a623c9b3db,
+parentfb436c1a. Six intended files only, push remote main rechecked. Fresh canonical
+source4978files matches Git archive; build19.4815s/0. NativeELF37d54452 and
+kernel6a14e454 byte-identical to I8. Build source receipt
+fb71e8b3918135f94e16327721d35b65163fb6a64f9380527cdaa95f157e3231.
+
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i9-9753c18f-20261203,
+config957b8c8610309a0b04edc82ca9cb48f9238b0dc5ea704b900c6a663ad4117ce9,
+Compose7f8a7284788a888b9fe294f92a39d96488b459e2ee0a926f99e3be30aaa1c716,
+qualification0c96833c13a292d407d1e9636165da7a5ebedbb34fa26e46e11c267eb715c669.
+Deploy0 receipt deploy-i9-9753c18f-20261204T064701Z. Actual engine SHA37d verified,
+health/auth401/model+oldalias19tokensstop PASS. Actual readonly server9a591 and
+frontendf682 overlays verified; original host files unchanged. Production HTTP
+count_tokens69 vs oldpolicy66 proves selected model policy, naturalDONE budget32
+also exercised. T2/four owners/six visits/MTPW2/393216/YaRN and slots15887 intact.
+Rollback compose.yaml.before-ud-i9-9753c18f-20261204T064702Z restores I8.
+
+Whitelisted production archive182644B/24files SHA
+57ad9386bf188df246bed64ed7ad7fae8aa752561098a182d5b0e227c36fdb9c,
+all hashes verified on NC. No Compose/env/weights exported.
+Normal three-unused-allocation build detached PID758936 now runs on MI50 with
+noGPU passed, constrained CPU16–19; no GPU experiment overlaps build. Source
+remains I8 native (identical to I9), candidate manifest pins6files. Production
+stays I9 while builds finish; no memory candidate has yet been deployed.
+
+### I10 candidate: three unused allocations, physical and state gate complete
+
+Frozen six-source candidate built on the identical I8/I9 native base. Ordinary
+ELF7a1bf284429644dab4eddc20df6f0bc91577db86d465e56caec8f0717d27a0bd;
+diagnostic05c0b89eef908ee94c857bc8f99fb83b997d3f5fdb91174c556744dd1310d1a5.
+Kernel archive6a14 unchanged. Both constrained noGPU builds succeeded before the
+next GPU lease. Source receipt normal e2ce3a26c3e8a33d382f23c955c068a915165630c859ef1751de6eaefa11dd42;
+diagnostic77089c5773ef2cb3e986542fefef43caf7b6d02e66fc3734dd68ab75870756db.
+
+unused-memory-i9-state-v1 run095429 completed job0/lease0 and restored I9 actual
+ELF/overlays/healthy/authenticated. H0 alloff/hashoff; H1 PLE+workspace/hashon;
+R2 adds unused RoPE/hashon. All45 noncancel outputs/protocol/MTP exact, three
+bounded realSTOP requests and post-cancel reuse correct. Raw committed state
+60owner+15tail records identical H1/R2, including every PLE field; no exceptions.
+All original I4 ten signatures, mixer graph coverage, actual W1/W2 retained.
+
+Requested omitted/released bytes620430336 total. Sysfs actual physical free gain
+R2-H0 after requests633311232B=603.97265625MiB, perowner
+[136323072,165642240,165687296,165658624]. Incremental RoPE gain R2-H1
+402595840B after requests; each late hold requested/freed100663296B.
+Original expert placement/slots[4271,4004,3992,3620] unchanged. Diagnostic timings
+excluded. This is verified memory saving, not extra experts, full fit or speed.
+Raw archive200548B/77files SHA7498717b579e92b06b9a206dfc8f6b9b32e9678d5e3dd8514f8857e504229cad.
+Public analyzer replays raw T/DONE/STOP, all fingerprints and physical ledger;
+state result22b46e26d8257c9e8c319acc574c0304197019c36b95caa54a25ab285a44d233.
+
+ordinary22+long10 through256K now active: unused-memory-i9-model-long-v1,
+run100532/PID770374, frozen bundle869ae1c0876245d8c243fccb45ee80cbafdb4b84ae8a69beb6efa739193257d6,
+manifest448ccf5f139e2b3b9a1c7135d04de2ae08a27354dce8523a40f42455c08df408.
+No native/production promotion before this completes. Three existing flags remain
+defaultoff. Canonical source patch applied locally with all six exact SHA pins.
+
+### Stage II discriminator refined: stable cache address and prefill loan floor
+
+Original UD full residency still UNPROVED. Best13/25/37 physical projection with
+KV20480/wholePPretired/foreignPLElate was owner1 minus5.735MiB; new96MiB omission
+would make it positive on paper only. No generic permission to lower reserves.
+Final full-cache base and offsets must exist before MTP prepare_chain captures,
+not merely before READY. HIP cache grow/VMM is unavailable. The fit probe must
+physically copy/touch/readback original payload plus permanent Session/MTP/native
+obligations, and explicitly stop before GEN if prefill loans remain unwired.
+
+Current Prefill::take_stage still reserves full393216 INT8KV staging396MiB/owner;
+QSA selected scores adds96MiB at fixed sel_batch256, even for append32. Arena512
+would retain too much memory for the projected tight owner. LoopRows owns a
+separate buffer with row-stride-dependent anchors; pointer-only rebind is wrong.
+External PP/LoopRows layout and drain/rebind is the narrow architecture candidate.
+Request-bounded KV staging needs its own correctness/quality discriminator.
+LoopDeviceWeights already loads each owner's physical slice: no fourfold adapter
+duplication exists to remove. That proposed memory shortcut is closed by source.
+
+### Delivery checkpoint and independent borrowed-layout review
+
+Root independently reran frozen LoopRows borrowed-storage host component in an
+isolated directory:112 geometry/70 anchor ranges/4 canary/15 reject, plain and
+ASan/UBSan PASS. Original owned init and6 arithmetic methods byte-identical.
+Root review SHA6e07ae1dd5fdb956800ac9263533723d7d46f05886630e69983ea74c72d4a205.
+This proves storage recipe/host guards only, not HIP runtime or physical fit.
+Agent prepares a separate startup-only payload/readback and construction/capture
+probe, final full cache before captures, inevitable pre-READY/pre-GEN exit.
+
+All64 completed receipt archives currently total39003784B on NC. Drive upload
+was attempted through the official upload_file connector with an actual SSH
+transfer-produced file; connector rejected before upload: no primary turn
+environment is available. No Drive file was created. SSH transfer only permits
+its own local_root, not the unavailable ChatGPT workspace; no boundary bypass.
+Keep final archive+checksums on NC and retry official upload if environment returns.
+
+### I10 ordinary and long-context qualification complete; integration candidate
+
+unused-memory-i9-model-long-v1 run100532 completed job0/lease0, I9 actualELF37d,
+healthy/authenticated API restored. Ordinary C0/alloff and N1/allthree:22 requests
+exact in tokens, finish, MTP, resume; both actualW1/W2 run. No diagnostic observers.
+C04 TG10623.2→10636.1ms; append32wall1546.728→1541.684ms. Timings essentially
+unchanged; only physical-memory benefit is claimed.
+
+Long L1:10/10 semantic checks through10K/64K/128K/256K, append4096/512/405/141/32,
+remount32. 256K PP407986.5ms (~642.5inputtok/s), TTFT408057.874ms. Cold-prefix
+10K22844.3ms,64K102567.4,128K200740.3. Weights warm; this is not coldSSD loading
+and not full393216 evaluation. Native long-chain live32TTFT1343.516ms,
+remount32TTFT1370.264ms; ordinary fixture live32TTFT1140.527ms. Context/history
+conditions differ; do not compare these as a measured speedup.
+Sampled long peak physical VRAM bytes[13594783744,14883213312,14210859008,14141661184].
+
+Archive85814B/62files SHA2c5f6be60c01b9b01291df7a176cf58eda952e99c508d7ff3bd6938426c78bc8;
+all extracted hashes verified. Public analyzer2cd961b00e7aa2f47dbb1690f5190b463ea9e0ff90b0e2b6ed6679a2fcebec07;
+full analysis e130a3dcebd404e25a2a4e0e74745d57d8b4d559116a2323b754a0d14ead5b08.
+Important receipt scope: raw T/RESUME/DONE and STOP transcript exists for diagnostic
+state gate; ordinary clients validate the same protocol on reception but retain
+parsed rows only. Their source pins cfda6d78/b67f0fcb and input hashes are verified.
+Initial new analyzer expected a nonexistent ordinary protocol.jsonl; fixed to
+actual recorded schema, not by claiming missing raw data exists. Three independent
+negative corruptions (state/token/physical ledger) rejected. No new AgentOps
+measurement; exact arithmetic/state allows inheriting qualified I9 task quality.
+
+Independent release review found no blockers. Release preparation9be5d336 and
+cutover generator28a7a61f preserve I9 immutable HTTP overlays and rollback stock,
+only enable the three qualified native memory flags. Defaultoff and unsupported
+geometry/consumer rejection remain. Canonical build must reproduce7a1bf284 ELF
+and6a14 kernel archive before promotion; no unqualified patch is enabled.

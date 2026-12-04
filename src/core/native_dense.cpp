@@ -502,6 +502,44 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         return false;
     }
 }
+bool NativeDense::release_foreign_ple_key(WeightTable& table, int owner_device, int64_t lb, int64_t le,
+                                          uint64_t& released_bytes, std::string& err) {
+    released_bytes = 0;
+    int current = -1;
+    if (owner_device <= 0 || lb <= 1 || le <= lb || le > 48 ||
+        cudaGetDevice(&current) != cudaSuccess || current != owner_device) {
+        err = "foreign PLE key: invalid owner/device/layer coverage"; return false;
+    }
+    auto it = table.table_.find("blk.1.ple_key.weight");
+    if (it == table.table_.end()) { err = "foreign PLE key: missing metadata"; return false; }
+    auto& ref = it->second;
+    void* const p = const_cast<void*>(ref.native_data);
+    constexpr uint64_t bytes = uint64_t(2560 / 32) * 34 * 10240;
+    if (!p || ref.native_type != 8 || ref.ne0 != 2560 || ref.ne1 != 10240 || !ref.quantized() ||
+        ref.data || ref.resident || ref.hc_q8 || ref.q8_scale || !scratch_ || ref.native_q8_1 != scratch_ ||
+        p == scratch_ || std::count(weights_.begin(), weights_.end(), p) != 1 ||
+        std::find(packed_keys_.begin(), packed_keys_.end(), p) != packed_keys_.end() ||
+        bytes_ < bytes || allocated_ < alloc_bytes(bytes)) {
+        err = "foreign PLE key: unsupported UD payload, ownership or accounting"; return false;
+    }
+    for (const auto& [name, other] : table.table_)
+        if (name != it->first && (other.native_data == p || other.data == p || other.hc_q8 == p)) {
+            err = "foreign PLE key: aliased payload"; return false;
+        }
+    if (const auto status = cudaFree(p); status != cudaSuccess) {
+        err = "foreign PLE key: free failed: " + std::string(cudaGetErrorString(status)); return false;
+    }
+    weights_.erase(std::find(weights_.begin(), weights_.end(), p));
+    ref.native_data = nullptr;
+    ref.native_q8_1 = nullptr;
+    ref.native_type = -1;
+    bytes_ -= bytes;
+    allocated_ -= alloc_bytes(bytes);  // source price, not measured HIP free delta
+    released_bytes = bytes;
+    err.clear();
+    return true;
+}
+
 bool NativeDense::hc_q8_requested() { return hc_q8_env(); }
 
 bool NativeDense::add_hc_skip(const std::string& pack_dir, std::set<std::string>& skip) {
