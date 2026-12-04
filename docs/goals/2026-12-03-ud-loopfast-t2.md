@@ -1601,3 +1601,97 @@ Run mtp-serve-run-20261204-112744, native/job/lease0, unchanged90a5b016 ELF/sour
 Archived826810B/75files SHA31c9c5b112de82d635b54aa7069ebbd599ed1d102d3224f31e665eaa8159e8be. Root copied and verified every file, reran native capture/byte parser and independent fdinfo evaluator against raw receipts. Saved fullcache-fit-i10-v4-root-analysis.json. I10 selected unchanged and restored with actual7a1b/healthy/authenticated smoke.
 
 Source-only alternative split13/24/36 is unattractive: moves L24=1162MiB experts owner1→owner2 and L36=1062MiB owner2→owner3; accounting delta free approximately [0,+1269.411,-116.744,-1152.666]MiB including dense/HC/adapter/repeated state/trials/verifier/mixer differences. This likely overfills owner3; not a hardware result and not launched. Current positive construction uses13/25/37, KVresident20480, logical393216, original experts/HC194/slider FP32, old reserves1600/2300 parameters and separate diagnostic admission.
+
+### Borrowed prefill: actual GPU lifetime qualification on I10
+
+Experimental source remains separate from production. Base I10 6af4178b,
+split10/23/36, KVresident32768, logical393216, T2/MTPW2. Diagnostic mode1 owns
+PP4096; mode3 borrows request-bounded storage from the same permanently masked
+cold expert tails. Both arms use exactly the same visible experts and numerical
+dispatch. No refill, full-residency or speed claim follows from this comparison.
+
+Initial cap1 gates passed actual PP/MTP with owned4096 versus borrowed4096
+(screen-v1, archive155528B SHA7dc293229cd889a54a982a1e5e9005d45f4e2e39584b7e0a6d972e0a31db8aa9)
+and then request-bounded chunk32/end32 followed by chunk141/end173
+(screen-v2,155550B SHAda164e99622f319951cdd8036cf2ab1656c85d59fcaac6e5111e2560d145af94).
+Tokens and all8owner+2tail state records matched in each gate. These cap1
+screens exercised prompt/MTP but not sustained native decode.
+
+Expanded state-v1 failed during ordinary startup secondary expert cache fill,
+before READY, PP_LOAN_MASK or GEN. GPU08:00 reported XDMA permission/page faults;
+root cause remains unproved. Existing fill_slot_blocking already uses pinned
+staging. No reboot; lease restored I10 actual7a1b, healthy/authenticated.
+Failure archive98994B/46files SHA6256b3051d651573666dd23cee4ac886b9e97a12e49496dccc805cd24cf53155
+preserves kernel evidence. One fresh retry did not reproduce this startup fault.
+
+Expanded state-v2: control completed16 requests; bounded candidate completed
+6144-row PP but park refused "host prefill work is not drained". Source root
+cause was the persistent idle HandWorker pointer, not proved outstanding work.
+Original idle checks deliberately remain. New drain_loop_loan_host requires
+returned read/pipeline/outer futures and consumed MTP final_rows, rejects
+active/control/failed/callback/self-thread states, explicitly joins/retires the
+worker and finishes the stager. Caller then fences all four GPUs before park.
+It does not infer scheduler quiescence solely from the local gate.
+Failure archive184113B/60files SHAcdd75fa7c55faaff1c8aae649bd987968db0825a9f5264295f1b22ef682cfd86.
+
+Frozen PP-v2 source manifest535e33b07717ffbf0ea126ef9fb2afb0c6f1228f4150162f6ac24408e733bcaa,
+full I10 patch6b644b5ba7af8ef1705db1f7ce366913fda54ffbcc779ea7780c45b378778f07,
+incremental drain930f47cbb103ed5ac0f08a68d965f6f078d24a3671e4422ad51c4081c69066db.
+Extracted actual HandWorker/method host tests plain and ASan/UBSan passed
+14 rejections,18 completed joins and a concurrent active-visit case per mode;
+GPU/Stager mocked. Native noGPU-constrained build99.100785669s/0,
+ELFc6d0882d04c14fafd6a4e3cb2ba6fd9a78a6bc0942859ec8427beca6e149a6d2,
+kernel6a14 unchanged, source receiptae8782280ddf559012e18477c4729863abb9d836365e6ca03320040802c02da3.
+
+State-v3/run121839 completed job0/lease0. Both arms16 requests:6144PP, C04 and
+instruction/JSON fixtures, actual native W1/W2, cache live append32/remount,
+equal-prefix zero-read, real STOP during native TG and post-cancel reuse.
+All15 noncancel output/protocol/MTP signatures exact. All60 owner and15 tail
+state records exact, including every PLE and active KV field, no exceptions.
+C04 actual266 wide windows; each forced W1 fixture one W1/no wide.
+All60 candidate host drain markers passed, retired_worker1 only on >4096 PP.
+Canaries and all unmasked expert bytes readback passed. STOP bounded16..24 and
+correct prefix, cancellation token count intentionally not compared as exact.
+
+Archive212742B/64files SHA1e6d32421fbe3b0cff6be54eb2f553cdd132ef69242e0864adc8147195d8b684.
+Root independently verified every archived file and replayed rows, capture
+coverage, canonical state and runtime/drain evidence against raw logs.
+Root analysis15ced372cb7a0a4f7366f2ddf7402d42c9b48116a93887ba0ded91e4da802cc1.
+I10 actual7a1b/healthy restored. This is a storage/lifetime correctness gate;
+global fences/readback make timings diagnostic. No AgentOps, production,
+refill-safe execution or full-residency qualification yet. STOP during PP
+remains a separate untested gate.
+
+### NC workspace recovery and next full-cache phase experiment
+
+An external operation removed the old nested nc-lab checkout and artifact
+directory while the independently leased MI50 experiment continued. Neither
+root nor the source reviewer deleted that checkout; cause/owner unconfirmed.
+MI50 source/build/run/receipt archives survived intact. A new clean GCNStrata
+clone existed at main1c18fd16. Work continues in isolated worktree
+/home/opencode/ai/GCNStrata-ud-loopfast-20261204, branch
+rnd/ud-loopfast-resume-20261204. New artifact root:
+/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203.
+Do not modify another agent's clean checkout.
+
+Frozen PP-v2 was recovered from its remote source archive22268B
+SHA26fbb524f2e67970dfe868cb1d25ebdd42173315c0df21bef779db0efebdab4a;
+all9 candidate files reconstructed from canonical I10 and verified to exact
+manifest SHA. Original split13/25/37 patch reconstructed with exact original
+d9e6c30e98482462a3b645d07c2bb782c86d69e2b6cfc96d8ae35b379760bc57.
+Fullcache startup source archive772287B
+SHA8f6294da53775c3f58567eaa0a17c9d5b39140d62d2aee3ff68b036f974f581d
+also recovered. All66 remote receipt archives42574837B were recovered and SHA256-verified;
+there is no reason to repeat completed GPU measurements due to the NC loss.
+
+Next controller composes those qualified components behind a separate default-off
+lab flag: final original24576-slot cache before captures; all-owner tail masking
+before scratch writes; persistent PP bind/consume/drain/park; immutable-source
+refill and byte readback; publish full maps; then native decode. It preserves
+ALL_RESIDENT=0 and existing credit/commit protocol. First cheap discriminator
+uses serial PP with paired four-credit storage and <=4096 new rows/request,
+split13/25/37/KVresident20480/logical393216. This narrow mode is explicitly not
+a throughput or full-context qualification. Construction-only fit is proven at
+one boundary; lazy execution allocations and the tight owner1 ~77MiB physical
+headroom remain real risks to test. Source review/host tests precede native build.
+Production remains qualified I10 until actual correctness, quality and E2E gates.
