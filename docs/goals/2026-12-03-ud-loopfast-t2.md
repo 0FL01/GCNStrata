@@ -1958,5 +1958,54 @@ No hardcoded lab CPU IDs, new copy streams or changes to bytes/graphs/maps/
 fences/private source lifetime. Parent plan and all-owner joins fail closed.
 Source manifest36266cfcf7609ccabe3db37f29925612f4a5e897620fd1c8ffc7e4c6ae307d1a;
 full patch9789a17d9461941e6ec4c0c0b6ca0c45cfd41e5a4c21f8676838c43f6756982f.
-Host review, serving state/performance and AgentOps qualification follow;
-v5 is not built or promoted at this point. Production remains I10.
+Host and serving state gates completed below; ordinary ABBA/AgentOps/full-context
+qualification remains pending. Production remains I10.
+
+### v5 serving affinity: exact state gate PASS, ordinary ABBA active
+
+Only start.inc changed relative to v4. Independent verbatim-extracted preflight/
+refill tests:94 cases per plain and ASan/UBSan (17positive/77negative), including
+per-owner before/off-host/after/mismatch/disabled failures, zero source/GPU work
+before failed placement, parent-plan changes before launch, partial launches and
+all-owner joins before any publication. Source28-file archive525147B
+SHA066d6d8d5a34ae73373323dc7bdf696c5fbfe83155a31b1de03cda85815d75b1.
+Host receipt1681971231704c8e927389a442c08e21eb38314e12d36de8d1b964cd547687b7.
+NoGPU build84.689799s/0; ELFf925754008c594131d442c4df81505cd4c77e8b10c261f0ce3dc6b27ccacf5c9,
+source receiptc78547d9282c955174eb1152b01510d2f0bea72ab3570ae8c5f3ba007a63ac62.
+Kernel6a14 and numerical/protocol sources unchanged.
+
+Completed fullcache-affinity-i10-state-v1/run142118, job0/lease0, I10 restored
+with authenticated smoke. Same v5 ELF, phase2/refill2, only aux0/1. All16 frozen
+PP4/STOP/reuse requests passed. Each arm28owner/7tail state records are exact
+against prior v3/v4; canonical SHA3766fe8016303ca72b9bab9b31b83077b757d906800be8993c564c743e2134cb.
+Both real PP STOPs committed4096, no native output; postcancel/live32/equal
+remount passed. Original full payload passed startup/postcapture/final QUIT
+audits; nine quiescent physical-residency snapshots per arm passed.
+All28 candidate workers recorded before=CPU0 and after=configured16..31,
+matching the captured plan before any source/GPU copy.
+
+Measured diagnostic host-wall refill mean(four9,420,544,000B events):
+aux0=2616.857985ms; aux1=941.875547ms. Append32/1,253,888,000B:
+346.879972→114.536058ms. This identifies a scheduling flaw introduced by the
+v4 parallel-refill prototype, not a newly discovered I10 production bottleneck.
+It is not yet an ordinary E2E/AgentOps speed claim.
+Receipt204532B/66files SHA6825fb32912c7ab3a9f9149d4eea1937b51f9fe053ba0521e01ff0bb48b3b0d0;
+root verifier fullcache-affinity-i10-state-v1-root-verify.py rehashed every file
+and replayed raw native protocol, state, phases, actual affinity and fdinfo.
+Root analysis27f65e6097e863c851ae12c4c1dab7b473669dc1ec6b50383285a605e3b5beb0.
+
+Active bounded fullcache-affinity-i10-abba-v1/PID125883, same bootcff06aea.
+F0/F1/F1/F0,11 ordinary requests per arm,HASH0. Only affinity changes.
+Requires exact tokens/MTP/resume/read counts against historical v4 full arm
+and repeats; retains phase/payload/final audit and physical memory checks.
+Frozen archive89394B SHAa419402d68936b905f2ef0b0bec812a8db339d3359187a08a5eddc6f1a6ec646;
+manifest7d332d976361934cb8c35744bf3324506349ca17390a3a36b84f3e3592c1365c.
+Real AgentOps O/F harness and26-request10K/64K/128K/256K gate are being prepared
+on NC; neither has run. Full-cache production admission remains unresolved.
+
+Independent KV/hipBLAS accounting is saved in support/kv-residency-headroom-i10-v1.
+Existing CLI16384 frees0B because of allocator20480 clamp. A separately qualified
+4160-page-slot window could save19.42749MiB/central owner while preserving T8
+predicate, logical context and authoritative INT8 bytes; no GPU test yet.
+Public hipblasSetWorkspace exists in actual headers, but current selected shim
+is no-op; library private workspace savings remain unknown, not assumed32MiB.
