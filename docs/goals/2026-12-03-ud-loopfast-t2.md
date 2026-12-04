@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Original fullcache v8 прошёл26/26 requests/10oracles до256K; owner1 physicalfree51,838,976B. V9 immutable pinned backing11.05GB теперь построен и прошёл16-request PP4/STOP/cache/remount exact-state gate; HIPfree во всех9 paired boundaries неизменен, host VmLck +11,053,907,968B. Это ещё не TTFT/AgentOps qualification: чистый P0/P1/P1/P0 native ABBA сейчас запущен, PID398263. NativeDense owner1 allocator component наGPU доказал fresh-process saving65,019,904B (~62MiB),300full-bytechecks/600guards; engine packing следующий кандидат. Public pooled VMM6K→256K→393216 graph-growth PASS остаётся отдельным опытом, engine-wide VMM не включён. NativeDense lease213538 завершён0/restore I11/auth, actualI11 PID396462 проверен непосредственно перед ABBA. Текущий lease сначала проверить перед новым GPU/build; никаких параллельных стендовых запусков.
+**Активная работа:** Этап II. Original fullcache v8 прошёл26/26 requests/10oracles до256K; owner1 physicalfree51,838,976B. V9 pinned backing11.05GB прошёл exact-state gate и чистый44-request P0/P1/P1/P0 ABBA: append32 TTFT918.605→850.614ms (−7.40%), remount1101.362→1033.950ms (−6.12%), 9.422GB refill926.151→442.705ms; nativeTG практически прежний. All44 outputs/MTP/cache exact; это ещё не AgentOps/production admission. Lease213727 завершён0/restore I11/auth/actual cde8. Сейчас diagnostic append32 profile215722/PID407652, тот же v9 ELF, trace attach перед prime6112, затем анализ полного live32; first packaging mismatch исправлен до lease без изменения frozen input. NativeDense owner1 component показал58–62MiB allocator saving, actual engine arena default-off готовится general. Других ≥50MiB source-supported packing candidates не найдено. Профиль/lease проверять до следующего GPU/build; parallel стендовых запусков нет.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -2872,3 +2872,63 @@ capture, не free interior pointers; optional Q8-packed/HC paths и failed-init
 иначе allocator saving сам изменит placement/арифметику.
 LoRA/workspace/mixer tensors уже объединены в owner-local allocation: повторное
 объединение этой области — пустая гипотеза, actual source audit продолжается.
+
+
+## Stage II — pinned refill: чистый native ABBA и следующий discriminator
+
+fullcache-pinned-backing-i11-abba-v1 /run213727 завершён job0/lease0.
+Один v9 ELF b298f891, только PINNED_BACKING0/1, порядокP0/P1/P1/P0.
+44/44 native requests; outputs, tokens, MTP, resume/read_n/cache signatures
+совпадают во всех четырёх arms. Concurrent sampler и state hashing выключены,
+защитные controller diagnostics и quiescent physical ledger сохранены.
+
+Средние двух повторов каждого варианта:
+
+- warm6K PP20001.800→19515.650ms (−2.43%);
+- warmed6K PP18316.000→17834.750ms (−2.63%);
+- append32 TTFT918.604851→850.614307ms (−7.4015%),
+  wall1215.056439→1146.831965ms (−5.6149%);
+- remount32 TTFT1101.361839→1033.950245ms (−6.1207%),
+  wall1397.657868→1329.735392ms (−4.8597%);
+- known479-token C04 TG9070.650→9069.150ms (−0.0165%, шум).
+  C04 output по-прежнему тот же known41/43, не tests-pass.
+
+Для всех PP/TTFT оба P1 меньше обоих P0, но это два повтора на arm, не
+доверительный интервал для произвольной нагрузки.
+Refill отдельно:1,254,348,800B114.453→49.167ms;
+9,421,875,200B926.151→442.705ms. Это ускорение PP→decode перехода,
+не изменение native decode arithmetic.
+Во всех48 quiescent snapshots исходные24576experts физически resident,
+0misses/evictions; самый тесный owner1 около105.54MB свободно.
+Short floor не заменяет long51.84MB и не доказывает admission.
+
+Archive312266B/88files
+734d20c0a4141639ee2cd7160d22fdbaffb67bd8292d71b500e1e8f13ddc623e.
+Root replay: A/verify_fullcache_pinned_backing_i11_abba_v1.py;
+raw и анализ в одноимённых A directories.
+Actual restored production cde8/healthy/auth smoke/401 подтверждён collector.
+
+Следом запущен fullcache-pinned-short-profile-i11-v1:
+same11 original requests, oneP1, rocprof7.14 attach40s before cache-prime6112,
+target cache-live32. Tracer attribution разрешается только после проверки
+полного GEN→DONE interval, API/kernel correlations и clock/end fence.
+Profiler wall не будет называться ускорением.
+Frozen input95901B SHA f4733dcbad562475b88e6f0a966e9c3c747da4fe098d2db95ef647f355b3742f.
+Первая доставка отклонена до extract/lease: launcher ожидал top directory,
+а frozen tar содержит плоские файлы. Тот же verified archive использован
+повторно; SHA/driver/source/runtime не менялись. Failure receipt сохранён.
+
+Source-only remaining-allocation audit independently replayed byte-exact:
+adapter209views/138340352B уже один allocation; canonical391246720B,
+Session425412864B, trial52315668B и verifier arenas тоже объединены.
+Trial реально используется native save/rewind, удалять его нельзя.
+Append32/end6144 main308252928B +owner1LoopRows9191936B приводит к whole
+tail319488000B наowner1 и1.254GB по всем четырём.
+257968128B main — fixed denseDQ/workspace/expert/gather/staging floor.
+Новый крупный packing benchmark по этим уже объединённым buffers не оправдан.
+Первый root manifest reader сравнивал SHA со всем объектом{sha256,bytes};
+reader исправлен, все исходные audit файлы неизменны.
+Root receipt A/persistent-allocation-audit-i11-v1-root-replay.json.
+Следующий runtime memory discriminator — NativeDense arena с прежним
+conservative admission estimator, отдельным late-free PLE и unchanged
+fixed fullcache mapping; после него повторная physical/long qualification.
