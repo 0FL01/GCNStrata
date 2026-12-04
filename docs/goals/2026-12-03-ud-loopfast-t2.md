@@ -1994,7 +1994,7 @@ root verifier fullcache-affinity-i10-state-v1-root-verify.py rehashed every file
 and replayed raw native protocol, state, phases, actual affinity and fdinfo.
 Root analysis27f65e6097e863c851ae12c4c1dab7b473669dc1ec6b50383285a605e3b5beb0.
 
-Active bounded fullcache-affinity-i10-abba-v1/PID125883, same bootcff06aea.
+Completed bounded fullcache-affinity-i10-abba-v1/PID125883/run143133, same bootcff06aea; job0/lease0, I10 restored/authenticated.
 F0/F1/F1/F0,11 ordinary requests per arm,HASH0. Only affinity changes.
 Requires exact tokens/MTP/resume/read counts against historical v4 full arm
 and repeats; retains phase/payload/final audit and physical memory checks.
@@ -2009,3 +2009,35 @@ Existing CLI16384 frees0B because of allocator20480 clamp. A separately qualifie
 predicate, logical context and authoritative INT8 bytes; no GPU test yet.
 Public hipblasSetWorkspace exists in actual headers, but current selected shim
 is no-op; library private workspace savings remain unknown, not assumed32MiB.
+
+### v5 ordinary affinity ABBA PASS; real O/F AgentOps running
+
+All44 F0/F1/F1/F0 requests passed. Outputs, MTP, resume and actual read counts
+are exact across all arms and against prior v4 full-cache screen. Only aux
+placement changes in this ABBA. Means inms, F0→F1:
+live32 TTFT1167.739→938.466(-19.634%), wall1468.849→1238.990(-15.649%);
+restored32 TTFT1355.044→1119.877(-17.355%), wall1655.941→1420.116(-14.241%);
+cold6144 TTFT20229.880→18511.269(-8.495%), wall20530.435→18811.225(-8.374%).
+C04 has identical479tokens/MTP222/256: PP2716.1→2425.4(-10.703%),
+TG9226.9→9219.0(-0.086%, no decode-kernel speed claim), wall11944.080→11645.512.
+The same C04 output remains41/43; this is not a correct coding task KPI.
+Each arm has12 quiescent physical-residency snapshots, zero evicted VRAM.
+Tight-owner physical free minimum remains about38.44MB, not a new reserve.
+
+Receipt318499B/87files SHA51902a08204929011bbe51b768d5303801d1b8df5b262fa48ca0a60b16f94114.
+Root fullcache-affinity-i10-abba-v1-root-verify.py rehashed allfiles and replayed
+raw protocol, masks, full payload audits and raw physical records; analysis
+0cf805dc6612a1c56476dcf5979ee9f5caa4ecc906e922d0267193a67a1dceb7.
+
+Active fullcache-affinity-i10-agentops-v1/PID134840, bootcff06aea.
+O=actual I10;F=v5 fullcache/aux1; same canonical I10 server/frontend, plain
+reasoning literals and naturalDONE. Three unchanged frozen actual checkout/
+tools/patch/tests tasks, one O/F pair, numerical trajectories allowed.
+Lab-only _parse_done logger and explicit QUIT+300s grace preserve generation;
+full final payload audit is mandatory. Native/source/API/frozen fixtures and
+30 meaningful host gates passed before launch. Source39455B
+SHAbba6fc1c093350c02b8a8082c38fae7b70fca111cc101e18e0019956813e3fc9;
+manifest9669780e1a084cc38db77f97952b7214ef03384ed8bb51db8935fe2b92ad10ea.
+No AgentOps quality/speed result yet. Full256K gate is prepared but not run;
+it will keep original26requests/10JSON oracles and actual raw protocol/memory
+evidence. Production admission and long-lived-session headroom remain open.
