@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. V10 NativeDense+pinned fullcache завершил bounded256K qualification:26/26 outputs/MTP exactI11,10oracles,24576originalexperts/56.177GB,0misses/evictions; minphysicalGPU1 116862976B. Нормальный production admission/full393K/sustained256K/AgentOps этим не доказаны. I11/cde8 восстановлен. HC injectN4 T32/141/405 component exact, pair−17.81/7.32/6.79%. JoinedN324 down+inject существенно быстрее:pair−46.21/27.01/25.83%, но90/180numerical inject cases,maxNRMSE1.458e−6; downexact. Ни один HC candidate пока не изменяетruntime. N4 allT1..512 sweep запущен; general готовит joined sweep. Sourceaudit разрешает non-owning m.lo/m.gated scratch reuse с guards; старый owned N4 prepare недостижим в serialLOOP из-за earlyreturn, а не из-за observed memoryfloor. Следующий шаг — all-short numerical/strict discrimination и отдельный runtime/AgentOps gate на I11, без смешивания с fullcache admission.
+**Активная работа:** Этап II. Оба HC short sweeps T1..512 завершены: N4 strict exact во всех3162checks; joinedN324 down exact, inject numerical во всех512T (maxNRMSE1.502e−6). Canonical partialI11 N4 runtime реализован изолированно, normalELFab6460 и diagnostic05d857 собраны; прежний N4 kernel7cc1 и kernel librarybf34 unchanged. Заимствуется dead m.lo только на время вызова, дополнительная device allocation отсутствует. Real C0/S1/N1 state+shadow gate сейчас run233017 через lease, восстанавливающий I11/cde8; аппаратный результат пока не заявлен. Затем normal same-ELF ABBA и pathfixed AgentOps до возможного main/deploy. Fullcache NativeDense+pinned26/26 до256K уже exact, но normal admission и AgentOps speed остаются не квалифицированы; в prod остаётся partial I11.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -3179,3 +3179,57 @@ Plan: implementonlyafterall-shortcomponent; qualifyoncanonicalpartialI11
 first, thentransferwinnerintofullcachebranch. Keep exact/numerical paths
 and attribution distinct. Do notpromote extra fullcache admission changes
 undercover ofHC speed.
+
+
+## Stage II — all-short HC discrimination и canonical N4 runtime
+
+N4 sweep hc-n4-short-sweep-i11-component-v1/run230302:
+3072directchecks (512T×2originalinjectmatrices×3patterns) и90changed-graph,
+3162/3162strict,0differentFP32words/ULP/NRMSE. Canaries, immutableinputs,
+A/Astability, graph ownroute и naturalcleanup PASS. GPU2, actualoriginal
+weights163840B, syntheticinputs; это не real-activation state qualification.
+Archive129888B/54files SHA0a0de8aa5f7e2cb69e40c8c9388a395e2bfd3ab3bde8d738eedc46055c96b104;
+rootanalysisdc8273e4eb6adca1db142b1109e6b5e11892f15f251ae538cf13bf08021f0053.
+
+Joined sweep hc-down-inject-short-sweep-i11-component-v1/run231239:
+same3162checks,2048directnumerical/2078includinggraphs; everyT1..512
+hasnumericalinject. Down252149760FP32wordsstrict; inject2037166different
+of3151872words, maxabs5.531311e−5/maxNRMSE1.5020399e−6.
+Selfroutegraphs/immutableinputs/canaries/cleanupPASS; componentexit3 is
+completed numerical verdict, outerjob0/lease0/I11restored. No timingmatrix
+inthissweep, no model or quality claim. Archive271268B/53files
+SHA420cda63a44ed21c492d51d51716e207abb03c724949790aa6fad4a60be4964a;
+rootanalysisbc9a087dc67218fe98d756a864d7a8d387b8a3fc7b941487c6c1a9199844d934.
+
+Canonical N4 source hc-n4-short-runtime-i11-v1: fourfiles, patch
+00e921d43f916c410a5f2465fde1a8a84025dcf1722c4c8edb2c6985640dc47c.
+STRATA_HC_BF16_N4_SHORT/SHORT_SHADOW defaultOFF strict0/1. New ShortState
+prepared in owned attach_loop; serial run_visit only. Current m.lo is dead
+after gr_silu; 48*T partialbytes fit existing320*carvedrows*4 bytes.
+No retained scratchpointer, newcudaMalloc or borrowedcudaFree. Per-call
+guards actualT1..512/currentcarve/owner/stream/originalBF16weightdimensions,
+alignment/overflow/nonoverlap; error afterlaunch cannot fallback.
+Shadow leaves original libraryresult and compares every finite FP32word.
+Old owned N4 State/floor/layout unchanged. Fullcache attach_loop_borrowed
+doesnot call owned attach_loop; transfer needs a separate hook and gate.
+
+Independentreviewe6663286 sourcecheckf322d233 reproduced byroot;
+hostguard/success/shadow/error tests plain+ASan/UBSan PASS, existing six
+owned tests unchanged PASS. Canonical normal CPUbuild37.571s, CTest5/5,
+ELFab6460d9fa7c5e4af9573b10f516d960f44965e7d91abf50105439e3bb9b53b3;
+kernelbf34/N4object7cc1 unchanged. No model hardware success inferred.
+
+State source adds only previously qualified generate diagnostic a791patch,
+455f→4e886 exact. CPUbuild17.495s ELF05d857d9edbbc0825fa311585bfaae9070b81f0ab70372c203087faf26e80004.
+Root source/host replay: f976c6c8/9784978e,44positive/30negative;
+prior actual16replies/19PP and all15noncancelQ5-on states replayed.
+Frozen state inputs509921B/62files
+SHA d91daa7c3b2f44cbd6be899b100a2f624db6e4ba70db409d5b31ec87dd929868,
+manifesta9bdb4cd2a148d063c85aa39a5a26a0941ba269496bf013965f77e78a9d839cb.
+Actual run233017/PID463309 C0/S1/N1 started. HASH1/Q5LDS1 fixed,
+16requests/arm, STOP/reset/remount/actualW1W2; every owner must show
+real N4 takes. Expected1408shortcalls and shadow1035776FP32words
+are preregistered requirements, NOT completed hardware results.
+Next: finish actual gate/restore, then HASH0 normal C0/N1/N1/C0,
+then real pathfixed AgentOps if a deterministic shortTTFT gain appears.
+JoinedN324 remains separate numerical direction, no production promotion.
