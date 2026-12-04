@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I10 — runtime6af4178b94189a77d0eaeda1fcc02cdd48dfd72d, actual ELF7a1bf284, immutable server9a591aa2/frontendf68254d4. I1–I10 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B (I9):3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). I10 точен относительно I9, освобождает ~604MiB HBM; дополнительного выигрыша скорости не заявлено.**
 
-**Активная работа:** Этап II, full-original-UD v5: 24576 byte-identical experts/56,177,459,200B, split13/25/37, KV20480, native W1/W2 all-hit, phase borrow/refill и exact state квалифицированы в лаборатории. Affinity-only ABBA44PASS ускорил live32 TTFT1167.739→938.466ms относительно v5 AUX0; это не сравнение с продом. Первый реальный O/F AgentOps v2: I10 3/3, full-cache 2/3, продвижение запрещено. Найден воспроизводимый дефект tools list_files(".")→[]; симметричный v3 с исправленным path normalization запущен, задачи/лимиты/модель unchanged. KV capacity component5120/4160/2048 direct+graph:300 attention/306byte audits PASS; runtime floor не изменён. Full-cache256K и production admission остаются открыты. Prod I10/actual7a1b восстановлен после KV lease; текущий v3 lease обязан восстановить тот же I10. Узкий owner1 ~36.65MiB physical free, это не production reserve.
+**Активная работа:** Этап II. Original full-cache v5 технически исполняет T2/W2 с 24576 experts/56,177,459,200B в HBM и нулём native expert misses. Однако исправленный симметричный O/F AgentOps v3 дал3/3 обоим и340.390s→381.126s tests-pass (+11.967% хуже, одна численная пара), поэтому кандидат не продвигается. Текущий фокус: native-token forensic потери prefix cache и phase-aware physical layout, чтобы PP loan не вытеснял repeated-core экспертов. KV capacity300/306 strict PASS и public hipBLAS probe8GEMM PASS сохранены; последний наблюдал +32MiB HIP free при binding, не модельный gain. Full-cache256K/admission остаются открыты. I10 actual7a1b восстановлен после workspace probe, текущий forensic lease обязан восстановить его.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i10-6af4178b-20261203. Configf498c943, Compose333cf3c5, qualification2bf34c76; detailed full hashes и deployment proof ниже. Новые leases должны восстанавливать I10: actual ELF7a1bf284 плюс оба Python overlay, health/authenticated smoke. Контекст393216/свежая рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots и reserves1600/2300 сохранены. Перед любым следующим запуском заново проверить фактический lease/процессы/прод.
 
@@ -2154,3 +2154,81 @@ new prompt-specific GPU parity is required. Existing KV component is not it.
 Public hipblasSetWorkspace discriminator is being prepared NC-only. Selected
 compat shim is currently a no-op; real private-workspace savings unknown.
 No backend-handle cast, no production shim change, no invented32MiB savings.
+
+### Path-fixed O/F v3: both3/3, full-cache slower; do not promote
+
+Completed run152646/PID159049, job0/lease0, I10 restored actual7a1b,
+healthy/authenticated smoke/401. Same path-fixed harness and unchanged fixture,
+sampling,12-turn cap in both arms:
+O parser110.861063s/tokenizer138.508486s/config91.020701s =340.390251s.
+F parser109.503447s/tokenizer155.479448s/config116.142718s =381.125613s.
+Both3/3, zero tool-argument errors. F/O1.119672529 (+11.967% wall); different
+trajectories and source patches. Config O8turns/F9, tokenizer O6/F5.
+V2 remains failed; fixing path normalization changes the harness baseline,
+so old399/403s totals must not be combined with new340s as engine speedup.
+
+Task totals O→F: PP136672.4→143875.4ms; TG197421.5→230311.0ms;
+output9034→10885 tokens; MTP4029/4945→4838/6004.
+More generated tokens and longer tokenizer PP outweigh the hardware path.
+These totals are descriptive, not same-trajectory kernel comparisons.
+All original payload/final QUIT/native route audits and3physical snapshots
+passed. Full256K expensive qualification deferred until an E2E winner exists.
+
+Receipt3613919B/822files SHAfb60a042a23f4cdabc34190cdbf9b340d687d8df9bdb0eb8ef7107c1f7389cd7;
+root verifier fullcache-affinity-i10-agentops-v3-root-verify.py,
+analysis2dc8e57f899280db7c25ee77241fd8f6a7da40cc4aba75138525adab8957bb1e.
+
+### Public hipBLAS binding: actual small GPU component PASS
+
+Frozen support/blas-workspace-component-v1 manifest
+3a0c3e70975fda3b6dfaaf4ada9b37d5e3d504018a92e1e65ea0398cb262ffd8,
+archive23572B SHA f6942bf667009d103f982608b5d5de171a102b5e19392f0005b07429db4dca62.
+51 independent host gates passed. Real pinned HIP7.14 build5.830s:
+ELF9d73b81eff0093e0e149bb5559f26ba793e591b0bc295347e18c0637b00d6ab6.
+Actual public hipblasSetWorkspace symbol links from libhipblas.so.3.5;
+no backend handle reinterpretation and no global shim/runtime changes.
+
+Hardware run154445/PID169256, oneGPU2,8SGEMM64^3/15checkedpublicstatuses/
+16drained paired memory samples, guards and exact integer outputs all PASS.
+Handle creation changed HIP free by-32MiB; first automatic warmup-16MiB,
+repeated warmup0. Binding already-allocated external32MiB increased HIP free
+by+33,554,432B. Subsequent GEMM/rebind/unbind/destroy samples stayed stable.
+Process1.269s. Observed binding delta is real, but tiny SGEMM does not prove
+workspace requirements/lifetimes or exact outputs for every production PP
+shape. Do not multiply this into a qualified four-owner/model improvement.
+
+Job0/lease0; I10 restored actual7a1b/authsmoke. Receipt40495B/54files
+SHAf68a79be24366a85c676680d83690e97b3f0a6c6312d97327a18e2b4f59f90a0.
+Build receipt476b040fa26523e62b43c27df8b007ca80560d711ad0200ec01c9661aa2d8ba4;
+root raw/schema/library/hash replay analysis
+e79b3ca8d2aaede7689153c142a7e6e39864126d938be206fc3bc38174c8b7c7.
+
+### Two concrete explanations under test
+
+HTTP prefix forensic: old F/tokenizer turn4 has3955 generated tokens, but next
+request reads4059 and reuses only10364. Actual SSE reasoning ends inside Python
+string at literal </think>; content continues the string. Actual OutputParser
+host replay reproduces that channel split. Native special-vs-plain token identity
+and exact first mismatch are still to be measured, not inferred from text alone.
+
+Frozen http-prefix-forensics-i10-full-v1 manifest
+8ed45b9bddd44779969863146f56fa3695d58e615974c4ee20b90d598ceb3a39,
+source79147B SHA6093a5b5d32ff1b026fa20ba6bfb3a04840c56057ac2ee6e935a756bb34e8502.
+11 host observer gates preserve actual canonical pump/EOF/fatal/send/encode/DONE;
+an initial Queue proxy field collision was fixed before freeze. ActivePID171569:
+one F arm, old5fixed HTTP requests, no tools executed, no speed/quality claim.
+Trace observes raw stdin (GEN bypasses _send), stdout token IDs and prompt encode;
+generate, sampling and numerical kernels remain unchanged. Same I10 restore.
+
+Physical placement discriminator: owner1 layers13..24 currently ordered by
+layer ID, so4096-row PP tail hides L22e252..511 + allL23/24, each visited twice.
+Order[16..24,13..15] instead hides L13e312..511 + allL14/15, each visited once.
+At end6144, actual stage_slots4096=96/main2,070,688,768B is reproduced; old
+masked2,952,089,600B vs new2,953,420,800B, refill nearly unchanged.
+The mask-by-logical-visits upper bound5,904,179,200→2,953,420,800B is not actual
+routed bytes or speed. Current serial LOOP PP has no CPU pool; these missing
+weights STREAM to GPU, so no CPU-compute speedup is claimed. Pointer-table MMQ
+uses expert→slot mapping, not fixed global layer order. Protecting L24 also
+preserves direct IQ3_XXS/Q5 path; L15 IQ4_XS lacks that direct path.
+Independent isolated v6 opt-in prototype/host proof is being prepared; no GPU
+integration or quality result yet. KV/workspace/layout effects stay separate.
