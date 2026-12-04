@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Original fullcache v8 прошёл26/26 requests/10oracles до256K; owner1 physicalfree51,838,976B. V9 pinned backing11.05GB прошёл exact-state gate и чистый44-request P0/P1/P1/P0 ABBA: append32 TTFT918.605→850.614ms (−7.40%), remount1101.362→1033.950ms (−6.12%), 9.422GB refill926.151→442.705ms; nativeTG практически прежний. All44 outputs/MTP/cache exact; это ещё не AgentOps/production admission. Lease213727 завершён0/restore I11/auth/actual cde8. Сейчас diagnostic append32 profile215722/PID407652, тот же v9 ELF, trace attach перед prime6112, затем анализ полного live32; first packaging mismatch исправлен до lease без изменения frozen input. NativeDense owner1 component показал58–62MiB allocator saving, actual engine arena default-off готовится general. Других ≥50MiB source-supported packing candidates не найдено. Профиль/lease проверять до следующего GPU/build; parallel стендовых запусков нет.
+**Активная работа:** Этап II. V9 pinned backing прошёл exact-state и44-request ABBA: append32 TTFT918.605→850.614ms, remount1101.362→1033.950ms, nativeTG unchanged. Полный профиль append32 теперь corroborated: traced895.714ms, BLAS395.443ms, из него genericBF16 BSS298.083ms; dequant19.518ms, refill≈50ms. Четыре first-shape hipModuleLoadData75.928ms, повторяемость этого налога не доказана. Это новый приоритет исследования вместо мелкого dispatch/dequant. V10 v9+NativeDense arena построен: ELF2d9dbbef..., kernelbf34 прежний. Сейчас fixed-fullcache N0/N1 state/STOP/cache gate221247/PID416582; no timing claim. Arena component ранее дал58–62MiBowner1, engine delta ещё измеряется. Один general готовит cheap actual-weight existing BF16 N4 PP component, без изменения runtime gate. Последний completed profile215722 восстановил I11/cde8/health/auth. Перед следующими GPU/build сначала проверить активный lease.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -2932,3 +2932,88 @@ Root receipt A/persistent-allocation-audit-i11-v1-root-replay.json.
 Следующий runtime memory discriminator — NativeDense arena с прежним
 conservative admission estimator, отдельным late-free PLE и unchanged
 fixed fullcache mapping; после него повторная physical/long qualification.
+
+
+## Stage II — complete append32 profile после pinned refill
+
+fullcache-pinned-short-profile-i11-v1 /run215722:
+job0/lease0,11/11 outputs/MTP/cache exact с cleanP1, nativeQUIT0,
+точечное восстановление ownership собственного rocprof attach file;
+I11 actualcde8/healthy/auth/401 восстановлен.
+
+Attach40s начат до prime6112. Warm prime имеет823 unmatched launch APIs,
+поэтому его PP не объявляется полностью покрытым. Для следующего cache-live32
+GEN→DONE двусторонние API/kernel correlations полны:0 unmatched launches,
+0 kernels withoutAPI,0 starts beforecorrelatedAPI, все4owner покрываютPP/TG.
+SDK timestamps соответствуют CLOCK_MONOTONIC по causal end fence;
+перенос через MONOTONIC_RAW ошибочно сдвинул бы последнийAPI на754.602ms
+за DONE. Внешнего dropped-record counterCSV нет, universalzero-loss не заявлен.
+
+Traced append32 TTFT895.713566ms против cleanmean850.614307ms (+5.302%observer).
+Traced PP891.7ms против846.55 (+5.333%); TG324.5ms против297.25 (+9.167%).
+Profiler timings — attribution, не clean performance result.
+
+GEN→firstT895.714ms:
+
+- kernel union699.970ms, compute union699.432ms;
+- any GPU engine, включая DMA,788.801ms;
+- всеGPU idle106.912ms;
+- kernel work одновременно выполнялся только на одном owner;
+  copy overlap существует отдельно, это не CU/occupancy counter;
+- BLAS1715 launches395.443ms,44.15% interval;
+- один genericBF16 BSS/MT128x32x16/GSU3 kernel513 launches298.083ms;
+- directUDMMQ728 launches172.707ms и остальныеMMQ40.604ms;
+- dequant401 launches19.518ms,2.18%;
+- LoRAproject8.902ms и finish4.745ms — здесь не главный bottleneck.
+
+hipStreamSynchronize суммарно650.455ms перекрывается с GPU work;
+только3.283ms этого ожидания совпадают с all-GPU-idle.
+Нельзя назвать все650ms чистым coordination overhead.
+4hipModuleLoadData занимают75.928ms и целиком лежат в all-GPU-idle.
+Они предшествуют firstF16/HSS shape на каждомowner. Source-selected Prefill
+и его Gemm handle живут через serve loop; bind/rebind/park их не пересоздаёт.
+First-shape lazy load — гипотеза; repeatedperGENcost не доказан.
+
+После последнегоPP доfirstT53.367ms:
+DMAunion50.016ms, source-refill1,254,348,800B50.404ms.
+Это уже небольшая часть текущего append32.
+TG firstT→lastT323.368ms, kernelunion306.464ms,
+all-GPU-idle16.904ms. Хостовые callbacks не объясняют основную цену
+этого короткого decode и не оправдывают blindzero-doorbellrewrite.
+
+Архив4,523,893B/68files
+19b81e3cbd55818eb0691b3a38da3ca0eec7c6a15fd0f80c4e7138653876b950.
+Root protocol verifier verify_fullcache_pinned_short_profile_i11_v1.py;
+root protocol receipt5483f9a05d93d9a8ea1459f9c558b7cbeefdd518a1a0ce88764bc3c4ded0428b.
+Interval analysis4fe739c18a2c048a69f9f22b00467d15742db7436574b5b19f93163174d367b0
+в A/fullcache-pinned-short-profile-i11-analysis.
+Reader был расширен с async-only runtime-copy correlations на наблюдаемый
+blockinghipMemcpy; первоначальный rejected analysis log сохранён.
+Raw traces не менялись. Scoped collector допускает64MB только для конкретного
+38MB kernelCSV этогоrun; остальные файлы сохраняют30MBlimit.
+
+### Следующий memory gate
+
+Root самостоятельно перепроверил NativeDense source/ownership/failure paths,
+повторил actualcpp mockedGPU49cases/1005assertions plain+ASan/UBSan и
+два risk-specific mutants. Full18-file patch реконструирован изI11:
+15v9overlayфайлов unchanged,3NativeDense additions.
+Frozen input1,142,685B SHA
+85c99342dba9847b95b4e1ade7e6f6a8bdf6c032f027febb6062ed9a2b6e2016;
+source373784cb882316eba9ab002fc491d8ec7a6cae8371e5993104a53d42aa31240b.
+CPU-onlybuild106.830s, actualELF
+2d9dbbef4726847cc4dbf03176eadb32447df9039ba7db918af110fc701c8885,
+kernelbf34 bit-identical I11.
+R/ud-fullcache-native-dense-arena-i11-v10-source;
+P/ud-fullcache-native-dense-arena-i11-v10-build.
+
+fullcache-native-dense-arena-i11-state-v1 currently running:
+sameELF N0/N1, pinned1/order1/workspace1/shared1/refill2/aux1,
+samefixed24576experts/split13,25,37/KV20480, unchangedreserves.
+8originalPP4/STOP/cache/remountrequests perarm и original committed-state gate.
+Input118552B SHA e7baa5ddc2c8c2d38c346bdb8b06faee81fb7da3d2df5729404dbefddcd4e450,
+manifest0d94fbd092381a960c65f90e70fb845f35df7dfba5fa526b85a6d6580ea2c90c.
+Не путать requestedarena bytes с physicalsavings и не переносить
+fixed-fullcache exactness автоматически на ordinarypartialplacement.
+Следующий arithmetic discriminator — existing BF16 N4 PP kernel на
+короткихT с originalHCweights; сначалаcomponent, runtimegate ещё не меняется.
