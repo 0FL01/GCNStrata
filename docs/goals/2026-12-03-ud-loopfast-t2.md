@@ -1896,3 +1896,67 @@ No full-context, AgentOps, sustained fit or production-admission claim yet.
 Legacy reserve admission is still bypassed: the audit describes an explicit
 specialized future-allocation policy, not relabeling policy_admission0 as1.
 Support fullcache-admission-review.md SHA5092aabfe328a63621cbede81ed95950a5d6a8e7adaa25ac0e2de2f11cefb4c3.
+
+Completed bounded clean screen fullcache-clean-i10-screen-v1/PID101520/run135236, same boot; job0/lease0, I10 restored and authenticated.
+Three arms O/M/F each11 requests, HASH0. O is actual I10 production ELF and
+geometry; M is v4 off with split13,25,37/KV20480/ordinary partial admission;
+F is that v4 with full-phase/refill2. This first screen is not order-repeated;
+only promising candidates justify reversed performance/AgentOps/long-context gates.
+Frozen input archive86399B SHA fdd5fedf3cb54355128157690f3c36c9c07f68a437e894be044c08ebdba73426,
+manifest af3562f3c0f24ecade02b1137cea4d526786f5e1d4a6e4894b78a608db6722ba.
+Raw protocol records GEN/READY/RESUME/REUSED/T/DONE/QUIT with monotonic times;
+host validator passed prior-I10 replay plus12 rejection mutations.
+Potential refill serialization root cause: std::async inherits main CPU0.
+Existing StageThreads helper explicitly widens affinity for other copy jobs,
+but this v4 refill does not. Per-thread hardware affinity was not sampled in
+v4; test unchanged blocking copies with explicit auxiliary CPU affinity first.
+
+### Clean original-full-cache screen and refill-affinity discriminator
+
+O/M/F11 requests each passed raw protocol gates (33 total), HASH0. Control O
+is actual I10; M is v4 ordinary partial cache with matched split13,25,37/KV20480;
+F is v4 full-phase2/refill2. This is one order, not ABBA. All C04 candidates
+still pass41/43 frozen semantic checks (empty/whitespace failures), so no
+correct-task speed gain follows from their shorter output or wall time.
+C04 native TG: O493tokens/10699.5ms=46.077t/s; M459/9525.1=48.188;
+F479/9266.9=51.689. Different numerical expert paths and output trajectories
+prevent an exact optimization claim. The16-token I06 output was identical:
+live32 wall O1537.045/M1442.085/F1469.337ms; TTFT1138.465/1074.086/1168.456.
+Equal requested append size does not make unrelated cache histories comparable.
+Cold I06 wall O17318.319/M17143.342/F20532.070ms: refill dominates the full-cache
+regression. Remaining PP overhead after refill is not causally attributed.
+
+Full arm12 quiescent fdinfo boundaries: requested=resident=total, evicted0;
+physical free minima[900644864,38440960,1131945984,1023991808]B. Full native
+route witnesses have zero misses, including startup/postcapture/final original
+payload audit. During PP, borrowed expert tails are absent by design. No
+256K, sustained TG, real AgentOps or production-admission qualification yet.
+Archive238656B/72files SHA
+b3a7aaccc2dd87bad99a4f94c6f56b435738c2229590ccbb6c641e5caf74746d.
+Root replay analysis b5feba99de85d65a30a25ea5a86da2c7045c0070d661eb87152dc4c46889e3db;
+frozen C04 checker bdb479e96dd3486956bac16ecc649692f438fd15791ee31601926b8460952cb1.
+
+The next cheap micro isolated inherited host CPU affinity, before changing
+DMA API or batching. Four independent owner jobs use unchanged blocking
+copies and synthetic data with the exact9,420,544,000B/4094-blob refill shape.
+One warmup and two timed iterations per fresh process, order inherited/aux/
+aux/inherited. Main is pinned CPU0 after HIP init; aux owners use16/17/18/19.
+Means3297.596ms vs1158.073ms (-64.881%,2.847x). This is a synthetic copy
+component, not model speed, measured PCIe bandwidth or complete historical
+byte retention: every byte of the final128MiB/card ring and canaries passed;
+earlier overwritten transfers are not retained. All process exits and raw
+validators pass. All46 receipt files independently hashed and replayed.
+Archive42456B SHA6b31b4991c7c0991a49138b902d18d68f236a808f04bbb81400f85676485e7cc.
+Micro ELF d19d744965a3e535129ea05a8860d8dbc4e25da98a09e2f086456f90fbee1aed.
+Actual compiler isHIP7.14.60850/AMDclang23.0.0git in the pinned build image;
+HIP6.4 documentation was API background, not the installed version.
+
+v5 isolates serving placement with default-off STRATA_UD_FULLCACHE_REFILL_AUX.
+It uses public place_off_host()/pin_current_thread() and the configured aux
+plan, with exact actual-mask checks before each owner's source/copy work.
+No hardcoded lab CPU IDs, new copy streams or changes to bytes/graphs/maps/
+fences/private source lifetime. Parent plan and all-owner joins fail closed.
+Source manifest36266cfcf7609ccabe3db37f29925612f4a5e897620fd1c8ffc7e4c6ae307d1a;
+full patch9789a17d9461941e6ec4c0c0b6ca0c45cfd41e5a4c21f8676838c43f6756982f.
+Host review, serving state/performance and AgentOps qualification follow;
+v5 is not built or promoted at this point. Production remains I10.
