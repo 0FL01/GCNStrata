@@ -19,6 +19,13 @@ struct Mixer {
     const float *gamma, *kappa;
 };
 
+// Owner-local stack; the caller owns scratch and schedules preparation on every graph replay.
+struct MixerStack { Mixer layer[16]{}; int count=0; };
+hipError_t mixer_stack_project(const MixerStack&, const float* prev, float* normalized,
+                              float* low, int rows, hipStream_t, bool decode_ahead=false);
+hipError_t mixer_stack_apply(const Mixer&, const float* x, const float* low, float* out,
+                            int rows, hipStream_t);
+
 struct Lora {
     const float *a, *b;   ///< [rank, in] and [rank, out]; scale and conditioning folded into B
     int in, out;

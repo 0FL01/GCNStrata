@@ -1208,6 +1208,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return false;
     };
     if (loop_message_ && !loop_ok(loop_rows_->import_message(loop_message_,T),"message")) return false;
+    // Only the two repeated native visits opt in. Recompute from this replay's
+    // message after import, on the owner stream; children/prefill never consume this scratch.
+    const bool stacked_mixers = loop_steps_ && !batch_rec_ && G == 1 &&
+        loop_rows_->decode_mixer_stack_for(loop_steps_,loop_count_,T);
+    if (stacked_mixers &&
+        !loop_ok(loop_rows_->prepare_decode_mixer_stack(loop_steps_,loop_count_,T),"mixer stack")) return false;
 #endif
 
     // per-layer state indices (GDN and QSA layers are numbered separately)
@@ -1243,7 +1249,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (loop && (loop->save_anchor_before || loop->mixer_before)) {
             if (pending) gr_write_multi(Rt(tb),bo_+tb*N,inj2_+tb*HC,gs,Rt(tb),n,cs);
             pending=false;
-            if (!loop_ok(loop_rows_->before(*loop,Rt(tb),n),"pre-layer adapter")) return false;
+            if (!loop_ok(loop_rows_->before(*loop,Rt(tb),n,0,stacked_mixers),"pre-layer adapter")) return false;
         }
         auto lora=[&](LoopTarget target,const float* x,int x_stride,float* y,int y_stride) {
             return !loop || !loop->lora || loop_ok(loop_rows_->add(*loop,target,x,x_stride,y,y_stride,n),"LoRA");

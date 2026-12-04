@@ -294,3 +294,50 @@ reports rule out HTTP response caching. Cold first request was unchanged.
 Both parser-hold tasks passed with the same7 turns/tools and final source:
 144.722773→144.413014s, essentially unchanged. This is a paired
 noninterference gate, not an AgentOps speedup or broad quality claim.
+
+## Decode mixer stack for the fixed T2 split
+
+`STRATA_LOOP_DECODE_MIXER_STACK=1` groups independent normalization and A
+projections from the fixed previous-pass message for the repeated core visits.
+It requires native W2, PROJECT4, split10/23/36 and the qualified64-step T2
+itinerary. Each graph replay imports its message and recomputes the stack;
+there is no host validity cache. Original FP32 FMA/reduction order, per-layer
+B finish, workspace, pass state and low-rank weights remain unchanged.
+W1 uses the same dedicated buffers; prefill and speculative children retain
+their existing paths. Unsupported geometry fails closed when the flag is on.
+The flag defaults off.
+
+Two late allocations request580608+746496=1327104 bytes, after cache admission,
+Prefill/MTP/trial/child allocation and before eligible native graph capture.
+Cache slots and reserves are unchanged. Global free-memory deltas may be zero
+under HIP allocation granularity; this does not make the buffers free.
+
+The real-slider component probe on owners1/2 passed strict outputs, canaries,
+in-place operation and changed-input graph replay. W2 graph norm+A+finish fell
+383.920→256.115us and493.265→326.335us. These are component timings, not a
+model speed claim. The unchanged checkpoint was then tested with one perf ELF
+and C0/M1/M1/C0, retaining equal-prefix reuse in both arms.
+
+All40 native output/protocol/MTP records matched the frozen I5 signatures.
+For the same493-token C04 response, TG mean10702.8→10590.3ms (−1.0511%),
+46.0627→46.5520tok/s; both orders improved. Verify-window mean39.1850→
+38.7700ms. Request wall13565.053→13463.964ms (−0.7452%). Prefill and
+ordinary cached append did not improve materially. C04 still fails the same
+two one-shot requirements and is not a tests-pass benchmark.
+
+Separate H0/H1/M2 diagnostics matched60 committed owner fingerprints and15
+tails, including every PLE field without exceptions. STOP/reset, full remount,
+actual W1 and W2 were covered; diagnostic timings are excluded.
+The three real checkout/patch/tests tasks passed in both arms with identical
+application trajectories and final sources, zero tool-argument errors:
+parser-hold143.543534→142.967947s, tokenizer-spans150.087800→147.756587s,
+runconfig-atomic149.680806→148.413062s. Total443.312140→439.137595s
+(−0.9417%) is one paired AgentOps observation, not a general speed claim.
+
+~~~sh
+python3 bench/ud_loopfast/analyze_mixer_stack.py --model-run MODEL_RUN --state-run STATE_RUN --agentops-run AGENTOPS_RUN
+~~~
+
+The analyzer pins frozen native outputs, unchanged admission, actual capture,
+strict committed state and application correctness before summarizing timings.
+Raw receipts, actual deployment and subsequent baselines remain in the goal.

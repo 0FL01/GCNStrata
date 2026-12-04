@@ -7401,6 +7401,17 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr,"Loop front credit needs static native W2 PP4 with an adapter-free first owner\n"); return 2;
             }
             const bool native_ab=std::getenv("STRATA_LOOP_VERIFY_AB")!=nullptr;
+            const char* mixer_stack_env=std::getenv("STRATA_LOOP_DECODE_MIXER_STACK");
+            const bool mixer_stack_on=mixer_stack_env && std::strcmp(mixer_stack_env,"1")==0;
+            if ((mixer_stack_env && std::strcmp(mixer_stack_env,"0")!=0 && !mixer_stack_on) ||
+                (mixer_stack_on && (!native_default || native_ab || rows_cap!=2 ||
+                 loop_plan.n_owners!=4 || loop_plan.n_visits!=6 || loop_plan.n_steps!=64 ||
+                 loop_plan.owners[1].lo!=10 || loop_plan.owners[1].hi!=23 ||
+                 loop_plan.owners[2].lo!=23 || loop_plan.owners[2].hi!=36 ||
+                 loop_plan.visits[3].owner!=1 || loop_plan.visits[4].owner!=2))) {
+                std::fprintf(stderr,"Loop decode mixer stack needs native W2, split10/23/36 and fixed T2 visits\n");
+                return 2;
+            }
             const char* view_env=std::getenv("STRATA_LOOP_CPU_ROLE_VIEW");
             const bool view_default=view_env && std::strcmp(view_env,"1")==0;
             const bool view_source=loop_drive && loop_drive->d.src==&src && o.mmap_experts && !o.resident_cpu_experts &&
@@ -7526,6 +7537,19 @@ int main(int argc, char** argv) {
                         c->set_stream(st->stream); c->set_loop_visit(first,v.end-v.begin,native_rows[owner],nullptr);
                         if (!c->init(st->wt,g,ses(owner),h,nullptr,2,err) || !c->pipeline_shapes_supported() || !c->capture_all(err)) {
                             std::fprintf(stderr,"Loop core credit: %s\n",err.c_str()); return 1;
+                        }
+                    }
+                }
+                if (mixer_stack_on) {
+                    // Admission/cache placement, Prefills, MTP/trial buffers and every native/child
+                    // verifier already exist. Allocate only 1,327,104 requested bytes across owners1/2,
+                    // before capturing the eligible native graphs. No reserve or cache resize.
+                    for (int vi : {3,4}) {
+                        const auto& v=loop_plan.visits[vi];
+                        const strata::core::OnDevice on(dev(v.owner));
+                        if (!native_rows[v.owner].enable_decode_mixer_stack(
+                                &loop_plan.steps[v.begin],v.end-v.begin,err)) {
+                            std::fprintf(stderr,"Loop decode mixer stack: %s\n",err.c_str()); return 1;
                         }
                     }
                 }

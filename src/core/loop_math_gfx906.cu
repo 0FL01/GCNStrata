@@ -42,6 +42,49 @@ __global__ void norm(const float* x, const float* weight, float* out, float* rms
     for (int i = threadIdx.x; i < kHidden; i += kThreads) out[off+i] = x[off+i]*inv*w[i];
 }
 
+// Same block, FMA chain, wave tree and two rounded multiplies as norm().
+// Only the grid's second dimension selects another independent mixer's weights.
+__global__ void norm_mixers(const float* x, MixerStack stack, float* out, int rows) {
+    const int group=blockIdx.x, layer=blockIdx.y;
+    const size_t off=size_t(group)*kHidden;
+    float sum=0.0f;
+    for (int i=threadIdx.x;i<kHidden;i+=kThreads) sum=fmaf(x[off+i],x[off+i],sum);
+    sum=block_sum(sum);
+    __shared__ float inv;
+    if (threadIdx.x==0) inv=rsqrtf(sum/kHidden+1e-6f);
+    __syncthreads();
+    const float* w=stack.layer[layer].norm+(group%kHC)*kHidden;
+    float* y=out+size_t(layer)*rows*kWidth;
+    for (int i=threadIdx.x;i<kHidden;i+=kThreads) y[off+i]=x[off+i]*inv*w[i];
+}
+
+template <bool Ahead>
+__global__ void project_mixers(const float* normalized, MixerStack stack, float* low, int rows) {
+    constexpr int in=kWidth, rank=kWorkspaceRank;
+    const int rid=blockIdx.x*(kThreads/kWave)+threadIdx.x/kWave;
+    if (rid>=rows*rank) return;
+    const int layer=blockIdx.y, tok=rid/rank, lane=threadIdx.x%kWave;
+    const float* xv=normalized+(size_t(layer)*rows+tok)*in;
+    const float* av=stack.layer[layer].a+size_t(rid%rank)*in;
+    float s=0.0f;
+    int j=lane;
+    if constexpr (Ahead) {
+        for (;j+3*kWave<in;j+=4*kWave) {
+            float xx[4],aa[4];
+            #pragma unroll
+            for (int u=0;u<4;++u) { const int i=j+u*kWave; xx[u]=xv[i]; aa[u]=av[i]; }
+            #pragma unroll
+            for (int u=0;u<4;++u) s=fmaf(xx[u],aa[u],s);
+        }
+    }
+    for (;j<in;j+=kWave) s=fmaf(xv[j],av[j],s);
+    s=wave_sum(s);
+    // Match project<false>()'s final +0.0f, including signed-zero behavior.
+    s+=0.0f;
+    if (lane==0) low[size_t(layer)*rows*rank+rid]=s;
+}
+
+
 // Every wave covers a projection row.  This avoids a workgroup barrier per rank/output pair.
 template <bool TwoInputs, bool Ahead>
 __global__ void project(const float* x, int x_stride, const float* x1, const float* a,
@@ -195,6 +238,30 @@ hipError_t mixer(const Mixer& w, const float* x, const float* prev, float* out,
     }
     return hipPeekAtLastError();
 }
+
+hipError_t mixer_stack_project(const MixerStack& stack, const float* prev, float* normalized, float* low,
+                              int rows, hipStream_t stream, bool decode_ahead) {
+    if ((stack.count!=7 && stack.count!=9) || (rows!=1 && rows!=2) || !prev || !normalized || !low)
+        return hipErrorInvalidValue;
+    for (int i=0;i<stack.count;++i)
+        if (!stack.layer[i].norm || !stack.layer[i].a || !stack.layer[i].b ||
+            !stack.layer[i].gamma || !stack.layer[i].kappa) return hipErrorInvalidValue;
+    norm_mixers<<<dim3(rows*kHC,stack.count),kThreads,0,stream>>>(prev,stack,normalized,rows);
+    const dim3 groups(grid(rows*kWorkspaceRank,kThreads/kWave),stack.count);
+    if (decode_ahead && rows<=2)
+        project_mixers<true><<<groups,kThreads,0,stream>>>(normalized,stack,low,rows);
+    else project_mixers<false><<<groups,kThreads,0,stream>>>(normalized,stack,low,rows);
+    return hipPeekAtLastError();
+}
+
+hipError_t mixer_stack_apply(const Mixer& w, const float* x, const float* low, float* out,
+                            int rows, hipStream_t stream) {
+    if ((rows!=1 && rows!=2) || !x || !low || !out || !w.b || !w.gamma || !w.kappa) return hipErrorInvalidValue;
+    finish<Epilogue::Mixer,kWorkspaceRank,false><<<grid(rows*kWidth),kThreads,0,stream>>>(
+        x,nullptr,nullptr,w.gamma,w.kappa,low,w.b,out,kWidth,kWidth,rows);
+    return hipPeekAtLastError();
+}
+
 
 hipError_t lora_add(const Lora& w, const float* x, int x_stride, float* y, int y_stride, float* low,
                     int rows, hipStream_t stream, hipblasHandle_t h, bool decode_ahead) {

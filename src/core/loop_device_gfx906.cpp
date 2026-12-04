@@ -3,6 +3,7 @@
 #include "strata/core/session.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace strata::core {
 
@@ -185,6 +186,7 @@ LoopRows::~LoopRows() {
     int last = -1;
     if (hipGetDevice(&last) == hipSuccess && hipSetDevice(dev_) == hipSuccess) {
         if (blas_) (void)hipblasDestroy(blas_);
+        if (mixer_base_) (void)hipFree(mixer_base_);
         if (base_) (void)hipFree(base_);
         if (last != dev_) (void)hipSetDevice(last);
     }
@@ -226,12 +228,72 @@ bool LoopRows::init(const LoopDeviceWeights& w, const LoopOwner& o, int rows, hi
     return true;
 }
 
+bool LoopRows::enable_decode_mixer_stack(const LoopStep* steps, int count, std::string& err) {
+    if (!w_ || !prev_ || !base_ || dev_ < 0 || rows_ != 2 || !decode_project4_ ||
+        mixer_base_ || !steps ||
+        !((count == 7 && steps[0].owner == 1 && steps[0].layer == 16) ||
+          (count == 13 && steps[0].owner == 2 && steps[0].layer == 23))) {
+        err = "decode mixer stack: requires native W2 PROJECT4 and the fixed 7/9-mixer visits";
+        return false;
+    }
+    const int first = steps[0].layer, mixes = first == 16 ? 7 : 9;
+    lk::MixerStack stack{};
+    stack.count = mixes;
+    for (int i = 0; i < count; ++i) {
+        const auto& step = steps[i];
+        const bool adapted = i < mixes;
+        if (step.layer != first+i || step.owner != steps[0].owner || step.pass != int(adapted) ||
+            step.mixer_before != adapted || step.workspace_before != (first+i == LoopPlan::kStart) ||
+            step.save_anchor_before || step.save_message_after) {
+            err = "decode mixer stack: unsupported itinerary"; return false;
+        }
+        if (adapted) {
+            const auto* w = w_->mixer(step.layer);
+            if (!w || !w->norm || !w->a || !w->b || !w->gamma || !w->kappa) {
+                err = "decode mixer stack: missing original FP32 mixer"; return false;
+            }
+            stack.layer[i] = *w;
+        }
+    }
+    // Dedicated buffers cannot alias workspace/LoRA scratch. Native rows alone opt in.
+    const size_t wide = size_t(mixes)*2*lk::kWidth;
+    const size_t bytes = (wide + size_t(mixes)*2*lk::kWorkspaceRank)*sizeof(float);
+    const OnDevice on(dev_);
+    int actual = -1;
+    size_t before = 0, after = 0, total = 0;
+    if (hipGetDevice(&actual) != hipSuccess || actual != dev_ ||
+        hipMemGetInfo(&before,&total) != hipSuccess || before < bytes) {
+        err = "decode mixer stack: late free-memory sample/admission failed"; return false;
+    }
+    float* p = nullptr;
+    auto rc = hipMalloc(reinterpret_cast<void**>(&p),bytes);
+    if (rc == hipSuccess) rc = hipMemGetInfo(&after,&total);
+    if (rc != hipSuccess) {
+        if (p) (void)hipFree(p);
+        err = std::string("decode mixer stack: late allocation: ") + hipGetErrorString(rc);
+        return false;
+    }
+    mixer_base_ = p; mixer_low_ = p+wide; mixer_stack_ = stack;
+    mixer_steps_ = steps; mixer_visit_count_ = count;
+    std::fprintf(stderr,"LOOP_DECODE_MIXER_STACK owner=%d device=%d first=%d mixers=%d rows=2 requested_bytes=%llu "
+                        "free_before=%llu free_after=%llu charged_delta=%lld cache_policy=unchanged reserve_policy=unchanged\n",
+                 steps[0].owner,dev_,first,mixes,(unsigned long long)bytes,
+                 (unsigned long long)before,(unsigned long long)after,(long long)before-(long long)after);
+    err.clear();
+    return true;
+}
+
+hipError_t LoopRows::prepare_decode_mixer_stack(const LoopStep* steps, int count, int rows) {
+    if (!decode_mixer_stack_for(steps,count,rows)) return hipErrorInvalidValue;
+    return lk::mixer_stack_project(mixer_stack_,prev_,mixer_base_,mixer_low_,rows,stream_,true);
+}
+
 hipError_t LoopRows::import_message(const float* host, int rows) {
     if (!prev_ || !host || rows < 1 || rows > rows_) return hipErrorInvalidValue;
     return hipMemcpyAsync(prev_,host,size_t(rows)*lk::kWidth*sizeof(float),hipMemcpyHostToDevice,stream_);
 }
 
-hipError_t LoopRows::before(const LoopStep& step, float* r, int rows, int anchor_slot) {
+hipError_t LoopRows::before(const LoopStep& step, float* r, int rows, int anchor_slot, bool stacked) {
     constexpr size_t width = lk::kWidth;
     if (!w_ || rows < 1 || rows > rows_) return hipErrorInvalidValue;
     if ((step.save_anchor_before || step.workspace_before) &&
@@ -243,6 +305,9 @@ hipError_t LoopRows::before(const LoopStep& step, float* r, int rows, int anchor
     const auto* entry = step.workspace_before ? w_->workspace() : nullptr;
     const auto* mix = w_->mixer(step.layer);
     if (!mix || (step.workspace_before && !entry)) return hipErrorInvalidValue;
+    if (stacked && (!mixer_base_ || rows > 2 || step.pass != 1 ||
+        step.layer < mixer_steps_[0].layer || step.layer >= mixer_steps_[0].layer+mixer_stack_.count))
+        return hipErrorInvalidValue;
     for (int base = 0; base < rows; base += tile_) {
         const int n = std::min(rows-base,tile_);
         const auto h = n >= 128 ? blas_ : nullptr;
@@ -251,7 +316,10 @@ hipError_t LoopRows::before(const LoopStep& step, float* r, int rows, int anchor
             const auto e = lk::workspace(*entry,anchor+off,prev_+off,r+off,scratch_,n,stream_,h,decode_project4_);
             if (e != hipSuccess) return e;
         }
-        const auto e = lk::mixer(*mix,r+off,prev_+off,r+off,scratch_,n,stream_,h,decode_project4_);
+        const auto e = stacked
+            ? lk::mixer_stack_apply(*mix,r+off,
+                  mixer_low_+size_t(step.layer-mixer_steps_[0].layer)*rows*lk::kWorkspaceRank,r+off,n,stream_)
+            : lk::mixer(*mix,r+off,prev_+off,r+off,scratch_,n,stream_,h,decode_project4_);
         if (e != hipSuccess) return e;
     }
     return hipSuccess;

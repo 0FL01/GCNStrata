@@ -76,7 +76,15 @@ class LoopRows {
               int anchor_slots = 1);
     void set_decode_project4(bool on) { decode_project4_ = on; }
     hipError_t import_message(const float* pinned_host, int rows);
-    hipError_t before(const LoopStep&, float* residual, int rows, int anchor_slot = 0);
+    /// Late, decode-only allocation; call after admission and before native graph capture.
+    bool enable_decode_mixer_stack(const LoopStep* steps, int count, std::string&);
+    bool decode_mixer_stack_for(const LoopStep* steps, int count, int rows) const {
+        return mixer_base_ && steps == mixer_steps_ && count == mixer_visit_count_ &&
+               rows >= 1 && rows <= 2 && rows <= rows_;
+    }
+    /// Captured device work, never a host-side validity cache.
+    hipError_t prepare_decode_mixer_stack(const LoopStep* steps, int count, int rows);
+    hipError_t before(const LoopStep&, float* residual, int rows, int anchor_slot = 0, bool stacked = false);
     hipError_t after(const LoopStep&, const float* residual, int rows);
     hipError_t add(const LoopStep&, LoopTarget, const float*, int, float*, int, int rows);
     hipError_t add_f16(const LoopStep&, LoopTarget, const uint16_t*, int, float*, int, int rows);
@@ -89,6 +97,10 @@ class LoopRows {
     hipblasHandle_t blas_ = nullptr;
     float *base_ = nullptr, *anchor_ = nullptr, *prev_ = nullptr;
     kernels::loop_gfx906::Scratch scratch_{};
+    kernels::loop_gfx906::MixerStack mixer_stack_{};
+    const LoopStep* mixer_steps_ = nullptr; // immutable itinerary identity, not per-request validity
+    int mixer_visit_count_ = 0;
+    float *mixer_base_ = nullptr, *mixer_low_ = nullptr;
 };
 
 } // namespace strata::core
