@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Production baseline I12/Slider остаётся квалифицированным. HyperLoop strict854/863 loader прошёл actual native-v2: Slider/synth/rlvr2/s1b2k,64 requests,240 owner+60tail records; root raw replay PASS, Slider exact I12 lineage. I12 восстановлен после native cycle. Запущен отдельный AgentOps screen четырёх checkpoints на одной normal ELF683129d1:3 real checkout/patch/tests задачи на arm, PID556568 bootcff06aea, без observers. Новый checkpoint, AgentOps gain и long-context quality ещё не квалифицированы; loader не в main runtime/проде. Medium1024 и joinedHC output-on followups сохраняются как unqualified hypotheses. Все leases restoreI12, runtime0f181006/ELFab6460d9.
+**Активная работа:** Этап II. I12/Slider остаётся production baseline. HyperLoop screen завершён: все 12/12 реальных задач прошли, но synth +11.85%, rlvr2 +17.15%, s1b2k +13.20% по сумме tests-pass относительно свежего Slider 337.805904s. Root raw replay PASS; Slider exact прежнему I12 по trajectories/source/usage/cache/MTP. Новый checkpoint не выбран, natural/long donor followups припаркованы. После подтверждённого восстановления I12 запущен отдельный medium1024 AgentOps O/T на Slider, PID572838 bootcff06aea, sameELF a4b93bbd, N4/Q5ON. Все leases restore I12 runtime0f181006/ELFab6460d9; medium и joinedHC ещё не продвинуты.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3667,3 +3667,112 @@ MD56cb6f7d34c9d4b89ed817c6aa14c8794,
 SHA11601077f2f1dfacdaaf2dd65daa7b889cba4f77f5ddb2966cffd79d09e5206f.
 1014 entries/22770648B uncompressed проверены; старые holdout/report доступны
 для reuse. Это чтение прежнего архива, не подтверждение загрузки нового ZIP.
+
+
+## HyperLoop: настоящее AgentOps сравнение завершено, Slider сохраняется
+
+Run mtp-serve-run-20261205-021359: job0/lease0, четыре последовательных
+checkpoints на одной normal ELF683129d1. Менялись только raw FP32 adapter path
+и SHA. Original UD/HC194, T2/CD0/MTPW2, профиль, split10/23/36, KV32768,
+logical393216, reserves1600/2300, N4SHORT1 и Q5ON одинаковы.
+Canonical production Python и frozen three-task harness сохранены.
+
+Все 12 задач завершились реальными patches и passing tests, без ошибок
+аргументов инструментов. Сумма wall time до tests-pass:
+
+- Slider: 337.805904s; parser110.190460, tokenizer137.720994, atomic89.894450.
+- synth: 377.830061s, +11.848%; parser129.986921, tokenizer118.487172, atomic129.355968.
+- rlvr2: 395.747793s, +17.152%; parser122.762777, tokenizer113.639976, atomic159.345040.
+- s1b2k: 382.386082s, +13.197%; parser132.751548, tokenizer113.336805, atomic136.297729.
+
+Это один упорядоченный screen, не ABBA и не широкая оценка качества.
+Три задания — regressions реальных функций; всего5/5/6 test methods.
+Нет основания объявлять доноров хуже вообще, но ускорения нашей задачи
+этот screen не показал. Slider точно воспроизвёл прежний qualified I12:
+полные trajectories, final source hashes, HTTP usage и cache/MTP counts
+совпадают на всех трёх задачах. Его337.81s против прежних337.30s —
+около0.15% различия времени при идентичной работе.
+
+Причина проигрыша доноров здесь преимущественно поведенческая.
+HTTP completion tokens:9034 /11315 /10809 /10245.
+Backend PP именно трёх задач, без warmup:
+136.5789 /127.7769 /150.9494 /149.5077s.
+Backend TG:194.9960 /243.8908 /238.4157 /226.6761s.
+Порядок во всех рядах Slider/synth/rlvr2/s1b2k.
+
+Нативные TG aggregates, включая одинаковый однотокенный warmup:
+46.14895 /46.32289 /45.34035 /45.12076 tok/s.
+MTP acceptance:81.4762 /83.2792 /82.0621 /81.6014%.
+Это собственные разные output trajectories, не same-token kernel comparison.
+У synth чуть выше t/s и acceptance, но больше reasoning tokens и хуже
+tests-pass wall. У rlvr2 atomic потребовал13 tool calls вместо8 у Slider.
+Короткий C04 diagnostic с меньшим числом токенов не предсказал E2E результат.
+
+Root независимо проверил все1642 archive files, actual running ELF,
+same flags/args/Python, protected reference hashes, initial mutant failures,
+actual tests receipts, final patched sources, native DONE и graceful QUIT.
+Архив7516852B SHA
+08c7c3a10b55ab2075e069d693655e482954f1ae6b15586076e4eaba57d3ce20.
+SummarySHA8bec81998b51184ef7a825d2120e7b6e522baa2f674ded90301a0e7feff73983.
+Root analysis SHA22bbd96ac3e99ce2216d3d1a125b5f73abd071818ae574af3da769785f462f60;
+verifier A/verify_hyperloop_agentops_i12_v1.py.
+Фактический I12 ELF/healthy/loaded/authenticated restore подтверждён
+и повторно проверен перед следующим lease.
+
+### Решение после screen
+
+Новый checkpoint не выбран. Loader candidate остаётся лабораторным.
+Нет причины оплачивать natural/256K и обратный performance порядок
+для кандидатов без положительного E2E сигнала. Existing natural-v2 package
+подготовлен, но не заморожен и не запущен:
+A/hyperloop-loader-i12-natural-v2-v1, prepared-manifest
+c136269fa97e22801a62c19a16c637edb4e0d660a42bc0673f254d90b4a81c1d.
+Сабагент сообщил18 positive/9 negative host checks,32 archived turns
+byte-replay; это не новый model/semantic quality result. Root не объявляет
+natural8/8 или256K qualification для HyperLoop.
+
+### Телеметрия: нулевой DONE не означает нулевые misses
+
+В исходном native LOOP generate455f6b7a строка DONE содержит фиксированные
+нулевые expert hit/lookup/tier поля. Root report сохраняет raw zeros,
+но помечает hit rate unavailable. Для фактических CPU jobs и verify windows
+используются отдельные STRATA_LOOP_CPU_VIEW / LOOP_FRONT / STRATA_LOOP_VERIFY.
+
+У свежего Slider senior:277176 distinct-per-dispatch CPU expert jobs,
+26319.47ms учтённого pool run; speculative child отдельно86523jobs,
+8682.057ms CPU callback, uncovered drain0.424ms. Это не globally unique experts
+и не взаимно исключающие wall intervals. В частности, суммировать их как
+гарантированную экономию полной residency нельзя. W2:4945 окон,
+187062.57ms reported verify accounting,37.82863ms/window; весь TG194999ms.
+Отдельный NC source audit проверяет, как получить entry-based hits/misses
+без GPU readback и новых синхронизаций; runtime ещё не изменён.
+
+### Следующий изолированный runtime gate: medium1024
+
+Frozen A/R/loop-medium-pp-tiles-i12-agentops-v1. Same normal ELFa4b93bbd:
+O=tile0, T=tile1024, raw Slider и все I12 N4/Q5 flags одинаковы.
+Одна прежняя тройка actual checkout/edit/tests на arm, прежние sampling,
+limits и quality oracle. Bootstrap отличается от qualified I12 только
+docstring; native input/generate/stream не обёрнуты.
+Контроль сохраняет4096, кандидат выбирает1024 только для свежего остатка
+1025..4096. Классификация numerical; output trajectory может измениться.
+
+Root прочитал driver/runtime/preflight/candidate gates и изменения evidence;
+host replay8positive/14negative PASS, исходный host receipt не изменился.
+Input252860B SHA51db01114112ba7f820ee76ee12c83bedb695f04585f810b6c581b5f088e112f.
+Frozen manifest4d8d17be654258e6b2500367932fa452cb67797962a710dbf4f82996d88341b9,
+49files. Actual readonly preflight
+3b811517396d78343f104efefb06a0ae4c91a8434aa6dd5c95839bc7e742bbd3.
+Detached PID572838, bootcff06aea. AgentOps result пока pending.
+Предыдущий narrow TTFT gain10.98–14.57% не считается уже доказанным
+tests-pass gain. JoinedHC output-on и peer-backed component остаются
+следующими отдельными гипотезами.
+
+### Передача результатов
+
+Новый Drive upload пока blocked: активная локальная среда ChatGPT недоступна.
+SSH transfer смог скопировать224082B I12 production receipts в разрешённый
+каталог коннектора, но Drive upload остановился до чтения файла по той же
+environment unavailable причине. Создание нового Drive файла не подтверждено.
+Временная transfer copy удалена после SHA проверки; исходные archives
+на NC/MI50 сохранены. Это не network failure MI50 и не потеря эксперимента.
