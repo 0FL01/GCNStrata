@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. V9 pinned backing прошёл exact-state и44-request ABBA: append32 TTFT918.605→850.614ms, remount1101.362→1033.950ms, nativeTG unchanged. Полный профиль append32 теперь corroborated: traced895.714ms, BLAS395.443ms, из него genericBF16 BSS298.083ms; dequant19.518ms, refill≈50ms. Четыре first-shape hipModuleLoadData75.928ms, повторяемость этого налога не доказана. Это новый приоритет исследования вместо мелкого dispatch/dequant. V10 v9+NativeDense arena построен: ELF2d9dbbef..., kernelbf34 прежний. Сейчас fixed-fullcache N0/N1 state/STOP/cache gate221247/PID416582; no timing claim. Arena component ранее дал58–62MiBowner1, engine delta ещё измеряется. Один general готовит cheap actual-weight existing BF16 N4 PP component, без изменения runtime gate. Последний completed profile215722 восстановил I11/cde8/health/auth. Перед следующими GPU/build сначала проверить активный lease.
+**Активная работа:** Этап II. NativeDense v10 fixed-fullcache state/STOP/cache gate221247 завершён: 16/16 requests,56owner+14tail states exact, original24576experts/56.177GB resident,0misses/evictions. Реальный HIP free вырос на248MiB (66/62/62/58), owner1 physical minimum105.566→170.611MB в коротком тесте. Это storage gain, без TG/TTFT/256K/admission claims; I11/cde8/health/auth восстановлен. V9 pinned backing уже дал append32TTFT−7.40%/remount−6.12% в44-request exactABBA. Новый append32 профиль: genericBF16 HC down123.742ms+injectN4 113.590ms — основной cheap discriminator. Root заморозил unchanged-N4 component T32/141/405 на12actualBF16spans. V1 CPU build rejected: hipcc трактовал .cu.o как source; V2 добавляет '-x none' перед object, переиспользует проверенные39.813MB, math/kernel unchanged. GPU component ещё не квалифицирован. Одинgeneral проверяет реальные shortT AgentOps и границы1..512. Перед новым build/GPU проверять фактический active lease.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -3017,3 +3017,73 @@ manifest0d94fbd092381a960c65f90e70fb845f35df7dfba5fa526b85a6d6580ea2c90c.
 fixed-fullcache exactness автоматически на ordinarypartialplacement.
 Следующий arithmetic discriminator — existing BF16 N4 PP kernel на
 короткихT с originalHCweights; сначалаcomponent, runtimegate ещё не меняется.
+
+
+## Stage II — NativeDense arena: физическая экономия в реальном движке
+
+fullcache-native-dense-arena-i11-state-v1 /run221247 завершён job0/lease0;
+I11 actualcde8, healthy, authenticated smoke и unauthenticated401 восстановлены.
+Один v10 ELF2d9dbbef…, N0/N1 отличаются только
+STRATA_GFX906_NATIVE_DENSE_ARENA=0/1. Оба используют pinned1, split13/25/37,
+original24576 routed experts, KV20480, logical393216; reserves1600/2300
+и policy_admission0 laboratory unchanged.
+
+16/16 requests: cold6144, W1, STOP4096, recovery, prime6112, live32,
+detour, equal-remount. 56owner+14tail committed-state records exact
+с originalPP4 lineage и между N0/N1. Outputs/MTP noncancel exact.
+18physical snapshots; original payload56,177,459,200B во всех initial/
+postcapture/final audits;0CPUmisses/evictions; normal drain/PLEfree/teardown,
+pinned release, no quarantine.
+
+HIP free gain одинаков на всех9paired boundaries:
+owner0 69,206,016B (66MiB), owner1/2 по65,011,712B (62MiB),
+owner3 60,817,408B (58MiB); total260,046,848B (248MiB).
+Actual process physical resident reduction atREADY:
+70,373,376 /65,044,480 /65,040,384 /60,841,984B.
+Finalowner3 отличается на4KiB. Systemphysicalfree corroborates process reduction.
+Минимальный observed physicalfree:
+N0 [934166528,105566208,1199038464,1091100672]B;
+N1 [1004539904,170610688,1264078848,1151946752]B.
+
+Доказано устранение padding/allocator storage cost с сохранением
+fixed-placement state. Не доказаны новые256K peak/future margin,
+normalallocator admission, full393K или скорость/AgentOps.
+Conservative per-matrix policy pricing сохранён.
+Ordinarypartialcache placement может измениться из-за нового actualfree,
+поэтому exactness fixed-fullcache нельзя автоматически переносить туда.
+
+Input118552B SHAe7baa5ddc2c8c2d38c346bdb8b06faee81fb7da3d2df5729404dbefddcd4e450.
+Archive243150B/79files
+35d82c5bdad762029ab83b3faf6675ee6083b0e748a3b7306ef51fa766f6ec98.
+Summary94850b7545ef4a40350ca68a1484b05b8f4e1f93ede74fc5b715c7ce5609661f.
+Root27b655fba567160a1b3f4ac6ede80c5aba2763eb08cf5acc77948efce7da3594.
+Verifier A/verify_fullcache_native_dense_arena_i11_state_v1.py;
+raw A/fullcache-native-dense-arena-i11-state-v1-raw.
+
+### Следующий короткий prefill discriminator
+
+Root replay подтвердил attribution всех513genericBF16 calls:
+HCdown128calls123.742ms, HCinject128calls113.590ms; остальные router,
+sharedscalar, GDNAB, indexer иPLE дают остаток298.083ms.
+HCup — другой kernel/shape. Inject budget12.68%tracedTTFT — потолок,
+не обещанное ускорение. Пользовательский target — correctAgentOps wall time.
+
+Root-host replay existing-N4 package14positive/21negative плюс
+actual-main6cases/cleanup5cases прошёл.
+Первое строгое сравнение JSON rejected пять случайных/tmp CID paths;
+после normalization только этих конкретных полей результаты совпали.
+Raw mismatch сохранён; originalagentv1/v2 не изменялись.
+
+MI50 extracted original12canonicalBF16 spans39,813,120B,
+fixture manifest8f40c10ff9e1b4f90ecc62119e9dfe15135f3225323944d83e29e04859ee9d8d.
+V1 CPU build failed beforeGPU: hipcc applied '-x hip' to existing ELF.cu.o.
+Compilelog59ed7596b308b1a37bb21f5ae276a5a5bb15d8651bfe73df169790cd7d22ee3b.
+No orphan container. Root frozenV2 resets language '-x none' beforeobject,
+probe.cpp63a5a789… unchanged; N4object7cc1ecb0996989468e84f01593668670d83f9f938a7b6ed42e2e9e463638d23a
+from existingv10libstrata_prefill.a, no devicekernel recompilation.
+V2input63529B SHA283282aa9f7b8c47a62268fb7e3b63379a352ab75d7462d11125eacde3943450,
+manifest a95af6fbaee9abc29b9fea577e3ab43650e22b8623e8f7a7c10798da2c4a602f.
+GPU experiment/quality notyetproved. Exit3 must remain numerical,
+not silently relabelled strict. Component tests only32/141/405 first;
+real AgentOps includes different shortT, so subsequent source boundary
+coverage1..512 is required before broad runtime selector.
