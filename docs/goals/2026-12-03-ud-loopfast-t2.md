@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I10 — runtime6af4178b94189a77d0eaeda1fcc02cdd48dfd72d, actual ELF7a1bf284, immutable server9a591aa2/frontendf68254d4. I1–I10 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B (I9):3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). I10 точен относительно I9, освобождает ~604MiB HBM; дополнительного выигрыша скорости не заявлено.**
 
-**Активная работа:** Этап II. Full-original-UD construction residency доказана в v4: все24576 experts/56177459200B byte-identical до/после18captures; два stable per-process DRM fdinfo snapshots на всех4 GPU requested=resident=total, evicted0; native/job/lease exit0. I10 restored actual7a1b/healthy/auth smoke. Узкий owner1 имеет только81039360B физически свободной HBM. Следующий discriminator: фактическое исполнение borrowed Prefill+LoopRows (сначала exact parity при фиксированной placement), затем phase refill и native decode. Serving/steady execution/256K full-resident пока НЕ квалифицированы; PP bind/park prototype не в main. Старый global netdelta gate остаётся HBM_UNCONFIRMED и не переписан; положительный вывод опирается на отдельные данные драйвера.
+**Активная работа:** Этап II, full-original-UD v5: 24576 byte-identical experts/56,177,459,200B, split13/25/37, KV20480, native W1/W2 all-hit, phase borrow/refill и exact state квалифицированы в лаборатории. Affinity-only ABBA44PASS ускорил live32 TTFT1167.739→938.466ms относительно v5 AUX0; это не сравнение с продом. Первый реальный O/F AgentOps v2: I10 3/3, full-cache 2/3, продвижение запрещено. Найден воспроизводимый дефект tools list_files(".")→[]; симметричный v3 с исправленным path normalization запущен, задачи/лимиты/модель unchanged. KV capacity component5120/4160/2048 direct+graph:300 attention/306byte audits PASS; runtime floor не изменён. Full-cache256K и production admission остаются открыты. Prod I10/actual7a1b восстановлен после KV lease; текущий v3 lease обязан восстановить тот же I10. Узкий owner1 ~36.65MiB physical free, это не production reserve.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i10-6af4178b-20261203. Configf498c943, Compose333cf3c5, qualification2bf34c76; detailed full hashes и deployment proof ниже. Новые leases должны восстанавливать I10: actual ELF7a1bf284 плюс оба Python overlay, health/authenticated smoke. Контекст393216/свежая рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots и reserves1600/2300 сохранены. Перед любым следующим запуском заново проверить фактический lease/процессы/прод.
 
@@ -2075,3 +2075,82 @@ Requested5120->2048 delta is62.16797MiB per central owner, not observed physical
 free. T4-8 would use full KV staging; no effective-context or speed claim.
 The prepared26-request full256K gate now depends on actual V2 AgentOps PASS;
 it remains unfrozen/unrun. Full-cache production admission remains open.
+
+### Full-cache O/F v2: quality gate failed; path-normalization defect isolated
+
+Completed fullcache-affinity-i10-agentops-v2/run145832, job1/lease1, actual
+I10 ELF7a1b restored with health/authenticated smoke. Original frozen task
+bundle, canonical I10 serving, naturalDONE/plain literals, max12turns:
+O parser112.944926s, tokenizer140.783219s, runconfig150.244407s;3/3,
+total403.972552s tests-pass. F parser110.934753s (-1.780%), tokenizer156.810505s
+(+11.384%); runconfig exhausted12turns with0edits/0run_tests. F2/3.
+No aggregate speed claim and no production promotion. Different trajectories
+and final sources are numerical; all native/full payload/final QUIT audits
+and three quiescent physical snapshots passed, native expert misses0.
+
+Receipt3681701B/855files SHA8e47c5b51dc5db77cf392c0e88649bab2ef8ff25a24b97a153ce60c34681e586.
+Root fullcache-affinity-i10-agentops-v2-root-verify.py replayed all raw hashes,
+preflight/task/DONE/QUIT/full-cache physical evidence and source/tool traces;
+analysis f46f79853861fe26eeb1b2623cf941072080b211d72751e0ec3b925e1172eed4.
+
+Tool audit found list_files(".") returns[] while list_files("") lists root:
+prefix matching treated "." literally. Both arms encountered it. F config
+repeated empty path searches; O eventually used "". This is a concrete harness
+defect, but does not prove it is the only cause of the failed candidate task.
+Original v2 results remain immutable. No limits/oracles are relaxed.
+
+New agentops-harness-pathfix-v1 adds only PurePosixPath normalization after
+existing parent/backslash rejects, maps "." to empty prefix, keeps allowlist
+and integrity guard. Root + independent review:7 path regression checks PASS;
+SYSTEM/TOOLS/SCHEMAS, tasks/golden tests, sandbox, sampling and12-turn cap exact.
+New harness149c0bd5caaa9a12be4c1583b042c3e78bcdf8e23f5402b3fd9dcf1185600c86;
+manifest247350c45ca12e1f319951b69cc9acfec5ce9758637b7fde1473e49c3daa0dd2;
+archive14857B SHA2044e91832408b5f9e309c04fae4a50f67d5426ea8b5d863b8aaf4c95f2c7cd3.
+Original verified fixture bundle is reused read-only via a symlink.
+
+Fresh symmetric fullcache-affinity-i10-agentops-v3, PID159049/run152646.
+35host checks passed independently, actual remote prior gates/source/bundle
+checked before lease. Manifesta12199e740e80756343fb6d89193ab3ec64cdff9840275de75ae1e7886125027;
+source40460B SHA10483425608bcc1d8a9b2c04cad5babca5c45799ebc27785ac57dd2977d47c22.
+Model O/F, driver/runtime/server/evidence unchanged. Both arms use corrected
+harness; compare only within v3. Full256K gate remains unrun pending quality.
+
+### KV capacity component: actual gfx906 strict PASS, runtime unchanged
+
+Completed kv-cache-cap-i10-component-v1/run152101, job0/lease0, I10 restored,
+actual7a1b/healthy/authenticated smoke. Built existing kv_window_parity with
+optional component extension; ELFcef8fa9696316fe59dff91f51be9d8a4d641cfdf2f7bce06cbfe824ee52ca1f4,
+unchanged kernel archive6a14e454. Build11.795s, source/build pinned.
+
+Six GPU2 processes:5120/4160/2048 page slots × direct/graph. Actual width1/2/8,
+far selection churn, repeat and changed K/V/Q, partial final pages, eviction,
+NaN-poisoned outputs, byte oracle, map inverses and canaries:300 attention
+cases/306full-byte audits PASS. All capacities and paths have exact output
+hash98e1514d243d14cd and authoritative hash5deb624b2d58ef2c, overflow0.
+Evictions14899/16818/16420;2048 safely uses full-stage fallback for bothT8 cases.
+Total copied bytes84,560,256 /88,611,072 /162,590,208 in this synthetic sequence:
+smaller cache is not automatically less PCIe work. Process timings are not
+model/decode throughput. Seed40003/max40131 cells is not a256K context gate.
+Runtime minimum20480 remains unchanged; requested savings62.168MiB per central
+owner at2048 pages is a layout calculation, not measured engine headroom.
+
+Frozen lease manifest4390320312403cae341e4c277a84cb90c79b6491891605ed17ed260430853b12;
+receipt21085B/48files SHA f619d768662261061dcb227a5cf64f0650c7fafcf39144933774b600f10ed6b4.
+Root kv-cache-cap-i10-component-v1-root-verify.py rehashed artifact and every
+receipt, replayed six validators/cross-signatures and restore; analysis
+1e00f067204f47cd129d8a44dbdf1868b90965de918c8409895d036f871f06ec.
+
+### Next cheap discriminators after the active quality gate
+
+QSA short-PP paired-query source study (support/qsa-shortpp-microbatch-v1,
+manifest8abdda7e7a68d6be95b823673cbda888202bb6caff7f9e4d428b58b4f1e2b6bc):
+keep append/indexer/GDN/GEMM unchanged, resolve2 then prompt-attend2 on one
+stream. At256K removes264MiB full KV staging plus23.39MiB partial scratch,
+but current PP32+LoopRows still280.97MiB. Combined with separate compact15
+hypothesis paper floor50.82MiB; not measured fit. Cost+62kernels/QSAvisit for32,
++274for141, possible repeated-copy regression. Automatic merger changes at8;
+new prompt-specific GPU parity is required. Existing KV component is not it.
+
+Public hipblasSetWorkspace discriminator is being prepared NC-only. Selected
+compat shim is currently a no-op; real private-workspace savings unknown.
+No backend-handle cast, no production shim change, no invented32MiB savings.
