@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Original UD fullcache24576 experts/56,177,459,200B реально исполнялся с native misses0, но production admission и256K ещё не пройдены. Ragged v4 завершён: valid PP4095×2,16tokens each, actual W1/W2, full payload audits/3physical snapshots; минимальный owner1 physical free73,023,488B. Public workspace +32MiB/owner уже измерен. Новый shared-handle component:24chains/192GEMM bitwise, separate LoopRows handle32MiB/shared0 наGPU2; model96MiB ещё гипотеза. Готовится v8 non-owning Gemm→LoopRows handle, наследующий I11 Q5. Следом state/memory/long gate; future leases restore I11. Fullcache parser350.121s всё ещё медленнее отдельного I10~340s; не продвигать без E2E профита.
+**Активная работа:** Этап II. Fullcache v8 shared BLAS прошёл реальную проверку:16 requests, noncancel outputs/MTP/committed states exact, all original56,177,459,200 expert bytes audited. Измерено +32MiB HIP free на owners1–3 (96MiB); owner1 physical minimum105,558,016B. Длинный bounded256K run сейчас fullcache-loop-handle-i11-long-v2 /mtp-serve-run-20261204-202435 /PID353984, restoreI11; перед продолжением проверить фактический статус. Production admission/AgentOps fullcache пока не квалифицированы. Следующий компонент — immutable pinned tail backing, frozen/NOT_RUN; не собирать на MI50 параллельно GPU lease.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -2514,3 +2514,86 @@ Root re-ran saved144-tensor/96-GU header calculations and checked actual v7 clos
 Official Unsloth pinned f5d175de2cf7f720d45d6064019a81fcf056e986 IQ2 headers:11,024,519B successfully parsed headers, tensor payload0B,206/exact range receipts. GU IQ2_XXS layers0,1,2,7,8,9,10,11; other40 IQ2_S. Keeping all original UD down/nonexperts and substituting all donor GU gives expert payload49,230,643,200B (45.849609375GiB), saving6625MiB; current-split paper admission surpluses[1127.5,64,388,282.5]MiB. This is not physical fit or quality evidence. Keeping all original core16–31 GU fails owner1 by1548.5MiB/owner2 by312MiB; keeping only coreIQ4 layers16–18 fails owner1 by948.5MiB. Exact BF16/F16-to-IQ2 conversion recipe/input hash is unavailable; no quant transplant/download/weight mutation performed. Evidence fullcache-phase-controller-i10-v1-support/fullcache-v7-admission-contract.md SHA5ef2d8bb0ae5ce042504fc6f94fca3437a0f338b8aaffc32181d9bb5c033730d; header inventory754ffa5b8060f0cdea94e40b8d42eb43002a2022aa0489ac3023704faa181a8a.
 
 Next: qualify v8 shared handle on the new I11 baseline, measure actual model memory, then long/fullcache AgentOps and explicit admission policy only if the physical/quality gates support it. Full residency alone has not yet improved three-task time over partial-resident production; continue optimizing real PP→decode/task cost, not cache-hit percentage.
+
+## Stage II — v8 shared handle: actual model state and memory PASS
+
+Fullcache v8 build completed CPU-only in the pinned HIP image: ordinary ELF
+61d6823c157434c0b3f79efec6825a20a060b4e99187b5d622b4ea58895081be;
+kernel archive bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1
+is bit-identical to production I11. The sole incremental mechanism is a non-owning
+Gemm BLAS handle in active borrowed LoopRows owners1–3, same owner stream, HOST
+scalars, atomics0 and checked park/rebind/release lifetime. Original arithmetic,
+Q5 I11 dispatch and original expert bytes are preserved.
+
+fullcache-loop-handle-i11-state-v1 / mtp-serve-run-20261204-200742:
+job0/lease0, H0/H1 8 requests each, both same v8 ELF with Q5=1/publicworkspace1.
+Root reconstructed raw phase/protocol, original PP4 lineage, canonical committed
+states, physical fdinfo and both runtime evidence records. Seven noncancel requests
+per arm, 56 owner records and14 tail records are exact; STOP4096/recovery/live32/equal
+remount included. Native Q5 LDS appears in actual captures on both arms.
+All24,576 original experts /56,177,459,200 bytes audited; zero native misses/evictions
+at18 quiescent physical samples. H1 startup emitted exactly3 checked non-owning
+shared-handle records; H0 emitted none.
+
+HIP free gain at every matched boundary: [0,33554432,33554432,33554432]B —96MiB total.
+Physical resident reduction at READY [0,33574912,33562624,33550336]B; final
+[-20480,33570816,33558528,33546240]B. Small allocator noise is reported, not hidden
+behind an invented exact physical-byte equality gate. Minimum physical free
+H0=[934146048,71987200,1165475840,1057538048]B,
+H1=[934125568,105558016,1199034368,1091084288]B.
+This proves bounded model memory savings, not a universal lazy-allocation reserve,
+full256K/sustained fit, performance gain or production admission.
+
+Archive211518B/73 verified files:
+652ba5682ecf9545d9e9649862830ab079e477fbed92ea7ffabdb42f6f19e654.
+Summary6ec6cd244be151c69b31eaa809df7de8879b2698d15cfd3256dff470bbd59f4f.
+Root analysis90f824362d7a600a79d749deac3b17d6afb2895640197ee7e89d2cf19581d34d.
+Verifier A/verify_fullcache_loop_handle_i11_state_v1.py, raw A/*-state-v1-raw.
+I11 restored and actual /proc ELF independently checked at PID346131.
+
+### Current bounded long-context run and recovery point
+
+fullcache-loop-handle-i11-long-v2, PID353984,
+P/mtp-serve-run-20261204-202435; do not duplicate while running.
+Same v8 ELF, Q5/publicworkspace/shared/order/refill2/aux1, unchanged26-request
+long fixture and10 JSON oracles, original payload audits and27 READY/DONE physical
+snapshots. logical393216/working262144/KV20480/split13,25,37/credits4, laboratory
+policy_admission0; this is not a new AgentOps qualification or permanent admission.
+Input102982B/33files SHA719ec79307ea7ec92a97e2a0737ddc9c8664767da00cd29a9340caded73d0377,
+manifest a2125872d4c3a171d9a4be27dd4a999f2296fa26eb3336d41fb8475f2941dfff.
+Before lease, all driver dependencies import and actual completed v8 state gate
+pins are rechecked. No build/extraction/compression on MI50 during this GPU run.
+
+V1 packaging failed before native launch: order_checks depended on omitted
+checks.py/layout-pins.json. Preserved job1/lease1 at run202138, I11 restored/auth
+passed and actual PID351130 ELF cde8 checked. Failed archive105717B/47files
+3e9056d38fd7679583d1ce5870a1d55b79695538dad620e6de0b36718772b9f2.
+V2 copies both unchanged dependencies and imports driver before lease.
+A separate pre-freeze host replay found old I11 rows lack hash_enabled/raw protocol
+exports; final host check honestly validates26 input/resume metadata and10 JSON
+oracles only, not fabricated raw protocol/physical evidence.
+
+### Next discriminator: immutable pinned backing of expert tails
+
+Root reviewed the existing refill path: mmap gate/up/down → private pageable blob
+→ cache pinned staging → blocking H2D, per expert. Early overlap owners0–2 alone has
+only225–236ms conditional ideal ceiling under measured service times because owner3
+still needs702–718ms after final PP/MTP consumers. It is not a reason to add another
+scheduler before removing the repeated copies.
+
+New copy-only component uses512 actual original experts,128 contiguous physical
+slots per owner, bytes [278528000,309657600,278528000,322764800], total1,189,478,400B.
+A preserves both existing CPU copies and per-expert blocking H2D. B gathers once to
+immutable pinned storage then uses one blocking H2D per owner. Actual LLC is read
+and each owner span must exceed4×LLC. Four aux16–31 owners, one ABBA, initial pin/
+gather separately reported, full D2H/canaries/untouched prefix/original-range SHA
+outside timing. No new quantization or full checkpoint download.
+
+Frozen NC package A/ud-tail-backing-i11-component-v1, not yet built/run:
+43417B/24files SHA bab908da33f965fdf1c7bf6652a16316d7bf3ef453e8adf56d186eeadffdcbcc;
+manifest0a77399285497d6196b0846aa1a12bcdea13d9cdfbe2481de24cb7f2158ef4df.
+Compiler is the existing pinned HIP7.14 image; build CPU-only after long lease.
+Full maximum backing would be11,053,900,800B (~10.295GiB), not all52.32GiB experts.
+All4819 legal suffix mappings were checked from actual inventory; full11GB pin,
+real model gain and admission remain untested. Real upstream PCIe is3×8 per GPU,
+despite4×16 leaf links. Component measured copy wall must not be renamed PCIe bandwidth.
