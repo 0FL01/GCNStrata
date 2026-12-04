@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. NativeDense v10 fixed-fullcache state/STOP/cache gate221247 завершён: 16/16 requests,56owner+14tail states exact, original24576experts/56.177GB resident,0misses/evictions. Реальный HIP free вырос на248MiB (66/62/62/58), owner1 physical minimum105.566→170.611MB в коротком тесте. Это storage gain, без TG/TTFT/256K/admission claims; I11/cde8/health/auth восстановлен. V9 pinned backing уже дал append32TTFT−7.40%/remount−6.12% в44-request exactABBA. Новый append32 профиль: genericBF16 HC down123.742ms+injectN4 113.590ms — основной cheap discriminator. Root заморозил unchanged-N4 component T32/141/405 на12actualBF16spans. V1 CPU build rejected: hipcc трактовал .cu.o как source; V2 добавляет '-x none' перед object, переиспользует проверенные39.813MB, math/kernel unchanged. GPU component ещё не квалифицирован. Одинgeneral проверяет реальные shortT AgentOps и границы1..512. Перед новым build/GPU проверять фактический active lease.
+**Активная работа:** Этап II. V10 NativeDense+pinned fullcache завершил bounded256K qualification:26/26 outputs/MTP exactI11,10oracles,24576originalexperts/56.177GB,0misses/evictions; minphysicalGPU1 116862976B. Нормальный production admission/full393K/sustained256K/AgentOps этим не доказаны. I11/cde8 восстановлен. HC injectN4 T32/141/405 component exact, pair−17.81/7.32/6.79%. JoinedN324 down+inject существенно быстрее:pair−46.21/27.01/25.83%, но90/180numerical inject cases,maxNRMSE1.458e−6; downexact. Ни один HC candidate пока не изменяетruntime. N4 allT1..512 sweep запущен; general готовит joined sweep. Sourceaudit разрешает non-owning m.lo/m.gated scratch reuse с guards; старый owned N4 prepare недостижим в serialLOOP из-за earlyreturn, а не из-за observed memoryfloor. Следующий шаг — all-short numerical/strict discrimination и отдельный runtime/AgentOps gate на I11, без смешивания с fullcache admission.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -3087,3 +3087,95 @@ GPU experiment/quality notyetproved. Exit3 must remain numerical,
 not silently relabelled strict. Component tests only32/141/405 first;
 real AgentOps includes different shortT, so subsequent source boundary
 coverage1..512 is required before broad runtime selector.
+
+
+## Stage II — NativeDense+pinned original fullcache до256K
+
+fullcache-native-dense-arena-i11-long-v1 /run224016,job0/lease0.
+ELF2d9dbbef/kernelbf34, originalUD/HC194/rawslider/T2/MTP,
+split13/25/37,KV20480,logical393216,reserves1600/2300,
+ALL_RESIDENT0, laboratory policy_admission0 сохранены.
+26requests/10JSONoracles: cold10K/64K/128K/256K, append4096/512/405/141/32,
+equal-remount. Root replay native protocol и actualtokenizer подтвердил
+26/26 outputs и MTP signatures exact с partialI11 reference.
+Original24576experts/56,177,459,200B в initial/postcapture/final payload audits,
+27physical boundaries,0CPUmisses/evictions, normalpinnedrelease/teardown.
+Physical residency утверждается на READY/DONE/nativeTG; PP заимствует tails.
+
+Minquiescent physicalfree поowners:
+[951037952,116862976,1210400768,1098493952]B;
+HIPfree[943325184,129499136,1224212480,1106640896]B.
+Сэмплированный раз в1с VRAM не доказывает transientpeak.
+ColdPPms10K23433.9,64K99078.7,128K192260.7,256K388446.8
+(256K674.852tok/s). AppendTTFTms4096/512/405/141/32:
+16167.301/3596.006/3114.682/1816.294/859.510, remount1105.208.
+Один boundedarm, не controlledperformancegain и не sustained256K/393K.
+Productionadmission и AgentOps остаются отдельными нерешёнными gates.
+I11cde8/healthy/authenticatedsmoke/401 восстановлен.
+Archive201207B/70files
+7db8056663a3a2747bfc82015f3f4ab1bc7fece3a44b51ad9eba2ac40ce6c2d4;
+rootanalysis4722a819abab40b2d7d1d9d56ddd6f817d88eba4a8726e66e79d6417c208757d.
+Verifier A/verify_fullcache_native_dense_arena_i11_long_v1.py.
+
+### HC short-prefill: два реальных discriminators
+
+1. hc-n4-short-i11-component-v2 /run223747,job0/lease0.
+Existing unchangedN4object7cc1ecb0 изv10libstrata_prefill, без нового kernel.
+Actual12originalBF16spans39,813,120B, sixdown/injectpairs; T32/141/405,
+3syntheticRNEBF16patterns,180bitwisechecks/108graphchecks,0numerical,
+288ABBA timings. ComponentELF1ccfd639, build5.416s.
+Injectms0.899880→0.560840 /0.895360→0.670000 /0.897520→0.669280.
+Pair(down+inject)ms1.909240→1.569200 /3.082680→2.856999 /
+3.342400→3.115320 (−17.81/7.32/6.79%).
+Оба candidatearmmedians ниже обоих controls; noL2evictionproof,
+syntheticinputs/oneGPU, не measuredmodelTTFT/AgentOps gain.
+Archive83802B/61files8cce3fce7f163ea7f8ea53b4c8b386904bea9d280b6528d728e445d2bb15fdfe;
+rootdb2a4fadafe6a615134fec01c71609e9fa0df8ce4eb34212bc509a9706a154a5.
+
+2. hc-down-inject-short-i11-component-v1 /run230024,job0/lease0,
+componentnumerical3 — завершённый numerical verdict, не strictpass.
+SingleN324GEMM+twoD2Dunpacks вместоoriginalN320+N4. Sameactualweights/
+patterns/shapes;180checks/108graphs/288timings.90injectnumericalcases,
+maxabs5.531311e−5,maxNRMSE1.458322e−6; all180downoutputs bitwiseexact.
+Graph ownroute/fullword stability, canaries/immutableinputs/cleanup PASS.
+Pairms1.898079→1.021000 /3.091519→2.256519 /3.347839→2.483080
+(−46.21/27.01/25.83%). Includesbothunpacks; bothcandidatearms faster.
+ELF39cad904,CPUbuild5.573s, no newdevicekernel. Componentjoinedweightcopy
+не является runtimeweightduplicationproposal: actual96canonicalpairs
+уже adjacent, но runtimepointerboundsguard обязателен.
+Archive51508B/55filesc7b10f430eabe0811c2494a16357c74ad364753fd60bbc5b2094760d511f6af7;
+root4df29cbd1a60bfb00785d1e6cc75fc2f784c58f23e1b8feabc20c197250f053d.
+Smallinjecterror не доказывает сохранение routing/toolcalls/качества.
+I11 restored; neitherHCcandidate integrated/promoted.
+
+### Реальные shortT и scratch lifetime
+
+AgentOps21HTTPturns →23GEN→24PPchunks:11shortchunks/1574rows,
+T19×2,96,97,99,105×2,133,230,247,424. Ни32/141/405 там нет.
+Поэтому broadselector нельзя квалифицировать только тремяmicroshapes.
+Root replay sourcecoverage всехT1..512 подтвердил bounds,
+но не GPUarithmetic. N4 all512T component nowfrozen/built/launched;
+joined all512T preparing separately. Pending строки не означают completion.
+
+Root independently replayed hc-shared-scratch-i11-audit-v1:
+manifest05f705bbd26739259218f4b148c9fc943f5f938df40b707ff309b0e75b59d581,
+source-check4fc602c4d374178df008bd38ca7ba492a30874d55f1a1087905c50253d15c501.
+HCbodyI11/v10 identical9173B; originalindex alignment64,
+96down/injectadjacentpairs6553600+81920B, bothwhole-layertrims preserveorder.
+N4partial48*T canreuse deadFP32m.lo aftergr_silu; HCup readsseparatem.lo16.
+Joinedtemporary1296*T canusem.gated beforegr_silu, samecs unpacks then
+HCup overwritesgated. NoextraGPUweights/buffers required inprinciple.
+Mustrevalidate actualspans/owner/stream/visit/carveepoch eachcall,
+excludeF16/BF16x2/Q8temporary/padding/optionalexactconflicts;
+neverassignborrowedpointertoownedState::scratch orcudaFreeit.
+OnAPIerrorafterfirstenqueue: existingerror+drain, nofallbackoverwrite.
+STOP/prefix/park/refillpublish protocol unchanged; staleparkedpointersinvalid.
+
+OldN4prepare unreachableinserialLOOP: I11earlyreturn9853 precedes
+prepare12619 (v10 10203/12969). N4flagoff/noALLOCmarkers is not
+anobserved256MiBfloorfailure. No rejectedUDN4E2Egate found; older
+integratedN4scope differed andBF16clonenegativeresult wasdown/up.
+Plan: implementonlyafterall-shortcomponent; qualifyoncanonicalpartialI11
+first, thentransferwinnerintofullcachebranch. Keep exact/numerical paths
+and attribution distinct. Do notpromote extra fullcache admission changes
+undercover ofHC speed.
