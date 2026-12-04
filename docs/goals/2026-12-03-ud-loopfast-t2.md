@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Fullcache v8 shared BLAS прошёл реальную проверку:16 requests, noncancel outputs/MTP/committed states exact, all original56,177,459,200 expert bytes audited. Измерено +32MiB HIP free на owners1–3 (96MiB); owner1 physical minimum105,558,016B. Длинный bounded256K run сейчас fullcache-loop-handle-i11-long-v2 /mtp-serve-run-20261204-202435 /PID353984, restoreI11; перед продолжением проверить фактический статус. Production admission/AgentOps fullcache пока не квалифицированы. Следующий компонент — immutable pinned tail backing, frozen/NOT_RUN; не собирать на MI50 параллельно GPU lease.
+**Активная работа:** Этап II. Fullcache v8 завершил26/26 requests и10/10 semantic oracles до256K; исходные24,576 экспертов/56,177,459,200B наdecode-boundaries, no CPU misses/evictions. Short shared-BLAS memory gate дал96MiB total; после256K owner1 minimumphysicalfree51,838,976B, поэтому production admission ещё не квалифицирован. Bounded immutable pinned tail backing component: same1.189GB ABBA142.664→49.573ms (−65.25%), all bytes/guards exact; это copy-only, не E2E выигрыш. Следом full11GB backing/runtime integration и bounded HIP VMM capability discriminator. Последний lease завершён0, prodI11 restored/auth/actualELF cde8; перед новой работой повторно проверить фактическое состояние.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -2597,3 +2597,107 @@ Full maximum backing would be11,053,900,800B (~10.295GiB), not all52.32GiB exper
 All4819 legal suffix mappings were checked from actual inventory; full11GB pin,
 real model gain and admission remain untested. Real upstream PCIe is3×8 per GPU,
 despite4×16 leaf links. Component measured copy wall must not be renamed PCIe bandwidth.
+
+## Stage II — исходный fullcache на 256K и pinned backing: подтверждённые результаты
+
+### Fullcache v8: bounded 256K gate завершён
+
+fullcache-loop-handle-i11-long-v2 / mtp-serve-run-20261204-202435:
+job0/lease0, восстановлен production I11, authenticated smoke PASS.
+Root перепроверил все26 raw requests,10/10 JSON-oracles, input/resume metadata,
+MTP, физический order/masks и27 READY/DONE fdinfo snapshots. Все26 outputs и MTP
+counts также совпали с ранее завершённым partial-resident I11 long gate.
+
+На initial/postcapture/final boundaries подтверждены все24,576 исходных эксперта,
+56,177,459,200B. Native CPU misses0, VRAM evictions0 на27 наблюдениях.
+Это full physical residency на границах READY/DONE и в native decode; во время
+prefill часть expert storage временно занята scratch. Не переименовывать в
+непрерывную residency всех weights во всех фазах.
+
+Cold PP:10K23895.9ms,64K99512.2ms,128K192818.5ms,256K388969.7ms
+(256K≈673.94tokens/s). Cached append TTFT:
+4096=16663.587924ms,512=3706.518697ms,405=3221.597442ms,
+141=1888.656788ms,32=926.698570ms; remount32=1172.462189ms.
+Это один arm, не controlled performance gain относительно partial I11.
+
+Минимальный quiescent physical free по owners:
+[880656384,51838976,1145393152,1037668352]B.
+Owner1 после длинного контекста имеет лишь51,838,976B (~49.44MiB).
+Старые105,558,016B относятся только к short state screen и не являются
+универсальным резервом. HIP free minima:
+[874119168,64487424,1159200768,1045823488]B.
+1s observer даёт sampled peak, не гарантирует transient maximum.
+
+Архив66 проверенных файлов, SHA256
+9ab785e5eeade35db4d4b8ce44e5c5d72185763335f4149ea08a3c98eaf7122e.
+Summary3175cae6cb0f0d09910d320a0404cd11f37be989c4363700554a49e4b2c2387c.
+Root analysisf5f524c5bebf2febd29b6081870bc5ee2b0e45f45d9ad97d6c99044ff6d2a763,
+verifier A/verify_fullcache_loop_handle_i11_long_v2.py.
+Не квалифицированы full393K, sustained256K, universal lazy-allocation bound,
+production admission или новая AgentOps задача. Policy admission остаётся lab0.
+
+### Pinned backing: реальный copy-only discriminator PASS
+
+ud-tail-backing-i11-component-v1 / mtp-serve-run-20261204-204333:
+job0/lease0, source/byte/guard checks PASS, I11 restored/auth; root независимо
+проверил actual /proc/364905/exe = production cde8b7ee.
+
+Порядок ABBA, same original1,189,478,400B на4owners:
+[143.993545,49.580349,49.565662,141.335409]ms.
+Средний host wall142.664477→49.5730055ms (−65.2520329%, −93.0914715ms).
+Оба B быстрее обоих A. Суммировать owner times как общий wall нельзя.
+
+A: три исходных mmap role ranges → private pageable blob → cache-style pinned
+staging → blocking H2D для каждого из128 экспертов/owner.
+B: immutable backing собран один раз, затем один blocking H2D/owner.
+Первая pin/gather вынесена из steady timing и измерена отдельно.
+Полный D2H, source SHA before/after и24 suffix/untouched-prefix/guard checks
+вне timing прошли. Each owner span>=4×actual CPU LLC.
+
+В A owner0–3 mean source_host_ms=[36.8482,46.5032,44.1736,51.0232],
+staging_host_ms=[24.1667,32.0756,31.3648,36.8742].
+В B обе повторные host copies отсутствуют; HIP call wall
+[42.6755,47.1518,42.5979,48.9791]ms. Это API host wall, не чистая PCIe bandwidth.
+Initial all-owners allocation/gather wall1501.543053ms.
+Pin cost и startup нельзя списывать из результата: механизм окупается повторным
+использованием и дополнительно занимает host RAM.
+
+Build9.039234s, CPU-only pinned HIP7.14 image, ELF
+e0417280fff7a2f222c3f9cf1a8b4098e83535d8b3325bf2e1ca7f1df1bdfcee.
+Archive57546B/54verified files:
+4490e19f7df77787f7e416e4f11ce65690199ee28ab24d5a7db3ca0637ec0652.
+Summaryf3b9305422179fc8f5bc352c231e9622e49ae9030db5bd422d52485a11a873de.
+Root analysisb5996495019fdc8bfdd0539f2ba5c8798d37bdd1ecb7d17be082cb2bd64e3312,
+A/verify_ud_tail_backing_i11_component_v1.py, raw A/*component-v1-raw.
+
+Это bounded1.189GB, не full11GB pin и не ускорение всей задачи.
+Следующий проверяемый шаг: полный immutable backing максимальных whole-slot
+tails11,053,900,800B, strict suffix bounds и сохранение существующих
+host/stager/GPU drain → park/canaries → refill → publish barriers.
+Никаких early publications или лишнего scheduler; оригинальные bytes и
+адреса expert cache остаются неизменны.
+
+### Доноры и следующий memory discriminator
+
+Root независимо прочитал pinned NInfer e6260205932df6a8606533b01c4d5de102e5af19
+и Capy a26d0ce5bd826db2fc8000b09576c361dabce467:
+stable pinned encoded plane +offsets и direct pinned expert delivery поддерживают
+механизм backing. Чужие tok/s на наш стенд не переносились. NInfer DFlash2 требует
+отдельного draft/vocab/hidden контракта, не поддерживает pipeline stages и в
+описанном пути выбирается вместо MTP; это не готовый переключатель для нашего
+4owner LOOP/MTP/INT8KV.
+Шесть нужных source files, pin receipts и README сохранены в
+A/donor-tail-backing-i11-review-v1; временные полные API tree listings удалены.
+
+Следующий memory review нашёл большой QSA idx_pooled F32 allocation под весь
+logical393216 уже на short context. Potential stable virtual backing/high-water
+может дать память на short/256K, но не на полном393K и не отменяет future admission.
+Текущий VmmRange на HIP не реализован. Сначала bounded public HIP VMM
+attribute/reserve/map/remap/readback capability probe; source-only PREPARED,
+GPU/build NOT_RUN. Unsupported надо честно зафиксировать без runtime порта.
+
+Production остаётся квалифицированным I11. Финальный новый Drive archive
+не загружен: локальный execution environment недоступен, официальный upload
+требует local file path. Повторная проверка exec/apply_patch также вернула
+No usable execution environment is available; файлы надёжно сохранены наNC/MI50,
+goal вmain. Не подменять это публичной выгрузкой или заявлением об успешной загрузке.
