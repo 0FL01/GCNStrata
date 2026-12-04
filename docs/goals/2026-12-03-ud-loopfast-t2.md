@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I11 — runtime 106f68056a346317171255017654553bfa9218c9, actual ELF cde8b7ee, immutable server9a591aa2/frontendf68254d4. I1–I11 квалифицированы и последовательно выложены. Последний path-fixed AgentOps O/T:3/3 с identical trajectories/source/usage/cache/MTP,339.625092→337.941389s до tests-pass (−0.49575%, одна пара I10→I11). Native same-output493-token ABBA TG−0.7875%; PP gain не заявлен. Fresh26-request/10-oracle qualification до256K exact.**
 
-**Активная работа:** Этап II. Canonical N4 short прошёл actual state C0/S1/N1:48requests, все committed states/protocol/MTP exact,1,035,776 shadow FP32 words exact. Normal C0/N1/N1/C0:40exact, append32 TTFT1143.547→1101.074ms (−3.714%), remount1322.217→1276.457ms (−3.461%), cold171−1.045%; оба N1 быстрее обоих C0. Long6K практически unchanged, TG gain не заявлен. Теперь идёт pathfixed O/T AgentOps run235517/PID477122, normalELFab6460/SHORT0→1, Q5ON/HASH0, same canonical Python. После качества — long256K и возможный I12 main/build/deploy. Joined HC runtime отдельно написан: original contiguous BF16down+inject, oneN324GEMM/twoD2D, deadgated reuse, zero newdevicebuffer; host actual-loader/lifetime14modes PASS, hardware не запускался. Fullcache NativeDense+pinned26/26 до256K exact, normal admission/AgentOps speed ещё не квалифицированы. Production baseline остаётся partial I11; lease вернётcde8.
+**Активная работа:** Этап II. N4 short: actual48-request state/shadow exact,40-request normalABBA exact; append32 TTFT−3.714%/remount−3.461%. Fresh AgentOps завершён: обе3/3, identical trajectories/source/usage/cache/MTP,337.544436→337.297034s доtests-pass (−0.0733%, однапара, практически unchanged). Сейчас long26requests/10oracles до256K run20261205-001425/PID489047 через I11lease. ПриPASS — integrate/build/deployI12 (тот жеqualifiedELFab6460, толькоSHORT1). JoinedHC numericalprototype уже CPU-built ELFf5a46711,119.509s, kernelbf34/N4object7cc1 unchanged; modelshadow ещё NOT_RUN. Следующий архитектурный discriminator — medium prompt tiling512/1024 в existingPP4 при неизменнойcapacity4096, sourceonly/review; это продолжение прежнего APPEND_TILE, чей32→2×16 былno-go, а не новый механизм. Fullcache normaladmission/AgentOps speed ещё неqualified; production partialI11/cde8.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i11-106f6805-20261203. Config50b5c30d, Compose6c7704df, qualification6e3dd808; detailed hashes/deploy proof в последнем разделе. Новые leases восстанавливают I11 actual ELF cde8b7ee и Python overlays9a591/f682, health/authenticated smoke. Контекст393216/свежая working qualification262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots, split10/23/36 и reserves1600/2300 сохранены. Перед следующим запуском повторно сверять фактический lease/процессы/прод.
 
@@ -3286,3 +3286,73 @@ qualify output-on numerical routing/MTP/AgentOps.
 Actual loader + plain/ASan/UBSan lifetime/canaries/failure14modes PASS.
 Source independently reviewed for canonical partialI11; no MI50build/modelrun,
 no fullcache borrowedattachment qualification, no new production bits.
+
+ 
+## Stage II — N4 AgentOps PASS, long gate и medium scheduling hypothesis
+
+hc-n4-short-i11-agentops-v1 /run20261204-235517:
+job0/lease0, actualI11/cde8 healthy/authenticated restored.
+O/T normalab6460, Q5ON, SHORT0/1 only; originalPython9a591/f682.
+Both3/3, exact applicationtrajectory, finalsource, usage/cache/MTP,
+24nativeDONE/arm, 9034HTTPcompletiontokens, MTP4029/4945, zeroargumenterrors.
+Fresh tests-pass seconds:
+parser109.838497→109.883769; tokenizer137.848596→137.594577;
+runconfig89.857342→89.818688; total337.544436→337.297034 (−0.0732947%).
+Это практическиunchanged E2E, однаO/Tпара безCI. Нельзя превратить
+nativeappendTTFT−3.7% в общийtaskgain. Runtime PP sum снизился на339.9ms;
+TG fluctuation partly offsets it. Main gain claim remains shortTTFT ABBA.
+Archive3867522B/874files SHAac4b0d41378d9f4806d77b421712a9486a573c6dae675842c4aa82f0800bd5d5;
+rootanalysisd28c0e576298097a78a8890130f490517c4afb6a8bbda588f0d9725990bd2267.
+
+N4long frozen84files/157410B c1927abebdcdf2d7ab54cd852958f1f44be96358a62e3c42a79be224f0c2b69d;
+manifestac104f41174ee808819d8cc1b12aa2f6006d0a0bcdbe6df3041a0b803b857ce9.
+Same26requests/10oracles/inputIDs/MTP/caps/checkpoints as actualI11long;
+originalUD/HC194/sliderT2,393216logical/262144testedtarget,32768KVresident,
+split10/23/36/reserves1600/2300,15887slots retained.
+NODES0/HASH0/shadow0; READY/DONE27boundarysysfs snapshots only,
+no continuousobserver, no peak or controlled-speed claim.
+Actual PPprogress drives N4 counters; expected139chunks/18short/2304takes
+must be proven by hardware, not inferred from the fixture.
+Root host9positive27negative PASS; pending-AgentOps test changed only to
+an explicit negative mutation so replay works after actual qualification.
+Started run20261205-001425/PID489047; result pending, no I12promotion yet.
+
+JoinedHC source patch85629cd401aee693d6fc9b0aa3acc23e44ca7a90b018911827307555e997ca6a
+independent review6af329268d70b11ac8ba1daacd76e7498b5c9cca085ae953452f25f9ea9c6110
+reproduced byroot. NormalCPUbuild119.509s, CTestN4 fivecasesPASS;
+ELFf5a46711f5d1ed1ce9e24323af284ef301e113afb3117f5b826984ac1ef28fe6,
+kernelbf34/N4object7cc1 unchanged. Buildreceiptde0fff9bee41af8a062af8790543c57639643497df4a8a3462a3d629e7125b67.
+No GPUshadow/output-on qualification yet; originalpayload and partialpolicy.
+First gate must keep N4SHORT0 in both C0/S1, compare originalshadow
+trajectory/states and measure numericalinject differences, then evaluate
+output-on quality independently. This numerical branch is not inmain/prod.
+
+Read-only actualI11AgentOps cost audit (q5-down-i10-agentops-v1 T-arm):
+23native tasklegs excludingwarm,22450prompt-readtokens,
+137104.3ms PP +194527.5ms TG;8998nativegeneratedtokens.
+HTTP completion usage9034 includes forced/natural-DONE accounting;
+do not replace either definition silently. All21HTTPturns reused the
+entire prior nonterminal prefix when there was prior history: no discovered
+prefix cache loss. Larger tool payloads are new input, not recomputation.
+Short<=512 requestPP28524.8ms; >512 PP108579.5ms, including4229read
+16793.4ms outside the first medium selector. Eligible512-policy total
+91786.1ms is only a measured opportunity budget, not predicted gain.
+AuditSHA7d216c32817cdf461df55f10375ac3125379a5ef55abe13ebb77089aed76fcfa.
+
+New cheap discrimination reuses existing cyclic PP4 scheduler:
+STRATA_LOOP_PROMPT_TILE=0|512|1024, only requestedread>selectedtile and
+<=configured4096; coldmedium also included, not only cachedappend.
+Allocation/admission/expertplacement/context remain original4096.
+Outer prompt predicate, callback/MTP consume-before-credit-release and
+DONEchunk changed consistently; native verify/accepted-prefix replay keep
+the original read() default. Existing next_for_visit/busy/Drain unchanged.
+Candidate generate455f→59bcecea, patch3eeb7af3e4f11c19af3ace7d5f193cd2fe0e8de705c0f5cd13e369d28fb7cf4c;
+sourceonly/review, nobuild/modelperformance claim.
+Predecessor7dd82bfdf7cb37a2471e18977daae1d37a202cf2 APPEND_TILE:
+32→2×16 was1238.90→1357.60ms (+9.58%) and firstIDchanged, no-go.
+Do not repeat tinytiling. Mediumkernel efficiency/groupedMoE overhead may
+still erase all overlap benefit; this needs an actual cheap discriminator.
+ChangingT changes reduction/backend and can affect routing/MTP: numerical.
+AfterI12 N4SHORT also applies to512tiles; measuredpolicy profit is not
+automatically attributable solely to multiGPU overlap. Reject diagnostic
+PREFILL_SERVE_AB in gate to retain actualfourcredits.
