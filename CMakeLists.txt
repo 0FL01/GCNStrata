@@ -2317,3 +2317,16 @@ if(STRATA_UD_CPU_ROLE_PROBE)
   add_executable(ud_cpu_role_probe EXCLUDE_FROM_ALL bench/ud_loopfast/cpu_role_view_probe.cpp)
   target_link_libraries(ud_cpu_role_probe PRIVATE strata_kernels_cpu)
 endif()
+
+# Isolated actual-weight Q5_0 down discriminator. Uses the existing phase=2 API.
+option(STRATA_UD_Q5_DOWN_LDS_PROBE "Build the gfx906 Q5_0 down LDS component" OFF)
+if(STRATA_UD_Q5_DOWN_LDS_PROBE)
+  if(NOT STRATA_HIP_GFX906 OR NOT TARGET strata_kernels)
+    message(FATAL_ERROR "Q5_0 down LDS probe requires gfx906 native kernels")
+  endif()
+  add_executable(ud_q5_down_probe EXCLUDE_FROM_ALL bench/ud_loopfast/q5_down_probe.cpp)
+  target_include_directories(ud_q5_down_probe BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/strata/platform/hip_compat
+    ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
+  target_link_libraries(ud_q5_down_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+endif()

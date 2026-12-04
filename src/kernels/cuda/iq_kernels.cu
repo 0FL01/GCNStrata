@@ -5090,6 +5090,23 @@ bool q2_modes_current_device_is_gfx906() {
     }
     return cache[dev] == 2;
 }
+
+// Exact Q5_0 down discriminator: reuse mode7's existing LDS loop, no new dot arithmetic.
+// Read per dispatch so separate graph captures can pin either arm. Captured graphs keep theirs.
+bool q5_down_lds_selected(const NativeExpertLayout& L, int mode, int64_t cap_groups,
+                          int64_t cap_entries, bool old_kernels) {
+    const char* value = std::getenv("STRATA_GFX906_Q5_DOWN_LDS");
+    if (!value || std::strcmp(value, "0") == 0) return false;
+    if (std::strcmp(value, "1") != 0) {
+        std::fprintf(stderr, "STRATA_GFX906_Q5_DOWN_LDS expects 0 or 1\n");
+        std::exit(1);
+    }
+    if (old_kernels || (mode != 7 && mode != 8) || L.d_type != 6 ||
+        L.n_embd != 2560 || L.n_ff != 640 || L.tail_off != 0 || L.d_row != 440 ||
+        (cap_entries != 10 && cap_entries != 20) || cap_groups <= 0 || cap_groups > cap_entries ||
+        L.down_off > L.bytes || L.bytes - L.down_off < size_t(2560) * 440) return false;
+    return q2_modes_current_device_is_gfx906();
+}
 #endif
 
 // ---- 8: mode 7's gate/up with SwiGLU and the q8_1 quantization in the epilogue.  A block takes h rows
@@ -5547,6 +5564,15 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         const size_t sh = (size_t) LDS_NT * (size_t) (L.n_ff / 32) * sizeof(block_q8_1);
         native_down_q2_fast_kernel<<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         check("native_expert_grouped/down Q2 mode16");
+        return;
+    }
+#endif
+#if defined(STRATA_HIP_GFX906) && defined(__HIPCC__)
+    if (q5_down_lds_selected(L, requested_mode, cap_groups, cap_entries, g_old_kernels)) {
+        const dim3 gl((unsigned) ((L.n_embd + LDS_RB - 1) / LDS_RB), (unsigned) cap_groups);
+        const size_t sh = (size_t) LDS_NT * (size_t) (L.n_ff / 32) * sizeof(block_q8_1);
+        native_down_lds_kernel<6><<<gl, 256, sh, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+        check("native_expert_grouped/down Q5_0 LDS");
         return;
     }
 #endif
