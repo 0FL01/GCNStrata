@@ -2041,3 +2041,37 @@ manifest9669780e1a084cc38db77f97952b7214ef03384ed8bb51db8935fe2b92ad10ea.
 No AgentOps quality/speed result yet. Full256K gate is prepared but not run;
 it will keep original26requests/10JSON oracles and actual raw protocol/memory
 evidence. Production admission and long-lived-session headroom remain open.
+
+### Full-cache AgentOps v1 infrastructure failure; v2 real tasks active
+
+V1/run144835 completed job1/lease1 before either model arm was started:
+preflight constructed dict(**pin,status=...) while pin already contained status.
+This is a harness TypeError, not a model quality or speed result. I10 restored,
+actual ELF7a1b and authenticated smoke confirmed. Immutable negative receipt
+47881B/43files SHA44c20662e4b28869b1d9938f4734e1b3ae7b23b589337360a2af49ff71cdd968;
+root rehashed every file, verified no arm directories and the restore evidence.
+
+V2 keeps driver/server/evidence/runtime/lease bytes unchanged, fixes the dict
+construction, checks pinned status and both restore receipt hashes, and runs
+actual prerequisite verification before invoking the lease. Host35PASS includes
+both real archived prerequisite receipts and four status/hash mutations; root
+and independent reviewer reran it. Actual MI50 prerequisite validation passed
+before stopping production. Frozen manifest
+ae001489d6eb9615eebbac793a70f0c0d22ad70d07120f452d58e1cb7b10b5da;
+source40195B SHA5562cf527384ac6b47b256a3eaefd06847e2a108e4ae1ec56cc8e93181605ab1.
+Active fullcache-affinity-i10-agentops-v2/PID141115/run145832.
+First production O arm reached READY and real tool execution. No result yet.
+
+KV-capacity component is prepared on NC only:
+support/kv-cache-cap-component-v1, archive34523B
+SHA73ff44bc2cf4496cf005b0387037c3a8b7ae3de34a3725ace9d04239640c1761;
+manifest510db4e6d40d47aaee35defda15427760c0f9e2f91d05c9ca4f041b7abc8cc0b.
+Extends existing kv_window_parity optional CLI, numerical kernels/runtime floor
+unchanged. Planned5120/4160/2048slots, direct+graph, W1/W2 eviction and T8 exact
+existing fallback predicate; full byte/attention memcmp, poisoned outputs,
+inverse maps, canaries, overflow0. Host plain+ASan/UBSan150legal/15reject/
+252actual-predicate comparisons passed; real HIP/GPU NOT_RUN.
+Requested5120->2048 delta is62.16797MiB per central owner, not observed physical
+free. T4-8 would use full KV staging; no effective-context or speed claim.
+The prepared26-request full256K gate now depends on actual V2 AgentOps PASS;
+it remains unfrozen/unrun. Full-cache production admission remains open.
