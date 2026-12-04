@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Следующий discriminator — medium prompt tiling512/1024 через existingPP4 приcapacity4096, на отдельном numericalcandidate из I12. Source review/rootreplayPASS, CPUbuild запущен, GPUmodelNOT_RUN; scope реальныеadditions3571/2841+cold1016+STOP/reset/remount. JoinedHC остаётся отдельным numericalcandidate f5a46711, actualmodelshadowNOT_RUN. Fullcachev10 originalUD все24576experts/52.319GiB resident на READY/DONE/TG и256KlongPASS, но normaladmission и общийAgentOpsgain неqualified; PP заимствуетcachetails. Исходные веса/эффективныйконтекст/LOOP/MTP сохраняются.
+**Активная работа:** Этап II. Medium prompt0/512/1024 screen завершён:51/51, tools/STOP/reset/remount PASS, I12 восстановлен. Policy512 проиграла medium additions;1024 дала наблюдаемые TTFT −14.57%/−10.98% на3571/2841, но AgentOps и устойчивый gain пока не доказаны. Подготовлен numerical AgentOps O/T, notfrozen/notrun. JoinedHC C0/S1 original-output shadow/state сейчас на отдельном lease PID517955/run005835; output-on и скорость не qualified. Все новыеleases restoreI12; baseline/runtime/веса не переключены.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3412,3 +3412,55 @@ This is a cheapreplay discriminator, not realtests-pass AgentOps evidence.
 Historical32→2x16 slowdown9.58% remains negativeevidence; no tinytilingrepeat.
 Root independentreview replay includes reportfilehashes separately;
 review_files is metadata, no validators were relaxed.
+
+
+## I12 — medium prompt numerical screen completed, next gates separated
+
+One normal ELF a4b93bbdf34214bcbcd4eb63f238d595e1779a56c7e660508a81bef7da6f91ad,
+only STRATA_LOOP_PROMPT_TILE=0/512/1024; original UD/HC194/FP32 Slider T2,
+N4 SHORT1/Q5 LDS1, 4096 capacity/4 credits, same15887slots/split10/23/36.
+Run mtp-serve-run-20261205-004828, 17requests per arm/51 total.
+Actual outputs, native PP/cancel/reset/remount, canonical tool parser and
+per-owner N4 counters rechecked from immutable raw receipts by root.
+Both job/lease exit0; actual I12 ELF/healthy/auth restored.
+
+Descriptive single-pass TTFT ms (C0 /512 /1024):
+cold1016:6306.401/6009.849/6291.283;
+add3571:14336.177/17687.907/12247.066;
+add2841:12018.524/14131.195/10699.450.
+Policy512 additions regress23.38%/17.58%; do not promote.
+Policy1024 additions improve14.57%/10.98% in this screen.
+For add3571 all76tokens andMTP35/40 exact; add2841 changes101→117tokens
+andMTP44/56→53/63, while the required tool call/arguments stay correct.
+Task wall15931.305→13836.591 and14236.280→13121.224ms describes
+these readonly native requests, not checkout→patch→tests-pass AgentOps.
+Cold1016 uses identical chunk in0/1024 and its0.24% difference is noise.
+
+Within each policy snapshot remount reuses the full prompt/read0 and
+reproduces tokens/finish/MTP. All unchanged-geometry controls exact.
+M512/M1024 actual STOP interrupts after512/1024 committed rows,
+with no output tokens; cancellation drain ~1055.53/1010.30ms.
+Hidden-state exactness/finite intermediates were not measured in this
+normal-ELF screen. No ABBA/statistical/AgentOps gain/promotion claim.
+Archive229541B/109files SHA
+f18b4fb59cc9e9460114cc797e9eef8d36adaada4201a125d7f49b99a7ac31f6.
+Root verifier: A/verify_loop_medium_pp_tiles_i12_model_screen_v1.py;
+root analysis SHA 78cf7d7e4ff8512a50274f8eada1165c2524fb40eeeed2cc35ae9256d0822e37.
+
+Next prepared medium AgentOps gate uses sameELF, tile0/1024 only,
+N4/Q5ON both, unchanged canonical Python and frozen real three tasks.
+Numerical classification; no exact-trajectory requirement across policies.
+All tests-pass and zero tool-argument errors required. It remains
+unfrozen/notrun, with no production modification.
+
+Joined HC independent numerical candidate: diagnosticELFe0be7435,
+C0/S1 shadow retaining original separate BLAS outputs, N4SHORT0 both,
+Q5ON both. Root independent source/host replay34positive/27negative PASS.
+Frozen58files169970B, inputSHA
+bf7d10971551280d87d9507014cdd072165fa130fd5f265289c437553677118e,
+manifest822f5667f16cb346128abcb1d6fdb990938d75f210f998b9771f9f19ce4eb421.
+Actual readonly preflight333c1a91 passed; serialized lease PID517955,
+run mtp-serve-run-20261205-005835 is still running at this checkpoint.
+No output-on/quality/speed claim. A transfer-helper syntax error happened
+before remote execution and was corrected; no lease or production change
+occurred during that failed staging attempt.
