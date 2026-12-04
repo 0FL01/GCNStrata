@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II, production I12 восстановлен после обоих новых gates. Medium0/512/1024 screen51/51:1024 наблюдаемо ускоряет additions3571/2841 на14.57%/10.98%, но общийAgentOps gain неqualified;512 rejected. JoinedHC shadow32requests завершён; исходный FAIL coveragevalidator сохранён, root offline correction доказал exact original-output/state и корректное распределение joined/N4 вызовов. Output-on/скорость неqualified. MediumAgentOps иpeer-backed weights подготовлены/parked, новыхGPUgates нет. Идёт NC-only проверка нового HyperLoop донора:854sameFP32 shapes, отсутствуют9unusedbridges; payload/качество пока неqualified. Всеleases restoreI12, текущийruntime0f181006/ELFab6460d9.
+**Активная работа:** Этап II. Квалифицированный прод I12/Slider восстановлен. Medium1024 screen и joinedHC shadow сохранены; их E2E/output-on followups ещё не квалифицированы. Донорский HyperLoop strict854/863 loader прошёл host50calls, 11 полных byte comparisons и независимый FP32 folding oracle на Slider + трёх оригинальных adapters. Отдельные HIP normal/state кандидаты собраны на I12; GPU kernels побитно прежние. Все три adapter payload на MI50 SHA-verified. Готовится ограниченный native state screen Slider/synth/rlvr2/s1b2k с T2/LoopCD0/MTPW2 и исходным UD/HC194; GPU gate ещё не запущен. Новый checkpoint, качество AgentOps или ускорение пока не квалифицированы. Production runtime0f181006/actualELFab6460d9, все новые leases restoreI12.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3513,3 +3513,80 @@ no added keys or changed common shapes/dtypes. Payloads not downloaded,
 finite payload checks/model quality NOT_RUN. Coda is32..39 per forward.
 Donor default BF16folding and FP32 addition-association differ from current
 runtime; do not claim cross-engine bit parity or silently change Slider math.
+
+
+## Donor checkpoint import on I12 — strict loader and original FP32 payloads
+
+Дополнительная проверяемая гипотеза для времени до tests-pass: новый adapter может
+сократить корректное reasoning. Это требует собственного AgentOps сравнения на
+UD/MI50; опубликованные Blackwell/NVFP4 результаты не являются нашим baseline.
+Текущий production checkpoint остаётся raw Slider v3.1 на original UD/HC194.
+
+Pinned HyperLoop HF revision30e00b4e1608aa2a80cb332aa312260f9a1537f5,
+donor forward6398fe0a08c790a7dc1c7151a5302976f4b05cbb. Все synth/rlvr2/s1b2k
+загружены как исходные FP32 файлы277027153B; каждый содержит854tensors,
+69232256 finite FP32 values. Полные SHA:
+
+- synth a02ea6704703c8080446519b3c664de1a2abb89fd4d1aadfa728ae5eff91cb10;
+- rlvr2 e3a566dd8aaf7efbc7ecff40b66d3d79e53f61a4d9249cfcc8a679a5e31b2020;
+- s1b2k 34a0980a802a7838a800783f0ef2fe5e338cb77a91e85491695cde7d5a5e1129.
+
+MI50 assets: R/assets/hyperloop-v1/{synth,rlvr2,s1b2k}/adapter.safetensors.
+NC+MI50 copies byte-identical. MI50 verification receipt a6b9837865e015ffc56fbc55f640ab712792232a0a296655f5cd4f9e3a6c990f;
+Vision/Ngram/MTP/backbone/HC194 не скачивались заново и не изменялись.
+
+Минимальный candidate меняет только src/core/loop_checkpoint.cpp:
+854 обязательных tensors, затем либо ни одного bridge, либо полный legacy набор
+из9. Partial bridges/unknown tensors остаются ошибкой. Нет фиктивных payloads,
+нет merge/quantization и нет изменений folding. Source81f68d68cf06cab562369cdbb4cd5456a33f0776c0d7383ade6fdc87a83b87bb,
+patch9c61e4d63d770d09d6ed123a1edda3a84c2baad6ba04e84c8024b1c9f78e13d9.
+Реализация пока изолирована в A/hyperloop-optional-bridges-i12-v1/candidate,
+в main runtime и прод не включена.
+
+Host proof:50 probe calls =15 successes+35 correct rejects,11 полных byte
+comparisons; независимый root replay прошёл ту же проверенную последовательность.
+Slider863 baseline/candidate identical; Slider854 без bridges даёт тот же dump.
+Три actual HyperLoop854 совпадают с baseline loader на отдельных временных тестовых
+копиях с настоящими9 Slider bridges. Эти fixtures не являются рабочими моделями
+и удалены. Проверены isolated unknown tensor, malformed present bridge,1/8 partial
+groups, dtype/shape/offsets/duplicate/truncation, NaN/Inf в рабочих и неиспользуемых
+conditioning rows, finite-input fold/B overflow и unchanged output on error.
+ASan/UBSan: valid854 + partial-group reject. Legacy ignored-bridge NaN поведение
+сохранено. Четыре оригинальных файла SHA-unchanged.
+
+Отдельный root numpy/libm oracle сверил все710 vectors/210 LoRA pairs,
+64326656 folded FP32 words (257314808B) каждого из4 checkpoints побитно с C++.
+Это проверка исходной I12 association/layout, а не совпадение с donor runtime.
+Actual synth reassociation изменяет79356/348160 gate words (maxabs7.45e-9),
+540/2240 scale words (maxabs2.38e-7) и1307333/5785600 scaled-B words (maxabs3.73e-9).
+Donor fast path также меняет dtype, norm/gate folding и reductions. Нельзя считать
+схемную совместимость точной арифметической или quality совместимостью.
+T2 indices0/0, alpha32/rank16, coda32–39 и LoopCD0 закрепляются явно;
+donor launch defaults могут выбратьT3 и ожидают adapter.json, не adapter_config.json.
+
+Отдельные CPU-only HIP builds на canonical5095-file I12 tree:
+
+- normal ELF683129d16d46bd73aafbaa4cde42d037b46b6a48879d73fe1e96bb286b3d4a4f,
+  build20.866s, source-receipt08811e4b0b2abc296b487eb085dd29fa764dc59e68c3292d9bfdfa5fd56277b0;
+- state ELFb7cb71a66f2ac8143aa2ea163973d6fd6c1db5345880850e106a55deead0f869,
+  build18.683s, source-receipt7024916b595d1ae7f726565b41e950cb041cddf2f948835d83a826ea43bcee40.
+
+State variant дополнительно содержит уже проверенный diagnostic generate4e8865a7.
+Оба kernel libraries bf34a0f3 и N4object7cc1ecb0 identical I12. Loader object
+e8e28ec3 одинаков у normal/state и отличается от baseline3717f8d1; реальные
+compile flags сохранены, fast-math не используется. compile_commands.json
+покрывает только26 других entries, поэтому доказательство взято из actual
+flags.make/build.make и object bytes, а не из пустого поиска по compilation DB.
+
+Evidence: A/hyperloop-optional-bridges-i12-v1 (source/probes/root-schema-replay,
+root-fold-oracle,root-metadata-audit); S/hyperloop-optional-bridges-host-review-v1
+manifestf438d260; S/hyperloop-i12-compat-review-v1 metadata-only-v2-manifest1868acec;
+A/hyperloop-loader-i12-build-receipts. Старый header audit использовал открытый
+rglob; безопасный v2 закрывает список15 metadata files и воспроизводит прежние
+schema/result byte-for-byte, не читая payloads или partial downloads.
+
+Следующий gate: ограниченный native screen на одном state ELF с четырьмя T2
+checkpoints, strict Slider lineage + отдельная numerical проверка новых моделей,
+W1/W2/STOP/reset/remount/PLE. После успешного smoke — настоящие frozen AgentOps
+задачи и quality/long-context gates перспективных кандидатов. GPU model run,
+новый checkpoint quality, AgentOps gain и production promotion пока NOT_RUN.
