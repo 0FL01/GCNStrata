@@ -2,11 +2,11 @@
 
 ## Живое состояние — 3 декабря 2026
 
-**Текущий этап: II. Прод I9 — main/runtime9753c18f, actual ELF37d54452, immutable server9a591aa2/frontendf68254d4. I1–I9 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B:3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). Это выигрыш prefix reuse; decode не объявляется ускоренным этим изменением.**
+**Текущий этап: II. Прод I10 — runtime6af4178b94189a77d0eaeda1fcc02cdd48dfd72d, actual ELF7a1bf284, immutable server9a591aa2/frontendf68254d4. I1–I10 квалифицированы и последовательно выложены. Последний реальный AgentOps A/B (I9):3/3 с одинаковыми trajectories/source bytes,416.785→399.364s до tests-pass (−4.18%, одна пара). I10 точен относительно I9, освобождает ~604MiB HBM; дополнительного выигрыша скорости не заявлено.**
 
-**Активная работа:** I10 три неиспользуемые allocations:45 normal+3STOP и strict60owner/15tail PASS, физически +633311232B свободной HBM при прежних15887slots; ordinary22 и256K long10 PASS. Lab ELF7a1bf284, всё ещё не production. Lease unused-memory-i9-model-long-v1/run100532 завершён0/0 и восстановил I9. Сейчас canonical main build/deploy I10, затем full-original-UD startup fit/readback probe. Не запускать второй lease или MI50 build, пока не проверена судьба первого.
+**Активная работа:** full-original-UD startup fit/readback probe, новый split13/25/37 и KVresident20480 при прежней логической ёмкости393216. Прототип паркует borrowed Prefill/LoopRows и создаёт полный cache до captures; отдельные стадии payload и runtime-construction, обязательный выход до READY/GEN. Runtime serving, full physical fit и zero-doorbell пока НЕ доказаны. Root независимо проверил storage component на CPU; HIP build/стенд следующими. На момент этого checkpoint активных GPU leases/builds нет, прод I10 healthy.
 
-**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i9-9753c18f-20261203. Config957b8c86, Compose7f8a7284, qualification0c96833c; detailed full hashes и deployment proof ниже. Restore должен проверять оба Python overlays, actual ELF, health и authenticated smoke. Контекст393216/рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes сохранены. Full residency и zero-doorbell LOOP пока не доказаны.
+**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i10-6af4178b-20261203. Configf498c943, Compose333cf3c5, qualification2bf34c76; detailed full hashes и deployment proof ниже. Новые leases должны восстанавливать I10: actual ELF7a1bf284 плюс оба Python overlay, health/authenticated smoke. Контекст393216/свежая рабочая квалификация262144, T2/LoopCD0/MTPW2, исходные UD expert bytes,15887slots и reserves1600/2300 сохранены. Перед любым следующим запуском заново проверить фактический lease/процессы/прод.
 
 Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
@@ -1515,3 +1515,32 @@ cutover generator28a7a61f preserve I9 immutable HTTP overlays and rollback stock
 only enable the three qualified native memory flags. Defaultoff and unsupported
 geometry/consumer rejection remain. Canonical build must reproduce7a1bf284 ELF
 and6a14 kernel archive before promotion; no unqualified patch is enabled.
+
+### I10 main/canonical build/production deployment complete
+
+Source main/runtime6af4178b94189a77d0eaeda1fcc02cdd48dfd72d,
+treee5ea37e543f11d5ecd97448ef8e9d23bffac9c27, parent9753c18f.
+Nine intended files only; remote main hash rechecked. Canonical4979files verified,
+build19.465839s/0, qualified ELF7a1bf284429644dab4eddc20df6f0bc91577db86d465e56caec8f0717d27a0bd
+and kernel6a14e454 bit-identical. Build source receipt
+4896f9688b44560b9aa596cfff0c5f53476720c6cc16e525292d7ff9b9b60e77.
+
+Release /home/radneon/strata/releases/gfx906-ud-loopfast-i10-6af4178b-20261203,
+configf498c94319bac86af3398a5114ba06344c0fe3e53634966b7cb17b49baa9afed,
+Compose333cf3c53d1fe84ab4e065626c7ca23a3b26a2dc69fdf030d406b6e5961d8096,
+qualification2bf34c76cf1973847ff237518942b9a13d167bad643b60ca2fe76a7716da9ff2.
+Deploy0 receipt deploy-i10-6af4178b-20261204T073314Z; rollback
+compose.yaml.before-ud-i10-6af4178b-20261204T073314Z restores I9.
+Actual /proc ELF7a1b, all model env, three omission/release families with original
+slots, readonly server9a591/frontendf682 verified. Healthy/auth401, oldalias19tokens
+stop, count_tokens69/old66, naturalDONE budget32 allPASS. T2/four owners/sixvisits,
+MTPW2/context393216/15887slots/carry28/joined68; original assets and reserves intact.
+Production release requested savings620430336B; independent qualification physical
+gain633311232B retained as measurement, not equated to logical malloc byte sum.
+
+Whitelisted production archive185090B/24files SHA
+ac629d840d3215716efd0e34bb68765638a4e7ded9c5dc6f6c470f59e2321ff7;
+all extracted hashes verified. No Compose/config/env/weight payload exported.
+Native sourceR/main-i10-source is the next lab base. Experimental fullcache probe
+must restore this release and must distinguish real VRAM/GTT residency from merely
+successful allocation/byte readback. Exact interphase sampling barriers proposed.
