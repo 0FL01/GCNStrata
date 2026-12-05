@@ -1,12 +1,12 @@
 # GCNStrata — UD LoopFast T2 / Full GPU Residency / gfx906
 
-## Живое состояние — production I12
+## Живое состояние — production I13
 
-**Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
+**Текущий этап: II. Прод I13 — runtime57a1edca514dcf140855b5dd01f7048ac966b828, actualELF31dc2701, immutablePython9a591aa2/f68254d4. I1–I13 последовательно квалифицированы и выложены. I13 exact direct short HC N4: ABBA live32TTFT1103.989→1058.719ms(−4.101%), remount1277.979→1234.290(−3.419%), cold171−2.222%. ActualAgentOps3/3 both exacttrajectory/source/usage/cache/MTP; 337.644523→337.300777s доtests-pass (-0.102%,onepair, практическиunchanged). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI12.**
 
-**Активная работа:** Direct N4 short прошёл component/state/normal ABBA/AgentOps/256K qualification и интегрирован как I13. Canonical build/deploy pending; production пока I12. Broad direct-peer expert reads отвергнуты actual component13–82×slowdown; отдельно исследуется peer-copy в bounded local bank и физический memory budget. Full-cache normal admission ещё не квалифицирован.
+**Активная работа:** Этап II. I13 direct HC N4 закреплён в проде. Fullcache originalUD 24576experts/52.319GiB ранее прошёл256K laboratory gate; normal admission и общий AgentOps gain ещё неqualified. Broad direct-peer read отвергнут actual13–82×slowdown. Следующие bounded discriminators: peer-copy→local native compute и guarded scaled-F16 short HC down. Ни один из них не считается model/quality win заранее; веса/context/T2/MTP сохраняются.
 
-**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
+**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i13-57a1edca-20261203. Config1499fc101a55d5b6b14e9853425d0f8ba98f589643e359b325d002435d7059f4, Compose93691d26939bf5ac45bbc5be666d3d0488be43a346a2230654e87a396662f381, qualification54433405c26820e0fa77cd4ae4ff7e74e99baedef5c463aa41d1109fb40d7d2c. Новыеleases восстанавливают I13actualELF31dc2701 и immutablePython9a591/f682; A/i13-release-preparation/lease-i13.sh SHA803c611ef4aadb1189c1c32c5adb1c721c24d3492ccb0ebcca93ef02a373f075. СтарыеI12leases для новыхexperiments непригодны. Logical393216/working262144,T2/CD0/MTPW2,15887slots,split10/23/36,reserves1600/2300 иoriginalUDexperts сохранены. Actual/procELF/health/auth401/alias/token_count69/DIRECT_SHORT1 всех4owners проверены; передследующимlease сверятьживойстейт.
 
 Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
@@ -4035,3 +4035,16 @@ AgentOps обе3/3, одинаковые trajectories/finalsource/usage/cache/MT
 Long26requests/10oracles до262144 exact I12, actual139PPchunks/2304direct takes. 27READY/DONE boundary snapshots не являются transient peak. Logical393216/YaRN retained; full393K и sustained256K не заявлены. Normal ELF 31dc2701fa5ddd161df79952b15be96944c7803c69f20026b72c0dcbcad422c9; expert kernel bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1.
 
 Reproduction: NC artifacts/ud-loopfast-20261203/hc-n4-direct-short-i12-{state,model-abba,agentops,long}-v1, complete raw archives and root verifiers; same names/last-run on MI50. Long archive SHA 8a01d6250183ddcad9c454cce8d6f818caa07eecf20f060195b67516b8135a05. Source published before fresh canonical build; deployment requires bit-identical qualified ELF, actual /proc ELF, health/authAPI and original T2/MTP/context policy.
+
+
+## I13 — canonical deployment verified
+
+Runtime 57a1edca514dcf140855b5dd01f7048ac966b828; tree158850a80da5546488daff23a3831a830ed56b82. Freshcanonical 5095files identical to Git archive; CPU build19.583s, eight short/directN4 CTests passed. ELF31dc2701fa5ddd161df79952b15be96944c7803c69f20026b72c0dcbcad422c9 bit-identical qualified candidate; bf34expertkernels unchanged. Only production env delta DIRECT_SHORT=1; original scratch/zero newGPUallocation. Actual deployed receipt /home/radneon/strata-rd/ud-loopfast-20261203/deploy-i13-57a1edca-20261205T020945Z; rollbackcompose.yaml.before-ud-i13-57a1edca-20261205T020945Z.
+
+ActualELF/healthy/auth/401/alias/budget/token policy and four owners/direct prepare verified. This receipt does not count live final-at-QUIT takes. Physicalslots4271/4004/3992/3620 unchanged. OriginalUD/HC194/rawFP32Slider/T2/CD0/MTP/context retained.
+
+Long26requests/10oracles exactI12 up to262144; logical393216 preserved, full393K and sustained256K not claimed. All139PPchunks/2304direct takes verified. 27boundaryVRAM samples are not transientpeak. Freshlong timings kept in qualification analysis; no mixed-fixture speed comparison.
+
+Archive 827646b28ec8d8b29d6fe9f56e0058894a3b347bbe14bf4ee68eb146c7289d5c, all24files independently checked onNC. Current lease/collector are generated only from these actual deployed receipts. Direct-peer negative branch and cold-route generalization failure remain separate from this exact short-TTFT release.
+
+Первый post-build checker после успешных compile/link/eight CTests искал N4 object в build root вместо CMakeFiles/strata_prefill.dir/src/prefill. Ошибка пути сохранена в initial-object-path-failure exits и исходном логе. Отдельный finalize_main_i13_object_path.py перепроверил canonical source, actual object/ELF hashes и все восемь результатов без повторного build/tests/GPU; correction receipts включены в build-receipt.json.
