@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I13 — runtime57a1edca514dcf140855b5dd01f7048ac966b828, actualELF31dc2701, immutablePython9a591aa2/f68254d4. I1–I13 последовательно квалифицированы и выложены. I13 exact direct short HC N4: ABBA live32TTFT1103.989→1058.719ms(−4.101%), remount1277.979→1234.290(−3.419%), cold171−2.222%. ActualAgentOps3/3 both exacttrajectory/source/usage/cache/MTP; 337.644523→337.300777s доtests-pass (-0.102%,onepair, практическиunchanged). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI12.**
 
-**Активная работа:** Этап II. I13 direct HC N4 закреплён в проде. Fullcache originalUD 24576experts/52.319GiB ранее прошёл256K laboratory gate; normal admission и общий AgentOps gain ещё неqualified. Broad direct-peer read отвергнут actual13–82×slowdown. Следующие bounded discriminators: peer-copy→local native compute и guarded scaled-F16 short HC down. Ни один из них не считается model/quality win заранее; веса/context/T2/MTP сохраняются.
+**Активная работа:** Этап II, production I13 runtime57a1edca/actual31dc2701 сохранён. Broad peer reads и peer-copy→local bank не дают дешёвого shared-HBM path; fullcache normal admission ещё неqualified. Scaled-F16 short HC-down component на originalBF16 дал сильный локальный профит, но numerical и synthetic. Следующий discriminator: canonical-Gemm reference-output shadow на реальных short/cached activations, с W/X admission/errors и reuse существующего scratch; без persistent FP16 weights и без нового90MiB workspace. Параллельно source review фазового memory accounting; никаких reserve cuts.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i13-57a1edca-20261203. Config1499fc101a55d5b6b14e9853425d0f8ba98f589643e359b325d002435d7059f4, Compose93691d26939bf5ac45bbc5be666d3d0488be43a346a2230654e87a396662f381, qualification54433405c26820e0fa77cd4ae4ff7e74e99baedef5c463aa41d1109fb40d7d2c. Новыеleases восстанавливают I13actualELF31dc2701 и immutablePython9a591/f682; A/i13-release-preparation/lease-i13.sh SHA803c611ef4aadb1189c1c32c5adb1c721c24d3492ccb0ebcca93ef02a373f075. СтарыеI12leases для новыхexperiments непригодны. Logical393216/working262144,T2/CD0/MTPW2,15887slots,split10/23/36,reserves1600/2300 иoriginalUDexperts сохранены. Actual/procELF/health/auth401/alias/token_count69/DIRECT_SHORT1 всех4owners проверены; передследующимlease сверятьживойстейт.
 
@@ -4048,3 +4048,20 @@ Long26requests/10oracles exactI12 up to262144; logical393216 preserved, full393K
 Archive 827646b28ec8d8b29d6fe9f56e0058894a3b347bbe14bf4ee68eb146c7289d5c, all24files independently checked onNC. Current lease/collector are generated only from these actual deployed receipts. Direct-peer negative branch and cold-route generalization failure remain separate from this exact short-TTFT release.
 
 Первый post-build checker после успешных compile/link/eight CTests искал N4 object в build root вместо CMakeFiles/strata_prefill.dir/src/prefill. Ошибка пути сохранена в initial-object-path-failure exits и исходном логе. Отдельный finalize_main_i13_object_path.py перепроверил canonical source, actual object/ELF hashes и все восемь результатов без повторного build/tests/GPU; correction receipts включены в build-receipt.json.
+
+
+## I13 — peer staging и scaled HC-down: реальные bounded components
+
+Оба запуска завершены standalone natural exit0 + lease0; actual I13 восстановлен, health/auth/loaded idle подтверждены. CPU-only builds шли отдельно от GPU measurements. Production policy не менялась.
+
+Peer-stage originalL24 IQ3_XXS/Q5_0: unchangedbf34 kernel, computeGPU1, sourceGPU0, один bank47621632B requested. Шесть changed-input parity cases exact; ABBA includes all32rotation copies+metadata+compute. W1m1 local0.053730→stage0.823230ms, tax0.769500; W2m10d20distinct local0.195367→stage15.448869ms, tax15.253501. Broad integration NO-GO: old cold-route holdout не обобщился. Это не controlled comparison с предыдущим direct-peer graph benchmark, transport драйвера не установлен, engine/fullfit не проверялся. Archivec672fbbb1dfce14052755d3a6bb157e608190288f1169ede635fb13fa46f404e;61files rootverified.
+
+ScaledF16 HC-down: six originalBF16 matrices39,321,600B, T32/141/405. W4096/X512 roundtrip guarded, F32acc/output, conversions+D2Hguard+sync included.90checks,60takes/30fallback,45numerical,6under/overflowguard cases,216timing samples. Пять матриц принимались; L0 с tiny weight fallback и положительным tax не скрыт.
+
+- T32: mean6fixtures wall1.018819→0.552308ms (-45.789%).
+- T141: mean6fixtures wall2.196844→0.863499ms (-60.694%).
+- T405: mean6fixtures wall2.430505→1.184793ms (-51.253%).
+
+Maxabs0.000118255615, NRMSE1.10715578e-06: exact conversions не равны exact GEMM. Public32MiB workspace/atomics-not-allowed отличаются от canonical shim/default handle. Реальная activation admission, model quality и E2E speed пока UNKNOWN. Archive9fe4982bb4a7ad72198c6ca5d1fc7ba48f750e4190b89af1d2a502b7a04101fd;50files rootverified.
+
+Next: existing Gemm scratch_elems permits bounded call-scoped conversion (<18MiB with shadow output atT512) without newGPUallocation, IF owner/stream/span and serial lifetime checks hold. Full-array guard may reject because one real activation is tiny. First publish only original BF16 output; collect admissions/errors on actual short+remount, then decide whether normal numerical candidate deserves AgentOps/ABBA. Do not transplant micro % to HTTP or sum gains. Artifacts A/{hc-down-f16-short,peer-local-stage}-i13-component-v1, raw archives, root verifiers and reviews S/hc-down-f16-short-i13-review-v1 preserved.
