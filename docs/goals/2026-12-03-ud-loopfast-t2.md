@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Qualified production остаётся I12/Slider runtime0f181006/ELFab6460d9. HyperLoop screen завершён без E2E победителя. Medium1024 прошёл только2/3 реальных задач против3/3 у контроля, не promoted; actual I12 restore подтверждён. Следующая дешёвая проверка: exact short HC N4 без LDS/barriers, с теми же split/FMA/post; prototype source-only. Joined down+inject output-on gate подготовлен, scaled-FP16 short-down discriminator тоже source-only. Ни одна из этих гипотез ещё не production speedup.
+**Активная работа:** Этап II, production I12/Slider runtime0f181006/ELFab6460d9. Direct short HC N4 прошёл hardware discriminator:234 exact checks/144graph/288ABBA; HC down+inject pair быстрее на13–21% дляT32/141/405. Идёт opt-in runtime integration, далее all-row/actual-state/TTFT/AgentOps gates; model speedup ещё не qualified. Отдельно найден и host-проверен parser quoted-think bug, native qualification pending. Full residency остаётся lab-only; peer-backed original-weight component готовится без quant degradation.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3862,3 +3862,81 @@ Root дочитал REPORT_RU и остальные приоритетные д�
 архива11601077; historical B3 результаты не переносятся на UD.
 Новая попытка локального runtime снова вернула environment unavailable:
 Drive upload нового архива не подтверждён. NC/MI50 originals сохранены.
+
+## Direct short N4: аппаратный discriminator прошёл, runtime gate следующий
+
+Component v2 run mtp-serve-run-20261205-033817, PID601336, bootcff06aea.
+Job0/lease0, actual restored I12 healthy/loaded/authenticated, ELF ab6460d9.
+ELF пробника8cbefb66: original production N4 object7cc1ecb0 против direct
+kernel f59e93a1. Same pinned ROCm/compiler и IEEE FP32 denorm modes.
+Original12 BF16 fixture files39,813,120B подтверждены SHA до/после и FNV внутри
+процесса. Activations синтетические: два распределения,+0,±0.
+
+234/234 finite/bit-exact checks,144 changed-input graph checks,288ABBA timings,
+549 raw records; все3 partial sums и final output exact, down unchanged.
+Нет дополнительных HBM allocations. Это не actual model-activation gate.
+
+Среднее двух per-arm medians O/C/C/O:
+
+- T32 injector0.562520→0.226920ms (−59.66%);
+  down+inject1.559880→1.224640ms (−21.49%).
+- T141 injector0.671240→0.228840ms (−65.91%);
+  pair2.862280→2.400400ms (−16.14%).
+- T405 injector0.669360→0.247360ms (−63.05%);
+  pair3.140640→2.731240ms (−13.04%).
+
+На каждой форме оба candidate arms быстрее обоих control arms, включая
+host submit-to-completion. Проценты не переносятся на HTTP/AgentOps/decode.
+Механизм: тот же GSU3/FMA/post, но direct vector reads без LDS barriers;
+шире CTA distribution. Occupancy/HBM counters этим не измерены.
+
+Raw archive54,376B/79files SHA
+acdfbb9aacb0cab6793deed78e8673f97598a1c8fcc75aa22a66806a44cfb8fd.
+Raw JSONL7434f8b75e80e5ef1b282f856ce84fc90b19eb2c03ca8c119e0a9ba14b455ce2.
+Root verifier A/verify_hc_n4_direct_component_i12_v2.py;
+analysis A/hc-n4-direct-short-i12-component-v2-root-analysis.json.
+Original v1 был infrastructure failure до kernel: driver ошибочно запрещал
+--name, уже переданный lease. V2 сохраняет qwen38-loop-mtp-lab-PID, используемый
+штатным recovery, добавляя owner label/cid. V1 job1/lease1 и restore сохранены
+в38,296B archive8f27d72b, без попытки выдать его за измерение GPU.
+
+Runtime overlay A/hc-n4-direct-short-runtime-i12-v1 подготовлен отдельно отW:
+STRATA_HC_BF16_N4_DIRECT_SHORT defaultOFF, SHORT должен бытьON.
+16-byte views используют direct; допустимые невыровненные views — прежний N4.
+Owned/long path не меняется, scratch по-прежнему borrowed dead m.lo.
+Host8 modes PASS, включая all512 rows, shadow, direct/legacy dispatch,
+launch failures и alignment fallback. Сначала тестовый weight view не имел
+padding и корректно отклонялся span guard; fixture расширен, guard не ослаблен.
+Source manifest f17cfb5f1a2870e1d341cd8879f35af66ad47d4cc66b664ed1d17931f5512b2e.
+Следующий gate: native normal/state builds, actual short-row coverage,
+same-binary TTFT ABBA и реальные AgentOps. Production не переключён.
+
+### Отдельная причина AgentOps failure: quoted think closer
+
+У medium T tokenizer turn4 parser принял </think> внутри Python string в
+code fence за конец reasoning. Сброс tracking сделал закрывающий fence
+открывающим; последующий настоящий read_file остался content. Root восстановил
+witness из archived reasoning + consumed closer + content. Старый parser
+точно воспроизводит archived response при5chunkings; candidate возвращает
+read_file(path=tools/strata_tokenizer.py,start_line=479,max_lines=200).
+Это реконструкция parsed response, не native token replay; выполнение call
+и tests-pass пока не доказаны. Medium2/3 остаётся QUALITY_FAIL.
+
+Minimal helper-only candidate frontend42790268 проверен независимым review:
+17 новых+75 существующих host tests PASS. Он учитывает code context перед
+closer, сохраняет legacy newline rule и function-format scope. Нового флага
+для correctness fix не требуется. Literal closer перед LF/CR и EOF остаётся
+известной неоднозначностью; не заявляем полную защиту для произвольного Markdown.
+Sources/patch/tests: S/quoted-think-end-i12-review-v1, manifested72cbf8.
+Native/model qualification pending, production frontendf68254d4 unchanged.
+
+Scaled FP16 short-down остаётся отдельной numerical гипотезой. Быстрый CPU
+scan actual6down fixtures при scale4096 дал exact round-trip5/6; уlayer0
+1 из3,276,800 значений не представимо точно. Обязателен guard/fallback;
+не превращать это в silent rounding. A/hc-down-f16-short-i12-weight-discriminator.json.
+
+Для full residency готовится standalone peer-backed original UD component:
+owner1 computes, cold weights physicalGPU0, native kernel/арифметика прежние.
+Это capacity pooling hypothesis: не compute-helper и ещё не proof совместимости
+engine cache_base/slot_offsets, normal allocator admission или AgentOps benefit.
+Во время GPU эксперимента на MI50 сборки не выполнялись. Working baseline I12.
