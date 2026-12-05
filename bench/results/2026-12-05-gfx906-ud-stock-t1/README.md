@@ -145,3 +145,8 @@ V2 source review then caught checkpoint234 reuse after the forced request, befor
 ## Later default-PW2 checkpoint
 
 See `PW2_BASELINE.md` and `PW2_BASELINE_CHECKPOINT.json` for the later v4/PW2 scoped runtime qualification, measured results and retained failures. Earlier entries above remain the historical serial/IQ1 record.
+
+
+## Actual first T1 deployment
+
+See [PRODUCTION_R1.md](PRODUCTION_R1.md) and [PRODUCTION_R1_CHECKPOINT.json](PRODUCTION_R1_CHECKPOINT.json) for qualified9b506394/ELF404b3d41, actual HTTP/identity receipts, explicit I15 rollback and versioned T1 recovery. Earlier checkpoint statuses are historical. R&D continues.

@@ -621,3 +621,21 @@ notes describe the measured campaign, not the live service.
   trajectories and increased heldout tests-pass8.64%; retain as donor.
 - **Evidence:** goal journal and bench/results/2026-12-05-gfx906-ud-stock-t1;
   state archive0269bafe, feedbacka32ac358, profile8407eefb, routing1d5f9881.
+
+
+### 2026-12-05 — Stock UD3.1 T1 R1 selected; continue R&D
+
+- **Production:** main/runtime9b506394, ELF404b3d41;48layers/4owners, PW2/spec6/MTPW2,
+  role views1, defaultCPU, ownedPP4096/pipe0/static15944slots and original reserves.
+- **Build:** exact published5244-file tree and ELF; all9I15 libraries byte-identical.
+  Initial inventory observer4vs9 FAIL preserved; independently reviewed v2 PASS.
+- **Selected proof:** deploy0, actual native/Python identity/authHTTP/aliases/401,
+  sampled19tokens and reasoning-budget content/count-policy smoke PASS. NoT2snapshot import.
+- **Identity:** qualificationb54a35d8/configb6bc36d5/compose3ca29cf1/deployed2292131d.
+- **Limits:** PP~1194, clean greedy C04cap51285.08TG; same-policy heldout−23.41%
+  with identical application history. Stock model defects/routing2of3 remain;
+  no all-task-perfect/T2-productivity/sustained256Kdecode claim.
+- **Next:** versioned T1recovery leases; HCshort and T1placement ABBA, KNOWN_PP4,
+  sustained medium/long output and next critical-path hypothesis. Goal remains active.
+- **Rollback:** explicit preserved I15T2 compose; automatic experimental recovery
+  now targets qualified T1 R1. Complete operational proof in A/t1-pw2-release-preparation-v1.

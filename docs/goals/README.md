@@ -123,7 +123,7 @@ These are historical, outside the current text-inference scope.
 | [LOOP phase arena](2026-12-03-loop-phase-arena.md) | prototype — not run | Default-off source prototype for a two-tier prefill arena; CPU API/lifecycle checks passed, no HIP build or device execution. |
 | [Parallel execution / weight-stationary prefill](2026-12-03-parallel-loop-gfx906.md) | complete — deployed | Production `d779cbb4`; AgentOps 57.229→56.101 s (717 identical IDs), sustained 41.546 t/s, pooled/cold 64K 42.390 TG / 523.15 PP. No 1000 PP, 55 sustained or subsecond-append claim. |
 | [Parallel execution request](2026-12-03-parallel-loop-request.md) | request | Exact hypotheses, change envelope and working instructions for the parallel round. |
-| [UD Dynamic 3.1 stock T1 / I15 transplant](2026-12-03-ud-loopfast-t2.md) | active — stock T1; T2 parked | Current UD control measured through256K. Role views + ordinary PW2 reach85.08nativeTG; same-policy46-request state/rollback/STOP/remount/256K PASS. Matched heldout tests-pass−23.41%, identical application outputs; strict accounting FAIL and stock quality limits retained. Canonical build/first T1cutover pending; rollbackI15. |
+| [UD Dynamic 3.1 stock T1 / I15 transplant](2026-12-03-ud-loopfast-t2.md) | active — stock T1 R1 deployed; T2 parked | Qualified production9b506394/ELF404b3d41; role views + ordinaryPW2,85.08nativeTG, longPP~1194. Matched heldout tests-pass−23.41%, committed-state/rollback/STOP/remount/256K/authHTTP PASS. Stock quality limits retained; HC/newplacement/KNOWN_PP4 R&D continues. Explicit rollbackI15. |
 
 ## Historical llama.cpp-era goals (2026-08-31 → 09-28)
 

@@ -1,14 +1,18 @@
 # GCNStrata — UD Dynamic 3.1 stock T1 / gfx906 (I15 donor; исторический LOOP T2 R&D)
 
-## Живое состояние — stock T1 v4/PW2 runtime gates PASS; canonical main build and first cutover pending
+## Живое состояние — stock T1 R1 выбран в production; R&D продолжается
 
-**Текущий этап: T1-1, измеренный stock baseline и CPU role-view transplant.** T1-0 на original I15 ELF завершён: cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83 PP tok/s; native C04cap51237.22/C01cap25640.13 TG tok/s. Full target ROUTE_TAIL_SKIP=0, suffix0, native MTPW2/pw0, current UD/HC194/INT8, split10/23/36, PP4096, reserves1600/2300. v1 с неявным tail-skip7 был корректно остановлен и не является baseline. v2 job0/lease0, 35 requests; raw archive bbef1da3ed087277920f424bb15390e43cc30c5d86bba49b1a88024f06511091. Профиль обычного T1 подтверждает существенные затраты сборки CPU miss blobs; пять профилированных requests exact по tokens/MTP/cache относительно v2. Default-OFF host setter собран в отдельном ELF464c8224, четыре статические библиотеки побайтно I15. I15 anchor + same-ELF OFF/ON/ON/OFF завершены exact:20/20 requests, C04 mean56.31TG vs37.60, C01mean56.44vs40.73, time−33.22%/−27.85%. Новый T1 ещё НЕ qualified и НЕ production; последний qualified/rollback I15 T2 сохранён. Исторический T2 PARKED. Пользовательский goal и diff до правок сохранены в A/t1-stock-i15-baseline-v1/goal-user-before.md и .diff.
+**Qualified production: stock T1 R1, main/runtime `9b506394674ac6165c06005c78295221365a50fa`, ELF `404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb`.** Actual cutover и повторная root live verification завершились: deploy0/job0, immutable engine/server/frontend mounts, exact native args/control env, healthy/idle, authenticated HTTP/alias и unauthenticated401. Ordinary48layers/4owners, no LOOP adapter, nativeMTPW2, PW2/spec6, default CPU grouping, role views1, original UD3.1/HC194BF16/INT8KV resident32768, configured393216/working256K, split10/23/36, static15944slots, ownedPP4096/pipe0, reserves1600/2300. T2 PARKED; его code/assets/receipts сохранены.
+
+**Выбранный release:** `/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205`. Qualification `b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554`; config `b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc`; selected compose `3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763`; actual deployed receipt `2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133`. T2 snapshots не импортированы. Coupled sampled PW2 выключен; поддерживаемые sampled requests могут использовать прежний serial native-MTP fallback. Часы, напряжение, настройки системы и резервы не менялись.
+
+**Фактические измерения:** начальный stock I15/serial control cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83PP; C04cap51237.22TG/C01cap25640.13TG. Role views в matched serial ABBA дали56.31/56.44TG; текущий defaultPW2 clean C04cap51285.075TG, append97cap12882.062TG. LongPP остаётся около1194tok/s: role views не дали PP gain. Same-policy defaultPW2 heldout tests-pass344.061582→263.500614s(−23.414694%), identical10119tokens/19turns/23tools/finalfiles. Это одна fresh pair, не CI. Текущая original3-task routing suite2/3; runconfig достиг turn_limit12. Inherited stock logit-bias semantic defects сохранены. Нет заявления об all-task correctness или превосходстве AgentOps над I15T2.
+
+**Квалификация и следующий опыт:** actual defaultPW2 roleOFF/ON46requests/176owner-state observations,135forced rollback witnesses/arm, STOP decode+PP/reset/live remount/boundaries/64K/256K PASS; пять raw physical differences сохранены с exact committed/canonical completion. Canonical published5244-file tree и все9static archives проверены; ELF byte-identical isolated qualifiedv4. Первый builder observer ошибочно ожидал4архива вместо9, exit1 сохранён; versionedv2 exact9inventory PASS. Следующие GPU пакеты используют versioned recovery на выбранный T1. Ближайшие опыты: clean HCshort OFF/ON/ON/OFF и old/new T1expertprofile ABBA, затем KNOWN_PP4 и sustained medium/long256/512decode. Новые HC/placement/pipe/memory policy ещё не включены в production.
+
+**Explicit rollback:** I15 T2 `ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a`, ELF `de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a`, сохранённый compose `/home/radneon/strata/compose.yaml.before-stock-t1-9b506394-deploy-stock-t1-9b506394-v1` (SHA28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0). Старые I15 experiment leases после этой выкладки не запускать; автоматическое recovery новых экспериментов должно возвращать T1 R1. User prompt и начальные незакоммиченные goal/diff сохранены; исторический журнал ниже не является текущим selected state.
 
 **ПРИОРИТЕТ ПОЛЬЗОВАТЕЛЯ — НОВЫЙ АКТИВНЫЙ SCOPE (2026-12-05): STOCK T1 / UD Dynamic 3.1.** Прекратить дальнейшую оптимизацию LOOP T2 и отложить T2/Slider/HyperLoop/P17 miss-only decode/старые T2-specific P16 experiments. **Взять актуальный I15 ef72eed8/de30a73d как донор оптимизаций и развивать обычный T1 inference path на нынешних original UD-Q3_K_XL Dynamic 3.1 весах.** Не откатываться на старый runtime или Q4_0 TigerGlass/B3 backbone, не подменять native UD/HC194 BF16, не менять quant/INT8 KV и резервы ради скорости. T1 = stock single pass, 48 physical/logical layers, 4 owner visits, no loop adapter/LoRA/cross-pass conditioning; native MTP сохраняется. При наличии старого lab job — завершить/остановить через штатный STOP/drain/lease restore, не начинать новые T2 gates. **Очередь: T1 baseline на I15 → восстановление и перенос V8/I1–I15 fast paths + обычного PP4/spec pipeline → новый T1 placement/memory/profile → QEngine-A prefill staging/coalescing → QEngine-B projection-conv/prefill fusion → QEngine-C dynamic VRAM aliasing → следующие сильные T1 prefill/decode гипотезы по фактическому critical path.** Сначала измерить PP/TG, не начинать с переписывания kernels. Далее автономные циклы profile→prototype→actual model→quality/E2E→qualified production; выводить квалифицированный T1 по мере готовности, не ждать окончания всего R&D. Исторический B3 V8 (2dcd45be — предок I15) уже достигал native PP1795@64K/1902@256K/1887@384K, live HTTP PP1984@125087 и TG84.1–96.1, native greedy aggregate108.67; это reference другого quant/placement, не baseline UD. Ориентир нового R&D восстановить и попытаться превзойти B3: **2000 PP t/s и 100 TG t/s**, stretch, не обязательный искусственный gate; actual T1 baseline, matched gains и AgentOps correctness решают. Полный expert residency не prerequisite и не KPI. Сохранить configured393216/working256K, текущие original UD bytes/HC194/native MTP assets, нормальные резервы и safety/rollback. Никаких GU21/IQ2/requant, KV ниже INT8/MXFP4, снижения качества или бюджетов ради tok/s. Точные действия, pinned donors и gates в новом T1 scope override ниже. Он имеет приоритет над ВСЕМИ прежними T2/QEngine/HyperLoop указаниями независимо от расположения в историческом документе.
-
-**Активная работа:** actual default-PW2 roleOFF/ON gate завершён job0/lease0:46native requests,176owner states,21matched noncancel/arm, exact committed4owners/MTP accepted-offered/input IDs,135forced nonterminal wrong guesses/arm, STOP decode+PP/reset, live remount10258 and physical boundaries244/10260,64K/256Ksemantic. Root replay8f54e451PASS. Только5raw differences owner1 block_pos/stale/pooled_full у snapshot append/remount, с exact canonical completion; raw records сохранены. Stable-feedback roleOFF→ON tests-pass344.061582→263.500614s(−23.414694%), identical10119tokens/19turns/23tools/finalfiles. Frozen HTTP observerFAIL и strict hits/lookups comparatorFAIL остаются; inherited logit semantic defects и routing2/3/turn_limit не переименованы в qualityPASS. Узкий v4 admission/source5ae295aa для обычного PW2/spec6/W2 staged для main; defaultOFF,4libraries/device code I15. Выбран первый runtime baseline: roleON/defaultCPU/old15944slots/owned4K/pipe0/reserves1600/2300. Следующий concrete step — curated commit/pushmain, canonical byte-identical build404b3d41 и authenticated T1cutover с I15rollback. HC/newprofile/KNOWN_PP4/long sustained decode остаются следующими R&Dитерациями, не prerequisite первой runtime выкладки.
-
-**Текущий selected qualified production/rollback:** /home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203, I15 T2. ELF SHA256 de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a; config80a015bff90510564119494a849778cb3083ef3f21c058ec44cf61681b56bb7a, compose28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0, qualificationd9c3c31356859947708c7314e1a23ffc884b17f4c40475ea2b2c336c3eaeed11. Original UD/HC194/INT8/configured393216/working262144/reserves1600/2300 unchanged. State run mtp-serve-run-20261206-010705 завершён job0/lease0 и восстановил actual I15/healthy/auth401/idle/text smoke. T1 ещё не selected; runtime gates готовы, canonical main build/cutover впереди. Новый versioned draft A/t1-pw2-release-preparation-v1 independent-reviewc5672f3a; exact controlled flags/args/slots/admission и I15 recovery reviewed. Новых T2 experiments нет. После T1 selection старые I15 experiment leases заменить versioned T1recovery; code/assets/receipts T2 остаются донорами.
 
 Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
@@ -5726,3 +5730,48 @@ claim every AgentOps task correct, all traces exact or T2productivity parity.
 The original v3 perfect-heldout draft is preserved, not forged into PASS.
 Current root proof pins actual state and all frozen test outcomes; main commit,
 canonical CPU build and actual authenticated selection are still separate steps.
+
+
+## T1 production R1 — canonical main build and authenticated cutover (2026-12-05)
+
+Runtime main9b506394674ac6165c06005c78295221365a50fa, tree32cbe1fec360a02a3d009ede407ccf14657a0e75.
+Only runtime source delta remains generate.cpp5ae295aa; all nine static archives are
+byte-identical to I15 and isolatedv4; target ELF404b3d41 is the qualified candidate.
+Canonical source archiveeee70e36/source manifestb9ee3fd8 covers5244files and148paths
+changed from I15, including curated evidence. No worktree bytes were used.
+
+The first CPU build linked the correct ELF but its observer rejected nine actual
+archives because it assumed a four-archive set. Original exit1, full log, source
+parity and unchanged production identity remain in canonical-9b506394674a/failed-build-v1;
+root report844947d8. Versioned observerv2 pins exact names/hashes for all9current,
+I15 and isolatedv4 archives, retaining original four-library receipt ABI. Independent
+source review77680d51. Fresh v2build26.908152s PASS, noGPU/network/production change;
+build receipt83dd10f849f6ea79dcd7100e2626a81876660163a92f042b09d299620efcfd29,
+source receiptfc509d73dec93aa8384c822ddc4af90b3a5f212eabd0a7cceffc87a8ad1944b8,
+source tree661234a84d7c48fe9cf24aaded30e65a253f8f046545fdb8cd212a82d1559426.
+
+Immutable release preparation retained exact original weights/tokenizer/HC/MTP,
+old15944-slot profile and reserves; copied canonical engine/server/frontend.
+Root qualification bundle1ea0ea73 pins all original hardware gates and explicitly
+retains old observer/accounting FAILs and inherited stock-model limitations.
+Production tools manifest4ddca5fd; release qualificationb54a35d8, configb6bc36d5,
+compose3ca29cf1. Actual amude stratactl01b0dced differs from NCopsd90a216f only
+by omitting --loop-adapter path validation; stockT1 rejects that argument, and
+idle/STOP/start/locking/probe/smoke source is unchanged. Reviewe77016e3 preserved.
+
+Cutover R/deploy-stock-t1-9b506394-v1: deploy0/job0. Actual native process, readonly
+Python/ELF mounts, exact policy, slots4271/4026/4098/3549, logical48/owners4/MTPW2,
+healthy/authenticated/idle and401PASS. Sampled alias response19tokens/stop;
+reasoning budget32/max128 produced visible content and length128. Anthropic quoted
+tool-markup count69 vs legacy66 as expected. Before/after-smoke and extra rootlive
+identity all SHA9b19bb334badfa36e3f20a2d2eb2d4901ac423d4030c3461eee6cdfaf0cdf348;
+HTTP smoke3940e06f4c117dded7f1468d675df0deec06b6b9b72682524047a8cda3ee43dd.
+Deployed2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133.
+
+No T2 conversation snapshot import, no system/clocks/voltage/reserve changes.
+Explicit I15 rollback compose is retained; new experiment leases bind actual T1
+deployment/config/compose/tools and must recover T1. R&D remains active: HCshort,
+new T1 routing placement, known-row pipeline, real sustained medium/long contexts,
+then the next measured critical-path hypothesis. First deployment does not close
+the goal and does not claim that 2000PP/100TG or T2 AgentOps quality was reached.
+All operational receipts and reproducer sources: A/t1-pw2-release-preparation-v1.
