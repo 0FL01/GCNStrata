@@ -141,3 +141,7 @@ Do not add an extra STOP wait or claim all9.085s necessarily removable.
 `t1-pw2-iq1-state-v1` completed all 19 PW0 requests, including 256K, but stopped before PW2. The state oracle incorrectly compared checkpoint-enabled C04 (prefill234+6) with checkpoint-disabled reset (prefill240). Active GDN/KV/indexer fields differ, so no state fields were excluded to make this pass. Same-checkpoint C04 before/after64K and both live continuations were exact even across all raw hashes. V2 aligns checkpoint policy in the three reset/force requests and asserts actual prefill partitions before active-state equality. V1 job1/lease1 and its raw archive remain a failed experiment; actual I15 recovery passed.
 
 V2 source review then caught checkpoint234 reuse after the forced request, before any GPU execution. V3 adds one C01 cap1 ckpt0 detour before reset and keeps the full active-state oracle (20 requests per mode). V3 is frozen, not yet measured in this checkpoint.
+
+## Later default-PW2 checkpoint
+
+See `PW2_BASELINE.md` and `PW2_BASELINE_CHECKPOINT.json` for the later v4/PW2 scoped runtime qualification, measured results and retained failures. Earlier entries above remain the historical serial/IQ1 record.

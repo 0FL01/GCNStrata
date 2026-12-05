@@ -595,3 +595,29 @@ notes describe the measured campaign, not the live service.
   [Qwen-Image](2026-09-24-qwen-image-2.1-mi50.md),
   [Turbo r128](2026-09-25-qwen-turbo-r128-ab.md).
 - **Tags:** media, ComfyUI, historical, out of scope.
+
+
+## 2026-12-05 — Stock T1 v4/PW2 exact host role-view admission
+
+- **Problem:** ordinary T1 discarded the existing immutable native CPU role views;
+  CPU misses repeatedly assembled complete blobs. Ordinary PW2 was separately
+  disabled by the narrow originalT1 opt-in guard.
+- **Change:** preserve the serial guard and admit captured last-owner PW2/spec6/W2
+  under the same static native/source/topology/full-target guards. DefaultOFF;
+  no device kernel/library/precision/weight/reserve change.
+- **Measured:** matched default-PW2 heldout344.061582→263.500614s tests-pass
+  (−23.414694%), same10119completion tokens/19turns/23tools/final sources.
+  Single fresh pair; no confidence interval. C04cap512control85.075nativeTG,
+  actual append97cap12882.062TG; external tracing overhead excluded from these.
+- **Qualification:** same-policy46requests/176owner observations, committed4owners,
+ 135forced rollback witnesses/arm, STOP/reset/live remount/boundaries/256K PASS.
+  Instrumented state timing is not speed evidence. Raw physical differences,
+  strict HTTP hits/lookups comparatorFAIL and outer observer assertion retained.
+- **Quality scope:** unchanged13+12heldout goldens pass in both arms; identical
+  stock logit-bias semantic defects remain. Routing original suite2/3, runconfig
+  turn_limit12, no post-edit tests-pass. No all-task-perfect/T2-productivity claim.
+- **Next:** canonical main build and authenticated firstT1cutover, then measured
+  HC/newT1placement/knownPP4/sustained medium-long decode. Pipe768 changed
+  trajectories and increased heldout tests-pass8.64%; retain as donor.
+- **Evidence:** goal journal and bench/results/2026-12-05-gfx906-ud-stock-t1;
+  state archive0269bafe, feedbacka32ac358, profile8407eefb, routing1d5f9881.

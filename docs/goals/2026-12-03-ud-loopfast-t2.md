@@ -1,14 +1,14 @@
 # GCNStrata — UD Dynamic 3.1 stock T1 / gfx906 (I15 donor; исторический LOOP T2 R&D)
 
-## Живое состояние — exact role-view checkpoint; PW2 quality FAIL; state oracle confound identified; aligned gate and PP work active
+## Живое состояние — stock T1 v4/PW2 runtime gates PASS; canonical main build and first cutover pending
 
 **Текущий этап: T1-1, измеренный stock baseline и CPU role-view transplant.** T1-0 на original I15 ELF завершён: cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83 PP tok/s; native C04cap51237.22/C01cap25640.13 TG tok/s. Full target ROUTE_TAIL_SKIP=0, suffix0, native MTPW2/pw0, current UD/HC194/INT8, split10/23/36, PP4096, reserves1600/2300. v1 с неявным tail-skip7 был корректно остановлен и не является baseline. v2 job0/lease0, 35 requests; raw archive bbef1da3ed087277920f424bb15390e43cc30c5d86bba49b1a88024f06511091. Профиль обычного T1 подтверждает существенные затраты сборки CPU miss blobs; пять профилированных requests exact по tokens/MTP/cache относительно v2. Default-OFF host setter собран в отдельном ELF464c8224, четыре статические библиотеки побайтно I15. I15 anchor + same-ELF OFF/ON/ON/OFF завершены exact:20/20 requests, C04 mean56.31TG vs37.60, C01mean56.44vs40.73, time−33.22%/−27.85%. Новый T1 ещё НЕ qualified и НЕ production; последний qualified/rollback I15 T2 сохранён. Исторический T2 PARKED. Пользовательский goal и diff до правок сохранены в A/t1-stock-i15-baseline-v1/goal-user-before.md и .diff.
 
 **ПРИОРИТЕТ ПОЛЬЗОВАТЕЛЯ — НОВЫЙ АКТИВНЫЙ SCOPE (2026-12-05): STOCK T1 / UD Dynamic 3.1.** Прекратить дальнейшую оптимизацию LOOP T2 и отложить T2/Slider/HyperLoop/P17 miss-only decode/старые T2-specific P16 experiments. **Взять актуальный I15 ef72eed8/de30a73d как донор оптимизаций и развивать обычный T1 inference path на нынешних original UD-Q3_K_XL Dynamic 3.1 весах.** Не откатываться на старый runtime или Q4_0 TigerGlass/B3 backbone, не подменять native UD/HC194 BF16, не менять quant/INT8 KV и резервы ради скорости. T1 = stock single pass, 48 physical/logical layers, 4 owner visits, no loop adapter/LoRA/cross-pass conditioning; native MTP сохраняется. При наличии старого lab job — завершить/остановить через штатный STOP/drain/lease restore, не начинать новые T2 gates. **Очередь: T1 baseline на I15 → восстановление и перенос V8/I1–I15 fast paths + обычного PP4/spec pipeline → новый T1 placement/memory/profile → QEngine-A prefill staging/coalescing → QEngine-B projection-conv/prefill fusion → QEngine-C dynamic VRAM aliasing → следующие сильные T1 prefill/decode гипотезы по фактическому critical path.** Сначала измерить PP/TG, не начинать с переписывания kernels. Далее автономные циклы profile→prototype→actual model→quality/E2E→qualified production; выводить квалифицированный T1 по мере готовности, не ждать окончания всего R&D. Исторический B3 V8 (2dcd45be — предок I15) уже достигал native PP1795@64K/1902@256K/1887@384K, live HTTP PP1984@125087 и TG84.1–96.1, native greedy aggregate108.67; это reference другого quant/placement, не baseline UD. Ориентир нового R&D восстановить и попытаться превзойти B3: **2000 PP t/s и 100 TG t/s**, stretch, не обязательный искусственный gate; actual T1 baseline, matched gains и AgentOps correctness решают. Полный expert residency не prerequisite и не KPI. Сохранить configured393216/working256K, текущие original UD bytes/HC194/native MTP assets, нормальные резервы и safety/rollback. Никаких GU21/IQ2/requant, KV ниже INT8/MXFP4, снижения качества или бюджетов ради tok/s. Точные действия, pinned donors и gates в новом T1 scope override ниже. Он имеет приоритет над ВСЕМИ прежними T2/QEngine/HyperLoop указаниями независимо от расположения в историческом документе.
 
-**Активная работа:** exact role-view v3 implementation закрепляется default OFF вместе с raw receipts; это не T1 production. Same-ELF ABBA, четыре owner state/256K и matched AgentOps nonregression подтверждены; original stock heldout limitation сохраняется. PW2/IQ1 дал exact same-placement85.43/83.96TG на C04/C01, но его heldout screen теперь FAIL: SAVE turn_limit12 и undefined same_process() в final source; logit12/12/value semantics PASS с сужением cache reuse для mixed Python dict. Budget/goldens/output не менялись. Новый19-request×2 functional PW0/PW2 state gate V1 остановился после PW0: oracle смешал ckpt1 prefill234+6 с ckpt0 prefill240. Active hashes различаются, tokens exact; same-ckpt before/after64K и continuations fully exact. V2 выровнял ckpt, но source review доGPU обнаружил reuse checkpoint234 послеforced. V3 добавляет C01cap1ckpt0 detour передreset и проверяет actual PP partitions; raw MTP не объявляется canonical frontier. Borrow4K diagnostic: main state/reset logits exact, raw MTP после64K отличается; frozen assertion FAIL сохранён, дальнейшая functional проверка открыта. Refill0.865s small/2.44s bulk делает existing REFILL_PARTS проверяемой следующей гипотезой. Новый PW2 HTTP receipt показал extra-token STOP→read3095/PP9.085s, поэтому natural-DONE гипотеза переоткрыта именно для PW2. Sustained medium/long256K decode, PP8192/pipe и широкий T1routing demand остаются в scope.
+**Активная работа:** actual default-PW2 roleOFF/ON gate завершён job0/lease0:46native requests,176owner states,21matched noncancel/arm, exact committed4owners/MTP accepted-offered/input IDs,135forced nonterminal wrong guesses/arm, STOP decode+PP/reset, live remount10258 and physical boundaries244/10260,64K/256Ksemantic. Root replay8f54e451PASS. Только5raw differences owner1 block_pos/stale/pooled_full у snapshot append/remount, с exact canonical completion; raw records сохранены. Stable-feedback roleOFF→ON tests-pass344.061582→263.500614s(−23.414694%), identical10119tokens/19turns/23tools/finalfiles. Frozen HTTP observerFAIL и strict hits/lookups comparatorFAIL остаются; inherited logit semantic defects и routing2/3/turn_limit не переименованы в qualityPASS. Узкий v4 admission/source5ae295aa для обычного PW2/spec6/W2 staged для main; defaultOFF,4libraries/device code I15. Выбран первый runtime baseline: roleON/defaultCPU/old15944slots/owned4K/pipe0/reserves1600/2300. Следующий concrete step — curated commit/pushmain, canonical byte-identical build404b3d41 и authenticated T1cutover с I15rollback. HC/newprofile/KNOWN_PP4/long sustained decode остаются следующими R&Dитерациями, не prerequisite первой runtime выкладки.
 
-**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203. ELF SHA256 de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a; config80a015bff90510564119494a849778cb3083ef3f21c058ec44cf61681b56bb7a, compose28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0, qualificationd9c3c31356859947708c7314e1a23ffc884b17f4c40475ea2b2c336c3eaeed11. Current lease A/i15-release-preparation/lease-i15.sh SHA c200c194e89a49b2de1fca7042929c0c7fca95c7ac00d6a744674be53d650f10. Logical393216/working262144,T2/CD0/MTPW2, physical slots4271/4004/3992/3620, split10/23/36, reserves1600/2300, originalUD/INT8KV. После PW2IQ1 heldout run mtp-serve-run-20261205-213844 job1/lease1 (model quality FAIL, не recovery failure) actual I15 ELF/healthy/auth401/idle/text smoke restored. State V1 run214619 завершён job1/lease1 из-за несовместимых PP программ в oracle; actual I15 ELF/healthy/auth401/idle/text smoke restored. V2 blocked доGPU; V3 frozen, не measured; selected qualified release и recovery остаются I15 T2. V3/PW2 не promoted; новых T2 экспериментов нет. I14 rollback и recovery не менялись. Перед новым lease сверять фактический state.
+**Текущий selected qualified production/rollback:** /home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203, I15 T2. ELF SHA256 de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a; config80a015bff90510564119494a849778cb3083ef3f21c058ec44cf61681b56bb7a, compose28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0, qualificationd9c3c31356859947708c7314e1a23ffc884b17f4c40475ea2b2c336c3eaeed11. Original UD/HC194/INT8/configured393216/working262144/reserves1600/2300 unchanged. State run mtp-serve-run-20261206-010705 завершён job0/lease0 и восстановил actual I15/healthy/auth401/idle/text smoke. T1 ещё не selected; runtime gates готовы, canonical main build/cutover впереди. Новый versioned draft A/t1-pw2-release-preparation-v1 independent-reviewc5672f3a; exact controlled flags/args/slots/admission и I15 recovery reviewed. Новых T2 experiments нет. После T1 selection старые I15 experiment leases заменить versioned T1recovery; code/assets/receipts T2 остаются донорами.
 
 Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
@@ -5277,3 +5277,452 @@ Raw archive `2ea1666f239d680eb4883a4edb3988cceed7dbadcdd79a68d122579a026d2930`, 
 V2 freezes identicalruntime19request×2 schedule, changing only three C04reset/force checkpoint choices toTrue and recording/asserting actualPPtokenpartitions beforestatecomparison. Input `15b3f3ae9223f934a78b5e42387eabf0c1d2ac5cd5dd279b98197cd3455c3bbb`, manifest `bc32c2ff5a3e9ac64aa1aa9e88739e38fb897ca612a44c31ed176eb1557f2ebf`. This is a new hardware gate, not a relabel ofV1. FullPW2state and taskquality remain unqualified.
 
 V2 source review blocked beforeGPU: forcedckpt1 сохраняетcheckpoint234, поэтому immediate sameprompt reset имеетresume234, не0. V3 добавляет один C01cap1ckpt0detour (prompt185<checkpoint234, live496<parkmin4096), затем утверждаетcoldresume0. Twentyrequests×2, active-stateoracleunchanged. Inpute5a757da65c35e569993407d0a3b74d8d4868caa0ea334336e103dbd1ef65b83,manifestb9ce68b81b0cf4076fa120cbaab922585a2f85563ee273c279bdd31238735f97.
+
+### T1-1 — published exact-transplant checkpoint and next bounded experiments
+
+`396b1fba59085b85a1b5871e4ee0a63a53e4f36d` committed/pushed `origin main` fast-forward from9ea8f0f8. DefaultOFF role-view v3 sourceSHAabf5cd33, actual measured ELF5c0f8ce6; 87files include curated raw archives/analyses/replay/pins and entire normalized user prompt. KitMANIFEST3503bf011c6ee61762437f8843713d02cc2c76d0362db10d472bfc46f7670278. This is a qualified exact implementation transplant with bounded nonregression evidence, not a fully qualified T1 production selection. Originalstock semantic task limitation and PW2IQ1 SAVE failure remain.
+
+StateV3 run220345: sameELF404b, explicitIQ1, 20requests×2. PW0 arm completed/evidencePASS; PW2running. No timing headline from state observers.
+
+HTTP budget prototype `A/t1-http-budget-server-v1/server.py`, SHAa6b5f0d452b2c80a5e0f0f4897cdc9adc2422065084e7b8a150e259c24ed9f9b, newdefaultOFF`STRATA_HTTP_T1_PW2_BUDGET_NATURAL_DONE=1` plusoldflag1, currentexactPW2shape/env/nativeINFO and greedy/checkpoint-enabledrequest admission. LegacyLOOPbranch, parser/wrap/budgets/nativegenerate unchanged. Host29/29pass (18legacy+11stockprotocol/admissiontests with subcases). Initialhostfixture omittedruntime-addedROLEflag; fail retained separately, correctedfixture usesactualrecordedruntimeenv. NoGPUHTTPscreen or production change yet. Classification numerical retainedstate/scheduling, not universalstateparity.
+
+Nextcapacityscreen `A/t1-pp-owned-capacity-v1`: samev3ELF5c0, roleON, serialW2/defaultIQ2, fixedreserves, ownedPP4096vs8192 only. Two warmups, cold16K/semantic64K/C04cap512/prime+append405. ActualINFO8192required, placement/VRAMledger/counters measured. Input67a559017f787559f48bbad5bb5c3977e8ac9135589824ed2449dc30689b9f81, manifeste5257b81c5844bf457c06bbdc1de6c2af893966bf8f9f1873c8f3dbf493abc4a. Newcapacity/placement numericalpolicy; no exact-arithmetic or taskquality claim beforehardware.
+
+
+### T1 checkpoint — fixed owned PP capacity screen and localized PW2 state (2026-12-05)
+
+- Source/runtime checkpoint main396b1fba59085b85a1b5871e4ee0a63a53e4f36d pushed; v3 ELF5c0f8ce652d2baf5480241761a8705c63a8a12794f5c7720d99f78d6d4a18378 remains an R&D artifact, not selected production.
+- `t1-pw2-iq1-state-v3`: inpute5a757da65c35e569993407d0a3b74d8d4868caa0ea334336e103dbd1ef65b83, rawd597f083de50a3e0eabff221fb859915b0a468b24febc7dc8d8b11e8c9023a09 (74 files). Both20-request branches complete; frozen/root strict FAIL retained. Root `analyze_t1_pw2_state_v3.py` verifies all wire/identity/archive, rollback, STOP/reset, snapshots,256K and same-policy state. Cross-PW discrepancies limited to block_pos+pooled_full in ragged-C04-cap2/snapshot-detour (owners0–2) and append405/remount (owners0–1). Raw MTP/stale retained separately. Diagnostic timings are not clean throughput.
+- `t1-pp-owned-capacity-v1` frozen but blocked before GPU by missing source-receipt/pins. `v2` adds those exact files, same runtime/driver/lease/wire; input1da6bae7003b0e19ae0b2661df431d76a08b99d7d6f79ac0fcb6d6b4b06e2d21, manifestc4ea2c26aa19e4e759623793939b83a3c6d64c6bc5921c66fa4822bce8b1a944. Run222032 job0/lease0, raw13aa8a20d6383280008b4904cef741f7e3046560d4a08834c4b6ccb877ed97a7 (70 files). Root `analyze_t1_pp_owned_capacity.py` independently verifies14 requests/all archive bytes, wire DONE/PP/IDs, same env/CLI except capacity and owned output paths, actual admission/identity/recovery.
+- PP4096→8192 owned: slots[4271,4097,4172,3626]→[3633,2867,2912,2378], cache35047→25550MiB. PP16K19974.0→26459.3ms (+32.47%), PP64K57374.8→61871.2ms (+7.84%), cached append4052807.1→3449.8ms (+22.90%). Semantic64K/append JSON correct, prefix9835/read405 both. C04cap512 TG9067.5→11429.0ms; tokens diverge index263, so not an exact same-work speedup comparison. Extra CPU miss demand with reduced cache and different PP geometry; role-view counters blob_bytes0 both. 16K EOS1/64K25 tokens do not qualify sustained long decode. Boundary VRAM only, no high-water/HBM claim. Decision: retain owned4096, do not repeat unchanged8192.
+- HTTP screen `t1-pw2-http-budget-screen-v1` inputcb94d061202a56680d6094e38fbfffa6f9ed50f9e7e8e0e24a6a64e1a79d7409/manifest9a3f635a236b059d0cf66014b9681a05f6392673dd9be389b76b006755ca122a, independent reviewd48083a4ae5dae1a807f15338d77b69fe1a6821a2d813a82ccd1fe3d80481801. Both arms samev4/IQ1/PW2/servera6b5; only default-OFF T1 budget flag differs. Three fixed real logit-task HTTP requests, full native wire observer, no tools/tests execution and no quality claim. Source proof predicts retained frontier8319/read19 for native length3072 versus historical STOP overshoot8321/read3095; actual OFF may not overshoot far enough, so benefit remains measured rather than assumed. Run222722 C0 complete/N1 active at update.
+- Next: minimal PW2 boundary/live-frontier continuation for source-proven scratch/spare discrepancy; fixed4096 request pipe calibration at identical placement; then borrowed PP/refill/T1 routing as actual outcomes warrant. Full goal remains open; no T1 production proof fabricated from inherited heldout failures.
+
+## T1 continuation — fixed-capacity PP calibration and HTTP budget mechanism (2026-12-05)
+
+Root replay `analyze_t1_pipe_calibration.py` independently verified all56 raw archive files and80 wire requests from `t1-pipe-agentops-calibration-v2`, archive9d5ad57735e518c7056f0bae3e9691c963b42ce1bdb8466ba336b787028bacd1, manifest50af54ac7ce43e9629a77f5d985c93671dcdc0b9d146f392ddf4b874eab1e609. Same v3 ELF5c0, default CPU grouping, serial PW0/W2/spec2, roleON, ownedPP4096,16166 static slots,35047MiB cache, previous reserves. Warmups and detours excluded;30 measured requests in3 paired rounds. pipe768 control→candidate PP ms3076:[8610.4,8613.5,8616.0]→[6906.2,6912.4,6899.6],8338:[14087.4,14100.2,14097.7]→[12124.1,12131.3,12214.9]. Actualchunk1280/1792 matches pinned source plan. All3 pairs faster both histories, median changes−19.7923%/−13.9366%; next E2E candidate768. pipe1536/3072 slightly faster3076 but slower8338;6144 no reproducible3076 benefit. These are cold cap1 real AgentOps inputs, not sustained decode or quality qualification. First next-token differs8338 across plans; numerical policy and state/quality gates required. Boundary VRAM samples minimum2883.39MiB, not peak. Original v1 attempt stopped before GPU due observed busy/queued production; admission failure retained, no guard bypass. v2 used byte-identical input archive.
+
+Root replay `analyze_t1_http_budget_screen.py` verified184 archive files,5 native legs per arm and SSE/usage/tool aggregation from `t1-pw2-http-budget-screen-v1`, archive945e5dc02f8a88e5f640d5d78fccfa3c8a518075e2841916e0ec16ab65d632bb. Same v4 ELF404b, IQ1/PW2, prototype servera6b5; sole flag deltaSTRATA_HTTP_T1_PW2_BUDGET_NATURAL_DONE=0/1. Third HTTP request: OFF3074 native tokens/cancel/STOP1 versusON3072/length/STOP0; exposed3072 reasoning IDs exact. Same8338-token wrap then OFFresume5243/read3095/PP9182.2ms versusONresume8319/read19/PP291.8ms. Total native PP15974.9→7115.7ms; HTTP59.813594097→50.080883442s(−16.2717%). Final tool calls and total completion3239→3170 differ. One diagnostic replay pair, no tools/tests executed and no tests-pass claim; part of wall gain is different final completion. SAVE IQ1 failed task never hit3072 completion budget(max2130), so this server mechanism cannot explain or repair that failure. Prototype remains outsideG/production.
+
+Root source review and `t1-pw2-iq1-boundary-v2` distinguish observable speculative scratch from live target state without rewriting prior strict FAIL. v1 blocked beforeGPU because ckpt0 disables retention; retained receipt04214240e05d66f629f5ded0ebbaec0a2b363f087fdcbfc6e83f83c43d65998e. v2 input1873d1bb1880f5ce0db2456768c0c83d48e4d1ef64879b14a383d48e96a76ce3/manifesta7633aa3ef3c9f72aa2f15802d15332f66ec1bf1705a8a6b8abef35caaf8022c, root readbackb28c901815571f0d5c372efababcfeb92adbcffa12c0979ab98e3e0b2b3dcd1f. Hardware run active; no boundary PASS yet.
+
+Independent routing reviewac2eba29de14fe9010166aede60ae7fa8737c05a946ad5165467fced20b00aa5 confirms ordinary dump-routing includes all executed target top10 IDs including resident hits/rejected rows, excludes bulk PP and unexecuted doomed layers; weights are placeholders ignored by make_profile. Existing563rows/layer C04-heavy trace is insufficient. New diagnostic static trace of3 established tasks then make_profile--base actual7f2...--reorder and clean profile-only heldout A/B is the next placement experiment. Same byte budget may admit different slot counts because native experts have variable payload sizes1,510,400–2,867,200B. No adaptive counters, no owner split change in this first experiment.
+
+## T1 continuation — boundary proof, default PW2 task feedback, HC transplant build (2026-12-05)
+
+### Completed PW2 boundary continuation
+
+`t1-pw2-iq1-boundary-v2`, run225705, job0/lease0, actual I15 restore PASS.
+Archive490d4fa3d0895a4e83792ddb9d270ceb29c7e90f19531f8053eb2c4e2e6c59f7,
+303355bytes/88files,18requests. Root `analyze_t1_pw2_boundary.py` independently
+replayed all inputs/wire/counters/state/snapshot evidence. Original dirty spare
+was reproduced, all committed GDN/PLE/activeKV/tail/dead/completedpooled fields
+remain exact, and block_pos/pooled_full converge after completion244/10260.
+Live10258 was parked and actually remounted/read1 to10259, followed by block
+completion10260; four-owner snapshot readback and native MTP rollback executed.
+This closes the narrow source-scoped read-before-write continuation proof. Old
+state-v3 strict physical FAIL remains unchanged; no universal raw-MTP equality,
+new256K rerun, clean speed or AgentOps/production qualification is inferred.
+
+### Default CPU PW2 heldout OFF/ON: preserve failure and identify changed input
+
+`t1-pw2-default-heldout-v2` input88a3fe8b88a61d26fa61276e28dbbead426a989e939d991fba5bd93b4650fb96,
+manifestd757ad5f16a4837480f54e2ef25ed7052ba4ee66d15925d342394b2e869fd745.
+Run230151 completed both freshC0/N1 arms; job1/lease1 is a real frozen gateFAIL,
+not a recovery failure. Raw2573dd16aa4286e7a84e1a91cfa17e59cba4dcecf0c2e2640b4375e5ef29394c,
+3019785bytes/676files. Samev4ELF404b, PW2/spec6/W2, roleOFF/ON only; IQ overrides
+absent/default2, owned4096, static15944slots, originalUD/HC194/INT8/reserves.
+Canonical server/frontend and original12turn/4096token budgets/goldens unchanged.
+
+SAVE: C0 passed13goldens at170.971476916s,12turn15tools4390tokens; N1 exhausted
+12turns at128.889055303s,15tools4483tokens, no tests-pass timestamp. Both final
+source50b3e7da29214790c907cb37d73d2111b2e8a03a320e2019d0e11bd5451d0337.
+First10 canonical model responses/requests match. First non-ID input delta is
+turn11 toolmessage24:4functionaddresses in unittest subtest names and2localhost
+socketserver ports in captured_output. All other fields/tracebacks/outcomes
+match. Both model turns11 repair SETLE→SETTLE; turn12 C0 invokesrun_tests and
+N1 invokesread_file. This is a concrete feedback confound. It does not establish
+role-view arithmetic regression, nor a successful N1 tests-pass time.
+
+Logit: both7turn8tools0argumenterrors2edits5793completiontokens, exact trajectory
+and finala306c58187e1cbf468cb2ddb66eb2b98fd058ee255431343aaf527f22bda2ab3.
+Twelvegoldens passed174.092655850→132.191600089s (−24.06825%,onepair/counters).
+Root additional unchanged-contract probes reproduce inherited TypeError for
+unhashable bias/token instead ofValueError, and pairlistFalse warmcache incorrectly
+accepting invaliddictFalse. GoldenPASS does not imply full repair correctness.
+Native aggregate TG46.27860→73.43964tok/s includes different SAVE trajectories;
+not a paired same-work speedup. No T1 production qualification.
+
+Root analyzer `analyze_t1_pw2_default_heldout_v2.py` verifies all676archive files,
+frozen manifests, HTTP/auth/actualELF, task/tool/test source integrity, nativeDONE
+and actual pipeline counters. Independent feedback reviewbb67f9920b816cf57d2119dcf1cbc4f3946ad03944a50ddfb775633a0a16df67
+confirms the6-field confound and preserves originalFAIL. New proposed module
+`t1_diagnostic_feedback_v1.py` SHA4f98a5e7faceb59704f850fd8a4a84d175f26e76326d4b407e0209f699d5b7a3
+normalizes only the exact frozen SAVE function subtest label and anchored
+socketserverloopbackportdiagnostic, preserving4distinct callbacks bystableordinal.
+Deepcopy/idempotency/aliasing/ledger/37negatives PASS. This has NOT been applied to
+historical runs. Future integration must preserve raw result/receipt and expose
+a separate model-feedback ledger; same policy botharms, unchangedtestassertions,
+fixtures, budgets, outcome values and tracebacks. No golden/test budget edits.
+
+### HC short/direct N4 ordinary T1: implementation and CPU build
+
+Draft `t1-hc-short-transplant-draft-v1`: new strict defaultOFF
+STRATA_UD_T1_HC_N4_SHORT requires validated CPU role-viewT1, fixed ownedPP4096,
+4owners/split10/23/36, nativeBF16layout and oldSHORT1. NoLOOP/LoRA, borrowed/peer,
+helper/CPUshare/padding/lowpart/FP16 modes. Uses existing exact N4 direct kernel
+and call-scoped deadFP32lo; no newdeviceallocation or retainedscratchpointer.
+It joins every childfuture even afterfalse/throw and drains allowners compute,
+copy,KVstreams before failure propagation/release. DefaultOFF branch unchanged.
+Source review5a00983774ee48449cc7efa61d1217d5d585a62aa7b10e71861eca77033b446b;
+146actual-method hostmock checks including negativeadmission and exceptiondrain
+passed ASan/UBSan. Temporaryhostbuild files cleaned. This is not GPUqualification.
+
+`t1-hc-short-i15-runtime-v5` frozeninput9633fefb11df099674972ec7e0f4d2a72ba367c1c6c3019fec4b9ed73a2dd007,
+manifest4255a6a660fc8e563131a6c458fe8bcde824523776fb429d7a397f4af154c0bf.
+CPU-only build179.673274315s/job0/build0, noGPUdevices and productionstayedup.
+ELF322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188.
+Onlylibstrata_prefill.a changed (5cfb2a4faa8ee7b70b8e175dabc1c5c0cb32b29863b0ee5b17cbb9d85d87e3af);
+engine/kernels/spec libraries remainI15byteexact. Existinghc_bf16_n4.cu.o
+191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c byteexact.
+Sourcereceipt7ebd122b66a6edb10ab8e4103bb783d162db2e3ab966edfe2f446437408ac27e
+verifies original5100files and exactly3candidatesourcefiles. No newprecision orISA.
+
+Nextfrozengate`t1-hc-short-state-v1`, inputea635b58b878c5db469ae45f0a4259ba4b5f7a4e8e790645a79450bc3fbe382e,
+manifestfc0b9e98b3482b2cdd1e061648caefcd2a8501d031f5273c90cebe8bfa5c62ee,
+27payloadfiles: B0v4/C0v5OFF/S1shadow/N1ON, allroleON/serial/defaultCPU/owned4096.
+18requests each: actualappend32/97/141/405/512/4096 chain4957→10240, realactivation
+fullwordfinite shadow, fourownerstate/firstlogits, STOPdecode/prefill+reset,
+snapshotremount,16Klongfallback. HCcounts deriveactualPrefillT, factors20/26/26/24;
+PPprogress known-verifierresiduals are not extraHCcalls. State/shadow timings
+excluded fromperformance. Full256K/cleanE2E still separate. GPUgateNOTstarted.
+
+### Routing capture admission and next work
+
+`t1-pw2-default-agentops-routing-v1` frozeninput09b0452593fced53e414555e906b78ef20df4b212d3d8ecd58937a29b072d263,
+manifest7e404ce02c0bce16d69b84f9caeb5765f462d76cc09c73da80d1db20e9b22edd,
+154payloadfiles; independentreview9b385c92818786b2af471fa329733130b9dfb1938c185181763cc78bec2f69ad,
+rootreadback79e7ab674ec0b2a7f378c7880c835f8850002b32cca9ee2c90e3de4d890822f2.
+Three unchangedAgentOps tasks, v4/defaultCPU/PW2/roleON; onlynativeCLIaddition
+--dump-routing/work/routing.bin. Sourceconfirmedexecuted demand includesresident,
+misses,knownrows,rejecteddrafts andexecuteddoomedstages, excludesbulkPP. Fulltrace
+kept; flushedDONEbyteoffsets andboundedwall/monotonic taskwindows exclude warmup.
+
+V1 launch rejected beforelease because actualI15productionbusy=true/queued0;
+no last-run/lease.exit orGPUexperiment. Rawjoblog73c70a8d52dccf9711a0bdbfec1cda03eb49350201c971aedc5df4d0ce8fd9b8
+andadmissionfailure JSON retained. Preparedv2 is byteidentical inputretry, notyet
+launched. Waitforidlewithoutstoppingotherrequests; thenexistingexclusivelease.
+Goalremainsopen: HCgate/cleanlatency, feedbackstableAgentOps/pipe768E2E,
+newroutingplacement, medium/longsustaineddecode andremainingactualcriticalpaths.
+
+
+## T1 continuation — real HC shadow/state and stable test feedback (2026-12-05)
+
+### HC T1 short/direct: actual GPU gate and root replay
+
+The guarded v5 host transplant reuses the existing I15 N4 GPU object. Actual ELF
+`322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188`;
+N4 object `191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c` is byte-identical.
+No new GPU kernel, precision change, device allocation or reserve override.
+
+`t1-hc-short-state-v1`, manifest `fc0b9e98b3482b2cdd1e061648caefcd2a8501d031f5273c90cebe8bfa5c62ee`,
+ran B0=v4 anchor, C0=v5 OFF, S1=v5 real-activation shadow and N1=v5 ON.
+All arms use ordinary serial T1, native MTP W2/spec2, default CPU grouping,
+fixed owned PP4096, static old profile, split10/23/36 and unchanged assets/reserves.
+Run `mtp-serve-run-20261205-235411`, job0/lease0, selected I15 restored with
+actual ELF/healthy/authenticated smoke/unauthenticated401 receipts.
+
+Root independently replayed every archive file, actual input IDs and wire DONE,
+tokens, accepted/offered, cache/resume/read, PP partition/streamed counts,
+all four owner state hashes and binary first logits. Result:
+
+- 72 requests, 256 noncancelled owner fingerprints and 68 first-logits files exact.
+- S1 compared 1,044,096 FP32 output words on real T1 activations, no mismatch.
+- Actual short T values:96/140/184/240/404/511. These are native projection rows,
+  not the user append sizes32/97/141/405/512/4096.
+- Both S1/N1 take the direct path1,056times and retain1,248 long-shape fallbacks.
+- Each owner records16 drained runs, zero requested device scratch and release.
+- STOP/decode and interrupted64K prefill followed by exact fresh resets pass.
+- Parked10K remount, prefix reuse and all four snapshot readbacks pass.
+- Completed cold screen16K; this packet does not replace full256K qualification.
+
+Only unused KV page-tail `stale` is excluded as in the original oracle. Physical
+`pooled_full`, `block_pos`, raw MTP and `ss.R` remain in strict comparison.
+Raw MTP is not claimed to be a canonical live frontier; `ss.R` is session/prefill
+scratch, not verifier final_R. State/logit/shadow observers contaminate timing:
+**no HC speed improvement is claimed from this gate**. Next HC experiment is a
+same-ELF clean OFF/ON repeated comparison, followed by E2E if useful.
+
+Raw176files/62,135,960B:
+`t1-hc-short-state-v1-receipts.tar.gz`, SHA
+`2c096c697cb00e45cd0a9c57b17fc18ff5395bf62636eb11ad3000146a944d94`.
+Root reproducible analyzer `analyze_t1_hc_short_state_v1.py`, result
+`t1-hc-short-state-v1-root-analysis.json`, SHA
+`41581e878528409de0f6eb209bd8031ea1be3c7cf75b67821dabb68c6c2446c1`.
+The first collector timed out after60s during archive transport only. The same
+sealed archive was collected and SHA-verified using `collect_t1_existing_archive.py`;
+no GPU rerun, archive mutation or source change was needed.
+
+### Narrow diagnostic normalization: new fixture, unchanged tests and budgets
+
+The previous default CPU heldout result remains FAIL. C0/N1 produced identical
+SAVE final source, but actual inputs first differed in turn11 by four function
+addresses and two loopback ephemeral ports from run_tests. The frozen original
+raw results, model trajectory and tests-pass/turn_limit outcomes are not rewritten.
+
+`t1_diagnostic_feedback_v1.py` SHA
+`4f98a5e7faceb59704f850fd8a4a84d175f26e76326d4b407e0209f699d5b7a3`
+normalizes only the anchored frozen SAVE subtest label and anchored socketserver
+loopback diagnostic. Ordinals preserve the four distinct callbacks. Tracebacks,
+outcomes, sources, semantic strings and all unrelated data are unchanged.
+Independent37-negative-case review and root replay are byte-identical.
+
+Feedback fixture v2 manifest
+`f0d949cfb2f1279b64be311ef1433841026cedd354f39b964024f3c40455ac13`,
+harness `85e29cdc4678147298466e0c5bbe94487c448d0a9bbcd408537ca5dde99a15c8`.
+Actual CPU-only qualification `t1-heldout-feedback-qualification-v2` completed0
+in13.453s, reference13+12 tests PASS and both original mutants FAIL.
+Run SHA `120e581630ad5b2bfbfa561fee4118443ef4dce031ac2c560351a2d11f6d5b8b`.
+No GPU/model was used for this fixture qualification. Original goldens, issues,
+source bundle, sampler,12turn/4096token budgets and timeouts are unchanged.
+
+Raw tool receipts are written before normalization. Each run_tests model-facing
+result has a separate transformation ledger and hashes; raw/model trajectories
+are separate. The packet replay checks each actual subsequent request against
+the recorded normalized feedback. CPU qualification is not model qualification.
+
+`t1-pw2-feedback-pipe-heldout-v1` frozen input
+`b757ef30c2d3193f390e4fb753ff0c4ecb6f7510f6da985ebeb5d870d6b6d416`,
+manifest `a593b12f0a79657e1031dc22d337e320fc883d02c0413badfb82f8123f273601`.
+Fresh C0 role OFF/pipe0, N1 role ON/pipe0, P1 role ON/pipe768 use the same v4 ELF,
+default CPU grouping, PW2/spec6/W2, old static15944slots and owned4096 capacity.
+C0/N1 retain the strict observed comparison, including native counters. P1 is a
+separate numerical prefill policy; token/state equality across pipe is not claimed.
+Host readback PASS; independent review pending; no model run with this fixture yet.
+
+### Next live evidence
+
+Routing v1 was rejected by the unchanged idle guard before any GPU lease.
+Byte-identical retry v2 started after the HC restore, run20261206-000703.
+It captures executed verifier demand on the three original AgentOps tasks,
+including resident hits/rejected drafts/known rows, not bulk PP or accepted-only demand.
+External PW2/default CPU kernel/API/DMA profile preparation is in progress;
+internal VERIFY_PROFILE is deliberately absent because it changes ordinary fusion.
+Next decisions use those measured critical paths and the feedback-stable pipe E2E.
+HC performance, sustained medium/long decode, optimized T1 placement and full
+production qualification are still open. T2 remains parked and recoverable.
+
+### T1-8 — actual default-PW2 external profile and honest coverage boundary
+
+Profile-v1/45s: native14requests completed, but CSV stopped3.859817126s before
+the final append DONE. Frozen FAIL and raw archive985bac323a5df80adab0c1c20b4bf7ffca3c45a5f45ea7100fd3b3490d2fa430
+remain; no full append attribution is taken from that trace. V2 changes only
+attach duration45→60s and matching admission, leaving runtime/inputs/observer
+settings/lease unchanged. Inpute0960a0a520ef40917beee29dadc3d22361652e0a7f0584c7dbce1a01da6bc14.
+
+V2 run002807, raw8407eefb8c97f7b366b9a9ad6976b2d2dea25f98448b7121f914e3f3f02510ac,
+34,180,285B/122files. Both processes naturalQUIT0. Original job/lease1/1
+preserved: last API was117588ns AFTER append DONE, rejected by0<=delta<100ms.
+Source generate.cpp17818/18039 and kv_stream.cu274 show DONE precedes primary
+QSA KV counters; two observed hipMemcpy/copyBuffer correlations1520049/1520050
+are precisely that post-DONE diagnostic tail. Root analysis permits signed
+abs(delta)<100ms only after this proof; original45s gap still fails. Raw is
+unchanged. Selected I15 actual ELF/auth401/healthy/text smoke restored.
+
+Root replay a451077e8851040cf3a6606370b1ea67d46557e4ee611cdc6217748688dc7039
+and interval02982f7ec0e99d1c32b6280bf1c0cda6265ffab77d7b98d0b5aeb2afe6debd07:
+14 native requests, input IDs/output/MTP/prefix/PP signature exact; physical
+executed cache counters differ under tracer, explicitly retained. C04 clean
+PP1967.5ms/TG6018.2ms/512tokens85.07527TG; append97 clean PP1834.4ms,
+TG1559.8ms/128tokens82.06180TG. Tracer TG overhead+16.184%/+14.835%; after
+detach C04 difference+0.277%. Attach boundary VRAM/GTT delta0 on all owners.
+CLEAN is attach-eligible without an active profiler, not a fully uninstrumented
+normal-runtime timing guarantee.
+
+Target C04 emitted decode6957.846ms: compute union5989.902ms, all-kernel union
+6876.593ms, no traced kernel/copy81.253ms, control-without-compute886.691ms.
+Mostly two owners overlap; four-owner concurrency only6.019ms. This is interval
+evidence, not a causal DAG and not independently removable CPU-wait time.
+Main observed compute families: signedQ6, HC fused read, Q8, IQ3XXS expert GU.
+Their unions overlap and must not be added as wall time. Register/LDS/scratch
+are dispatch metadata; no measured HBM bytes, PMC occupancy or spill traffic.
+
+Correlation-scope replay8d6f61aff57b1fa14050c65f9e711bea44cffd34c0f5cc4179e9cb618284b5c4:
+both target PP/decode windows have bidirectional launch/kernel correlations,
+all4owners and no kernel-before-API.425 unmatched launches occur only in the
+non-target prime6747/equal-prefix3185 PP (283/142). Do not claim complete
+attribution for those PP segments or universal zero-loss SDK capture.
+
+### T1-9 — executed AgentOps routing and conservative static profile candidate
+
+Routing-v2 run000703: raw1d5f98810cf85f4edc7a0f06724d7e54f325978c601fddd7ca374654e8cf6a05,
+20,283,353B/606files. Rootfd0728ec890944b38607208dc2726c953203ae09d1cfffb0b414d0b3116856fa
+replayed85,251,408B routing.bin/88Brecords, excluded336warmup rows, retained
+968430task rows/9684300expertIDs across48layers. Includes known/rejected and
+already-executed doomed verifier rows; no bulkPP or accepted-only claim.
+Native DONE counters have a different denominator from row-entry frequencies.
+
+Original tasks under tracing: parser118.04587s tests-pass/5658tokens7turns8tools;
+tokenizer102.23948s/4154tokens7turns10tools; runconfig135.98933s elapsed,
+5310tokens12turns12tools, turn_limit, no tests-pass. It read/searched for9turns,
+ran failing mutant tests at10, edited at11/12 and never tested the final patch
+within budget. All failures and budgets remain unchanged. No clean speed or
+three-task aggregate tests-pass claim follows from this routing run.
+
+Candidate A/t1-profile-transplant-v1/expert-profile-t1-layer-preserving.bin
+SHA1f7aa0949e310394dba2da8a289184ba1893d77993b06cdb4399492435b0cfcd;
+old deployed profile7f2f9d76, not the repository default data profile.
+Exact Fraction ranking sums normalized demand equally per task/per layer;
+ties keep old global rank. Replace only IDs inside each layer while preserving
+the entire old layer sequence and every owner byte-budget prefix.2231resident
+pairs change, owner replacements344/656/638/593. Owner slots4271/4026/4098/3549;
+requested native payload bytes9459891200/9384524800/9300428800/8098073600 remain.
+All48 blob sizes independently checked against native type/block geometry.
+Requested payload is not total physical owner VRAM; actual admission still gates.
+
+Offline old→LOO misses: parser180460→107071(−40.66774%), tokenizer139971→61775
+(−55.86586%), runconfig221361→134024(−39.45456%). This is held-out-task demand
+replay, not hardware generalization or throughput. Actual routing may move when
+CPU/GPU placement changes arithmetic. No new quant, weights or reserve change.
+Independent review and root repeated replay bothSHAf122a039efe6b8060d85c1d28b323332d24a3b8fa23726850d703cf997cf7f94.
+
+Clean native old/new/new/old packet t1-profile-transplant-native-v1 frozen:
+input1608e2b9e92cc92dc14135e3233a8c932d515d084e6a5546c0c11eb3dc9d956a,
+manifest39e46fa117d0f9d2eb2726ef89dccddca14b06cb280cd5a8c1251ac48dcd3fee,
+root reviewe53c640402048159c4e1fcfc669cb1dd4a02ae4fe94c55353d9121705f80e331.
+Same v5 ELF, all HC flags OFF, only static profile argument changes.14requests
+per fresh process: warmups,C04/512,C01/256,append matrix/remount,cold16K. Actual
+proc profile argument/hash/slot geometry and unchanged reserves required;
+cross-profile numerical trajectories recorded, within-profile repeat checked.
+This packet has not run yet; original unchanged AgentOps/heldouts follow if useful.
+
+Memory donor source audit t1-memory-donors-source-audit-v1 pins exact consumers,
+no-op gfx906 GEMM workspace, nonTABLE native RoPE and foreign PLE owners1–3.
+Requested potential620430336B total, not measured T1 backing or speed. Keep
+old admission pressure and ordinary late lifetime boundary; no guard removal
+or live KV aliasing. Audit66271b98f6c250427a5d9d8623802cf0424cb9435ed9df229e2a578ca5eedff3.
+
+Do not repeat old HC DCOL/spill-elimination or Q8_OUT_R2 solely because T1:
+historical exact component gains already had tiny E2E impact. New T1 profile
+must justify a materially different whole-block or arithmetic-preserving
+activation/weight reuse hypothesis. Existing KNOWN_PP4 remains an unmeasured
+T1 scheduling opportunity for admitted7–64short-read rows; capacity6 is not
+six MTP drafts, and its6-row CPU role-view fallback needs separate attribution.
+
+### Stock T1 — stable-feedback PW2 heldout, exact application and numerical pipe result (2026-12-05)
+
+Frozen t1-pw2-feedback-pipe-heldout-v1 input
+b757ef30c2d3193f390e4fb753ff0c4ecb6f7510f6da985ebeb5d870d6b6d416,
+manifest a593b12f0a79657e1031dc22d337e320fc883d02c0413badfb82f8123f273601.
+Run mtp-serve-run-20261206-003912; archive
+a32ac358adeb3cff0159ca20361c39922cb96f9fe358dc904e8f2e608b207085,
+5,092,046B/1105files. All three native processes exited naturally0; six task
+golden runs PASS in original12turn/4096token budgets. Job1/lease1 is retained.
+I15 actual ELF/auth401/healthy/text smoke recovery passed.
+
+Independent review26a1520c982d8fc138a0137eca932bd25a4b7541173e1bd23000e3ed4ba74ee1
+was reexecuted by root with full1105raw/164payload closure,56actual requests,
+31351SSE events, normalized-feedback/next-request linkage and final test hashes.
+Root report t1-pw2-feedback-pipe-heldout-v1-root-analysis.json SHA
+0a87b280f370f93b8d7f86ce70ac6aeb1510b5e72ce7013c1689e55dee898590.
+Reproducers analyze_t1_feedback_pipe_root_v1.py,
+review_t1_feedback_pipe_result_v1.py, probe_t1_feedback_pipe_semantics_v1.py.
+
+C0roleOFF→N1roleON, samev4/PW2/defaultCPU/old15944slots/owned4K/pipe0:
+SAVE169.673251197→130.771010629s; logit174.388330509→132.729603241s.
+Total344.061581706→263.500613870s,−23.414694380%. Actual model history,
+responses, final files,10119completion tokens,19turns,23tools,0argument errors
+match. Opaque tool-call IDs are consistently renamed while every call/result
+link remains checked. This is one fresh pair with existing decode diagnostics,
+not an ABBA confidence interval or a comparison to T2 on the same trajectories.
+
+The recorded driver failed because server.py parses INFO prefill_pipe as int,
+while driver.py154 compares it with str. A second strict-comparator result
+is also FAIL:20/21DONEs differ in hits/lookups. Generated/prompt/finish,
+accepted/offered, reuse/read, chunk/experts_streamed and other nonperformance
+fields match. The existing source counts every serviced A/B/D routed entry;
+dooming skips remaining callbacks and undo restores target state without
+rolling back host accounting. Timing-dependent executed speculative work is
+source-consistent with these deltas; no per-delta exact kernel attribution
+is available. Frozen comparator is not rewritten into full exactness PASS.
+Separate same-policy owner-state and followup gate is mandatory.
+
+Both C0/N1 final SAVE50b3e7da passed13goldens and16 bounded semantic checks.
+Both logit a306c581 passed12goldens but21/29separate probes: outer-shape False
+collision, nested-unhashable TypeError instead of ValueError, and signed-zero
+cache/engine-transport collision remain. These are identical stock outputs,
+not a role-view regression; perfect task correctness is explicitly unclaimed.
+Original tests, budgets and source outputs are untouched by the probe review.
+
+P1roleON+pipe768 passes both goldens:134.175823934/152.096084109s,
+total286.271908043s, +8.641837238% versusN1 and +3141completion tokens.
+Both tasks first diverge at response3 with identical input. P1SAVE61da5555
+passes16/16probes; logit b41e807d passes29/29and bounded/equal-hit/copy checks.
+Its improved final logit code does not establish universal quality superiority,
+and the selected AgentOps sample shows no speed win. Keep numerical pipe768
+as a donor/long-prefill policy hypothesis; first runtime baseline stays pipe0.
+
+### Stock T1 — default-PW2 functional gate and first release preparation (2026-12-05)
+
+Frozen t1-pw2-default-roleview-state-v1 input
+c77671f206133f38eac23cc0315e31a0064c6072abfa18f16ef75871ea3a4444,
+980279B, manifest f6f5049bc1bafd94dc7c4a94068e57592cfc0bd09971e949c7d101ce044a4f2b.
+Root readback0c5ad0aa1f50ecc204749238e2f0296772cda1ac75c3b47d15014301dd5532a8
+replayed65old native requests and224owner observations as observer preflight,
+not new qualification. Actual run010705 is in progress,46requests planned.
+Only role flag differs; normal/forced comparisons are matched across arms.
+Normal versus forced CPU grouping is diagnostic. STOPckpt0 is compared only
+with matched STOPckpt0, followed by exact cold resetckpt1. No first-logits,
+universal raw MTP, perfect physical backing or clean timing claim.
+
+Versioned canonical/release tooling A/t1-pw2-release-preparation-v1 selects
+v4ELF404b3d41/source5ae295aa, preserving all fourI15libraries/device code.
+Only host admission adds captured last-owner PW2/spec6 to existing serial
+shape. Default remainsOFF. Draft requires completed actual state gate,
+stable-feedback application/frozen-test nonregression and explicit stock model
+limitations; it does not fabricate all-AgentOps-perfect or erase routing
+runconfigturn_limit12. Old v3 draft and failed receipts remain unchanged.
+Source packet retains full canonical tree identity; source.diff reviewed bound
+is256MiB because committed old checkpoint already needs61,158,943B, others32MiB.
+No proof/build/deploy yet. Existing authenticated idle/exclusive lock, STOP/drain,
+read-only immutable release, fresh memory cache, actual binary/Python identity,
+sampled/reasoning/parser HTTP smoke and automaticI15 rollback remain required.
+
+### Stock T1 — default CPU PW2 state qualification completed (2026-12-05)
+
+Run mtp-serve-run-20261206-010705 completed46requests/naturalQUIT0both,
+job0/lease0; actualI15/auth401/healthy/text smoke restored. Raw archive
+0269bafeb5d58a97c54253094b1ef28c0e7895b3fdeeda809b79cd4bd2bc536a,
+2,742,864B/136files. Root replay46wire requests/176owner observations,
+report t1-pw2-default-roleview-state-v1-root-analysis.json SHA
+8f54e451e1ffb60fa5a605e6d7ccc09931a3c17c42e1e51eb6e202e27d7639b0.
+Analyzer/proof source independently reviewed, receipte20aa2b05f6ddbf7191d95b6f89b85d3450c4fecc0deaddbdce9e5812187b813.
+
+Samev4ELF404b3d41, default CPU overrides absent, PW2/spec6/max2, old15944slots,
+ownedPP4096/pipe0/reserves unchanged. OnlyroleOFF/ON differs. Botharms have135
+forced nonterminal wrong-guess witnesses. OFFrolejobs0, ON89337. All21matched
+noncancel requests have exact target tokens/text, MTPaccepted/offered, reuse/read,
+PPpartition and committed GDN/PLE/QSA state on all4owners. STOP async common
+prefix and exact reset/followup gates pass; live prefix+parked snapshot/MTP-ring
+readback pass. 64K/256K answer exact semantic25tokens, not sustaineddecode.
+
+Raw differences are5observations onowner1: snapshot-append405 block_pos/stale/
+pooled_full and snapshot-live-L10259 block_pos/stale. Committed core is exact;
+remount canonical pooled backing and completionL244/L10260 match. Source
+write-only block_pos and overwritten spare behavior retain prior pinned proof.
+No universal raw-MTP/physical-memory equality or first-logits claim. This is
+the corresponding same-policy host optimization gate, not a PW0/PW2 arithmetic
+equality assertion. Normal/forced tokens also happened to match in this run,
+but that cross-scheduler equality is not required or generalized.
+
+Boundary minimum freeMiB OFF3190.957/3012.230/3023.051/2943.492 and
+ON3190.980/3012.348/3023.098/2943.523; these are sampled boundaries, not peaks.
+Instrumented longPP:64K57281.5→57298.9ms,256K219638.9→219645.9ms; no PPgain
+claim from the role-view change. Long decode contains only25semantic tokens.
+
+First release is scoped as a usable ordinary stock-T1 runtime baseline with
+exact role-view nonregression and preserved model limitations. It does not
+claim every AgentOps task correct, all traces exact or T2productivity parity.
+The original v3 perfect-heldout draft is preserved, not forged into PASS.
+Current root proof pins actual state and all frozen test outcomes; main commit,
+canonical CPU build and actual authenticated selection are still separate steps.
