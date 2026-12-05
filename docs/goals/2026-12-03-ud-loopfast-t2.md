@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II, production I12/Slider runtime0f181006/ELFab6460d9. Direct short HC N4 прошёл hardware discriminator:234 exact checks/144graph/288ABBA; HC down+inject pair быстрее на13–21% дляT32/141/405. Идёт opt-in runtime integration, далее all-row/actual-state/TTFT/AgentOps gates; model speedup ещё не qualified. Отдельно найден и host-проверен parser quoted-think bug, native qualification pending. Full residency остаётся lab-only; peer-backed original-weight component готовится без quant degradation.
+**Активная работа:** Этап II, production I12/Slider runtime0f181006/ELFab6460d9. Direct N4 runtime собран: normal31dc2701/statef9e6e8a, allT1..512 GPU gate3162/3162 exact,90graphs. Запущен canonical C0/S1/N1 state gate; затем same-ELF TTFT ABBA и реальные AgentOps. Component pair gain13–21% не считается model gain. Peer-backed original UD component собран CPU-only; GPU и allocator integration pending. Full residency lab-only, parser fix separately pending.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3940,3 +3940,43 @@ owner1 computes, cold weights physicalGPU0, native kernel/арифметика �
 Это capacity pooling hypothesis: не compute-helper и ещё не proof совместимости
 engine cache_base/slot_offsets, normal allocator admission или AgentOps benefit.
 Во время GPU эксперимента на MI50 сборки не выполнялись. Working baseline I12.
+
+## Direct N4: actual runtime object прошёл весь short диапазон
+
+Normal31dc2701fa5ddd161df79952b15be96944c7803c69f20026b72c0dcbcad422c9
+и diagnosticf9e6e8a53823de19bb9c6bc73483ea412219fd7dc6d33916c2d17db2cd68a927
+собраны CPU-only на actual canonical I12+4 source files. Kernel librarybf34
+не менялась. Общий N4 object191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c.
+В normal generate.cpp455f6b7a без диагностики, state использует прежний
+диагностический overlay4e8865a7. Host8 runtime modes и CTest passed.
+
+Sweep mtp-serve-run-20261205-035711, PID614952, job0/lease0:
+3162 comparisons exact, all512 rows,90 changed-input graph checks, numerical0.
+Actual linked runtime object проверен против original BF16 BLAS на двух
+original inject weights и трёх synthetic activation patterns.76.366726s —
+время correctness процесса, не serving throughput. Natural drain/cleanup,
+immutable weights/canaries и actual restored I12 healthy/auth verified.
+Archive118192B/61files SHA5c94f16680b078e32ea11e72cc884a9c77568791376b03206f7302b1ec3e6e44.
+Raw SHAea86e2647bd5b6480060103cae3e258a64f515de0a40198ef559ecfae91ac824.
+Root analysis A/hc-n4-direct-short-sweep-i12-component-v1-root-analysis.json.
+
+Current canonical state gate A/R/hc-n4-direct-short-i12-state-v1, PID624074,
+manifest a2c62adf0a6d40c0eb6a5bbafe4b09bf8cfbaf37d4dc28b623082d407a638549.
+SHORT1 all; DIRECT0/1/1, SHADOW0/1/0. Original16 requests/arm, all15
+noncancel output/state/MTP against qualified I12 N1, all PLE strict,
+60owner15tail per arm, STOP/reset/remount/W1/W2 and natural QUIT.
+Actual model PASS пока не заявлен. Перед стартом NC host18positive35negative
+перепроверены root; synthetic counters помечены отдельно от actual raw.
+Первый stage command остановился локально до SSH из-за отсутствующего
+input archive receipt; упаковка создана, actual preflight прошёл.
+
+P2P component A/R/peer-backed-weights-i12-component-v2 CPU build PASS,
+ELFc2ba0105dc900cb86166b8f70bb5a720bdd26c0a03d05919c8ab832a1410ee2c.
+Original native kernelbf34 linked unchanged. Actual fixtures находятся
+R/gpu0-helper-fixtures-v1, L12 69640192B/cfb1ad83 и L24 76193792B/08d8db54;
+SHA verified, downloads/requantization отсутствуют. V1 wrong path отказал
+до compilation/GPU, receipts сохранены. Root также исправил restore parser:
+actual loaded/idle receipt текстовый, JSON search был ошибкой.
+Host13positive19negative плюс actual restore1positive3negative; это не GPU
+или capacity-pooling qualification. GPU1 compute, weights GPU1 versus GPU0
+— отдельный bounded discriminator, ещё не выполнен.
