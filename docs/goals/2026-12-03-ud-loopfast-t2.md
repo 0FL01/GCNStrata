@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Exact direct HC N4: all512 component, actual48-request state/shadow и ordinary40-request ABBA PASS; append32 TTFT−4.10%, remount−3.42%, cold171−2.22%,6Kunchanged. AgentOps/256K на normal31dc pending; production I12 ab6460. Отдельный peer-backed original-expert component собран и запускается через I12 lease для оценки цены GPU1 reads из GPU0 HBM; capacity pooling/normal admission ещё не доказаны. Slider T2/CD0/UDHC194/MTP/context preserved.
+**Активная работа:** Этап II. Exact direct HC N4: all512 component, actual48-request state/shadow и ordinary40-request ABBA PASS; append32 TTFT−4.10%, remount−3.42%, cold171−2.22%,6Kunchanged. Normal31dc проходит реальные AgentOps, далее256K; production I12 ab6460. Peer-backed original experts проверены: arithmetic exact, но direct foreign HBM reads замедляют native component13.28–82.26×. Широкий direct-peer hot path отвергнут; cold spill/local staging требуют отдельного измерения. Slider T2/CD0/UDHC194/MTP/context preserved.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3991,3 +3991,34 @@ Normal ABBA run042013 job0/lease0, same31dc ELF, SHORT/Q5 ON both, onlyDIRECT0/1
 AgentOps C0/N1 frozen2e9a4cc7, actualstate/model prerequisite verified and remote staged; original3 checkout→patch→tests-pass tasks/limits/productionPython retained. Long26requests/10oracles/27boundary snapshots prepared, direct currentI12 long reference; actualAgentOps prerequisite pending. No production promotion until these actual gates. Reproduction: same experiment names in NC artifacts and MI50 R, root verify_hc_n4_direct_short_i12_* scripts, frozen manifests/last-run/raw archives.
 
 Peer-weight component v2 originalkernelbf34/ELFc2ba0105 builtCPUonly, both originalL12/L24 fixtures independentlySHAverified. Outer e42a521b staged after completedABBA, no engine patch/capacityclaim. Hypothesis is storage pooling (GPU1compute/GPU0weights), distinct from rejected computehelper. A future stable mixed physical backing VA requires independent publicHIP VMM proof and localPP-loan tail; order1prefix not automaticallycold. Source/runtime remainunchanged until discriminator.
+
+
+## Peer-backed original experts — correct, but direct PCIe loads are too slow
+
+Completed A/R/peer-backed-weights-i12-component-v2, run043127 PID638348,
+job0/lease0; actual I12 ELF/healthy/authenticated/idle restore verified.
+Same native kernelbf34, componentELFc2ba0105. GPU1 computes original UD
+L12/L24 expert fixtures from localGPU1 or physicalGPU0 HBM. Synthetic activations;
+whole payloads, guards, changed-input graphs and local/peer results bit-exact.
+Root independently replayed92files:380rawrecords/54parity/144timing/144kernel
+records/8whole-payload checks. Both original source fixture SHA preserved.
+
+ABBA32-rotation sweeps, event graph timings including peer PCIe loads:
+L24W1oneexpert local0.0468325→peer0.771135ms per rotation, added0.7243025ms.
+L24W2tenexperts/token,20unique local0.1887075→peer15.098770ms per rotation.
+All tested graph cases are13.277–82.259× slower; both peer arms lose to both
+local arms. No explicit copy APIs inside these intervals. Corpus exceeds L2,
+but cache eviction itself was not instrumented. These are component results,
+not model throughput, memory-admission or full-physical-residency proof.
+
+Decision: reject broad direct-peer expert execution. Stable cross-device VMM
+would preserve address layout, but cannot remove measured PCIe read cost.
+Only very-cold routing-weighted spill or explicit peer-to-local staging remains
+plausible; test actual trace costs and staging memory before engine integration.
+Owner1 physical prefix is not automatically cold; keep PP loan tail local.
+No model weights, engine source, production policy or reserve changed here.
+
+Archive107727B/92files SHA34484e9e56cfe15b68653e1133e33bce23f559cd14a616e6f36ef7c9f0e297c4.
+Outer manifest e42a521b6dce5b12f3c687647355b78e55d11556b1ccfeb2ce3ecbe48178d7b5.
+Reproduce root A/verify_peer_weights_i12_v2.py and preserved raw receipts;
+analysis A/peer-backed-weights-i12-component-v2-root-analysis.json.
