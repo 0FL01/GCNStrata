@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. Exact direct HC N4: all512 component, actual48-request state/shadow и ordinary40-request ABBA PASS; append32 TTFT−4.10%, remount−3.42%, cold171−2.22%,6Kunchanged. Normal31dc проходит реальные AgentOps, далее256K; production I12 ab6460. Peer-backed original experts проверены: arithmetic exact, но direct foreign HBM reads замедляют native component13.28–82.26×. Широкий direct-peer hot path отвергнут; cold spill/local staging требуют отдельного измерения. Slider T2/CD0/UDHC194/MTP/context preserved.
+**Активная работа:** Direct N4 short прошёл component/state/normal ABBA/AgentOps/256K qualification и интегрирован как I13. Canonical build/deploy pending; production пока I12. Broad direct-peer expert reads отвергнуты actual component13–82×slowdown; отдельно исследуется peer-copy в bounded local bank и физический memory budget. Full-cache normal admission ещё не квалифицирован.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -4022,3 +4022,16 @@ Archive107727B/92files SHA34484e9e56cfe15b68653e1133e33bce23f559cd14a616e6f36ef7
 Outer manifest e42a521b6dce5b12f3c687647355b78e55d11556b1ccfeb2ce3ecbe48178d7b5.
 Reproduce root A/verify_peer_weights_i12_v2.py and preserved raw receipts;
 analysis A/peer-backed-weights-i12-component-v2-root-analysis.json.
+
+
+## I13 — direct short HC N4 qualified; canonical deployment pending
+
+Для T1..512 direct kernel убирает LDS staging/barriers, сохраняет исходные GSU3/FMA/post order и существующий scratch. Новая настройка STRATA_HC_BF16_N4_DIRECT_SHORT default OFF; включается только вместе с SHORT. Unaligned views сохраняют старый N4, >512 прежний путь; новых GPU allocations и изменений весов нет.
+
+Actual component all512:3162 exact checks. State48requests/60owner+15tail fingerprints per arm, shadow1035776words exact; direct takes0/1408/1408. Normal ABBA40requests exact outputs/protocol/MTP: instruction-I01: 2741.945 -> 2681.012 ms (-2.222%); cache-live32: 1103.989 -> 1058.719 ms (-4.101%); cache-restored32: 1277.979 -> 1234.290 ms (-3.419%). Это latency measurement, не общий AgentOps speedup.
+
+AgentOps обе3/3, одинаковые trajectories/finalsource/usage/cache/MTP: tests-pass 337.644523 -> 337.300777s (-0.102%), одна пара; общего статистического speed claim нет.
+
+Long26requests/10oracles до262144 exact I12, actual139PPchunks/2304direct takes. 27READY/DONE boundary snapshots не являются transient peak. Logical393216/YaRN retained; full393K и sustained256K не заявлены. Normal ELF 31dc2701fa5ddd161df79952b15be96944c7803c69f20026b72c0dcbcad422c9; expert kernel bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1.
+
+Reproduction: NC artifacts/ud-loopfast-20261203/hc-n4-direct-short-i12-{state,model-abba,agentops,long}-v1, complete raw archives and root verifiers; same names/last-run on MI50. Long archive SHA 8a01d6250183ddcad9c454cce8d6f818caa07eecf20f060195b67516b8135a05. Source published before fresh canonical build; deployment requires bit-identical qualified ELF, actual /proc ELF, health/authAPI and original T2/MTP/context policy.

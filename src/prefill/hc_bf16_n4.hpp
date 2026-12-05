@@ -13,6 +13,7 @@
 
 extern "C" int strata_hc_bf16_n4_supported(int device);
 extern "C" int strata_hc_bf16_n4_launch(const uint16_t*, const uint16_t*, float*, float*, int, void*);
+extern "C" int strata_hc_bf16_n4_direct_short_launch(const uint16_t*, const uint16_t*, float*, float*, int, void*);
 
 namespace strata::prefill::hc_n4 {
 constexpr size_t kBytes = 3 * 4096 * 4 * sizeof(float);
@@ -206,9 +207,9 @@ struct State {
 // FP32 down rows after gr_silu/HC up; no device pointer is retained or owned.
 // The existing owned State and its allocation/headroom rules remain unchanged.
 struct ShortState {
-    struct Counts { uint64_t calls=0, takes=0, fallback=0, shadow=0, words=0; } counts[513];
+    struct Counts { uint64_t calls=0, takes=0, fallback=0, shadow=0, words=0, direct_takes=0; } counts[513];
     int owner = -1;
-    bool prepared=false, enabled=false, supported=false, shadow=false, report=false;
+    bool prepared=false, enabled=false, supported=false, shadow=false, report=false, direct=false;
     std::vector<uint32_t> candidate, reference;
 
     bool prepare(int device, std::string& err) {
@@ -216,12 +217,14 @@ struct ShortState {
         bool valid=true;
         enabled=State::flag("STRATA_HC_BF16_N4_SHORT",valid);
         shadow=State::flag("STRATA_HC_BF16_N4_SHORT_SHADOW",valid);
-        if (!valid || (shadow && !enabled)) {
-            err="prefill HC N4 short: switches must be 0/1 and shadow requires ON";
+        direct=State::flag("STRATA_HC_BF16_N4_DIRECT_SHORT",valid);
+        if (!valid || ((shadow || direct) && !enabled)) {
+            err="prefill HC N4 short: switches must be 0/1; shadow/direct require short ON";
             return false;
         }
         owner=device; prepared=true;
-        report=std::getenv("STRATA_HC_BF16_N4_SHORT") || std::getenv("STRATA_HC_BF16_N4_SHORT_SHADOW");
+        report=std::getenv("STRATA_HC_BF16_N4_SHORT") || std::getenv("STRATA_HC_BF16_N4_SHORT_SHADOW") ||
+               std::getenv("STRATA_HC_BF16_N4_DIRECT_SHORT");
         if (enabled) {
             DeviceScope on(owner,true);
             const int rc=strata_hc_bf16_n4_supported(owner);
@@ -229,8 +232,8 @@ struct ShortState {
             supported=rc!=0;
         }
         if (report) std::fprintf(stderr,
-            "HC_N4_SHORT_PREPARE owner=%d enabled=%d supported=%d shadow=%d requested_device_bytes=0 scratch=call_scoped_lo min_t=1 max_t=512\n",
-            owner,int(enabled),int(supported),int(shadow));
+            "HC_N4_SHORT_PREPARE owner=%d enabled=%d supported=%d shadow=%d requested_device_bytes=0 scratch=call_scoped_lo min_t=1 max_t=512 direct=%d\n",
+            owner,int(enabled),int(supported),int(shadow),int(direct));
         return true;
     }
 
@@ -268,9 +271,15 @@ struct ShortState {
             try { candidate.resize(words);reference.resize(words); }
             catch (...) { err="prefill HC N4 short: bounded shadow host allocation";return -1; }
         }
-        if (strata_hc_bf16_n4_launch(x,static_cast<const uint16_t*>(w->data),y,partial,int(t),stream)!=int(cudaSuccess))
+        // Vector loads need 16-byte inputs. Unaligned valid views keep the
+        // original exact N4 path; neither path retains or allocates scratch.
+        const bool use_direct=direct && !(xb&15) && !(wb&15);
+        const int launch_rc=use_direct ?
+            strata_hc_bf16_n4_direct_short_launch(x,static_cast<const uint16_t*>(w->data),y,partial,int(t),stream) :
+            strata_hc_bf16_n4_launch(x,static_cast<const uint16_t*>(w->data),y,partial,int(t),stream);
+        if (launch_rc!=int(cudaSuccess))
             fatal("short candidate launch failed; cannot fall back after launch");
-        ++c.takes;
+        ++c.takes;c.direct_takes+=use_direct;
         if (shadow) {
             const auto st=static_cast<cudaStream_t>(stream);
             const auto copy=cudaMemcpyAsync(candidate.data(),y,bytes,cudaMemcpyDeviceToHost,st);
@@ -302,9 +311,10 @@ struct ShortState {
         for(int t=0;t<=512;++t) {
             const auto& c=counts[t];
             if(c.calls)std::fprintf(stderr,
-                "HC_N4_SHORT owner=%d T=%d calls=%llu takes=%llu fallback=%llu shadow=%llu words=%llu requested_device_bytes=0\n",
+                "HC_N4_SHORT owner=%d T=%d calls=%llu takes=%llu fallback=%llu shadow=%llu words=%llu requested_device_bytes=0 direct_takes=%llu\n",
                 owner,t,(unsigned long long)c.calls,(unsigned long long)c.takes,
-                (unsigned long long)c.fallback,(unsigned long long)c.shadow,(unsigned long long)c.words);
+                (unsigned long long)c.fallback,(unsigned long long)c.shadow,(unsigned long long)c.words,
+                (unsigned long long)c.direct_takes);
         }
     }
 };
