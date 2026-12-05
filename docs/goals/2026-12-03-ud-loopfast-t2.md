@@ -1,12 +1,14 @@
-# GCNStrata — UD LoopFast T2 / Full GPU Residency / gfx906
+# GCNStrata — UD Dynamic 3.1 stock T1 / gfx906 (I15 donor; исторический LOOP T2 R&D)
 
-## Живое состояние — production I15
+## Живое состояние — exact role-view checkpoint; PW2 quality FAIL; state oracle confound identified; aligned gate and PP work active
 
-**Текущий этап: II. Production I15 — runtime ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a, actual ELF de30a73d, immutable Python server9a591aa2/frontend42790268. I1–I15 последовательно квалифицированы и выложены. I15 exact GDN A4/AB: same-ELF model ABBA TG−1.3735%, verify-window−1.4147%; реальные3/3 AgentOps337.53694→333.91959s (−1.07169%, одна парная серия). Native26requests/10semantic oracles до262144 прошли; logical393216, полный393K и sustained256K не заявлены. Исходные UD expert bytes, HC194 BF16, Slider v3.1 FP32, T2/CD0, MTPW2, INT8 KV и резервы сохранены.**
+**Текущий этап: T1-1, измеренный stock baseline и CPU role-view transplant.** T1-0 на original I15 ELF завершён: cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83 PP tok/s; native C04cap51237.22/C01cap25640.13 TG tok/s. Full target ROUTE_TAIL_SKIP=0, suffix0, native MTPW2/pw0, current UD/HC194/INT8, split10/23/36, PP4096, reserves1600/2300. v1 с неявным tail-skip7 был корректно остановлен и не является baseline. v2 job0/lease0, 35 requests; raw archive bbef1da3ed087277920f424bb15390e43cc30c5d86bba49b1a88024f06511091. Профиль обычного T1 подтверждает существенные затраты сборки CPU miss blobs; пять профилированных requests exact по tokens/MTP/cache относительно v2. Default-OFF host setter собран в отдельном ELF464c8224, четыре статические библиотеки побайтно I15. I15 anchor + same-ELF OFF/ON/ON/OFF завершены exact:20/20 requests, C04 mean56.31TG vs37.60, C01mean56.44vs40.73, time−33.22%/−27.85%. Новый T1 ещё НЕ qualified и НЕ production; последний qualified/rollback I15 T2 сохранён. Исторический T2 PARKED. Пользовательский goal и diff до правок сохранены в A/t1-stock-i15-baseline-v1/goal-user-before.md и .diff.
 
-**Активная работа:** Ограниченный GPU-раунд I15→P17→P16 завершён, GPU lease закрыт. P17 miss-only исполняется на реальной модели с совпадающими outputs/cache/MTP, но лучший проверенный v6 остаётся медленнее I15: +3.80% TG в свежем сравнении. Единственное изменение consume80→16CTA дополнительно ухудшило TG на1.70%; направление CTA-count остановлено. P16 whole-core/q-only прошли exact component, но дают лишь≈60/30µs на18 adapted visits — интеграция отложена по measured Amdahl ceiling. P17/P16 flags не включены в прод. Full original-UD residency с сохранёнными резервами не квалифицирована; выбран безопасный partial baseline. Исходники, отрицательные результаты и воспроизводимые receipts сохранены наNC.
+**ПРИОРИТЕТ ПОЛЬЗОВАТЕЛЯ — НОВЫЙ АКТИВНЫЙ SCOPE (2026-12-05): STOCK T1 / UD Dynamic 3.1.** Прекратить дальнейшую оптимизацию LOOP T2 и отложить T2/Slider/HyperLoop/P17 miss-only decode/старые T2-specific P16 experiments. **Взять актуальный I15 ef72eed8/de30a73d как донор оптимизаций и развивать обычный T1 inference path на нынешних original UD-Q3_K_XL Dynamic 3.1 весах.** Не откатываться на старый runtime или Q4_0 TigerGlass/B3 backbone, не подменять native UD/HC194 BF16, не менять quant/INT8 KV и резервы ради скорости. T1 = stock single pass, 48 physical/logical layers, 4 owner visits, no loop adapter/LoRA/cross-pass conditioning; native MTP сохраняется. При наличии старого lab job — завершить/остановить через штатный STOP/drain/lease restore, не начинать новые T2 gates. **Очередь: T1 baseline на I15 → восстановление и перенос V8/I1–I15 fast paths + обычного PP4/spec pipeline → новый T1 placement/memory/profile → QEngine-A prefill staging/coalescing → QEngine-B projection-conv/prefill fusion → QEngine-C dynamic VRAM aliasing → следующие сильные T1 prefill/decode гипотезы по фактическому critical path.** Сначала измерить PP/TG, не начинать с переписывания kernels. Далее автономные циклы profile→prototype→actual model→quality/E2E→qualified production; выводить квалифицированный T1 по мере готовности, не ждать окончания всего R&D. Исторический B3 V8 (2dcd45be — предок I15) уже достигал native PP1795@64K/1902@256K/1887@384K, live HTTP PP1984@125087 и TG84.1–96.1, native greedy aggregate108.67; это reference другого quant/placement, не baseline UD. Ориентир нового R&D восстановить и попытаться превзойти B3: **2000 PP t/s и 100 TG t/s**, stretch, не обязательный искусственный gate; actual T1 baseline, matched gains и AgentOps correctness решают. Полный expert residency не prerequisite и не KPI. Сохранить configured393216/working256K, текущие original UD bytes/HC194/native MTP assets, нормальные резервы и safety/rollback. Никаких GU21/IQ2/requant, KV ниже INT8/MXFP4, снижения качества или бюджетов ради tok/s. Точные действия, pinned donors и gates в новом T1 scope override ниже. Он имеет приоритет над ВСЕМИ прежними T2/QEngine/HyperLoop указаниями независимо от расположения в историческом документе.
 
-**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203. ELF SHA256 de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a; config80a015bff90510564119494a849778cb3083ef3f21c058ec44cf61681b56bb7a, compose28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0, qualificationd9c3c31356859947708c7314e1a23ffc884b17f4c40475ea2b2c336c3eaeed11. Current lease A/i15-release-preparation/lease-i15.sh SHA c200c194e89a49b2de1fca7042929c0c7fca95c7ac00d6a744674be53d650f10. Logical393216/working262144,T2/CD0/MTPW2, physical slots4271/4004/3992/3620, split10/23/36, reserves1600/2300, originalUD/INT8KV. Final actual /proc PID1180287 ELF, readonly native/Python mounts, loaded/healthy/authenticated API, unauthenticated401, busy=false/queued0 и restore text smoke подтверждены. Lab containers отсутствуют, GPU lock получен эксклюзивно. I14 rollback и recovery не менялись. Это snapshot; перед новым lease сверять фактический state.
+**Активная работа:** exact role-view v3 implementation закрепляется default OFF вместе с raw receipts; это не T1 production. Same-ELF ABBA, четыре owner state/256K и matched AgentOps nonregression подтверждены; original stock heldout limitation сохраняется. PW2/IQ1 дал exact same-placement85.43/83.96TG на C04/C01, но его heldout screen теперь FAIL: SAVE turn_limit12 и undefined same_process() в final source; logit12/12/value semantics PASS с сужением cache reuse для mixed Python dict. Budget/goldens/output не менялись. Новый19-request×2 functional PW0/PW2 state gate V1 остановился после PW0: oracle смешал ckpt1 prefill234+6 с ckpt0 prefill240. Active hashes различаются, tokens exact; same-ckpt before/after64K и continuations fully exact. V2 выровнял ckpt, но source review доGPU обнаружил reuse checkpoint234 послеforced. V3 добавляет C01cap1ckpt0 detour передreset и проверяет actual PP partitions; raw MTP не объявляется canonical frontier. Borrow4K diagnostic: main state/reset logits exact, raw MTP после64K отличается; frozen assertion FAIL сохранён, дальнейшая functional проверка открыта. Refill0.865s small/2.44s bulk делает existing REFILL_PARTS проверяемой следующей гипотезой. Новый PW2 HTTP receipt показал extra-token STOP→read3095/PP9.085s, поэтому natural-DONE гипотеза переоткрыта именно для PW2. Sustained medium/long256K decode, PP8192/pipe и широкий T1routing demand остаются в scope.
+
+**Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203. ELF SHA256 de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a; config80a015bff90510564119494a849778cb3083ef3f21c058ec44cf61681b56bb7a, compose28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0, qualificationd9c3c31356859947708c7314e1a23ffc884b17f4c40475ea2b2c336c3eaeed11. Current lease A/i15-release-preparation/lease-i15.sh SHA c200c194e89a49b2de1fca7042929c0c7fca95c7ac00d6a744674be53d650f10. Logical393216/working262144,T2/CD0/MTPW2, physical slots4271/4004/3992/3620, split10/23/36, reserves1600/2300, originalUD/INT8KV. После PW2IQ1 heldout run mtp-serve-run-20261205-213844 job1/lease1 (model quality FAIL, не recovery failure) actual I15 ELF/healthy/auth401/idle/text smoke restored. State V1 run214619 завершён job1/lease1 из-за несовместимых PP программ в oracle; actual I15 ELF/healthy/auth401/idle/text smoke restored. V2 blocked доGPU; V3 frozen, не measured; selected qualified release и recovery остаются I15 T2. V3/PW2 не promoted; новых T2 экспериментов нет. I14 rollback и recovery не менялись. Перед новым lease сверять фактический state.
 
 Ниже — накопленный журнал промежуточных baselines. Их старые restore-инструкции относятся к соответствующим историческим экспериментам; для новых работ сначала сверять фактический прод и текущий заголовок.
 
@@ -332,6 +334,8 @@ https://github.com/0FL01/GCNStrata
 
 ## P1. Selective merge + возвращение fast paths
 
+**Новый приоритет пользователя после текущего IQ3 round:** это одна из двух основных ветвей следующего R&D (P1/P2/P5 или P9), не отложенная задача. Сначала пересчитать actual cost LoRA/overlay, блокируемых fused paths, launches и HBM на qualified I14/следующем baseline. Начать с минимального GDN alpha/beta selective merge (малые pass-specific dense tensors, восстановление fused conv+AB) или столь же сильной exact fusion гипотезы. Сравнить с P9 по измеренному критическому пути, не просто по числу kernel launches. Coda32–39 и GDN/router/shared overlays исследовать только где ожидается существенный E2E эффект. Сохранять original routed experts byte-for-byte, FP32 Slider/pass conditioning, текущую precision и INT8 KV; не превращать merge в low-bit composition или quant-of-quant. Numeric merge требует отдельной state/quality/routing/MTP/AgentOps/256K квалификации, exact fusion — bitwise state/output gates. Избегать повторов уже закрытых I6/mixer/других микродискриминаторов.
+
 Изучи возможность запекания части LoRA непосредственно в веса.
 
 Не сливай LoRA во все физические слои бездумно. Core 16–31 на первом проходе должен использовать исходные веса, на втором — адаптированные. Coda 32–39 можно специализировать под фиксированный T2.
@@ -573,33 +577,18 @@ CPU-short shortcut заточен под Q4, его профит нельзя а
 
 Не считай полный fit доказанным по арифметике общего размера GGUF.
 
-Если UD-Q3_K_XL целиком не влезает, исследуй selective mixed quantization исключительно routed experts, сохранив качественные non-expert tensors нового baseline.
+**Обновлённый scope P7:** original UD-Q3_K_XL Dynamic 3.1 weights и текущий INT8 KV сохраняем. Не заменять gate/up/down на более низкие кванты, не делать quant-of-quant и не понижать KV precision для освобождения HBM.
 
-Изучи донора:
+GU21 уже показал цену такого компромисса: −4.68GiB expert payload, +1478slots, но на одинаковом исправленном parser (run101636, P1/Q1) обе3/3, completion9034→10989 (+21.6%), toolcalls22→27, tests-pass336.368→387.340s (+15.15%). Это дополнительные output tokens, не отдельный замер reasoning tokens. Агрессивное сжатие KV несёт аналогичный риск; отдельного доказанного KV-регресса здесь нет. Не превращать экономию HBM в ухудшение reasoning и более долгую задачу.
 
+GU21/другие low-bit compositions, sensitivity/calibration для новых низких квантов и их fullcache followups — PARKED. Сохранить результаты и исходники, не удалять assets. Возвращаться только при новом явном изменении цели пользователем.
+
+Продолжать exact memory layout/lifetime, compact INT8 KV capacity, VMM/high-water, scratch/arena, selective merge без агрессивного понижения precision, phase-adaptive placement и ускорение существующего partial/all-hit execution. Не ослаблять reserves/guards/256K qualification. Если original fullcache admission не проходит, сохранять qualified partial baseline.
+
+Исторические доноры P7 (только накопленный RECON, не активная задача):
 https://huggingface.co/RESMP-DEV/Qwen3.8-Flash-Next-IQ2_XS-Q2_0-iMatrix-Calibrated-256x2048-GGUF
-
-Pinned provenance:
-
 https://huggingface.co/RESMP-DEV/Qwen3.8-Flash-Next-IQ2_XS-Q2_0-iMatrix-Calibrated-256x2048-GGUF/resolve/d80233332687dd87fe3a41292b7d500c966dbb63/provenance.json
-
-Известная гипотеза:
-
-IQ2_XS gate/up + Q2_0 down даёт приблизительно 32,23 GiB expert payload вместо 63,57 GiB B3.
-
-Донор интересен форматом и conversion recipe, но не является квалифицированным quality checkpoint для нашей модели.
-
-У него есть история преобразования уже квантованных весов, не повторяй это бездумно.
-
-Исследуй промежуточные варианты между UD-Q3_K_XL и агрессивным IQ2_XS/Q2_0.
-
-Возможно оптимальнее понизить precision только части слоёв или экспертов, сохранив более высокую точность важных down projections, чувствительных слоёв и повторяемого T2-core.
-
-Проверяй sensitivity, calibration, влияние на routing и качество. Где возможно используй оригинальные высокоточные donor weights и imatrix, а не quant-of-quant.
-
-Нам нужна максимально качественная модель, которая помещается в HBM, а не минимальный GGUF любой ценой.
-
-Полная residency это сильная гипотеза, а не обязательство уничтожить качество ради 100% cache hit rate.
+https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF
 
 ## P8. Реальная квалификация полного размещения
 
@@ -629,15 +618,13 @@ existing VRAM reserves
 
 Проверь fit и стабильность на 256K, cold prefill, cached append и MTP decode.
 
-Сравни одну и ту же новую quant-модель с частичной и полной residency. Это позволит отделить выигрыш от размещения весов от изменения арифметики.
+Сравни исходный UD-Q3_K_XL + Slider на qualified partial и experimental full residency при одинаковых KV/контексте/бюджетах. Даже original bytes не гарантируют одинаковую CPU/GPU арифметику; измеряй actual AgentOps.
 
-Только после этого сравнивай её с предыдущим production baseline по качеству и E2E скорости.
-
-Если полный fit требует неприемлемого ухудшения качества — ищи более разумный компромисс, не зацикливайся на полном fit любой ценой.
+Если safe admission оригинальных весов не проходит или E2E не выигрывает — оставить partial residency. Не решать fit снижением precision весов/KV или резервов.
 
 ## P9. Zero-doorbell LOOP
 
-После доказанного полного размещения экспертов переходи к устранению оставшегося CPU/host coordination.
+**Новый приоритет пользователя после текущего IQ3 round:** P9 может быть выбран сразу вместо selective merge, если fresh actual profile показывает более существенный E2E резерв. Full residency не prerequisite: начать с qualified partial residency и all-hit visits. На реальных W1/W2 и tool-heavy AgentOps измерить critical-path CPU/host callbacks, doorbell/polling, event/stream dependencies, inter-owner carry/join/handoff и graph submission; разделить wait, overlap и реально устранимое время (не складывать пересекающиеся интервалы). Выбрать крупный bounded discriminator для сокращения coordination, а не очередной kernel на доли процента. Сохранить miss/fallback, credits, speculative child, STOP/drain/reset/remount, per-pass state/commit/rollback; не ослаблять ALL_RESIDENT guards, reserves, качество или контекст. Exact/AgentOps/256K qualification перед production.
 
 Изучи текущий verifier, device-resident expert plan, doorbell protocol, carry, journals, MTP verify, speculative child, owner commits.
 
@@ -710,6 +697,7 @@ DFlash2, новые verifier widths, более глубокое speculative exe
 - CPU misses;
 - HBM/PCIe overhead;
 - peak VRAM;
+- reasoning tokens отдельно от answer/tool tokens, total completion tokens, turns/retries/tool calls;
 - wall-clock time до правильного результата.
 
 Рабочие контексты 10K/64K/128K/256K. Cached append 32/141/405/512/4096. Длительный decode.
@@ -720,7 +708,7 @@ DFlash2, новые verifier widths, более глубокое speculative exe
 
 Проверяй coding, reasoning, tool calls, аргументы инструментов, соблюдение требований, работу с длинным контекстом, conversation cache и remount.
 
-Не выдавай более короткий неправильный ответ за ускорение задачи.
+Не выдавай более короткий неправильный ответ за ускорение задачи. Не считать рост tok/s или cache hits выигрышем, если растут reasoning/output budget, число повторных действий и tests-pass wall. Сохранять одинаковые test oracles, лимиты и качество 256K; не компенсировать деградацию увеличением reasoning budget.
 
 Не подгоняй benchmark под желаемый результат.
 
@@ -3414,6 +3402,103 @@ Root independentreview replay includes reportfilehashes separately;
 review_files is metadata, no validators were relaxed.
 
 
+### User scope extension — HyperLoop / checkpoint selection после текущего milestone
+
+**Приоритет пользователя:** закончить только уже запущенный раунд medium-prefill (0/512/1024), сохранить результат, штатно закрыть lease и восстановить последний qualified production. Сразу после этого перейти к HyperLoop P11–P12 на актуальном qualified baseline (I12); не ждать full-cache admission и не запускать новые unrelated gates. Joined HC, medium-prefill followups, NativeDense/VMM и остальные эксперименты отложить. Сначала закончить HyperLoop: loader, сравнение Slider/synth/rlvr2/s1b2k T2, AgentOps и long-context qualification победителя, commit/push/deploy при подтверждённом выигрыше; иначе зафиксировать выбор Slider. P13–P15 исследовать по обоснованным результатам HyperLoop, T3 остаётся optional. Только после завершения HyperLoop milestone вернуться к остальному backlog. Selective merge (P1/P5) — после выбора checkpoint.
+
+Источники:
+- https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop/tree/30e00b4e1608aa2a80cb332aa312260f9a1537f5
+- https://github.com/aiueo52/sglang-rtxpro6000/blob/6398fe0a08c790a7dc1c7151a5302976f4b05cbb/python/sglang/srt/models/qwen4_exp_looped.py
+- https://github.com/aiueo52/hyperburst-rtxpro6000/blob/fa3e84655a1928a6712e8e8d8b6bccbc4daef2a6/docs/updates/2026-12-03-hyperloop.md
+
+**P11. Loader / checkpoint RECON.** Все три presets synth/rlvr2/s1b2k: 854 F32 tensors, 69.23M params, ~264MiB каждый. Проверены HF headers: все 854 names/shapes/dtypes совпадают со Slider v3.1; отсутствуют только 9 dflash_bridges, неиспользуемых текущим target inference. loop_checkpoint.cpp пока требует их. Добавить строгую поддержку обеих схем (bridges все или ни одного для проверенного формата), не создавать фиктивные веса и не ослаблять validation остальных tensors. Проверить raw FP32 folding/alpha32/rank16, порядок операций pass/rem, workspace/mixers, router/shared/coda против donor forward; Slider regression и component parity. Скачать только adapters/configs (~793MiB), переиспользовать текущий UD/HC194/PLE/vision/MTP, NVFP4 base не нужен.
+
+**P12. T2 checkpoint selection.** Slider v3.1 контроль, synth T2, rlvr2 T2, s1b2k T2, LoopCD0. Один актуальный ELF, одинаковые placement/KV/sampling/MTPW2/budgets/fixtures. Если full-cache пока не qualified — сравнить на последнем qualified partial baseline, затем отдельно проверить победителя в full-cache. Автор на NVFP4/Blackwell сообщает synth T2 −72% think tokens vs stock T1, coding58/60; s1b2k T2 59/60; rlvr2 T2 52/60, но VT long-context 0.975 против synth0.775/s1b2k0.750. Это не доказательство преимущества над Slider на UD. Cheap discriminator → реальные frozen AgentOps tasks + новые held-out coding/tool/multistep tasks → long-context variable tracking/retrieval/append/remount до256K у финалистов. Считать reasoning/output tokens, turns/retries/tool errors, MTP acceptance, PP/refill/TG и время до tests-pass. Разные checkpoints/CPU-GPU placement — numerical comparison, не требовать одинаковых trajectories. Не считать короткий неправильный ответ ускорением; не менять oracle/лимиты после результатов. Победитель только по качеству и воспроизводимому E2E; иначе оставить Slider. Новый router adapter требует повторной проверки demand/quality на выбранной residency.
+
+**P13. Donor runtime / LoRA.** Сравнить SlicedLoRALinear (zero-clone output slices), grouped A/B projections, adapted GDN/router/shared fusion и pass-batched mixer/prefill с актуальными P1–P4/I6. Не повторять существующий mixer stack. Профиль → узкий gfx906 prototype → component/state/model gate. Selective merge только выбранного checkpoint, с учётом VRAM и pass-specific semantics; Blackwell kernels напрямую не переносить.
+
+**P14. Speculation.** Проверить MTPW2 acceptance на каждом adapter; private MTP автора не опубликован. Только после baseline исследовать W3/W4/adaptive draft, cost per accepted token, rollback/graph/VRAM и AgentOps E2E; сверить с NInfer/DFlash2. Не переносить чужие acceptance/speed numbers на MI50.
+
+**P15. T3 / KV — optional R&D после T2.** Текущий LoopPlan и loader T2-only. T3=80 logical layers; повторные passes conditioning (0,1)/(1,0), +4 QSA/+12 GDN state slots, independent per-pass state/commit/MTP/workspace, без копий expert weights. Сначала owner memory ledger и минимальный discriminator, при необходимости partial residency; не форсировать T3 при проигрыше tests-pass. RLVR2/S1B2K T3 интересны по donor quality. RHT-256 + packed MXFP4 KV — PARKED по обновлённому scope: INT8 KV сохраняем; оптимизируем его storage/capacity/lifetime без снижения precision. Не менять KV/adapter/runtime одновременно.
+
+**P16. gfx906 Whole-block / persistent execution (второй следующий приоритет после P17).** Не очередная замена одного MMVQ. Изучить реальную ATOM Mono реализацию именно Flash-Next, перенести архитектурные принципы task/stage scheduling, fine-grained tagged dependencies, split-phase polls и reuse intermediates, а не gfx950 instructions, Quark MXFP4, FP8 KV или TP1 assumptions. Pinned donor: ROCm/ATOM@6e752ba080f8b405b7a1ab3730e94090dcac9a48, https://github.com/ROCm/ATOM/tree/6e752ba080f8b405b7a1ab3730e94090dcac9a48/atom/models/qwen38/mono (config.py, kernels/schedules.py, kernels/blocks/{gdn,hc,polls,prefetch}.py); дополнительно https://github.com/ROCm/FlyDSL/tree/547fbc2deb9e7274bf7a2408a64bff2dcc25bafe/kernels/monokernel. Donor full48 N2560/HC4/512E/K10/F640, MI355X TP1 MTP3; не готовый перенос на gfx906/T2/4owner/INT8. Использовать native HIP/wave64. Сначала реальный GDN W1/W2 block: HC read/norm→адаптированные QKV/Z/A/B→conv/recurrence→out+residual, интегрировать уже qualified selective AB/fusion результаты текущего раунда. Затем MoE и QSA/owner-segment только после доказательства полного block benefit. Не тащить новые precision/requant или менять rounding незаметно; исходный factorized FP32 path как exact oracle, numerical merge отдельный. Раздельные task queues/CTA residency, acquire/release + sequence/epoch tags, bounded waits и гарантированный progress на 60CU, без resident-grid deadlock при CPU miss/child/SDMA. Preserve existing graph fallback, independent pass states, STOP/drain/reset/remount, MTP commit/rollback. Сравнить whole block/visit, HBM traffic, useful work/overlap, real graph cost, а не количество launches. Prefetch только при измеренном reuse и без eviction. Старый profile и AMD gain не переносить численно. Цель — существенное сокращение verifier time и реального tests-pass, желательно 10%+ combined architecture improvement как stretch target, не обещание и не повод ослаблять gates.
+
+**P17. Miss-only LOOP / device-first resident planning (первый следующий приоритет).** Fresh actual partial-I14 C04 activity: 11921.634ms traced decode, clean10450.25ms, observer+14.092%; 36032 waits. Host_GPU_plan_ready 18016 waits,1077.939ms union,595.287ms без другого compute; CPU_expert_rows_ready 18016 waits,1801.884ms union,1293.119ms без другого compute; combined sync_wait_kernel without_other_compute1466.491ms (12.30% traced wall), allGPUidle664.906ms. Не суммировать пересекающиеся стадии и не считать весь CPU miss wait устранимым. Evidence A/fullcache-phase-controller-i10-v1-support/original-ud-i14-partial-profile-analysis/{decode-analysis,wait-stage-analysis,short-analysis}.json. Historical UD C04 88.594% entry hit,29.737% all-hit callbacks, repeated owner2 visit4 wholeallhit0/305: per-group not whole-visit bypass. Перед реализацией fresh actual W1/W2/child per-layer demand/CPU job exposure; DONE expert zeros = unavailable. Изучить NInfer@09d8227db516e56cea0be3d770ed98cd2a6ebf9d https://github.com/Neroued/ninfer/tree/09d8227db516e56cea0be3d770ed98cd2a6ebf9d и ATOM Mono polls/tagged mailboxes выше. GPU строит resident grouped plan и начинает hits без host plan ack даже при partial misses, CPU получает только compact miss entries; all-hit group не вызывает expert-pool callback. Explicit ring/sequence/owner/visit/pass/group/credit/cache epoch; release-acquire publication, bounded outstanding buffers, no stale IDs/weights or ABA, CPU misses preserve exact current arithmetic, combine/order/PLE readiness/child promotion semantics. Не снимать always_publish/ALL_RESIDENT guards: выделить новый fail-closed protocol; proof of cache immutability/lifetime across outstanding windows, STOP/drain/rollback/remount, empty/all-hit/all-miss/mixed/duplicate routes, invalid epoch. Начать с actual group/visit reference+shadow, compare plan/outputs/protocol/state to canonical, then actual partial W1/W2/child execution, phased rollout. При необходимости optimize fixed-budget cost-aware co-miss placement только отдельным numerical comparison (CPU/GPU arithmetic differs), не менять router logits, weights/KV/precision/reserves. Fresh clean ABBA, actual avoided callbacks/plan waits and residual CPU critical path, real frozen+held-out AgentOps with unchanged thinking/output budgets, 256K append/remount/STOP/rollback before promotion. P16 can consume this protocol; if no real gain, preserve negative evidence, no unsafe forced promotion. Снижение 12.30% traced wait не гарантируется, ориентир 5–10% TG latency as research target depending on critical path; actual quality/E2E decides.
+
+### User scope extension — QEngine / next I15 architecture cycle
+
+**Новый активный scope пользователя (2026-12-05):** QEngine включён как основной дополнительный runtime-донор к ATOM/NInfer/FlyDSL. Три обязательных направления в указанном порядке; использовать существующие P4/P6, P16/P4, P6/P7, не вводить конфликтующие P18–P20. Старые приоритеты внутри исторического журнала не являются текущей очередью. Завершение предыдущего GPU-раунда/архивации не означает завершения новой цели. Если архив старого раунда ещё собирается, не разрушать его frozen receipts; новый цикл имеет собственные artifacts и final qualification. Перед любым новым lease прочитать actual production identity, текущую I15 lease/recovery, свободные ресурсы; если baseline изменился, перепривязать tests к фактически qualified release. Архив/Drive blocker не блокирует вычислительный R&D, не заявлять upload без receipt.
+
+Pinned donor: bpx03/QEngine 1.7.1, commit e836bdde4a01b9ba957234b451ad4d9ba0a3a237, MIT. Читать конкретную ревизию, сохранять ссылки/хэши source excerpts и attribution/licence при заимствовании. Источники:
+- https://github.com/bpx03/QEngine/tree/e836bdde4a01b9ba957234b451ad4d9ba0a3a237
+- https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/docs/models/qwen3.8-flash-next.md
+- https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/docs/advanced.md
+- https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/src/flash/flash.cu
+- https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/src/flash/flash_kernels.cuh
+- https://huggingface.co/bpx03/Qwen4-35B-A3B-INT4-DenseINT8-QEngine/discussions/1
+
+QEngine Flash-Next stock TP/PP, group128 INT4/INT8, FP8 KV, CUDA warp32 и peer links — не наш gfx906 native HIP/wave64, original mixed UD/INT8 KV, 4 owners/6 visits/T2/FP32 adapters. HF discussion относится к Qwen4 35B и различным checkpoints/quant/KV/MTP на RTX3090; чужие скорости, KL и memory savings не переносить как наши. Donor benchmarks ниже — только мотиваторы. Existing GCNStrata direct resident MMQ, host-backed streamed INT8 KV (--kv-resident32768), PLE prefetch/double buffer, prefix reuse, I15 A4/AB и original sync pool сохраняются; не реализовывать повторно уже имеющиеся механизмы.
+
+**QEngine-A (P4/P6). Miss-only prefill staging + transfer coalescing — первый приоритет.** Исследовательский рейтинг 9.5/10, не forecast. Donor Worker::pfs_plan() flash.cu:3961–4016, FLASH_PF_STAGE_SKIP / FLASH_PF_STAGE_XMB / pfs_runs: неизменяемые live resident slot pointers, только отсутствующие/неготовые host-backed groups через staging ring, contiguous spans, bounded merging smallest holes без пересечения segment boundaries. Donor reported 4096-row staging11.2→5.6GB /620→530ms (другой engine/placement), не гарантия. У нас I4 direct UD MMQ уже обслуживает resident weights, FileExpertSource io_pf_skips — также host/file prefetch, не доказательство одинаковой GPU DMA оптимизации. Сначала actual I15 PP trace и source census по owner/visit/pass/physical layer/expert/group: requested/unique/staged bytes, live GPU hits, duplicate source reads/DMA across repeated T2 core passes, contiguous extents/fragmentation, H2D/peer/CPU mmap, transfer count/size/queue waits, overlap/reuse/evictions. Не считать каждую avoided copy критическим путём. Сравнить cold10K/64K/128K/256K, cached append32/97/141/405/512/4096, PP4096 и remainder boundary с current I15. Реализовать узкий production-default-OFF exact planner: frozen map epoch и role/type/layout/offset descriptors; direct resident и staging miss runs с учётом уже существующих batch/ring slots; coalesce только legal contiguous spans, bounded extra bytes по measured bandwidth/setup cost, no unrelated bytes read; возможное повторное использование immutable staged original weights across core pass0/pass1 только если lifetime/credits действительно перекрываются и не вытесняет полезные эксперты. PLE/activation/state remain pass-specific; не переносить T1/tp assumption, не использовать borrowed range после rebind. Проверить cache generation/in-flight copy/slot ownership, producer-consumer fences, stop/drain/remount, repeated visits, mixed UD type, allhit/mixed/allmiss/duplicate/error/fallback, reference pointer/span/quant-byte parity и guard regions. Сначала реальные component DMA/compute tests, затем clean model PP+TTFT ABBA (отдельно TG), same-ELF OFF/ON с неизменными placement/reserves/context/weights. Если changing batch geometry или CPU/GPU arithmetic меняет trajectory, считать numerical и отдельно qualify quality. Цель: существенный total PP/TTFT/AgentOps gain, не просто меньше transfers. Не открывать новый P17 decode mailbox/CTA tuning. При наличии подтверждённого профита пройти canonical state/STOP, real AgentOps frozen + held-out и 256K suite, потом qualified deployment; иначе park и QEngine-B.
+
+**QEngine-B (P16/P4). GDN projection-conv + prefill preparation fusion — второй приоритет.** Рейтинг 9/10. Donor FLASH_DNCONVF (flash.cu:5514–5550, gemv_w8_conv), FLASH_DNF (5383–5410, chunk preparation), FLASH_RQ_MB только reference pipeline stage ordering; не переносить NVIDIA mbarrier/MMA или менять quant. Donor projection+conv для m<=8 сообщает Flash-Next TP3 GPU step7.93→7.80ms; prefill DNF source comments −1.2%/−1.0% at10K/90K, not our E2E. Это другая гипотеза, чем уже PARKED P16 conv+recurrence с повторным Q/K convolution1.8x и q-only. Start latest qualified after A or I15. Отдельно profile GDN projection materialization/readback, conv front-end, chunk prep, GDN state writes, actual base/adapted visits W1/W2 и long PP. Вариант decode: exact native Q6_K / actual weight types in-projection epilogue + causal convolution/SILU; на adapted visits обязательное завершение ordered FP32 factorized Slider correction до conv/nonlinearity, separate base pass semantics; не применять conv к base projection до LoRA. При невозможности fuse на границе native projection из-за A/B dependencies рассмотреть bounded corrected-output epilogue/scheduling с actual whole-block benefit, не numerical merge по умолчанию. Вариант prefill: объединить conv, Q/K L2, alpha/beta/decay, chunk preparation с сохранением существующего recurrence algorithm и exact history/journal/commit; избегать duplicate convolution и global round trips. Проверить compiler actual ISA/rounding/FMA/XOR order (P16 v1/v2 nonzero FP32 mismatch, v3 явный first-XOR FMA), intermediate full-word equality, W1/W2/PP shapes, changed-input graph, zero/nonzero/extreme finite fixtures, original L16/L38 and actual adapted/nonadapted passes, keep0/1/2, speculative state, no extra unqualified workspace. Сохранять qualified I15 grouped A4/exact AB, FP32 Y для output LoRA, graph fallback. Не включать global QFUSE ради одного path. Измерять whole HC→projection→conv/recurrence→out/residual block и PP/TG/request wall, HBM materialization, occupancy/resource/disassembly и useful work, а не count nodes. Два механизма раздельно qualify, объединять только после подтверждения независимой ценности. При meaningful full-model benefit — canonical state/STOP, real AgentOps/256K gates и deploy. Если конкретная fusion не даёт значимого выигрыша, сохранить negative evidence; P16 persistent whole-layer/owner scheduling остаётся отдельной незавершённой архитектурой, не объявлять её опровергнутой. Не превращать B в бесконечный повтор tiny GDN kernel search; перейти к C.
+
+**QEngine-C (P6/P7). Dynamic VRAM aliasing / phase-adaptive physical backing — третий приоритет.** Рейтинг 9/10. Donor FLASH_PFB_ALIAS / FLASH_PFB_BIG / FLASH_PF_STAGE_XMB / FLASH_SS_LEND: flash.cu:940+,2110–2137,2257–2384; docs advanced.md:199–225, KV cache tails, big-batch workspace and cache borrow/reclaim. Donor 8192 vs4096 PP on2x3090 can reuse unused physical pages and reports10K/90K gains, no material decode loss; direct scheme requires VRAM KV and compatible mode, FLASH_KV=ram disables this alias. **Наш production INT8 streamed KV нельзя считать свободным full-VRAM KV pool**: resident pages/indexer keys/pooled tables/active recurrent and speculative state have different ownership. Не алиасить live KV, mapped host backing, active prefix/snapshot or state merely because logical position is short. HIP VMM already tested physically on gfx906 I11 (goal 2693+, capability probe + pooled-storage/graph): public API supported, 4KiB API granule != physical charge, synthetic five idx pools actual saving≈240MiB at6K/80MiB at256K, carved-engine estimate≈70MiB at256K and negative full393216; not actual engine savings. src/core/vmm.cpp HIP stub, expert_cache.cpp HIP VMM disabled; use existing evidence, don't repeat basic capability probe as project. First fresh actual I15-or-new-qualified memory ledger across READY, warmed W1/W2/child, PP/append, 6K/10K/64K/128K/256K boundaries and high-water including in-flight tokens; separate requested/physical/free/allocator pages, per-owner actual stranded tails, safe reclaimable bytes and mapping cost. Prior original fullcache normal admission gap≈2024MiB not solved by isolated small saving; full residency not required. Choose actual high-value eligible pools (e.g. pooled-indexer high-water, unused KV capacity only with proof, PP workspace/temporary expert arena) and stable VA ownership plan. Implement bounded native HIP VMM pool/suballocator + phase ownership with actual hipMemAddressReserve/Create/Map/SetAccess/Unmap/Release support, correct physical granule, one backing counted once, graph pointer stability, no concurrent overlapping aliases with active reads/writes. Reserve full required virtual capacity and safe admission for physical growth, maintain normal per-owner reserves1600/2300 and original INT8 KV/context; owner transitions must drain all graphs/streams/SDMA and child/commit work, retire epochs, release borrowed slots, restore/zero/copy exact contents before publish. No stale mapping, double-free, use-after-unmap, graph capture invalidation, premature expert eviction or hidden peak; exception/OOM/STOP/rollback/remount recovery and deterministic fallback to qualified existing allocation. Prove actual memory accounting, graph replay at growing context, original/borrowed/remapped guard patterns and address lifetimes on physical gfx906, then model state and real PP/TG/refill/TTFT. Compare safe partial baseline vs candidate (same weights, if placement changes treat as numerical); report actual HBM reclaimed/extra useful slots, remap/refill tax, critical-path effect, no synthetic extrapolation. Extra PP capacity only when measured useful (e.g. larger batches reduce repeated transfer work from A), never force 8192 or fullcache for its own sake. If safe useful memory gain without worse tests-pass/context, qualify and deploy. If insufficient physical benefit or admission/latency fails, preserve original partial production and archive evidence.
+
+**Общий execution contract нового цикла.** Один @general максимум, autonomous agent E2E research→code→test→measure. Source review + actual build/ISA + real hardware discriminator, потом clean model matched-ELF ABBA/BAAB where warranted, actual generated outputs/state/MTP/quality, real frozen and held-out AgentOps tests-pass (reasoning and completion tokens separately when available, turns/tools/retries/PP/TTFT/TG), unchanged budgets/fixtures, existing 256K native suite and relevant append/remount/STOP/commit/rollback. Для VMM проверять реальные high-water/failure paths, не выдавать boundary snapshots за peak. No full393K/sustained256K claims без отдельного proof. Каждый этап имеет reproducible receipts, negative results и явное решение; promote только qualified runtime с canonical build identity + main commit/push + verified deployment/authenticated restore/rollback. Не складывать проценты из разнородных доноров/изолированных компонентов. Новый cycle завершается после трёх направлений, последнего qualified production и актуального отчёта, а не после одного source-only RECON. D3, adaptive MTP/lookup, tagged exchanges, другие QEngine features — reference/backlog only, не новые обязательные ветки.
+
+### User scope override — UD Dynamic 3.1 stock T1 / I15 transplant
+
+**Это текущая обязательная цель пользователя (2026-12-05); предыдущие HyperLoop, P17→P16 и QEngine-on-T2 scopes выше — история, не активная очередь.** Остановить дальнейшие T2 experiments, сохранить source/receipts/checkpoints/rollback. Не удалять T2 implementation; не ломать его при общем kernel изменении, но не оптимизировать и не запускать отдельные T2 qualification cycles без нового запроса. T1 означает обычный serving path, не упрощённый LOOP lab и не MTP width1. Работать на актуальном I15 source/runtime, original UD-Q3_K_XL Dynamic3.1 из текущего I15 release, HC194 BF16, существующие PLE/ngram/tokenizer/template и native MTP head assets (совместимость проверить); B3 Q4_0/TigerGlass dense/routed weights не загружать. Existing draft asset path /b3/mtp не означает смену target backbone; не заменять draft/head незаметно. INT8 KV, resident32768 initial control, logical393216/YaRN1.5, working256K, original reserves1600/2300, four gfx906 wave64/60CU, no new precision reduction. T1 vs T2 — разные model trajectories и quality, не требовать bitwise equality между ними; exact oracle для оптимизаций внутри фиксированного T1.
+
+#### T1-0. Немедленно получить фактический baseline и безопасно переключить serving
+
+- Readback current I15 production ELF/source/config/actual native GGUF and pack manifest, original expert bytes, process/GPU lock, auth/idle. Existing I15 lease/recovery and I14 rollback remain immutable. Если T2 job активен, штатно закрыть только его и восстановить production; не убивать процессы/не удалять assets. Создать новый T1 experiment/release config, не редактировать I15 compose/immutable artifacts in-place.
+- Stock route: src/program/generate.cpp около3074: loop_serving = !o.loop_adapter.empty(); удалить --loop-adapter, STRATA_LOOP_LAB unset, не использовать STRATA_LOOP_LAB=stock (это CLI serial visit runner, не production T1). Verify actual INFO 48 layers/4 stages, no LoopPlan T2/adapter/mixers/repeated states. Preserve model identity truthful: distinct T1 served name, compatible client alias only after validation; do not falsely advertise LoopT2. Snapshot/cache/disk state keyed to mode/weights/geometry; never mount T2 recurrent/KV/draft snapshots as T1, invalidate/namespace safely with rollback.
+- Пересобрать env allowlist: common I15 flags с доказанным dispatch, отключить T2-only STRATA_LOOP_* settings except explicitly audited common role-view IQ gate, STRICT flags STRATA_UD_FOREIGN_PLE_KEY_LATE, STRATA_GFX906_SKIP_UNUSED_GEMM_WS, STRATA_UD_UNUSED_ROPE_TABLE, HC short policy if not admitted, STRATA_LOOP_GDN_ATTENTION_FUSED. Нельзя оставить их все ON и просто убрать adapter: source guards may reject. Не ослаблять guards. First same-I15 ELF/ordinary T1 config, split10/23/36, PP4096, MTP spec2/max-t2, pw0, static placement, unchanged precision/context/reserves; use prior T2 profile only as explicitly temporary control, measure actual admitted slots and routing. If old shared flags are not legal, isolate necessary compatibility fix and record. No GPU frequency/voltage changes.
+- Fresh clean PP/TG measurements immediately: cold prefix0 at4K/16K/64K/128K/256K (configured393216; actual 384K boundary separately if safe), same existing frozen native fixtures and historical V8 tapes where compatible; warmed filesystem/model separately from startup. 256/512 output and actual 3072+ reasoning/coding intervals, short and long context TG separately; report native post-first t/s, effective full window ms, accepted/offered, commit/draft overhead, output counts, TTFT, PP, actual cache/read_n, wall, context, seed/sampling/penalty, peak/boundary HBM and RAM/PCIe. Cached append32/97/141/405/512/4096, equal prefix/remount and actual HTTP/OpenCode behavior. Baseline serial vs later pipelined comparisons, not fake T1=T2 output equivalence.
+- Run the same real frozen AgentOps 3 tasks (parser-hold/tokenizer-spans/runconfig-atomic) + held-out coding/tool tasks, unchanged budgets and immutable tests; record tests-pass, correctness, reasoning/completion tokens, turns/retries/tool errors. Compare to I15 T2 quality/time independently of tok/s. T1 has different weights-in-use/semantics without adapter; quality acceptance not bitwise vs T2. If baseline T1 fails quality/safe context, diagnose and keep I15 T2 service only as rollback until qualified T1; do not resume T2 optimization.
+- After actual T1 mode/state/STOP/reset/remount/native-MTP/HTTP auth and working256K gate pass, create canonical qualified T1 release/config, build readback, commit/push/deploy and verify actual ELF/model/ctx/authenticated smoke/401. Preserve I15 T2 for rollback. Continue performance R&D on qualified T1 rather than requiring 2000/100 before first rollout. Do not claim production switched until actual receipt.
+
+#### T1-1. Reuse existing V8 ordinary inference and I1–I15 optimizations
+
+Read the last B3 stock production measurements FIRST, not November14 old UD benchmark: local control repo ~/ai/strata-mi50-lain/artifacts/prod-bench-20261130/{README.md,summary.json,prodcheck-20261130.jsonl,http-results.jsonl}. Public repository reference https://github.com/0FL01/strata-mi50-lain/tree/main/artifacts/prod-bench-20261130 . V8 source 2dcd45be, actual ELF4836252684cba813665bc51029bdbeec21136e6afbdde89a1e5f9dedaebb8d98; git merge-base --is-ancestor 2dcd45be ef72eed8 passed. Old V8 measured B3 Q4_0 on four16GiB gfx906, INT8 KV/logical393216/YaRN1.5, native fixed greedy PP:4K748.4/16K1245.4/64K1795.3/128K1758.7/256K1901.7/3931521886.7; native26-case TG108.67 and instruct C01–C08 111.24; HTTP sampled/adapt4 4K96.1/16K84.1 TG, 125087-token PP1984.2. These are historical reference results, NOT measured current UD T1. Earlier November14 UD-Q3_K_XL 1153PP/57.3TG used different PLE/KV/runtime, not primary target. Research target ≈1400–1800PP/75–95TG then stretch ≈1800–2200PP/100–110TG; 2000/100 meaningful stretch, not guaranteed, no comparing short PP or easy native greedy to real long-context HTTP.
+
+- Source audit actual ordinary paths and guards, preserve existing V8 changes rather than rewrite them. Recover B3 stock config *policies* on current UD only: historical PP capacity8192, --prefill-pipe3000, requested expert-cache9900 (not actual slots), four-stage pipeline, STRATA_GFX906_SCORES_LONG=1. Re-price allocations and admission before any 8192; don't blindly copy old cache count, old model path, or flags. Sweep 4096/8192 and pipe/owned/borrow with explicit physical budgets and PP+TG/short append costs. Historical docs/goals/2026-11-29-qwen38-cpu-assisted-page-major-qsa-prefill-v8-gfx906.md and docs/MULTI_GPU.md are core evidence.
+- I1 1114d87b mixed-quant UD CPU/GPU native MMQ/role views, I2 795e0488 Q6 signed W2, I3 3305e9e1 BF16 dense/router/indexer W2, I4 e822ab5a direct resident UD MMQ (38/48 physical layers), I7 75756bf8 omit empty PCIe staging, I11 106f6805 Q5 down LDS: common code already present, prove actual T1 dispatch/format/width, adapt role-view admission and ordinary prefill/verify callers as necessary. Don't duplicate kernels or cherry-pick entire old T2 files. Native type and W1/W2/other admitted widths preserve original arithmetic; more than4 rows may not admit CPU role view.
+- I10 6af4178b unused native allocations, I12 0f181006/I13 57a1edca short HC N4 scratch/direct: transfer mechanism, not T2 guards. Re-prove foreign PLE ownership, BLAS scratch lifetime, native RoPE/indexer use including stock MTP and prefill, no use of removed tables; ordinary Prefill::run versus serial run_visit; borrowed buffers, async pipeline, nonoverlapping stream lifetimes. Add narrow T1-specific opt-in, not guard deletion. Existing common HC path may already cover some; compare actual.
+- I5 f71a4bae loop equal-prefix: retain ordinary mature prefix/snapshot implementation, port only missing exact reuse; I8 fb436c1a budget natural DONE, I9 9753c18f literal tool tags, I14 40340dd4 quoted think-end: keep frontend fixes, verify non-LOOP code branches and request budgets. I6 efc34d30 mixer stack and I15 ef72eed8 adapted GDN A4/AB LoRA are T2-only work removed in T1, do not port irrelevant rank corrections; their exact-fusion/ISA/validation techniques are donors. Original factorized state remains oracle for relevant stock math. No low-precision conversion to imitate B3.
+- Restore stock multi-GPU scheduling: existing --pipeline-windows2 and --spec6 --mtp-max-t2 (capacity6 != draft width2), STRATA_PENALTY_PW2 and STRATA_KNOWN_PP4 (known-input 7–64 rows under precise admission) and --prefill-pipe. Test independent serial/pw2 at same resident map first; graph/credit/commit/rollback, coupled sampling and penalties, draft placement first/last card only if admitted. Preserve quality; check actual pipeline flag/dispatch, not assumptions. Price extra verifier arenas and MTP buffers, per-owner stage balance; changed placement/width/reduction may be numerical, qualify accordingly. Stock pipeline had proven gains on B3 but does not automatically pay on mixed UD. Do not open generic W3/W4 until measured T1 W2 cost/acceptance supports it.
+- Relearn T1 routing demand on original UD and actual AgentOps/held-out prompts (no Slider/T2 traces as final placement oracle); test cost-aware split and per-owner slots, static/adaptive placement independently, no change to router logits. T2 64→48 visits removes12 extra GDN/4 QSA states and adapter/mixer work, but physical experts still52.319GiB. Re-measure actual HBM; no automatic full residency or additive projected gains. If same original bytes safely fit and E2E benefits, qualify; otherwise optimize partial residency. Prior fullcache T2 negative E2E and2024MiB admission gap are reference only, not reason to force T1 fullcache.
+
+#### T1-2. Active donor roadmap: QEngine A → B → C, then measured whole-path optimization
+
+The prior QEngine section remains a detailed source reference, but T2-specific requirements (repeat-pass reuse, adapted GDN LoRA, T2 lease/guards) are superseded. Re-evaluate each on ordinary T1 using latest qualified baseline. P17 decode miss-only remains PARKED; no retry of lane0/wave64/CTA-count loops under another name.
+
+**A / P4+P6: Miss-only prefill staging + transfer coalescing.** Actual cold/append T1 profile and staging ledger first: per-layer/owner live resident hits, missing/in-flight/duplicate DMA, source layout, requested/unique/staged bytes, transfer count/size, overlap and critical waits. Use QEngine pfs_plan() to read stable resident slots directly, copy only absent groups and coalesce legal contiguous runs; bound extra bytes/fragmentation by measured cost. Reuse I4 direct UD MMQ and ordinary staging/ring/prefill pipe, no second redundant copy for existing resident path. No T2 cross-pass staging assumptions. Validate immutable weights, generation/lifetime, fences, cache/slot ownership, mixed types, allhit/mixed/allmiss/STOP/error/fallback and clean model. Measure useful PP/TTFT/AgentOps, not raw copy-count vanity. Separate small append/large cold geometry; if numerical path changes then quality gate.
+
+**B / P16+P4: GDN projection-conv + prefill preparation fusion.** QEngine FLASH_DNCONVF/FLASH_DNF: native Q6_K/actual mixed dense type projection+causal conv/SILU epilogue, stock no LoRA corrections; prefill conv/QK normalization/decay-beta inside chunk recurrence prep, eliminate global intermediates without duplicate convolution. Compare ordinary T1 existing fused GDN and shared/router/HC paths first. Preserve FP32 accumulation, exact FMA/XOR order, recurrent/history/keep0/1/2, MTP/STOP and graph fallback. T2 whole-core/q-only failed Amdahl ceiling for that shape; not a verdict on this different mechanism. Separate actual component and whole model PP/TG evidence. FLASH_RQ_MB only mechanism reference, no gfx950/NVIDIA-specific MMA/mbarrier port. If larger whole-layer or owner-segment scheduling is justified, use ATOM/FlyDSL task/stage dependency design and native HIP/wave64 with bounded progress on60CU, no unbounded resident-grid spin deadlock. Don't call two local fused kernels persistent execution.
+
+**C / P6+P7: Dynamic VRAM aliasing / phase-adaptive physical backing.** QEngine FLASH_PFB_ALIAS/PFB_BIG/PF_STAGE_XMB/SS_LEND. Reuse previous actual gfx906 HIP VMM capability/pooled-graph receipts (goal2693+), no repeat of source-only capability RECON. Ordinary T1 session/extra verifier/PP allocation high-water and actual free/physical/VA ownership; existing src/core/vmm.cpp HIP stub. Implement bounded native HIP VMM backing with stable VA and map/unmap/access/retirement only after drain of all graph/SDMA/child/commit users. Current INT8 streamed KV is not full VRAM pool; never borrow live rows/index/state/snapshots or pending speculative positions. Reuse proven unused capacity/scratch/elastic expert arenas, if genuinely reduces residency or enables useful PP8192+; maintain physical admission at working256K, normal reserves, no hidden peaks. Verify actual allocation accounting, graph replay, zero/remap/rollback/error/STOP, latency/refill tax and task E2E. No quantization or unsafe reserves. Candidate only promoted when real value proven.
+
+After A/B/C, continue T1 profile-driven major hypotheses (ordinary whole-block/persistent, dense few-row MMQ, QSA/HC/GDN, expert cache/CPU fallback, MTP pipeline, prompt lookup/cost-based draft policy only if verifier economics support it). Do not open speculative width or DFlash2 just because a donor reports impressive CUDA throughput. Prior W3 serial and P17 negative evidence retained, not automatic prohibition of a materially different stock-T1 mechanism after new evidence. No T2/HyperLoop/T3 detours. User wants maximum practical PP/TG on same original UD, not three tiny tests and premature final archive. Continue until in-scope materially different strong hypotheses tested or measured bottleneck/quality/admission stops them; maintain last qualified T1 throughout.
+
+#### Pinned donor sources and historical references
+
+- Primary donor: own I15 ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a, actual ELF de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a; current repo source plus I1–I15 and frozen T2 component/profile/ISA/negative receipts in A. V8 2dcd45be (ancestor), old stock PP4/known rows/penalty-aware pipeline and QSA8, see docs/MULTI_GPU.md and local prod-bench-20261130.
+- QEngine 1.7.1 MIT, e836bdde4a01b9ba957234b451ad4d9ba0a3a237: https://github.com/bpx03/QEngine/tree/e836bdde4a01b9ba957234b451ad4d9ba0a3a237 ; https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/docs/advanced.md ; https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/src/flash/flash.cu ; flash_kernels.cuh/flash_pfq.cuh/flash_pp.cpp, docs/models/qwen3.8-flash-next.md. A pfs_plan():3961–4016, B FLASH_DNF:5383–5410 / DNCONVF:5514–5550, C PFB_ALIAS:940+,2110–2137,2257–2384; retained HF discussion https://huggingface.co/bpx03/Qwen4-35B-A3B-INT4-DenseINT8-QEngine/discussions/1 is not matched Flash-Next benchmark. No QEngine checkpoint download; code/dataflow only, preserve MIT attribution.
+- ROCm/ATOM Mono pinned 6e752ba080f8b405b7a1ab3730e94090dcac9a48 https://github.com/ROCm/ATOM/tree/6e752ba080f8b405b7a1ab3730e94090dcac9a48/atom/models/qwen38/mono ; FlyDSL 547fbc2deb9e7274bf7a2408a64bff2dcc25bafe https://github.com/ROCm/FlyDSL/tree/547fbc2deb9e7274bf7a2408a64bff2dcc25bafe/kernels/monokernel : actual task/stage scheduling, HC/GDN, tagged dependency polls, reuse. Not direct MFMA/gfx950/MXFP4/TP1 port.
+- NInfer 09d8227db516e56cea0be3d770ed98cd2a6ebf9d https://github.com/Neroued/ninfer/tree/09d8227db516e56cea0be3d770ed98cd2a6ebf9d : resident grouped work/miss metadata and speculative design. Already tested P17 full decode and negative; use only for materially new stock T1 mechanisms justified by profile.
+- llama.cpp PR33584 https://github.com/ggml-org/llama.cpp/pull/33584 , merge8f50b1db9a53059029f35bb6ae0084c01cee7b0b: specialized few-row MMQ, weight reuse among verification rows, NVIDIA FP8/MMA not compatible directly. Use native Q6_K/Q8/UD and wave64 as applicable; no FP8 conversion.
+- Keep existing donor source reviews (Gufo cost-based speculative policy, PolyStrata expert layout/cache, Seppia rollback, vLLM HC) as optional reference, not simultaneous new projects. Pin source revision/hash/license for any code actually used. Do not reproduce donor performance numbers as our benchmark or execute untrusted donor scripts.
+
+#### Acceptance and execution contract
+
+One @general max; autonomous agents perform implementation/testing E2E. First baseline now, then prioritize by real clean PP/TG and AgentOps critical path. Independently qualify each meaningful candidate at same ELF/config/weights/placement when possible, actual hardware and fresh ABBA/BAAB; preserve prior tests and original quant/precision, distinguish bit-exact optimizations from numerical placement/scheduler/width changes. Actual T1 state/STOP/reset/remount/snapshot/commit/rollback/native MTP W1/W2, long256K semantic oracle and real held-out tasks before deploy. No T2 snapshots reused. Keep quality, reasoning/completion tokens, turns/tools/retries, tests-pass and short TTFT separate from bulk PP and decode t/s. No full393K/sustained256K or hardware-counter/peak claims without measurements. Reprofile after accepted changes; isolate bottleneck, preserve losing receipts, don't count observer overhead as gain. Canonical build/source identity, main push, authenticated smoke/401/rollback for each qualified production release. New T1 lease only after real T1 deployment identity; until then restore I15 T2. Old archived T2 report is frozen history. Stop only when new scope completed or documented measured limit, not just because previous T2 task was closed. Final report includes measured PP at all context sizes, native and HTTP TG, real AgentOps vs T2 reference, actual release and raw receipts.
+
+Работать как раньше: максимум один @general, дешёвые discriminators, измерения вместо предположений, итеративный commit/push/build/deploy только qualified изменений, rollback и текущие lease/recovery правила. KPI — правильный результат AgentOps быстрее при рабочем256K, не число закрытых P.
+
+
 ## I12 — medium prompt numerical screen completed, next gates separated
 
 One normal ELF a4b93bbdf34214bcbcd4eb63f238d595e1779a56c7e660508a81bef7da6f91ad,
@@ -4647,3 +4732,548 @@ Same-ELF OFF/ON GDN ABBA: TG10454.85→10311.25ms (−1.373525%), verify38.25127
 Новый long gate26requests/10semantic oracles дошёл до262144. Cold KV-prefill после загрузки модели:10240tokens22.8018s (449.09tok/s),65536tokens102.3658s (640.21tok/s),131072tokens200.2837s (654.43tok/s),262144tokens407.2355s (643.72tok/s). Соответствующий native TTFT22.8068/102.3878/200.3078/407.3016s. Cached append на10K:32→1.0354s,141→2.4010s,405→3.8793s,512→4.3800s,4096→15.4550s; remount32→1.2947s. Не переносить эти append цифры на256K. Полный393216, append256K и sustained256K не квалифицированы; пиковый transient VRAM здесь не измерен.
 
 Root qualification `A/i15-release-preparation/qualification.json` и четыре pinned root analyses содержат исходные проверки. Последний actual identity: `A/final-rnd-i15-v1/FINAL_PRODUCTION_STATUS.json` SHA `0e4d8faa7aefe89242a56db2d082471e01d5f6a2b4a2bd6123cf339d4018d4bb`; final state SHA `3555ca7e831c640d8400de86a17b31098c7a2941cd652307ef620df67729505f`. Job/lease0, PID1180287, actual de30a73d, healthy/loaded/authenticated/idle, read-only Python/native mounts, restore smoke и отсутствие lab containers подтверждены. Production I15 сохранён; этот commit изменяет только живой документ цели. Итоговые исходники и raw receipts находятся в `/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/`; delivery archive имеет отдельный receipt и не считается загруженным на Drive без фактического upload confirmation.
+
+## 2026-12-05 — копия пользовательского запроса продолжения T1
+
+Исходный запрос сохранён ниже с нормализованной Markdown-разметкой. Active scope выше остаётся приоритетным; текущие измерения — в живом состоянии и последующих receipts. SHA256 отдельной копии: `24f3e9e09ba45b1644910a7720342c0b66e5eb8857d865b6d9003c184bd8539d`.
+
+# Продолжение R&D — GCNStrata / UD Dynamic 3.1 / stock T1 / gfx906
+
+## 0. Смена вектора работ
+
+Останавливаем дальнейшую оптимизацию LOOP T2, откладываем её, все наработки сохраняем как доноров.
+
+**Новая цель — взять актуальный I15 как донор оптимизаций и развивать обычный T1 inference path на нынешних весах UD-Q3_K_XL Dynamic 3.1. Разгоняем prefill и decode до максимума.**
+
+Не откатываемся на старый runtime, не возвращаем Q4_0 TigerGlass/B3 веса. Используем текущую кодовую базу GCNStrata, текущий UD backbone, HC194 BF16, INT8 KV, native MTP.
+
+T1 это обычный stock inference, 48 слоёв, без LOOP adapter, Slider LoRA, cross-pass mixers и повторного прохода. Не путай T1 с MTP width1.
+
+T2 — PARKED, не удаляем его код, не теряем наработки, просто перестаём тратить на него вычислительные ресурсы.
+
+## 1. Восстановление контекста
+
+Подключись к nc-lab через SSH MCP.
+
+Рабочий репозиторий: `/home/opencode/ai/GCNStrata-ud-loopfast-20261204`.
+
+Репозиторий с артефактами, исследованиями и бенчмарками: `/home/opencode/ai/strata-mi50-lain`.
+
+Главный документ цели: `/home/opencode/ai/GCNStrata-ud-loopfast-20261204/docs/goals/2026-12-03-ud-loopfast-t2.md`.
+
+Несмотря на старое имя файла, цель уже переписана под T1.
+
+**Сначала прочитай первые 15 строк и секцию `User scope override — UD Dynamic 3.1 stock T1 / I15 transplant` (около строки 3450).**
+
+Именно эта секция имеет приоритет над всем историческим документом. Не воспринимай старые pending задачи T2 как актуальные инструкции.
+
+Изучи последние коммиты, git status, фактическое состояние worktree. В документе цели есть незакоммиченные пользовательские изменения, не потеряй их при rebase/reset/checkout.
+
+### Атом контекста A — текущий runtime
+
+Последний qualified runtime:
+
+- Commit: `ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a`.
+- I15 ELF SHA256: `de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a`.
+- Последний документирующий коммит: `9ea8f0f8`.
+
+Production на момент передачи контекста ещё I15 T2. T1 пока не развёрнут и не измерен. Не принимай этот snapshot на веру, проверь live state.
+
+На MI50 (amude): `/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203`.
+
+Артефакты аппаратных экспериментов: `/home/radneon/strata-rd/ud-loopfast-20261203`.
+
+Используй уже настроенный SSH маршрут до MI50 через nc-lab и существующий lease/recovery protocol.
+
+### Атом контекста B — завершённый R&D
+
+На nc-lab обозначим: `A=/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203`.
+
+Прочитай:
+
+- `$A/final-rnd-i15-v1/REPORT_RU.md`.
+- `$A/final-rnd-i15-v1/README_REPRODUCE.md`.
+- `$A/final-rnd-i15-v1/FINAL_PRODUCTION_STATUS.json`.
+- `$A/final-rnd-i15-v1/production-config.json`.
+- `$A/i15-release-preparation/lease-i15.sh`.
+
+Полный архив предыдущего R&D: `/home/opencode/ai/strata-mi50-lain/artifacts/gcnstrata_ud_loopfast_t2_i15_gfx906_rnd.zip`.
+
+Не надо читать весь архив сразу. Используй его как базу знаний и доставай конкретные receipts, исходники и патчи по мере исследования.
+
+### Атом контекста C — исторический быстрый T1
+
+ОЧЕНЬ ВАЖНО: не бери за целевой ориентир старые ноябрьские UD benchmarks 1153 PP / 57 TG.
+
+На нашем стенде уже был значительно более быстрый обычный T1 runtime, B3 V8.
+
+Прочитай: `/home/opencode/ai/strata-mi50-lain/artifacts/prod-bench-20261130/README.md`.
+
+Рядом лежат `summary.json`, `prodcheck-20261130.jsonl`, `http-results.jsonl`, `prodcheck-20261130-engine.log`.
+
+V8 commit `2dcd45be` является предком текущего I15. Кодовая база уже содержит эти наработки.
+
+Фактические исторические показатели B3 V8:
+
+- 64K prefill: 1795 t/s.
+- 128K prefill: 1759 t/s.
+- 256K prefill: 1902 t/s.
+- 384K prefill: 1887 t/s.
+- HTTP prefill 125087 tokens: 1984 t/s.
+- HTTP sampled decode: 84–96 t/s.
+- Native greedy aggregate: 108,67 t/s.
+- Native instruct C01–C08: 111,24 t/s.
+
+Это наши аппаратные результаты, но на другом quant/backbone и placement. Используй их как ориентир архитектурного потенциала, а НЕ как доказанную скорость UD.
+
+Задача восстановить этот уровень и попытаться превзойти его на текущем UD 3.1. Ориентир R&D — 2000 PP / 100 TG, дальше прощупываем потолок.
+
+## 2. P1 — немедленно получить фактический T1 baseline
+
+Не начинай с недельного source RECON.
+
+Тебе нужно как можно раньше получить реальный T1 inference на текущем I15 и понять, что у нас по скорости, residency, MTP и bottlenecks.
+
+В `src/program/generate.cpp` есть обычный serving path, отдельный от LOOP.
+
+Изучи `loop_serving`, `loop_lab_on`, `--loop-adapter`, обычный multi-GPU verifier, обычный prefill pipeline.
+
+Для T1 убираем `--loop-adapter`, не используем `STRATA_LOOP_LAB=stock` вместо нормального production inference.
+
+**Нельзя просто убрать adapter и оставить все I15 env flags как есть.** Некоторые имеют жёсткие T2-specific guards.
+
+Отдельно проверь `STRATA_UD_FOREIGN_PLE_KEY_LATE`, `STRATA_GFX906_SKIP_UNUSED_GEMM_WS`, `STRATA_UD_UNUSED_ROPE_TABLE`, `STRATA_HC_BF16_N4_SHORT`, `STRATA_HC_BF16_N4_DIRECT_SHORT`, `STRATA_LOOP_GDN_ATTENTION_FUSED`.
+
+Не снимай guards вслепую. Разбери зависимости и перенеси механизм туда, где он корректен для T1.
+
+Начальный control:
+
+- Current I15 ELF и нынешние native UD weights.
+- Четыре gfx906 MI50, 16 GiB каждая, wave64.
+- INT8 KV, resident32768.
+- Configured393216, рабочий контекст256K.
+- Split10/23/36 как стартовая точка.
+- PP4096.
+- MTP W2.
+- Static placement.
+- Без speculative pipeline на первом изолированном control.
+
+Далее сравни с восстановленным обычным быстрым T1 path.
+
+Сделай замеры:
+
+- Cold prefill 4K/16K/64K/128K/256K.
+- Decode на коротком, среднем и длинном контексте.
+- 256/512 output tokens и sustained reasoning/coding.
+- Cached append32/97/141/405/512/4096.
+- TTFT, remount, prefix reuse.
+- MTP acceptance и effective window latency.
+- Фактический VRAM ledger, resident expert slots, CPU misses.
+
+Не меряй только удобные synthetic prompts, нужны реальные AgentOps workloads. Сначала baseline, после уже оптимизация.
+
+Как только T1 проходит квалификацию, закрепляй его как новый production baseline. Не жди завершения всего R&D ради первой выкладки.
+
+## 3. P2 — восстановить быстрые пути обычного T1 и перенести наработки I15
+
+Изучи `docs/MULTI_GPU.md` и `docs/goals/2026-11-29-qwen38-cpu-assisted-page-major-qsa-prefill-v8-gfx906.md`.
+
+В первую очередь посмотри на существующие `--pipeline-windows 2`, `--spec 6 --mtp-max-t 2`, `STRATA_KNOWN_PP4`, `STRATA_PENALTY_PW2`, `--prefill-pipe`, PP8192, `STRATA_GFX906_SCORES_LONG`.
+
+Не путай capacity verifier с количеством MTP drafts.
+
+Часть наших старых T1 оптимизаций могла оказаться неактивна после перехода на UD/LOOP. Проверь фактический dispatch по профилям и counters.
+
+В I1–I15 уже есть mixed UD execution/CPU role views, signed Q6_K W2, BF16 router/indexer W2, direct resident UD MMQ, Q5 down LDS, устранение пустого PCIe staging, memory lifetime optimizations, HC short-prefill scratch reuse/direct N4, conversation snapshots/prefix reuse, исправления reasoning/tool parser.
+
+Используй их. Не пиши второй комплект тех же kernels.
+
+I6 mixer stack и I15 adapted LoRA GDN не надо переносить буквально, в T1 соответствующей работы больше нет. Забираем оттуда подходы к fusion, ISA и exact arithmetic, а не ненужные вычисления.
+
+Пересними T1 routing demand, поскольку Slider и T2 меняли distribution экспертов.
+
+Проверь баланс четырёх owners, cache placement, CPU fallback и размер PP batches. Старый T2 placement не считать оптимальным для T1.
+
+Полная residency не самоцель, если можем выжать больше performance из partial residency — делай это.
+
+## 4. P3 — профилирование и доноры
+
+Основной профит будет не от чтения README доноров.
+
+Во время планирования ТЕБЕ нужно проводить профилирование, писать временные низкоуровневые бенчмарки, проверять гипотезы на реальном железе.
+
+Код донора это только треть дела.
+
+Нужны actual kernel timings, critical path, HBM traffic где доступно, launches, synchronization, wave occupancy, VGPR/SGPR/LDS, spills, CPU/PCIe overhead, graph dependencies и реальный E2E.
+
+Не складывай пересекающиеся kernel timings и CPU waits, не считай всю длительность wait kernel устранимой.
+
+### Донор 1 — QEngine
+
+QEngine 1.7.1, MIT: https://github.com/bpx03/QEngine/tree/e836bdde4a01b9ba957234b451ad4d9ba0a3a237
+
+Прочитай https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/docs/advanced.md и https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/src/flash/flash.cu . Дополнительно `flash_kernels.cuh`, `flash_pfq.cuh`, `flash_pp.cpp`.
+
+QEngine уже исследован, в текущей цели закреплены три направления.
+
+**QEngine-A — Miss-only prefill staging + transfer coalescing.** Начинай с `Worker::pfs_plan()`, строки3961–4016, `FLASH_PF_STAGE_SKIP`, `FLASH_PF_STAGE_XMB`. Прощупай текущие DMA transfers, повторный staging resident experts, fragmentation, coalescing и staging ring. Нужно понять сколько времени реально можно убрать с критического пути prefill, а не просто уменьшить количество копий.
+
+**QEngine-B — GDN projection-conv + prefill preparation fusion.** `FLASH_DNCONVF`, строки5514–5550; `FLASH_DNF`, строки5383–5410. Объединение projection с convolution, устранение materialization промежуточных массивов и HBM round trips, fusion подготовки chunked recurrence. На T1 нет LoRA correction, поэтому этот путь должен быть проще, чем на T2. Сохраняй исходную арифметику, проверяй actual ISA, FMA contraction и порядок reductions.
+
+**QEngine-C — Dynamic VRAM aliasing.** `FLASH_PFB_ALIAS`, `FLASH_PFB_BIG`, `FLASH_PF_STAGE_XMB`, `FLASH_SS_LEND`. Phase-adaptive physical backing, переиспользование страниц KV/PP workspace/expert cache там, где lifetime это позволяет. HIP VMM уже проверен на наших gfx906. В цели есть actual capability и pooled-storage/graph receipts. Не повторяй RECON с нуля. Текущий `src/core/vmm.cpp` на HIP ещё требует реализации. Не алиась live KV или in-flight speculative state, сохраняй reserves и графовые адреса.
+
+### Донор 2 — ATOM Mono / FlyDSL
+
+https://github.com/ROCm/ATOM/tree/6e752ba080f8b405b7a1ab3730e94090dcac9a48/atom/models/qwen38/mono
+
+https://github.com/ROCm/FlyDSL/tree/547fbc2deb9e7274bf7a2408a64bff2dcc25bafe/kernels/monokernel
+
+Изучи actual Flash-Next whole-block execution, persistent scheduling, task/stage layout, fine-grained dependencies и reuse intermediates. Не путай настоящий persistent execution с fusion двух соседних kernels. Переносим архитектурные принципы, не пытаемся исполнять gfx950/MFMA kernels на gfx906. Сначала проверяем существенный whole-block benefit, затем более крупный owner segment.
+
+### Донор 3 — NInfer
+
+https://github.com/Neroued/ninfer/tree/09d8227db516e56cea0be3d770ed98cd2a6ebf9d
+
+Resident grouped expert execution, routing, miss metadata, speculative paths. Но не повторяй неудачный P17 decode протокол только потому что теперь T1. Сначала новый профиль, затем принципиально другая проверяемая гипотеза.
+
+### Донор 4 — llama.cpp few-row MMQ
+
+https://github.com/ggml-org/llama.cpp/pull/33584
+
+Исследуй переиспользование весов между verification rows, weight decode, activation reuse и специализированные few-row kernels. Нужен native wave64 подход для наших UD типов, Q6_K/Q8, а не порт CUDA FP8 instructions или изменение precision.
+
+Также используй уже собранные source reviews Gufo, PolyStrata, Seppia и vLLM. Не открывай все направления одновременно, выбирай по фактическому critical path.
+
+## 5. Отрицательные результаты — не повторять
+
+В предыдущем T2 раунде уже проверили:
+
+- P17 GPU miss-only planner: функционально exact, но лучший V6 медленнее I15 на3,8%.
+- Снижение consume grid80→16CTA ещё ухудшило результат.
+- P16 локальные GDN core/q-only fusion: exact, но оценочный выигрыш полного окна всего0,08–0,16%.
+- GU21 low-bit composition: меньше веса, но существенно больше output tokens и хуже AgentOps E2E.
+- Generic serial W3 проиграл оптимизированному W2.
+- Экспериментальная full residency не гарантировала лучший tests-pass.
+
+Receipts лежат в `$A`. Сохраняй их как знания, не перепроверяй те же гипотезы под новыми именами. Но и не считай отрицательный результат одного компонента доказательством невозможности всей архитектуры.
+
+## 6. Как работать
+
+План это езда по GPS, а не по рельсам. План мнём как глину (глиномес). Используй текущий план как карту гипотез, а не жёсткий маршрут.
+
+Приступай к P1, получи фактический T1 baseline. После переходи от RECON к реализации цели.
+
+Работай автономно длинными циклами:
+
+**Профилирование → гипотеза → временный прототип/бенчмарк → измерение → анализ → рефлексия → реализация → E2E → следующий эксперимент.**
+
+Если воспроизводимо получен профит — квалифицируй, коммит и пуш в main, сборка production бинарника, далее это новый baseline для следующих правок.
+
+Закрепляем результат и идём дальше.
+
+При неудачах выясняй почему ожидания не подтвердились, пересматривай гипотезы и пробуй другие подходы. Не зацикливайся на одном направлении. После существенных изменений перепрофилируй бинарник, утечка может переместиться.
+
+Не закрывай цель после трёх локальных экспериментов. Продолжай пока остаются перспективные проверяемые гипотезы в активном scope.
+
+Трудоёмкость реализации сама по себе не причина отклонять сильную архитектурную гипотезу.
+
+Используй сабагента @general для независимого ревью, максимум один одновременно. Проверяй выводы сабагента, actual source/ISA/receipts самостоятельно.
+
+## 7. Квалификация и ограничения
+
+Мы разгоняем inference, а не ухудшаем модель ради красивых цифр.
+
+Сохраняем original UD 3.1 weights, HC194 BF16, INT8 KV, native MTP, context и нормальные VRAM reserves.
+
+Не возвращаемся к GU21/IQ2/requant, KV ниже INT8, MXFP4 или Q4_0 TigerGlass.
+
+T1 и T2 могут давать разные trajectories, между ними не требуется bitwise equality. Но exact оптимизации внутри одного T1 baseline должны проходить соответствующие parity gates.
+
+Для AgentOps важны правильное решение задачи, время до tests-pass, reasoning/completion tokens, количество turns/tools/retries, PP/TG/TTFT, реальные тесты, а не только красивый output.
+
+Не увеличивай бюджеты и не меняй golden tests ради прохождения кандидата.
+
+Перед production qualification проверяй state, MTP commit/rollback, STOP/drain/reset/remount, prefix reuse, long-context256K, authenticated HTTP и фактическую identity бинарника.
+
+Не используй T2 conversation snapshots как T1.
+
+GPU эксперименты проводить через существующий exclusive lease и recovery, при неудаче штатно восстанавливать последний qualified production.
+
+Не трогай частоты/вольтаж, системные настройки и резервы без отдельного согласования.
+
+## 8. Живой документ цели
+
+Делай копию этой подсказки в существующую цель: `docs/goals/2026-12-03-ud-loopfast-t2.md`.
+
+Помни что документ с целью это глина, её можно мять как угодно по ходу работ. В эту глину пиши успехи, неудачи, причины, actual measurements, коммиты, выбранный baseline, актуальный следующий эксперимент.
+
+Обновляй живое состояние в начале документа, чтобы там не висел старый production после новых итераций. Сохраняй предыдущий T2 R&D как исторический журнал.
+
+В финале покажи:
+
+- Фактический начальный T1 baseline.
+- Текущий достигнутый PP/TG по контекстам.
+- AgentOps E2E относительно I15 T2.
+- Какие оптимизации дали профит.
+- Какие гипотезы не подтвердились и почему.
+- Оставшиеся ограничения.
+- Qualified production commit/ELF и rollback.
+- Воспроизводимые исходники, бенчмарки и raw receipts.
+
+**Приступай к работе. Сначала получить реальный stock T1 на текущем UD 3.1, сделать замеры prefill/decode, затем итеративно разгонять этот путь. Не заканчивай на составлении очередного плана.**
+
+## T1-0 — first full-target I15 stock baseline (2026-12-05)
+
+Original runtime ef72eed8 / ELF de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a, native UD3.1/HC194/MTP W2, INT8 resident32768/configured393216, split10/23/36, PP4096, pw0, static inherited T2 profile, reserves1600/2300. No adapter/LOOP_LAB/T2 memory flags. Common I15 kernels remain enabled. The ordinary route unexpectedly defaults to tail7 because STRATA_HIP_GFX906 compat compilation is not STRATA_USE_HIP; initial v1 was intentionally cancelled and safely restored. Correct v2 explicitly uses STRATA_ROUTE_TAIL_SKIP=0 and --suffix-draft0. No weights/precision/system clocks changed.
+
+- cold-4096: PP377.022tok/s, PP10.8641s, TTFT10.9891s, reuse0, output1.
+- cold-16384: PP821.270tok/s, PP19.9496s, TTFT20.0503s, reuse0, output1.
+- cold-65536: PP1142.481tok/s, PP57.3629s, TTFT57.4273s, reuse0, output25.
+- cold-131072: PP1201.071tok/s, PP109.1293s, TTFT109.2105s, reuse0, output25.
+- cold-262144: PP1194.828tok/s, PP219.3989s, TTFT219.5317s, reuse0, output25.
+
+- coding-C04-512: native TG37.2228tok/s; actual first-ID→DONE37.2355tok/s; 512tokens, MTP242/270, TTFT1783.277ms.
+- coding-C01-256: native TG40.1285tok/s; actual first-ID→DONE40.1668tok/s; 256tokens, MTP118/138, TTFT1653.601ms.
+
+Ordinary DONE TG starts before its first verify window. The frozen v2 convenience field named tg_postfirst_tps used (n−1)/nativeTG; root analysis corrects the interpretation without changing receipts: native n/TG and independently reconstructed (n−1)/(first-ID→DONE). Never mix these with LOOP timer semantics or promote the one-token EOS rows as decode speed. Long semantic answers are25tokens, not sustained reasoning.
+
+Cached10K append TTFTms: 32→758.690, 97→1290.259, 141→1653.679, 405→2618.563, 512→2957.460, 4096→11154.509. All exact expected prefix lengths and JSON answers. STOP stopped at17tokens; next cold C04 reproduces first256 of initial512. The remount-tag request actually has reuse0: ckpt0 consumed the only live retained prefix; it is a cold semantic check. Dedicated ckpt1 park/remount and equality gates are still required.
+
+Physical cache slots4271/4097/4172/3626=16166 (35,047MiB reported expert cache). Boundary-only sysfs minimum free MiB 3292.38,2963.84,2965.05,2832.05; no transient-peak claim. Full393216 and sustained256K not measured. Same old placement is temporary; fresh stock routing profile next.
+
+Artifacts A/t1-stock-i15-baseline-v2{-raw,-receipts.tar.gz,-root-analysis.json}; archive SHA bbef1da3ed087277920f424bb15390e43cc30c5d86bba49b1a88024f06511091. Root independent analyzer A/analyze_t1_baseline_v2.py validates all35 raw replies, actual identity/config,10 JSON semantics, slots and STOP recovery. Root analysis SHA 2b374a9ee8d401b50d568b833df879a9edbf19c7845478a692b93440ac7a3493. v2 job0/lease0 and actual authenticated I15 restoration passed. This is measured T1, not qualified production; actual AgentOps and state gates pending.
+
+
+
+## T1-1 — ordinary T1 profile and CPU role-view transplant (2026-12-05)
+
+Profile packet A/t1-stock-i15-profile-v1; archive de09c80ee831b5305d18a54bcb279da10e1b20f5089d3c1b9efa46f5aad0636a. Root replay A/t1-stock-i15-profile-v1-root-analysis.json. Five requests exact relative to baseline v2 (tokens, MTP accepted/offered, cache hits/lookups, reuse/read); the timing observer is not a headline speed run. C04cap512:271 windows,1.89 tokens/window,52.31ms/window, verify50.13; jobs17.10ms/window, CPU execution6.73ms/window. Stage inclusive profiles8.54/14.30/13.37/12.83ms include CPU waits; they MUST NOT be added to CPU host timers or interpreted as entirely removable wait. Append405:93.20ms/window, jobs51.22, CPU13.05. Prefill host staging is accumulated worker time, not the critical path. PP4096 stages show broad expert/HC/GDN/QSA compute; wait-copy mostly0.3–3%, so transfer byte reduction alone is insufficient proof of E2E gain. Routing trace 4d9dd0eefa9e146c5326d8012bc9e2155921287d700c2ff0e220ffd058230ca1 contains27024 records,563 verification rows per layer,10 experts/row; includes rejected draft rows, unit-frequency counts only.
+
+Root source audit: I1 immutable role views were enabled only inside LOOP. Ordinary four-owner verifier shares a single Drive; common expert dispatcher already supports exact native role views <=4 rows with format/range fallbacks. T1 setter selects this existing mechanism, no second kernels. v2 source729049b0/patch4a9bba48; ELF464c82241071c9a0567fbc320b625f3bf2a8d6ec760f887332435c3bdfd1876c. Build receipt f755456ad797256fb50f11a13370d63585f3e181fa38010fc4f5d4410bf809b1, kernels bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1; engine/prefill/spec libraries also byte-identical I15. Strict defaultOFF guards restrict initial qualification to static original native mmap, four owners10/23/36,W2/pw0,tail0,lookup0,no PCIe/offload/Foresight. Per-request PCIe override rejected before state mutation. ABBA outcome to follow.
+
+
+### T1-1 ABBA — reproducible host dispatch gain
+
+Packet A/t1-roleview-i15-abba-v1, raw archive b4c5331585f06287518c8df96c37201fc28481be993c43f60ed5f3db87e52ac9, independent root replay t1-roleview-i15-abba-v1-root-analysis.json PASS. Five fresh processes I15 / same ELF OFF / ON / ON / OFF;20 requests exact in tokens/text/finish/reuse/read/MTP/cache/chunk/streamed counts. C04cap512 OFF13618.3/13614.9ms, ON9106.2/9079.3ms; mean TG37.60→56.31tok/s (+49.75%), duration−33.22%. C01cap256 OFF6281.4/6290.2ms, ON4540.2/4530.6ms;40.73→56.44 (+38.59%), duration−27.85%. Candidate ranges do not overlap control ranges; two repeats are not a confidence interval. C04 CPU role job counters0/0/10656/7387/858, contiguous blob_bytes0 vs24,904,755,200OFF, jobs0.03ms/window vs16.98. CPU execute ~6.6ms/window unchanged; same math, data no longer copied into contiguous staging. Native file_read_MB includes direct role ranges and is not physical disk or HBM traffic; do not compare that field as assembly bytes. GPU profile not enabled in ABBA. Both job/lease0, restored actual I15 T2 ELF/auth/idle PASS. Not yet production qualified: full state/HTTP remain pending.
+
+
+### T1-1 — root state qualification replay / v3 (2026-12-05)
+
+- Source v3 generate.cpp SHA256 abf5cd33484e33ab962de67eba1e85bcde7aafada7adf2fa28d98c64befdd2f8; ELF5c0f8ce652d2baf5480241761a8705c63a8a12794f5c7720d99f78d6d4a18378. v2→v3 delta только внутри diagnostic state_hash guard; default HTTP без observers. Все четыре static libraries byte-identical I15. Default role-view OFF, qualified strict admission pw0/spec2/max-t2.
+- Frozen t1-roleview-i15-state-v1, run mtp-serve-run-20261205-201000: job0/lease0, I15T2 штатно restored, actual identity/auth passed. Archive22,085,247B/86files SHA256 e8ebdb4f6384117efc41548feefa5322792c4b37102896f1989a8eab566ea1a3. Root analyzer A/analyze_t1_roleview_state_v1.py / t1-roleview-i15-state-v1-root-analysis.json independently replays raw wire/logs and binary logits, validates devices0/1/2/3, ranges0:10/10:23/23:36/36:48, QSA2/3/4/3 and GDN8/10/9/9.
+- C0/N1 same-ELF13requests each:26total,11 noncancelled each×4owners=88 fingerprints,12 first logits each=24dumps,248320F32 values/dump. Tokens/text/finish/MTP/cache/chunk/streamed/offloaded exact; accepted and rejected MTP windows covered. Inactive stale tails retained separately; in this run even they matched across arms.
+- STOP decode after16 yields17cancelled tokens; STOP prefill interrupts64K fixture afterpartialread; follow-up cold C04/C01 reproduce original tokens, full active owner state and first logits. Snapshot remount reuses10233/10240tokens, reads7, four readback=ok owners with draft ownership onlylastcard; native MTP ring verify mode2/sourceRAM. Long262144 cold originalsemanticanswer25tokens exact. No sustainedlongTG claim.
+- Observer scope: session residual hash is ss.R prefill/scratch, not verifier final_R. Legacy MTP hash [0,min(L,max_cells)) can include inactive cells, so do not equate it with precise committed frontier; snapshot readback, rollback coverage and exact follow-up provide functional checks. Full hashing extends wire DONE wall; diagnostic wire TG is not inference performance. Native long PP C0/N1 about1196tok/s, no PP speedup claim.
+- Next active packet t1-roleview-i15-agentops-v1 input8cea4305f94fcead39cbf875c71e6abd1fe9b874977d20b008d997a140048a2e: frozen actual parser-hold/tokenizer-spans/runconfig-atomic,12turns4096tokens900s unchanged, same v3 ELF OFF/ON via authenticated HTTP. T1 production is still pending. Prepared scripts do not constitute qualified deployment.
+- PW2 source review: role views already support shared immutable Drive under synchronous callbacks; width6 known reads safely fall back to blobs because max_view_rows4. Future candidate must distinguish verifiercapacity6 from MTPwidth2. Extra PW2 allocation changes cache sizing; isolate scheduler with same-placement debug switch. Current IQ_MT_MIN default2 can change grouping arithmetic; do not silently set1 and label exact. Existing first-logits observer is serial-only, and raw speculative MTP scratch is not a precise cross-scheduler state oracle. No PW2 experiment run yet.
+
+
+### T1-1 — authenticated AgentOps exact replay and heldout freeze (2026-12-05)
+
+Frozen packet t1-roleview-i15-agentops-v1 input8cea4305f94fcead39cbf875c71e6abd1fe9b874977d20b008d997a140048a2e, run mtp-serve-run-20261205-202347. Raw archive4,753,430B/964files SHA256f014570880d3a35d79f0887f71132cf7ac94d8755242e88d402302c1d4c7bad2. Actual native v3 ELF5c0f8ce6, original server/frontend, authenticated401 gate, stock4owners, unchanged config and golden tests/budgets, natural QUIT0 on both arms. Root independent A/analyze_t1_roleview_agentops_v1.py validates full test inventory, unmodified tests, actual source fixes, exact trajectories/usage and native DONE/MTP/cache fields.
+
+- C0/OFF: parser-hold251.159985s; tokenizer-spans152.454727s; runconfig-atomic184.987608s. Total588.602320s,15726completiontokens,31turns41tools2recoverable tool-argument errors.
+- N1/ON: parser-hold201.500686s; tokenizer-spans122.448178s; runconfig-atomic142.268530s. Total466.217394s, same15726tokens31turns41tools2errors; all source fixes and tool trajectories exact. Tests-pass wall−20.79246%. One OFF/ON sequence is descriptive E2E timing, not a confidence interval.
+- Native32requests including warmup: aggregate TG37.75931→53.00555tok/s,15727nativeoutputtokens, MTP7066/8647 unchanged, maximum actual prompt25511. NativePP total178941.6→177148.6ms; no prefill optimization claim. Usage does not split reasoning tokens, so none invented.
+- Historical I15 T2 N1 same frozen task budgets:333.919594s,9034tokens,21turns22tools0errors. Current optimized T1 is39.61966% slower in historical aggregate E2E due to a different trajectory; this is not a same-day causal comparison. Higher T1 TG alone is not model productivity.
+- Frozen driver has a reporting assertion that equates tests-pass with tests-pass AND zero argument errors. Both models really pass3/3 tests but both have2 corrected read_file max_lines errors; final assert therefore yields job1/lease1. Raw failure is preserved, stricter zero-error filter stays FAIL. Root report ROOT_T1_AGENTOPS_TESTS_AND_EXACT_REPLAY_PASS separates correctness/exactness from tool efficiency; no tests, outputs or budgets changed. Lease successfully restored actual/authenticated I15 T2. This observation is not yet a production selection.
+- New heldout tasks save-retry-liveness (13tests) and logit-bias-cache-identity (12tests), both actual current serving modules with injected regressions. All81 reference files match ef72 git objects and golden tests unchanged. Frozen manifestd771b526d7eb67f728d4ac5abe813973aa184d65133c216f85e831b16f8cb2a5, bundle7de7c9b693690c51f503da80a41b544da23c59103b101f55d1575163b7a185ae. Actual isolated CPU qualification13+12 referencePASS/mutantFAIL, runSHA6734bf4e82fcacbe073d3963f9fd48dff530ee1fe2002087f67f54c328053fb8. Same original12turn4096token900s limits and CPUimage; model gate not yet run.
+
+
+### T1-1 — heldout golden PASS, semantic source review FAIL (2026-12-05)
+
+Actual frozen t1-roleview-i15-heldout-v1 run mtp-serve-run-20261205-205756; input396b513888a7fa87197ec988634be7ec7a40c2b0716cb7d373e08a30b68c1a4c, manifest04fee3ac6459040a44619bcb43fb23c0b72a587ccf3226d2a51a1dea0439b7cf. Raw archive1,644,784B/379files SHAe67d013070901138fb1c508e4c459d56c2ce1394cf467bb76e5ef91b094066ee; job0/lease0, naturalQUIT0, actualauthI15restore. FreshN1/v3only; no matched speedup claim. Root independently replayed test receipts, original25tests/inventory, unchangedbudgets, actualELF, outputs/sources and nativeDONE.
+
+- save-retry-liveness:159.608318s,12turns17tools3edits5429completiontokens,0argerrors,13/13tests. Actual outputbd22a8cd restores engine/process identity+ended+liveness checks whilewaiting/beforeretry; root semantic reviewPASS.
+- logit-bias-cache-identity:119.987746s,9turns10tools3edits4311tokens,0argerrors,12/12goldentests. Actual output0861c8468a338dfb0845fe608d4ec928d43744406a0fe0bd8e41cc527754c63e incorrectly omits dict-vs-pair-list form from key. After valid64-pair false warmup, invaliddictfalse returns64bans instead ofValueError. Nestedlisttoken/bias atlength64 raisesTypeError at_cache.get instead ofuncached/referenceValueError. This violates the original frozen task text; goldentests lacked these edges. Do not repair output by hand or altergoldens/budgets to claim model success. Main serving logit_bias source was never replaced with the model's task output.
+- Both root and independentgeneral reproduced the violations. Independentprobe A/t1-heldout-logit-independent-review-v1.py/resultSHA b8e83acf285860db2c9e3c241842425ee8e44b3d922998870cc0006b2ab5ee62. Root source reviewSHA75647403f4ead1698d4edfe8334372af816d177382ee9660f121f1a5a58aa3fe. Root report t1-roleview-i15-heldout-v1-root-analysis.json retains ROOT_T1_HELDOUT_TESTS_PASS but full_task_correctness_qualified=false. No runtime regression is established by thissingleN1task: priorOFF/ONexactness remainsvalid. Fullheldoutquality blocksT1productionproof, not further authorized performanceR&D.
+- Totalgoldentests-pass279.596064s,9740completiontokens21turns27tools0errors; native23segments9724tokens, TG52.72178aggregate, PP95.2442s. APIusage includes insertedwraptokens and one emittednativeovershoot; no fabricatedreasoningbreakdown.
+- HTTPexistinganswer-room budget3072/max4096 causednative seq16cancel3073 followedbyseq17 continuation. STRATA_HTTP_BUDGET_NATURAL_DONE is guarded by --loop-adapter and inertstockT1. Actualcontinuationprompt8338,reuse8320(5248+3072),read18,PP285ms,TG1418.6ms. OrdinarySTOP alreadyretains consumedprefix; do not claim3072-token reread or removableinitial6.84sPP. BothnativePP+TG sum65.5271s vsHTTP65.546409s, no doublecount. NaturalDONEtransplant needs tangiblebenefit beforeimplementation.
+
+### T1-2 — PW2 actual dispatch at fixed allocation; default2 nonexact (2026-12-05)
+
+Narrowv4hostadmission source5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934, ELF404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb, all4staticlibrariesI15identical. Allows qualifiedserialpw0/spec2 or existingpw2/spec6 withmaxT2,lastcarddraft,captureenabled,noheadalias. Maxroleviewrows4 and fallback unchanged; spec6 is capacity, not6drafts. Not integrated intoG runtimeyet.
+
+Packet t1-pw2-sameplacement-v1 input5dad64a4ea22e08232690708c8a6a24c53b5636d2fc40d0e53e1266b7eccaf6b; manifestbbe60e47c59b809bb51d0f90b069011cc7de44c377c99777f5b28295ce47b97e; run210610, job0lease0actualI15restore. Rawarchive469de42e061821ace0732a826308a995220a24e6b09bc1ba77727fb44b27d040. OneprocessCLIwp2/spec6/max2, debugrequestswitch0/2, staticplacement/reserves unchangedwithinrun, KNOWN_PP4off, PENALTY_PW2on, IQ_MT_MINabsent/default2. Two warmups then8ABBArequests, no measuredlazycaptures. Physicalslots4271/4026/4098/3549=15944,34561MiBcache (222slots/486MiBless thanserial-onlyallocation); do not conflate acrossplacement.
+
+C04cap512 serial9204.5/9027.8ms(mean56.164TG), PW26138.6/5975.5ms(mean84.530TG). C01cap256 serial4677.9/4609.6ms(mean55.128TG), PW23111.9/3032.4ms(mean83.329TG). Same-mode repeats exact; crossmode362/46 differingtokenpositions, so −33.56%/−33.84% durations are descriptive, confoundedbydifferenttrajectories. ActualC04pipeline277windows,259speculative,210onpath49rollback17belowgate; C01 140windows127spec101onpath26rollback12belowgate. Effectivewindow21.57–22.23ms vsserial~33–34ms. No fullstate/quality qualification orpromotion.
+
+Source native_expert.cpp136–145/274 explicitly documents default2 group-size-dependent CPU rounding; generate.cpp16549 promises bitwise scheduler independence withIQ_MT_MIN1. Next explicitIQ1botharms matchedcontrol, not a silentbaselinechange orprecisionreduction. Preservedefault2resultasreceipt. Continue measuredPP2→PP4/profile/batch tuning; donotdeclaretargetclosed.
+
+### T1-2 — PW2 IQ1: same-placement exact measured gain (2026-12-05)
+
+Frozen packet `t1-pw2-iq1-v1`, input c0705e5efa51f1f35bd2f7aac0420c594cf80cbe8cac7a30c8e44454bdd6aec2,
+manifest 237a8011b928b732829f5bc81202ed834197a68fcb17b852f4a3ffe5787b47a0.
+Run mtp-serve-run-20261205-211309; job0/lease0, actual authenticated I15 restore.
+Raw archive 5d04b86f1031e53e99497ce1fc840a360f127ef6c4114d5468a42aa0bda84dd6,
+76,305 B / 52 files. Root `analyze_t1_pw2.py` independently replayed protocol,
+actual ELF/env/args, same placement, dispatch and no measured lazy captures.
+
+Same v4 ELF404b3d41, CLI PW2/spec6/maxT2, role views ON, knownPP4 OFF,
+penaltyPW2 ON, IQ_MT_MIN=1 explicitly in BOTH request-switch PW0/PW2 arms.
+This changes the original default2 single-row CPU reduction path; original
+UD/HC194 types, INT8 KV, W2 drafts, context and reserves are unchanged.
+No bitwise claim to the old default2 baseline.
+
+- C04 cap512 ABBA native TG ms: 9117.7 / 6022.2 / 5964.6 / 9079.4.
+  Serial mean 56.27270 tok/s; PW2 85.42730 tok/s, duration −34.12797%.
+- C01 cap256: 4510.7 / 3062.1 / 3036.2 / 4495.4 ms.
+  Serial 56.85036 tok/s; PW2 83.95782 tok/s, duration −32.28701%.
+- All measured output tokens exact across modes and repeats. Two repeats are
+  a matched screen, not a confidence interval. Actual pipeline counters verify
+  dispatch; spec6 is verifier capacity, not six MTP drafts.
+- Same slots4271/4026/4098/3549, cache34561 MiB. Boundary minimum free
+  3236.914/3063.289/3069.621/2997.453 MiB, not peak allocator measurements.
+- Full authoritative state/rollback/remount and frozen AgentOps qualification
+  remain open. Serial-only first-logits observer and raw speculative MTP tails
+  cannot be treated as valid cross-PW authoritative-state oracles.
+
+### T1-1 — matched heldout C0 establishes nonregression, not full task PASS (2026-12-05)
+
+`t1-roleview-i15-heldout-c0-v1` input e1720d592b2dfd6fe524e63c1147ac5fda094d7b35562258e7b42fff2d67b4a1,
+manifest 5f3e19afed9243f59f4b6b8648680ff51723a3f2cf653170d526df0922f554a1.
+Run mtp-serve-run-20261205-211833, job0/lease0, naturalQUIT and I15 actual
+identity/authenticated smoke restored. Raw archive
+5c622c7f648dcad1fbb519ce1e8bc3639e7970aa2c1064d42cee5727f8802c33,
+1,652,641 B / 383 files.
+
+Only role-view flag is OFF; same v3 ELF, assets, placement, frozen tasks,
+budgets, sampler and golden tests. Both complete trajectory files and final
+source bytes match N1 exactly. Native23 segment semantics/MTP/cache/chunks
+also match; timings and counted source-range traffic are not parity fields.
+
+- SAVE: C0 192.565726 s vs N1 159.608318 s; correct source repair in both.
+- Logit bias: C0 139.575764 s vs N1 119.987746 s; the SAME incomplete source
+  repair in both. Missing dict/pairlist distinction and unhashable validation
+  remain failures of the original requested task despite unchanged12/12 tests.
+- Total tests-pass 332.141490→279.596064 s (−15.82019%), same9740 completion
+  tokens / 21 turns / 27 tools / zero argument errors. One fresh process per
+  arm, N1 then C0; descriptive task timing, no statistical interval.
+- Native aggregate decode41.08046→52.72178 tok/s. No T2 heldout comparison;
+  quality parity with T2 is not established. Original3 tasks separately show
+  role-view T1 tests-pass466.217 s vs historical I15T2 333.920 s with different
+  trajectories/token counts. Never substitute native tok/s for this E2E result.
+
+Root replay `analyze_t1_heldout_matched_v1.py` records
+ROOT_T1_ROLEVIEW_HELDOUT_EXACT_NONREGRESSION_WITH_INHERITED_TASK_FAILURE.
+No model output, golden test, budget or old negative proof was changed.
+Current strict full-task production proof remains blocked; continue PW2 and
+prefill qualification within the authorized T1 scope.
+
+### T1-3 — existing borrowing before larger owned PP buffers (2026-12-05)
+
+Independent review `t1-prefill-borrow-source-review-v1.json`, SHA
+f97c49fa971332c4fb4da12c6b98f5c8af803bd9e63ca8b762c7e95c56a59bf3,
+and root source readback found ordinary per-owner variable-size native cache
+loans, complete prefill-chain drain, same-slot refill and residency publication
+before verifier/decode. Immutable GGUF role views never point into GPU loans.
+Default borrowing can increase startup cache and change numerical placement;
+do not call it same-placement exact optimization. It does not borrow live KV.
+
+Owned PP8192 adds2720 MiB/owner to admission heuristic versus4096. First
+test existing PP4096 borrowing at unchanged1600/2300 reserves and pipe0.
+Packet `t1-prefill-borrow-diag-v1`: input
+96f5c6f57de7e4ab3a6414ec83656780dbc0efd13f455923d34ff5831d5d4517,
+manifest696a75b1077df4e29f188281b947f6acf2f2d306c1a7e677c52416a001581025.
+It exercises STOP/reset/append/remount and64K semantic lookup, with all-owner
+hashes/first logits/residency readback/trace. Observer timing is not clean
+performance. Actual startup: owner0 keeps owned prompt buffers; owners1–3
+borrow1046/1084/1080 slots from5490/5614/5062. Final measurements pending.
+
+Refill cost already belongs to native PP/TTFT; never add it again. The decode
+file_blob_bytes counter starts after refill and cannot prove refill assembly
+was avoided. Keep default STRATA_REFILL_PARTS policy for the first screen.
+Natural-DONE transplant is parked: actual ordinary STOP preserved8320 tokens
+and continuation read18 wrap tokens. There was no3072-token reread to remove.
+
+### T1-3 — borrower diagnostic, scoped raw-MTP failure and refill cost (2026-12-05)
+
+Run mtp-serve-run-20261205-213021,15requests; raw archive
+c25a52f7a0634761a119d951954feee75d1a65018cbc2ef2de9b68845ef6b164,
+12,852,931B/65files. Frozen observer job1/lease1 asserts whole state after64K
+then fresh C04. Native all requests/QUIT completed; actual I15 restored.
+Root replay preserves the FAIL and localizes the sole differing field to owner3
+raw MTP hash atL496:2b6e97c0e5dc0e38→de5e2cf31c059f0b. Main GDN/PLE/QSA
+KV/indexer/tails/dead/pooled_full/block_pos of all4owners, scratch and first
+logits match. Output IDs and accepted/offered match in these reset requests.
+Actual residency checks at256/512windows report0mismatches and0stale activation.
+All4 RAM snapshot readbacks passed; remount reused10233/read7.
+
+Slots4271/5490/5614/5062=20437. Boundary minimum free
+3293.398/2177.645/2180.875/2045.914MiB; not peak measurements. Actual borrow
+topology: owner0 owned, other3 loan1046/1084/1080slots. Refill1153slots takes
+~864.9ms of2537.7ms small PP;3210slots2414.1ms of22322.6ms cold16K and
+2460.9ms of59705.3ms cold64K. Diagnostic timings include observers; refill
+already belongs to PP/TTFT and includes required transfer work.
+
+Cold reset zeroes main sessions but not separate MTP; final cap/EOS skips
+catch-up. Raw MTP[0,L) therefore is not a canonical committed prefix. Its
+bytes may affect later proposals; do not rename them universally inactive.
+Versioned functional continuation/acceptance is required, not silent removal
+of a failing assertion. Source review71bf8022 and root
+t1-prefill-borrow-diag-v1-root-analysis.json preserve this distinction.
+
+Existing REFILL_PARTS is source-admitted on immutable gate/up/down spans and
+same variable-size device slots;3copies replace one assembled blob copy.
+No guaranteed speedup: pageable HIP registration/staging may offset savings.
+Leave REFILL_BLOCKING and REFILL_SERIAL ABSENT (even '=0' enables them).
+Review d3b73a7ef0e8f33a0581f81ca20c2e69ba8a79fdddf3b6f6b249704dd0e08adf.
+
+### T1-2 — PW2 IQ1 heldout quality failure and new HTTP critical path (2026-12-05)
+
+Input c09c9e76cf6dc4393a9a430c525a449366261f57fa7db8011445f8e6e9d9a8eb,
+manifest016d44adda8d72ad561aa106b102a87fb3757447417e9f5a6f924ce923dd0700;
+run213844, raw archive8c40b9ad30489774e2b9b180b9a9e2274cce0390821ef02471c6ff0d4d390e49,
+1,578,102B/367files. Job1/lease1 reflect model tests FAIL; owned native QUIT0,
+actual selected I15/auth restore passed. Original fixtures/goldens/budgets,
+server/frontend, sampler, UD/HC194/INT8/reserves unchanged. Explicit IQ1/PW2,
+v4 ELF404b3d41, decode timing counters; this is diagnostic task timing.
+
+- SAVE:112.449781s until turn_limit,12turns17tools1argument error,4288completion
+  tokens. Only run_tests was turn10 on mutant; turns11–12 renamed helper but
+  left same_process() undefined before retry. Root and independent probes
+  reproduce NameError after1call versus reference success after2. Actual final
+  aee146a6190fce5e613983683417d7027d2dfd6cadf2d3d44728831f40d3dd91.
+- Logit:12/12tests-pass116.665619s,6turns8tools0errors,5628tokens. Final
+  b85b6e75eabc8cec5edb670765be384b539c68a9af10e358d83969af46f7215c restores
+  JSON identity and value/error semantics on tested forms. sort_keys=True
+  disables caching for accepted Python dict with mixed int/str keys:2normalizer
+  calls/cache0 vsreference1/cache1 on two equal objects. Ordinary HTTP JSON
+  object/string keys and pair lists retain cache hits. Do not claim full cache
+  coverage equivalence; the prior false-dict/unhashable semantic bug is absent.
+- Total9916completion tokens18turns25tools1error; no total tests-pass value.
+  Native20segments9901output tokens, TG135030.5ms/73.32417tok/s, PP96587.6ms,
+  MTP4276/5608, maxprompt13812. Actual speculative/on-path/rollback counters
+  recorded. No production qualification; no token count invented as reasoning.
+
+New critical-path evidence: native seq16 emitted3074 before HTTP reasoning
+budget3072 STOP. Continuation seq17 prompt8338/reuse5243/read3095, PP9085.1ms,
+TG1901.9ms. Serial prior N1 reused8320/read18 withPP285ms. Actual HTTP turn
+60.349157s vs two native PP+TG60.3323s (16.857ms residual); no double counting.
+This is a materially different PW2 STOP-frontier condition, so reopen a narrow
+stock-PW2 natural-DONE/cap experiment. Expected live8319/read19 is a source
+hypothesis, not a measured benefit. Keep the serial negative result intact.
+
+Root analyzer t1-pw2-iq1-heldout-v1-root-analysis.json reports
+ROOT_T1_PW2_HELDOUT_TESTS_FAIL. Independent semantic review
+cee786d534e4ee1339eb89c30b3fac2495e3ec9c2caa9392c6bb20418f20928e;
+root repeated bounded probes. Probe-created Python bytecode in NC analysis
+copies was removed and all367archive files reverified; no model source/golden
+or remote raw result changed. Subsequent probes disable bytecode writes.
+
+Functional state packet t1-pw2-iq1-state-v1 input
+81ab8a7f10f1293ee7650adad6f55fae57eac46b4c6f58e394d866acc54da8f5,
+manifest a0ec95a85f9992d491b36c04b958bc98306db22989bf406b75ad2d93aa9f3009
+is currently running:19requests per PW0/PW2 with identical allocations/IQ1,
+actual forced wrong-guess witness before terminal cleanup, aligned committed
+main-state comparisons, STOP/reset/live continuation/64K/remount/256K.
+No first-logits or raw canonical-MTP parity claim. Observer timings not speed.
+
+### T1-1 — PW2 state V1 frozen failure: checkpoint/prefill program confound
+
+Run `mtp-serve-run-20261205-214619`: job1/lease1, actual I15 restore PASS.
+Raw archive `2ea1666f239d680eb4883a4edb3988cceed7dbadcdd79a68d122579a026d2930`, 94,056 bytes/54 files. All19 PW0 requests completed including 256K; PW2 never started. Initial C04ckpt1 and resetckpt0 had identical256 target IDs/120accepted136offered but different actual prefill programs [234,240] vs[240]. Active GDN/KV/PLE/indexer bytes differ; this is not inert metadata and no fields were discarded. Source uses turn cuts/known verifier rows for checkpoint-enabled6tokenheader; ckpt0 turns cuts off. InitialC04ckpt1 vsfresh-after64Kckpt1 and both live continuations are fully exact in all raw owner/state fields. C01ckpt0 vsresetafterPPstop mainstate exact; rawowner3MTPdiff retained.
+
+V2 freezes identicalruntime19request×2 schedule, changing only three C04reset/force checkpoint choices toTrue and recording/asserting actualPPtokenpartitions beforestatecomparison. Input `15b3f3ae9223f934a78b5e42387eabf0c1d2ac5cd5dd279b98197cd3455c3bbb`, manifest `bc32c2ff5a3e9ac64aa1aa9e88739e38fb897ca612a44c31ed176eb1557f2ebf`. This is a new hardware gate, not a relabel ofV1. FullPW2state and taskquality remain unqualified.
+
+V2 source review blocked beforeGPU: forcedckpt1 сохраняетcheckpoint234, поэтому immediate sameprompt reset имеетresume234, не0. V3 добавляет один C01cap1ckpt0detour (prompt185<checkpoint234, live496<parkmin4096), затем утверждаетcoldresume0. Twentyrequests×2, active-stateoracleunchanged. Inpute5a757da65c35e569993407d0a3b74d8d4868caa0ea334336e103dbd1ef65b83,manifestb9ce68b81b0cf4076fa120cbaab922585a2f85563ee273c279bdd31238735f97.

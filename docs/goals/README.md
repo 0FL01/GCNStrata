@@ -123,7 +123,7 @@ These are historical, outside the current text-inference scope.
 | [LOOP phase arena](2026-12-03-loop-phase-arena.md) | prototype — not run | Default-off source prototype for a two-tier prefill arena; CPU API/lifecycle checks passed, no HIP build or device execution. |
 | [Parallel execution / weight-stationary prefill](2026-12-03-parallel-loop-gfx906.md) | complete — deployed | Production `d779cbb4`; AgentOps 57.229→56.101 s (717 identical IDs), sustained 41.546 t/s, pooled/cold 64K 42.390 TG / 523.15 PP. No 1000 PP, 55 sustained or subsecond-append claim. |
 | [Parallel execution request](2026-12-03-parallel-loop-request.md) | request | Exact hypotheses, change envelope and working instructions for the parallel round. |
-| [UD LoopFast T2 and GPU residency](2026-12-03-ud-loopfast-t2.md) | active — Stage II | I10 qualified. Original UD full-cache execution passed short and6K PP4/STOP/reuse gates; long-context, AgentOps, speed and production admission remain unqualified. |
+| [UD Dynamic 3.1 stock T1 / I15 transplant](2026-12-03-ud-loopfast-t2.md) | active — T1; T2 parked | Stock I15 control measured through256K. CPU role views reduce matched coding decode time27.85–33.22% with exact outputs/MTP/cache; state/HTTP qualification in progress. Last qualified rollback remains I15 T2. |
 
 ## Historical llama.cpp-era goals (2026-08-31 → 09-28)
 

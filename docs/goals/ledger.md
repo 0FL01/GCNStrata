@@ -30,6 +30,82 @@ notes describe the measured campaign, not the live service.
   wall, cold start from warm reuse, TTFT from decode, and token throughput from
   time to a correct task.
 
+## Stock T1 / original UD Dynamic 3.1
+
+
+### H-ud-t1-pw2-iq1 — recover ordinary two-window scheduling
+
+- **Verdict:** partial, actual paired gain; first IQ1 heldout screen fails SAVE with an undefined helper after turn_limit. Functional state qualification remains separate; no production selection.
+- **Conditions:** same v4 ELF and placement, UD/HC194/INT8, native W2,
+  verifier capacity6, PW0/2 request switch, explicit IQ_MT_MIN1 in both arms.
+- **Result:** **E2E** exact output ABBA: C04cap512 56.27→85.43 TG tok/s;
+  C01cap256 56.85→83.96. Durations −34.13%/−32.29%. No measured lazy
+  capture; actual speculative pipeline counters present.
+- **Why:** default IQ_MT_MIN2 changed CPU grouping arithmetic and produced
+  divergent trajectories; explicit1 uses the existing per-row stable path.
+  Same precision and weights, but no exactness claim to the default2 baseline.
+- **Evidence:** goal T1-2 IQ1 section; A/t1-pw2-iq1-v1 raw/root analysis.
+  Full state/rollback/STOP/remount/AgentOps remain required before selection.
+
+### H-ud-t1-prefill-borrow — reuse existing expert-cache storage
+
+- **Verdict:** diagnostic main state/reset logits exact; frozen raw-MTP-after64K assertion FAIL retained. Functional continuation and clean speed checks remain open.
+- **Conditions:** ordinary static serialT1, PP4096/pipe0, same reserves,
+  default per-owner borrowing and default refill, native UD/immutable role views.
+- **Why:** existing lifetime/drain/refill implementation can release permanent
+  PP reservation; owned8192 would charge2720 MiB more per owner. Startup
+  placement may change, so this is a numerical configuration experiment.
+- **Evidence:** goal T1-3 and source review f97c49fa; active diagnostic packet.
+- **Pitfall:** refill is already in PP/TTFT; decode-only blob counters exclude
+  it. Do not infer free cache-payload validation from residency-map readback.
+
+
+### H-ud-t1-cpu-role-views — avoid reassembling CPU misses in ordinary T1
+
+- **Verdict:** partial; native/state exact benefit and matched HTTP nonregression verified. Full T1 production is pending: one heldout task is semantically incomplete in both OFF/ON stock controls despite passing its frozen tests.
+- **Conditions:** original UD-Q3_K_XL Dynamic 3.1, HC194 BF16, four gfx90616GiB,
+  INT8 KV resident32768/configured393216, native MTPW2, pw0, static split10/23/36,
+  PP4096, explicit route-tail-skip0 and suffix-draft0. No adapter or LOOP lab.
+- **Result:** **E2E/TRACE** I15 anchor then same-ELF OFF/ON/ON/OFF. C04cap512
+  OFF13618.3/13614.9ms, ON9106.2/9079.3ms; mean37.60→56.31TGtok/s,
+  duration−33.22%. C01cap25640.73→56.44, duration−27.85%.20/20 requests
+  exact in tokens/text/finish/MTP/cache/reuse/chunk. No GPU event observer in ABBA.
+- **Why:** the existing native CPU dispatcher supports immutable GGUF role views,
+  but only LOOP enabled the setter. Ordinary four-owner T1 shares one Drive.
+  The opt-in setter reuses the same kernels and format/row/range fallbacks.
+  C04 contiguous assembly24,904,755,200→0 bytes; jobs16.98→0.03ms/window,
+  CPU execution~6.6ms unchanged. Engine/kernels/prefill/spec libraries byte-identical I15.
+- **Limit:** two samples per arm; no confidence interval. Not a prefill speedup,
+  not yet AgentOps-qualified. Native file_read_MB includes direct role ranges,
+  not physical HBM/disk traffic. Old T2 placement remains temporary.
+- **Next:** full owner state, MTP/STOP/reset/parked-remount,256K and frozen HTTP
+  tasks; qualify T1 early, then restore ordinary speculative pipeline fast paths.
+- **Evidence:** [T1 goal](2026-12-03-ud-loopfast-t2.md),
+  `A/t1-roleview-i15-abba-v1-root-analysis.json`; raw archive SHA
+  `b4c5331585f06287518c8df96c37201fc28481be993c43f60ed5f3db87e52ac9`.
+- **Tags:** UD, stock T1, CPU role views, native W2, exact, host dispatch.
+
+### H-ud-t1-control — qualify the actual full target before using speed numbers
+
+- **Verdict:** accepted as the initial measurement contract.
+- **Conditions:** same original I15 ELF/UD as above; no LOOP adapter or lab mode.
+- **Result:** **E2E** cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83
+  PPtok/s. Native C04cap51237.22, C01cap25640.13TGtok/s. The short4K/16K
+  slices ended after one token, so they do not establish sustained decode.
+  Dedicated long semantic fixtures passed; append32/97/141/405/512/4096 reused
+  exact prefixes. An attempted ckpt0 remount reread everything and was not a pass.
+- **Why:** removing the adapter alone was insufficient: the gfx906 compatibility
+  build hit a stock default tail-skip7, silently dropping CPU-miss experts.
+  That first control was stopped through normal recovery. Full target explicitly
+  uses STRATA_ROUTE_TAIL_SKIP=0; native-only control also sets suffix-draft0.
+- **Limit:** initial residency16166slots, boundary freeVRAM2832MiB or higher;
+  boundary samples are not a peak-memory trace. B3 V8 is different weights/placement,
+  an architectural reference rather than a UD measurement.
+- **Evidence:** [T1 goal](2026-12-03-ud-loopfast-t2.md),
+  `A/t1-stock-i15-baseline-v2-root-analysis.json`; raw archive SHA
+  `bbef1da3ed087277920f424bb15390e43cc30c5d86bba49b1a88024f06511091`.
+- **Tags:** UD, full target, baseline, measurement, default guard.
+
 ## Loop T2 carry-join and follow-up experiments
 
 ### H-loop-carry-join — carry-join T2 is the qualified Loop baseline
