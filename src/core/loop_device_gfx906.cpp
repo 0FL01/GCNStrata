@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include "strata/core/loop_gdn_attention_contract.hpp"
 
 namespace strata::core {
 
@@ -198,6 +200,12 @@ bool LoopRows::init(const LoopDeviceWeights& w, const LoopOwner& o, int rows, hi
         err = "loop scratch: invalid stream or capacity, or already initialized";
         return false;
     }
+    if (gdn_attention_contract::policy(std::getenv("STRATA_LOOP_GDN_ATTENTION_FUSED")) < 0) {
+        err = "STRATA_LOOP_GDN_ATTENTION_FUSED must be unset, 0 or 1";
+        return false;
+    }
+    gdn_owner_kind_ = o.lo==10 && o.hi==23 ? 1 : o.lo==23 && o.hi==36 ? 2 :
+                      o.lo==36 && o.hi==48 ? 3 : 0;
     int dev = -1;
     auto rc = hipGetDevice(&dev);
     if (rc != hipSuccess) { err = hipGetErrorString(rc); return false; }
@@ -343,6 +351,73 @@ hipError_t LoopRows::add(const LoopStep& step, LoopTarget target, const float* x
         if (e != hipSuccess) return e;
     }
     return hipSuccess;
+}
+
+hipError_t prepare_gdn_attention_visit(const GdnAttentionVisit& v, hipStream_t stream, bool& used) {
+    used=false;
+    const int policy=gdn_attention_contract::policy(std::getenv("STRATA_LOOP_GDN_ATTENTION_FUSED"));
+    if(policy<0)return hipErrorInvalidValue;
+    const auto& w=v.work; const auto& io=w.io; const int rows=w.rows;
+    if(!policy || !gdn_attention_contract::step(v.step,v.owner_lo,v.owner_hi) || !v.owned_decode ||
+       v.capacity!=2 || v.tile!=2 || !v.decode_project4 || (rows!=1 && rows!=2))return hipSuccess;
+    if(!stream || stream!=v.owner_stream)return hipErrorInvalidValue;
+    int dev=-1; const auto queried=hipGetDevice(&dev);
+    if(queried!=hipSuccess)return queried;
+    if(dev!=v.device)return hipErrorInvalidDevice;
+    constexpr int outputs[]{10240,48,48,6144};
+    for(int i=0;i<4;++i)if(w.weights.layer[i].in!=2560 || w.weights.layer[i].out!=outputs[i])return hipSuccess;
+    if(io.x_stride<2560 || (io.x_stride&1) || io.qkv_stride<10240 || io.z_stride<6144 || io.gate_stride!=48)
+        return hipSuccess;
+    using gdn_attention_contract::Span;
+    using gdn_attention_contract::span;
+    Span reads[13]{}; Span writes[5]{};
+    int r=0;
+    reads[r++]=span(io.x,(size_t(rows-1)*io.x_stride+2560)*4,8);
+    for(const auto& p:w.weights.layer) {
+        reads[r++]=span(p.a,size_t(16)*2560*4,4);
+        reads[r++]=span(p.b,size_t(16)*p.out*4,4);
+    }
+    reads[r++]=span(io.base_alpha,2560u*48*2,4);
+    reads[r++]=span(io.base_beta,2560u*48*2,4);
+    reads[r++]=span(io.dt,48*4,4); reads[r++]=span(io.a,48*4,4);
+    writes[0]=span(w.low,size_t(4)*rows*16*4,4);
+    writes[1]=span(io.qkv,(size_t(rows-1)*io.qkv_stride+10240)*4,4);
+    writes[2]=span(io.z,(size_t(rows-1)*io.z_stride+6144)*4,4);
+    writes[3]=span(io.alpha,size_t(rows)*48*4,4);
+    writes[4]=span(io.beta,size_t(rows)*48*4,4);
+    if(!gdn_attention_contract::separate(reads,13,writes,5))return hipErrorInvalidValue;
+    const auto e=lk::gdn_attention_project4(w,stream);
+    if(e!=hipSuccess)return e;
+    used=true; return hipSuccess;
+}
+
+hipError_t LoopRows::prepare_gdn_attention(const LoopStep& step, const lk::GdnAttentionIO& io,
+                                          int rows, hipStream_t stream, GdnAttention& out) {
+    out={};
+    GdnAttentionVisit v{};
+    constexpr int lo[]{0,10,23,36},hi[]{0,23,36,48};
+    v.step=step;v.owner_lo=lo[gdn_owner_kind_];v.owner_hi=hi[gdn_owner_kind_];
+    v.capacity=rows_;v.tile=tile_;v.device=dev_;
+    v.decode_project4=decode_project4_;v.owned_decode=w_ && base_ && scratch_.low && !blas_;
+    v.owner_stream=stream_;v.work.io=io;v.work.low=scratch_.low;v.work.rows=rows;
+    constexpr LoopTarget targets[]{LoopTarget::GdnQkv,LoopTarget::GdnA,LoopTarget::GdnB,LoopTarget::GdnZ};
+    if(w_)for(int i=0;i<4;++i)if(const auto* p=w_->lora(step,targets[i]))v.work.weights.layer[i]=*p;
+    bool used=false;const auto e=prepare_gdn_attention_visit(v,stream,used);
+    if(e==hipSuccess && used){out.owner=this;out.work=v.work;}
+    return e;
+}
+
+hipError_t LoopRows::gdn_attention_qkv(const GdnAttention& v) {
+    if(v.owner!=this || v.work.low!=scratch_.low) return hipErrorInvalidValue;
+    return lk::gdn_attention_add_qkv(v.work,stream_);
+}
+hipError_t LoopRows::gdn_attention_ab(const GdnAttention& v) {
+    if(v.owner!=this || v.work.low!=scratch_.low) return hipErrorInvalidValue;
+    return lk::gdn_attention_gates(v.work,stream_);
+}
+hipError_t LoopRows::gdn_attention_z(const GdnAttention& v) {
+    if(v.owner!=this || v.work.low!=scratch_.low) return hipErrorInvalidValue;
+    return lk::gdn_attention_add_z(v.work,stream_);
 }
 
 hipError_t LoopRows::add_f16(const LoopStep& step, LoopTarget target, const uint16_t* x, int xs, float* y, int ys, int rows) {

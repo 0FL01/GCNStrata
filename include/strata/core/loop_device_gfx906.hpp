@@ -9,6 +9,16 @@ namespace strata::core {
 
 struct SessionState;
 
+// Immutable per-visit arguments. Runtime LoopRows and the component share this exact dispatcher.
+struct GdnAttentionVisit {
+    LoopStep step{};
+    int owner_lo=0, owner_hi=0, capacity=0, tile=0, device=-1;
+    bool decode_project4=false, owned_decode=false;
+    hipStream_t owner_stream=nullptr;
+    kernels::loop_gfx906::GdnAttentionWork work{};
+};
+hipError_t prepare_gdn_attention_visit(const GdnAttentionVisit&, hipStream_t, bool& used);
+
 /// Same-device undo for a small speculative verification window. Positional KV
 /// at/after the window is unreachable after rewind and is overwritten on replay.
 /// Ordinary conversation snapshots, and immutable earlier cells, are not touched.
@@ -87,12 +97,24 @@ class LoopRows {
     hipError_t before(const LoopStep&, float* residual, int rows, int anchor_slot = 0, bool stacked = false);
     hipError_t after(const LoopStep&, const float* residual, int rows);
     hipError_t add(const LoopStep&, LoopTarget, const float*, int, float*, int, int rows);
+    // Call-scoped descriptor only. No cached device-valid flag, allocator, or mutable global setter.
+    struct GdnAttention {
+        const LoopRows* owner = nullptr;
+        kernels::loop_gfx906::GdnAttentionWork work{};
+        explicit operator bool() const { return owner != nullptr; }
+    };
+    hipError_t prepare_gdn_attention(const LoopStep&, const kernels::loop_gfx906::GdnAttentionIO&,
+                                    int rows, hipStream_t, GdnAttention&);
+    hipError_t gdn_attention_qkv(const GdnAttention&);
+    hipError_t gdn_attention_ab(const GdnAttention&);
+    hipError_t gdn_attention_z(const GdnAttention&);
     hipError_t add_f16(const LoopStep&, LoopTarget, const uint16_t*, int, float*, int, int rows);
 
   private:
     const LoopDeviceWeights* w_ = nullptr;
     int rows_ = 0, tile_ = 0, dev_ = -1, anchor_slots_ = 0;
     bool decode_project4_ = false;
+    uint8_t gdn_owner_kind_ = 0; // canonical owner tag; no device storage
     hipStream_t stream_ = nullptr;
     hipblasHandle_t blas_ = nullptr;
     float *base_ = nullptr, *anchor_ = nullptr, *prev_ = nullptr;

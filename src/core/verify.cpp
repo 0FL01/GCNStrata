@@ -1461,6 +1461,27 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (cudaEventRecord(mjoin_, side_) != cudaSuccess) { err = "verify: the GDN gates' branch could not join"; return false; }
                 }
                 if (!q8_attn) quant_in(xm, (int) N);
+#if defined(STRATA_HIP_GFX906)
+                LoopRows::GdnAttention adapted_gdn;
+                // Native single-group W1/W2 only. Prefill, split/batched windows, profiled/side-stream
+                // routes and all other tensor/layout contracts retain the original target-specific calls.
+                const bool adapted_shape = loop && loop->lora && loop_rows_ && G == 1 && tb == 0 && n == T &&
+                    (n == 1 || n == 2) && always_publish_ && !batch_rec_ && !prof_on_ && !trace_m_ &&
+                    !br && !sidem && !side_proj && N == 2560 && C == 10240 && ZV == 6144 && HV == 48 && HK == 16 &&
+                    wqkv->native_type == 14 && wg->native_type == 14 && wout->native_type == 8 &&
+                    wa->kind == WeightKind::Bf16InF32 && wb->kind == WeightKind::Bf16InF32 &&
+                    wa->ne0 == N && wa->ne1 == HV && wb->ne0 == N && wb->ne1 == HV &&
+                    wa->bytes == 245760 && wb->bytes == 245760 && wa->data && wb->data &&
+                    wdt->kind == WeightKind::F32 && wsa->kind == WeightKind::F32 &&
+                    wdt->bytes == 192 && wsa->bytes == 192 && wdt->data && wsa->data;
+                if (adapted_shape) {
+                    loop_gfx906::GdnAttentionIO io{xm, int(N), qkv, z, gate, beta, int(C), int(ZV), int(HV),
+                        static_cast<const uint16_t*>(wa->data), static_cast<const uint16_t*>(wb->data),
+                        static_cast<const float*>(wdt->data), static_cast<const float*>(wsa->data)};
+                    if (!loop_ok(loop_rows_->prepare_gdn_attention(*loop,io,n,cs,adapted_gdn),"GDN attention prepare"))
+                        return false;
+                }
+#endif
                 if (side_proj) {   // the gate projection (compute-bound for i-quants) beside qkv and the conv
                     // the branch reads F4's interleaved copy too (written on cs before the fork; bitwise native_mmvq's
                     // output), and qkv is recorded before the branch's launch, so its grid is dispatched first and the
@@ -1491,7 +1512,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
                 if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
 #if defined(STRATA_HIP_GFX906)
-                if (!lora(LoopTarget::GdnQkv,xm,N,qkv+tb*C,C)) return false;
+                if (adapted_gdn) {
+                    if (!loop_ok(loop_rows_->gdn_attention_qkv(adapted_gdn),"GDN prepared QKV B")) return false;
+                } else if (!lora(LoopTarget::GdnQkv,xm,N,qkv+tb*C,C)) return false;
 #endif
                 stamp(l, 2, grp);
                 if (batch_rec_) {   // contiguous rows may be proposals for the same slot
@@ -1521,7 +1544,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     join(1);
                 } else {
 #if defined(STRATA_HIP_GFX906)
-                if (loop && loop->lora) {
+                if (adapted_gdn) {
+                    if (!loop_ok(loop_rows_->gdn_attention_ab(adapted_gdn),"GDN exact AB consumer")) return false;
+                } else if (loop && loop->lora) {
                     float* ga=gate+tb*HV;
                     float* be=beta+tb*HV;
                     bf16_gemv_fp32_mmvf_multi(xm,N,(const uint16_t*)wa->data,ga,HV,N,HV,n,cs);
@@ -1542,7 +1567,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return false;
                 }
 #if defined(STRATA_HIP_GFX906)
-                if (!lora(LoopTarget::GdnZ,xm,N,z,ZV)) return false;
+                if (adapted_gdn) {
+                    if (!loop_ok(loop_rows_->gdn_attention_z(adapted_gdn),"GDN prepared Z B")) return false;
+                } else if (!lora(LoopTarget::GdnZ,xm,N,z,ZV)) return false;
 #endif
                 if (sidem && cudaStreamWaitEvent(cs, mjoin_, 0) != cudaSuccess) {
                     err = "verify: the GDN gates' branch could not join";

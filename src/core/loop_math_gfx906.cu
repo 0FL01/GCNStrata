@@ -2,6 +2,7 @@
 
 #include <hip/hip_fp16.h>
 #include <hip/hip_runtime.h>
+#include "strata/kernels/bf16_bits.hpp"
 
 namespace strata::kernels::loop_gfx906 {
 namespace {
@@ -122,6 +123,44 @@ __global__ void project(const float* x, int x_stride, const float* x1, const flo
     if (lane == 0) low[rid] = s;
 }
 
+template <bool TwoInputs, bool Ahead>
+__global__ void project_gdn_a4(const float* x, int x_stride, const float* x1, LoraGdnA4 weights,
+                        float* all_low, int in, int rank, int rows) {
+    const float* a = weights.layer[blockIdx.y].a;
+    float* low = all_low + size_t(blockIdx.y)*rows*rank;
+    const int rid = blockIdx.x*(kThreads/kWave) + threadIdx.x/kWave;
+    if (rid >= rows*rank) return;
+    const int tok = rid/rank;
+    const int lane = threadIdx.x % kWave;
+    const float* xv = x + size_t(tok)*x_stride;
+    const float* av = a + size_t(rid%rank)*in*(TwoInputs ? 2 : 1);
+    float s0 = 0.0f, s1 = 0.0f;
+    int j = lane;
+    if constexpr (Ahead) {
+        // Keep four independent memory reads in flight without changing the order of the FMA chain.
+        for (; j+3*kWave < in; j+=4*kWave) {
+            float xx[4], aa[4], xx1[4], aa1[4];
+            #pragma unroll
+            for (int u=0; u<4; ++u) {
+                const int i=j+u*kWave;
+                xx[u]=xv[i]; aa[u]=av[i];
+                if constexpr (TwoInputs) { xx1[u]=x1[size_t(tok)*in+i]; aa1[u]=av[in+i]; }
+            }
+            #pragma unroll
+            for (int u=0; u<4; ++u) {
+                s0=fmaf(xx[u],aa[u],s0);
+                if constexpr (TwoInputs) s1=fmaf(xx1[u],aa1[u],s1);
+            }
+        }
+    }
+    for (; j < in; j += kWave) {
+        s0 = fmaf(xv[j], av[j], s0);
+        if constexpr (TwoInputs) s1 = fmaf(x1[size_t(tok)*in+j], av[in+j], s1);
+    }
+    const float s = wave_sum(s0) + (TwoInputs ? wave_sum(s1) : 0.0f);
+    if (lane == 0) low[rid] = s;
+}
+
 enum class Epilogue { Entry, Mixer, Lora };
 
 template <Epilogue Op, int Rank, bool Batched>
@@ -144,6 +183,89 @@ __global__ void finish(const float* x, const float* ns, const float* rms, const 
         y[i] = (x[i] + kappa[col]*x[i]) + gamma[col]*delta;
     } else {
         y[size_t(tok)*stride+col] += delta;
+    }
+}
+
+// The FP32-activation MMVF implementation below is adapted from llama.cpp
+// 3cf03257f219afbe7334045ff7c6a06ac68c627d, ggml/src/ggml-cuda/{mmvf.cu,common.cuh}.
+// Scope: ordinary contiguous BF16 matrix, one FP32 activation vector, no fusion/ids/channels.
+//
+// MIT License
+// Copyright (c) 2023-2026 The ggml authors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+// Same BF16 pair order and two XOR32 reductions as native_bf16's MMVF<256>.
+// The 16 FMA delta chain is finish<Lora,16,false>, followed by a separately rounded add.
+// Alpha/beta postops match gate_pair; no base/adapter dot reassociation.
+__device__ __forceinline__ float attention_xor32(float value) {
+    #pragma unroll
+    for(int offset=16;offset>0;offset>>=1) value+=__shfl_xor(value,offset,32);
+    return value;
+}
+template<int NT>
+__global__ void attention_ab_exact(GdnAttentionWork w) {
+    const int t=threadIdx.x, kind=blockIdx.x/48, col=blockIdx.x%48;
+    const uint16_t* raw=kind ? w.io.base_beta : w.io.base_alpha;
+    const uint32_t* weights2=reinterpret_cast<const uint32_t*>(raw+size_t(col)*2560);
+    __shared__ float partials[NT][32];
+    if(t<32) {
+        #pragma unroll
+        for(int k=0;k<NT;++k) partials[k][t]=0.0f;
+    }
+    __syncthreads();
+    float acc[NT];
+    #pragma unroll
+    for(int k=0;k<NT;++k) acc[k]=0.0f;
+    for(int pair=t;pair<2560/2;pair+=256) {
+        const uint32_t word=__ldg(weights2+pair);
+        const float w0=f32_from_bf16(uint16_t(word)),w1=f32_from_bf16(uint16_t(word>>16));
+        #pragma unroll
+        for(int k=0;k<NT;++k) {
+            const float2 input=__ldg(reinterpret_cast<const float2*>(w.io.x+size_t(k)*w.io.x_stride)+pair);
+            acc[k]=__fmaf_rn(w0,input.x,acc[k]);
+            acc[k]=__fmaf_rn(w1,input.y,acc[k]);
+        }
+    }
+    #pragma unroll
+    for(int k=0;k<NT;++k) acc[k]=attention_xor32(acc[k]);
+    if((t&31)==0) {
+        #pragma unroll
+        for(int k=0;k<NT;++k) partials[k][t/32]=acc[k];
+    }
+    __syncthreads();
+    if(t<32) {
+        #pragma unroll
+        for(int k=0;k<NT;++k) acc[k]=attention_xor32(partials[k][t]);
+    }
+    if(t==0) {
+        const float* low=w.low+size_t(kind+1)*NT*16;
+        const float* b=w.weights.layer[kind+1].b;
+        #pragma unroll
+        for(int k=0;k<NT;++k) {
+            float delta=0.0f;
+            for(int j=0;j<16;++j) delta=fmaf(low[k*16+j],b[j*48+col],delta);
+            const float corrected=acc[k]+delta;
+            if(kind==0) {
+                const float x=corrected+w.io.dt[col];
+                w.io.alpha[k*48+col]=(x>20.0f ? x : log1pf(expf(x)))*w.io.a[col];
+            } else w.io.beta[k*48+col]=1.0f/(1.0f+expf(-corrected));
+        }
     }
 }
 
@@ -277,6 +399,39 @@ hipError_t lora_add(const Lora& w, const float* x, int x_stride, float* y, int y
         finish<Epilogue::Lora,r,false><<<grid(rows*w.out),kThreads,0,stream>>>(
             nullptr,nullptr,nullptr,nullptr,nullptr,low,w.b,y,w.out,y_stride,rows);
     }
+    return hipPeekAtLastError();
+}
+
+hipError_t gdn_attention_project4(const GdnAttentionWork& w, hipStream_t s) {
+    if((w.rows!=1 && w.rows!=2) || !s || !w.low || !w.io.x || w.io.x_stride<2560) return hipErrorInvalidValue;
+    constexpr int outs[]{10240,48,48,6144};
+    for(int i=0;i<4;++i) if(!w.weights.layer[i].a || !w.weights.layer[i].b ||
+        w.weights.layer[i].in!=2560 || w.weights.layer[i].out!=outs[i]) return hipErrorInvalidValue;
+    project_gdn_a4<false,true><<<dim3(grid(w.rows*16,kThreads/kWave),4),kThreads,0,s>>>(
+        w.io.x,w.io.x_stride,nullptr,w.weights,w.low,2560,16,w.rows);
+    return hipPeekAtLastError();
+}
+hipError_t gdn_attention_add_qkv(const GdnAttentionWork& w, hipStream_t s) {
+    if((w.rows!=1 && w.rows!=2) || !s || !w.low || !w.io.qkv || w.io.qkv_stride<10240 ||
+       !w.weights.layer[0].b || w.weights.layer[0].out!=10240) return hipErrorInvalidValue;
+    finish<Epilogue::Lora,16,false><<<grid(w.rows*10240),kThreads,0,s>>>(nullptr,nullptr,nullptr,nullptr,nullptr,
+        w.low,w.weights.layer[0].b,w.io.qkv,10240,w.io.qkv_stride,w.rows);
+    return hipPeekAtLastError();
+}
+hipError_t gdn_attention_add_z(const GdnAttentionWork& w, hipStream_t s) {
+    if((w.rows!=1 && w.rows!=2) || !s || !w.low || !w.io.z || w.io.z_stride<6144 ||
+       !w.weights.layer[3].b || w.weights.layer[3].out!=6144) return hipErrorInvalidValue;
+    finish<Epilogue::Lora,16,false><<<grid(w.rows*6144),kThreads,0,s>>>(nullptr,nullptr,nullptr,nullptr,nullptr,
+        w.low+size_t(3)*w.rows*16,w.weights.layer[3].b,w.io.z,6144,w.io.z_stride,w.rows);
+    return hipPeekAtLastError();
+}
+hipError_t gdn_attention_gates(const GdnAttentionWork& w, hipStream_t s) {
+    if((w.rows!=1 && w.rows!=2) || !s || !w.low || !w.io.x || w.io.x_stride<2560 ||
+       (w.io.x_stride&1) || !w.io.base_alpha || !w.io.base_beta || !w.io.alpha || !w.io.beta ||
+       !w.io.dt || !w.io.a || w.io.gate_stride!=48 || !w.weights.layer[1].b || !w.weights.layer[2].b)
+        return hipErrorInvalidValue;
+    if(w.rows==1) attention_ab_exact<1><<<96,kThreads,0,s>>>(w);
+    else attention_ab_exact<2><<<96,kThreads,0,s>>>(w);
     return hipPeekAtLastError();
 }
 

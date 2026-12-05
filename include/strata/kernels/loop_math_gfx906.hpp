@@ -31,6 +31,24 @@ struct Lora {
     int in, out;
 };
 
+// Four independent rank-16 projections; exact canonical Ahead4 math, grid.y selects target.
+// Order: QKV, alpha, beta, Z. No weight merge, allocation or stream ownership.
+struct LoraGdnA4 { Lora layer[4]{}; };
+struct GdnAttentionIO {
+    const float* x = nullptr;
+    int x_stride = 0;
+    float *qkv = nullptr, *z = nullptr, *alpha = nullptr, *beta = nullptr;
+    int qkv_stride = 0, z_stride = 0, gate_stride = 0;
+    const uint16_t *base_alpha = nullptr, *base_beta = nullptr;
+    const float *dt = nullptr, *a = nullptr;
+};
+struct GdnAttentionWork { LoraGdnA4 weights{}; GdnAttentionIO io{}; float* low = nullptr; int rows = 0; };
+// Enqueue-only stages. LoopRows owns/validates the whole descriptor and scratch lifetime.
+hipError_t gdn_attention_project4(const GdnAttentionWork&, hipStream_t);
+hipError_t gdn_attention_add_qkv(const GdnAttentionWork&, hipStream_t);
+hipError_t gdn_attention_add_z(const GdnAttentionWork&, hipStream_t);
+hipError_t gdn_attention_gates(const GdnAttentionWork&, hipStream_t);
+
 /// Scratch is supplied by the owning visit/stream. None of the launchers allocate or synchronize.
 /// Sizes are in floats: wide0, wide1 = rows*kWidth each, low = rows*kWorkspaceRank,
 /// rms = rows*kHC. For LoRA only low (rows*kLoraRank) is needed.
