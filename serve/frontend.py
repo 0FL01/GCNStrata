@@ -1397,13 +1397,18 @@ class OutputParser:
         return bool(self.fence) or (self.ticks + self.line.count("`")) % 2 == 1
 
     def _quoted_think_end(self, i: int) -> bool | None:
-        """#537: the `</think>` at self.buf[i] is the model quoting the tag while it thinks, not the end of the
-        thinking: written right after a quote or backtick and followed by anything but a line break, as in `</think>`
-        or "</think>...".  The end of the thinking is followed by a line break.  None while the character after the
-        tag has not arrived."""
+        """#537: a quoted `</think>` is reasoning text when it follows a quote/backtick or is inside code, and
+        its next character is not a line break.  Inspect the text before the tag too: it may open or close a fence
+        in this same feed.  Keep the existing line-break rule for a real reasoning end, even with unclosed code.
+        None while the character after the tag has not arrived."""
         before = self.buf[i - 1] if i else self.line[-1:]
         if before not in ('"', "'", "`"):
-            return False
+            snap = (self.fence, self.line, self.ticks)
+            self._track(self.buf[:i])
+            in_code = self._in_code()
+            self.fence, self.line, self.ticks = snap
+            if not in_code:
+                return False
         after = self.buf[i + len(THINK_END):]
         if not after:
             return None
