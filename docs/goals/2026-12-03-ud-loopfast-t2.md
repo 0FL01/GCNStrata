@@ -8,7 +8,7 @@
 
 **Фактические измерения:** начальный stock I15/serial control cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83PP; C04cap51237.22TG/C01cap25640.13TG. Role views в matched serial ABBA дали56.31/56.44TG; текущий defaultPW2 clean C04cap51285.075TG, append97cap12882.062TG. LongPP остаётся около1194tok/s: role views не дали PP gain. Same-policy defaultPW2 heldout tests-pass344.061582→263.500614s(−23.414694%), identical10119tokens/19turns/23tools/finalfiles. Это одна fresh pair, не CI. Текущая original3-task routing suite2/3; runconfig достиг turn_limit12. Inherited stock logit-bias semantic defects сохранены. Нет заявления об all-task correctness или превосходстве AgentOps над I15T2.
 
-**Квалификация и следующий опыт:** actual defaultPW2 roleOFF/ON46requests/176owner-state observations,135forced rollback witnesses/arm, STOP decode+PP/reset/live remount/boundaries/64K/256K PASS; пять raw physical differences сохранены с exact committed/canonical completion. Canonical published5244-file tree и все9static archives проверены; ELF byte-identical isolated qualifiedv4. Первый builder observer ошибочно ожидал4архива вместо9, exit1 сохранён; versionedv2 exact9inventory PASS. Следующие GPU пакеты используют versioned recovery на выбранный T1. Ближайшие опыты: clean HCshort OFF/ON/ON/OFF и old/new T1expertprofile ABBA, затем KNOWN_PP4 и sustained medium/long256/512decode. Новые HC/placement/pipe/memory policy ещё не включены в production.
+**Квалификация и следующий опыт:** actual defaultPW2 roleOFF/ON46requests/176owner-state observations,135forced rollback witnesses/arm, STOP decode+PP/reset/live remount/boundaries/64K/256K PASS; пять raw physical differences сохранены с exact committed/canonical completion. Canonical published5244-file tree и все9static archives проверены; ELF byte-identical isolated qualifiedv4. Первый builder observer ошибочно ожидал4архива вместо9, exit1 сохранён; versionedv2 exact9inventory PASS. Следующие GPU пакеты используют versioned recovery на выбранный T1. HCshort cleanABBA завершён:56core-exact запросов; shortPP C04−3.31%/C01−3.96%, без longPP/decode gain. OriginalstrictFAIL20cachecounterdiffs сохранён; preregisteredroot replay и independentreview согласны. Old/new T1profileABBA56requests/job0lease0: C04TG85.37→88.76, C0184.33→86.56, но shortPP хуже и coding trajectories различаются; AgentOps pending. Обе recovery вернули actual T1R1. KNOWN_PP4v2 остановлен на OFFfixture: expectedread97, actualparked6839/read5; ON не запускался, originalFAIL сохранён, T1 восстановлен. HC matchedPW2 statev2 запущен (B0v4/C0v5OFF/N1v5ON,23requests/arm); далее frozenAgentOps, placement E2E, KNOWNv3 с отдельными fresh suites и sustained medium/long256/512decode. Новые HC/placement/pipe/memory policy ещё не включены в production.
 
 **Explicit rollback:** I15 T2 `ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a`, ELF `de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a`, сохранённый compose `/home/radneon/strata/compose.yaml.before-stock-t1-9b506394-deploy-stock-t1-9b506394-v1` (SHA28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0). Старые I15 experiment leases после этой выкладки не запускать; автоматическое recovery новых экспериментов должно возвращать T1 R1. User prompt и начальные незакоммиченные goal/diff сохранены; исторический журнал ниже не является текущим selected state.
 
@@ -5775,3 +5775,65 @@ new T1 routing placement, known-row pipeline, real sustained medium/long context
 then the next measured critical-path hypothesis. First deployment does not close
 the goal and does not claim that 2000PP/100TG or T2 AgentOps quality was reached.
 All operational receipts and reproducer sources: A/t1-pw2-release-preparation-v1.
+
+
+## T1 R1 — HC short и новый expert profile: завершённые native screens
+
+Production остаётся9b506394/ELF404b3d41; экспериментальные flags/profile не включены.
+Полный проверяемый checkpoint: bench/results/2026-12-05-gfx906-ud-stock-t1/rd-after-r1/README.md.
+
+HCsame-v5OFF/ON/ON/OFF:56requests, всеinputs/outputIDs/text/MTP/reuse/PPpartitions exact.
+Original strict harnessFAIL(job1/lease1):20cache_hits/lookups differences, включаяOFF/OFF,
+сохранён дословно. Preregistered rootcb6b509e и independent41dad6c3 подтверждаютcore
+equality без universalhidden-state claim. Actual4owners/T96,140,184,240,404,511;
+768direct/864fallback perONarm,12drained preparations, HCrequested scratch0.
+C04shortPP1964.10→1899.05ms(−3.31%); C011705.50→1637.90ms(−3.96%);
+append972224.60→2161.60ms; append4053930.90→3889.75ms. Две пары, неCI.
+C04TGtime+7.9/+23.2ms, C01−48.1/+15.9ms: decodegainнет.
+Cold16K19978.10→19980.25ms: longPPgainнет.
+Archive8dbf2138b374923b4378f106eb9641b7aec1e29f67ea5371fb8a85caf6034070,
+1018492B/166files. Следующийgate currentPW2 state/forcedrollback/STOP/reset/remount64/256K,
+затем frozenAgentOps. Stockcheckpointcuts могут отличаться отckpt0cleanmatrix:
+observer нужно выводить изactualcuts, не переписывать input ради ожидаемогоT.
+
+Layer-preserving profileold/new/new/old:56requests/job0lease0, everywithin-profile
+repeat exact, actualcmdline/profilehash/ELF/15944slots verified.2231resident replacements,
+полныйlayerorder/requestedgeometry неизменны. Profile1f7aa094 вместо7f2f9d76, allHC0.
+C04cap512TG85.37→88.76, PP1963.60→2083.15ms, wall7961.73→7852.50ms.
+C01cap256TG84.33→86.56, PP1753.35→1833.70ms, wall4789.41→4791.86ms.
+Append32PP2277.40→1988.00ms; append972255.70→2134.95ms; cold16K19979.25→19975.00ms.
+CodingIDs отличаются впервые338/193; это numericalplacementpolicy, неexactkernelopt.
+Нужны реальные frozenAgentOps/heldouts/tests-pass/tokenwork перед selection.
+Archive002e543bde1b8ec8d1e8fe5cd4bcff6d249033f8562d5046af5781998ba7ef41,
+1325455B/185files; root465700de. Нового longPP ceiling этими опытами не достигли.
+
+Оба завершённыхlease восстановили selectedT1R1 actual404b с exactcompose/config/args/env,
+authenticatedidle/401. I15explicitrollback сохранён, автоматически не выбирался.
+KNOWN_PP4v1 заблокирован доGPU: safe tar data_filter нормализует NC0664→0644,
+а новый frozenobserver ошибочно сравнивал modes дословно. Version2 сохраняет
+path/symlink/hash guards и canonicalsource modegate, меняет толькоschema/envelopecheck;
+driver/wire/checks/inputs/lease bytes exact. KNOWNv2 inputf91aaf0e, rootreviewac9fabbd;
+hardwarev2 затем остановился на первомOFFcontrol из-за fixtureoracle; описание ниже. Трудоёмкость дальнейшихP1/P2/P3 гипотез не закрывает цель.
+
+
+### T1 R1 — сохранённый KNOWN control FAIL и HC statev2
+
+KNOWNv2run022159: native8DONE, observer7rows, candidateONнебылзапущен.
+Последнийrequest былнеread97: normalconversationcache выбрал6839checkpoint вместо
+current6747live. Actualread5/chunk0/streamed0; sourcegenerate14612–14635 выбирает
+более глубокий совместимыйparkedstate. Runtimeнеисправляемрадиbenchmark.
+Следующаяfixtureизолируетpositiveappend32 иnegativeappend97 вfreshprocesses,
+с темижеactualAgentOpsIDs/бюджетами/cachepolicy. Originaljob1/lease1 иfullraw
+8f1e6e0225dee78027680b43c1ba8ca6dcb62840f18fd9ef8c305a8a69a235b4/1317300B113files
+сохранены; root919b8212. SelectedT1R1 restoredactual404b/authidle/401.
+
+HCstatev1blockedbeforeGPU: checkpointedC04 фактически234+6, append405398+6,
+а неckpt0sizes240/404. Независимыйreviewf8b49039 иrootactualsource/raw
+подтвердилиshortT184/234/240/398; guardsпринимаютunpaddedT1..512.
+HCstatev2сохраняет23requests/arm/semanticgoldens/budgets/statecompare,
+исправляеттолькоobserver/metadata иimportтогожеff86tokenizer изfrozenpacket.
+COMMITTEDdead остаётсяexact. Input5f05159196d88de02c7ee35fe0d2ec35c5f59c0544b6fd58c0f62d27059c0392,
+906298B64payloads, manifesta82c4b9a47f6fe765bf31a046913bf1bf51f7e2c6121738ad998889503f95fe9.
+Root62a7537a иindependent7f7de8a5 source/hostPASS; hardwarelaunchedPID2016878.
+Триfresharmsselectedv4B0/v5C0OFF/v5N1ON, всеroleON/defaultCPU/PW2,
+forcednonterminalrollback/STOPdrainreset/liveprefix/remount64/256K. Результатpending.

@@ -150,3 +150,8 @@ See `PW2_BASELINE.md` and `PW2_BASELINE_CHECKPOINT.json` for the later v4/PW2 sc
 ## Actual first T1 deployment
 
 See [PRODUCTION_R1.md](PRODUCTION_R1.md) and [PRODUCTION_R1_CHECKPOINT.json](PRODUCTION_R1_CHECKPOINT.json) for qualified9b506394/ELF404b3d41, actual HTTP/identity receipts, explicit I15 rollback and versioned T1 recovery. Earlier checkpoint statuses are historical. R&D continues.
+
+
+## Completed post-R1 native screens
+
+See [rd-after-r1/README.md](rd-after-r1/README.md) for HC short gains, preserved strict accounting failure, numerical expert-profile tradeoffs and actual selected-T1 recovery. Both remain unpromoted pending their next gates.
