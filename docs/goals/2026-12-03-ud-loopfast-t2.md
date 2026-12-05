@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II, production I12/Slider runtime0f181006/ELFab6460d9. Direct N4 runtime собран: normal31dc2701/statef9e6e8a, allT1..512 GPU gate3162/3162 exact,90graphs. Запущен canonical C0/S1/N1 state gate; затем same-ELF TTFT ABBA и реальные AgentOps. Component pair gain13–21% не считается model gain. Peer-backed original UD component собран CPU-only; GPU и allocator integration pending. Full residency lab-only, parser fix separately pending.
+**Активная работа:** Этап II. Exact direct HC N4: all512 component, actual48-request state/shadow и ordinary40-request ABBA PASS; append32 TTFT−4.10%, remount−3.42%, cold171−2.22%,6Kunchanged. AgentOps/256K на normal31dc pending; production I12 ab6460. Отдельный peer-backed original-expert component собран и запускается через I12 lease для оценки цены GPU1 reads из GPU0 HBM; capacity pooling/normal admission ещё не доказаны. Slider T2/CD0/UDHC194/MTP/context preserved.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3980,3 +3980,14 @@ actual loaded/idle receipt текстовый, JSON search был ошибкой
 Host13positive19negative плюс actual restore1positive3negative; это не GPU
 или capacity-pooling qualification. GPU1 compute, weights GPU1 versus GPU0
 — отдельный bounded discriminator, ещё не выполнен.
+
+
+## Direct N4 — actual state and ordinary latency qualification
+
+State hc-n4-direct-short-i12-state-v1/run040835 completed job0/lease0, actual I12 healthy/auth restore. Root replay156files:48requests,15noncancel output/protocol/MTP signatures and60owner+15tail fingerprints per arm exact qualified I12. S1shadow1035776 words exact; direct_takes C0/S1/N1=0/1408/1408. Archive07866e83411f513202a1812640930a1f36b47eca090146db818c0f74749a4af4.
+
+Normal ABBA run042013 job0/lease0, same31dc ELF, SHORT/Q5 ON both, onlyDIRECT0/1;40requests exactoutputs/MTP/captures. Both candidates below both controls: live32 TTFT1103.989→1058.719ms(−4.101%),remount1277.979→1234.290ms(−3.419%),cold1712741.945→2681.012ms(−2.222%). 6KPP16908.5→16908.1ms essentiallyunchanged. Wrong one-shot C04 remainswrong493tokens; TG10496.05→10467.25ms overlap/no decodegain claim. Rawarchive244414B/108files SHA20b399aa3b85898a307c9c87bbd4cc481d391da79d17a26036dbe2d4ddbaba3d.
+
+AgentOps C0/N1 frozen2e9a4cc7, actualstate/model prerequisite verified and remote staged; original3 checkout→patch→tests-pass tasks/limits/productionPython retained. Long26requests/10oracles/27boundary snapshots prepared, direct currentI12 long reference; actualAgentOps prerequisite pending. No production promotion until these actual gates. Reproduction: same experiment names in NC artifacts and MI50 R, root verify_hc_n4_direct_short_i12_* scripts, frozen manifests/last-run/raw archives.
+
+Peer-weight component v2 originalkernelbf34/ELFc2ba0105 builtCPUonly, both originalL12/L24 fixtures independentlySHAverified. Outer e42a521b staged after completedABBA, no engine patch/capacityclaim. Hypothesis is storage pooling (GPU1compute/GPU0weights), distinct from rejected computehelper. A future stable mixed physical backing VA requires independent publicHIP VMM proof and localPP-loan tail; order1prefix not automaticallycold. Source/runtime remainunchanged until discriminator.
