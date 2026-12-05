@@ -4,7 +4,7 @@
 
 **Текущий этап: II. Прод I12 — runtime0f181006b24c5aa468c2d4b3bb92f2b1a8ceb112, actualELFab6460d9, immutablePython9a591aa2/f68254d4. I1–I12 последовательно квалифицированы и выложены. I12 exact HC N4 short: liveappend32TTFT1143.547→1101.074ms(−3.714%), remount1322.217→1276.457(−3.461%) в ABBA. ActualAgentOps3/3 на обеихarms, одинаковыеtrajectories/source/usage/cache/MTP;337.544436→337.297034s доtests-pass — практическиunchanged (−0.0733%,однапара). Новыйdecodegain не заявлен. Fresh26requests/10oracles до256K exactI11.**
 
-**Активная работа:** Этап II. I12/Slider остаётся production baseline. HyperLoop screen завершён: все 12/12 реальных задач прошли, но synth +11.85%, rlvr2 +17.15%, s1b2k +13.20% по сумме tests-pass относительно свежего Slider 337.805904s. Root raw replay PASS; Slider exact прежнему I12 по trajectories/source/usage/cache/MTP. Новый checkpoint не выбран, natural/long donor followups припаркованы. После подтверждённого восстановления I12 запущен отдельный medium1024 AgentOps O/T на Slider, PID572838 bootcff06aea, sameELF a4b93bbd, N4/Q5ON. Все leases restore I12 runtime0f181006/ELFab6460d9; medium и joinedHC ещё не продвинуты.
+**Активная работа:** Этап II. Qualified production остаётся I12/Slider runtime0f181006/ELFab6460d9. HyperLoop screen завершён без E2E победителя. Medium1024 прошёл только2/3 реальных задач против3/3 у контроля, не promoted; actual I12 restore подтверждён. Следующая дешёвая проверка: exact short HC N4 без LDS/barriers, с теми же split/FMA/post; prototype source-only. Joined down+inject output-on gate подготовлен, scaled-FP16 short-down discriminator тоже source-only. Ни одна из этих гипотез ещё не production speedup.
 
 **Текущий production release:** /home/radneon/strata/releases/gfx906-ud-loopfast-i12-0f181006-20261203. Config928ac2c3, Compose0fa71c73, qualification393585c1. Новыеleases должны восстанавливать I12actualELFab6460d9 и immutablePython9a591/f682; templateA/i12-release-preparation/lease-i12.sh SHA c17fab41519861c19b371e8598079dc99d17cba3148d7bf926076453d251ecdd. Старые I11leases для новыхexperiments непригодны. Контекст393216/workingqualification262144,T2/LoopCD0/MTPW2,15887slots,split10/23/36,reserves1600/2300,originalUDexperts сохранены. ActualELF/healthy/auth401/alias/naturalDONE/token_count69 иN4SHORT1 всех4owners проверены. Перед следующимlease сверятьфактическийстейт.
 
@@ -3776,3 +3776,89 @@ SSH transfer смог скопировать224082B I12 production receipts в �
 environment unavailable причине. Создание нового Drive файла не подтверждено.
 Временная transfer copy удалена после SHA проверки; исходные archives
 на NC/MI50 сохранены. Это не network failure MI50 и не потеря эксперимента.
+
+## Medium1024: AgentOps gate закрыт отрицательно, I12 сохранён
+
+Original v1 PID572838 завершился до GPU lease: frozen bundle не включал
+lease-template.sha256. Actual production I12 оставался healthy/loaded на прежнем
+ELF. Сбой упаковки сохранён отдельным4949B архивом
+44728039e3ab4ce0b3d9ed13c14d632d379f4958e4f7250ae46d5203160d411a.
+V2 добавляет этот pinned файл и проверку local/actual source lease до lease.
+Engine, driver, sampling, limits, inputs и quality oracle не изменены.
+V2 input254257B SHA7b202a27c2a6783394c8333b09ba85f33c1fe91b2a493ba788f5265c527953fa;
+manifest922599cb12e6eadee60391192752d8f439c56d031695e9145cb4579690373115,51files.
+
+Run mtp-serve-run-20261205-025427, PID577413, bootcff06aea.
+Both arms завершены, original job1/lease1 отражают QUALITY_FAIL,
+не инфраструктурный обрыв. Same ELFa4b93bbd, только prompt tile0/1024;
+N4/Q5 ON, original UD/HC194/Slider, production Python и memory admission прежние.
+
+- O:3/3 tests-pass, суммарно337.388452566s.
+  Parser109.814927, tokenizer137.658021, atomic89.915505.
+- T:2/3. Parser110.228095, atomic120.104333; tokenizer tests-pass не достигнут.
+  Tokenizer завершился после4turns/4tools, без вызова run_tests и без правки.
+  Последний ответ finish=stop,3244 completion tokens, не4096-token exhaustion;
+  его content содержит literal tool markup, но executable tool_call отсутствует.
+- Tool argument error counters нулевые у обоих. Это не отменяет failure:
+  текст, похожий на tool call, не является исполнимым вызовом инструмента.
+- Qualified E2E gain не вычисляется. Reverse и full long gate для tile1024
+  не запущены; кандидат оставлен лабораторным.
+
+Контроль точно воспроизвёл прежний qualified I12 на всех трёх задачах:
+trajectory, source hashes, usage и cache/MTP. Это исключает смену baseline
+как объяснение failure кандидата. Root проверил846 archive files, actual ELF,
+native DONE/QUIT, source/config/flags, неизменные81 reference files и отдельный
+golden contract runconfig. Анализатор сначала исправлен под реальный формат:
+final_hashes содержит только allowed_write, а make_checkout добавляет отсутствующие
+golden-only files. После этого independent replay12 прежних задач PASS, новый raw
+разобран без изменения результата model run.
+
+Diagnostic aggregate, включая одинаковый warmup:
+O8999 tokens /155820.2msPP /194500.8msTG /MTP4029/4945.
+T9665 tokens /153025.3msPP /211336.9msTG /MTP4302/5338.
+Нативные TG46.2672 и45.7327t/s описывают разные trajectories.
+У5 medium-eligible requests PP51121.2→47139.9ms, но их histories уже различаются.
+Ни меньший PP aggregate, ни отсутствие parse-argument errors не заменяют tests-pass.
+
+Архив3780209B SHA5bfdd62c6af4627741aab4f802f00cb0f4210a0ab4a9652780ef5167c16f240d.
+Root analysis7f5a7c8b34f5ab8b4bdd49a79c754fb969f03574abbafdbf844ecfcaecb56e43.
+Verifier A/verify_loop_medium_i12_agentops_v2.py.
+SummarySHA b080050c4c23f9d1803c5c2638d90e727d63ee84fd0a60f64f1cd2ea48b93e8e.
+Production restored: healthy/loaded/authenticated, actualELFab6460d9.
+Исходные failed receipts сохранены.
+
+### Следующая проверяемая причина short-prefill cost
+
+Current exact N4 kernel47c65655 использует tile LDS и две block barriers на каждую
+итерацию K. ДляT32 grid всего3CTA, дляT1419CTA, дляT40521CTA. Root подготовил
+short-only direct/vector kernel: CTA64, global16BF16 loads, без LDS/barriers,
+тот же k=16*r+48*step+q, ordered v_fmac и тот же3-part post.
+Новые grid6/27/78CTA не являются измеренным occupancy. Предположение:
+уменьшить synchronization cost и расширить распределение работы, не меняя
+FP32 arithmetic. GPU bitwise/component timing ещё НЕ выполнены.
+
+S/hc-n4-direct-short-i12-component-v1/direct.cu
+SHAf59e93a15dc0dd6cb4e3a89cc9b564af64752342b145ad8525c4d07e8c2931e7.
+Независимый source review не нашёл mapping/arithmetics blocker.
+Сравнение должно идти с actual I12 N4 object7cc1ecb0, а не с прежним медленным
+BF16 BLAS injector. Same partial buffer48*T, original BF16 payload unchanged;
+возможный выигрыш пока не claimed.
+
+Joined numerical gate A/hc-down-inject-short-i12-model-screen-v1 подготовлен
+с f5a ELF, C0/J1, N4/Q5 ON,17 frozen requests/arm, root review/freeze pending.
+S/hc-down-f16-short-i12-component-v1 — отдельный numerical component prototype:
+T32/141/405 down320x10240, original BF16 weights/inputs → guarded scaled FP16,
+FP32 accumulate/output, conversions и guard host synchronization входят в timing.
+Это не global FP16 serving. Direct finite-underflow fallback и pinned fixture
+proof обязательны; точный input round-trip не доказывает одинаковый GEMM output.
+
+Host-only LOOP expert-counter patch также остаётся isolated:
+S/loop-expert-counter-audit-i12-v1, candidate01cfe70c, patchd0d75091.
+Root повторил24 host checks, исходный receipt d16cdf13 не изменился.
+Native build/GPU ещё не выполнены. Старые DONE expert zeros по-прежнему
+UNAVAILABLE; использовать их как0CPUmiss нельзя.
+
+Root дочитал REPORT_RU и остальные приоритетные документы исходного Drive
+архива11601077; historical B3 результаты не переносятся на UD.
+Новая попытка локального runtime снова вернула environment unavailable:
+Drive upload нового архива не подтверждён. NC/MI50 originals сохранены.
