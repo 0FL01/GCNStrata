@@ -1,0 +1,18 @@
+{
+  "arms": [
+    "C0",
+    "N1",
+    "P1"
+  ],
+  "bytes": 1649171,
+  "files": 221,
+  "hardware_started": false,
+  "host_sha256": "be5309bf5a695b587aa44a26f6e821a7529e79e662fd38a4248262d51f10558e",
+  "manifest_sha256": "9dba1c314927f6c2549f4df7477786a1c9dfa32f3781a7ab5b8c7853a71c1014",
+  "name": "t1-hc-profile-feedback-heldout-v1",
+  "root_HC_state_analysis_sha256": "7a5f18462de60d43fc8f621a386ac584d2105d2a15a52af096b36ad213f87e82",
+  "root_review_before_lease": true,
+  "selected_T1_recovery": true,
+  "sha256": "60675ecd1284079c7d3f4941ff49776e5d0739b7260079617c26eb8f3d9afd72",
+  "tar_members": 222
+}

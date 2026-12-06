@@ -9849,6 +9849,16 @@ int main(int argc, char** argv) {
                          ev, v.why.c_str());
         return false;
     };
+    const char* t1_hc_short_env = std::getenv("STRATA_UD_T1_HC_N4_SHORT");
+    const bool t1_hc_short = t1_hc_short_env && std::strcmp(t1_hc_short_env, "1") == 0;
+    if (t1_hc_short_env && std::strcmp(t1_hc_short_env, "0") != 0 && !t1_hc_short) {
+        std::fprintf(stderr, "STRATA_UD_T1_HC_N4_SHORT expects 0 or 1\n"); return 2;
+    }
+#if !defined(STRATA_HIP_GFX906) || !defined(STRATA_HC_BF16_N4_BUILT)
+    if (t1_hc_short) {
+        std::fprintf(stderr, "UD T1 short HC N4 requires the gfx906 N4 build\n"); return 2;
+    }
+#endif
 #if defined(STRATA_HIP_GFX906)
     // The ordinary native verifier shares one Drive across all four owners.
     // Reuse the qualified immutable GGUF role views instead of assembling a
@@ -9891,6 +9901,16 @@ int main(int argc, char** argv) {
         drive.d.q4_cpu_view = true;
         std::fprintf(stderr, "STRATA_UD_T1_CPU_ROLE_VIEW enabled=1 source=mmap_native owners=4 max_view_rows=4 "
                              "pw=%d spec=%d mtp_max=%d\n", o.pipeline_windows, o.spec, o.mtp_max_t);
+    }
+    if (t1_hc_short) {
+        const char* short_on = std::getenv("STRATA_HC_BF16_N4_SHORT");
+        // The role-view admission above pins native source, four owners, static
+        // placement and full-target W2. Keep the existing LOOP admission intact.
+        if (!t1_view || !o.no_prefill_borrow || o.prefill_auto || o.prefill_chunk != 4096 ||
+            o.prefill_head_alias || !short_on || std::strcmp(short_on, "1") != 0) {
+            std::fprintf(stderr, "UD T1 short HC N4 needs qualified T1 role views, owned fixed PP4096, "
+                                 "no head alias and STRATA_HC_BF16_N4_SHORT=1\n"); return 2;
+        }
     }
     if (loop_serving) return run_loop_lab(host_res.empty() ? nullptr : host_res.data(),&drive,d_res);
 #endif
@@ -12658,7 +12678,7 @@ int main(int argc, char** argv) {
 #if defined(STRATA_HC_BF16_N4_BUILT)
         // The optional owned workspace comes from remaining slack, after verify/draft/cache
         // initialization. Do not feed it into cache selection or the prefill loan layout.
-        if (!sp.prepare_hc_bf16_n4(err)) {
+        if (!sp.prepare_hc_bf16_n4(err, t1_hc_short)) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }

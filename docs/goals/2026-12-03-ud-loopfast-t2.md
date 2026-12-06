@@ -8,7 +8,11 @@
 
 **Фактические измерения:** начальный stock I15/serial control cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83PP; C04cap51237.22TG/C01cap25640.13TG. Role views в matched serial ABBA дали56.31/56.44TG; текущий defaultPW2 clean C04cap51285.075TG, append97cap12882.062TG. LongPP остаётся около1194tok/s: role views не дали PP gain. Same-policy defaultPW2 heldout tests-pass344.061582→263.500614s(−23.414694%), identical10119tokens/19turns/23tools/finalfiles. Это одна fresh pair, не CI. Текущая original3-task routing suite2/3; runconfig достиг turn_limit12. Inherited stock logit-bias semantic defects сохранены. Нет заявления об all-task correctness или превосходстве AgentOps над I15T2.
 
-**Квалификация и следующий опыт:** actual defaultPW2 roleOFF/ON46requests/176owner-state observations,135forced rollback witnesses/arm, STOP decode+PP/reset/live remount/boundaries/64K/256K PASS; пять raw physical differences сохранены с exact committed/canonical completion. Canonical published5244-file tree и все9static archives проверены; ELF byte-identical isolated qualifiedv4. Первый builder observer ошибочно ожидал4архива вместо9, exit1 сохранён; versionedv2 exact9inventory PASS. Следующие GPU пакеты используют versioned recovery на выбранный T1. HCshort cleanABBA завершён:56core-exact запросов; shortPP C04−3.31%/C01−3.96%, без longPP/decode gain. OriginalstrictFAIL20cachecounterdiffs сохранён; preregisteredroot replay и independentreview согласны. Old/new T1profileABBA56requests/job0lease0: C04TG85.37→88.76, C0184.33→86.56, но shortPP хуже и coding trajectories различаются; AgentOps pending. Обе recovery вернули actual T1R1. KNOWN_PP4v2 остановлен на OFFfixture: expectedread97, actualparked6839/read5; ON не запускался, originalFAIL сохранён, T1 восстановлен. HC matchedPW2 statev2 запущен (B0v4/C0v5OFF/N1v5ON,23requests/arm); далее frozenAgentOps, placement E2E, KNOWNv3 с отдельными fresh suites и sustained medium/long256/512decode. Новые HC/placement/pipe/memory policy ещё не включены в production.
+**Квалификация и следующий опыт:** R1 сохраняет пройденные state/MTP/STOP/drain/reset/remount/256K и authenticated HTTP gates. HC short завершил отдельную квалификацию: serial shadow1,044,096 FP32 words exact; matched default-PW2 state69requests/264owner observations, v4→v5OFF и HC OFF→ON exact. Clean ABBA даёт shortPP C04−3.31%/C01−3.96%, без выигрыша longPP/decode; исходный strict FAIL20async cache-counter differences сохранён. Frozen HTTP HC OFF/ON имеет одинаковые10119tokens/19turns/23tools и full native IDs/MTP/prefix/PP; tests-pass264.633899→261.640317s(−1.1312%, одна пара). Те же semantic probes: logit21/29, SAVE16/16. Root proof7605748f reverified1679raw files. Три HC source files готовы к canonical commit/build; production пока R1/HCoff.
+
+**Отклонённый placement:** новый T1 profile улучшал native TG, но SAVE достиг turn_limit12; full-suite tests-pass отсутствует. Logit28/29 probes улучшил восемь случаев и потерял один reverse-order case. Original combined HTTP job1/lease1 сохранён; отдельный HC exact gate PASS. Новый profile не выбирается, budgets/goldens не менялись. KNOWN_PP4v3 даёт actual append32 PP1534.85→1252.15ms и wall2469.65→2185.66ms в обеих парах при full logical parity; partial-STOP/state/256K/AgentOps ещё pending, production KNOWN0.
+
+**Профиль и текущая очередь:** actual AgentOps15635IDs/cap512: clean644.13PP/69.79TG, MTP216/295,24.79ms/window. Traced decode+12.94%;615unmatched launch APIs только в PP означают partial PP coverage. Перекрывающиеся GEMM/MMQ/QSA/DMA интервалы не складываются в потенциальную экономию. Запущена frozen R1 cold4K–256K×cap256/512 matrix; natural EOS остаётся, short outputs не выдаются за sustained decode. На NC готовится canonical HC release; GPU build/promotion только после завершения и recovery текущего lease. Следом complementary long coding decode и KNOWN state/partial-STOP qualification, затем компонентная гипотеза по фактическому longPP bottleneck.
 
 **Explicit rollback:** I15 T2 `ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a`, ELF `de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a`, сохранённый compose `/home/radneon/strata/compose.yaml.before-stock-t1-9b506394-deploy-stock-t1-9b506394-v1` (SHA28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0). Старые I15 experiment leases после этой выкладки не запускать; автоматическое recovery новых экспериментов должно возвращать T1 R1. User prompt и начальные незакоммиченные goal/diff сохранены; исторический журнал ниже не является текущим selected state.
 
@@ -5837,3 +5841,151 @@ COMMITTEDdead остаётсяexact. Input5f05159196d88de02c7ee35fe0d2ec35c5f59c
 Root62a7537a иindependent7f7de8a5 source/hostPASS; hardwarelaunchedPID2016878.
 Триfresharmsselectedv4B0/v5C0OFF/v5N1ON, всеroleON/defaultCPU/PW2,
 forcednonterminalrollback/STOPdrainreset/liveprefix/remount64/256K. Результатpending.
+
+
+### T1 R1 — HC matched state завершён, KNOWN_PP4 short-path gain, longPP profile
+
+HCstatev2 run023200 job0/lease0:69native requests/264owner-state observations,
+триfresh arms canonicalR1v4, v5HCoff, v5HCon; roleON/defaultCPU2/PW2spec6W2/old15944.
+Все23requests/arm, fullIDs/finish/MTP/prefix/PP и committed four-owner state exact.
+Forcedrollback, STOPdecode+PP/drain/reset, continuation/live remount/boundaries,
+cold64K и256K semantic probes PASS. В этом run rawdifferences0; это не универсальный
+claim равенства stale/physical backing или всех rawMTPcells. Heavy state observers:
+timings не использовать как cleanperformance. ActualHCdirect1152/T184,234,240,398,
+longfallback8544; requestedHCscratch0, shadow0,17drains/owner.
+Archive58b88c6029e46dab4d300daeadade6f1c6564505817cb67ac0b15f26eed1f8a3,
+3546369B/150files; root7a5f18462de60d43fc8f621a386ac584d2105d2a15a52af096b36ad213f87e82.
+Selected T1R1 actual404b restored/authidle/401. HC code integrated byte-exact frozenv5
+patchb4a65054 in generate.cpp/prefill.cpp/prefill.hpp only; no runtimecommit or promotion
+before the frozenHTTP gate. Integration receiptc4b61583.
+
+KNOWNv3 fixed fixture isolation, not production cache semantics:8fresh native engines,
+positive32 and negative97 separated in each OFF/ON/ON/OFF arm.36requests/job0/lease0.
+Same canonical9b/404b, defaultCPU2/PW2spec6W2/roleON/old15944, onlyKNOWNflag changes.
+Full logical input/output/text/finish/MTP/prefix/chunk/PP exact acrossfourarms.
+Physical cache/work counters retained separately as preregistered before timing.
+ActualKNOWN width6 peak2..4, prime[6749,6811), append[6812,6839), stop0/reachedend.
+Positiveappend32 resume6812/read32/chunk0/streamed0; negative97 resume6747/read97,
+bulk92/streamed>0 and noKNOWNdispatch. Production cache policy unchanged.
+Two paired repeats, noCI: append32 PP1534.85→1252.15ms (pairs−17.11%/−19.69%),
+TTFT1565.57→1282.82ms, wall2469.65→2185.66ms (−10.62%/−12.36%).
+68outputIDs and MTP30/37 identical; no sustaineddecode improvement claim.
+Prime6812 PP15274.05→14738.05ms because its62-row tail is eligible.
+Negativeappend97 PP1752.05→1761.05ms/wall3318.43→3319.44ms: no consistent gain.
+ControlC04cap256 PP1962.40→1959.90ms; TG3033.75→3043.00ms, no gain.
+Archive58ba714ce687cc133fcbcb059971659a511f344963d123689933378286db151d,
+1728253B/247files; root74d5e4f67214d3f92defe08964be2f4013194961baf64cfeaf176220027e5898.
+SelectedR1 recovered actual404b/config/compose/authidle/401. Original v1/v2 failures
+remain preserved. KNOWN state/partial-STOP/256K/HTTP quality NOT yet qualified;
+production flag remains0.
+
+Next packet longPP-agentops-profile-v1: actual currentT1 runconfig turn11 reconstructed
+with pinned production renderer/tokenizer to15635IDs; previous receipts did not record
+inputIDs, so historical ID byte-equality is not claimed. New IDs frozen, native diagnostic
+cap512/ckpt0/default sampler, twofreshCLEAN/TRACED, first4096/8192/12288/15634 PP cuts.
+Attach60s, existing signed terminal fence, exact source/build/lease pins, no internal
+state observers. This is native profile, not a replay of fullHTTP task or tests-pass.
+Input18ac14ba1688adf34445fa92ae741a63e874a4e55fbd18b8138b7969fe31b4f9;
+rootreview5d9c572f/independent543bc159. Actual profile pending at this checkpoint.
+Queued HTTP HC/profile heldout60675ecd: threefresharms v5HCoff/oldprofile,
+v5HCon/oldprofile, v5HCoff/newT1profile. Original SAVE13/logit12goldens,
+budgets/sampler/normalizer unchanged; full native observer and original semantic probes
+preserved. Rootreviewd402688d. Profile is a numerical-placement candidate, no crossprofile
+bitwise oracle and no task-quality claim before actual results. All GPU work sequential
+under selectedT1 lease; no I15 automatic recovery.
+
+
+### HC runtime qualified, placement rejected, longPP profile completed
+
+Current selected runtime remains T1 R1 until the separate canonical build and deployment.
+
+The existing N4 arithmetic now has a guarded ordinary T1 owner path. It reuses
+dead call-scoped scratch, requests no new HC device storage and drains all owner
+streams before reuse/release. No new kernel, model weights or numeric format.
+
+Serial shadow:1,044,096 actual FP32 activation words exact,72requests, four-owner
+committed state and68first-logits dumps. Current defaultCPU/PW2 state:69requests,
+264owner observations, v4→v5OFF bridge and HC OFF→ON exact, including forced MTP
+rollback, STOP/drain/reset, live and parked remount, physical block completion,
+64K and256K. These are scoped committed-state gates, not a universal equality
+claim for every inactive raw MTP/QSA backing cell.
+
+Native clean ABBA: both paired short prefill measurements improve, C04−3.31%
+and C01−3.96%; no long-prefill or sustained-decode speedup. Original strict
+cache-accounting FAIL remains a FAIL. Its separate preregistered logical replay
+passes; timing-dependent serviced/doomed work remains in raw receipts.
+
+Matched frozen HTTP HC OFF/ON: both SAVE and logit-bias tasks pass unchanged
+goldens, with identical10119completion tokens,19turns,23tools,0argument errors,
+normalized actual requests/responses/final files and full native input/output
+IDs (including drained tokens), MTP/prefix/PP. Tests-pass264.633899→261.640317s,
+−1.1312% in one fresh pair. No confidence interval. Native observer I/O is inside
+HTTP wall; startup is outside. Actual HC direct672calls, T93/95/96/100/214/335,
+21drains on each owner, zero requested HC scratch.
+
+The two HC arms retain identical existing semantic defects: logit21/29 frozen
+probes, SAVE16/16. Runtime equivalence does not imply a perfect generated fix.
+Root qualification7605748f revalidates1679raw files across four archives.
+
+## New expert placement is not qualified
+
+The new profile used the same15944slots and per-layer allocation geometry,
+replacing2231resident pairs. Native coding throughput improved, but numerical
+CPU/GPU dispatch changed trajectories. In frozen HTTP SAVE reached12-turn limit;
+logit passed124.997909s. Full-suite tests-pass is null, not a partial speedup.
+Final SAVE source passes16bounded probes, but no successful test run after the
+last edit occurred inside the frozen budget. Logit passes28/29 probes: eight
+improvements and one lost reverse_order_valid_dict case. Pass-set containment
+fails. No golden, model budget, output or original combined FAIL is changed.
+
+## KNOWN_PP4 actual short-path gain, qualification incomplete
+
+Eight fresh R1 processes, OFF/ON/ON/OFF with positive32 and negative97 isolated.
+All36requests match logical input/output/text/MTP/prefix/PP. Actual width6 path
+uses [6749,6811) for the prime and [6812,6839) for append32. Two pairs:
+append32 PP1534.85→1252.15ms, TTFT1565.57→1282.82ms,
+wall2469.65→2185.66ms; negative97 and sustained decode do not improve.
+Owner-state/partial-known STOP/drain/reset/remount/256K/HTTP gates remain pending.
+
+## Real long AgentOps native profile
+
+Actual current T1 runconfig turn11 was reconstructed with pinned production
+renderer/tokenizer:15635input IDs,512output IDs, native diagnostic sampler.
+Historical receipts did not record input IDs; historical byte equality is not
+claimed. Clean PP24273ms=644.131tok/s, TG7336.7ms=69.786tok/s,
+TTFT24310.756ms, MTP216/295,296windows/1.73tokens per window/24.79ms per window.
+Clean/traced full IDs and logical protocol match. This native slice does not run
+AgentOps tools/tests and is not an end-to-end task-quality measurement.
+
+Tracer adds12.94% to decode time; detached control differs0.045%. Decode has
+complete bidirectional launch correlations. Prefill has615unmatched launch API
+records, all in PP: coverage is partial, and no true GPU idle or complete PP
+kernel budget is claimed. No HBM/PMC or measured occupancy claim.
+
+Observed overlapping PP unions:BLAS11.00s, UDdirectMMQ8.09s, QSA5.68s;
+DMA9.90s overlaps compute22.34s over24.44s. Do not sum these into removable time.
+Decode owner unions2.76/3.53/3.39/4.65s indicate a heavier last owner with MTP;
+they do not prove which dependency is the critical path. Next component work
+must identify actual geometry/dispatch and measure E2E, not add inclusive waits.
+
+## Long-context baseline and reproduction
+
+The frozen R1 matrix uses unique canonical source context plus an original
+AgentOps task, exact full prompts4/16/64/128/256K and caps256/512, cold KV and
+unchanged reserves. It is running at this checkpoint. Natural EOS is retained;
+a shorter answer does not qualify sustained256/512-token decode. A complementary
+long coding workload will address this if the task naturally stops early.
+
+Each packet directory contains immutable input.tar.gz, receipts.tar.gz where
+complete, root analysis and transport receipts. copy-map.json maps curated files
+back to their original A paths. Use safe regular-file-only extraction, python3 -B
+and the pinned source/observer dependencies; replays run on NC without GPU.
+The exact paths and all hashes are in the parent MANIFEST.json. Hardware runs
+require a lease bound to the currently selected T1; do not invoke old I15 recovery.
+
+HC root proof SHA7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e.
+HTTP raw29c5283c7f7e7987ed4b0b154def39fc9bb5b897de95b7d11bc27e845f383590,6507383B/1187files; rootebbfb86ee70c72a5a66e903ee7ef94c4ea9d76bdcdd2e1bda63b85c6d47c76aa.
+Longprofile rawd7928388e5e3575936cf72d87464d599b80b33771dfd9a16c731ddd76165b8fe,42337035B/138files; rootbdb1766339c222a8ea576b13f0d24ba238a888d031d44fcc8c29400e8ee9b9be.
+Longmatrix inputaff597117a10249d640cd01bcd039f71160476dd26b68fe9fd95d68334a28a4e, rootreview70ff478af246413569808827ca882d5e1f7a02b7f45084da5202610a5763e418; frozen-v1 manifest enumeration bug preserved, v2 only excludes outer manifest.
+
+Independent HC qualification replay8e89537d357b8ff3c1fd3c9b84b54320aabc0fd5c1205ea458cccf9d8ba54c90:4archives/1679raw files, all58HTTP/28298SSE/64native and state/semantic/root-proof objects exact; blockers0. Root release tooling sourced1bdee68f14eb269309712120a690789512fa5e6ead931928ef0ffc834f4eb0a and hostab32b74a confirm selected R1 recovery, full canonical tree,9libraries/N4 identity, noGPU CPU build, exact3HC env delta. Actual canonical build and deployment still pending; default feature OFF.

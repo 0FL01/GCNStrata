@@ -917,8 +917,10 @@ struct Prefill::Impl {
 #endif
 #if defined(STRATA_HC_BF16_N4_BUILT)
     hc_n4::State hc_n4;  // independent owned slack; never part of carve/relayout/loans
-    hc_n4::ShortState hc_n4_short;  // serial LOOP; call-scoped dead lo, no device allocation
-    bool hc_n4_chain = false;  // this or a descendant owns scratch; covers asymmetric refusals
+    hc_n4::ShortState hc_n4_short;  // call-scoped dead lo; no retained device pointer
+    bool hc_n4_t1_short = false;  // admitted owned four-stage T1; mode owns the drain obligation
+    uint64_t hc_n4_t1_drains = 0;
+    bool hc_n4_chain = false;  // owned scratch or active T1 short mode in this chain
 #endif
     // chunk buffers
     float *emb = nullptr, *R = nullptr, *xn = nullptr, *lo = nullptr, *gated = nullptr, *inj = nullptr;
@@ -1112,10 +1114,18 @@ void Prefill::release() {
 #if defined(STRATA_HC_BF16_N4_BUILT)
     // Public run() drains the complete chain on normal and exceptional exit before
     // a caller may destroy any stage. Do not traverse successors during destruction.
-    const hc_n4::DeviceScope n4_owner(impl_->device, impl_->hc_n4.scratch != nullptr);
+    const bool n4_active = impl_->hc_n4.scratch != nullptr || impl_->hc_n4_t1_short;
+    const hc_n4::DeviceScope n4_owner(impl_->device, n4_active);
     if (impl_->cs) {
         const auto status = cudaStreamSynchronize(impl_->cs);
-        if (impl_->hc_n4.scratch && status != cudaSuccess) hc_n4::fatal("compute drain failed during cleanup");
+        if (n4_active && status != cudaSuccess) hc_n4::fatal("compute drain failed during cleanup");
+    }
+    if (impl_->hc_n4_t1_short) {
+        const bool copy_ok = !impl_->copy || cudaStreamSynchronize(impl_->copy) == cudaSuccess;
+        const bool kv_ok = !impl_->kv_copy || cudaStreamSynchronize(impl_->kv_copy) == cudaSuccess;
+        if (!copy_ok || !kv_ok) hc_n4::fatal("T1 copy drain failed during cleanup");
+        std::fprintf(stderr, "HC_N4_T1_RELEASE owner=%d drained_runs=%llu requested_device_bytes=0\n",
+                     impl_->device, (unsigned long long)impl_->hc_n4_t1_drains);
     }
     impl_->hc_n4.release();
 #else
@@ -1582,13 +1592,39 @@ bool Prefill::prepare_hc_f16_exact(std::string& err) {
 #endif
 
 #if defined(STRATA_HC_BF16_N4_BUILT)
-bool Prefill::prepare_hc_bf16_n4(std::string& err) {
+namespace { bool split_help_env(); }
+bool Prefill::prepare_hc_bf16_n4(std::string& err, bool stock_t1_short) {
     Impl& m = *impl_;
     // Uninitialized/disabled stages do not query the device or allocate anything.
     if (m.wt && !m.hc_n4.prepare(m.device, m.T_max >= 4095 && !m.f16_io && !m.xn_f16 && !m.xn16_lo && !hc_pad(), err))
         return false;
-    if (next_ && !next_->prepare_hc_bf16_n4(err)) return false;
-    m.hc_n4_chain = m.hc_n4.scratch || (next_ && next_->impl_->hc_n4_chain);
+    if (stock_t1_short) {
+#if !defined(STRATA_HIP_GFX906)
+        err = "T1 short HC N4: gfx906 required"; return false;
+#else
+        constexpr int64_t cuts[5] = {0, 10, 23, 36, 48};
+        if (!m.wt || !m.g || !m.ss || m.device < 0 || m.device >= 4 ||
+            stage_lb_ != cuts[m.device] || stage_le_ != cuts[m.device+1] ||
+            stage_count() != 4-m.device || serial_stage_ || m.loop_plan ||
+            m.g->n_layers != 48 || m.g->n_embd != 2560 || m.g->hc != 4 || m.g->hc_lr != 320 ||
+            m.T_max != 4096 || m.T != 4096 || !m.cs || m.borrowed || m.borrow_spill ||
+            m.pp || m.help_pp || helper_ || cpu_share_on() || split_help_env() || hc_upmix() ||
+            m.f16_io || m.xn_f16 || m.xn16_lo || m.lo16_lo || m.mixed_bf_lo || hc_pad()) {
+            err = "T1 short HC N4: owned native BF16 PP4096 split10/23/36; no loan, peer, helper or CPU share";
+            return false;
+        }
+        if (!m.hc_n4_short.prepare(m.device, err)) return false;
+        if (!m.hc_n4_short.enabled || !m.hc_n4_short.supported) {
+            err = "T1 short HC N4: short kernel not enabled/supported"; return false;
+        }
+        m.hc_n4_t1_short = true;
+        std::fprintf(stderr, "HC_N4_T1_PREPARE owner=%d layers=%lld:%lld tmax=%lld requested_device_bytes=0 "
+                             "scratch=call_scoped_lo all_owner_drain=1\n", m.device,
+                     (long long)stage_lb_, (long long)stage_le_, (long long)m.T_max);
+#endif
+    }
+    if (next_ && !next_->prepare_hc_bf16_n4(err, stock_t1_short)) return false;
+    m.hc_n4_chain = m.hc_n4.scratch || m.hc_n4_t1_short || (next_ && next_->impl_->hc_n4_chain);
     return true;
 }
 #endif
@@ -3495,11 +3531,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if (!hcd) {
                     int n4=0;
 #if defined(STRATA_HIP_GFX906)
-                    // run_visit validates the owner/visit, serializes this carve,
-                    // and drains m.cs on error before any park/refill. FP32 lo
-                    // was last read by gr_silu; HC up reads separate lo16.
-                    if (serial_stage_ && loop && visit>=0 && !m.pp && !m.help_pp && !helper_ &&
-                        !cpu_share_on() && !split_help_env())
+                    // FP32 lo was last read by gr_silu on m.cs; HC up reads
+                    // separate lo16. The T1 stage owns its carve independently
+                    // of other owners. Public run joins and drains every owner
+                    // before normal return or exceptional cleanup.
+                    const bool t1_short_call = m.hc_n4_t1_short && !serial_stage_ && !loop && visit < 0 &&
+                                               !m.borrowed && !m.borrow_spill && !hc_upmix();
+                    if (((serial_stage_ && loop && visit>=0) || t1_short_call) &&
+                        !m.pp && !m.help_pp && !helper_ && !cpu_share_on() && !split_help_env())
                         n4=m.hc_n4_short.call(m.gemm,wi,m.xn16,m.inj,m.lo,
                             uint64_t(m.T)*LR*sizeof(float),m.T,T,m.f16_io||xf16,m.xn16_lo,ldx,m.cs,err);
                     if (n4<0) return false;
@@ -5503,6 +5542,36 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 }
 
 bool Prefill::drain_pipeline(std::string& err) {
+#if defined(STRATA_HC_BF16_N4_BUILT)
+    bool t1_short_chain = false;
+    for (Prefill* p=this; p; p=p->next_) t1_short_chain = t1_short_chain || p->impl_->hc_n4_t1_short;
+    if (t1_short_chain) {
+        // Mode, not an owned allocation, owns the obligation. Join every future
+        // even after one fails; a successor may still be using its own carve.
+        bool ok = true; std::exception_ptr pending;
+        for (Prefill* p=this; p; p=p->next_) {
+            try {
+                if (p->next_run_.valid() && !p->next_run_.get()) {
+                    if (ok) err=p->next_err_;
+                    ok=false;
+                }
+            } catch (...) {
+                if (!pending) pending=std::current_exception();
+                ok=false;
+            }
+        }
+        for (Prefill* p=this; p; p=p->next_) {
+            Impl& m=*p->impl_; const hc_n4::DeviceScope owner(m.device, true);
+            const bool cs_ok = !m.cs || cudaStreamSynchronize(m.cs) == cudaSuccess;
+            const bool copy_ok = !m.copy || cudaStreamSynchronize(m.copy) == cudaSuccess;
+            const bool kv_ok = !m.kv_copy || cudaStreamSynchronize(m.kv_copy) == cudaSuccess;
+            if (!cs_ok || !copy_ok || !kv_ok) hc_n4::fatal("T1 owner stream drain failed");
+            if (m.hc_n4_t1_short) ++m.hc_n4_t1_drains;
+        }
+        if (pending) std::rethrow_exception(pending);
+        return ok;
+    }
+#endif
 #if defined(STRATA_HC_F16_EXACT_BUILT)
     bool region_chain=false;
     for(Prefill* p=this;p;p=p->next_)region_chain=region_chain||p->impl_->hc_exact.external_mode;

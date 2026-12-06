@@ -85,7 +85,7 @@ public:
 #if defined(STRATA_HC_BF16_N4_BUILT)
     /// Experimental optional scratch, prepared once after mandatory serving initialization.
     /// No loan/cache sizing changes. A resource refusal keeps the original GEMM path.
-    bool prepare_hc_bf16_n4(std::string& err);
+    bool prepare_hc_bf16_n4(std::string& err, bool stock_t1_short = false);
 #endif
 
     /// With borrowed buffers: lay them out again for chunks of `chunk` tokens (at most `init`'s) in `borrow` - a

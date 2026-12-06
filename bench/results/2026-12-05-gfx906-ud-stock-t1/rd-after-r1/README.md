@@ -109,3 +109,8 @@ logical oracle,23request schedule, stop thresholds and semantic goldens are exac
 B0 selectedv4/HC0, C0v5/HC0 and N1v5/HC1 all use roleON/defaultCPU/PW2.
 Input5f051591/manifesta82c4b9a; root62a7537a/independent7f7de8a5. This is a
 prelaunch checkpoint, not a completed state/256K/AgentOps qualification.
+
+
+## Completed qualification update
+
+See [HC_QUALIFIED_NEXT.md](HC_QUALIFIED_NEXT.md) for completed HC state/HTTP qualification, the rejected numerical placement policy, KNOWN native ABBA, and the long AgentOps profile. Earlier pending statements above are historical checkpoints. R1 remains selected until an independently recorded HC canonical build and deployment.
