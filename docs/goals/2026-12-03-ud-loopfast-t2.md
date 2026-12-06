@@ -6,13 +6,13 @@
 
 **Выбранный release:** `/home/radneon/strata/releases/gfx906-ud31-stock-t1-hc-r2-982eaa89-20261206`. Qualification `f193551f577db73bae5398ba8005475fa78125a9a3c5023b02b89f4f1e07e77e`; config `c9a0c9e5c410bad89f93e3a2e0a7ee51ca6a23a68ea5bc6d318a93e1f908749f`; selected compose `aa2f7e97e2b9b24dd4da07690b3cb696da9c3f6dd93bea164c210f13e216ae3b`; actual deployed receipt `91b99160738ea67b19c350dd47c896688df04149a6f9dfd3b04b9964dd8168b0`. R1→R2 меняет только три флага HC short/direct/T1 admission на1; feature defaultOFF. MTP_STAGE0=0, KNOWN_PP4=0, старый profile сохранён. T2 snapshots не импортированы. Coupled sampled PW2 выключен; поддерживаемые sampled requests могут использовать прежний serial native-MTP fallback. Часы, напряжение, настройки системы и резервы не менялись.
 
-**Фактические измерения:** начальный stock I15/serial control cold4K377.02/16K821.27/64K1142.48/128K1201.07/256K1194.83PP; C04cap51237.22TG/C01cap25640.13TG. Role views в matched serial ABBA дали56.31/56.44TG; qualified defaultPW2 clean C04cap51285.075TG, append97cap12882.062TG. Завершённый чистый R1 cold matrix даёт4K377.07–378.42/16K821.12–821.46/64K1143.02–1143.71/128K1199.04–1199.57/256K1121.81–1193.85PP. Все десять measured requests завершились natural EOS раньше caps256/512 (69–103tokens), поэтому это не sustained256/512 decode. TG этих коротких ответов:4K70.56–71.10/16K74.84–76.11/64K76.21–77.52/128K72.66–73.96/256K65.65–66.50. Разброс256K PP сохраняется полностью; причина замедления второго прохода на6.42% пока не установлена.
+**Фактические измерения:** selected R2 long-context coding matrix v2 завершён: 64K PP1143.056/1143.962, TG72.155/72.537; 128K PP1200.237/1200.915, TG71.733/72.883; 256K PP1193.709/1194.268, TG57.393/63.606 (в каждой паре caps256/512). Все шесть requests действительно сгенерировали полный cap, без ignore-EOS. Root `t1-longcontext-coding-matrix-v2-root-analysis.json` SHA88c951f9c61c983a1b3480dfdceb33df66995b92570df4f613bf56f31faf3388. Начальный stock I15/serial control: PP64K1142.48/128K1201.07/256K1194.83, C04cap51237.22TG/C01cap25640.13TG; role views подняли serial до56.31/56.44TG, qualified defaultPW2 short C04cap51285.075TG. Старый R1 matrix naturalEOS69–103tokens не считать sustained256/512.
 
 **Подтверждённый HC профит и пределы:** serial shadow1,044,096 FP32 words exact; matched default-PW2 state69requests/264owner observations, v4→v5OFF и HC OFF→ON exact. Clean ABBA shortPP C04−3.31%/C01−3.96%, без доказанного выигрыша longPP/decode; исходный strict FAIL20async cache-counter differences сохранён. Frozen HTTP HC OFF/ON имеет одинаковые10119tokens/19turns/23tools и full native IDs/MTP/prefix/PP; tests-pass264.633899→261.640317s(−1.1312%, одна пара). Те же semantic probes: logit21/29, SAVE16/16. Root proof7605748f reverified1679raw files; canonical5533source files/all9libraries/N4/actualELF byte parity. R2 включает inherited R1 state/MTP/STOP/drain/reset/remount/256K и fresh HC gates. Нет заявления об all-task correctness или превосходстве AgentOps над I15T2.
 
-**Отклонённые и pending ветки:** новый T1 placement улучшал native TG, но SAVE достиг turn_limit12; full-suite tests-pass отсутствует. Logit28/29 probes улучшил восемь случаев и потерял один reverse-order case. Original combined HTTP job1/lease1 сохранён; budgets/goldens не менялись. KNOWN_PP4v3 даёт actual append32 PP1534.85→1252.15ms и wall2469.65→2185.66ms в обеих парах при full logical parity; partial-STOP/state/256K/AgentOps pending, production KNOWN0. Original3-task routing suite2/3: runconfig достиг turn_limit12. Inherited logit-bias semantic defects сохранены.
+**Отклонённые и pending ветки:** новый T1 placement улучшал native TG, но SAVE достиг turn_limit12; full-suite tests-pass отсутствует. Logit28/29 probes улучшил восемь случаев и потерял один reverse-order case. Original combined HTTP job1/lease1 сохранён; budgets/goldens не менялись. KNOWN_PP4 перенесён на actual HC R2: main58/state/64K/256K PASS; отдельный partial40 дал три реальные STOP/drain/retry/remount/reset PASS. Clean36 R2 ABBA: append32 PP1511.90→1264.35ms (−16.37%), wall2441.87→2196.86ms (−10.03%), обе пары положительные, exact logical/MTP parity. Append32 естественно завершился на68tokens, это не sustained-decode claim. AgentOps v1 source-preflight FAIL сохранён; v2 PASS:42native legs/full histories/sources/usage exact,19turns23tools perarm, tests-pass264.563049→261.438545s. KNOWN0hits botharms: это nonregression, не speedup механизма. Semantic logit21/29 и SAVE16/16 exact; все8 старых ошибок сохранены. Root qualification ccd65704ef446979a86944fae728dbbb32b1a09b211eb0eba4de54b9ff3903c2 разрешает policy-only KNOWN1 в исходных7..64rows после свежей canonical build/release/readback. До cutover production R2/KNOWN0. Original3-task routing suite2/3: runconfig достиг turn_limit12. Inherited logit-bias semantic defects сохранены.
 
-**Профиль и следующий опыт:** actual AgentOps15635IDs/cap512: clean644.13PP/69.79TG, MTP216/295,24.79ms/window. Traced decode+12.94%;615unmatched launch APIs только в PP означают partial PP coverage. Перекрывающиеся GEMM/MMQ/QSA/DMA интервалы не складываются в потенциальную экономию. Подготовлен complementary C04 coding context64/128/256K×cap256/512 на selectedR2. Draftv1 остановлен на NC: ckpt0 не запрещает автоматический root checkpoint, first turn был слишком длинным. Новыйv2 выделяет intro134–136tokens<2048 и сохраняет исходные241C04 task IDs; полный CPU renderer replay и tar data-filter host replay PASS; frozen packet5d0c68e8, root856db7c9, selected-R2 lease запущен (run20261206-042426), measured results pending. Следующая компонентная гипотеза: уже существующий MTP_STAGE0 после узкой source/lifetime проверки может разгрузить owner3; исходный guard не снимается вслепую. Дополнительные GPU3→0 transfers и сдвиг resident placement требуют отдельных measured PP/TG/E2E и quality gates.
+**Профиль и следующий опыт:** P1 MTP_STAGE0 actual build + same-ELF clean ABBA завершён; candidate ELF7980e68c, 32requests, bothsame-mode full logical/output repeat PASS, R2 recovery PASS. Перенос GPU3→0 на actual15635/cap512: PP806.308→803.935, TG70.636→63.041 (−10.75%), wall+3.49%; на C04cap512 TG84.592→82.319. +377resident slots owner3 и меньше CPU misses не дали wall gain. Не продвигать: diagnostic подтвердил рост GPU reach wait, перенос peer copies и потерю overlap. QEngine-A coalescing864samples дал лишь0.8–1.7% component gain; B R32 whole-GDN проиграл61–79% при FP32exact; R8/1024 тоже exact, но whole-GDN graph+21.67% W1/+13.83% W2, tuning этой geometry family остановлен. QEngine-C actualVMM вернул404MiB/owner с теми же slots, но один из32requests нарушил exact output; FAIL сохранён, дальше fixed-prefix state discriminator. AgentOps KNOWN R2 и semantic probes закрыты; готовится canonical main build и KNOWN R3 rollout. C bounded-cap diagnostic завершился новымNONFINITEFAIL наreset-C04 после6exactrequests; selectedR2 восстановлен, causaldebug впереди. Target2000PP/100TG пока не достигнут. Старый actual15635 clean644.13PP/69.79TG — отдельный запуск, не заявлять gain относительно него. Старый PP trace partial (615unmatched APIs), overlapping unions не складывать.
 
 **Recovery и rollback:** новые GPU эксперименты используют только frozen selected-R2 lease kit `t1-selected-hc-lease-r2-v1`, manifest `b64617dc25d1420e6312501527c8c57f600d089af379b355e13eeca50ad55430`, pins `2c0afd7213dc70db69b2b4be49685f399d707359474bf8f34d85b72b6d26d7c0`. Автоматическое recovery возвращает R2; старые R1/I15 leases не запускать. Immediate explicit rollback: R1 `9b506394674ac6165c06005c78295221365a50fa`/ELF404b3d41, compose `/home/radneon/strata/compose.yaml.before-stock-t1-982eaa89-deploy-stock-t1-hc-982eaa89-v1` (SHA3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763). Historical explicit I15T2: `ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a`/ELFde30a73d, compose `/home/radneon/strata/compose.yaml.before-stock-t1-9b506394-deploy-stock-t1-9b506394-v1` (SHA28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0). Обе rollback точки заново rehashed. User prompt и начальные незакоммиченные goal/diff сохранены; весь исторический журнал ниже сохраняется.
 
@@ -6012,3 +6012,497 @@ Its planned six measured64/128/256K ×256/512 requests remain diagnostic native 
 New R2 lease root review9ad0a7cdf290e8d96f2d33c2429bf0f3ef8551907b98b7fbb3af8035379d6101 binds actual deployed91b99160/qualificationf193551f/configc9a0c9e5/composeaa2f7e97/operator01b0dced.
 Both automatic I15 and automatic previous-baseline fallback are false. Selection changes require a new explicit packet.
 The next source audit evaluates existing MTP-on-GPU0 locality/lifetimes and memory accounting against actual last-owner load. No MTP candidate has yet been admitted or measured at this checkpoint.
+
+## 2026-12-06 — копия пользовательского запроса продолжения R2
+
+# GCNStrata — продолжение R&D / stock T1 R2 / UD Dynamic 3.1 / gfx906
+
+Продолжаем незавершённую цель. Предыдущий агент остановился посреди реализации, не исчерпав перспективные гипотезы.
+
+**Нужно продолжить разгон prefill и decode на текущем stock T1, используя наработки I15 и внешних доноров.**
+
+T2 PARKED. Веса сохраняем текущие UD-Q3_K_XL Dynamic 3.1, HC194 BF16, INT8 KV. Никаких TigerGlass Q4_0, реквантов и снижения precision.
+
+Ориентир 2000 PP / 100 TG, дальше прощупываем реальный потолок железа.
+
+## 1. Восстанови контекст
+
+Используй SSH nc-lab.
+
+Рабочий репозиторий: `G=/home/opencode/ai/GCNStrata-ud-loopfast-20261204`
+
+Артефакты предыдущих исследований: `A=/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203`
+
+Главный документ цели: `$G/docs/goals/2026-12-03-ud-loopfast-t2.md`
+
+Несмотря на старое имя файла, актуальная цель посвящена обычному T1.
+
+Прочитай:
+
+- Первые 25 строк цели, там актуальный production и результаты.
+- Секцию `User scope override — UD Dynamic 3.1 stock T1 / I15 transplant`, около строки 3458.
+- Последние секции начиная с `T1 R1 — HC short и новый expert profile`.
+- Последние коммиты и git status.
+- Pinned donor sources в цели.
+
+Не надо перечитывать весь исторический T2 журнал на 6000 строк и заново исследовать всё, что уже исследовано. Доставай конкретные атомы контекста по мере необходимости.
+
+Проверь live state на MI50 через существующий SSH маршрут nc-lab → amude.
+
+## 2. Атом контекста — актуальный production
+
+На момент передачи контекста, 6 декабря:
+
+- Production: stock T1 HC R2.
+- Runtime commit: `982eaa89ca79150e99f795ac1055e745a0afe242`
+- ELF SHA256: `322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188`
+- HEAD: `cf28e2d4`
+- Working tree clean.
+- Production healthy.
+- R&D остановился около 04:51 UTC+3.
+
+Release на MI50: `/home/radneon/strata/releases/gfx906-ud31-stock-t1-hc-r2-982eaa89-20261206`
+
+Актуальная конфигурация:
+
+- Original UD3.1, 48 слоёв, обычный T1, 4 owners.
+- Native MTP W2, PW2/spec6.
+- CPU role views ON, default CPU grouping.
+- HC short/direct/T1 ON.
+- INT8 KV resident 32768.
+- Context 393216, рабочий 256K.
+- Split 10/23/36.
+- Resident experts 15944, по GPU 4271/4026/4098/3549.
+- Owned PP4096, pipe0.
+- Reserves 1600/2300.
+- MTP_STAGE0=0.
+- KNOWN_PP4=0.
+- Coupled sampled PW2 выключен.
+
+Не принимай snapshot на веру, проверь actual identity.
+
+**Критически важно: новый recovery baseline уже R2, НЕ I15 T2 и НЕ R1.**
+
+Актуальный lease kit: `$A/t1-selected-hc-lease-r2-v1/`
+
+Manifest SHA256: `b64617dc25d1420e6312501527c8c57f600d089af379b355e13eeca50ad55430`
+
+Lease pins SHA256: `2c0afd7213dc70db69b2b4be49685f399d707359474bf8f34d85b72b6d26d7c0`
+
+Не запускай старые lease scripts, которые автоматически восстанавливают T2.
+
+## 3. Атом контекста — измеренный performance
+
+Первый stock T1 baseline на I15:
+
+- PP64K 1142 t/s.
+- PP128K 1201 t/s.
+- PP256K 1195 t/s.
+- TG 37–40 t/s.
+
+После переноса CPU role views получили 56 t/s.
+
+После восстановления обычного PW2 получили 85 t/s.
+
+После HC short-prefill появился R2, уже qualified и deployed.
+
+Фактические длинные coding benchmarks R2:
+
+- 64K: PP1143, TG72–73.
+- 128K: PP1200, TG72–73.
+- 256K: PP1194, TG57–64.
+
+Все шесть длинных measured requests действительно сгенерировали 256/512 output tokens, без ignore-EOS.
+
+Прочитай свежий root analysis: `$A/t1-longcontext-coding-matrix-v2-root-analysis.json`
+
+Архив: `$A/t1-longcontext-coding-matrix-v2-receipts.tar.gz`
+
+Это уже полученный результат, не надо повторять baseline с нуля.
+
+Исторический B3 T1 V8 на том же железе:
+
+- PP64K 1795.
+- PP256K 1902.
+- PP384K 1887.
+- HTTP PP до 1984.
+- HTTP decode 84–96.
+- Native greedy aggregate 108,67.
+
+Исходные receipts: `/home/opencode/ai/strata-mi50-lain/artifacts/prod-bench-20261130/README.md`
+
+V8 commit 2dcd45be является предком текущего runtime.
+
+Это ориентир архитектурного потенциала нашего железа, не доказанная производительность текущего UD.
+
+## 4. Атом контекста — где остановился предыдущий агент
+
+**P1 — закончить MTP_STAGE0 и получить реальный аппаратный результат.**
+
+Предыдущий агент уже написал candidate patch, CPU builder, провёл независимое source review и подготовил clean ABBA draft.
+
+Не начинай это исследование с нуля.
+
+На nc-lab прочитай:
+
+- `$A/t1-mtp-stage0-runtime-v1.draft/source-receipt.json`
+- `$A/t1-mtp-stage0-runtime-v1.draft/candidate.patch`
+- `$A/t1_mtp_stage0_runtime_v1_src/build_v2.py`
+- `$A/t1-mtp-stage0-builder-v2-independent-review.md`
+- `$A/t1-mtp-stage0-candidate-builder-independent-review-v1.md`
+
+Готовый ABBA draft:
+
+- `$A/t1-mtp-stage0-native-abba-v1.draft/README_RU.md`
+- `$A/t1-mtp-stage0-native-abba-v1.draft/binding-required.json`
+
+Незавершённая binding реализация: `$A/t1_mtp_stage0_abba_binding_v1_src/`
+
+Внутри: `binding_contract.py`, `hc_policy.py`, `host_check.py`, `runtime.py`.
+
+Последнее изменение предыдущего агента было именно здесь.
+
+Текущий статус: host admission prototype подготовлен и reviewed, actual candidate ещё не собран, ABBA draft UNBOUND, GPU gate не запускался.
+
+Закончи builder/binding, проверь actual source/ELF и запускай аппаратный discriminator. Не обходи fail-closed admission, привяжи фактическую сборку и текущий R2 recovery.
+
+Гипотеза: перенести native MTP drafter с GPU3 на GPU0, разгрузить наиболее тяжёлый последний owner, улучшить speculative overlap.
+
+Сравниваем OFF/OFF и ON/ON флаги: `STRATA_MTP_STAGE0`, `STRATA_UD_T1_MTP_STAGE0`.
+
+Same candidate ELF, ABBA, все остальные policies фиксированы.
+
+Замеряй PP/TG, actual drafter device, stage timings, MTP acceptance, межкарточные transfers, CPU misses и новый memory ledger.
+
+Перенос drafter может изменить resident placement, поэтому это numerical policy, не требовать искусственной bitwise equality между разными placement.
+
+Если профита нет, выясни почему, сохрани receipts и переходи дальше. Не зацикливайся на MTP_STAGE0.
+
+## 5. P2 — закончить KNOWN_PP4
+
+Уже есть реальные результаты:
+
+- Append32 PP1534,85 → 1252,15 ms.
+- Полный request wall2469,65 → 2185,66 ms.
+- 36 requests logical parity PASS.
+
+Прочитай: `$A/t1-known-pp4-native-abba-v3-root-analysis.json`
+
+Это не новая гипотеза, speed gate уже пройден.
+
+Остались state/partial-STOP/drain/reset/remount/256K и AgentOps gates.
+
+Перебазируй на актуальный R2 и при воспроизводимом профите закрепи в main и production.
+
+Не расширяй область admission на произвольные размеры, пока не проверил исходный known-row механизм.
+
+## 6. P3 — крупные архитектурные оптимизации QEngine
+
+**Хватит бесконечно крутить мелкие guards и заниматься одним процентом на уровне отдельных kernels. Нужно переходить к уже согласованным архитектурным направлениям.**
+
+После ближайших bounded экспериментов переходи к QEngine A/B/C. Они всё ещё не реализованы.
+
+План GPS, можешь менять порядок по результатам реального профилирования.
+
+### QEngine-A — Miss-only prefill staging + transfer coalescing
+
+Донор QEngine 1.7.1, MIT, pinned commit: https://github.com/bpx03/QEngine/tree/e836bdde4a01b9ba957234b451ad4d9ba0a3a237
+
+Исходник: https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/src/flash/flash.cu
+
+`Worker::pfs_plan()`, строки 3961–4016. `FLASH_PF_STAGE_SKIP`, `FLASH_PF_STAGE_XMB`.
+
+Прощупай actual prefill staging на T1, резидентные expert ranges, лишние copies, DMA fragmentation, объединение transfers и повторное использование staging ring.
+
+У нас уже есть direct resident UD MMQ. Не реализуй второй раз существующий механизм.
+
+Тебе нужно измерить реальные оставшиеся утечки, а не просто прочитать исходник QEngine и переписать его на HIP.
+
+### QEngine-B — GDN projection-conv + prefill preparation fusion
+
+`FLASH_DNCONVF`, строки 5514–5550. `FLASH_DNF`, строки 5383–5410.
+
+На обычном T1 больше нет адаптеров Slider, поэтому механизм projection-conv epilogue и fusion chunk preparation проще, чем на T2.
+
+Исследуй actual Q6_K/другие dense projections, causal convolution, Q/K norm, decay/beta, materialization и HBM round trips.
+
+Сделай реальные component benchmarks, actual ISA, контроль FP32 accumulation/reduction order и whole-block measurements.
+
+Не повторяй старый P16 tiny fusion с потолком 0,08–0,16% целого окна. Здесь другая гипотеза.
+
+### QEngine-C — Dynamic VRAM aliasing
+
+https://github.com/bpx03/QEngine/blob/e836bdde4a01b9ba957234b451ad4d9ba0a3a237/docs/advanced.md
+
+`FLASH_PFB_ALIAS`, `FLASH_PFB_BIG`, `FLASH_PF_STAGE_XMB`, `FLASH_SS_LEND`.
+
+Один из ключевых резервов большого prefill.
+
+У нас owned PP8192 уже проиграл 4096, поскольку вытеснил expert cache:
+
+- 16166 → 11790 slots.
+- PP64K 1142 → 1059 t/s.
+
+Просто увеличивать постоянно выделенный workspace бессмысленно.
+
+Изучи phase-adaptive physical backing, HIP VMM, освобождение неиспользуемых capacity tails, safe aliasing между PP workspace и expert cache.
+
+HIP VMM capability/pooled-storage/graph уже исследовали в предыдущем T2 цикле. Receipts и выводы есть в цели, не повторяй их с нуля.
+
+Дополнительный source audit для T1: `$A/t1-memory-donors-source-audit-v1/`
+
+Там уже выделено около 592 MiB потенциально устранимых requested allocations. Это ещё не доказанная физическая экономия T1.
+
+Сначала actual memory ledger, затем prototype и hardware. Не трогай live KV, snapshot state, in-flight MTP, graph pointers и reserves.
+
+При возможности использовать больший batch без постоянного вытеснения expert cache, исследуй его. Full residency не самоцель.
+
+## 7. P4 — дальнейшие доноры и critical path
+
+Изучи реальные профили текущего T1:
+
+- `$A/t1-pw2-default-profile-v2-root-analysis.json`
+- `$A/t1-longpp-agentops-profile-v1-root-analysis.json`
+
+Известный реальный AgentOps workload 15635 input/512 output:
+
+- PP644,13 t/s.
+- TG69,79 t/s.
+- MTP216/295.
+- Window24,79 ms.
+
+Наблюдаемые decode compute families: signedQ6, HC fused read, Q8, IQ3_XXS expert gate/up.
+
+Long PP содержит значительные BLAS/MMQ/QSA/DMA расходы.
+
+Не складывай overlapping kernel unions в предполагаемый wall gain. Старый PP trace имеет partial coverage, поэтому свежие эксперименты должны уточнять critical path.
+
+Доноры:
+
+**ATOM Mono / FlyDSL — whole-block persistent execution**
+
+https://github.com/ROCm/ATOM/tree/6e752ba080f8b405b7a1ab3730e94090dcac9a48/atom/models/qwen38/mono
+
+https://github.com/ROCm/FlyDSL/tree/547fbc2deb9e7274bf7a2408a64bff2dcc25bafe/kernels/monokernel
+
+Task/stage scheduling, tagged dependencies, reuse intermediates, persistent CTA/owner execution.
+
+Переносим архитектуру, не gfx950/MFMA инструкции на gfx906.
+
+**NInfer — resident expert execution, speculation**
+
+https://github.com/Neroued/ninfer/tree/09d8227db516e56cea0be3d770ed98cd2a6ebf9d
+
+Не повторяй проигравший P17 decode протокол без новой проверяемой гипотезы.
+
+**llama.cpp — few-row MMQ**
+
+https://github.com/ggml-org/llama.cpp/pull/33584
+
+Weight reuse, decode-once, activation reuse между verification rows. Native mixed UD/wave64, без FP8 conversion.
+
+Проверяй actual shapes и instruction mix. Код донора это только треть дела.
+
+Основной профит будет от твоих собственных низкоуровневых измерений, прототипов и понимания утечек текущей реализации.
+
+## 8. Не повторять уже пройденное
+
+- Новый T1 expert profile заменял 2231 resident pairs.
+- Native C04 TG85,37 → 88,76, C01 TG84,33 → 86,56.
+- Но AgentOps qualification не прошёл.
+- Сохранён старый placement.
+
+Root analysis: `$A/t1-profile-transplant-native-v2-root-analysis.json`
+
+Не повторяй тот же профиль без нового механизма.
+
+Pipe768 ускорял локальный prefill, но реальный AgentOps tests-pass оказался хуже на 8,64%, больше generated tokens. Production pipe0.
+
+HC short/direct уже в R2, не надо снова его переносить.
+
+Generic owned PP8192 отклонён.
+
+T2 P17 miss-only decode, старые local P16 tiny fusions, GU21/IQ2/requant, W3 serial — отрицательные результаты сохранены.
+
+Не считай negative result одного конкретного прототипа доказательством невозможности всей архитектуры.
+
+## 9. Execution
+
+Приступай к реализации, а не к написанию ещё одного плана.
+
+План это езда по GPS, а не по рельсам. План мнём как глину (глиномес).
+
+Используй текущую цель как карту гипотез, начинай с незавершённого P1, дальше свободно меняй приоритеты по actual results.
+
+Работай автономно длинными циклами:
+
+**Профилирование → гипотеза → временный прототип/бенчмарк → измерение → анализ → рефлексия → реализация → E2E → следующий эксперимент.**
+
+Во время планирования проводи реальные низкоуровневые эксперименты, а не только source review.
+
+Если детерминированно получен профит, квалифицируй, коммит и пуш в main, сборка production бинарника, rollout и actual readback.
+
+Закрепляем результат и идём дальше.
+
+После существенного изменения перепрофилируй бинарник, утечка может переместиться.
+
+Не зацикливайся на одном направлении, не превращай каждую гипотезу в бесконечную цепочку подготовительных Python scripts.
+
+Используй сабагента @general для независимого ревью, максимум один одновременно. Проверяй выводы самостоятельно.
+
+Сохраняй raw receipts, failed experiments и причины отказов.
+
+Не завершай работу только потому, что очередной prototype проиграл, или потому что новый R2 уже в production.
+
+Цель ещё не достигнута, QEngine A/B/C впереди.
+
+## 10. Квалификация и живой goal
+
+Сохраняй качество, исходные веса, budgets, golden tests, INT8 KV и рабочий 256K.
+
+Exact optimizations внутри фиксированного baseline проверяй соответствующими parity/state gates.
+
+Numerical placement и scheduling policies проверяй по actual AgentOps и качеству, а не требованием побитового совпадения там, где оно неуместно.
+
+Не маскируй failures. Не выдавай 25 semantic output tokens за sustained decode.
+
+Не смешивай raw TG с временем до tests-pass.
+
+Все GPU эксперименты через lease, проверка фактического idle, штатный STOP/drain/recovery. Автоматически восстанавливаем текущий qualified production R2 или его нового квалифицированного преемника.
+
+Не останавливай пользовательские запросы ради эксперимента.
+
+Делай копию этой подсказки в существующую цель: `docs/goals/2026-12-03-ud-loopfast-t2.md`
+
+Документ цели это глина, её можно мять как угодно по ходу работ. В эту глину пиши успехи, неудачи, измерения, рефлексию и следующий выбранный эксперимент.
+
+Продолжай исследование, пока остаются перспективные проверяемые гипотезы в активном scope.
+
+В финале покажи реальные PP/TG по контекстам, AgentOps E2E, квалифицированный production, оставшиеся ограничения, неудачные подходы и воспроизводимые receipts.
+
+**Начинай с actual R2 readback и незавершённого MTP_STAGE0 builder/binding. Заканчивай подготовку, запускай аппаратные измерения, дальше KNOWN_PP4 и переход к QEngine A/B/C. Не останавливайся на RECON.**
+
+## R2 continuation — actual readback и возобновление builder
+
+Root подтвердил actual R2: running engine322c3e3c, composeaa2f7e97, configc9a0c9e5,
+healthy/loaded, in-flight+queued0 и единственный контейнерstrata-api.
+HEADcf28e2d4, working tree былclean; исторические R1/I15 leases не запускались.
+Подсказка выше сохранена с нормализованным Markdown, содержание scope сохранено.
+Reviewed build_v2 материализован в`t1-mtp-stage0-runtime-v1`, manifest8f277c21,
+input archiveab47bad5; actual CPU-only build запущенPID2361221.
+Никакого performance или GPU qualification claim до аппаратного результата.
+
+## T1 P1 — MTP_STAGE0 actual candidate и clean ABBA, 2026-12-06
+
+**Решение: DO_NOT_PROMOTE_STAGE0.** Candidate собран из canonical R2 + исходный reviewed guard patch; не вводит новые kernels/precision. Все nine libraries и N4 object byte-identical R2, full5533source tree отличается только generate.cpp. CPU-only build93.64s, production before/after unchanged. Actual ELF `7980e68c2e3deff6facb2c50f8f982de7555f0f56d150f3ce0a9ccb371c6a45f`; root actual source/build readback `t1-mtp-stage0-runtime-v1-actual/root-readback.json`, SHAef5dac45109bd7f7ae7280a2be9f9d024ad372094b2d49d1829bb822fcf7115b.
+
+Clean ABBA `t1-mtp-stage0-native-abba-v2`: C0,N1,N1,C0, same candidate ELF; меняются только STRATA_MTP_STAGE0/STRATA_UD_T1_MTP_STAGE0 OFF/OFF→ON/ON. 4freshprocesses×8requests, 32protocol requests replayed. Full input/output/finish/logical-prefix repeat exact внутри каждой placement; между placement bitwise gate не предъявлялся. Все measured512/256/128 outputs достигли caps; prime1 не считается decode speed. Job0/lease0, R2 actual recovery healthy/authenticated/unauth401.
+
+Медианы OFF→ON:
+- actual15635/cap512: PP806.308→803.935t/s, TG70.636→63.041t/s; TGms7248.7→8122.1 (+12.049%, paired+12.098/+12.000%), wall26645.36→27575.68ms (+3.49%). MTP216/295→210/301; CPU misses~11192→10413.
+- C04cap512: PPms2018.50→1964.15, TG84.592→82.319; wall8072.28→8184.56ms (+1.39%); MTP235/276→233/279.
+- C01cap256: PPms1742.30→1683.20, TG83.724→80.092; wall4800.44→4880.02ms (+1.66%).
+- real tool append97/cap128: PPms1768.65→1724.95; TG81.567→80.499; wall−0.69%, но пары−1.64/+0.27% не дают воспроизводимого whole-request gain.
+- afterC04cap512: PP−3.46%, TG85.187→82.681, wall+1.22%.
+
+Resident slots OFF[4271,4026,4098,3549]→ON[4271,4026,4098,3926]. Освободившиеся377slots на последнем owner и снижение CPU misses не компенсировали ухудшение critical path. Не считать отрицательный placement proof невозможности всей overlap-архитектуры. Следующий ограниченный диагностический прогон измеряет stages, фактические peer/H2D bytes и memory ledger; затем P2 и QEngine, без бесконечной доводки MTP_STAGE0.
+
+Raw archive `t1-mtp-stage0-native-abba-v2-receipts.tar.gz`, SHA177dab30b4dd45a1dfc15be35aacb7d87b6d24fad3a2efc1d4d4673be9a402be (181files). Root replay `t1-mtp-stage0-native-abba-v2-root-analysis.json`, SHA5d0ce63327fffcbccac3d0968955fd46ac7645a9d37a579fe4dbf6a987b782b4; reproduction `python3 -B $A/analyze_t1_mtp_stage0_abba_v2.py`. Первое root сравнение ledger остановилось только на JSON string keys vs Python integer keys; recursive check доказал единственное форматное отличие, normalization исправлен без изменения gate/данных. Failed initial receipt сохранён.
+
+Observer v1 перед GPU запуском отклонён независимым review: c.out teardown race и nested HIP double counting подтверждены CPU ABI stub. V2 переносит c.out под mutex, ограничивает log outer HIP call, сохраняет explicit peer devices, защищает free map generation. Новые HIP get-device/mem-info вызовы и host logging означают diagnostic overhead; API latency не подменяет GPU DMA duration, allocation metadata не доказывает physical VRAM backing. V1 исходники/review/test receipts сохранены, fake compiled binaries очищены.
+
+
+## T1 P1 diagnostic closure и KNOWN R2 state checkpoint — 2026-12-06
+
+**MTP_STAGE0 остаётся OFF.** Clean same-ELF ABBA уже отверг ON: actual15635/512 TG70.636→63.041 (-10.75%), обе парные TG latency хуже примерно12%; numerical placement не сравнивался искусственно bitwise. Следующий ограниченный диагностический запуск завершён, P1 больше не удерживает очередь экспериментов.
+
+`t1-mtp-stage0-diagnostic-profile-v2`: same7980candidate, freshC0/N1,16requests; clean same-placement inputs/outputs/logical state совпали. Job0/lease0, actual R2 recovery322c healthy/authsmoke/401. Raw archive145200803bytes/183files SHAea70928ada9f82369dea3b3f2e7f1d783b4330dbddde22d9fefd2d907f62969d. Root independent replay/census `t1-mtp-stage0-diagnostic-profile-v2-root-analysis.json` SHA50fa9db515fcfc7e0e90a7ea013c4783708d25251b8f511e0afea350f8faaeab.
+
+Для emitted decode actual15635/512, OFF→ON, profiled и потому **не clean speed gate**:
+
+- wall9435.192→10112.052ms; compute union8556.870→9192.986ms.
+- Kernel unions owner0/1/2/3:3193.289/4115.870/3980.306/5034.180→4744.014/4079.891/4071.406/3350.624ms. Последний owner разгрузился, первый стал тяжелее.
+- Два активных GPU7002.263→6318.935ms, один2173.927→3491.286ms. Это наблюдение overlap, не полный causal DAG и не сумма потенциальных gains.
+- При ON directly observed300peer3→0 copies по81920bytes=24576000bytes в decode; OFF вместо них294localGPU3 copies=24084480bytes. Acceptance216/295→210/301; GPU reach wait8.86→11.24ms/window. Совместно с чистым отрицательным ABBA это объясняет, почему освобождение owner3 и377cache slots не дало TG gain.
+- Decode launch/API coverage complete: zero launch APIs without kernels и zero kernels without API. PP partial:83OFF/47ON unmatched launch records. ROCprof DMA CSV не содержит decode copies, хотя outer HIP observer их видит; не заявляем полный bus/HBM coverage.
+- Prefill actual15635:34528OFF expert-sized H2D calls, ровно4×(24576−15944); ON33020=4×(24576−16321). Шесть actual payload widths1510400/1971200/2176000/2380800/2662400/2867200. Native miss-only/resident direct MMQ уже работают. QEngine-A проверяет оставшуюся fragmentation/coalescing, а не повторяет resident skipping.
+
+Allocation ledger observer v2 имеет zero unmatched/ambiguous allocations. OFF requested observed peaks GPU0/1/2/3=13363462456/13529323840/13513280704/13596756792bytes. READY sysfs physical snapshots=13733412864/13920120832/13915852800/13988605952bytes; не peak. На каждом owner actual33554688byte GEMMworkspace request и976905472byte PPgroup request. Foreign PLE27852800byte allocations наблюдаются на1/2/3; RoPE96MiB является arena carve, поэтому отдельный allocation counter его не показывает. Эти данные не доказывают physical reclaim и не дают права трогать liveKV/snapshots/MTP/graph pointers/reserves.
+
+Неудачи сбора/анализа сохранены: generic collector200MB/filelimit отказался на328MBtrace, создал только partial archive; новый exact-run collector проверил183files/1.139GB uncompressed и400MB/filebound. Первая root concurrency assertion не учитывала отсутствующие в drain tail owners: исправлен четырёх-owner набор с empty intervals, точное равенство вычисленных значений сохранено; failure log retained.
+
+**KNOWN_PP4 R2 state v2:** main58requests completed, matched27noncancel exact, rawdifferences0, committed owners/active QSA/GDN/PLE/logical prefix/MTP acceptance/physical boundaries PASS, both256K completed. Partial control10requests completed, затем observer literal `conversation cache: restored 6749 tokens` assertion FAIL; preceding actual resume6749/read95/chunk90 guards passed. ON partial timers не запускались. OriginalFAIL/job1/lease1 preserved, R2 actual recovery healthy. Следующий gate отдельный partial-only; main58 и256K не повторяем. CleanR2 ABBA36requests/8engines frozen as`t1-known-pp4-r2-abba-v1`, manifest8098514606bc021d341c25a2ef6e3d43984b2867ce340261f94fbdae0bd8d812, inputSHA6be63fc218379feeb6405d69e12122cc29fa59da1727e389ab6b68c2175062fd; onlyKNOWN delta,HC ON,oldplacement,R2recovery.
+
+QEngine-A component prepared for all4GPUs, actualsix widths, groups2/4/8, outerguard/rowtail/fullpayload parity; compare ordinarycopies vs pitched2Dcoalescing, no modelperf claim. QEngine-B source prototype complete: Q6 projection128-channel ownership +causalconv/QKnorm epilogue, original R2 references/weights, W1/W2, component and wholeGDN scopes, actualISA +FP32 strictparity before timing. CPU builders bind actualELF/source; GPU gated separately. No production promotion at this checkpoint.
+
+
+## T1 QEngine A/B hardware и KNOWN partial-STOP closure — 2026-12-06
+
+Root replay: `t1-qengine-ab-components-v1-root-analysis.json`, SHA256 `7fb6691d49afa2fa9d78d1915fc7e8becdede7fb3a7eca25738679286d41c725`. Both component packets completed job0/lease0, checked actual selected R2 recovery. These are isolated component measurements, not inferred PP/TG or AgentOps gains.
+
+**A, remaining transfer coalescing.** `t1-qengine-a-transfer-component-v1`, actual ELF `da0b1bd1d6d644886e688c5f291860ff19702619b0150ad648d0ab83a4896dbe`; raw archive SHA256 `663875fd240ab9771f24c4515b0adc605554de29c9410d1507b400da838540e9`. The six observed UD transfer widths, four gfx906 owners, groups2/4/8 and three ABBA cycles produced864samples; exact payload, entire ring, row tails and guards PASS. Both arms use the same pinned host slab and owned pitched ring: grouped ordinary copies versus one pitched HIP copy. Median GPU-span latency changes: group2 −0.8466%, group4 −1.1674%, group8 −1.7125%; host submission time changes −20.77%, −56.22%, −76.02%. The measured copy span includes submission gaps. Actual runtime grouping/waiting and overlap are not measured. Current PP already excludes resident/peer-resident experts; no duplicate miss-only implementation. Decision: do not promote a production coalescer on this small isolated gain; retain evidence, keep broader staging/scheduling mechanisms open.
+
+**B, original Q6_K projection plus conv/SILU/QK normalization.** `t1-qengine-b-projection-conv-component-v1`, actual ELF `81724b55de8033b4a4f20c503f26829d6e47ff1440569d85c7f134f7637385c9`; raw SHA256 `9823c44cb1241291faed8b2facb582c4f5ede778b7c59e490e55323c44edfaec`. Actual original L16/L38 weights,16 strict parity cases across W1/W2 and4 patterns; exact FP32 full-word intermediate/output/state/quantized-output parity, guards and changed-input graph replay PASS. The broad R32-per-wave prototype loses: whole-GDN captured graph64visits W1 9.9124→17.7470ms (+79.0653%), W2 11.0775→17.9055ms (+61.7229%). Projection-only replacement is also slow (+81.36%/+62.36%). Actual native machine code is byte-identical to canonical; custom no spills, but allocatedVGPR W1 72/76, W2 108/112 and register-only occupancy ceilings3/2waves perSIMD versus native9/5. These are occupancy bounds, not measured hardware occupancy. Whole-block scope includes input quantization, QKV, conv, AB/Z, recurrence, output quantization/projection; HC/residual/MoE excluded. Reject this geometry, not projection-conv fusion architecture. A narrower rows-per-wave geometry or long-PP materialization fusion needs its own measured hypothesis.
+
+**KNOWN_PP4 remaining partial STOP gate completed.** `t1-known-pp4-r2-partial-v3` actual run `mtp-serve-run-20261206-185617`, job0/lease0. Raw215files SHA256 `1d82381fda107fe4a970dfba61742ee341a227b4263ef9809ceb14ef964d674a`; independent root protocol/state replay `t1-known-pp4-r2-partial-v3-root-analysis.json` SHA256 `d3ccce6f412a0dcf95354103abed72e486fb3a4504417bdb174e1850ac869cf1`.40requests/4freshprocesses; control then three pre-registered STOP timings0.25/0.75/1.5s. All three interrupted inside known segment[6775,6839), committed reaches6793/6805/6823 with3/4/4 outstanding windows. STOP write→DONE472.71/505.44/563.27ms. Successful drain is source-proven from the existing witness after checked four-owner/MTP synchronization, not invented per-stream timestamps. All27 compared non-cancel follow-ups have exact committed target state and logical results, including edited retry from active checkpoint6749, live continuation, parked remount and reset. Raw stale/MTP hashes differ and are preserved; no raw-MTP bitwise claim. The earlier v2 observer failure remains FAIL in its original receipts. Main58 and64K/256K already passed in v2 and were not repeated here.
+
+Next active actions: unchanged clean36 known32/control97 ABBA on R2, then actual AgentOps qualification; QEngine-C candidate source and isolated CPU build for disposable PP KV staging physical backing. C source has only prefill.cpp plus a new internal header, fixed virtual addresses and checked phase drains. It leaves SessionKV, snapshots, in-flight MTP and graph pools untouched. Source review corrected presence-based STRATA_KV_STAGE_OWN admission before build. Potential404MiB/owner backing retirement is an unmeasured hypothesis until actual hardware ledger and same-placement/state gates pass. Production remains qualified HC R2, KNOWN_PP4 OFF and MTP_STAGE0 OFF.
+
+
+## T1 KNOWN R2 clean closure и C physical backing FAIL — 2026-12-06
+
+**KNOWN clean R2.** Run `mtp-serve-run-20261206-190601`, job0/lease0, raw257files SHA256 `75fde4a58d94d92c263aa6f6c2a25d5cd074e411825858ac47419a0d689e77b9`. Root `t1-known-pp4-r2-abba-v1-root-analysis.json` SHA256 `a9fd515479a57a483f6181f1900ce58573c701d18467b279d0884d402b472ed1`; independent raw review `c144d3b3d58d528f2e932b176dfca0d67d19f52d15ba9c5749500b5a4f2be5a4`.36requests/8freshengines, full inputs/outputs/finish/MTP/prefix/PPpartitions exact. Original v3 fixture, onlyKNOWN flag, HC ON/defaultCPU2/old15944placement. Positive32 PP1511.90→1264.35ms, paired−17.243%/−15.500%; request wall2441.870→2196.864ms, paired−10.643%/−9.422%. All append32 requests produced68tokens and naturalEOS; no ignoreEOS, not a256/512sustaineddecode result. Prime6812 also contains a known62row segment and PP15283.3→14776.4ms. Negative97 PP1699.45→1715.05ms/wall3264.56→3274.17ms; noKNOWNdispatch.21asyncphysicalcounter differences preserved. Earlier main58/64K/256K and partial40 remain the state proofs; no redundant long baseline run.
+
+Actual frozen AgentOps packet `t1-known-pp4-r2-agentops-v1` manifest `0e30e20cd869cd86c2f95001c52e4e2192c2697ea55434a70b388d9501423ee0`, input `1e721962be7a60db5d0db3cdd3bdfef1890de3e60de2296e1c718ac0115087a3`. Same two heldout tasks,12turns/4096tokens/900s task budget and original goldens. OnlyKNOWN OFF/ON; raw native/app/logical oracle unchanged. Offline existing end-marker parser records eligible known segment counts/ranges, including zero; it adds no positive-hit or performance gate. Native/state proofs explicitly bound, old main-v2 observer failure preserved. Actual GPU launch started after C recovery and the CPU-only B build completed. Result pending; no promotion yet.
+
+**C actual build and memory discriminator.** Source only prefill.cpp plus `t1_pp_stage_backing.hpp`, actualcandidate ELF `927af2df74d3e69beaeef449d13737f1bd0b588761903f68c12bddb2d985cf80`. CPU build45.31s;5534sourcepaths rehashed, onlyprefill.cpp.o differs; all4GPUobjects and other8libraries exactly R2. Root actual build `dcd64f3617b048f297edfdb47bb2009fb8e8cee0a2bda499fff1e3c2994eb4a9`. Clean samecandidate C0/N1/N1/C0 run `mtp-serve-run-20261206-191558` completed32requests, then exact-output FAIL (job1/lease1); actual R2 recovery healthy/auth401. Raw174files archive `102304f7e6f204001a0db695b9ad6c5295b6cdcaa8f8a219fae867aa0dd383f9`; root `t1-qengine-c-stage-native-v1-root-analysis.json` SHA256 `4b2a284e508e50f29c090130cc2f4e94850d75bf541e6204f1b126f55ab5f4a4`.
+
+Both ON arms actually charged423624704bytes=404MiB perowner atstartup and retired all mapped PP backing after everyphase. Each hipMemGetInfo retirement delta equalled its mapped bytes. All owner virtual addresses remained fixed throughout eachprocess. External sysfs afterrequest differences were400.230–405.914MiB/owner; total nominal retired staging1.578125GiB across4GPUs. Slots remained[4271,4026,4098,3549], old profile/source unchanged. These observations establish physical reclaim for disposable staging, not expert-residency-ID equality, peak memory or automatic throughput gain.
+
+**C correctness failure is real and retained.** First ON arm `01-N1` coldactual15635/cap512 matched first2tokens then chose1510 instead of279 atzero-basedindex2;506of512positions differ. Second ON and last OFF exactly match first OFF on all8requests, and everyother23cross-armrequest comparison isexact. Cause unknown: source/ownership defect versus sensitivity of existing asynchronous accumulation/order must be discriminated. No state or AgentOps qualification and no promotion. PP15635 was about19379.15→19365.85ms, but the divergent trajectory is not a matched decode comparison; no speed gain claimed. ShortPP timing varies acrossarms and is not a qualified result.
+
+Next C action is bounded sameELF fixed15635/teacherforcedprefix0/1/2 committed-state observation, preserving cleanFAIL. Existing STRATA_DUMP_FIRST_LOGITS source hook is serial-only (`while !pl_ran`); ordinary PW2 will not emit those files. Do not call missing files first-logit evidence or silently switchPW2. A future PW2 observation hook requires separate source/ELF binding.23-case state/STOP/reset/remount/64K/256K draft remains blocked for qualification until the failure is understood. Only after actual memory/state safety can largerphasebatch or cache reinvestment be evaluated; reserves/liveKV/snapshots/MTP/graphstorage stay protected.
+
+**B bounded followup built, not measured yet.** Only geometryR32/256threads→R8/1024threads changed; exact originalFP32Kloop/XORreduction and80heads/128outputs retained, samebench/fixtures/wholeGDN/graph/canaryschedule. Actual ELF `a62815b3075c20eee713ab89019fa21655eacc5e8f0886e8fd42af58dd793cd2`, ISAaudit `fee8809ee0c050f6fa406147ad6cde8d6d22c6c248ee7933398971cd341fdb21`, finalpacket `t1-qengine-b-projection-conv-r8-component-v2`, manifest `49529ec79e0a18cd7c931b4e2be78f8058aece6cd9ae6f793c75639e1e70392b`. CPU build and actual binding complete; hardware parity/performance pending. This tests the measured high-register geometry loss, not an open-ended percent-level retuning loop.
+
+
+## T1 B R8 hardware negative и AgentOps source-admission correction — 2026-12-06
+
+**B R8/1024 завершён на actual gfx906.** Component ELF`a62815b3075c20eee713ab89019fa21655eacc5e8f0886e8fd42af58dd793cd2`, manifest`49529ec79e0a18cd7c931b4e2be78f8058aece6cd9ae6f793c75639e1e70392b`, actual ISA`fee8809ee0c050f6fa406147ad6cde8d6d22c6c248ee7933398971cd341fdb21`. No spills; allocatedVGPR W1projection/fused48/52, W2 60/64 вместоR32 72/76 и108/112. Canonical W1/W2 native reference machine-code exact; math/fixtures/bench unchanged. Sixteen full-word FP32/state/guards/commit0..T/changed-input graph cases PASS;144samples ABBA/ACCA,12captures,64visits/sample. Whole-GDN graph W1 9.964316→12.058955ms (+21.6716%), W2 11.066875→12.597596ms (+13.8258%); projection-only также хуже (+16.21/+14.83%). Lower register pressure помогла относительно прежнего неудачного geometry, но native throughput не восстановила. Не продвигать, дальнейший перебор той же ownership family остановлен. Это не опровержение large-prefill preparation fusion или другого persistent execution механизма. HC/residual/MoE и actual model PP/TG в component scope не входят.
+
+Run`mtp-serve-run-20261206-193605`, job0/lease0, natural cleanup и selectedR2 recovery PASS. Raw`$A/t1-qengine-b-projection-conv-r8-component-v2-receipts.tar.gz` SHA`128e67fa4287b4a73fcbebd59547419aea80f8bec059e93fee183f4ab6df0c52`,132files/5920219bytes. Root replay`analyze_t1_qengine_b_r8_v2.py`; root` t1-qengine-b-r8-v2-root-analysis.json` SHA`3f188fd32456a0c404475418a31101bd129f7ea0f49115e9772d14edd1dcaeb2`.
+
+**KNOWN R2 AgentOps v1 — harness FAIL до inference.** Frozen package был actual-bound к R2, но `preflight.py:78` сравнил все POSIX bits с canonical Git100644. Actual source имеет603неисполняемых0664files; это правильный Git100644, content/path identity не опровергнута. Driver completed=[],0tasks. Ни PP/TG, ни AgentOps correctness этим запуском не измерены. No chmod/canonical mutation. Новаяv2 использует byte-exact pinned`release_contract.verify_filesystem_tree`: fullpaths/implicitdirs/lstat type/size/SHA/symlinks/Git executable class. Read-only actual verifier уже прошёл5533files/705dirs/283587992bytes; полный inventory сохраняет POSIX0644=4879,0664=603,0755=51. Tasks/budgets/goldens/semantic probes и existing KNOWN gates не меняются.
+
+Run`mtp-serve-run-20261206-192831`, original job1/lease1 и failure сохранены, selectedR2 recovery healthy/auth PASS. Raw`$A/t1-known-pp4-r2-agentops-v1-receipts.tar.gz` SHA`d1f96e09a0034f9e1bdca29dc8d28aa8d9499aafc808b9b7aa36fe367128b7dd`,326files. Root` t1-known-pp4-r2-agentops-v1-root-analysis.json` SHA`8357d7ef0caa2c1ed9f25a629279c0c79039ec108825aea34d37cfdefa12b3e2`. No qualification/promotion. Source preflight repair идёт параллельно C fixed-prefix state discriminator; original C exact-output failure не пересматривается.
+
+Git SSH fetch получил publickey отказ; read-only HTTPS fetch успешен, GitHub connector подтвердил push permission и actual main`cf28e2d4fee455eb72ddc2093a7b59a4c4d3ba2f`. Этот transport failure не мешает R&D; root использует доступный authenticated connector для будущей фиксации. Production остаётсяR2/KNOWN0/STAGE0off.
+
+
+## T1 KNOWN R2 — завершённая bounded qualification и подготовка R3 — 2026-12-06
+
+Actual AgentOps v2 run `mtp-serve-run-20261206-194031` завершился job0/lease0, R2 healthy/idle/authenticated восстановлен. Root replay rehashed978archive files и320frozen files; actual source/tree/ELF,42native legs, full input/output IDs/finish/MTP/prefix/PP, tool feedback и последующие HTTP inputs, normalized/raw histories, final worktrees и usage сверены. Source-admission v1 FAIL до заданий сохранён; POSIX0664 противGit100644 исправлено использованием исходного canonical executable-class verifier, без chmod исходников. Отдельная staging-prefix ошибка v2 произошла до lease/GPU, её correction receipt сохранён; frozen bytes не менялись.
+
+OFF/ON AgentOps: два задания SAVE12turns15tools и logit7turns8tools;13/12 golden tests,0tool-argument errors. Время до tests-pass264.563048856→261.438545123s, наблюдаемые−1.181%. Обе ветки имеют0KNOWN dispatch: attribution кKNOWN запрещён. Native aggregate после начальногоcap1warmup:20legs,30289new prompt tokens,10104native outputs, accepted/offered4382/5707 в обоих arms; PP283.775→285.360,TG72.359→73.662. Это mixed AgentOps workload, не long-context coldPP и не доказательство ускоренияKNOWN.
+
+Root и независимый replay исходных semantic probes: logit21/29,SAVE16/16, outcomes byteexact. Восемь прежних logit failures (outer-shape/cache identity, unhashable validation, signed zero transport) сохранены. Qualification ограничена отсутствием регрессии на frozen workload, не универсальным качеством модели.
+
+Production decision: включить только `STRATA_KNOWN_PP4=1`, исходный admission7..64, verifierwidth6/credit4. Ядра/precision/placement/CPUgrouping/HC/MTP/reserves/ownedPP/pipe остаются R2. main58/state/64K/256K + partial40/три реальныеSTOP/drain/retry/remount/reset + clean36ABBA + AgentOps/semantic gates завершены. Append32PP1511.90→1264.35ms(−16.373%),wall2441.870→2196.864ms(−10.034%), обе пары положительные;68naturalEOSoutputs не выдаются заsustaineddecode. Newmain canonical configure/build должен дать те же9libraries/N4/actualELF. Immutable release и actual selection ещё впереди. Recovery до успешного readback — строгоR2; после него нужен новый selectedR3leasekit.
+
+Receipts в `/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203`:
+- `t1-known-pp4-r2-agentops-v2-receipts.tar.gz` SHA`b475beb2fcd79628e34f04d911af5f9f596ac11ddc680dc9db3c193600cffb44`.
+- `t1-known-pp4-r2-agentops-v2-root-analysis.json` SHA`85aaf92ff37ade977e7b5e994f4fdeb1c49c7660f7b101c35bff6fda605f4924`.
+- `t1-known-pp4-r2-agentops-v2-semantic-root-replay.json` SHA`31e2c31fb6ea20afc318b155c2764437b7e7c01874d32c37618e2429b23153a9`.
+- `t1-known-pp4-r2-agentops-v2-independent-qualification-review-v1.json` SHA`f92a731d88017d947faa7efe03d8e5c1da9189ee464f5fc1728c057d38ea2296`.
+- `t1-known-pp4-r2-qualification-v1.json` SHA`ccd65704ef446979a86944fae728dbbb32b1a09b211eb0eba4de54b9ff3903c2`.
+
+QEngineC diagnostic отдельно: final packet `t1-qengine-c-stage-prefix-diagnostic-v1`, manifest9c8d6348457601fd93835488f57f5c35b2ef775365bf0aeaa638419daca82def, input0a7103d2ce6ce05c7efd19521ebb3455567a2f99446796bfea631c68450ab574. Тот жеcandidateELF927af2df;28requestsC0N1N1C0, исходный15635/cap512 иcap1/2/3 сcheckpoint0 для сравнения границ committed state. Это bounded-cap diagnostic, неteacherforcing. State observer может скрыть первоначальную гонку; PASS этого опыта не переклассифицирует original clean outputFAIL. Source retirement audit не подтвердил prematureunmap: HC T1 drainjoinallfutures/checkallstreams выполняется до возврата; ignoredbool — локальная слабость ошибок, причинаcap512divergence не установлена.
+
+
+## T1 QEngine C — bounded-cap diagnostic: exact prefixes, затем nonfinite reset — 2026-12-06
+
+Actual run `mtp-serve-run-20261206-195832`, job1/lease1. C0 завершил7requests, N1 завершил6; наreset-C04-256 engine выдал `DONE 0 241 1599.8 35.7 nonfinite`,non-finite logits вposition240,row0 (`#879` — literalномерhistoricalguard/issue, количествоNaN/Inf не измерено), ни одногоTtoken. Parser fail-closed сохранил failure. Последние2armsне запускались. Это actualenginefailure, не простоошибкаobserver. Предыдущие6requests (warmI06/C04,cold15635cap512,prefixcaps1/2/3) совпалиOFF/ON полностью: outputIDs/logical/committed/rawstates,0differences. PrefixL15635/36/37 exact не разрешаетpromotion и не стираетпервоначальныйclean cap512 divergence.
+
+Все7ONprefillphases каждогоowner физическиretired: mapped_after0 иfree_after−free_before=mapped_before,stableVA. Rootcause после повторногоPP/reset пока не установлен. СледующийCэксперимент должен локализовать lifetime/backing/dataownership, не менятьprecisionилиgoldens. Cне входитвKNOWNR3.
+
+ArchiveSHA`6c9bf4c22208f9db2d06471a2401749938cbb8eac4ca2b05fc894a809635c209` (240files,3105936B). Rootanalysis`c18efb6bd46b023f98f66b7e10604500b5c767c5b7e1e7b83c5bcb733c29e726`. R2recoveryidentity`0b1cef258df0a1739d30da4a0c02882fd98f8393b028d9e77a173a138e0880ff`,PID2492372, healthy/idle/authenticated,exactR2ELF/compose/config/slots.
