@@ -1,0 +1,6 @@
+{
+  "compose": "/home/radneon/strata/compose.yaml.before-stock-t1-982eaa89-deploy-stock-t1-hc-982eaa89-v1",
+  "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+  "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+  "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb"
+}
