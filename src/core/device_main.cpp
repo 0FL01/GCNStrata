@@ -1,8 +1,6 @@
 // src/core/device_main.cpp - `strata-device`: report the GPU, the plan, and exercise the arena.
 //
-// This is P2.S1's "startup prints the memory plan vs actual cudaMemGetInfo" bullet, on its own so it can run
-// without the model.  It is also the run-time half of the sm_120 policy: CMake refuses to COMPILE for another
-// architecture, and this refuses to RUN on one.
+// Report the gfx906 runtime memory plan and optionally exercise its device arena.
 #include "strata/core/device.hpp"
 #include "strata/plan/plan.hpp"
 
@@ -26,7 +24,7 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             std::printf("usage: strata-device [--selftest] [--list-devices]\n"
                         "  --list-devices  every GPU the runtime enumerates, numbered as HIP_VISIBLE_DEVICES /\n"
-                        "                  CUDA_VISIBLE_DEVICES number them, and whether this binary can run it\n");
+                        "                  CUDA_VISIBLE_DEVICES number them (this binary targets gfx906)\n");
             return 0;
         } else {
             std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
@@ -34,12 +32,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // The runtime's numbering, which setup needs on Windows: there an integrated Radeon is HIP device 0 and pushes the
-    // discrete card to 1, while setup finds the cards in the display-adapter order (#325).  No arch check here - the
-    // cards this binary has no code for are part of the answer.  Format (setup.py's hip_devices parses it):
-    //   device N: <name>
-    //     arch gfx1201, 15.9 GiB, wave32          (CUDA: compute capability 12.0, 11.9 GiB)
-    //     cannot run: <why>                       (only for a card this binary cannot run)
+    // Preserve runtime ordinals when listing visible cards, including unsupported ones.
     if (list_devices) {
         const int count = strata::core::device_count();
         if (count == 0) std::printf("(no GPU device)\n");
@@ -50,8 +43,6 @@ int main(int argc, char** argv) {
                 continue;
             }
             std::printf("device %d: %s\n  %s\n", ordinal, name.c_str(), detail.c_str());
-            if (const std::string why = strata::core::gpu_arch_problem(ordinal); !why.empty())
-                std::printf("  cannot run: %s\n", why.c_str());
         }
         return 0;
     }
@@ -59,12 +50,7 @@ int main(int argc, char** argv) {
     try {
         const strata::core::DeviceInfo d = strata::core::device_info(0);
         std::printf("device %d: %s\n", d.ordinal, d.name.c_str());
-#if defined(STRATA_USE_HIP)
-        std::printf("  HIP arch            %s wave32 (compiled for %s)\n", d.arch.c_str(),
-                    strata::core::compiled_gpu_archs());
-#else
-        std::printf("  compute capability  %d.%d   (sm_%d%d)\n", d.cc_major, d.cc_minor, d.cc_major, d.cc_minor);
-#endif
+        std::printf("  GCN architecture    %s (compiled for gfx906)\n", d.arch.c_str());
         std::printf("  multiprocessors     %d\n", d.multi_processor_count);
         std::printf("  VRAM total / free   %s / %s\n", human(d.total_bytes).c_str(), human(d.free_bytes).c_str());
         std::printf("  driver / runtime    %d / %d\n", d.driver_version, d.runtime_version);

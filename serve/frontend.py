@@ -567,10 +567,17 @@ def _tool_list(value, wrapper: str | None) -> list[dict]:
     return _stable_tool_order(tools, lambda t: (t.get(wrapper, t) if wrapper and t.get("type") == wrapper else t)["name"])
 
 
-def _answers_in_call_order(messages: list[dict]) -> list[dict]:
-    """Tool answers put in the order of the calls they answer.  A model reads them by position (Gemma's and Qwen's
-    templates write no id), so answers sent in another order would be read as each other's.  A run of answers stays
-    as it is unless each names a call of the assistant message before it, and each a different one."""
+def _tool_result_ranks(calls: list, answers: list) -> dict[str, int] | None:
+    """A complete, unambiguous string-ID bijection; malformed or partial runs keep their received order."""
+    if not calls or len(calls) != len(answers) or not all(isinstance(x, str) and x for x in calls + answers):
+        return None
+    if len(set(calls)) != len(calls) or len(set(answers)) != len(answers) or set(calls) != set(answers):
+        return None
+    return {cid: i for i, cid in enumerate(calls)}
+
+
+def _answers_in_call_order(messages: list[dict], *, keep_tool_ids: bool = False) -> list[dict]:
+    """Order complete tool-result runs before rendering. Inkling keeps IDs in its template; Qwen drops them."""
     out, i = [], 0
     while i < len(messages):
         out.append(messages[i])
@@ -581,10 +588,15 @@ def _answers_in_call_order(messages: list[dict]) -> list[dict]:
             end += 1
         run = messages[i:end]
         named = [t.get("tool_call_id") for t in run]
-        if len(run) > 1 and all(ids) and len(set(named)) == len(named) and set(named) <= set(ids):
-            run = sorted(run, key=lambda t: ids.index(t["tool_call_id"]))
+        rank = _tool_result_ranks(ids, named)
+        if rank is not None:
+            run = sorted(run, key=lambda t: rank[t["tool_call_id"]])
         out += run
         i = end
+    if not keep_tool_ids:
+        out = [{k: ([{ck: cv for ck, cv in c.items() if ck != "id"} for c in v]
+                    if k == "tool_calls" else v)
+                for k, v in m.items() if k != "tool_call_id"} for m in out]
     return out
 
 
@@ -605,7 +617,7 @@ def tool_arguments(raw) -> dict:
     return {"arguments": json.dumps(raw, ensure_ascii=False)}
 
 
-def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
+def openai_to_messages(req: dict, *, keep_tool_ids: bool = False) -> tuple[list[dict], list[dict] | None, dict]:
     """OpenAI Chat Completions -> (template messages, template tools, template kwargs)."""
     messages = []
     for i, m in enumerate(_object_list(req.get("messages"), "messages")):
@@ -649,7 +661,7 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
     # #25: earlier turns keep their thinking (Qwen3.6's template), as llama.cpp's --chat-template-kwargs passes it
     if isinstance(ctk.get("preserve_thinking"), bool):
         kwargs["preserve_thinking"] = ctk["preserve_thinking"]
-    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages))), tools, kwargs
+    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages)), keep_tool_ids=keep_tool_ids), tools, kwargs
 
 
 BILLING_HEADER = "x-anthropic-billing-header:"
@@ -681,7 +693,7 @@ def pin_billing_stamp(system: str) -> str:
     return "".join(s)
 
 
-def anthropic_to_messages(req: dict, think_unasked: bool = True) -> tuple[list[dict], list[dict] | None, dict]:
+def anthropic_to_messages(req: dict, think_unasked: bool = True, *, keep_tool_ids: bool = False) -> tuple[list[dict], list[dict] | None, dict]:
     """Anthropic Messages -> (template messages, template tools, template kwargs).  `think_unasked`: a request
     without "thinking", an effort or a budget gets the template's default (it thinks), as through 0.1.31; False
     renders a request without "thinking" or a budget without thinking, whatever its effort (#278, the config's
@@ -754,7 +766,7 @@ def anthropic_to_messages(req: dict, think_unasked: bool = True) -> tuple[list[d
         kwargs.update(effort_kwargs(effort))
     elif isinstance(thinking, dict) and thinking.get("budget_tokens"):
         kwargs.update(budget_effort(thinking["budget_tokens"]))
-    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages))), tools, kwargs
+    return _answers_in_call_order(_env_to_user(_late_system_to_user(messages)), keep_tool_ids=keep_tool_ids), tools, kwargs
 
 
 # ------------------------------------------------------------------------------------------------ output parser

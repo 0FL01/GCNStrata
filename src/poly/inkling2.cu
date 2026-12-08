@@ -1352,8 +1352,8 @@ void Inkling2::load_geometry() {
     for (const char* gcn : {"gfx1030", "gfx1031", "gfx1032", "gfx1033", "gfx1034", "gfx1035", "gfx1036"})
         supported_arch = supported_arch || kernels::gfx_arch_is(p.gcnArchName, gcn);
     if (!supported_arch) throw std::runtime_error("Inkling-2-Mini requires a HIP gfx906 or RDNA2 card");
-    if (opt_.batch || opt_.tail_skip || opt_.skip_weight > 0.f)
-        throw std::runtime_error("Inkling-2-Mini requires one sequence and one card, without expert skipping");
+    if (opt_.tail_skip || opt_.skip_weight > 0.f)
+        throw std::runtime_error("Inkling-2-Mini does not support expert skipping");
     // --draft-model is the DSpark drafter, a model of its own and not a file with a block load_shape() would look
     // for.  Without it the model checks no guesses: a window of one token.
     std::unique_ptr<Shards> drafter = std::move(dg_);
@@ -2779,7 +2779,7 @@ void Inkling2::alloc_caches() {
         ring_ = plan.ring_rows;
         swa_stage_rows_ = plan.stage_rows;
     }
-    auto* rings = (uint8_t*) seq_alloc((size_t) local_visits * ring_ * kv_bytes(), "Inkling SWA KV");
+    auto* rings = (uint8_t*) dmalloc((size_t) local_visits * ring_ * kv_bytes(), "Inkling SWA KV");
     const size_t wide = n_key_ * (q8() ? 1 : sizeof(uint16_t));
     const size_t scale = q8() ? n_key_ / 32 * sizeof(uint16_t) : 0;
     for (int i = first_visit_; i < last_visit_; ++i) {
@@ -2798,8 +2798,8 @@ void Inkling2::alloc_caches() {
     if (df2_) {   // DFlash2: five half rings of 2048 positions, K and V
         if (!df_gpu23_) {
             const size_t ring = (size_t) kDfLayers * dflash2::kWindow * dflash2::kKey * sizeof(__half);
-            df_kc_ = (__half*) seq_alloc(ring, "DFlash2 K rings");
-            df_vc_ = (__half*) seq_alloc(ring, "DFlash2 V rings");
+            df_kc_ = (__half*) dmalloc(ring, "DFlash2 K rings");
+            df_vc_ = (__half*) dmalloc(ring, "DFlash2 V rings");
         }
         df_lo_ = df_hi_ = 0;
         return;
@@ -2810,7 +2810,7 @@ void Inkling2::alloc_caches() {
             const size_t stride = j % 2 ? kKey / 32 * sizeof(uint16_t) : kKey;
             auto& p = ds_cache_[(size_t) l].planes[j];
             p = {nullptr, stride};
-            p.data = ds_swa(l) ? (uint8_t*) seq_alloc((size_t) kWindow * stride, "DSpark window KV")
+            p.data = ds_swa(l) ? (uint8_t*) dmalloc((size_t) kWindow * stride, "DSpark window KV")
                                : (uint8_t*) kv_alloc(stride, 1);
         }
 }
@@ -4636,7 +4636,7 @@ void Inkling2::df_gpu23_init() {
         return;
     }
     try {
-        if (tp_size_ != 2 || tp_rank_ != 0 || device_ != 0 || opt_.batch != 0)
+        if (tp_size_ != 2 || tp_rank_ != 0 || device_ != 0)
             throw std::runtime_error("requires one sequence on TP2 owners 0/1");
         // Do not silently requantize the full target head: that would change the draft proposals.
         if (!on("STRATA_DFLASH2_HEAD8") && !on("STRATA_DFLASH2_HEAD_Q4") && !on("STRATA_DFLASH2_HEAD_FUSE"))
@@ -5367,7 +5367,7 @@ void Inkling2::phase_dualtp_init(const Options& o) {
     }
     int devices = 0;
     ck(cudaGetDeviceCount(&devices), "PhaseDualTP device count");
-    if (devices < 4 || o.kv_grow || o.dump || o.batch || o.kv_format != KvFmt::kQ8_0)
+    if (devices < 4 || o.kv_grow || o.dump || o.kv_format != KvFmt::kQ8_0)
         throw std::runtime_error("STRATA_INKLING_PHASE_DUALTP=24 requires 4 GPUs, Q8_0 --kv-whole, single sequence");
     for (int d = 0; d < 4; ++d) {
         cudaDeviceProp p{};

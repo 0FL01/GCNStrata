@@ -18,25 +18,25 @@ namespace {
 int copy_calls = 0, sync_calls = 0, fail_copy = 0, fail_sync = 0;
 size_t copied_bytes = 0;
 }
-extern "C" cudaError_t __wrap_cudaMemcpy(void* dst, const void* src, size_t n, cudaMemcpyKind) {
-    if (++copy_calls == fail_copy) return cudaErrorInvalidValue;
+extern "C" cudaError_t __wrap_hipMemcpy(void* dst, const void* src, size_t n, cudaMemcpyKind) {
+    if (++copy_calls == fail_copy) return hipErrorInvalidValue;
     copied_bytes += n;
     std::memcpy(dst, src, n);
     return cudaSuccess;
 }
 // the snapshot/checkpoint copies go through a private non-blocking stream (conversation_copy.hpp)
-extern "C" cudaError_t __wrap_cudaGetDevice(int* dev) { *dev = 0; return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaStreamCreateWithFlags(cudaStream_t* s, unsigned int) {
+extern "C" cudaError_t __wrap_hipGetDevice(int* dev) { *dev = 0; return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipStreamCreateWithFlags(cudaStream_t* s, unsigned int) {
     *s = reinterpret_cast<cudaStream_t>(static_cast<uintptr_t>(1)); return cudaSuccess;
 }
-extern "C" cudaError_t __wrap_cudaMemcpyAsync(void* dst, const void* src, size_t n, cudaMemcpyKind, cudaStream_t) {
-    return __wrap_cudaMemcpy(dst, src, n, cudaMemcpyDefault);
+extern "C" cudaError_t __wrap_hipMemcpyAsync(void* dst, const void* src, size_t n, cudaMemcpyKind, cudaStream_t) {
+    return __wrap_hipMemcpy(dst, src, n, cudaMemcpyDefault);
 }
-extern "C" cudaError_t __wrap_cudaStreamSynchronize(cudaStream_t) { return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaDeviceSynchronize() {
-    return ++sync_calls == fail_sync ? cudaErrorUnknown : cudaSuccess;
+extern "C" cudaError_t __wrap_hipStreamSynchronize(cudaStream_t) { return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipDeviceSynchronize() {
+    return ++sync_calls == fail_sync ? hipErrorUnknown : cudaSuccess;
 }
-extern "C" cudaError_t __wrap_cudaGetLastError() { return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipGetLastError() { return cudaSuccess; }
 #endif
 
 using namespace strata::core;

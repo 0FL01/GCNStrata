@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(strata VERSION 0.1.45 LANGUAGES CXX)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR "GCNStrata supports Linux only (gfx906 inference and CPU development tools)")
+endif()
 # Only the gfx906 inference backend and CPU development tools are supported.
 foreach(_removed_backend STRATA_ENABLE_SYCL STRATA_ENABLE_HIP STRATA_PREFILL_MMQ STRATA_MMQ_TAB STRATA_EXPERIMENTAL_SM60)
   if(${_removed_backend})
@@ -15,18 +18,14 @@ endif()
 if(STRATA_HIP_GFX906 AND DEFINED STRATA_NATIVE_EXPERTS AND NOT STRATA_NATIVE_EXPERTS)
   message(FATAL_ERROR "Both retained engines require STRATA_NATIVE_EXPERTS=ON")
 endif()
-add_compile_definitions(STRATA_VERSION="${PROJECT_VERSION}")
-# issue #31: release builds keep a PDB beside the exe (not shipped in it), so a minidump from a stalled engine can
-# be read back to the exact source line
-if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release")
-  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zi>)
-  add_link_options(/DEBUG /OPT:REF /OPT:ICF)
+if(STRATA_PARITY_PROMPT_ATTN)
+  message(FATAL_ERROR "STRATA_PARITY_PROMPT_ATTN is retired: its tensor-core backend is outside gfx906 scope")
 endif()
+add_compile_definitions(STRATA_VERSION="${PROJECT_VERSION}")
 
-# The prebuilt release (setup.py downloads it, so users need no compiler): ggml's CPU backend for any AVX2 CPU
-# instead of this machine's (Strata's own AVX-512 kernels are per-file and chosen at run time either way), and
-# the MSVC runtime linked in, so no Visual C++ redistributable is needed.
-option(STRATA_PORTABLE "build for other PCs: AVX2 baseline, static MSVC runtime" OFF)
+# Compile GGML for an AVX2 CPU baseline when the build and execution hosts differ.
+# Strata's wider CPU kernels remain isolated and selected by runtime ISA checks.
+option(STRATA_PORTABLE "Build for other Linux hosts with an AVX2 baseline" OFF)
 # EXPERIMENTAL, opt-in: an engine for CPUs without AVX2 (#394, #595, #623), compiled on that PC.  ggml-cpu, which then
 # computes every CPU expert row, is built for this floor instead of AVX2 or the build host: "avx" (Sandy/Ivy Bridge:
 # AVX, no FMA/F16C/AVX2) or "none" (SSE4.2 + POPCNT: Nehalem/Westmere).  Strata's own AVX2/AVX-512 kernels stay in the
@@ -38,9 +37,6 @@ if(NOT STRATA_ISA_FLOOR STREQUAL "" AND NOT STRATA_ISA_FLOOR STREQUAL "avx" AND 
 endif()
 if(STRATA_ISA_FLOOR AND STRATA_PORTABLE)
   message(FATAL_ERROR "STRATA_ISA_FLOOR (an older-CPU build) and STRATA_PORTABLE (the AVX2 release build) exclude each other")
-endif()
-if(STRATA_PORTABLE AND MSVC)
-  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -151,25 +147,16 @@ if(STRATA_HIP_GFX906)
   set(_strata_gpu_include_directories ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
 endif()
 
-# Warnings live on an INTERFACE target the project's own code links, NOT in add_compile_options: applied
-# globally they would also hit FetchContent'd Catch2, whose -W4 warnings are not this project's to fix and
-# whose /WX failures would be indistinguishable from our own.
-#
-# Every flag is guarded by COMPILE_LANGUAGE:CXX.  Without that guard nvcc receives bare `/W4 /utf-8` and dies
-# with "A single input file is required for a non-link phase" - it parses them as inputs rather than host
-# flags.  Host flags for CUDA must go through -Xcompiler, which is what COMPILE_LANGUAGE:CUDA does below.
+# Project warnings are private to our C++ and HIP targets, not external dependencies.
 add_library(strata_warnings INTERFACE)
 target_compile_options(strata_warnings INTERFACE
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/W4>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/utf-8>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wall>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wextra>
+  $<$<COMPILE_LANGUAGE:CXX>:-Wall>
+  $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
   $<$<COMPILE_LANGUAGE:HIP>:-Wall>
   $<$<COMPILE_LANGUAGE:HIP>:-Wextra>)
 if(STRATA_WERROR)
   target_compile_options(strata_warnings INTERFACE
-    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/WX>
-    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Werror>
+    $<$<COMPILE_LANGUAGE:CXX>:-Werror>
     $<$<COMPILE_LANGUAGE:HIP>:-Werror>)
 endif()
 
@@ -235,7 +222,7 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(share_rules_test PRIVATE include)
   add_test(NAME share_rules_test COMMAND share_rules_test)
 
-  # the Windows HIP auto prefill chunk cap (#1630) and the commit-limit verdict (#1607): header-only, no GPU
+  # Host allocation-limit policy: header-only, no GPU
   add_executable(host_limits_test tests/platform/host_limits_test.cpp)
   target_include_directories(host_limits_test PRIVATE include)
   add_test(NAME host_limits_test COMMAND host_limits_test)
@@ -368,7 +355,6 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/fused_gr.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
-                          src/kernels/cuda/qsa_prompt_attn.cu
                           src/kernels/cuda/fused_gdn.cu
                           src/kernels/cuda/dequant_bf16.cu
                           src/kernels/cuda/qsa_select.cu
@@ -378,13 +364,6 @@ if(STRATA_HIP_GFX906)
                           src/ngram/ple_reader.cpp
                           src/platform/direct_file.cpp)
   target_link_libraries(strata_kernels PUBLIC strata_core strata_artifact)
-  # perf-review D-1: the tensor-core prompt attention vs the FP32 kernel and FP64 (GPU, synthetic, no model); with
-  # the tests, or alone with -DSTRATA_PARITY_PROMPT_ATTN=ON.  CUDA only: HIP compiles the tensor-core kernel out.
-  if((STRATA_BUILD_TESTS OR STRATA_PARITY_PROMPT_ATTN) AND STRATA_HIP_GFX906)
-    add_executable(qsa_prompt_attn_parity src/kernels/qsa_prompt_attn_parity.cpp)
-    target_include_directories(qsa_prompt_attn_parity PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
-    target_link_libraries(qsa_prompt_attn_parity PRIVATE strata_kernels CUDA::cudart)
-  endif()
   # #512: the top-k's active-block bound (Turing's dispatch, forced on any card by STRATA_TOPK_ACTIVE_ANY) against
   # the capacity rule, selected ids bitwise
   if(STRATA_BUILD_TESTS AND STRATA_HIP_GFX906)
@@ -432,19 +411,14 @@ if(STRATA_HIP_GFX906)
   # scorer-vs-scorer comparison and an FP64 accuracy gate (synthetic, no model); the ctest runs a 32K context under a
   # 262144-cell capacity (the top-k dispatch follows the capacity) and exits non-zero on a failed gate
   # the same on CUDA: the tensor-core scorer (sm_80+) or the FP32 tiled one (below sm_80, and forced on any card by
-  # STRATA_QSA_WARP=1 in the second test) against the warp kernel and FP64, at 32K and 131K
+  # STRATA_SELECT_SIMT=1 in the second test) against the warp kernel and FP64, at 32K and 131K
   if(STRATA_BUILD_TESTS AND STRATA_HIP_GFX906)
     add_executable(qsa_select_bench src/kernels/qsa_select_bench.cpp)
     target_include_directories(qsa_select_bench PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
     target_link_libraries(qsa_select_bench PRIVATE strata_kernels CUDA::cudart)
     add_test(NAME qsa_select_bench COMMAND qsa_select_bench 32768 256 3 262144)
     add_test(NAME qsa_select_bench_fp32_tiled COMMAND qsa_select_bench 131072 256 3 262144)
-    set_tests_properties(qsa_select_bench_fp32_tiled PROPERTIES ENVIRONMENT "STRATA_QSA_WARP=1;STRATA_SELECT_SIMT=1")
-  endif()
-  if(STRATA_BUILD_TESTS AND STRATA_HIP_GFX906)   # the prompt attention on a recorded selection (STRATA_QSA_DUMP)
-    add_executable(pa_bench tests/cuda/pa_bench.cpp)
-    target_include_directories(pa_bench PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
-    target_link_libraries(pa_bench PRIVATE strata_kernels CUDA::cudart)
+    set_tests_properties(qsa_select_bench_fp32_tiled PROPERTIES ENVIRONMENT "STRATA_SELECT_SIMT=1")
   endif()
   # plan v0.3 P6: llama.cpp's block layouts and codebook grids for the i-quant formats (MIT, third_party/ggml)
   target_include_directories(strata_kernels PRIVATE third_party/ggml)
@@ -467,10 +441,6 @@ if(STRATA_HIP_GFX906)
       target_link_libraries(${parity}_parity PRIVATE "${${variable}}")
     endforeach()
     add_test(NAME ${parity}_parity COMMAND ${parity}_parity --selftest)
-    if(WIN32)
-      set_tests_properties(${parity}_parity PROPERTIES
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${STRATA_ORACLE_BUILD_DIR}/bin")
-    endif()
     endforeach()
   endif()
 
@@ -483,7 +453,7 @@ if(STRATA_HIP_GFX906)
     src/core/remote_expert_opt.cu
     src/core/expert_cache.cpp src/core/native_head.cpp src/core/native_dense.cpp src/core/verify.cpp src/core/mtp.cpp
     src/core/conversation_snapshot.cpp src/core/conversation_state.cpp src/core/conversation_memory.cpp src/core/peer_experts.cpp
-    src/core/arch_defaults.cpp src/core/vmm.cpp src/core/conversation_file.cpp)
+    src/core/conversation_file.cpp)
   target_include_directories(strata_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(strata_engine PUBLIC strata_core strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
   if(STRATA_HIP_GFX906)
@@ -497,13 +467,6 @@ if(STRATA_HIP_GFX906)
       src/core/loop_math_gfx906.cu)
     target_include_directories(loop_math_gfx906_bench PRIVATE include)
     target_link_libraries(loop_math_gfx906_bench PRIVATE ${_strata_gpu_runtime_target} ${_strata_gpu_blas_target})
-  endif()
-  if(STRATA_BUILD_TESTS AND STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
-    add_executable(host_graph_launch_test tests/core/host_graph_launch_test.cu)
-    target_include_directories(host_graph_launch_test PRIVATE include)
-    target_link_libraries(host_graph_launch_test PRIVATE CUDA::cudart Threads::Threads)
-    add_test(NAME host_graph_launch_test COMMAND host_graph_launch_test)
-    set_tests_properties(host_graph_launch_test PROPERTIES TIMEOUT 30)
   endif()
   if(STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/core/exchange_storage_test.cpp")
     add_executable(exchange_storage_test tests/core/exchange_storage_test.cpp)
@@ -528,22 +491,18 @@ if(STRATA_HIP_GFX906)
     target_link_libraries(file_expert_source_test PRIVATE strata_engine)
     add_test(NAME file_expert_source_test COMMAND file_expert_source_test)
     set_tests_properties(file_expert_source_test PROPERTIES TIMEOUT 60)
-    add_executable(vmm_test tests/core/vmm_test.cpp)
-    target_link_libraries(vmm_test PRIVATE strata_engine)
-    add_test(NAME vmm_test COMMAND vmm_test)
-    set_tests_properties(vmm_test PROPERTIES TIMEOUT 60)
     # The resident RAM mode with a layer split: the copy keeps each stage's lend region, and the experts the
     # prompt path borrows are served from RAM (the file source reads none of them).  The device calls are
     # wrapped - conversation_transfer_test's pattern - and `pin = false` keeps the copy pageable, so this
     # runs on a CPU-only PC.
-    if(UNIX AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       add_executable(split_lend_complement_test tests/core/split_lend_complement_test.cpp)
       target_link_libraries(split_lend_complement_test PRIVATE strata_engine)
       target_link_options(split_lend_complement_test PRIVATE
-        -Wl,--wrap=cudaMalloc -Wl,--wrap=cudaFree -Wl,--wrap=cudaMemset -Wl,--wrap=cudaMemcpy
-        -Wl,--wrap=cudaMemcpyAsync -Wl,--wrap=cudaStreamSynchronize -Wl,--wrap=cudaDeviceSynchronize
-        -Wl,--wrap=cudaGetLastError -Wl,--wrap=cudaGetDevice -Wl,--wrap=cudaSetDevice
-        -Wl,--wrap=cudaMemGetInfo -Wl,--wrap=cudaHostAlloc -Wl,--wrap=cudaFreeHost)
+        -Wl,--wrap=hipMalloc -Wl,--wrap=hipFree -Wl,--wrap=hipMemset -Wl,--wrap=hipMemcpy
+        -Wl,--wrap=hipMemcpyAsync -Wl,--wrap=hipStreamSynchronize -Wl,--wrap=hipDeviceSynchronize
+        -Wl,--wrap=hipGetLastError -Wl,--wrap=hipGetDevice -Wl,--wrap=hipSetDevice
+        -Wl,--wrap=hipMemGetInfo -Wl,--wrap=hipHostMalloc -Wl,--wrap=hipHostFree)
       add_test(NAME split_lend_complement_test COMMAND split_lend_complement_test)
       set_tests_properties(split_lend_complement_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 120)
     endif()
@@ -581,10 +540,6 @@ if(STRATA_HIP_GFX906)
     target_link_libraries(expert_cache_per_layer_test PRIVATE strata_engine)
     add_test(NAME expert_cache_per_layer_test COMMAND expert_cache_per_layer_test)
     set_tests_properties(expert_cache_per_layer_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
-    add_executable(expert_cache_segmented_test tests/core/expert_cache_segmented_test.cpp)
-    target_link_libraries(expert_cache_segmented_test PRIVATE strata_engine)
-    add_test(NAME expert_cache_segmented_test COMMAND expert_cache_segmented_test)
-    set_tests_properties(expert_cache_segmented_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
     # STRATA_MMQ_DIRECT: slot_guard / slot_room / slot_tail on the uniform and the sized cache, and the default
     # (no guard) sized layout unchanged
     add_executable(expert_cache_slot_guard_test tests/core/expert_cache_slot_guard_test.cpp)
@@ -601,13 +556,13 @@ if(STRATA_HIP_GFX906)
     target_link_libraries(conversation_validation_test PRIVATE strata_engine)
     add_test(NAME conversation_validation_test COMMAND conversation_validation_test)
     set_tests_properties(conversation_validation_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 120)
-    if(UNIX AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       add_executable(conversation_transfer_test src/core/conversation_validation_test.cpp)
       target_compile_definitions(conversation_transfer_test PRIVATE CONVERSATION_TEST_TRANSFERS)
       target_link_options(conversation_transfer_test PRIVATE
-        -Wl,--wrap=cudaMemcpy -Wl,--wrap=cudaMemcpyAsync -Wl,--wrap=cudaStreamSynchronize
-        -Wl,--wrap=cudaGetDevice -Wl,--wrap=cudaStreamCreateWithFlags
-        -Wl,--wrap=cudaDeviceSynchronize -Wl,--wrap=cudaGetLastError)
+        -Wl,--wrap=hipMemcpy -Wl,--wrap=hipMemcpyAsync -Wl,--wrap=hipStreamSynchronize
+        -Wl,--wrap=hipGetDevice -Wl,--wrap=hipStreamCreateWithFlags
+        -Wl,--wrap=hipDeviceSynchronize -Wl,--wrap=hipGetLastError)
       target_link_libraries(conversation_transfer_test PRIVATE strata_engine)
       add_test(NAME conversation_transfer_test COMMAND conversation_transfer_test)
       set_tests_properties(conversation_transfer_test PROPERTIES ENVIRONMENT "CUDA_VISIBLE_DEVICES=-1" TIMEOUT 120)
@@ -763,57 +718,12 @@ if(STRATA_HIP_GFX906)
     target_link_libraries(dequant_wide_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
     add_test(NAME dequant_wide_parity COMMAND dequant_wide_parity)
   endif()
-  # programmatic dependent launch (pdl.hpp) in a captured verify-shaped chain: bitwise vs ordinary launches over
-  # replays with poisoned buffers, and only kernel-to-kernel programmatic edges (GPU, synthetic, no model; the edges
-  # are only made on sm_90+, elsewhere it checks that there are none).  NVIDIA only: PDL is a CUDA feature.
-  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
-    add_executable(pdl_parity src/kernels/pdl_parity.cpp)
-    target_include_directories(pdl_parity PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(pdl_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_test(NAME pdl_parity COMMAND pdl_parity)
-    # PDL is opt-in (STRATA_DF_PDL); the test checks the opted-in path, whose PDL capture forces programmatic launches
-    set_tests_properties(pdl_parity PROPERTIES ENVIRONMENT "STRATA_DF_PDL=1")
-  endif()
   # the IQ kernels that decode a weight part once for every column/entry, bitwise vs the per-column ones
   # (GPU, synthetic, no model; --bench adds old/new timings)
   add_executable(iq_multi_parity src/kernels/iq_multi_parity.cpp)
   target_include_directories(iq_multi_parity PRIVATE ${_strata_gpu_include_directories})
   target_link_libraries(iq_multi_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
   add_test(NAME iq_multi_parity COMMAND iq_multi_parity)
-  # the prompt path's DeltaNet recurrence: gdn_rec_kh_kernel against gdn_rec_cols_pipe_kernel, bitwise (GPU,
-  # synthetic, no model; --bench adds timings).  NVIDIA only: cp.async and the CUDA occupancy API (not on gfx906)
-  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
-    # Independent pinned expert uploads: byte parity and stream/event ordering.
-    add_executable(dma_batch_parity tests/core/dma_batch_parity.cu)
-    target_include_directories(dma_batch_parity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(dma_batch_parity PRIVATE ${_strata_gpu_runtime_target})
-    add_test(NAME dma_batch_parity COMMAND dma_batch_parity)
-    set_tests_properties(dma_batch_parity PROPERTIES TIMEOUT 120)
-    if(WIN32)
-      add_test(NAME dma_batch_registered_parity COMMAND dma_batch_parity --registered)
-      set_tests_properties(dma_batch_registered_parity PROPERTIES TIMEOUT 120)
-    endif()
-    add_executable(gdn_rec_parity src/prefill/gdn_rec_parity.cu)
-    target_link_libraries(gdn_rec_parity PRIVATE ${_strata_gpu_runtime_target})
-    add_test(NAME gdn_rec_parity COMMAND gdn_rec_parity)
-    # the prompt path's BF16 products against cuBLAS's own BF16 GEMM, within fp32 rounding (sm_7x runs them on the
-    # FP16 tensor cores; GPU, synthetic, no model; --bench adds timings)
-    add_executable(gemm_bf16_parity src/prefill/gemm_bf16_parity.cu)
-    target_link_libraries(gemm_bf16_parity PRIVATE strata_prefill )
-    add_test(NAME gemm_bf16_parity COMMAND gemm_bf16_parity)
-    # Pascal, opt-in STRATA_DENSE_F32=1: the dense projections' FP16 GEMMs as cublasSgemm on FP32 copies, bitwise vs
-    # the cuBLAS FP16 call over a sweep of chunk sizes (GPU, synthetic, no model; --full sweeps every size, --bench
-    # adds timings).  Not a ctest: whether the two agree is a property of the cuBLAS build, which this checks.
-    add_executable(gemm_f32_parity src/prefill/gemm_f32_parity.cu)
-    target_link_libraries(gemm_f32_parity PRIVATE strata_prefill )
-    # the hyper-connection read's fused up projection + mix (gr_upmix, STRATA_HC_UPMIX) against cuBLAS + gr_mix_r,
-    # bitwise where cuBLAS sums K in the same order, else within FP32 rounding and as close to FP64 (GPU, synthetic,
-    # no model; --bench adds timings)
-    add_executable(gr_upmix_parity src/prefill/gr_upmix_parity.cu)
-    target_link_libraries(gr_upmix_parity PRIVATE strata_prefill )
-    add_test(NAME gr_upmix_parity COMMAND gr_upmix_parity)
-    set_tests_properties(gr_upmix_parity PROPERTIES SKIP_RETURN_CODE 77)
-  endif()
   # native_expert_grouped's group stride and fused SwiGLU + q8_1, bitwise vs the launches before them (GPU, synthetic,
   # no model; --bench adds v1/new timings of a window's 48 calls in a graph)
   add_executable(native_grouped_parity src/kernels/native_grouped_parity.cpp)
@@ -1125,11 +1035,9 @@ if(STRATA_HIP_GFX906)
   target_link_libraries(platform_memory_test PRIVATE strata_core ${_strata_gpu_runtime_target})
   add_test(NAME platform_memory_test COMMAND platform_memory_test)
 
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(pinned_shared_test src/core/pinned_shared_test.cpp)
-    target_link_libraries(pinned_shared_test PRIVATE strata_core ${_strata_gpu_runtime_target})
-    add_test(NAME pinned_shared_test COMMAND pinned_shared_test)
-  endif()
+  add_executable(pinned_shared_test src/core/pinned_shared_test.cpp)
+  target_link_libraries(pinned_shared_test PRIVATE strata_core ${_strata_gpu_runtime_target})
+  add_test(NAME pinned_shared_test COMMAND pinned_shared_test)
 
   # Plan v0.3 P2: the n-gram table read straight from the SSD. The selftest needs only the CPU and a temp file.
   add_executable(ple_reader_test src/ngram/ple_reader_test.cpp)
@@ -1177,23 +1085,13 @@ endif()
 
 # ---- strata_kernels_cpu (P2.S3) ----
 #
-# A SEPARATE LIBRARY from `strata_kernels`, and `/arch:AVX512` is set on the SOURCE rather than on the target
-# so that the flag applies only to the TU that needs it.  Both parts matter:
-#
-#   * the CPU expert kernel uses `_mm256_dpbusd_epi32` (AVX512-VNNI) and `_mm256_multishift_epi64_epi8`
-#     (AVX512-VBMI); without the flag MSVC reports undeclared intrinsics and never mentions AVX-512;
-#   * a TU compiled WITH `/arch:AVX512` may use AVX-512 in ANY of its code, so the scalar fallback and the
-#     test drivers must NOT be in it - otherwise the fallback is not a fallback, it is the same bet with
-#     worse opt-out.  `cpu_require_expert_support()` therefore refuses at startup on a CPU without the
-#     features, and the fallback exists for tests, exactly as P2.S3 specifies.
+# Wider CPU ISA flags apply only to kernel translation units; pool, dispatch and
+# test drivers keep their baseline ISA and select kernels through runtime checks.
 # Plan v0.3 P6: speculation components that need no GPU.
 add_library(strata_spec STATIC src/spec/suffix_drafter.cpp src/spec/controller.cpp src/spec/draft_policy.cpp
             src/spec/draft_source.cpp)
 target_include_directories(strata_spec PUBLIC include)
 if(STRATA_BUILD_TESTS)
-  add_executable(arch_defaults_test src/core/arch_defaults_test.cpp src/core/arch_defaults.cpp)
-  target_include_directories(arch_defaults_test PRIVATE include)
-  add_test(NAME arch_defaults_test COMMAND arch_defaults_test)
   add_executable(suffix_drafter_test src/spec/suffix_drafter_test.cpp)
   target_link_libraries(suffix_drafter_test PRIVATE strata_spec)
   add_test(NAME suffix_drafter_test COMMAND suffix_drafter_test)
@@ -1251,25 +1149,16 @@ add_library(strata_kernels_cpu STATIC src/kernels/cpu/expert.cpp src/kernels/cpu
 target_include_directories(strata_kernels_cpu PUBLIC include)
 # Plan v0.3 P6: only the kernel files get the AVX-512 / AVX2 flags; the pool and the probe run on any x86-64,
 # and the engine picks the kernels at run time (cpu_avx512_ok).
-if(MSVC)
-  set_source_files_properties(src/kernels/cpu/expert.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
-  set_source_files_properties(src/kernels/cpu/q2_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-else()
-  # GCC/Clang spell it differently, and `-mavx512vnni` alone is not enough: VBMI is a separate feature bit.
-  set_source_files_properties(src/kernels/cpu/expert.cpp
-                              PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mavx512vnni;-mavx512vbmi;-mf16c;-mfma")
-  set_source_files_properties(src/kernels/cpu/q2_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
-endif()
+# GCC/Clang spell it differently, and `-mavx512vnni` alone is not enough: VBMI is a separate feature bit.
+set_source_files_properties(src/kernels/cpu/expert.cpp
+                            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mavx512vnni;-mavx512vbmi;-mf16c;-mfma")
+set_source_files_properties(src/kernels/cpu/q2_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
 # AVX-VNNI (Alder Lake, Sapphire Rapids and later): the AVX-2 expert kernels' vpdpwssd / vpdpbusd copies (q2_avx2.cpp,
 # iq_avx2.cpp; *_rows.inl), taken at run time where cpu_avxvnni_ok().  GCC and Clang compile only those functions with
-# target("avxvnni") - never -mavxvnni on a file, which would let the compiler use it anywhere - and MSVC takes the
-# intrinsics under /arch:AVX2.  A compiler without them (GCC < 11, Clang < 12) builds the files without the copies.
+# target("avxvnni"), never -mavxvnni on a whole file. A compiler without these intrinsics
+# (GCC < 11, Clang < 12) builds the files without the optional copies.
 include(CheckCXXSourceCompiles)
-if(MSVC)
-  set(CMAKE_REQUIRED_FLAGS "/arch:AVX2")
-else()
-  set(CMAKE_REQUIRED_FLAGS "-mavx2 -mfma -mf16c")
-endif()
+set(CMAKE_REQUIRED_FLAGS "-mavx2 -mfma -mf16c")
 check_cxx_source_compiles([=[
 #include <immintrin.h>
 #if defined(__GNUC__) || defined(__clang__)
@@ -1288,7 +1177,7 @@ else()
   set(_strata_avxvnni STRATA_AVXVNNI=0)
 endif()
 set_property(SOURCE src/kernels/cpu/q2_avx2.cpp APPEND PROPERTY COMPILE_DEFINITIONS ${_strata_avxvnni})
-if(STRATA_BUILD_TESTS AND NOT MSVC AND STRATA_ISA_FLOOR STREQUAL "")
+if(STRATA_BUILD_TESTS AND STRATA_ISA_FLOOR STREQUAL "")
   # These direct AVX2 tests are not part of the older-CPU (avx/none) test profile.
   # Standalone production-TU test; do not link a second q2_avx2.cpp object.
   add_executable(q2_avx2_spread_test tests/q2_avx2_spread_test.cpp)
@@ -1357,14 +1246,12 @@ if(STRATA_NATIVE_EXPERTS)
   else()
     include(FetchContent)
     FetchContent_Declare(strata_llamacpp
-      GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-      GIT_TAG 3cf03257f219afbe7334045ff7c6a06ac68c627d
-      GIT_SHALLOW FALSE)
-    FetchContent_GetProperties(strata_llamacpp)
-    if(NOT strata_llamacpp_POPULATED)
-      FetchContent_Populate(strata_llamacpp)
-    endif()
-    add_subdirectory(${strata_llamacpp_SOURCE_DIR}/ggml ${CMAKE_BINARY_DIR}/ggml EXCLUDE_FROM_ALL)
+      URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/3cf03257f219afbe7334045ff7c6a06ac68c627d
+      URL_HASH SHA256=c076d7534afa0e5d0ec2a0d425b11e791c16f3de0d727221aea071cef156a280
+      SOURCE_SUBDIR ggml
+      BINARY_DIR ${CMAKE_BINARY_DIR}/ggml)
+    FetchContent_MakeAvailable(strata_llamacpp)
+    set_property(DIRECTORY ${strata_llamacpp_SOURCE_DIR}/ggml PROPERTY EXCLUDE_FROM_ALL TRUE)
   endif()
   # part of strata_kernels_cpu (the pool calls these and they call its CPU probe: one library, so GNU ld's
   # one-pass static linking has no cycle to resolve)
@@ -1373,36 +1260,21 @@ if(STRATA_NATIVE_EXPERTS)
                                            src/kernels/cpu/kq_avx1.cpp src/kernels/cpu/q2_avx1.cpp src/kernels/cpu/iq_avx1.cpp
                                            src/kernels/cpu/nvfp4_avx512.cpp src/kernels/cpu/nvfp4_avx2.cpp)
   target_include_directories(strata_kernels_cpu PRIVATE third_party/ggml)
-  if(MSVC)
-    set_source_files_properties(src/kernels/cpu/iq_avx512.cpp src/kernels/cpu/nvfp4_avx512.cpp
-                                PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
-    set_source_files_properties(src/kernels/cpu/iq_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    set_source_files_properties(src/kernels/cpu/kq_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    set_source_files_properties(src/kernels/cpu/nvfp4_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    # the router lookahead's AVX1 dot (older CPUs; called behind cpu_avx1_ok): no FMA, no 256-bit integer ops
-    set_source_files_properties(src/kernels/cpu/kq_avx1.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX")
-    # the older CPUs' Q2_0 rows and activation quantizer (q2_avx1.cpp, issue #1699): 128-bit integer lanes,
-    # no FMA/F16C, its own #error guard; called only behind cpu_avx1_ok() && !cpu_avx2_ok()
-    set_source_files_properties(src/kernels/cpu/q2_avx1.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX")
-    # the older CPUs' i-quant expert rows (iq_avx1.hpp): 128-bit SSSE3/SSE2 integer, SSE2 float, no FMA/F16C
-    set_source_files_properties(src/kernels/cpu/iq_avx1.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX")
-  else()
-    set_source_files_properties(src/kernels/cpu/iq_avx512.cpp src/kernels/cpu/nvfp4_avx512.cpp PROPERTIES COMPILE_OPTIONS
-                                "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mavx512vnni;-mavx512vbmi;-mf16c;-mfma")
-    set_source_files_properties(src/kernels/cpu/iq_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
-    set_source_files_properties(src/kernels/cpu/kq_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
-    set_source_files_properties(src/kernels/cpu/nvfp4_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
-    set_source_files_properties(src/kernels/cpu/kq_avx1.cpp PROPERTIES COMPILE_OPTIONS "-mavx")
-    # the older CPUs' Q2_0 rows and activation quantizer (q2_avx1.cpp, issue #1699): SSE4.2 + AVX with
-    # AVX2/FMA/F16C explicitly off, so a -march=native build host cannot leak AVX2 code into the file that
-    # runs on a Sandy Bridge Xeon
-    set_source_files_properties(src/kernels/cpu/q2_avx1.cpp PROPERTIES COMPILE_OPTIONS
-                                "-msse4.2;-mavx;-mno-avx2;-mno-fma;-mno-f16c")
-    # the older CPUs' i-quant expert rows (iq_avx1.hpp): SSE4.2 + AVX with AVX2/FMA/F16C explicitly off, so a
-    # -march=native build host cannot leak AVX2 code into the file that runs on a Sandy Bridge Xeon
-    set_source_files_properties(src/kernels/cpu/iq_avx1.cpp PROPERTIES COMPILE_OPTIONS
-                                "-msse4.2;-mavx;-mno-avx2;-mno-fma;-mno-f16c")
-  endif()
+  set_source_files_properties(src/kernels/cpu/iq_avx512.cpp src/kernels/cpu/nvfp4_avx512.cpp PROPERTIES COMPILE_OPTIONS
+                              "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mavx512vnni;-mavx512vbmi;-mf16c;-mfma")
+  set_source_files_properties(src/kernels/cpu/iq_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
+  set_source_files_properties(src/kernels/cpu/kq_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
+  set_source_files_properties(src/kernels/cpu/nvfp4_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
+  set_source_files_properties(src/kernels/cpu/kq_avx1.cpp PROPERTIES COMPILE_OPTIONS "-mavx")
+  # the older CPUs' Q2_0 rows and activation quantizer (q2_avx1.cpp, issue #1699): SSE4.2 + AVX with
+  # AVX2/FMA/F16C explicitly off, so a -march=native build host cannot leak AVX2 code into the file that
+  # runs on a Sandy Bridge Xeon
+  set_source_files_properties(src/kernels/cpu/q2_avx1.cpp PROPERTIES COMPILE_OPTIONS
+                              "-msse4.2;-mavx;-mno-avx2;-mno-fma;-mno-f16c")
+  # the older CPUs' i-quant expert rows (iq_avx1.hpp): SSE4.2 + AVX with AVX2/FMA/F16C explicitly off, so a
+  # -march=native build host cannot leak AVX2 code into the file that runs on a Sandy Bridge Xeon
+  set_source_files_properties(src/kernels/cpu/iq_avx1.cpp PROPERTIES COMPILE_OPTIONS
+                              "-msse4.2;-mavx;-mno-avx2;-mno-fma;-mno-f16c")
   set_property(SOURCE src/kernels/cpu/iq_avx2.cpp APPEND PROPERTY COMPILE_DEFINITIONS ${_strata_avxvnni})
   if(STRATA_ISA_FLOOR STREQUAL "avx")
     target_compile_definitions(strata_kernels_cpu PRIVATE STRATA_ISA_FLOOR_AVX=1)
@@ -1611,15 +1483,9 @@ if(STRATA_HIP_GFX906 AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_D
 endif()
 
 if(STRATA_BUILD_TESTS)
-  if(WIN32)
-    add_executable(pool_affinity_test src/kernels/cpu/pool_affinity_test.cpp)
-    target_link_libraries(pool_affinity_test PRIVATE strata_kernels_cpu)
-    add_test(NAME pool_affinity_test COMMAND pool_affinity_test)
-  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(pool_affinity_test src/kernels/cpu/pool_affinity_linux_test.cpp)
-    target_link_libraries(pool_affinity_test PRIVATE strata_kernels_cpu)
-    add_test(NAME pool_affinity_test COMMAND pool_affinity_test)
-  endif()
+  add_executable(pool_affinity_test src/kernels/cpu/pool_affinity_linux_test.cpp)
+  target_link_libraries(pool_affinity_test PRIVATE strata_kernels_cpu)
+  add_test(NAME pool_affinity_test COMMAND pool_affinity_test)
   # Plan v0.3 P6: one expert applied to several tokens, bitwise vs the single-token kernel (synthetic, CPU only).
   # plan v0.3 P5: the device dequantizers vs the artifact's CPU dequantizers on the real shards (not a ctest: needs
   # the 38 GB model; run it by hand or from tools/gpu_session.py)
@@ -1664,15 +1530,9 @@ if(STRATA_BUILD_TESTS)
   if(TARGET iq_avx2_parity)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-      if(MSVC)
-        target_link_options(iq_avx2_parity PRIVATE /MAP)
-        add_test(NAME isa_guard_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_isa_guard.py
-                 $<TARGET_FILE:iq_avx2_parity> --map $<TARGET_FILE_DIR:iq_avx2_parity>/iq_avx2_parity.map)
-      else()
-        # the library, not the binary: a Linux source build compiles ggml-cpu for the build machine on purpose
-        add_test(NAME isa_guard_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_isa_guard.py
-                 $<TARGET_FILE:strata_kernels_cpu>)
-      endif()
+      # the library, not the binary: a Linux source build compiles ggml-cpu for the build machine on purpose
+      add_test(NAME isa_guard_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_isa_guard.py
+               $<TARGET_FILE:strata_kernels_cpu>)
       set_tests_properties(isa_guard_check PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     endif()
   endif()
@@ -1691,12 +1551,10 @@ if(STRATA_BUILD_TESTS)
     endforeach()
   endif()
 
-  if(UNIX AND NOT APPLE)
-    add_executable(direct_file_async_test tests/platform/direct_file_async.cpp src/platform/direct_file.cpp)
-    target_include_directories(direct_file_async_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(direct_file_async_test PRIVATE Threads::Threads)
-    add_test(NAME direct_file_async_test COMMAND direct_file_async_test)
-  endif()
+  add_executable(direct_file_async_test tests/platform/direct_file_async.cpp src/platform/direct_file.cpp)
+  target_include_directories(direct_file_async_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(direct_file_async_test PRIVATE Threads::Threads)
+  add_test(NAME direct_file_async_test COMMAND direct_file_async_test)
   # --aux-cpus: the CPU-set derivation (pure) and the placement of live threads; header-only, no GPU
   add_executable(aux_cpus_test tests/platform/aux_cpus_test.cpp)
   target_include_directories(aux_cpus_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -1849,8 +1707,8 @@ set_property(SOURCE src/prefill/prefill.cpp APPEND PROPERTY COMPILE_DEFINITIONS 
 # Opt-in CPU discriminator: the default build and runtime are unchanged.
 option(STRATA_UD_CPU_ROLE_PROBE "Build the POSIX CPU expert role-view parity/perf probe" OFF)
 if(STRATA_UD_CPU_ROLE_PROBE)
-  if(NOT UNIX OR NOT STRATA_NATIVE_EXPERTS OR NOT TARGET strata_kernels_cpu)
-    message(FATAL_ERROR "UD CPU role probe requires POSIX and STRATA_NATIVE_EXPERTS")
+  if(NOT STRATA_NATIVE_EXPERTS OR NOT TARGET strata_kernels_cpu)
+    message(FATAL_ERROR "UD CPU role probe requires STRATA_NATIVE_EXPERTS")
   endif()
   add_executable(ud_cpu_role_probe EXCLUDE_FROM_ALL bench/ud_loopfast/cpu_role_view_probe.cpp)
   target_link_libraries(ud_cpu_role_probe PRIVATE strata_kernels_cpu)

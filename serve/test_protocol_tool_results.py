@@ -3,6 +3,18 @@ import copy,itertools
 from serve.frontend import anthropic_to_messages
 from serve.responses import _order_tool_results
 class ProtocolOrder(unittest.TestCase):
+ def test_inkling_keeps_ids_across_both_converters(self):
+  from serve.responses import input_messages
+  a={'messages':[{'role':'assistant','content':[{'type':'tool_use','id':c,'name':'read','input':{}} for c in ('a','b')]},
+                 {'role':'user','content':[{'type':'tool_result','tool_use_id':c,'content':c} for c in ('b','a')]}]}
+  r={'input':[{'type':'function_call','call_id':c,'name':'read','arguments':{}} for c in ('a','b')]+
+             [{'type':'function_call_output','call_id':c,'output':c} for c in ('b','a')]}
+  before=copy.deepcopy((a,r))
+  for out in (anthropic_to_messages(a,keep_tool_ids=True)[0],input_messages(r,keep_tool_ids=True)):
+   self.assertEqual([c['id'] for c in out[0]['tool_calls']],['a','b'])
+   self.assertEqual([m['tool_call_id'] for m in out if m['role']=='tool'],['a','b'])
+   self.assertEqual([m['content'] for m in out if m['role']=='tool'],['a','b'])
+  self.assertEqual((a,r),before)
  def test_anthropic_reversed_results(self):
   req={'messages':[{'role':'assistant','content':[{'type':'tool_use','id':c,'name':'read','input':{'path':c}} for c in ('a','b')]},
        {'role':'user','content':[{'type':'tool_result','tool_use_id':c,'content':'result-'+c} for c in ('b','a')]}]}

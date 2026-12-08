@@ -1,6 +1,5 @@
 // src/core/mtp.cpp - see include/strata/core/mtp.hpp.
 #include "strata/core/mtp.hpp"
-#include "strata/kernels/qsa_prompt_attn.hpp"
 #include "strata/core/coupled_draft.hpp"
 #include "strata/core/spec_prob.hpp"
 #include "strata/core/on_device.hpp"
@@ -43,9 +42,7 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
-#if defined(_WIN32)
-#include <intrin.h>
-#elif defined(__x86_64__)
+#if   defined(__x86_64__)
 #include <immintrin.h>
 #endif
 
@@ -53,16 +50,6 @@
 #include "ggml.h"   // --mtp-q4: the head rows' and projections' formats, dequantized and requantized at load
 #endif
 
-#if defined(STRATA_GPU_METAL)
-// The Metal backend's MTP drafter (metal/src/engine/window.cpp, beside the decode window it reads): load, prefill and
-// draft hand over to it; bind has nothing to bind there.
-namespace strata::metal_engine {
-bool mtp_load(const std::string& rt_dir, int max_t, std::string& err);
-bool mtp_prefill(const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err);
-bool mtp_draft(int T, const int32_t* tokens, int64_t p, int a, int max_steps, int32_t* drafts, float* probs, float min_p,
-               int* n_drafts, std::string& err);
-}  // namespace strata::metal_engine
-#endif
 
 namespace strata::core {
 namespace {
@@ -101,13 +88,8 @@ bool mapped(size_t bytes, void** h, void** d) {
 strata::kernels::QsaShapes shapes_of(const ModelGeometry& g) { return qsa_shapes(g); }
 
 // 64-bit seek/tell on a `FILE*`: `fseek`/`ftell` take a 32-bit `long` on Windows and would wrap past 2 GiB.
-#if defined(_WIN32)
-#define STRATA_FILE_SEEK64(f, o, w) _fseeki64((f), (long long) (o), (w))
-#define STRATA_FILE_TELL64(f) _ftelli64(f)
-#else
 #define STRATA_FILE_SEEK64(f, o, w) fseeko((f), (off_t) (o), (w))
 #define STRATA_FILE_TELL64(f) ftello(f)
-#endif
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out) {
     // Loader fix (0.1.15+loaderfix.2): `ifstream::read` reaches the disk as 4095-byte reads on MSVC - the same
@@ -123,9 +105,7 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out) {
     if (STRATA_FILE_SEEK64(f, 0, SEEK_END) != 0) return false;
     const long long n = (long long) STRATA_FILE_TELL64(f);
     if (n < 0 || STRATA_FILE_SEEK64(f, 0, SEEK_SET) != 0) return false;
-#if !defined(_WIN32)
     strata::platform::advise_willneed(fileno(f), 0, (uint64_t) n);
-#endif
     out.resize((size_t) n);
     return n == 0 || std::fread(out.data(), 1, (size_t) n, f) == (size_t) n;
 }
@@ -257,13 +237,6 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         err = "mtp: borrowed head reload is not supported";
         return false;
     }
-#if defined(STRATA_GPU_METAL)
-    (void) window; (void) shared;
-    g_ = &g;
-    ss_ = &ss;
-    max_t_ = max_t;
-    return strata::metal_engine::mtp_load(rt_dir, max_t, err);
-#endif
     cudaGetDevice(&device_);   // a layer split's last stage on another GPU: the drafter lives there
     g_ = &g;
     ss_ = &ss;
@@ -329,9 +302,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
             ~Closer() { if (f != nullptr) std::fclose(f); }
         } closer{f};
         if (cudaMalloc((void**) &experts_, bytes) != cudaSuccess) { err = "mtp: the 512 experts do not fit in VRAM"; return false; }
-#if !defined(_WIN32)
         strata::platform::advise_willneed(fileno(f), 0, bytes);
-#endif
         std::vector<uint8_t> chunk(64u << 20);
         for (uint64_t off = 0; off < bytes;) {
             const uint64_t n = std::min<uint64_t>(chunk.size(), bytes - off);
@@ -447,60 +418,13 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     // --pipeline-windows 2 (the forcing graphs): the chain shares its card with stage 1's windows and the next launch
     // on stage 0 waits for it, so its stream gets the highest priority there (STRATA_MTP_PRIORITY=0: the default)
     bool prio = false;
-#if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)   // (HIP, Metal: the default priority)
-    static const bool hi_prio = [] { const char* v = std::getenv("STRATA_MTP_PRIORITY"); return v == nullptr || std::atoi(v) != 0; }();
-    int prio_lo = 0, prio_hi = 0;
-    if (force_on_ && hi_prio && cudaDeviceGetStreamPriorityRange(&prio_lo, &prio_hi) == cudaSuccess)
-        prio = cudaStreamCreateWithPriority(&cs_, cudaStreamNonBlocking, prio_hi) == cudaSuccess;
-    cudaGetLastError();
-#endif
-#if defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
-    // engine-latency, STRATA_MTP_HIP_PRIO (default on gfx1200/gfx1201, =1 elsewhere opt-in, =0 off): the draft stream at the
-    // highest priority.  ROCm hands out hardware queues per priority (GPU_MAX_HW_QUEUES per level), so the drafter gets a
-    // queue of its own: its round no longer waits behind the commit graph that the verifier's stream launched just before
-    // it (the commit is only needed by the next window, and now runs beside the draft).  R9700, UD-Q4_K_XL: draft wall
-    // 5.8 -> 3.5 ms a window (notes-latency.md).
-    {
-        static const bool hip_prio = [] {
-            if (const char* v = std::getenv("STRATA_MTP_HIP_PRIO"); v != nullptr && *v != 0) return std::atoi(v) != 0;
-            int dev = 0;
-            cudaDeviceProp prop{};
-            return cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
-                   strata::kernels::gfx_arch_is_gfx12(prop.gcnArchName);
-        }();
-        int lo = 0, hi = 0;
-        if (hip_prio && hipDeviceGetStreamPriorityRange(&lo, &hi) == hipSuccess)
-            prio = hipStreamCreateWithPriority(&cs_, hipStreamNonBlocking, hi) == hipSuccess;
-        (void) cudaGetLastError();
-    }
-#endif
     if (!prio && cudaStreamCreateWithFlags(&cs_, cudaStreamNonBlocking) != cudaSuccess) { err = "mtp: stream"; return false; }
-#if !defined(STRATA_USE_HIP)
     if (cudaStreamCreateWithFlags(&side_, cudaStreamNonBlocking) != cudaSuccess ||
         cudaEventCreateWithFlags(&sh_fork_, cudaEventDisableTiming) != cudaSuccess ||
         cudaEventCreateWithFlags(&sh_join_, cudaEventDisableTiming) != cudaSuccess) {
         err = "mtp: streams";
         return false;
     }
-#else
-    // HIP keeps the shared expert on cs_, so nothing uses this branch stream, and #1240 stopped creating it and its two
-    // events (an R9700 lost prompt speed with them after the first request).  On gfx103x the stream's existence alone
-    // makes prompts read faster: RX 6800, Windows, STRATA_HIP_PROMPT_F16=1, a 7.9K-token prompt at 798-808 tok/s
-    // with it and 584-596 without, all of it in the prompt path's "wait copy" phase (3,081 -> 75 ms); the two events
-    // change nothing.  So gfx103x creates the stream and no other HIP card does.  STRATA_MTP_SIDE_STREAM=1 / =0 forces
-    // either.
-    {
-        int dev = 0;
-        cudaDeviceProp prop{};
-        bool on = cudaGetDevice(&dev) == cudaSuccess && cudaGetDeviceProperties(&prop, dev) == cudaSuccess &&
-                  std::strncmp(prop.gcnArchName, "gfx103", 6) == 0;
-        if (const char* v = std::getenv("STRATA_MTP_SIDE_STREAM"); v != nullptr && *v != 0) on = std::atoi(v) != 0;
-        if (on && cudaStreamCreateWithFlags(&side_, cudaStreamNonBlocking) != cudaSuccess) {
-            err = "mtp: streams";
-            return false;
-        }
-    }
-#endif
     const double files_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_files).count();
     if (shared != nullptr) {
         std::fprintf(stderr, "strata mtp: shared draft weights, %.0f MiB of private state and buffers\n",
@@ -606,8 +530,8 @@ void MtpDrafter::set_draft_history(const int32_t* tail, int64_t n_tail, int32_t 
 }
 
 namespace {
-// #474: what to change when the draft head's token subset does not fit the VRAM left - a smaller subset that setup
-// ships (data/draft_vocab_*.bin; their token counts below), and how to pick it.  The start used to stop at "the draft
+// #474: what to change when the draft head's token subset does not fit the VRAM left - a smaller repository subset
+// (data/draft_vocab_*.bin; their token counts below), and how to pick it. The start used to stop at "the draft
 // head does not fit" with no hint.  Text only, after the failure: nothing changes for a start that fits.
 void draft_head_hint(int64_t n_tokens, int64_t row_bytes) {
     size_t free_b = 0, total_b = 0;
@@ -628,23 +552,21 @@ void draft_head_hint(int64_t n_tokens, int64_t row_bytes) {
     for (const Subset& s : smaller)
         if (s.tokens < n_tokens) {
             char b[160];
-            std::snprintf(b, sizeof(b), "%s--draft-vocab %s (%s, ~%.0f MiB)", opts.empty() ? "" : " or ", s.name,
+            std::snprintf(b, sizeof(b), "%s--mtp-draft-vocab data/draft_vocab_%s.bin (%s, ~%.0f MiB)", opts.empty() ? "" : " or ", s.name,
                           s.what, mib(s.tokens));
             opts += b;
         }
     if (!opts.empty())
-        std::fprintf(stderr, "strata mtp: hint: a smaller draft vocabulary needs less VRAM: %s. Start once with it - "
-                             "START-HERE.bat --draft-vocab en (Windows) or ./setup.sh --draft-vocab en - and the model "
-                             "keeps it (\"draft_vocab\" in its strata-*.json config); or a smaller --context in "
-                             "setup.\n",
+        std::fprintf(stderr, "strata mtp: hint: a smaller draft vocabulary needs less VRAM: %s. Set the selected "
+                             "subset file in the native engine's args and qualify the resulting profile; a smaller "
+                             "--max-context also leaves room.\n",
                      opts.c_str());
     else
         std::fprintf(stderr, "strata mtp: hint: this is already the smallest shipped draft vocabulary: a smaller "
-                             "--context (or closing what else uses the GPU) leaves it room.\n");
+                             "--max-context (or closing what else uses the GPU) leaves it room.\n");
 }
 }  // namespace
 
-#if defined(STRATA_HIP_GFX906)
 namespace {
 bool mtp_head_borrow_env() {
     const char* e = std::getenv("STRATA_MTP_HEAD_BORROW");
@@ -666,7 +588,6 @@ bool mtp_head_borrow_vocab(const std::vector<uint8_t>& raw) {
 }
 }  // namespace
 
-#endif  // STRATA_HIP_GFX906
 
 bool MtpDrafter::audit_head_borrow_memory(const char* phase, std::string& err) const {
     const char* audit = std::getenv("STRATA_MTP_HEAD_BORROW_AUDIT");
@@ -719,10 +640,6 @@ bool MtpDrafter::release_head_borrow_reservation(std::string& err) {
 
 bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float* window_R, std::string& err,
                       const MtpDrafter* shared) {
-#if defined(STRATA_GPU_METAL)
-    (void) wt; (void) head; (void) window_R; (void) err; (void) shared;
-    return true;
-#endif
     const OnDevice on_device(device_);
     // A borrowed graph must never silently observe a replacement head or acquire a slot borrower.
     if (head_borrowed_) {
@@ -766,7 +683,6 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
             n_dvocab_ = (int64_t) (raw.size() / 4);
             const int64_t row_bytes = (int64_t) head->row_bytes();   // a vocabulary row of the native head
             bool borrow = false;
-#if defined(STRATA_HIP_GFX906)
             int current_device = -1;
             borrow = mtp_head_borrow_env() && head_borrow_scope_ && !q4_ && !q4_head_ &&
                 owns_weights_ && owns_draft_head_ && owns_draft_vocab_ && cs_ != nullptr &&
@@ -778,7 +694,6 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                 err = "mtp: indexed borrowed head vocabulary has invalid or duplicate IDs";
                 return false;  // never send an otherwise-qualified invalid map to the old unchecked gather
             }
-#endif
             if (borrow) {
                 // Match the removed allocation in device, order and exact size until all sizing has finished.
                 const uint64_t bytes = (uint64_t) n_dvocab_ * (uint64_t) row_bytes;
@@ -935,20 +850,10 @@ MtpProf g_mp;
 // STRATA_VERIFY_NODES=1 also lists the draft graphs' nodes (kernel names on HIP; counts on CUDA)
 void mtp_list_nodes(cudaGraph_t graph, const char* what) {
     if (std::getenv("STRATA_VERIFY_NODES") == nullptr || graph == nullptr) return;
-#if defined(STRATA_GPU_METAL)
-    (void) what;    // Metal has no graph nodes to list
-#else
-#if defined(STRATA_USE_HIP)
-    using NodeT = hipGraphNode_t;
-    using NodeTypeT = hipGraphNodeType;
-#define MTP_GET_NODES hipGraphGetNodes
-#define MTP_NODE_TYPE hipGraphNodeGetType
-#else
     using NodeT = cudaGraphNode_t;
     using NodeTypeT = cudaGraphNodeType;
 #define MTP_GET_NODES cudaGraphGetNodes
 #define MTP_NODE_TYPE cudaGraphNodeGetType
-#endif
     size_t nn = 0;
     MTP_GET_NODES(graph, nullptr, &nn);
     std::vector<NodeT> nodes(nn);
@@ -958,17 +863,7 @@ void mtp_list_nodes(cudaGraph_t graph, const char* what) {
         NodeTypeT ty;
         MTP_NODE_TYPE(nd, &ty);
         std::string name = "type" + std::to_string((int) ty);
-#if defined(STRATA_USE_HIP)
-        if (ty == hipGraphNodeTypeKernel) {
-            hipKernelNodeParams kp{};
-            if (hipGraphKernelNodeGetParams(nd, &kp) == hipSuccess && kp.func != nullptr) {
-                const char* fn = hipKernelNameRefByPtr(kp.func, nullptr);
-                if (fn != nullptr) name = fn;
-            }
-        }
-#else
         if (ty == cudaGraphNodeTypeKernel) name = "kernel";
-#endif
         bool found = false;
         for (auto& k : kinds)
             if (k.first == name) { ++k.second; found = true; break; }
@@ -979,7 +874,6 @@ void mtp_list_nodes(cudaGraph_t graph, const char* what) {
     std::fprintf(stderr, "strata mtp: the %s graph has %zu nodes:", what, nn);
     for (auto& k : kinds) std::fprintf(stderr, "\n %4d x %.110s", k.second, k.first.c_str());
     std::fprintf(stderr, "\n");
-#endif
 }
 }  // namespace
 
@@ -1146,9 +1040,6 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         g_mp.stamp(5, cs);
         const QsaAttnPools pools = qsa_attn_pools(st_);
         if (window_ > 0) window_ids(const_cast<int32_t*>(step), T, (int) window_, ident_, cap_, cs);
-        // STRATA_QSA_SPLIT_ATTN=1: the draft layer's attention over its window, split the same way
-        static const bool split_attn = [] { const char* v = std::getenv("STRATA_QSA_SPLIT_ATTN"); return v != nullptr && std::atoi(v) != 0; }();
-        if (!(split_attn && qsa_decode_attn_split(qcur_, pools, ident_, step, cap_, s, attn_scratch_, (uint64_t) attn_scratch_floats_, attn_, T, cs)))
         qsa_decode_attn_batch(qcur_, pools, ident_, step, cap_, s, attn_scratch_, attn_, T, cs);
         if (st_.kv_rot) fwht256_inplace_cuda(attn_, (int64_t) T * NH, cs);
         g_mp.stamp(6, cs);
@@ -1186,23 +1077,14 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
             return v != nullptr && std::atoi(v) != 0;
         }();
         static const bool head_mix_multi_on = [] {
-#if defined(STRATA_USE_HIP)
-            const char* v = std::getenv("STRATA_HEAD_MIX_MULTI");   // HIP: opt-in (=1)
-            return v != nullptr && std::atoi(v) != 0;
-#else
             const char* v = std::getenv("STRATA_HEAD_MIX_MULTI");
             return v == nullptr || std::atoi(v) != 0;
-#endif
         }();
         // the shared expert only reads mixed_ / xq_ and writes shared_: a branch beside the router and the routed
         // experts, joined before the combine (CUDA; HIP keeps one stream: STRATA_MTP_SHARED_BRANCH=0 does too)
         static const bool branch_on = [] {
-#if defined(STRATA_USE_HIP)
-            return false;
-#else
             const char* v = std::getenv("STRATA_MTP_SHARED_BRANCH");
             return v == nullptr || std::atoi(v) != 0;
-#endif
         }();
         cudaStream_t sh_cs = cs;
         if (branch_on) {
@@ -1311,7 +1193,6 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         native_quantize_q8_1(sample_, xq_, (int) N, T, cs);
         const bool sub = dhead_ != nullptr;
         const int64_t nv = sub ? n_dvocab_ : n_vocab_;
-#if defined(STRATA_HIP_GFX906)
         if (head_borrowed_) {
             if (T != 1 || !sub || head_->weights() != dhead_ || head_->device() != device_) {
                 err = "mtp: indexed borrowed head lifetime/shape mismatch";
@@ -1320,7 +1201,6 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
             native_q5_k_mtp_head_indexed_component(dhead_, xq_, head_logits_, dvocab_, (int) N,
                                                   (int) n_vocab_, (int) nv, T, cs);
         } else
-#endif
         {
             native_mmvq(sub ? dhead_type_ : head_->type(), sub ? dhead_ : head_->weights(), xq_, head_logits_, (int) N,
                         (int) nv, T, cs);
@@ -1413,20 +1293,10 @@ bool MtpDrafter::capture_round(int T, bool coupled, std::string& err) {
     // one graph per step (`capture_step`) so the host can stop it when a draft is unlikely
     const int ra = 2 * chain_rows_ - 1;
     const int64_t N = g_->n_embd, NH = g_->n_head;
-#if defined(STRATA_USE_HIP)   // AMD keeps its separate copies
-    copy_i32_from_mapped(tok_, m_tok_, T, cs_);
-    copy_i32_from_mapped(step_, m_step_, (int64_t) 2 * T * 4, cs_);
-    copy_i32_from_mapped(pos_, m_pos_, (int64_t) 2 * T * NH, cs_);
-    copy_i32_from_mapped(row_, m_row_, 2, cs_);
-    copy_from_mapped(Rin_, window_R_, (int64_t) T * HCN, cs_);
-    copy_i32_from_mapped(step_ + ra * 4, m_step_ + ra * 4, 4, cs_);
-    copy_i32_from_mapped(pos_ + ra * NH, m_pos_ + ra * NH, NH, cs_);
-#else   // the draft round's seven inputs in one launch
     const MappedCopy in[7] = {{tok_, m_tok_, T}, {step_, m_step_, (int64_t) 2 * T * 4}, {pos_, m_pos_, 2 * T * NH},
                               {row_, m_row_, 2}, {Rin_, window_R_, T * HCN}, {step_ + ra * 4, m_step_ + ra * 4, 4},
                               {pos_ + ra * NH, m_pos_ + ra * NH, NH}};
     copy_from_mapped_multi(in, 7, cs_);
-#endif
     ok = record_front(T, 0, cs_, err);
     if (ok) {
         if (T > 1) {
@@ -1458,14 +1328,9 @@ bool MtpDrafter::capture_step(int j, bool coupled, std::string& err) {
     const int row = chain_rows_ + j - 1;
     g_mp.init();
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { err = "mtp: begin capture"; return false; }
-#if defined(STRATA_USE_HIP)
-    copy_i32_from_mapped(step_ + row * 4, m_step_ + row * 4, 4, cs_);
-    copy_i32_from_mapped(pos_ + row * g_->n_head, m_pos_ + row * g_->n_head, g_->n_head, cs_);
-#else
     const MappedCopy in[2] = {{step_ + row * 4, m_step_ + row * 4, 4},
                               {pos_ + row * g_->n_head, m_pos_ + row * g_->n_head, g_->n_head}};
     copy_from_mapped_multi(in, 2, cs_);
-#endif
     coupled_rec_ = coupled;
     coupled_j_ = j;
     g_mp.base = j < kMpGraphs ? j : -1;
@@ -1512,11 +1377,7 @@ bool MtpDrafter::prepare_prefill(std::string& err) {
 static bool prefill_per_group_sync() {
     static const bool v = [] {
         if (const char* e = std::getenv("STRATA_MTP_PREFILL_SYNC")) return std::atoi(e) != 0;
-#if defined(STRATA_USE_HIP)
-        return true;
-#else
         return false;
-#endif
     }();
     return v;
 }
@@ -1550,10 +1411,6 @@ bool MtpDrafter::reserve_prefill(int64_t n, std::string& err) {
 
 bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err,
                          bool sync) {
-#if defined(STRATA_GPU_METAL)
-    (void) R_rows; (void) sync;   // the rows are the decode window's own (the Metal drafter reads them in place)
-    return strata::metal_engine::mtp_prefill(next_tokens, n, cell0, err);
-#endif
     const OnDevice on_device(device_);
     const Clock::time_point t0 = Clock::now();
     const int64_t HCN = g_->hc * g_->n_embd;
@@ -1688,20 +1545,6 @@ DraftTiming g_dt;
 
 bool MtpDrafter::draft(int T, const int32_t* tokens, int64_t p, int a, int32_t* drafts, std::string& err,
                        float* probs, float min_p, int* n_drafts) {
-#if defined(STRATA_GPU_METAL)
-    {
-        if (T < 1 || T > max_t_ || a < 0 || a >= T) { err = "mtp: draft arguments out of range"; return false; }
-        const int max_steps = (int) std::min<int64_t>(std::min(max_t_ - 1, max_drafts_), (int64_t) 1 << 30);
-        const Clock::time_point t0 = Clock::now();
-        int n = 0;
-        if (!strata::metal_engine::mtp_draft(T, tokens, p, a, max_steps, drafts, probs, min_p, &n, err)) return false;
-        for (int j = n; j < max_t_ - 1; ++j) { drafts[j] = 0; if (probs) probs[j] = 0.0f; }
-        if (n_drafts) *n_drafts = n;
-        ms_draft += ms_since(t0);
-        ++rounds;
-        return true;
-    }
-#endif
     const OnDevice on_device(device_);
     if (T < 1 || T > max_t_ || a < 0 || a >= T) { err = "mtp: draft arguments out of range"; return false; }
     if (chain_live_) { err = "mtp: a pipelined chain is still in flight"; return false; }
@@ -1997,13 +1840,6 @@ int MtpDrafter::chain_poll(std::string& err) {
 
 bool MtpDrafter::draft_first(int T, const float* R_row, int32_t token, int64_t cell, int32_t* drafts, std::string& err,
                              float* probs, float min_p, int* n_drafts) {
-#if defined(STRATA_GPU_METAL)
-    {   // the decode window's row 0 is the residual (the window that just ran)
-        (void) R_row;
-        std::vector<int32_t> toks((size_t) T, token);
-        return draft(1, toks.data(), cell, 0, drafts, err, probs, min_p, n_drafts);
-    }
-#endif
     const OnDevice on_device(device_);
     // row 0 is the real pair; rows 1.. repeat it and only write cells the next round overwrites
     const int64_t HCN = g_->hc * g_->n_embd;

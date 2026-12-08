@@ -188,7 +188,10 @@ class NonFiniteWire(unittest.TestCase):
       responses=[]
       h._json=lambda status,body:responses.append((status,body))
       h._sse=lambda:responses.append((200,{}))
-      with contextlib.redirect_stdout(io.StringIO()):h.do_POST()
+      # This fixture bypasses the request handler's normal lifetime setup.
+      with contextlib.ExitStack() as held, contextlib.redirect_stdout(io.StringIO()):
+       h.held=held
+       h.do_POST()
       self.assertEqual(responses[0][0],503 if plan==[0,0] and not stream else 200)
       payload=json.dumps(responses)+h.wfile.getvalue().decode()
       if plan==[0,0]:self.assertIn('twice in a row',payload)

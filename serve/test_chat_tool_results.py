@@ -138,6 +138,15 @@ class ChatToolResults(unittest.TestCase):
             raw[1]["tool_calls"][0]["id"] = bad
             self.assertEqual([m["content"] for m in normalized(raw)[2:]], ["RESULT_FROM_B", "RESULT_FROM_A"])
 
+    def test_inkling_keeps_ordered_ids_without_mutating_input(self):
+        raw = history()
+        original = copy.deepcopy(raw)
+        out = openai_to_messages({"messages": raw}, keep_tool_ids=True)[0]
+        self.assertEqual([c["id"] for c in out[1]["tool_calls"]], ["call_a", "call_b"])
+        self.assertEqual([m["tool_call_id"] for m in out[2:]], ["call_a", "call_b"])
+        self.assertEqual([m["content"] for m in out[2:]], ["RESULT_FROM_A", "RESULT_FROM_B"])
+        self.assertEqual(raw, original)
+
     def test_unpaired_tool_run_and_intervening_roles_remain_unchanged(self):
         for role in ["user", "system", "assistant"]:
             raw = history()

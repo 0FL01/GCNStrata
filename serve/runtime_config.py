@@ -34,10 +34,12 @@ def retired_controls() -> dict[str, str]:
     return result
 
 
-def validate_environment(env: Mapping[str, object]) -> None:
+def validate_environment(env: Mapping[str, object], *, cfg: dict | None = None) -> None:
     for name, reason in retired_controls().items():
         if name in env:
             raise ValueError(f"{name} is retired: {reason}; remove it from the launch environment/config")
+    if cfg is not None and is_poly(cfg) and "STRATA_BATCH_MTP" in env:
+        raise ValueError("STRATA_BATCH_MTP is native Qwen only; remove it from the Inkling environment/config")
 
 
 def validate_config(cfg: dict, *, check_model: bool = False) -> dict | None:
@@ -55,7 +57,7 @@ def validate_config(cfg: dict, *, check_model: bool = False) -> dict | None:
         raise ValueError("env must be an object with environment-variable names")
     if any(not isinstance(v, (str, int, float, bool)) or "\0" in str(v) for v in env.values()):
         raise ValueError("env values must be scalar strings or numbers without NUL")
-    validate_environment(env)
+    validate_environment(env, cfg=cfg)
     if cfg.get("images"):
         raise ValueError("Qwen-Image generation is retired; use vision for retained model image inputs")
     retired_args = {"--kv-grow", "--no-kv-grow", "--vram-elastic", "--vram-segment-mib"}
@@ -66,6 +68,10 @@ def validate_config(cfg: dict, *, check_model: bool = False) -> dict | None:
     if cfg.get("vram_elastic") and not is_poly(cfg):
         raise ValueError("vram_elastic is unavailable for native Qwen on gfx906; CPU vision elastic remains supported")
     if is_poly(cfg):
+        batch_args = {"--batch", "--slots", "--batch-mtp", "--check-batch"}
+        if any(arg.split("=", 1)[0] in batch_args for arg in args) or cfg.get("parallel") not in (None, False, 0, 1):
+            raise ValueError("Inkling uses one sequence per engine: parallel/--batch/--slots/--batch-mtp/"
+                             "--check-batch are unavailable; use independent replicas for concurrency")
         native_split = {"--layer-split", "--split-skip-if-fits"}
         if any(arg.split("=", 1)[0] in native_split for arg in args) or any(
                 key in cfg for key in ("layer_split", "split_skip_if_fits")):
@@ -160,7 +166,7 @@ def resolve_profile(cfg: dict, *, parent_env: Mapping[str, str] | None = None,
         key = "LD_LIBRARY_PATH"
         env[key] = os.pathsep.join(dirs + ([env[key]] if env.get(key) else []))
         sources[key] = "config.lib_dirs"
-    validate_environment(env)
+    validate_environment(env, cfg=cfg)
     args = cfg.get("args", []) if resolved_args is None else resolved_args
     return ResolvedProfile("inkling2" if is_poly(cfg) else "qwen4exp", tuple(args), env, sources)
 

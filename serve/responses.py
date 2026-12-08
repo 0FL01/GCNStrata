@@ -27,7 +27,7 @@ import json
 import time
 import uuid
 
-from serve.frontend import Event, _late_system_to_user, _parts_of, effort_kwargs
+from serve.frontend import Event, _late_system_to_user, _parts_of, _tool_result_ranks, effort_kwargs
 
 ENCRYPTED_PREFIX = "strata.r1:"                   # our own reasoning replay strings; others' are ignored
 HOSTED_TOOLS = ("web_search", "web_search_preview", "file_search", "computer_use_preview", "computer_use",
@@ -224,8 +224,9 @@ def _order_tool_results(messages, keep_tool_ids=False):
             j += 1
         prev = messages[i - 1] if i else {}
         order = [c.get("_call_id") for c in prev.get("tool_calls") or []]
-        rank = {cid: k for k, cid in enumerate(order) if cid}
-        messages[i:j] = sorted(messages[i:j], key=lambda m: rank.get(m.get("_call_id"), len(order)))
+        rank = _tool_result_ranks(order, [m.get("_call_id") for m in messages[i:j]])
+        if rank is not None:
+            messages[i:j] = sorted(messages[i:j], key=lambda m: rank[m["_call_id"]])
         i = j
     for m in messages:
         cid = m.pop("_call_id", None)

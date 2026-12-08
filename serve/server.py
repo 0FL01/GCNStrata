@@ -2678,6 +2678,9 @@ def parallel_args(cfg: dict, args: list[str]) -> list[str]:
     """#465 (opt-in): "parallel": N in the config - up to N requests decode together in the engine's batch slots
     (--batch N); more wait their turn.  1 or absent: one request at a time, as before.  A value the engine cannot use
     is said and passed on: the engine warns and adjusts (recommend, never force)."""
+    if poly_engine(cfg):
+        runtime_config.validate_config({**cfg, "args": args})
+        return []
     if "--batch" in args or "--slots" in args:
         return []
     n = cfg.get("parallel")
@@ -4728,30 +4731,34 @@ class Service:
         try:
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
+            got = par
             if not getattr(self.engine, "batch", 0):
                 # #1619: a request waiting for the single turn sends a keep-alive every QUEUE_BEAT_S, so a client with
                 # a stream idle timeout does not abort a healthy queued request (and its retry read the prompt again);
                 # a client that left while queued gives its place up instead of taking the turn only to cancel there
-                got = False
+                beat_at = time.monotonic()
                 try:
-                    while not got:
-                        got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
+                    while not got and not cancel.is_set():
+                        got = self.fifo.acquire(timeout=0.25)
                         if got:
                             turn.callback(self.fifo.release)
                         elif cancel.is_set():
                             break
-                        else:
+                        elif time.monotonic() - beat_at >= QUEUE_BEAT_S:
+                            beat_at = time.monotonic()
                             yield "ping", None
                 except BaseException:                    # the consumer closed us at a ping: no longer queued
+                    turn.close()
                     with self.status_lock:
                         self.status["queued"] -= 1
                     raise
-                if not got:                              # cancelled while queued
-                    with self.status_lock:
-                        self.status["queued"] -= 1
-                    yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
-                                   "reasoning_tokens": 0, "reasoning_recoveries": 0}
-                    return
+            if not got or cancel.is_set():                # before/during acquisition, including batch requests
+                turn.close()
+                with self.status_lock:
+                    self.status["queued"] -= 1
+                yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
+                               "reasoning_tokens": 0, "reasoning_recoveries": 0}
+                return
             with turn:
                 try:
                     with self.status_lock:
@@ -6466,7 +6473,7 @@ def make_handler(svc: Service):
         def _openai(self, req):
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
-            messages, tools, kw = openai_to_messages(req)
+            messages, tools, kw = openai_to_messages(req, keep_tool_ids=svc.call_format == "inkling")
             self._no_local_images(messages)
             no_tools = tool_choice_of(req.get("tool_choice"))[0] == "none"
             if no_tools:                                              # as the Responses route: no tools are offered
@@ -6716,7 +6723,8 @@ def make_handler(svc: Service):
             read for the same request, rendered and tokenized - the model does not run."""
             counter = svc.counter_for(req.get("model"))     # #38: another installed model's, its engine not started
             req = counter.with_shared(req, "anthropic")
-            messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked)
+            messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked,
+                                                       keep_tool_ids=counter.call_format == "inkling")
             if counter.call_format == "inkling":
                 forced_call(req.get("tool_choice"), tools, counter.call_format)
                 if tool_choice_of(req.get("tool_choice"))[0] == "none":
@@ -6728,7 +6736,8 @@ def make_handler(svc: Service):
         def _anthropic(self, req):
             svc.load()
             req = svc.with_shared(req, "anthropic")
-            messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
+            messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked,
+                                                       keep_tool_ids=svc.call_format == "inkling")
             self._no_local_images(messages)
             if tool_choice_of(req.get("tool_choice"))[0] == "none":   # Anthropic's {"type": "none"}: no tools offered
                 tools = None
@@ -7352,7 +7361,7 @@ def validate_launch_config(cfg: dict) -> list[list[int]]:
     parent config alone is not sufficient admission for a replica launch.
     """
     runtime_config.validate_config(cfg, check_model=True)
-    runtime_config.validate_environment(os.environ)
+    runtime_config.validate_environment(os.environ, cfg=cfg)
     from serve import replicas as rp
     groups = rp.gpu_groups(cfg)
     for i, group in enumerate(groups):

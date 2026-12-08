@@ -139,6 +139,47 @@ class QualifiedLaunch(unittest.TestCase):
         self.assertFalse(engine.whole_vocab)
         self.assertEqual(resolve_profile(cfg, parent_env={}).receipt()["session_backend"], "cuda")
 
+    def test_poly_batch_options_are_rejected_without_affecting_prompt_batches(self):
+        from serve.server import engine_args, parallel_args
+        for flag in ("--batch", "--slots", "--batch-mtp", "--check-batch", "--batch=0", "--slots=2"):
+            cfg = self.inkling()
+            cfg["args"].append(flag)
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "one sequence per engine"):
+                engine_args(cfg)
+        for n in (2, 8, "4"):
+            cfg = {**self.inkling(), "parallel": n}
+            with self.subTest(parallel=n), self.assertRaisesRegex(ValueError, "one sequence per engine"):
+                parallel_args(cfg, cfg["args"])
+        for n in (None, False, 0, 1):
+            cfg = {**self.inkling(), "parallel": n}
+            self.assertEqual(engine_args(cfg), cfg["args"])
+            self.assertIn("--prompt-batch", cfg["args"])
+            self.assertIn("--draft-model", cfg["args"])
+
+    def test_batch_mtp_environment_is_native_only_at_both_admission_boundaries(self):
+        from serve.server import validate_launch_config
+        for value in ("", "0", "1"):
+            cfg = self.inkling()
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "STRATA_BATCH_MTP"):
+                    validate_config({**cfg, "env": {"STRATA_BATCH_MTP": value}})
+                with self.assertRaisesRegex(ValueError, "STRATA_BATCH_MTP"):
+                    resolve_profile(cfg, parent_env={"STRATA_BATCH_MTP": value})
+                with mock.patch("serve.model_scope.validate_model_config", return_value={}), \
+                     mock.patch.dict(os.environ, {"STRATA_BATCH_MTP": value}, clear=True), \
+                     self.assertRaisesRegex(ValueError, "STRATA_BATCH_MTP"):
+                    validate_launch_config(cfg)
+                native = {"exe": "/qualified/qwen-engine", "arch": "qwen4exp", "parallel": 4,
+                          "args": ["--pack", "/pack", "--batch-mtp"]}
+                self.assertEqual(resolve_profile(native, parent_env={"STRATA_BATCH_MTP": value}).environment[
+                    "STRATA_BATCH_MTP"], value)
+
+    def test_native_batch_launch_is_unchanged(self):
+        from serve.server import engine_args
+        cfg = {"exe": "/qualified/qwen-engine", "arch": "qwen4exp", "parallel": 4,
+               "args": ["--pack", "/pack", "--batch-mtp"]}
+        self.assertEqual(engine_args(cfg), cfg["args"] + ["--batch", "4"])
+
 
 if __name__ == "__main__":
     unittest.main()

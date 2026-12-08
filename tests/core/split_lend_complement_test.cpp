@@ -22,35 +22,35 @@
 #include <vector>
 
 // ---- the wrapped device calls: memory is ordinary memory and every operation completes at once.
-extern "C" cudaError_t __wrap_cudaMalloc(void** p, size_t n) {
+extern "C" cudaError_t __wrap_hipMalloc(void** p, size_t n) {
     *p = std::malloc(n);
     return *p ? cudaSuccess : cudaErrorMemoryAllocation;
 }
-extern "C" cudaError_t __wrap_cudaFree(void* p) { std::free(p); return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaMemset(void* d, int v, size_t n) { std::memset(d, v, n); return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaMemcpy(void* d, const void* s, size_t n, cudaMemcpyKind k) {
+extern "C" cudaError_t __wrap_hipFree(void* p) { std::free(p); return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipMemset(void* d, int v, size_t n) { std::memset(d, v, n); return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipMemcpy(void* d, const void* s, size_t n, cudaMemcpyKind k) {
     std::memcpy(d, s, n);
     return cudaSuccess;
 }
-extern "C" cudaError_t __wrap_cudaMemcpyAsync(void* d, const void* s, size_t n, cudaMemcpyKind k, cudaStream_t st) {
+extern "C" cudaError_t __wrap_hipMemcpyAsync(void* d, const void* s, size_t n, cudaMemcpyKind k, cudaStream_t st) {
     std::memcpy(d, s, n);
     return cudaSuccess;
 }
-extern "C" cudaError_t __wrap_cudaStreamSynchronize(cudaStream_t st) { return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaDeviceSynchronize(void) { return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaGetLastError(void) { return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaGetDevice(int* d) { *d = 0; return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaSetDevice(int d) { return cudaSuccess; }
-extern "C" cudaError_t __wrap_cudaMemGetInfo(size_t* free_b, size_t* total_b) {
+extern "C" cudaError_t __wrap_hipStreamSynchronize(cudaStream_t st) { return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipDeviceSynchronize(void) { return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipGetLastError(void) { return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipGetDevice(int* d) { *d = 0; return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipSetDevice(int d) { return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipMemGetInfo(size_t* free_b, size_t* total_b) {
     *free_b = 64ull << 30;
     *total_b = 128ull << 30;
     return cudaSuccess;
 }
-extern "C" cudaError_t __wrap_cudaHostAlloc(void** p, size_t n, unsigned f) {
+extern "C" cudaError_t __wrap_hipHostMalloc(void** p, size_t n, unsigned f) {
     *p = std::malloc(n);
     return *p ? cudaSuccess : cudaErrorMemoryAllocation;
 }
-extern "C" cudaError_t __wrap_cudaFreeHost(void* p) { std::free(p); return cudaSuccess; }
+extern "C" cudaError_t __wrap_hipHostFree(void* p) { std::free(p); return cudaSuccess; }
 
 namespace fs = std::filesystem;
 

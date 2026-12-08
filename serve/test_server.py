@@ -465,8 +465,9 @@ class ImageMarkers(unittest.TestCase):
         # a text-only tool result renders exactly as before: one string
         msgs = [{"role": "user", "content": "q"}, call,
                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "r"}]}]}]
-        self.assertEqual(anthropic_to_messages({"messages": msgs})[0][-1],
+        self.assertEqual(anthropic_to_messages({"messages": msgs}, keep_tool_ids=True)[0][-1],
                          {"role": "tool", "content": "r", "tool_call_id": "t1"})   # with the call it answers
+        self.assertEqual(anthropic_to_messages({"messages": msgs})[0][-1], {"role": "tool", "content": "r"})
 
 
     def test_the_whole_marker_in_text_before_images(self):
@@ -1514,25 +1515,28 @@ class ClientShapes(unittest.TestCase):
         self.assertEqual([m["role"] for m in msgs], ["system", "user"])
 
     def test_tool_answers_keep_their_ids_and_go_in_call_order(self):
-        # a template may name a tool's answer by its call's id, and a model reads answers by position
+        # Inkling names a tool's answer by its call ID; Qwen reads answers by position without metadata IDs.
         from serve.frontend import anthropic_to_messages, openai_to_messages
         calls = [{"id": i, "type": "function", "function": {"name": "f", "arguments": "{}"}} for i in ("a", "b")]
         answers = [{"role": "tool", "tool_call_id": i, "content": i.upper()} for i in ("b", "a")]
         asked = [{"role": "user", "content": "u"}, {"role": "assistant", "content": "", "tool_calls": calls}]
-        got = openai_to_messages({"messages": asked + answers})[0]
+        got = openai_to_messages({"messages": asked + answers}, keep_tool_ids=True)[0]
         self.assertEqual([c["id"] for c in got[1]["tool_calls"]], ["a", "b"])
         self.assertEqual([(m["tool_call_id"], m["content"]) for m in got[2:]], [("a", "A"), ("b", "B")])
+        qwen = openai_to_messages({"messages": asked + answers})[0]
+        self.assertTrue(all("id" not in c for c in qwen[1]["tool_calls"]))
+        self.assertEqual(qwen[2:], [{"role": "tool", "content": "A"}, {"role": "tool", "content": "B"}])
         # an answer that names no call of the message before it, or two that name one call: left as they were sent
         for loose in ([dict(answers[0], tool_call_id="x"), answers[1]], [answers[0], answers[0]],
                       [{"role": "tool", "content": "B"}, answers[1]]):
-            got = openai_to_messages({"messages": asked + loose})[0]
+            got = openai_to_messages({"messages": asked + loose}, keep_tool_ids=True)[0]
             self.assertEqual([m["content"] for m in got[2:]], [m["content"] for m in loose])
         got = anthropic_to_messages({"messages": [
             {"role": "user", "content": "u"},
             {"role": "assistant", "content": [{"type": "tool_use", "id": i, "name": "f", "input": {}}
                                               for i in ("a", "b")]},
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": i, "content": i.upper()}
-                                         for i in ("b", "a")]}]})[0]
+                                         for i in ("b", "a")]}]}, keep_tool_ids=True)[0]
         self.assertEqual([(m["tool_call_id"], m["content"]) for m in got[2:]], [("a", "A"), ("b", "B")])
 
     def test_messages_sent_as_a_json_string(self):
@@ -1542,10 +1546,10 @@ class ClientShapes(unittest.TestCase):
         call = [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{\"x\": 1}"}}]
         listed = [{"role": "user", "content": "u"}, {"role": "assistant", "content": "", "tool_calls": call}]
         encoded = [listed[0], dict(listed[1], tool_calls=json.dumps(call))]
-        want = openai_to_messages({"messages": listed})[0]
+        want = openai_to_messages({"messages": listed}, keep_tool_ids=True)[0]
         self.assertEqual(want[1]["tool_calls"], [{"function": {"name": "f", "arguments": {"x": 1}}, "id": "c1"}])
-        self.assertEqual(openai_to_messages({"messages": json.dumps(listed)})[0], want)
-        self.assertEqual(openai_to_messages({"messages": json.dumps(encoded)})[0], want)
+        self.assertEqual(openai_to_messages({"messages": json.dumps(listed)}, keep_tool_ids=True)[0], want)
+        self.assertEqual(openai_to_messages({"messages": json.dumps(encoded)}, keep_tool_ids=True)[0], want)
         anth = [{"role": "user", "content": "u"}]
         self.assertEqual(anthropic_to_messages({"messages": json.dumps(anth)})[0],
                          anthropic_to_messages({"messages": anth})[0])
@@ -1565,13 +1569,17 @@ class ClientShapes(unittest.TestCase):
         from serve.frontend import openai_to_messages
         bad_call = [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{malformed_json"}}]
         msgs, tools, kwargs = openai_to_messages({"messages": [{"role": "user", "content": "u"},
-                                                               {"role": "assistant", "content": "", "tool_calls": bad_call}]})
+                                                               {"role": "assistant", "content": "", "tool_calls": bad_call}]},
+                                                keep_tool_ids=True)
         self.assertEqual(msgs[1]["tool_calls"],
                          [{"function": {"name": "f", "arguments": {"arguments": "{malformed_json"}}, "id": "c1"}])
         tpl = ChatTemplate(ROOT / "serve/chat_template.jinja")
         rendered = tpl.render(msgs, tools=tools, **kwargs)
         self.assertIn("<function=f>", rendered)
         self.assertIn("<parameter=arguments>\n{malformed_json", rendered)
+        plain, _, _ = openai_to_messages({"messages": [{"role": "user", "content": "u"},
+                                                       {"role": "assistant", "content": "", "tool_calls": bad_call}]})
+        self.assertEqual(tpl.render(plain, tools=tools, **kwargs), rendered)
 
 
 class ToolArguments(unittest.TestCase):

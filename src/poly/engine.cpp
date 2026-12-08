@@ -511,10 +511,6 @@ Engine::~Engine() {
     mmq_.reset();
     for (void* p : dev_allocs_) cudaFree(p);
     for (Kv& k : kv_) vmm_free(k);
-    for (Seq& q : seqs_) {
-        for (Kv& k : q.kv) vmm_free(k);
-        // The fp16 twins of the int8 caches (Gemma 4's --kv int8) are the sequences'.
-    }
     vmm_free(arena_);
     vmm_free(stage_map_);
     for (unsigned long long h : vpool_) cuMemRelease(h);   // the pool goes back to the card with the engine
@@ -836,7 +832,6 @@ void Engine::vmm_free(Mapped& m) {
 
 
 void* Engine::kv_alloc(size_t bytes, int per) {
-    if (again_ != SIZE_MAX) return bufs_.at(again_++).p;
     const size_t all = (size_t) ((opt_.max_context + per - 1) / per) * bytes;
     void* p = nullptr;
     if (!vmm_ || !opt_.kv_grow) {
@@ -849,103 +844,7 @@ void* Engine::kv_alloc(size_t bytes, int per) {
         kv_.push_back(std::move(k));
         p = (void*) kv_.back().base;
     }
-    bufs_.push_back({p, bytes, per});
     return p;
-}
-
-void* Engine::seq_alloc(size_t bytes, const char* what) {
-    if (again_ != SIZE_MAX) return bufs_.at(again_++).p;
-    void* p = dmalloc(bytes, what);
-    bufs_.push_back({p, bytes, 0});
-    return p;
-}
-
-// The bound sequence's members to its place in seqs_, and the layers' launches recorded with its buffers.
-void Engine::park_bound() {
-    Seq& q = seqs_[(size_t) bound_];
-    q.pos = pos_;
-    q.kv_rows = kv_rows_;
-    q.kv_reach = kv_reach_;
-    q.ahead_pos = ahead_pos_;
-    q.ahead_tok = ahead_tok_;
-    q.state = state_;
-    q.kv = std::exchange(kv_, {});
-    q.bufs = std::exchange(bufs_, {});
-    q.images = std::exchange(images_, {});
-    q.heads.resize(layers_.size());
-    for (size_t il = 0; il < layers_.size(); ++il) q.heads[il] = std::exchange(layers_[il].heads, {});
-    q.passes = std::exchange(passes_, {});
-    q.tail = std::exchange(tail_, nullptr);
-    // The fp16 twin of the int8 caches is the sequence's too (Gemma 4's --kv int8).
-}
-
-// Sequence s's members in place of the ones park_bound() put away, and the architecture's pointers into its
-// buffers: alloc_caches() again, handed the buffers it was given for s in the order it asked for them.
-void Engine::take_bound(int s) {
-    Seq& q = seqs_[(size_t) s];
-    pos_ = q.pos;
-    kv_rows_ = q.kv_rows;
-    kv_reach_ = q.kv_reach;
-    ahead_pos_ = q.ahead_pos;
-    ahead_tok_ = q.ahead_tok;
-    state_ = q.state;
-    if (draft_) hn_ = state_ + rec_n_;
-    kv_ = std::exchange(q.kv, {});
-    bufs_ = std::exchange(q.bufs, {});
-    images_ = std::exchange(q.images, {});
-    ++images_set_;
-    for (size_t il = 0; il < layers_.size() && il < q.heads.size(); ++il) layers_[il].heads = std::exchange(q.heads[il], {});
-    passes_ = std::exchange(q.passes, {});
-    tail_ = std::exchange(q.tail, nullptr);
-    // The fp16 twin of the int8 caches (Gemma 4's --kv int8) comes back with the sequence it belongs to.
-    bound_ = s;
-    again_ = 0;
-    alloc_caches();
-    again_ = SIZE_MAX;
-}
-
-void Engine::hold(int s) {
-    if (s == bound_) return;
-    park_bound();
-    take_bound(s);
-}
-
-void Engine::bind(int s) {
-    if (s < 0 || s >= (int) seqs_.size()) throw std::logic_error("bind: no such sequence");
-    if (win_ > 0) throw std::logic_error("bind: a window's tokens are not kept yet");
-    hold(s);
-    if (next_) next_->bind(s);
-}
-
-// The buffers of the two sequences were asked for in the same order with the same sizes.  Of a growing one the rows
-// before the position are copied, of another one all of it.
-void Engine::copy_seq(int from, int to) {
-    if (from < 0 || from >= sequences() || to < 0 || to >= sequences()) throw std::logic_error("copy_seq: no such sequence");
-    if (win_ > 0) throw std::logic_error("copy_seq: a window's tokens are not kept yet");
-    if (from != to) {
-        OnCard here(device_, split_);
-        const int home = bound_;
-        hold(from);
-        const int64_t pos = pos_;
-        const std::vector<Buf> src = bufs_;
-        const float* state = state_;
-        const std::vector<Image> images = images_;
-        hold(to);
-        if (pos > 0) cover(pos);
-        for (size_t i = 0; i < bufs_.size(); ++i) {
-            const Buf& b = src[i];
-            const size_t bytes = b.per ? (size_t) ((pos + b.per - 1) / b.per) * b.bytes : b.bytes;
-            if (bytes) ck(cudaMemcpyAsync(bufs_[i].p, b.p, bytes, cudaMemcpyDeviceToDevice, cs(st_)), "copy_seq");
-        }
-        ck(cudaMemcpyAsync(state_, state, state_n_ * sizeof(float), cudaMemcpyDeviceToDevice, cs(st_)), "copy_seq");
-        ck(cudaStreamSynchronize(cs(st_)), "copy_seq");
-        pos_ = pos;
-        images_ = images;
-        ++images_set_;
-        ahead_pos_ = -1;
-        hold(home);
-    }
-    if (next_) next_->copy_seq(from, to);
 }
 
 // The attention caches' VRAM for the rows below `end`: rows kKvGrow at a time, kKvAhead more for the answer to go
@@ -957,7 +856,7 @@ void Engine::cover(int64_t end) {
     if (kv_.empty() || end <= kv_rows_) return;
     const int64_t rows = kv_rows_for(end);
     const auto size = [rows](const Kv& k) { return (size_t) ((rows + k.per - 1) / k.per) * k.bytes; };
-    size_t more = 0, held = arena_.mapped + other_rows();
+    size_t more = 0, held = arena_.mapped;
     for (const Kv& k : kv_) {
         const size_t want = std::min(up_to(size(k), pool_on_ ? pg_ : grain_), k.reserved);
         if (want > k.mapped) more += want - k.mapped;   // trim_card_kv() leaves a piece it cuts through
@@ -1642,8 +1541,6 @@ void Engine::fill_expert_cache() {
         // staging buffer and the rounding: a card that holds more than that keeps the rest for its other programs.
         size_t kv_total = 0;
         for (const Kv& k : kv_) kv_total += k.reserved;
-        for (const Seq& q : seqs_)
-            for (const Kv& k : q.kv) kv_total += k.reserved;
         const size_t limit = all + 256 + kv_total + (size_t(512) << 20);
         size_t by_budget = 0;
         const bool budgeted = vpool_claim_to_budget(reserve, limit, by_budget);
@@ -1671,7 +1568,7 @@ void Engine::fill_expert_cache() {
             if (arena == 0) return;
         }
         exp_ = (uint8_t*) arena_.base;
-        budget_ = free_b - reserve + other_rows();   // when it holds every expert, the rest goes to the rows first
+        budget_ = free_b - reserve;   // when it holds every expert, the rest goes to the rows first
         for (const Kv& k : kv_) budget_ += k.mapped;
     } else {
         exp_ = (uint8_t*) dmalloc(arena + 256, "the expert cache");
@@ -1879,36 +1776,8 @@ void Engine::narrow_stage() {
 
 // The cache's VRAM and the attention caches' as they are now become the budget cover() keeps them to.
 void Engine::held_is_budget() {
-    budget_ = arena_.mapped + other_rows();
+    budget_ = arena_.mapped;
     for (const Kv& k : kv_) budget_ += k.mapped;
-}
-
-float* Engine::seq_state(int s, const float* p) const {
-    const float* base = s == bound_ ? state_ : seqs_[(size_t) s].state;
-    return const_cast<float*>(base) + (p - state_);
-}
-
-// The buffers of every sequence were asked for in the same order with the same sizes (kv_alloc(), seq_alloc()).
-void* Engine::seq_buf(int s, const void* p) const {
-    const std::vector<Buf>& to = s == bound_ ? bufs_ : seqs_[(size_t) s].bufs;
-    const auto* q = (const uint8_t*) p;
-    for (size_t i = 0; i < bufs_.size(); ++i) {
-        const Buf& b = bufs_[i];
-        const size_t all = b.per ? (size_t) ((opt_.max_context + b.per - 1) / b.per) * b.bytes : b.bytes;
-        const auto* at = (const uint8_t*) b.p;
-        if (q >= at && q < at + all) {
-            return (uint8_t*) to[i].p + (q - at);
-        }
-    }
-    throw std::logic_error("seq_buf: not in a buffer of the sequence");
-}
-
-// The VRAM the attention caches of the sequences that are not bound hold.
-size_t Engine::other_rows() const {
-    size_t b = 0;
-    for (const Seq& q : seqs_)
-        for (const Kv& k : q.kv) b += k.mapped;
-    return b;
 }
 
 // `bytes` more VRAM at the cache's end, for the experts it lacks that are used most (use per byte, as
@@ -2453,17 +2322,8 @@ void Engine::load(const Options& o) {
     if (!kv_.empty() && all_cached()) {
         size_t more = 0;
         for (const Kv& k : kv_) more += k.reserved - k.mapped;
-        for (const Seq& q : seqs_)
-            for (const Kv& k : q.kv) more += k.reserved - k.mapped;
-        if ((int64_t) ((more + kArenaPiece) >> 20) + reserve_mib_ <= vram_free_mib()) {
-            for (int s = sequences() - 1; s >= 0; --s) {   // ends with the first one bound
-                if (s != bound_) {
-                    park_bound();
-                    take_bound(s);
-                }
-                cover(opt_.max_context);
-            }
-        }
+        if ((int64_t) ((more + kArenaPiece) >> 20) + reserve_mib_ <= vram_free_mib())
+            cover(opt_.max_context);
     }
     const int threads = opt_.threads > 0 ? opt_.threads : default_threads();
     mind_memory();
@@ -2658,37 +2518,11 @@ void Engine::alloc() {
     snap_places_ = snaps_spread() ? std::min(opt_.window - 1, kSnapPlaces) : opt_.window - 1;
     if (snap_places_ > 0)
         snap_ = (float*) dmalloc(size_t(snap_places_) * rec_n_ * sizeof(float), "the recurrent state");
-    // step() with guesses: every sequence's state after its first row
-    if (opt_.batch_mtp && opt_.batch > 0 && rec_n_ > 0)
-        step_snap_ = (float*) dmalloc(size_t(opt_.batch + 1) * rec_n_ * sizeof(float), "the recurrent state");
-    if (opt_.batch_mtp && opt_.batch > 0 && draft_) {
-        step_h_ = (float*) dmalloc(size_t(opt_.batch + 1) * n_embd_ * sizeof(float), "scratch");
-        h_guesses_ = (Likeliest*) hmalloc(size_t(opt_.batch + 1) * sizeof(Likeliest), "pinned memory");
-    }
-    // window()'s, step()'s (two rows a sequence with guesses)
-    const size_t logit_rows = (size_t) std::max(opt_.window, (opt_.batch_mtp ? 2 : 1) * (opt_.batch + 1));
+    const size_t logit_rows = (size_t) std::max(opt_.window, 1);
     wlogits_ = (float*) dmalloc(logit_rows * n_vocab_ * sizeof(float), "scratch");
     h_wlogits_ = (float*) hmalloc(logit_rows * n_vocab_ * sizeof(float), "pinned memory");
     alloc_caches();
     cover(1);   // a short conversation's rows, before the expert cache is sized
-    // --batch: the other sequences, each with a state and caches of its own (bind())
-    seqs_.resize((size_t) opt_.batch + 1);
-    for (int s = 1; s <= opt_.batch; ++s) {
-        park_bound();
-        bound_ = s;
-        pos_ = kv_rows_ = kv_reach_ = 0;
-        ahead_pos_ = -1;
-        state_ = (float*) dmalloc(state_floats * sizeof(float), "the recurrent state");
-        ck(cudaMemset(state_, 0, state_n_ * sizeof(float)), "the recurrent state");
-        if (draft_) hn_ = state_ + rec_n_;
-        alloc_caches();
-        cover(1);
-    }
-    if (bound_ != 0) {
-        park_bound();
-        take_bound(0);
-    }
-
     // A prompt batch runs a layer's routed experts through MMQ when the card has a tile for each of their types
     // (batched()).  The model's layers: the draft block's experts never run a batch at a time.
     const size_t n = (size_t) rows_;
@@ -2720,7 +2554,7 @@ void Engine::alloc() {
     q8_ = dmalloc(n * kernels::native_q8_1_bytes((q_max + 255) / 256 * 256), "scratch");
 
     h_r_ = (float*) hmalloc(n * streams() * n_embd_ * sizeof(float), "pinned memory");
-    const size_t at_rows = (size_t) std::max(opt_.window, opt_.batch + 1);   // window()'s tokens, step()'s
+    const size_t at_rows = (size_t) std::max(opt_.window, 1);   // window()'s tokens
     at_ = (long long*) dmalloc(at_rows * 2 * sizeof(long long), "scratch");
     h_at_ = (long long*) hmalloc(at_rows * 2 * sizeof(long long), "pinned memory");
     h_rl_ = (float*) hmalloc(n * n_expert_ * sizeof(float), "pinned memory");
@@ -4708,7 +4542,7 @@ void Engine::run(const int32_t* tokens, int n) {
     // tail(): what the layer does with the experts' sum.  `rec` numbers the recording of m tokens' launches: a
     // call's tokens together are [0, window) by their number, and a half of a window comes after those, by the
     // window's tokens and which half it is.  Which tokens leave their state is the window's, so its halves' too.
-    const size_t wn = (size_t) opt_.window, recs = 3 * wn + (size_t) opt_.batch + 1;   // step()'s rows after
+    const size_t wn = (size_t) opt_.window, recs = 3 * wn + 1;
     const auto up = [&](int il, int m, size_t rec) {
         Layer& L = layers_[(size_t) il];
         const size_t head = (size_t) head_key(il, m) * recs + rec;
@@ -4856,328 +4690,6 @@ void Engine::run(const int32_t* tokens, int n) {
         else if (!on_card(il, n, (size_t) n - 1) && moe(L, il, n)) moe_add(n);
         tail(il, n, (size_t) n - 1);
     }
-}
-
-// A row a sequence.  A layer's head is the sequence's own: its row of the buffers (shift_rows()) with the sequence
-// bound, recorded and replayed by sequence and row (the sequence's Layer::heads).  The router's copy, the experts
-// and the layer's tail take the rows together, as a call of n tokens does: an expert two sequences route to is
-// read once for both.  The draft block is not run: a sequence that guesses again later finds its block's rows of
-// these tokens missing, which makes its guesses worse and its tokens no different.  On several cards each takes the
-// rows from the one before it, a row a sequence in the same order (pass_ from its start), and the last one gives the
-// logits.
-void Engine::step(const int* seqs, const int32_t* tokens, int n) { step(seqs, tokens, n, nullptr); }
-
-bool Engine::steps_guesses() const {
-    return opt_.batch_mtp && draft_ && step_h_ && !block_guess_ && !next_ && !pass_ && batch_heads() &&
-           (rec_n_ == 0 || (rows_snaps() && step_snap_));
-}
-
-void Engine::step(const int* seqs, const int32_t* tokens, int n, const int32_t* guesses) {
-    if (looped_) throw std::logic_error("the looped model needs eval(), not multi-sequence step()");
-    if (n < 1 || n > std::min(rows_, sequences())) throw std::logic_error("step takes 1 to sequences() tokens");
-    if (guesses && !steps_guesses()) throw std::logic_error("step: guesses need --batch-mtp, a draft block and one card");
-    if (!step_seqs_.empty()) throw std::logic_error("step: the rows of the step before are not kept yet (keep_step())");
-    OnCard here(device_, split_);
-    end_read();
-    const int home = bound_;
-    const auto use = [&](int s) { hold(s); };
-    // the rows: each sequence's token, then its guess when it has one
-    std::vector<int> rseq;
-    std::vector<int32_t> rtok;
-    std::vector<int64_t> at;
-    std::vector<float*> rsnap;
-    for (int i = 0; i < n; ++i) {
-        if (seqs[i] < 0 || seqs[i] >= sequences() || std::count(seqs, seqs + i, seqs[i]))
-            throw std::logic_error("step: no such sequence, or one twice");
-        use(seqs[i]);
-        const int m = guesses && guesses[i] >= 0 ? 2 : 1;
-        if (pos_ + m > opt_.max_context)
-            throw std::runtime_error("the context is full (" + std::to_string(opt_.max_context) + " tokens)");
-        cover(pos_ + m);
-        for (int j = 0; j < m; ++j) {
-            rseq.push_back(seqs[i]);
-            rtok.push_back(j ? guesses[i] : tokens[i]);
-            at.push_back(pos_ + j);
-            rsnap.push_back(m == 2 && j == 0 && step_snap_ ? step_snap_ + (size_t) seqs[i] * rec_n_ : nullptr);
-        }
-    }
-    const int R = (int) rseq.size();
-    if (R > rows_) throw std::logic_error("step: more rows than a call takes");
-
-    ck(cudaStreamSynchronize(cs(st_)), "step");
-    if (n_swap_ > 0) follow(R);
-    tok_ = rtok.data();
-    windowed_ = false;
-    snap_bits_ = 0;
-    const size_t e_row = (size_t) n_embd_, r_row = (size_t) streams() * e_row;
-    const float scale = embed_scale();
-    if (pass_) std::memcpy(h_r_, pass_, (size_t) R * r_row * sizeof(float));   // a later card
-    for (int i = 0; i < R; ++i) {
-        use(rseq[(size_t) i]);
-        float* r = h_r_ + (size_t) i * r_row;
-        if (!pass_) {
-            if (!input(rtok[(size_t) i], at[(size_t) i], r) && scale != 1.f)
-                for (size_t k = 0; k < e_row; ++k) r[k] *= scale;
-            for (int h = 1; h < streams(); ++h) std::memcpy(r + (size_t) h * e_row, r, e_row * sizeof(float));
-        }
-        h_at_[2 * i] = at[(size_t) i];
-        h_at_[2 * i + 1] = turn(at[(size_t) i]);
-    }
-    copy2(h_r_, r_, R * (int) r_row, nullptr, nullptr, 0, st_);
-    copy2(h_at_, at_, R * 2 * (int) (sizeof(long long) / 4), nullptr, nullptr, 0, st_);
-
-    const size_t wn = (size_t) opt_.window, recs = 3 * wn + (size_t) opt_.batch + 1, rec = (size_t) R - 1;
-    const bool replay = opt_.graphs && !opt_.dump;
-    const auto replayed = [&](std::vector<void*>& made, size_t key, auto&& work) {
-        if (made.size() <= key) made.resize(key + 1, nullptr);
-        if (!made[key]) made[key] = record(work);
-        ck(cudaGraphLaunch((cudaGraphExec_t) made[key], cs(st_)), "layer graph");
-    };
-    const bool card = R < kStageRows && card_moe(R);
-    // an architecture that takes the rows in one head: their sequences and positions while it does
-    std::vector<Row> rows;
-    if (batch_heads())
-        for (int i = 0; i < R; ++i) rows.push_back({rseq[(size_t) i], at[(size_t) i], rsnap[(size_t) i]});
-    struct Clear {
-        const Row*& p;
-        ~Clear() { p = nullptr; }
-    } clear{rows_of_};
-    std::vector<int> key;
-    for (int il = lo_; il < hi_; ++il) {
-        Layer& L = layers_[(size_t) il];
-        if (batch_heads()) {
-            const int64_t keep = pos_;
-            key.assign(1, R);
-            for (int i = 0; i < R; ++i) {
-                pos_ = at[(size_t) i];
-                key.push_back(rseq[(size_t) i]);
-                key.push_back(head_key(il, 1));
-                if (guesses) key.push_back(rsnap[(size_t) i] ? 1 : 0);   // a recording that leaves the state
-            }
-            pos_ = keep;
-            rows_of_ = rows.data();
-            n_rows_of_ = R;
-            if (replay && L.fixed) {
-                void*& made = L.rows_heads[key];
-                if (!made) made = record([&] { layer_head(L, il, R); });
-                ck(cudaGraphLaunch((cudaGraphExec_t) made, cs(st_)), "layer graph");
-            } else {
-                layer_head(L, il, R);
-            }
-            rows_of_ = nullptr;
-        } else {
-            for (int i = 0; i < R; ++i) {
-                use(rseq[(size_t) i]);
-                shift_rows(i);
-                pos_ = at[(size_t) i];
-                const size_t head = (size_t) head_key(il, 1) * recs + 3 * wn + (size_t) i;
-                if (replay && L.fixed) replayed(L.heads, head, [&] { layer_head(L, il, 1); });
-                else layer_head(L, il, 1);
-                shift_rows(-i);
-                pos_ = at[(size_t) i];
-            }
-        }
-        if (!L.moe) continue;
-        if (batched(L, R)) {
-            moe_rows(L, il, R);
-        } else {
-            ck(cudaEventRecord((cudaEvent_t) ev_, cs(st_)), "router");
-            if (replay) replayed(L.shared, rec, [&] { moe_shared(L, il, R); });
-            else moe_shared(L, il, R);
-            if (card && L.card == 1 && replay) {
-                replayed(L.card_moe, rec, [&] { moe_card(L, il, R); });
-                stats_.gpu_experts += R * n_used_;
-            } else if (card && moe_card(L, il, R)) {
-                stats_.gpu_experts += R * n_used_;
-            } else if (moe(L, il, R)) {
-                moe_add(R);
-            }
-        }
-        if (replay && L.fixed) replayed(L.tail, rec, [&] { layer_tail(L, il, R); });
-        else layer_tail(L, il, R);
-    }
-
-    if (next_) {
-        float* h = pass_rows(R);
-        ck(cudaMemcpyAsync(h, r_, (size_t) R * r_row * sizeof(float), cudaMemcpyDeviceToHost, cs(st_)), "the next card");
-        ck(cudaStreamSynchronize(cs(st_)), "the next card");
-        next_->pass_ = h;
-        next_->step(seqs, tokens, n);
-    } else {
-        output_rows(0, R, xn_);
-        window_shards_ = {};
-        project_logits(xn_, wlogits_, R);
-        finish_logits(wlogits_, R);
-        ck(cudaMemcpyAsync(h_wlogits_, wlogits_, (size_t) R * n_vocab_ * sizeof(float), cudaMemcpyDeviceToHost,
-                           cs(st_)),
-           "logits");
-        // with guesses: each row's output for its sequence's draft block, in its rows after the first, as window()
-        // leaves them (draft_rows())
-        if (guesses)
-            for (int i = 0, j = 0; i < R; ++i, ++j) {
-                if (i > 0 && rseq[(size_t) i] != rseq[(size_t) i - 1]) j = 0;
-                ck(cudaMemcpyAsync(seq_state(rseq[(size_t) i], hn_) + (size_t) (1 + j) * e_row, xn_ + (size_t) i * e_row,
-                                   e_row * sizeof(float), cudaMemcpyDeviceToDevice, cs(st_)),
-                   "step");
-            }
-        ck(cudaStreamSynchronize(cs(st_)), "step");
-    }
-    if (guesses) {   // keep_step() settles the positions
-        step_seqs_.assign(seqs, seqs + n);
-        step_rows_.assign((size_t) n, 1);
-        step_tok_.assign((size_t) 2 * n, 0);
-        for (int i = 0; i < n; ++i) {
-            step_rows_[(size_t) i] = guesses[i] >= 0 ? 2 : 1;
-            step_tok_[(size_t) 2 * i] = tokens[i];
-            step_tok_[(size_t) 2 * i + 1] = guesses[i];
-        }
-        use(home);
-        return;
-    }
-    for (int i = 0; i < n; ++i) {
-        use(seqs[i]);
-        pos_ = at[(size_t) i] + 1;
-        ahead_pos_ = -1;
-    }
-    use(home);
-    stats_.tokens += n;
-}
-
-void Engine::keep_step(const int* kept) {
-    if (step_seqs_.empty()) throw std::logic_error("keep_step: no step with guesses to keep");
-    OnCard here(device_, split_);
-    const int home = bound_;
-    const size_t e = (size_t) n_embd_;
-    // The draft block's rows of the kept tokens, every sequence's in one pass: token j at the sequence's position
-    // + j, with the model's output for the token before it (hn_'s row j).  draft() wrote the first token's already
-    // where it guessed from it.
-    std::vector<Row> rows;
-    std::vector<int32_t> toks;
-    for (size_t i = 0; i < step_seqs_.size(); ++i) {
-        const int k = kept[i], m = step_rows_[i];
-        if (k < 1 || k > m) throw std::logic_error("keep_step keeps 1 to the sequence's rows");
-        if (!draft_) continue;
-        hold(step_seqs_[i]);
-        const int32_t* t = step_tok_.data() + 2 * i;
-        for (int j = ahead_pos_ == pos_ && t[0] == ahead_tok_ ? 1 : 0; j < k; ++j) {
-            ck(cudaMemcpyAsync(step_h_ + rows.size() * e, hn_ + (size_t) j * e, e * sizeof(float),
-                               cudaMemcpyDeviceToDevice, cs(st_)),
-               "keep_step");
-            rows.push_back({step_seqs_[i], pos_ + j});
-            toks.push_back(t[j]);
-        }
-    }
-    if (!rows.empty()) draft_rows_of(rows.data(), toks.data(), (int) rows.size(), nullptr);
-    for (size_t i = 0; i < step_seqs_.size(); ++i) {
-        const int k = kept[i], m = step_rows_[i];
-        hold(step_seqs_[i]);
-        // a guess that was wrong: the state after the sequence's first row, which that row left
-        if (k < m && rec_n_ > 0)
-            ck(cudaMemcpyAsync(state_, step_snap_ + (size_t) step_seqs_[i] * rec_n_, rec_n_ * sizeof(float),
-                               cudaMemcpyDeviceToDevice, cs(st_)),
-               "keep_step");
-        // the output the next token pairs with
-        if (draft_) copy2(hn_ + (size_t) k * e, hn_, n_embd_, nullptr, nullptr, 0, st_);
-        pos_ += k;
-        ahead_pos_ = -1;
-        stats_.tokens += k;
-    }
-    step_seqs_.clear();
-    hold(home);
-}
-
-// The draft block over rows of different sequences, as draft_step() and draft_rows() run it for one: row i takes
-// tokens[i] at rows[i].pos, with step_h_'s row i (the model's output for the token before it), and keeps its rows
-// in its own sequence's caches (the architecture's step() rows, rows_of_).  With `out` the rows go through the
-// rest of the block too and out[i] gets row i's guess.  The card is left working.
-void Engine::draft_rows_of(const Row* rows, const int32_t* tokens, int n, Likeliest* out) {
-    Layer& L = layers_[(size_t) n_layer_];
-    const size_t e = (size_t) n_embd_;
-    for (int i = 0; i < n; ++i) {
-        h_at_[2 * i] = rows[i].pos;
-        h_at_[2 * i + 1] = turn(rows[i].pos);
-    }
-    copy2(h_at_, at_, n * 2 * (int) (sizeof(long long) / 4), nullptr, nullptr, 0, st_);
-    // draft_input()'s, with each row's own sequence for its embedding (a picture's rows are a sequence's)
-    if (!ev_hr_) {
-        cudaEvent_t ev = nullptr;
-        ck(cudaEventCreateWithFlags(&ev, cudaEventDisableTiming), "cudaEventCreate");
-        ev_hr_ = ev;
-    } else {
-        ck(cudaEventSynchronize((cudaEvent_t) ev_hr_), "embed");
-    }
-    for (int i = 0; i < n; ++i) {
-        hold(rows[i].seq);
-        input(tokens[i], rows[i].pos, h_r_ + (size_t) i * e);
-    }
-    copy2(h_r_, cur_, n * n_embd_, nullptr, nullptr, 0, st_);
-    ck(cudaEventRecord((cudaEvent_t) ev_hr_, cs(st_)), "embed");
-    rms_norm(cur_, fp(d_enorm_), r_, n_embd_, n, rms_eps_, st_, 2 * n_embd_);
-    rms_norm(step_h_, fp(d_hnorm_), r_ + e, n_embd_, n, rms_eps_, st_, 2 * n_embd_);
-    float* x = r_ + 2 * (size_t) n * e;
-    lin(d_proj_, r_, x, n);
-    rms_norm(x, fp(L.attn_norm), xn_, n_embd_, n, rms_eps_, st_);
-    kernels::native_quantize_q8_1(xn_, xq_, n_embd_ * n, 1, st_);
-    struct Clear {
-        const Row*& p;
-        ~Clear() { p = nullptr; }
-    } clear{rows_of_};
-    rows_of_ = rows;
-    n_rows_of_ = n;
-    block_attend(rows[0].pos, n);
-    rows_of_ = nullptr;
-    if (!out) return;
-    axpy(ao_, 1.f, x, n * n_embd_, true, st_);
-    rms_norm(x, fp(L.ffn_norm), xn_, n_embd_, n, rms_eps_, st_);
-    kernels::native_quantize_q8_1(xn_, xq_, n_embd_ * n, 1, st_);
-    moe_router(L, n);
-    ck(cudaEventRecord((cudaEvent_t) ev_, cs(st_)), "router");
-    moe_shared(L, n_layer_, n);
-    tok_ = nullptr;   // a guess's row has no token of the sequence
-    if (moe(L, n_layer_, n)) moe_add(n);
-    axpy(fo_, 1.f, x, n * n_embd_, true, st_);
-    rms_norm(x, fp(d_head_), step_h_, n_embd_, n, rms_eps_, st_);
-    Dev head = output_;   // the matrix's first rows are the common tokens'
-    head.n_out = draft_rows();
-    lin(head, step_h_, wlogits_, n);
-    finish_logits(wlogits_, n);
-    for (int r = 0; r < n; ++r) likeliest(wlogits_ + (size_t) r * head.n_out, head.n_out, out + r, st_);
-}
-
-void Engine::draft_many(const int* seqs, const int32_t* tokens, int n, int32_t* guesses) {
-    if (!steps_guesses() || !step_h_ || n < 1 || n > opt_.batch + 1)
-        throw std::logic_error("draft_many: guesses need --batch-mtp and a draft block");
-    if (!step_seqs_.empty()) throw std::logic_error("draft_many: the rows of the step before are not kept yet");
-    OnCard here(device_, split_);
-    end_read();
-    const int home = bound_;
-    const size_t e = (size_t) n_embd_;
-    // a sequence with no room for its token and a guess after it gets no guess
-    std::vector<Row> rows;
-    std::vector<int32_t> toks;
-    std::vector<int> of;
-    for (int i = 0; i < n; ++i) {
-        guesses[i] = -1;
-        hold(seqs[i]);
-        if (pos_ + 2 > opt_.max_context) continue;
-        cover(pos_ + 1);
-        ck(cudaMemcpyAsync(step_h_ + rows.size() * e, hn_, e * sizeof(float), cudaMemcpyDeviceToDevice, cs(st_)),
-           "draft");
-        rows.push_back({seqs[i], pos_});
-        toks.push_back(tokens[i]);
-        of.push_back(i);
-    }
-    if (!rows.empty()) {
-        draft_rows_of(rows.data(), toks.data(), (int) rows.size(), h_guesses_);
-        ck(cudaStreamSynchronize(cs(st_)), "draft");
-        for (size_t r = 0; r < rows.size(); ++r) {
-            hold(rows[r].seq);
-            ahead_pos_ = rows[r].pos;
-            ahead_tok_ = toks[r];
-            guesses[of[r]] = h_guesses_[r].token;
-        }
-    }
-    hold(home);
 }
 
 void Engine::shift_rows(ptrdiff_t by) {
