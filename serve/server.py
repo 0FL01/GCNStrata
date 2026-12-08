@@ -61,7 +61,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT))   # run as a script (run-<model>.bat) as well as a module
 from serve.frontend import (INKLING_MODEL, INKLING_STOP, THINK_END, ChatTemplate, Event,  # noqa: E402
                             InklingOutputParser, OutputParser, anthropic_to_messages,
-                            forced_call, gemma_model_turn, images_of, inkling_literal_tags, literal_tags, mark_think_literals,
+                            forced_call, images_of, inkling_literal_tags, literal_tags, mark_think_literals,
                             openai_to_messages, tool_choice_of, unmark_think_literals)
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
 from serve import runconfig  # noqa: E402
@@ -151,9 +151,7 @@ VISION_START = "<|vision_start|>"
 # The tokens that open a chat turn in each call format's template.  The last one in a prompt begins the reply's
 # turn: strata-poly keeps a checkpoint there (turn_at), which the chat's next request goes on from.  The second one
 # ends the first turn: the system prompt with the tools, which "warm_start" keeps.
-TURN_OPENERS = {"function": ("<|im_start|>",), "gemma": ("<|turn>",),
-                "glm": ("<|system|>", "<|developer|>", "<|user|>", "<|assistant|>", "<|observation|>"),
-                "dsml": ("<｜User｜>", "<｜Assistant｜>"), "lfm2": ("<|im_start|>",),
+TURN_OPENERS = {"function": ("<|im_start|>",),
                 "inkling": ("<|message_system|>", "<|message_user|>", INKLING_MODEL, "<|message_tool|>")}
 WARM_MIN_TOKENS = 2048           # a shorter prompt start is quick to read again: not kept
 # #606: a reply that repeats one token this many times in a row is ended there ("length"): a model in a loop, or a
@@ -3361,31 +3359,11 @@ class Service:
             ("bos_token", "tokenizer.ggml.bos_token_id"), ("eos_token", "tokenizer.ggml.eos_token_id"))
             if key in special}
         # how the model writes a tool call (serve/frontend.py's OutputParser)
-        self.call_format = "glm" if pre in ("glm4", "glm5", "flint") else "gemma" if pre == "gemma4" else \
-            "dsml" if pre in ("joyai-llm", "deepseek-v3") else "lfm2" if pre == "lfm2" else \
-            "inkling" if pre == "inkling2" else "function"
+        self.call_format = "inkling" if pre == "inkling2" else "function"
         self.turn_ids = frozenset(t[0] for t in (tokenizer.encode(s, parse_special=True)
                                                  for s in TURN_OPENERS[self.call_format]) if len(t) == 1)
         self.engine.turn_ids = self.turn_ids            # the GEN line's turn_at (StrataEngine.turn_key)
         self.think_open_ids = []
-        if self.call_format == "gemma":
-            # after its calls Gemma opens the tools' answer, which is the client's to give: the reply ends there.
-            # Its template opens the reasoning for it after a tool's answer; run() looks for that at the prompt's end
-            answer = tokenizer.encode("<|tool_response>", parse_special=True)
-            self.stop_ids |= set(answer if len(answer) == 1 else [])
-            # the end of its turn: a finetune's GGUF can name only <eos> (HauhauCS 1M: eos 1, no eot), and the reply
-            # then runs on past <turn|> until max_tokens (llama.cpp ends it by the token's text, like this)
-            turn_end = tokenizer.encode("<turn|>", parse_special=True)
-            self.stop_ids |= set(turn_end if len(turn_end) == 1 else [])
-            self.think_open_ids = tokenizer.encode("<|channel>thought\n", parse_special=True)
-        elif self.call_format == "glm":
-            self.think_open_ids = tokenizer.encode("<think>", parse_special=True)   # GLM's prompt opens it, Flint itself
-            # #70: GLM ends its turn with <|user|> and a tool call with <|observation|>, which llama.cpp's converter
-            # names eot and eom.  A GGUF can name neither (REAP50-Q3_K_M: eos only), and the reply then runs on.
-            # Flint, which writes GLM's tool calls, also opens a developer turn; llama.cpp ends a reply at all three.
-            for end in ("<|user|>", "<|observation|>", "<|developer|>"):
-                ids = tokenizer.encode(end, parse_special=True)
-                self.stop_ids |= set(ids if len(ids) == 1 else [])
         # an image in a prompt (prepare()): the token the template writes for it, which stands for each of its rows;
         # the token the template writes before that one, if it writes one; the tokens to put around the rows, if
         # the template leaves that to the program
@@ -3393,8 +3371,6 @@ class Service:
         # an image's marker from the same text in a message: the first ones are the images (prepare()).
         if self.call_format == "inkling":
             self.image_marks = ("<|unused_200054|>", "<|content_image|>", None)
-        elif self.call_format == "gemma":
-            self.image_marks = ("<|image|>", None, ("<|image>", "<image|>"))
         else:
             start = VISION_START if VISION_START in getattr(self.template, "source", VISION_START) else None
             self.image_marks = (IMAGE_PAD, start, None)
@@ -4389,14 +4365,10 @@ class Service:
         # preserve_thinking is the default; a request's chat_template_kwargs can still turn it off.
         kwargs = {**self.template_tokens, **({"preserve_thinking": True} if self.preserve_thinking else {}), **kwargs,
                   "enable_thinking": not off}
-        if self.call_format in ("gemma", "dsml") and tools:   # their templates read a tool as OpenAI sends it
-            tools = [{"type": "function", "function": t} for t in tools]
         if self.call_format == "inkling":                    # no ChatML effort turn or <think> prefill
             return self.template.render(messages, tools=tools, **kwargs)
         if not self.effort_end or (not off and effort in (None, "", "xhigh", "high")):
             prompt = self.template.render(messages, tools=tools, **kwargs)
-            if self.call_format == "gemma":
-                return gemma_model_turn(prompt, not off)
             # GLM's template has no switch for thinking and always ends on an open <think>: closing it at once is
             # the empty thinking block the template itself writes into the history
             return prompt + "</think>" if off and prompt.endswith("<think>") else prompt

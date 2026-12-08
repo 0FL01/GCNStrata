@@ -21,15 +21,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 # what an architecture is run by, and what the registry calls it
 BACKENDS = {
-    "glm5-next": "glm5-next", "glm5next": "glm5-next",
-    "qwen35moe": "qwen35moe",
-    "clover_moe": "clover_moe",
-    "gemma4": "gemma4",
-    "deepseek4": "deepseek4",
-    "lfm2moe": "lfm2moe",
-    "flint": "flint",
-    "kolibri1": "kolibri1",
+    "qwen4exp": "qwen4exp",
     "inkling2": "inkling2",
+    "inkling2_loop": "inkling2",
 }
 # a routed expert's tensors: they stay in the file and are held in VRAM as far as it has room
 EXPERT = re.compile(r"\.ffn_(gate|up|down|gate_up)_exps\.weight$")
@@ -109,14 +103,14 @@ def describe(config: Path) -> dict | None:
         return None
     args = [str(a) for a in cfg["args"]]
     cwd = Path(cfg.get("cwd") or ROOT)
-    model = _arg(args, "--model")
+    model = _arg(args, "--model") or _arg(args, "--native")
     path = (cwd / model) if model and not Path(model).is_absolute() else Path(model) if model else None
     exe = Path(cfg["exe"]) if Path(cfg["exe"]).is_absolute() else cwd / cfg["exe"]
     ctx = _arg(args, "--max-context") or _arg(args, "--ctx")
     e = {
         "id": str(cfg.get("model_name") or Path(config).stem.replace("strata-", "", 1)),
         "config": str(config),
-        "display_name": None, "backend": "qwen4exp", "path": str(path) if path else None,
+        "display_name": None, "backend": BACKENDS.get(cfg.get("arch"), cfg.get("arch") or "qwen4exp"), "path": str(path) if path else None,
         "quantization": None, "params_total": None, "params_active": None,
         "context": int(ctx) if ctx and str(ctx).isdigit() else None,
         "multimodal": bool(cfg.get("vision")),
@@ -171,7 +165,7 @@ def discover(root: Path = ROOT) -> list[dict]:
             continue
         more = extra.get(e["id"]) if isinstance(extra, dict) else None
         if isinstance(more, dict):
-            e.update({k: v for k, v in more.items() if k not in ("id", "config", "status", "problem")})
+            e.update({k: v for k, v in more.items() if k not in ("id", "config", "status", "problem", "backend", "path")})
         out[e["id"]] = e
     return sorted(out.values(), key=lambda e: e["id"])
 

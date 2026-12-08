@@ -60,16 +60,10 @@ inline bool geometry_from_gguf(const strata::GgufFile& meta, ModelGeometry& g, i
     num("ssm.inner_size", g.ssm_value_dim);
     num("full_attention_interval", g.qsa_interval);
     g.head_dim = key_length;
-    if (family == strata::ModelFamily::Qwen35Moe) {
-        num("nextn_predict_layers", g.n_mtp_layers);
-        g.hc = g.hc_lr = 0;                 // a plain pre-norm residual
-        g.idx_q_heads = g.idx_key_dim = 0;  // dense attention, no sparse indexer
-    } else {
-        num("hyper_connection.count", g.hc);
-        num("hyper_connection.low_rank", g.hc_lr);
-        num("attention.indexer.head_count", g.idx_q_heads);
-        num("attention.indexer.key_length", g.idx_key_dim);
-    }
+    num("hyper_connection.count", g.hc);
+    num("hyper_connection.low_rank", g.hc_lr);
+    num("attention.indexer.head_count", g.idx_q_heads);
+    num("attention.indexer.key_length", g.idx_key_dim);
     g.n_layers = block_count - g.n_mtp_layers;
     g.ssm_conv_channels = 2 * g.ssm_state_size * g.ssm_k_heads + g.ssm_value_dim;
     if (const strata::MetaValue* v = meta.get("tokenizer.ggml.tokens"))
@@ -234,7 +228,7 @@ inline std::vector<TensorWant> global_tensors(const ModelGeometry& g) {
 }
 
 /// Whether the family's table names every blk.* tensor its files carry (then an unnamed one is an error).
-inline bool layout_table_complete(const ModelGeometry& g) { return g.family == strata::ModelFamily::Qwen35Moe; }
+inline bool layout_table_complete(const ModelGeometry&) { return false; }
 
 /// Checks the model `m` (all shards) against the layout table of `g`.  `checked` counts the tensors found.
 inline bool check_gguf_layout(const strata::GgufModel& m, const ModelGeometry& g, std::string& err,

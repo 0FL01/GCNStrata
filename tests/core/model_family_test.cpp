@@ -1,14 +1,5 @@
-// tests/core/model_family_test.cpp - the model families (NEW-MODELS-PLAN.md T0) on synthetic GGUFs: no model, no GPU.
-//
-//   * the architecture guard accepts qwen4exp and qwen35moe and refuses anything else; the engine's guard refuses
-//     qwen35moe with "not ... yet" (no engine path for Qwen3.6 before T1);
-//   * geometry_from_gguf reads Qwen3.6-35B-A3B's real metadata values (hidden 2048, 40 + 1 MTP layers, 32 GDN V
-//     heads, conv 8192, no hyper-connections, no indexer) and Flash-Next's as exactly the compiled defaults;
-//   * the layout tables, on tiny files of either family: a complete file passes, a wrong shape, a missing tensor
-//     and (qwen35moe) a tensor the table does not name are refused, naming the tensor.
-//
-// `model_family_test --real SHARD`: the same view of a real model (headers only): family, geometry, the kernels'
-// verdict and the layout check over every shard.
+// Qwen4Exp geometry/layout and explicit rejection of excluded target architectures.
+// Synthetic GGUF fixtures: no model weights or GPU required.
 #include "gguf_fixture.hpp"
 
 #include "strata/core/family_layout.hpp"
@@ -198,24 +189,15 @@ int main(int argc, char** argv) {
         fixture::write(fn, metadata("qwen4exp", kFlashNext, 8), {});
         fixture::write(other, {fixture::str("general.architecture", "llama")}, {});
         const strata::GgufFile a(q36.string()), b(fn.string()), c(other.string());
-        check(strata::model_family(a) == strata::ModelFamily::Qwen35Moe &&
+        check(strata::model_family(a) == strata::ModelFamily::Unknown &&
                   strata::model_family(b) == strata::ModelFamily::Qwen4Exp &&
                   strata::model_family(c) == strata::ModelFamily::Unknown,
-              "model_family: qwen35moe, qwen4exp, unknown");
-        check(strata::check_architecture(a).empty(), "the architecture guard accepts qwen35moe");
+              "model_family: removed qwen35moe, retained qwen4exp, unknown");
+        check(!strata::check_architecture(a).empty(), "the architecture guard rejects qwen35moe");
         check(strata::check_architecture(b).empty(), "the architecture guard accepts qwen4exp");
         check(strata::check_architecture(c).find("'llama'") != std::string::npos, "and refuses llama, naming it");
-        const std::string e = strata::check_engine_architecture(a);
-        check(e.find("Qwen3.6-35B-A3B") != std::string::npos && e.find("does not run it yet") != std::string::npos,
-              "the engine guard refuses Qwen3.6: recognised, not supported yet");
+        check(!strata::check_engine_architecture(a).empty(), "the engine guard refuses removed Qwen3.6");
         check(strata::check_engine_architecture(b).empty(), "the engine guard runs qwen4exp");
-        std::vector<Kv> kv = metadata("qwen35moe", kQwen36, 8);
-        for (auto it = kv.begin(); it != kv.end(); ++it)
-            if (it->key == "qwen35moe.ssm.time_step_rank") { kv.erase(it); break; }
-        const fs::path miss = d.path / "miss.gguf";
-        fixture::write(miss, kv, {});
-        check(strata::check_architecture(strata::GgufFile(miss.string())).find("ssm.time_step_rank") != std::string::npos,
-              "a qwen35moe file without ssm.time_step_rank is refused, naming the key");
     }
     {
         // the geometry of the real models, from their metadata values
@@ -225,20 +207,7 @@ int main(int argc, char** argv) {
         strata::core::ModelGeometry g;
         int64_t k = 0;
         std::string err;
-        const bool ok = geometry_of(q36, g, k, err);
-        check(ok, "Qwen3.6 geometry reads" + (ok ? std::string() : ": " + err));
-        check(g.family == strata::ModelFamily::Qwen35Moe && g.n_layers == 40 && g.n_mtp_layers == 1 && g.n_embd == 2048,
-              "Qwen3.6: 40 trunk layers + 1 MTP block, hidden 2048");
-        check(g.n_qsa_layers() == 10 && g.n_gdn_layers() == 30 && strata::core::layer_kind(g, 3) ==
-                  strata::core::LayerKind::Attention && strata::core::layer_kind(g, 40) == strata::core::LayerKind::Mtp,
-              "Qwen3.6: 10 attention / 30 GDN layers, layer 40 is the MTP block");
-        check(g.ssm_k_heads == 16 && g.ssm_v_heads == 32 && g.ssm_conv_channels == 8192 && g.ssm_value_dim == 4096,
-              "Qwen3.6 GDN: 16 K groups, 32 V heads, conv 8192, inner 4096");
-        check(g.n_head == 16 && g.n_head_kv == 2 && g.head_dim == 256 && !g.has_indexer() && !g.has_hyper_connections(),
-              "Qwen3.6 attention: 16 Q / 2 KV x 256, no indexer, no hyper-connections");
-        check(g.n_expert == 256 && k == 8 && g.n_ff == 512 && g.n_ff_shexp == 512 && g.n_vocab == 248320,
-              "Qwen3.6 MoE: 256 experts top-8, FF 512, shared 512; vocab 248320");
-        check(!strata::core::compiled_geometry_mismatch(g).empty(), "Qwen3.6 does not match the compiled kernels");
+        check(!geometry_of(q36, g, k, err), "removed Qwen3.6 geometry is rejected");
         strata::core::ModelGeometry f;
         const bool okf = geometry_of(fn, f, k, err);
         const strata::core::ModelGeometry c;
@@ -251,37 +220,19 @@ int main(int argc, char** argv) {
         fixture::write(cp, metadata("qwen4exp", coder, 8), {});
         check(geometry_of(cp, f, k, err) && f.n_expert == 256 && strata::core::compiled_geometry_mismatch(f).empty(),
               "the Coder's 256 experts are a run-time size, not a kernel mismatch");
-        Dims wrong = kQwen36;
+        Dims wrong = kFlashNext;
         wrong.inner = 4000;
         const fs::path wp = d.path / "wrong.gguf";
-        fixture::write(wp, metadata("qwen35moe", wrong, 8), {});
+        fixture::write(wp, metadata("qwen4exp", wrong, 8), {});
         check(!geometry_of(wp, f, k, err) && err.find("ssm.inner_size") != std::string::npos,
               "an inconsistent ssm.inner_size is refused");
     }
     {
         // the layout tables
-        check(layout_error(d.path, "qwen35moe", kTiny36, 16, nullptr).empty(),
-              "a complete qwen35moe file passes its layout (incl. the nextn MTP block)");
         const std::string ef = layout_error(d.path, "qwen4exp", kTinyFlash, 16, nullptr);
         check(ef.empty(), "a complete qwen4exp file passes its layout (hyper-connections, indexer)" +
                               (ef.empty() ? std::string() : ": " + ef));
-        std::string e = layout_error(d.path, "qwen35moe", kTiny36, 16, [](std::vector<Tensor>& ts) {
-            for (auto& t : ts)
-                if (t.name == "blk.1.ssm_conv1d.weight") t.shape[1] += 1;
-        });
-        check(e.find("blk.1.ssm_conv1d.weight") != std::string::npos && e.find("wants") != std::string::npos,
-              "a wrong shape is refused, naming the tensor and both shapes");
-        e = layout_error(d.path, "qwen35moe", kTiny36, 16, [](std::vector<Tensor>& ts) {
-            for (auto it = ts.begin(); it != ts.end(); ++it)
-                if (it->name == "blk.4.nextn.eh_proj.weight") { ts.erase(it); break; }
-        });
-        check(e == "missing blk.4.nextn.eh_proj.weight", "a missing MTP tensor is refused");
-        e = layout_error(d.path, "qwen35moe", kTiny36, 16, [](std::vector<Tensor>& ts) {
-            ts.push_back({"blk.0.hc_attn_norm.weight", {64}, F32, 99});
-        });
-        check(e.find("blk.0.hc_attn_norm.weight") != std::string::npos && e.find("not in the") != std::string::npos,
-              "a tensor the qwen35moe table does not name is refused");
-        e = layout_error(d.path, "qwen4exp", kTinyFlash, 16, [](std::vector<Tensor>& ts) {
+        std::string e = layout_error(d.path, "qwen4exp", kTinyFlash, 16, [](std::vector<Tensor>& ts) {
             for (auto it = ts.begin(); it != ts.end(); ++it)
                 if (it->name == "blk.3.indexer.k_proj.weight") { ts.erase(it); break; }
         });

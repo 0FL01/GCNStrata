@@ -3,12 +3,6 @@
 #include "engine.hpp"
 #include "stage_copy.hpp"
 
-#include "deepseek4.hpp"
-#include "gemma4.hpp"
-#include "glm5next.hpp"
-#include "kolibri1.hpp"
-#include "lfm2moe.hpp"
-#include "flint.hpp"
 #if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
 #include "inkling2.hpp"
 #endif
@@ -16,7 +10,6 @@
 #include "inkling_prefill.hpp"
 #endif
 #include "mmq.hpp"
-#include "qwen35.hpp"
 #include "runtime.hpp"
 #include "strata/poly/kernels.hpp"
 #if defined(STRATA_GPU_METAL)
@@ -1695,21 +1688,13 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
     const Shards file(o.model);
     const MetaValue* arch = file.get("general.architecture");
     const std::string name = arch ? arch->s : std::string();
-    // Clover is a qwen35moe model trained to also guess a block of tokens at once (Qwen35)
-    const bool qwen35 = name == "qwen35moe" || name == "clover_moe";
     const bool inkling = name == "inkling2" || name == "inkling2_loop";
-    if (o.kv_format == KvFmt::kQ8_0 && !qwen35 && name != "kolibri1" && name != "flint" && name != "lfm2moe" &&
-        !inkling)
-        throw std::runtime_error("--kv q8_0 is supported for qwen35moe, kolibri1, flint, lfm2moe and Inkling-2-Mini; "
-                                 "this is a '" + name + "' model");
-    // int8 and int8k are Gemma 4's: their readers are not the arithmetic q8_0's are, so a model takes one
-    // family or the other rather than a choice between them.
-    if (name != "gemma4" && (o.kv_format == KvFmt::kInt8 || o.kv_format == KvFmt::kInt8K))
-        throw std::runtime_error("--kv int8 and --kv int8k are Gemma 4's; for a qwen35moe or kolibri1 model use "
-                                 "--kv q8_0 (this is a '" + name + "' model)");
-    // moe() weighs the picks as a softmax of their scores, which is how only this architecture's router does
-    if (o.cache_bias > 0.f && !qwen35)
-        throw std::runtime_error("--cache-bias is supported for qwen35moe models; this is a '" + name + "' model");
+    if (!inkling)
+        throw std::runtime_error(o.model + " is a '" + name + "' model; strata-poly runs Inkling-2-Mini only");
+    if (o.kv_format == KvFmt::kInt8 || o.kv_format == KvFmt::kInt8K)
+        throw std::runtime_error("Inkling-2-Mini KV is fp16 or q8_0");
+    if (o.cache_bias != 0.f)
+        throw std::runtime_error("--cache-bias is outside the Inkling-2-Mini product scope");
     if (inkling) {
 #if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
         int tp = o.tp;
@@ -1723,72 +1708,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         throw std::runtime_error("Inkling-2-Mini requires a HIP build");
 #endif
     }
-    const auto make = [&]() -> std::unique_ptr<Engine> {
-        if (name == "glm5-next" || name == "glm5next") return std::make_unique<Glm5Next>();   // Unsloth: no hyphen
-        if (qwen35) return std::make_unique<Qwen35>();
-        if (name == "gemma4") return std::make_unique<Gemma4>();
-        if (name == "deepseek4") return std::make_unique<DeepSeek4>();
-        if (name == "lfm2moe") return std::make_unique<Lfm2Moe>();
-        if (name == "flint") return std::make_unique<Flint>();
-        if (name == "kolibri1") return std::make_unique<Kolibri1>();
-        throw std::runtime_error(o.model + " is a '" + name + "' model, which this engine does not run");
-    };
-    int cards = 1, devices = 1;
-    if (!o.layer_split.empty()) ck(cudaGetDeviceCount(&devices), "cudaGetDeviceCount");
-    cards = devices;
-    // STRATA_POLY_CARDS=N: a split's N parts on the devices there are, in turn, so that a split is tried on one card
-    if (const char* v = std::getenv("STRATA_POLY_CARDS"); v && !o.layer_split.empty()) cards = std::max(1, std::atoi(v));
-    std::vector<int> starts;
-    if (cards > 1) {
-        const MetaValue* blocks = file.get(name + ".block_count");
-        const MetaValue* nextn = file.get(name + ".nextn_predict_layers");
-        if (!blocks) throw std::runtime_error("the GGUF has no " + name + ".block_count");
-        int was = 0;
-        ck(cudaGetDevice(&was), "cudaGetDevice");
-        starts = layer_starts(o.layer_split, file, (int) blocks->u - (nextn ? (int) nextn->u : 0), cards);
-        ck(cudaSetDevice(was), "cudaSetDevice");
-    }
-    if (starts.empty()) {
-        std::unique_ptr<Engine> engine = make();
-        engine->load(o);
-        return engine;
-    }
-
-    // a card after another, each with the next run of layers; the last one has the output and the draft block
-    std::unique_ptr<Engine> first;
-    Engine* prev = nullptr;
-    for (size_t k = 0; k < starts.size(); ++k) {
-        std::unique_ptr<Engine> e = make();
-        const bool last = k + 1 == starts.size();
-        Options so = o;
-        if (!last) {
-            so.draft = false;
-            so.draft_model.clear();
-        }
-        if (first) {
-            so.window = first->opt_.window;   // every card's windows are the first one's
-            e->workers_ = first->workers_;
-        }
-        e->lo_ = starts[k];
-        e->end_ = last ? -1 : starts[k + 1];
-        e->split_ = true;
-        ck(cudaSetDevice((int) k % devices), "cudaSetDevice");
-        try {
-            e->load(so);
-        } catch (const std::runtime_error& err) {
-            throw std::runtime_error("card " + std::to_string(k) + ": " + err.what());
-        }
-        Engine* at = e.get();
-        if (prev) prev->next_ = std::move(e);
-        else first = std::move(e);
-        prev = at;
-    }
-    ck(cudaSetDevice(0), "cudaSetDevice");
-    int k = 0;
-    for (const Engine* e = first.get(); e; e = e->next_.get(), ++k)
-        std::fprintf(stderr, "strata-poly: layers %d to %d on card %d: %d of %d routed experts in VRAM (%.1f GiB)\n",
-                     e->lo_, e->hi_ - 1, k, e->cached_, e->n_moe_ * e->n_expert_, double(e->exp_at_) / double(1ull << 30));
-    return first;
+    throw std::runtime_error("Inkling-2-Mini requires a HIP build");
 }
 
 // The file a tensor is in.

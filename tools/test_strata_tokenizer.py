@@ -407,10 +407,10 @@ class MergeRankStorage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "vocabulary has duplicate tokens"):
             ST.Tokenizer(["alpha", "alpha"], [])
 
-    def test_raw_rules_need_not_be_vocabulary_words(self):
-        tk = ST.Tokenizer(["a", "b", "ab"], ["missing b", "a b"], [1, 1, 1], pre="gemma4")
-        self.assertEqual(tk.ranks, {("missing", "b"): 0, ("a", "b"): 1})
-        self.assertEqual(tk.encode("ab"), [2])
+    def test_excluded_raw_tokenizer_is_rejected(self):
+        with self.assertRaises(ValueError):
+            ST.Tokenizer(["a", "b", "ab"], ["missing b", "a b"], [1, 1, 1], pre="gemma4")
+
 
 
 if __name__ == "__main__":
