@@ -641,6 +641,16 @@ if(STRATA_HIP_GFX906)
   target_link_libraries(strata_prefill PUBLIC strata_engine ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
 
   add_executable(strata src/program/generate.cpp)
+  # Opt-in when a glibc >= 2.43 build host targets the existing glibc 2.39
+  # production image. Only the host libm symbol is version-pinned.
+  option(STRATA_GLIBC_COMPAT_SQRTF "Use the historical x86-64 glibc sqrtf ABI" OFF)
+  if(STRATA_GLIBC_COMPAT_SQRTF)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      message(FATAL_ERROR "STRATA_GLIBC_COMPAT_SQRTF requires Linux x86-64 glibc")
+    endif()
+    target_sources(strata PRIVATE src/platform/glibc_sqrtf_compat.cpp)
+    target_link_options(strata PRIVATE "LINKER:--wrap=sqrtf")
+  endif()
   target_include_directories(strata PRIVATE ${_strata_gpu_include_directories})
   target_link_libraries(strata PRIVATE strata_engine strata_prefill strata_spec ${_strata_gpu_runtime_target})
 
