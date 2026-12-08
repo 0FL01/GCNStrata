@@ -161,6 +161,9 @@ struct PleIoOptions {
     /// (see PleReader::set_keepalive).
     double keepalive_ms = 0;
     double keepalive_window_s = 60;
+    // Explicit caller contract: the output buffer has 16 * head_dim floats.
+    // 128 is supported for IQ4_NL (Qwen4-35B-A3B); legacy callers keep 160.
+    uint32_t head_dim = PLE_HEAD_DIM;
 };
 
 /// The PLE table.  Held by pointer-to-impl so this header does not drag `<windows.h>` into every
@@ -201,6 +204,7 @@ public:
     /// True when `PleIoOptions::lock` was asked for and the OS lock succeeded (false: pages only pre-touched).
     bool locked() const;
     uint64_t rows() const;
+    uint32_t head_dim() const;
     /// "IQ4_NL" or "F8_E4M3" (a GGUF from tools/ple_fp8_pack.py: type I8, strata.ple.format = f8_e4m3).
     const char* format() const;
 

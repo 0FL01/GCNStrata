@@ -8,6 +8,7 @@
 //
 // `gguf_geometry_test --real SHARD1`: the geometry a real model's metadata shard declares, and the verdict.
 #include "gguf_fixture.hpp"
+#include "strata/core/qwen4_a3b_layout.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -264,6 +265,93 @@ int main(int argc, char** argv) {
         const Result a = run(d.path, with(full_keys(), arch.key, &arch));
         check(a.read_err == "architecture is 'glm5next', this engine requires 'qwen4exp'" && a.guard == a.read_err,
               "another architecture is refused by name, by the reader and the guard");
+    }
+    {
+        // Qwen4-35B: block_count includes the full-attention MTP block.
+        auto kv = full_keys(248320);
+        auto set = [&](fixture::Kv x) { kv = with(std::move(kv), x.key, &x); };
+        set(fixture::u32(p + "block_count", 41));
+        set(fixture::u32(p + "nextn_predict_layers", 1));
+        set(fixture::u32(p + "embedding_length", 2048));
+        set(fixture::u32(p + "attention.head_count", 16));
+        set(fixture::u32(p + "expert_count", 256));
+        set(fixture::u32(p + "expert_used_count", 8));
+        set(fixture::u32(p + "expert_feed_forward_length", 512));
+        set(fixture::u32(p + "expert_shared_feed_forward_length", 512));
+        set(fixture::u32(p + "ssm.time_step_rank", 32));
+        set(fixture::u32(p + "ssm.inner_size", 4096));
+        set(fixture::u32(p + "hyper_connection.low_rank", 256));
+        auto cr = ratios(40, 4, 4);
+        cr.push_back(4);
+        set(fixture::u32s(p + "attention.compress_ratios", cr));
+        const Result r = run(d.path, kv);
+        check(r.read_err.empty() && r.g.n_layers == 40 && r.g.n_mtp_layers == 1 &&
+                  r.g.n_qsa_layers() == 10 && r.g.n_gdn_layers() == 30 &&
+                  r.g.n_embd == 2048 && r.g.n_ff_shexp == 512 && r.g.ssm_conv_channels == 8192,
+              "Qwen4-35B metadata: 40 trunk layers + one full-attention MTP");
+        check(has(r.guard, "nextn_predict_layers = 1"), "unported MTP runtime still refuses the model");
+        cr.back() = 0;
+        auto bad_ratio = fixture::u32s(p + "attention.compress_ratios", cr);
+        check(has(run(d.path, with(kv, bad_ratio.key, &bad_ratio)).read_err, "compress_ratios[40] = 0"),
+              "MTP attention cannot be misclassified as a recurrent trunk layer");
+        auto bad_count = fixture::u32(p + "nextn_predict_layers", 2);
+        check(has(run(d.path, with(kv, bad_count.key, &bad_count)).read_err, "nextn_predict_layers"),
+              "unsupported MTP layer count is rejected");
+        auto float_count = fixture::f32(p + "nextn_predict_layers", 1.f);
+        check(has(run(d.path, with(kv, float_count.key, &float_count)).read_err, "nextn_predict_layers"),
+              "MTP layer count must be an integer");
+        set(fixture::u32(p + "context_length", 1048576));
+        set(fixture::u32(p + "embedding_length_per_layer_input", 128));
+        set(fixture::u32(p + "ple.ngram_size", 3));
+        set(fixture::u32(p + "ple.heads_per_ngram", 8));
+        set(fixture::u32(p + "ple.conv_kernel", 4));
+        set(fixture::u32(p + "ple.eos_token_id", 248044));
+        set(fixture::u32(p + "ple.image_token_id", 248056));
+        set(fixture::u32s(p + "ple.layers", {1}));
+        set(fixture::u64s(p + "ple.layer_multipliers",
+                          {23703573157769ull, 20109073645365ull, 8052911324071ull}));
+        const std::vector<uint64_t> vocab = {10000019,10000079,10000103,10000121,
+            10000139,10000141,10000169,10000189,10000223,10000229,10000247,10000253,
+            10000261,10000271,10000303,10000339};
+        std::vector<uint64_t> offsets, recurrent;
+        uint64_t row = 0;
+        for (auto v : vocab) { offsets.push_back(row); row += v; }
+        for (int l = 0; l < 41; ++l) recurrent.push_back(l < 40 && l % 4 != 3);
+        set(fixture::u32s(p + "ple.head_vocab_sizes", vocab));
+        set(fixture::u32s(p + "ple.head_offsets", offsets));
+        set(fixture::bools(p + "attention.recurrent_layers", recurrent));
+        const auto inspect = [&](const std::vector<fixture::Kv>& m, strata::core::Qwen4A3BLayout& q,
+                                 std::string& err) {
+            const auto path = d.path / "qwen4-inspect.gguf";
+            fixture::write(path, m, {});
+            const strata::GgufFile f(path.string());
+            return strata::core::qwen4_a3b_metadata(f, q, err);
+        };
+        strata::core::Qwen4A3BLayout q;
+        std::string err;
+        check(inspect(kv, q, err) && q.ple_head_dim == 128 && q.ple_logical_rows == row &&
+                  q.ple_rows == 160003584 && q.ple_multipliers[0] == 23703573157769ull,
+              "Qwen4 PLE metadata: 64-bit multipliers, logical rows and 512-aligned storage");
+        offsets[5]++;
+        auto bad_offset = fixture::u32s(p + "ple.head_offsets", offsets);
+        check(!inspect(with(kv, bad_offset.key, &bad_offset), q, err) && has(err, "not contiguous"),
+              "PLE offset mismatch refused");
+        recurrent[40] = 1;
+        auto bad_recurrence = fixture::bools(p + "attention.recurrent_layers", recurrent);
+        check(!inspect(with(kv, bad_recurrence.key, &bad_recurrence), q, err) && has(err, "block 40"),
+              "MTP recurrent metadata mismatch refused");
+        strata::TensorInfo fused{"fused", {2048, 64}, 8, 4096}, beta, alpha;
+        check(strata::core::qwen4_projection_rows(fused, 0, 32, "beta", beta) &&
+              strata::core::qwen4_projection_rows(fused, 32, 32, "alpha", alpha) &&
+              beta.type == fused.type && beta.offset == fused.offset &&
+              alpha.offset == fused.offset + 32*2176 &&
+              strata::tensor_payload_bytes(beta) + strata::tensor_payload_bytes(alpha) ==
+                  strata::tensor_payload_bytes(fused), "Q8_0 beta/alpha row views preserve every source byte");
+        check(!strata::core::qwen4_projection_rows(fused, 63, 2, "bad", alpha),
+              "fused projection refuses out-of-range view");
+        fused.shape[0] = 2049;
+        check(!strata::core::qwen4_projection_rows(fused, 0, 1, "bad", alpha),
+              "fused projection refuses incomplete quant block");
     }
     {
         // Qwen3.8-27B's own keys (qwen35, dense): the reader names the architecture, not the first qwen4exp key it

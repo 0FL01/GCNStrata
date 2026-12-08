@@ -22,6 +22,12 @@ and verify the actual service on the deployment host.
 - [`archive/`](archive/README.md) contains historical records that are not current
   baselines.
 
+## Qwen4-35B-A3B (2026-12-08)
+
+| Goal | Status | Outcome / handoff |
+|---|---|---|
+| [Qwen4-35B-A3B gfx906 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md) | active — preflight only | Artifact and host PLE checks passed; GPU runtime and production qualification remain open. |
+
 ## Media pipelines (2026-09)
 
 These are historical, outside the current text-inference scope.

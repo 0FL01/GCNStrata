@@ -170,6 +170,9 @@ target_link_libraries(strata_artifact INTERFACE strata_warnings)
 
 add_executable(strata-gguf src/artifact/gguf_reader.cpp)
 target_link_libraries(strata-gguf PRIVATE strata_artifact)
+# Structural preflight, separate from runtime admission.
+add_executable(strata-qwen4-preflight src/artifact/qwen4_a3b_preflight.cpp)
+target_link_libraries(strata-qwen4-preflight PRIVATE strata_artifact)
 
 add_executable(strata-dequant src/artifact/dequant.cpp)
 target_link_libraries(strata-dequant PRIVATE strata_artifact)
@@ -208,6 +211,11 @@ if(STRATA_BUILD_TESTS)
   add_executable(gguf_geometry_test tests/core/gguf_geometry_test.cpp)
   target_link_libraries(gguf_geometry_test PRIVATE strata_artifact)
   add_test(NAME gguf_geometry_test COMMAND gguf_geometry_test)
+  add_executable(qwen4_ple_host_test tests/core/qwen4_ple_host_test.cpp
+    src/kernels/ngram.cpp src/ngram/ple_reader.cpp src/platform/direct_file.cpp src/platform/memory.cpp)
+  target_include_directories(qwen4_ple_host_test PRIVATE tests/core)
+  target_link_libraries(qwen4_ple_host_test PRIVATE strata_artifact pthread)
+  add_test(NAME qwen4_ple_host_test COMMAND qwen4_ple_host_test)
 
   # the hipBLASLt tuning header's architecture gate: RDNA4 siblings share solution IDs, RDNA3 siblings share
   # theirs, cross-family pairs and version mismatches stay rejected (synthetic tables: no model, no GPU)

@@ -641,3 +641,10 @@ notes describe the measured campaign, not the live service.
   sustained medium/long output and next critical-path hypothesis. Goal remains active.
 - **Rollback:** explicit preserved I15T2 compose; automatic experimental recovery
   now targets qualified T1 R1. Complete operational proof in A/t1-pw2-release-preparation-v1.
+
+
+## 2026-12-08 — Qwen4-35B-A3B artifact and host PLE
+
+- **Verdict:** partial, no GPU inference or deployment.
+- **Evidence:** [bring-up record](2026-12-08-qwen4-35b-a3b-gfx906.md): 912 tensors, 284 fused row views, exact 64-row/8192-value PLE oracle, verified manifest.
+- **Next:** geometry-selectable gfx906 build, native mixed K-quant prefill, embedded MTP and vision, lifecycle and 350000 INT8 qualification. Keep current runtime admission and cleanup intact.
