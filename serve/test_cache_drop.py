@@ -9,7 +9,6 @@ class CacheDrop(unittest.TestCase):
         self.assertFalse(cache_drop.enabled({}))
         self.assertFalse(cache_drop.enabled({"STRATA_DROP_CACHE_ON_EXIT": "0"}))
 
-    @unittest.skipIf(os.name == "nt", "POSIX only")
     def test_on(self):
         self.assertTrue(cache_drop.enabled({"STRATA_DROP_CACHE_ON_EXIT": "1"}))
 

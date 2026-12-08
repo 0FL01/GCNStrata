@@ -526,7 +526,7 @@ class ImageMarkers(unittest.TestCase):
 
 
 class VisionTempFiles(unittest.TestCase):
-    """#480 (a TEMP path with a space), #874 (the per-request embeddings file), #735 (Smart App Control)."""
+    """Paths with spaces and private per-request embedding files."""
 
     def test_work_dir_has_no_space_when_temp_has_one(self):
         from serve.server import Vision
@@ -585,26 +585,8 @@ class VisionTempFiles(unittest.TestCase):
     def test_combined_file_stays_off_a_small_shm(self):
         from serve.server import combined_embeddings_path
         with tempfile.TemporaryDirectory() as d:
-            if os.name == "nt":
-                self.assertEqual(combined_embeddings_path(Path(d), 1).parent, Path(d))
-                return
             with mock.patch("serve.server.shutil.disk_usage", return_value=SimpleNamespace(free=1 << 20)):
                 self.assertEqual(combined_embeddings_path(Path(d), 1 << 20).parent, Path(d))
-
-    def test_smart_app_control_is_said_in_words(self):
-        import subprocess
-        from serve.server import popen
-        for code in (4551, 1260):
-            err = OSError(22, "blocked")
-            err.winerror = code
-            with self.subTest(winerror=code), mock.patch.object(subprocess, "Popen", side_effect=err):
-                with self.assertRaises(OSError) as cm:
-                    popen("the image encoder", ["strata-vision.exe"])
-                self.assertIn("Smart App Control", str(cm.exception))
-                self.assertIn("--vision no", str(cm.exception))
-        with mock.patch.object(subprocess, "Popen", side_effect=FileNotFoundError("gone")):
-            with self.assertRaises(FileNotFoundError):
-                popen("x", ["x"])
 
 
 class ListenProblem(unittest.TestCase):
@@ -614,8 +596,7 @@ class ListenProblem(unittest.TestCase):
         import errno
         from serve.server import listen_problem
         self.assertIn("already in use", listen_problem("127.0.0.1", 8080, OSError(errno.EADDRINUSE, "in use")))
-        e = OSError(10013, "forbidden")
-        e.winerror = 10013
+        e = OSError(errno.EACCES, "forbidden")
         text = listen_problem("127.0.0.1", 8080, e)
         self.assertNotIn("already in use", text)
         self.assertIn("forbidden", text)
@@ -2724,7 +2705,7 @@ class DraftHeadHint(unittest.TestCase):
 
     def test_an_older_engine_gets_the_advice_in_words(self):
         p, off = self.log("strata serve: mtp: the draft head does not fit\n")
-        self.assertIn("--draft-vocab en", start_failure_hint(p, off))
+        self.assertIn("--mtp-draft-vocab FILE", start_failure_hint(p, off))
 
     def test_other_failures_and_earlier_starts_add_nothing(self):
         p, off = self.log("strata serve: cannot open the pack\n")
@@ -2749,7 +2730,7 @@ class DesktopVramNote(unittest.TestCase):
 
     def test_when_it_does_not(self):
         from serve.server import desktop_vram_note
-        self.assertEqual(desktop_vram_note(None, 624, [], True), "")               # NVIDIA
+        self.assertEqual(desktop_vram_note(None, 624, [], True), "")               # no declared GPU backend
         self.assertEqual(desktop_vram_note("hip", 624, [], False), "")             # no desktop session
         self.assertEqual(desktop_vram_note("hip", 2994, [], True), "")             # room left
         self.assertEqual(desktop_vram_note("hip", None, [], True), "")             # lazy start: no INFO yet
@@ -2757,9 +2738,9 @@ class DesktopVramNote(unittest.TestCase):
 
     def test_desktop_detection(self):
         from serve import server
-        with mock.patch.object(server.os, "name", "posix"), mock.patch.object(server.sys, "platform", "linux"):
-            self.assertTrue(server.linux_desktop({"WAYLAND_DISPLAY": "wayland-0"}))
-            self.assertFalse(server.linux_desktop({}))
+        self.assertTrue(server.linux_desktop({"WAYLAND_DISPLAY": "wayland-0"}))
+        self.assertTrue(server.linux_desktop({"DISPLAY": ":0"}))
+        self.assertFalse(server.linux_desktop({}))
 
 
 class StartFailureLog(unittest.TestCase):
@@ -2829,22 +2810,19 @@ class StartCrashReported(unittest.TestCase):
             return str(cm.exception), out.getvalue()
 
     def test_status_words(self):
+        import signal
         from serve.server import engine_crashed, engine_exit_words
         self.assertEqual(engine_exit_words(None), "")
         self.assertEqual(engine_exit_words(2), "exit code 2")
-        self.assertIn("illegal instruction", engine_exit_words(0xC000001D).lower())
-        self.assertIn("DLL", engine_exit_words(0xC0000135))
-        self.assertTrue(engine_crashed(0xC000001D) and engine_crashed(0xC0000005))
         self.assertFalse(engine_crashed(0) or engine_crashed(1) or engine_crashed(2) or engine_crashed(None))
-        if os.name != "nt":
-            import signal
-            self.assertIn("signal 4 (SIGILL", engine_exit_words(-int(signal.SIGILL)))
-            for sig in (signal.SIGILL, signal.SIGSEGV, signal.SIGBUS, signal.SIGFPE, signal.SIGKILL):
-                self.assertTrue(engine_crashed(-int(sig)), sig)
-            self.assertFalse(engine_crashed(-int(signal.SIGABRT)))     # the ROCm teardown abort stays a retry
-            self.assertFalse(engine_crashed(-int(signal.SIGTERM)))
+        self.assertIn("signal 4 (SIGILL", engine_exit_words(-int(signal.SIGILL)))
+        for sig in (signal.SIGILL, signal.SIGSEGV, signal.SIGBUS, signal.SIGFPE, signal.SIGKILL):
+            self.assertTrue(engine_crashed(-int(sig)), sig)
+        self.assertFalse(engine_crashed(-int(signal.SIGABRT)))     # the ROCm teardown abort stays a retry
+        self.assertFalse(engine_crashed(-int(signal.SIGTERM)))
 
     def test_a_crash_is_not_a_transient_start(self):
+        import signal
         from serve.server import transient_start_failure
         d = tempfile.mkdtemp()
         p = Path(d) / "engine.log"
@@ -2852,17 +2830,13 @@ class StartCrashReported(unittest.TestCase):
         self.assertTrue(transient_start_failure(str(p), 0, 3.0, 0))         # a silent plain exit: the old retry
         self.assertTrue(transient_start_failure(str(p), 0, 3.0, -6))        # SIGABRT (ROCm teardown)
         self.assertFalse(transient_start_failure(str(p), 0, 3.0, 1))        # the engine's own error exit
-        self.assertFalse(transient_start_failure(str(p), 0, 3.0, 0xC000001D))
-        if os.name != "nt":
-            import signal
-            for sig in (signal.SIGILL, signal.SIGSEGV, signal.SIGBUS, signal.SIGKILL):
-                self.assertFalse(transient_start_failure(str(p), 0, 3.0, -int(sig)), sig)
+        for sig in (signal.SIGILL, signal.SIGSEGV, signal.SIGBUS, signal.SIGKILL):
+            self.assertFalse(transient_start_failure(str(p), 0, 3.0, -int(sig)), sig)
         # the runtime's own words keep it a retry whatever the status
         p.write_text("[strata] x engine started\nterminate called after throwing an instance of "
                      "'rocr::AMD::hsa_exception'\n", encoding="utf-8")
         self.assertTrue(transient_start_failure(str(p), 0, 3.0, -6))
 
-    @unittest.skipIf(os.name == "nt", "signals")
     def test_sigill_is_reported_not_retried(self):
         text, said = self.run_fake("import os, signal\nos.kill(os.getpid(), signal.SIGILL)\n")
         self.assertIn("exited before it was ready", text)
@@ -2872,7 +2846,6 @@ class StartCrashReported(unittest.TestCase):
         self.assertNotIn("starting it again", said)                        # not retried
         self.assertNotIn("GPU runtime", text + said)                       # and never called a GPU runtime start
 
-    @unittest.skipIf(os.name == "nt", "signals")
     def test_a_silent_exit_is_retried_without_claiming_the_gpu_runtime(self):
         text, said = self.run_fake("import sys\nsys.exit(0)\n", retries=2)
         self.assertEqual(said.count("starting it again"), 2)
@@ -2880,7 +2853,6 @@ class StartCrashReported(unittest.TestCase):
         self.assertNotIn("stopped while the GPU runtime was starting", said)
         self.assertIn("the engine process ended: exit code 0", text)
 
-    @unittest.skipIf(os.name == "nt", "signals")
     def test_the_runtimes_own_failure_is_named(self):
         code = ("import os, sys\nsys.stderr.write(\"terminate called after throwing an instance of 'rocr::AMD::hsa_exception'"
                 "\\n\")\nsys.stderr.flush()\nos._exit(134)\n")
@@ -5920,12 +5892,12 @@ class LazyVision(unittest.TestCase):
             def wait(self, timeout=None):
                 return 0
 
-        def popen(what, args, **kw):
+        def popen(args, **kw):
             p = Proc()
             started.append(p)
             return p
 
-        with mock.patch.object(server, "popen", popen):
+        with mock.patch.object(server.subprocess, "Popen", popen):
             v = server.Vision({"exe": "strata-vision", "mmproj": "m.gguf", "model": "t.gguf"}, lazy=True)
             self.addCleanup(lambda: shutil.rmtree(v.dir, ignore_errors=True))
             return v, started, popen
@@ -5938,7 +5910,7 @@ class LazyVision(unittest.TestCase):
     def test_restart_starts_it_and_close_ends_it(self):
         import serve.server as server
         v, started, popen = self.make()
-        with mock.patch.object(server, "popen", popen):
+        with mock.patch.object(server.subprocess, "Popen", popen):
             v.restart()
         self.assertTrue(v.alive())
         self.assertEqual(len(started), 1)
@@ -5949,7 +5921,7 @@ class LazyVision(unittest.TestCase):
         import serve.server as server
         v, started, _ = self.make(ready=False)
 
-        def popen(what, args, **kw):
+        def popen(args, **kw):
             class P:
                 stdin, stdout, killed = io.StringIO(), io.StringIO("oops" + chr(10)), False
 
@@ -5960,7 +5932,7 @@ class LazyVision(unittest.TestCase):
                     return 0
             started.append(P)
             return P()
-        with mock.patch.object(server, "popen", popen):
+        with mock.patch.object(server.subprocess, "Popen", popen):
             with self.assertRaises(RuntimeError):
                 v.restart()
         self.assertTrue(started[-1].killed)
@@ -6168,7 +6140,8 @@ class UntimedReads(unittest.TestCase):
         v.spawn = (["strata-vision"], None, None)
         v.dir = Path(tempfile.mkdtemp(prefix="strata-vision-test-"))
         try:
-            with mock.patch.object(server, "popen", lambda *a, **k: proc),                     mock.patch.object(server, "VISION_READY_S", 0.3):
+            with mock.patch.object(server.subprocess, "Popen", lambda *a, **k: proc), \
+                    mock.patch.object(server, "VISION_READY_S", 0.3):
                 with self.assertRaises(RuntimeError) as cm:
                     v._start()
             self.assertIn("did not start", str(cm.exception))

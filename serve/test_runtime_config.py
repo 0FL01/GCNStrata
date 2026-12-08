@@ -75,6 +75,12 @@ class RuntimeConfiguration(unittest.TestCase):
                 validate_config(cfg)
 
 
+    def test_windows_power_hook_is_rejected_even_when_disabled(self):
+        for value in (True, False, None, "false"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "prevent_sleep"):
+                validate_config({"prevent_sleep": value})
+
+
 class QualifiedLaunch(unittest.TestCase):
     def inkling(self):
         return {"backend": "hip", "exe": "/qualified/inkling-v8-r3-engine", "gpu": [2, 0, 3, 1],

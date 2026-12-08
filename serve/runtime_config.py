@@ -73,6 +73,8 @@ def validate_config(cfg: dict, *, check_model: bool = False) -> dict | None:
                              "remove them from the Inkling config and keep its explicit TP/DualTP arguments")
     if cfg.get("hip_ordinal") is not None:
         raise ValueError("hip_ordinal was a Windows adapter override; set gpu to the Linux HIP ordinal instead")
+    if "prevent_sleep" in cfg:
+        raise ValueError("prevent_sleep was a Windows-only power hook; remove it from the Linux launch config")
     if cfg.get("lib_dirs") is not None and (not isinstance(cfg["lib_dirs"], list) or
                                             not all(isinstance(x, str) for x in cfg["lib_dirs"])):
         raise ValueError("lib_dirs must be a list of library directories")

@@ -191,8 +191,7 @@ class Slots(unittest.TestCase):
             got = slot_save_dir("sessions", base)
             self.assertEqual(got, os.path.join(base, "sessions"))
             self.assertTrue(os.path.isabs(got) and os.path.isdir(got))
-            if os.name != "nt":
-                self.assertEqual(os.stat(got).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(got).st_mode & 0o777, 0o700)
             self.assertEqual(slot_save_dir(got, "/elsewhere"), got)     # an absolute path stays as it is
             cwd = os.getcwd()
             try:
@@ -212,8 +211,6 @@ class Slots(unittest.TestCase):
 
     def test_restore_of_a_link_reaches_the_engine_which_decides(self):
         """The server only checks the name exists (lstat); the engine opens it without following a link."""
-        if os.name == "nt":
-            self.skipTest("symlinks need privileges on Windows")
         target = Path(self.dir.name, "real.bin")
         target.write_bytes(b"x")
         link = Path(self.dir.name, "link.bin")

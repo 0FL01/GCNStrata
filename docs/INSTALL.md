@@ -32,6 +32,27 @@ See [the HIP build guide](AMD_HIP.md) for SDK paths and the pinned GGML dependen
 
 CPU-only development builds remain available for host tests and preparation tools. They are not an alternative production GPU backend. For optional CPU vision use the retained `tools/vision` project and its [model guide](MODELS.md); keep the encoder, projector and target identities separate.
 
+## CPU expert checks without model weights
+
+`expert_parity` and `pool_test` accept an explicit expert file; their default model fixture need not exist in a development checkout. Build the host checks in a fresh directory, then generate ten deterministic, distinct Q2_0/type42 expert blobs (13,824,000 bytes). The generator derives the layout from the current source header and refuses to overwrite an existing file.
+
+```sh
+cmake -S . -B build-cpu-checks \
+  -DSTRATA_HIP_GFX906=OFF -DSTRATA_BUILD_TESTS=ON \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cpu-checks --target expert_parity pool_test --parallel 2
+(
+  set -eu
+  fixture_dir=$(mktemp -d "${TMPDIR:-/tmp}/gcnstrata-cpu-fixture.XXXXXX")
+  trap 'rm -f -- "$fixture_dir/experts.bin" "$fixture_dir/fixture.json"; rmdir -- "$fixture_dir"' EXIT
+  python3 tools/make_cpu_expert_fixture.py "$fixture_dir/experts.bin" > "$fixture_dir/fixture.json"
+  ./build-cpu-checks/expert_parity --selftest --file "$fixture_dir/experts.bin"
+  ./build-cpu-checks/pool_test --selftest --file "$fixture_dir/experts.bin"
+)
+```
+
+The first check compares the existing scalar and VNNI arithmetic paths; the second checks bit-exact serial/pool behavior with distinct experts. The temporary payload and its receipt are removed even if a test fails. This is synthetic CPU evidence, separate from actual model-weight validation and gfx906 numerical or performance qualification.
+
 ## Prepare a model and configuration
 
 Use [MODELS](MODELS.md) for role-aware metadata admission, tokenizer generation, target/drafter pairing and the native pack. Preparation accepts only the two product families; sidecar architectures are admitted in their specific role.

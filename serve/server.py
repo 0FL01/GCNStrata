@@ -28,7 +28,6 @@ import base64
 import hashlib
 import hmac
 import codecs
-import ctypes
 import json
 import math
 import os
@@ -55,7 +54,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT))   # run as a script (run-<model>.bat) as well as a module
+sys.path.insert(0, str(ROOT))   # run as a script as well as a module
 from serve.frontend import (INKLING_MODEL, INKLING_STOP, THINK_END, ChatTemplate, Event,  # noqa: E402
                             InklingOutputParser, OutputParser, anthropic_to_messages,
                             forced_call, images_of, inkling_literal_tags, literal_tags, mark_think_literals,
@@ -73,34 +72,17 @@ IM_END = "<|im_end|>"
 IMAGE_PAD = "<|image_pad|>"
 
 
-def popen(what: str, args: list, **kw):
-    """#735: subprocess.Popen, but Windows' refusal to start a program (WinError 4551, or 1260 when a policy blocks it:
-    Smart App Control on a clean Windows 11 blocks an exe that is not signed) is said in words instead of a bare
-    OSError."""
-    try:
-        return subprocess.Popen(args, **kw)
-    except OSError as e:
-        if getattr(e, "winerror", None) in (4551, 1260):
-            raise OSError(f"Windows blocked {what} ({args[0]}): Smart App Control, or an application-control policy, does "
-                          "not let a program that is not signed run. Turn Smart App Control off (Windows Security > App "
-                          "& browser control > Smart App Control settings), or - for the image encoder only - run setup "
-                          "with --vision no (see docs/TROUBLESHOOTING.md)") from e
-        raise
-
-
 def listen_problem(host: str, port: int, e: OSError) -> str:
-    """#769: why the server cannot listen.  Only an address that is taken says "already in use"; anything else (a port
-    Windows keeps reserved, an address this PC does not have, no permission) says what the OS said."""
+    """Why the server cannot listen; retain the OS error for unavailable or forbidden addresses."""
     import errno
-    code = getattr(e, "winerror", None) or e.errno
-    if code in (errno.EADDRINUSE, 10048):
+    code = e.errno
+    if code == errno.EADDRINUSE:
         return (f"port {port} is already in use - is PolyStrata (or another server) already running? "
                 f"Close it, or start this one with a different --port")
     what = e.strerror or str(e)
-    if code in (10013, errno.EACCES):
-        hint = ("Windows may keep this port for itself (see `netsh int ipv4 show excludedportrange protocol=tcp`) "
-                "or a firewall rule forbids it: start this one with a different --port")
-    elif code in (10049, errno.EADDRNOTAVAIL):
+    if code == errno.EACCES:
+        hint = "permission to bind this address or port was denied: check the service permissions or use a different --port"
+    elif code == errno.EADDRNOTAVAIL:
         hint = f"{host} is not an address of this PC: check \"host\" in the model's strata-<model>.json or --host"
     else:
         hint = "check --host and --port"
@@ -109,13 +91,10 @@ def listen_problem(host: str, port: int, e: OSError) -> str:
 
 def combined_embeddings_path(vision_dir: Path, nbytes: int) -> Path:
     """#874: where one request's combined image-embeddings file goes.  Every request with images rewrites it (it is
-    deleted after the request), which on a disk is steady heavy writing: on Linux it goes to /dev/shm when that has
-    room (the engine reads it back at once), on Windows the file is opened short-lived (the cache is not forced out
-    to the drive).  Anywhere else, or when /dev/shm is too small (Docker's default is 64 MB), it stays in the encoder's
-    own directory, as before."""
+    deleted after the request). It goes to /dev/shm when that has room; otherwise it stays in the encoder's directory."""
     name = f"req-{uuid.uuid4().hex[:12]}.sve"
     shm = Path("/dev/shm")
-    if os.name != "nt" and shm.is_dir() and os.access(shm, os.W_OK):
+    if shm.is_dir() and os.access(shm, os.W_OK):
         try:
             if shutil.disk_usage(shm).free > 2 * nbytes + (16 << 20):
                 return shm / f"strata-vision-{os.getpid()}-{name}"
@@ -125,9 +104,8 @@ def combined_embeddings_path(vision_dir: Path, nbytes: int) -> Path:
 
 
 def write_temporary(path: Path, parts: list) -> None:
-    """#874: write `parts` (files) one after the other into `path`; on Windows with FILE_ATTRIBUTE_TEMPORARY
-    (os.O_SHORT_LIVED), so the file normally never reaches the drive before it is deleted."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0) | getattr(os, "O_SHORT_LIVED", 0)
+    """Write `parts` consecutively to a private per-request file."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     with os.fdopen(os.open(path, flags, 0o600), "wb") as f:
         for part in parts:
             f.write(Path(part).read_bytes())
@@ -418,10 +396,8 @@ ENGINE_REQUEST = re.compile(
 _echoing: set[str] = set()      # the logs echo_requests already follows (restart() runs StrataEngine.__init__ again)
 
 DRAFT_HEAD_FAIL = "the draft head does not fit"
-DRAFT_HEAD_HINT = ("a smaller draft vocabulary needs less VRAM: --draft-vocab cyrillic (English, code and the Cyrillic "
-                   "script) or --draft-vocab en (English and code, ~215 MiB less than the default). Start once with "
-                   "it - START-HERE.bat --draft-vocab en (Windows) or ./setup.sh --draft-vocab en - and the model "
-                   "keeps it; or a smaller --context in setup.")
+DRAFT_HEAD_HINT = ("a smaller prepared draft vocabulary needs less VRAM: set --mtp-draft-vocab FILE in the native "
+                   "engine's args to a qualified subset, or reduce --max-context in the launch profile.")
 
 
 def start_failure_hint(log: str | None, offset: int) -> str:
@@ -464,42 +440,28 @@ def start_log_tail(log: str | None, offset: int, n: int = 20) -> str:
     return "\nthe engine log's last lines:\n" + "\n".join("  " + x for x in lines)
 
 
-# Windows NTSTATUS exit codes of a process the system ended (a crash, not an error the engine reported)
-_WIN_CRASH = {0xC000001D: "illegal instruction (the CPU lacks an instruction the program uses)",
-              0xC0000005: "access violation", 0xC0000409: "stack buffer overrun / fast-fail",
-              0xC0000135: "a DLL the program needs was not found", 0xC0000139: "entry point not found in a DLL",
-              0xC0000142: "a DLL failed to initialize", 0xC000007B: "bad image (32-bit / 64-bit mix-up)",
-              0xC00000FD: "stack overflow", 0xC0000094: "integer division by zero", 0xC0000096: "privileged instruction"}
-
-
 def engine_exit_words(rc: int | None) -> str:
-    """What a process's exit status says, in words: "killed by signal 4 (SIGILL, Illegal instruction)" (a negative status
-    on Linux / macOS), a Windows NTSTATUS crash code, or "exit code N".  "" when there is no status."""
+    """Describe a Linux process signal or exit code; empty when no status is available."""
     if rc is None:
         return ""
-    if rc < 0 and os.name != "nt":
+    if rc < 0:
         try:
             sig = signal.Signals(-rc)
             return f"killed by signal {-rc} ({sig.name}, {signal.strsignal(sig) or sig.name})"
         except (ValueError, AttributeError):
             return f"killed by signal {-rc}"
-    code = rc & 0xFFFFFFFF
-    if code in _WIN_CRASH:
-        return f"exit code 0x{code:08X}: {_WIN_CRASH[code]}"
-    if 0xC0000000 <= code < 0xD0000000:
-        return f"exit code 0x{code:08X} (a system error status)"
     return f"exit code {rc}"
 
 
 def engine_crashed(rc: int | None) -> bool:
     """True when the engine process was ended by the system (an illegal instruction, a bad memory access, the
-    out-of-memory killer, a missing DLL ...) rather than leaving by itself: nothing a second try fixes."""
+    out-of-memory killer) rather than leaving by itself: nothing a second try fixes."""
     if rc is None:
         return False
-    if rc < 0 and os.name != "nt":
+    if rc < 0:
         return -rc in {int(getattr(signal, n)) for n in ("SIGILL", "SIGSEGV", "SIGBUS", "SIGFPE", "SIGKILL")
                        if hasattr(signal, n)}
-    return 0xC0000000 <= (rc & 0xFFFFFFFF) < 0xD0000000      # an NTSTATUS error code
+    return False
 
 
 def cpu_isa_words() -> tuple:
@@ -523,15 +485,14 @@ def start_exit_note(rc: int | None) -> str:
     if not words:
         return ""
     note = f"\nthe engine process ended: {words}"
-    if rc is not None and ((rc < 0 and os.name != "nt" and -rc == int(getattr(signal, "SIGILL", 4))) or
-                           (rc & 0xFFFFFFFF) == 0xC000001D):
+    if rc == -int(signal.SIGILL):
         isa, missing = cpu_isa_words()
         note += "\n  An illegal instruction: the engine ran an instruction this CPU cannot execute"
         if isa and missing:
             note += f" ({', '.join(m.upper() for m in missing)} missing; {isa})"
         elif isa:
             note += f"; the CPU reports AVX, AVX2, FMA and F16C ({isa}), so this is a bug in the engine"
-        note += ".  Please report it with the CPU model (github.com/Niko1221/Strata/issues)."
+        note += ".  Please report it with the CPU model (github.com/0FL01/GCNStrata/issues)."
     return note
 
 
@@ -875,7 +836,7 @@ class StrataEngine:
         if cpus and hasattr(os, "sched_setaffinity"):    # replicas: this engine's own physical cores (serve/replicas.py)
             pin["preexec_fn"] = lambda: os.sched_setaffinity(0, cpus)
         spawned_at = time.monotonic()
-        self.proc = popen("the PolyStrata engine", [exe, "--serve", *args], cwd=cwd, stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([exe, "--serve", *args], cwd=cwd, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8", bufsize=1, env=env, **pin)
         # the READY read has a timeout (#1317): the lines come from a thread, up to READY, so the rest of the stream
         # stays for _pump (one reader at a time)
@@ -1076,8 +1037,8 @@ class StrataEngine:
             return (f"The engine exited (code {rc}). Its last log line: {last} - if that does not explain it, please "
                     "report it at github.com/VecSzn/PolyStrata/issues with the log.")
         return ("The usual cause is running out of RAM: Linux then ends the biggest program (check: sudo dmesg | "
-                "grep -i -E 'killed process|out of memory'); Windows slows down instead. Close other programs or use a "
-                "smaller model (Q2_0 / IQ2_XS).")
+                "grep -i -E 'killed process|out of memory'). Close other programs or reduce the launch profile's "
+                "context or expert residency budget.")
 
     def alive(self) -> bool:
         proc = self.proc                                 # read once: restart() / close() may set it to None meanwhile
@@ -2281,7 +2242,7 @@ class StrataEngine:
                 try:
                     self.proc.stdin.write("QUIT\n")
                     self.proc.stdin.flush()
-                    self.proc.stdin.close()  # Windows' detached stdin reader must see EOF before shutdown
+                    self.proc.stdin.close()
                     self.proc.wait(timeout=20)
                 except (OSError, ValueError, subprocess.TimeoutExpired):
                     self.proc.terminate()
@@ -2322,31 +2283,6 @@ def network_path(path: str) -> bool:
     return p.startswith("\\\\") or p.startswith("\\??\\")
 
 
-def vision_start_error(line: str, log=None) -> str:
-    """The message when the image encoder answered something other than READY.  #1445: a card in the Exclusive_Process
-    compute mode (or one another process holds) refuses the encoder's CUDA context with "busy or unavailable"; that
-    cause is named instead of leaving the user the first line of a traceback.  `log` is the encoder's stderr file, whose
-    tail is searched too (the CUDA error is printed there)."""
-    text = line.strip()
-    tail = ""
-    try:
-        name = getattr(log, "name", None)
-        if name:
-            with open(name, "rb") as f:
-                f.seek(0, 2)
-                f.seek(max(0, f.tell() - 16384))
-                tail = f.read().decode("utf-8", "replace")
-    except (OSError, ValueError):
-        pass
-    if "busy or unavailable" in (text + tail).lower():
-        return ("the vision encoder did not start: the GPU refused a second CUDA context (\"CUDA-capable device(s) "
-                "is/are busy or unavailable\"). This is usually the compute mode Exclusive_Process: only one process "
-                "may use the card, and the engine already holds it. Check with: nvidia-smi --query-gpu=compute_mode "
-                "--format=csv; set it back with: sudo nvidia-smi -c DEFAULT (or run the encoder on another card). "
-                "First line from the encoder: " + (text or "(none)"))
-    return "the vision encoder did not start: " + text
-
-
 class Vision:
     """The resident image encoder: `strata-vision` (llama.cpp mtmd + the mmproj file) reads `ENC <image> <out>`
     lines and writes each image's embeddings; results are cached by the image's hash, so a conversation that
@@ -2356,14 +2292,14 @@ class Vision:
     def work_dir() -> Path:
         """#480: the directory for the encoder's files.  The engine reads the embeddings file named in a `GENI` line
         and the encoder the output named in an `ENC <image> <out>` line, both split at spaces, so a space in the path
-        (a %TEMP% under a user name with a space) broke every image.  The system temp directory is used while its path
-        has no space, then the working directory, then the system drive's root; the plain temp directory is the last
+        broke every image. The system temp directory is used while its path
+        has no space, then the working directory; the plain temp directory is the last
         resort (the encoder's own files are then named relative to it, see `_start`)."""
-        for parent in (None, Path.cwd(), Path(os.environ.get("SystemDrive", "C:") + os.sep)):
+        for parent in (None, Path.cwd()):
             try:
                 d = Path(tempfile.mkdtemp(prefix="strata-vision-", dir=parent))
             except OSError:
-                continue                                       # not writable, or no such drive
+                continue                                       # not writable
             if " " not in str(d):
                 return d
             try:
@@ -2407,7 +2343,7 @@ class Vision:
     def _start(self):
         args, log, env = self.spawn
         # cwd is the encoder's directory: the ENC lines name the files relative to it (#480: no space in the line)
-        self.proc = popen("the image encoder", args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=log or subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1, env=env,
                           cwd=self.dir)
         try:
@@ -2423,7 +2359,7 @@ class Vision:
                 proc.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
                 pass
-            raise RuntimeError(vision_start_error(line, self.spawn[1]))
+            raise RuntimeError("the vision encoder did not start: " + line.strip())
         self.stopped = False
 
     def _readline(self, timeout: float, what: str) -> str:
@@ -2804,7 +2740,7 @@ def hip_visible(cfg: dict) -> list[int]:
 
 def hip_speed_scores(indices: list[int], root: str = "/sys/class/kfd/kfd/topology/nodes") -> dict[int, float] | None:
     """AMD on Linux: SIMDs x max engine clock of each card, from the KFD topology (the order setup and the engine use
-    for "gpu" there: the GPU nodes in node order).  None when the files are not there (Windows, no ROCm driver)."""
+    for "gpu" there: the GPU nodes in node order). None when the ROCm topology files are absent."""
     try:
         nodes = sorted((int(n) for n in os.listdir(root) if n.isdigit()))
     except OSError:
@@ -3156,7 +3092,6 @@ class Service:
         self.shared = {}                              # the web app's Chat settings for every client (POST /settings)
         self.shared_path = None                       # where they are kept between starts (next to the config)
         self.config_effort = None                     # #1641: the config's "reasoning_effort": the level for requests with none
-        self.keep_awake = None                        # #1727 (opt-in): serve.keepawake.KeepAwake, the config's "prevent_sleep"
         self.fifo = threading.Lock()
         self.slot_save_path = None                    # --slot-save-path: /slots/0?action=save|restore (off when None)
         self.embeddings = threading.local()           # the current request's image embeddings file (GENI)
@@ -4661,23 +4596,16 @@ class Service:
         return now
 
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
-        """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits."""
-        ka = self.keep_awake
-        if ka is not None:
-            ka.acquire()
-        try:
-            if not self.preserve_thinking:
-                yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force)
-                return
-            reasoning, text = [], []
-            for kind, payload in self._run(ids, thinking, tools, max_new, sampling, cancel, force):
-                if kind == "event" and payload.kind in ("reasoning", "content"):
-                    (reasoning if payload.kind == "reasoning" else text).append(payload.text or "")
-                yield kind, payload
-            self.remember_reasoning("".join(text), "".join(reasoning))
-        finally:
-            if ka is not None:
-                ka.release()
+        """The request's events, retaining completed reasoning when requested."""
+        if not self.preserve_thinking:
+            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force)
+            return
+        reasoning, text = [], []
+        for kind, payload in self._run(ids, thinking, tools, max_new, sampling, cancel, force):
+            if kind == "event" and payload.kind in ("reasoning", "content"):
+                (reasoning if payload.kind == "reasoning" else text).append(payload.text or "")
+            yield kind, payload
+        self.remember_reasoning("".join(text), "".join(reasoning))
 
     def remember_reasoning(self, text: str, reasoning: str):
         """#25: an answer's thinking, by its text, for a client that sends the answer back without it (the chat page,
@@ -6319,7 +6247,7 @@ def make_handler(svc: Service):
             self._json(200, props)
 
         def _control_body(self) -> bool:
-            """Consume the unused control body before replying/closing (Windows otherwise sends a TCP reset)."""
+            """Consume the unused control body before replying/closing."""
             if self._chunked():
                 self.body_read = True
                 try:
@@ -6843,9 +6771,7 @@ def make_handler(svc: Service):
 
 
 class Server(ThreadingHTTPServer):
-    # On Windows SO_REUSEADDR lets a second server bind a port that is already serving, and requests then land on
-    # either one (a forgotten second start of run-<model>.bat).  Without it the second start fails loudly instead.
-    allow_reuse_address = os.name != "nt"
+    allow_reuse_address = True
     # socketserver listens with a backlog of 5: a burst of 30-40 clients at once got "connection reset by peer" on the
     # first ones (measured on 4 x R9700, also with one request at a time); the requests wait in the server, not the kernel
     # (STRATA_HTTP_BACKLOG overrides it)
@@ -6866,8 +6792,7 @@ class Server(ThreadingHTTPServer):
 
 def warn_tight_ram(arena_mib) -> None:
     """The model's experts live in RAM (INFO arena_mib, engine 0.1.10+).  With less than ~6 GB left beside them for the
-    system, the engine and this server, Linux ends the engine mid-answer when memory runs out (issue #27) and Windows
-    pages to disk; say so at start instead of after a lost answer."""
+    system, the engine and this server, Linux may end the engine mid-answer when memory runs out (issue #27)."""
     if not isinstance(arena_mib, int) or arena_mib <= 0:
         return
     try:
@@ -6879,9 +6804,8 @@ def warn_tight_ram(arena_mib) -> None:
     if left < 6:
         print(f"[strata] WARNING: RAM is tight - the model's experts take {arena_mib / 1024:.1f} GB of this PC's "
               f"{total / 2**30:.0f} GB, leaving {left:.1f} GB for everything else. "
-              + ("Linux may stop the engine in the middle of an answer. " if os.name != "nt" else
-                 "Windows will slow down (paging to disk). ")
-              + "Close other programs, or run START-HERE --setup and pick a smaller size (Q2_0 / IQ2_XS).", flush=True)
+              "Linux may stop the engine in the middle of an answer. Close other programs or reduce the launch "
+              "profile's context or expert residency budget.", flush=True)
 
 
 def warn_budget_over_ram(args) -> str | None:
@@ -6902,7 +6826,7 @@ def warn_budget_over_ram(args) -> str | None:
         return None
     msg = (f"WARNING: the RAM budget for experts is {budget:g} GiB (--resident-budget-gib), but this PC has "
            f"{free:.0f} GiB free of {total:.0f} GiB: what does not fit goes to swap or is read from disk, which can make "
-           "decoding very slow. Lower it (setup sizes it for this PC) or remove the argument to let the engine choose.")
+           "decoding very slow. Lower the explicit budget to fit the host or remove the argument to let the engine choose.")
     print("[strata] " + msg, flush=True)
     return msg
 
@@ -6914,7 +6838,7 @@ DESKTOP_RESERVE_MIB = 3072       # what kept KDE/Wayland alive beside a full exp
 def linux_desktop(env=None) -> bool:
     """A graphical session on Linux (Wayland or X): its compositor, browser and apps take VRAM after the model has."""
     env = os.environ if env is None else env
-    return os.name != "nt" and sys.platform != "darwin" and bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"))
+    return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"))
 
 
 def desktop_vram_note(backend, vram_free_mib, args: list, desktop: bool) -> str:
@@ -6932,9 +6856,9 @@ def desktop_vram_note(backend, vram_free_mib, args: list, desktop: bool) -> str:
         return ""
     return (f"[strata] note: {vram_free_mib} MiB of VRAM free with the model loaded. If this AMD card also drives your "
             "desktop and the desktop or apps crash after the start (the driver moves the expert cache to RAM and "
-            "the OOM killer ends the session), keep more VRAM free: ./setup.sh --vram-reserve-mib "
-            f"{DESKTOP_RESERVE_MIB} (remembered; the expert cache gets "
-            f"{(DESKTOP_RESERVE_MIB - reserve) / 1024:.1f} GB less, a few % of speed)")
+            "the OOM killer ends the session), keep more VRAM free: set --vram-reserve-mib "
+            f"{DESKTOP_RESERVE_MIB} in the engine's args (the expert cache gets "
+            f"{(DESKTOP_RESERVE_MIB - reserve) / 1024:.1f} GB less; qualify the resulting performance)")
 
 
 def lan_addresses() -> list[str]:
@@ -7417,8 +7341,7 @@ def load_tokenizer(tpath: Path):
 
 
 def engine_exe(cfg: dict) -> str:
-    """The config's engine as an absolute path.  A relative "exe" is the config's cwd's: Windows' CreateProcess resolves
-    "engine/strata.exe" against nothing it is told about (WinError 2)."""
+    """The engine's absolute path, resolving a relative exe against the config's cwd."""
     return cfg["exe"] if os.path.isabs(cfg["exe"]) else os.path.abspath(os.path.join(cfg.get("cwd") or ".", cfg["exe"]))
 
 
@@ -7716,10 +7639,6 @@ def main() -> int:
     svc.apply_settings(settings)
     if a.engine != "strata":                            # the mock engine: no model card's sampling
         svc.model_arch = None
-    if cfg.get("prevent_sleep") is not None and not isinstance(cfg["prevent_sleep"], bool):
-        raise SystemExit(f"[strata] config \"prevent_sleep\" must be true or false, not {cfg['prevent_sleep']!r}")
-    from serve.keepawake import KeepAwake
-    svc.keep_awake = KeepAwake.create(cfg.get("prevent_sleep") is True)      # #1727: opt-in, Windows only
     if svc.config_effort:                               # #1641: the thinking level of requests that name none
         print(f"[strata] thinking level: {svc.config_effort} (reasoning_effort in the config; a request, or the "
               "Chat settings shared with other apps, can set its own)", flush=True)
@@ -7822,13 +7741,8 @@ def main() -> int:
         if not svc.api_key:
             print("       WARNING: no API key - anyone on your network can use this model. Add \"api_key\": \"...\" "
                   "to the config (clients send it as their API key; the web page asks for it)", flush=True)
-        if os.name == "nt":
-            print("       nothing arrives? Windows Firewall blocks it until allowed: accept its prompt for Python, or run "
-                  "in an admin PowerShell:\n         New-NetFirewallRule -DisplayName \"PolyStrata " + str(a.port) + "\" "
-                  "-Direction Inbound -Protocol TCP -LocalPort " + str(a.port) + " -Action Allow -Profile Private\n"
-                  "       (and set this network to Private in Windows' network settings)", flush=True)
-    if a.open and cfg.get("open_browser") is not False:   # #609: the config's "open_browser": false wins (an older
-        import webbrowser                                  # run-<model>.bat still passes --open)
+    if a.open and cfg.get("open_browser") is not False:
+        import webbrowser
         webbrowser.open(f"http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}/")
     # #96: docker stop sends SIGTERM, which Python ignores by default, so the container's PID 1 would be killed after
     # the grace period with the engine still running. SIGTERM takes Ctrl+C's path below (QUIT to the engine).
@@ -7841,7 +7755,7 @@ def main() -> int:
         pass
     try:
         while True:
-            time.sleep(1)                               # Windows never delivers Ctrl+C to an untimed Event.wait()
+            time.sleep(1)
     except KeyboardInterrupt:
         print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
         shutdown(svc, httpd, hub)
