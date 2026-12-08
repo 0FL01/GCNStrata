@@ -1,7 +1,6 @@
 // Internal gfx906 TP2 attention extension. Canonical K/V and the forward interface stay on the owners.
 #pragma once
 
-#if defined(STRATA_HIP_GFX906)
 #include "inkling_attend.hpp"
 
 #include <array>
@@ -54,4 +53,3 @@ void attend_decode_half(const Attend& a, float* partial, float* scores, void* q8
                         int score_rows = 0);
 
 }  // namespace strata::poly::inkling::kv_helpers
-#endif

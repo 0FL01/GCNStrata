@@ -150,14 +150,12 @@ __device__ __forceinline__ void gdn_ab_body(const int bx, const float* __restric
     }
 }
 
-#if defined(STRATA_HIP_GFX906)
 // One wave per alpha/beta weight row, independent token streams in its two halves.
 template<int T>
 __global__ void __launch_bounds__(64) gdn_ab_a3_kernel(const float* x, const uint16_t* wa, const uint16_t* wb,
     const float* dt, const float* ssm_a, float* gate, float* beta, int hv) {
     gdn_ab_body<(T + 1) / 2, true, 2560, true>(blockIdx.x, x, wa, wb, dt, ssm_a, gate, beta, 2560, hv, T);
 }
-#endif
 
 template <int MAX_T = kVerifyMaxT, bool EXACT_T = false, int FIXN = 0>
 __global__ void __launch_bounds__(64) gdn_ab_multi_kernel(const float* __restrict__ x, const uint16_t* __restrict__ wa,
@@ -795,7 +793,6 @@ void row_top_prob(const float* logits, int n_rows, int n_vocab, const int32_t* i
 // warp-32 kernels: an AMD card keeps the one-block row_top_prob and sampler_greedy_kernel - except gfx906's argmax_rows
 // (STRATA_GFX906_ARGMAX_ROWS, below): arg_block's down-shuffles reduce each 32-lane half of a wave64 as the one-block
 // sampler_greedy_kernel's do there, and the pick (the larger value, on equality the lower index) is order-free
-#if !defined(__HIPCC__) || defined(STRATA_HIP_GFX906)
 namespace {
 
 constexpr int kArgMaxBlocks = 128, kArgThreads = 256, kTopBlocks = 8;
@@ -892,45 +889,7 @@ __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int 
 }
 
 }  // namespace
-#endif
-#if !defined(__HIPCC__)
-namespace {
-// a row's top-probability scratch: its counter, then its 32 warps' sums
-struct TopRow {
-    unsigned counter;
-    unsigned pad[3];
-    float parts[32];
-};
 
-// grid (kTopBlocks, rows), 1024 / kTopBlocks threads: thread j of block b is row_top_prob's thread b * blockDim + j
-__global__ void row_top_prob_split_kernel(const float* __restrict__ logits, int n_vocab, const int32_t* __restrict__ ids,
-                                          float* __restrict__ probs, TopRow* __restrict__ rows) {
-    const int row = (int) blockIdx.y;
-    float* parts = rows[row].parts;
-    const float* l = logits + (size_t) row * n_vocab;
-    const float m = l[ids[row]];
-    const int vt = (int) (blockIdx.x * blockDim.x + threadIdx.x);
-    float s = 0.0f;
-    for (int i = vt; i < n_vocab; i += 1024) s += __expf(l[i] - m);
-    for (int o = 16; o > 0; o >>= 1) s += __shfl_xor_sync(0xffffffffu, s, o);
-    if ((threadIdx.x & 31) == 0) parts[vt >> 5] = s;
-    __threadfence();
-    __syncthreads();
-    __shared__ bool last;
-    if (threadIdx.x == 0) last = atomicAdd(&rows[row].counter, 1u) == (unsigned) (gridDim.x - 1);
-    __syncthreads();
-    if (!last || threadIdx.x != 0) return;
-    __threadfence();
-    float tot = 0.0f;
-    for (int w = 0; w < 32; ++w) tot += ((volatile const float*) parts)[w];
-    probs[row] = 1.0f / tot;
-    rows[row].counter = 0;
-}
-
-}  // namespace
-#endif
-
-#if !defined(__HIPCC__) || defined(STRATA_HIP_GFX906)
 uint64_t argmax_rows_scratch_bytes(int n_rows) { return (uint64_t) n_rows * sizeof(ArgRow); }
 
 void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t* out, void* stream) {
@@ -949,35 +908,12 @@ void argmax_rows_nf(const float* logits, int n_rows, int n, void* scratch, int32
         logits, n, per_block, (ArgRow*) scratch, out, flags);
     check("argmax_rows_nf");
 }
-#else
-void argmax_rows_nf(const float*, int, int, void*, int32_t*, uint32_t*, void*) {
-    std::fprintf(stderr, "argmax_rows_nf: not built for this backend\n");
-    std::exit(1);
-}
-uint64_t argmax_rows_scratch_bytes(int) { return 0; }
-void argmax_rows(const float*, int, int, void*, int32_t*, void*) {
-    std::fprintf(stderr, "argmax_rows: not built for this backend\n");
-    std::exit(1);
-}
-#endif
 
-#if !defined(__HIPCC__)
-uint64_t row_top_prob_scratch_bytes(int n_rows) { return (uint64_t) n_rows * sizeof(TopRow); }
-
-void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int32_t* ids, float* probs, void* scratch,
-                        void* stream) {
-    if (n_rows <= 0) return;
-    row_top_prob_split_kernel<<<dim3(kTopBlocks, (unsigned) n_rows), 1024 / kTopBlocks, 0, (cudaStream_t) stream>>>(
-        logits, n_vocab, ids, probs, (TopRow*) scratch);
-    check("row_top_prob_split");
-}
-#else
 uint64_t row_top_prob_scratch_bytes(int) { return 0; }
 void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int32_t* ids, float* probs, void*,
                         void* stream) {
     row_top_prob(logits, n_rows, n_vocab, ids, probs, stream);
 }
-#endif
 
 namespace {
 // grid (kNonfiniteBlocks, rows): block b of row t scans [b * per_block, +per_block) and writes its own word.  The
@@ -1003,34 +939,13 @@ void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* fla
 }
 
 bool multi_block_head_ops() {
-#if defined(__HIPCC__)
     return false;
-#else
-    static const bool on = [] {
-        const char* v = std::getenv("STRATA_MULTI_BLOCK_ARGMAX");
-        return v == nullptr || std::atoi(v) != 0;
-    }();
-    return on;
-#endif
 }
 
 bool argmax_rows_wanted() {
-#if defined(STRATA_HIP_GFX906)
     // gfx906 (STRATA_GFX906_ARGMAX_ROWS, default on; 0: the one-block sampler_greedy_kernel): the same token
     static const bool on = [] { const char* v = std::getenv("STRATA_GFX906_ARGMAX_ROWS"); return v == nullptr || std::atoi(v) != 0; }();
     return on;
-#elif defined(__HIPCC__)
-    return false;
-#else
-    // sm_80 to sm_89: sample_tokens' greedy pick there is the one-block kernel (sm_90+ has the cluster kernel)
-    static const bool want = [] {
-        int dev = 0, major = 0;
-        if (cudaGetDevice(&dev) != cudaSuccess || cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess)
-            return false;
-        return major == 8;
-    }();
-    return want && multi_block_head_ops();
-#endif
 }
 
 namespace {
@@ -1131,7 +1046,6 @@ void gdn_ab_multi(const float* x, const uint16_t* w_alpha, const uint16_t* w_bet
     }
     const unsigned blocks = (unsigned) ((2 * h_v + 1) / 2);
     cudaStream_t st = (cudaStream_t) stream;
-#if defined(STRATA_HIP_GFX906)
     static const bool a3 = [] {
         const char* e = std::getenv("STRATA_GDN_A3");
         return e && e[0] == '1' && !e[1];
@@ -1153,7 +1067,6 @@ void gdn_ab_multi(const float* x, const uint16_t* w_alpha, const uint16_t* w_bet
         check("gdn_ab_multi");
         return;
     }
-#endif
     switch (n_tok) {
         case 1: gdn_ab_multi_kernel<1, true><<<blocks, 64, 0, st>>>(x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
         case 2: gdn_ab_multi_kernel<2, true><<<blocks, 64, 0, st>>>(x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
@@ -1256,13 +1169,7 @@ __global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t valu
 // the GPU's clock in ns (the same sources as gpu_stamp_kernel)
 __device__ __forceinline__ unsigned long long strata_now_ns() {
     unsigned long long t;
-#if defined(STRATA_HIP_GFX906)
     t = wall_clock64() * 40ull;
-#elif defined(__HIPCC__)
-    t = wall_clock64() * 10ull;
-#else
-    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
-#endif
     return t;
 }
 
@@ -1612,13 +1519,7 @@ __global__ void gpu_stamp_kernel(unsigned long long* buf, int i) {
         pdl_wait();
     }
     unsigned long long t;
-#if defined(STRATA_HIP_GFX906)
     t = wall_clock64() * 40ull;   // gfx906: the wall clock runs at 25 MHz (hipDeviceAttributeWallClockRate) -> ns
-#elif defined(__HIPCC__)
-    t = wall_clock64() * 10ull;   // gfx10.3 / gfx11 / gfx12: a constant 100 MHz counter, in ns
-#else
-    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
-#endif
     buf[i] = t;
 }
 }  // namespace
@@ -1663,87 +1564,12 @@ bool& pdl_scope() {
 }
 
 bool pdl_supported() {
-#if defined(__HIPCC__) || !defined(CUDART_VERSION) || CUDART_VERSION < 12030
     return false;   // HIP; or a CUDA runtime without the capture-dependency query pdl_launch_ok needs
-#else
-    // per device (a layer split runs on several): 1 = runs, 2 = does not.  sm_90+ (the card's, or STRATA_EMULATE_CC's),
-    // and code built for it: on a build with only older code the driver JIT-compiles PTX without griddepcontrol.
-    static std::atomic<int> state[64];
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return false; }
-    int s = state[dev].load(std::memory_order_relaxed);
-    if (s == 0) {
-        static const bool env_on = [] { const char* v = std::getenv("STRATA_DF_PDL"); return v != nullptr && std::atoi(v) != 0; }();   // opt-in until the A/B says otherwise
-        int major = 0;
-        cudaFuncAttributes fa{};
-        const bool on = env_on && cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess &&
-                        strata::cc_major_of(major) >= 9 &&
-                        cudaFuncGetAttributes(&fa, gpu_stamp_kernel<true>) == cudaSuccess && fa.ptxVersion >= 90 &&
-                        fa.binaryVersion >= 90;
-        cudaGetLastError();
-        s = on ? 1 : 2;
-        state[dev].store(s, std::memory_order_relaxed);
-    }
-    return s == 1;
-#endif
 }
 
-#if !defined(__HIPCC__)
-bool pdl_launch_ok(const void* kernel, cudaStream_t stream) {
-#if !defined(CUDART_VERSION) || CUDART_VERSION < 12030
-    (void) kernel; (void) stream;
-    return false;
-#else
-    // the kernel's own code is sm_90+ (each kernel checked once per device: its PTX, or a JIT from older PTX, decides)
-    {
-        static std::mutex mu;
-        static std::vector<std::pair<std::pair<const void*, int>, bool>> seen;
-        int dev = 0;
-        if (cudaGetDevice(&dev) != cudaSuccess) { cudaGetLastError(); return false; }
-        std::lock_guard<std::mutex> lock(mu);
-        bool found = false, ok = false;
-        for (const auto& e : seen)
-            if (e.first.first == kernel && e.first.second == dev) { found = true; ok = e.second; break; }
-        if (!found) {
-            cudaFuncAttributes fa{};
-            ok = cudaFuncGetAttributes(&fa, kernel) == cudaSuccess && fa.ptxVersion >= 90 && fa.binaryVersion >= 90;
-            cudaGetLastError();
-            seen.push_back({{kernel, dev}, ok});
-        }
-        if (!ok) return false;
-    }
-    // every node the next captured node will depend on is a kernel (CUDA allows a programmatic edge only between two
-    // kernel nodes): never after a memcpy, memset, host or event node.  A join of branches gives several kernels, a
-    // programmatic edge from each; STRATA_DF_PDL=2 allows a single predecessor only.
-    static const int mode = [] { const char* v = std::getenv("STRATA_DF_PDL"); return v ? std::atoi(v) : 1; }();
-    cudaStreamCaptureStatus status = cudaStreamCaptureStatusNone;
-    const cudaGraphNode_t* deps = nullptr;
-    const cudaGraphEdgeData* edges = nullptr;
-    size_t n = 0;
-#if CUDART_VERSION >= 13000
-    const cudaError_t e = cudaStreamGetCaptureInfo(stream, &status, nullptr, nullptr, &deps, &edges, &n);
-#else
-    const cudaError_t e = cudaStreamGetCaptureInfo_v3(stream, &status, nullptr, nullptr, &deps, &edges, &n);
-#endif
-    if (e != cudaSuccess) { cudaGetLastError(); return false; }
-    if (status != cudaStreamCaptureStatusActive || n == 0 || deps == nullptr) return false;
-    if (mode == 2 && n != 1) return false;
-    for (size_t i = 0; i < n; ++i) {
-        if (edges != nullptr && (edges[i].type != cudaGraphDependencyTypeDefault || edges[i].from_port != 0 ||
-                                 edges[i].to_port != 0))
-            return false;
-        cudaGraphNodeType type;
-        if (cudaGraphNodeGetType(deps[i], &type) != cudaSuccess) { cudaGetLastError(); return false; }
-        if (type != cudaGraphNodeTypeKernel) return false;
-    }
-    return true;
-#endif
-}
-#endif
 
 
 // ---- gfx906 STRATA_GFX906_HEAD_SPLIT (see the header)
-#if defined(STRATA_HIP_GFX906)
 namespace {
 __device__ inline uint32_t hs_ld(const uint32_t* p) { return __hip_atomic_load(p, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM); }
 __device__ inline void hs_st(uint32_t* p, uint32_t v) { __hip_atomic_store(p, v, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM); }
@@ -1822,11 +1648,5 @@ void head_split_peer_out(const float* y, int n, int T, float* dst, const uint32_
     head_split_peer_out_kernel<<<120, 256, 0, static_cast<cudaStream_t>(stream)>>>(
         reinterpret_cast<const float4*>(y), n / 4 * T, reinterpret_cast<float4*>(dst), seen, count, done);
 }
-#else
-void head_split_publish(const void*, int, void*, uint32_t*, uint32_t*, void*) { throw std::runtime_error("head split: gfx906 only"); }
-void head_split_gather(const HeadSplitLinks&, const uint32_t*, const float*, int, float*, int, int, uint32_t*, unsigned long long*, void*) { throw std::runtime_error("head split: gfx906 only"); }
-void head_split_peer_in(const void*, const uint32_t*, void*, int, uint32_t*, void*) { throw std::runtime_error("head split: gfx906 only"); }
-void head_split_peer_out(const float*, int, int, float*, const uint32_t*, uint32_t*, uint32_t*, void*) { throw std::runtime_error("head split: gfx906 only"); }
-#endif
 
 }  // namespace strata::kernels

@@ -169,7 +169,6 @@ struct GuardTab {
 /// One launch: zeroes `guard_bytes` at each g.p[i] and `tail_bytes` at tail_gu and tail_d (null: skipped).  It
 /// replaces the two tail memsets of a group in direct mode.  Nothing is launched when there is nothing to zero.
 void prep_group(const GuardTab& g, size_t guard_bytes, void* tail_gu, void* tail_d, size_t tail_bytes, void* stream);
-#if defined(STRATA_HIP_GFX906)
 /// Copy only direct experts' last 64 down rows to unused compact scratch. last[q] addresses those rows
 /// for every expert, whether copied here or already gathered. No read or write past a cache slot.
 void q4_down_shadows(const WeightTab& down, unsigned mask, int n, int ns, void* compact, size_t matrix,
@@ -180,6 +179,5 @@ bool ud_direct_requested();
 /// pre-existing compact group scratch. last128 points to the stripe, not the final I tile.
 void ud_down_shadows(const WeightTab& down, unsigned mask, int n, int ns, void* compact, size_t matrix,
                      WeightTab& last128, void* stream);
-#endif
 
 }  // namespace strata::prefill::mmq

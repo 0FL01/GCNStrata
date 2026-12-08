@@ -782,7 +782,6 @@ decode_q8_kernel(const float* q, const float* rel, const float* table, KvView k,
     }
 }
 
-#if defined(STRATA_HIP_GFX906)
 // Two independent producer shapes: only scores may change their key packet size.
 // Keep the qualified fused kernel above unchanged for the fallback.
 
@@ -1084,7 +1083,6 @@ int row_pitch(int64_t pos, int window, int n, int chunks) {
     }
     return same ? 0 : most;
 }
-#endif
 
 // A chunk with no keys left -inf, 0 and zeros. The sink as probs_kernel takes it, -inf (no sink) included.
 struct Q81 {
@@ -1192,7 +1190,6 @@ __global__ void decode_combine_rows_kernel(const float* part, int pitch, int64_t
 }
 
 bool combine_par_enabled() {
-#if defined(STRATA_HIP_GFX906)
     static const bool on = [] {
         const char* v = std::getenv("STRATA_INKLING_COMBINE_PAR");
         const bool ok = v && v[0] == '1' && !v[1];
@@ -1200,9 +1197,6 @@ bool combine_par_enabled() {
         return ok;
     }();
     return on;
-#else
-    return false;
-#endif
 }
 
 void check(const char* what) {
@@ -1245,7 +1239,6 @@ void attend_plain(const Attend& a, float* scores, float* partial, int tiles, cud
 
 size_t decode_floats() { return (size_t) kDecodeBlocks * kChunkFloats; }
 
-#if defined(STRATA_HIP_GFX906)
 size_t kv_helpers::half_decode_floats(int rows) {
     static_assert(kMaxDecodeRows * kOwnerKvHeads * kFactoredTargetChunks <= kDecodeBlocks);
     return size_t(rows) * kHalfKvHeads * kFactoredTargetChunks * kChunkFloats;
@@ -1298,16 +1291,13 @@ void kv_helpers::attend_decode_half(const Attend& a, float* partial, float* scor
     else run.template operator()<kHalfKvHeads>();
     check("Inkling KV helper factored decode");
 }
-#endif
 
 void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8) {
     if (a.n <= 0) return;
-#if defined(STRATA_HIP_GFX906)
     static const bool dpp = [] {
         const char* value = std::getenv("STRATA_INKLING_DECODE_DPP");
         return value && value[0] == '1' && value[1] == '\0';
     }();
-#endif
     const auto run = [&]<int Kv>() {
         constexpr int Heads = Kv * kGroup;
         if (Kv * a.n > kDecodeBlocks) throw std::runtime_error("Inkling decode attention: too many rows");
@@ -1323,12 +1313,10 @@ void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8) {
                 decode_q8_kernel<Kv, Dpp><<<dim3(chunks, a.n), 32 * Kv, 0, st>>>(a.q, a.rel, a.table, a.k, a.v, a.pos,
                                                                               a.window, a.ring, chunk, scratch);
             };
-#if defined(STRATA_HIP_GFX906)
             if constexpr (Kv == 4) {
                 if (dpp) launch.template operator()<true>();
                 else launch.template operator()<false>();
             } else
-#endif
                 launch.template operator()<false>();
         } else {
             const int chunk = div_up(div_up(span, most), kThreads) * kThreads;
@@ -1351,7 +1339,6 @@ void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8) {
 
 void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8,
                    [[maybe_unused]] float* scores, [[maybe_unused]] size_t capacity) {
-#if defined(STRATA_HIP_GFX906)
     static const bool dpp = [] {
         const char* value = std::getenv("STRATA_INKLING_DECODE_DPP");
         return value && value[0] == '1' && value[1] == '\0';
@@ -1419,7 +1406,6 @@ void attend_decode(const Attend& a, float* scratch, cudaStream_t st, void* q8,
             return;
         }
     }
-#endif
     attend_decode(a, scratch, st, q8);
 }
 

@@ -298,9 +298,7 @@ void check(int gu, int dt, int64_t H, int64_t FF, cudaStream_t s, std::mt19937& 
 void check_q2_modes(cudaStream_t s, bool gfx906) {
     int cases = 0;
     int reference_mode = 0; // CUDA mode16 fallback
-#if defined(STRATA_HIP_GFX906)
     reference_mode = gfx906 ? 7 : 2;
-#endif
     for (int seed : {17, 316}) {
         std::mt19937 rng(seed);
         for (int shape : {0, 1}) { // qualified geometry and shape-fallback control
@@ -473,11 +471,9 @@ int main(int argc, char** argv) {
         }
         else if (argc != 2) { std::fprintf(stderr, "usage: native_grouped_parity --q2-modes [--device N]\n"); return 2; }
         bool gfx906 = false;
-#if defined(STRATA_HIP_GFX906)
         int dev = 0; cudaDeviceProp p{};
         ck(cudaGetDevice(&dev), "device"); ck(cudaGetDeviceProperties(&p, dev), "properties");
         gfx906 = p.warpSize == 64 && std::strncmp(p.gcnArchName, "gfx906", 6) == 0 && (p.gcnArchName[6] == '\0' || p.gcnArchName[6] == ':');
-#endif
         cudaStream_t stream; ck(cudaStreamCreate(&stream), "stream");
         check_q2_modes(stream, gfx906);
         ck(cudaStreamDestroy(stream), "stream destroy");

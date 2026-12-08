@@ -24,7 +24,6 @@ public:
     ~Inkling2() override;
 
     bool sees() const override { return true; }
-#if defined(STRATA_HIP_GFX906)
     void request_budget(int64_t prompt_rows, int64_t max_new) override;
     bool kv_prefix_tags() const override { return mirror_tagging_; }
     void set_kv_prefix_tag(uint64_t tag, int64_t preserved) override;
@@ -35,7 +34,6 @@ public:
     void clear_stage_b_kv_valid() override;
     void on_keep_rows(int64_t end) override;
     LogitShards project_target_shards(const float* h, int rows, bool window) override;
-#endif
     size_t card_row_bytes() const override;
     void save_card_rows(int64_t first, int64_t n, uint8_t* dst) override;
     void load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) override;
@@ -45,16 +43,12 @@ protected:
     void begin_pass() override;
     void load_layer(int il) override;
     void run_visits(int n) override;
-#if defined(STRATA_HIP_GFX906)
     bool read_custom(const int32_t* tokens, int n, const Mark* marks, int n_marks,
                      const std::function<bool(int, int)>* turn, bool& completed) override;
-#endif
     void on_loaded() override;
     void on_reset() override;
     void before_state_access() override;
-#if defined(STRATA_HIP_GFX906)
     void before_state_mutation() override;
-#endif
     bool draft_independent_of_model_stream() const override { return decode_async_keep_ && df_gpu23_; }
     void on_keep_snap(size_t snap_idx) override;
     Dev load_output_matrix(const TensorInfo* t, int64_t file_vocab) override;
@@ -76,9 +70,7 @@ protected:
     void on_verify_rows(int rows) override;
     void finish_logits(float* logits, int rows) override;
     void route(int il, const float* logits, int32_t, int* ids, float* w, float* tmp) const override;
-#if defined(STRATA_HIP_GFX906)
     bool route_inkling_exact(int il, int n, int32_t* ids, float* w, int32_t* invalid) override;
-#endif
     void moe_shared(const Layer&, int, int n) override;
     void moe_add(int n) override;
     void load_drafter() override;
@@ -126,7 +118,6 @@ private:
     void layer_head_impl(Layer& L, int il, int n, bool gpu_route);
     void load_moe_tp2(int il);
 
-#if defined(STRATA_HIP_GFX906)
     // First word is the sticky invalid flag; the rest are all visited rows' ordered picks.
     int32_t *gpu_route_dev_ = nullptr, *gpu_route_host_ = nullptr;
     int gpu_route_rows_ = 4;
@@ -202,7 +193,6 @@ private:
     void init_gpu_route(bool decode, bool prefill);
     void gpu_route_moe(Layer& L, int il, int n);
     void count_gpu_route(int n);
-#endif
 
     static constexpr bool local(int visit) { return visit % kBlock != kBlock - 1; }
     static constexpr int physical(int visit) {
@@ -236,14 +226,12 @@ private:
     bool kv_stored_ = false;   // layer_head() stored the decode row's K and V (heads_kv_kernel) for attention()
     bool heads_kv_rows_ = false;   // STRATA_INKLING_HEADS_KV_ROWS=1: fuse conv2 + head_norms + store2_q8 for windows
     bool q4_0_dense_cols_ = false; // STRATA_INKLING_Q4_0_DENSE_COLS=1: grouped multi-row Q4_0 dense projections
-#if defined(STRATA_HIP_GFX906)
     bool mix_rms_fuse_ = false;
     bool prefill_fuse_ = false;
     bool moe_group_ballot_ = false;
     float* state_next_ = nullptr;
     template<bool Ffn>
     void depth_mix_norm(const float* query, const float* weight, float* y, void* q, int n);
-#endif
     bool mix_ctrl_fuse_ = false;   // STRATA_INKLING_MIX_CTRL_FUSE=1: fuse depth_mix + control_in on loop visits
     bool kvproj_fuse_ = false;     // STRATA_GEMV_ROWS_SHARED_OPT=1: fuse kproj + vproj into one 2-segment GEMV
     bool df_fast_ = false;         // STRATA_DFLASH2_FAST=1: fused DFlash2 quantize/conv/swiglu and L8/R2 gemv8
@@ -276,7 +264,6 @@ private:
     void conv(float* x, float* state, const float* w, const float* dynamic, int width, int n);
     void store(const float* x, Cache& c, int side, int n);
     void attention(const Block& b, int n, const float* k_in = nullptr, const float* v_in = nullptr);
-#if defined(STRATA_HIP_GFX906)
     void copy_swa(const Cache& live, const Cache& stage, int ring_head, int stage_head, int n, bool gather);
     uint8_t* ckpt_dev_ = nullptr;
     uint8_t* ckpt_pin_ = nullptr;
@@ -288,13 +275,10 @@ private:
     void free_v7r4_bufs();
     void save_rows_pinned(int64_t first, int64_t n, uint8_t* dst);
     void load_rows_pinned(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n);
-#endif
     void depth_mix(const float* query, float* dst, int first, int n, float* pair_half = nullptr);
-#if defined(STRATA_HIP_GFX906)
     bool stageb_fuse_ = false, stageb_mix_fuse_ = false;
     bool stageb_loop(int n) const { return n >= 128 && n_embd_ == kWidth && !windowed_ && messages(); }
     bool stageb_mix(int n) const { return stageb_mix_fuse_ && stageb_loop(n) && depth_n_ < 5; }
-#endif
     void control(const Block& b, int il, int stream, float* in, int n, const float* shared_depth = nullptr);
     void ring_state(int visit, int64_t pos, const uint8_t* src, uint8_t* dst);
     bool try_pack_state(uint8_t* dst);

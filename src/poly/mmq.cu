@@ -11,10 +11,8 @@
 #include <stdexcept>
 #include <string>
 
-#if defined(STRATA_HIP_GFX906)
 #include "inkling_prefill_gfx906.cuh"
 #include "mmq_q4_down_gfx906.cuh"
-#endif
 
 namespace strata::poly {
 
@@ -60,13 +58,8 @@ float* fp4_scales(void* xq, int64_t rows, int64_t cols) {
 
 #if STRATA_POLY_HIP_NVFP4
 bool hip_nvfp4_fits(int64_t w_rows, int64_t w_cols, const ggml_cuda_device_info::cuda_device_info& dev) {
-#if defined(STRATA_HIP_GFX906)
     const bool arch_ok = (dev.warp_size == 64);
     const bool shape_ok = (w_rows > 0 && w_rows % 64 == 0 && w_cols > 0 && w_cols % QK_NVFP4 == 0);
-#else
-    const bool arch_ok = (dev.cc == GGML_CUDA_CC_RDNA2 + 1 && dev.warp_size == 32);
-    const bool shape_ok = (w_rows == 2304 && (w_cols == 2304 || w_cols == 1152));
-#endif
     if (!arch_ok || !shape_ok) return false;
     static const bool asked = [] {
         const char* v = std::getenv("STRATA_HIP_NVFP4_MMQ");
@@ -168,7 +161,6 @@ void Mmq::quantize(const float* x, const int32_t* ids, void* xq, int type, int64
     ck("mmq quantize");
 }
 
-#if defined(STRATA_HIP_GFX906)
 void Mmq::quantize_q4_scatter(const float* x, const int32_t* slot, void* xq, int64_t cols, int64_t tokens,
                               int picks, void* stream) {
     quantize_scatter_mmq_q8_1_cuda(x, slot, xq, GGML_TYPE_Q4_0, cols, cols, pad512(cols), tokens, tokens * picks, picks,
@@ -301,7 +293,6 @@ bool Mmq::inkling_prefill_compact_single(const void* w, int type, bool down, siz
     ck("Inkling prefill compact single MMQ");
     return true;
 }
-#endif
 
 void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t stride, int n, const void* xq,
               const int32_t* bounds, const int32_t* ids, int64_t total_rows, int64_t max_rows, float* dst,
@@ -329,7 +320,6 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
     a.nsamples_y = 1;
     a.ncols_max = max_rows;
     a.ncols_opt = max_rows;
-#if defined(STRATA_HIP_GFX906)
     // The fully resident Inkling-2-Mini TP2 prompt arm uses one dense projection per launch.
     // Keep the real grid extent and change only the column count used to pick a tile.
     if (t == GGML_TYPE_Q8_0 && n == 1 && !bounds && !ids && total_rows >= 2047 && total_rows <= 2048) {
@@ -343,17 +333,14 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
                 a.ncols_opt = 64;
         }
     }
-#endif
 
     auto& ctx = *(ggml_backend_cuda_context*) ctx_;
     const cudaStream_t s = (cudaStream_t) stream;
-#if defined(STRATA_HIP_GFX906)
     if ((t == GGML_TYPE_Q4_0 && try_q4_down_tail<GGML_TYPE_Q4_0>(a, s)) ||
         (t == GGML_TYPE_Q4_1 && try_q4_down_tail<GGML_TYPE_Q4_1>(a, s))) {
         ck("mmq Q4 down tail");
         return;
     }
-#endif
     switch (t) {
 #define X(T) case GGML_TYPE_##T: mul_mat_q_case<GGML_TYPE_##T>(ctx, a, s); break;
         STRATA_POLY_MMQ_TYPES(X)
@@ -372,32 +359,7 @@ void Mmq::mul(const void* w, int type, int64_t w_rows, int64_t w_cols, size_t st
             const auto& dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
             if (!hip_nvfp4_fits(w_rows, w_cols, dev))
                 throw std::runtime_error("mmq: HIP NVFP4 W4A8 not enabled or unsupported");
-#if !defined(STRATA_HIP_GFX906)
-            static const bool tail = [] {
-                const char* v = std::getenv("STRATA_HIP_NVFP4_TAIL");
-                return v && v[0] == '1' && v[1] == '\0';
-            }();
-            static const bool lean = [] {
-                const char* v = std::getenv("STRATA_HIP_NVFP4_LEAN");
-                const bool on = v && v[0] == '1' && v[1] == '\0';
-                if (on)
-                    std::fputs("strata-poly: STRATA_HIP_NVFP4_LEAN=1: NVFP4 products start each sum with a VOP3 DP4A\n",
-                               stderr);
-                return on;
-            }();
-            const bool use_lean = lean && max_rows > 8;
-            if (tail && (use_lean ? nvfp4_tail_lean_try(a, s) : nvfp4_tail_try(a, s))) {
-                ck("mmq NVFP4 tail product");
-                static const int logged_tail = std::fputs(
-                    "strata-poly: STRATA_HIP_NVFP4_TAIL=1: NVFP4 down skips the padded K128 half on gfx1031\n", stderr);
-                (void) logged_tail;
-                return;
-            }
-            if (use_lean) nvfp4_w4a8_lean(ctx, a, s);
-            else nvfp4_w4a8(ctx, a, s);
-#else
             nvfp4_w4a8(ctx, a, s);
-#endif
             ck("mmq product");
             static const int logged = std::fputs(
                 "strata-poly: STRATA_HIP_NVFP4_MMQ=1: using NVFP4 W4A8 MMQ\n", stderr);

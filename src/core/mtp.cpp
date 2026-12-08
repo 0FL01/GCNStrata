@@ -524,31 +524,6 @@ bool full_head_env() {
 }
 }  // namespace
 
-bool MtpDrafter::top2_env() {
-    static const bool on = [] { const char* v = std::getenv("STRATA_MTP_TOP2"); return v && v[0] == '1'; }();
-    return on;
-}
-
-// STRATA_MTP_TOP2=1 (a diagnostic for tree drafts): draft j's runner-up under the draft layer, from the head logits
-// the step just wrote (row 0), on the host.  Slow; only for measuring what a second branch would have caught.
-void MtpDrafter::record_top2(int j) {
-    const int64_t nv = dhead_ != nullptr ? n_dvocab_ : n_vocab_;
-    if ((int64_t) lg_host_.size() < nv) lg_host_.resize((size_t) nv);
-    if ((int) top2_.size() < max_t_) top2_.assign((size_t) max_t_, -1);
-    if (j < 0 || j >= max_t_) return;
-    if (cudaMemcpy(lg_host_.data(), head_logits_, (size_t) nv * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
-        top2_[(size_t) j] = -1;
-        return;
-    }
-    int64_t b1 = -1, b2 = -1;
-    for (int64_t i = 0; i < nv; ++i) {
-        const float v = lg_host_[(size_t) i];
-        if (b1 < 0 || v > lg_host_[(size_t) b1]) { b2 = b1; b1 = i; }
-        else if (b2 < 0 || v > lg_host_[(size_t) b2]) b2 = i;
-    }
-    top2_[(size_t) j] = b2 < 0 ? -1 : dhead_ != nullptr ? dvocab_host_[(size_t) b2] : (int32_t) b2;
-}
-
 uint64_t MtpDrafter::bind_bytes(uint64_t head_row_bytes, int64_t n_vocab) const {
     uint64_t bytes = head_logits_ ? 0 : (uint64_t) max_t_ * (uint64_t) n_vocab * sizeof(float);
     if (dhead_ == nullptr && owns_draft_head_ && !full_head_env()) {
@@ -822,8 +797,6 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                     err = "mtp: initializing the borrowed head vocabulary/reservation failed";
                     return false;
                 }
-                dvocab_host_.resize((size_t) n_dvocab_);
-                std::memcpy(dvocab_host_.data(), raw.data(), raw.size());
                 // No writer may use this alias: Q4 and alias/reload modes are excluded above/by startup scope.
                 dhead_ = const_cast<uint8_t*>(static_cast<const uint8_t*>(head->weights()));
                 dhead_type_ = head->type();
@@ -848,8 +821,6 @@ bool MtpDrafter::bind(const WeightTable& wt, const NativeHead* head, const float
                 return false;
             }
             cudaMemcpy(dvocab_, raw.data(), raw.size(), cudaMemcpyHostToDevice);
-            dvocab_host_.resize((size_t) n_dvocab_);
-            std::memcpy(dvocab_host_.data(), raw.data(), raw.size());
             const int head_dev = head->device();
             if (head_dev >= 0 && head_dev != device_) {
                 // the main head is on another card (the drafter on the first stage of a layer split, 0.1.44): the rows are

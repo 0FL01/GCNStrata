@@ -1,0 +1,4 @@
+// Shared startup admission for C++ engines and the Python launcher.
+// Only controls whose complete runtime owner has been removed belong here.
+STRATA_RETIRED_ENV(STRATA_MTP_TOP2, "the removed MTP diagnostic had no producer")
+STRATA_RETIRED_ENV(STRATA_PF_HCDOWN, "the removed WMMA HC down path had no gfx906 implementation")

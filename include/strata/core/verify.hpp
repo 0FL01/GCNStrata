@@ -179,13 +179,11 @@ public:
     void set_stage(int64_t layer_begin, int64_t layer_end, const float* handoff_in, float* handoff_out) {
         lb_ = layer_begin; le_ = layer_end; hand_in_ = handoff_in; hand_out_ = handoff_out;
     }
-#if defined(STRATA_HIP_GFX906)
     /// One contiguous serial visit. All visits of an owner share its state,
     /// stream, adapter rows and expert cache, but capture their own graph.
     void set_loop_visit(const LoopStep* steps, int count, LoopRows& rows, const float* message) {
         loop_steps_ = steps; loop_count_ = count; loop_rows_ = &rows; loop_message_ = message;
     }
-#endif
     /// The rows the hand-off buffers of `set_stage` hold (0: kVerifyMaxT, the default).  More than --batch's 8 slots on a
     /// layer split: the pipelined slot groups write their rows at hbase = group * rows-per-group, one row per slot.
     void set_handoff_rows(int rows) { handoff_rows_ = rows; }
@@ -478,9 +476,6 @@ private:
     int32_t* d_spec_ = nullptr;          ///< device: kVerifyMaxT draft ids, then kVerifyMaxT q rows
     int hist_len_ = 0;
     bool head_sampling_ = true;          ///< set_head_sampling
-#if defined(STRATA_GPU_METAL)
-    void* metal_ = nullptr;              ///< the Metal decode window (metal/src/engine/window.cpp): init/run/commit go there
-#endif
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
     bool no_pcie_group_ = false;         ///< fixed before graph capture; gfx906 wave64 opt-in only
@@ -507,11 +502,9 @@ private:
     const float* hand_in_ = nullptr;
     float* hand_out_ = nullptr;
     const LoopStep* loop_steps_ = nullptr;
-#if defined(STRATA_HIP_GFX906)
     LoopRows* loop_rows_ = nullptr;
     const float* loop_message_ = nullptr;
     int loop_count_ = 0;
-#endif
     uint32_t* hflag_in_h_ = nullptr;     ///< set_handoff_flags: the incoming hand-off's ready word (host / device)
     uint32_t* hflag_in_d_ = nullptr;
     uint32_t* hflag_out_h_ = nullptr;    ///< ... and the outgoing one's

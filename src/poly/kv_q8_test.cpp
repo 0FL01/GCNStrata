@@ -160,61 +160,7 @@ void byte_layout(int rows, int n, std::mt19937& rng, int& fails, long& values) {
 }
 
 // 3. store_q8_at with a ring: rows land at (*at + r) % ring and match plain store_q8 from the same position.
-void ring_test(std::mt19937& rng, int& fails, long& values) {
-    const int n = 128, nb = n / 32, rows = 2, ring = 5;
-    const long long at_val = 4;   // rows go to 4 and 0: the second wraps
 
-    std::vector<float> x((size_t) rows * n);
-    for (float& v : x) v = rand_val(rng);
-
-    Dev dx(x.size() * sizeof(float)), d_at(sizeof(long long));
-    ck(cudaMemcpy(dx.as<float>(), x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice), "upload x");
-    ck(cudaMemcpy(d_at.p, &at_val, sizeof(at_val), cudaMemcpyHostToDevice), "upload at");
-
-    Dev rcodes((size_t) ring * n), rscales((size_t) ring * nb * sizeof(uint16_t));
-    strata::poly::store_q8_at(dx.as<float>(), rcodes.as<int8_t>(), rscales.as<uint16_t>(), n, d_at.as<long long>(),
-                              rows, ring, nullptr);
-    ck(cudaGetLastError(), "store_q8_at launch");
-    ck(cudaStreamSynchronize(nullptr), "store_q8_at sync");
-
-    Dev pcodes((size_t) (at_val + rows) * n), pscales((size_t) (at_val + rows) * nb * sizeof(uint16_t));
-    strata::poly::store_q8(dx.as<float>(), pcodes.as<int8_t>(), pscales.as<uint16_t>(), n, at_val, rows, nullptr);
-    ck(cudaGetLastError(), "store_q8 launch");
-    ck(cudaStreamSynchronize(nullptr), "store_q8 sync");
-
-    std::vector<int8_t> rcode((size_t) ring * n), pcode((size_t) (at_val + rows) * n);
-    std::vector<uint16_t> rscale((size_t) ring * nb), pscale((size_t) (at_val + rows) * nb);
-    ck(cudaMemcpy(rcode.data(), rcodes.p, rcode.size(), cudaMemcpyDeviceToHost), "download ring codes");
-    ck(cudaMemcpy(rscale.data(), rscales.p, rscale.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost),
-       "download ring scales");
-    ck(cudaMemcpy(pcode.data(), pcodes.p, pcode.size(), cudaMemcpyDeviceToHost), "download plain codes");
-    ck(cudaMemcpy(pscale.data(), pscales.p, pscale.size() * sizeof(uint16_t), cudaMemcpyDeviceToHost),
-       "download plain scales");
-
-    for (int r = 0; r < rows; ++r) {
-        const size_t rr = (size_t) ((at_val + r) % ring);
-        const size_t pr = (size_t) (at_val + r);
-        ++values;
-        if (std::memcmp(rcode.data() + rr * n, pcode.data() + pr * n, (size_t) n) != 0) {
-            size_t i = 0;
-            while (i < (size_t) n && rcode[rr * n + i] == pcode[pr * n + i]) ++i;
-            std::fprintf(stderr,
-                         "poly_kv_q8_test: ring: row %d at %zu != plain row %zu: code [%zu] ring=%d plain=%d\n",
-                         r, rr, pr, i, (int) rcode[rr * n + i], (int) pcode[pr * n + i]);
-            ++fails;
-        }
-        ++values;
-        if (std::memcmp(rscale.data() + rr * nb, pscale.data() + pr * nb, (size_t) nb * sizeof(uint16_t)) != 0) {
-            size_t i = 0;
-            while (i < (size_t) nb && rscale[rr * nb + i] == pscale[pr * nb + i]) ++i;
-            std::fprintf(stderr,
-                         "poly_kv_q8_test: ring: row %d at %zu != plain row %zu: scale [%zu] ring=0x%04x "
-                         "plain=0x%04x\n",
-                         r, rr, pr, i, (unsigned) rscale[rr * nb + i], (unsigned) pscale[pr * nb + i]);
-            ++fails;
-        }
-    }
-}
 
 }  // namespace
 
@@ -236,7 +182,6 @@ int main() {
     byte_layout(3, 256, rng, fails, values);
     byte_layout(5, 256, rng, fails, values);
 
-    ring_test(rng, fails, values);
 
     if (fails) {
         std::fprintf(stderr, "poly_kv_q8_test: FAIL: %d failed assertion(s)\n", fails);

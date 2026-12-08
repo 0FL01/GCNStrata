@@ -40,9 +40,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#ifndef _WIN32
 #include <sys/mman.h>
-#endif
 #include <memory>
 #include <vector>
 namespace strata::core {
@@ -549,9 +547,6 @@ uint8_t* kv_host_alloc(uint64_t bytes, bool& registered) {
         (void) cudaGetLastError();
         return nullptr;
     };
-#ifdef _WIN32
-    return host_alloc(bytes);
-#else
     static const bool register_first = [] {
         const char* e = std::getenv("STRATA_KV_HOST_REGISTER");
         if (e != nullptr && (e[0] == '0' || e[0] == '1')) return e[0] == '1';
@@ -579,13 +574,11 @@ uint8_t* kv_host_alloc(uint64_t bytes, bool& registered) {
     }
     if (uint8_t* h = host_alloc(bytes)) return h;
     return register_anon(bytes);
-#endif
 }
 
 // Only used before this state's staging/pool has ever been submitted to a GPU.
 void kv_host_discard_failed_init(uint8_t* base, uint64_t bytes, bool registered) {
     if (!base) return;
-#ifndef _WIN32
     if (registered) {
         const auto rc = cudaHostUnregister(base);
         if (rc != cudaSuccess) {
@@ -596,9 +589,6 @@ void kv_host_discard_failed_init(uint8_t* base, uint64_t bytes, bool registered)
         if (munmap(base, (size_t) bytes) != 0) std::perror("strata: KV init rollback: munmap");
         return;
     }
-#else
-    (void) bytes; (void) registered;
-#endif
     const auto rc = cudaFreeHost(base);
     if (rc != cudaSuccess)
         std::fprintf(stderr, "strata: KV init rollback: cannot free pinned allocation: %s\n", cudaGetErrorString(rc));
@@ -750,15 +740,11 @@ uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool hybrid, bool int8
 }  // namespace
 
 bool qsa_omit_unused_rope_tables(const ModelGeometry& g, std::string& err) {
-#if defined(STRATA_HIP_GFX906)
     if (!g_omit_unused_rope_tables && unused_rope_supported(g)) {
         g_omit_unused_rope_tables = true;
         err.clear();
         return true;
     }
-#else
-    (void)g;
-#endif
     err = "unused RoPE omission needs fresh gfx906 Qwen4Exp native rope/indexer with TABLE=0";
     return false;
 }

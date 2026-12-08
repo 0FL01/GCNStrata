@@ -28,7 +28,8 @@ class Verdict(unittest.TestCase):
             kind, sentence = SI.verdict(self.fp(key), self.table)
             fam, model = key.split("/")
             self.assertEqual(kind, "known", key)
-            self.assertIn(f"--family {fam} --model {model}", sentence)
+            self.assertIn(f"{fam}/{model}", sentence)
+            self.assertIn("--family qwen4exp", sentence)
 
     def test_same_layout_other_file(self):
         fp = self.fp("qwen/Q2_0")
@@ -42,19 +43,24 @@ class Verdict(unittest.TestCase):
         fp["arch"] = "qwen3moe"
         self.assertEqual(SI.verdict(fp, self.table)[0], "no")
 
-    def test_qwen36_runs_on_its_own_path(self):
+    def test_qwen36_is_outside_scope(self):
         fp = self.fp("qwen/Q2_0")
         fp["arch"] = "qwen35moe"
-        kind, sentence = SI.verdict(fp, self.table)
-        self.assertEqual(kind, "family")
-        self.assertIn("Qwen3.6-35B-A3B", sentence)
-        self.assertIn("--family qwen36", sentence)
+        self.assertEqual(SI.verdict(fp, self.table)[0], "no")
 
-    def test_expert_type_without_kernel(self):
+    def test_inkling_variants_are_retained(self):
+        for arch in ("inkling2", "inkling2_loop"):
+            fp = self.fp("qwen/Q2_0")
+            fp["arch"] = arch
+            kind, sentence = SI.verdict(fp, self.table)
+            self.assertEqual(kind, "family")
+            self.assertIn("strata-poly", sentence)
+
+    def test_historical_fingerprint_is_not_a_kernel_capability_list(self):
         fp = self.fp("qwen/IQ3_S")
         fp["expert_bytes"] = {"IQ1_S": 30_000_000_000}
         kind, sentence = SI.verdict(fp, self.table)
-        self.assertEqual(kind, "no")
+        self.assertEqual(kind, "untested")
         self.assertIn("IQ1_S", sentence)
 
     def test_untested_names_the_new_tensors(self):   # Unsloth UD-Q2_K_XL's case: known expert types, a new head type

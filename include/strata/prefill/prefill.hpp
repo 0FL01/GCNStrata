@@ -182,7 +182,6 @@ public:
     /// first, -1 for none) and is advanced to the last two of these.
     bool run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);
 
-#if defined(STRATA_HIP_GFX906)
     /// Internal serial itinerary. Configure a physical owner's range before init,
     /// then bind its plan and optional adapter (both outlive the Prefill).
     void set_serial_stage(int lb, int le) { set_stage(lb,le,nullptr); serial_stage_ = true; }
@@ -200,7 +199,6 @@ public:
     static bool run_loop_pipeline(Prefill* owners, const core::LoopPlan&, const int64_t* tokens,
                                   int64_t n, int64_t pos0, int64_t chunk, int credits, float* slab, std::string& err,
                                   const std::atomic<bool>* stop = nullptr);
-#endif
 
     const PrefillStats& stats() const { return stats_; }
 

@@ -26,7 +26,6 @@ DECL_MMQ_CASE(GGML_TYPE_NVFP4);
 
 namespace strata::poly {
 
-#if defined(STRATA_HIP_GFX906)
 namespace {
 constexpr ggml_type kDownType = GGML_TYPE_NVFP4;
 constexpr int kDownM = 2304, kDownK = 576, kDownI = 64, kDownThreads = 256;
@@ -114,12 +113,9 @@ bool nvfp4_down_tail_try(const mmq_args& a, cudaStream_t s) {
     return false;
 }
 }  // namespace
-#endif
 
 void nvfp4_w4a8(ggml_backend_cuda_context& ctx, const mmq_args& a, cudaStream_t s) {
-#if defined(STRATA_HIP_GFX906)
     if (nvfp4_down_tail_try(a, s)) return;
-#endif
     mul_mat_q_case<GGML_TYPE_NVFP4>(ctx, a, s);
 }
 

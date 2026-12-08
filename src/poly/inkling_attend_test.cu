@@ -74,7 +74,6 @@ struct FactoredCheck {
     bool halves = false;
 };
 
-#if defined(STRATA_HIP_GFX906)
 bool half_matches(const Attend& a, float* scores, void* q8, const std::vector<uint8_t>& ref_out,
                   const std::vector<uint8_t>& ref_q8) {
     using namespace kv_helpers;
@@ -128,7 +127,6 @@ bool half_matches(const Attend& a, float* scores, void* q8, const std::vector<ui
     std::printf("  half heads FP32 + Q8_1: owner stride 4 %d, helper stride 2 %d\n", owner, helper);
     return owner && helper;
 }
-#endif
 
 bool factored_matches(const char* name, const Attend& a, float* scores, size_t capacity, const FactoredCheck& test) {
     const size_t heads = a.kv_heads * (kHeads / kKv);
@@ -173,9 +171,7 @@ bool factored_matches(const char* name, const Attend& a, float* scores, size_t c
     const bool split = download(scores, sizeof(float)) != untouched;
     const bool guard_ok = offered == capacity || download(scores + offered, sizeof(float)) == untouched;
     bool halves_ok = true;
-#if defined(STRATA_HIP_GFX906)
     if (test.halves && test.dpp) halves_ok = half_matches(a, scores, q8, ref_out, ref_q8);
-#endif
     check(cudaFree(q8));
     const bool ok = partials_ok && out_ok && q8_ok && split == expect_split && guard_ok && halves_ok;
     std::printf("%-31s expected %-8s partials %d FP32 %d Q8_1 %d dispatch %d guard %d%s\n", name,

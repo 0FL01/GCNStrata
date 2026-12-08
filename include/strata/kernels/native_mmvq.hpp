@@ -223,7 +223,6 @@ struct MmvqIds {
 };
 bool native_mmvq_ids_supported(int ggml_type);
 bool native_mmvq_ids(int ggml_type, const MmvqIds& ids, int count, int n_in, int n_out, void* stream);
-#if defined(STRATA_HIP_GFX906)
 // Trusted resident Inkling TP2 device ids, one token (8 picks), packed Q4_0 gate/up (2304 -> 1152).
 // Returns false without launching on any other shape or descriptor layout.
 bool inkling_gu_q4_0_r4(int ggml_type, const MmvqIds& ids, int count, int n_in, int n_out, void* stream);
@@ -239,7 +238,6 @@ bool inkling_gu_window(int ggml_type, const MmvqIds& gu, int n, std::int32_t* gr
                        bool ballot = false);
 bool inkling_down_window(int ggml_type, const MmvqIds& down, int n, const float* weights, float* fo, float* part,
                          const std::int32_t* group, void* stream);
-#endif
 
 struct MmvqSegments {
     static constexpr int kMost = 8;
@@ -258,7 +256,6 @@ bool native_q8_0_segments_cols(const void* weights, const void* x_q8_1, float* y
 /// The same for several Q8_0 matrices of n_in inputs in one launch, as native_mmvq_segments() groups them for one
 /// token: segment j's ncols columns at s.x[j], its rows s.rows[j], y[c * rows + row] at s.y[j].
 bool native_q8_0_segments_cols_grouped(const MmvqSegments& s, int n_in, int ncols, void* stream);
-#if defined(STRATA_HIP_GFX906)
 // Single-token Inkling TP2 Q4_0 [Q,] gate, rel. One shared Q8_1 input, disjoint
 // outputs, existing gfx906 wave64 R4 dispatch. Caller verifies gfx906 wave64.
 bool native_inkling_q4_0_segments(const MmvqSegments& s, int n_in, void* stream);
@@ -269,7 +266,6 @@ bool native_inkling_q4_0_segments_cols(const MmvqSegments& s, int n_in, int ncol
 // False means no launch; keep the caller's usual projection path in that case.
 bool native_gdn_segments(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                          int n_in, int n_out, int ncols, void* stream);
-#endif
 bool native_q6_k_mmvq_warps(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, void* stream);
 bool native_q6_k_mmvq_warps_cols(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols,
                                  void* stream);

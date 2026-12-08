@@ -3,9 +3,9 @@
 A model is a run config: a strata-<name>.json that setup wrote, with the engine, its arguments and the tokenizer.
 The registry lists them.  What a model is comes from its own file where it has one (a GGUF says its architecture,
 its size, its context and whether it carries a draft block), and models.json in the same folder may add to that
-or correct it: an object of model names, each with any of the keys of an entry.
+or add presentation labels. It cannot change admission, architecture or artifact identity.
 
-    {"qwen3.6-35b-a3b": {"display_name": "Qwen3.6 35B-A3B", "notes": "the daily one"}}
+    {"qwen3.8-flash-next": {"display_name": "Qwen3.8 Flash Next", "notes": "the daily one"}}
 
 Nothing here starts or stops an engine: that is the server's (Service.switch_model).
 """
@@ -17,14 +17,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
+from serve.model_scope import TARGET_BACKENDS, config_path, read_header, validate_model_config
 
 # what an architecture is run by, and what the registry calls it
-BACKENDS = {
-    "qwen4exp": "qwen4exp",
-    "inkling2": "inkling2",
-    "inkling2_loop": "inkling2",
-}
+BACKENDS = TARGET_BACKENDS
 # a routed expert's tensors: they stay in the file and are held in VRAM as far as it has room
 EXPERT = re.compile(r"\.ffn_(gate|up|down|gate_up)_exps\.weight$")
 _seen: dict = {}   # (path, size, mtime) -> what the file says
@@ -41,8 +38,7 @@ def _gguf(path: Path) -> dict:
     key = (str(path), st.st_size, st.st_mtime_ns)
     if key in _seen:
         return _seen[key]
-    from gguf_reader import GGUFFile
-    g = GGUFFile(path)
+    g = read_header(path)
     m = g.metadata
     arch = str(m.get("general.architecture") or "")
     dense = experts = 0
@@ -55,6 +51,7 @@ def _gguf(path: Path) -> dict:
     # a split file's other parts hold most of the experts: the first part's sizes are then a lower bound
     parts = int(m.get("split.count") or 1)
     out = {
+        "architecture": arch,
         "backend": BACKENDS.get(arch, arch or "unknown"),
         "runnable": arch in BACKENDS,
         "display_name": m.get("general.name") or m.get("general.basename"),
@@ -110,7 +107,7 @@ def describe(config: Path) -> dict | None:
     e = {
         "id": str(cfg.get("model_name") or Path(config).stem.replace("strata-", "", 1)),
         "config": str(config),
-        "display_name": None, "backend": BACKENDS.get(cfg.get("arch"), cfg.get("arch") or "qwen4exp"), "path": str(path) if path else None,
+        "display_name": None, "backend": BACKENDS.get(cfg.get("arch"), "unknown"), "architecture": None, "path": str(path) if path else None,
         "quantization": None, "params_total": None, "params_active": None,
         "context": int(ctx) if ctx and str(ctx).isdigit() else None,
         "multimodal": bool(cfg.get("vision")),
@@ -119,33 +116,30 @@ def describe(config: Path) -> dict | None:
         "ram_gb": None, "vram_gb": None,
         "status": "available", "problem": None,
     }
-    tok = Path(cfg.get("tokenizer") or "")
+    tok = config_path(cfg, cfg.get("tokenizer") or "")
     if not exe.exists():
         e["status"], e["problem"] = "unavailable", f"the engine is missing ({exe})"
     elif not (tok / "vocab.json").exists():
         e["status"], e["problem"] = "unavailable", f"the tokenizer is missing ({tok})"
-    if path is not None and path.suffix == ".gguf":
-        if not path.exists():
-            e["status"], e["problem"] = "unavailable", f"the model file is missing ({path})"
-        else:
-            try:
-                g = _gguf(path)
-            except (OSError, ValueError, KeyError) as err:
-                e["status"], e["problem"] = "unavailable", f"the model file cannot be read ({err})"
-            else:
-                e["backend"] = g["backend"]
-                e["display_name"] = g["display_name"]
-                e["params_total"], e["params_active"] = _params(g["size_label"])
-                e["quantization"] = _quant(path.name, g["types"])
-                e["mtp"] = (e["mtp"] or g["mtp"]) and "--no-draft" not in args
-                if g["parts"] == 1:
-                    # the file is read in place: all of it is file cache at most, and VRAM holds the dense
-                    # weights whole and the experts as far as the card has room
-                    e["ram_gb"] = round((g["dense_bytes"] + g["expert_bytes"]) / 1e9, 1)
-                    e["vram_gb"] = {"least": round(g["dense_bytes"] / 1e9 + 1.0, 1),
-                                    "all": round((g["dense_bytes"] + g["expert_bytes"]) / 1e9 + 1.0, 1)}
-                if not g["runnable"]:
-                    e["status"], e["problem"] = "unavailable", f"no engine here runs a '{g['backend']}' model"
+    try:
+        identity = validate_model_config(cfg)
+        path = Path(identity["target"]["path"])
+        g = _gguf(path)
+    except (OSError, ValueError, KeyError) as err:
+        e["status"], e["problem"] = "unavailable", str(err)
+    else:
+        e["backend"], e["architecture"] = identity["backend"], identity["architecture"]
+        e["path"] = str(path)
+        e["display_name"] = g["display_name"]
+        e["params_total"], e["params_active"] = _params(g["size_label"])
+        e["quantization"] = _quant(path.name, g["types"])
+        e["tensor_types"] = g["types"]
+        e["mtp"] = (e["mtp"] or bool(_arg(args, "--mtp")) or g["mtp"]) and "--no-draft" not in args
+        if g["parts"] == 1:
+            # Storage estimates, not measured placement or a GPU qualification claim.
+            e["ram_gb"] = round((g["dense_bytes"] + g["expert_bytes"]) / 1e9, 1)
+            e["vram_gb"] = {"least": round(g["dense_bytes"] / 1e9 + 1.0, 1),
+                            "all": round((g["dense_bytes"] + g["expert_bytes"]) / 1e9 + 1.0, 1)}
     # the name setup gave it, else the file's own (a file's can be a converter's leftover), else the id
     e["display_name"] = cfg.get("display_name") or e["display_name"] or e["id"]
     return e
@@ -165,7 +159,7 @@ def discover(root: Path = ROOT) -> list[dict]:
             continue
         more = extra.get(e["id"]) if isinstance(extra, dict) else None
         if isinstance(more, dict):
-            e.update({k: v for k, v in more.items() if k not in ("id", "config", "status", "problem", "backend", "path")})
+            e.update({k: v for k, v in more.items() if k in ("display_name", "notes", "description") and isinstance(v, str)})
         out[e["id"]] = e
     return sorted(out.values(), key=lambda e: e["id"])
 

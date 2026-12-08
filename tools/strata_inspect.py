@@ -10,7 +10,7 @@ sizes with the files setup installs (data/gguf_fingerprints.json):
     python tools/strata_inspect.py D:/models/my-copy-00001-of-00002.gguf                  # a local file or folder
     python tools/strata_inspect.py https://example.com/x-00001-of-00002.gguf              # one URL (that shard only)
 
-ms: is ModelScope, hf: Hugging Face (HF_ENDPOINT is honoured).  setup.py --inspect runs the same.
+ms: is ModelScope, hf: Hugging Face (HF_ENDPOINT is honoured).  setup.py inspect runs the same.
     python tools/strata_inspect.py --fingerprints data/gguf_fingerprints.json             # remake the table
 """
 from __future__ import annotations
@@ -25,11 +25,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 import quantscope as qs  # noqa: E402
+from serve.model_scope import TARGET_BACKENDS
 
 FINGERPRINTS = ROOT / "data" / "gguf_fingerprints.json"
 ARCH = "qwen4exp"                                       # Qwen3.8-Flash-Next's general.architecture
-PREVIEW_ARCHS = {"qwen35moe": "Qwen3.6-35B-A3B"}         # model families Strata knows but does not run yet (T0)
 
 # the files setup installs: (family, model, ModelScope repository, file name prefix) - for --fingerprints
 KNOWN = [
@@ -89,22 +90,24 @@ def load_fingerprints(path: Path = FINGERPRINTS) -> dict:
 
 
 def verdict(fp: dict, table: dict) -> tuple[str, str]:
-    """(kind, sentence): kind is "known" (a file setup installs, under any name), "family" (another family Strata
-    runs on its own engine path: Qwen3.6), "layout" (the same routed-expert
-    layout as one: a fine-tune made with the same recipe, untested), "no" (Strata cannot run it) or "untested"
-    (naming the tensors whose quantization no file Strata runs has for them)."""
+    """Architecture admission and historical recipe comparison; never GPU qualification.
+
+    This table describes files once inspected, not the set of supported kernel
+    types. Mixed quants are retained per tensor; an unfamiliar recipe requires
+    loader/parity qualification instead of a filename-based rejection.
+    """
     known = {k: v for k, v in table.items() if not k.startswith("_")}
-    if fp["arch"] in PREVIEW_ARCHS:
-        return "family", (f"{PREVIEW_ARCHS[fp['arch']]} (architecture {fp['arch']!r}): Strata runs it on its own "
-                          "engine path in the NVIDIA (CUDA) and AMD (HIP) builds, not yet on Intel Arc (SYCL); setup "
-                          "installs it with --family qwen36")
+    if fp["arch"] not in TARGET_BACKENDS:
+        return "no", f"target architecture {fp['arch']!r} is outside scope; supported target families are Qwen4Exp and Inkling-2-Mini"
     if fp["arch"] != ARCH:
-        return "no", f"not Qwen3.8-Flash-Next (architecture {fp['arch']!r}): Strata runs only that model"
+        return "family", (f"Inkling-2-Mini (architecture {fp['arch']!r}): retained gfx906 engine (strata-poly). "
+                          "This header establishes family scope; its tensor recipe still needs loader and GPU qualification.")
     exact = [k for k, v in known.items() if v["expert_bytes"] == fp["expert_bytes"] and v["bytes"] == fp["bytes"]
              and v["tensors"] == fp["tensors"]]
     if exact:
         fam, model = exact[0].split("/")
-        return "known", f"this is setup's --family {fam} --model {model} (give its folder with --gguf-dir)"
+        return "known", (f"historical Qwen4Exp fingerprint {fam}/{model}; prepare with --family qwen4exp --model <GGUF>. "
+                         "A matching header is not a qualification of this file or current engine.")
     same = [k for k, v in known.items() if v["expert_bytes"] == fp["expert_bytes"]]
     if same:
         return "layout", ("the routed experts are stored exactly as in " + " / ".join(same) +
@@ -113,14 +116,13 @@ def verdict(fp: dict, table: dict) -> tuple[str, str]:
     runs = set().union(*(v["expert_bytes"] for v in known.values()))
     other = sorted(set(fp["expert_bytes"]) - runs)
     if other:
-        return "no", ("its routed experts use " + ", ".join(other) + ", a quantization no file Strata runs uses "
-                      "(Strata's expert kernels cover " + ", ".join(sorted(runs)) + ")")
+        return "untested", ("retained Qwen4Exp family; routed expert types absent from the historical fingerprint table: " +
+                            ", ".join(other) + ". Check loader support and qualify this mixed recipe on gfx906.")
     seen = table.get("_roles", {})
     new = [f"{r} {'/'.join(t for t in ts if t not in seen.get(r, []))}" for r, ts in fp.get("roles", {}).items()
            if any(t not in seen.get(r, []) for t in ts)]
-    head = ("its routed experts use only quantizations Strata runs (" + ", ".join(fp["expert_bytes"]) +
-            "), but this file is not one setup installs: not tested (and setup still refuses the GGUF names "
-            "it lists as unsupported, such as UD-Q2_K_XL: this is a header reading, not a promise that it runs)")
+    head = ("retained Qwen4Exp family; routed expert types appear in historical fingerprints (" + ", ".join(fp["expert_bytes"]) +
+            "), but this recipe has not been qualified")
     if new:
         return "untested", head + ". Stored differently from every file Strata runs: " + ", ".join(new)
     return "untested", head + "; every tensor uses a quantization some file Strata runs has for it"

@@ -150,7 +150,6 @@ __global__ void route_multi(const float* __restrict__ logits, int32_t* __restric
     const float inverse_selected_sum = 1.0f / selected_sum;
     if (lane < 10) weights[lane] = selected * inverse_selected_sum;
 }
-#if defined(STRATA_HIP_GFX906)
 // gfx906 (STRATA_GFX906_ROUTE_V2, default on; =0 the kernels above): `route` / `route_multi` with the same bits and a
 // shorter selection.  One wave of 64 lanes per token: both halves run the kernel above's softmax on the same 16 logits
 // per lane (the same max, XOR-tree sum and reciprocal in either half), lane L < 32 then selects over its values
@@ -169,7 +168,6 @@ bool route_v2_on() {
     static const bool on = [] { const char* e = std::getenv("STRATA_GFX906_ROUTE_V2"); return e == nullptr || std::atoi(e) != 0; }();
     return on;
 }
-#endif
 // The same contract for other (experts, top-k) shapes - Qwen3.6-35B-A3B's 256 / 8 - one warp per token, n_tok tokens
 // (8 per block).  The 512 / 10 path keeps its own kernels above (the Flash-Next bits), this template is only used
 // for the other shapes.
@@ -237,11 +235,7 @@ bool overlap(const void* a, size_t an, const void* b, size_t bn) {
 }
 }
 bool native_router_v2_enabled() {
-#if defined(STRATA_HIP_GFX906)
     return route_v2_on();
-#else
-    return false;
-#endif
 }
 void native_router_set_enabled(bool value) { enabled.store(value, std::memory_order_relaxed); }
 bool native_router_enabled() { return enabled.load(std::memory_order_relaxed); }
@@ -250,10 +244,8 @@ void native_router_top10(const float* logits, int32_t* ids, float* weights, void
         || overlap(logits, 512 * 4, ids, 10 * 4) || overlap(logits, 512 * 4, weights, 10 * 4)
         || overlap(ids, 10 * 4, weights, 10 * 4))
         throw std::invalid_argument("native router requires a stream, aligned spans, and disjoint outputs");
-#if defined(STRATA_HIP_GFX906)
     if (route_v2_on()) route_v2<<<1, 64, 0, static_cast<cudaStream_t>(stream)>>>(logits, ids, weights);
     else
-#endif
     route<<<1, dim3(32, 8), 0, static_cast<cudaStream_t>(stream)>>>(logits, ids, weights);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
@@ -262,10 +254,8 @@ void native_router_top10_multi(const float* logits, int32_t* ids, float* weights
     if (!stream || n_tok < 1 || !valid(logits, (size_t) n_tok * 512 * 4) || !valid(ids, (size_t) n_tok * 10 * 4) ||
         !valid(weights, (size_t) n_tok * 10 * 4))
         throw std::invalid_argument("native router (multi) requires a stream and aligned [n,512]/[n,10] buffers");
-#if defined(STRATA_HIP_GFX906)
     if (route_v2_on()) route_v2<<<(unsigned) n_tok, 64, 0, static_cast<cudaStream_t>(stream)>>>(logits, ids, weights);
     else
-#endif
     route_multi<<<(unsigned) ((n_tok + 7) / 8), dim3(32, 8), 0, static_cast<cudaStream_t>(stream)>>>(logits, ids, weights, n_tok);
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));

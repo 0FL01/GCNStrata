@@ -2,7 +2,6 @@
 // shared by its own kernel and the fused router chain (native_bf16.cu).  One 64-lane wave per token; `tl` = the lane
 // in the wave (0..63).
 #pragma once
-#if defined(STRATA_HIP_GFX906)
 #include <cfloat>
 #include <cstdint>
 namespace strata::kernels::rv2 {
@@ -84,4 +83,3 @@ __device__ __forceinline__ void route_v2_body(const float* __restrict__ logits, 
     if (!up && lane < 10) weights[lane] = selected * inverse_selected_sum;
 }
 }  // namespace strata::kernels::rv2
-#endif

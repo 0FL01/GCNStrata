@@ -29,10 +29,7 @@ namespace { size_t streaming_stores = 0; }
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
-#if defined(_WIN32)
-#define NOMINMAX
-#include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#if   defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -80,34 +77,18 @@ size_t check_offsets(size_t n, size_t step) {
 class GuardedBuffer {
 public:
     explicit GuardedBuffer(size_t bytes) {
-#if defined(_WIN32)
-        SYSTEM_INFO info;
-        GetSystemInfo(&info);
-        page_ = info.dwPageSize;
-#else
         const long page = sysconf(_SC_PAGESIZE);
         check(page > 0, bytes, 0, 0);
         page_ = static_cast<size_t>(page);
-#endif
         usable_ = ((bytes + page_ - 1) / page_) * page_;
         total_ = usable_ + 2 * page_;
-#if defined(_WIN32)
-        mapping_ = static_cast<unsigned char*>(VirtualAlloc(nullptr, total_, MEM_RESERVE, PAGE_NOACCESS));
-        check(mapping_ != nullptr, bytes, 0, 0);
-        check(VirtualAlloc(mapping_ + page_, usable_, MEM_COMMIT, PAGE_READWRITE) != nullptr, bytes, 0, 0);
-#else
         void* mapping = mmap(nullptr, total_, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         check(mapping != MAP_FAILED, bytes, 0, 0);
         mapping_ = static_cast<unsigned char*>(mapping);
         check(mprotect(mapping_ + page_, usable_, PROT_READ | PROT_WRITE) == 0, bytes, 0, 0);
-#endif
     }
     ~GuardedBuffer() {
-#if defined(_WIN32)
-        VirtualFree(mapping_, 0, MEM_RELEASE);
-#else
         munmap(mapping_, total_);
-#endif
     }
     GuardedBuffer(const GuardedBuffer&) = delete;
     GuardedBuffer& operator=(const GuardedBuffer&) = delete;

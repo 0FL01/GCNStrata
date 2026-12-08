@@ -30,11 +30,7 @@ constexpr int HC = 4;           // streams
 constexpr int D = N * HC;       // 10240
 constexpr int LR = 320;         // hc_lr
 // the latency-hidden norm/up (gr_norm_fast_kernel / gr_up_fast_kernel, STRATA_GR_FAST): gfx906's, built for CUDA too
-#if defined(STRATA_HIP_GFX906) || !defined(__HIPCC__)
 #define STRATA_GR_FAST_BUILD 1
-#else
-#define STRATA_GR_FAST_BUILD 0
-#endif
 static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core::kCompiledGeometry.hc && LR == strata::core::kCompiledGeometry.hc_lr, "fused_gr is compiled for core/geometry.hpp");
 constexpr int THREADS = 256;
 constexpr int WARPS = THREADS / 32;
@@ -914,9 +910,6 @@ __global__ void __launch_bounds__(THREADS) gr_norm_split_fast_kernel(GrMulti m) 
     norm_split_fast_body(m, blockIdx.x, blockIdx.y);
 }
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && !defined(__HIPCC__)
-#define STRATA_GR_CP_ASYNC 1
-#endif
 __device__ __forceinline__ void cp_async16(void* smem, const void* gmem) {
 #if defined(STRATA_GR_CP_ASYNC)
     const unsigned sa = (unsigned) __cvta_generic_to_shared(smem);
@@ -1045,20 +1038,7 @@ __global__ void __launch_bounds__(THREADS) gr_down_staged_kernel(GrMulti m) {
 
 // the current device is Volta (sm_70): the fast norm/up is its default
 bool cur_dev_volta() {
-#if defined(__HIPCC__)
     return false;
-#else
-    static int per_dev[64];   // 0 unknown, 1 no, 2 yes
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
-    if (!per_dev[dev]) {
-        int major = 0, minor = 0;
-        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
-        cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev);
-        per_dev[dev] = major == 7 && minor == 0 ? 2 : 1;
-    }
-    return per_dev[dev] == 2;
-#endif
 }
 
 // The tokens a down kernel may carry in one launch on the current card, and the plain read's tile: the plain read
@@ -1085,18 +1065,7 @@ int down_chunk(bool staged, int* tile_out) {
         // share an SM.  Cards whose opt-in is still below that (or that report no opt-in at all) slice the tokens;
         // the down kernel's outputs (lo, inject_out) are strictly per-token, so the chunk boundaries are safe, and
         // the up kernel below still sees every token of the batch in one launch.
-#if defined(__HIPCC__)
-#if defined(STRATA_HIP_GFX906)
         const bool small_tile = false;  // gfx906: 64 KiB LDS, the 2560 tile as before (8 tokens slice into launches)
-#else
-        const bool small_tile = true;   // all eight tokens fit gfx1100's 64 KiB LDS at this tile
-#endif
-#else
-        int cc_maj = 0, cc_min = 0;
-        cudaDeviceGetAttribute(&cc_maj, cudaDevAttrComputeCapabilityMajor, dev);
-        cudaDeviceGetAttribute(&cc_min, cudaDevAttrComputeCapabilityMinor, dev);
-        const bool small_tile = strata::cc_major_of(cc_maj) * 10 + strata::cc_minor_of(cc_min) == 75;
-#endif
         const int tv = small_tile ? 1280 : 2560;
         tile[dev] = tv;
         int want = (int) (kFusedGrMaxT * tv * sizeof(float));
@@ -1130,15 +1099,7 @@ int down_chunk(bool staged, int* tile_out) {
         // cudaFuncSetAttribute for 61440 B, then fails the LAUNCH with "invalid argument".  What such a card
         // will launch is its per-block limit, so the capacity comes from that below sm_70 - the same tokens
         // the "no opt-in" branch assumes, but taken from the attribute that is actually enforced.
-#if defined(__HIPCC__)
         const int usable = optin > 0 ? optin : 48 * 1024;
-#else
-        int cc = 0, per_block = 0;
-        cudaDeviceGetAttribute(&cc, cudaDevAttrComputeCapabilityMajor, dev);
-        cudaDeviceGetAttribute(&per_block, cudaDevAttrMaxSharedMemoryPerBlock, dev);
-        cc = strata::cc_major_of(cc);
-        const int usable = (cc >= 7 && optin > 0) ? optin : per_block;
-#endif
         const int capacity = usable / (int) (tv * sizeof(float));
         chunk[dev] = capacity < 1 ? 1 : (capacity > kFusedGrMaxT ? kFusedGrMaxT : capacity);
         const int capacity_staged = usable / (int) (2 * H_TILE * sizeof(float));
@@ -1174,13 +1135,10 @@ bool gr_down_max4() {
 // the split norm with registers (gr_norm_split_fast_kernel): gfx12 only until another arch is measured;
 // STRATA_GR_NORM_FAST=0 / 1 forces it off / on
 bool norm_fast_on() {
-#if defined(__HIPCC__)
     static const int env = [] { const char* e = std::getenv("STRATA_GR_NORM_FAST"); return e != nullptr ? (std::atoi(e) != 0 ? 1 : 0) : -1; }();
     if (env >= 0) return env != 0;
-#if defined(STRATA_HIP_GFX906)
     // gfx906 (4x MI50, fused_gr_bench cold, staged read): the norm 12.3 -> 8.6 us, the read 64.6 -> 60.8 us at T 2, bitwise
     return true;
-#endif
     static int per_dev[64];   // 0 unknown, 1 no, 2 yes
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
@@ -1189,9 +1147,6 @@ bool norm_fast_on() {
         per_dev[dev] = cudaGetDeviceProperties(&p, dev) == cudaSuccess && strata::kernels::gfx_arch_is_gfx12(p.gcnArchName) ? 2 : 1;
     }
     return per_dev[dev] == 2;
-#else
-    return false;
-#endif
 }
 
 // STRATA_QFUSE_HC_LOCAL=0 puts the atomic-tail up kernel back under STRATA_QFUSE_HC (default: the 32-column kernel)
@@ -1202,46 +1157,13 @@ bool qfuse_hc_local() {
 // Turing: gr_up75_kernel for 3+ tokens (bitwise gr_up_multi_kernel; fused_gr_bench cold on an RTX 2080 Ti, up incl. a
 // stamp: T 3 27.3 -> 24.6 us, T 4 33.2 -> 28.7, T 6 46.6 -> 36.6); STRATA_GR_UP75=0 / 1 forces it off / on
 bool up75_on() {
-#if defined(__HIPCC__)
     return false;
-#else
-    static const int env = [] { const char* v = std::getenv("STRATA_GR_UP75"); return v ? (std::atoi(v) != 0 ? 1 : 0) : -1; }();
-    if (env >= 0) return env != 0;
-    static int per_dev[64];   // 0 unknown, 1 no, 2 yes
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
-    if (!per_dev[dev]) {
-        int major = 0, minor = 0;
-        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
-        cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev);
-        per_dev[dev] = strata::sm75_default(major, minor) ? 2 : 1;   // Turing, STRATA_SM75_PERF=1
-    }
-    return per_dev[dev] == 2;
-#endif
 }
 // sm_75: the staged down kernel's tokens per block (gridDim.y = ct / tg), 0 = one block row for all of them.
 // STRATA_GR_DOWN_TG=n forces n where it divides the launch (0 = off).
 int down_tg(int ct) {
-#if defined(__HIPCC__)
     (void) ct;
     return 0;
-#else
-    static const int env = [] { const char* v = std::getenv("STRATA_GR_DOWN_TG"); return v ? std::atoi(v) : -1; }();
-    if (ct < 2) return 0;
-    if (env >= 0) return env > 0 && env <= 3 && ct % env == 0 ? env : 0;
-    // fused_gr_bench cold on an RTX 2080 Ti (down incl. a stamp): T 4 29.1 -> 27.3 us, T 6 38.5 -> 32.2 with pairs;
-    // one token per block is slower at every T (the weights are read from L2 once per group)
-    static int per_dev[64];   // 0 unknown, 1 no, 2 sm_75
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return 0;
-    if (!per_dev[dev]) {
-        int major = 0, minor = 0;
-        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
-        cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev);
-        per_dev[dev] = strata::sm75_default(major, minor) ? 2 : 1;   // Turing, STRATA_SM75_PERF=1
-    }
-    return per_dev[dev] == 2 && (ct == 4 || ct == 6) ? 2 : 0;
-#endif
 }
 // gfx906 (kHcOneDown / kHcOne): false when the read cannot run as one kernel (no sync words, more than kHcOneMaxT tokens,
 // STRATA_HC_REQ8) - then launch_multi runs the staged read
@@ -1381,17 +1303,11 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
 /// ms/window -1.4..-2.2%; adapt4 -4.4%; fused_gr_bench cold T1 51.2 -> 39.6 us, T2 62.5 -> 53.0)
 int env_variant() {
     const char* e = std::getenv("STRATA_HC_SPLIT");
-#if defined(STRATA_HIP_GFX906)
     if (e == nullptr || e[0] == '\0') return kHcOne;
-#else
-    if (e == nullptr || e[0] == '\0') return kHcStaged;
-#endif
     if (e[0] == '0') return kHcPlain;
     if (e[0] == '1') return kHcSplit;
-#if defined(STRATA_HIP_GFX906)
     if (e[0] == '3') return kHcOneDown;
     if (e[0] == '4') return kHcOne;
-#endif
     return kHcStaged;
 }
 
@@ -1467,11 +1383,7 @@ __global__ void __launch_bounds__(THREADS) gr_norm_fast_kernel(GrMulti m) {
 // idle lanes on the tail chunks.  A block's 64 rows are 2 passes of 32 groups, their weights loaded up front.
 __device__ __forceinline__ float xor8(float v) {
 #pragma unroll
-#if defined(__HIPCC__)
     for (int o = 4; o > 0; o >>= 1) v += __shfl_xor(v, o, 64);
-#else
-    for (int o = 4; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
-#endif
     return v;
 }
 // the body: up block `bx` (blockIdx.x); lo_s = T x LR floats, g_s = T x HC x UPM_COLS floats of shared memory.  ONE (the
@@ -1557,7 +1469,6 @@ __global__ void __launch_bounds__(THREADS) gr_up_fast_kernel(GrMulti m) {
 }
 #endif
 
-#if defined(STRATA_HIP_GFX906)
 // ---- gfx906: the hyper-connection read as ONE kernel, bitwise the staged read (kHcOneDown / kHcOne).
 // The staged read is three launches (norm T x 4 blocks, down 41 blocks, up 160 blocks): every boundary is a drain and
 // a launch gap, and while the 41 down blocks stream w_down 19 of the 60 CUs idle.  Here the down and up blocks of the
@@ -1679,11 +1590,7 @@ bool launch_one(const GrMulti& m, int variant, cudaStream_t st, unsigned long lo
     } else if (stamp_buf) gpu_stamp(stamp_buf, stamp_i0 + 1, (void*) st);
     return true;
 }
-#else
-bool launch_one(const GrMulti&, int, cudaStream_t, unsigned long long*, int) { return false; }
-#endif
 
-#if defined(STRATA_HIP_GFX906)
 // ---- AMD: `gr_down_multi` split along K.  The CUDA kernel is one warp per row of w_down (320 + 4 rows), 41
 // blocks: on a 60-CU gfx906 that left most of the card idle and read the 6.5 MB matrix at ~100 GB/s.  Here a block
 // is 8 wavefronts = 8 rows of one K-slice of 2048 (the slice of every token's xn staged in LDS once), 41 x 5
@@ -1757,7 +1664,6 @@ __global__ void gr_down_finish_kernel(GrMulti m) {
     }
 }
 
-#endif
 
 // ================================ S23 experiment (STRATA_HC_Q8=1): the read with the GGUF's Q8_0 projections ======
 // The pack holds the hyper-connection projections as BF16 (iq_pack.py --compat-bf16 rounds the GGUF's Q8_0 values to
@@ -2352,11 +2258,7 @@ static bool gr_fast() {
     static const int env = [] { const char* v = std::getenv("STRATA_GR_FAST"); return v ? (std::atoi(v) != 0 ? 1 : 0) : -1; }();
     if (g_gr_fast >= 0) return g_gr_fast != 0;
     if (env >= 0) return env != 0;
-#if defined(__HIPCC__)
     return true;
-#else
-    { const char* v = std::getenv("STRATA_SM70_TABLE"); return cur_dev_volta() && v != nullptr && std::atoi(v) != 0; }   // PR 1401: opt-in   // CUDA: on Volta (V100-SXM2: 50.9 -> 46.7 us a read at T 1, bitwise); elsewhere opt-in
-#endif
 }
 #else
 int g_gr_fast = -1;
@@ -2464,7 +2366,6 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
         }
         return false;   // the v3 read: no q8_1 (the caller quantizes)
     }
-#if defined(STRATA_HIP_GFX906)
     // gfx906, opt-in STRATA_GR_SPLIT=1: the latency-hidden norm/up (STRATA_GR_FAST) with the K-split down (~3% faster
     // per verify window).  Its fixed-order finish sums the K slices in another order than the single-token
     // fused_gr_read, so the multi-token read is then no longer bitwise equal to T single-token calls (gr_parity's
@@ -2488,7 +2389,6 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
         }
         return false;   // the gfx906 STRATA_GR_SPLIT read: no q8_1 (the caller quantizes), like the v3 path above
     }
-#endif
     // the default read (STRATA_GR_V3 unset): v1, or the bitwise-equal v2 / v3 this card's check accepted
     launch_multi(m, fused_gr_variant(), st, stamp_buf, stamp_i0);
     const cudaError_t e = cudaGetLastError();
@@ -2654,9 +2554,7 @@ bool fused_gr_selftest(bool ok_variant[6], std::string why[6]) {
                same(s1.R_out, s2.R_out, (size_t) T * D, "R", T, apply, w);
     };
     ok_variant[2] = ok_variant[3] = ok;
-#if defined(STRATA_HIP_GFX906)
     ok_variant[4] = ok_variant[5] = ok;
-#endif
     bool single_ok = ok;
     for (int apply = 0; apply < 2 && ok; ++apply) {
         for (int T = 1; T <= TM && ok; ++T) {
@@ -2791,7 +2689,6 @@ void hc_q8_to_bf16(const void* codes, const float* scales, uint16_t* out, long l
 // barrier; (C) the up projection read straight from VRAM, a thread pair per row, the epilogue as gr_up_kernel.
 // ANOTHER SUMMATION ORDER than the default read (not bitwise; the init check bounds the difference).  Only the verifier's hyper-connection reads use it: they run on one stream per card (both pipeline
 // verifiers share it), so two of these kernels never wait on each other; the drafter's reads keep the default kernels.
-#if defined(__HIPCC__)
 namespace {
 namespace hcp {
 // Measured on gfx1030 (bench/results/2026-10-12-hc-persist-gfx1030): the gain over the three-kernel read is (1) the down
@@ -3221,9 +3118,5 @@ bool fused_gr_read_persist(const FusedGrArgs* a, int n_tok, void* stream) {
     hcp::launch(a, n_tok, st, (cudaStream_t) stream, hcp::kTicksRun);
     return true;
 }
-#else
-void fused_gr_persist_init() {}
-bool fused_gr_read_persist(const FusedGrArgs*, int, void*) { return false; }
-#endif
 
 }  // namespace strata::kernels

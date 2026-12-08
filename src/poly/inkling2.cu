@@ -28,36 +28,27 @@
 #include <emmintrin.h>
 #endif
 
-#if defined(STRATA_HIP_GFX906)
 #include "inkling_prefill.hpp"
 #include "inkling_route_gfx906.cuh"
 #include <cfenv>
 #if defined(__x86_64__) && defined(__GLIBC__)
 #include <xmmintrin.h>
 #endif
-#endif
 
 namespace strata::poly {
 namespace {
 
 constexpr int kThreads = 128;
-#if defined(STRATA_HIP_GFX906)
 bool enabled(const char* name) {
     const char* v = std::getenv(name);
     return v && std::strcmp(v, "1") == 0;
 }
-#endif
-#ifdef STRATA_HIP_GFX906
 constexpr int kMixThreads = 576;  // 9 wave64s x float4 = 2304 floats/row; avoids 108-VGPR/thread spill
-#else
-constexpr int kMixThreads = kThreads;
-#endif
 constexpr int kRowWidth = 2304;   // Inkling2::kWidth, for the kernels that keep a whole row in registers
 constexpr int kKvWidth = 1024;    // Inkling2::kKey
 constexpr int kValueTile = 128;
 int div_up(int a, int b) { return (a + b - 1) / b; }
 
-#if defined(STRATA_HIP_GFX906)
 static_assert(sizeof(uint4) == inkling::kSwaCopyAlign && alignof(uint4) <= inkling::kSwaCopyAlign);
 struct SwaCopyPlanes {
     uint4* ring[4];
@@ -182,7 +173,6 @@ __global__ void gpu_route_sum(const float* down, const float* weight, float* fo,
         sum = sum + down[(first + k) * width + col] * weight[first + k];
     fo[at] = sum;
 }
-#endif
 
 template <bool Maximum> __device__ float wave_reduce(float x) {
     for (int d = 16; d > 0; d /= 2) {
@@ -211,13 +201,11 @@ template <bool Maximum = false> __device__ float block_reduce(float x, float* wa
 
 struct MixInputs { const float* x[5]; };
 
-#ifdef STRATA_HIP_GFX906
 __device__ __forceinline__ float wave64_sum_mix(float x) {
 #pragma unroll
     for (int d = 32; d > 0; d >>= 1) x += __shfl_down(x, d, 64);
     return x;
 }
-#endif
 
 // A depth query attends all finished blocks and the current partial block. RMS-normalized states are values too.
 // Each input's two sums take the same per-thread order and the same reduction tree as one block_reduce() each, but
@@ -225,7 +213,6 @@ __device__ __forceinline__ float wave64_sum_mix(float x) {
 // token) waits for memory once, not 36 times. The products are fused as the compiler fuses them in the per-element
 // loops (explicitly: with five inputs in registers it would not).
 __device__ __forceinline__ void mix_row(const MixInputs& in, int count, const float* query, float* out, size_t row) {
-#ifdef STRATA_HIP_GFX906
     constexpr int kMost = 5, kW = kMixThreads / 64;
     static_assert(kMixThreads * 4 == kRowWidth && kMixThreads % 64 == 0, "576 threads = 9 wave64s x float4");
     const int tid = threadIdx.x;
@@ -272,65 +259,6 @@ __device__ __forceinline__ void mix_row(const MixInputs& in, int count, const fl
         res.w = __fmaf_rn(c, xv[j].w, res.w);
     }
     reinterpret_cast<float4*>(out + row)[tid] = res;
-#else
-    constexpr int kMost = 5, kWaves = kThreads / 32, kPer = kRowWidth / kThreads;
-    static_assert(kRowWidth % kThreads == 0, "a row is whole loads of the block");
-    __shared__ float waves[2 * kMost][kWaves];
-    float x[kMost][kPer], q[kPer];
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) q[k] = query[threadIdx.x + k * kThreads];
-#pragma unroll
-    for (int j = 0; j < kMost; ++j)
-        if (j < count)
-#pragma unroll
-            for (int k = 0; k < kPer; ++k) x[j][k] = in.x[j][row + threadIdx.x + k * kThreads];
-    const int lane = threadIdx.x & 31, wave = threadIdx.x / 32;
-#pragma unroll
-    for (int j = 0; j < kMost; ++j) {
-        if (j >= count) break;
-        float ss = 0.f, dot = 0.f;
-#pragma unroll
-        for (int k = 0; k < kPer; ++k) {
-            ss = __fmaf_rn(x[j][k], x[j][k], ss);
-            dot = __fmaf_rn(x[j][k], q[k], dot);
-        }
-        ss = wave_reduce<false>(ss);
-        dot = wave_reduce<false>(dot);
-        if (lane == 0) {
-            waves[2 * j][wave] = ss;
-            waves[2 * j + 1][wave] = dot;
-        }
-    }
-    __syncthreads();
-    if (wave == 0)
-#pragma unroll
-        for (int v = 0; v < 2 * kMost; ++v) {
-            if (v >= 2 * count) break;
-            const float y = wave_reduce<false>(lane < kWaves ? waves[v][lane] : 0.f);
-            if (lane == 0) waves[v][0] = y;
-        }
-    __syncthreads();
-    float scale[kMost], w[kMost], top = -INFINITY;
-#pragma unroll
-    for (int j = 0; j < kMost; ++j)
-        if (j < count) {
-            scale[j] = rsqrtf(waves[2 * j][0] / kRowWidth + 1.e-6f);
-            w[j] = waves[2 * j + 1][0] * scale[j] * rsqrtf((float) kRowWidth);
-            top = fmaxf(top, w[j]);
-        }
-    float sum = 0.f;
-#pragma unroll
-    for (int j = 0; j < kMost; ++j)
-        if (j < count) sum += (w[j] = expf(w[j] - top));
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        float val = 0.f;
-#pragma unroll
-        for (int j = 0; j < kMost; ++j)
-            if (j < count) val = __fmaf_rn(w[j] * scale[j], x[j][k], val);
-        out[row + threadIdx.x + k * kThreads] = val / sum;
-    }
-#endif
 }
 
 __global__ void mix_kernel(MixInputs in, int count, const float* query, float* out) {
@@ -346,7 +274,6 @@ __global__ void mix3_kernel(MixInputs in, int count, Streams3 s) {
     mix_row(in, count, s.query[blockIdx.y], s.out[blockIdx.y], (size_t) blockIdx.x * kRowWidth);
 }
 
-#if defined(STRATA_HIP_GFX906)
 struct MixQ81 { half2 ds; int8_t qs[32]; };
 static_assert(sizeof(MixQ81) == 36 && alignof(MixQ81) == 4);
 struct MixNormRows {
@@ -584,14 +511,12 @@ fused_mix_rms_ffn_prefill(MixInputs in, int count, const float* query, const flo
         __fmul_rn(__fmul_rn(raw.w, scale), weight[c + 3]));
 }
 
-#endif
 
 __global__ void control_kernel(float* cur, const float* msg, const float* gain, const float* forget, int count) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < count) cur[i] = (1.f - tanhf(forget[i])) * cur[i] + tanhf(gain[i]) * msg[i];
 }
 
-#if defined(STRATA_HIP_GFX906)
 // Same expression as control_kernel, but keep the raw depth mix intact for the next stream.
 __global__ void control_from_shared(const float* depth, float* cur, const float* msg, const float* gain,
                                     const float* forget, int count) {
@@ -800,7 +725,6 @@ void launch_stageb_mix(MixInputs in, int count, const float* query, float* raw, 
     ck(cudaGetLastError(), "Stage B fused mix/RMS");
 }
 
-#endif
 
 // One thread owns one channel and keeps its raw input history across the chunk. In GGUF the static taps
 // run oldest to newest; the input-dependent taps of each KV head start with the current token.
@@ -933,7 +857,6 @@ __global__ void conv_span_kernel(float* x, float* state, const float* halo, cons
     }
 }
 
-#if defined(STRATA_HIP_GFX906)
 // Out-of-place ShortConv for prefill batches (n > kConvSpan): reads immutable raw input x and incoming
 // history `before`, writes filtered output to `y` and outgoing history to `after` (eliminates conv_halo_kernel).
 __global__ void conv_fused_prefill_kernel(const float* __restrict__ x, const float* __restrict__ before,
@@ -1000,7 +923,6 @@ __global__ void conv_add_prefill_kernel(const float* __restrict__ x, const float
         after[3 * i + 2] = c;
     }
 }
-#endif
 
 __device__ __forceinline__ void head_norm(float* x, const float* w, int width, int heads, float clip, float eps,
                                           int64_t pos, int floor, float alpha, int head, int row, float* waves) {
@@ -1176,7 +1098,6 @@ __global__ void store2_q8_kernel(const float* k, const float* v, int8_t* kc, __h
 // mix_kernel mixes the banks, and the RMS norms of the stream and the message side by side in pair.
 __device__ __forceinline__ void control_in_row(const float* bank0, const float* bank1, const float* query,
                                                const float* in, float* msg, float* pair, size_t row) {
-#ifdef STRATA_HIP_GFX906
     constexpr int kW = kMixThreads / 64;
     const int tid = threadIdx.x, lane = tid & 63, wave = tid >> 6;
     __shared__ float waves[6][kW];
@@ -1238,69 +1159,6 @@ __device__ __forceinline__ void control_in_row(const float* bank0, const float* 
     float4* out4 = reinterpret_cast<float4*>(pair + 2 * row);
     out4[tid] = make_float4(x.x * sx, x.y * sx, x.z * sx, x.w * sx);
     out4[kRowWidth / 4 + tid] = make_float4(m.x * sm, m.y * sm, m.z * sm, m.w * sm);
-#else
-    constexpr int kPer = kRowWidth / kThreads, kWaves = kThreads / 32;
-    __shared__ float waves[6][kWaves];
-    float b0[kPer], b1[kPer], x[kPer], q[kPer];
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = threadIdx.x + k * kThreads;
-        q[k] = query[i];
-        b0[k] = bank0[row + i];
-        b1[k] = bank1[row + i];
-        x[k] = in[row + i];
-    }
-    float sums[6] = {};   // the banks' squares and products with the query, the stream's squares, the message's
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        sums[0] = __fmaf_rn(b0[k], b0[k], sums[0]);
-        sums[1] = __fmaf_rn(b0[k], q[k], sums[1]);
-        sums[2] = __fmaf_rn(b1[k], b1[k], sums[2]);
-        sums[3] = __fmaf_rn(b1[k], q[k], sums[3]);
-        sums[4] += x[k] * x[k];
-    }
-    const int lane = threadIdx.x & 31, wave = threadIdx.x / 32;
-    const auto reduce = [&](int first, int count) {
-        for (int j = first; j < first + count; ++j) {
-            const float y = wave_reduce<false>(sums[j]);
-            if (lane == 0) waves[j][wave] = y;
-        }
-        __syncthreads();
-        if (wave == 0)
-            for (int j = first; j < first + count; ++j) {
-                const float y = wave_reduce<false>(lane < kWaves ? waves[j][lane] : 0.f);
-                if (lane == 0) waves[j][0] = y;
-            }
-        __syncthreads();
-        for (int j = first; j < first + count; ++j) sums[j] = waves[j][0];
-    };
-    reduce(0, 5);
-    const float s0 = rsqrtf(sums[0] / kRowWidth + 1.e-6f), s1 = rsqrtf(sums[2] / kRowWidth + 1.e-6f);
-    float w0 = sums[1] * s0 * rsqrtf((float) kRowWidth), w1 = sums[3] * s1 * rsqrtf((float) kRowWidth);
-    const float top = fmaxf(w0, w1);
-    w0 = expf(w0 - top);
-    w1 = expf(w1 - top);
-    const float sum = w0 + w1;
-    float m[kPer];
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        float val = __fmaf_rn(w0 * s0, b0[k], 0.f);
-        val = __fmaf_rn(w1 * s1, b1[k], val);
-        m[k] = val / sum;
-        msg[row + threadIdx.x + k * kThreads] = m[k];
-        sums[5] += m[k] * m[k];
-    }
-    __syncthreads();
-    reduce(5, 1);
-    const float sx = 1.0f / sqrtf(sums[4] / float(kRowWidth) + 1.e-6f), sm = 1.0f / sqrtf(sums[5] / float(kRowWidth) + 1.e-6f);
-    float* out = pair + 2 * row;
-#pragma unroll
-    for (int k = 0; k < kPer; ++k) {
-        const int i = threadIdx.x + k * kThreads;
-        out[i] = x[k] * sx;
-        out[kRowWidth + i] = m[k] * sm;
-    }
-#endif
 }
 
 __global__ void control_in_kernel(const float* bank0, const float* bank1, const float* query, const float* in,
@@ -1323,7 +1181,6 @@ __global__ void control_in3_kernel(const float* bank0, const float* bank1, Contr
     control_in_row(bank0, bank1, c.query[s], c.cur[s], c.msg[s], c.pair[s], (size_t) blockIdx.x * kRowWidth);
 }
 
-#ifdef STRATA_HIP_GFX906
 // STRATA_INKLING_MIX_CTRL_FUSE=1: fuse mix_row() + control_in_row() on loop visits (exact same 576-thread
 // float4 ownership, keeps cur in register without a second launch or global round-trip; bitwise identical).
 __device__ __forceinline__ void mix_control_in_row(const MixInputs& in, int count, const float* mquery, float* cur_out,
@@ -1448,7 +1305,6 @@ __global__ void mix_control_in3_kernel(MixInputs in, int count, Streams3 ms,
     mix_control_in_row(in, count, ms.query[s], ms.out[s], bank0, bank1, c.query[s], c.msg[s], c.pair[s],
                        (size_t) blockIdx.x * kRowWidth);
 }
-#endif
 
 // The third: the gain and the forget gate of each value from the rank, eight lanes an output, applied to the stream.
 __device__ __forceinline__ void control_out_body(const float* gain, const float* forget, const float* rank,
@@ -1496,7 +1352,7 @@ void Inkling2::load_geometry() {
     for (const char* gcn : {"gfx1030", "gfx1031", "gfx1032", "gfx1033", "gfx1034", "gfx1035", "gfx1036"})
         supported_arch = supported_arch || kernels::gfx_arch_is(p.gcnArchName, gcn);
     if (!supported_arch) throw std::runtime_error("Inkling-2-Mini requires a HIP gfx906 or RDNA2 card");
-    if (opt_.batch || !opt_.layer_split.empty() || opt_.tail_skip || opt_.skip_weight > 0.f)
+    if (opt_.batch || opt_.tail_skip || opt_.skip_weight > 0.f)
         throw std::runtime_error("Inkling-2-Mini requires one sequence and one card, without expert skipping");
     // --draft-model is the DSpark drafter, a model of its own and not a file with a block load_shape() would look
     // for.  Without it the model checks no guesses: a window of one token.
@@ -1511,10 +1367,8 @@ void Inkling2::load_geometry() {
         std::fputs("strata-poly: STRATA_INKLING_PREFETCH=1: prompt experts queued before router readback\n", stderr);
     const char* decode = std::getenv("STRATA_INKLING_DECODE");
     decode_ = decode && decode[0] == '1' && decode[1] == '\0';
-#if defined(STRATA_HIP_GFX906)
     const char* factored = std::getenv("STRATA_INKLING_DECODE_FACTORED");
     factored_decode_ = gfx906 && tp_size_ == 2 && q8() && decode_ && factored && std::strcmp(factored, "1") == 0;
-#endif
     wave_gemv_ = head_warps_ = situ_q8_ = decode_;
     // A miss in a once-visited layer (0-5, 18-23) stalls the card: the CPU's experts there are 2-3 a visit and the
     // card waited 200-340 us a visit for them, against 5-70 us in the core visits, whose card experts hide one or two.
@@ -1528,7 +1382,6 @@ void Inkling2::load_geometry() {
     if (decode_) std::fputs("strata-poly: STRATA_INKLING_DECODE=1: decode kernels for a few tokens at a time\n", stderr);
     const char* norm_q8 = std::getenv("STRATA_INKLING_NORM_Q8");
     norm_q8_ = decode_ && norm_q8 && norm_q8[0] == '1' && norm_q8[1] == '\0';
-#if defined(STRATA_HIP_GFX906)
     const char* mix_rms = std::getenv("STRATA_INKLING_MIX_RMS_FUSE");
     mix_rms_fuse_ = decode_ && gfx906 && p.warpSize == 64 && mix_rms && std::strcmp(mix_rms, "1") == 0;
     const bool stageb_ok = gfx906 && p.warpSize == 64 && !opt_.dump;
@@ -1541,7 +1394,6 @@ void Inkling2::load_geometry() {
                    stderr);
     const char* group_ballot = std::getenv("STRATA_INKLING_MOE_GROUP_BALLOT");
     moe_group_ballot_ = gfx906 && p.warpSize == 64 && group_ballot && std::strcmp(group_ballot, "1") == 0;
-#endif
     if (norm_q8_)
         std::fputs("strata-poly: STRATA_INKLING_NORM_Q8=1: a visit's stream norms and their Q8_1 in one launch\n",
                    stderr);
@@ -1742,7 +1594,6 @@ struct Inkling2::DfGpu23 {
     }
 };
 
-#if defined(STRATA_HIP_GFX906)
 struct Inkling2::HeadPair {
     int owner, helper, rows;
     cudaStream_t head_st = nullptr;
@@ -1864,9 +1715,7 @@ LogitShards Inkling2::project_target_shards(const float* h, int rows, bool windo
     }
     return out;
 }
-#endif
 
-#if defined(STRATA_HIP_GFX906)
 // At most one Stage B host job. Stage A may fill the other inbox while the
 // job is in flight. The worker never takes ownership of a caller's checkpoint.
 struct Inkling2::StageBWorker {
@@ -1926,7 +1775,6 @@ struct Inkling2::StageBWorker {
         thread.join();
     }
 };
-#endif
 
 Inkling2::Inkling2() = default;
 
@@ -1934,7 +1782,6 @@ cudaStream_t Inkling2::df_stream() const { return df_gpu23_ ? df_gpu23_->s2 : cs
 
 Inkling2::~Inkling2() {
     stop_peer_thread();
-#if defined(STRATA_HIP_GFX906)
     stage_b_worker_.reset();
     try { phase_dualtp_join_df(); } catch (...) {}  // drain s2 before freeing Stage B's taps
     if (cut_st_) {
@@ -1961,7 +1808,6 @@ Inkling2::~Inkling2() {
         head_pair_.reset();
         (void) cudaSetDevice(prev);
     }
-#endif
     if (df_gpu23_) {
         int previous = 0;
         if (cudaGetDevice(&previous) == cudaSuccess && cudaSetDevice(device_) == cudaSuccess) {
@@ -2004,7 +1850,6 @@ std::unique_ptr<Engine> Inkling2::open_tp2(const Options& o) {
     o1.draft_model.clear();
     if (o.draft && !o.draft_model.empty()) o1.window = o.window > 0 ? std::min(o.window, kDsBlock) : kDsBlock;
 
-#if defined(STRATA_HIP_GFX906)
     const char* compact = std::getenv("STRATA_INKLING_COMPACT_SWA");
     if (compact && std::strcmp(compact, "1") == 0) {
         const auto gfx906 = [](int device) {
@@ -2020,7 +1865,6 @@ std::unique_ptr<Engine> Inkling2::open_tp2(const Options& o) {
             std::fputs("strata-poly: STRATA_INKLING_COMPACT_SWA=1 requires two gfx906 owners, Q8_0 --kv-whole "
                        "and no layer dump; using stock rings\n", stderr);
     }
-#endif
     ck(cudaSetDevice(0), "tp2 setDevice 0");
     r0->load(o0);
     ck(cudaSetDevice(1), "tp2 setDevice 1");
@@ -2042,7 +1886,6 @@ std::unique_ptr<Engine> Inkling2::open_tp2(const Options& o) {
                      lo1, lo1, kDfVocab, r0->df_head_q4_ ? "Q4_0" : "int8", r0->df_head_fuse_ ? " with fused top-16" : "");
         ck(cudaSetDevice(1), "tp2 setDevice 1");
     }
-#if defined(STRATA_HIP_GFX906)
     const bool want_decode = enabled("STRATA_INKLING_GPU_ROUTE");
     const bool want_prefill_any = enabled("STRATA_INKLING_GPU_PREFILL_ANY");
     const bool want_prefill = enabled("STRATA_INKLING_GPU_PREFILL") || want_prefill_any;
@@ -2132,16 +1975,12 @@ std::unique_ptr<Engine> Inkling2::open_tp2(const Options& o) {
             }
         }
     }
-#endif
     ck(cudaSetDevice(0), "tp2 setDevice 0");
     r0->peer_ = std::move(r1);
-#if defined(STRATA_HIP_GFX906)
     r0->decode_async_keep_ = enabled("STRATA_INKLING_DECODE_ASYNC_KEEP");
     r0->canonical_suffix_enabled_ = enabled("STRATA_INKLING_FAST_RESTORE_SUFFIX") &&
                                    !r0->opt_.kv_grow && r0->tp_size_ == 2 && !r0->ds_on() && r0->q8();
-#endif
     r0->start_peer_thread();
-#if defined(STRATA_HIP_GFX906)
     r0->phase_dualtp_init(o);
     if (enabled("STRATA_INKLING_HEAD_4GPU")) {
         try {
@@ -2178,7 +2017,6 @@ std::unique_ptr<Engine> Inkling2::open_tp2(const Options& o) {
         r0->ensure_park_bufs();
         r0->peer_->ensure_park_bufs();
     }
-#endif
     return r0;
 }
 
@@ -2242,12 +2080,10 @@ void Inkling2::start_peer_thread() {
                     tp2_->broadcast_from_0(1, peer_->xn_, n * kWidth, peer_->st_);
                     peer_->lin(peer_->output_, peer_->xn_, peer_->tp2_logits_half_, n);
                     tp2_->gather_from_1(1, nullptr, peer_->tp2_logits_half_, n * peer_->tp2_vocab_n_, peer_->st_);
-#if defined(STRATA_HIP_GFX906)
                 } else if (cmd == PeerCmd::kLogitShards) {
                     tp2_->broadcast_from_0(1, peer_->xn_, n * kWidth, peer_->st_);
                     peer_->enqueue_head_pair(peer_->xn_, n, snap_idx != 0);
                     peer_->sync_head_pair();
-#endif
                 } else if (cmd == PeerCmd::kDraftHead) {
                     tp2_->broadcast_from_0(1, peer_->df_hx_, n * kWidth, peer_->st_);
                     peer_->df_head_run(peer_->df_hx_, cs(peer_->st_));
@@ -2300,12 +2136,9 @@ void Inkling2::stop_peer_thread() {
 
 void Inkling2::before_state_access() {
     if (std::exchange(peer_pending_keep_, false)) peer_wait();
-#if defined(STRATA_HIP_GFX906)
     phase_dualtp_join_df();
-#endif
 }
 
-#if defined(STRATA_HIP_GFX906)
 void Inkling2::before_state_mutation() try {
     join_mirror_seed();
 } catch (...) {
@@ -2324,7 +2157,6 @@ void Inkling2::join_mirror_seed() {
     seed_frozen_end_ = 0;
     if (error) std::rethrow_exception(error);
 }
-#endif
 
 void Inkling2::peer_dispatch(PeerCmd cmd, int n, size_t snap_idx) {
     // Ordinary model and target-head jobs do not consume Stage B's draft tail.
@@ -2353,13 +2185,11 @@ void Inkling2::peer_wait() {
 
 void Inkling2::on_loaded() {
     if (df_gpu23_) df_gpu23_scratch();
-#if defined(STRATA_HIP_GFX906)
     if (tp_size_ != 2) {
         const char* helpers = std::getenv("STRATA_INKLING_KV_HELPERS");
         if (helpers && !std::strcmp(helpers, "1"))
             std::fputs("strata-poly: STRATA_INKLING_KV_HELPERS=1 unavailable without TP2\n", stderr);
     }
-#endif
     if (tp_size_ == 2 && all_cached()) {
         for (size_t il = 0; il < layers_.size(); ++il) {
             layers_[il].exp_gate = nullptr;
@@ -2371,11 +2201,10 @@ void Inkling2::on_loaded() {
     }
 }
 
-#if defined(STRATA_HIP_GFX906)
 bool Inkling2::gpu_route_supported() const {
     using namespace inkling_route;
     const bool valid_range = (lo_ == 0 || (prefill_only_ && lo_ == kStart)) && hi_ == n_layer_;
-    if (!all_cached() || !opt_.gpu_experts || opt_.dump || opt_.cache_bias != 0.f || expert_scale_ != 8.f ||
+    if (!all_cached() || !opt_.gpu_experts || opt_.dump || expert_scale_ != 8.f ||
         n_layer_ != kPhysical || !valid_range ||
         n_embd_ != kWidth || n_ff_exp_ != 576 || n_expert_ != kExperts || n_used_ != kPicks)
         return false;
@@ -2497,9 +2326,7 @@ void Inkling2::count_gpu_route(int n) {
     }
     stats_.gpu_experts += kVisits * rr;
 }
-#endif
 
-#if defined(STRATA_HIP_GFX906)
 bool Inkling2::kv_canonical_suffix_supported() const { return canonical_suffix_enabled_; }
 
 void Inkling2::arm_canonical_suffix(uint64_t snapshot_id, int64_t valid_hi) {
@@ -2545,12 +2372,10 @@ void Inkling2::request_budget(int64_t prompt_rows, int64_t max_new) {
     inkling::kv_helpers::set_budget(*kv_helper_, prompt_rows, max_new);
     inkling::kv_helpers::set_budget(*peer_->kv_helper_, prompt_rows, max_new);
 }
-#endif
 
 void Inkling2::on_reset() {
     if (df_gpu23_) df_gpu23_->prov_valid = false;
     df_lo_ = df_hi_ = df_skip_ = 0;
-#if defined(STRATA_HIP_GFX906)
     if (kv_helper_) inkling::kv_helpers::invalidate_state(*kv_helper_, 0);
     stage_b_kv_valid_ = 0;
     if (stage_b_) {
@@ -2559,7 +2384,6 @@ void Inkling2::on_reset() {
         stage_b_->reset();
         (void) cudaSetDevice(prev);
     }
-#endif
     if (!peer_) return;
     peer_dispatch(PeerCmd::kReset);
     peer_wait();
@@ -2577,9 +2401,7 @@ __global__ void interleave_logits_kernel(const float* __restrict__ h0, const flo
 }
 
 void Inkling2::on_keep_snap(size_t snap_idx) {
-#if defined(STRATA_HIP_GFX906)
     stage_b_kv_valid_ = std::min(stage_b_kv_valid_, pos_);
-#endif
     if (!peer_) return;
     peer_dispatch(PeerCmd::kKeepSnap, 0, snap_idx);
     if (decode_async_keep_) peer_pending_keep_ = true;
@@ -2937,14 +2759,11 @@ size_t Inkling2::card_row_bytes() const {
 }
 
 void Inkling2::alloc_caches() {
-#if defined(STRATA_HIP_GFX906)
     // Engine also uses alloc_caches() to rebind cached allocations.
     ++alloc_gen_;
     invalidate_canonical_suffix();
-#endif
     const int local_visits = owned_swa();
     ring_ = std::min(opt_.max_context, kWindow + rows_ - 1);
-#if defined(STRATA_HIP_GFX906)
     if (compact_swa_asked_) {
         const int swa_win = std::min(std::max(opt_.window, swa_ring_win_), rows_);
         const auto plan = inkling::plan_swa(opt_.max_context, kWindow, rows_, swa_win,
@@ -2960,7 +2779,6 @@ void Inkling2::alloc_caches() {
         ring_ = plan.ring_rows;
         swa_stage_rows_ = plan.stage_rows;
     }
-#endif
     auto* rings = (uint8_t*) seq_alloc((size_t) local_visits * ring_ * kv_bytes(), "Inkling SWA KV");
     const size_t wide = n_key_ * (q8() ? 1 : sizeof(uint16_t));
     const size_t scale = q8() ? n_key_ / 32 * sizeof(uint16_t) : 0;
@@ -2997,7 +2815,6 @@ void Inkling2::alloc_caches() {
         }
 }
 
-#if defined(STRATA_HIP_GFX906)
 namespace {
 constexpr size_t kParkChunkBytes = size_t(16) << 20;
 
@@ -3133,15 +2950,11 @@ void Inkling2::load_rows_pinned(const uint8_t* src, int64_t from, int64_t count,
     }
     ck(cudaStreamSynchronize(cs(st_)), "load_rows_pinned drain");
 }
-#endif
 
 void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
-#if defined(STRATA_HIP_GFX906)
     if (gpu_route_failed_) throw std::runtime_error("cannot save rows from a failed Inkling GPU route");
-#endif
     if (first < 0 || n < 0 || first + n > opt_.max_context) throw std::logic_error("save_rows: outside context");
     if (!n) return;
-#if defined(STRATA_HIP_GFX906)
     if (fast_park_enabled() && peer_ && tp_size_ == 2 && !ds_on()) {
         ensure_park_bufs();
         peer_->ensure_park_bufs();
@@ -3173,7 +2986,6 @@ void Inkling2::save_card_rows(int64_t first, int64_t n, uint8_t* dst) {
         if (err1) std::rethrow_exception(err1);
         return;
     }
-#endif
     ck(cudaStreamSynchronize(cs(st_)), "save Inkling rows");
     for (int i = 0; i < kVisits; ++i) if (!local(i)) {
         for (const auto& p : caches_[i].planes) if (p.stride) {
@@ -3200,7 +3012,6 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
     if (from < 0 || first < from || n < 0 || first + n > from + count || first + n > opt_.max_context)
         throw std::logic_error("load_rows: outside saved rows");
     if (!n) return;
-#if defined(STRATA_HIP_GFX906)
     if (canonical_suffix_enabled_)
         canonical_suffix_.dirty_hi = std::max(canonical_suffix_.dirty_hi, first + n);
     if (kv_helper_) inkling::kv_helpers::invalidate_state(*kv_helper_, first);
@@ -3225,7 +3036,6 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
         if (err1) std::rethrow_exception(err1);
         return;
     }
-#endif
     cover(first + n);
     ck(cudaStreamSynchronize(cs(st_)), "load Inkling rows");
     for (int i = 0; i < kVisits; ++i) if (!local(i)) {
@@ -3248,9 +3058,7 @@ void Inkling2::load_card_rows(const uint8_t* src, int64_t from, int64_t count, i
         cudaSetDevice(prev);
     }
 } catch (...) {
-#if defined(STRATA_HIP_GFX906)
     invalidate_canonical_suffix();
-#endif
     throw;
 }
 
@@ -3298,7 +3106,6 @@ void Inkling2::ds_ring(int l, int64_t pos, const uint8_t* src, uint8_t* dst) {
 }
 
 void Inkling2::save_card_state(uint8_t* dst) {
-#if defined(STRATA_HIP_GFX906)
     if (gpu_route_failed_) throw std::runtime_error("cannot save state from a failed Inkling GPU route");
     if (fast_ckpt_enabled() && peer_ && tp_size_ == 2 && !ds_on() && q8() && !next_ && ring_ > 0 &&
         peer_->ring_ == ring_ && pos_ >= 0 && pos_ <= opt_.max_context) {
@@ -3342,7 +3149,6 @@ void Inkling2::save_card_state(uint8_t* dst) {
             return;
         }
     }
-#endif
     static const bool pack = [] {
         const char* p = std::getenv("STRATA_INKLING_STATE_PACK");
         return p && p[0] == '1' && p[1] == '\0';
@@ -3454,7 +3260,6 @@ void Inkling2::save_layer(int il, int64_t pos, uint8_t* dst) {
 }
 
 bool Inkling2::load_card_state_fast(const uint8_t* src, int64_t pos) {
-#if defined(STRATA_HIP_GFX906)
     if (!fast_ckpt_enabled() || !peer_ || tp_size_ != 2 || ds_on() || !q8() || next_ || ring_ <= 0 ||
         peer_->ring_ != ring_)
         return false;
@@ -3508,21 +3313,14 @@ bool Inkling2::load_card_state_fast(const uint8_t* src, int64_t pos) {
     peer_->ahead_pos_ = -1;
     (void) cudaSetDevice(device_);
     return true;
-#else
-    (void) src;
-    (void) pos;
-    return false;
-#endif
 }
 
 void Inkling2::load_extra(const uint8_t* src, int64_t pos) {
-#if defined(STRATA_HIP_GFX906)
     // Conversation switches and resets already invalidated via load_card_rows() / on_reset().
     // Same-conversation rollbacks (pos <= pos_) preserve canonical full KV rows [0, pos).
     const int64_t keep_valid = (pos <= pos_) ? pos : 0;
     if (kv_helper_) inkling::kv_helpers::invalidate_state(*kv_helper_, keep_valid);
     stage_b_kv_valid_ = std::min(stage_b_kv_valid_, keep_valid);
-#endif
     const size_t one = (size_t) std::min(opt_.max_context, kWindow - 1) * kv_bytes();
     for (int i = 0; i < kVisits; ++i) if (local(i)) {
         ring_state(i, pos, src, nullptr);
@@ -3561,7 +3359,6 @@ void Inkling2::assign_scratch() {
     attend_tiles_ = std::max(div_up(opt_.max_context, kValueTile),
                              std::min(target_tiles, rows_ * div_up(opt_.max_context, kValueTile)));
     score_floats_ = inkling::plain_score_floats(attend_tiles_);
-#if defined(STRATA_HIP_GFX906)
     if (!prefill_only_ && tp_size_ == 2 && factored_decode_) {
         const auto on = [](const char* name) { const char* s = std::getenv(name); return s && !std::strcmp(s, "1"); };
         if (on("STRATA_INKLING_KV_HELPERS") && on("STRATA_INKLING_KV_HELPERS_W8")) {
@@ -3571,7 +3368,6 @@ void Inkling2::assign_scratch() {
             score_floats_ = std::max(score_floats_, 8 * (size_t) n_heads_ * end);
         }
     }
-#endif
     scores_ = fbuf(score_floats_);
     partial_ = fbuf(inkling::plain_partial_floats(attend_tiles_));
     if (decode_) {
@@ -3604,7 +3400,6 @@ void Inkling2::assign_scratch() {
         tp2_logits_half_ = fbuf(max_r * (size_t) tp2_vocab_n_);
         if (tp_rank_ == 0) tp2_logits_peer_ = fbuf(max_r * (size_t) (n_vocab_ - tp2_vocab_n_));
     }
-#if defined(STRATA_HIP_GFX906)
     if (prefill_fuse_ && rec_n_ > 0) state_next_ = fbuf(rec_n_);
     if (prefill_only_) {
         for (int i = 0; i < (dualtp_2inbox_ ? 2 : 1); ++i) {
@@ -3628,7 +3423,6 @@ void Inkling2::assign_scratch() {
             sb_hn_ = fbuf(width);
         }
     }
-#endif
     if (!draft_) return;
     ds_taps_ = fbuf(3 * width);
     if (df2_) {
@@ -3690,7 +3484,6 @@ void Inkling2::store(const float* x, Cache& c, int side, int n) {
     }
 }
 
-#if defined(STRATA_HIP_GFX906)
 void Inkling2::copy_swa(const Cache& live, const Cache& stage, int ring_head, int stage_head, int n, bool gather) {
     if (!n) return;
     SwaCopyPlanes p{};
@@ -3704,7 +3497,6 @@ void Inkling2::copy_swa(const Cache& live, const Cache& stage, int ring_head, in
     else swa_copy_kernel<false><<<grid, kThreads, 0, cs(st_)>>>(p, ring_, ring_head, stage_head, n);
     ck(cudaGetLastError(), gather ? "gather Inkling SWA history" : "commit Inkling SWA rows");
 }
-#endif
 
 void Inkling2::attention(const Block& b, int n, const float* k_in, const float* v_in) {
     const float* kp = k_in ? k_in : k_;
@@ -3714,7 +3506,6 @@ void Inkling2::attention(const Block& b, int n, const float* k_in, const float* 
     int64_t pos = pos_;
     int ring = swa ? ring_ : 0;
     Cache* selected = &live;
-#if defined(STRATA_HIP_GFX906)
     Cache stage;
     inkling::SwaStageLayout layout;
     if (swa && swa_stage_rows_ && pos_ + n > ring_) {
@@ -3740,7 +3531,6 @@ void Inkling2::attention(const Block& b, int n, const float* k_in, const float* 
             copy_swa(live, stage, (int) (layout.first % ring_), layout.head, layout.history, true);
         }
     }
-#endif
     Cache& c = *selected;
     if (fused(n) && q8()) {
         const int blocks = 2 * (n_key_ / 32) * n;
@@ -3750,12 +3540,10 @@ void Inkling2::attention(const Block& b, int n, const float* k_in, const float* 
                 (__half*) c.planes[3].data, pos, ring, n, n_key_);
         kv_stored_ = false;
     }
-#if defined(STRATA_HIP_GFX906)
     else if (selected != &live) {
         store_q8(kp, (int8_t*) c.planes[0].data, (uint16_t*) c.planes[1].data, n_key_, pos, n, st_);
         store_q8(vp, (int8_t*) c.planes[2].data, (uint16_t*) c.planes[3].data, n_key_, pos, n, st_);
     }
-#endif
     else {
         store(kp, c, 0, n);
         store(vp, c, 1, n);
@@ -3775,10 +3563,8 @@ void Inkling2::attention(const Block& b, int n, const float* k_in, const float* 
     a.kv_heads = n_kv_;
     a.out = att_;
     const auto attend_local = [&] {
-#if defined(STRATA_HIP_GFX906)
         if (n >= 2047 && !swa && kv_helper_ && !phase_dualtp_active_ &&
             inkling::kv_helpers::try_flash_rows(*kv_helper_, a)) return;
-#endif
         // Prompt batches only: a token's answer and short calls keep the usual kernels and their sums.
         if (flash_ && n >= kStageRows) inkling::attend_flash(a, cs(st_));
         else if (decode_ && n < kStageRows) {
@@ -3786,7 +3572,6 @@ void Inkling2::attention(const Block& b, int n, const float* k_in, const float* 
                                    factored_decode_ ? inkling::plain_score_floats(attend_tiles_) : 0);
         } else inkling::attend_plain(a, scores_, partial_, attend_tiles_, cs(st_));
     };
-#if defined(STRATA_HIP_GFX906)
     if (kv_helper_ && !swa && !phase_dualtp_active_) {
         using namespace inkling::kv_helpers;
         static_assert(kVisits / kBlock == kFullVisits && kKv / 2 == kOwnerKvHeads && kWindow == kTableRows &&
@@ -3806,14 +3591,11 @@ void Inkling2::attention(const Block& b, int n, const float* k_in, const float* 
             return;
         }
     }
-#endif
     attend_local();
-#if defined(STRATA_HIP_GFX906)
     if (selected != &live) {
         const int count = std::min(n, ring_), skip = n - count;
         copy_swa(live, stage, (int) ((pos_ + skip) % ring_), layout.append() + skip, count, false);
     }
-#endif
 }
 
 void Inkling2::depth_mix(const float* query, float* dst, int first, int n, [[maybe_unused]] float* pair_half) {
@@ -3822,16 +3604,13 @@ void Inkling2::depth_mix(const float* query, float* dst, int first, int n, [[may
     MixInputs m{};
     for (int i = 0; i < depth_n_; ++i) m.x[i] = depth_[i] + at;
     m.x[depth_n_] = r_ + at;
-#if defined(STRATA_HIP_GFX906)
     if (pair_half) {
         launch_stageb_mix(m, depth_n_ + 1, query, dst, pair_half, n, cs(st_));
         return;
     }
-#endif
     mix_kernel<<<n, kMixThreads, 0, cs(st_)>>>(m, depth_n_ + 1, query, dst);
 }
 
-#if defined(STRATA_HIP_GFX906)
 template<bool Ffn>
 void Inkling2::depth_mix_norm(const float* query, const float* weight, float* y, void* q, int n) {
     MixInputs m{};
@@ -3840,7 +3619,6 @@ void Inkling2::depth_mix_norm(const float* query, const float* weight, float* y,
     const MixNormRows rows{{query}, {weight}, {y}, {q}};
     fused_mix_norm<Ffn><<<n, kMixThreads, 0, cs(st_)>>>(m, depth_n_ + 1, rows, rms_eps_);
 }
-#endif
 
 void Inkling2::control(const Block& b, int il, int stream, float* in, int n, const float* shared_depth) {
     const size_t row = 2 * (size_t) (il - kStart) + (stream >= 2 ? 1 : 0);
@@ -3848,12 +3626,10 @@ void Inkling2::control(const Block& b, int il, int stream, float* in, int n, con
                              ? fp(b.msg_query) + (size_t) stream * kWidth
                              : fp(stream == 0 || stream == 3 ? loop_query_ : loop_kv_query_) + row * kWidth;
     if (fused(n)) control_in_kernel<<<n, kMixThreads, 0, cs(st_)>>>(bank0_, bank1_, query, in, msg_, pair_);
-#if defined(STRATA_HIP_GFX906)
     else if (stageb_mix(n)) {
         // The caller has already materialized raw depth and pair_'s first half.
         launch_stageb_mix(MixInputs{{bank0_, bank1_}}, 2, query, msg_, pair_ + kWidth, n, cs(st_));
     }
-#endif
     else {
         mix_kernel<<<n, kMixThreads, 0, cs(st_)>>>(MixInputs{{bank0_, bank1_}}, 2, query, msg_);
         if (!shared_depth) rms_norm(in, nullptr, pair_, kWidth, n, 1.e-6f, st_, 2 * kWidth);
@@ -3868,7 +3644,6 @@ void Inkling2::control(const Block& b, int il, int stream, float* in, int n, con
         return;
     }
     lin(c.down, pair_, rank_, n);
-#if defined(STRATA_HIP_GFX906)
     const auto projection = [](const Dev& w) {
         return w.p && w.type == kTypeF32 && w.scale == 1.f && w.n_in == kRank && w.n_out == kWidth;
     };
@@ -3879,16 +3654,13 @@ void Inkling2::control(const Block& b, int il, int stream, float* in, int n, con
         ck(cudaGetLastError(), "Stage B fused control output");
         return;
     }
-#endif
     lin(c.gain, rank_, gain_, n);
     lin(c.forget, rank_, forget_, n);
-#if defined(STRATA_HIP_GFX906)
     if (shared_depth) {
         control_from_shared<<<div_up(n * kWidth, kThreads), kThreads, 0, cs(st_)>>>(
             shared_depth, in, msg_, gain_, forget_, n * kWidth);
         return;
     }
-#endif
     control_kernel<<<div_up(n * kWidth, kThreads), kThreads, 0, cs(st_)>>>(in, msg_, gain_, forget_, n * kWidth);
 }
 
@@ -3913,7 +3685,6 @@ bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const D
         ms.query[i] = fp(b.aquery) + (swa ? 0 : i * kWidth);
         ms.out[i] = s3cur_ + i * w;
     }
-#if defined(STRATA_HIP_GFX906)
     if (!loop && mix_rms_fuse_ && norm_q8_ && n <= 8) {
         MixNormRows rs{};
         const size_t wq = (size_t) n * kernels::native_q8_1_bytes(kWidth);
@@ -3927,7 +3698,6 @@ bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const D
         fused_mix_norm<false><<<dim3(n, 3), kMixThreads, 0, cs(st_)>>>(m, depth_n_ + 1, rs, rms_eps_);
         return true;
     }
-#endif
     if (loop) {
         Control3 c{};
         F32Segments down;
@@ -3945,11 +3715,9 @@ bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const D
             down.x[i] = c.pair[i];
             down.y[i] = s3rank_ + (size_t) i * n * kRank;
         }
-#if defined(STRATA_HIP_GFX906)
         if (mix_ctrl_fuse_) {
             mix_control_in3_kernel<<<dim3(n, 3), kMixThreads, 0, cs(st_)>>>(m, depth_n_ + 1, ms, bank0_, bank1_, c);
         } else
-#endif
         {
             mix3_kernel<<<dim3(n, 3), kMixThreads, 0, cs(st_)>>>(m, depth_n_ + 1, ms);
             control_in3_kernel<<<dim3(n, 3), kMixThreads, 0, cs(st_)>>>(bank0_, bank1_, c);
@@ -3981,23 +3749,17 @@ bool Inkling2::heads(const Block& b, int il, bool swa, bool loop, int n, const D
 }
 
 void Inkling2::run_visits(int n) try {
-#if defined(STRATA_HIP_GFX906)
     // Record provisional rows before either rank can enqueue writes (even if keep() rejects them).
     if (canonical_suffix_enabled_)
         canonical_suffix_.dirty_hi = std::max(canonical_suffix_.dirty_hi, pos_ + n);
     if (pos_ < seed_frozen_end_) join_mirror_seed();
-#endif
     // Includes a keep() that needs to replay a prefix: its taps supersede the provisional window.
     if (df_gpu23_) df_gpu23_->prov_valid = false;
-#if defined(STRATA_HIP_GFX906)
     if (gpu_route_failed_) throw std::runtime_error("Inkling GPU route failed; reopen the TP2 engine");
     if (gpu_route_dev_ && (!all_cached() || !peer_->all_cached()))
         throw std::runtime_error("Inkling GPU route lost TP2 residency; reopen the engine");
     const bool gpu_route = gpu_route_dev_ && n >= 1 && n <= gpu_route_rows_ && n <= rows_ &&
                            n <= peer_->rows_ && !block_pass_ && gpu_route_host_fp();
-#else
-    constexpr bool gpu_route = false;
-#endif
     // Engine::input already put the projected patches in r_. Only token embeddings take the learned norm.
     const auto norm_text = [&](int first, int count) {
         const size_t at = (size_t) first * kWidth;
@@ -4015,11 +3777,7 @@ void Inkling2::run_visits(int n) try {
         if (first < n) norm_text(first, n - first);
     }
     // half a warp an NVFP4 expert row for this call's few tokens only (iq_set_slot_lanes() is the process's)
-#if defined(STRATA_HIP_GFX906)
     const bool own_lanes = !phase_dualtp_active_ && !prefill_only_;
-#else
-    const bool own_lanes = true;
-#endif
     if (own_lanes) kernels::iq_set_slot_lanes(fused(n));
     struct Lanes {
         bool enabled;
@@ -4030,7 +3788,6 @@ void Inkling2::run_visits(int n) try {
         try {
             if (!first_visit_) tp2_->broadcast_from_0(0, r_, n * kWidth, st_);
             run_visits_local(n, gpu_route);
-#if defined(STRATA_HIP_GFX906)
             if (gpu_route) {
                 peer_wait();
                 if (gpu_route_host_[0] || peer_->gpu_route_host_[0])
@@ -4038,25 +3795,20 @@ void Inkling2::run_visits(int n) try {
                 count_gpu_route(n);
                 peer_->count_gpu_route(n);
             }
-#endif
         } catch (const std::exception& e) {
-#if defined(STRATA_HIP_GFX906)
             if (gpu_route) {
                 gpu_route_failed_ = true;
                 win_ = 0;  // no previous verifier result can be kept after provisional state was overwritten
             }
-#endif
             std::fprintf(stderr, "strata-poly: TP2 rank0 exception: %s\n", e.what());
             tp2_->abort_barrier();
             peer_wait();
             throw;
         } catch (...) {
-#if defined(STRATA_HIP_GFX906)
             if (gpu_route) {
                 gpu_route_failed_ = true;
                 win_ = 0;
             }
-#endif
             tp2_->abort_barrier();
             peer_wait();
             throw;
@@ -4066,14 +3818,11 @@ void Inkling2::run_visits(int n) try {
         run_visits_local(n);
     }
 } catch (...) {
-#if defined(STRATA_HIP_GFX906)
     invalidate_canonical_suffix();
-#endif
     throw;
 }
 
 void Inkling2::run_visits_local(int n, [[maybe_unused]] bool gpu_route) {
-#if defined(STRATA_HIP_GFX906)
     if (gpu_route) {
         // Reuse the engine's slot table with its ordinary upload-on-change guard, never a second frozen map.
         if (!refresh_card_slots()) throw std::logic_error("Inkling GPU route resident slot table unavailable");
@@ -4089,29 +3838,23 @@ void Inkling2::run_visits_local(int n, [[maybe_unused]] bool gpu_route) {
     if (gpu_prefill_any_check)
         ck(cudaMemsetAsync(&inkling_prefill_->any_invalid, 0, sizeof(int32_t), cs(st_)),
            "Inkling prefill clear any_invalid");
-#endif
     fo_clean_ = false;   // fo_ is what the last call left
     if (!first_visit_) depth_n_ = 0;
-#if defined(STRATA_HIP_GFX906)
     const size_t cut_bytes = (size_t) n * kWidth * sizeof(float);
     const auto push_cut_async = [&](const float* src, float* dst) {
         ck(cudaEventRecord(cut_ev_, cs(st_)), "PhaseDualTP cut ready");
         ck(cudaStreamWaitEvent(cut_st_, cut_ev_, 0), "PhaseDualTP cut wait");
         ck(cudaMemcpyPeerAsync(dst, cut_dst_->device_, src, device_, cut_bytes, cut_st_), "PhaseDualTP stagger P2P");
     };
-#endif
     for (visit_ = first_visit_; visit_ < run_last_visit_; ++visit_) {
         if (visit_ == kStart) {
             axpy(r_, 1.f, prelude_, n * kWidth, false, st_);
-#if defined(STRATA_HIP_GFX906)
             if (cut_dst_) push_cut_async(prelude_, cut_dst_->cut_inbox_[cut_slot_].prelude);
-#endif
         }
         if (visit_ == kStart + kCore || visit_ == kStart + 2 * kCore) {
             // The old partial and the one just before it are the previous pass's two core blocks.
             axpy(depth_[2], 1.f, bank0_, n * kWidth, false, st_);
             axpy(r_, 1.f, bank1_, n * kWidth, false, st_);
-#if defined(STRATA_HIP_GFX906)
             if (cut_dst_ && visit_ == kStart + kCore) {
                 ck(cudaEventRecord(cut_ev_, cs(st_)), "PhaseDualTP banks ready");
                 ck(cudaStreamWaitEvent(cut_st_, cut_ev_, 0), "PhaseDualTP banks wait");
@@ -4120,7 +3863,6 @@ void Inkling2::run_visits_local(int n, [[maybe_unused]] bool gpu_route) {
                 ck(cudaMemcpyPeerAsync(cut_dst_->cut_inbox_[cut_slot_].bank1, cut_dst_->device_, bank1_, device_, cut_bytes, cut_st_),
                    "PhaseDualTP stagger bank1");
             }
-#endif
             // Stage B enters at visit 24 with depth_n_ == 2, so it cannot have changed depth_[1].
             axpy(prefill_only_ ? depth_[1] : prelude_, 1.f, r_, n * kWidth, false, st_);
             depth_n_ = 1;
@@ -4131,13 +3873,10 @@ void Inkling2::run_visits_local(int n, [[maybe_unused]] bool gpu_route) {
                     ck(cudaMemcpyAsync(ds_taps_ + (size_t) j * rows_ * kWidth, r_, (size_t) n * kWidth * sizeof(float),
                                        cudaMemcpyDeviceToDevice, cs(st_)),
                        "DSpark taps");
-#if defined(STRATA_HIP_GFX906)
         if (sb_capture_df2_ && sb_tap2_ && visit_ == kTap[2])
             ck(cudaMemcpyAsync(sb_tap2_, r_, (size_t) n * kWidth * sizeof(float), cudaMemcpyDeviceToDevice, cs(st_)),
                "PhaseDualTP Stage B tap41");
-#endif
         const int il = physical(visit_);
-#if defined(STRATA_HIP_GFX906)
         if (gpu_route) {
             Layer& L = layers_[il];
             layer_head_impl(L, il, n, true);
@@ -4145,13 +3884,9 @@ void Inkling2::run_visits_local(int n, [[maybe_unused]] bool gpu_route) {
             gpu_route_moe(L, il, n);
             layer_tail(L, il, n);
         } else
-#endif
             layer(il, n);
-#if defined(STRATA_HIP_GFX906)
         if (cut_dst_ && visit_ == 0) push_cut_async(depth_[0], cut_dst_->cut_inbox_[cut_slot_].depth0);
-#endif
     }
-#if defined(STRATA_HIP_GFX906)
     if (prefill_fuse_ && state_next_ && n > kConvSpan) {
         const size_t n_vis = (size_t) (run_last_visit_ - first_visit_);
         const size_t off = conv_at(first_visit_);
@@ -4173,7 +3908,6 @@ void Inkling2::run_visits_local(int n, [[maybe_unused]] bool gpu_route) {
            "Inkling GPU route report");
         ck(cudaStreamSynchronize(cs(st_)), "Inkling GPU route ready");
     }
-#endif
 }
 
 void Inkling2::layer_head(Layer& L, int il, int n) { layer_head_impl(L, il, n, false); }
@@ -4194,7 +3928,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
     bool q8in = three;   // the stream inputs are Q8_1 already (heads(), or the loop below when it fuses)
     const float* mqx_src = nullptr;
     int mqx_bucket = -1;
-#if defined(STRATA_HIP_GFX906)
     const bool can_pfuse = prefill_fuse_ && mmq_ && n >= kStageRows && !half_sum_guard_;
     const auto mmq_bucket = [](uint32_t type) -> int {
         switch (type) {
@@ -4207,7 +3940,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
             default: return 2 + (int) type;
         }
     };
-#endif
     if (three) {
         const size_t w = (size_t) n * kWidth, wq = (size_t) n * kernels::native_q8_1_bytes(kWidth);
         xq = s3in_;
@@ -4220,7 +3952,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
         vq = (const uint8_t*) s3q8_ + 2 * wq;
     } else {
         const float* shared_depth = nullptr;
-#if defined(STRATA_HIP_GFX906)
         if (prefill_depth_share_ && swa && loop && !windowed_ && n >= kStageRows) {
             // Only SWA shares a depth query. Keep its raw mix in input_[2] until V's control reads it,
             // then V's final norm overwrites it on the same stream. Each bank norm writes only pair_'s second half.
@@ -4228,9 +3959,7 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
             if (!stageb_mix(n)) rms_norm(input_[2], nullptr, pair_, kWidth, n, 1.e-6f, st_, 2 * kWidth);
             shared_depth = input_[2];
         }
-#endif
         for (int i = 0; i < streams; ++i) {
-#if defined(STRATA_HIP_GFX906)
             if (mix_rms_fuse_ && norm_q8_ && n <= 8 && (streams == 1 || n == 1) && il != 0 && !loop &&
                 depth_n_ + 1 <= 5) {
                 void* q = i == 0 ? xq_ : i == 1 ? kq8_ : vq8_;
@@ -4264,13 +3993,10 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
                 }
                 continue;
             }
-#endif
             if (il == 0) axpy(r_, 1.f, cur_, n * kWidth, false, st_);
             else if (!shared_depth) {
                 float* pair_half = nullptr;
-#if defined(STRATA_HIP_GFX906)
                 if (loop && stageb_mix(n)) pair_half = pair_;
-#endif
                 depth_mix(fp(b.aquery) + (swa ? 0 : i * kWidth), cur_, 0, n, pair_half);
             }
             if (loop) control(b, il, i, cur_, n, shared_depth);
@@ -4294,7 +4020,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
     const void* shared = three ? s3q8_ : mmv ? xq_ : nullptr;
     if (fused(n) && n == 1) project(b, xq, xk, xv, streams == 1, shared, kq, vq);
     else if (q8_cols_ && fused(n) && n <= 8) project_cols(b, xq, xk, xv, streams == 1, shared, kq, vq, n);
-#if defined(STRATA_HIP_GFX906)
     else if (can_pfuse) {
         struct PPart {
             const Dev* w;
@@ -4335,7 +4060,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
             }
         }
     }
-#endif
     else {
         lin(b.q, xq, q_, n, shared);
         lin(b.k, xk, k_, n, streams == 1 ? shared : kq);
@@ -4348,11 +4072,7 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
     float* hist = state_ + conv_at(visit_);
     float* k_cur = k_;
     float* v_cur = v_;
-#if defined(STRATA_HIP_GFX906)
     const bool oop_conv = prefill_fuse_ && state_next_ && n > kConvSpan;
-#else
-    constexpr bool oop_conv = false;
-#endif
     const auto kv_conv = [&](float* x, float* state, const Dev& w, const Dev& dyn, const float* input) {
         if (!swa) lin(dyn, input, taps_, n);
         conv(x, state, fp(w), swa ? nullptr : taps_, n_key_, n);
@@ -4395,7 +4115,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
             conv2_kernel<<<div_up(2 * n_key_, kThreads), kThreads, 0, cs(st_)>>>(ck, cv, n_key_, n, rec_n_);
             head_norms_kernel<<<dim3(2 * n_heads_ + 2 * n_kv_, n), kThreads, 0, cs(st_)>>>(h, rms_eps_, pos_, alpha_);
         }
-#if defined(STRATA_HIP_GFX906)
     } else if (oop_conv) {
         k_cur = att_;
         v_cur = att_ + (size_t) n * n_key_;
@@ -4407,7 +4126,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
         if (!swa) lin(b.vproj, xv, taps_, n);
         conv_fused_prefill_kernel<<<gkv, kThreads, 0, cs(st_)>>>(
             v_, hist + 3 * n_key_, fp(b.vconv), swa ? nullptr : taps_, v_cur, hist_next + 3 * n_key_, n_key_, n);
-#endif
     } else {
         kv_conv(k_, hist, b.kconv, b.kproj, xk);
         kv_conv(v_, hist + 3 * n_key_, b.vconv, b.vproj, xv);
@@ -4425,7 +4143,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
     dbg("Qcur", visit_, q_, n_query_);
     dbg("Kcur", visit_, k_cur, n_key_);
     attention(b, n, k_cur, v_cur);
-#if defined(STRATA_HIP_GFX906)
     bool o_done = false;
     if (q4_0_dense_cols_ && fused(n) && n >= 2 && n <= 8 && attq_ && b.o.type == GGML_TYPE_Q4_0 && b.o.scale == 1.f) {
         kernels::MmvqSegments os;
@@ -4437,21 +4154,18 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
         o_done = kernels::native_inkling_q4_0_segments_cols(os, b.o.n_in, n, st_);
     }
     if (!o_done)
-#endif
     lin(b.o, att_, ao_, n, fused(n) ? attq_ : nullptr);   // attend_decode() quantized it
     if (tp2_) tp2_->all_reduce(tp_rank_, ao_, n * kWidth, st_);
     if (fused(n))
         conv_add_kernel<<<div_up(kWidth, kThreads), kThreads, 0, cs(st_)>>>(
             ao_, nullptr, hist + 6 * n_key_, fp(b.aconv), r_, il % kBlock == 0 ? depth_[depth_n_++] : nullptr, kWidth,
             n, false, TailSum{}, snap_of(hist + 6 * n_key_), rec_n_);
-#if defined(STRATA_HIP_GFX906)
     else if (oop_conv) {
         const dim3 gw(div_up(kWidth, kThreads), div_up(n, kConvSpan));
         conv_add_prefill_kernel<<<gw, kThreads, 0, cs(st_)>>>(
             ao_, hist + 6 * n_key_, fp(b.aconv), r_, il % kBlock == 0 ? depth_[depth_n_++] : nullptr,
             state_next_ + conv_at(visit_) + 6 * n_key_, kWidth, n);
     }
-#endif
     else conv(ao_, hist + 6 * n_key_, fp(b.aconv), nullptr, kWidth, n);
     if (fused(n) || oop_conv) {   // conv_add_kernel / conv_add_prefill_kernel did the rest
     } else if (il % kBlock == 0) {
@@ -4461,7 +4175,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
 
     bool ffn_normed = false;
     if (loop) {
-#if defined(STRATA_HIP_GFX906)
         const Control& fc = b.control[3];
         if (mix_ctrl_fuse_ && fused(n) && depth_n_ + 1 <= 5 && fc.gain.type == kTypeF32 && fc.forget.type == kTypeF32 &&
             fc.gain.scale == 1.f && fc.forget.scale == 1.f) {
@@ -4477,16 +4190,12 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
             control_out_kernel<<<dim3(kWidth / 32, n), 256, 0, cs(st_)>>>(fp(fc.gain), fp(fc.forget), rank_, msg_, cur_,
                                                                           kRank);
         } else
-#endif
         {
             float* pair_half = nullptr;
-#if defined(STRATA_HIP_GFX906)
             if (stageb_mix(n)) pair_half = pair_;
-#endif
             depth_mix(fp(b.fquery), cur_, 0, n, pair_half);
             control(b, il, 3, cur_, n);
         }
-#if defined(STRATA_HIP_GFX906)
     } else if (mix_rms_fuse_ && n <= 8 && depth_n_ + 1 <= 5) {
         depth_mix_norm<true>(fp(b.fquery), fp(L.ffn_norm), xn_, xq_, n);
         ffn_normed = true;
@@ -4497,7 +4206,6 @@ void Inkling2::layer_head_impl(Layer& L, int il, int n, bool gpu_route) {
         fused_mix_rms_ffn_prefill<<<n, kMixThreads, 0, cs(st_)>>>(
             fm, depth_n_ + 1, fp(b.fquery), fp(L.ffn_norm), reinterpret_cast<float4*>(xn_), rms_eps_);
         ffn_normed = true;
-#endif
     } else {
         depth_mix(fp(b.fquery), cur_, 0, n);
     }
@@ -4549,7 +4257,6 @@ void Inkling2::project_cols(const Block& b, const float* xq, const float* xk, co
     }
     if (group.count && !kernels::native_q8_0_segments_cols_grouped(group, kWidth, n, st_))
         throw std::runtime_error("STRATA_INKLING_Q8_COLS: unsupported projection group");
-#if defined(STRATA_HIP_GFX906)
     bool q4_done[5] = {};
     if (q4_0_dense_cols_ && n >= 2 && n <= 8 && q8) {
         kernels::MmvqSegments q4g;
@@ -4568,11 +4275,8 @@ void Inkling2::project_cols(const Block& b, const float* xq, const float* xk, co
             for (int k = 0; k < q4g.count; ++k) q4_done[q4_idx[k]] = true;
         }
     }
-#endif
     for (int i = 0; i < 5; ++i) {
-#if defined(STRATA_HIP_GFX906)
         if (q4_done[i]) continue;
-#endif
         const Part& p = parts[i];
         const Dev& w = *p.w;
         if (w.type == GGML_TYPE_Q8_0 && w.n_in == kWidth && w.scale == 1.f) {
@@ -4605,7 +4309,6 @@ void Inkling2::project(const Block& b, const float* xq, const float* xk, const f
                   {&b.k, xk, shared_kv ? q8 : k8, k_, false},
                   {&b.v, xv, shared_kv ? q8 : v8, v_, false}};
     const auto fits = [](const Dev& w) { return w.n_in == kWidth && w.scale == 1.f; };
-#if defined(STRATA_HIP_GFX906)
     static const bool group_q4 = [] {
         const char* e = std::getenv("STRATA_INKLING_Q4_0_DENSE");
         return e && e[0] == '1' && e[1] == '\0';
@@ -4635,7 +4338,6 @@ void Inkling2::project(const Block& b, const float* xq, const float* xk, const f
                 for (int i = first; i < 3; ++i) parts[i].done = true;
         }
     }
-#endif
     for (int i = 0; i < 5; ++i) {
         if (parts[i].done || !fits(*parts[i].w)) continue;
         kernels::MmvqSegments s;
@@ -4674,7 +4376,6 @@ void Inkling2::layer_tail(Layer&, int il, int n) {
         dbg("l_out", visit_, r_, kWidth);
         return;
     }
-#if defined(STRATA_HIP_GFX906)
     if (prefill_fuse_ && state_next_ && n > kConvSpan) {
         const dim3 gw(div_up(kWidth, kThreads), div_up(n, kConvSpan));
         conv_add_prefill_kernel<<<gw, kThreads, 0, cs(st_)>>>(
@@ -4683,7 +4384,6 @@ void Inkling2::layer_tail(Layer&, int il, int n) {
         dbg("l_out", visit_, r_, kWidth);
         return;
     }
-#endif
     conv(fo_, hist, fp(blocks_[il].fconv), nullptr, kWidth, n);
     axpy(fo_, 1.f, r_, n * kWidth, true, st_);
     dbg("l_out", visit_, r_, kWidth);
@@ -4935,7 +4635,6 @@ void Inkling2::df_gpu23_init() {
         if (async_ctx) std::fputs("strata-poly: DFlash2 ASYNC_CTX requires GPU23; using ordinary context\n", stderr);
         return;
     }
-#if defined(STRATA_HIP_GFX906)
     try {
         if (tp_size_ != 2 || tp_rank_ != 0 || device_ != 0 || opt_.batch != 0)
             throw std::runtime_error("requires one sequence on TP2 owners 0/1");
@@ -4989,9 +4688,6 @@ void Inkling2::df_gpu23_init() {
     } catch (const std::runtime_error& e) {
         std::fprintf(stderr, "strata-poly: DFlash2 GPU23 unavailable: %s; using ordinary DFlash2\n", e.what());
     }
-#else
-    std::fputs("strata-poly: DFlash2 GPU23 unavailable without gfx906; using ordinary DFlash2\n", stderr);
-#endif
 }
 
 void Inkling2::df_gpu23_scratch() {
@@ -5373,9 +5069,7 @@ void Inkling2::df_taps_push(int first, int n, bool provisional) {
     ck(cudaEventRecord(ev.ready0, cs(st_)), "DFlash2 taps ready");
     ck(cudaStreamWaitEvent(gpu.tx0, ev.ready0, 0), "DFlash2 wait for taps");
     if (prev && prev != &ev) ck(cudaStreamWaitEvent(gpu.tx0, prev->read2, 0), "DFlash2 reuse GPU2 staging");
-#if defined(STRATA_HIP_GFX906)
     ck(hipMemcpyPeerAsync(dst, 2, src, 0, (size_t) n * 4 * kWidth * sizeof(float), gpu.tx0), "DFlash2 push taps 0->2");
-#endif
     ck(cudaEventRecord(ev.pushed, gpu.tx0), "DFlash2 taps pushed");
     DfOnDevice on2(2);
     ck(cudaStreamWaitEvent(gpu.s2, ev.pushed, 0), "DFlash2 wait for pushed taps");
@@ -5401,9 +5095,7 @@ void Inkling2::on_verify_rows(int n) {
 // The kept rows' context: [tap 5, tap 23, tap 41, final norm] -> fc -> hidden_norm, and each layer's K (k_norm, RoPE at
 // the row's position) and V into its ring. A prompt's rows that no block will see (df_skip_) are left out.
 void Inkling2::df_kept(int n) {
-#if defined(STRATA_HIP_GFX906)
     phase_dualtp_join_df();
-#endif
     namespace d2 = dflash2;
     auto* gpu = df_gpu23_.get();
     const bool commit = gpu && std::exchange(gpu->prov_valid, false) && gpu->prov_pos == pos_ && n <= gpu->prov_n;
@@ -5475,7 +5167,6 @@ void Inkling2::df_gpu23_head(bool reuse_selector_quant) {
     auto& gpu = *df_gpu23_;
     auto& other = *peer_;
     const auto h = df_fin_ + kWidth;
-#if defined(STRATA_HIP_GFX906)
     // Use GPU3's stream for both DMAs so both can overlap GPU2's private head, which reads the same immutable rows.
     ck(hipEventRecord(gpu.h2_ready, gpu.s2), "DFlash2 head inputs ready");
     {
@@ -5495,9 +5186,6 @@ void Inkling2::df_gpu23_head(bool reuse_selector_quant) {
     ck(hipStreamWaitEvent(gpu.s2, gpu.h3_done, 0), "DFlash2 wait for GPU3 top-16");
     d2::unpack_top(df_hpack_, d2::kGuess, df_hids1_, df_hvals1_, gpu.s2);
     d2::merge2(df_hids_, df_hvals_, df_hids1_, df_hvals1_, d2::kGuess, df_ids_, df_vals_, gpu.s2);
-#else
-    (void) gpu; (void) other; (void) h; (void) reuse_selector_quant;
-#endif
 }
 
 // The block at the anchor `token` (picked at pos(), not fed yet): its embedding and seven masks, each through the
@@ -5512,9 +5200,7 @@ void Inkling2::drafter_guesses(int32_t token) {
 }
 
 void Inkling2::df_ask(int32_t token) {
-#if defined(STRATA_HIP_GFX906)
     phase_dualtp_join_df();
-#endif
     namespace d2 = dflash2;
     const auto stream = df_stream();
     const int64_t a = pos_;
@@ -5620,7 +5306,6 @@ void Inkling2::output_rows(int first, int rows, float* h) {
 
 void Inkling2::finish_logits(float* logits, int rows) { softcap(logits, (size_t) rows * n_vocab_, cap_, st_); }
 
-#if defined(STRATA_HIP_GFX906)
 namespace {
 struct StageBehind {
     std::thread t;
@@ -5682,7 +5367,7 @@ void Inkling2::phase_dualtp_init(const Options& o) {
     }
     int devices = 0;
     ck(cudaGetDeviceCount(&devices), "PhaseDualTP device count");
-    if (devices < 4 || o.kv_grow || o.dump || o.batch || !o.layer_split.empty() || o.kv_format != KvFmt::kQ8_0)
+    if (devices < 4 || o.kv_grow || o.dump || o.batch || o.kv_format != KvFmt::kQ8_0)
         throw std::runtime_error("STRATA_INKLING_PHASE_DUALTP=24 requires 4 GPUs, Q8_0 --kv-whole, single sequence");
     for (int d = 0; d < 4; ++d) {
         cudaDeviceProp p{};
@@ -6399,6 +6084,5 @@ bool Inkling2::read_custom(const int32_t* tokens, int n, const Mark* marks, int 
     }
     throw;
 }
-#endif
 
 }  // namespace strata::poly

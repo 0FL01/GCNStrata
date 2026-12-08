@@ -31,7 +31,6 @@ void NativeHead::unload() {
 }
 
 bool NativeHead::load_split(const std::vector<int>& peers, double own_share, std::string& err) {
-#if defined(STRATA_HIP_GFX906)
     if (!loaded() || split_.n > 0) { err = "head split: the head is not loaded, or already split"; return false; }
     const int n = (int) peers.size();
     if (n < 1 || n > 3) { err = "head split: 1 to 3 peer cards"; return false; }
@@ -104,11 +103,6 @@ bool NativeHead::load_split(const std::vector<int>& peers, double own_share, std
         std::fprintf(stderr, " CUDA%d", s.dev[k]);
     std::fprintf(stderr, " (%.1f MiB each)\n", (double) (rb * (size_t) (n_out_ - s.b[0])) / 1048576.0);
     return true;
-#else
-    (void) peers; (void) own_share;
-    err = "head split: gfx906 only";
-    return false;
-#endif
 }
 
 bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int64_t n_out, std::string& err) {

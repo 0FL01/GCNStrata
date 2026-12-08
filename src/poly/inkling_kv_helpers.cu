@@ -1,7 +1,6 @@
 // gfx906: each TP2 owner runs two local GQA groups and lends its other two to a spare GPU.
 #include "inkling_kv_helpers.hpp"
 
-#if defined(STRATA_HIP_GFX906)
 #include "inkling_attend_lean.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 
@@ -773,4 +772,3 @@ void join_visit_seed(Mirror& m) {
 }
 
 }  // namespace strata::poly::inkling::kv_helpers
-#endif

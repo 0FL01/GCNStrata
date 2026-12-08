@@ -20,7 +20,6 @@ int ggml_cuda_get_device() {
     return id;
 }
 
-#if defined(GGML_USE_HIP)
 namespace {
 
 unsigned parse_hex(const std::string& value) {
@@ -57,7 +56,6 @@ int ggml_cuda_parse_amd_id(const char* device_name) {
 }
 
 }  // namespace
-#endif
 
 const ggml_cuda_device_info & ggml_cuda_info() {
     static ggml_cuda_device_info info = [] {
@@ -71,7 +69,6 @@ const ggml_cuda_device_info & ggml_cuda_info() {
             cudaDeviceProp prop;
             CUDA_CHECK(cudaGetDeviceProperties(&prop, id));
             auto & d = in.devices[id];
-#if defined(GGML_USE_HIP)
             d.cc = ggml_cuda_parse_amd_id(prop.gcnArchName);
             if ((d.cc & 0xff00) == 0) {
                 // Fall back to HIP's device version fields if its architecture name is unavailable.
@@ -83,25 +80,6 @@ const ggml_cuda_device_info & ggml_cuda_info() {
             d.nsm = prop.multiProcessorCount;
             d.smpb = prop.sharedMemPerBlock;
             d.warp_size = prop.warpSize;
-#else
-            // #542: the fields MMQ's choices read come from cudaDeviceGetAttribute, which is ABI-stable: a
-            // cudaDeviceProp filled by an older libcudart than the headers (a CUDA 13 build that links a CUDA 12
-            // libcudart.so) is shifted - sharedMemPerBlockOptin read 1 there, and every i-quant lost MMQ (#420's
-            // fits()).  In a matched build both give the same values.
-            auto attr = [id](cudaDeviceAttr a) {
-                int v = 0;
-                CUDA_CHECK(cudaDeviceGetAttribute(&v, a, id));
-                return v;
-            };
-            d.cc = 100 * strata::cc_major_of(attr(cudaDevAttrComputeCapabilityMajor)) +
-                   10 * strata::cc_minor_of(attr(cudaDevAttrComputeCapabilityMinor));   // STRATA_EMULATE_CC
-            d.smpbo = strata::smem_optin_of(attr(cudaDevAttrMaxSharedMemoryPerBlockOptin));
-            d.integrated = attr(cudaDevAttrIntegrated) != 0;
-            d.supports_cooperative_launch = attr(cudaDevAttrCooperativeLaunch) != 0;
-            d.nsm = attr(cudaDevAttrMultiProcessorCount);
-            d.smpb = (size_t) attr(cudaDevAttrMaxSharedMemoryPerBlock);
-            d.warp_size = attr(cudaDevAttrWarpSize);
-#endif
             d.vmm = false;
             d.total_vram = prop.totalGlobalMem;
             d.physical_device = id;

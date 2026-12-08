@@ -10,9 +10,7 @@
 
 namespace strata::poly {
 
-#if defined(STRATA_HIP_GFX906)
 namespace inkling_prefill { struct Scratch; }
-#endif
 
 class Mmq {
 public:
@@ -38,7 +36,6 @@ public:
     static void quantize(const float* x, const int32_t* ids, void* xq, int ggml_type, int64_t cols, int64_t ld,
                          int64_t rows, void* stream);
 
-#if defined(STRATA_HIP_GFX906)
     /// Q4_0 GU pack for fully resident MoE: slot[t*picks+j] is the expert-sorted row for token t's pick j.
     /// The slot map must cover every packed row exactly once. Input rows have stride cols.
     static void quantize_q4_scatter(const float* x, const int32_t* slot, void* xq, int64_t cols, int64_t tokens,
@@ -51,7 +48,6 @@ public:
     static bool inkling_prefill_compact_single(const void* w, int type, bool down, size_t stride, const void* xq,
                                                const int32_t* ids, int tokens, int j, bool separate_dn_list,
                                                const inkling_prefill::Scratch* scratch, float* dst, void* stream);
-#endif
 
     /// One launch over n matrices of [w_rows, w_cols], `stride` bytes apart from w: matrix e times the rows
     /// [bounds[e], bounds[e + 1]) of xq, which quantize() wrote with total_rows rows.  Row i's product goes to row

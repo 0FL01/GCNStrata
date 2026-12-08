@@ -1472,9 +1472,7 @@ if(STRATA_NATIVE_EXPERTS)
       set(_strata_gg ${strata_llamacpp_SOURCE_DIR}/ggml)
     endif()
     set(_strata_mmq ${_strata_gg}/src/ggml-cuda)
-    # #136: the Q2_0 pack's prompt experts on Strata's own int8 kernels (moe_fused.cu, opt-in STRATA_PF_FUSED=1; CUDA
-    # only: the HIP branch below keeps MMQ, and an sm_75 device or an sm_75-only build reports them unavailable)
-    add_library(strata_mmq STATIC src/prefill/moe_mmq.cu src/prefill/moe_fused.cu src/prefill/moe_fused_iq.cu
+    add_library(strata_mmq STATIC src/prefill/moe_mmq.cu
                 src/prefill/ggml_cuda_host.cu ${_strata_mmq}/quantize.cu)
     # q8_0: the drafter's matrices (E-9); STRATA_ORCA_Q4KS_MMQ adds q5_0 (#296, in _strata_mmq_types), and
     # STRATA_MMQ_KQUANTS q4_k q5_k q5_1 q6_k, the experts of Unsloth's UD-Q4/Q5/Q6_K_XL (docs/QUANTS.md; the dispatch
@@ -1500,18 +1498,8 @@ if(STRATA_NATIVE_EXPERTS)
       target_compile_definitions(strata_mmq PRIVATE STRATA_ORCA_Q4KS_MMQ=1)
     endif()
     target_link_libraries(strata_prefill PUBLIC strata_mmq)
-    target_compile_definitions(strata_prefill PUBLIC STRATA_PREFILL_MMQ=1 STRATA_PREFILL_FUSED=1)
+    target_compile_definitions(strata_prefill PUBLIC STRATA_PREFILL_MMQ=1)
     if(STRATA_BUILD_TESTS)
-      # #136: the fused int8 experts against a double-precision reference and the MMQ path (exit 77 below sm_80)
-      add_executable(prefill_fused_moe_test tests/cuda/prefill_fused_moe_test.cpp)
-      target_link_libraries(prefill_fused_moe_test PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-      add_test(NAME prefill_fused_moe_test COMMAND prefill_fused_moe_test)
-      set_tests_properties(prefill_fused_moe_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
-      # #136: the same for the native packs' formats (IQ2_XXS IQ2_XS IQ2_S IQ3_XXS IQ3_S IQ4_XS, down Q2_0 IQ4_NL)
-      add_executable(prefill_fused_iq_test tests/cuda/prefill_fused_iq_test.cpp)
-      target_link_libraries(prefill_fused_iq_test PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-      add_test(NAME prefill_fused_iq_test COMMAND prefill_fused_iq_test)
-      set_tests_properties(prefill_fused_iq_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
       # the MoE input quantized per token and scattered to its rows (mmq::quantize_scatter) against the per-row
       # gather: the same q8_1 bytes for every MMQ layout (--bench: both at 2K, 8K and 32K tokens)
       add_executable(prefill_mmq_scatter_test tests/cuda/prefill_mmq_scatter_test.cpp)
@@ -1718,13 +1706,17 @@ endif()
 
 if(STRATA_BUILD_TESTS)
   enable_testing()
+  add_executable(runtime_config_test tests/core/runtime_config_test.cpp)
+  target_include_directories(runtime_config_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_options(runtime_config_test PRIVATE -UNDEBUG)
+  add_test(NAME runtime_config_test COMMAND runtime_config_test)
   # Model-level checks may be absent from source distributions.
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
     add_subdirectory(tests)
   endif()
 endif()
 
-# ---- strata-poly (gfx906): Inkling-2-Mini + multi-arch GGUF engine ----
+# ---- strata-poly (gfx906): Inkling-2-Mini ----
 if(STRATA_NATIVE_EXPERTS AND STRATA_HIP_GFX906)
   if(NOT _strata_mmq)
     if(STRATA_GGML_DIR)
@@ -1747,6 +1739,29 @@ if(STRATA_NATIVE_EXPERTS AND STRATA_HIP_GFX906)
                                                     ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_compile_definitions(strata_poly_mmq PRIVATE GGML_USE_HIP=1)
   target_link_libraries(strata_poly_mmq PUBLIC ggml-base hip::host)
+
+  # Both engines use the same pinned GGML MMQ implementations. Compile their
+  # common sources once, then include those objects in each existing archive.
+  # Native-only format/build switches affect moe_mmq.cu, not these sources.
+  get_target_property(_strata_native_mmq_sources strata_mmq SOURCES)
+  get_target_property(_strata_poly_mmq_sources strata_poly_mmq SOURCES)
+  set(_strata_common_mmq_sources "")
+  foreach(_source IN LISTS _strata_native_mmq_sources)
+    if(_source IN_LIST _strata_poly_mmq_sources)
+      list(APPEND _strata_common_mmq_sources ${_source})
+    endif()
+  endforeach()
+  list(REMOVE_ITEM _strata_native_mmq_sources ${_strata_common_mmq_sources})
+  list(REMOVE_ITEM _strata_poly_mmq_sources ${_strata_common_mmq_sources})
+  set_property(TARGET strata_mmq PROPERTY SOURCES ${_strata_native_mmq_sources})
+  set_property(TARGET strata_poly_mmq PROPERTY SOURCES ${_strata_poly_mmq_sources})
+  add_library(strata_ggml_mmq OBJECT ${_strata_common_mmq_sources})
+  target_include_directories(strata_ggml_mmq PRIVATE ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq}
+                                                   ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_compile_definitions(strata_ggml_mmq PRIVATE GGML_USE_HIP=1)
+  target_link_libraries(strata_ggml_mmq PRIVATE ggml-base ${_strata_gpu_runtime_target})
+  target_sources(strata_mmq PRIVATE $<TARGET_OBJECTS:strata_ggml_mmq>)
+  target_sources(strata_poly_mmq PRIVATE $<TARGET_OBJECTS:strata_ggml_mmq>)
 
   add_executable(strata-poly src/poly/main.cpp src/poly/engine.cpp src/poly/cpu_experts.cpp src/poly/kernels.cu
                             src/poly/spill.cpp src/core/conversation_memory.cpp

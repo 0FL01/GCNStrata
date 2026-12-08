@@ -25,19 +25,8 @@
 #include "ggml.h"
 #include "ggml-cpu.h"
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <intrin.h>
-#else
 #include <cpuid.h>
 #include <sched.h>
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -198,15 +187,10 @@ unsigned core_type() {   // CPUID 1Ah of the calling thread: 40h performance cor
 }
 
 bool pin_to(int cpu_index) {
-#if defined(_WIN32)
-    if (cpu_index < 0 || cpu_index >= 64) return false;
-    return SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR) 1 << cpu_index) != 0;
-#else
     cpu_set_t s;
     CPU_ZERO(&s);
     CPU_SET(cpu_index, &s);
     return sched_setaffinity(0, sizeof s, &s) == 0;
-#endif
 }
 
 const char* type_name(int type) { return ggml_type_name((ggml_type) type); }

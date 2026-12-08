@@ -4,11 +4,11 @@
 // routed experts goes to VRAM; as many routed experts as fit go there too, and the rest are computed on the CPU
 // from the mapped file while the GPU does its share.
 //
-// Engine is what every architecture shares.  An architecture is a class derived from it (glm5next.hpp, qwen35.hpp,
-// gemma4.hpp) that reads the model's shape, loads a layer's weights and composes a layer from the kernels;
+// Engine owns the shared lifecycle and expert staging used by Inkling2; the derived engine reads
+// the model shape, loads layer weights and composes retained kernels;
 // Engine::open() picks it by the file's general.architecture.
 //
-// On several cards (Options::layer_split) each card has an engine of its own for a run of the layers, with their
+// In Inkling multi-GPU configurations each card has an engine of its own for a run of the layers, with their
 // weights, caches, state and expert cache, and the last one has the output and the draft block.  The first one is
 // the one the caller holds: it runs its layers, hands the rows of the residual on to the next one through host
 // memory, and the next one goes on from them.
@@ -80,19 +80,10 @@ struct LogitShards {
     }
 };
 
-/// The attention caches' storing format, opt-in via --kv.  q8_0 is ggml's blocks (one fp16 scale a 32-value
-/// block of int8 codes) and reads them back element by element; int8 is the same rule with the codes and the
-/// deltas in two arrays, which a reader can take four codes to a load, and int8k keeps only the keys' side
-/// quantized.  q8_0 is qwen35moe's; int8 and int8k are Gemma 4's - the two readers are not the same arithmetic,
-/// so a model has one or the other rather than a choice between them.  Auto is resolved from model
-/// geometry before allocation; on HIP only Inkling defaults to Q8_0.
-enum class KvFmt { kAuto = -1, kFp16 = 0, kQ8_0 = 1, kInt8 = 2, kInt8K = 3 };
+/// Retained KV identity values are also used by session/profile metadata.
+enum class KvFmt { kAuto = -1, kFp16 = 0, kQ8_0 = 1 };
 
 struct Options {
-#if defined(STRATA_GPU_METAL)
-    bool metal_optimize = true;
-    bool metal_balanced = true;
-#endif
     std::string model;
     int max_context = 8192;
     int threads = 0;              ///< 0: the CPUs this process may use
@@ -135,9 +126,7 @@ struct Options {
     bool graphs = true;           ///< a token's fixed launches are recorded once, a CUDA graph a layer, and replayed
     bool kv_grow = true;          ///< the attention caches get VRAM as the sequence grows, where the card can map it
                                   ///< so; false: for the whole context at load, as the expert cache gets the rest
-#if defined(STRATA_GPU_METAL)
-    KvFmt kv_format = KvFmt::kAuto;   ///< Q8 for compatible Qwen35MoE geometry, otherwise fp16
-#elif defined(STRATA_USE_HIP)
+#if   defined(STRATA_USE_HIP)
     KvFmt kv_format = KvFmt::kAuto;   ///< Q8 for Inkling, otherwise fp16
 #else
     KvFmt kv_format = KvFmt::kFp16;   ///< the K and V caches' format; fp16 by default (byte-identical path)
@@ -155,12 +144,6 @@ struct Options {
     float skip_weight = 0;        ///< in place of tail_skip: a routed expert outside VRAM whose router weight is under
                                   ///< this share of its token's experts' weight, for every token of the call, is left
                                   ///< out (--skip-weight); 0: tail_skip decides
-    float cache_bias = 0;         ///< a token's few-at-a-time routing adds this to the score of each expert in VRAM
-                                  ///< before it picks its experts; their weights stay the softmax of the scores the
-                                  ///< router gave (--cache-bias, qwen35moe only); 0: the router's own picks
-    std::string layer_split;      ///< the layers across the CUDA devices this process sees, in their order: "auto"
-                                  ///< (by each card's free VRAM) or the first layer of each later card ("20,30");
-                                  ///< empty, or one device: the current card alone
     int tp = 1;                   ///< tensor parallel degree (1 = single GPU, 2 = 2-GPU TP2 for Inkling-2-Mini)
     int batch = 0;                ///< sequences beside the first, each with a state and caches of its own (bind(),
                                   ///< step()); 0: one sequence
@@ -238,9 +221,7 @@ struct Stats {
 int most_likely(const float* logits, int n);
 
 class Mmq;
-#if defined(STRATA_HIP_GFX906)
 namespace inkling_prefill { struct Scratch; struct Summary; }
-#endif
 
 /// A picture in a sequence: n rows that stand where n tokens would, each the vision encoder's output for a patch,
 /// as wide as a token's embedding.  The patches come line after line, nx to a line.
@@ -289,11 +270,6 @@ public:
     double numa_share() const { return node_share_; }
     int64_t pos() const { return pos_; }
     int64_t meta_u(const char* key, int64_t fallback) const;
-    /// What --kv asked for, in the two short forms an architecture's code reads: the int8 codes/delta cache
-    /// (both sides, or the keys' side alone under int8k).
-    bool int8() const { return opt_.kv_format == KvFmt::kInt8 || opt_.kv_format == KvFmt::kInt8K; }
-    bool int8k() const { return opt_.kv_format == KvFmt::kInt8K; }
-
     /// Forget the sequence.
     void reset();
     /// STRATA_FREEZE_EXPERTS: lift the freeze for the caller's own cache change (the serve VRAM
@@ -551,14 +527,12 @@ protected:
         (void) il, (void) n, (void) ids, (void) w;
         return false;
     }
-#if defined(STRATA_HIP_GFX906)
     /// Exact Inkling selector from rl_, on st_. The caller clears `invalid` on the device. A launch sets it
     /// nonzero for any unsupported numeric row; outputs from an invalid visit must not be used. False: no launch.
     virtual bool route_inkling_exact(int il, int n, int32_t* ids, float* w, int32_t* invalid) {
         (void) il, (void) n, (void) ids, (void) w, (void) invalid;
         return false;
     }
-#endif
     /// The shared expert, into fo_.  It runs on the GPU while the host routes.
     virtual void moe_shared(const Layer& L, int il, int n) = 0;
     /// The scores of a layer's router for n tokens, into rl_.  The engine's own: the router's matrix times the
@@ -685,7 +659,6 @@ protected:
     bool card_moe(int n);
     bool refresh_card_slots();   // residency + pointer-table refresh, independent of the caller's row scratch
     bool moe_card(Layer& L, int il, int n);
-    const float* biased(const Layer& L, const float* scores);
     /// Whether n tokens take layer L's routed experts as a prompt batch, through MMQ (moe_rows()), and not a few at
     /// a time (moe()).
     bool batched(const Layer& L, int n) const;
@@ -696,9 +669,7 @@ protected:
     template <class F>
     void* record(F&& work);
     void moe_rows(Layer& L, int il, int n);
-#if defined(STRATA_HIP_GFX906)
     bool moe_rows_inkling_gpu(Layer& L, int il, int n);
-#endif
     void stage(const Layer& L, const int32_t* experts, int m, void* stream, bool alone = false);
     void mind_memory();
     void follow(int written);
@@ -756,20 +727,6 @@ protected:
     int64_t kv_rows_for(int64_t end) const;   ///< the rows cover() maps for `end`
     void held_is_budget();
     void settle_swaps();
-#if defined(STRATA_GPU_METAL)
-    virtual std::optional<uint64_t> metal_host_available() const;
-    size_t metal_host_headroom();
-    void metal_invalidate_graphs();
-    void metal_sync_memory();
-    void metal_cover(int64_t end);
-    virtual void metal_resize_cache(size_t limit);
-    bool metal_mind_memory();
-    size_t metal_cache_limit_ = SIZE_MAX;
-    size_t metal_cache_bytes_ = 0;
-    size_t metal_warm_bytes_ = 0;
-    unsigned metal_growth_samples_ = 0;
-    bool metal_host_warning_ = false;
-#endif
 
     Options opt_;
     std::unique_ptr<Shards> gg_;
@@ -894,9 +851,6 @@ protected:
         void* p = nullptr;
         size_t bytes = 0;   ///< a kv_alloc() buffer's for every `per` rows; a seq_alloc() one's, all of it
         int per = 0;        ///< 0: seq_alloc()'s
-#if defined(STRATA_GPU_METAL)
-        size_t capacity = 0; ///< allocated bytes, distinct from the logical context's address range
-#endif
     };
     struct Seq {
         int64_t pos = 0, kv_rows = 0, kv_reach = 0, ahead_pos = -1;
@@ -908,20 +862,11 @@ protected:
         std::vector<std::vector<void*>> heads;   ///< Layer::heads, by layer
         std::map<std::vector<int>, void*> passes;
         void* tail = nullptr;
-        // A sequence's own fp16 twin of its int8 caches (Gemma 4's --kv int8), and the halves of it that have
-        // VRAM behind them.  The twin is a sequence's: a batch gives every row its own sequence, and the twin is
-        // where that sequence's prompt batch reads, so the twin belongs with the sequence's other members.
-        Mapped twin_k, twin_v;
-        size_t twin_mapped = 0;
     };
     std::vector<Seq> seqs_;      ///< the bound one's place holds nothing while it is bound
     int bound_ = 0;
     std::vector<Buf> bufs_;      ///< the bound sequence's: what kv_alloc() and seq_alloc() gave it, in that order
     size_t again_ = SIZE_MAX;    ///< while alloc_caches() points at the bound sequence's buffers again: the next one
-    // The bound sequence's fp16 twin of its int8 caches (Gemma 4's --kv int8): the addresses for the whole and
-    // the VRAM behind them.  A sequence's own, since a batch gives every row its own sequence.
-    Mapped twin_k_, twin_v_;
-    size_t twin_mapped_ = 0;
     void park_bound();
     void take_bound(int s);
     void hold(int s);   ///< bind() on this card alone
@@ -993,11 +938,9 @@ protected:
 
     // A prompt batch's MoE (moe_rows).  A row is a token and one of the experts it routes to.
     std::unique_ptr<Mmq> mmq_;   ///< null when the card has no MMQ tile for the experts' types
-#if defined(STRATA_HIP_GFX906)
     inkling_prefill::Scratch* inkling_prefill_ = nullptr;
     inkling_prefill::Summary* h_inkling_prefill_ = nullptr;
     bool inkling_prefill_logged_ = false;
-#endif
     float *gu_ = nullptr, *hx_ = nullptr, *dx_ = nullptr;   ///< the rows' gate|up, hidden and down values
     float* hf_ = nullptr;   ///< the power of two a row was divided by for its half sums (guard_half_sums())
     void *mq_ = nullptr, *mq2_ = nullptr;                   ///< the rows quantized for the two products
@@ -1031,7 +974,6 @@ protected:
     std::vector<int32_t> ids_, count_, first_, group_, round_, round_row_;
     std::vector<int> staged_tiles_;   ///< STRATA_POLY_STAGED_TILES: the rows that end a size class of staged experts
     std::vector<float> route_tmp_;   ///< route()'s scratch, a share for each host thread
-    std::vector<float> bias_rl_;     ///< one token's scores with Options::cache_bias added (moe())
     struct Run {
         int c, j, m, most;   ///< the rows' class, its first cached expert and how many, the most rows one has
     };

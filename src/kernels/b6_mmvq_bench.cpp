@@ -147,9 +147,7 @@ int main(int argc, char** argv) {
     int q5_head_cases = 0;
     auto set_rows = [&](int mode) {
         if (q5r2) {
-#if defined(STRATA_HIP_GFX906)
             if (setenv("STRATA_GFX906_Q5_HEAD_R2", mode ? "1" : "0", 1) != 0) std::exit(2);
-#endif
         } else if (q6r) {
             if (setenv("STRATA_GFX906_Q6_HEAD_R", mode ? q6r : "0", 1) != 0) std::exit(2);
             if (setenv("STRATA_GFX906_Q6_HEAD_X", "0", 1) != 0) std::exit(2);   // the R comparison, not Q6KTraitsX
@@ -167,12 +165,8 @@ int main(int argc, char** argv) {
         cudaDeviceProp pr{};
         if (!ck(cudaGetDeviceProperties(&pr, dev), "device properties")) return 2;
         if (q5r2) {
-#if defined(STRATA_HIP_GFX906)
             if (pr.warpSize != 64 || std::strncmp(pr.gcnArchName, "gfx906", 6) != 0 ||
                 (pr.gcnArchName[6] != 0 && pr.gcnArchName[6] != ':')) return 2;
-#else
-            return 2;
-#endif
             std::puts("Q5_HEAD_R2: A=R1, B=R2 for exact head shapes at columns 1/2/4; other cases test unchanged fallback");
         }
 

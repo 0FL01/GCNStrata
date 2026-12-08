@@ -239,7 +239,6 @@ __global__ void bf16_f32_mmvf_rows_kernel(const float* __restrict__ x, int64_t l
                                                  w_aux, y_aux, ldy_aux);
 }
 
-#if defined(STRATA_HIP_GFX906)
 // ---- gfx906 (STRATA_GFX906_ROUTER_CHAIN, default on): the FFN router chain of a verify window's layer in ONE launch -
 // the 512 x 2560 router GEMV (the T1 / T2 rows kernel's 128 blocks of 4 rows), then in the LAST block to finish (a
 // fenced counter in the caller's per-instance word) the top-10 of each token (route_v2_body, a wave per token) and the
@@ -304,7 +303,6 @@ __global__ void __launch_bounds__(256) router_chain_kernel(const float* __restri
         __threadfence_system();
     }
 }
-#endif
 
 template <int B>
 void launch_rows(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy, int n_in, int n_out, int n_tok,
@@ -342,7 +340,6 @@ int mmvf_block_size(int64_t n_in) {
     return best;
 }
 
-#if defined(STRATA_HIP_GFX906)
 // Independent narrow opt-in: do not enable the global MMVF_ROWS policy.
 // Router and indexer query share this exact contiguous W2 geometry.
 bool bf16_dense_w2_selected(int64_t n_in, int64_t n_out, int n_tok,
@@ -371,7 +368,6 @@ bool bf16_dense_w2_selected(int64_t n_in, int64_t n_out, int n_tok,
     }
     return arch_ok;
 }
-#endif
 
 }  // namespace
 
@@ -408,7 +404,6 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         w == nullptr || y == nullptr || (reinterpret_cast<uintptr_t>(x) & 7u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi: 1..8 rows, even n_in/ldx, aligned pointers");
     const cudaStream_t st = (cudaStream_t) stream;
-#if defined(STRATA_HIP_GFX906)
     if (bf16_dense_w2_selected(n_in, n_out, n_tok, ldx, ldy)) {
         bf16_f32_mmvf_rows_kernel<256, 2, 4><<<128, 256, 0, st>>>(x, ldx, w, y, ldy, 2560, 512, 2);
         const cudaError_t result = cudaGetLastError();
@@ -416,10 +411,8 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
             throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf dense W2 launch: ") + cudaGetErrorString(result));
         return;
     }
-#endif
     static const bool rows = [] { const char* v = std::getenv("STRATA_MMVF_ROWS"); return v && v[0] == '1'; }();
     if (rows && n_out >= 64) {
-#if defined(STRATA_HIP_GFX906)
         // Exact router T2: omit only the two inactive columns of the existing NT=4 rows kernel.
         // Live output pair/FMA/XOR32 order is unchanged. Other shapes, strides and TSUM keep baseline.
         if (n_tok == 2 && n_in == 2560 && n_out == 512 && ldx == n_in && ldy == n_out) {
@@ -433,7 +426,6 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
                 return;
             }
         }
-#endif
         const int ni = (int) n_in, no = (int) n_out;
         switch (mmvf_block_size(n_in)) {
             case 32: launch_rows<32>(x, ldx, w, y, ldy, ni, no, n_tok, st); break;
@@ -481,7 +473,6 @@ void bf16_gemv_fp32_mmvf(const float* x, const uint16_t* w, float* y,
         (reinterpret_cast<uintptr_t>(y) & 3u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf: null or misaligned pointer");
     const cudaStream_t st = (cudaStream_t) stream;
-#if defined(STRATA_HIP_GFX906)
     // Opt-in exact router T1 shape. Reuse the existing four-output-row kernel:
     // each output keeps the same pair sequence, two ordered FMAs, and XOR32 reductions.
     // Respect disabling row reuse or selecting the alternate TSUM arithmetic path.
@@ -496,7 +487,6 @@ void bf16_gemv_fp32_mmvf(const float* x, const uint16_t* w, float* y,
             throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf router T1 rows launch: ") + cudaGetErrorString(result));
         return;
     }
-#endif
 #define STRATA_MMVF_CASE(N) case N: \
     bf16_f32_mmvf_kernel<N><<<(unsigned) n_out, N, 0, st>>>(x, w, y, (int) n_in); break
     switch (mmvf_block_size(n_in)) {
@@ -533,7 +523,6 @@ void bf16_gemv_fp32_mmvf_cols(const float* x, const uint16_t* w, float* y, int64
 bool router_chain_fused(const float* x, const uint16_t* w, float* logits, int32_t* ids, float* weights, int n_tok,
                         int publish, const int32_t* d_res, int n_expert, float* x_out, int32_t* ids_out, float* w_out,
                         uint32_t* seq, unsigned* cnt, void* stream) {
-#if defined(STRATA_HIP_GFX906)
     // only where the separate launches are the T1 / T2 rows kernels and the v2 top-10 (the bits this kernel reproduces)
     static const bool on = [] { const char* e = std::getenv("STRATA_GFX906_ROUTER_CHAIN"); return e == nullptr || std::atoi(e) != 0; }();
     static const bool rows = [] { const char* v = std::getenv("STRATA_MMVF_ROWS"); return v && v[0] == '1'; }();
@@ -555,11 +544,6 @@ bool router_chain_fused(const float* x, const uint16_t* w, float* logits, int32_
     const cudaError_t result = cudaGetLastError();
     if (result != cudaSuccess) throw std::runtime_error(std::string("router_chain_fused launch: ") + cudaGetErrorString(result));
     return true;
-#else
-    (void) x; (void) w; (void) logits; (void) ids; (void) weights; (void) n_tok; (void) publish; (void) d_res; (void) n_expert;
-    (void) x_out; (void) ids_out; (void) w_out; (void) seq; (void) cnt; (void) stream;
-    return false;
-#endif
 }
 
 #if defined(STRATA_BF16_DENSE_PROBE) && defined(STRATA_HIP_GFX906)

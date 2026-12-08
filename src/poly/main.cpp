@@ -5,6 +5,7 @@
 //
 // The protocol is the one `strata --serve` speaks (src/program/generate.cpp): GEN, GENI for a prompt with pictures,
 // STOP and QUIT in, and RESUME, PP, T, DONE and ERR out.
+#include "strata/core/runtime_config.hpp"
 #include "conversations.hpp"
 #include "engine.hpp"
 #include "guesses.hpp"
@@ -40,16 +41,6 @@
 #include <immintrin.h>
 #endif
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#undef far   // a word of this file's
-#endif
 
 #ifndef STRATA_VERSION
 #define STRATA_VERSION "dev"
@@ -1800,10 +1791,6 @@ int check_batch(Engine& engine, const std::vector<int32_t>& ids, int k, long lon
 }
 
 void usage() {
-#if defined(STRATA_GPU_METAL)
-    std::fprintf(stderr, "Metal defaults: optimized expert overlap and compact MMQ (disable: --no-metal-optimize), "
-                         "--metal-memory legacy|balanced (default balanced)\n");
-#endif
     std::fprintf(stderr,
                  "usage: strata-poly --model FILE.gguf (--serve | --tokens ID,ID,... [--max-new N])\n"
                  "  --max-context N        tokens the attention caches hold (default 8192)\n"
@@ -1817,9 +1804,6 @@ void usage() {
                  "                         which is then the margin left outside), keep it for the whole run and move\n"
                  "                         it between the expert cache and the attention caches as the context grows\n"
                  "                         and shrinks, in 2 MiB pieces; nothing is given back to the card (needs VMM)\n"
-                 "  --layer-split S        the model's layers across the CUDA devices this process sees, in their\n"
-                 "                         order: S is auto (by each card's free VRAM) or the first layer of each\n"
-                 "                         later card, as 20 or 20,30 (default: the first card alone)\n"
                  "  --expert-profile FILE  expert use counts: read to choose the cached experts, written back on\n"
                  "                         exit and by --serve after an answer, every 10 s at most\n"
                  "  --no-gpu-experts       keep every routed expert on the CPU\n"
@@ -1828,31 +1812,20 @@ void usage() {
                  "  --window N             the most tokens that go through the model at once while an answer is\n"
                  "                         written: the one that is known and guesses at the ones after it, which\n"
                  "                         count when they turn out right (1 = no guesses; default 8, of which\n"
-                 "                         the block guesses 3, and 4 for GLM 5.3 Flash)\n"
+                 "                         the block guesses 3)\n"
                  "  --lookup N             guess what followed an earlier repeat of the last N or more tokens\n"
                  "                         (default 3, 0 = never)\n"
                  "  --no-draft             do not run the block that guesses ahead\n"
-                 "  --draft-model FILE     a file of the same model to take that block from, when --model has none;\n"
-                 "                         for Gemma 4, its draft model (a gemma4-assistant file); for\n"
-                 "                         Inkling-2-Mini, its DSpark drafter (needs STRATA_INKLING_DECODE=1)\n"
+                 "  --draft-model FILE     Inkling DSpark or DFlash2 drafter matching the target profile\n"
                  "  --draft-max N          the most guesses a window takes from a block that makes them one by one\n"
                  "                         (default 3)\n"
                  "  --draft-vocab N        the block guesses among the vocabulary's first N tokens (default:\n"
-                 "                         131072 for Qwen3.6, Ornith and Tiel, all of it for the others; 0 = all)\n"
+                 "                         all of it; 0 = all)\n"
                  "  --no-graphs            launch a token's kernels one by one (default: a layer's are recorded once\n"
                  "                         as a CUDA graph and replayed)\n"
                  "  --kv-whole             give the attention caches VRAM for the whole context at load (default: as\n"
                  "                         the conversation grows, the expert cache having the rest until then)\n"
-                 "  --kv fmt               the K and V attention caches' format, opt-in: fp16 (default,\n"
-                 "                         except on Inkling-2-Mini); q8_0 (ggml Q8_0 blocks: half the KV VRAM,\n"
-                 "                         slightly different answers; Qwen35MoE, Kolibri, Flint, LFM2-MoE, and\n"
-                 "                         the default on Inkling-2-Mini); int8 / int8k (Gemma 4's:\n"
-                 "                         the same Q8_0 rule with the codes and their deltas in two arrays, so a\n"
-                 "                         reader takes four codes to a load; int8k keeps the keys' side\n"
-                 "                         quantized and the values' in fp16)\n"
-#if defined(STRATA_GPU_METAL)
-                 "                         Metal default: q8_0 for a compatible Qwen35MoE geometry, else fp16\n"
-#endif
+                 "  --kv fmt               fp16 or q8_0 (Inkling default); formats retain their arithmetic\n"
                  "  --expert-swaps N       while an answer is written, up to N experts it keeps using are on their way\n"
                  "                         into VRAM, in place of cached ones it uses less (default 64, 0 = the cache\n"
                  "                         stays as it was loaded)\n"
@@ -1904,13 +1877,9 @@ void usage() {
                  "                         --top-probs of the same answer under other settings\n"
                  "  --tail-skip N          an expert outside VRAM that every token of a window ranks at place N+1\n"
                  "                         or later among its experts is left out: faster, and the answers move a\n"
-                 "                         little (default 0 = none is; setup gives Qwen3.6 6)\n"
+                 "                         little (default 0 = none is)\n"
                  "  --skip-weight F        in place of --tail-skip: an expert outside VRAM that every token of a\n"
                  "                         window weighs under F of its experts' weight is left out (default 0 = off)\n"
-                 "  --cache-bias F         qwen35moe: a token's router scores get F added for each expert in VRAM\n"
-                 "                         before it picks, as it comes a few at a time; the weights stay the\n"
-                 "                         router's own: fewer experts on the CPU, and the answers move (default 0\n"
-                 "                         = off)\n"
                  "environment: STRATA_ROUTE_TAIL_SKIP=N  in place of --tail-skip (0 turns it off)\n"
                  "environment: STRATA_FREEZE_EXPERTS=1  hold the split of the routed experts between the card\n"
                  "                         and the CPU still, so the same request gives the same greedy answer\n"
@@ -1923,15 +1892,14 @@ void usage() {
 // on a laptop with both kinds an answer after a long prompt came at 39 tokens/s where 58.  serve/winjob.py takes the
 // engines the server starts out of it; this does the same for an engine anything else starts.
 void no_power_throttling() {
-#ifdef _WIN32
-    for (const ULONG speed_and_timer : {0x1ul | 0x4ul, 0x1ul}) {   // Windows 10 knows the first bit only
-        PROCESS_POWER_THROTTLING_STATE off{PROCESS_POWER_THROTTLING_CURRENT_VERSION, speed_and_timer, 0};
-        if (SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &off, sizeof(off))) return;
-    }
-#endif
 }
 
 int main(int argc, char** argv) {
+    std::string runtime_config_error;
+    if (!strata::core::runtime_environment_ok(runtime_config_error)) {
+        std::fprintf(stderr, "strata-poly: %s\n", runtime_config_error.c_str());
+        return 2;
+    }
     no_power_throttling();
     Options o;
     CacheFlags cache;
@@ -1952,18 +1920,6 @@ int main(int argc, char** argv) {
         };
         if (a == "--model") o.model = val();
         else if (a == "--serve") want_serve = true;
-#if defined(STRATA_GPU_METAL)
-        else if (a == "--metal-optimize") o.metal_optimize = true;
-        else if (a == "--no-metal-optimize") o.metal_optimize = false;
-        else if (a == "--metal-memory") {
-            const std::string policy = val();
-            if (policy != "legacy" && policy != "balanced") {
-                std::fprintf(stderr, "strata-poly: --metal-memory requires legacy or balanced\n");
-                return 2;
-            }
-            o.metal_balanced = policy == "balanced";
-        }
-#endif
         else if (a == "--max-context") o.max_context = std::atoi(val());
         else if (a == "--threads") o.threads = std::atoi(val());
         else if (a == "--vram-reserve-mib") o.vram_reserve_mib = std::atoi(val());
@@ -1978,10 +1934,8 @@ int main(int argc, char** argv) {
             const std::string fmt = val();
             if (fmt == "fp16") o.kv_format = KvFmt::kFp16;
             else if (fmt == "q8_0") o.kv_format = KvFmt::kQ8_0;
-            else if (fmt == "int8") o.kv_format = KvFmt::kInt8;
-            else if (fmt == "int8k") o.kv_format = KvFmt::kInt8K;
             else {
-                std::fprintf(stderr, "strata-poly: --kv %s: unknown format (use fp16, q8_0, int8 or int8k)\n",
+                std::fprintf(stderr, "strata-poly: --kv %s: unknown format (use fp16 or q8_0)\n",
                              fmt.c_str());
                 std::exit(2);
             }
@@ -1995,8 +1949,6 @@ int main(int argc, char** argv) {
         else if (a == "--ram-experts-mib") o.ram_experts_mib = std::atoll(val());
         else if (a == "--tail-skip") o.tail_skip = std::atoi(val());
         else if (a == "--skip-weight") o.skip_weight = (float) std::atof(val());
-        else if (a == "--cache-bias") o.cache_bias = (float) std::atof(val());
-        else if (a == "--layer-split") o.layer_split = val();
         else if (a == "--tp") o.tp = std::atoi(val());
         else if (a == "--batch" || a == "--slots") o.batch = std::atoi(val());
         else if (a == "--batch-mtp") o.batch_mtp = true;
@@ -2073,10 +2025,6 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata-poly: %lld MiB of RAM for the %.1f GiB of experts outside VRAM; the others "
                                  "come from the file cache when a token needs them (--ram-experts-mib, -1 for all)\n",
                          (long long) engine.ram_experts_mib(), engine.outside_gib());
-        if (o.cache_bias > 0)
-            std::fprintf(stderr, "strata-poly: cache bias %.2f: a token that comes a few at a time routes with %.2f "
-                                 "added to the score of each expert in VRAM; the weights stay the router's own\n",
-                         o.cache_bias, o.cache_bias);
         if (o.skip_weight > 0)
             std::fprintf(stderr, "strata-poly: skip weight %.3f: an expert outside VRAM that every token of a window "
                                  "weighs under %.1f%% of its experts' weight is left out (in place of --tail-skip)\n",

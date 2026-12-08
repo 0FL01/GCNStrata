@@ -61,22 +61,18 @@ __global__ void p2p_ar_pingpong_f32(float* __restrict__ data,
 
     if (threadIdx.x == 0) {
         const uint32_t g = *gen_slot;
-#if defined(STRATA_HIP_GFX906)
         if constexpr (Push) {
             __hip_atomic_store(const_cast<uint32_t*>(peer_flag) + slot, g, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM);
         } else
-#endif
         {
             __threadfence_system();
             peer_flag[slot] = g;
             __threadfence_system();
         }
         for (;;) {
-#if defined(STRATA_HIP_GFX906)
             if constexpr (Push) {
                 if (__hip_atomic_load(const_cast<uint32_t*>(self_flag) + slot, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM) == g) break;
             } else
-#endif
             if (self_flag[slot] == g) break;
             if (*abort_dev != 0u) {
                 s_aborted = 1u;
@@ -185,7 +181,6 @@ __global__ void sum_f16_pair_to_f32_kernel(float* __restrict__ dst,
     if (i < n) dst[i] = __half2float(a[i]) + __half2float(b[i]);
 }
 
-#if defined(STRATA_HIP_GFX906)
 __device__ __forceinline__ uint32_t pack_half2_bits(float a, float b) {
     const __half2 h = __halves2half2(__float2half(a), __float2half(b));
     return *reinterpret_cast<const uint32_t*>(&h);
@@ -225,7 +220,6 @@ __global__ void sum_f16_direct_kernel(float* __restrict__ data,
     dst[2 * i] = d0;
     dst[2 * i + 1] = d1;
 }
-#endif
 
 }  // namespace
 
@@ -285,7 +279,6 @@ std::shared_ptr<Tp2Comm> Tp2Comm::create(int dev0, int dev1, int max_floats) {
         const size_t dma_bytes = (size_t) c->max_floats_ * sizeof(uint16_t);
         ck(cudaMalloc((void**) &c->dma_send_[r], dma_bytes), "tp2 dma_send");
         ck(cudaMalloc((void**) &c->dma_recv_[r], dma_bytes), "tp2 dma_recv");
-#if defined(STRATA_HIP_GFX906)
         static const bool want_direct = [] {
             const char* v = std::getenv("STRATA_TP2_PREFILL_DIRECT");
             return v && v[0] == '1' && v[1] == '\0';
@@ -303,7 +296,6 @@ std::shared_ptr<Tp2Comm> Tp2Comm::create(int dev0, int dev1, int max_floats) {
                 c->ev_direct_done_[r][b] = ed;
             }
         }
-#endif
         if (r == 0) {
             cudaEvent_t eb = nullptr;
             ck(cudaEventCreateWithFlags(&eb, cudaEventDisableTiming), "tp2 ev_bcast");
@@ -366,16 +358,12 @@ void Tp2Comm::host_barrier(int rank) {
 }
 
 bool Tp2Comm::small_push_enabled() {
-#if defined(STRATA_HIP_GFX906)
     static const bool enabled = [] {
         const char* push = std::getenv("STRATA_TP2_SMALL_PUSH");
         const char* half = std::getenv("STRATA_TP2_P2P_F16");
         return push && push[0] == '1' && !push[1] && !(half && half[0] == '1' && !half[1]);
     }();
     return enabled;
-#else
-    return false;
-#endif
 }
 
 void Tp2Comm::all_reduce(int rank, float* data, int n, void* stream) {
@@ -408,7 +396,6 @@ void Tp2Comm::all_reduce(int rank, float* data, int n, void* stream) {
         throw std::runtime_error("Tp2Comm::all_reduce: n=" + std::to_string(n) + " exceeds max_floats=" +
                                  std::to_string(max_floats_));
     // Large prefill path: symmetric FP16 peer copy (both ranks compute fp16(a) + fp16(b))
-#if defined(STRATA_HIP_GFX906)
     if (direct_enabled_ && (n & 7) == 0 && n >= 32 * 2304) {
         const int slot = direct_slot_[rank];
         if (direct_used_[rank][slot])
@@ -432,12 +419,10 @@ void Tp2Comm::all_reduce(int rank, float* data, int n, void* stream) {
         direct_slot_[rank] ^= 1;
         return;
     }
-#endif
     const int blocks = (n + 255) / 256;
     f32_to_f16_kernel<<<blocks, 256, 0, cs(stream)>>>(data, reinterpret_cast<__half*>(dma_send_[rank]), n);
     ck(cudaStreamSynchronize(cs(stream)), "tp2 dma ready sync");
     host_barrier(rank);
-#if defined(STRATA_HIP_GFX906)
     static const bool use_push = [] {
         const char* v = std::getenv("STRATA_TP2_PREFILL_PUSH");
         return v && v[0] == '1' && v[1] == '\0';
@@ -450,7 +435,6 @@ void Tp2Comm::all_reduce(int rank, float* data, int n, void* stream) {
         ck(cudaStreamSynchronize(cs(stream)), "tp2 dma push sync");
         host_barrier(rank);
     } else
-#endif
     {
         ck(cudaMemcpyPeerAsync(dma_recv_[rank], dev_[rank], dma_send_[peer], dev_[peer],
                                (size_t) n * sizeof(uint16_t), cs(stream)), "tp2 dma peer copy");

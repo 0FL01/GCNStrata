@@ -13,12 +13,6 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #if defined(__APPLE__)
@@ -27,7 +21,6 @@
 #include <sys/vfs.h>
 #endif
 #include <unistd.h>
-#endif
 
 namespace strata::poly {
 namespace {
@@ -70,21 +63,6 @@ Writer& writer() {
 // A temporary file that goes when it is closed, or -1.  On Linux $TMPDIR, else /var/tmp, which outlives a reboot and
 // so is on a disk: a directory in RAM would gain nothing.
 intptr_t make_file() {
-#ifdef _WIN32
-    // Made and opened in one call: GetTempFileNameW makes the file first, and a process ended before it was opened
-    // to go on close left it behind.
-    static std::atomic<unsigned> count{0};
-    wchar_t dir[MAX_PATH + 1], path[MAX_PATH + 64];
-    if (!GetTempPathW(MAX_PATH, dir)) return -1;
-    for (int tries = 0; tries < 16; ++tries) {
-        swprintf(path, MAX_PATH + 64, L"%lsstrata-poly-%lu-%u.tmp", dir, GetCurrentProcessId(), count++);
-        const HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                     FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-        if (f != INVALID_HANDLE_VALUE) return (intptr_t) f;
-        if (GetLastError() != ERROR_FILE_EXISTS) return -1;
-    }
-    return -1;
-#else
     const char* dirs[] = {std::getenv("TMPDIR"), "/var/tmp", "/tmp"};
     for (const char* dir : dirs) {
         struct statfs fs;
@@ -105,33 +83,19 @@ intptr_t make_file() {
 #endif
     }
     return -1;
-#endif
 }
 
 void close_file(intptr_t f) {
-#ifdef _WIN32
-    CloseHandle((HANDLE) f);
-#else
     close((int) f);
-#endif
 }
 
 bool write_all(intptr_t f, const uint8_t* p, size_t n) {
     for (size_t done = 0; done < n;) {
-#ifdef _WIN32
-        DWORD got = 0;
-        if (!WriteFile((HANDLE) f, p + done, (DWORD) std::min<size_t>(n - done, size_t(1) << 30), &got, nullptr) ||
-            got == 0)
-            return false;
-#else
         const ssize_t got = pwrite((int) f, p + done, n - done, (off_t) done);
         if (got <= 0) return false;
-#endif
         done += (size_t) got;
     }
-#ifdef __linux__
     sync_file_range((int) f, 0, (off_t) n, SYNC_FILE_RANGE_WRITE);   // to the disk now, not in 30 s
-#endif
     return true;
 }
 
@@ -161,13 +125,8 @@ Spill::~Spill() {
     delete[] heap_;
     if (file_ == -1) return;
     writer().add([view = view_, n = n_, mapping = mapping_, file = file_] {
-#ifdef _WIN32
-        if (view) UnmapViewOfFile(view);
-        if (mapping) CloseHandle(mapping);
-#else
         (void) mapping;
         if (view) munmap(view, n);
-#endif
         close_file(file);   // and the file goes with it
     });
 }
@@ -223,24 +182,15 @@ void Spill::write() const {
 }
 
 void Spill::map() const {
-#ifdef _WIN32
-    mapping_ = CreateFileMappingW((HANDLE) file_, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    if (mapping_) view_ = (uint8_t*) MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, n_);
-#else
     void* p = mmap(nullptr, n_, PROT_READ, MAP_SHARED, (int) file_, 0);
     if (p != MAP_FAILED) view_ = (uint8_t*) p;
-#endif
     if (!view_) throw std::runtime_error("the conversation cache could not map its temporary file");
     cold_ = true;
 }
 
 void Spill::drop() const {
-#ifdef _WIN32
-    VirtualUnlock(view_, n_);   // pages that are not locked leave the working set (and it returns FALSE)
-#else
     static const size_t page = (size_t) sysconf(_SC_PAGESIZE);
     madvise(view_, (n_ + page - 1) / page * page, MADV_DONTNEED);   // they stay in the file cache
-#endif
     cold_ = true;
 }
 
