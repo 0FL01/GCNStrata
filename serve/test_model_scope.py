@@ -127,6 +127,40 @@ class Admission(unittest.TestCase):
             cfg["args"] += ["--ple-gguf", str(path)]
             self.assertEqual(validate_model_config(cfg)["sidecars"][0]["architecture"], arch)
 
+    def test_metadata_less_qwen4_engram_requires_split_and_matching_target(self):
+        from types import SimpleNamespace
+        p = "qwen4exp."
+        parent_md = {"general.architecture": "qwen4exp", p + "embedding_length": 2048,
+                     p + "block_count": 41, p + "embedding_length_per_layer_input": 128,
+                     p + "expert_count": 256, p + "expert_used_count": 8,
+                     p + "ple.layers": [1], p + "ple.layer_multipliers": [1],
+                     p + "ple.head_offsets": [0], p + "ple.head_vocab_sizes": [160003584],
+                     p + "ple.ngram_size": 3, p + "ple.heads_per_ngram": 8,
+                     p + "ple.conv_kernel": 4, p + "ple.eos_token_id": 248044,
+                     p + "ple.image_token_id": 248056, "tokenizer.ggml.pre": "qwen4",
+                     "tokenizer.ggml.tokens": ["test"], "tokenizer.ggml.merges": []}
+        parent = SimpleNamespace(path=self.root / "q4-00001-of-00002.gguf", metadata=parent_md)
+        path = self.root / "q4-00002-of-00002.gguf"
+        table = SimpleNamespace(path=path, metadata={"split.no": 1},
+                                tensors=[SimpleNamespace(name="per_layer_token_embd.weight",
+                                    type_name="IQ4_NL", shape=[128, 160003584])],
+                                by_type=lambda: {"IQ4_NL": 1})
+        trunk = SimpleNamespace(metadata={**parent_md, p + "block_count": 40})
+        from serve.model_scope import _ple_role
+        def read(pth):
+            return table if pth == path else trunk
+        with mock.patch("serve.model_scope.read_header", side_effect=read), \
+                mock.patch("serve.model_scope.split_headers", return_value=[parent, table]):
+            ident = _ple_role(path, {"path": str(self.native)})
+            self.assertEqual(ident["architecture_source"], str(parent.path))
+            trunk.metadata[p + "ple.layer_multipliers"] = [2]
+            with self.assertRaisesRegex(ValueError, "differs from target"):
+                _ple_role(path, {"path": str(self.native)})
+            trunk.metadata[p + "ple.layer_multipliers"] = [1]
+            table.tensors[0].shape = [160, 160003584]
+            with self.assertRaisesRegex(ValueError, "unexpected Engram"):
+                _ple_role(path, {"path": str(self.native)})
+
     def test_pack_only_requires_explicit_identity_and_source_provenance(self):
         pack = self.root / "pack"
         pack.mkdir()

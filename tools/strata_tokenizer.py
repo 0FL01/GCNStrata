@@ -72,12 +72,13 @@ GPT4O_PATTERN = (
     r"|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
 )
 
-PRE_PATTERNS = {"qwen35": QWEN35_PATTERN, "inkling2": GPT4O_PATTERN}
+PRE_PATTERNS = {"qwen35": QWEN35_PATTERN, "qwen4": QWEN35_PATTERN, "inkling2": GPT4O_PATTERN}
 class Tokenizer:
     def __init__(self, tokens: list[str], merges: list[str], token_types: list[int] | None = None,
                  pre: str = "qwen35", special_ids: dict[str, int] | None = None):
         self.tokens = tokens
         self.pre = pre
+        self.ignore_merges = pre == "qwen4"
         if pre not in PRE_PATTERNS:
             raise ValueError("unsupported retained-model pre-tokenizer: " + pre)
         self.token_types = token_types
@@ -265,12 +266,15 @@ class Tokenizer:
             got = cache.get(piece)
             if got is None:
                 mapped = "".join(BYTE_TO_UNICODE[b] for b in piece.encode("utf-8"))
-                got = []
-                for tok in self._bpe(mapped):
-                    i = self.ids.get(tok)
-                    if i is None:
-                        raise KeyError("BPE produced a token outside the vocabulary: %r" % tok)
-                    got.append(i)
+                if self.ignore_merges and mapped in self.ids:
+                    got = [self.ids[mapped]]
+                else:
+                    got = []
+                    for tok in self._bpe(mapped):
+                        i = self.ids.get(tok)
+                        if i is None:
+                            raise KeyError("BPE produced a token outside the vocabulary: %r" % tok)
+                        got.append(i)
                 if len(cache) < self.PIECE_CACHE_MAX:
                     cache[piece] = got
             out.extend(got)
@@ -484,7 +488,7 @@ def extract(gguf_path, out_dir) -> dict:
         "pre_sequence": None,
         "pre_pattern_source": "tiktoken_ext/openai_public.py (o200k_base)" if tk.pre_pattern == GPT4O_PATTERN
                               else ".ref/llama.cpp src/llama-vocab.cpp L396 (LLAMA_VOCAB_PRE_TYPE_QWEN35)",
-        "ignore_merges": False,
+        "ignore_merges": tk.ignore_merges,
     }
     merges =["%s %s" % k for k, _ in sorted(tk.ranks.items(), key=lambda kv: kv[1])]
     (out / "merges.txt").write_text("\n".join(merges), encoding="utf-8")

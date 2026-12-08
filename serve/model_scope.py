@@ -13,7 +13,7 @@ import struct
 from functools import lru_cache
 from pathlib import Path
 
-from tools.gguf_reader import GGUFFile
+from tools.gguf_reader import GGUFFile, split_headers
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET_BACKENDS = {"qwen4exp": "qwen4exp", "inkling2": "inkling2", "inkling2_loop": "inkling2"}
@@ -70,6 +70,51 @@ def _gguf_role(path: Path, role: str, allowed: set[str]) -> dict:
         raise ValueError(f"{role} {path}: architecture {arch!r} is not valid for this role; expected {', '.join(sorted(allowed))}")
     return {"role": role, "path": str(path), "architecture": arch,
             "tensor_count": len(g.tensors), "tensor_types": g.by_type()}
+
+
+def _ple_role(path: Path, target: dict) -> dict:
+    g = read_header(path)
+    if g.metadata.get("general.architecture") is not None:
+        return _gguf_role(path, "PLE", {"qwen4exp", "strata-ple"})
+
+    # The original Qwen4-35B-A3B Engram is a metadata-less second shard.
+    # Establish its numbered split closure before inheriting the architecture;
+    # then bind the table shape and PLE/tokenizer metadata to the native trunk.
+    try:
+        files = split_headers(path)
+        if len(files) != 2 or files[1].path != path.absolute():
+            raise ValueError("expected the second shard of a two-shard model")
+        parent, table = files
+        md = parent.metadata
+        tm = read_header(Path(target["path"])).metadata
+        p = "qwen4exp."
+        if md.get("general.architecture") != "qwen4exp" or tm.get("general.architecture") != "qwen4exp":
+            raise ValueError("parent and target must be qwen4exp")
+        if md.get(p + "embedding_length") != 2048 or md.get(p + "block_count") != 41:
+            raise ValueError("only the Qwen4-35B-A3B split layout is admitted")
+        if tm.get(p + "block_count") not in (40, 41):
+            raise ValueError("target block count does not match the split")
+        required = [p + k for k in ("embedding_length", "embedding_length_per_layer_input",
+                    "expert_count", "expert_used_count", "ple.layers", "ple.layer_multipliers",
+                    "ple.head_offsets", "ple.head_vocab_sizes", "ple.ngram_size", "ple.heads_per_ngram",
+                    "ple.conv_kernel", "ple.eos_token_id", "ple.image_token_id")]
+        required += ["tokenizer.ggml.pre", "tokenizer.ggml.tokens", "tokenizer.ggml.merges"]
+        if any(k not in md for k in required):
+            raise ValueError("parent lacks required PLE/tokenizer metadata")
+        keys = [k for k in md if k.startswith(p + "ple.") or k.startswith("tokenizer.ggml.")]
+        keys += required
+        if any(k not in tm or tm[k] != md[k] for k in keys):
+            raise ValueError("PLE geometry/hash/tokenizer differs from target")
+        if len(table.tensors) != 1:
+            raise ValueError("expected one Engram tensor")
+        t = table.tensors[0]
+        if (t.name, t.type_name, t.shape) != ("per_layer_token_embd.weight", "IQ4_NL", [128, 160003584]):
+            raise ValueError("unexpected Engram tensor layout")
+    except (KeyError, OSError, ValueError, TypeError) as err:
+        raise ValueError(f"PLE {path}: metadata-less split rejected: {err}") from None
+    return {"role": "PLE", "path": str(path), "architecture": "qwen4exp",
+            "architecture_source": str(parent.path), "tensor_count": 1,
+            "tensor_types": table.by_type()}
 
 
 def _pack(path: Path, names: tuple[str, ...], role: str) -> dict:
@@ -163,7 +208,7 @@ def validate_model_config(cfg: dict) -> dict:
     if ple:
         if family != "qwen4exp":
             raise ValueError("--ple-gguf belongs to Qwen4Exp")
-        sidecars.append(_gguf_role(config_path(cfg, ple), "PLE", {"qwen4exp", "strata-ple"}))
+        sidecars.append(_ple_role(config_path(cfg, ple), target))
     vision = cfg.get("vision")
     if vision:
         if not isinstance(vision, dict) or not all(isinstance(vision.get(k), str) and vision[k] for k in ("exe", "model", "mmproj")):

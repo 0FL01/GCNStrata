@@ -391,6 +391,17 @@ class ByteCache(unittest.TestCase):
             self.assertEqual(list(pool.map(decode, texts)), texts)
 
 
+class Qwen4Pretokenizer(unittest.TestCase):
+    def test_existing_piece_is_used_before_merges(self):
+        tokens = [ST.BYTE_TO_UNICODE[b] for b in range(256)] + ["ab"]
+        q4 = ST.Tokenizer(tokens, [], [1] * len(tokens), pre="qwen4")
+        q35 = ST.Tokenizer(tokens, [], [1] * len(tokens), pre="qwen35")
+        self.assertEqual(q4.encode("ab"), [256])
+        self.assertEqual(q35.encode("ab"), [97, 98])
+        self.assertEqual(q4.encode("abc"), [97, 98, 99])
+        self.assertEqual(q4.encode("ab"), [256])
+
+
 class MergeRankStorage(unittest.TestCase):
     def test_non_raw_rules_share_vocabulary_strings(self):
         tokens = ["alpha", "beta", "gamma"]
