@@ -648,3 +648,11 @@ notes describe the measured campaign, not the live service.
 - **Verdict:** partial, no GPU inference or deployment.
 - **Evidence:** [bring-up record](2026-12-08-qwen4-35b-a3b-gfx906.md): 912 tensors, 284 fused row views, exact 64-row/8192-value PLE oracle, verified manifest.
 - **Next:** geometry-selectable gfx906 build, native mixed K-quant prefill, embedded MTP and vision, lifecycle and 350000 INT8 qualification. Keep current runtime admission and cleanup intact.
+
+## 2026-12-08: Qwen4-35B-A3B initial PP4 baseline
+
+- LIVE: native gfx906 PP4, 10240 experts resident, 350000 INT8 KV capacity, embedded Q5_K MTP and F16 CPU vision.
+- Measured cold PP8446 1156.4 tok/s; TG128 70.0 tok/s, MTP 78/147 accepted. Single synthetic HTTP smoke, not a production workload median.
+- Fixed native MTP pack dispatch, qwen4 tokenizer admission and glibc ABI; Flash-Next stopped, old Engram archived and removed from NVMe.
+- Next: numerical parity, full-context and lifecycle gates, profile matched PP4 then TP2/PP2 and phase-adaptive execution.
+- Evidence: [Qwen4 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md).
