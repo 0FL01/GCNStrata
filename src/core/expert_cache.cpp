@@ -270,7 +270,6 @@ bool ExpertCache::open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_l
     // one allocation of the summed size, through the uniform path's checks: n "slots" of 1 byte
     if (!open((int64_t) off.back(), n_layers, n_expert, 1, err)) return false;
     slots_ = (int64_t) slot_bytes.size();
-    slots_ = slots_;
     blob_ = mx;
     off_ = std::move(off);
     guard_ = guard_req_;

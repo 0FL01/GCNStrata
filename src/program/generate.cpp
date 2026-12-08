@@ -11472,7 +11472,7 @@ int main(int argc, char** argv) {
         // a window's run ends with cudaStreamSynchronize (verify.cpp), the draft is synchronous and the commit does not
         // read the expert cache - so a slot whose expert was marked non-resident here may be overwritten right away;
         // and the job thread never touches host_res or drive.d.usage (it works on the snapshots a_usage / a_res).
-        // Anything that gives a slot to something else (a prompt's lend) calls adapt_quiesce first.
+        // Before a prompt lends slots, pending copies and the asynchronous adaptive round are drained.
         struct ASwap { int32_t layer, in, out, slot; int home; int64_t j; bool exchange; const uint8_t* from; };
         struct AHome { strata::core::ExpertCache* cache; cudaStream_t stream; cudaEvent_t ev; int dev; bool used; };
         enum class AState { Idle, Pick, CopyBack, SwapIn, RamFence, Commit };
@@ -11813,18 +11813,6 @@ int main(int argc, char** argv) {
                     astate = AState::Idle;
                     continue;   // a round due now starts at this same boundary
                 }
-            }
-        };
-        // Any caller about to give cache slots away: nothing runs on the device, the blocking
-        // tier's swaps have landed AND the asynchronous round in flight is finished - a swap still copying could write a
-        // slot the K/V is lent.  A failed refill is surfaced as ERR at the next tick (a_err).
-        auto adapt_quiesce = [&] {
-            cudaDeviceSynchronize();
-            apply_pending(true);
-            if (!adapt_tick(true)) {   // a failed round still has copies in flight: they land before any slot moves
-                a_err = true;
-                if (ajob) ajob->wait();
-                cudaDeviceSynchronize();
             }
         };
         // --pipeline-windows 2: the loop has drained (nothing in flight on either card): what waits for a gap goes now,

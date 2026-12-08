@@ -1,24 +1,50 @@
-# tools/vision - strata-vision, the image encoder for Strata's multimodal path (optional; setup.py builds it when
-# the vision encoder is chosen). setup.py supplies the encoder's own llama.cpp checkout. For Inkling's CPU-only
-# encoder and its separate mtmd pin see tools/vision/INKLING.md.
+# tools/vision - the retained Linux image encoder. Supply its encoder-compatible
+# llama.cpp checkout explicitly; Inkling's separate mtmd pin is in INKLING.md.
 #
-#   cmake -S tools/vision -B build-vision -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR=third_party/llama.cpp
-#         [-DSTRATA_VISION_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native] [-DSTRATA_PORTABLE=OFF]
+#   cmake -S tools/vision -B build-vision -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR=/path/to/llama.cpp
+#         [-DSTRATA_PORTABLE=OFF] [-DGGML_HIP=ON -DCMAKE_HIP_ARCHITECTURES=gfx906]
 #   cmake --build build-vision --target strata-vision
 #
-# Portable (AVX2 baseline) is the default, so an encoder built without extra flags runs on any AVX2 PC: the 0.1.32
-# release's encoder was built native on an AVX-512 machine and stopped with an illegal instruction elsewhere
-# (#411 #412 #419).  setup.py, which builds for the PC it runs on, passes -DSTRATA_PORTABLE=OFF.  The option is
-# kept in CMakeCache.txt, so a build folder configured before this default still needs the flag (or a fresh folder).
+# Portable AVX2 is the default for builds copied between Linux hosts. A native
+# build uses the build host's ISA and must remain on a compatible CPU.
 cmake_minimum_required(VERSION 3.21)
 project(strata_vision C CXX)
-
-set(LLAMA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/llama.cpp" CACHE PATH "llama.cpp checkout")
-option(STRATA_VISION_CUDA "run the vision encoder on the GPU (builds ggml-cuda)" OFF)
-option(STRATA_PORTABLE "build for other PCs: AVX2 baseline, static MSVC runtime" ON)
-if(STRATA_PORTABLE AND MSVC)
-  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR "strata-vision supports Linux only")
 endif()
+
+set(LLAMA_DIR "" CACHE PATH "Explicit encoder-compatible llama.cpp checkout")
+if(NOT EXISTS "${LLAMA_DIR}/CMakeLists.txt" OR NOT EXISTS "${LLAMA_DIR}/tools/mtmd/CMakeLists.txt")
+  message(FATAL_ERROR "Set LLAMA_DIR to the encoder-compatible llama.cpp checkout; see tools/vision/INKLING.md")
+endif()
+option(STRATA_PORTABLE "Build for other Linux hosts with an AVX2 baseline" ON)
+if(STRATA_VISION_CUDA)
+  message(FATAL_ERROR "STRATA_VISION_CUDA is retired; the retained GPU backend is GGML_HIP for gfx906")
+endif()
+foreach(_backend CUDA VULKAN METAL SYCL OPENCL CANN MUSA KOMPUTE WEBGPU RPC
+                 ET ET_SYSEMU HEXAGON OPENVINO VIRTGPU VIRTGPU_BACKEND ZDNN)
+  if(GGML_${_backend})
+    message(FATAL_ERROR "GGML_${_backend} is outside the Linux CPU/gfx906 vision scope")
+  endif()
+  set(GGML_${_backend} OFF CACHE INTERNAL "Unavailable in the retained vision helper" FORCE)
+endforeach()
+if(GGML_HIP)
+  foreach(_arch CMAKE_HIP_ARCHITECTURES GPU_TARGETS AMDGPU_TARGETS)
+    if(DEFINED ${_arch} AND NOT "${${_arch}}" STREQUAL "" AND NOT "${${_arch}}" STREQUAL "gfx906")
+      message(FATAL_ERROR "strata-vision HIP requires ${_arch}=gfx906")
+    endif()
+  endforeach()
+  if(DEFINED CMAKE_HIP_PLATFORM AND NOT CMAKE_HIP_PLATFORM STREQUAL "amd")
+    message(FATAL_ERROR "strata-vision HIP requires the AMD platform")
+  endif()
+  set(CMAKE_HIP_ARCHITECTURES gfx906 CACHE STRING "Retained vision GPU architecture" FORCE)
+  set(GPU_TARGETS gfx906 CACHE STRING "Retained vision GPU architecture" FORCE)
+  set(AMDGPU_TARGETS gfx906 CACHE STRING "Retained vision GPU architecture" FORCE)
+endif()
+if(DEFINED GGML_CPU AND NOT GGML_CPU)
+  message(FATAL_ERROR "strata-vision requires GGML_CPU=ON")
+endif()
+set(GGML_CPU ON CACHE BOOL "" FORCE)
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
@@ -32,7 +58,7 @@ set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
 set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
 if(STRATA_PORTABLE)
   set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
-  set(GGML_OPENMP OFF CACHE BOOL "" FORCE)        # no vcomp140.dll / libgomp needed on the user's PC
+  set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
   foreach(_f GGML_AVX GGML_AVX2 GGML_FMA GGML_F16C GGML_BMI2)
     set(${_f} ON CACHE BOOL "" FORCE)
   endforeach()
@@ -52,7 +78,6 @@ else()
   message(STATUS "strata-vision: native build for this CPU (STRATA_PORTABLE=OFF) - not for other PCs")
 endif()
 set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
-set(GGML_CUDA ${STRATA_VISION_CUDA} CACHE BOOL "" FORCE)
 
 add_subdirectory(${LLAMA_DIR} llama EXCLUDE_FROM_ALL)
 
