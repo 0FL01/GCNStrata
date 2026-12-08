@@ -113,10 +113,15 @@ class Elastic(unittest.TestCase):
     def test_the_config_keys(self):
         v = Vision({"exe": "e", "mmproj": "m", "model": "t", "elastic": True, "elastic_mib": 3000,
                     "elastic_idle_s": 30}, lazy=False)          # elastic: nothing starts with the server
+        self.addCleanup(v.shutdown)
         self.assertTrue(v.elastic and v.elastic_mib == 3000 and v.elastic_idle_s == 30 and not v.alive())
-        v = Vision({"exe": "e", "mmproj": "m", "model": "t"}, lazy=True)
+        v = Vision({"exe": "e", "mmproj": "m", "model": "t", "elastic": False}, lazy=True)
+        self.addCleanup(v.shutdown)
         self.assertFalse(v.elastic)
         self.assertEqual((v.elastic_mib, v.elastic_idle_s), (2048, 120.0))
+        v = Vision({"exe": "e", "mmproj": "m", "model": "t", "gpu": False}, lazy=True)
+        self.addCleanup(v.shutdown)
+        self.assertTrue(v.elastic)
 
 
 if __name__ == "__main__":

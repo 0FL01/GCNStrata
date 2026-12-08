@@ -1,40 +1,25 @@
 # AGENTS.md
 
-GCNStrata is a hardware-specialized fork of [Strata](https://github.com/Niko1221/Strata) targeting **AMD gfx906 only** (Vega 20: Instinct MI50 / MI60, Radeon VII / Radeon Pro VII). The maintained qualification platform is four 16 GiB gfx906 GPUs on Linux with ROCm/HIP. Other upstream backend sources are retained, but NVIDIA CUDA, other AMD architectures and SYCL are not supported qualification targets.
+GCNStrata specializes in **gfx906 / Vega 20** and two target model families: **Qwen4Exp** (`qwen4exp`, Qwen3.8-Flash-Next and compatible derivatives) and **Inkling-2-Mini** (`inkling2` / compatible `inkling2_loop`). Native `strata` owns Qwen execution; `strata-poly` owns Inkling execution. CPU expert kernels, preparation tools, vision/drafter sidecars and host tests are retained where those engines need them. Other hardware and target model families are outside scope.
 
-Focus development and optimization on **both Qwen3.8-Flash-Next and Inkling-2-Mini** on gfx906. Qwen uses the native `strata` engine (`src/program/`); Inkling uses `strata-poly` (`src/poly/`). Use [RedStrata's Inkling architecture reference](https://github.com/0FL01/RedStrata/blob/main/docs/INKLING2.md) as a donor reference, not as a substitute for measurement on gfx906.
+## Read before changing execution
 
-For Qwen, compare against the [qualified B3 Q4_0 baseline](bench/results/2026-11-22-gfx906-prefill/after-direct/README.md), not the older Q4_1 deployment. Use `--adapt-every 0` and greedy decoding for token-divergence checks because the adaptive expert cache makes outputs depend on timing. Native DFlash2 for Qwen is a research goal, not an already qualified feature. For Inkling, use the [V8 qualification baseline](bench/results/2026-11-27-gfx906-inkling2-v8/README.md).
+Read [the goal map](docs/goals/README.md), [the ledger](docs/goals/ledger.md), [operations](docs/OPERATIONS.md) and the affected source. Historical receipts describe their own source, executable, weights, quantization and resolved profile. The observed Qwen Stock T1 R3 deployment and historical Inkling V8 qualification are different baselines; current HEAD is a third identity. Old README benchmarks are not a current deployment contract.
 
-## Installing GCNStrata for a user
+Use isolated worktrees. Inspect `git worktree list` and `git status -sb -uall` before resuming; leave other dirty trees and untracked research intact. Keep durable hypothesis decisions and compact, reproducible evidence in this repository. Large historical blobs are restored through [the evidence catalog](docs/EVIDENCE.md).
 
-Use the manual gfx906 source-build route in [README.md](README.md) and [docs/AMD_HIP.md](docs/AMD_HIP.md). Check GPU ISA, ROCm libraries, VRAM, RAM and disk before preparing model weights and an explicit engine/server configuration. Do not assume the inherited one-click installer selects the qualified gfx906 path. Start and verify the server, then connect the user's apps. Never expose the server beyond `127.0.0.1` without `--api-key`. Existing engine names (`strata`, `strata-poly`), environment variables and API contracts remain unchanged.
+## Architecture invariants
 
-## Working on the code
+- Build gfx906 with `STRATA_HIP_GFX906=ON` and `CMAKE_HIP_ARCHITECTURES=gfx906`. This enables the CUDA-shaped source graph through `include/strata/platform/hip_compat/`. CUDA names do not prove an NVIDIA-only path.
+- Retain each quantization format required by actual target, drafter, PLE, dense and vision tensors. A model filename is not a tensor inventory; mixed models and metadata-only first shards are real cases.
+- Preserve native SAVE identity, numeric format IDs, tokenizer metadata, exact reduction order and allocation ownership. The native gfx906 session backend label is historically `cuda`, while serving configuration uses `hip`; cosmetic relabeling changes identity. `tokenizer.ggml.pre=qwen35` belongs to retained Qwen4Exp.
+- Preserve current KNOWN PP4, role-view and C2/C3 direct-HIP phase-heap work until its consumers and qualification are understood. PARK/default-off does not establish dead code. Retire a retained-scope experiment only with a concrete reachability, correctness, replacement, performance or maintenance finding.
+- Validate actual dispatch and placement before interpreting a measurement. Cache sizing, ownership, scheduling and session hashes can depend on a control even when a device helper is a no-op.
 
-- Keep goals and hypothesis decisions in this repo. Before starting an experiment, read the [goal map](docs/goals/README.md) and search the [ledger](docs/goals/ledger.md) for prior results and their conditions. These records are not live deployment status.
-- gfx906 experiments use separate Git worktrees; local `main` can lag `origin/main` while holding unfinished work.
-  Before resuming, use `git worktree list` and `git status -sb -uall` in the relevant tree. For unrelated work,
-  fetch `origin` and create a new worktree from `origin/main`; leave dirty trees and their untracked files in place.
-- How the engine works, every measured number, the API and all settings: [docs/DETAILS.md](docs/DETAILS.md) and
-  the [paper](docs/paper/Strata-Paper.pdf).
-- gfx906 builds use `-DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906` (CUDA-source HIP compatibility),
-  not the separate wave32 `STRATA_ENABLE_HIP` backend. Multi-GPU: [docs/MULTI_GPU.md](docs/MULTI_GPU.md).
-- Setup's own tests run without a GPU or downloads: `python tools/test_setup_<name>.py` (for example
-  `tools/test_setup_amd.py`, `tools/test_setup_choices.py`).
-- Keep the docs' style: plain words, measured numbers with what they were measured on, no claims without a
-  measurement.
+## Validation and operations
 
-## Contributing a change or report
+Use host tests, synthetic GGUF fixtures, numerical oracles, configuration admission and isolated compile/link to establish the relevant closure. Device changes require real gfx906 parity, state/restore/STOP checks and matched workload measurements; CPU evidence does not substitute for them. For deterministic token checks use greedy sampling and a fixed adaptive-placement policy, recording the resolved settings.
 
-- Search the open issues and pull requests first, and add to a thread that already covers your point.
-- Open an issue with the form that fits (bug report, feature request or question).
-- One change per pull request. Say what it changes and what it leaves alone.
-- A new feature is opt-in, and the default path stays byte-identical to the last release. Say how you checked.
-- Build and qualify the changed runtime on gfx906 before review. Do not require or download other-backend
-  toolchains because a shared file also serves upstream targets; expand hardware scope only on explicit user request.
-- Change a default only where you measured it faster, and show the numbers with what they were measured on.
-- A report from hardware the maintainers do not have is welcome. Follow
-  [docs/COMMUNITY_BENCHMARKS.md](docs/COMMUNITY_BENCHMARKS.md), compare against a same-day run of the build you are
-  testing, and say what you did not test.
-- Open test requests and the hardware that is wanted are listed in [docs/TEST_REQUESTS.md](docs/TEST_REQUESTS.md).
+Follow the installed control plane's current guard, lease, identity and recovery contract before touching shared hardware. An idle sample is not a lease; a stale selected-config binding must not be bypassed. Do not restart, reselect or interrupt production as part of a source cleanup. Bind a new isolated candidate to the actual profile and preserve its rollback identity.
+
+Build and configuration instructions live in [INSTALL](docs/INSTALL.md), [AMD/HIP](docs/AMD_HIP.md), [MODELS](docs/MODELS.md) and [runtime configuration](docs/RUNTIME_CONFIGURATION.md). Model preparation is explicit; it does not install toolchains or select a production preset. Keep documentation factual, with measured results tied to their exact source and conditions. Explain the behavior change and its evidence in commits and reviews.

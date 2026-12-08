@@ -1,157 +1,98 @@
-# Which model? Sizes, versions and what fits
+# Models and explicit preparation
 
-Strata runs one model, [Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next), in several **sizes**
-(the same model, compressed more or less) and several **versions** (the original, a coding version, a fine-tune).
-The installer recommends one for your PC; this page explains the choice. Back to the [README](../README.md).
+GCNStrata targets **AMD gfx906 / Vega 20** and two inference families:
 
-> **On this page:** [Pick by RAM](#pick-by-ram) · [Speed](#how-fast-is-each-size) · [The sizes](#the-sizes) ·
-> [Will it fit?](#will-it-fit) · [The versions](#the-versions) · [Adding another model](#adding-or-switching-models)
+- Qwen4Exp: GGUF architecture `qwen4exp`, including compatible Qwen3.8-Flash-Next derivatives. The native executable is `strata`, selected with `--native` and a prepared pack.
+- Inkling-2-Mini: GGUF architecture `inkling2` or `inkling2_loop`. The executable is `strata-poly`, selected with `--model`. The raw architecture stays in provenance; both variants use the Inkling backend.
 
-## Pick by RAM
+Model filenames and marketing quant labels do not establish compatibility. Admission reads `general.architecture` from a local GGUF header, even if its extension is different. Conflicting selectors, mismatched declared families and excluded target architectures fail before an engine starts. Loaders retain their tensor geometry, shard, quantization and session-fingerprint checks.
 
-| Your RAM | Take | Why |
-| --- | --- | --- |
-| **32 GB** | **Coder** | it fits 32 GB; best at code, weaker at everything else ([why](#coder)). With a 24 GB card, Q2_0 and IQ2_XS run too ([low-RAM mode](#a-big-graphics-card-and-little-ram)) and are the better pick for general use |
-| **48 GB** | **IQ2_XS** (or Q2_0, the fastest) | the larger sizes do not fit |
-| **64 GB** | **IQ2_XS** (recommended), or IQ3_XXS / IQ3_S | every size fits (IQ3_S with little else open) |
-| **96 GB or more** | **IQ3_S**, or [Unsloth's UD-IQ4_XS or UD-Q4_K_XL](#unsloths-files-ud-iq4_xs-to-q8_0) (~4-bit) | room for the largest sizes |
-| **128-192 GB** | [Unsloth's UD-Q5_K_XL, UD-Q6_K_XL or Q8_0](#unsloths-files-ud-iq4_xs-to-q8_0) | every expert of the 5-8-bit files in RAM |
+## Preserve a qualified profile
 
-Not sure? Take **IQ2_XS**. The **Coder** is the one that fits a 32 GB PC, but it keeps only 256 of the 512 experts,
-chosen on code data, so it is weaker outside code and in languages other than English. For general use, or whenever
-your RAM allows, take a full model (Q2_0, IQ2_XS or IQ3_S).
+The preferred migration input is the exact configuration used by a qualified deployment, including its executable, packs, tokenizer, sidecars, placement and environment. Copy it to an experimental checkout with the same artifact paths available, then:
 
-## How fast is each size
-
-Measured on an RTX 5070 (12 GB), a Ryzen 5 7600 and 64 GB of RAM:
-
-| Size | Writes answers (short chat) | Writes answers (128K context) | Reads your prompt |
-| --- | ---: | ---: | ---: |
-| **Q2_0** | 94 tokens/s | 76 tokens/s | 2,650 tokens/s |
-| **IQ2_XS** | 79 tokens/s | 63 tokens/s | 2,090 tokens/s |
-| **IQ3_XXS** | 62 tokens/s | 49 tokens/s | 1,750 tokens/s |
-| **IQ3_S** | 53 tokens/s | 46 tokens/s | 1,620 tokens/s |
-| **Coder** (IQ1_M) | 55 tokens/s | 43 tokens/s | 2,180 tokens/s |
-
-Measured on an AMD RX 9070 XT (16 GB), a Ryzen 9 3900X and 47 GB of RAM (Linux, setup's own install; Q2_0 is
-above setup's RAM estimate for 47 GB and was installed with `--model Q2_0 --yes`):
-
-| Size | Writes answers (short chat) | Writes answers (128K context) | Reads your prompt |
-| --- | ---: | ---: | ---: |
-| **Q2_0** | 60 tokens/s | 48 tokens/s | 1,160 tokens/s |
-| **IQ2_XS** | 52 tokens/s | 36 tokens/s | 1,110 tokens/s |
-| **Coder** (IQ1_M) | 44 tokens/s | 33 tokens/s | 1,420 tokens/s |
-
-- **Writes answers** = how fast the reply appears (tokens per second; a token is about ¾ of a word).
-- **Reads your prompt** = how fast it takes in what you send (long documents, code, chat history), measured on a
-  32K-token prompt; a 4K prompt reads at 910-1,580 tokens/s. A 32K prompt takes about 15 seconds with Q2_0.
-
-A card with more VRAM is faster, because more of the model fits on the GPU: an RTX 3090 (24 GB) should do roughly
-100-140 tokens per second. All measurements, long-context numbers and estimates for other cards are in the
-[details](DETAILS.md#speed-measured). The AMD measurements per card (RX 9070 XT, Radeon AI PRO R9700, RX 7800 XT,
-RX 9060 XT, RX 6900 XT) are in [AMD_HIP.md](AMD_HIP.md#rdna4-gfx1201).
-
-Every PC is different: `START-HERE.bat --calibrate` measures a few engine settings on yours and keeps the fastest
-(about 15-30 minutes, longer on a slow card; on the PC above it made the Coder 7% faster; NVIDIA cards for now). Measured Strata on your own
-PC? See [Community benchmark results](COMMUNITY_BENCHMARKS.md) for a report template and how to share your results
-in a pull request.
-
-## The sizes
-
-| Model | RAM+VRAM Requirements | Speed | Quality |
-| --- | ---: | --- | --- |
-| **Q2_0** | 37.6 GB | fastest | good |
-| **IQ2_XS** | 39.2 GB | fast | better (**recommended**) |
-| **IQ3_XXS** | 47.0 GB | slower | great |
-| **IQ3_S** | 54.8 GB | slowest | best: matches the full model on the published tests |
-
-The download is 66-76 GB for the three smaller sizes ([details](DETAILS.md#which-model)); the first start also
-fetches the MTP draft layer (~6 GB, +1 GB with images).
-
-## Will it fit?
-
-Shard 1 is the part of the model that gets loaded when it starts: its experts go into your **RAM**, the rest onto
-your graphics card (the second shard, a 29 GB lookup table, stays on the SSD). So it fits when your **RAM is at least
-the experts + about 10 GB** for Windows and your other programs - the experts are most of shard 1: 34 GB for Q2_0,
-35.5 for IQ2_XS, 43 for IQ3_XXS, 50 for IQ3_S, 23 for the Coder (the dense weights in shard 1 go to the graphics
-card). With 64 GB of RAM every size fits (IQ3_S with little else open); with 48 GB, Q2_0 and IQ2_XS. A bigger graphics card makes it faster, but it doesn't lower the RAM needed
-- except in the low-RAM mode below.
-
-### A big graphics card and little RAM
-
-On a PC whose RAM cannot hold the experts beside the system, setup maps them from the model's files instead and keeps
-in RAM only what the graphics card does not hold (the [low-RAM mode](DETAILS.md#speed-measured), chosen by setup). For
-example, a 32 GB PC with a 24 GB GPU runs Q2_0, IQ2_XS and the Coder this way, and a 32 GB PC with a 12-16 GB GPU the
-Coder. With a small card most experts then come from the SSD and it is much slower (setup says so).
-`START-HERE.bat --setup --low-ram on|off` overrides the choice.
-
-## The versions
-
-### Qwen3.8-Flash-Next
-
-The original, in all four sizes. With images, and with the
-[experimental speed projection](DETAILS.md#experimental-speed-projection-experimental-off-by-default) as an option.
-
-### Coder
-
-**[Coder](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF)** - ISTA-DASLab's coding version:
-it keeps 256 of each layer's 512 experts, chosen on code (with agentic and image) data, and drops the rest (91% of
-the full model's SWE-bench Verified score, 99% of LiveCodeBench, by its authors). One size (IQ1_M: its experts stored
-like IQ3_S): shard 1 is **29.6 GB**, so it fits a PC with **32 GB of RAM**, runs 262K context on 64 GB, and reads long
-prompts the fastest of all. With half the experts gone it is weaker outside code and in languages other than
-English, Chinese and other CJK text included (#438: Chinese answers came out wrong or looping where English was
-fine). For general use, or whenever your RAM allows, take a size that keeps every expert: Q2_0, IQ2_XS or IQ3_S.
-More: [details](DETAILS.md#or-the-coder-half-the-experts-for-code).
-
-```
-START-HERE.bat --setup --family coder
+```sh
+python setup.py migrate /profiles/qualified.json --output strata-qualified-copy.json
+python setup.py validate strata-qualified-copy.json
 ```
 
-### Swift 1.5
+Migration preserves `args`, `env`, sampling, cache, restore and other session settings. It adds canonical family/architecture, `backend: hip` and the config schema number. It refuses to overwrite the input. Existing outputs require explicit `--replace`; validation completes before an atomic write. A missing artifact or retired control is an error, never an invitation to select a different precision or placement.
 
-**[Swift 1.5](https://huggingface.co/ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF)** - a fine-tune by UkisAI that
-thinks much shorter before answering, so you get the answer sooner, with about the same quality. Same speed per
-token, and about the same RAM as the same size of the original. Its own license applies (see its page).
-More: [details](DETAILS.md#or-swift-15-a-fine-tune-that-thinks-shorter).
+Validation reads headers and checks local executable/tokenizer files. It does not execute an ELF, prove that it was compiled for gfx906, or establish GPU parity/performance. Keep the source SHA, executable hash, GGUF/pack identities, resolved argv/env, device topology and workload with each hardware qualification.
 
-```
-START-HERE.bat --setup --family swift --model IQ2_XS
-```
+## Prepare a new explicit config
 
-<a id="unsloth-ud-iq4_xs"></a><a id="unsloth-ud-q4_k_xl-experimental"></a>
+Build the gfx906 HIP engines first; see [AMD_HIP.md](AMD_HIP.md). Extract the tokenizer into a new directory:
 
-### Unsloth's files: UD-IQ4_XS to Q8_0
-
-The fourth version in setup's menu (`--family unsloth`) is **Unsloth's quantizations** of the same model, from ~4 to 8
-bits. They keep the original's experts at more bits than the 2-3-bit sizes above, so they need more RAM. Setup keeps
-every expert in RAM where they and 16 GB more fit (the fastest way); with less RAM it keeps as many as fit and reads
-the rest from the SSD while it answers (much slower), and for the bigger files it asks first. Images are on by default
-on an NVIDIA card of 16 GB or more (and on AMD with the CPU encoder where the experts fit in RAM).
-
-| Size | Download | Experts | RAM for all of them in RAM | Same top token as Q8_0 | AMD R9700 (32 GB): story / code / 32K prompt |
-| --- | ---: | ---: | ---: | ---: | --- |
-| **UD-IQ4_XS** (setup's first) | 94 GB | 55 GiB | ~72 GB | 88.9% | - |
-| **UD-Q4_K_XL** | 111 GB | 72 GiB | ~88 GB | 93.1% | 63 / 87 tok/s / 1,110-1,320 tok/s |
-| **UD-Q5_K_XL** | 158 GB | 92 GiB | ~108 GB | 94.6% | 57-60 / 82 / 810-1,260 |
-| **UD-Q6_K_XL** | 169 GB | 102 GiB | ~118 GB | 94.6% | 54 / 76 / 1,020 |
-| **Q8_0** | 188 GB | 120 GiB | ~136 GB | 100% (the reference) | 53-57 / 66-74 / 1,230-1,300 |
-
-For comparison, IQ3_S on the same card: 75 / 95 tok/s, 87.7% the same top token as Q8_0. The quality numbers, the
-speed bound and NVIDIA/AMD/Intel details: [QUANTS.md](QUANTS.md); the files: [UD-Q4_K_XL](UNSLOTH_Q4.md),
-[UD-Q6_K_XL](UNSLOTH_Q6.md).
-
-```
-START-HERE.bat --setup --family unsloth --model UD-Q5_K_XL
+```sh
+python setup.py tokenizer /models/Inkling-2-Mini-Q4_0.gguf --output /models/inkling-tokenizer
+python setup.py prepare \
+  --family inkling2 \
+  --model /models/Inkling-2-Mini-Q4_0.gguf \
+  --exe "$PWD/build-gfx906/bin/strata-poly" \
+  --tokenizer /models/inkling-tokenizer \
+  --context 262144 \
+  --draft-model /models/dflash2-Inkling-2-Mini-Q4_0-mixed.gguf \
+  --engine-arg=--tp --engine-arg=2 \
+  --engine-arg=--kv --engine-arg=q8_0 \
+  --name inkling-2-mini \
+  --output strata-inkling2.json
 ```
 
-### OrcaRouter Uncensored IQ3_XXS
+The example names local artifacts and explicit controls; it is not a placement recommendation. Use your qualified context, residency, device topology and reserve values. `--engine-args-file FILE` accepts a JSON array of exact additional argv entries, useful for a long profile. `--env KEY=VALUE` records an explicit environment value; `--gpu N` can be repeated to select HIP devices. These values are never passed through a shell. Target/pack/context/sidecar selectors belong in their named setup options, so another argument file cannot hide a conflicting target.
 
-For **OrcaRouter's Flash-Next Uncensored IQ3_XXS**, see the [manual compatibility setup](ORCA.md). It needs an
-explicit packing conversion and is not an installer menu option.
+For Qwen, prepare or reuse a matching native pack:
 
-## Adding or switching models
+```sh
+python tools/iq_pack.py --gguf /models/Qwen3.8-Flash-Next-00001-of-00004.gguf --out /models/qwen-pack
+python setup.py tokenizer /models/Qwen3.8-Flash-Next-00001-of-00004.gguf --output /models/qwen-tokenizer
+python setup.py prepare \
+  --family qwen4exp \
+  --model /models/Qwen3.8-Flash-Next-00001-of-00004.gguf \
+  --pack /models/qwen-pack \
+  --exe "$PWD/build-gfx906/bin/strata" \
+  --tokenizer /models/qwen-tokenizer \
+  --context 32768 \
+  --output strata-qwen4exp.json
+```
 
-You can add another model any time with `SETUP.bat` (the same as `START-HERE.bat --setup`; on Linux
-`./setup.sh --setup`). Files another model shares are not downloaded again (the Coder uses the original's shard 2 and
-vision encoder). With more than one model installed, `START-HERE.bat` asks which one to start; `run-<model>.bat`
-(Linux: `run-<model>.sh`) starts one directly.
+Keep all numbered shards and preserve their visible names, including HF snapshot symlinks. `iq_pack.py` can emit native expert layouts across shards and roles. Its `--compat-bf16` option rounds selected non-native projections and therefore defines a different precision profile; apply it only when that profile is intended. `tools/strata_pack.py` and `tools/pack_index.py` retain the canonical pack route. New preparation uses explicit `--native`.
+
+A legacy pack-only config needs explicit Qwen4Exp identity and `manifest.json` source provenance. The first `migrate` reads that source GGUF and writes `pack_identity: {architecture, manifest_sha256}` into the copied config. Later admission verifies this binding against the unchanged manifest without requiring the original GGUF to remain online. A changed manifest invalidates the binding and requires migration from verified source provenance again. This migration changes neither pack bytes nor the engine's pack/session fingerprint. The binding is scope provenance; it does not replace the loader's content, geometry or integrity checks.
+
+Inspect headers without transforming weights:
+
+```sh
+python setup.py inspect /models/Qwen3.8-Flash-Next-00001-of-00004.gguf
+```
+
+Historical fingerprints identify inspected recipes. Their list is not a kernel capability table, and a matching header is not a qualification of the current executable.
+
+## Sidecar roles
+
+Target admission and sidecar admission are distinct:
+
+- Qwen native `--mtp DIR` is a runtime pack containing `dense.txt`, `dense.bin` and `experts.bin`. It is not a GGUF pathname. `tools/mtp_pack.py` and `tools/mtp_rt.py` retain preparation for this path; native MTP GGUF tooling also remains where its runtime consumer requires it.
+- Inkling `--draft-model FILE` admits architecture `dflash` for its retained DSpark/DFlash2 path. It does not make `dflash` an independently served target family.
+- Qwen `--ple-gguf FILE` admits Qwen4Exp or the `strata-ple` table artifact. PLE/N-gram is part of the retained native path.
+- A `vision` block uses a `clip` projector and a target GGUF of the same family as inference. CPU elastic vision is retained for **both Qwen and Inkling**. `setup.py prepare --vision-exe ELF --mmproj FILE` writes this block with configurable `--vision-threads` and `--vision-tokens`. Existing qualified vision settings survive migration.
+
+Image input through `strata-vision` remains supported. Image generation, its independent model, installer and `/v1/images/*` endpoints are removed. OpenAI/Anthropic protocol adapters, image embeddings and ordinary SAVE/RESTORE/STOP paths remain.
+
+## Quantization and tokenizer invariants
+
+Keep mixed quantization per tensor and role. Observed Qwen UD profiles include Q6_K, Q8_0, F32, IQ4_XS, BF16, Q5_0, IQ2_S, IQ3_XXS, IQ4_NL and the fork's **type 42 Q2_0**, including mixed expert roles. Observed Inkling target files include Q6_K, F32, Q4_0, Q8_0 and Q4_1; DFlash2 includes Q8_0/F16/F32/Q4_0. Projectors use F32/F16. These observations justify retained format consumers; they do not imply that every tensor placement using these types is qualified.
+
+Qwen4Exp uses tokenizer **`pre=qwen35`**. This name survives removal of the distinct `qwen35moe` architecture. Inkling uses `pre=inkling2` and its o200k pretokenizer. Extraction preserves ordered merges, token IDs, special IDs and the model's chat template; it does not regenerate them from a different tokenizer package. Session identity, integer KV format values, state hashes and arithmetic paths are preserved by the engines.
+
+## Agent operations
+
+The model registry lists prepared `strata-*.json` configurations. `models.json` can supply display labels, descriptions, notes and aliases; it cannot override model architecture, artifact paths or availability. Excluded configurations may remain visible as unavailable until the operator removes or archives them.
+
+Start a reviewed config with:
+
+```sh
+python -m serve.server --engine strata --config strata-inkling2.json
+```
+
+The local MCP operations server can inspect/start/stop these prepared configurations; see [MCP_SERVER.md](MCP_SERVER.md). It has no model-download or automatic installer menu. `tools/calibrate.py CONFIG` remains an explicit Qwen measurement tool for an independently reserved host and prints candidate results without rewriting the profile.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
 import struct
 from typing import Any
 
@@ -38,6 +39,7 @@ GGUF_META = {
 # This is what makes a per-tensor byte count checkable, and it is the contract the kernels share.
 BLOCK_GEOMETRY: dict[str, tuple[int, int]] = {
     "F32": (1, 4), "F16": (1, 2), "BF16": (1, 2), "F64": (1, 8),
+    "I8": (1, 1),  # strata-ple FP8 E4M3 stores its exact bytes as GGUF I8
     "Q4_0": (32, 18), "Q4_1": (32, 20), "Q5_0": (32, 22), "Q5_1": (32, 24),
     "Q8_0": (32, 34), "Q8_1": (32, 36),
     "Q2_K": (256, 84), "Q3_K": (256, 110), "Q4_K": (256, 144), "Q5_K": (256, 176),
@@ -140,3 +142,68 @@ class GGUFFile:
 
     def find(self, needle: str) -> list[TensorInfo]:
         return [t for t in self.tensors if needle in t.name]
+
+
+def check_shards(shards) -> list[GGUFFile]:
+    """Check directory-derived byte spans without reading tensor payloads."""
+    files = []
+    for path in shards:
+        path = pathlib.Path(path)
+        if not path.is_file():
+            raise ValueError(f"missing {path}")
+        try:
+            g = GGUFFile(path)
+        except (OSError, ValueError, KeyError, struct.error) as err:
+            raise ValueError(f"{path.name} is not a whole GGUF shard ({err})") from None
+        have = path.stat().st_size
+        need = g.data_start + max((t.offset + (t.expected_bytes() or 0) for t in g.tensors), default=0)
+        if not g.tensors:
+            need = min(need, have)  # metadata-only shards need no alignment padding
+        if have < need:
+            raise ValueError(f"{path.name} is short: {have:,} of {need:,} bytes ({need - have:,} missing)")
+        if len(g.tensors) == 1 and have - need >= 64:
+            raise ValueError(f"{path.name} is longer than its tensor: {have:,} bytes, {need:,} expected ({have - need:,} extra)")
+        files.append(g)
+    return files
+
+
+def split_headers(first: pathlib.Path) -> list[GGUFFile]:
+    """The complete numbered-shard header closure, preserving symlink filenames."""
+    first = pathlib.Path(first).absolute()
+    match = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", first.name)
+    paths = [first]
+    if match:
+        count = int(match.group(2))
+        if count < 1:
+            raise ValueError("a split model needs at least one shard")
+        paths = [first.with_name(first.name[:match.start()] + "-%05d-of-%05d.gguf" % (i, count))
+                 for i in range(1, count + 1)]
+    files = check_shards(paths)
+    check_split(files)
+    return files
+
+
+def check_split(files) -> None:
+    """The split keys, as the engine checks them (strata::GgufModel): shard 1 carries the metadata, and every shard
+    declares split.count / split.no (and split.tensors.count) consistently - a shard of another model, or a shard
+    renamed into the family, is refused rather than mixed in."""
+    n = len(files)
+    meta0 = files[0].metadata
+    if n == 1:
+        if int(meta0.get("split.count", 1)) > 1:
+            raise ValueError(f"{files[0].path.name} is shard 1 of {meta0['split.count']}, but its name has no "
+                             "-00001-of-0000N.gguf to find the others by")
+        return
+    if "general.architecture" not in meta0:
+        raise ValueError(f"{files[0].path.name} has no general.architecture; the first shard of a split model "
+                         "carries the metadata")
+    total = meta0.get("split.tensors.count")
+    for i, g in enumerate(files):
+        md = g.metadata
+        if md.get("split.count") != n or md.get("split.no") != i or \
+                (total is not None and md.get("split.tensors.count") != total):
+            raise ValueError(f"{g.path.name} does not declare itself shard {i + 1} of {n} of this model "
+                             "(split.count / split.no / split.tensors.count)")
+    if total is not None and sum(len(g.tensors) for g in files) != total:
+        raise ValueError(f"the {n} shards hold {sum(len(g.tensors) for g in files)} tensors, but "
+                         f"split.tensors.count is {total}")

@@ -6,7 +6,9 @@ GGUF architecture is read from the header regardless of the file's name.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import struct
 from functools import lru_cache
 from pathlib import Path
@@ -28,7 +30,9 @@ def canonical_target_arch(arch: str) -> str:
 
 
 def config_path(cfg: dict, value: str) -> Path:
-    return (Path(cfg.get("cwd") or ROOT) / value).resolve()
+    # Keep HF snapshot shard names: resolving a symlink can turn a numbered
+    # GGUF shard into a hash-named blob and break the loader's sibling discovery.
+    return Path(os.path.abspath(Path(cfg.get("cwd") or ROOT) / value))
 
 
 def option(args: list[str], flag: str) -> str | None:
@@ -80,7 +84,8 @@ def validate_model_config(cfg: dict) -> dict:
 
     No config fields, environment values or engine arguments are changed. A
     native pack-only config needs an explicit family and readable source
-    provenance. A metadata-only first shard is valid: native expert layout and
+    provenance, or a migrated identity bound to its unchanged manifest. A
+    metadata-only first shard is valid: native expert layout and
     split closure are checked by the engine before it uses the weights.
     """
     if not isinstance(cfg, dict):
@@ -93,9 +98,12 @@ def validate_model_config(cfg: dict) -> dict:
     native, model = option(args, "--native"), option(args, "--model")
     if native and model:
         raise ValueError("--native and --model select different engines; keep exactly one target")
+    if cfg.get("pack_identity") is not None and (native or model):
+        raise ValueError("pack_identity is only for a pack-only target; remove it when selecting a GGUF")
     declared = []
-    if cfg.get("arch"):
-        declared.append(canonical_target_arch(cfg["arch"]))
+    for key in ("arch", "architecture"):
+        if cfg.get(key):
+            declared.append(canonical_target_arch(cfg[key]))
     if cfg.get("family"):
         try:
             declared.append(FAMILY_ALIASES[cfg["family"]])
@@ -107,16 +115,27 @@ def validate_model_config(cfg: dict) -> dict:
         target = _gguf_role(config_path(cfg, native or model), "target", set(TARGET_BACKENDS))
     elif pack and declared and all(f == "qwen4exp" for f in declared):
         pp = config_path(cfg, pack)
-        _pack(pp, ("manifest.json", "index.txt", "dense.bin"), "target pack")
+        pack_info = _pack(pp, ("manifest.json", "index.txt", "dense.bin"), "target pack")
         try:
-            manifest = json.loads((pp / "manifest.json").read_text(encoding="utf-8-sig"))
+            manifest_bytes = (pp / "manifest.json").read_bytes()
+            manifest = json.loads(manifest_bytes.decode("utf-8-sig"))
             source = manifest["source"]["shard1"]
             if manifest.get("format") != "strata-pack" or not isinstance(source, str):
                 raise ValueError("expected strata-pack source.shard1 provenance")
         except (OSError, ValueError, TypeError, KeyError) as err:
             raise ValueError(f"target pack {pp}: {err}") from None
-        target = _gguf_role(config_path(cfg, source), "target", {"qwen4exp"})
+        manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+        binding = cfg.get("pack_identity")
+        if binding is not None:
+            if not isinstance(binding, dict) or set(binding) != {"architecture", "manifest_sha256"}:
+                raise ValueError("pack_identity needs architecture and manifest_sha256")
+            if binding["architecture"] != "qwen4exp" or binding["manifest_sha256"] != manifest_sha256:
+                raise ValueError("pack_identity does not match the retained target and current manifest; migrate the verified source config again")
+            target = {**pack_info, "role": "target", "architecture": "qwen4exp"}
+        else:
+            target = _gguf_role(config_path(cfg, source), "target", {"qwen4exp"})
         target["pack"] = str(pp)
+        target["manifest_sha256"] = manifest_sha256
     else:
         raise ValueError("config needs --native Qwen4Exp GGUF or --model Inkling GGUF; legacy pack-only configs need explicit qwen4exp identity and source provenance")
     family = canonical_target_arch(target["architecture"])

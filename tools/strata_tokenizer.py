@@ -73,10 +73,6 @@ GPT4O_PATTERN = (
 )
 
 PRE_PATTERNS = {"qwen35": QWEN35_PATTERN, "inkling2": GPT4O_PATTERN}
-MODELS = {"gpt2": None}
-
-
-
 class Tokenizer:
     def __init__(self, tokens: list[str], merges: list[str], token_types: list[int] | None = None,
                  pre: str = "qwen35", special_ids: dict[str, int] | None = None):
@@ -84,7 +80,6 @@ class Tokenizer:
         self.pre = pre
         if pre not in PRE_PATTERNS:
             raise ValueError("unsupported retained-model pre-tokenizer: " + pre)
-        self.raw = False
         self.token_types = token_types
         self.special_ids = special_ids or {}
         self.ids = {t: i for i, t in enumerate(tokens)}
@@ -99,21 +94,16 @@ class Tokenizer:
             parts = m.split(" ")
             if len(parts) != 2:
                 raise ValueError("merge %d is not a pair: %r" % (i, m))
-            # (a UTF-8 vocabulary's merges pass through pieces it does not keep, as llama.cpp accepts)
             left, right = parts
-            if not self.raw:
-                # Non-raw merge operands must already be vocabulary words. Retain those strings
-                # instead of the two equal strings that split() would otherwise keep for every rule.
-                try:
-                    left, right = tokens[self.ids[left]], tokens[self.ids[right]]
-                except KeyError:
-                    raise ValueError("merge %d names a token outside the vocabulary: %r" % (i, m)) from None
+            # Merge operands must already be vocabulary words. Retain those strings
+            # instead of the two equal strings split() would otherwise keep per rule.
+            try:
+                left, right = tokens[self.ids[left]], tokens[self.ids[right]]
+            except KeyError:
+                raise ValueError("merge %d names a token outside the vocabulary: %r" % (i, m)) from None
             self.ranks[(left, right)] = i
-        self.pre_sequence = None
         self.pre_pattern = PRE_PATTERNS[pre]
-        self.ignore_merges = False
         self._re = regex.compile(self.pre_pattern)
-        self._seq = [regex.compile(x) for x in self.pre_sequence] if self.pre_sequence else None
 
         # The literals matched directly instead of being run through BPE.  GGUF token types: 3 = CONTROL,
         # 4 = USER_DEFINED.  The two classes behave DIFFERENTLY and llama.cpp's own tokenizer settled which:
@@ -162,13 +152,13 @@ class Tokenizer:
         if missing:
             raise ValueError("GGUF is missing %s; it does not carry a tokenizer" % ", ".join(missing))
         model = md.get("tokenizer.ggml.model")
-        if model not in MODELS:
+        if model != "gpt2":
             raise ValueError("expected the retained BPE tokenizer (model 'gpt2'), got %r" % model)
         special = {k: int(md[k]) for k in md
                    if k.startswith("tokenizer.ggml.") and k.endswith("_token_id")}
         return cls(list(md["tokenizer.ggml.tokens"]), list(md["tokenizer.ggml.merges"]),
                    list(md.get("tokenizer.ggml.token_type") or []) or None,
-                   MODELS[model] or md.get("tokenizer.ggml.pre", "qwen35"), special)
+                   md.get("tokenizer.ggml.pre", "qwen35"), special)
 
     @classmethod
     def from_dir(cls, path) -> "Tokenizer":
@@ -181,6 +171,8 @@ class Tokenizer:
         # a vocabulary whose pieces can hold a newline keeps its merges as JSON
         merges = json.loads((path / "merges.json").read_text(encoding="utf-8")) if (path / "merges.json").exists() \
             else (path / "merges.txt").read_text(encoding="utf-8").split("\n")
+        if merges == [""]:
+            merges = []
         types = json.loads((path / "token_type.json").read_text())
         # the pre-tokenizer's name and the GGUF's special ids (a directory from before they mattered has neither)
         meta = json.loads((path / "tokenizer.json").read_text(encoding="utf-8")) \
@@ -261,8 +253,7 @@ class Tokenizer:
     PIECE_CACHE_MAX = 200_000    # pre-tokenizer pieces remembered (an agent resends its whole history every turn)
 
     def _pieces(self, text: str) -> list[str]:
-        """The pre-tokenizer's pieces: one pattern's matches, or a sequence's, where each pattern splits what the
-        one before left into its matches and the text between them."""
+        """The retained pre-tokenizer's pattern matches."""
         return self._re.findall(text)
 
     def _encode_plain(self, text: str) -> list[int]:
@@ -274,15 +265,12 @@ class Tokenizer:
             got = cache.get(piece)
             if got is None:
                 mapped = "".join(BYTE_TO_UNICODE[b] for b in piece.encode("utf-8"))
-                if self.ignore_merges and mapped in self.ids:
-                    got = [self.ids[mapped]]
-                else:
-                    got = []
-                    for tok in self._bpe(mapped):
-                        i = self.ids.get(tok)
-                        if i is None:
-                            raise KeyError("BPE produced a token outside the vocabulary: %r" % tok)
-                        got.append(i)
+                got = []
+                for tok in self._bpe(mapped):
+                    i = self.ids.get(tok)
+                    if i is None:
+                        raise KeyError("BPE produced a token outside the vocabulary: %r" % tok)
+                    got.append(i)
                 if len(cache) < self.PIECE_CACHE_MAX:
                     cache[piece] = got
             out.extend(got)
@@ -493,10 +481,10 @@ def extract(gguf_path, out_dir) -> dict:
         # The pattern is SHIPPED, not recomputed by the reader: it is transcribed from llama.cpp for the
         # declared `pre` type, and a C++ port that re-derived it would be free to get `\p{M}` wrong again.
         "pre_pattern": tk.pre_pattern,
-        "pre_sequence": list(tk.pre_sequence) if tk.pre_sequence else None,
+        "pre_sequence": None,
         "pre_pattern_source": "tiktoken_ext/openai_public.py (o200k_base)" if tk.pre_pattern == GPT4O_PATTERN
                               else ".ref/llama.cpp src/llama-vocab.cpp L396 (LLAMA_VOCAB_PRE_TYPE_QWEN35)",
-        "ignore_merges": tk.ignore_merges,
+        "ignore_merges": False,
     }
     merges =["%s %s" % k for k, _ in sorted(tk.ranks.items(), key=lambda kv: kv[1])]
     (out / "merges.txt").write_text("\n".join(merges), encoding="utf-8")

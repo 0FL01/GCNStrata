@@ -16,6 +16,7 @@ from serve.server import ByteTokenizer, EngineDied, EngineStuck, MockEngine, Ser
 
 class ResidentEngine(StrataEngine):
     def __init__(self, tok):
+        super().__init__("missing-executable", [], lazy=True)
         self.reply = MockEngine(tok, "Hello.", max_context=4096)
         self.max_context, self.info, self.last = 4096, {}, {}
         self.loaded, self.starts, self.closes = False, 0, 0

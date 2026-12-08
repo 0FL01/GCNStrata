@@ -11,10 +11,10 @@ Build with the existing gfx906 compatibility backend and exactly
 - `-DSTRATA_GFX906_HC_BF16_N4=ON`
 - `-DSTRATA_GFX906_HC_F16_EXACT=ON`
 
-Both require `-DSTRATA_HIP_GFX906=ON`. The standard CUDA, wave32 HIP, RDNA2 SGEMM,
-gfx1151 `STRATA_HCD_EXACT`, and current-main FP16 activation-image paths are retained.
-With the new build flags off, the existing prefill source paths and Gemm layout are
-unchanged. Enabling a build option alone does not enable a runtime route.
+Both require `-DSTRATA_HIP_GFX906=ON`. This guide concerns the retained gfx906
+implementation and its ordinary GEMM fallback. Enabling a build option alone does
+not enable a runtime route. The historical platform alternatives named in earlier
+versions are outside the current product scope.
 
 ## HC injection, N=4
 

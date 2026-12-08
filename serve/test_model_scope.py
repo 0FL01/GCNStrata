@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from serve.model_scope import validate_model_config
 
@@ -65,7 +67,8 @@ class Admission(unittest.TestCase):
                 validate_model_config({"args": args})
 
     def test_declarations_cannot_override_metadata(self):
-        for key, value in (("arch", "qwen35moe"), ("arch", "inkling2"), ("family", "gemma"), ("family", "inkling2")):
+        for key, value in (("arch", "qwen35moe"), ("arch", "inkling2"), ("architecture", "inkling2"),
+                           ("architecture", "llama"), ("family", "gemma"), ("family", "inkling2")):
             cfg = self.cfg()
             cfg[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -153,6 +156,120 @@ class Admission(unittest.TestCase):
             validate_model_config(cfg)
 
 
+    def test_migrated_pack_identity_is_bound_to_unchanged_manifest(self):
+        pack = self.root / "pack"
+        pack.mkdir()
+        for name in ("index.txt", "dense.bin"):
+            (pack / name).write_bytes(b"fixture")
+        manifest = pack / "manifest.json"
+        manifest.write_text(json.dumps({"format": "strata-pack", "source": {"shard1": "/offline/original.gguf"}}))
+        cfg = {"args": ["--pack", str(pack)], "arch": "qwen4exp",
+               "pack_identity": {"architecture": "qwen4exp", "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()}}
+        self.assertEqual(validate_model_config(cfg)["target"]["format"], "runtime-pack")
+        from serve.server import validate_launch_config
+        self.assertEqual(validate_launch_config(cfg), [])
+        bad = copy.deepcopy(cfg)
+        bad["pack_identity"]["architecture"] = "inkling2"
+        with self.assertRaisesRegex(ValueError, "pack_identity"):
+            validate_model_config(bad)
+        bad = copy.deepcopy(cfg)
+        bad["args"] = ["--native", str(self.native)]
+        with self.assertRaisesRegex(ValueError, "pack-only"):
+            validate_model_config(bad)
+        manifest.write_text(manifest.read_text() + "\n")
+        with self.assertRaisesRegex(ValueError, "current manifest"):
+            validate_model_config(cfg)
+
+
+class LaunchAdmission(unittest.TestCase):
+    setUp = Admission.setUp
+    cfg = Admission.cfg
+
+    def test_both_retained_families_and_cpu_vision_pass_lazy_start(self):
+        from serve.server import ByteTokenizer, start_model
+        for ink in (False, True):
+            cfg = self.cfg(ink)
+            cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink if ink else self.native),
+                             "mmproj": str(self.clip), "gpu": False, "elastic": True}
+            with self.subTest(ink=ink), mock.patch("serve.server.subprocess.Popen", side_effect=AssertionError("lazy start spawned a process")):
+                engine, vision, _, _, groups = start_model(cfg, ByteTokenizer(), lazy=True)
+                try:
+                    self.assertEqual(groups, [])
+                    self.assertEqual(engine.disk_sessions, not ink)
+                    self.assertEqual(engine.whole_vocab, ink)
+                    self.assertTrue(vision.elastic)
+                finally:
+                    vision.shutdown()
+                    engine.close()
+
+    def test_excluded_target_and_wrong_sidecar_fail_before_any_allocation(self):
+        from serve.server import start_model
+        invalid = gguf(self.root / "renamed-qwen.gguf", "llama")
+        bad_target = self.cfg()
+        bad_target["args"][1] = str(invalid)
+        bad_sidecar = self.cfg(True)
+        bad_sidecar["args"] += ["--draft-model", str(self.clip)]
+        for cfg in (bad_target, bad_sidecar):
+            cfg["vision"] = {"exe": "vision", "model": str(self.native), "mmproj": str(self.clip), "gpu": False}
+            for lazy in (False, True):
+                with self.subTest(cfg=cfg, lazy=lazy), mock.patch("serve.server.StrataEngine") as engine, \
+                        mock.patch("serve.server.Vision") as vision:
+                    with self.assertRaisesRegex(ValueError, "architecture"):
+                        start_model(cfg, None, lazy=lazy)
+                    engine.assert_not_called()
+                    vision.assert_not_called()
+
+    def test_switch_rechecks_metadata_before_unloading_current_engine(self):
+        from serve.server import Service
+        cfg = self.cfg()
+        path = self.root / "strata-target.json"
+        path.write_text(json.dumps(cfg))
+        gguf(self.native, "qwen35moe")  # The registry's earlier observation is no longer authoritative.
+        svc = Service.__new__(Service)
+        svc.cfg_overrides, svc.overrides = {}, {}
+        svc.engine, svc.vision, svc.fifo = mock.Mock(), mock.Mock(), mock.Mock()
+        with self.assertRaisesRegex(ValueError, "qwen35moe"):
+            svc._switch_to({"id": "target", "config": str(path)})
+        svc.engine.unload.assert_not_called()
+        svc.vision.unload.assert_not_called()
+        svc.fifo.acquire.assert_not_called()
+
+    def test_each_replica_is_validated_before_the_first_spawn(self):
+        from serve.server import start_model
+        for entry in ({"args": ["--model", str(self.ink)]},
+                      {"env": {"STRATA_KV_GROW": "0"}}):
+            cfg = self.cfg(True)
+            cfg["replicas"] = [{"gpus": [0, 1]}, {"gpus": [2, 3], **entry}]
+            with self.subTest(entry=entry), mock.patch("serve.server.StrataEngine") as engine, \
+                    mock.patch("serve.server.Vision") as vision:
+                with self.assertRaises(ValueError):
+                    start_model(cfg, None)
+                engine.assert_not_called()
+                vision.assert_not_called()
+
+    def test_valid_replica_groups_keep_their_order(self):
+        from serve.server import validate_launch_config
+        cfg = self.cfg(True)
+        cfg["replicas"] = [{"gpus": [3, 1], "env": {"STRATA_LOOP_TARGET_CREDITS": "2"}}, {"gpus": [2, 0]}]
+        before = copy.deepcopy(cfg)
+        self.assertEqual(validate_launch_config(cfg), [[3, 1], [2, 0]])
+        self.assertEqual(cfg, before)
+
+    def test_parent_retired_environment_fails_before_switch_unload(self):
+        from serve.server import Service
+        cfg = self.cfg()
+        path = self.root / "strata-target.json"
+        path.write_text(json.dumps(cfg))
+        svc = Service.__new__(Service)
+        svc.cfg_overrides, svc.overrides = {}, {}
+        svc.engine, svc.vision, svc.fifo = mock.Mock(), mock.Mock(), mock.Mock()
+        with mock.patch.dict("os.environ", {"STRATA_KV_GROW": "0"}), self.assertRaisesRegex(ValueError, "STRATA_KV_GROW"):
+            svc._switch_to({"id": "target", "config": str(path)})
+        svc.engine.unload.assert_not_called()
+        svc.vision.unload.assert_not_called()
+        svc.fifo.acquire.assert_not_called()
+
+
 class Registry(unittest.TestCase):
     setUp = Admission.setUp
     cfg = Admission.cfg
@@ -184,6 +301,25 @@ class Registry(unittest.TestCase):
         self.assertEqual(entry["status"], "unavailable")
         self.assertIn("qwen35moe", entry["problem"])
 
+    def test_bound_pack_only_config_is_available_without_original_gguf(self):
+        from serve.models import describe
+        config = self.config()
+        cfg = json.loads(config.read_text())
+        pack = self.root / "pack"
+        pack.mkdir()
+        for name in ("index.txt", "dense.bin"):
+            (pack / name).write_bytes(b"fixture")
+        manifest = pack / "manifest.json"
+        manifest.write_text(json.dumps({"format": "strata-pack", "source": {"shard1": "/offline/original.gguf"}}))
+        cfg.update(args=["--pack", str(pack)], arch="qwen4exp",
+                   pack_identity={"architecture": "qwen4exp", "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
+        config.write_text(json.dumps(cfg))
+        entry = describe(config)
+        self.assertEqual(entry["status"], "available")
+        self.assertEqual(entry["architecture"], "qwen4exp")
+        self.assertEqual(entry["path"], str(pack))
+        self.assertIsNone(entry["quantization"])
+
     def test_presentation_overlay_cannot_override_scope(self):
         from serve.models import discover
         self.config()
@@ -193,7 +329,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(entry["status"], "unavailable")
         self.assertEqual(entry["display_name"], "My label")
         self.assertNotEqual(entry["path"], "different")
-        self.assertEqual(entry["aliases"], [])
+        self.assertEqual(entry["aliases"], ["override"])
 
 
 if __name__ == "__main__":

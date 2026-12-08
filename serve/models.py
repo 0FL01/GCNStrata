@@ -124,22 +124,24 @@ def describe(config: Path) -> dict | None:
     try:
         identity = validate_model_config(cfg)
         path = Path(identity["target"]["path"])
-        g = _gguf(path)
+        g = None if identity["target"].get("format") == "runtime-pack" else _gguf(path)
     except (OSError, ValueError, KeyError) as err:
         e["status"], e["problem"] = "unavailable", str(err)
     else:
         e["backend"], e["architecture"] = identity["backend"], identity["architecture"]
         e["path"] = str(path)
-        e["display_name"] = g["display_name"]
-        e["params_total"], e["params_active"] = _params(g["size_label"])
-        e["quantization"] = _quant(path.name, g["types"])
-        e["tensor_types"] = g["types"]
-        e["mtp"] = (e["mtp"] or bool(_arg(args, "--mtp")) or g["mtp"]) and "--no-draft" not in args
-        if g["parts"] == 1:
-            # Storage estimates, not measured placement or a GPU qualification claim.
-            e["ram_gb"] = round((g["dense_bytes"] + g["expert_bytes"]) / 1e9, 1)
-            e["vram_gb"] = {"least": round(g["dense_bytes"] / 1e9 + 1.0, 1),
-                            "all": round((g["dense_bytes"] + g["expert_bytes"]) / 1e9 + 1.0, 1)}
+        e["mtp"] = (e["mtp"] or bool(_arg(args, "--mtp"))) and "--no-draft" not in args
+        if g is not None:
+            e["display_name"] = g["display_name"]
+            e["params_total"], e["params_active"] = _params(g["size_label"])
+            e["quantization"] = _quant(path.name, g["types"])
+            e["tensor_types"] = g["types"]
+            e["mtp"] = (e["mtp"] or g["mtp"]) and "--no-draft" not in args
+            if g["parts"] == 1:
+                # Storage estimates, not measured placement or a GPU qualification claim.
+                e["ram_gb"] = round((g["dense_bytes"] + g["expert_bytes"]) / 1e9, 1)
+                e["vram_gb"] = {"least": round(g["dense_bytes"] / 1e9 + 1.0, 1),
+                                "all": round((g["dense_bytes"] + g["expert_bytes"]) / 1e9 + 1.0, 1)}
     # the name setup gave it, else the file's own (a file's can be a converter's leftover), else the id
     e["display_name"] = cfg.get("display_name") or e["display_name"] or e["id"]
     return e
@@ -160,6 +162,8 @@ def discover(root: Path = ROOT) -> list[dict]:
         more = extra.get(e["id"]) if isinstance(extra, dict) else None
         if isinstance(more, dict):
             e.update({k: v for k, v in more.items() if k in ("display_name", "notes", "description") and isinstance(v, str)})
+            if "aliases" in more:
+                e["aliases"] = _aliases(more["aliases"])
         out[e["id"]] = e
     return sorted(out.values(), key=lambda e: e["id"])
 

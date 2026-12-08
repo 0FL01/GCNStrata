@@ -1,10 +1,7 @@
-"""tools/test_strata_mcp.py - tests for tools/strata_mcp.py (Strata's MCP server), standard library only.
+"""MCP retained-config protocol and process lifecycle tests; no GPU or weights.
 
-    python -m unittest tools/test_strata_mcp.py -v
-
-Setup and the model server are fakes (a temporary Strata folder with a stand-in setup.py and serve/server.py), so
-nothing is downloaded and no GPU is used: the JSON-RPC handshake, argument checks, install / start / stop with real
-background processes, status against a fake HTTP server, and that the built-in model table still matches setup.py.
+A fake server exercises real owned-process start, guarded stop, external-server
+unload, PID reuse protection, bounded logs and argument validation.
 """
 from __future__ import annotations
 
@@ -26,38 +23,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import strata_mcp as M  # noqa: E402
 
-FAKE_SETUP = r'''
-import json, sys, time
-from pathlib import Path
-def main():
-    root = Path(__file__).resolve().parent
-    (root / "setup-args.json").write_text(json.dumps(sys.argv[1:]))
-    print("Strata - fake setup", flush=True)
-    print("\n=== Step 1: checking your PC ===", flush=True)
-    print("  [ok] GPU: fake", flush=True)
-    print("\n=== Step 5: downloading Qwen3.8-Flash-Next Q2_0 ===", flush=True)
-    for pct in (10, 20, 30):
-        print(f"\r  model.gguf:  {pct * 0.5:.2f} / 50.00 GB ({pct}%)   ", end="", flush=True)
-    print(flush=True)
-    if (root / "slow").exists():
-        end = time.time() + 30
-        while not (root / "go").exists() and time.time() < end:
-            time.sleep(0.1)
-    if (root / "fail").exists():
-        print("\n  [X]  not enough free disk space", flush=True)
-        print("       use --models-dir on a bigger drive", flush=True)
-        sys.exit(1)
-    a = sys.argv
-    model = a[a.index("--model") + 1].lower()
-    cfg = {"exe": sys.executable, "args": ["--max-context", a[a.index("--context") + 1]], "port": 8080,
-           "model_name": "qwen3.8-flash-next-" + model, "log": str(root / f"strata-{model}.log")}
-    (root / f"strata-{model}.json").write_text(json.dumps(cfg))
-    print("All set.", flush=True)
-
-
-if __name__ == "__main__":
-    main()
-'''
 
 FAKE_SERVER = r'''
 import json, os, signal, sys, time
@@ -146,14 +111,14 @@ FAKE_HW = {"os": "TestOS 1", "ram_gb": 64.0, "cpu": {"name": "Fake CPU", "cores"
 
 
 class FakeRoot(unittest.TestCase):
-    """A temporary Strata folder: fake setup.py and serve/server.py, its own settings file (data folder)."""
+    """A temporary Strata folder with a fake HTTP server and local GGUF headers."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.root = base / "Strata"
         (self.root / "serve").mkdir(parents=True)
-        (self.root / "setup.py").write_text(FAKE_SETUP)
+        (self.root / "setup.py").write_text("# prepared configurations only\n")
         (self.root / "serve" / "server.py").write_text(FAKE_SERVER)
         self.env_backup = {k: os.environ.get(k) for k in ("APPDATA", "XDG_CONFIG_HOME")}
         os.environ["APPDATA"] = os.environ["XDG_CONFIG_HOME"] = str(base / "config")
@@ -174,10 +139,6 @@ class FakeRoot(unittest.TestCase):
         if srv and M.proc_alive(srv.get("pid"), srv.get("ident")):
             M.proc_kill_tree(srv["pid"], srv["ident"])
             M.wait_gone(srv["pid"], srv["ident"], 10)
-        job = self.strata.state("install")
-        if job and M.proc_alive(job.get("pid"), job.get("ident")):
-            M.proc_kill_tree(job["pid"], job["ident"])
-            M.wait_gone(job["pid"], job["ident"], 10)
         for p in self.strata.children:
             try:
                 p.wait(5)
@@ -188,7 +149,7 @@ class FakeRoot(unittest.TestCase):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-        for _ in range(20):                             # Windows: a log may still be closing
+        for _ in range(20):                             # wait for the fixture log to close
             try:
                 self.tmp.cleanup()
                 break
@@ -204,7 +165,13 @@ class FakeRoot(unittest.TestCase):
         return json.loads(res["content"][0]["text"]), res["isError"]
 
     def write_config(self, tag="q2_0", port=8080, **extra):
-        cfg = {"exe": sys.executable, "args": ["--max-context", "32768"], "port": port,
+        from serve.test_model_scope import gguf
+        target = gguf(self.root / "model.weights", "qwen4exp")
+        tok = self.root / "tokenizer"
+        tok.mkdir(exist_ok=True)
+        (tok / "vocab.json").write_text("{}")
+        cfg = {"exe": sys.executable, "args": ["--native", str(target), "--max-context", "32768"], "port": port,
+               "cwd": str(self.root), "tokenizer": str(tok), "backend": "hip",
                "model_name": f"qwen3.8-flash-next-{tag}", "log": str(self.root / f"strata-{tag}.log"), **extra}
         (self.root / f"strata-{tag}.json").write_text(json.dumps(cfg))
         (self.root / f"strata-{tag}.log").write_text("engine line 1\nengine line 2\n")
@@ -233,7 +200,7 @@ class Protocol(FakeRoot):
         self.assertIn("tools", init["capabilities"])
         self.assertEqual(init["serverInfo"]["name"], "strata")
         names = [t["name"] for t in r[2]["result"]["tools"]]
-        self.assertEqual(names, ["strata_status", "strata_models", "strata_install", "strata_start", "strata_stop",
+        self.assertEqual(names, ["strata_status", "strata_models", "strata_start", "strata_stop",
                                  "strata_logs", "strata_benchmark", "strata_connect_info"])
         for t in r[2]["result"]["tools"]:
             self.assertEqual(t["inputSchema"]["type"], "object")
@@ -242,7 +209,7 @@ class Protocol(FakeRoot):
         call = r[3]["result"]
         self.assertFalse(call["isError"])
         self.assertIn("families", call["structuredContent"])
-        self.assertEqual(json.loads(call["content"][0]["text"])["recommendation"]["model"], "IQ3_XXS")
+        self.assertEqual(call["structuredContent"]["families"], ["qwen4exp", "inkling2"])
         self.assertEqual(r[4]["result"], {})
         self.assertNotIn(None, r)                       # the notification got no answer
 
@@ -266,13 +233,13 @@ class Protocol(FakeRoot):
         msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                 "params": {"name": "strata_logs", "arguments": {"source": "setup"}}}]
+                 "params": {"name": "strata_logs", "arguments": {"source": "server"}}}]
         p = subprocess.run([sys.executable, str(HERE / "strata_mcp.py"), "--root", str(self.root)],
                            input="\n".join(json.dumps(m) for m in msgs) + "\n", capture_output=True, text=True,
                            timeout=60, env=dict(os.environ))
         lines = [json.loads(x) for x in p.stdout.splitlines()]
         self.assertEqual(sorted(m["id"] for m in lines), [1, 2, 3])
-        self.assertEqual(len(next(m for m in lines if m["id"] == 2)["result"]["tools"]), 8)
+        self.assertEqual(len(next(m for m in lines if m["id"] == 2)["result"]["tools"]), 7)
         self.assertIn("ready", p.stderr)
 
     def test_not_a_strata_folder(self):
@@ -288,52 +255,13 @@ class Validation(FakeRoot):
         self.assertTrue(err, f"{tool} {args} was accepted: {res}")
         self.assertIn(text, res["error"])
 
-    def test_install_arguments(self):
-        self.assertRejected("strata_install", {"model": "Q9_X"}, "model must be one of")
-        self.assertRejected("strata_install", {"family": "llama"}, "family must be one of")
-        self.assertRejected("strata_install", {"context": 12345}, "context must be one of")
-        self.assertRejected("strata_install", {"gpus": "0;rm -rf /"}, "gpus=")
-        self.assertRejected("strata_install", {"gpus": "0 && calc"}, "gpus=")
-        self.assertRejected("strata_install", {"gpu": -1}, "between")
-        self.assertRejected("strata_install", {"gpu": "1; calc"}, "whole number")
-        self.assertRejected("strata_install", {"gpu": 0, "gpus": "0,1"}, "not both")
-        self.assertRejected("strata_install", {"port": 80}, "between")
-        self.assertRejected("strata_install", {"backend": "rocm"}, "backend must be one of")
-        self.assertRejected("strata_install", {"command": "setup.py --build"}, "unknown argument")
-        res, err = self.call("strata_install", {"family": "swift", "model": "IQ3_S"})
-        self.assertFalse(err, res)                      # Swift 1.5 got its IQ3_S (same shard layout as its IQ2_XS)
-        self.assertIn("--family swift --model IQ3_S", res["plan"]["setup_command"])
-        res, err = self.call("strata_install", {"family": "unsloth", "model": "UD-Q4_K_XL", "vision": "yes"})
-        self.assertFalse(err, res)                      # #967: images are allowed with UD-Q4_K_XL (setup warns)
-        self.assertEqual(res["plan"]["images"], "yes")
-        self.assertRejected("strata_install", {"vision": "yes\nrm"}, "control characters")
 
-    def test_amd_vision_follows_setups_rules(self):
-        """#990: --vision cpu is allowed with the AMD backend on Linux (setup.hip_vision); a GPU encoder is not."""
-        with mock.patch.object(M, "WIN", False):
-            self.assertRejected("strata_install", {"backend": "hip", "vision": "yes"}, "no GPU image encoder")
-            self.assertRejected("strata_install", {"backend": "hip", "vision": "gpu"}, "vision=cpu")
-            res, err = self.call("strata_install", {"backend": "hip", "vision": "cpu"})
-            self.assertFalse(err, res)
-            self.assertEqual(res["plan"]["images"], "cpu")
-            self.assertIn("--vision cpu", res["plan"]["setup_command"])
-            res, err = self.call("strata_install", {"backend": "hip", "vision": "no"})
-            self.assertFalse(err, res)
-        with mock.patch.object(M, "WIN", True):
-            self.assertRejected("strata_install", {"backend": "hip", "vision": "cpu"}, "Linux")
-
-    def test_data_dir_paths(self):
-        self.assertRejected("strata_install", {"data_dir": "models"}, "absolute")
-        self.assertRejected("strata_install", {"data_dir": str(self.root.parent / "x" / ".." / "Strata-x")}, "'..'")
-        self.assertRejected("strata_install", {"data_dir": str(self.root.parent / "Documents")}, "named Strata")
-        self.assertRejected("strata_install", {"data_dir": str(self.root.parent / "nope" / "Strata-data")},
-                            "does not exist")
-        self.assertRejected("strata_install", {"data_dir": "\\\\server\\share\\Strata-data"}, "network")
-        sysdir = (os.environ.get("SystemRoot", "C:\\Windows") + "\\Strata-data") if M.WIN else "/etc/Strata-data"
-        self.assertRejected("strata_install", {"data_dir": sysdir}, "system folder")
-        ok = [self.root.parent / "Strata-data", self.root / "models-here", self.root.parent / "Strata-big"]
-        for d in ok:
-            self.assertEqual(M.norm(self.tools.check_data_dir(str(d))), M.norm(d))
+    def test_installer_is_absent_and_target_metadata_blocks_start(self):
+        self.assertNotIn("strata_install", [x["name"] for x in self.tools.defs()])
+        self.write_config("q2_0")
+        from serve.test_model_scope import gguf
+        gguf(self.root / "model.weights", "llama")
+        self.assertRejected("strata_start", {}, "architecture")
 
     def test_other_tools_arguments(self):
         self.assertRejected("strata_start", {"model": "../../etc/passwd"}, "not valid")
@@ -358,66 +286,6 @@ class Validation(FakeRoot):
 
 
 # ------------------------------------------------------------------------------------------------ install
-class Install(FakeRoot):
-    def wait_job(self):
-        self.assertTrue(wait_for(lambda: not self.strata.install_job()["running"], 60))
-
-    def test_plan_then_install(self):
-        res, err = self.call("strata_install", {})
-        self.assertFalse(err)
-        self.assertIn("Nothing was done yet", res["summary"])
-        self.assertEqual((res["plan"]["family"], res["plan"]["model"], res["plan"]["context"]), ("qwen", "IQ3_XXS", 32768))
-        self.assertFalse((self.root / "setup-args.json").exists())
-        self.assertIsNone(self.strata.install_job())
-
-        res, err = self.call("strata_install", {"model": "Q2_0", "context": 65536, "vision": "no", "confirm": True})
-        self.assertFalse(err, res)
-        self.assertIn("started in the background", res["summary"])
-        self.wait_job()
-        args = json.loads((self.root / "setup-args.json").read_text())
-        self.assertEqual(args[:2], ["--yes", "--no-start"])
-        for pair in (["--family", "qwen"], ["--model", "Q2_0"], ["--context", "65536"], ["--vision", "no"]):
-            i = args.index(pair[0])
-            self.assertEqual(args[i:i + 2], pair)
-        res, err = self.call("strata_install", {})
-        self.assertEqual(res["install"]["result"], "installed")
-        self.assertEqual(res["install"]["exit_code"], 0)
-        self.assertEqual(res["next"], "strata_start")
-        st, _ = self.call("strata_status", {"hardware": False})
-        self.assertEqual([m["model"] for m in st["installed"]["models"]], ["q2_0"])
-
-    def test_progress_while_running_and_cancel(self):
-        (self.root / "slow").write_text("")
-        res, err = self.call("strata_install", {"family": "coder", "confirm": True})
-        self.assertFalse(err, res)
-        self.assertTrue(wait_for(lambda: (self.strata.install_job() or {}).get("download") is not None, 30))
-        res, err = self.call("strata_install", {"model": "IQ3_S", "confirm": True})   # a second call: progress only
-        self.assertFalse(err)
-        self.assertIn("an install is running", res["summary"])
-        self.assertEqual(res["install"]["step"], "5/7: downloading Qwen3.8-Flash-Next Q2_0")
-        self.assertEqual(res["install"]["download"]["percent"], 30)
-        res, err = self.call("strata_start", {})
-        self.assertTrue(err)
-        self.assertIn("install is still running", res["error"])
-        res, err = self.call("strata_install", {"cancel": True})
-        self.assertIn("stopped", res["summary"])
-        self.assertFalse(self.strata.install_job()["running"])
-
-    def test_failure_is_reported(self):
-        (self.root / "fail").write_text("")
-        self.call("strata_install", {"model": "Q2_0", "confirm": True})
-        self.wait_job()
-        res, _ = self.call("strata_install", {})
-        self.assertEqual(res["install"]["result"], "failed")
-        self.assertIn("not enough free disk space - use --models-dir on a bigger drive", res["install"]["error"])
-
-    def test_disk_space_is_checked(self):
-        self.strata.disk_free = lambda p: 10.0
-        res, err = self.call("strata_install", {"model": "Q2_0"})
-        self.assertIn("not enough free disk space", res["plan"]["disk_short"])
-        res, err = self.call("strata_install", {"model": "Q2_0", "confirm": True})
-        self.assertTrue(err)
-        self.assertIsNone(self.strata.install_job())
 
 
 # ------------------------------------------------------------------------------------------------ start / stop / status
@@ -512,7 +380,7 @@ class StartStop(FakeRoot):
         other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.extra.append(other)
         # a stale record: this process id, but another start time (a reused id)
-        self.strata.save_state("server", {"pid": other.pid, "ident": "win:1" if M.WIN else "linux:1",
+        self.strata.save_state("server", {"pid": other.pid, "ident": "linux:1",
                                           "port": free_port(), "model": "q2_0"})
         res, _ = self.call("strata_stop", {})
         self.assertEqual(res["summary"], "Strata is not running")
@@ -545,68 +413,6 @@ class StartStop(FakeRoot):
 
 
 # ------------------------------------------------------------------------------------------------ helpers
-class Helpers(unittest.TestCase):
-    def test_progress_from_setup_output(self):
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "setup.log"
-            f.write_text("=== Step 4: the Strata engine ===\n  [ok] engine\n=== Step 5: downloading X ===\n"
-                         "\r  a.gguf:   1.00 / 50.00 GB (2%)   \r  a.gguf:  25.00 / 50.00 GB (50%)   \n")
-            p = M.install_progress(M.read_tail(f, 50))
-        self.assertEqual(p["step"], "5/7: downloading X")
-        self.assertEqual(p["download"], {"file": "a.gguf", "done_gb": 25.0, "total_gb": 50.0, "percent": 50})
-        self.assertNotIn("error", p)
-
-    def test_builtin_table_matches_setup(self):
-        s = M.Strata(HERE.parent)
-        S = s.setup_module()
-        self.assertIsNotNone(S, "the repository's setup.py did not import")
-        self.assertEqual(list(S.MODELS), list(M.FALLBACK_MODELS))
-        for m, d in S.MODELS.items():
-            for k in ("download_gb", "ram_gb", "arena_gb"):
-                self.assertEqual(d[k], M.FALLBACK_MODELS[m][k], f"{m} {k}")
-            for k in ("experimental", "vision"):
-                self.assertEqual(d.get(k), M.FALLBACK_MODELS[m].get(k), f"{m} {k}")
-            self.assertEqual(d.get("families", ("qwen", "swift")), M.FALLBACK_MODELS[m].get("families", ("qwen", "swift")))
-        self.assertEqual(list(S.FAMILIES), list(M.FALLBACK_FAMILIES))
-        for f, d in S.FAMILIES.items():
-            self.assertEqual(d["tag"], M.FALLBACK_FAMILIES[f]["tag"])
-        self.assertEqual(list(S.CONTEXTS), M.FALLBACK_CONTEXTS)
-
-    def test_unsloth_sizes(self):
-        """0.1.39: UD-IQ4_XS is a regular size, listed first; MODEL-UPDATE Phase 2: UD-Q4_K_XL is no longer experimental,
-        and UD-Q5_K_XL, UD-Q6_K_XL and Q8_0 follow by size."""
-        s = M.Strata(HERE.parent)
-        for models in (s.tables()[0], M.FALLBACK_MODELS):
-            self.assertEqual(s.sizes_of(models, "unsloth"), ["UD-IQ4_XS", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL", "Q8_0"])
-            self.assertFalse(models["UD-IQ4_XS"].get("experimental"))
-            self.assertFalse(models["UD-Q4_K_XL"].get("experimental"))
-        self.assertEqual(s.sizes_of(M.FALLBACK_MODELS, "qwen"), ["Q2_0", "IQ2_XS", "IQ3_XXS", "IQ3_S"])
-        fam = next(f for f in s.model_table({"ram_gb": 63.7, "gpus": []}) if f["family"] == "unsloth")
-        self.assertFalse(fam["experimental"])
-        self.assertTrue(fam["images"])
-        by = {x["model"]: x for x in fam["sizes"]}
-        self.assertEqual((by["UD-IQ4_XS"]["experimental"], by["UD-IQ4_XS"]["images"]), (False, True))
-        self.assertEqual((by["UD-Q4_K_XL"]["experimental"], by["UD-Q4_K_XL"]["images"]), (False, True))   # #967
-        self.assertFalse(by["UD-IQ4_XS"]["on_this_pc"].startswith("experimental"))
-        self.assertIn("read from the SSD", by["UD-Q4_K_XL"]["on_this_pc"])      # 64 GB: the RAM budget
-        fam = next(f for f in s.model_table({"ram_gb": 127.8, "gpus": []}) if f["family"] == "unsloth")
-        by = {x["model"]: x for x in fam["sizes"]}
-        self.assertEqual(by["UD-Q4_K_XL"]["on_this_pc"], "fits (all of its experts in RAM)")
-        self.assertIn("read from the SSD", by["Q8_0"]["on_this_pc"])
-
-    def test_recommendation_follows_ram(self):
-        s = M.Strata(HERE.parent)
-        gpu = [{"index": 0, "name": "x", "vram_gb": 24.0, "usable": True, "vendor": "nvidia"}]
-        cases = {96: ("qwen", "IQ3_XXS", 131072), 48: ("qwen", "Q2_0", 131072), 32: ("coder", "IQ1_M", 131072)}
-        for ram, want in cases.items():
-            r = s.recommend({"ram_gb": ram, "gpus": gpu, "cpu": {"avx2": True}})
-            self.assertEqual((r["family"], r["model"], r["context"]), want, ram)
-        r = s.recommend({"ram_gb": 16, "gpus": [{**gpu[0], "vram_gb": 8.0}], "cpu": {"avx2": True}})
-        self.assertIsNone(r["model"])
-        r = s.recommend({"ram_gb": 64, "gpus": [], "cpu": {"avx2": True}})
-        self.assertIsNone(r["model"])
-        r = s.recommend({"ram_gb": 64, "gpus": [{**gpu[0], "vram_gb": 12.0}], "cpu": {"avx2": True}})
-        self.assertEqual(r["context"], 32768)
 
 
 if __name__ == "__main__":

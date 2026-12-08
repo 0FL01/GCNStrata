@@ -1,4 +1,4 @@
-"""Tune the engine's hardware-dependent settings on this PC (setup's --calibrate).
+"""Measure candidate settings for a Qwen4Exp profile on an explicitly reserved host.
 
 Three settings depend on the machine more than on the model, and the defaults are right for the PC they were
 measured on (a Ryzen 5 7600 + RTX 5070 on PCIe 5):
@@ -31,7 +31,7 @@ path streams every expert whatever they say.
 A setting is kept only when it beats the default by more than MIN_GAIN in an interleaved re-measurement - the
 adaptive expert tier and the OS make single measurements noisy by a few percent.
 
-    python tools/calibrate.py strata-q2_0.json        # measure and print; setup.py --calibrate also saves it
+    python tools/calibrate.py strata-qwen.json        # measure and print; does not rewrite the run config
 """
 from __future__ import annotations
 
@@ -104,9 +104,9 @@ def worker_candidates(default: int, extra=()) -> list[int]:
 def host_worker_extras() -> list[int]:
     """P-cores - 1 (hybrid CPU) and one socket's cores - 1 (several sockets) of this PC: more counts to try."""
     try:
-        import setup
+        from tools import cpu_topology
         out = []
-        cores, sockets = setup.cpu_cores(), setup.cpu_sockets()
+        cores, sockets = cpu_topology.cpu_cores(), cpu_topology.cpu_sockets()
         if cores:
             out.append(cores[0] - 1)
         if sockets and sockets[0] >= 2:
@@ -438,7 +438,7 @@ DEFAULTS = {"--pcie-frac": None, "--spec-min-p": "0.5", "--pool-workers": None, 
 
 def apply(args: list[str], settings: dict) -> list[str]:
     """`args` with the calibrated settings; a setting the calibration did not change goes back to the product
-    default (setup's --spec-min-p 0.5, the engine's own PCIe share and worker count), so an older calibration's
+    calibration defaults (--spec-min-p 0.5, the engine's own PCIe share and worker count), so an older calibration's
     values never linger."""
     out = list(args)
     for flag, default in DEFAULTS.items():
@@ -460,5 +460,10 @@ def apply_env(env: dict | None, calibrated: dict | None) -> dict:
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: calibrate.py <strata-*.json>")
-    res = run(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
+    cfg = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
+    from serve.runtime_config import validate_config
+    identity = validate_config(cfg, check_model=True)
+    if identity["backend"] != "qwen4exp":
+        sys.exit("this calibration measures Qwen4Exp controls; Inkling needs its own matched workload")
+    res = run(cfg)
     print(json.dumps(res, indent=1))

@@ -51,7 +51,9 @@ class PrepareCancel(unittest.TestCase):
      h.headers={'Content-Length':str(len(data)),'Content-Type':'application/json'};h.rfile=io.BytesIO(data);h.wfile=io.BytesIO();h.record=None
      h._authorized=lambda:True;h._foreign_page=lambda:False;h._watch_client=lambda cancel:cancel.set()
      notes=[];responses=[];h._note=lambda *a,**k:notes.append(k);h._json=lambda *a:responses.append(a)
-     with contextlib.redirect_stdout(io.StringIO()):h.do_POST()
+     with contextlib.ExitStack() as held, contextlib.redirect_stdout(io.StringIO()):
+      h.held=held
+      h.do_POST()
      svc.encode_prompt.assert_not_called();self.assertEqual(responses,[])
      self.assertTrue(any(n.get('outcome')=='disconnected' for n in notes))
 

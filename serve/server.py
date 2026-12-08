@@ -61,11 +61,10 @@ from serve.frontend import (INKLING_MODEL, INKLING_STOP, THINK_END, ChatTemplate
                             forced_call, images_of, inkling_literal_tags, literal_tags, mark_think_literals,
                             openai_to_messages, tool_choice_of, unmark_think_literals)
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
-from serve import runconfig  # noqa: E402
+from serve import runconfig, runtime_config  # noqa: E402
 from serve import models as registry  # noqa: E402
 from serve.model_gate import Cancelled, ModelGate  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
-from serve.winjob import contain  # noqa: E402
 from serve.structured import StructuredOutputError, prepare_format, validated_json  # noqa: E402
 from serve import responses as responses_api  # noqa: E402
 from serve.responses import ResponsesError, error_body as responses_error_body  # noqa: E402
@@ -739,14 +738,7 @@ class ConvCacheLog:
 
 
 def poly_engine(cfg: dict) -> bool:
-    """Inkling uses the poly protocol, including qualified ELFs with deployment-specific names."""
-    if cfg.get("arch") in ("inkling2", "inkling2_loop") or "--model" in cfg.get("args", []):
-        return True
-    if cfg.get("arch") == "qwen4exp" or "--native" in cfg.get("args", []):
-        return False
-    path = Path(str(cfg.get("exe") or ""))
-    return path.stem.lower() == "strata-poly" or re.fullmatch(
-        r"strata-poly-[0-9a-f]{8}(?:[0-9a-f]{4})?(?:\.exe)?", path.name.lower()) is not None
+    return runtime_config.is_poly(cfg)
 
 
 def conversation_slots(engine) -> int | None:
@@ -832,7 +824,7 @@ class StrataEngine:
     @property
     def disk_sessions(self) -> bool:
         """SAVE / RESTORE: the Strata project's engine has them, strata-poly does not (issue 114)."""
-        return not poly_engine({"exe": self.spawn[0]})
+        return not poly_engine({"exe": self.spawn[0], "args": self.spawn[1]})
 
     def __init__(self, exe: str, args: list[str], cwd: str | None = None, log: str | None = None,
                  env: dict | None = None, lazy: bool = False, cpus: list[int] | None = None, _attempt: int = 0):
@@ -885,7 +877,6 @@ class StrataEngine:
         spawned_at = time.monotonic()
         self.proc = popen("the PolyStrata engine", [exe, "--serve", *args], cwd=cwd, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8", bufsize=1, env=env, **pin)
-        contain(self.proc)                               # ends with the server, however it ends (Windows)
         # the READY read has a timeout (#1317): the lines come from a thread, up to READY, so the rest of the stream
         # stays for _pump (one reader at a time)
         ready_q: queue.Queue = queue.Queue()
@@ -1184,7 +1175,7 @@ class StrataEngine:
         """#533: `VRAM <reserve_mib>` between requests (the caller holds the service's FIFO): the engine shrinks its
         expert cache until that much VRAM is free, or grows it back when more is free; None: back to the reserve it
         started with.  -> the engine's figures (expert_slots, expert_cache_mib, vram_free_mib, ...); raises ValueError
-        with the engine's reason (e.g. it was not started with --vram-elastic), EngineDied when it ended."""
+        with the engine's reason (e.g. native Qwen has no live cache resize), EngineDied when it ended."""
         if not self.alive():
             raise EngineDied("the engine is not running")
         self.proc.stdin.write("VRAM" + ("" if reserve_mib is None else f" {int(reserve_mib)}") + "\n")
@@ -1215,7 +1206,7 @@ class StrataEngine:
     def whole_vocab(self) -> bool:
         """strata-poly draws from the whole vocabulary at top_k=0; the Strata project's engine keeps at most 64."""
         spawn = getattr(self, "spawn", None)        # a test's bare engine has none
-        return bool(spawn) and poly_engine({"exe": spawn[0]})
+        return bool(spawn) and poly_engine({"exe": spawn[0], "args": spawn[1]})
 
     @staticmethod
     def sampling_keys(sampling: dict, whole_vocab: bool = False) -> str:
@@ -2384,10 +2375,9 @@ class Vision:
     @staticmethod
     def elastic_of(cfg: dict) -> bool:
         """Whether the encoder starts with the first picture and stops after elastic_idle_s without one.  On the GPU
-        it is opt-in (the vision section's "elastic": true, with the config's "vram_elastic"), and while it runs the
+        it is opt-in (the vision section's "elastic": true, with Inkling's live cache resize), and while it runs the
         engine's expert cache keeps elastic_mib of VRAM free for it (Service._vision_up / _vision_idle_down).  On the
-        CPU it is the default ("elastic": false keeps it running): Qwen3.6's encoder holds 1.08 GiB of RAM and starts
-        in 1 to 2 s."""
+        CPU it is the default ("elastic": false keeps it running)."""
         return cfg.get("elastic") is True or ("elastic" not in cfg and not cfg.get("gpu"))
 
     def __init__(self, cfg: dict, log=None, env: dict | None = None, lazy: bool = False):
@@ -2420,7 +2410,6 @@ class Vision:
         self.proc = popen("the image encoder", args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=log or subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1, env=env,
                           cwd=self.dir)
-        contain(self.proc)
         try:
             line = self._readline(VISION_READY_S, "the vision encoder did not start")
         except RuntimeError as e:                       # silent for VISION_READY_S: it was ended, and it is not left half-started
@@ -2634,27 +2623,12 @@ class Vision:
 
 
 def gpu_list(cfg: dict) -> list[int]:
-    """The config's "gpu": one card (2), or several for a layer split ([0, 2] or "0,2"), numbered as nvidia-smi
-    numbers them; [] when it names none."""
+    """Linux HIP ordinals: one card (2), or several ([0, 2] or "0,2"); [] when unspecified."""
     g = cfg.get("gpu")
     if g is None or g == "":
         return []
     items = g if isinstance(g, (list, tuple)) else str(g).split(",")
     return [int(str(x).strip()) for x in items if str(x).strip() != ""]
-
-
-def engine_binary(exe: str, cfg: dict | None = None) -> str:
-    """The file that holds the engine's own option strings, for a feature check that reads it.  The Intel launcher
-    (sycl/serve/strata-sycl.sh) is a shell script that runs its repo's STRATA_SYCL_BIN (default build-sycl-aot/strata)
-    in a container, so the check reads that binary, not the script.  Any other `exe` is the engine itself."""
-    p = Path(exe)
-    if p.name == "strata-sycl.sh":
-        rel = ((cfg or {}).get("env") or {}).get("STRATA_SYCL_BIN") or os.environ.get("STRATA_SYCL_BIN") \
-            or "build-sycl-aot/strata"
-        b = p.resolve().parents[2] / rel
-        if b.is_file():
-            return str(b)
-    return exe
 
 
 def effort_end_args(cfg: dict, exe: str, tok) -> list[str] | None:
@@ -2668,7 +2642,7 @@ def effort_end_args(cfg: dict, exe: str, tok) -> list[str] | None:
     if pos == "start" or getattr(tok, "pre", "") == "inkling2":
         return None
     try:
-        with open(engine_binary(exe, cfg), "rb") as f:
+        with open(exe, "rb") as f:
             known = b"--tail-role-token" in f.read()
     except OSError:
         known = False
@@ -2727,15 +2701,16 @@ def layer_split_value(cfg: dict) -> str:
 
 
 def layer_split_of(cfg: dict) -> bool:
-    """Several GPUs in the config are a layer split, unless the args put the later card(s) to another use: with
+    """Several native Qwen GPUs are a layer split, unless the args put later card(s) to another use: with
     --peer-device the second card is an expert-cache tier, and the engine refuses that beside --layer-split (#665)."""
-    return len(gpu_list(cfg)) > 1 and "--peer-device" not in cfg["args"]
+    return not poly_engine(cfg) and len(gpu_list(cfg)) > 1 and "--peer-device" not in (cfg.get("args") or [])
 
 
 def engine_args(cfg: dict) -> list[str]:
     """The engine's arguments: the config's, and with several GPUs the layer split across them ("layer_split" in the
     config: "auto" by default, or the first layer of each later GPU's share, e.g. "18" or "16,32"; see
     layer_split_value)."""
+    runtime_config.validate_config(cfg)
     args = list(cfg["args"])
     # #1322: a config with a "vision" section but without --vision in its args (written by an older setup run, or edited by
     # hand) advertised images and then refused every picture ("this engine was started without --vision").  The section
@@ -2756,13 +2731,6 @@ def engine_args(cfg: dict) -> list[str]:
     # opt-in: an auto split runs on the first card alone when it holds every profiled expert and the KV
     if layer_split_of(cfg) and cfg.get("split_skip_if_fits") and "--split-skip-if-fits" not in args:
         args.append("--split-skip-if-fits")
-    # #533 (opt-in): "vram_elastic": true - the expert cache in segments, so POST /v1/vram can give VRAM back to other
-    # programs and take it back; "vram_segment_mib" sets the segment size (the engine's default: 512)
-    if cfg.get("vram_elastic") is True and "--vram-elastic" not in args:
-        args.append("--vram-elastic")
-        seg = cfg.get("vram_segment_mib")
-        if isinstance(seg, int) and not isinstance(seg, bool) and seg > 0 and "--vram-segment-mib" not in args:
-            args += ["--vram-segment-mib", str(seg)]
     args += parallel_args(cfg, args)
     return learned_profile_args(cfg, args)
 
@@ -2830,50 +2798,8 @@ def learned_profile_args(cfg: dict, args: list[str]) -> list[str]:
 
 
 def hip_visible(cfg: dict) -> list[int]:
-    """AMD: the devices the engine should see, as the HIP runtime numbers them (HIP_VISIBLE_DEVICES).
-
-    On Linux setup's KFD order is HIP's order, so the config's "gpu" is it.  On Windows setup finds the cards in the
-    display-adapter order, and an integrated Radeon that HIP also enumerates takes ordinal 0 and pushes the discrete
-    card to 1 (#325): setup records the ordinal `strata-device --list-devices` gave the card as "hip_ordinal", which
-    wins for a one-card config.  Without it (a config from before), the config's "gpu"."""
-    ordinal = cfg.get("hip_ordinal")
-    if ordinal is not None and str(ordinal).strip() != "" and len(gpu_list(cfg)) <= 1:
-        try:
-            return [int(str(ordinal).strip())]
-        except ValueError:
-            pass
+    """The selected Linux HIP ordinals, with the retained stage-order policy."""
     return ordered_gpus(cfg)
-
-
-def gpu_speed_scores(indices: list[int]) -> dict[int, float] | None:
-    """Multiprocessors x max clock for each NVIDIA card, numbered as nvidia-smi numbers them (the CUDA driver API,
-    which every driver ships: no toolkit needed); None when it cannot say for every one of them."""
-    code = (
-        "import ctypes,sys,os\n"
-        "os.environ['CUDA_DEVICE_ORDER']='PCI_BUS_ID'\n"
-        "lib=ctypes.CDLL('nvcuda.dll' if os.name=='nt' else 'libcuda.so.1')\n"
-        "assert lib.cuInit(0)==0\n"
-        "n=ctypes.c_int()\n"
-        "assert lib.cuDeviceGetCount(ctypes.byref(n))==0\n"
-        "for i in range(n.value):\n"
-        "    d=ctypes.c_int()\n"
-        "    assert lib.cuDeviceGet(ctypes.byref(d),i)==0\n"
-        "    sm=ctypes.c_int(); mhz=ctypes.c_int()\n"
-        "    lib.cuDeviceGetAttribute(ctypes.byref(sm),16,d)\n"
-        "    lib.cuDeviceGetAttribute(ctypes.byref(mhz),13,d)\n"
-        "    print(i,sm.value,mhz.value)\n")
-    try:
-        env = dict(os.environ)
-        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
-        env.pop("CUDA_VISIBLE_DEVICES", None)
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env=env)
-        got = {}
-        for line in r.stdout.splitlines():
-            i, sm, khz = (int(x) for x in line.split())
-            got[i] = float(sm) * float(khz)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    return got if all(i in got and got[i] > 0 for i in indices) else None
 
 
 def hip_speed_scores(indices: list[int], root: str = "/sys/class/kfd/kfd/topology/nodes") -> dict[int, float] | None:
@@ -2886,7 +2812,8 @@ def hip_speed_scores(indices: list[int], root: str = "/sys/class/kfd/kfd/topolog
     cards = []
     for n in nodes:
         try:
-            props = dict(line.split() for line in open(os.path.join(root, str(n), "properties")) if len(line.split()) == 2)
+            with open(os.path.join(root, str(n), "properties")) as f:
+                props = dict(line.split() for line in f if len(line.split()) == 2)
             simd, clk = int(props.get("simd_count", 0)), int(props.get("max_engine_clk_fcompute", 0))
         except (OSError, ValueError):
             continue
@@ -2896,15 +2823,15 @@ def hip_speed_scores(indices: list[int], root: str = "/sys/class/kfd/kfd/topolog
     return got if all(i in got for i in indices) else None
 
 
-def gpu_vram_mib(indices: list[int], hip: bool = False) -> dict[int, int] | None:
-    """Total VRAM of each card in MiB (NVML / amdgpu sysfs); None when any of them cannot be read."""
+def gpu_vram_mib(indices: list[int]) -> dict[int, int] | None:
+    """Total VRAM of each gfx906 card in MiB from amdgpu sysfs; None if unavailable."""
     try:
         from serve.telemetry import gpu_reader
     except ImportError:
         return None
     out = {}
     for i in indices:
-        g = gpu_reader(i, amd=hip)
+        g = gpu_reader(i)
         if not g.ok():
             return None
         total = g.read().get("mem_total")
@@ -2925,20 +2852,19 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     draft and verify have a floor the smaller card cannot afford.  scores/vrams: {index: value} (tests); None asks
     the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam)."""
     gl = gpu_list(cfg)
-    if len(gl) < 2 or cfg.get("gpu_order") == "as_given":
+    if poly_engine(cfg) or len(gl) < 2 or cfg.get("gpu_order") == "as_given":
         return gl
     args = cfg.get("args") or []
     if "--peer-device" in args or "--layer-split" in args or layer_split_value(cfg) != "auto":
         return gl
-    hip = cfg.get("backend") == "hip"
-    sc = scores if scores is not None else (hip_speed_scores(gl) if hip else gpu_speed_scores(gl))
+    sc = scores if scores is not None else hip_speed_scores(gl)
     if not sc or any(i not in sc for i in gl):
         return gl
     if max(sc[i] for i in gl) < 1.05 * min(sc[i] for i in gl):
         return gl     # #1760: cards within 5% of each other are the same card (two 5070 Ti read 1.2% apart on the clock): keep the order
     out = sorted(gl, key=lambda i: sc[i])
     if out != gl:
-        vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl, hip))
+        vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl))
         if vram is not None and all(i in vram for i in gl) and vram[out[-1]] < vram[gl[-1]]:
             print(f"[strata] layer split: keeping card order {','.join(map(str, gl))} - the faster card has "
                   f"less VRAM than the one the split ends on ({vram[out[-1]]} vs {vram[gl[-1]]} MiB, #1576)",
@@ -2949,24 +2875,15 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     return out
 
 
+def resolve_launch(cfg: dict, args=None) -> runtime_config.ResolvedProfile:
+    """Resolve one launch, retaining the supplied argv/env and the HIP path guard."""
+    profile = runtime_config.resolve_profile(cfg, resolved_args=args, visible_devices=hip_visible(cfg))
+    hip_env_guard(profile.environment, cfg)
+    return profile
+
+
 def child_env(cfg: dict) -> dict:
-    """The engine's environment: the CUDA libraries setup installed (pip's nvidia packages, or the toolkit that
-    compiled it) first on the library search path."""
-    env = dict(os.environ)
-    if hip_visible(cfg) and cfg.get("backend") == "hip":   # AMD: numbered as HIP numbers them (hip_visible)
-        env["HIP_VISIBLE_DEVICES"] = ",".join(str(i) for i in hip_visible(cfg))
-    elif gpu_list(cfg):                              # issue #51: the GPU(s) to run on, numbered as nvidia-smi does; CUDA's
-        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"      # own default order (fastest first) can number the cards otherwise
-        env["CUDA_VISIBLE_DEVICES"] = ",".join(str(i) for i in ordered_gpus(cfg))
-    for k, v in (cfg.get("env") or {}).items():      # engine settings the config carries (AMD: the GEMM tuning table)
-        env[str(k)] = str(v)
-    dirs = [d for d in cfg.get("lib_dirs") or [] if Path(d).is_dir()]
-    if dirs:
-        var = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
-        env[var] = os.pathsep.join(dirs + ([env[var]] if env.get(var) else []))
-    if cfg.get("backend") == "hip":
-        hip_env_guard(env, cfg)
-    return env
+    return resolve_launch(cfg).environment
 
 
 def _dir_writable(p: str) -> bool:
@@ -3011,18 +2928,12 @@ def hip_env_guard(env: dict, cfg: dict) -> list[str]:
 
 
 def vision_env(cfg: dict, env: dict) -> dict:
-    """The image encoder's environment: the engine's, unless the config's vision section names its own "cuda_device"
-    (numbered like nvidia-smi) - then the encoder runs on that card alone, so a spare GPU can hold it while the engine
-    keeps all of its own cards' VRAM (#408, Efs-O).  Without it, nothing changes."""
+    """An optional encoder HIP ordinal; the established config key remains cuda_device."""
     dev = (cfg.get("vision") or {}).get("cuda_device")
     if dev is None:
         return env
     env = dict(env)
-    if cfg.get("backend") == "hip":
-        env["HIP_VISIBLE_DEVICES"] = str(dev)
-    else:
-        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
-        env["CUDA_VISIBLE_DEVICES"] = str(dev)
+    env["HIP_VISIBLE_DEVICES"] = str(dev)
     return env
 
 
@@ -3489,6 +3400,7 @@ class Service:
         except SystemExit as e:                           # read_config()'s word for a JSON mistake, with its place
             raise ValueError(f"{target['id']} cannot be loaded: {str(e).removeprefix('[strata] ')}") from None
         try:
+            validate_launch_config(cfg)
             settings = model_settings(cfg, self.overrides)
         except ValueError as e:
             raise ValueError(f"{target['id']} cannot be loaded: its config: {e}") from None
@@ -3792,7 +3704,7 @@ class Service:
     def _vision_up(self):
         """The image turn's start for an elastic encoder that is not running (the caller holds self.fifo): the expert
         cache first keeps the encoder's elastic_mib of VRAM free on top of the reserve, then the encoder starts (load and
-        warm-up, a few seconds).  If the cache cannot shrink (an engine without --vram-elastic, the resident low-RAM mode)
+        warm-up, a few seconds).  If the cache cannot shrink (native Qwen or an incompatible memory placement)
         the encoder starts anyway, as a non-elastic one would.  An encoder on the CPU takes no VRAM: it just starts."""
         v = self.vision
         if not getattr(v, "elastic", False) or v.alive():
@@ -3856,11 +3768,10 @@ class Service:
         threading.Thread(target=loop, daemon=True).start()
 
     def free_vram_mib(self) -> int | None:
-        """Free VRAM on the engine's (first) GPU, from the backend's reader - NVML, the amdgpu sysfs files (#301) or
-        IOKit on macOS (Metal backend); None when it can't be read (then nothing is refused)."""
+        """Free VRAM on the first gfx906 GPU from amdgpu sysfs, or None when unavailable."""
         try:
             from serve.telemetry import gpu_reader
-            g = gpu_reader(int(getattr(self, "gpu_index", 0) or 0), amd=getattr(self, "backend", None) == "hip")
+            g = gpu_reader(int(getattr(self, "gpu_index", 0) or 0))
             if not g.ok():
                 return None
             r = g.read()
@@ -3958,7 +3869,7 @@ class Service:
     def vram(self, reserve_mib: int | None) -> dict:
         """#533, POST /v1/vram: keep `reserve_mib` of VRAM free for other programs (None: the reserve the engine
         started with), applied between requests - a request that is running finishes first (up to wait_s).  Only an
-        engine started with --vram-elastic (the config's "vram_elastic": true) can do it; it never resizes on its own.
+        Inkling engine advertising vram_elastic in INFO can do it.
         An unloaded engine applies it when it loads.  -> {"status": ..., and the engine's figures}."""
         if not hasattr(self.engine, "vram"):
             raise ValueError("this engine cannot resize its VRAM use")
@@ -4132,8 +4043,7 @@ class Service:
             self.telemetry = Telemetry(extra=lambda: {"tok_s": self._tok_s(), "tok_s_mean": self._tok_s_mean(),
                                                     "prefill_tok_s_mean": self._prefill_tok_s_mean()},
                                        gpu_index=int(getattr(self, "gpu_index", 0) or 0),
-                                       gpu_indices=getattr(self, "gpu_indices", None),
-                                       amd=getattr(self, "backend", None) == "hip")
+                                       gpu_indices=getattr(self, "gpu_indices", None))
             if getattr(self, "engine", None) is not None and hasattr(self.engine, "gpu_busy"):
                 # #1317: the quick frozen-engine check does not end an engine whose GPU is busy (a long prompt chunk on a
                 # slow card keeps the GPU at work while the host thread sleeps)
@@ -4394,6 +4304,8 @@ class Service:
     def _turn(self, cancel=None):
         """The engine's single turn (self.fifo) for an image encode.  #1999: a client that leaves while this request
         waits for it gives its place up (ClientGone), as a queued generation does (#1619)."""
+        if cancel is not None and cancel.is_set():
+            raise ClientGone()
         if cancel is None:
             self.fifo.acquire()
         else:
@@ -4401,6 +4313,8 @@ class Service:
                 if cancel.is_set():
                     raise ClientGone()
         try:
+            if cancel is not None and cancel.is_set():
+                raise ClientGone()
             yield
         finally:
             self.fifo.release()
@@ -4491,7 +4405,11 @@ class Service:
         prompt; with thinking, Service.run writes it once the thinking is over."""
         # `cancel` (#1999): set when the client hangs up; the downloads, the wait for the turn and the encodes stop
         # between pictures and raise ClientGone
+        if cancel is not None and cancel.is_set():
+            raise ClientGone()
         fetched = self._note_unreadable_tool_images(messages, cancel)
+        if cancel is not None and cancel.is_set():
+            raise ClientGone()
         if self.preserve_thinking and kwargs.get("preserve_thinking") is not False:
             messages = self.restore_reasoning(messages)
         ids = encoded_ids = self.encode_prompt(messages, tools, kwargs)
@@ -4507,8 +4425,8 @@ class Service:
         self.embeddings.keys = None
         if images:
             if self.vision is None:
-                raise ValueError("this server was started without the vision encoder (run setup again and choose "
-                                 "'vision'), so it cannot read images")
+                raise ValueError("this server has no vision encoder; configure the vision "
+                                 "exe, model and mmproj paths to read images")
             mark, before, around = self.image_marks
 
             def one(text):
@@ -4528,76 +4446,89 @@ class Service:
             # "reading the prompt" with CPU and GPU busy, for good (reproduced).  So encoding takes its turn in the
             # same FIFO as the requests.
             self.warm_stop.set()
-            with self._turn(cancel):
+        # Keep the image turn until cached source files have been copied to this
+        # request's owned file: the next encode or idle unload may evict them.
+        with self._turn(cancel) if images else contextlib.nullcontext():
+            if images:
                 self._vision_up()
                 try:
-                    encoded = (self.vision.encode_all(images, cancel) if hasattr(self.vision, "encode_all")
-                               else [self.vision.encode(src) for src in images])
+                    if hasattr(self.vision, "encode_all"):
+                        encoded = self.vision.encode_all(images, cancel)
+                    else:
+                        encoded = []
+                        for src in images:
+                            if cancel is not None and cancel.is_set():
+                                raise ClientGone()
+                            encoded.append(self.vision.encode(src))
                 finally:
                     self.last_image_at = time.time()
-            # one <|image_pad|> per image -> one per image token.  Only the markers the template writes for an image
-            # (right after <|vision_start|>) are images: the same text inside a message (an agent reading these docs,
-            # #150) is kept as plain text, or it took an image's place and the counts no longer matched.  A template
-            # that writes the marker alone (Gemma 4's) leaves nothing to tell the two by: the first ones are the
-            # images, and the model's own tokens go around each image's rows here, as llama.cpp puts them.
-            literal = self.tok.encode(mark, parse_special=False)
-            begin, end = ([one(around[0])], [one(around[1])]) if around else ([], [])
-            out, k = [], 0
-            for j, t in enumerate(ids):
-                if t == pad and (k < len(encoded) if start is None else j > 0 and ids[j - 1] == start):
-                    # more pairs than images: text parts that cut both markers apart (the literal marks keep whole ones text)
-                    if k == len(encoded):
-                        raise ValueError("the prompt and its images do not match")
-                    out += begin + [pad] * encoded[k][1] + end
-                    k += 1
-                elif t == pad:
-                    out += literal
-                else:
-                    out.append(t)
-            if k != len(encoded):
-                raise ValueError("the prompt and its images do not match")
-            ids = out
-        ctx = self.engine.max_context
-        if ctx <= 0:
-            if getattr(self.engine, "starting", False):   # #344: (re)starting, not a prompt that is too long
-                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
-            # a failed restart leaves max_context 0: check against the last known context, so the request reaches
-            # run() - which starts the engine again - instead of failing with "exceeds the context (0)" forever
-            ctx = getattr(self.engine, "known_ctx", 0)
+                if cancel is not None and cancel.is_set():
+                    raise ClientGone()
+                # one <|image_pad|> per image -> one per image token.  Only the markers the template writes for an image
+                # (right after <|vision_start|>) are images: the same text inside a message (an agent reading these docs,
+                # #150) is kept as plain text, or it took an image's place and the counts no longer matched.  A template
+                # that writes the marker alone (Gemma 4's) leaves nothing to tell the two by: the first ones are the
+                # images, and the model's own tokens go around each image's rows here, as llama.cpp puts them.
+                literal = self.tok.encode(mark, parse_special=False)
+                begin, end = ([one(around[0])], [one(around[1])]) if around else ([], [])
+                out, k = [], 0
+                for j, t in enumerate(ids):
+                    if t == pad and (k < len(encoded) if start is None else j > 0 and ids[j - 1] == start):
+                        # more pairs than images: text parts that cut both markers apart (the literal marks keep whole ones text)
+                        if k == len(encoded):
+                            raise ValueError("the prompt and its images do not match")
+                        out += begin + [pad] * encoded[k][1] + end
+                        k += 1
+                    elif t == pad:
+                        out += literal
+                    else:
+                        out.append(t)
+                if k != len(encoded):
+                    raise ValueError("the prompt and its images do not match")
+                ids = out
+            ctx = self.engine.max_context
             if ctx <= 0:
-                raise EngineStarting("the engine is starting (a minute or two); try again shortly")
-        room = ctx - CTX_SLACK - len(ids)
-        fit = self.fit_max_tokens or self.drop_oldest
-        if max_new is None or max_new <= 0 or (fit and room < 1):
-            if room < 1:
-                # A prompt refused for the context is not kept (#567): the client cannot resend it unchanged.  The
-                # other refusals (engine starting, images) keep it: the same prompt comes back and its encode is reused.
-                self.forget_prompt(encoded_ids)
-                raise ValueError("request exceeds the context window: "
-                                 f"prompt ({len(ids)} tokens) leaves no room to answer in the context "
-                                 f"({ctx}); requests are never truncated")
-            max_new = room
-        elif max_new > room:
-            if not fit:
-                self.forget_prompt(encoded_ids)
-                raise ValueError("request exceeds the context window: "
-                                 f"prompt ({len(ids)} tokens) + max tokens ({max_new}) exceeds the context "
-                                 f"({ctx}); requests are never truncated. Send a smaller "
-                                 f"max_tokens (at most {max(0, room)} here), or add \"fit_max_tokens\": true to the "
-                                 "model's strata-<model>.json to shorten it to the room left (#545)")
-            max_new = max(1, room)          # --fit-max-tokens: a shorter completion beats a 400
-        if images:
-            # The request's images in one file for GENI (~10 MB a picture), written once nothing above refuses the
-            # request: one refused after it (the engine starting, no room) left it in the vision directory for good,
-            # one more for every retry of a 503.  run() deletes it; drop_embeddings() if run() never starts.
-            combined = combined_embeddings_path(self.vision.dir, sum(Path(p).stat().st_size for p, _ in encoded))
-            self.embeddings.path = combined             # first, so a half-written one is found as well
-            self.embeddings.pad = pad                   # strata-poly finds the images' rows by their token
-            # #2228: each picture's key is its normalized bytes' hash (the encoder's file name), so the engine's
-            # conversation cache matches a picture by what it is, not by its embedding floats: a picture encoded again
-            # (an encoder restart, the cache's eviction) with other bits still matches its checkpoints
-            self.embeddings.keys = [Path(p).stem[:16] for p, _ in encoded]
-            write_temporary(combined, [p for p, _ in encoded])
+                if getattr(self.engine, "starting", False):   # #344: (re)starting, not a prompt that is too long
+                    raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+                # a failed restart leaves max_context 0: check against the last known context, so the request reaches
+                # run() - which starts the engine again - instead of failing with "exceeds the context (0)" forever
+                ctx = getattr(self.engine, "known_ctx", 0)
+                if ctx <= 0:
+                    raise EngineStarting("the engine is starting (a minute or two); try again shortly")
+            room = ctx - CTX_SLACK - len(ids)
+            fit = self.fit_max_tokens or self.drop_oldest
+            if max_new is None or max_new <= 0 or (fit and room < 1):
+                if room < 1:
+                    # A prompt refused for the context is not kept (#567): the client cannot resend it unchanged.  The
+                    # other refusals (engine starting, images) keep it: the same prompt comes back and its encode is reused.
+                    self.forget_prompt(encoded_ids)
+                    raise ValueError("request exceeds the context window: "
+                                     f"prompt ({len(ids)} tokens) leaves no room to answer in the context "
+                                     f"({ctx}); requests are never truncated")
+                max_new = room
+            elif max_new > room:
+                if not fit:
+                    self.forget_prompt(encoded_ids)
+                    raise ValueError("request exceeds the context window: "
+                                     f"prompt ({len(ids)} tokens) + max tokens ({max_new}) exceeds the context "
+                                     f"({ctx}); requests are never truncated. Send a smaller "
+                                     f"max_tokens (at most {max(0, room)} here), or add \"fit_max_tokens\": true to the "
+                                     "model's strata-<model>.json to shorten it to the room left (#545)")
+                max_new = max(1, room)          # --fit-max-tokens: a shorter completion beats a 400
+            if images:
+                # The request's images in one file for GENI (~10 MB a picture), written once nothing above refuses the
+                # request: one refused after it (the engine starting, no room) left it in the vision directory for good,
+                # one more for every retry of a 503.  run() deletes it; drop_embeddings() if run() never starts.
+                if cancel is not None and cancel.is_set():
+                    raise ClientGone()
+                combined = combined_embeddings_path(self.vision.dir, sum(Path(p).stat().st_size for p, _ in encoded))
+                self.embeddings.path = combined             # first, so a half-written one is found as well
+                self.embeddings.pad = pad                   # strata-poly finds the images' rows by their token
+                # #2228: each picture's key is its normalized bytes' hash (the encoder's file name), so the engine's
+                # conversation cache matches a picture by what it is, not by its embedding floats: a picture encoded again
+                # (an encoder restart, the cache's eviction) with other bits still matches its checkpoints
+                self.embeddings.keys = [Path(p).stem[:16] for p, _ in encoded]
+                write_temporary(combined, [p for p, _ in encoded])
         if req is not None and req.get("strata_prefix") is not None:
             req["strata_prefix"] = self.resolve_prefix(req["strata_prefix"], messages, tools, kwargs, ids, bool(images))
         return ids, kwargs.get("enable_thinking", True) is not False, max_new
@@ -4806,10 +4737,9 @@ class Service:
                 print(f"[strata] thinking capped at {max_new - reserve} of max_tokens {max_new} to leave room for "
                       f"the answer (budget {budget})", flush=True)
                 budget = max(1, max_new - reserve)
-        opened = bool(self.think_open_ids) and ids[-len(self.think_open_ids):] == self.think_open_ids
         parser = InklingOutputParser(tools, stream_tools=True) if self.call_format == "inkling" else \
             OutputParser(thinking=thinking, tools=tools, stream_tools=True, recover=self.tool_call_recovery,
-                         call_format=self.call_format, opened=opened)
+                         call_format=self.call_format)
         detok, n, finish = Detokenizer(self.tok), 0, "length"
         run_tok, run_len, repeated = None, 0, False     # #606: the current run of one repeated token
         thinking_n = 0                                  # tokens written while thinking (Responses' reasoning_tokens)
@@ -7325,6 +7255,7 @@ def run_config(path, overrides: dict | None = None) -> dict:
     split_joined_args(cfg)
     lift_reasoning_effort_arg(cfg)
     cfg.update(overrides or {})
+    runtime_config.validate_config(cfg)
     return cfg
 
 
@@ -7491,13 +7422,30 @@ def engine_exe(cfg: dict) -> str:
     return cfg["exe"] if os.path.isabs(cfg["exe"]) else os.path.abspath(os.path.join(cfg.get("cwd") or ".", cfg["exe"]))
 
 
+def validate_launch_config(cfg: dict) -> list[list[int]]:
+    """Check every effective target/sidecar before allocation or unloading a live model.
+
+    Replica entries can append arguments and override environment values, so the
+    parent config alone is not sufficient admission for a replica launch.
+    """
+    runtime_config.validate_config(cfg, check_model=True)
+    runtime_config.validate_environment(os.environ)
+    from serve import replicas as rp
+    groups = rp.gpu_groups(cfg)
+    for i, group in enumerate(groups):
+        runtime_config.validate_config(rp.replica_cfg(cfg, i, group), check_model=True)
+    return groups
+
+
 def start_model(cfg: dict, tok, lazy: bool = False):
     """A run config's engine, started (with `lazy`: left for the first request to start), and its vision encoder:
     (engine, vision, sampling defaults, the engine's arguments for an effort at the end or None, and the replica
-    card groups).  SystemExit for
-    a config that cannot be used, RuntimeError for an engine that does not start."""
+    card groups). ValueError or SystemExit for a config that cannot be used,
+    RuntimeError for an engine that does not start."""
+    groups = validate_launch_config(cfg)
     vision = None
-    env = child_env(cfg)
+    launch = resolve_launch(cfg, engine_args(cfg))
+    env = launch.environment
     sampling_defaults = sampling_defaults_from_config(cfg)
     if sampling_defaults:
         pretty = ", ".join(f"{k}={v}" for k, v in sampling_defaults.items())
@@ -7507,10 +7455,8 @@ def start_model(cfg: dict, tok, lazy: bool = False):
         vcfg = {k: (os.path.abspath(os.path.join(cfg.get("cwd") or ".", v))
                     if k in ("exe", "mmproj", "model") and isinstance(v, str) and not os.path.isabs(v) else v)
                 for k, v in cfg["vision"].items()}
-        if vcfg.get("elastic") is True and vcfg.get("gpu") and cfg.get("vram_elastic") is not True:
-            print('[strata] the vision section\'s "elastic" needs "vram_elastic": true (the expert cache gives the '
-                  "encoder its VRAM): the encoder starts with the model instead", flush=True)
-            vcfg["elastic"] = False
+        if vcfg.get("elastic") is True and vcfg.get("gpu") and not poly_engine(cfg):
+            raise ValueError("native Qwen has no GPU cache resize on gfx906; use CPU elastic vision or reserve GPU memory at launch")
         print("the vision encoder starts with the first picture (elastic) ..." if Vision.elastic_of(vcfg) else
               "loading the vision encoder ..." if not lazy else
               "vision encoder unloaded; it starts with the model ...", flush=True)
@@ -7518,13 +7464,15 @@ def start_model(cfg: dict, tok, lazy: bool = False):
                         env=vision_env(cfg, env), lazy=lazy)
     print("model unloaded; the first request loads it ..." if lazy else
           "loading the model (the first start takes a minute or two) ...", flush=True)
-    warn_budget_over_ram(engine_args(cfg) if "args" in cfg else [])      # #1080
+    warn_budget_over_ram(list(launch.argv))
     if layer_split_of(cfg):
         try:
             split = layer_split_value(cfg)          # #644: before the (minutes-long) start
         except ValueError as e:
             raise SystemExit(f"[strata] config {e}")
         print(f"[strata] layer split across GPUs {gpu_list(cfg)} ({split})", flush=True)
+    elif len(gpu_list(cfg)) > 1 and poly_engine(cfg):
+        print(f"[strata] Inkling GPUs {gpu_list(cfg)}: preserving the configured TP/DualTP device order", flush=True)
     elif len(gpu_list(cfg)) > 1:
         print(f"[strata] GPUs {gpu_list(cfg)}: the later card(s) serve as the peer expert tier (--peer-device)",
               flush=True)
@@ -7537,16 +7485,13 @@ def start_model(cfg: dict, tok, lazy: bool = False):
         effort_end = effort_end_args(cfg, exe, tok)  # #458
     except ValueError as e:
         raise SystemExit(f"[strata] config {e}")
-    from serve import replicas as rp
-    try:
-        groups = rp.gpu_groups(cfg)
-    except rp.ReplicaConfigError as e:
-        raise SystemExit(f"[strata] config {e}")
     if groups:
         engine = start_replicas(cfg, groups, exe, effort_end or [], lazy)
     else:
-        engine = StrataEngine(exe, engine_args(cfg) + (effort_end or []), cwd=cfg.get("cwd"), log=cfg.get("log"),
-                              env=env, lazy=lazy)
+        from dataclasses import replace
+        launch = replace(launch, argv=launch.argv + tuple(effort_end or []))
+        engine = StrataEngine(exe, list(launch.argv), cwd=cfg.get("cwd"), log=cfg.get("log"), env=env, lazy=lazy)
+        engine.launch_profile = launch
     engine.silence_s = silence                      # an attribute of its own: restart() keeps it
     warn_tight_ram(engine.info.get("arena_mib"))
     note = desktop_vram_note(cfg.get("backend"), engine.info.get("vram_free_mib"), engine.spawn[1],
@@ -7569,8 +7514,10 @@ def start_replicas(cfg: dict, groups: list[list[int]], exe: str, effort_end: lis
     def one(i: int):
         rc = rp.replica_cfg(cfg, i, groups[i])
         try:
-            engines[i] = StrataEngine(exe, engine_args(rc) + effort_end, cwd=rc.get("cwd"), log=rc.get("log"),
-                                      env=child_env(rc), lazy=lazy, cpus=cpus[i] if cpus else None)
+            launch = resolve_launch(rc, engine_args(rc) + effort_end)
+            engines[i] = StrataEngine(exe, list(launch.argv), cwd=rc.get("cwd"), log=rc.get("log"),
+                                      env=launch.environment, lazy=lazy, cpus=cpus[i] if cpus else None)
+            engines[i].launch_profile = launch
         except BaseException as e:        # noqa: BLE001
             errors.append((i, e))
     rc0 = rp.replica_cfg(cfg, 0, groups[0])
@@ -7689,7 +7636,7 @@ def main() -> int:
                     help="the mock engine's answer (default: a short greeting); given more than once, requests get "
                          "them in turn and the last one repeats")
     ap.add_argument("--port", type=int, default=8095)
-    ap.add_argument("--gpu", help="the GPU to run on, as nvidia-smi numbers them, or several for a layer split "
+    ap.add_argument("--gpu", help="the Linux HIP ordinal to run on, or several for a layer split "
                                   "(\"0,2\"; also \"gpu\" in the config)")
     ap.add_argument("--tokenizer", default=str(ROOT / "pack/full/tokenizer"),
                     help="pack tokenizer directory (falls back to a byte tokenizer if absent)")

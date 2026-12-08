@@ -1,28 +1,15 @@
 #!/usr/bin/env python3
-"""tools/strata_mcp.py - an MCP server that lets an AI assistant install, start, check and stop Strata.
+"""MCP operations for prepared gfx906 Qwen4Exp and Inkling configurations.
 
-    claude mcp add strata -- python /path/to/Strata/tools/strata_mcp.py
-
-Add it to Claude Code, Claude Desktop, Cursor, VS Code, Codex ... (docs/MCP_SERVER.md has every client's snippet) and
-ask your AI "install Strata for this PC", "start Strata", "is Strata running?".  It speaks MCP (JSON-RPC 2.0, one
-message per line) over stdin/stdout, uses the Python standard library only (it runs before setup made .venv; Python
-3.10 or newer), and offers a fixed set of tools: strata_status, strata_models, strata_install, strata_start,
-strata_stop, strata_logs, strata_benchmark, strata_connect_info.
-
-Safety: no tool takes a shell command or a free path.  Every argument is checked against setup.py's own choices
-(models, families, contexts ...); the only path argument (install's data_dir) must be the Strata data folder, a folder
-inside the Strata folder, or a new folder named Strata* outside the system folders.  Setup and the model run as
-background processes this server starts itself; it keeps their process id and start time in .strata-mcp/ and only
-ever stops a process it started (a Strata started elsewhere, e.g. from its own window, is only asked over its API to
-unload the model).
-
-Not to be confused with serve/mcp.py: that is Strata's MCP *client* (the model calling your tools from the chat page).
-This file is an MCP *server* for the AI assistant you already use.
+Lists admitted run configs, checks status, starts/stops owned server processes,
+reads bounded logs and runs explicit benchmark requests. Model installation and
+automatic hardware/quantization recommendations are intentionally absent; use
+setup.py prepare/migrate/validate to create a reviewed local configuration.
+Process identity guards prevent stopping a reused PID or an unrelated server.
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import platform
@@ -41,80 +28,13 @@ from pathlib import Path
 PROTOCOL = "2025-06-18"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")   # the revisions this server answers in
 VERSION = "0.1.0"
-WIN = os.name == "nt"
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(DEFAULT_ROOT))
 DEFAULT_PORT = 8080
 STATE_DIR = ".strata-mcp"                             # in the Strata folder (git-ignored)
 
-# What setup.py offers, used only when setup.py cannot be imported (the numbers are setup's MODELS / FAMILIES /
-# CONTEXTS; tools/test_strata_mcp.py checks they still match).
-FALLBACK_MODELS = {
-    "Q2_0": {"about": "2-bit, the fastest", "download_gb": 66.4, "ram_gb": 48, "arena_gb": 34.0, "families": ("qwen",)},
-    "IQ2_XS": {"about": "2-bit i-quant, a little better quality, close in speed", "download_gb": 68.0, "ram_gb": 48,
-               "arena_gb": 35.5},
-    "IQ3_XXS": {"about": "3-bit i-quant, better quality, slower (more CPU work per token)", "download_gb": 75.8,
-                "ram_gb": 60, "arena_gb": 42.9},
-    "IQ3_S": {"about": "3.5-bit i-quant, the best quality (matches the full model), the slowest; needs a 64 GB PC "
-                       "with little else running", "download_gb": 83.6, "ram_gb": 62, "arena_gb": 50.3},
-    "IQ1_M": {"about": "the Coder's only size: half the experts, stored like IQ3_S (3.5 bits)", "download_gb": 58.4,
-              "ram_gb": 32, "arena_gb": 23.4, "families": ("coder",)},
-    "UD-IQ4_XS": {"about": "~4-bit i-quant (Unsloth Dynamic), between IQ3_S and UD-Q4_K_XL in quality; on a PC with "
-                           "less than ~80 GB of RAM part of its experts are read from the SSD",
-                  "download_gb": 93.7, "ram_gb": 48, "arena_gb": 59.5, "families": ("unsloth",), "budget": True,
-                  "vision": True},
-    "UD-Q4_K_XL": {"about": "4-bit (Unsloth Dynamic): K-quant experts, between UD-IQ4_XS and UD-Q5_K_XL in quality",
-                   "download_gb": 111.3, "ram_gb": 48, "arena_gb": 77.0, "families": ("unsloth",), "budget": True,
-                   "vision": True},                       # #967: images allowed (setup warns: untested with this file)
-    "UD-Q5_K_XL": {"about": "5-bit (Unsloth Dynamic): Q5_K experts with Q8_0 downs, close to Q8_0 in quality",
-                   "download_gb": 158.3, "ram_gb": 108, "arena_gb": 98.4, "families": ("unsloth",), "budget": True,
-                   "vision": True},
-    "UD-Q6_K_XL": {"about": "6-bit (Unsloth Dynamic): Q6_K experts with Q8_0 downs",
-                   "download_gb": 169.2, "ram_gb": 118, "arena_gb": 109.2, "families": ("unsloth",), "budget": True,
-                   "vision": True},
-    "Q8_0": {"about": "8-bit, the reference quality (every expert Q8_0); for a 192 GB PC",
-             "download_gb": 188.2, "ram_gb": 136, "arena_gb": 128.3, "families": ("unsloth",), "budget": True,
-             "vision": True},
-    "NVFP4": {"about": "4-bit NVFP4 experts, GPTQ (sergqwer's strata-nvfp4 pack); RTX 50 has FP4 tensor cores, other "
-                       "NVIDIA cards run it at 8-bit precision", "download_gb": 128.0, "ram_gb": 80, "arena_gb": 68.0,
-              "families": ("nvfp4",), "vision": True},
-    "NVFP4-NVIDIA": {"about": "NVIDIA's own NVFP4 checkpoint (plain rounding), converted by sergqwer; the same size "
-                              "and speed as NVFP4", "download_gb": 128.0, "ram_gb": 80, "arena_gb": 68.0,
-                     "families": ("nvfp4",), "vision": True},
-}
-FALLBACK_FAMILIES = {
-    "qwen": {"title": "Qwen3.8-Flash-Next", "about": "the original model", "tag": ""},
-    "swift": {"title": "Swift 1.5", "about": "thinks much shorter (-63% thinking tokens, 1.8x sooner answers by its "
-                                             "authors' numbers)", "tag": "swift-"},
-    "coder": {"title": "Qwen3.8-Flash-Next Coder", "about": "half the experts (code, tools, images kept): needs ~32 GB "
-                                                            "of RAM, faster; weaker outside coding", "tag": "coder-"},
-    "unsloth": {"title": "Qwen3.8-Flash-Next (Unsloth)", "about": "UD-IQ4_XS, UD-Q4_K_XL, UD-Q5_K_XL, UD-Q6_K_XL or Q8_0 "
-                                                                  "(94 to 188 GB downloads): every expert in RAM from "
-                                                                  "~80 GB (UD-IQ4_XS) to ~136 GB (Q8_0) of RAM, else "
-                                                                  "part of them read from the SSD",
-                "tag": "unsloth-", "vision": True},
-    "nvfp4": {"title": "Qwen3.8-Flash-Next (NVFP4)", "about": "4-bit NVFP4 experts, NVIDIA cards; a 128 GB download, "
-                                                              "~80 GB of RAM to keep every expert in RAM",
-              "tag": "nvfp4-"},
-}
-FALLBACK_CONTEXTS = [8192, 32768, 65536, 131072, 204800, 262144, 393216, 524288]
 BENCH_PROMPT = ("Write a short story (about 300 words) about a lighthouse keeper who finds a message in a bottle. "
                 "Plain prose, no title.")
-
-if WIN:
-    import ctypes
-    from ctypes import wintypes
-
-    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _k32.OpenProcess.restype = wintypes.HANDLE
-    _k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    _k32.GetProcessTimes.argtypes = (wintypes.HANDLE, *(ctypes.POINTER(wintypes.FILETIME),) * 4)
-    _k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
-    _k32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
-    _k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
-    _k32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    _QUERY, _TERMINATE, _SYNCHRONIZE, _STILL_ACTIVE = 0x1000, 0x0001, 0x00100000, 259
-    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_BREAKAWAY_FROM_JOB = 0x200, 0x08000000, 0x01000000
-
 
 def log(msg: str) -> None:
     """Diagnostics go to stderr: stdout carries only the protocol."""
@@ -135,34 +55,14 @@ def proc_identity(pid) -> str | None:
         return None
     if pid <= 0:
         return None
-    if WIN:
-        h = _k32.OpenProcess(_QUERY, False, pid)
-        if not h:
-            return None
-        try:
-            code = wintypes.DWORD()
-            if not _k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != _STILL_ACTIVE:
-                return None
-            c, e, k, u = (wintypes.FILETIME() for _ in range(4))
-            if not _k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
-                return None
-            return f"win:{(c.dwHighDateTime << 32) | c.dwLowDateTime}"
-        finally:
-            _k32.CloseHandle(h)
     stat = Path(f"/proc/{pid}/stat")
-    if Path("/proc/self/stat").exists():
-        try:
-            fields = stat.read_text().rsplit(")", 1)[1].split()
-        except (OSError, IndexError):
-            return None
+    try:
+        fields = stat.read_text().rsplit(")", 1)[1].split()
         if fields[0] in ("Z", "X"):                     # a zombie has ended
             return None
         return f"linux:{fields[19]}"                    # field 22 of stat: the start time in clock ticks
-    try:                                                # elsewhere (no /proc): alive, without a start time
-        os.kill(pid, 0)
-        return "pid"
-    except OSError:
-        return None
+    except (OSError, IndexError):
+        return None                                    # fail closed without Linux process identity
 
 
 def proc_alive(pid, ident) -> bool:
@@ -170,18 +70,10 @@ def proc_alive(pid, ident) -> bool:
 
 
 def proc_terminate(pid, ident) -> bool:
-    """Ask a process WE started to end (POSIX: SIGTERM, the server's clean path; Windows: TerminateProcess).  Never
+    """Ask a process WE started to end with SIGTERM, the server's clean path. Never
     touches a process whose start time differs from the one recorded."""
     if not proc_alive(pid, ident):
         return False
-    if WIN:
-        h = _k32.OpenProcess(_TERMINATE | _QUERY, False, int(pid))
-        if not h:
-            return False
-        try:
-            return bool(_k32.TerminateProcess(h, 1))
-        finally:
-            _k32.CloseHandle(h)
     try:
         os.kill(int(pid), signal.SIGTERM)
         return True
@@ -190,13 +82,9 @@ def proc_terminate(pid, ident) -> bool:
 
 
 def proc_kill_tree(pid, ident) -> bool:
-    """End a process WE started together with the processes it started (setup's pip / cmake, the engine)."""
+    """End a server WE started together with its engine process group."""
     if not proc_alive(pid, ident):
         return False
-    if WIN:
-        r = subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True,
-                           creationflags=CREATE_NO_WINDOW)
-        return r.returncode == 0
     try:
         os.killpg(int(pid), signal.SIGKILL)             # started as a session leader: its group is its own
         return True
@@ -212,7 +100,7 @@ def end_group_leftovers(pgid) -> None:
     """POSIX: after the server WE started (a session leader) is gone, end what is left of its process group - an
     engine it started but could not close (e.g. stopped while loading, before its own SIGTERM handler existed).
     While any member lives, the group id cannot belong to anybody else."""
-    if WIN or not pgid:
+    if not pgid:
         return
     for sig, wait in ((signal.SIGTERM, 20.0), (signal.SIGKILL, 5.0)):
         try:
@@ -239,25 +127,19 @@ def wait_gone(pid, ident, seconds: float) -> bool:
 
 def spawn_detached(cmd: list, cwd: Path, log_path: Path, env: dict | None = None) -> subprocess.Popen:
     """Start a background process whose output goes to log_path.  It keeps running when the AI client (and this
-    server) ends: its own process group / session, no console window on Windows."""
+    server) ends in its own process group and session."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "ab") as logf:
         kw = dict(cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
                   env=env, close_fds=True)
-        if WIN:
-            flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-            try:                                        # out of the AI client's job, if it lets us
-                return subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **kw)
-            except OSError:
-                return subprocess.Popen(cmd, creationflags=flags, **kw)
         return subprocess.Popen(cmd, start_new_session=True, **kw)
 
 
 def run_quiet(cmd, timeout=30) -> str:
-    """A command's stdout ('' when it is missing or fails), without a console window flashing up on Windows."""
+    """A command's stdout ('' when it is missing or fails)."""
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
-                              creationflags=CREATE_NO_WINDOW if WIN else 0).stdout or ""
+                              ).stdout or ""
     except (OSError, subprocess.SubprocessError, ValueError):
         return ""
 
@@ -278,20 +160,6 @@ def read_tail(path: Path, lines: int, max_bytes: int = 512 * 1024) -> list[str]:
         if part:
             out.append(part[-1].rstrip())
     return out[-lines:]
-
-
-def dir_size_gb(path: Path, limit_files: int = 20000) -> float:
-    total, n = 0, 0
-    for base, _dirs, files in os.walk(path):
-        for f in files:
-            try:
-                total += os.stat(os.path.join(base, f)).st_size
-            except OSError:
-                pass
-            n += 1
-            if n >= limit_files:
-                return round(total / 1e9, 1)
-    return round(total / 1e9, 1)
 
 
 # ------------------------------------------------------------------------------------------------ HTTP
@@ -387,17 +255,8 @@ def is_inside(path: Path, root: Path) -> bool:
 
 
 def norm(p) -> Path:
-    """A path to compare: absolute, links and Windows' short names (AI-SER~1) resolved, case folded on Windows."""
+    """An absolute path with links resolved for allowed-root comparisons."""
     return Path(os.path.normcase(os.path.realpath(os.path.abspath(str(p)))))
-
-
-def system_folders() -> list[Path]:
-    if WIN:
-        env = [os.environ.get(k) for k in ("SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramData",
-                                            "ProgramW6432")]
-        return [norm(p) for p in env if p]
-    return [norm(p) for p in ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin",
-                              "/sys", "/usr", "/var", "/snap")]
 
 
 # ------------------------------------------------------------------------------------------------ Strata
@@ -407,52 +266,15 @@ class Strata:
     def __init__(self, root: Path | str = DEFAULT_ROOT):
         self.root = Path(root).resolve()
         self.state_dir = self.root / STATE_DIR
-        self.lock = threading.Lock()                    # install / start / stop one at a time
+        self.lock = threading.Lock()                    # start / stop one at a time
         self.children: list[subprocess.Popen] = []      # reaped now and then (no zombies on POSIX)
-        self._setup = None
-        self._setup_tried = False
         self._hw_cache = None
-        self.python_override: str | None = None         # tests: the interpreter that runs setup / the server
+        self.python_override: str | None = None         # tests: the interpreter that runs the server
         self.health_timeout = 2.0
 
-    # ---- setup.py's own tables and logic
-    def setup_module(self):
-        """setup.py imported as a module (its tables and its pure checks), or None.  Its command runner is replaced
-        by one without console windows; nothing of its install path runs."""
-        if not self._setup_tried:
-            self._setup_tried = True
-            try:
-                spec = importlib.util.spec_from_file_location("strata_setup_for_mcp", self.root / "setup.py")
-                mod = importlib.util.module_from_spec(spec)
-                real = sys.stdout
-                sys.stdout = sys.stderr                 # nothing it prints may reach the protocol stream
-                try:
-                    spec.loader.exec_module(mod)
-                finally:
-                    sys.stdout = real
-                if all(hasattr(mod, a) for a in ("MODELS", "FAMILIES", "CONTEXTS")):
-                    mod.out = lambda cmd: run_quiet(cmd, 60)
-                    self._setup = mod
-            except (Exception, SystemExit) as e:        # noqa: BLE001 - any failure: the built-in tables
-                log(f"setup.py could not be imported ({e}); using the built-in model table")
-        return self._setup
-
-    def tables(self):
-        s = self.setup_module()
-        if s is not None:
-            return s.MODELS, s.FAMILIES, list(s.CONTEXTS), "setup.py"
-        return FALLBACK_MODELS, FALLBACK_FAMILIES, FALLBACK_CONTEXTS, "built-in table (setup.py not importable)"
-
-    @staticmethod
-    def sizes_of(models, family) -> list:
-        """The family's sizes as setup lists them: an experimental one last (never the default)."""
-        return sorted((m for m in models if family in models[m].get("families", ("qwen", "swift"))),
-                      key=lambda m: bool(models[m].get("experimental")))
 
     # ---- paths
     def settings_path(self) -> Path:
-        if WIN:
-            return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Strata" / "settings.json"
         return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "strata" / "settings.json"
 
     def data_dir(self) -> Path:
@@ -471,10 +293,10 @@ class Strata:
         return any(is_inside(p, r) for r in self.allowed_roots())
 
     def venv_python(self) -> Path:
-        return self.root / ".venv" / ("Scripts/python.exe" if WIN else "bin/python")
+        return self.root / ".venv" / "bin/python"
 
     def run_python(self) -> str:
-        return self.python_override or str(self.venv_python())
+        return self.python_override or str(self.venv_python() if self.venv_python().exists() else Path(sys.executable))
 
     def state(self, name: str) -> dict:
         try:
@@ -516,9 +338,20 @@ class Strata:
         def val(k):
             return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
         tag = path.stem[len("strata-"):]
-        missing = [p for p in [cfg.get("exe"), *[x for x in a if isinstance(x, str) and x.endswith(".gguf")]]
-                   if not p or not Path(p).exists()]
-        script = self.root / f"run-{tag}.{'bat' if WIN else 'sh'}"
+        from serve.models import describe
+        from serve.runtime_config import validate_config
+        entry = describe(path)
+        problem = None
+        try:
+            validate_config(cfg, check_model=True)
+        except (ValueError, OSError) as err:
+            problem = str(err)
+        if entry is None:
+            problem = problem or "not a model run config"
+        elif entry["status"] == "unavailable":
+            problem = problem or entry["problem"]
+        missing = [problem] if problem else []
+        script = self.root / f"run-{tag}.sh"
         vis = cfg.get("vision")
         return {"model": tag, "config": path.name, "model_name": cfg.get("model_name"),
                 "context": int(val("--max-context")) if str(val("--max-context") or "").isdigit() else None,
@@ -533,7 +366,7 @@ class Strata:
     def find_config(self, model: str | None) -> Path:
         have = self.configs()
         if not have:
-            raise ToolError("no model is installed in " + str(self.root) + " yet: install one first (strata_install)")
+            raise ToolError("no model is installed in " + str(self.root) + " yet: prepare one with setup.py prepare")
         if not model:
             return have[0]                              # the most recently used, as setup starts it
         m = model.strip().lower()
@@ -560,27 +393,8 @@ class Strata:
         return {"folder": None, "version": None}
 
     def installed(self) -> dict:
-        data = self.data_dir()
-        items = {}
-        for sub in ("models", "packs"):
-            for base in dict.fromkeys([data, self.root]):
-                d = base / sub
-                if d.is_dir():
-                    for c in sorted(d.iterdir()):
-                        if c.is_dir():
-                            ggufs = list(c.glob("*.gguf"))
-                            entry = {"folder": str(c), "size_gb": dir_size_gb(c)}
-                            if sub == "models":
-                                entry["complete"] = bool(ggufs) and all(
-                                    g.with_name(g.name + ".done").exists() for g in ggufs)
-                                entry["downloading"] = bool(list(c.glob("*.part")))
-                            items.setdefault(sub, []).append(entry)
-        mtp = data / "mtp" / "rt" / "experts.bin"
-        return {"strata_folder": str(self.root), "data_folder": str(data), "data_folder_exists": data.is_dir(),
-                "python_env": self.venv_python().exists(), "engine": self.engine_info(),
-                "models": [self.describe_config(c) for c in self.configs()],
-                "downloads": items.get("models", []), "prepared": items.get("packs", []),
-                "draft_layer": mtp.exists()}
+        return {"strata_folder": str(self.root), "python_env": self.venv_python().exists(),
+                "engine": self.engine_info(), "models": [self.describe_config(c) for c in self.configs()]}
 
     # ---- the PC
     def hardware(self, fresh=False) -> dict:
@@ -604,154 +418,17 @@ class Strata:
             return None
 
     def _hardware(self) -> dict:
-        S = self.setup_module()
-        hw = {"os": f"{platform.system()} {platform.release()}", "os_version": platform.version(),
-              "machine": platform.machine(), "python": platform.python_version()}
-        if not WIN and Path("/proc/version").exists():
-            try:
-                hw["wsl"] = "microsoft" in Path("/proc/version").read_text().lower()
-            except OSError:
-                pass
-        try:
-            hw["ram_gb"] = round(S.ram_gb(), 1) if S else round(own_ram_gb(), 1)
-        except Exception:                               # noqa: BLE001
-            hw["ram_gb"] = round(own_ram_gb(), 1)
-        if S and WIN:
-            try:
-                hw["page_file_gb"] = round(S.page_file_gb(), 1)
-            except Exception:                           # noqa: BLE001
-                pass
-        try:
-            if S:
-                name, avx2, avx512 = S.cpu_info()
-            else:
-                name, avx2, avx512 = platform.processor() or "unknown CPU", None, None
-            hw["cpu"] = {"name": name, "cores": os.cpu_count(), "avx2": avx2, "avx512": avx512}
-        except Exception:                               # noqa: BLE001
-            hw["cpu"] = {"name": platform.processor(), "cores": os.cpu_count()}
-        nv = []
-        try:
-            nv = S.gpus() if S else own_nvidia_gpus()
-        except Exception:                               # noqa: BLE001
-            nv = own_nvidia_gpus()
-        for g in nv:
-            g["vendor"] = "nvidia"
-            g["vram_gb"] = round(g["vram_gb"], 1)
-            try:
-                g["problem"] = S.gpu_problem(g) if S else (None if int(g["arch"]) >= 75 else "older than RTX 20")
-            except Exception:                           # noqa: BLE001
-                g["problem"] = None
-            g["usable"] = g["problem"] is None
-        amd = []
-        if not WIN:
-            try:
-                amd = S.amd_gpus() if S else []
-                for g in amd:
-                    g["vendor"] = "amd"
-                    g["vram_gb"] = round(g["vram_gb"], 1)
-                    g["problem"] = S.amd_problem(g)
-                    g["usable"] = g["problem"] is None
-            except Exception:                           # noqa: BLE001
-                amd = []
-            if not amd and shutil.which("rocm-smi"):
-                amd = rocm_smi_gpus()
-        hw["gpus"] = nv + amd
-        if WIN:
-            hw["display_adapters"] = windows_video_controllers()
-        hw["nvidia_smi"] = bool(shutil.which("nvidia-smi"))
-        return hw
-
-    def recommend(self, hw: dict) -> dict:
-        """setup.py's own rules: the size it preselects (IQ3_XXS from 60 GB of RAM, else the first, Q2_0), the
-        Coder below the full model's RAM (setup's RAM table), the low-RAM mode when the GPU makes up for the RAM, and
-        the context it preselects for the card's VRAM (32K under 14 GB, 64K under 20 GB, else 128K)."""
-        models, families, _ctx, _src = self.tables()
-        S = self.setup_module()
-        usable = [g for g in hw.get("gpus", []) if g.get("usable")]
-        ram = hw.get("ram_gb") or 0
-        if not usable:
-            why = ("no NVIDIA RTX 20-series-or-newer GPU found (nvidia-smi did not list one)"
-                   + ("; AMD cards run on Linux only" if WIN and any(
-                       "amd" in str(a.get("name", "")).lower() or "radeon" in str(a.get("name", "")).lower()
-                       for a in hw.get("display_adapters", [])) else ""))
-            return {"family": None, "model": None, "why": why}
-        best = max(usable, key=lambda g: (round(g["vram_gb"]), -g.get("index", 0)))
-        vram = best["vram_gb"]
-        backend = "hip" if best.get("vendor") == "amd" else "cuda"
-
-        def low_fits(m):
-            try:
-                return S.low_ram_fits(m, ram, vram) if S else ram - 6 + max(0.0, vram - 5) >= models[m]["arena_gb"]
-            except Exception:                           # noqa: BLE001
-                return False
-        notes = []
-        if ram >= 60:
-            fam, model, why = "qwen", "IQ3_XXS", f"{ram:.0f} GB of RAM: setup's own pick from 60 GB (better quality)"
-        elif ram >= models["Q2_0"]["ram_gb"] - 4:
-            fam, model, why = "qwen", "Q2_0", f"{ram:.0f} GB of RAM: the full model's fastest size fits"
-        elif ram >= models["IQ1_M"]["ram_gb"] - 4:
-            fam, model, why = "coder", "IQ1_M", (f"{ram:.0f} GB of RAM: the full model needs ~48 GB; the Coder "
-                                                 "(half the experts, best for code) needs ~32 GB")
-        elif low_fits("IQ1_M"):
-            fam, model, why = "coder", "IQ1_M", (f"{ram:.0f} GB of RAM is below the Coder's 32 GB, but the GPU's "
-                                                 f"{vram:.0f} GB make up for it (setup's low-RAM mode: slower)")
-        else:
-            return {"family": None, "model": None, "why": f"{ram:.0f} GB of RAM: Strata needs 32 GB or more "
-                                                          "(the smallest model, the Coder, keeps ~23 GB of experts in "
-                                                          "RAM)"}
-        ctx = 32768 if vram < 14 else 65536 if vram < 20 else 131072
-        if vram < 11:
-            notes.append("less than 12 GB of VRAM: it runs, but slowly (most experts stay on the CPU)")
-        if hw.get("cpu", {}).get("avx2") is False:      # #623: a warning, not a stop (setup compiles for it)
-            notes.append("this CPU has no AVX2: EXPERIMENTAL and slow - setup compiles the engine on this PC for the "
-                         "older CPU (10-20 minutes), and the CPU's share of the experts runs a few times slower")
-        if backend == "hip":
-            notes.append("AMD (experimental, Linux): the engine is compiled during setup; no images")
-        cmd = (("START-HERE.bat --setup" if WIN else "./setup.sh --setup") +
-               f" --yes --family {fam} --model {model} --context {ctx}" + (" --backend hip" if backend == "hip" else ""))
-        return {"family": fam, "model": model, "title": families[fam]["title"] + " " + model, "context": ctx,
-                "backend": backend, "gpu": {k: best.get(k) for k in ("index", "name", "vram_gb")},
-                "download_gb": models[model]["download_gb"], "why": why, "notes": notes, "setup_command": cmd}
-
-    def model_table(self, hw: dict | None) -> list:
-        models, families, _ctx, _src = self.tables()
-        S = self.setup_module()
-        ram = (hw or {}).get("ram_gb")
-        usable = [g for g in (hw or {}).get("gpus", []) if g.get("usable")]
-        vram = max((g["vram_gb"] for g in usable), default=0.0)
-        have = {c.stem[len("strata-"):] for c in self.configs()}
-        out = []
-        for f, fd in families.items():
-            sizes = []
-            for m in self.sizes_of(models, f):
-                d = models[m]
-                tag = (fd.get("tag", "") + m).lower()
-                verdict = None
-                if ram is not None:
-                    verdict = "fits" if ram >= d["ram_gb"] else "tight" if ram >= d["ram_gb"] - 8 else "does not fit"
-                    try:
-                        if d.get("budget") and S and hasattr(S, "unsloth_budget") and not S.unsloth_budget(m, ram):
-                            verdict = ("experimental: " if d.get("experimental") else "") + "fits (all of its experts in RAM)"
-                        elif d.get("budget"):
-                            verdict = (("experimental: " if d.get("experimental") else "")
-                                       + "part of its experts in RAM, the rest read from the SSD"
-                                       if ram >= d["ram_gb"] else
-                                       "slow here: part of its experts in RAM, the rest read from the SSD (setup "
-                                       "asks first)" if ram >= 48 else "does not fit")
-                        elif S and S.low_ram_needed(m, ram) and S.low_ram_fits(m, ram, vram):
-                            verdict = "fits in the low-RAM mode (slower: the GPU holds part of the experts)"
-                    except Exception:                   # noqa: BLE001
-                        pass
-                sizes.append({"model": m, "about": d["about"], "download_gb": d["download_gb"],
-                              "experimental": bool(d.get("experimental")),
-                              "images": d.get("vision", fd.get("vision", True)) is not False,
-                              "ram_needed_gb": d["ram_gb"], "experts_gb": d.get("arena_gb"),
-                              "on_this_pc": verdict, "installed": tag in have, "id": tag})
-            out.append({"family": f, "title": fd["title"], "about": fd.get("about"),
-                        "experimental": bool(fd.get("experimental")),
-                        "images": any(x["images"] for x in sizes) if sizes else fd.get("vision", True) is not False,
-                        "sizes": sizes})
-        return out
+        from serve import telemetry
+        gpus = []
+        for index in range(64):
+            reader = telemetry.gpu_reader(index, amd=True)
+            if not reader.ok():
+                break
+            gpus.append({"index": index, "name": reader.name(), **reader.read()})
+        return {"os": f"{platform.system()} {platform.release()}", "machine": platform.machine(),
+                "python": platform.python_version(), "ram_gb": round(own_ram_gb(), 1),
+                "cpu": {"name": platform.processor(), "threads": os.cpu_count()}, "gpus": gpus,
+                "qualification_gpu": "gfx906", "placement": "from each explicit run config"}
 
     # ---- the running server
     def ports(self, port: int | None) -> list[int]:
@@ -829,63 +506,8 @@ class Strata:
             return s
         return {**s, "ended": True}
 
-    # ---- install job
-    def install_job(self) -> dict | None:
-        j = self.state("install")
-        if not j:
-            return None
-        res = self.state("install-result")
-        running = proc_alive(j.get("pid"), j.get("ident"))
-        log_path = Path(j.get("log", ""))
-        tail = read_tail(log_path, 400) if log_path.name else []
-        prog = install_progress(tail)
-        out = {"running": running, "started": j.get("started"), "model": j.get("model"), "family": j.get("family"),
-               "log": str(log_path), **prog}
-        if not running:
-            if res.get("job") == j.get("job") and "exit_code" in res:
-                out["exit_code"] = res["exit_code"]
-                out["finished"] = res.get("ended")
-                out["result"] = "installed" if res["exit_code"] == 0 else "failed"
-            else:
-                out["result"] = "ended unexpectedly (no exit code recorded)"
-        else:
-            out["result"] = "running"
-        out["last_lines"] = tail[-12:]
-        return out
-
-
-def install_progress(lines: list[str]) -> dict:
-    """setup's progress from its output: the step, a download's percentage, a failure."""
-    step, title, dl, err = None, None, None, None
-    for i, line in enumerate(lines):
-        m = re.search(r"=== Step (\d+): (.+?) ===", line)
-        if m:
-            step, title, err = int(m.group(1)), m.group(2), None
-        m = re.match(r"\s*(\S.*?): +([\d.]+) / ([\d.]+) GB \((\d+)%\)", line)
-        if m:
-            dl = {"file": m.group(1), "done_gb": float(m.group(2)), "total_gb": float(m.group(3)),
-                  "percent": int(m.group(4))}
-        if line.strip().startswith("[X]"):
-            err = line.strip()[3:].strip()
-            if i + 1 < len(lines) and lines[i + 1].startswith("       "):
-                err += " - " + lines[i + 1].strip()
-    out = {"step": f"{step}/7: {title}" if step else None}
-    if dl:
-        out["download"] = dl
-    if err:
-        out["error"] = err
-    return out
-
 
 def own_ram_gb() -> float:
-    if WIN:
-        class MS(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                        *((n, ctypes.c_ulonglong) for n in ("tp", "ap", "tpf", "apf", "tv", "av", "aev"))]
-        m = MS()
-        m.dwLength = ctypes.sizeof(MS)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-        return m.tp / 2**30
     try:
         for line in open("/proc/meminfo"):
             if line.startswith("MemTotal"):
@@ -895,171 +517,33 @@ def own_ram_gb() -> float:
     return 0.0
 
 
-def own_nvidia_gpus() -> list:
-    s = run_quiet(["nvidia-smi", "--query-gpu=index,name,memory.total,compute_cap,driver_version",
-                   "--format=csv,noheader,nounits"])
-    found = []
-    for line in s.strip().splitlines():
-        try:
-            idx, name, mem, cc, drv = [x.strip() for x in line.split(",")]
-            found.append({"index": int(idx), "name": name, "vram_gb": float(mem) / 1024.0,
-                          "arch": cc.replace(".", ""), "driver": drv})
-        except ValueError:
-            continue
-    return found
-
-
-def windows_video_controllers() -> list:
-    s = run_quiet(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                   "Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | ConvertTo-Json -Compress"])
-    try:
-        d = json.loads(s) if s.strip() else []
-    except ValueError:
-        return []
-    d = [d] if isinstance(d, dict) else d
-    return [{"name": x.get("Name"), "driver": x.get("DriverVersion")} for x in d if isinstance(x, dict)]
-
-
-def rocm_smi_gpus() -> list:
-    s = run_quiet(["rocm-smi", "--showproductname", "--showmeminfo", "vram", "--json"])
-    try:
-        d = json.loads(s)
-    except ValueError:
-        return []
-    out = []
-    for i, (card, v) in enumerate(sorted(d.items())):
-        if not isinstance(v, dict) or not card.lower().startswith("card"):
-            continue
-        total = next((v[k] for k in v if "total" in k.lower() and "vram" in k.lower()), 0)
-        try:
-            vram = int(total) / 2**30
-        except (TypeError, ValueError):
-            vram = 0.0
-        out.append({"index": i, "name": v.get("Card Series") or v.get("Card SKU") or card, "vram_gb": round(vram, 1),
-                    "vendor": "amd", "usable": None, "problem": "listed by rocm-smi (setup checks the card itself)"})
-    return out
-
-
 # ------------------------------------------------------------------------------------------------ the tools
 GPUS_PATTERN = r"all|\d{1,2}(,\d{1,2}){1,7}"
 MODEL_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,48}"
 
 
-def tool_defs(models: dict, families: dict, contexts: list) -> list:
-    port = {"type": "integer", "minimum": 1024, "maximum": 65535,
-            "description": "the server's port (default: the installed model's port, usually 8080)"}
-    installed_model = {"type": "string", "pattern": MODEL_ID_PATTERN, "maxLength": 49,
-                       "description": "an installed model's id as strata_status lists it (e.g. 'q2_0', "
-                                      "'coder-iq1_m', 'swift-iq3_xxs'); default: the most recently used one"}
-    ro = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+def tool_defs() -> list:
+    port = {"type": "integer", "minimum": 1024, "maximum": 65535}
+    model = {"type": "string", "pattern": MODEL_ID_PATTERN, "maxLength": 49}
+    def tool(name, description, properties, *, readonly=True, destructive=False):
+        return {"name": name, "description": description,
+                "inputSchema": {"type": "object", "additionalProperties": False, "properties": properties},
+                "annotations": {"readOnlyHint": readonly, "destructiveHint": destructive, "openWorldHint": False}}
     return [
-        {"name": "strata_status", "title": "Strata status",
-         "description": "Is Strata (the local AI model server) running, and what is installed? Reports the running "
-                        "server (model, engine version, context, busy or idle, VRAM/RAM in use), the installed models "
-                        "and data folder, an install in progress, this PC's hardware (OS, CPU, RAM, GPUs, free disk) "
-                        "and the model size setup recommends for this PC. Read-only; call it first.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-             "port": port,
-             "hardware": {"type": "boolean", "description": "include the hardware check and the recommendation "
-                                                            "(default true; takes a second or two)"}}},
-         "annotations": ro},
-        {"name": "strata_models", "title": "Strata models",
-         "description": "The models and sizes Strata's setup offers (families: qwen = Qwen3.8-Flash-Next, swift = "
-                        "Swift 1.5, coder = the Coder, unsloth = Unsloth's ~4-bit), with download size, RAM needed, "
-                        "whether each fits this PC, which are installed, the context lengths, and the recommendation. "
-                        "Read-only.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
-         "annotations": ro},
-        {"name": "strata_install", "title": "Install Strata",
-         "description": "Install a Strata model on this PC by running Strata's setup non-interactively in the "
-                        "background (Python packages, the engine, a 58-111 GB model download, preparation, start "
-                        "script). Without confirm=true it only returns the plan (what would be downloaded, disk "
-                        "space): show it to the user and call again with confirm=true once they agree. Returns at "
-                        "once; call it again (no arguments needed) to see the progress, or with cancel=true to stop "
-                        "it (it resumes later). Defaults: the recommended model and context for this PC, images off. "
-                        "After it finishes, start the model with strata_start.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-             "family": {"type": "string", "enum": list(families),
-                        "description": "qwen = Qwen3.8-Flash-Next (the original), swift = Swift 1.5 (thinks "
-                                       "shorter), coder = the Coder (half the experts, ~32 GB RAM, for code), "
-                                       "unsloth = Unsloth's 4- to 8-bit files (UD-IQ4_XS, UD-Q4_K_XL, UD-Q5_K_XL, "
-                                       "UD-Q6_K_XL, Q8_0): every expert in RAM where they fit, else part of them read "
-                                       "from the SSD"},
-             "model": {"type": "string", "enum": list(models),
-                       "description": "the size (quantization): see strata_models"},
-             "context": {"type": "integer", "enum": contexts,
-                         "description": "context length in tokens (more needs more VRAM)"},
-             "vision": {"type": "string", "enum": ["no", "yes", "gpu", "cpu"],
-                        "description": "let the model read images (yes = the encoder on the GPU; ~0.9 GB more "
-                                       "download); default no"},
-             "kv": {"type": "string", "enum": ["int8", "q4_0", "k8v4"],
-                    "description": "KV cache precision above 8K context (default int8)"},
-             "gpu": {"type": "integer", "minimum": 0, "maximum": 63,
-                     "description": "one GPU, as nvidia-smi numbers them (default: the one with the most VRAM)"},
-             "gpus": {"type": "string", "pattern": GPUS_PATTERN, "maxLength": 40,
-                      "description": "several GPUs sharing the model: '0,2' or 'all' (experimental)"},
-             "backend": {"type": "string", "enum": ["auto", "cuda", "hip"],
-                         "description": "auto (default), cuda = NVIDIA, hip = AMD on Linux (experimental)"},
-             "low_ram": {"type": "string", "enum": ["auto", "on", "off", "resident", "mmap"],
-                         "description": "setup's low-RAM mode (default auto)"},
-             "port": {**port, "description": "the port the model will listen on (default 8080)"},
-             "data_dir": {"type": "string", "maxLength": 260,
-                          "description": "where the model files go (default: the Strata-data folder next to the "
-                                         "Strata folder). Only the current data folder, a folder inside the Strata "
-                                         "folder, or a new absolute path whose last folder is named Strata... "
-                                         "(e.g. D:\\Strata-data) outside system folders"},
-             "confirm": {"type": "boolean", "description": "true = really start the install (after the user agreed "
-                                                           "to the plan and the download size)"},
-             "cancel": {"type": "boolean", "description": "true = stop the install in progress"}}},
-         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
-                         "openWorldHint": True}},
-        {"name": "strata_start", "title": "Start Strata",
-         "description": "Start an installed Strata model in the background (as its start script does, without "
-                        "opening a browser) and wait until it answers. Loading takes 1-3 minutes and the PC can be "
-                        "slow meanwhile; if it is not ready within wait_seconds this returns 'loading' - check again "
-                        "with strata_status. The model keeps running until strata_stop.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-             "model": installed_model, "port": port,
-             "gpu": {"type": "integer", "minimum": 0, "maximum": 63,
-                     "description": "run on this GPU for this start (as nvidia-smi numbers them)"},
-             "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 600,
-                              "description": "how long to wait for it to be ready (default 50: some AI apps end "
-                                             "a tool call after 60 s)"}}},
-         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
-                         "openWorldHint": False}},
-        {"name": "strata_stop", "title": "Stop Strata",
-         "description": "Stop the Strata model: the engine is unloaded through the server's own API (it frees its "
-                        "VRAM and RAM itself), then the server this tool started is ended. A Strata started "
-                        "elsewhere (e.g. its own window) is only unloaded - close its window to end it. Refuses while "
-                        "a request is running unless force=true.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-             "port": port,
-             "force": {"type": "boolean", "description": "stop even while a request is running"}}},
-         "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True,
-                         "openWorldHint": False}},
-        {"name": "strata_logs", "title": "Strata logs",
-         "description": "The last lines of a Strata log: 'server' (the model server this tool started: loading, "
-                        "requests, errors), 'engine' (the engine's own log for a model), 'setup' (the install). "
-                        "Default: the setup log while an install runs, else the server log. Read-only.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-             "source": {"type": "string", "enum": ["server", "engine", "setup"]},
-             "model": installed_model,
-             "lines": {"type": "integer", "minimum": 1, "maximum": 500, "description": "default 80"}}},
-         "annotations": ro},
-        {"name": "strata_benchmark", "title": "Strata speed test",
-         "description": "A short fixed request (greedy, thinking off) through the running Strata server; reports "
-                        "the output speed (tokens/s) and prompt speed. Takes 10-60 s. Refuses while the model is "
-                        "busy.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
-             "port": port,
-             "max_tokens": {"type": "integer", "minimum": 16, "maximum": 512, "description": "default 200"}}},
-         "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
-        {"name": "strata_connect_info", "title": "Connect to Strata",
-         "description": "How to point other apps at the local Strata server: the OpenAI and Anthropic base URLs, "
-                        "the model id, whether an API key is needed, and ready-to-paste settings for Claude Code, "
-                        "Codex CLI, the OpenAI SDK, curl, Cursor/Continue/Open WebUI. Read-only.",
-         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"port": port}},
-         "annotations": ro},
+        tool("strata_status", "Inspect local server state, admitted run configs and AMD/CPU hardware without changing placement or launching an engine.",
+             {"port": port, "hardware": {"type": "boolean"}}),
+        tool("strata_models", "List prepared Qwen4Exp and Inkling configurations with metadata-based admission and any missing artifact or scope problem.", {}),
+        tool("strata_start", "Start a prepared, admitted model configuration; existing profiles keep their arguments and session settings. Only an owned process is tracked.",
+             {"model": model, "port": port, "gpu": {"type": "integer", "minimum": 0, "maximum": 63},
+              "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 600}}, readonly=False),
+        tool("strata_stop", "Unload a model through its API and stop a server owned by this tool. An external server is only asked to unload; busy requests require force.",
+             {"port": port, "force": {"type": "boolean"}}, readonly=False, destructive=True),
+        tool("strata_logs", "Read a bounded tail of the owned server log or a configured engine log within this installation's allowed paths; no arbitrary path input.",
+             {"source": {"type": "string", "enum": ["server", "engine"]}, "model": model,
+              "lines": {"type": "integer", "minimum": 1, "maximum": 500}}),
+        tool("strata_benchmark", "Send a short fixed greedy request through the running server and report its observed rates; refuses a busy server and makes no GPU parity claim.",
+             {"port": port, "max_tokens": {"type": "integer", "minimum": 16, "maximum": 512}}),
+        tool("strata_connect_info", "Report local OpenAI and Anthropic endpoint URLs, model name and connection examples without revealing configured API credentials.", {"port": port}),
     ]
 
 
@@ -1068,7 +552,7 @@ class Tools:
         self.s = strata
 
     def defs(self) -> list:
-        return tool_defs(*self.s.tables()[:3])
+        return tool_defs()
 
     def call(self, name: str, args) -> dict:
         defs = {d["name"]: d for d in self.defs()}
@@ -1116,11 +600,6 @@ class Tools:
         else:
             summary = "Strata is not running"
         inst = s.installed()
-        job = s.install_job()
-        if job:
-            out["install"] = job
-            if job["running"]:
-                summary += f"; an install is running ({job.get('step') or 'starting'})"
         if not inst["models"]:
             summary += "; no model is installed yet"
         else:
@@ -1129,230 +608,23 @@ class Tools:
         if hardware:
             hw = s.hardware()
             out["hardware"] = hw
-            out["recommendation"] = s.recommend(hw)
         return {"summary": summary, **out}
 
     # ---- strata_models
     def strata_models(self) -> dict:
-        s = self.s
-        hw = s.hardware()
-        _m, _f, contexts, src = s.tables()
-        rec = s.recommend(hw)
-        return {"summary": "Model families and sizes setup offers" + (
-                    f"; recommended for this PC: {rec['title']}, {rec['context'] // 1024}K context"
-                    if rec.get("model") else f"; no model fits this PC: {rec['why']}"),
-                "families": s.model_table(hw), "contexts": contexts,
-                "context_note": "longer contexts need more VRAM (fewer experts fit on the GPU); past 262144 setup adds "
-                                "rope scaling (experimental)",
-                "recommendation": rec, "source": src,
-                "this_pc": {"ram_gb": hw.get("ram_gb"),
-                            "gpus": [{k: g.get(k) for k in ("index", "name", "vram_gb", "usable")}
-                                     for g in hw.get("gpus", [])]}}
-
-    # ---- strata_install
-    def check_data_dir(self, raw: str) -> Path:
-        s = self.s
-        if raw.startswith("\\\\") or raw.startswith("//"):
-            raise ToolError("data_dir: network (UNC) paths are not allowed; use a local drive")
-        p = Path(os.path.expandvars(raw)).expanduser()
-        if not p.is_absolute():
-            raise ToolError("data_dir must be an absolute path (e.g. D:\\Strata-data or /mnt/big/Strata-data)")
-        if ".." in p.parts:
-            raise ToolError("data_dir must not contain '..'")
-        n = norm(p)
-        current = norm(s.data_dir())
-        if n == current or is_inside(n, norm(s.root)) or n == norm(s.root.parent / "Strata-data"):
-            pass
-        else:
-            if not p.name.lower().startswith("strata"):
-                raise ToolError(f"data_dir {raw!r}: a new data folder must be named Strata... (e.g. "
-                                f"{Path(p.anchor or '/') / 'Strata-data'}), so that no other folder is filled with "
-                                "model files")
-            if not p.parent.is_dir():
-                raise ToolError(f"data_dir {raw!r}: its parent folder {p.parent} does not exist")
-            if any(n == f or is_inside(n, f) for f in system_folders()):
-                raise ToolError(f"data_dir {raw!r} is inside a system folder")
-            if p.exists() and not p.is_dir():
-                raise ToolError(f"data_dir {raw!r} is a file")
-        return p
-
-    def strata_install(self, family=None, model=None, context=None, vision=None, kv=None, gpu=None, gpus=None,
-                       backend=None, low_ram=None, port=None, data_dir=None, confirm=False, cancel=False) -> dict:
-        s = self.s
-        with s.lock:
-            job = s.install_job()
-            if cancel:
-                if not job or not job["running"]:
-                    return {"summary": "no install is running", "install": job}
-                j = s.state("install")
-                res = s.state("install-result")
-                child = res.get("child_pid") if res.get("job") == j.get("job") else None
-                if child:
-                    proc_kill_tree(child, res.get("child_ident"))
-                proc_kill_tree(j["pid"], j["ident"])
-                wait_gone(j["pid"], j["ident"], 15)
-                return {"summary": "the install was stopped; calling strata_install again resumes it (downloads "
-                                   "continue where they stopped)", "install": s.install_job()}
-            if job and job["running"]:
-                return {"summary": f"an install is running: {job.get('step') or 'starting'}"
-                                   + (f", downloading {job['download']['file']} {job['download']['percent']}%"
-                                      if job.get("download") else ""),
-                        "install": job, "follow": "call strata_install again for progress, or strata_logs "
-                                                  "source=setup for the full output"}
-            given = [x for x in (family, model, context, vision, kv, gpu, gpus, backend, low_ram, port, data_dir)
-                     if x is not None]
-            if job and not given and not confirm:
-                return {"summary": f"the last install {job['result']}" + (f": {job['error']}" if job.get("error") else ""),
-                        "install": job,
-                        "next": "strata_start" if job.get("exit_code") == 0 else
-                                "fix the problem above and call strata_install again with confirm=true (finished "
-                                "steps are skipped)"}
-            plan, args = self.install_plan(family, model, context, vision, kv, gpu, gpus, backend, low_ram, port,
-                                           data_dir)
-            tracked = s.tracked_server()
-            if tracked and not tracked.get("ended"):
-                raise ToolError("Strata is running (started by strata_start): stop it first with strata_stop - setup "
-                                "may update the engine files it uses")
-            if not confirm:
-                return {"summary": f"Plan: install {plan['title']} ({plan['download_gb']:.0f} GB download"
-                                   f"{' at most; part of it is already here' if plan['partly_downloaded'] else ''}). "
-                                   "Nothing was done yet: ask the user, then call strata_install again with the "
-                                   "same arguments and confirm=true.", "plan": plan}
-            if plan["disk_short"]:
-                raise ToolError(plan["disk_short"])
-            return self.launch_install(plan, args)
-
-    def install_plan(self, family, model, context, vision, kv, gpu, gpus, backend, low_ram, port, data_dir):
-        s = self.s
-        models, families, contexts, _src = s.tables()
-        if gpu is not None and gpus is not None:
-            raise ToolError("give gpu (one card) or gpus (several), not both")
-        if backend == "hip" and WIN:
-            raise ToolError("the AMD (hip) backend runs on Linux only; on Windows Strata needs an NVIDIA RTX 20 "
-                            "series or newer card")
-        if sys.version_info < (3, 10) or (WIN and sys.maxsize <= 2**32):
-            raise ToolError("this Python is too old or 32-bit: Strata's setup needs 64-bit Python 3.10+; run "
-                            + ("START-HERE.bat" if WIN else "./setup.sh") + " once instead (it installs Python)")
-        hw = s.hardware()
-        rec = s.recommend(hw)
-        if model is None and family is None:
-            if not rec.get("model"):
-                raise ToolError("no model was given and none fits this PC: " + rec["why"])
-            family, model = rec["family"], rec["model"]
-            context = context or rec["context"]
-        elif model is None:
-            sizes = s.sizes_of(models, family)
-            model = rec["model"] if rec.get("family") == family else ("IQ3_XXS" if "IQ3_XXS" in sizes and
-                                                                     hw.get("ram_gb", 0) >= 60 else sizes[0])
-        elif family is None:
-            fams = [f for f in families if model in s.sizes_of(models, f)]
-            family = "qwen" if "qwen" in fams else fams[0]
-        sizes = s.sizes_of(models, family)
-        if model not in sizes:
-            raise ToolError(f"{families[family]['title']} has no {model}; its sizes: {', '.join(sizes)}")
-        if context is None:
-            usable = [g for g in hw.get("gpus", []) if g.get("usable")]
-            vram = max((g["vram_gb"] for g in usable), default=12)
-            context = 32768 if vram < 14 else 65536 if vram < 20 else 131072
-            if models[model].get("budget") and (not hasattr(s.setup_module(), "unsloth_budget") or
-                                                s.setup_module().unsloth_budget(model, hw.get("ram_gb") or 0.0)):
-                context = 8192 if vram < 14 else 32768
-        if vision in ("yes", "gpu", "cpu") and models[model].get("vision", families[family].get("vision")) is False:
-            raise ToolError(f"images are not available with {families[family]['title']} {model} yet: use vision=no")
-        if vision is not None and backend == "hip" and vision != "no":
-            # setup.py's hip_vision rules (#990): the AMD backend has no GPU image encoder, but --vision cpu reads
-            # images on the CPU beside it (Linux; the ready-made Windows AMD engine has no encoder)
-            if vision == "cpu" and not WIN:
-                pass
-            elif vision == "cpu":
-                raise ToolError("images on the CPU with an AMD card are Linux-only for now: use vision=no")
-            else:
-                raise ToolError("the AMD backend has no GPU image encoder yet: use vision=cpu (images on the CPU, "
-                                "Linux) or vision=no")
-        target = self.check_data_dir(data_dir) if data_dir else s.data_dir()
-        tag = (families[family].get("tag", "") + model)
-        have_dir = target / "models" / tag
-        partly = have_dir.is_dir() and any(have_dir.glob("*.gguf*"))
-        need = (8 if partly else models[model]["download_gb"] + 8) + (1 if vision in ("yes", "gpu", "cpu") else 0)
-        free = s.disk_free(target)
-        short = None
-        if free is not None and free < need:
-            short = (f"not enough free disk space for {model}: about {need:.0f} GB needed at {target}, "
-                     f"{free:.0f} GB free; free some space or choose data_dir on a bigger drive (e.g. D:\\Strata-data)")
-        args = ["--yes", "--no-start", "--family", family, "--model", model, "--context", str(context),
-                "--vision", vision or "no"]
-        if family in ("qwen", "coder"):
-            args += ["--experimental-speed-projection", "off"]
-        for flag, v in (("--kv", kv), ("--gpu", gpu), ("--gpus", gpus), ("--low-ram", low_ram), ("--port", port),
-                        ("--data-dir", str(target) if data_dir else None)):
-            if v is not None:
-                args += [flag, str(v)]
-        if backend in ("cuda", "hip"):
-            args += ["--backend", backend]
-        fit = None
-        ram = hw.get("ram_gb")
-        if ram is not None:
-            need_ram = models[model]["ram_gb"]
-            fit = "fits" if ram >= need_ram else f"needs ~{need_ram} GB of RAM, this PC has {ram:.0f} GB"
-        installed = (s.root / f"strata-{tag.lower()}.json").exists()
-        plan = {"title": f"{families[family]['title']} {model}", "family": family, "model": model,
-                "context": context, "images": vision or "no", "download_gb": models[model]["download_gb"],
-                "partly_downloaded": partly, "ram": fit, "data_folder": str(target), "disk_free_gb": free,
-                "disk_needed_gb": round(need), "disk_short": short, "already_installed": installed,
-                "setup_command": ("START-HERE.bat " if WIN else "./setup.sh ") + " ".join(args),
-                "takes": "about 20-90 minutes, mostly the download; the PC stays usable",
-                "recommended_for_this_pc": rec if rec.get("model") else None}
-        if installed:
-            plan["note"] = ("this model is already installed: running setup again updates the engine and applies "
-                            "the options (finished steps are skipped)")
-        if families[family].get("license"):
-            plan["license"] = families[family]["license"]
-        if families[family].get("experimental") or models[model].get("experimental"):
-            plan["experimental"] = True
-        return plan, args
-
-    def launch_install(self, plan: dict, args: list) -> dict:
-        s = self.s
-        s.state_dir.mkdir(parents=True, exist_ok=True)
-        job_id = f"{int(time.time())}-{os.getpid()}"
-        log_path = s.state_dir / "setup.log"
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(f"\n===== strata-mcp: install {plan['title']} at {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
-        spec = {"job": job_id, "root": str(s.root), "python": s.run_python(), "base_python": sys.executable,
-                "create_venv": s.python_override is None and not s.venv_python().exists(),
-                "args": args, "result": str(s.state_dir / "install-result.json")}
-        spec_path = s.state_dir / "install-job.json"
-        spec_path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
-        s.save_state("install-result", None)
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-        p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "--install-job", str(spec_path)],
-                           s.root, log_path, env)
-        s.children.append(p)
-        time.sleep(0.2)
-        ident = proc_identity(p.pid)
-        if ident is None and p.poll() and s.state("install-result").get("job") != job_id:
-            raise ToolError("setup did not start: " + " | ".join(read_tail(log_path, 5)))
-        s.save_state("install", {"job": job_id, "pid": p.pid, "ident": ident, "log": str(log_path),
-                                 "model": plan["model"], "family": plan["family"],
-                                 "started": time.strftime("%Y-%m-%d %H:%M:%S"), "args": args})
-        return {"summary": f"Install of {plan['title']} started in the background (about 20-90 minutes, mostly the "
-                           f"{plan['download_gb']:.0f} GB download). Call strata_install again to see the progress; "
-                           "when it is done, start it with strata_start.",
-                "plan": plan, "log": str(log_path), "pid": p.pid}
+        return {"summary": "Prepared configurations for the two retained gfx906 model families",
+                "families": ["qwen4exp", "inkling2"],
+                "models": [self.s.describe_config(c) for c in self.s.configs()],
+                "source": "local run configs; GGUF metadata and typed sidecars determine admission"}
 
     # ---- strata_start
     def strata_start(self, model=None, port=None, gpu=None, wait_seconds=50) -> dict:
         s = self.s
         with s.lock:
-            job = s.install_job()
-            if job and job["running"]:
-                raise ToolError("an install is still running (strata_install shows its progress); start the model "
-                                "when it is done")
             cfg_path = s.find_config(model)
             desc = s.describe_config(cfg_path)
             if not desc["ready"]:
-                raise ToolError(f"{cfg_path.name} refers to missing files ({', '.join(desc['missing_files'])}): run "
-                                "the install again (strata_install with confirm=true) to repair it")
+                raise ToolError(f"{cfg_path.name} cannot start: {'; '.join(desc['missing_files'])}; validate the explicit profile with setup.py validate")
             port = port or desc["port"] or DEFAULT_PORT
             tracked = s.tracked_server()
             if tracked and not tracked.get("ended"):
@@ -1371,7 +643,7 @@ class Tools:
                 raise ToolError(f"port {port} is used by another program; choose another port (port=...)")
             py = s.run_python()
             if not Path(py).exists():
-                raise ToolError("Strata's Python environment (.venv) is missing: run the install again")
+                raise ToolError("the configured Python executable is missing")
             cmd = [py, str(s.root / "serve" / "server.py"), "--engine", "strata", "--config", str(cfg_path),
                    "--port", str(port)]
             if gpu is not None:
@@ -1472,12 +744,8 @@ class Tools:
     # ---- strata_logs
     def strata_logs(self, source=None, model=None, lines=80) -> dict:
         s = self.s
-        if source is None:
-            job = s.install_job()
-            source = "setup" if job and job["running"] else "server"
-        if source == "setup":
-            path = s.state_dir / "setup.log"
-        elif source == "server":
+        source = source or "server"
+        if source == "server":
             path = s.state_dir / "server.log"
         else:
             cfg = s.find_config(model or (s.state("server").get("model")))
@@ -1577,16 +845,14 @@ class Tools:
                                            "apps": "Cursor (Settings > Models > OpenAI base URL override), "
                                                    "Continue, Open WebUI, LM Studio clients, aider "
                                                    f"(--openai-api-base {base}/v1)"}},
-            "other_devices": "the server listens on this PC only; to reach it from your network, run setup with "
-                             "--host 0.0.0.0 --api-key <secret> (docs/DETAILS.md, 'Using it')"}
+            "other_devices": "set host and api_key explicitly in the reviewed run config for network access (docs/DETAILS.md)"}
 
 
 # ------------------------------------------------------------------------------------------------ MCP over stdio
-INSTRUCTIONS = ("Strata runs a large AI model (Qwen3.8-Flash-Next, a mixture of experts) locally on this PC's GPU and "
-                "RAM, with an OpenAI- and Anthropic-compatible server on http://127.0.0.1:8080. Call strata_status "
-                "first. To install: strata_install (it returns a plan; get the user's OK for the 58-111 GB download, "
-                "then call it with confirm=true; it runs in the background - call it again for progress). Then "
-                "strata_start, strata_stop, strata_logs for problems, strata_connect_info to point other apps at it.")
+INSTRUCTIONS = ("GCNStrata serves Qwen4Exp and Inkling-2-Mini on AMD gfx906. Call strata_status and strata_models "
+                "to inspect prepared configurations. Start an admitted config with strata_start; strata_stop only "
+                "ends owned processes or requests an external server to unload. Model preparation is explicit: "
+                "setup.py prepare/migrate/validate. Use strata_logs and strata_connect_info for local operations.")
 
 
 class McpServer:
@@ -1694,61 +960,11 @@ class McpServer:
             self.send(r)
 
 
-# ------------------------------------------------------------------------------------------------ the install job
-def install_job(spec_path: str) -> int:
-    """The background half of strata_install (this file started again with --install-job): make .venv like
-    START-HERE.bat / setup.sh do when it is missing, run setup, record its exit code."""
-    spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
-    root = Path(spec["root"])
-    result = Path(spec["result"])
-
-    def record(**kw):
-        try:
-            old = json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
-        except (OSError, ValueError):
-            old = {}
-        tmp = result.with_suffix(".tmp")
-        tmp.write_text(json.dumps({**old, "job": spec["job"], **kw}, indent=1), encoding="utf-8")
-        os.replace(tmp, result)
-
-    py = Path(spec["python"])
-    try:
-        if spec.get("create_venv"):
-            venv = root / ".venv"
-            if py.exists() and subprocess.run([str(py), "-m", "pip", "--version"], capture_output=True).returncode:
-                print("strata-mcp: .venv has no pip (an earlier run stopped half-way): making it again", flush=True)
-                shutil.rmtree(venv, ignore_errors=True)
-            if not py.exists():
-                print(f"strata-mcp: creating Strata's Python environment in {venv} ...", flush=True)
-                r = subprocess.run([spec["base_python"], "-m", "venv", str(venv)])
-                if r.returncode or not py.exists():
-                    print("\n  [X]  could not create the Python environment (.venv)", flush=True)
-                    print("       Linux: install python3-venv (sudo apt install python3-venv) or run ./setup.sh "
-                          "once in a terminal", flush=True)
-                    record(exit_code=1, ended=time.strftime("%Y-%m-%d %H:%M:%S"))
-                    return 1
-        cmd = [str(py), str(root / "setup.py"), *spec["args"]]
-        print("strata-mcp: running " + " ".join(cmd), flush=True)
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-        p = subprocess.Popen(cmd, cwd=str(root), stdin=subprocess.DEVNULL, env=env)
-        record(child_pid=p.pid, child_ident=proc_identity(p.pid))
-        rc = p.wait()
-    except Exception as e:                              # noqa: BLE001
-        print(f"\n  [X]  strata-mcp could not run setup: {e}", flush=True)
-        rc = 1
-    print(f"strata-mcp: setup ended with exit code {rc}", flush=True)
-    record(exit_code=rc, ended=time.strftime("%Y-%m-%d %H:%M:%S"))
-    return rc
-
-
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Strata's MCP server (stdio): install, start, check and stop Strata "
+    ap = argparse.ArgumentParser(description="Strata's MCP server (stdio): start, check and stop prepared gfx906 configurations "
                                              "from an AI assistant. See docs/MCP_SERVER.md.")
     ap.add_argument("--root", help="the Strata folder (default: the one this file is in)")
-    ap.add_argument("--install-job", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
-    if a.install_job:
-        return install_job(a.install_job)
     if sys.version_info < (3, 10):
         log("Python 3.10 or newer is needed")
         return 2

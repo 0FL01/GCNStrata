@@ -1,19 +1,15 @@
-# Test requests and hardware wanted
+# Qualification requests
 
-Strata is built and measured on a few machines. Results from other hardware are welcome and are used: they tell us
-what a setup really does and show where the engine picks something wrong. Write a report as described in
-[COMMUNITY_BENCHMARKS.md](COMMUNITY_BENCHMARKS.md): the build, the card and PCIe width, the CPU and RAM speed, the
-model file, the exact command, three runs per size, and what you did not test. Post it in an issue, or on the pull
-request it is about.
+The maintained hardware target is gfx906 and the two target families are Qwen4Exp and Inkling-2-Mini. Read the [goal map](goals/README.md) and [ledger](goals/ledger.md) for current hypotheses and their conditions; this page does not create a second status ledger.
 
-This list is edited by the maintainers. An item stays until a report answers it.
+For cleanup and dependency changes, qualify both engines' real compile/link graph and role-aware model admission. Device gates must bind the actual source/ELF/toolchain, mixed quantization, target/drafter/tokenizer, topology, context, placement and session configuration. The [operations guide](OPERATIONS.md) distinguishes the observed Qwen profile from stored Inkling qualification.
 
-| Wanted | Why | Example of an earlier answer |
-|---|---|---|
-| Two NVIDIA cards of different sizes (a large and a small one), in both card orders, with `--layer-split auto` | There is no unequal pair here to check the split planner; the card order and the small card's free memory changed the split | #880, #1238 |
-| Three or four NVIDIA GPUs | No multi-GPU NVIDIA rig of that size here | #880 |
-| Pascal (sm_61: Tesla P40, P100, GTX 10 series) | Older cards run on the fp32 path and can behave differently from newer ones | #875, #876 |
-| A Linux host with 32 GB of RAM or less | The expert file tier and the resident mode depend on how much of the model fits in RAM | #1194 |
-| A long soak (an hour or more of back-to-back requests) on a split or resident setup | Shows crashes, drift and heat that a short run does not | #848 |
+Changes to arithmetic require exact comparisons where the existing contract is exact. Changes to scheduling, allocation or session behavior require raw IDs and committed state, SAVE/RESTORE, STOP/drain, cold/warm cache reuse, speculation and affected adaptive placement. Count actual route executions and preserve failures/refusals. Long-context admission alone is not a long-context test.
 
-To add a request, open a pull request that adds a row, or tell the maintainers in an issue.
+Use CPU tests and isolated builds to resolve source/configuration/lifecycle questions before scarce device time. Run device work only through the current guarded slot, without interrupting active requests or bypassing identity drift. Describe blocked gates precisely; never substitute CPU results for GPU parity or performance.
+
+Report results using [COMMUNITY_BENCHMARKS](COMMUNITY_BENCHMARKS.md). Out-of-scope hardware/model performance is not needed to justify their product removal.
+
+## Previous documentation
+
+The [pre-cleanup guide](https://github.com/0FL01/GCNStrata/blob/3741f9681180e6f0061455b13ca86671a48146e5/docs/TEST_REQUESTS.md) is retained in Git history. Its platform recipes, defaults and benchmark results describe that source revision and their original measurement conditions.

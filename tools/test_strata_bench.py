@@ -63,11 +63,11 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/props":
             self.send_json({"total_slots": 4, "model_alias": "fake-model", "build_info": "Strata 9.9.9"})
         elif self.path == "/v1/status":
-            self.send_json({"machine": {"gpu": {"name": "NVIDIA GeForce RTX 9999", "total_mib": 12288}, "ram": {"total_gib": 64.0}},
+            self.send_json({"machine": {"gpu": {"name": "AMD Radeon VII", "total_mib": 16384}, "ram": {"total_gib": 64.0}},
                             "engine": "9.9.9", "vram": {"free_mib": 1000}})
         elif self.path == "/metrics":
             self.send_json({"engine": {"version": "9.9.9", "max_context": s.ctx, "model_path": r"C:\Users\Someone\models\x.gguf"},
-                            "hardware_static": {"gpu_name": "NVIDIA GeForce RTX 9999", "cpu_name": "Fake CPU 9", "cores": 8, "threads": 16}})
+                            "hardware_static": {"gpu_name": "AMD Radeon VII", "cpu_name": "Fake CPU 9", "cores": 8, "threads": 16}})
         else:
             self.send_json({}, 404)
 
@@ -224,9 +224,9 @@ class ReportTests(unittest.TestCase):
             dirs = list(Path(d).iterdir())
             self.assertEqual(len(dirs), 1)
             name = dirs[0].name
-            self.assertRegex(name, r"^\d{4}-\d\d-\d\d-community-rtx-9999")
+            self.assertRegex(name, r"^\d{4}-\d\d-\d\d-community-vii")
             readme = (dirs[0] / "README.md").read_text(encoding="utf-8")
-            for part in ("# Community benchmark on NVIDIA GeForce RTX 9999", "## Hardware and software", "## Model and configuration",
+            for part in ("# Community benchmark on AMD Radeon VII", "## Hardware and software", "## Model and configuration",
                          "## Method", "## Results", "## Correctness and limitations", "### Agent session", "### Concurrency: 2 clients",
                          "| Configuration | Actual prompt tokens | Reused tokens |"):
                 self.assertIn(part, readme)
@@ -261,42 +261,48 @@ class ReportTests(unittest.TestCase):
         """#1985: a PC with two cards, the engine on one: the report names that one, with its VRAM."""
         srv = FakeStrata()
         self.addCleanup(srv.stop)
-        two = {"gpus": [{"name": "NVIDIA GeForce RTX 3060", "vram_mib": 12288, "driver": "560.1"},
-                        {"name": "NVIDIA GeForce RTX 9999", "vram_mib": 16384, "driver": "560.1"}]}
+        two = {"gpus": [{"name": "AMD Instinct MI50", "vram_mib": 16384, "driver": "6.18.6"},
+                        {"name": "AMD Radeon VII", "vram_mib": 16384, "driver": "6.18.6"}]}
         with mock.patch.object(B, "gpu_info_local", return_value=two):
             m = B.collect_machine(srv.base, "", {"gpu": 1})
-            self.assertEqual((m["gpu"], m["gpu_vram_mib"]), (["NVIDIA GeForce RTX 9999"], 16384))
+            self.assertEqual((m["gpu"], m["gpu_vram_mib"]), (["AMD Radeon VII"], 16384))
             m = B.collect_machine(srv.base, "", {"gpu": [0, 1]})
-            self.assertEqual((m["gpu"], m["gpu_vram_mib"]), (["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 9999"], 28672))
+            self.assertEqual((m["gpu"], m["gpu_vram_mib"]), (["AMD Instinct MI50", "AMD Radeon VII"], 32768))
             m = B.collect_machine(srv.base, "", {"gpu": "0"}, "1")            # the bench's own --gpu wins
-            self.assertEqual(m["gpu"], ["NVIDIA GeForce RTX 9999"])
+            self.assertEqual(m["gpu"], ["AMD Radeon VII"])
             m = B.collect_machine(srv.base, "", {"args": ["--gpu", "0"]})
-            self.assertEqual(m["gpu"], ["NVIDIA GeForce RTX 3060"])
+            self.assertEqual(m["gpu"], ["AMD Instinct MI50"])
             # nothing selected: one card, the one the server reports (not every card of the PC)
             m = B.collect_machine(srv.base, "", {})
-            self.assertEqual((m["gpu"], m["gpu_vram_mib"]), (["NVIDIA GeForce RTX 9999"], 16384))
+            self.assertEqual((m["gpu"], m["gpu_vram_mib"]), (["AMD Radeon VII"], 16384))
         self.assertEqual(B.gpu_selection({"gpu": "0,2"}), [0, 2])
         self.assertEqual(B.gpu_selection({}, None), [])
 
     def test_the_slug_names_mixed_cards_one_by_one(self):
         """#2062: two different cards are not N copies of the first."""
-        a, b = "NVIDIA GeForce RTX 5070 Ti", "NVIDIA RTX A4000"
-        self.assertEqual(B.gpu_slug({"gpu": [a]}), "rtx-5070-ti")
-        self.assertEqual(B.gpu_slug({"gpu": [a, b]}), "rtx-5070-ti-plus-rtx-a4000")
-        self.assertEqual(B.gpu_slug({"gpu": [b, a]}), "rtx-a4000-plus-rtx-5070-ti")
-        self.assertEqual(B.gpu_slug({"gpu": [b, b]}), "2x-rtx-a4000")
-        self.assertEqual(B.gpu_slug({"gpu": [b, a, b]}), "2x-rtx-a4000-plus-rtx-5070-ti")
+        a, b = "AMD Instinct MI50", "AMD Radeon VII"
+        self.assertEqual(B.gpu_slug({"gpu": [a]}), "instinct-mi50")
+        self.assertEqual(B.gpu_slug({"gpu": [a, b]}), "instinct-mi50-plus-vii")
+        self.assertEqual(B.gpu_slug({"gpu": [b, a]}), "vii-plus-instinct-mi50")
+        self.assertEqual(B.gpu_slug({"gpu": [b, b]}), "2x-vii")
+        self.assertEqual(B.gpu_slug({"gpu": [b, a, b]}), "2x-vii-plus-instinct-mi50")
 
-    def test_a_card_the_pc_s_nvidia_smi_does_not_list_is_the_servers_own(self):
-        """#2001: the engine on an Intel Arc beside a GeForce: the report names the Arc (the name the server reads)."""
+    def test_remote_server_identity_overrides_local_inventory(self):
+        """The attached server may run on a different gfx906 host from the client."""
         srv = FakeStrata()
         self.addCleanup(srv.stop)
-        nv = {"gpus": [{"name": "NVIDIA GeForce RTX 3080 Ti", "vram_mib": 12288, "driver": "560.1"}], "cuda": "12.6"}
-        with mock.patch.object(B, "gpu_info_local", return_value=nv), mock.patch.object(
-                B, "try_json", side_effect=lambda base, path, *a, **k: (
-                    {"hardware_static": {"gpu_name": "Intel Arc Pro B70"}} if path == "/metrics" else {})):
-            m = B.collect_machine(srv.base, "", {"backend": "sycl"})
-        self.assertEqual((m["gpu"], m["cuda"]), (["Intel Arc Pro B70"], None))
+        local = {"gpus": [{"name": "AMD Radeon VII", "vram_mib": 16384, "driver": "6.18.6"}]}
+        def remote(base, path, *args, **kwargs):
+            if path == "/metrics":
+                return {"hardware_static": {"gpu_name": "AMD Instinct MI50 + AMD Instinct MI50"}}
+            if path == "/v1/status":
+                return {"machine": {"gpu": {"total_mib": 32768}}}
+            return {}
+        with mock.patch.object(B, "gpu_info_local", return_value=local), mock.patch.object(B, "try_json", side_effect=remote):
+            m = B.collect_machine(srv.base, "", {"backend": "hip"})
+        self.assertEqual(m["gpu"], ["AMD Instinct MI50", "AMD Instinct MI50"])
+        self.assertEqual(m["gpu_vram_mib"], 32768)
+        self.assertIsNone(m.get("cuda"))
 
     def test_a_bench_server_never_saves_over_the_users_profile(self):
         """#2088: --expert-profile-save writes the profile at quit; the bench's own server runs without it."""
@@ -327,13 +333,13 @@ class ReportTests(unittest.TestCase):
         stop.assert_not_called()
 
     def test_names(self):
-        m = {"gpu": ["NVIDIA GeForce RTX 3060"], "model": "Qwen3.8 Flash-Next", "quant": "IQ3_XXS"}
-        self.assertEqual(B.results_dir_name(m, "2026-10-10"), "2026-10-10-community-rtx-3060-qwen3-8-flash-next-iq3-xxs")
+        m = {"gpu": ["AMD Instinct MI50"], "model": "Qwen3.8 Flash-Next", "quant": "IQ3_XXS"}
+        self.assertEqual(B.results_dir_name(m, "2026-10-10"), "2026-10-10-community-instinct-mi50-qwen3-8-flash-next-iq3-xxs")
         m["model"] = "qwen-iq3_xxs"                                      # a quant already in the name is not added twice
-        self.assertEqual(B.results_dir_name(m, "2026-10-10"), "2026-10-10-community-rtx-3060-qwen-iq3-xxs")
-        self.assertEqual(B.gpu_slug({"gpu": ["A B 4090", "A B 4090"]}), "2x-a-b-4090")
+        self.assertEqual(B.results_dir_name(m, "2026-10-10"), "2026-10-10-community-instinct-mi50-qwen-iq3-xxs")
+        self.assertEqual(B.gpu_slug({"gpu": ["gfx906 fixture", "gfx906 fixture"]}), "2x-gfx906-fixture")
         m["model"] = "qwen-iq3_xxs"                                      # a quant already in the name is not added twice
-        self.assertEqual(B.results_dir_name(m, "2026-10-10"), "2026-10-10-community-rtx-3060-qwen-iq3-xxs")
+        self.assertEqual(B.results_dir_name(m, "2026-10-10"), "2026-10-10-community-instinct-mi50-qwen-iq3-xxs")
         self.assertEqual(B.gpu_slug({"gpu": []}), "cpu")
 
     def test_no_server_is_an_error_not_a_crash(self):

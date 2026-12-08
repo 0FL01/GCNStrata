@@ -987,20 +987,13 @@ class OutputParser:
     until it is complete, so clients never see `<tool_` or `</thi`."""
 
     def __init__(self, thinking: bool = True, tools: list[dict] | None = None, stream_tools: bool = False,
-                 recover: bool = False, call_format: str = "function", opened: bool = False):
+                 recover: bool = False, call_format: str = "function"):
         if call_format != "function":
             raise ValueError("OutputParser supports Qwen4Exp only; Inkling uses InklingOutputParser")
-        self.whole = None
-        self.call_start, self.call_stop = CALL_START, CALL_END
-        self.noise = ()
-        self.think_open, self.think_end = "", THINK_END
-        self.quotes_end = True
-        # the reply may still start with think_open.  Asked not to think, Gemma can still open with a thought
-        # (an empty one, after a tool's answer): it is read either way
-        self.opening = bool(self.think_open) and not opened
-        self.state = "reasoning" if thinking and (opened or not self.think_open) else "content"
+        self.think_end = THINK_END
+        self.state = "reasoning" if thinking else "content"
         self.buf = ""
-        # newlines the answer starts with are dropped: LFM2 writes one after the </think> its prompt ends on
+        # Drop newlines at the beginning of the answer.
         self.lead = self.state == "content"
         self.schemas = {t.get("name"): t for t in tools or []}
         # stream_tools: a tool call is also reported while it is being written - "tool_start" (its name and id) as
@@ -1018,7 +1011,7 @@ class OutputParser:
         # recover (opt-in, the config's "tool_call_recovery"): a declared tool's call written next to the template's
         # form is the call - `<parameter=NAME>` as the opener, JSON inside <tool_call>, a bare <function=NAME> at the
         # start of a line outside code, or a second call in the same <tool_call> (which otherwise merges into one).
-        self.recover = recover and not self.whole
+        self.recover = recover
         self.bare = False            # the call being read opened with <function= alone (no <tool_call> around it)
         self.batch = False           # the call being finished is followed by another in the same wrapper
         self._reset_scan()
@@ -1364,7 +1357,7 @@ class OutputParser:
                         out += self._release(False)
                     continue
                 i = self.buf.find(self.think_end)
-                tool = self.buf.find(CALL_START) if self.schemas and not self.whole else -1
+                tool = self.buf.find(CALL_START) if self.schemas else -1
                 if tool >= 0 and (i < 0 or tool < i):
                     if tool:
                         out.append(Event("reasoning", self._track(self.buf[:tool])))
@@ -1376,13 +1369,13 @@ class OutputParser:
                         self.buf = self.buf[tool + len(CALL_START):]
                     continue
                 if i < 0:
-                    keep = self._hold(self.buf, (self.think_end, CALL_START) if self.schemas and not self.whole
+                    keep = self._hold(self.buf, (self.think_end, CALL_START) if self.schemas
                                       else (self.think_end,))
                     if len(self.buf) > keep:
                         out.append(Event("reasoning", self._track(self.buf[:len(self.buf) - keep])))
                         self.buf = self.buf[len(self.buf) - keep:]
                     return out
-                quoted = self._quoted_think_end(i) if self.quotes_end else False
+                quoted = self._quoted_think_end(i)
                 if quoted is None:                   # held like a partial tag until the character after it is here
                     if i:
                         out.append(Event("reasoning", self._track(self.buf[:i])))
@@ -1398,22 +1391,13 @@ class OutputParser:
                 self.state, self.lead = "content", True
                 self.fence, self.line, self.ticks = "", "", 0     # the answer's own text starts here
             elif self.state == "content":
-                if self.opening:                                # the model's own opening of its reasoning
-                    if self.buf.startswith(self.think_open):
-                        self.buf, self.state, self.opening = self.buf[len(self.think_open):], "reasoning", False
-                        continue
-                    if self.think_open.startswith(self.buf):
-                        return out
-                    self.opening = False
-                for tag in self.noise:
-                    self.buf = self.buf.replace(tag, "")
                 if self.lead:                                   # newlines right after </think> or a call
                     stripped = self.buf.lstrip("\n")
                     if not stripped:
                         self.buf = ""
                         return out
                     self.buf, self.lead = stripped, False
-                i = self.buf.find(self.call_start)
+                i = self.buf.find(CALL_START)
                 b, decided = self._bare_opener() if self.recover and self.schemas else (-1, False)
                 if b >= 0 and (i < 0 or b < i):
                     # recover: <function=NAME> alone at the start of a line - the call without its <tool_call>.
@@ -1432,7 +1416,7 @@ class OutputParser:
                 if i < 0:
                     # Hold a partial tag AND the newlines before it: if a tool call follows, they are dropped,
                     # so emitting them early would make streamed and whole outputs differ.
-                    j = len(self.buf) - self._hold(self.buf, (self.call_start,) + self.noise)
+                    j = len(self.buf) - self._hold(self.buf, (CALL_START,))
                     if self.recover and self.schemas:            # a line that may be becoming a bare <function=
                         k = self.buf.rfind("\n") + 1
                         tail = self.buf[k:]
@@ -1444,12 +1428,6 @@ class OutputParser:
                         out.append(Event("content", self._track(self.buf[:j])))
                         self.buf = self.buf[j:]
                     return out
-                if self.whole:                                  # GLM's and Gemma's opener is a call where it stands
-                    if i and self.buf[:i].strip():
-                        out.append(Event("content", self._track(self.buf[:i].rstrip("\n"))))
-                    self.buf = self.buf[i + len(self.call_start):]
-                    self.state = "call"
-                    continue
                 # #1058: an opener inside a code fence or inline code is text (a quoted example), never a call.  The
                 # text before it decides, so streamed and whole outputs agree.  Mid-sentence openers still count.
                 snap = (self.fence, self.line, self.ticks)
@@ -1506,30 +1484,6 @@ class OutputParser:
                     out.append(Event("tool_call", call=call))
                 self.buf = self.buf[i + len(CALL_END):]
                 self.state, self.lead = "content", call is not None
-            elif self.whole:
-                # the call is announced when its name is complete; its arguments follow whole when it ends
-                name_of, end_of, parse = self.whole
-                if self.stream_tools and self.scall is None:
-                    name = name_of(self.buf)
-                    if name is not None:
-                        self.scall = ToolCall(name=name, arguments={})
-                        out.append(Event("tool_start", call=self.scall))
-                i = end_of(self.buf)
-                if i < 0:
-                    return out
-                body = self.buf[:i]
-                self.buf = self.buf[i + len(self.call_stop):]
-                calls = parse(body, self.schemas.get(name_of(body + self.call_stop)))
-                calls = calls if isinstance(calls, list) else [calls]     # LFM2's block holds a list of calls
-                if not calls:                                             # nothing a call can be made of
-                    out.append(Event("content", self._track(self.call_start + body + self.call_stop)))
-                elif self.scall is not None:
-                    calls[0].id = self.scall.id
-                    out.append(Event("tool_args", json.dumps(calls[0].arguments, ensure_ascii=False),
-                                     call=self.scall))
-                out.extend(Event("tool_call", call=call) for call in calls)
-                self._reset_scan()
-                self.state, self.lead = "content", True
             else:
                 drop = None
                 if self.bare:                       # no wrapper: the call ends at its </function>; a stray
@@ -1598,7 +1552,7 @@ class OutputParser:
         if self.buf:
             # an unfinished call inside the reasoning (#804) is reasoning text, never a call
             kind = {"reasoning": "reasoning", "rcall": "reasoning", "content": "content"}.get(self.state, "content")
-            text = self.call_start + self.buf if self.state in ("call", "json") and not self.bare else self.buf
+            text = CALL_START + self.buf if self.state in ("call", "json") and not self.bare else self.buf
             out.append(Event(kind, text))
             self.buf = ""
         return out

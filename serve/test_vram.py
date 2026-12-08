@@ -24,7 +24,7 @@ class VramEngine(ResidentEngine):
     def vram(self, reserve_mib, timeout=120.0):
         self.calls.append(reserve_mib)
         if not self.elastic:
-            raise ValueError("VRAM needs an engine started with --vram-elastic (one NVIDIA GPU, --serve)")
+            raise ValueError("this engine cannot resize its VRAM use")
         r = 700 if reserve_mib is None else reserve_mib
         out = {"reserve_mib": r, "expert_slots": max(100, 4000 - r), "expert_cache_mib": max(500, 6000 - r),
                "expert_cache_full_mib": 6000, "vram_free_mib": r, "prompt_chunk": 4096}
@@ -58,8 +58,8 @@ class EngineCommand(unittest.TestCase):
         self.assertEqual(e.proc.stdin.getvalue(), "VRAM\n")
 
     def test_refused_and_died(self):
-        e = self.engine(["ERR VRAM needs an engine started with --vram-elastic\n"])
-        with self.assertRaisesRegex(ValueError, "--vram-elastic"):
+        e = self.engine(["ERR this engine cannot resize its VRAM use\n"])
+        with self.assertRaisesRegex(ValueError, "cannot resize"):
             e.vram(100)
         e = self.engine([None])
         with self.assertRaises(EngineDied):
@@ -68,9 +68,12 @@ class EngineCommand(unittest.TestCase):
     def test_config_key(self):
         cfg = {"args": ["--max-context", "8192"]}
         self.assertEqual(engine_args(cfg), ["--max-context", "8192"])           # off unless asked
-        self.assertEqual(engine_args({**cfg, "vram_elastic": True, "vram_segment_mib": 256}),
-                         ["--max-context", "8192", "--vram-elastic", "--vram-segment-mib", "256"])
-        self.assertEqual(engine_args({**cfg, "vram_elastic": "yes"}), ["--max-context", "8192"])
+        with self.assertRaisesRegex(ValueError, "vram_segment_mib is retired"):
+            engine_args({**cfg, "vram_elastic": True, "vram_segment_mib": 256})
+        with self.assertRaisesRegex(ValueError, "unavailable for native Qwen"):
+            engine_args({**cfg, "vram_elastic": True})
+        inkling = {"exe": "strata-poly", "args": ["--model", "inkling.gguf"], "vram_elastic": True}
+        self.assertEqual(engine_args(inkling), inkling["args"])
 
 
 class Route(unittest.TestCase):
@@ -121,7 +124,7 @@ class Route(unittest.TestCase):
         self.engine.loaded, self.engine.elastic = True, False
         code, body = self.request("/v1/vram", {"reserve_mib": 3000})
         self.assertEqual(code, 400)
-        self.assertIn("--vram-elastic", body["error"]["message"])
+        self.assertIn("cannot resize", body["error"]["message"])
 
     def test_unloaded_keeps_the_reserve_for_the_next_load(self):
         code, body = self.request("/v1/vram", {"reserve_mib": 5000})
