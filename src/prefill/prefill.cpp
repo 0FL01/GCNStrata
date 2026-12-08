@@ -45,6 +45,7 @@
 #include "strata/core/native_head.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/qsa_decode_attn.hpp"
+#include "strata/kernels/qsa_pattn.hpp"
 #include "strata/kernels/qsa_select.hpp"
 #include "strata/prefill/gemm.hpp"
 #include "strata/prefill/moe_mmq.hpp"
@@ -3633,7 +3634,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                        : core::qsa_attn_pools(st);
                     if (resolve_row) core::qsa_kv_resolve(st,g,m.sel_ids,m.steps_dev,T,m.cap,m.cs);
                     pt.mark(kPfQsaAttn, cs);
-                    for (int64_t t0 = 0; t0 < T; t0 += m.attn_batch) {
+                    const bool pattn = core::kQ4Lite && strata::kernels::pattn_mode() &&
+                        strata::kernels::qsa_pattn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
+                            m.attn_scratch, (uint64_t)m.attn_batch *
+                                strata::kernels::qsa_decode_attn_scratch_floats(m.cap, s), m.attn, T, m.cs);
+                    for (int64_t t0 = 0; !pattn && t0 < T; t0 += m.attn_batch) {
                         const int64_t nb = std::min(m.attn_batch, T - t0);
                         const auto attn_batch = strata::kernels::qsa_prompt_fallback_batch;
                         attn_batch(m.q + t0 * ZV, pools, m.sel_ids + t0 * m.cap,

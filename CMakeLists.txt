@@ -371,6 +371,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/fused_gr.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
+                          src/kernels/cuda/qsa_pattn.cu
                           src/kernels/cuda/fused_gdn.cu
                           src/kernels/cuda/dequant_bf16.cu
                           src/kernels/cuda/qsa_select.cu
@@ -656,6 +657,17 @@ if(STRATA_HIP_GFX906)
 
 
 
+  if(STRATA_HIP_GFX906)
+    add_executable(qsa_pattn_parity src/kernels/qsa_pattn_parity.cpp)
+    target_include_directories(qsa_pattn_parity PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(qsa_pattn_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    if(STRATA_GLIBC_COMPAT_SQRTF)
+      target_sources(qsa_pattn_parity PRIVATE src/platform/glibc_sqrtf_compat.cpp)
+      target_link_options(qsa_pattn_parity PRIVATE "LINKER:--wrap=sqrtf")
+    endif()
+    add_test(NAME qsa_pattn_parity COMMAND qsa_pattn_parity)
+    set_tests_properties(qsa_pattn_parity PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "STRATA_PATTN_GFX906=1")
+  endif()
   add_executable(dequant_s2_parity src/kernels/dequant_s2_parity.cpp)
   # The tests are HOST C++ files that call cudaMalloc/cudaMemcpy themselves, so they need the toolkit headers
   # and cudart explicitly: enabling the CUDA language gives those to .cu sources automatically, but a .cpp

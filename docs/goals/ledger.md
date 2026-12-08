@@ -656,3 +656,10 @@ notes describe the measured campaign, not the live service.
 - Fixed native MTP pack dispatch, qwen4 tokenizer admission and glibc ABI; Flash-Next stopped, old Engram archived and removed from NVMe.
 - Next: numerical parity, full-context and lifecycle gates, profile matched PP4 then TP2/PP2 and phase-adaptive execution.
 - Evidence: [Qwen4 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md).
+
+## 2026-12-08: Qwen4 PP4 profile and opt-in QSA prompt kernel
+
+- Matched cold PP32K 1913.2 -> 2000.5, PP64K 2169.2 -> 2293.5 tok/s. 16K 1704.5 -> 1727.9, repeat 1701.2 -> 1770.4.
+- 468/468 gfx906 QSA bitwise parity, five paired raw token ID sequences and MTP counters equal. QSA phase sum ~30% lower.
+- Combined MMQ/ring/handoff screen not consistently beneficial; do not promote. QSA remains opt-in, prior production restored.
+- Evidence: [QSA A/B](../../bench/results/2026-12-08-qwen4-pp-pattn-gfx906/README.md).
