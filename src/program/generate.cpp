@@ -2268,7 +2268,7 @@ static double ple_direct_rows_per_s(strata::kernels::PleTable& t) {
     if (n < 4096) return -1.0;
     constexpr size_t kTok = 4;   // 64 rows a batch
     std::vector<uint32_t> rows(kTok * 16);
-    std::vector<float> out(kTok * 2560);
+    std::vector<float> out(kTok * strata::core::kCompiledGeometry.n_embd);
     uint64_t x = 0x9E3779B97F4A7C15ull ^ n;
     const auto t0 = std::chrono::steady_clock::now();
     uint64_t done = 0;
@@ -3343,7 +3343,7 @@ int main(int argc, char** argv) {
     // every quantized tensor in its GGUF form, so it needs --native (the dense projections, head and embedding
     // come from the model file) and runs its experts in verify windows only (--spec).
     {
-        const strata::core::ModelGeometry g0;
+        const strata::core::ModelGeometry& g0 = strata::core::kCompiledGeometry;
         if (!strata::kernels::cpu::expert_layout_load(o.pack, g0.n_layers, g0.n_expert, err)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
             return 1;
@@ -3489,8 +3489,9 @@ int main(int argc, char** argv) {
                      : std::getenv("STRATA_NO_IQ256") == nullptr ? "AVX-2" : "ggml-cpu vec_dot (STRATA_NO_IQ256 set)");
     // the compiled shape; a native model's file replaces it below with its own metadata (read_geometry), which a
     // pruned variant (GSQ-RCO Coder, fewer than 512 experts) differs from
-    strata::core::ModelGeometry g;
+    strata::core::ModelGeometry g = strata::core::kCompiledGeometry;
     int64_t K = g.n_expert_used;
+    auto ple_consts_run = strata::kernels::ple_artifact_consts();
     // THE ROPE CONFIG RESOLVES HERE, BEFORE ANY WEIGHT MOVES - the CLI and the model file have both spoken,
     // and `session_init` below builds the rope table from it and captures the kernels reading its constants
     // (rope_scaling.hpp); the only hard constraint is "set before that", and dying on a bad rope key beats
@@ -3519,6 +3520,36 @@ int main(int argc, char** argv) {
                     return 1;
                 }
                 const std::string p = std::string(strata::model_family_arch(g.family)) + ".";
+                if (strata::core::kQ4Lite) {
+                    const auto read_ple = [&](const char* key, uint64_t* out, size_t count) {
+                        const auto* v = model_gguf.get(p + key);
+                        if (!v || v->type != strata::MetaType::ARRAY || v->count != count ||
+                            v->items.size() != count) return false;
+                        for (size_t i = 0; i < count; ++i) {
+                            const auto& x = v->items[i];
+                            if (!x.is_num() || x.type == strata::MetaType::F32 ||
+                                x.type == strata::MetaType::F64 || x.type == strata::MetaType::BOOL) return false;
+                            out[i] = x.u;
+                        }
+                        return true;
+                    };
+                    if (!read_ple("ple.layer_multipliers", ple_consts_run.mult, 3) ||
+                        !read_ple("ple.head_vocab_sizes", ple_consts_run.vocab, 16) ||
+                        !read_ple("ple.head_offsets", ple_consts_run.offset, 16)) {
+                        std::fprintf(stderr, "strata generate: missing/invalid q4_lite PLE hash arrays\n");
+                        return 1;
+                    }
+                    uint64_t rows = 0;
+                    for (int h = 0; h < 16; ++h) {
+                        if (!ple_consts_run.vocab[h] || ple_consts_run.offset[h] != rows ||
+                            ple_consts_run.vocab[h] > UINT32_MAX - rows) {
+                            std::fprintf(stderr, "strata generate: invalid q4_lite PLE row ranges\n");
+                            return 1;
+                        }
+                        rows += ple_consts_run.vocab[h];
+                    }
+                }
+
                 if (const strata::MetaValue* v = model_gguf.get(p + "rope.freq_base")) gguf_rope_base = v->num();
                 if (const strata::MetaValue* v = model_gguf.get(p + "rope.scaling.type")) gguf_rope_type = v->s;
                 if (const strata::MetaValue* v = model_gguf.get(p + "rope.scaling.factor")) gguf_rope_factor = v->num();
@@ -4023,7 +4054,12 @@ int main(int argc, char** argv) {
             return 1;
         }
         ss.ple.w.conv1d_f16 = (const uint16_t*) wc->data;
-        ss.ple.consts = strata::kernels::ple_artifact_consts();
+        ss.ple.consts = ple_consts_run;
+        for (int h = 0; h < strata::kernels::PLE_N_HEADS; ++h)
+            if (ple_consts_run.offset[h] + ple_consts_run.vocab[h] > ple_table.rows()) {
+                std::fprintf(stderr, "strata generate: PLE hash exceeds table extent\n");
+                return 1;
+            }
         if (o.ple_delay_us > 0) ple_table.set_injected_delay_us(o.ple_delay_us);
         ss.ple.table = &ple_table;
         ss.ple.token = &ss.ple_token;
@@ -5424,7 +5460,7 @@ int main(int argc, char** argv) {
                               !o.no_capture && !o.prefill_head_alias);
     // the draft layer's geometry (the canonical model's MTP head), `static` because MtpDrafter keeps a reference; the batch
     // slots' draft-KV copies use this one too
-    static const strata::core::ModelGeometry draft_geometry{};
+    static const strata::core::ModelGeometry draft_geometry = strata::core::kCompiledGeometry;
     std::vector<std::unique_ptr<strata::core::MtpDrafter>> slot_mtp;
     if (!o.mtp.empty()) {
         if (o.spec < 2) {

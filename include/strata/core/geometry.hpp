@@ -68,7 +68,31 @@ struct ModelGeometry {
 };
 
 /// The shape the kernels are compiled for.  A kernel that fixes a dimension at compile time asserts it here.
+// Derived from upstream Strata's q4_lite profile, restricted here to the
+// two retained Qwen4Exp shapes. The trunk view has no inline MTP: the
+// predictor is packed separately from the original model's blk.40.
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+inline constexpr bool kQ4Lite = true;
+inline constexpr const char* kGeometryName = "q4_lite";
+inline constexpr ModelGeometry kCompiledGeometry = [] {
+    ModelGeometry g;
+    g.n_embd = 2048;
+    g.n_layers = 40;
+    g.n_head = 16;
+    g.ssm_v_heads = 32;
+    g.ssm_value_dim = g.ssm_state_size * g.ssm_v_heads;
+    g.ssm_conv_channels = 2 * g.ssm_state_size * g.ssm_k_heads + g.ssm_value_dim;
+    g.hc_lr = 256;
+    g.n_expert = 256;
+    g.n_expert_used = 8;
+    g.n_ff = g.n_ff_shexp = 512;
+    return g;
+}();
+#else
+inline constexpr bool kQ4Lite = false;
+inline constexpr const char* kGeometryName = "flash_next";
 inline constexpr ModelGeometry kCompiledGeometry{};
+#endif
 
 /// True for the full-attention layers.  `docs/semantics.md` gives this twice over - `full_attention_interval
 /// = 4` and an explicit `attention.compress_ratios` array - and `read_geometry` checks that the two agree.

@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 project(strata VERSION 0.1.45 LANGUAGES CXX)
+# Shape-specific native binaries; the default keeps the Flash-Next ABI.
+set(STRATA_GEOMETRY "flash_next" CACHE STRING "Native Qwen geometry (flash_next or q4_lite)")
+set_property(CACHE STRATA_GEOMETRY PROPERTY STRINGS flash_next q4_lite)
+if(STRATA_GEOMETRY STREQUAL "q4_lite")
+  add_compile_definitions(STRATA_GEOMETRY_Q4_LITE=1)
+elseif(NOT STRATA_GEOMETRY STREQUAL "flash_next")
+  message(FATAL_ERROR "Unsupported native Qwen geometry: ${STRATA_GEOMETRY}")
+endif()
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(FATAL_ERROR "GCNStrata supports Linux only (gfx906 inference and CPU development tools)")
 endif()
