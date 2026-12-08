@@ -1,5 +1,7 @@
 # Hypothesis Ledger
 
+Historical deploy/benchmark files are catalogued in [the immutable evidence archive](../EVIDENCE.md). Missing historical relative paths can be restored byte-for-byte; dated entries do not select a deployment or qualify current HEAD.
+
 Reusable findings from the [GCNStrata goal map](README.md), first consolidated on 2026-12-03.
 This is an index of decisions and their evidence, not a new goal, experiment
 queue or replacement for the goal records. No new inference runs were made for

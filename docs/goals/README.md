@@ -1,5 +1,7 @@
 # GCNStrata goal map — four gfx906
 
+Historical deploy/benchmark files are catalogued in [the immutable evidence archive](../EVIDENCE.md). Missing historical relative paths can be restored byte-for-byte; dated entries do not select a deployment or qualify current HEAD.
+
 GCNStrata is the source of truth for goals and the [Hypothesis Ledger](ledger.md).
 The map shows what was tried, what happened, and where the evidence is. Imported
 links to control-plane evidence are pinned and may require repository access.
