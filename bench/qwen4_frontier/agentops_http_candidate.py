@@ -387,6 +387,30 @@ def lease(root,manifest):
     return name
 
 
+def retain_candidate_diagnostics(root,name,manifest,cid):
+    """Keep private native/frontend output before owned Docker removal.
+
+    Do not serialize Config/Env or resolved Compose credentials. This bounded
+    post-run read does not add an observer to the engine timing path.
+    """
+    state=inspect('container',name)
+    if state is None:return {'status':'ABSENT'}
+    need(owned(state,name,manifest['packet_id'],cid),'refuse diagnostics for foreign/replaced container')
+    result=run(['docker','logs','--timestamps','--tail','2000',state['Id']],timeout=15)
+    log=root/'candidate.container.private.log'
+    raw=result.stdout+b'\n--- docker stderr ---\n'+result.stderr
+    with log.open('xb') as target:target.write(raw)
+    log.chmod(0o600)
+    status=state.get('State',{})
+    receipt={'status':'RETAINED','container_id':state['Id'],'docker_logs_exit':result.returncode,
+             'container_state':{key:status.get(key) for key in
+                 ('Status','Running','ExitCode','OOMKilled','Error','StartedAt','FinishedAt')},
+             'health':status.get('Health',{}).get('Status'),
+             'log':{'path':str(log),'sha256':digest(raw),'bytes':len(raw)}}
+    write(root/'candidate-diagnostics.private.json',receipt,fresh=True)
+    return receipt
+
+
 def cleanup(name,manifest,cid,network_id):
     state=inspect('container',name)
     if state is not None:
@@ -455,6 +479,12 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
     except BaseException as error:
         row.update(status='FAIL',error_type=type(error).__name__,detail=str(error)[:600]);raise
     finally:
+        if attempted:
+            try:row['diagnostics']=retain_candidate_diagnostics(root,name,manifest,cid)
+            except BaseException as error:
+                # Lost diagnostics must not block cleanup or selected recovery.
+                row['diagnostics']={'status':'UNAVAILABLE','error_type':type(error).__name__,
+                                    'detail':str(error)[:600]}
         try:
             if attempted:cleanup(name,manifest,cid,network_id)
             row['owned_cleanup']=True
