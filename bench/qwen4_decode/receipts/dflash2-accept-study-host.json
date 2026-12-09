@@ -15,5 +15,5 @@
   "native_gpu_compile": "Code checkpoint4c8d9e10 COMPILE_LINK_PASS in pinned nc-lab SDK; native engine unchanged",
   "actual_tap_gpu_capture": "af71da17 four-arm capture and independent analysis PASS; see dflash2-actual-acceptance-study.json",
   "production_changed": false,
-  "own_prefix_refinement": "PENDING compile/device gate"
+  "own_prefix_refinement": "64a64b6e COMPILE_LINK_PASS, three-arm native capture and independent analysis PASS; performance PARK, see dflash2-own-prefix-refinement.json"
 }

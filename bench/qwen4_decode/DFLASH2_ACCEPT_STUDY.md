@@ -165,3 +165,17 @@ round calculation assumes unchanged verifier/other work and is only a proxy;
 adaptive verifier width and the changed request trajectory need E2E measurement.
 If the mechanism gains enough accepted length to pay for its extra pass, an
 independent actual request is the next gate before any runtime promotion.
+
+### Two-pass device result
+
+Source `64a64b6e0ce7609c24bc7285598eadf7ba8c50c7` compiled with the exact
+retained SDK and passed native capture plus independent analysis. The fresh
+baseline matched every af71 observation except timing bitwise. Own-prefix1
+accepted a mean1.96875 tokens at5.9588ms per complete ask, compared with baseline
+2.015625 at2.9812ms. Own-prefix2 retained mean2.015625 at5.9481ms. Prefix1 had
+six longer and nine shorter windows; prefix2 had four longer and five shorter
+windows. Every frozen-prefix invariant, independent selector walk and restored
+ordinary ask passed. The added pass therefore costs about2.97ms without a net
+accepted-length gain. This untrained mechanism is PARK; no holdout, runtime
+integration or production promotion is justified by these results. The compact
+receipt is `receipts/dflash2-own-prefix-refinement.json`.
