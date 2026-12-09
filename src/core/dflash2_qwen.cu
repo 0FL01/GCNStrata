@@ -28,7 +28,7 @@ constexpr int kGroupsPerKV = kQHeads / kKVHeads / kQueryGroup;
 static_assert(kQHeads % (kKVHeads * kQueryGroup) == 0);
 constexpr int kQ = kH * kQHeads, kKV = kH * kKVHeads, kRank = 256;
 constexpr int kGroup = 16, kDyn = 4 * (kWidth / kGroup), kSteps = kBlock - 1;
-constexpr int kChunk = 32, kMaxParts = kWindow / kChunk;
+constexpr int kChunk = 32, kMaxParts = (kWindow + kBlock - 2) / kChunk + 1;
 constexpr int kContextBatch = 128;
 constexpr float kEps = 1e-6f;
 constexpr float kTheta = kQ4Lite ? 10000000.f : 10000.f;
@@ -206,18 +206,26 @@ __global__ void swiglu_kernel(const float* gate, const float* up, float* out, in
     if (i < n) out[i] = (gate[i] / (1.f + expf(-gate[i]))) * up[i];
 }
 
-__global__ void store_kernel(const float* k, const float* v, __half* kc, __half* vc, int64_t first) {
+template <typename Ring>
+__global__ void store_kernel(const float* k, const float* v, Ring* kc, Ring* vc, int64_t first) {
     const int r = blockIdx.x;
     const size_t slot = size_t((first + r) & (kWindow - 1));
     const float* src = (blockIdx.y ? v : k) + r * kKV;
-    __half* dst = (blockIdx.y ? vc : kc) + slot * kKV;
-    for (int c = threadIdx.x; c < kKV; c += 256) dst[c] = __float2half(src[c]);
+    Ring* dst = (blockIdx.y ? vc : kc) + slot * kKV;
+    for (int c = threadIdx.x; c < kKV; c += 256) {
+        if constexpr (sizeof(Ring) == 2) dst[c] = __float2half(src[c]);
+        else dst[c] = src[c];
+    }
 }
 
-// A CTA covers one KV head and up to 8*4 queries, over 32 keys. Unlike Inkling's
-// per-query cutoff, the caller clips the prefix to [p+B-window,p) once for all queries.
+__device__ __forceinline__ float ring_read(__half v) { return __half2float(v); }
+__device__ __forceinline__ float ring_read(float v) { return v; }
+
+// A CTA covers four queries per block row, over 32 keys. Qwen4 uses the donor's
+// per-query sliding cutoff; Qwen3.8 keeps its qualified common-block cutoff.
+template <typename Ring>
 __global__ void __launch_bounds__(256) attention_parts(const float* q, const float* k, const float* v,
-                                                        const __half* kc, const __half* vc, int64_t first,
+                                                        const Ring* kc, const Ring* vc, int64_t first,
                                                         int prefix, int rows, float* partial) {
     constexpr int kQueries = kBlock * 4;
     __shared__ float qs[kQueries][kH + 1], ks[kChunk][kH + 1], vs[kChunk][kH + 1];
@@ -232,8 +240,8 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
         const int j = i / kH, c = i % kH, key = chunk * kChunk + j;
         if (key < prefix) {
             const size_t off = size_t((first + key) & (kWindow - 1)) * kKV + kvh * kH + c;
-            ks[j][c] = __half2float(kc[off]);
-            vs[j][c] = __half2float(vc[off]);
+            ks[j][c] = ring_read(kc[off]);
+            vs[j][c] = ring_read(vc[off]);
         } else {
             const int off = (key - prefix) * kKV + kvh * kH + c;
             ks[j][c] = k[off];
@@ -252,7 +260,9 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
 #pragma unroll 8
                 for (int d = 0; d < kH; ++d) dot = fmaf(qs[qi][d], ks[j][d], dot);
             }
-            score[i] = j < count ? dot * 0.08838834764831845f : -INFINITY;
+            const int key = chunk * kChunk + j;
+            const bool visible = !kQ4Lite || key >= prefix || key > prefix + qi / 4 - kWindow;
+            score[i] = j < count && visible ? dot * 0.08838834764831845f : -INFINITY;
             m = fmaxf(m, score[i]);
         }
         for (int off = 4; off; off >>= 1) m = fmaxf(m, __shfl_xor(m, off, 8));
@@ -288,11 +298,18 @@ __global__ void attention_merge(const float* partial, int parts, int nq, float* 
     const float* p = partial + (g * parts * nq + qi) * (kH + 2);
     if (d < 64) {
         const float m = d < parts ? p[d * stride + kH] : -INFINITY;
-        float big = m;
+        const float m2 = d + 64 < parts ? p[(d + 64) * stride + kH] : -INFINITY;
+        float big = fmaxf(m, m2);
         for (int off = 32; off; off >>= 1) big = fmaxf(big, __shfl_xor(big, off, 64));
         const float w = d < parts ? expf(m - big) : 0.f;
         ws[d] = w;
-        const float z = sum_wave(d < parts ? w * p[d * stride + kH + 1] : 0.f);
+        float z = d < parts ? w * p[d * stride + kH + 1] : 0.f;
+        if (d + 64 < parts) {
+            const float w2 = expf(m2 - big);
+            ws[d + 64] = w2;
+            z += w2 * p[(d + 64) * stride + kH + 1];
+        }
+        z = sum_wave(z);
         if (d == 0) denom = z;
     }
     __syncthreads();
@@ -464,6 +481,7 @@ struct Layer {
     const float *an, *fn, *qn, *kn, *abase, *fbase;
     const float *bulk_k, *bulk_v;
     __half *kc, *vc;
+    float *kc_reference = nullptr, *vc_reference = nullptr;
 };
 
 }  // namespace
@@ -728,8 +746,13 @@ struct Drafter::Impl {
                 l.bulk_k = expand(l.k);
                 l.bulk_v = expand(l.v);
             }
-            l.kc = alloc<__half>(kWindow * kKV);
-            l.vc = alloc<__half>(kWindow * kKV);
+            if (kQ4Lite && !int8) {
+                l.kc_reference = alloc<float>(kWindow * kKV);
+                l.vc_reference = alloc<float>(kWindow * kKV);
+            } else {
+                l.kc = alloc<__half>(kWindow * kKV);
+                l.vc = alloc<__half>(kWindow * kKV);
+            }
         }
         float f_cpu[64];
         for (int j = 0; j < 64; ++j) f_cpu[j] = 1.f / std::pow(kTheta, float(j) / 64.f);
@@ -823,13 +846,15 @@ struct Drafter::Impl {
                 context_product(l.v, l.bulk_v, inp, v, n);
             }
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc, l.vc, p);
+            if (l.kc_reference)
+                store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc_reference, l.vc_reference, p);
+            else store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc, l.vc, p);
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
     void block_packed(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - n));
+        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
@@ -856,7 +881,7 @@ struct Drafter::Impl {
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - n));
+        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
@@ -869,7 +894,9 @@ struct Drafter::Impl {
             linear(l.v, a, v, n);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            if (l.kc_reference)
+                attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc_reference, l.vc_reference, first, visible, n, partial);
+            else attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             linear(l.o, activation(att, kQ, n), projected, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);

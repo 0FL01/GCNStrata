@@ -68,10 +68,15 @@ The precision controls are independent:
 - `..._PROFILE=mixed` uses Q8 matrices for the sensitive projections and BF16
   selector codebooks from sibling `Q8_0.gguf`/`BF16.gguf` artifacts.
 
-The reference arm still stores its prefix KV in FP16, as the retained native
-Qwen3.8 drafter does. The fast arm additionally uses FP16 dot-product attention.
-These are drafter approximations and require measured acceptance. The target
-verifier remains authoritative for every emitted token.
+Qwen4 uses the donor's per-query sliding cutoff in both arms: the first block
+row can see2047 prefix keys, and each later row excludes one more old key.
+The final partial tile can be the65th tile, so both partial storage and the
+merge explicitly cover it. Qwen3.8 retains its existing common-block cutoff.
+
+With `FAST=0`, Qwen4 stores its prefix KV in FP32 and evaluates attention with
+FP32 inputs. The fast arm uses FP16 KV and FP16 dot-product attention in addition
+to activation quantization. Those approximations require measured acceptance.
+The target verifier remains authoritative for every emitted token.
 
 ## CPU evidence and limits
 
