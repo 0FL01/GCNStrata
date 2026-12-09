@@ -55,12 +55,16 @@ def locks(plan_path, expected_sha):
     need(Path.cwd().resolve() == base, 'EP job must run in its admitted campaign base')
     binding_path = base / 'binding.private.json'
     binding = json.loads(binding_path.read_text())
-    need(len(plan['selected_pins']) >= 3 and all(Path(path).is_absolute() and re.fullmatch('[0-9a-f]{64}', digest)
-         for path, digest in plan['selected_pins'].items()), 'Selected release ELF/config/compose pins required')
+    expected = plan['identity']
+    need(set(expected) == {'source_commit', 'elf_sha256', 'config_sha256'} and
+         re.fullmatch('[0-9a-f]{40}', expected['source_commit']) and
+         all(re.fullmatch('[0-9a-f]{64}', expected[k]) for k in ('elf_sha256', 'config_sha256')),
+         'Declared selected source/ELF/config identity required')
     need(binding['status'] == plan['binding_status'] and sha(base / 'lease.sh') == binding['lease_sha256'],
          'Current campaign selected binding/lease script differs')
-    need(all(binding['selected_pins'].get(path) == digest for path, digest in plan['selected_pins'].items()),
-         'Current campaign selected production pins differ')
+    need(all(binding['identity'].get(k) == v for k, v in expected.items()) and
+         len(binding['selected_pins']) >= 3 and expected['elf_sha256'] in binding['selected_pins'].values() and
+         expected['config_sha256'] in binding['selected_pins'].values(), 'Current campaign selected production identity/pins differ')
     rows = plan['locks']
     need(len(rows) == 2 and {x['fd'] for x in rows} == {8, 9}, 'Both inherited installed lock descriptors required')
     result = []

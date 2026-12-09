@@ -98,8 +98,10 @@ failures only; they are not benchmark inputs or performance evidence.
 The campaign owner runs `run_ep_window.py run` under the installed lease. The
 wrapper requires inherited exclusive descriptors8/9, checks installed lock
 inodes, uses the lease's container name and validates exact cleanup ownership.
-Its plan names the current campaign base and selected production binding; the
-working directory, lease script hash and selected release pins must match.
+Its plan names the current campaign base and selected source/ELF/config identity;
+the working directory, lease script hash and selected release binding must match.
+Release paths and compose pins come from the campaign owner's fresh binding,
+whose complete hash is retained and checked throughout the matrix.
 The installed KFD sysfs process observer must be empty before each launch.
 After exact-owned cleanup, it waits at most45s for KFD to drain and refuses any
 next arm if holders remain. It never terminates a foreign process.
