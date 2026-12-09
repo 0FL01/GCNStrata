@@ -112,3 +112,19 @@ See [the source-bound staging receipt](receipts/hc-staging-component.json).
 The component gain does not yet justify an engine dispatch change. The next
 bounded-register candidates are built to address the observed compiler
 resource pressure; actual device timing remains their acceptance gate.
+
+## Register lifetime gate: wide-window candidate
+
+Source 3be80fb passed 254,201,856 full-word comparisons. At T8, token-pair
+variant 8 reduced the eight-HC chain from 910.399 to 802.080 microseconds
+(1.1350×), saving 13.540 microseconds per HC read. It also improved prefix
+T6 by 1.0888×. The previous four-chunk variant 6 remains faster at prefixes
+T5 and T7. Full-T variant 7 no longer spills but does not improve T8,
+showing that register count alone does not predict latency.
+See [the register-lifetime receipt](receipts/hc-register-component.json).
+
+The candidate map preserves stock T1–4, chooses variant 6 for T5/T7 and
+variant 8 for T6/T8. It still needs the other three GPUs, native dataflow and
+matched engine measurement. A linear extrapolation of the T8 component
+saving to 80 HC reads is about 1.08 milliseconds per window; it is not an
+observed verifier or decode gain. The original up stage remains unchanged.
