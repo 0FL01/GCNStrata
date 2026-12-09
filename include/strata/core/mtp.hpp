@@ -88,11 +88,12 @@ public:
     void set_window_R(const float* window_R) { window_R_ = window_R; }
 
     /// Prompt cells [cell0, cell0 + n): residual rows `R_rows` (device, hc*n_embd each) and `next_tokens` (host,
-    /// the token at position cell+1).  Runs in batches of up to max_t rows.  `sync` false: returns without waiting
+    /// the token at position cell+1). Runs in batches of up to max_t rows, or 8 with the Qwen4 prefill-only opt-in.
+    /// `sync` false: returns without waiting
     /// for the drafter's stream (the caller orders on it: `stream()`).
     bool prefill(const float* R_rows, const int32_t* next_tokens, int64_t n, int64_t cell0, std::string& err,
                  bool sync = true);
-    /// --pipeline-windows: capture the prefill graphs and size its input records for windows of up to max_t rows now,
+    /// --pipeline-windows: capture the prefill graphs and size its input records for the prefill group capacity now,
     /// so a later prefill(sync = false) of a window neither captures nor allocates (both wait for the device).
     bool prepare_prefill(std::string& err);
     /// A prompt read beside running batch windows (STRATA_PIPED_CONCURRENT): the prompt pass's graphs captured and its
@@ -210,6 +211,7 @@ private:
     const NativeHead* head_ = nullptr;
     const float* window_R_ = nullptr;
     int max_t_ = 0;
+    int prefill_group_ = 0;   ///< independent prompt-only capacity; max_t_ and draft/chain policy stay unchanged
     int device_ = -1;   ///< the device `load` ran on: the public calls switch to it (layer split)
     int max_drafts_ = 1 << 30;
     bool hnorm_stream_ = false;
@@ -263,7 +265,8 @@ private:
     QsaState st_;
     void* arena_ = nullptr;
 
-    // mapped staging: tokens, step records (2*max_t rows), positions per head (2*max_t rows), the selected row,
+    // mapped staging: tokens (max(max_t, prefill_group) rows), step/position records
+    // (max(2*chain_rows, prefill_group) rows), the selected row,
     // the drafts out
     int32_t *h_tok_ = nullptr, *m_tok_ = nullptr, *h_step_ = nullptr, *m_step_ = nullptr;
     int32_t *h_pos_ = nullptr, *m_pos_ = nullptr, *h_row_ = nullptr, *m_row_ = nullptr;

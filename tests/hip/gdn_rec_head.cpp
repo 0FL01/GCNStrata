@@ -1,8 +1,10 @@
 // tests/hip/gdn_rec_head.cpp - the prompt GDN recurrence's four-lanes-per-column kernel + norm (gdn_recurrence_variant 1)
 // against the column-split kernels + the norm kernel (variant 0, the default before it):
-// y, its FP16 bits and the final state must be BITWISE equal, over chunk lengths around the 8-token staging and a
-// long one, from a nonzero state.  Synthetic inputs in the model's ranges (unit q/k rows, log-decay gates < 0).
+// The FP16 output bits and final state must be BITWISE equal. FP32 y is dead scratch.
+// Cover staging/dispatch boundaries and actual long prompt chunks from a nonzero state,
+// using compiled geometry and model-range synthetic inputs (unit q/k, log-decay gates < 0).
 #include "strata/prefill/kernels.hpp"
+#include "strata/core/geometry.hpp"
 
 #include <cuda_runtime.h>
 
@@ -15,7 +17,8 @@
 #include <vector>
 
 namespace {
-constexpr int S = 128, HK = 16, HV = 48, C = 10240;
+constexpr auto& GEO = strata::core::kCompiledGeometry;
+constexpr int S = GEO.ssm_state_size, HK = GEO.ssm_k_heads, HV = GEO.ssm_v_heads, C = GEO.ssm_conv_channels;
 void ck(cudaError_t e, const char* w) {
     if (e != cudaSuccess) { std::fprintf(stderr, "%s: %s\n", w, cudaGetErrorString(e)); std::exit(2); }
 }
@@ -44,7 +47,12 @@ int main() {
     std::normal_distribution<float> nd(0.f, 1.f);
     std::uniform_real_distribution<float> ud(0.f, 1.f);
     int failures = 0;
-    const int64_t lens[] = {1, 7, 8, 9, 17, 100, 2048, 2051};
+    std::printf("geometry=%s S=%d HK=%d HV=%d C=%d PP=%s NOY=%s WIDE=%s\n",
+        strata::core::kGeometryName,S,HK,HV,C,
+        std::getenv("STRATA_GDN_PP")?std::getenv("STRATA_GDN_PP"):"0",
+        std::getenv("STRATA_GDN_NOY")?std::getenv("STRATA_GDN_NOY"):"0",
+        std::getenv("STRATA_GFX906_GDN_256X16")?std::getenv("STRATA_GFX906_GDN_256X16"):"1");
+    const int64_t lens[] = {1, 7, 8, 9, 17, 63, 64, 65, 164, 165, 166, 2048, 2051, 2560, 4096};
     for (const int64_t T : lens) {
         std::vector<float> h((size_t) T * C), gate((size_t) T * HV), beta((size_t) T * HV), z((size_t) T * HV * S),
             gamma(S), state((size_t) S * HV * S);
@@ -116,6 +124,7 @@ int main() {
                 cudaEventElapsedTime(&ms, a, b);
                 std::printf("  T %lld variant %d: %.3f ms per call (%.2f us per token)\n", (long long) T, variant, ms / 3,
                             ms / 3 * 1000 / (double) T);
+                cudaEventDestroy(a); cudaEventDestroy(b);
             }
             cudaFree(dst); cudaFree(dy); cudaFree(dy16);
         }

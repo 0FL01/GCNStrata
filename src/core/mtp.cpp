@@ -1,5 +1,6 @@
 // src/core/mtp.cpp - see include/strata/core/mtp.hpp.
 #include "strata/core/mtp.hpp"
+#include "strata/core/mtp_prefill_group.hpp"
 #include "strata/core/coupled_draft.hpp"
 #include "strata/core/spec_prob.hpp"
 #include "strata/core/on_device.hpp"
@@ -248,6 +249,40 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     if (max_t < 1 || max_t > strata::kernels::kVerifyMaxT) { err = "mtp: max_t out of range"; return false; }
     if (chain_min_outputs_<0 || chain_min_outputs_>=strata::kernels::kVerifyMaxT) { err="mtp: chain capacity out of range"; return false; }
     chain_rows_=std::max(max_t_,chain_min_outputs_+1);
+    prefill_group_ = max_t_;
+    const char* pf8 = std::getenv("STRATA_QWEN4_MTP_PREFILL8");
+    if (pf8 && std::strcmp(pf8, "0") != 0 && std::strcmp(pf8, "1") != 0) {
+        err = "mtp: STRATA_QWEN4_MTP_PREFILL8 must be 0 or 1";
+        return false;
+    }
+    if (pf8 && std::strcmp(pf8, "1") == 0) {
+#if defined(STRATA_HIP_GFX906)
+        static_assert(strata::kernels::kFusedGrMaxT >= 8 && strata::kernels::kVerifyMaxT >= 8);
+        cudaDeviceProp prop{};
+        if (!kQ4Lite || g.family != ModelFamily::Qwen4Exp || g.n_layers != 40 ||
+            g.n_embd != 2048 || g.hc != 4 || g.hc_lr != 256 || g.n_head != 16 ||
+            g.n_head_kv != 2 || g.head_dim != 256 || max_t_ != 4 ||
+            cudaGetDeviceProperties(&prop, device_) != cudaSuccess || prop.warpSize != 64 ||
+            !strata::kernels::gfx_arch_is(prop.gcnArchName, "gfx906") ||
+            !strata::kernels::native_mmvq_multi_exact()) {
+            err = "mtp: prefill8 requires Qwen4-35B gfx906, max_t=4 and exact MMVQ layout";
+            return false;
+        }
+        // The baseline BF16 HC read's multi-column contract is exact. Do not
+        // silently qualify separately ordered experimental HC variants with it.
+        for (const char* name : {"STRATA_GR_V3", "STRATA_GR_SPLIT"}) {
+            const char* value = std::getenv(name);
+            if (value && std::atoi(value) != 0) {
+                err = std::string("mtp: prefill8 is not qualified with ") + name;
+                return false;
+            }
+        }
+        prefill_group_ = 8;
+#else
+        err = "mtp: prefill8 requires the gfx906 build";
+        return false;
+#endif
+    }
     if (shared != nullptr) {
         if (shared->device_ != device_ || shared->g_ != &g || shared->dense_ == nullptr ||
             shared->experts_ == nullptr || shared->rt_dir_ != rt_dir) {
@@ -415,9 +450,11 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     window_ = (window > 0 && window < max_cells) ? window : 0;
     cap_ = (((window_ > 0 ? window_ : max_cells) + 63) / 64) * 64;
     attn_scratch_floats_ = (int64_t) strata::kernels::qsa_decode_attn_scratch_floats(cap_, s);
-    const uint64_t T = (uint64_t) max_t, N = (uint64_t) g.n_embd, HC = (uint64_t) g.hc, K = (uint64_t) ss.k;
+    const uint64_t T = (uint64_t) std::max(max_t_, prefill_group_);
+    const uint64_t N = (uint64_t) g.n_embd, HC = (uint64_t) g.hc, K = (uint64_t) ss.k;
     const uint64_t NH = (uint64_t) g.n_head, HD = (uint64_t) g.head_dim, NKV = (uint64_t) g.n_head_kv;
-    const uint64_t R2 = 2u * chain_rows_; // separate catch-up and ahead positions, last row reserved for selected input
+    // Decode keeps its original catch-up/ahead tape. Prefill only uses rows [0,T).
+    const uint64_t R2 = (uint64_t) std::max(2 * chain_rows_, prefill_group_);
     bool ok = mapped(T * 4 + 64, (void**) &h_tok_, (void**) &m_tok_) &&
               mapped(R2 * 4 * 4 + 64, (void**) &h_step_, (void**) &m_step_) &&
               mapped(R2 * NH * 4 + 64, (void**) &h_pos_, (void**) &m_pos_) &&
@@ -475,6 +512,11 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     real.base = (uint8_t*) arena_;
     carve(real);
     vram_ += count.used;
+    if (prefill_group_ != max_t_)
+        std::fprintf(stderr, "strata mtp: Qwen4 prefill group=%d max_t=%d chain_rows=%d buffer_rows=%llu "
+                             "step_rows=%llu device=%d buffer_bytes=%llu\n",
+                     prefill_group_, max_t_, chain_rows_, (unsigned long long) T,
+                     (unsigned long long) R2, device_, (unsigned long long) count.used);
     {
         std::vector<int32_t> id((size_t) (T * (uint64_t) cap_));
         for (uint64_t t = 0; t < T; ++t)
@@ -1333,6 +1375,7 @@ bool finish_capture(cudaStream_t cs, bool ok, cudaGraphExec_t& exec, const char*
 }  // namespace
 
 bool MtpDrafter::capture_prefill(int T, std::string& err) {
+    if (T < 1 || T > prefill_group_) { err = "mtp: prefill group out of range"; return false; }
     if (prefill_exec_[T]) return true;
     using namespace strata::kernels;
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { err = "mtp: begin capture"; return false; }
@@ -1344,6 +1387,7 @@ bool MtpDrafter::capture_prefill(int T, std::string& err) {
 }
 
 bool MtpDrafter::capture_prefill_dev(int T, std::string& err) {
+    if (T < 1 || T > prefill_group_) { err = "mtp: prefill group out of range"; return false; }
     if (prefill_dev_exec_[T]) return true;
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) { err = "mtp: begin capture"; return false; }
     const bool ok = record_forward(T, -1, cs_, err);   // K/V only, rows [0, T); tok_/step_/pos_ filled before launch
@@ -1431,22 +1475,23 @@ void MtpDrafter::kv_restore(int64_t upto) {
 bool MtpDrafter::prepare_prefill(std::string& err) {
     const OnDevice on_device(device_);
     const int64_t per_row = 1 + 4 + g_->n_head;
-    if (pf_cap_ < (int64_t) max_t_ * per_row) {
+    if (pf_cap_ < (int64_t) prefill_group_ * per_row) {
         if (pf_dev_) cudaFree(pf_dev_);
         pf_dev_ = nullptr;
         pf_cap_ = 0;
-        if (cudaMalloc((void**) &pf_dev_, (size_t) (max_t_ * per_row) * sizeof(int32_t)) != cudaSuccess) {
+        if (cudaMalloc((void**) &pf_dev_, (size_t) (prefill_group_ * per_row) * sizeof(int32_t)) != cudaSuccess) {
             err = "mtp prefill: the input records do not fit";
             return false;
         }
-        pf_cap_ = max_t_ * per_row;
+        pf_cap_ = prefill_group_ * per_row;
     }
     for (int T = 1; T <= max_t_; ++T)
         if (!capture_prefill_dev(T, err)) return false;   // (STRATA_MTP_PREFILL_SYNC's loop syncs anyway)
+    if (prefill_group_ != max_t_ && !capture_prefill_dev(prefill_group_, err)) return false;
     return true;
 }
 
-// STRATA_MTP_PREFILL_SYNC: the prompt pass's per-group loop (see MtpDrafter::prefill); HIP's default
+// STRATA_MTP_PREFILL_SYNC: opt back into the prompt pass's per-group sync loop.
 static bool prefill_per_group_sync() {
     static const bool v = [] {
         if (const char* e = std::getenv("STRATA_MTP_PREFILL_SYNC")) return std::atoi(e) != 0;
@@ -1460,6 +1505,7 @@ bool MtpDrafter::reserve_prefill(int64_t n, std::string& err) {
     if (prefill_per_group_sync()) {
         for (int T = 1; T <= max_t_; ++T)
             if (!capture_prefill(T, err)) return false;
+        if (prefill_group_ != max_t_ && !capture_prefill(prefill_group_, err)) return false;
         return true;
     }
     if (!prepare_prefill(err)) return false;
@@ -1493,7 +1539,7 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
     // graph on the one stream, with a single sync at the end (a group of <= max_t rows used to be staged in mapped
     // memory and synced before the next: ~5,500 host round trips on a 32K prompt).  The same work in the same
     // order.  STRATA_MTP_PREFILL_SYNC=1 keeps the old loop, =0 forces E-4.
-    // HIP defaults to the old loop.  This pass runs whenever E-9 (Prefill::draft_kv) declines, which it does for the
+    // This pass runs whenever E-9 (Prefill::draft_kv) declines, which it does for the
     // drafter's ring (KV streaming, --kv-resident), and on gfx1201 / ROCm 7.2.4 the E-4 queue (a graph launch and four
     // device copies per group, ~2,000 groups per 8192-token chunk, no sync) sometimes never completes: the prompt hangs
     // in hipGraphLaunch or the final sync until the watchdog ends the engine.  R9700, full IQ3_XXS, --kv-resident
@@ -1532,9 +1578,10 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
         const int32_t* d_tk = pf_dev_;
         const int32_t* d_stp = d_tk + n;
         const int32_t* d_ps = d_stp + 4 * n;
-        for (int64_t c = 0; c < n; c += max_t_) {
-            const int T = (int) std::min<int64_t>(max_t_, n - c);
-            if (cell0 + c + T <= first_needed) continue;
+        for (int64_t c = 0; c < n;) {
+            const auto group = mtp_prefill_group(n - c, cell0 + c, first_needed, max_t_, prefill_group_);
+            const int T = group.rows;
+            if (group.skip) { c += T; continue; }
             if (!capture_prefill_dev(T, err)) return false;
             if (cudaMemcpyAsync(tok_, d_tk + c, (size_t) T * 4, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
                 cudaMemcpyAsync(step_, d_stp + c * 4, (size_t) T * 16, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
@@ -1545,6 +1592,7 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
                 err = std::string("mtp prefill: ") + cudaGetErrorString(cudaGetLastError());
                 return false;
             }
+            c += T;
         }
         if (!sync) {   // the caller orders on stream(); the records are staged (a pageable copy returns once taken)
             (void) cudaStreamQuery(cs_);
@@ -1558,9 +1606,10 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
         ms_prefill += ms_since(t0);
         return true;
     }
-    for (int64_t c = 0; c < n; c += max_t_) {
-        const int T = (int) std::min<int64_t>(max_t_, n - c);
-        if (cell0 + c + T <= first_needed) continue;
+    for (int64_t c = 0; c < n;) {
+        const auto group = mtp_prefill_group(n - c, cell0 + c, first_needed, max_t_, prefill_group_);
+        const int T = group.rows;
+        if (group.skip) { c += T; continue; }
         if (!capture_prefill(T, err)) return false;
         for (int t = 0; t < T; ++t) {
             const int64_t cell = cell0 + c + t;
@@ -1578,6 +1627,7 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
             err = std::string("mtp prefill: ") + cudaGetErrorString(cudaGetLastError());
             return false;
         }
+        c += T;
     }
     ms_prefill += ms_since(t0);
     return true;

@@ -171,6 +171,10 @@ unsigned blocks(int64_t n) { return (unsigned) ((n + 255) / 256); }
 #include "moe_mmq_gfx906_ud.cuh"
 #endif
 #include "moe_mmq_gfx906_q4.cuh"
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_MMQ_KQUANTS)
+#define STRATA_GFX906_QWEN4_TAB 1
+#include "moe_mmq_gfx906_qwen4.cuh"
+#endif
 #else
 bool run_tab(ggml_backend_cuda_context*, const mmq_args*, const void*, cudaStream_t) {
     std::fprintf(stderr, "prefill mmq: this build has no pointer-table MMQ (STRATA_MMQ_TAB)\n");
@@ -402,6 +406,7 @@ static int64_t prefill_j48_opt(const Product& p) {
 }
 
 void Context::run(const Product& p, void* stream) {
+    if (p.launch_receipt) *p.launch_receipt = LaunchReceipt{};
     if (p.n <= 0 || p.max_rows <= 0) return;
     const ggml_type t = (ggml_type) p.type;
     const int64_t qk = ggml_blck_size(t), bpr = p.w_cols / qk;
@@ -417,6 +422,21 @@ void Context::run(const Product& p, void* stream) {
             std::fprintf(stderr, "prefill mmq: a pointer table holds at most %d experts (got %d)\n", kGatherGroupMax, p.n);
             std::exit(1);
         }
+#if defined(STRATA_GFX906_QWEN4_TAB)
+        if (p.qwen4_resident) {
+            GGML_ASSERT(qwen4_resident_requested() && !p.last_tile && !p.y_scale &&
+                        p.ld_dst == p.w_rows && qwen4_tab_fits(t, p.w_rows, p.w_cols));
+            switch (t) {
+                case GGML_TYPE_Q4_K: run_qwen4_tab<GGML_TYPE_Q4_K>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
+                case GGML_TYPE_Q5_K: run_qwen4_tab<GGML_TYPE_Q5_K>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
+                case GGML_TYPE_Q6_K: run_qwen4_tab<GGML_TYPE_Q6_K>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
+                case GGML_TYPE_IQ4_XS: run_qwen4_tab<GGML_TYPE_IQ4_XS>(a, *p.tab, p.host_bounds, p.launch_receipt, s); break;
+                default: GGML_ABORT("unexpected gfx906 Qwen4 direct type");
+            }
+            ck(cudaGetLastError(), "mul_mat_q (Qwen4 resident table)");
+            return;
+        }
+#endif
 #if   defined(STRATA_GFX906_Q4_TAB)
 #if defined(STRATA_GFX906_UD_TAB)
         if (t == GGML_TYPE_IQ3_XXS) {
@@ -485,6 +505,91 @@ bool tab_built() {
 
 bool tab_fits(int t, int64_t w_rows) {
     return tab_built() && w_rows % 128 == 0 && tab_has_type(t) && fits(t, w_rows);
+}
+
+bool qwen4_resident_requested() {
+#if defined(STRATA_GFX906_QWEN4_TAB)
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_MMQ_QWEN4_RESIDENT");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    return on;
+#else
+    return false;
+#endif
+}
+
+bool qwen4_compact_requested() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_MMQ_QWEN4_COMPACT");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    return qwen4_resident_requested() && on;
+}
+
+bool qwen4_tab_fits(int type, int64_t rows, int64_t cols) {
+#if defined(STRATA_GFX906_QWEN4_TAB)
+    if (!qwen4_resident_requested() || !supported(type)) return false;
+    const int ti = type == GGML_TYPE_Q4_K ? 0 : type == GGML_TYPE_Q5_K ? 1 :
+                   type == GGML_TYPE_Q6_K ? 2 : type == GGML_TYPE_IQ4_XS ? 3 : -1;
+    const int si = rows == 1024 && cols == 2048 ? 0 : rows == 2048 && cols == 512 ? 1 : -1;
+    if (ti < 0 || si < 0) return false;
+    // The device inventory and quant mode are process-immutable. Avoid a full
+    // inventory/config scan for every product while keeping owner threads independent.
+    static thread_local int cache[4][2] = {};
+    if (!cache[ti][si]) cache[ti][si] =
+        qwen4_tab_config(type, rows, cols) && overread_bytes(type, cols) == 0 ? 1 : -1;
+    return cache[ti][si] > 0;
+#else
+    (void)type; (void)rows; (void)cols;
+    return false;
+#endif
+}
+
+bool qwen4_group_sort_requested() {
+#if defined(STRATA_GFX906_QWEN4_TAB)
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_MMQ_QWEN4_GROUP_SORT");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    return on;
+#else
+    return false;
+#endif
+}
+
+bool qwen4_group_sort_fits(int type, int64_t rows, int64_t cols) {
+#if defined(STRATA_GFX906_QWEN4_TAB)
+    if (!qwen4_group_sort_requested() || !supported(type) || !qwen4_tab_config(type, rows, cols)) return false;
+    // Narrow qualification of the measured Qwen4 GCN table. The generic
+    // whole_tiles() rule stays unchanged: it conservatively rejects varying I.
+    const int ti = type == GGML_TYPE_Q4_K ? 0 : type == GGML_TYPE_Q5_K ? 1 :
+                   type == GGML_TYPE_Q6_K ? 2 : type == GGML_TYPE_IQ4_XS ? 3 : -1;
+    if (ti < 0) return false;
+    const int widths[7] = {8,16,24,32,40,48,64};
+    const int expected_i[4][7] = {{64,128,64,128,128,128,128},
+        {64,64,64,64,128,64,128}, {64,64,64,64,64,64,64}, {64,128,64,128,64,64,128}};
+    const auto layout = ti == 2 ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K :
+                        ti == 3 ? GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0 : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1;
+    const auto& info = ggml_cuda_info();
+    for (int id = 0; id < info.device_count; ++id) {
+        const auto& d = info.devices[id];
+        for (int wi = 0; wi < 7; ++wi) {
+            const int j = widths[wi];
+            const auto c = ggml_cuda_mmq_get_config((ggml_type)type, j, false, d.cc);
+            const int nth = (ti == 1 && j == 64) || (ti == 3 && (j == 32 || j == 64)) ? 512 : 256;
+            const int occ = ti == 1 && j == 16 ? 3 : 2;
+            if (c.type != type || c.J != j || c.I != expected_i[ti][wi] ||
+                c.nthreads != nth || c.occupancy != occ || c.sram_layout != layout ||
+                c.K_vram != 256 || c.stream_k || c.fallback ||
+                mmq_get_nbytes_shared(c, d.cc) > d.smpbo) return false;
+        }
+    }
+    return true;
+#else
+    (void)type; (void)rows; (void)cols;
+    return false;
+#endif
 }
 
 size_t overread_bytes(int t, int64_t cols) {

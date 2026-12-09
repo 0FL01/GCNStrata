@@ -61,6 +61,14 @@ struct WeightTab {
     const void* p[kGatherGroupMax] = {};
 };
 
+/// Optional host receipt from the actual Qwen4 pointer-table launch. Counts
+/// describe submitted CTAs, not GPU active time. No device reads or events.
+struct LaunchReceipt {
+    int i = 0, j = 0, threads = 0;
+    bool compact = false;
+    uint64_t shared_bytes = 0, ctas = 0, rectangular_ctas = 0, useful_ctas = 0;
+};
+
 /// One launch over n experts whose weights lie `expert_bytes` apart from `w`: for expert e, the activation rows
 /// [bounds[e], bounds[e+1]) of `xq` (bounds on the device, n+1 entries) times its [w_rows, w_cols] matrix into
 /// dst rows of the same indices (`ld_dst` floats apart, via `ids`: dst row = ids[row], an identity table works).
@@ -81,6 +89,13 @@ struct Product {
     /// set: expert z's matrix starts at tab->p[z] (w and expert_bytes are not used for addressing),
     /// and only where `tab_fits` said so.
     const WeightTab* tab = nullptr;
+    /// Qwen4 resident-only pointer table: no slot guard or final-row shadow is
+    /// needed for the admitted 2048/512 dimensions. Default-off, same MMQ tile.
+    bool qwen4_resident = false;
+    /// Host mirror of bounds[0..n], used only for the opt-in compact Qwen4
+    /// launch grid. The same row ranges and J still feed the numerical tiles.
+    const int32_t* host_bounds = nullptr;
+    LaunchReceipt* launch_receipt = nullptr; ///< null outside the opt-in pipeline diagnostic
     // Host provenance: only the original local, full-routing FP32 expert prefill calls set this.
     bool local_full_routing_prefill = false;
     int tile_hint = 0;  ///< Optional tile-selection width. max_rows still bounds the grid for the largest expert.
@@ -146,6 +161,13 @@ bool tab_built();
 /// `tab_built`, `fits`, rows a multiple of 128 (no fallback tiles) and a pointer-table instance for the type (the
 /// nine CUDA native types; gfx906 Q4 and opt-in IQ3_XXS/IQ4_NL/Q5_0 non-stream-k wave64 tiles).
 bool tab_fits(int ggml_type, int64_t w_rows);
+/// Independent Qwen4 native cache admission. It never requests legacy guard
+/// bytes or changes cache capacity. Supported only on gfx906 for exact K tiles.
+bool qwen4_resident_requested();
+bool qwen4_compact_requested();
+bool qwen4_group_sort_requested();
+bool qwen4_group_sort_fits(int ggml_type, int64_t w_rows, int64_t w_cols);
+bool qwen4_tab_fits(int ggml_type, int64_t w_rows, int64_t w_cols);
 /// The bytes past a [rows, cols] matrix that its last row's final K tile reads (the largest over-read of any
 /// config on any visible GPU): 72 for IQ4_NL and 136 for Q8_0 at 640 columns, 0 for IQ3_S at 2560 (sm_86).  0 without MMQ.
 size_t overread_bytes(int ggml_type, int64_t cols);

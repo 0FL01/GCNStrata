@@ -7,6 +7,9 @@
 #if defined(STRATA_HC_BF16_N4_BUILT)
 #include "hc_bf16_n4.hpp"
 #endif
+#if defined(STRATA_QWEN4_HC_BUILT)
+#include "hc_qwen4.hpp"
+#endif
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/fused_gr.hpp"
@@ -17,6 +20,7 @@
 #define STRATA_ATOMIC_WAIT 1   // #1488: std::atomic::wait / notify_all are a GCC 11 library feature; GCC 10 spins instead
 #endif
 #include "mmq_resident_sort.hpp"
+#include "pp_trace.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/core/pinned_ring.hpp"
 #include "strata/core/progress.hpp"
@@ -56,6 +60,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -95,6 +100,11 @@ void down_row_scales(float*, const int32_t*, int, const float*, int64_t, void*) 
 void iota(int32_t*, int64_t, void*) {}
 bool tab_built() { return false; }
 bool tab_fits(int, int64_t) { return false; }
+bool qwen4_resident_requested() { return false; }
+bool qwen4_compact_requested() { return false; }
+bool qwen4_group_sort_requested() { return false; }
+bool qwen4_group_sort_fits(int, int64_t, int64_t) { return false; }
+bool qwen4_tab_fits(int, int64_t, int64_t) { return false; }
 size_t overread_bytes(int, int64_t) { return 0; }
 bool whole_tiles(int, int64_t, int) { return false; }
 int direct_mode() { return 0; }
@@ -115,6 +125,47 @@ constexpr int64_t N = GEO.n_embd, HC = GEO.hc, D = N * HC, LR = GEO.hc_lr,
                   K = GEO.n_expert_used, NE = GEO.n_expert;
 constexpr int64_t C = GEO.ssm_conv_channels, ZV = GEO.ssm_value_dim, HV = GEO.ssm_v_heads;
 constexpr int kFF = GEO.n_ff, kFF2 = 2 * kFF, kNHead = GEO.n_head, kQFull = 2 * kNHead * 256;
+// Diagnostic only. One exact BF16 input per layer-0 HC half/role, copied after
+// its producer on the same stream. Enabling this synchronizes and writes files;
+// never use capture runs as clean performance evidence.
+bool capture_q4_hc_input(const uint16_t* x, int half, bool up, int device,
+                        int64_t t, int64_t k, int64_t pos, bool plain_bf16,
+                        cudaStream_t stream, std::string& err) {
+    static const char* dir = std::getenv("STRATA_HC_CAPTURE_DIR");
+    if (!dir || !dir[0]) return true;
+    static const int64_t wanted_t = [] {
+        const char* v = std::getenv("STRATA_HC_CAPTURE_T");
+        return v ? std::strtoll(v, nullptr, 10) : int64_t(0);
+    }();
+    if (pos != 0 || (wanted_t && wanted_t != t)) return true;
+    if (!plain_bf16 || !x || t < 1 || t > 8192 || (k != D && k != LR)) {
+        err = "HC capture requires packed unextended BF16 Qwen4 HC inputs";
+        return false;
+    }
+    static std::mutex lock;
+    static bool done[2][2] = {};
+    std::lock_guard<std::mutex> guard(lock);
+    if (done[half][up]) return true;
+    std::vector<uint16_t> host(size_t(t) * k);
+    const size_t bytes = host.size() * sizeof(uint16_t);
+    if (cudaMemcpyAsync(host.data(), x, bytes, cudaMemcpyDeviceToHost, stream) != cudaSuccess ||
+        cudaStreamSynchronize(stream) != cudaSuccess) {
+        err = "HC capture input copy/synchronize failed";
+        return false;
+    }
+    const std::string path = std::string(dir) + "/hc_l0_" + (half ? "ffn_" : "attn_") +
+        (up ? "up" : "down_inject") + "_t" + std::to_string(t) + "_k" + std::to_string(k) + ".bf16";
+    std::FILE* file = std::fopen(path.c_str(), "wbx");
+    if (!file) { err = "HC capture create " + path + ": " + std::strerror(errno); return false; }
+    const bool written = std::fwrite(host.data(), 1, bytes, file) == bytes;
+    const int closed = std::fclose(file);
+    if (!written || closed != 0) { err = "HC capture write/close failed: " + path; return false; }
+    done[half][up] = true;
+    std::fprintf(stderr, "HC_CAPTURE device=%d layer=0 half=%s role=%s pos=0 T=%lld K=%lld bytes=%zu file=%s\n",
+                 device, half ? "ffn" : "attn", up ? "up" : "down_inject",
+                 (long long)t, (long long)k, bytes, path.c_str());
+    return true;
+}
 // plan v0.3 P6: staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) strata::kernels::cpu::expert_layout().max_blob; }
 constexpr int STAGE = 8;           // host->device expert staging ring (chunks below stream_all_min())
@@ -948,6 +999,7 @@ struct Prefill::Impl {
     int device = -1;
     float* hand[2] = {};
     // STRATA_HANDOFF_PIPE: per hand-off buffer, "the chunk's work is done" and one "landed" event per piece
+    uint64_t trace_request_id = 0; // STRATA_PREFILL_PIPE_TRACE: propagated along the ordinary stage chain
     int hand_pieces = 0;
     cudaEvent_t hand_done[2] = {};
     cudaEvent_t hand_ev[2][kHandPiecesMax] = {};
@@ -1118,6 +1170,8 @@ struct MmqPlan {
     // STRATA_MMQ_DIRECT=1: per layer, whether resident experts are read in their cache slots (pointer-table MMQ),
     // and the bytes the down product reads past its matrix there (zeroed in the slot's guard before each group)
     std::vector<char> direct;
+    std::vector<char> qwen4_resident;
+    std::vector<char> qwen4_sort;
     std::vector<uint32_t> d_over;
     // STRATA_MMQ_GROUP_SORT=1 (without STRATA_MMQ_RESIDENT_SORT_NE): per MMQ layer, whether both products' 16-expert
     // launches run whole tiles on every visible GPU (mmq::whole_tiles), so its full groups may be taken in row-count order
@@ -1148,7 +1202,25 @@ const MmqPlan& mmq_plan() {
         // both products, gate/up reads nothing past its matrix, the down over-read fits the slot guard, and the blob
         // is exactly [gate | up | down] in MMQ's matrix sizes (the bytes a gather would copy)
         p.direct.assign(p.layer.size(), 0);
+        p.qwen4_resident.assign(p.layer.size(), 0);
+        p.qwen4_sort.assign(p.layer.size(), 0);
         p.d_over.assign(p.layer.size(), 0);
+        if (on && lay.native && core::kQ4Lite && mmq::qwen4_resident_requested()) {
+            int64_t admitted = 0;
+            for (int64_t l = 0; l < layers; ++l) {
+                const auto& f = lay.fmt[(size_t) l];
+                const int gt = f.gu_type, dt = f.d_type;
+                const bool pair = (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
+                if (!p.layer[(size_t) l] || !pair || f.n_embd != N || f.n_ff != kFF || f.tail_off ||
+                    !mmq::qwen4_tab_fits(gt, kFF2, N) || !mmq::qwen4_tab_fits(dt, N, kFF) ||
+                    f.up_off != mmq::matrix_bytes(gt, kFF2, N) / 2 || f.down_off != 2 * f.up_off ||
+                    mmq::matrix_bytes(dt, N, kFF) != f.bytes - f.down_off) continue;
+                p.qwen4_resident[(size_t) l] = 1;
+                ++admitted;
+            }
+            std::fprintf(stderr, "strata: Qwen4 resident prompt MMQ (STRATA_MMQ_QWEN4_RESIDENT=1): %lld of %lld layers; no cache guards; compact=%d\n",
+                         (long long)admitted, (long long)layers, (int)mmq::qwen4_compact_requested());
+        }
         if (on && lay.native && mmq::direct_mode() == 1) {
             int64_t nd = 0;
             for (int64_t l = 0; l < layers; ++l) {
@@ -1169,6 +1241,20 @@ const MmqPlan& mmq_plan() {
             }
             std::fprintf(stderr, "strata: prompt MMQ reads resident experts in place (STRATA_MMQ_DIRECT=1): %lld of %lld "
                                  "layers\n", (long long) nd, (long long) layers);
+        }
+        if (on && lay.native && core::kQ4Lite && mmq::qwen4_group_sort_requested()) {
+            int64_t admitted = 0;
+            for (int64_t l = 0; l < layers; ++l) {
+                const auto& f = lay.fmt[(size_t) l];
+                const int gt = f.gu_type, dt = f.d_type;
+                const bool pair = (gt == 12 && dt == 13) || (gt == 23 && dt == 13) || (gt == 13 && dt == 14);
+                if (!p.layer[(size_t)l] || !pair || f.n_embd != N || f.n_ff != kFF || f.tail_off ||
+                    !mmq::qwen4_group_sort_fits(gt, kFF2, N) || !mmq::qwen4_group_sort_fits(dt, N, kFF)) continue;
+                p.qwen4_sort[(size_t)l] = 1;
+                ++admitted;
+            }
+            std::fprintf(stderr, "strata: Qwen4 full-group row sort (STRATA_MMQ_QWEN4_GROUP_SORT=1): %lld of %lld layers; rows 32..4096; partial group unchanged\n",
+                         (long long)admitted, (long long)layers);
         }
         // the verdict depends only on the layer's formats and the visible GPUs: taken once here, not per chunk
         p.group_sort.assign(p.layer.size(), 0);
@@ -2639,6 +2725,22 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     const bool forced_single = force_single_, forced_planned = force_planned_;
     Impl& m = *impl_;
     const core::OnDevice on_device(m.device);
+#if defined(STRATA_QWEN4_HC_BUILT)
+    const auto q4_hc_mode = core::kQ4Lite ? qwen4_hc::requested_mode() : qwen4_hc::Mode::off;
+    uint64_t q4_hc_counts[4] = {}; // separate down, separate injection, fused, declined
+    struct Q4HcReceipt {
+        bool report; int mode, device; int64_t lb, le, n, pos; const uint64_t* counts;
+        ~Q4HcReceipt() {
+            if (report && mode) std::fprintf(stderr,
+                "QWEN4_HC mode=%d device=%d stage_lb=%lld stage_le=%lld run_n=%lld pos0=%lld "
+                "down=%llu inject=%llu fused=%llu declined=%llu requested_device_bytes=0\n",
+                mode, device, (long long)lb, (long long)le, (long long)n, (long long)pos,
+                (unsigned long long)counts[0], (unsigned long long)counts[1],
+                (unsigned long long)counts[2], (unsigned long long)counts[3]);
+        }
+    } q4_hc_receipt{qwen4_hc::report_enabled(), int(q4_hc_mode), m.device,
+                    stage_lb_, stage_le_, n, pos0, q4_hc_counts};
+#endif
 #if defined(STRATA_HC_BF16_CLONE_BUILT)
     uint64_t hc_clone_counts[2] = {};
     struct CloneReceipt {
@@ -2776,6 +2878,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         }
         if (std::getenv("STRATA_TRACE")) { std::fprintf(stderr, "strata trace: prompt chunk %lld of %lld\n", (long long) c0, (long long) n); std::fflush(stderr); }
         const int64_t T = std::min(C, n - c0), p0 = pos0 + c0;
+        detail::PpTrace trace(m.trace_request_id,m.device,LB,LE,p0,T);
         core::progress_at("reading the prompt (batched): preparing the chunk from token", p0);   // #251
         ++stats_.chunks;
         pt.mark(kPfStart, cs);
@@ -3159,6 +3262,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             cudaSetDevice(pd);
         }
         host_setup_ms += ms_since(tsetup);
+        trace.span("setup",trace.begin);
         bool normed = false;   // F-2: the previous half's write already normed R for this half (grs, xn16)
         // #579 #613 (opt-in diagnosis, STRATA_PF_STEP_SYNC=1): the compute and copy streams are waited for after each
         // step named below, a step that took over 250 ms is logged, and a stall's report names the step it is in.
@@ -3282,7 +3386,29 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
+                if (core::kQ4Lite && l == 0 && !capture_q4_hc_input(m.xn16, half, false, m.device,
+                    T, D, p0, !m.f16_io && !xf16 && !m.xn16_lo && ldx == D, m.cs, err)) return false;
                 bool hdown = false;
+                int q4_hc_route = 0;
+#if defined(STRATA_QWEN4_HC_BUILT)
+                // Narrow main-prefill ownership and actual runtime weight/layout gate.
+                // Lo has its own carve; no arena loan or weight representation changes.
+                if (q4_hc_mode != qwen4_hc::Mode::off && core::kQ4Lite && g.n_layers == 40 &&
+                    !serial_stage_ && visit < 0 && !m.borrowed && !m.borrow_spill &&
+                    !m.pp && !m.help_pp && !helper_ && !cpu_share_on() && !split_help_env() &&
+                    !gr_unfused() && !hc_upmix() && m.gemm.stream() == m.cs &&
+                    !m.f16_io && !xf16 && !m.xn16_lo && !m.lo16_lo && ldx == D &&
+                    wd != &wd_q8 && wd->resident && wi->resident && !wd->q8_scale && !wi->q8_scale &&
+                    !wd->hc_q8 && !wi->hc_q8 && wd->kind == core::WeightKind::Bf16InF32 &&
+                    wi->kind == core::WeightKind::Bf16InF32 && wd->data && wi->data &&
+                    wd->ne0 == 8192 && wd->ne1 == 256 && wd->bytes >= 8192ull * 256 * 2 &&
+                    wi->ne0 == 8192 && wi->ne1 == 4 && wi->bytes >= 8192ull * 4 * 2) {
+                    q4_hc_route = qwen4_hc::down(m.xn16, (const uint16_t*)wd->data,
+                        (const uint16_t*)wi->data, m.lo, m.inj, T, m.device, m.cs);
+                    hdown = q4_hc_route != 0;
+                    ++q4_hc_counts[q4_hc_route == 2 ? 2 : q4_hc_route == 1 ? 0 : 3];
+                }
+#endif
                 if (wd->q8_scale == nullptr && ldx != D) {   // not with STRATA_HC_REQ8's int8 rows   // STRATA_HCD_EXACT: the exact-order down kernel when hipBLASLt would take 1176 / 1177
                     hdown = wd->kind == core::WeightKind::Bf16InF32 && wd->data && wd->ne0 == D && wd->ne1 == LR &&
                             m.gemm.bf16_hcd_exact(m.xn16, ldx, (const uint16_t*) wd->data, m.lo, T, LR, D);
@@ -3302,6 +3428,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (!hdown && !bf16_proj(m.gemm, wd, m.xn16, m.lo, T, sd, err, 0, m.xn16_lo, ldx != D ? ldx : 0, m.cs, xf16)) return false;
                 }
                 gr_silu(m.lo, m.lo16, T, m.cs, m.lo16_lo);
+                if (core::kQ4Lite && l == 0 && !capture_q4_hc_input(m.lo16, half, true, m.device,
+                    T, LR, p0, !m.f16_io && !m.lo16_lo, m.cs, err)) return false;
                 HcUpF16Rows gated16;
                 bool upmixed = false;
                 if (wu->q8_scale == nullptr && hc_upmix() && T >= std::max(pf_switch_min_t(), hc_upmix_min_t()) && !gr_unfused() && !m.lo16_lo && !m.mixed_bf_lo &&
@@ -3347,6 +3475,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         gated16 = m.gemm.hc_up_f16(m.lo16, (const uint16_t*) wu->data, m.gated, T, D, LR);
                     if (!upmixed && !gated16.data && !bf16_proj(m.gemm, wu, m.lo16, m.gated, T, su, err, 0, m.lo16_lo, 0, m.cs)) return false;
                 }
+                bool q4_injected = q4_hc_route == 2;
+#if defined(STRATA_QWEN4_HC_BUILT)
+                if (q4_hc_route == 1) {
+                    // gr_silu consumed FP32 lo on m.cs. Up reads separate lo16.
+                    // The injection kernel lends only 3*T*4 words of this dead carve.
+                    q4_injected = qwen4_hc::inject(m.xn16, (const uint16_t*)wi->data, m.inj,
+                        m.lo, size_t(T) * LR * sizeof(float), T, m.device, m.cs);
+                    if (q4_injected) ++q4_hc_counts[1];
+                }
+#endif
+                if (!q4_injected) {
 #if defined(STRATA_HC_BF16_N4_BUILT)
                 {
                     int n4=0;
@@ -3368,6 +3507,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #else
                 if (!bf16_proj(m.gemm, wi, m.xn16, m.inj, T, si, err, 0, m.xn16_lo, ldx != D ? ldx : 0, m.cs, xf16)) return false;
 #endif
+                }
                 if (upmixed) {
                 } else if (gated16.data) {
                     gr_mix_r_f16(m.R, m.grs, (const float*) wn->data, gated16, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h);
@@ -3825,7 +3965,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // work), not the host: the watchdog's report says so (only its text changes)
                         core::progress_at("reading the prompt (batched): waiting for the GPU (attention, router) at layer",
                                           l, p0);
+                        const int64_t trace_sync = detail::pp_trace_now();
                         cudaStreamSynchronize(m.cs);
+                        trace.span("router_sync",trace_sync,l);
+                        const int64_t trace_group = detail::pp_trace_now();
                         core::progress_at("reading the prompt (batched): layer", l, p0);
                         if (cpu_maybe) {   // the rows buffer, once, at its largest (an expert takes at most MAXT tokens' rows)
                             const size_t cap = (size_t) std::min<int64_t>(T * K, (int64_t) strata::kernels::cpu::MAXT * m.g->n_expert) * N;
@@ -3993,13 +4136,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // tile is one block's whole K (MmqPlan::group_sort); the partial group keeps its ID order and bits.
                         // STRATA_MMQ_RESIDENT_SORT_NE=1 takes precedence (it sorts the partial group too).
                         const bool sort_all = detail::mmq_resident_sort_requested();
-                        const bool sort_full = !sort_all && use_mmq && mmq_plan().group_sort[(size_t) l] &&
+                        const bool qwen4_sort = use_mmq && T >= 32 && T <= 4096 && mmq_plan().qwen4_sort[(size_t) l];
+                        const bool sort_full = !sort_all && use_mmq && (mmq_plan().group_sort[(size_t) l] || qwen4_sort) &&
                                                order.size() >= (size_t) MMQ_GROUP;
-                        if (detail::mmq_resident_sort_eligible((sort_all || sort_full) && on_peer.empty(), use_mmq, lay.native,
+                        const bool sort_applied = detail::mmq_resident_sort_eligible((sort_all || sort_full) && on_peer.empty(), use_mmq, lay.native,
                                 m.cache != nullptr, m.host_res ? m.host_res + (size_t) l * m.g->n_expert : nullptr,
-                                m.g->n_expert, stream_all, !stream_all || seq_start[(size_t) vi] == seq_start[(size_t) vi + 1]))
+                                m.g->n_expert, stream_all, !stream_all || seq_start[(size_t) vi] == seq_start[(size_t) vi + 1]);
+                        const size_t sort_span = sort_applied ? detail::mmq_resident_sort_span(order.size(), MMQ_GROUP, sort_full) : 0;
+                        if (sort_applied)
                             detail::mmq_resident_sort_rows(ids_h, T * K, (int32_t) K, m.cnt, m.off, order, slot_h, src_h,
-                                                           detail::mmq_resident_sort_span(order.size(), MMQ_GROUP, sort_full));
+                                                           sort_span);
                         if (grp_mapped) {
                             copy_i32(m.slot_dev, m.grp_dev + m.grp_tk, T * K, m.cs);
                             copy_i32(m.src_dev, m.grp_dev + 2 * m.grp_tk, T * K, m.cs);
@@ -4027,6 +4173,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 std::fclose(f);
                             }
                         }
+                        trace.routing(l,use_mmq,mmq_gt,mmq_dt,m.cnt,order,MMQ_GROUP,
+                                      sort_all ? 2 : sort_full ? 1 : 0,sort_applied,sort_span);
                         n_order = order.size();
                         // set_cpu_pool: the CPU's experts on a thread while this one streams and runs the GPU's; their
                         // unweighted rows land in Dm's row order, so the combine weights them as any other row
@@ -4112,6 +4260,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             std::count_if(order.begin(),order.end(),[&](int32_t e) {
                                 return m.host_res[(size_t)l*m.g->n_expert+e]<0;
                             })<=STAGE;
+                        trace.span("host_group",trace_group,l);
                         pt.mark(kPfGather, cs);
                         if (short_group) {
                             static bool said = false;  // serial visits only
@@ -4521,8 +4670,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // STRATA_MMQ_DIRECT=1: a resident expert with guard room in its slot is not gathered - the
                         // group's pointer tables give MMQ each expert's own address (group position q), the others are
                         // gathered at compact positions c = 0..ns-1 of the group buffers, as before (same bytes)
-                        const bool direct = use_mmq && lay.native && m.cache && mmq_plan().direct[(size_t) l];
-                        const bool ring_layer = direct && prune && group_gather && !m.pp && ring_direct_enabled() &&
+                        const bool qwen4_resident = use_mmq && lay.native && m.cache && mmq_plan().qwen4_resident[(size_t) l];
+                        const bool direct = qwen4_resident || (use_mmq && lay.native && m.cache && mmq_plan().direct[(size_t) l]);
+                        const bool ring_layer = !qwen4_resident && direct && prune && group_gather && !m.pp && ring_direct_enabled() &&
                             lay.fmt[(size_t) l].bytes <= lay.max_blob;
                         int held[MMQ_GROUP], nheld = 0; // selected local ring slots, in H2D order
                         mmq::WeightTab tgu, td;
@@ -4573,15 +4723,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 if (direct) {
                                     const auto& f = lay.fmt[(size_t) l];
                                     stats_.mmq_direct_eligible += cslot >= 0;
-                                    uint8_t* gp = cslot >= 0 && ((uintptr_t) blob_dev | (uintptr_t) f.down_off) % 16 == 0
+                                    uint8_t* gp = !qwen4_resident && cslot >= 0 && ((uintptr_t) blob_dev | (uintptr_t) f.down_off) % 16 == 0
                                                       ? m.cache->slot_tail(cslot, f.bytes, mmq_plan().d_over[(size_t) l])
                                                       : nullptr;
-                                    if (gp || hold) { // a local cache or admitted ring payload; no guard in either slot
+                                    const bool q4_local = qwen4_resident && cslot >= 0 && ((uintptr_t)blob_dev | (uintptr_t)f.down_off) % 16 == 0;
+                                    if (gp || hold || q4_local) { // local native Qwen4 matrices have no K over-read
                                         tgu.p[q] = blob_dev;
                                         td.p[q] = blob_dev + f.down_off;
                                         shadow_mask |= 1u << q;
                                         ++gd.n;
-                                        const auto skipped = f.bytes - mmq_db / ((mmq_dt == 20 || mmq_dt == 6) ? 20 : 40); // UD128 / B3 64 shadow rows
+                                        const auto skipped = qwen4_resident ? f.bytes : f.bytes - mmq_db / ((mmq_dt == 20 || mmq_dt == 6) ? 20 : 40); // UD128 / B3 64 shadow rows
                                         if (hold) {
                                             held[nheld++] = slot;
                                             ++stats_.mmq_ring_direct;
@@ -4677,10 +4828,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     gu.tile_hint = T == 8192 ? 32 : nr <= 24 * ngx ? 16 : nr <= 52 * ngx ? 24 : nr <= 112 * ngx ? 32 : 48;
                                 gu.y_scale = mmq::fp4_activations(mmq_gt) ? m.Xscale : nullptr;
                                 if (table) gu.tab = &tgu;
+                                gu.qwen4_resident = table && qwen4_resident;
+                                if (gu.qwen4_resident) gu.host_bounds = m.bounds_host.data() + j0;
+                                if (gu.qwen4_resident && trace.begin) gu.launch_receipt = &trace.launch_receipt;
 #if defined(STRATA_GFX906_PREFILL_J48_BUILT) && STRATA_GFX906_PREFILL_J48_BUILT == 1 && defined(STRATA_HIP_GFX906)
                                 gu.local_full_routing_prefill = local_full_routing_prefill;
 #endif
                                 m.mmq_ctx->run(gu, m.cs);
+                                trace.mmq_launch(gu);
                                 if (lay.native && lay.fmt[(size_t) l].tail_off)   // gate/up scales applied as read
                                     mmq::swiglu_scaled(m.GU + r0 * kFF2, m.H + r0 * kFF, nr, kFF, m.bounds_dev + j0, ngx,
                                                        m.grp_tail, r0, m.cs);
@@ -4696,8 +4851,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 dn.tile_hint = gu.tile_hint;
                                 dn.y_scale = mmq::fp4_activations(mmq_dt) ? m.Hscale : nullptr;
                                 if (table) dn.tab = &td;
+                                dn.qwen4_resident = table && qwen4_resident;
+                                if (dn.qwen4_resident) dn.host_bounds = m.bounds_host.data() + n + 1 + g * (MMQ_GROUP + 1);
+                                if (dn.qwen4_resident && trace.begin) dn.launch_receipt = &trace.launch_receipt;
                                 mmq::WeightTab last;
-                                if (table) {
+                                if (table && !qwen4_resident) {
                                     // After the last gather, on this group's compute stream, and before down reads it.
                                     if (mmq_dt == 20 || mmq_dt == 6)
                                         mmq::ud_down_shadows(td, shadow_mask, ngx, ns, m.grp_d, mmq_db, last, m.cs);
@@ -4709,6 +4867,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 dn.local_full_routing_prefill = local_full_routing_prefill;
 #endif
                                 m.mmq_ctx->run(dn, m.cs);
+                                trace.mmq_launch(dn);
                                 if (nheld) {
                                     const int rel = held[nheld - 1];
                                     // The down product is the last reader. Install the release dependency for
@@ -5032,6 +5191,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             // The current hand-off slot was used two chunks ago.
             float* h = m.hand[hand_buf_];
             const int hp = m.hand_pieces;
+            const int64_t trace_handoff = detail::pp_trace_now();
             if (hp > 0) {
                 // STRATA_HANDOFF_PIPE: the pieces' downloads stay queued; the host waits for the chunk's work only (the
                 // state on_stage_chunk saves, the error check), the next stage's uploads wait on the pieces' events
@@ -5053,11 +5213,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 err = std::string("prefill: the layer split's hand-off: ") + cudaGetErrorString(cudaGetLastError());
                 return false;
             }
+            trace.ready();
+            trace.span("handoff_sync",trace_handoff);
             // Wait only for the DIRECT successor's previous chunk. That successor
             // may already have forwarded its older chunk to later GPUs.
+            const int64_t trace_callback = detail::pp_trace_now();
             if (on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
+            trace.span("callback",trace_callback);
+            const int64_t trace_wait = detail::pp_trace_now();
             if (next_run_.valid() && !next_run_.get()) { err = next_err_; return false; }
+            trace.span("successor_wait",trace_wait);
             next_err_.clear();
+            next_->impl_->trace_request_id = m.trace_request_id;
             next_->hand_in_ = h;
             next_->hand_ev_ = hp > 0 ? static_cast<const void*>(m.hand_ev[hand_buf_]) : nullptr;
             next_->hand_pieces_ = hp;
@@ -5120,10 +5287,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 return false;
             }
             const auto toc2 = Clock::now();
+            trace.ready();
+            trace.span("tail_sync",std::chrono::duration_cast<std::chrono::microseconds>(toc.time_since_epoch()).count());
+            const int64_t trace_callback = detail::pp_trace_now();
             if (on_stage_chunk && !on_stage_chunk(p0 + T, err)) return false;
             if (on_chunk && !on_chunk(m.R, T, p0, err)) return false;
             host_sync_ms += std::chrono::duration<double, std::milli>(toc2 - toc).count();
             host_chunk_ms += ms_since(toc2);
+            trace.span("callback",trace_callback);
         }
     }
     // Do not drain the successor here. This is the overlap: an intermediate
@@ -5187,8 +5358,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             std::snprintf(b, sizeof b, " %s %.0f (%.1f%%)", kPfNames[i], pt.ms[i], total > 0 ? 100.0 * pt.ms[i] / total : 0.0);
             line += b;
         }
-        std::fprintf(stderr, "strata prefill timing: %lld tokens, GPU timeline %.0f ms, wall %.0f ms, host staging %.0f ms:%s\n",
-                     (long long) n, total, ms_since(t_start), stats_.ms_experts_host, line.c_str());
+        std::fprintf(stderr, "strata prefill timing: %lld tokens, GPU timeline %.0f ms, wall %.0f ms, host staging %.0f ms, device %d layers %lld..%lld pos %lld:%s\n",
+                     (long long) n, total, ms_since(t_start), stats_.ms_experts_host,m.device,(long long)LB,(long long)LE,(long long)pos0,line.c_str());
         std::fprintf(stderr, "strata prefill timing: host: chunk setup (PLE rows, the expert stream plan) %.0f ms, "
                              "waiting for each chunk %.0f ms, after each chunk (the draft layer, progress) %.0f ms, "
                              "PLE %.0f ms\n", host_setup_ms, host_sync_ms, host_chunk_ms, stats_.ms_ple);
@@ -5328,10 +5499,13 @@ bool Prefill::run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& e
         std::string cleanup_err; return drain_pipeline(cleanup_err);
     }, impl_->hc_exact_chain};
 #endif
+    impl_->trace_request_id = detail::pp_trace_next_request();
+    detail::PpTrace request_trace(impl_->trace_request_id,impl_->device,stage_lb_,stage_le_,pos0,n,false);
     const bool body_ok = run_impl(tokens, n, pos0, err);
 
     std::string drain_err;
     const bool drain_ok = drain_pipeline(drain_err);
+    request_trace.span("request",request_trace.begin);
 
 #if defined(STRATA_HC_F16_EXACT_BUILT)
     hc_drain_on_error.dismiss();

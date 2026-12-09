@@ -27,6 +27,7 @@ and verify the actual service on the deployment host.
 | Goal | Status | Outcome / handoff |
 |---|---|---|
 | [Qwen4-35B-A3B gfx906 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md) | active — preflight only | Artifact and host PLE checks passed; GPU runtime and production qualification remain open. |
+| [Qwen4 prefill frontier](2026-12-08-qwen4-prefill-frontier-gfx906.md) | active — hardware R&D | Clean baseline, native MMQ/HC and PP4 critical-path investigation; 4000+ PP research direction. |
 
 ## Media pipelines (2026-09)
 

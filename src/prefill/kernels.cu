@@ -1780,13 +1780,11 @@ void gdn_gates(const float* ab, const float* dt, const float* ssm_a, float* gate
     gdn_gates_kernel<<<blocks_for(T * HV), 256, 0, (cudaStream_t) stream>>>(ab, dt, ssm_a, gate, beta, T);
     check("gdn_gates");
 }
-void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream) {
-    static const bool serial = std::getenv("STRATA_GDN_CONV_SERIAL") != nullptr;   // the old walk (A/B)
-    if (serial || T <= CONV_TILE) {
+void gdn_conv_variant(int variant, float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream) {
+    if (variant == 2 || T <= CONV_TILE) {
         gdn_conv_kernel<<<C / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, conv_w, h, T);
     } else {
-        static const bool fused = [] { const char* v = std::getenv("STRATA_GDN_CONVL2"); return v && std::atoi(v) != 0; }();
-        if (fused) {
+        if (variant == 1) {
             gdn_conv_l2_kernel<<<dim3(C / 128, (unsigned) ((T + CONV_TILE - 1) / CONV_TILE)), 128, 0,
                                  (cudaStream_t) stream>>>(history, qkv, conv_w, h, T, eps);
             gdn_conv_hist_kernel<<<C / 128, 128, 0, (cudaStream_t) stream>>>(history, qkv, T);
@@ -1799,6 +1797,15 @@ void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, i
     }
     gdn_l2_kernel<<<dim3(2 * HK, (unsigned) T), S, 0, (cudaStream_t) stream>>>(h, eps);
     check("gdn_conv");
+}
+void gdn_conv(float* history, const float* qkv, const float* conv_w, float* h, int64_t T, float eps, void* stream) {
+    static const bool serial = std::getenv("STRATA_GDN_CONV_SERIAL") != nullptr;
+    int variant = serial ? 2 : 0;
+    if (!serial && T > CONV_TILE) {
+        static const bool fused = [] { const char* v = std::getenv("STRATA_GDN_CONVL2"); return v && std::atoi(v) != 0; }();
+        if (fused) variant = 1;
+    }
+    gdn_conv_variant(variant,history,qkv,conv_w,h,T,eps,stream);
 }
 static bool gdn_quad2c_wide_ok() {
     static const bool enabled = [] { const char* e = std::getenv("STRATA_GFX906_GDN_256X16"); return !e || e[0] == '1'; }();
