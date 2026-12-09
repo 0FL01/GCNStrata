@@ -2628,7 +2628,7 @@ bool Verifier::hs_failed(std::string& err) const {
 bool Verifier::ep_helper_eligible() const {
     return g_ && g_->n_layers == 40 && g_->n_embd == 2048 && g_->n_ff == 512 && g_->n_expert == 256 &&
            ss_ && ss_->k == 8 && ar_on() && !batch_rec_ && !split_ && !loop_steps_ && !remote_opt_ &&
-           !always_publish_ && !ext_stream_ && !adapt_gate_;
+           !always_publish_ && !ext_stream_ && !adapt_gate_ && !hflag_in_h_ && !hflag_out_h_;
 }
 
 bool Verifier::dense_peers_eligible() const {
