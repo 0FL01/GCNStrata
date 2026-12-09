@@ -445,6 +445,7 @@ void Verifier::signal_gpu_waits() {
     released_.store(true);
     ep_helper_.signal();
     dense_peers_.signal();
+    if (auto* world = ep_window_cancel_.load(std::memory_order_acquire)) world->signal();
     // the words the spin kernels read (wait_flag_ge, wait_flag_ge_or) are mapped host memory, so a store here
     // reaches them with no API call; UINT32_MAX is past every ring.  (E-6's skip words are device memory, but
     // wait_flag_ge_or also returns on its flag.)  A host function raising flag B later only raises.
@@ -483,6 +484,8 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
     }
     if (!ep_helper_.drain(std::max(0, timeout_ms - (int)ms_since(t0))) ||
         !dense_peers_.drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
+    if (auto* world = ep_window_cancel_.load(std::memory_order_acquire))
+        if (!world->drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
     trace_ev("RELEASE-DRAINED", -1, -1, (int64_t) ms_since(t0));   // aux: ms the GPU took to finish once released
     return true;
 }
@@ -567,9 +570,12 @@ Verifier::~Verifier() {
     }
     ep_helper_.signal();
     dense_peers_.signal();
+    ep_window_cancel_.store(nullptr, std::memory_order_release);
+    if (ep_window_) ep_window_->signal();
     if (cs_) cudaStreamSynchronize(cs_);
     (void)ep_helper_.drain(5000);
     (void)dense_peers_.drain(5000);
+    if (ep_window_) (void)ep_window_->drain(5000);
     if (sh_cs_) cudaStreamSynchronize(sh_cs_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
@@ -1023,6 +1029,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const int G = (split_ && T >= 2 && !batch_rec_) ? 2 : 1;   // a batch window is one group
+    const bool ep4 = ep_window_ && ep_window_->active(T);
+    if (ep4 && (!ep_window_eligible() || G != 1)) {
+        err = "verify: Qwen4 EP window requires one immutable resident PP4 sequence";
+        return false;
+    }
     if (ep_helper_.enabled() && (!ep_helper_eligible() || G != 1)) {
         err = "verify: Qwen4 EP helper requires one ordinary resident window";
         return false;
@@ -2020,9 +2031,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                       rr_stats_ != nullptr ? rr_stats_ + (n <= 8 ? 4 : 0) : nullptr, cs);
             } catch (const std::exception& e) { err = "verify route-resident: " + std::string(e.what()); return false; }
         }
-        if (ep_helper_.enabled()) {
-            // Each rank plans only its own expert parity after the Q8_1 image
-            // is ready. Both return unweighted contributions in original slots.
+        if (ep4 || ep_helper_.enabled()) {
+            // Each rank plans only its expert stripe after the Q8_1 image is
+            // ready. All ranks return unweighted contributions in original slots.
         } else if (ar_on()) {
             resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
                           hits_.cache_base, slot_off_d_, (long long) hits_.blob,
@@ -2113,6 +2124,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
+        if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
         if (!ep_helper_.publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
         stamp(l, 18, grp);
         return true;
@@ -2139,7 +2151,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const unsigned long long* p_ptr2 = p_ptr + capx;
         const int32_t* p_start2 = pl + ptr_off + 4 * capx;
         float* hit_out = hit_out_ + (size_t) tb * K * N;
-        float* parts_out = parts_ + (size_t) tb * K * N;
+        float* all_parts = ep4 ? ep_window_->parts(device_) : parts_;
+        float* parts_out = all_parts + (size_t) tb * K * N;
         const auto& lay = strata::kernels::cpu::expert_layout();
         // plan v0.3 P6: the VRAM groups now; the PCIe groups once the copy engine has landed them in staging.
         // `gy`: the native launch's groups side by side (0: cap, one block row per possible group).
@@ -2158,7 +2171,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
-            if (ep_helper_.enabled()) {
+            if (ep4) {
+                if (!ep_window_->owner((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36,
+                                      ids_ + tb * K, hit_scratch_, cs, err) ||
+                    !ep_window_->join((int)l, cs, err)) return false;
+            } else if (ep_helper_.enabled()) {
                 if (!ep_helper_.owner((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36,
                                       ids_ + tb * K, hit_scratch_, cs, err) ||
                     !ep_helper_.join((int)l, cs, err)) return false;
@@ -2226,7 +2243,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // 143-amdk: the add of the GPU's hit rows is done by the combine that follows (one launch fewer)
             hits_in_combine = fuse_hits_on() && !prof_on_ && !remote_opt_ && !sg_gated_[grp] && dec_batch && n > 1 &&
                               native_moe_combine_enabled() && n <= 8 &&
-                              native_moe_combine_hits_supported(parts_ + (size_t) tb * K * N, shared_ + tb * N, bo_ + tb * N, N, K, n);
+                              native_moe_combine_hits_supported(all_parts + (size_t) tb * K * N, shared_ + tb * N, bo_ + tb * N, N, K, n);
             if (!hits_in_combine) moe_hit_add(parts_out, hit_out, p_dst, p_counts + 1, cap, N, cs);
         }
         // Same condition as `sh_fork` above, which is per group and out of scope here: wait only when the fork
@@ -2241,19 +2258,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         } else
         if (hits_in_combine) {
             try {
-                native_moe_combine_multi_hits_added(parts_ + (size_t) tb * K * N, hit_out, p_dst, p_counts + 1, w_ + tb * K,
+                native_moe_combine_multi_hits_added(all_parts + (size_t) tb * K * N, hit_out, p_dst, p_counts + 1, w_ + tb * K,
                                                     shared_ + tb * N, bo_ + tb * N, N, K, n, cs);
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
         } else
         if (dec_batch && n > 1 && native_moe_combine_enabled()) {   // one launch for the window's rows
             try {
-                native_moe_combine_multi(parts_ + (size_t) tb * K * N, w_ + tb * K, shared_ + tb * N, bo_ + tb * N, N, K, n, cs);
+                native_moe_combine_multi(all_parts + (size_t) tb * K * N, w_ + tb * K, shared_ + tb * N, bo_ + tb * N, N, K, n, cs);
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
         } else
         for (int t = tb; t < te; ++t) {
             MoEBuffers mb = ss.moe;
             mb.weights = w_ + t * K; mb.shared = shared_ + t * N;
-            if (!moe_combine_parts(g, l, K, mb, parts_ + (size_t) t * K * N, bo_ + t * N, cs, err)) return false;
+            if (!moe_combine_parts(g, l, K, mb, all_parts + (size_t) t * K * N, bo_ + t * N, cs, err)) return false;
         }
         if (remote_opt_) remote_opt_->combine(bo_ + tb * N, y_dummy_ + tb * N, tb, n,
                               device_plan_ ? skip_ + grp : nullptr, ring, cs);
@@ -2644,9 +2661,45 @@ bool Verifier::dense_peers_eligible() const {
     return ep_helper_eligible() && !df_branch_ && g_side_mixer() == 0 && !Qwen4EpHelper::requested();
 }
 
+bool Verifier::ep_window_eligible() const {
+    return ep_helper_eligible() && !df_branch_ && g_side_mixer() == 0 &&
+           !Qwen4EpHelper::requested() && !Qwen4DensePeers::requested();
+}
+
+bool Verifier::prepare_qwen4_ep_window(std::string& err) {
+    if (!Qwen4EpWindow::requested()) return true;
+    if (ep_window_) return ep_window_->enabled();
+    if (lb_ != 0) { err = "verify: EP window startup must begin at the first PP4 owner"; return false; }
+    std::array<Qwen4EpWindow::Stage, 4> info{};
+    std::array<Verifier*, 4> owners{};
+    Verifier* stage = this;
+    for (int d = 0; d < 4; ++d) {
+        if (!stage) { err = "verify: EP window requires four linked owners"; return false; }
+        const OnDevice on(stage->device_);
+        stage->refresh_ar();
+        owners[d] = stage;
+        info[d] = {stage->device_, (int)stage->lb_, (int)stage->le_, stage->max_t_,
+                   &stage->hits_, stage->ep_window_eligible()};
+        stage = stage->next_;
+    }
+    if (stage) { err = "verify: EP window has more than four owners"; return false; }
+    auto world = std::make_shared<Qwen4EpWindow>();
+    if (!world->setup(info, err)) return false;
+    for (auto* owner : owners) {
+        owner->ep_window_ = world;
+        owner->ep_window_cancel_.store(world.get(), std::memory_order_release);
+    }
+    return true;
+}
+
 bool Verifier::capture(int T, std::string& err) {
+    if (Qwen4EpWindow::requested() && !ep_window_) {
+        err = "verify: EP window must be prepared during serve startup";
+        return false;
+    }
     cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
     if (exec_t != nullptr) return true;
+    if (ep_window_ && !ep_window_->capture(T, err)) return false;
     if (!ep_helper_.setup(device_, (int)lb_, (int)le_, max_t_, hits_, ep_helper_eligible(), err) ||
         !ep_helper_.capture(T, err)) return false;
     if (ep_helper_.enabled()) parts_ = ep_helper_.parts();
@@ -2676,6 +2729,10 @@ bool Verifier::capture(int T, std::string& err) {
     }
     if (ce != cudaSuccess) {
         err = std::string("verify: end capture: ") + cudaGetErrorString(ce);
+        return false;
+    }
+    if (ep_window_ && !ep_window_->validate_owner_graph(device_, T, graph, err)) {
+        if (graph) cudaGraphDestroy(graph);
         return false;
     }
 #if defined(STRATA_USE_HIP)   // 143-amdk: the same listing on HIP (kernel names by hipKernelNameRefByPtr); STRATA_VERIFY_NODES=2 also lists the first nodes in graph order
@@ -3056,6 +3113,18 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                    std::string& err) {
     using namespace strata::kernels;
     const OnDevice on_device(device_);
+    // Only owner0 owns this guard. It outlives recursive PP4 run() calls;
+    // intermediate stages must not drain peers waiting for later layers.
+    struct EpWindowRound {
+        Qwen4EpWindow* world = nullptr;
+        bool complete = false;
+        ~EpWindowRound() { if (world && !complete) { world->signal(); (void)world->drain(5000); } }
+        bool finish(std::string& error) {
+            if (world && !world->finish(error)) return false;
+            complete = true;
+            return true;
+        }
+    } ep_round;
     if (primary_commit_live_) { err = "verify: primary commit must drain before the next run"; return false; }
     last_batch_ = false;
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
@@ -3069,18 +3138,33 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     prelaunched_ = 0;
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
-    if (!pre && lb_ == 0 && (Qwen4DensePeers::requested() || Qwen4EpHelper::requested())) {
+    if (!pre && lb_ == 0 && (Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
+                             (Qwen4EpWindow::requested() && T >= 2))) {
         // A peer setup allocates on every participant. Prepare the complete
         // PP chain before any graph can spin on a cross-device phase: the
         // usual one-stage lookahead may otherwise allocate on an active peer.
+        bool captured = false;
         for (Verifier* stage = this; stage != nullptr; stage = stage->next_) {
             const OnDevice on_stage(stage->device_);
             stage->refresh_ar();
+            if (ep_window_ && ep_window_->active(T) && !stage->ep_window_eligible()) {
+                err = "verify: EP window owner eligibility changed";
+                return false;
+            }
+            captured = captured || (stage->ar_off_ ? stage->exec_nr_[T] : stage->exec_[T]) == nullptr ||
+                       stage->commit_exec_ == nullptr;
             if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;
         }
+        // Include the last owner and commit graphs, which are instantiated
+        // after the peer captures. No capacity queries on warmed windows.
+        if (captured && ep_window_ && !ep_window_->check_capacity(err)) return false;
     }
     if (!capture(T, err) || !capture_commit(err)) return false;
     const bool chain = chain_overlap();
+    if (ep_window_ && ep_window_->active(T) && (pre || chain || !ep_window_eligible())) {
+        err = "verify: EP window excludes prelaunch and split overlap";
+        return false;
+    }
     const auto stage_dflash_taps = [&]() {
         // Both split schedules publish this stage's rows. Enqueue behind its graph,
         // before descending into the next stage; commit tags only the kept rows
@@ -3134,6 +3218,15 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // 0.1.43: with the all-resident graph the host serves no layer, so nothing can hold a layer back: every copy first
         if (adapt_gate_ != nullptr && adapt_gate_->active.load(std::memory_order_acquire) && ar_on() &&
             !adapt_gate_wait((int32_t) g.n_layers, err)) return false;
+        if (ep_window_ && ep_window_->active(T)) {
+            if (lb_ == 0) {
+                ep_round.world = ep_window_.get();
+                if (!ep_window_->launch(T, err)) return false;
+            } else if (!ep_window_->running(T)) {
+                err = "verify: EP owner entered without a matching root window";
+                return false;
+            }
+        }
         if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
             !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
         const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
@@ -3347,7 +3440,8 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (!stage_dflash_taps()) return false;
     if (le_ < g.n_layers) {   // a layer split's earlier stage: the hand-off is written (synced above)
         ++windows;
-        return next_ == nullptr || next_->run(T, tokens, pos0, pool, next_user_, out, err);
+        const bool ok = next_ == nullptr || next_->run(T, tokens, pos0, pool, next_user_, out, err);
+        return ok && ep_round.finish(err);
     }
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
     if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
@@ -3714,7 +3808,7 @@ bool Verifier::wait_commit(std::string& err) {
 
 bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& err) {
     const OnDevice on_device(device_);
-    if (Qwen4EpHelper::requested()) { err = "verify: Qwen4 EP helper does not support batch slots"; return false; }
+    if (Qwen4EpHelper::requested() || Qwen4EpWindow::requested()) { err = "verify: Qwen4 EP does not support batch slots"; return false; }
     if (g_ == nullptr || ss_ == nullptr) { err = "verify: init_slots before init"; return false; }
     if (slots.empty()) {
         err = "verify: init_slots needs at least one session";
@@ -4523,7 +4617,7 @@ bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_
 
 bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
     const OnDevice on_device(device_);
-    if (Qwen4EpHelper::requested()) { err = "verify: Qwen4 EP helper requires pipeline-windows 0"; return false; }
+    if (Qwen4EpHelper::requested() || Qwen4EpWindow::requested()) { err = "verify: Qwen4 EP requires pipeline-windows 0"; return false; }
     if (fl_active_) { err = "verify: a window is already in flight on this verifier"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
