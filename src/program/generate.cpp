@@ -63,6 +63,7 @@
 #include "strata/core/native_head.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/mtp.hpp"
+#include "strata/program/mtp_prefill_schedule_device.hpp"
 #include "../core/dflash2_qwen.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
@@ -2292,6 +2293,19 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata: %s\n", runtime_config_error.c_str());
         return 2;
     }
+    using MtpScheduleMode = strata::program::mtp_schedule::Mode;
+    MtpScheduleMode mtp_schedule_mode = MtpScheduleMode::off;
+    if (!strata::program::mtp_schedule::parse(std::getenv("STRATA_QWEN4_MTP_PREFILL_PIPE"),
+                                             mtp_schedule_mode, runtime_config_error)) {
+        std::fprintf(stderr, "strata: %s\n", runtime_config_error.c_str());
+        return 2;
+    }
+#if !defined(STRATA_HIP_GFX906)
+    if (mtp_schedule_mode != MtpScheduleMode::off) {
+        std::fprintf(stderr, "MTP prefill pipe requires the gfx906 build\n");
+        return 2;
+    }
+#endif
     const char* fixed26_env = std::getenv("STRATA_SPLIT26_FIXED_RESIDENCY");
     const bool fixed26 = fixed26_env != nullptr && std::strcmp(fixed26_env, "1") == 0;
     if (fixed26_env && std::strcmp(fixed26_env, "0") != 0 && !fixed26) {
@@ -3074,6 +3088,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (o.kv == "q4") o.kv = "q4_0";
+    if (mtp_schedule_mode != MtpScheduleMode::off && (!o.serve || loop_lab_on)) {
+        std::fprintf(stderr, "MTP prefill pipe requires ordinary native serve\n");
+        return 2;
+    }
     if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4") {
         std::fprintf(stderr, "strata generate: --kv must be fp16, int8, q4_0 or k8v4\n");
         return 2;
@@ -10843,34 +10861,7 @@ int main(int argc, char** argv) {
         // runs there, on the Prefill that ran the chunk, instead of the drafter's own per-8-row pass.  The drafts' K/V
         // come from Q8_1 x Q8_0 MMQ rather than mmvq: drafts may differ, the target's tokens never.
         static const bool split_mtp_batch = strata::program::draft_kv::split_env_on(std::getenv("STRATA_SPLIT_MTP_BATCH"));
-        sp.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
-            std::vector<int32_t> nxt((size_t) T);
-            for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) cur[(size_t) (p0 + t + 1)];
-            // E-9: batched through the prompt path when it can (a layer split: only with STRATA_SPLIT_MTP_BATCH=1)
-            bool batched = false;
-            const strata::program::draft_kv::Plan dkv = strata::program::draft_kv::plan(
-                use_mtp, multi_gpu, split_mtp_batch && !mtp_first, strata::core::native_embed() != nullptr);
-            if (dkv.try_batched || dkv.why != nullptr) {
-                strata::prefill::Prefill& dsp = multi_gpu ? stages.back()->sp : sp;   // the drafter's stage
-                const char* why = dkv.why;
-                if (dkv.try_batched) batched = dsp.draft_kv(mtp, R_rows, nxt.data(), T, p0, e, &why);
-                if (multi_gpu) {   // once per process: what this env did
-                    static bool said = false;
-                    if (!said && (batched || (e.empty() && why != nullptr))) {
-                        said = true;
-                        if (batched)
-                            std::fprintf(stderr, "strata serve: draft layer prompt K/V batched on CUDA%d (E-9 on the layer "
-                                                 "split, K/V mode %d)\n", stages.back()->dev, mtp.kv_state().kv_mode);
-                        else
-                            std::fprintf(stderr, "strata serve: STRATA_SPLIT_MTP_BATCH=1 declined, the drafter's own pass "
-                                                 "runs: %s\n", why);
-                    }
-                }
-            }
-            if (!e.empty() || (use_mtp && !batched && !mtp.prefill(R_rows, nxt.data(), T, p0, e))) return false;
-            if (use_mtp && std::getenv("STRATA_SNAPSHOT_VERIFY") != nullptr)
-                std::fprintf(stderr, "strata serve: DRAFT_PREFILL path=%s mode=%d cells=%lld\n",
-                             batched ? "batched" : "token", mtp.kv_state().kv_mode, (long long) T);
+        auto publish_prefill_chunk = [&](int64_t T, int64_t p0, std::string& e) -> bool {
             // progress for the server window: PP <position reached> <prompt tokens> <ms> <fresh tokens/s>
             const int64_t done = p0 + T;
             pp_reached = done;
@@ -10907,6 +10898,62 @@ int main(int argc, char** argv) {
                 if (tail_checkpoint) pp_tail_saved = true;
             }
             return true;
+        };
+
+        strata::program::mtp_schedule::DeviceBackend mtp_schedule_device(mtp);
+        strata::program::mtp_schedule::Pipeline mtp_schedule(mtp_schedule_device, mtp_schedule_mode);
+        auto publish_scheduled_chunk = [&](int64_t T, int64_t p0, std::string& e) -> bool {
+            if (std::getenv("STRATA_SNAPSHOT_VERIFY") != nullptr)
+                std::fprintf(stderr, "strata serve: DRAFT_PREFILL path=token mode=%d cells=%lld\n",
+                             mtp.kv_state().kv_mode, (long long) T);
+            return publish_prefill_chunk(T, p0, e);
+        };
+        if (mtp_schedule.enabled()) {
+            sp.on_run_begin = [&](uint64_t request, int64_t p0, int64_t rows, std::string& e) {
+                mtp_schedule_device.begin();
+                return mtp_schedule.begin(p0, rows, e, request);
+            };
+            sp.on_run_drained = [&](std::string& e) {
+                const strata::program::mtp_schedule::DeviceBackend::Owner on_mtp(mtp.device());
+                const bool ok = mtp_schedule.finish(publish_scheduled_chunk, e);
+                mtp_schedule_device.report(mtp_schedule_mode, mtp_schedule.counters(), ok,
+                                           mtp_schedule.pending(), mtp_schedule.active());
+                return ok;
+            };
+        }
+        sp.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
+            std::vector<int32_t> nxt((size_t) T);
+            for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) cur[(size_t) (p0 + t + 1)];
+            if (mtp_schedule.enabled()) {
+                const bool checkpoint = o.prompt_cache_every > 0 && p0 + T >= pp_next_check;
+                return mtp_schedule.submit(R_rows, nxt.data(), T, p0, checkpoint, publish_scheduled_chunk, e);
+            }
+            // E-9: batched through the prompt path when it can (a layer split: only with STRATA_SPLIT_MTP_BATCH=1)
+            bool batched = false;
+            const strata::program::draft_kv::Plan dkv = strata::program::draft_kv::plan(
+                use_mtp, multi_gpu, split_mtp_batch && !mtp_first, strata::core::native_embed() != nullptr);
+            if (dkv.try_batched || dkv.why != nullptr) {
+                strata::prefill::Prefill& dsp = multi_gpu ? stages.back()->sp : sp;   // the drafter's stage
+                const char* why = dkv.why;
+                if (dkv.try_batched) batched = dsp.draft_kv(mtp, R_rows, nxt.data(), T, p0, e, &why);
+                if (multi_gpu) {   // once per process: what this env did
+                    static bool said = false;
+                    if (!said && (batched || (e.empty() && why != nullptr))) {
+                        said = true;
+                        if (batched)
+                            std::fprintf(stderr, "strata serve: draft layer prompt K/V batched on CUDA%d (E-9 on the layer "
+                                                 "split, K/V mode %d)\n", stages.back()->dev, mtp.kv_state().kv_mode);
+                        else
+                            std::fprintf(stderr, "strata serve: STRATA_SPLIT_MTP_BATCH=1 declined, the drafter's own pass "
+                                                 "runs: %s\n", why);
+                    }
+                }
+            }
+            if (!e.empty() || (use_mtp && !batched && !mtp.prefill(R_rows, nxt.data(), T, p0, e))) return false;
+            if (use_mtp && std::getenv("STRATA_SNAPSHOT_VERIFY") != nullptr)
+                std::fprintf(stderr, "strata serve: DRAFT_PREFILL path=%s mode=%d cells=%lld\n",
+                             batched ? "batched" : "token", mtp.kv_state().kv_mode, (long long) T);
+            return publish_prefill_chunk(T, p0, e);
         };
         if (multi_gpu) {   // the batched prompt is reported by its last stage (the drafter's rows are there)
             stages.back()->sp.on_chunk = std::move(sp.on_chunk);
@@ -11973,6 +12020,63 @@ int main(int argc, char** argv) {
         if (!mtp.release_head_borrow_reservation(err)) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
+        }
+        // Research-only completion scheduling. Allocate from remaining slack after
+        // every mandatory cache/prefill/verify decision. A refusal cannot lower
+        // expert residency, context capacity or silently select the original path.
+        if (mtp_schedule.enabled()) {
+            using strata::program::mtp_schedule::inactive;
+            bool scope = strata::core::kQ4Lite && native_pack &&
+                g.family == strata::ModelFamily::Qwen4Exp && g.n_layers == 40 &&
+                g.n_embd == 2048 && g.n_expert == 256 && g.n_ff == 512 &&
+                g.hc == 4 && g.hc_lr == 256 && g.n_head == 16 && g.n_head_kv == 2 && g.head_dim == 256 &&
+                primary_device == 0 && multi_gpu && !split_auto && !split_same &&
+                split_at == std::vector<int64_t>({10,20,30}) && stages.size() == 3 && n_stages == 4 &&
+                o.pipeline_windows == 0 && !pipe && o.batch == 0 && !o.batch_mtp &&
+                o.spec == 4 && use_mtp && !mtp_first && mtp.device() == 3 &&
+                mtp.max_t() == 4 && mtp.prefill_group() == 8 && o.mtp_window == 32768 &&
+                o.kv == "int8" && o.kv_resident == 0 && o.max_context == 350000 &&
+                o.no_prefill_borrow && !o.prefill_auto && o.prefill_chunk == 4096 &&
+                !o.prefill_head_alias && !o.no_capture && !o.no_token_graph &&
+                !o.resident_cpu_experts && !peer.valid() && !remote_opt && !fs_swap &&
+                o.adapt_every == 0 && !o.adapt_async && all_experts_resident && split_small == 0;
+            for (int r = 0; r < 3; ++r) scope = scope && o.expert_cache_remote[(size_t) r] <= 0;
+            for (const PfPart& part : pf_parts)
+                scope = scope && part.first < 0 && part.lent.empty() && part.lent_chunk == 0;
+            // These alternate paths add their own waits, capture side effects or
+            // sources. They are separate experiments, not observer-compatible here.
+            for (const char* name : {"STRATA_MTP_PREFILL_SYNC", "STRATA_SPLIT_MTP_BATCH",
+                    "STRATA_MTP_PREFILL_PROFILE", "STRATA_MTP_HIDDEN_CAPTURE", "STRATA_TEST_PAGEABLE",
+                    "STRATA_PREFILL_HELP", "STRATA_PREFILL_HELPER_SOURCE", "STRATA_PREFILL_CPU_SHARE"})
+                scope = scope && inactive(std::getenv(name));
+            if (!scope) {
+                std::fprintf(stderr, "MTP prefill pipe: unsupported startup policy; requires ordinary full-resident "
+                                     "Qwen4 PP4 10/20/30, PW0/spec4/group8, owned4096 and 350000 INT8 KV\n");
+                return 1;
+            }
+            const strata::core::ExpertCache* caches[4] = {&xcache, &stages[0]->cache,
+                                                          &stages[1]->cache, &stages[2]->cache};
+            for (int owner = 0; owner < 4; ++owner) {
+                scope = scope && caches[owner]->slots() == 2560 && caches[owner]->resident() == 2560;
+                if (owner) scope = scope && stages[(size_t) owner - 1]->dev == owner &&
+                    stages[(size_t) owner - 1]->lb == owner * 10 && stages[(size_t) owner - 1]->le == (owner + 1) * 10;
+            }
+            scope = scope && strata::program::mtp_schedule::resident_map(host_res.data(),host_res.size(),
+                [&](int owner,int layer,int expert) {return caches[owner]->slot_of(layer,expert);});
+            const float* source = nullptr;
+            int64_t capacity = 0;
+            int owner = -1;
+            scope = scope && stages.back()->sp.snapshot_source(source,capacity,owner);
+            if (!scope) {
+                std::fprintf(stderr, "MTP prefill pipe: actual residency, owner map or residual ownership mismatch\n");
+                return 1;
+            }
+            const char* pipe_trace = std::getenv("STRATA_PREFILL_PIPE_TRACE");
+            if (!mtp_schedule_device.prepare(source,capacity,owner,mtp_schedule_mode,
+                                              pipe_trace && std::strcmp(pipe_trace,"1")==0,err)) {
+                std::fprintf(stderr, "strata serve: %s\n",err.c_str());
+                return 1;
+            }
         }
         // Separately gated diagnostic: touched recoverable bytes, not startup-free headroom.
         struct RecoverableReserve512 {

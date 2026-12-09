@@ -55,6 +55,7 @@
 #include "q4_dense_capture.hpp"
 #include "q4_qsa_capture.hpp"
 #include "q4_qsa_wide.hpp"
+#include "strata/program/mtp_prefill_schedule.hpp"
 #include "strata/prefill/gemm.hpp"
 #include "strata/prefill/moe_mmq.hpp"
 #include "strata/prefill/moe_mmq_bucket.hpp"
@@ -1840,6 +1841,19 @@ bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::
 }
 
 int64_t Prefill::chunk() const { return impl_->T; }
+
+bool Prefill::snapshot_source(const float*& rows,int64_t& capacity,int& device) const {
+    rows=nullptr;capacity=0;device=-1;
+    const Impl& m=*impl_;
+    if(!core::kQ4Lite || !m.g || m.g->n_layers!=40 || m.g->n_embd!=2048 || m.g->hc!=4 ||
+       m.device!=3 || stage_lb_!=30 || stage_le_!=40 || next_ || serial_stage_ || m.loop_plan ||
+       m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || !m.region || !m.R ||
+       m.T!=4096 || m.T_max!=4096 || !m.cs || m.f16_io || cpu_share_on() || split_help_env() ||
+       std::find(m.owned.begin(),m.owned.end(),m.R)==m.owned.end() ||
+       (reinterpret_cast<uintptr_t>(m.R)&255)) return false;
+    rows=m.R;capacity=m.T_max;device=m.device;
+    return true;
+}
 
 bool Prefill::attach_loop(const core::LoopPlan& plan, int owner, const core::LoopDeviceWeights* w, std::string& err,
                           int credits) {
@@ -5650,6 +5664,25 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 }
 
 bool Prefill::drain_pipeline(std::string& err) {
+    if(on_run_drained) {
+        return program::mtp_schedule::join_chain(this,
+            [](Prefill* p){return p->next_;},
+            [](Prefill* p,std::string& e) {
+                if(p->next_run_.valid() && !p->next_run_.get()) {if(e.empty()) e=p->next_err_;return false;}
+                return true;
+            },
+            [](Prefill* p,std::string&) {
+                Impl& m=*p->impl_;const core::OnDevice on(m.device);
+                for(cudaStream_t stream : {m.cs,m.copy,m.kv_copy}) if(stream) {
+                    const cudaError_t rc=cudaStreamSynchronize(stream);
+                    if(rc!=cudaSuccess) {
+                        std::fprintf(stderr,"MTP prefill pipe: owner%d stream drain failed: %s\n",m.device,cudaGetErrorString(rc));
+                        std::fflush(stderr);std::_Exit(1);
+                    }
+                }
+                return true;
+            },err);
+    }
 #if defined(STRATA_HC_BF16_N4_BUILT)
     bool t1_short_chain = false;
     for (Prefill* p=this; p; p=p->next_) t1_short_chain = t1_short_chain || p->impl_->hc_n4_t1_short;
@@ -5754,10 +5787,23 @@ bool Prefill::run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& e
 #endif
     impl_->trace_request_id = detail::pp_trace_next_request();
     detail::PpTrace request_trace(impl_->trace_request_id,impl_->device,stage_lb_,stage_le_,pos0,n,false);
-    const bool body_ok = run_impl(tokens, n, pos0, err);
-
+    bool body_ok=false,drain_ok=false;
     std::string drain_err;
-    const bool drain_ok = drain_pipeline(drain_err);
+    if(bool(on_run_begin)!=bool(on_run_drained)) {err="prefill: incomplete completion-hook pair";return false;}
+    if(on_run_drained) {
+        const bool complete_ok=program::mtp_schedule::complete_run(
+            [&] {body_ok=on_run_begin(impl_->trace_request_id,pos0,n,err) && run_impl(tokens,n,pos0,err);return body_ok;},
+            [&] {
+                drain_ok=drain_pipeline(drain_err);
+                if(!drain_ok && err.empty()) err=drain_err;
+                return drain_ok;
+            },
+            [&](std::string& e){return on_run_drained(e);},err);
+        body_ok=body_ok && complete_ok;
+    } else {
+        body_ok=run_impl(tokens,n,pos0,err);
+        drain_ok=drain_pipeline(drain_err);
+    }
     request_trace.span("request",request_trace.begin);
 
 #if defined(STRATA_HC_F16_EXACT_BUILT)

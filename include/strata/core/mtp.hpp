@@ -74,6 +74,7 @@ public:
     /// After all startup free-memory decisions, before READY. No-op on the unchanged copied path.
     bool release_head_borrow_reservation(std::string& err);
     int max_t() const { return max_t_; }
+    int prefill_group() const { return prefill_group_; }
     uint64_t vram_bytes() const { return vram_; }
     /// The draft layer's K/V state (read-only: --serve's STRATA_STATE_HASH check hashes it)
     const QsaState& kv_state() const { return st_; }
@@ -100,7 +101,9 @@ public:
     /// A prompt read beside running batch windows (STRATA_PIPED_CONCURRENT): the prompt pass's graphs captured and its
     /// input records sized for chunks of up to n rows now, with nothing in flight.  On the read's thread a capture or
     /// a free waits for the device, whose windows wait for the main thread's doorbell service (#31).
-    bool reserve_prefill(int64_t n, std::string& err);
+    // require_pinned makes allocation refusal fatal to admission instead of
+    // allowing the existing request-time pinned-upload growth fallback.
+    bool reserve_prefill(int64_t n, std::string& err, bool require_pinned = false);
     cudaStream_t stream() const { return cs_; }
 
     /// One round: catch-up over T cells from `p` (rows = the window's final residuals, `tokens` = the window's

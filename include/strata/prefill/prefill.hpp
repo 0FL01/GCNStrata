@@ -217,6 +217,16 @@ public:
     /// K/V from them.  The prefill stream is synchronized before the call.
     std::function<bool(const float* R_rows, int64_t T, int64_t pos0, std::string& err)> on_chunk;
 
+    /// Paired opt-in hooks on the public/root run only. Begin precedes every
+    /// launched stage. Drained runs after ALL stage futures and streams, on
+    /// success, STOP, failure or exception, before state/reuse can escape run.
+    /// Ordinary callers leave both empty and retain the existing path.
+    std::function<bool(uint64_t trace_request,int64_t pos0,int64_t rows,std::string& err)> on_run_begin;
+    std::function<bool(std::string& err)> on_run_drained;
+    /// Stable final-owner FP32 source for an owned snapshot. No borrowed,
+    /// relayout, loop, helper or peer arena is admitted.
+    bool snapshot_source(const float*& rows,int64_t& capacity,int& device) const;
+
     /// Layer split: called by every stage when it has read a chunk, with the position reached, while its own state
     /// is still at that chunk's end (its stream synchronized; the last stage calls it just before `on_chunk`).  An
     /// earlier stage is a chunk or more ahead of the last one by the time `on_chunk` runs, so this is where a
