@@ -120,7 +120,9 @@ int main(int argc,char** argv){
                     }
                     if(std::memcmp(before.data()+size_t(T)*ldy*4,observed.data()+size_t(T)*ldy*4,size_t(8-T)*ldy*4))fail("inactive tail changed");
                     ++cases;words+=uint64_t(T)*m;
-                    if(T==1||T==2||T==4||T==8){
+                    // Adaptive verification also chooses T3/5/6/7. Their costs
+                    // matter when a faster even width changes the depth policy.
+                    {
                         Graph baseline(stream.s,nodes,[&]{K::native_mmvq(8,w.data,q.data,truth.as<float>(),k,m,T,stream.s);});
                         Graph candidate(stream.s,nodes,[&]{if(!K::native_qwen4_q8_rows_variant(w.data,q.data,actual.as<float>(),k,m,ldy,T,R,lds,stream.s))fail("graph variant rejected");});
                         baseline.run();candidate.run();ck(cudaStreamSynchronize(stream.s),"warm graphs");
