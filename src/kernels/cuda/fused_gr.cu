@@ -5,6 +5,7 @@
 #include "strata/kernels/bf16_bits.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/gfx_arch.hpp"
+#include "strata/kernels/qwen4_hc_policy.hpp"
 #include "s26_tsum.cuh"
 
 #include <cuda_fp16.h>
@@ -1167,6 +1168,9 @@ int down_tg(int ct) {
 // gfx906 (kHcOneDown / kHcOne): false when the read cannot run as one kernel (no sync words, more than kHcOneMaxT tokens,
 // STRATA_HC_REQ8) - then launch_multi runs the staged read
 bool launch_one(const GrMulti& m, int variant, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0);
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+bool q4_hc_direct_down(const GrMulti& m, cudaStream_t st);
+#endif
 void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0) {
     if (variant >= kHcOneDown && launch_one(m, variant, st, stamp_buf, stamp_i0)) return;
     const int n_tok = m.T;
@@ -1212,6 +1216,12 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
         // kFusedGrMaxT - the same tile, block size, accumulation order and plain/split/staged path, so the same bits
         // (decided once per device: this runs per layer when decode is not captured)
         const bool max4 = ct <= 4 && gr_down_max4();
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (staged && fast && norm_fast_on() && q4_hc_direct_down(c, st)) {
+            // Only the down/inject projection changes. Original norm/up,
+            // stage stamps, scratch ownership and in-place epilogue remain.
+        } else
+#endif
         if (staged) {
             // #783 PR-g (stuchapin909): a launch of exactly ct <= 6 tokens is its own instantiation, the loop bounds
             // are compile-time (the same sums in the same order); STRATA_NO_MULTI_GR=1 keeps the generic kernels
@@ -2264,6 +2274,8 @@ static bool gr_fast() {
 int g_gr_fast = -1;
 #endif
 void fused_gr_set_fast(int on) { g_gr_fast = on; }
+
+#include "qwen4_hc_narrow.cuh"
 
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
                          int stamp_i0, unsigned* hc_sync) {
