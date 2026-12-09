@@ -9,19 +9,21 @@ struct Qwen4Q8Policy {
 
 // Full native Q8 matrices only. Selection is based on actual target weights,
 // captured activation bytes and warm graph ABBA measurements on gfx906.
-// T3/5/6/7 have arithmetic closure but no timing evidence; retain their path.
+// T1..T8 have arithmetic closure and timing evidence. Width-dependent
+// register/occupancy cliffs are retained explicitly rather than interpolated.
 // This policy does not select partial rows, change quantization or handle MMQ.
 constexpr Qwen4Q8Policy qwen4_q8_policy(int k, int m, int t) noexcept {
-    if (t != 1 && t != 2 && t != 4 && t != 8) return {};
+    if (t < 1 || t > 8) return {};
     if (k == 4096 && m == 2048) return {2, t <= 2};
     if (k == 512 && m == 2048) {
-        if (t == 2 || t == 4) return {2, false};
-        if (t == 8) return {1, true};
+        if (t >= 2 && t <= 5) return {2, false};
+        if (t >= 6) return {1, true};
     }
     if (k != 2048) return {};
     if (m == 248320) return {t == 1 ? 1 : 2, true};
     if (t == 1) return {}; // retain small/noisy T1 gains and regressions
-    if (m == 8192 || m == 4096) return {2, t != 2};
+    if (m == 8192) return {2, t != 2};
+    if (m == 4096) return {2, t >= 4};
     if (m == 512) return {1, true};
     return {};
 }
