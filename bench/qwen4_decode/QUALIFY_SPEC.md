@@ -44,7 +44,10 @@ zero acceptance, exactly seven offers per noninitial window, identical emitted
 IDs and committed target state. This uses the existing `STRATA_DFLASH2_REPLAY`
 diagnostic, explicitly bypasses drafter `ask`, and does not establish drafter
 arithmetic. Replay records are 52 bytes (`<3q7i`), one per noninitial window.
-The replay file is consumed once by a fresh process.
+The replay file is consumed once by a fresh process. This arm retains positive
+diagnostic prompt-cache capacity because the native state observer requires it.
+Its only request uses ckpt=0 and must report zero reused tokens; a fresh process
+establishes cold execution without suppressing all four owner fingerprints.
 
 STOP compares common output prefixes; state equality is claimed only at equal
 committed frontiers. Reset continuation must remain exact in every arm. Draft

@@ -60,6 +60,19 @@ class QualificationTest(unittest.TestCase):
             self.assertNotEqual(record[3], tokens[j + 1])
             self.assertTrue(all(0 <= x < 248320 for x in record[3:]))
 
+    def test_all_state_arms_admit_native_observer(self):
+        clean = ['--context', '350000', '--spec', '4', '--mtp', 'drafter', '--mtp-window', '32768', '--prompt-cache', '0']
+        for arm in ('reference', 'candidate', 'forced-reject'):
+            with self.subTest(arm=arm):
+                args = gate.state_args(clean, arm)
+                self.assertGreater(int(args[args.index('--prompt-cache') + 1]), 0)
+                self.assertEqual(args[args.index('--context') + 1], '350000')
+                if arm == 'reference':
+                    self.assertEqual(args[args.index('--spec') + 1], '2')
+                    self.assertNotIn('--mtp', args)
+                    self.assertNotIn('--mtp-window', args)
+        self.assertEqual(clean[-1], '0')
+
     def test_remove_args_rejects_duplicates_or_missing_values(self):
         self.assertEqual(gate.remove_args(['--mtp', 'x', '--spec', '4'], ['--mtp']), ['--spec', '4'])
         for args in (['--mtp'], ['--mtp', 'x', '--mtp', 'y']):
