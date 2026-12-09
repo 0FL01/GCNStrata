@@ -41,7 +41,10 @@ bool taps_dump_enabled() {
 
 void taps_dump_rows(const float* dev, int rows, int64_t ld, int n, int tap, int64_t pos0, void* stream) {
     if (!taps_dump_enabled() || rows <= 0) return;
-    std::vector<float> h((size_t) rows * (size_t) ld);
+    // A verifier tap starts inside an interleaved [rows][kTaps][n] allocation.
+    // Copy only through the last requested row, not another full row stride
+    // beyond its last tap (which reads past the allocation at maximum T).
+    std::vector<float> h((size_t) (rows - 1) * (size_t) ld + (size_t) n);
     cudaStream_t s = (cudaStream_t) stream;
     if (cudaStreamSynchronize(s) != cudaSuccess ||
         cudaMemcpy(h.data(), dev, h.size() * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
