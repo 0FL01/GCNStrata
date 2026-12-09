@@ -89,3 +89,31 @@ The driver records all reader/exporter hashes. CPU admission/export tests run
 with `python3 -m unittest discover -s bench/qwen4_decode -p 'test_candidate_driver.py' -v`.
 They do not start a GPU process. Output equality, committed owner state, STOP,
 hot cache behavior, live TTCR and exact HTTP replay remain separate gates.
+
+## DFlash2 block-input tap fixture
+
+Use `--mode taps --index N --screen-cap 128` with a Qwen4 candidate containing
+the block-input tap port and bounded strided dump fix. This mode accepts one
+cold request, at most8192 prompt tokens, cap16..128 and PW0. It can use the
+MTP, DFlash2 or no-drafter target path. Its measured times include synchronous
+feature dumps and are diagnostic only.
+
+The only writable bind is the fresh evidence `capture/` directory. The fixed
+file is `dflash2-taps.bin`, bounded at384MiB by export admission. Container
+ownership, exact image/ELF mount and the one fixed dump environment binding
+are verified before the writer transfers the file to the host uid/gid.
+The existing output records retain every emitted token ID.
+
+After the native request completes, `dflash2_tap_fixture.py` pairs the frozen
+prompt IDs with the exact emitted IDs. It validates width2048, five tap slots,
+finite values and complete per-position coverage. Missing owners or interior
+gaps fail; features are never filled with zeros. The final emitted anchor may
+have no target features yet, so only a short entirely uncaptured tail is
+trimmed. Identical repeated records are counted, differing repeats fail.
+
+The resulting `fixture/agentops.ids.bin`, `.taps.f32` and `.start` are consumed
+by `dflash2_qwen_bench` and `tools/dflash2_qwen_reference.py`. The fixture receipt
+binds the dump, IDs, features and prompt boundary with SHA256. Add
+`dflash2_tap_fixture.py` to a minimal runtime packet; conversion requires NumPy.
+Generate the CPU oracle in a separate serialized job after GPU capture, so its
+matrix and disk work cannot contaminate clean decode timing.

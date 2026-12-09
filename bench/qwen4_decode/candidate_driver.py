@@ -86,12 +86,15 @@ def resolve(cfg, expected_spec, expected_pw, expected_drafter, mode, overrides):
     q.need(mode != 'verify' or expected_pw == 0, 'Verifier profiler does not cover both PW2 parities')
     q.need(env.get('ROCR_VISIBLE_DEVICES', '0,1,2,3') == '0,1,2,3', 'Unexpected GPU visibility')
     env['ROCR_VISIBLE_DEVICES'] = '0,1,2,3'
-    env.update(p.MODE_ENV['timing' if mode == 'capture' else mode])
+    env.update(p.MODE_ENV['timing' if mode in ('capture', 'taps') else mode])
     env.update(controls(overrides, mode == 'capture'))
     if mode == 'capture':
         env['STRATA_Q4_VERIFY_CAPTURE_DIR'] = exporter.CAPTURE_ROOT
         wanted = int(env['STRATA_Q4_VERIFY_CAPTURE_T'])
         q.need(wanted <= expected_spec, 'Capture width exceeds verifier capacity')
+    if mode == 'taps':
+        q.need(expected_pw == 0, 'Tap diagnostic requires PW0')
+        env['STRATA_DFLASH2_TAPS_DUMP'] = exporter.CAPTURE_ROOT + '/' + exporter.TAPS_NAME
     return args, env
 
 
@@ -104,7 +107,7 @@ def validate_corpus(data, render_sha):
         q.need(sampling.get(key) == wanted, 'Unsupported or missing corpus sampling: ' + key)
 
 
-def export_capture(native, directory, binary, image):
+def export_capture(native, directory, binary, image, kind='moe'):
     inspected = subprocess.run(['docker', 'inspect', native.name], capture_output=True, text=True, timeout=15)
     q.need(inspected.returncode == 0, 'Cannot inspect owned capture container')
     values = json.loads(inspected.stdout)
@@ -126,15 +129,18 @@ def export_capture(native, directory, binary, image):
     elf = [x for x in binds if x.get('Destination') == '/qualified-strata']
     q.need(len(elf) == 1 and elf[0]['Source'] == binary and not elf[0].get('RW'), 'Capture ELF bind changed')
     q.need(not any(x.get('Destination', '').startswith(exporter.CAPTURE_ROOT + '/') for x in binds), 'Nested capture bind')
-    q.need([x for x in config.get('Env', []) if x.startswith('STRATA_Q4_VERIFY_CAPTURE_DIR=')] ==
-           ['STRATA_Q4_VERIFY_CAPTURE_DIR=' + exporter.CAPTURE_ROOT], 'Capture directory env changed')
+    variable = 'STRATA_DFLASH2_TAPS_DUMP' if kind == 'taps' else 'STRATA_Q4_VERIFY_CAPTURE_DIR'
+    value = exporter.CAPTURE_ROOT + '/' + exporter.TAPS_NAME if kind == 'taps' else exporter.CAPTURE_ROOT
+    q.need([x for x in config.get('Env', []) if x.startswith(variable + '=')] ==
+           [variable + '=' + value], 'Capture directory env changed')
     before = directory.stat()
     command = ['docker', 'exec', '--user', '0:0', c['Id'], 'python3', '-c',
-               (HERE / 'capture_export.py').read_text(), str(os.getuid()), str(os.getgid())]
+               (HERE / 'capture_export.py').read_text(), str(os.getuid()), str(os.getgid()), kind]
     result = subprocess.run(command, capture_output=True, text=True, timeout=45)
     q.need(result.returncode == 0, 'Owned capture export failed: ' + result.stderr[-2000:])
     receipt = json.loads(result.stdout)
     q.need(receipt.get('status') == 'OWNED_CAPTURE_EXPORTED' and
+           receipt.get('kind') == kind and
            (receipt.get('root_device'), receipt.get('root_inode')) == (before.st_dev, before.st_ino),
            'Capture export binding differs')
     return receipt
@@ -176,12 +182,15 @@ def run(a):
     validate_corpus(data, a.render_config_sha256)
     args, env = resolve(cfg, a.expected_spec, a.expected_pipeline_windows, a.expected_drafter, a.mode, a.env)
     rows = p.corpus_rows(data, a.screen_cap, a.index)
+    if a.mode == 'taps':
+        q.need(len(rows) == 1 and len(rows[0]['ids']) <= 8192 and 16 <= rows[0]['effective_cap'] <= 128,
+               'Tap diagnostic requires one request, <=8192 prompt tokens and cap16..128')
     mounts = [str(Path(x).absolute()) for x in a.mount]
     q.need(all(Path(x).is_dir() and ':' not in x for x in mounts) and ':' not in binary, 'Explicit safe model bind required')
     out = Path(a.out).absolute()
     q.need(':' not in str(out), 'Unsafe evidence bind path')
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    capture = out / 'capture' if a.mode == 'capture' else None
+    capture = out / 'capture' if a.mode in ('capture', 'taps') else None
     if capture:
         capture.mkdir(mode=0o700)
     owner = uuid.uuid4().hex
@@ -206,8 +215,10 @@ def run(a):
                 'tool_sha256': {x: q.sha(HERE / x) for x in ('candidate_driver.py', 'profile_native.py', 'capture_export.py')},
                 'qualification_reader_sha256': q.sha(p.QUALIFY), 'http_replay': False, 'ttcr_measured': False,
                 'state_hashes_compared': False, 'split_timing_covers_primary_parity_only': a.expected_pipeline_windows == 2}
-    if capture:
+    if a.mode == 'capture':
         identity['tool_sha256']['capture.py'] = q.sha(HERE / 'capture.py')
+    if a.mode == 'taps':
+        identity['tool_sha256']['dflash2_tap_fixture.py'] = q.sha(HERE / 'dflash2_tap_fixture.py')
     q.dump(out / 'identity.private.json', identity)
     summary, results, native, complete = {'status': 'RUNNING', 'identity': identity}, [], None, False
     pw_messages = []
@@ -251,8 +262,14 @@ def run(a):
                 print(json.dumps({'index': source['corpus_index'], 'mode': a.mode, 'generated': row['generated'],
                                   'tg_ms': row['tg_ms'], 'pp_ms': row['pp_ms'], 'captures': len(markers)}), flush=True)
         if capture:
-            q.dump(out / 'capture-export.private.json', export_capture(native, capture, binary, a.image))
-            q.dump(out / 'capture-index.private.json', index_capture(capture, results, env))
+            kind = 'taps' if a.mode == 'taps' else 'moe'
+            q.dump(out / 'capture-export.private.json', export_capture(native, capture, binary, a.image, kind))
+            if a.mode == 'capture':
+                q.dump(out / 'capture-index.private.json', index_capture(capture, results, env))
+            else:
+                fixture = module('candidate_dflash2_fixture', HERE / 'dflash2_tap_fixture.py')
+                q.dump(out / 'tap-fixture.private.json', fixture.convert(
+                    capture / exporter.TAPS_NAME, rows[0]['ids'], results[0]['tokens'], out / 'fixture'))
         complete = True
     except Exception as exc:
         summary.update(status='FAIL', error=str(exc))
@@ -281,7 +298,7 @@ def main():
     cli.add_argument('--expected-spec', required=True, type=int, choices=range(1, 9))
     cli.add_argument('--expected-pipeline-windows', required=True, type=int, choices=(0, 2))
     cli.add_argument('--expected-drafter', required=True, choices=('mtp', 'dflash2', 'none'))
-    cli.add_argument('--mode', choices=('clean', 'timing', 'verify', 'capture'), default='timing')
+    cli.add_argument('--mode', choices=('clean', 'timing', 'verify', 'capture', 'taps'), default='timing')
     cli.add_argument('--env', action='append', default=[])
     cli.add_argument('--mount', required=True, action='append')
     cli.add_argument('--image', default=q.IMAGE)
