@@ -133,7 +133,8 @@ def run(a):
     identity = {'plan': plan, 'plan_sha256': a.plan_sha256, 'mode': a.mode,
                 'driver_sha256': q.sha(__file__), 'reader_sha256': q.sha(p.QUALIFY),
                 'state_fields': q.COMMITTED, 'owner_fields': q.OWNER,
-                'http_replay': False, 'ttcr_measured': False, 'clean_performance_claim': a.mode != 'state'}
+                'http_replay': False, 'ttcr_measured': False, 'clean_performance_claim': a.mode != 'state',
+                'state_reference': {'verifier_capacity': 2, 'actual_window_width': 1, 'drafter': 'none'}}
     q.dump(out / 'identity.private.json', identity)
     summary = {'status': 'RUNNING', 'identity': identity, 'arms': []}
     q.dump(out / 'summary.private.json', summary)
@@ -148,7 +149,9 @@ def run(a):
                 args = q.set_args(args, q.CACHE_ARGS)
                 env.update(STATE_ENV)
                 if arm == 'reference':
-                    args = q.set_args(remove_args(args, ('--mtp', '--mtp-window')), {'--spec': 1})
+                    # Native --serve admits capacity >=2. Without either
+                    # drafter the generator nevertheless executes actual T1.
+                    args = q.set_args(remove_args(args, ('--mtp', '--mtp-window')), {'--spec': 2})
                     for key in MTP_ENV:
                         env.pop(key, None)
                 elif arm == 'forced-reject':
@@ -168,13 +171,15 @@ def run(a):
             try:
                 native = q.Native(cmd, name, owner, armout / 'native.private.log', a.arm_timeout)
                 native.ready(a.startup_timeout)
-                expected_spec = 1 if state and arm == 'reference' else profile['spec']
+                expected_spec = 2 if state and arm == 'reference' else profile['spec']
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
                 q.dump(armout / 'info.private.json', native.info)
                 def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
                     if case in reference:
                         q.need(q.ids_sha(ids) == reference[case]['input_sha256'], 'Derived input diverged: ' + case)
                     row = native.request(ids, cap, ckpt, None, case, state, a.request_timeout, stop)
+                    if state and arm == 'reference':
+                        q.need(row['accept'] == row['offered'] == 0, 'No-drafter actual-T1 reference offered speculative tokens')
                     if cold:
                         q.need(row['reused'] == 0, 'Expected cold request: ' + case)
                     rows[case] = row
