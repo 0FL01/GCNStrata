@@ -154,3 +154,16 @@ component gates. The [three-device receipt](receipts/hc-policy-three-gpu.json)
 pins source 8bae9b9, its ELF and the exact capture/measurement receipts.
 It establishes component portability across the four GPUs, while native
 integration and production qualification remain open.
+
+## Up-projection row parallelism experiment
+
+Component variant 10 combines the measured wide down map with a new up
+projection that assigns one row to each eight-lane group. The original up
+body handles two rows serially per group. Keeping 256 threads while reducing
+the output-column tile from 16 to 8 doubles the grid from 128 to 256 blocks,
+without duplicating weight rows or splitting tokens. Each row retains the
+four dot8 terms, `(p0+p2)+(p1+p3)`, XOR8 reduction, in-place write arithmetic,
+and the canonical sum of four HC streams. Only staging of the small low-rank
+activation is replicated across the additional blocks. The runtime flag
+continues to select the previously gated down-only policy; this new up is
+component-only. T1–4 still use the checked fused path in the probe.

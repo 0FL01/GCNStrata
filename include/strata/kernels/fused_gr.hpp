@@ -81,6 +81,7 @@ void fused_gr_set_fast(int on);
 /// variant3/4: four/two rows, original1024-float activation tile.
 /// variant5/6: four rows, direct activation loads, all tokens/token-pairs.
 /// variant7/8: same direct mappings, one-chunk register prefetch.
+/// variant10: measured down map plus one-row/group up, T5..8 component only.
 /// Original norm, per-row dot8/K/XOR32 order and up epilogue are retained.
 /// BF16 only, T1..8, no QFUSE; returns false without launch outside this scope.
 bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,

@@ -176,6 +176,62 @@ void q4_hc_down_direct(const GrMulti& m, cudaStream_t stream) {
 #undef Q4_HC_DIRECT_CASE
 }
 
+// The checked up body assigns two rows serially to each eight-lane group.
+// Here one group owns one row: all weight rows are still read once, while
+// twice as many CTAs expose independent work and shorten epilogue lifetimes.
+// Every row keeps its original four dot8 terms and xor8 reduction tree.
+__global__ void __launch_bounds__(256) q4_hc_up_rows_kernel(GrMulti m) {
+    constexpr int COLS = 8;
+    static_assert(LR == 256 && HC * COLS == 32);
+    __shared__ __align__(16) float lo[kFusedGrMaxT][LR];
+    __shared__ float g[kFusedGrMaxT][HC][COLS];
+    const int thread = int(threadIdx.x), lane = thread & 7, group = thread >> 3;
+    const int T = m.T, d0 = int(blockIdx.x) * COLS;
+    const int c = group / COLS, col = group % COLS, index = c * N + d0 + col;
+    const auto* weights = reinterpret_cast<const uint4*>(m.a[0].w_up + size_t(index) * LR);
+    uint4 w[4];
+#pragma unroll
+    for (int q = 0; q < 4; ++q) w[q] = __ldg(weights + lane + 8 * q);
+    float rv = 0.0f, wn = 0.0f, rs = 0.0f, bo = 0.0f, injection = 0.0f;
+    const bool apply = lane < T && m.a[lane < T ? lane : 0].apply;
+    if (lane < T) {
+        const auto& a = m.a[lane];
+        rv = a.R[index]; wn = a.w_norm[index]; rs = a.rs[c];
+        if (apply) { bo = a.bo_prev[d0 + col]; injection = a.inj_prev[c]; }
+    }
+    for (int i = thread; i < T * LR; i += 256) lo[i / LR][i % LR] = m.a[i / LR].lo[i % LR];
+    __syncthreads();
+    float mine = 0.0f;
+#pragma unroll
+    for (int token = 0; token < kFusedGrMaxT; ++token) {
+        if (token >= T) break;
+        const float* x = lo[token];
+        const float p0 = dot8(w[0], x + lane * 8);
+        const float p1 = dot8(w[1], x + (lane + 8) * 8);
+        const float p2 = dot8(w[2], x + (lane + 16) * 8);
+        const float p3 = dot8(w[3], x + (lane + 24) * 8);
+        const float sum = xor8((p0 + p2) + (p1 + p3));
+        if (lane == token) mine = sum;
+    }
+    if (lane < T) {
+        float x0 = rv;
+        if (apply) {
+            x0 = fmaf(bo, 2.0f * sigmoidf_(injection / float(HC)), x0);
+            m.a[lane].R_out[index] = x0;
+        }
+        const float x = x0 * wn * rs;
+        g[lane][c][col] = x * sigmoidf_(mine);
+    }
+    __syncthreads();
+    for (int i = thread; i < T * COLS; i += 256) {
+        const int token = i / COLS, col = i % COLS;
+        float sum = 0.0f;
+#pragma unroll
+        for (int c = 0; c < HC; ++c) sum += g[token][c][col];
+        m.a[token].mixed[d0 + col] = sum / float(HC);
+    }
+}
+
 bool q4_hc_direct_down(const GrMulti& m, cudaStream_t stream) {
     static const bool enabled = [] {
         const char* value = std::getenv("STRATA_Q4_HC_DIRECT");
@@ -225,7 +281,8 @@ bool q4_hc_direct_down(const GrMulti& m, cudaStream_t stream) {
 bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
                            int variant, void* stream) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-    if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 || variant < 1 || variant > 8) return false;
+    if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 ||
+        !((variant >= 1 && variant <= 8) || (variant == 10 && n_tok >= 5))) return false;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) return false;
     cudaDeviceProp prop{};
@@ -243,7 +300,8 @@ bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
     }
     const auto s=static_cast<cudaStream_t>(stream);
     gr_norm_split_fast_kernel<<<dim3(unsigned(n_tok),HC),THREADS,0,s>>>(m);
-    switch (variant) {
+    const int down_variant = variant == 10 ? qwen4_hc_direct_variant(n_tok) : variant;
+    switch (down_variant) {
         case 1: q4_hc_down_rows<128,512>(m,s); break;
         case 2: q4_hc_down_rows<64,256>(m,s); break;
         case 3: q4_hc_down_rows<128,1024>(m,s); break;
@@ -253,7 +311,8 @@ bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
         case 7: q4_hc_down_direct<8,1>(m,s); break;
         case 8: q4_hc_down_direct<2,1>(m,s); break;
     }
-    gr_up_fast_kernel<<<UPM_BLOCKS,THREADS,0,s>>>(m);
+    if (variant == 10) q4_hc_up_rows_kernel<<<N/8,256,0,s>>>(m);
+    else gr_up_fast_kernel<<<UPM_BLOCKS,THREADS,0,s>>>(m);
     return true;
 #else
     (void)a;(void)n_tok;(void)xn_scratch;(void)variant;(void)stream;return false;
