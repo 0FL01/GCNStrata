@@ -904,3 +904,23 @@ notes describe the measured campaign, not the live service.
   admission and next-reference round-trip pass28 CPU groups. No new live claim.
 - **Selection:** R2 remains qualified/selected. HC live AgentOps is pending;
   QSA streaming selection and combined scheduling remain measurement candidates.
+
+
+## 2026-12-09 — HC qualification complete and selected baseline
+
+- **Accepted:** SMALL+weights-only HPA, source 6a9/ELF f789/config 24a, with
+  PP4/pipe512, unchanged mixed quantization, full 10240 residency and 350K INT8 KV.
+  Weighted native gain over R2: +1.384% 32K/+1.140% 64K; long-cache0
+  +0.779% 131K/+0.358% 349K. Startup and first-use limitations are retained.
+- **AgentOps:** 8/8 live tasks and 28 exact replay requests. TTCR
+  602.128540→604.069733 s (+0.322%, slower); replay PP +0.706%, TG +0.048%.
+  No live TTCR improvement is claimed; draft 7888/15315 stays exact.
+- **Selected service:** HTTP8 + vision + 1024-token decode PASS, exact inputs/outputs/usage/
+  draft counters. Cold 32K 2403.2/2521.0 PP, cold 64K 2824.8/2822.2 PP;
+  actual 1024-token decode 69.5 t/s. Actual authenticated health and 82 checksum entries
+  reclosed; new qualified HC recovery lease materialized.
+- **Next:** HC smaller-pipe scheduling, bounded MTP overlap and QSA selection.
+  QSA build control audit is unresolved: original 26 function bodies/descriptors/
+  resources match but containing objects differ. No component gain or GPU pass.
+- **Evidence:** [AgentOps](../../bench/qwen4_frontier/receipts/hc-agentops.json),
+  [selected production](../../bench/qwen4_frontier/receipts/hc-production.json).

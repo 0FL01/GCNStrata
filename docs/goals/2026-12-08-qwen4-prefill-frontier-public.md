@@ -966,3 +966,56 @@ Missing/wrong pins, partial replay and stale receipt errors are refused.
 Seven new CPU groups plus21 retained groups pass, including the actual prior
 reference. Worker/container/harness behavior and execution budgets are
 unchanged; this CPU/source result does not count as a new live qualification.
+
+
+## HC qualified production checkpoint
+
+The SMALL+HPA profile is now selected and qualified: runtime source
+`6a9d326bc2dbf5e52d28d6a436cabd4428495e70`, native ELF
+`f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d`,
+resolved config `24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276`.
+Only the two opt-in HC flags are added to the qualified R2 profile. The
+model, mixed quants, full 10240 expert residency, INT8 KV, capacity 350000,
+PP4 ownership and pipe512 remain fixed. Generic defaults remain off.
+
+The [live AgentOps receipt](../../bench/qwen4_frontier/receipts/hc-agentops.json)
+closes eight successful live tasks and 28 exact frozen replay requests.
+All live application trajectories and final artifacts match the retained R2
+reference. Total TTCR is 602.128540→604.069733 s, **0.322% slower**; no live TTCR
+gain is claimed. Exact replay PP is 1438.096315→1448.248109, **+0.706%**;
+TG is 70.218920→70.252597, **+0.048%**. MTP counts stay 7888/15315
+(51.505%). Actual renderer witnesses, original C-live/D-executed package,
+owned cleanup and authenticated R2 recovery were independently reclosed.
+
+The [selected production receipt](../../bench/qwen4_frontier/receipts/hc-production.json)
+records guarded selection and another eight HTTP requests, real vision and
+actual 1024-token decode. Both cold 32K requests yield 2403.2/2521.0 PP;
+both cold 64K requests yield 2824.8/2822.2 PP. The 1024-token decode is 69.5 t/s
+versus isolated HC 69.4 t/s. Inputs, outputs, usage and draft counters match.
+These are reproduction measurements of the same HC candidate, not another
+optimization increment. All 82 release checksum entries and the actual
+healthy, loaded, authenticated, idle selected instance were rechecked.
+
+The accepted incremental prefill evidence remains the balanced native85
+comparison: weighted 32K **+1.384%**, 64K **+1.140%** versus R2. Production-cache0
+long16 gives 131K **+0.779%**, 349K **+0.358%**, and fresh AgentOps 2432
+**+1.280%**. Cache4 append fresh 1462/reused 970 is a different measured
+case. Startup scanning still costs time: long16 median penalty 356.228ms;
+the native85 first-use eight-token TG outlier remains recorded. No startup
+or decode cost is hidden in the prefill claim.
+
+The actual qualified HC recovery lease is materialized from the reviewed
+contract. Subsequent hardware work must bind this selected HC identity;
+the former R2 recovery lease is retained as historical evidence.
+
+Research continues. The next hardware falsifiers are the frozen 18-request
+HC pipe512/192/128 matrix and the 24-request MTP callback scheduling matrix.
+QSA streaming top-k has no measured gain yet: its first build failed an
+inappropriate executable-size heuristic; the corrected build linked but
+failed strict containing-code-object identity. All 26 original kernel bodies,
+descriptors and resource fields match; raw objects differ. Compiler CUID
+symbol/hash-table attribution and a reproducible compiler-supported build
+remain separate work. No failed build has been admitted to GPU timing.
+
+The 4000+ PP direction remains open. Distinct historical windows are not
+multiplied into a directly measured cumulative gain.

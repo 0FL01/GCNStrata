@@ -1,8 +1,12 @@
 # HC measured small-row admission
 
-Status: experimental, default off. The retained component matrix passed all
-sixteen actual-prefix cases and eight library-dispatch diagnostics. Native
-small-chunk inputs, owner/raw-MTP/state and clean E2E qualification remain open.
+Status: default off; the selected PP4/pipe512 SMALL+HPA profile is
+[production-qualified](receipts/hc-production.json). The retained component
+matrix passed all sixteen actual-prefix cases and eight library-dispatch
+diagnostics. [Native85](receipts/hc-native85.json),
+[canonical40](receipts/hc-canonical40.json), long-context and live AgentOps
+gates are complete for that profile. Other pipeline policies remain separate
+experiments.
 
 ## Runtime contract
 

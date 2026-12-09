@@ -1,6 +1,10 @@
 # Qwen4 HC weights-only HPA runtime prototype
 
-This path is **default off and not device-qualified**. It integrates the
+This path is **default off**. The selected PP4/pipe512 SMALL+HPA profile is now
+[production-qualified](receipts/hc-production.json), with its complete
+[native](receipts/hc-native85.json) and [AgentOps](receipts/hc-agentops.json)
+evidence. Other profiles retain their own admission and qualification gates.
+The implementation integrates the
 weights-only operand contract from [HC_HPA_ACTUAL.md](HC_HPA_ACTUAL.md) into
 ordinary owned main prefill. The earlier standalone probe passed static W
 metadata through a device pointer; this prototype passes a 48-byte descriptor
