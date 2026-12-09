@@ -928,6 +928,7 @@ struct Prefill::Impl {
     float* attn_scratch = nullptr;
     int64_t attn_batch = 32, cap = 0;
     bool qsa_wide_requested = false;
+    bool qsa_topk_cooperative_requested = false;
     // MoE
     float *logits = nullptr, *w = nullptr, *GU = nullptr, *Dm = nullptr, *sgate = nullptr, *sup = nullptr,
           *shared = nullptr, *sg = nullptr;
@@ -1335,6 +1336,16 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     if (qsa_wide_config.requested) { err = "STRATA_Q4_QSA_WIDE4 requires the gfx906 build"; return false; }
 #endif
     m.qsa_wide_requested = qsa_wide_config.requested;
+    const auto topk_cooperative = strata::kernels::qsa_topk_prefill::parse(
+        std::getenv("STRATA_QSA_TOPK_PREFILL_COOP"));
+    if (topk_cooperative.error) { err = topk_cooperative.error; return false; }
+    if (topk_cooperative.requested && !core::kQ4Lite) {
+        err = "STRATA_QSA_TOPK_PREFILL_COOP requires Qwen4"; return false;
+    }
+#if !defined(STRATA_HIP_GFX906)
+    if (topk_cooperative.requested) { err = "STRATA_QSA_TOPK_PREFILL_COOP requires the gfx906 build"; return false; }
+#endif
+    m.qsa_topk_cooperative_requested = topk_cooperative.requested;
     const char* unused_ws_env=std::getenv("STRATA_GFX906_SKIP_UNUSED_GEMM_WS");
     const bool skip_unused_ws=unused_ws_env && std::strcmp(unused_ws_env,"1")==0;
     if (unused_ws_env && std::strcmp(unused_ws_env,"0")!=0 && !skip_unused_ws) {
@@ -3814,6 +3825,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         }
                     } catch (const std::exception& e) { err = std::string("prefill indexer: ") + e.what(); return false; }
                     pt.mark(kPfQsaSel, cs);
+                    const bool cooperative_scope = m.qsa_topk_cooperative_requested && core::kQ4Lite &&
+                        g.n_layers == 40 && g.n_embd == 2048 && g.hc == 4 && g.hc_lr == 256 &&
+                        g.n_ff == 512 && g.n_expert == 256 && ss.k == 8 &&
+                        s.n_head == 16 && s.n_head_kv == 2 && s.head_dim == 256 && s.page_size == 4 &&
+                        st.max_cells == 350000 && m.sel_batch == 256 &&
+                        st.kv_mode == 0 && st.kv_int8 && !st.kv_rot && !st.kv_hybrid && !st.kv_q4 &&
+                        !serial_stage_ && visit < 0 && !loop && !m.loop_plan && !helper_ && !helped;
+                    strata::kernels::qsa_topk_prefill::Enqueues topk_enqueues;
                     for (int64_t t0 = 0; t0 < T; t0 += m.sel_batch) {
                         const int64_t nb = std::min(m.sel_batch, T - t0);
                         const int32_t* steps0 = m.steps_dev + t0 * strata::kernels::kStepCount;
@@ -3828,9 +3847,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                              m.cs, active))
                             strata::kernels::qsa_block_scores(st.idx_pooled, st.idx_dead, m.q_idx + t0 * 512, steps0, nb,
                                                               m.max_blocks, s, m.sel_scores, m.cs, active);
-                        strata::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
-                                                        m.sel_ids + t0 * m.cap, m.cs, active);
+                        const bool cooperative = cooperative_scope &&
+                            strata::kernels::qsa_block_topk_prefill_cooperative(m.sel_scores, steps0, nb,
+                                m.max_blocks, m.cap, s, m.sel_ids + t0 * m.cap, m.cs, active,
+                                m.qsa_topk_cooperative_requested, cooperative_scope);
+                        if (!cooperative)
+                            strata::kernels::qsa_block_topk(m.sel_scores, steps0, nb, m.max_blocks, m.cap, s,
+                                                            m.sel_ids + t0 * m.cap, m.cs, active);
+                        if (trace.begin) topk_enqueues.add(nb, active, cooperative);
                     }
+                    trace.qsa_topk(l,m.qsa_topk_cooperative_requested,topk_enqueues);
                     // STRATA_SEL_OVERLAP (debug, D-1's question): how much do neighbouring queries' selections share?
                     // Per tile of 16 queries: the union of their selected cells against the sum of their widths.
                     if (static const bool ovl = std::getenv("STRATA_SEL_OVERLAP") != nullptr; ovl && qsa_index == 0) {

@@ -4,6 +4,7 @@
 #include "strata/prefill/moe_mmq.hpp"
 #include "strata/prefill/moe_mmq_bucket.hpp"
 #include "strata/kernels/qsa_pattn.hpp"
+#include "strata/kernels/qsa_topk_prefill.hpp"
 #include "q4_qsa_wide.hpp"
 #include <algorithm>
 #include <atomic>
@@ -50,6 +51,18 @@ struct PpTrace {
             (long long)layer,name,(long long)from,(long long)pp_trace_now());
     }
     void ready() { if (begin) work_end = pp_trace_now(); }
+    void qsa_topk(int64_t layer, bool requested, const kernels::qsa_topk_prefill::Enqueues& r) const {
+        if (!begin) return;
+        // Counts successful host enqueues; this is not a profiler launch-name witness.
+        std::fprintf(stderr,"PFTRACE qsa_topk request=%llu device=%d lb=%lld le=%lld pos=%lld rows=%lld layer=%lld "
+            "requested=%d batches=%lld queries=%lld cooperative_batches=%lld cooperative_queries=%lld "
+            "stock_batches=%lld stock_queries=%lld active_min=%lld active_max=%lld threads=%d\n",
+            (unsigned long long)request,device,(long long)lb,(long long)le,(long long)pos,(long long)rows,
+            (long long)layer,(int)requested,(long long)r.batches,(long long)r.queries,
+            (long long)r.cooperative_batches,(long long)r.cooperative_queries,
+            (long long)(r.batches-r.cooperative_batches),(long long)(r.queries-r.cooperative_queries),
+            (long long)r.active_min,(long long)r.active_max,r.cooperative_batches ? 1024 : 0);
+    }
     void qsa_launch(int64_t layer, int64_t started, bool pattn, bool requested,
                     const q4_qsa_wide::Decision& d, const kernels::QsaPattnLaunchReceipt& r) const {
         if (!begin) return;

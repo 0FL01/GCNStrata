@@ -18,6 +18,7 @@
 #pragma once
 
 #include "strata/kernels/qsa.hpp"
+#include "strata/kernels/qsa_topk_prefill.hpp"
 
 #include <cstdint>
 
@@ -68,6 +69,13 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
                                                    ///< --max-context otherwise sends every short prompt to the slow one).
                                                    ///< CUDA uses the bound only on sm_75; HIP keeps its existing policy.
                                                    ///< Omit it for captured graphs whose context can grow after capture.
+/// Default-off, ordinary-prefill-only cooperative streaming radix. The caller
+/// passes its explicit opt-in and proves the counted step bound. False enqueues
+/// nothing: use qsa_block_topk. A launch failure terminates like qsa_block_topk;
+/// it must not be converted into a fallback. No buffers or precision change.
+bool qsa_block_topk_prefill_cooperative(const float* scores, const int32_t* steps, int64_t nq,
+                    int64_t max_blocks, int64_t cap, const QsaShapes& s, int32_t* ids, void* stream,
+                    int64_t active_blocks, bool requested, bool ordinary_prefill);
 /// The same ids on a thread-block cluster of 8 CTAs per query (sm_90+, CUDA; S19). qsa_block_topk takes it for calls
 /// of up to 16 queries unless STRATA_QSA_CLUSTER=0. False (nothing launched) where it cannot run: HIP, a card or a
 /// build below sm_90, or a capacity whose keys do not fit one cluster's shared memory. Capturable.

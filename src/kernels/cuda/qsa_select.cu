@@ -1936,4 +1936,30 @@ void qsa_block_topk(const float* scores, const int32_t* steps, int64_t nq, int64
     if (e != cudaSuccess) { std::fprintf(stderr, "qsa_block_topk: %s\n", cudaGetErrorString(e)); std::exit(1); }
 }
 
+bool qsa_block_topk_prefill_cooperative(const float* scores, const int32_t* steps, int64_t nq,
+                    int64_t max_blocks, int64_t cap, const QsaShapes& s, int32_t* ids, void* stream,
+                    int64_t active_blocks, bool requested, bool ordinary_prefill) {
+    const qsa_topk_prefill::Request r{requested, ordinary_prefill, nq, active_blocks, max_blocks, cap,
+        s.idx_n_head, s.idx_dim, s.idx_block, s.idx_top_k};
+    if (!qsa_topk_prefill::host_admitted(r)) return false;
+    static const bool compatible = qsa_topk_prefill::compatible_controls(
+        std::getenv("STRATA_TOPK_OLD"), std::getenv("STRATA_TOPK_REG_MIN_BLOCKS"));
+    if (!compatible || !topk_current_device_is_gfx906()) return false;
+    if (!scores || !steps || !ids) {
+        std::fprintf(stderr, "qsa_block_topk_prefill_cooperative: null input\n");
+        std::exit(1);
+    }
+    // This existing body is the measured standalone cooperative candidate:
+    // both optional decode/sample guards are compile-time false. No float fold,
+    // weighted radix pass, tie budget or ascending cell emission is changed.
+    block_topk_wide_scan_kernel<false, false><<<(unsigned) nq, TK_T, 0, (cudaStream_t) stream>>>(
+        scores, steps, max_blocks, cap, ids);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "qsa_block_topk_prefill_cooperative: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
+}
+
 }  // namespace strata::kernels
