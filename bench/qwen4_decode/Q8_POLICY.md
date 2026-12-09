@@ -6,11 +6,14 @@ off. It changes neither the Q8 weight bytes nor activation quantization: every
 output row retains its original lane/K assignment, FP32 expression and XOR64
 reduction. The existing explicit component API supplies the kernels.
 
-The selector admits only T1, T2, T4 and T8. It uses R2 with LDS for K4096→2048
-at T1/T2, and R2 with global activation loads at T4/T8. K512→2048 uses R2 global
-at T2/T4 and R1 LDS at T8. K2048→4096/8192 uses R2 global at T2 and R2 LDS at
-T4/T8. K2048→512 uses R1 LDS at T2/T4/T8. The K2048→248320 head uses R1 LDS at
-T1 and R2 LDS at T2/T4/T8. All other shapes and depths retain the old dispatch.
+The selector admits measured full shapes at T1–T8. It uses R2 with LDS for
+K4096→2048 at T1/T2 and R2 global at T3–T8. K512→2048 uses R2 global at T2–T5
+and R1 LDS at T6–T8. K2048→4096 uses R2 global at T2/T3 and R2 LDS at T4–T8;
+K2048→8192 uses R2 global at T2 and R2 LDS at T3–T8. K2048→512 uses R1 LDS at
+T2–T8. The K2048→248320 head uses R1 LDS at T1 and R2 LDS at T2–T8. Other
+shapes and depths retain the old dispatch. Small noisy T1 component gains are
+not selected. At K2048→8192/T5 the LDS/global difference is below1%; LDS is
+retained consistently with nearby widths rather than encoding that noise.
 
 Packed-weight dispatch runs first. Explicit `STRATA_MMVQ_WAVE=0`, global
 `STRATA_MMVQ_WAVE_LDS=1`, non-exact multi-column mode, an unsupported device or
@@ -36,8 +39,19 @@ shards, padded output stride, eager and graph outputs, inactive tails and
 weight/input guards. Timing uses warm 16-kernel graphs and two ABBA repeats.
 Measured selected component ratios range from about1.09× for narrow T2
 projections to about8.90× for the K512/T2 shared-down projection. These ratios
-must not be summed or described as engine speedups. Intermediate T3/T5/T6/T7
-remain stock because they have no timing evidence.
+must not be summed or described as engine speedups.
+
+[q8-policy-allwidth-component.json](receipts/q8-policy-allwidth-component.json)
+adds actual T3/T5/T6/T7 timing with the same six arithmetic variants, actual
+target matrices and captured MoE fixture. The repeated 720-case GPU closure
+again compared114,130,944 words. All selected intermediate rules have measured
+gains; the K512 shared-down change at T5→T6 is a measured dispatch cliff.
+
+The preceding T1/T2/T4/T8 policy also passed a same-ELF fixed-depth screen on
+two actual AgentOps requests:256 emitted IDs, A159/O288 and98 windows matched
+exactly; TG63.3930→73.5738t/s, verifier36.9671→31.2606ms/window. This is a
+bounded screen for that preceding policy, not a full-workload or new-policy
+qualification. Full AgentOps, state and production gates remain separate.
 
 The host `qwen4_q8_policy_test` checks shape/depth admission, LDS capacity and
 the measured T-dependent choice changes. This is separate from the GPU

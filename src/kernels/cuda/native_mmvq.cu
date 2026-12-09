@@ -3101,7 +3101,7 @@ void native_q8_0_mmvq(const void* weights, const void* x_q8_1, float* y,
         if (p.rows_per_wave && native_qwen4_q8_rows_variant(weights, x_q8_1, y,
                 n_in, n_out, n_out, ncols, p.rows_per_wave, p.activation_lds, stream)) {
             static const bool reported = [] {
-                std::fprintf(stderr, "strata: STRATA_Q4_Q8_POLICY=1: measured full-row Qwen4 Q8 dispatch active (T1/2/4/8)\n");
+                std::fprintf(stderr, "strata: STRATA_Q4_Q8_POLICY=1: measured full-row Qwen4 Q8 dispatch active (T1..8)\n");
                 return true;
             }();
             (void)reported;
