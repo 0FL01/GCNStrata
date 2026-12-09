@@ -136,3 +136,29 @@ Then run `dflash2_qwen_bench DRAFT.gguf TARGET.gguf validate
 OUTPUT/fixture/agentops OUTPUT/oracle/agentops.oracle` under the hardware owner.
 The benchmark's historical magic is retained; Qwen4 width comes from the build.
 Keep the chosen reference pack/head settings identical between oracle and GPU.
+
+## Actual AgentOps GPU oracle
+
+The cold row18 capture has 4919 prompt tokens and 128 output tokens. All five
+block-input taps exist for 5046 rows; exactly one final, unconsumed anchor is
+absent. There are 25230 records, no duplicates and no missing interior/owner
+rows. The independent NumPy FP32 reference ran with two BLAS threads and
+exported positions 4919/4958/4998/5038 at B2/B4/B8.
+
+`dflash2_validate.py` splits that oracle into 12 individual cases and invokes
+the unchanged native benchmark once. This produces position-specific metrics
+without recompiling the implementation being checked. With the original BF16
+checkpoint, FAST0, reference head and native precision profile, all 12 blocks,
+all 44 proposed token IDs and all 704 top16 candidate IDs match. Maximum hidden
+relative L2 is 3.2226364e-6 and maximum matched logit absolute error is 4.9591064e-5.
+Identical candidate sets and chosen tokens bound each unary-margin error by
+twice that logit error, at most 9.9182128e-5.
+
+The retained public receipt is `receipts/dflash2-actual-reference.json`; private
+evidence also retains each oracle's token IDs, logits and margins. No private
+prompt, token sequence or feature values are copied into the public receipt.
+Benchmark ELF SHA256 is
+`dceba726c5274bb722c94633678a28846abc53763556de0c3721ac98a0fb2f7c`,
+from source `2a74573558b298533ee3c3210124e6c337338579`. This qualifies tap
+mapping and forward math at actual positions near 5K. It does not extend the
+long-position precision check or qualify hot-prefix context restoration.
