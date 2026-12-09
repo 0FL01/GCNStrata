@@ -23,7 +23,7 @@ bool Qwen4EpHelper::requested() {
     return s && s[0] != '0' && s[0] != '\0';
 }
 
-#if defined(STRATA_USE_HIP) && defined(STRATA_HIP_GFX906)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
 namespace {
 constexpr int N = 2048, FF = 512, Top = 8, Experts = 256, Layers = 10;
 constexpr int FlagStride = 16;

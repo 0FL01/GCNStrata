@@ -3702,7 +3702,7 @@ bool native_inkling_q4_0_segments_cols(const MmvqSegments& s, int n_in, int ncol
 
 bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
                           int n_in, int rows, int ldy, int ncols, void* stream) {
-#if defined(STRATA_USE_HIP) && defined(STRATA_HIP_GFX906)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
     if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 2048 && n_in != 4096) ||
         rows <= 0 || ldy < rows || ncols < 1 || ncols > 8) return false;
     int device = -1;

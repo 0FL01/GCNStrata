@@ -22,7 +22,7 @@ bool Qwen4DensePeers::requested() {
     return s && s[0] != '0' && s[0] != '\0';
 }
 
-#if defined(STRATA_USE_HIP) && defined(STRATA_HIP_GFX906)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
 namespace {
 constexpr int Peers = 3, Layers = 10, Phases = Layers * 2;
 constexpr int FlagStride = 16, MaxInput = 4096, MaxOutput = 12288;
