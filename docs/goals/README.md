@@ -27,7 +27,11 @@ and verify the actual service on the deployment host.
 | Goal | Status | Outcome / handoff |
 |---|---|---|
 | [Qwen4-35B-A3B gfx906 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md) | active — preflight only | Artifact and host PLE checks passed; GPU runtime and production qualification remain open. |
-| [Qwen4 prefill frontier](2026-12-08-qwen4-prefill-frontier-gfx906.md) | active — hardware R&D | Clean baseline, native MMQ/HC and PP4 critical-path investigation; 4000+ PP research direction. |
+| [Qwen4 prefill frontier](2026-12-08-qwen4-prefill-frontier-public.md) | R1 qualified and deployed — research active | Same-pipe native gain +19.10% at 32K / +18.68% at 64K; actual production HTTP medians 2279.4 / 2628.1 PP. The 4000+ PP research direction remains open. |
+
+The [initial frontier journal](2026-12-08-qwen4-prefill-frontier-gfx906.md) remains
+the historical campaign record. The linked public checkpoint records the qualified
+R1 baseline and subsequent service qualification.
 
 ## Media pipelines (2026-09)
 

@@ -663,3 +663,32 @@ notes describe the measured campaign, not the live service.
 - 468/468 gfx906 QSA bitwise parity, five paired raw token ID sequences and MTP counters equal. QSA phase sum ~30% lower.
 - Combined MMQ/ring/handoff screen not consistently beneficial; do not promote. QSA remains opt-in, prior production restored.
 - Evidence: [QSA A/B](../../bench/results/2026-12-08-qwen4-pp-pattn-gfx906/README.md).
+
+## 2026-12-09 — Qwen4 Prefill Frontier R1 qualified and deployed
+
+- **Verdict:** R1 is the qualified production/research baseline. The 4000+ PP
+  direction remains active; it has not been demonstrated.
+- **Identity:** runtime source `20f1deab2a8a4a180417363cc766913a901f1d10`, ELF SHA256
+  `5884471adc7c97cd26f26bbf8cde046ffcb5ad921cd4d569b21f1783d81523ce`.
+- **Matched native:** same executable and startup pipe512, controls omitted vs
+  enabled: 32K 1953.83 → 2326.91 PP (+19.10%); 64K 2214.78 → 2628.44 (+18.68%).
+  The 104 clean requests, 111 lifecycle requests and 36 comparable MTP observer
+  cases pass their scoped parity/readback gates. Observer timings are excluded.
+- **Actual service:** the isolated prior-policy-to-R1 HTTP comparison combines
+  executable and implicit0→explicit512 policy changes. Its 32K/64K PP gains are
+  +24.71%/+18.58% on identical rendered public-corpus inputs. Actual production
+  then passes eight HTTP requests and one image request against isolated R1;
+  live PP medians are 2279.4/2628.1. The real 1024-token decode guard completes
+  at reported 69.5 t/s; output/usage and draft counters match.
+- **Limits retained:** four owners, all 10240 experts resident, INT8 KV and
+  configured capacity 350000. The longest tested cold input is **349000**, with
+  128 generated tokens; this is not a 350000-token cold-input claim. The service
+  suite observes zero streamed expert blobs or prefix reuse. The prior
+  qualified Qwen4 baseline remains retained for explicit recovery.
+- **Next:** independent GU/down tiles, resident launch grouping, dense
+  projections, owner balance and prefill-only MTP scheduling. Re-profile the
+  qualified binary before choosing the next implementation; retain decode and
+  lifecycle gates. Live AgentOps time-to-correct-result remains a separate goal.
+- **Evidence:** [public journal](2026-12-08-qwen4-prefill-frontier-public.md),
+  [native receipt](../../bench/results/2026-12-08-qwen4-prefill-frontier/public-r1/README.md),
+  [HTTP/vision and production](../../bench/results/2026-12-08-qwen4-prefill-frontier/public-r1/HTTP_VISION.md).
