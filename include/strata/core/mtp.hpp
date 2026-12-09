@@ -20,6 +20,7 @@
 #pragma once
 
 #include "strata/core/layer.hpp"
+#include "strata/core/mtp_hidden_capture.hpp"
 #include "strata/core/pinned_ring.hpp"
 #include "strata/core/session.hpp"
 #include "strata/kernels/sampler.hpp"
@@ -175,16 +176,20 @@ private:
     // Lengthen the metadata/output tape, NOT the catch-up residuals, experts or LM head.
     int chain_min_outputs_=0, chain_rows_=0;
     bool audit_head_borrow_memory(const char* phase, std::string& err) const;
-    bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err);
+    bool record_forward(int T, int step_row0, cudaStream_t cs, std::string& err,
+                        unsigned long long* prefill_stamps = nullptr, bool hidden_capture = false);
     /// The layer's front for T rows at step rows [row0, +T): the embedding, the fc projections, the attention
     /// hyper-connection read (R_, inj_, mixed_) and the K/V appended.
-    bool record_front(int T, int row0, cudaStream_t cs, std::string& err);
+    bool record_front(int T, int row0, cudaStream_t cs, std::string& err,
+                      unsigned long long* prefill_stamps = nullptr, bool hidden_capture = false,
+                      bool prompt_only = false);
     /// The rest for row 0 at step row `step_row`: the attention from the q projection, the MLP, the final mixer,
     /// the head, the draft and its probability.  Needs row 0's R_, inj_ and mixed_ (its q8_1 rows in xq_).
     bool record_rest(int step_row, cudaStream_t cs, std::string& err);
     void norm_rope(float* data, const float* gamma, int rows, int cols, const int32_t* p, cudaStream_t cs);
     bool capture_prefill(int T, std::string& err);
     bool capture_prefill_dev(int T, std::string& err);   ///< E-4: without the mapped staging (inputs copied on device)
+    bool capture_prefill_profile(bool mapped_inputs, std::string& err);
     bool capture_round(int T, bool coupled, std::string& err);
     bool capture_step(int j, bool coupled, std::string& err);
     cudaGraphExec_t step_exec_[9] = {};
@@ -212,6 +217,8 @@ private:
     const float* window_R_ = nullptr;
     int max_t_ = 0;
     int prefill_group_ = 0;   ///< independent prompt-only capacity; max_t_ and draft/chain policy stay unchanged
+    bool prefill_hidden_batch_ = false;   ///< opt-in T8 prompt graph only; decode never uses it
+    uint8_t* prefill_hidden_xq_ = nullptr; ///< arena tail, 32 full Q8_1 columns; graph lifetime
     int device_ = -1;   ///< the device `load` ran on: the public calls switch to it (layer split)
     int max_drafts_ = 1 << 30;
     bool hnorm_stream_ = false;
@@ -240,6 +247,14 @@ private:
     cudaStream_t cs_ = nullptr;
     cudaGraphExec_t prefill_exec_[9] = {};
     cudaGraphExec_t prefill_dev_exec_[9] = {};
+    // Default-off prompt diagnostics: distinct graphs, five front stamps and
+    // two callback-span stamps. No event, allocation or extra sync when off.
+    int pf_profile_mode_ = 0;   ///< 0 off, 1 first full group, 2 middle, 3 last
+    uint64_t pf_profile_seq_ = 0;
+    cudaGraphExec_t pf_profile_exec_[2] = {};   ///< device inputs, mapped inputs
+    unsigned long long *pf_profile_dev_ = nullptr, *pf_profile_host_ = nullptr;
+    MtpHiddenCapture pf_hidden_;
+    float *pf_hidden_hn_ = nullptr, *pf_hidden_h2_ = nullptr;   ///< pinned; outlive profile graphs
     PinnedRing pf_ring_;          ///< #1996: the records above go up from a pinned slot, not from the pageable vector they are built in
     int32_t* pf_dev_ = nullptr;   ///< E-4: a prompt's rows' token / step / position records, uploaded at once
     int64_t pf_cap_ = 0;          ///< its capacity in ints

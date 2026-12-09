@@ -2,6 +2,7 @@
 // from the pinned llama.cpp checkout the build already takes ggml from; src/prefill/ggml_cuda_host.cu supplies the
 // few host symbols of ggml-cuda.cu it references.
 #include "strata/prefill/moe_mmq.hpp"
+#include "mmq_bucket_plan.hpp"
 
 #include "common.cuh"
 #include "mmq.cuh"
@@ -174,6 +175,7 @@ unsigned blocks(int64_t n) { return (unsigned) ((n + 255) / 256); }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_MMQ_KQUANTS)
 #define STRATA_GFX906_QWEN4_TAB 1
 #include "moe_mmq_gfx906_qwen4.cuh"
+#include "moe_mmq_gfx906_bucket.cuh"
 #endif
 #else
 bool run_tab(ggml_backend_cuda_context*, const mmq_args*, const void*, cudaStream_t) {
@@ -525,6 +527,51 @@ bool qwen4_compact_requested() {
         return v && std::strcmp(v, "1") == 0;
     }();
     return qwen4_resident_requested() && on;
+}
+
+bool qwen4_bucket_requested() {
+#if defined(STRATA_GFX906_QWEN4_TAB)
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_MMQ_QWEN4_BUCKET");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    return on && qwen4_resident_requested();
+#else
+    return false;
+#endif
+}
+
+bool try_qwen4_bucket(const Qwen4BucketRequest& r, void* stream,
+                      const Qwen4BucketHooks& hooks, Qwen4BucketReceipt* receipt) {
+    if (receipt) *receipt = {};
+#if defined(STRATA_GFX906_QWEN4_TAB)
+    if (!qwen4_bucket_requested() || !stream || !detail::qwen4_bucket_admit(r) ||
+        !qwen4_tab_fits(r.gu_type,1024,2048) || !qwen4_tab_fits(r.down_type,2048,512) ||
+        q8_bytes(r.tokens*8,2048) != detail::qwen4_bucket_q8(r.tokens*8,2048) ||
+        q8_bytes(r.tokens*8,512) != detail::qwen4_bucket_q8(r.tokens*8,512)) return false;
+    const auto& d = ggml_cuda_info().devices[ggml_cuda_get_device()];
+    auto select = [&](int type, int rows) { return qwen4_bucket_select(type,rows,d.cc,d.smpbo); };
+    Qwen4BucketSet gu, down;
+    // No enqueue until both complete plans have passed. In particular, a bad
+    // down tile must not leave GU writes before the grouped fallback.
+    if (!detail::qwen4_bucket_plan(r,false,select,gu) ||
+        !detail::qwen4_bucket_plan(r,true,select,down)) return false;
+    if (hooks.phase) hooks.phase(hooks.context,Qwen4BucketPhase::GateUp,stream);
+    launch_qwen4_bucket_type(r,false,gu,(cudaStream_t)stream);
+    swiglu(r.gu,r.h,r.tokens*8,512,false,stream);
+    if (hooks.phase) hooks.phase(hooks.context,Qwen4BucketPhase::Down,stream);
+    quantize(r.h,nullptr,r.hq,r.down_type,512,512,r.tokens*8,stream);
+    // Hq now covers all R rows. Both bounds and identity indices are absolute;
+    // the destination stays at the original full-R Dm base, never a group tail.
+    launch_qwen4_bucket_type(r,true,down,(cudaStream_t)stream);
+    if (receipt) for (int wi = 0; wi < kQwen4BucketWidths; ++wi) {
+        receipt->gu[wi] = gu.launch[wi]; receipt->down[wi] = down.launch[wi];
+    }
+    return true;
+#else
+    (void)r; (void)stream; (void)hooks;
+    return false;
+#endif
 }
 
 bool qwen4_tab_fits(int type, int64_t rows, int64_t cols) {

@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory(prefix='qwen4-hc-resource-') as tmp:
             c=ops.get(symbol,{})
             row.update(name=name,symbol=symbol,code_object_sha256=sha(f),static_instructions=sum(c.values()),
                        static_fmac=sum(v for k,v in c.items() if k.startswith('v_fmac_f32')),
+                       static_dot4_i32_i8=c.get('v_dot4_i32_i8',0),
+                       static_dot2_f32_f16=sum(v for k,v in c.items() if k.startswith('v_dot2_f32_f16')),
+                       static_fma_mix_f32=c.get('v_fma_mix_f32',0),
                        static_exec_branches=c.get('s_cbranch_execz',0)+c.get('s_cbranch_execnz',0),
                        static_saveexec=sum(v for k,v in c.items() if 'saveexec' in k),static_barriers=c.get('s_barrier',0))
             report['kernels'].append(row)

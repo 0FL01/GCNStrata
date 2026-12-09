@@ -51,8 +51,12 @@
 #include "strata/kernels/qsa_decode_attn.hpp"
 #include "strata/kernels/qsa_pattn.hpp"
 #include "strata/kernels/qsa_select.hpp"
+#include "q4_dense_capture.hpp"
+#include "q4_qsa_capture.hpp"
+#include "q4_qsa_wide.hpp"
 #include "strata/prefill/gemm.hpp"
 #include "strata/prefill/moe_mmq.hpp"
+#include "strata/prefill/moe_mmq_bucket.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/prefill/kernels.hpp"
 
@@ -102,6 +106,11 @@ bool tab_built() { return false; }
 bool tab_fits(int, int64_t) { return false; }
 bool qwen4_resident_requested() { return false; }
 bool qwen4_compact_requested() { return false; }
+bool qwen4_bucket_requested() { return false; }
+bool try_qwen4_bucket(const Qwen4BucketRequest&, void*, const Qwen4BucketHooks&, Qwen4BucketReceipt* receipt) {
+    if (receipt) *receipt = {};
+    return false;
+}
 bool qwen4_group_sort_requested() { return false; }
 bool qwen4_group_sort_fits(int, int64_t, int64_t) { return false; }
 bool qwen4_tab_fits(int, int64_t, int64_t) { return false; }
@@ -915,6 +924,7 @@ struct Prefill::Impl {
     int64_t sel_batch = 256, max_blocks = 0;
     float* attn_scratch = nullptr;
     int64_t attn_batch = 32, cap = 0;
+    bool qsa_wide_requested = false;
     // MoE
     float *logits = nullptr, *w = nullptr, *GU = nullptr, *Dm = nullptr, *sgate = nullptr, *sup = nullptr,
           *shared = nullptr, *sg = nullptr;
@@ -1313,6 +1323,15 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
                    core::ExpertSource* src, const core::ExpertCache* cache, const int32_t* host_res, int64_t chunk,
                    void* stream, std::string& err, void* borrow, uint64_t borrow_bytes, bool borrow_spill) {
     Impl& m = *impl_;
+    const auto& qsa_wide_config = q4_qsa_wide::config();
+    if (qsa_wide_config.error) { err = qsa_wide_config.error; return false; }
+    if (qsa_wide_config.requested && (!core::kQ4Lite || !strata::kernels::pattn_mode())) {
+        err = "STRATA_Q4_QSA_WIDE4 requires Qwen4 and enabled PATTN"; return false;
+    }
+#if !defined(STRATA_HIP_GFX906)
+    if (qsa_wide_config.requested) { err = "STRATA_Q4_QSA_WIDE4 requires the gfx906 build"; return false; }
+#endif
+    m.qsa_wide_requested = qsa_wide_config.requested;
     const char* unused_ws_env=std::getenv("STRATA_GFX906_SKIP_UNUSED_GEMM_WS");
     const bool skip_unused_ws=unused_ws_env && std::strcmp(unused_ws_env,"1")==0;
     if (unused_ws_env && std::strcmp(unused_ws_env,"0")!=0 && !skip_unused_ws) {
@@ -3522,6 +3541,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     core::NativeDense::hc_bf16_release(m.cs, 0, 0);
                     core::NativeDense::hc_bf16_release(m.cs, 1, 0);
                 }
+                if (core::kQ4Lite && half == 0 && (l == 0 || l == 3)) {
+                    const bool layout = !m.f16_io && !m.mixed_bf_lo && !serial_stage_ && visit < 0;
+                    if (!q4_dense_diag::capture(m.mixed_h, q4_dense_diag::mixed_f16, l, m.device,
+                            T, N, 0, p0, layout, m.cs, err) ||
+                        !q4_dense_diag::capture(m.mixed_bf, q4_dense_diag::mixed_bf16, l, m.device,
+                            T, N, 0, p0, layout, m.cs, err)) return false;
+                }
                 if (half == 0 && !core::is_qsa_layer(g, l)) {
                     // ======================= GDN =======================
                     const core::WeightRef *wqkv = need(v, "attn_qkv.weight", err), *wg = need(v, "attn_gate.weight", err),
@@ -3548,6 +3574,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     gdn_recurrence(state, m.hbuf, m.gate, m.beta, m.z, (const float*) wnm->data, EPS, m.y, m.y_h, T, m.cs,
                                    ld_y);
                     pt.mark(kPfGdnOut, cs);
+                    if (core::kQ4Lite && l == 0 && !q4_dense_diag::capture(m.y_h, q4_dense_diag::out_f16,
+                        l, m.device, T, ZV, ld_y, p0, !m.f16_io && !serial_stage_ && visit < 0, m.cs, err)) return false;
                     if (!native_proj(m.gemm, wo, m.y_h, m.bo, T, v.name("ssm_out.weight"), err, 0, ld_y)) return false;
                     if (!lora_f16(LoopTarget::GdnOut,m.y_h,(int)(ld_y ? ld_y : ZV),m.bo,N)) return false;
                     ++gdn_index;
@@ -3774,10 +3802,52 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                        : core::qsa_attn_pools(st);
                     if (resolve_row) core::qsa_kv_resolve(st,g,m.sel_ids,m.steps_dev,T,m.cap,m.cs);
                     pt.mark(kPfQsaAttn, cs);
+                    const uint64_t stock_scratch_floats = (uint64_t)m.attn_batch *
+                        strata::kernels::qsa_decode_attn_scratch_floats(m.cap,s);
+                    q4_qsa_wide::Decision wide;
+                    wide.scratch_floats = stock_scratch_floats;
+                    if (m.qsa_wide_requested) {
+                        q4_qsa_wide::Request request;
+                        request.tokens = T; request.allocation_tokens = m.T;
+                        request.region = m.region; request.region_bytes = m.region_bytes;
+                        request.scratch = m.attn_scratch; request.stock_floats = stock_scratch_floats;
+                        const MmqPlan& mp = mmq_plan();
+                        request.ordinary_scope = core::kQ4Lite && g.n_layers == 40 && g.n_embd == 2048 &&
+                            g.hc == 4 && g.hc_lr == 256 && g.n_ff == 512 && g.n_expert == 256 && ss.k == 8 &&
+                            s.n_head == 16 && s.n_head_kv == 2 && s.head_dim == 256 && s.page_size == 4 &&
+                            s.idx_n_head == 4 && s.idx_dim == 128 && s.idx_block == 4 && s.idx_top_k == 2048 &&
+                            st.max_cells == 350000 && st.n_slots == 87500 && st.n_pages == 87500 &&
+                            st.idx_pooled_rows == 87502 && m.max_blocks == 87502 && m.cap == 2051 &&
+                            m.sel_batch == 256 && m.attn_batch == 32 && m.T_max == 4096 && p0 >= 0 && p0 <= st.max_cells-T &&
+                            st.kv_mode == 0 && st.kv_int8 && !st.kv_rot && !st.kv_hybrid && !st.kv_q4 &&
+                            !staged && !resolve_row && pools.page_table == st.page_table &&
+                            pools.k_q == st.k_q && pools.v_q == st.v_q && pools.k_scale == st.k_scale && pools.v_scale == st.v_scale &&
+                            !pools.k_pool && !pools.v_pool && !pools.k_q4 && !pools.v_q4 &&
+                            m.cs && !serial_stage_ && visit < 0 && !loop && !m.loop_plan &&
+                            !m.borrowed && !m.borrow_spill && !m.pp && !m.help_pp && !helper_ && !helped &&
+                            // Serve attaches the decode pool even when HIP prefill sharing is off.
+                            // Only active sharing/work can overlap the phase allocation.
+                            !pool_hold.held && !cpu_share_on() && !m.cpu_pend && !split_help_env() && !hc_upmix() &&
+                            !m.f16_io && !m.xn16_lo && !m.lo16_lo && !m.mixed_bf_lo && !gr_unfused() && !hcd_exact() &&
+                            !pf_pad() && mp.any && !mp.fallback;
+                        request.region_owned = std::find(m.owned.begin(),m.owned.end(),m.region) != m.owned.end();
+                        request.prefix = {m.Kc,m.Vc,m.Qf,m.q,m.idx_raw,m.q_idx,m.attn,m.attn_h,m.sel_ids,m.sel_scores};
+                        // Use carve capacity, not T. All persistent/HC readers
+                        // must remain outside the entire owned phase allocation.
+                        request.outside = {{{m.steps_dev,4096ull*4*4},{m.R,4096ull*8192*4},{m.bo,4096ull*2048*4},
+                            {pools.page_table,87500ull*4},{pools.k_q,87500ull*2*4*256},{pools.v_q,87500ull*2*4*256},
+                            {pools.k_scale,87500ull*2*4*4*2},{pools.v_scale,87500ull*2*4*4*2},
+                            {st.idx_pooled,87502ull*128*4},{st.idx_dead,128ull*4},{st.idx_tail,3ull*128*4},
+                            {m.xn16,4096ull*8192*2},{m.lo,4096ull*256*4},{m.lo16,4096ull*256*2},
+                            {m.gated,4096ull*8192*4},{m.inj,4096ull*4*4},{m.mixed,4096ull*2048*4},
+                            {m.mixed_bf,4096ull*2048*2},{m.mixed_h,4096ull*2048*2},{m.grs,4096ull*4*4}}};
+                        wide = q4_qsa_wide::decide(request);
+                    }
+                    strata::kernels::QsaPattnLaunchReceipt pattn_receipt;
+                    const int64_t pattn_started = trace.begin ? detail::pp_trace_now() : 0;
                     const bool pattn = core::kQ4Lite && strata::kernels::pattn_mode() &&
                         strata::kernels::qsa_pattn_batch(m.q, pools, m.sel_ids, m.steps_dev, m.cap, s,
-                            m.attn_scratch, (uint64_t)m.attn_batch *
-                                strata::kernels::qsa_decode_attn_scratch_floats(m.cap, s), m.attn, T, m.cs);
+                            m.attn_scratch, wide.scratch_floats, m.attn, T, m.cs,trace.begin ? &pattn_receipt : nullptr);
                     for (int64_t t0 = 0; !pattn && t0 < T; t0 += m.attn_batch) {
                         const int64_t nb = std::min(m.attn_batch, T - t0);
                         const auto attn_batch = strata::kernels::qsa_prompt_fallback_batch;
@@ -3785,10 +3855,20 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                m.steps_dev + t0 * strata::kernels::kStepCount, m.cap,
                                                                s, m.attn_scratch, m.attn + t0 * ZV, nb, m.cs);
                     }
+                    trace.qsa_launch(l,pattn_started,pattn,m.qsa_wide_requested,wide,pattn_receipt);
+                    if (core::kQ4Lite && !q4_qsa_diag::capture(m.q,pools,m.sel_ids,m.steps_dev,m.q_idx,
+                        st.idx_pooled,st.idx_dead,m.attn,s,T,m.T,p0,l,m.device,st.max_cells,st.n_slots,m.max_blocks,
+                        (uint64_t)m.attn_batch*strata::kernels::qsa_decode_attn_scratch_floats(m.cap,s),m.attn_scratch,
+                        m.region,m.region_bytes,
+                        pattn && st.kv_mode == 0 && st.kv_int8 && !st.kv_rot && !st.kv_hybrid &&
+                        !serial_stage_ && visit < 0 && !m.loop_plan && !m.borrowed && !m.borrow_spill && !m.pp && !m.help_pp &&
+                        !helper_ && !helped && !cpu_share_on() && !split_help_env() && !hc_upmix(),m.cs,err)) return false;
                     if (st.kv_rot || st.kv_hybrid) strata::kernels::fwht256_inplace_cuda(m.attn, T * kNHead, m.cs);
                     pt.mark(kPfQsa, cs);
                     const int64_t ld_a = pf_pad() && T >= std::max<int64_t>(pf_switch_min_t(), 64) ? ZV + ZV_PAD : 0;
                     gate_attn(m.attn, m.Qf, m.attn_h, T, m.cs, ld_a);
+                    if (core::kQ4Lite && l == 3 && !q4_dense_diag::capture(m.attn_h, q4_dense_diag::out_f16,
+                        l, m.device, T, ZV, ld_a, p0, !m.f16_io && !serial_stage_ && visit < 0, m.cs, err)) return false;
                     if (!native_proj(m.gemm, wo, m.attn_h, m.bo, T, v.name("attn_output.weight"), err, 0, ld_a)) return false;
                     if (!lora_f16(LoopTarget::QsaOut,m.attn_h,(int)(ld_a ? ld_a : ZV),m.bo,N)) return false;
                     ++qsa_index;
@@ -4910,7 +4990,68 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             m.gemm.f16(m.Hh + o0 * kFF, m.dq_d[q], m.Dm + o0 * N, ne, N, kFF);
                             return true;
                         };
-                        if (short_group) {
+                        // Whole-layer bucketed MMQ is admitted independently of
+                        // the ordinary walk. False enqueues nothing; that walk
+                        // remains the fallback. No new device storage or events.
+                        auto bucket_layer = [&]() -> bool {
+                            if (!core::kQ4Lite || !qwen4_resident || !m.host_res || !m.cache || !m.cache->valid() ||
+                                m.g->n_expert != 256 || m.g->n_layers != 40 || m.cache->slots() < 256 ||
+                                m.cache->bytes() <= 0 || rows_local != T*K || order.empty()) return false;
+                            mmq::Qwen4BucketRequest r;
+                            r.exclusions = (m.borrowed || m.borrow_spill ? uint32_t(mmq::kBucketBorrow) : 0u) |
+                                (serial_stage_ || loop || visit >= 0 ? uint32_t(mmq::kBucketLoop) : 0u) |
+                                (m.pp || rows_peer || !on_peer.empty() || !order_peer.empty() ? uint32_t(mmq::kBucketPeer) : 0u) |
+                                (cpu_share_on() || cpu_maybe || rows_cpu || n_cpu || !on_cpu.empty() ? uint32_t(mmq::kBucketCpu) : 0u) |
+                                (m.help_pp || helper_ || helped || split_help_env() ? uint32_t(mmq::kBucketHelper) : 0u) |
+                                (stream_all && seq_start[(size_t)vi] != seq_start[(size_t)vi+1] ? uint32_t(mmq::kBucketStreamed) : 0u) |
+                                (m.f16_io ? uint32_t(mmq::kBucketHalfIo) : 0u);
+                            if (r.exclusions) return false;
+                            const auto& f = lay.fmt[(size_t)l];
+                            r.tokens = T; r.capacity_tokens = m.T_max;
+                            r.n_embd = (int)N; r.n_ff = (int)f.n_ff; r.n_expert = (int)m.g->n_expert;
+                            r.n_used = (int)K; r.n_layers = (int)m.g->n_layers;
+                            r.gu_type = mmq_gt; r.down_type = mmq_dt;
+                            r.up_off = f.up_off; r.down_off = f.down_off; r.blob_bytes = f.bytes; r.tail_off = f.tail_off;
+                            r.native = lay.native;
+                            r.counts = m.cnt.data(); r.counts_count = m.cnt.size();
+                            r.order = order.data(); r.order_count = order.size();
+                            r.offsets = m.off.data(); r.offsets_count = m.off.size();
+                            r.host_bounds = m.bounds_host.data(); r.bounds_count = m.bounds_host.size();
+                            r.cache_begin = m.cache->device_slot(0); r.cache_bytes = (size_t)m.cache->bytes();
+                            // Check all 256 identities, not just the selected experts.
+                            // resident() is a count, not a valid slot-index frontier.
+                            for (int e = 0; e < 256; ++e) {
+                                const int32_t slot = m.host_res[(size_t)l*256+e];
+                                if (slot < 0 || slot >= m.cache->slots() || m.cache->slot_of(l,e) != slot) return false;
+                                r.weights[e] = m.cache->device_slot(slot);
+                                r.room[e] = (size_t)m.cache->slot_room(slot);
+                            }
+                            r.local_map_verified = true;
+                            r.region_begin = m.region; r.region_bytes = (size_t)m.region_bytes;
+                            r.xq = m.Xq; r.gu = m.GU; r.h = m.H; r.hq = m.Hq; r.down = m.Dm;
+                            r.bounds = m.bounds_dev; r.ids = m.ids_identity; r.ids_rows = m.T_max*K;
+                            mmq::Qwen4BucketHooks hooks;
+                            if (pt.on) {
+                                hooks.context = &pt;
+                                hooks.phase = [](void* p, mmq::Qwen4BucketPhase phase, void* stream) {
+                                    static_cast<PfTimer*>(p)->mark(phase == mmq::Qwen4BucketPhase::GateUp ?
+                                        kPfGemmGU : kPfGemmD, (cudaStream_t)stream);
+                                };
+                            }
+                            mmq::Qwen4BucketReceipt receipt;
+                            if (!mmq::try_qwen4_bucket(r,m.cs,hooks,trace.begin ? &receipt : nullptr)) return false;
+                            stats_.experts_resident += (int64_t)order.size();
+                            stats_.experts_direct += (int64_t)order.size();
+                            stats_.mmq_direct_eligible += (int64_t)order.size();
+                            stats_.mmq_direct_bytes += (int64_t)order.size() * (int64_t)f.bytes;
+                            if (trace.begin) trace.mmq_bucket(receipt);
+                            return true;
+                        };
+                        if (mmq::qwen4_bucket_requested() && T >= 32 && T <= 4096 && bucket_layer()) {
+                            // All useful GU and down tiles are queued on m.cs.
+                            // No streamed entries were admitted, so no credits or
+                            // ring release events are bypassed by this branch.
+                        } else if (short_group) {
                             LoopExpertPlan plan{};
                             int last=-1;
                             for (size_t j=0; j<order.size(); ++j) {

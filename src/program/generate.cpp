@@ -83,6 +83,7 @@
 #include "strata/program/draft_kv_plan.hpp"
 #include "strata/program/pipeline_shape_plan.hpp"
 #include "strata/program/message_boundary.hpp"
+#include "strata/program/gdn_state_witness.hpp"
 #include "strata/spec/draft_policy.hpp"
 #include "strata/spec/draft_source.hpp"
 #include "strata/spec/suffix_drafter.hpp"
@@ -136,6 +137,7 @@
 #include <vector>
 
 namespace {
+namespace gdn_state_witness = strata::program::gdn_state_witness;
 // "native" records descriptor provenance, not the outer arena byte geometry. The hybrid
 // pack's native_experts.txt describes uniform Q2_0 blobs too. Admit only that exact
 // geometry (and its native formats), never arbitrary native layouts or padded arenas.
@@ -2719,6 +2721,17 @@ int main(int argc, char** argv) {
             return 2;
         }
         }
+    }
+    const int gdn_full_policy = gdn_state_witness::policy(std::getenv("STRATA_STATE_HASH_GDN_FULL"));
+    const bool state_hash_gdn_full = gdn_full_policy == 1;
+    const char* gdn_full_loop = std::getenv("STRATA_LOOP_LAB");
+    if (gdn_full_policy < 0 || (state_hash_gdn_full && !gdn_state_witness::request_scope(
+            o.serve, o.prompt_cache, std::getenv("STRATA_STATE_HASH"),
+            std::getenv("STRATA_STATE_HASH_ALL_OWNERS"),
+            !o.loop_adapter.empty() || (gdn_full_loop && gdn_full_loop[0]), o.batch))) {
+        std::fprintf(stderr, "STRATA_STATE_HASH_GDN_FULL expects 0/1; enabled requires --serve, positive "
+                             "prompt cache, STATE_HASH=1, ALL_OWNERS=1, no LOOP or batch\n");
+        return 2;
     }
     {   // #1728: the gfx906 build's kernels assume 64-lane waves; on a wave32 card they would fault or give wrong
         // numbers, so say so before the first launch (the ready-made wave32 engine is the one for those cards)
@@ -9196,6 +9209,35 @@ int main(int argc, char** argv) {
     }
     if (loop_serving) return run_loop_lab(host_res.empty() ? nullptr : host_res.data(),&drive,d_res);
     if (o.serve) {
+        // Additive diagnostic: retain all legacy owner/raw-MTP checks. The plan
+        // binds stable session arenas before READY, not any pipeline schedule.
+        std::unique_ptr<gdn_state_witness::Plan> gdn_full_plan;
+        auto gdn_full_owner = [&](const strata::core::SessionState& state, int device,
+                                  gdn_state_witness::Owner& view, std::string& error) {
+            ConvStateSizes sizes;
+            if (!strata::core::conversation_session_sizes(g, state, sizes, error)) return false;
+            view = {device, state.layer_lo, state.layer_hi, state.gdn_ord0, state.gdn_alloc,
+                    state.qsa_ord0, state.qsa_alloc, state.extra_gdn, state.extra_qsa,
+                    state.max_cells, state.gdn_state, sizes.gdn};
+            return true;
+        };
+        if (state_hash_gdn_full) {
+            if (stages.size() != 3 || primary_device != 0 || split_same || o.pipeline_windows != 0) {
+                std::fprintf(stderr, "canonical GDN state requires four physical owners and pipeline-windows 0\n");
+                return 2;
+            }
+            std::array<gdn_state_witness::Owner, gdn_state_witness::kOwners> views;
+            std::string error;
+            for (size_t i = 0; i < views.size(); ++i)
+                if (!gdn_full_owner(i == 0 ? ss : stages[i - 1]->ss,
+                                    i == 0 ? primary_device : stages[i - 1]->dev, views[i], error)) {
+                    std::fprintf(stderr, "%s\n", error.c_str()); return 2;
+                }
+            gdn_full_plan = std::make_unique<gdn_state_witness::Plan>();
+            if (!gdn_state_witness::make_plan(g, views, *gdn_full_plan, error)) {
+                std::fprintf(stderr, "%s\n", error.c_str()); return 2;
+            }
+        }
         if (o.spec < 2 || o.prefill_chunk <= 0 ||
             (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {
             std::fprintf(stderr, "strata serve: needs --spec T and --prefill CHUNK (and a fillable "
@@ -16734,6 +16776,26 @@ int main(int argc, char** argv) {
                     };
                     const ConvStateSizes z = conv_state_sizes(g, hash_ss);
                     uint64_t h_gdn = hash_dev(hash_ss.gdn_state, z.gdn, 1469598103934665603ull);
+                    gdn_state_witness::Hashes gdn_full_hashes;
+                    if (state_hash_gdn_full) {
+                        gdn_state_witness::Owner current;
+                        std::string error;
+                        if (!gdn_full_plan || hash_owner >= gdn_full_plan->owners.size() ||
+                            !gdn_full_owner(hash_ss, hash_device, current, error) ||
+                            !gdn_state_witness::same_owner(current, gdn_full_plan->owners[hash_owner].view) ||
+                            L < 0 || L > current.max_cells) {
+                            std::printf("ERR canonical GDN state owner binding changed\n");
+                            return 1;
+                        }
+                        if (hash_ok && !gdn_state_witness::read_owner(gdn_full_plan->owners[hash_owner],
+                                hash_buffer.data(), hash_buffer.size(),
+                                [](void* dst, const void* src, size_t bytes) {
+                                    return cudaMemcpy(dst, src, bytes, cudaMemcpyDefault) == cudaSuccess;
+                                }, gdn_full_hashes, error)) {
+                            std::fprintf(stderr, "%s\n", error.c_str());
+                            hash_ok = false;
+                        }
+                    }
                     if (std::getenv("STRATA_STATE_HASH_GDN") != nullptr && hash_ss.gdn_alloc > 0) {   // per GDN layer: which one differs first
                         const size_t per = z.gdn / (size_t) hash_ss.gdn_alloc;
                         std::string s;
@@ -16817,6 +16879,25 @@ int main(int argc, char** argv) {
                                  (unsigned long long) h_pool, (unsigned long long) h_kv, (unsigned long long) h_mtp,
                                  (unsigned long long) h_stale, (unsigned long long) h_dead,
                                  (unsigned long long) h_pool_full, hash_ss.ple_prev[0], hash_ss.ple_prev[1]);
+                    if (state_hash_gdn_full) {
+                        const auto& plan = gdn_full_plan->owners[hash_owner];
+                        for (size_t i = 0; i < gdn_full_hashes.count; ++i)
+                            std::fprintf(stderr, "strata serve: STATE_HASH_GDN_LAYER version=1 owner=%zu device=%d "
+                                                 "layers=%lld:%lld layer=%lld ordinal=%lld L=%lld "
+                                                 "recurrent_bytes=%zu conv_bytes=%zu bytes=%zu hash=%016llx\n",
+                                         hash_owner, hash_device, (long long) hash_ss.layer_lo, (long long) hash_ss.layer_hi,
+                                         (long long) plan.rows[i].layer, (long long) plan.rows[i].ordinal, (long long) L,
+                                         gdn_state_witness::kRecurrentBytes, gdn_state_witness::kConvBytes,
+                                         gdn_state_witness::kRowBytes, (unsigned long long) gdn_full_hashes.rows[i]);
+                    }
+                }
+                if (state_hash_gdn_full) {
+                    std::fprintf(stderr, "strata serve: STATE_HASH_GDN_COMPLETE version=1 owners=4 rows=30 L=%lld\n",
+                                 (long long) live.size());
+                    if (std::fflush(stderr) != 0 || std::ferror(stderr)) {
+                        std::printf("ERR writing canonical GDN state fingerprint\n");
+                        return 1;
+                    }
                 }
             }
             const int64_t req_hits = drive.d.cache_hits - decode_hits0;

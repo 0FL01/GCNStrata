@@ -7,6 +7,7 @@ manifest/summary after review. State runs are diagnostic, never clean timings.
 import argparse
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -16,7 +17,7 @@ import sys
 import threading
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[3]
@@ -30,7 +31,11 @@ STATE_ENV = {"STRATA_STATE_HASH": "1", "STRATA_STATE_HASH_ALL_OWNERS": "1",
 DIAGNOSTICS = set(STATE_ENV) | {"STRATA_PREFILL_TIMING", "STRATA_PREFILL_PIPE_TRACE",
     "STRATA_PP4_SNAPSHOT_TRACE", "ROCP_TOOL_ATTACH", "ROCPROFILER_TOOL_LIBRARIES",
     "HIP_TRACE_API", "AMD_LOG_LEVEL", "STRATA_TRACE", "STRATA_DECODE_TIMING",
-    "STRATA_DRAFT_TIMING", "STRATA_SPLIT_TIMING", "STRATA_RSS_TRACE", "STRATA_TRACE_ADAPT"}
+    "STRATA_DRAFT_TIMING", "STRATA_SPLIT_TIMING", "STRATA_RSS_TRACE", "STRATA_TRACE_ADAPT",
+    "STRATA_MTP_PREFILL_PROFILE", "STRATA_MTP_HIDDEN_CAPTURE",
+    "STRATA_Q4_DENSE_CAPTURE_DIR", "STRATA_Q4_DENSE_CAPTURE_T", "ROCBLAS_LAYER", "TENSILE_DB",
+    "HIP_LAUNCH_BLOCKING", "AMD_SERIALIZE_KERNEL", "AMD_SERIALIZE_COPY"}
+OBSERVER_CONTROL = re.compile(r"PROFILE|TIMING|TRACE|DUMP|CAPTURE|REPORT|DIRECT_LOG|STATE_HASH|SNAPSHOT_VERIFY|MEMORY_DEBUG|DEBUG")
 CACHE_ARGS = {"--prompt-cache": 4, "--prompt-cache-every": 0, "--prompt-cache-root": 0,
               "--conversation-cache-mib": 2048, "--conversation-cache-slots": 3,
               "--conversation-cache-min-tokens": 1, "--conversation-cache-park-gain": 0}
@@ -254,22 +259,46 @@ def compare(a, b, conditional_cancel=False):
     return {"case": a["case"], "committed_state_compared": bool(a["states"]), "raw_differences": raw_diff}
 
 
+def native_request_line(ids, cap, ckpt, pipe=512):
+    # None deliberately omits the per-request override. Native pipe=-1 is
+    # clamped to 0 and therefore cannot express inheritance from CLI/config.
+    keys = f"GEN {cap} temperature=0 top_k=1 top_p=1 seed=1234 ckpt={ckpt}"
+    if pipe is not None:
+        need(isinstance(pipe, (int, float)) and not isinstance(pipe, bool) and math.isfinite(pipe) and pipe >= 0,
+             "pipe must be a nonnegative finite number or null to inherit")
+        keys += f" pipe={pipe}"
+    return keys + " " + ",".join(map(str, ids))
+
+
 class Native:
     def __init__(self, cmd, name, owner, log, timeout):
         self.name, self.owner, self.end = name, owner, time.monotonic() + timeout
         self.q = queue.Queue()
         self.log = Path(log).open("w", buffering=1)
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, text=True, bufsize=1)
-        def pump():
+                                  stderr=subprocess.PIPE, text=True, bufsize=1)
+        # Docker forwards stdout/stderr independently and may split a long
+        # stderr line at a frame boundary. Assemble complete lines per stream
+        # before merging, so PP progress cannot splice into a PFTRACE record.
+        lock = threading.Lock()
+        active = 2
+        def pump(stream):
+            nonlocal active
             try:
-                for line in self.p.stdout:
-                    self.log.write(line)
-                    self.q.put((time.monotonic_ns(), line))
+                for line in stream:
+                    with lock:
+                        self.log.write(line)
+                        self.q.put((time.monotonic_ns(), line))
             finally:
-                self.q.put(None)
-        self.thread = threading.Thread(target=pump, daemon=True)
-        self.thread.start()
+                with lock:
+                    active -= 1
+                    if active == 0:
+                        self.q.put(None)
+                stream.close()
+        self.threads = [threading.Thread(target=pump, args=(stream,), daemon=True)
+                        for stream in (self.p.stdout, self.p.stderr)]
+        for thread in self.threads:
+            thread.start()
         self.info = {}
 
     def send(self, line):
@@ -302,7 +331,7 @@ class Native:
 
     def request(self, ids, cap, ckpt, pipe, case, state_mode, timeout=240, stop=None):
         started = time.monotonic_ns()
-        self.send(f"GEN {cap} temperature=0 top_k=1 top_p=1 seed=1234 ckpt={ckpt} pipe={pipe} " + ",".join(map(str, ids)))
+        self.send(native_request_line(ids, cap, ckpt, pipe))
         until = time.monotonic() + timeout
         return receive(lambda: self.take(until), self.send, ids, cap, case, state_mode, stop, started)
 
@@ -334,8 +363,13 @@ class Native:
             except subprocess.TimeoutExpired:
                 self.p.kill()  # only this docker client; outer lease remains responsible for recovery
                 self.p.wait(timeout=5)
-        self.thread.join(timeout=5)
+        for thread in self.threads:
+            thread.join(timeout=5)
         self.log.close()
+        # A process can finish after DONE/summary and before close() observes
+        # it. That path must not skip the same zero-exit acceptance gate.
+        if successful and self.p.returncode != 0 and error is None:
+            error = RuntimeError("native nonzero exit")
         if error is not None:
             raise error
 
@@ -356,6 +390,49 @@ def set_args(base, overrides):
 def compact(row):
     return {k: v for k, v in row.items() if k not in ("tokens", "progress", "done", "stderr_summary")}
 
+def clean_environment(env):
+    bad = sorted(k for k in env if k in DIAGNOSTICS or k.startswith('STRATA_') and OBSERVER_CONTROL.search(k))
+    need(not bad, 'remove inherited diagnostic env, even when its value is 0: ' + ', '.join(bad))
+
+def arm_binary(default_binary, default_source, arm):
+    keys = {'binary', 'source_commit', 'elf_sha256'}
+    explicit = keys & set(arm)
+    need(not explicit or explicit == keys, 'arm binary override requires path/source/ELF together')
+    path = Path(arm.get('binary', default_binary)).resolve()
+    source = arm.get('source_commit', default_source)
+    need(re.fullmatch(r'[0-9a-f]{40}', source), 'arm needs full source identity')
+    actual = sha(path)
+    expected = arm.get('elf_sha256', actual)
+    need(re.fullmatch(r'[0-9a-f]{64}', expected) and actual == expected, 'arm ELF identity mismatch')
+    return {'binary': str(path), 'source_commit': source, 'elf_sha256': expected}
+
+
+def relocate_runtime_args(base, runtime_root):
+    """Relocate the configured pack directory with lexical path boundaries.
+
+    The frozen configuration identifies the source through --pack; the caller
+    supplies the destination explicitly. Files outside that directory, such as
+    the original PLE GGUF, retain their configured identity and location.
+    """
+    need(all(isinstance(value, str) for value in base), 'native arguments must be strings')
+    need(base.count('--pack') == 1, 'runtime relocation needs exactly one --pack')
+    index = base.index('--pack')
+    need(index + 1 < len(base), '--pack needs an absolute path')
+    pack = PurePosixPath(base[index + 1])
+    need(pack.is_absolute() and '..' not in pack.parts, '--pack needs an unambiguous absolute path')
+    origin = pack.parent
+    need(origin != PurePosixPath('/'), 'runtime pack must have a dedicated source directory')
+    target = Path(runtime_root).resolve()
+    result = []
+    for value in base:
+        source = PurePosixPath(value)
+        if source.is_absolute() and source.is_relative_to(origin):
+            need('..' not in source.parts, 'runtime source path contains traversal')
+            result.append(str(target / str(source.relative_to(origin))))
+        else:
+            result.append(value)
+    return result
+
 
 def run(a):
     out = Path(a.out).resolve()
@@ -375,13 +452,14 @@ def run(a):
     need(len(arms) >= 2, "qualification needs a reference and a candidate arm")
     names = [arm["name"] for arm in arms]
     need(len(set(names)) == len(names) and all(re.fullmatch(r"[A-Za-z0-9_-]+", x) for x in names), "unique safe arm names required")
+    binaries = {arm['name']: arm_binary(a.binary, a.source_commit, arm) for arm in arms}
     name = a.name or os.environ.get("QWEN4_LAB_NAME")
     need(name, "QWEN4_LAB_NAME / --name is required; run inside the admitted outer lease")
-    native_args = [x.replace("/mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208", str(Path(a.runtime_root).resolve())) for x in cfg["args"]]
+    native_args = relocate_runtime_args(cfg['args'], a.runtime_root)
     identity = {"source_commit": a.source_commit, "elf_sha256": sha(a.binary), "config_sha256": sha(a.config),
         "fixtures_sha256": sha(a.fixtures), "agentops_bundle_sha256": sha(a.agentops), "plan_sha256": sha(a.plan),
         "driver_sha256": sha(__file__), "image": a.image, "mode": a.mode,
-        "qualification_cache_overrides": CACHE_ARGS, "plan": plan}
+        "qualification_cache_overrides": CACHE_ARGS, "plan": plan, "arm_binaries": binaries}
     dump(out / "identity.json", identity)
     state_mode = a.mode == "state"
     reference, completed = {}, []
@@ -396,7 +474,7 @@ def run(a):
                         env.pop(key, None)
                     else:
                         env[key] = str(value)
-            need(not (DIAGNOSTICS & set(env)), "remove inherited diagnostic env, even when its value is 0")
+            clean_environment(env)
             if state_mode:
                 env.update(STATE_ENV)
             env["ROCR_VISIBLE_DEVICES"] = "0,1,2,3"
@@ -409,11 +487,12 @@ def run(a):
                 "--label", "qwen4.prefill.frontier=owned", "--label", "qwen4.qualification.owner=" + owner,
                 "--pull", "never", "--network", "none", "--device=/dev/kfd", "--device=/dev/dri", "--group-add=video",
                 "--ipc=host", "--ulimit", "memlock=-1:-1", "-v", f"{Path(a.model_root).resolve()}:{Path(a.model_root).resolve()}:ro",
-                "-v", f"{Path(a.binary).resolve()}:/qualified-strata:ro", "-v", f"{armout}:/evidence"]
+                "-v", f"{binaries[arm['name']]['binary']}:/qualified-strata:ro", "-v", f"{armout}:/evidence"]
             for key, value in sorted(env.items()):
                 cmd.extend(("-e", f"{key}={value}"))
             cmd.extend(("--entrypoint", "/qualified-strata", a.image, "--serve", *args))
-            dump(armout / "resolved.json", {"env": env, "args": args, "cmd": cmd})
+            dump(armout / "resolved.json", {"env": env, "args": args, "cmd": cmd,
+                                           "binary_binding": binaries[arm['name']]})
             print("ARM " + arm["name"] + " " + a.mode, flush=True)
             native = Native(cmd, name, owner, armout / "native.log", arm.get("timeout", 3600))
             rows, comparisons, checks = [], [], {}
@@ -495,12 +574,14 @@ def run(a):
                 ok = True
             finally:
                 native.close(ok)
+            binding = binaries[arm['name']]
+            need(sha(binding['binary']) == binding['elf_sha256'], 'arm ELF changed during qualification')
             if not reference:
                 reference = {r["case"]: r for r in rows}
             else:
                 need(set(reference) == {r["case"] for r in rows}, "arm case coverage differs")
             arm_summary = {"arm": arm["name"], "info": native.info, "requests": [compact(r) for r in rows],
-                           "comparisons": comparisons, "checks": checks}
+                           "comparisons": comparisons, "checks": checks, "binary_binding": binding}
             dump(armout / "summary.json", arm_summary)
             completed.append(arm_summary)
         dump(out / "summary.json", {"status": "QWEN4_PP4_" + a.mode.upper() + "_PASS", "identity": identity,
@@ -584,7 +665,19 @@ def selftest():
             need(expected in str(error), "negative case rejected for the wrong reason: " + str(error))
         else:
             raise RuntimeError("negative protocol case accepted: " + expected)
-    print("CPU_SELFTEST_PASS: 8 valid interleavings, 6 rejected incomplete/late/duplicate frames; all-owner and STOP gates retained")
+    prefix = "GEN 32 temperature=0 top_k=1 top_p=1 seed=1234 ckpt=0"
+    need(native_request_line([3, 5], 32, 0) == prefix + " pipe=512 3,5", "default pipe512 changed")
+    for pipe, suffix in ((None, ""), (0, " pipe=0"), (512, " pipe=512"), (512.0, " pipe=512.0")):
+        need(native_request_line([3, 5], 32, 0, pipe) == prefix + suffix + " 3,5", "native pipe serialization")
+    for pipe in (-1, float("nan"), float("inf"), True, "512"):
+        try:
+            native_request_line([3, 5], 32, 0, pipe)
+        except RuntimeError as error:
+            need("pipe must be" in str(error), "invalid pipe rejected for the wrong reason")
+        else:
+            raise RuntimeError("invalid or misleading native pipe accepted")
+    print("CPU_SELFTEST_PASS: 8 valid interleavings, 6 rejected incomplete/late/duplicate frames; "
+          "5 pipe serializations and 5 invalid pipe values; all-owner and STOP gates retained")
 
 
 def main():

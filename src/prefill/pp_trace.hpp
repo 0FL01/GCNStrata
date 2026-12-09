@@ -2,6 +2,9 @@
 // This records existing waits; it adds no device operations or synchronizations.
 #pragma once
 #include "strata/prefill/moe_mmq.hpp"
+#include "strata/prefill/moe_mmq_bucket.hpp"
+#include "strata/kernels/qsa_pattn.hpp"
+#include "q4_qsa_wide.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -30,6 +33,7 @@ struct PpTrace {
         bool compact;
         uint64_t shared_bytes, launches = 0, full_groups = 0, tail_groups = 0,
                  experts = 0, ctas = 0, rectangular_ctas = 0, useful_ctas = 0;
+        bool bucket = false;
     };
     uint64_t request;
     int device;
@@ -46,11 +50,29 @@ struct PpTrace {
             (long long)layer,name,(long long)from,(long long)pp_trace_now());
     }
     void ready() { if (begin) work_end = pp_trace_now(); }
+    void qsa_launch(int64_t layer, int64_t started, bool pattn, bool requested,
+                    const q4_qsa_wide::Decision& d, const kernels::QsaPattnLaunchReceipt& r) const {
+        if (!begin) return;
+        // Host enqueue span, not GPU busy time; retain existing span grammar.
+        std::fprintf(stderr,"PFTRACE span request=%llu device=%d lb=%lld le=%lld pos=%lld rows=%lld layer=%lld "
+            "name=qsa_pattn_dispatch start_us=%lld end_us=%lld backend=%s wide_requested=%d wide_admitted=%d "
+            "reason=%s budget_floats=%llu used_floats=%llu max_batch=%lld batch=%lld tail=%lld queries=%lld "
+            "score_launches=%llu value_launches=%llu score_ctas=%llu value_ctas=%llu "
+            "scratch_offset=%llu available_bytes=%llu target_queries=%lld\n",
+            (unsigned long long)request,device,(long long)lb,(long long)le,(long long)pos,(long long)rows,
+            (long long)layer,(long long)started,(long long)pp_trace_now(),pattn?"qsa_pattn":"fallback",
+            (int)requested,(int)(pattn && d.admitted),pattn?d.reason:"pattn_rejected",
+            (unsigned long long)d.scratch_floats,(unsigned long long)r.used_scratch_floats,
+            (long long)r.max_batch,(long long)r.batch,(long long)r.tail,(long long)r.queries,
+            (unsigned long long)r.score_launches,(unsigned long long)r.value_launches,
+            (unsigned long long)r.score_ctas,(unsigned long long)r.value_ctas,
+            (unsigned long long)d.scratch_offset,(unsigned long long)d.available_bytes,(long long)d.target_queries);
+    }
     void mmq_launch(const mmq::Product& p) {
         if (!begin || !p.launch_receipt || !p.launch_receipt->j) return;
         const auto& r = *p.launch_receipt;
         auto it = std::find_if(mmq_counts.begin(),mmq_counts.end(),[&](const MmqCount& c) {
-            return c.type == p.type && c.w_rows == p.w_rows && c.w_cols == p.w_cols &&
+            return !c.bucket && c.type == p.type && c.w_rows == p.w_rows && c.w_cols == p.w_cols &&
                    c.i == r.i && c.j == r.j && c.compact == r.compact;
         });
         if (it == mmq_counts.end()) {
@@ -62,6 +84,25 @@ struct PpTrace {
         it->tail_groups += p.n < mmq::kGatherGroupMax;
         it->experts += p.n; it->ctas += r.ctas;
         it->rectangular_ctas += r.rectangular_ctas; it->useful_ctas += r.useful_ctas;
+    }
+    void mmq_bucket(const mmq::Qwen4BucketReceipt& receipt) {
+        if (!begin) return;
+        auto add = [&](const mmq::Qwen4BucketLaunch& r) {
+            if (!r.launches || !r.tile.j) return;
+            const auto& t = r.tile;
+            auto it = std::find_if(mmq_counts.begin(),mmq_counts.end(),[&](const MmqCount& c) {
+                return c.bucket && c.type == r.type && c.w_rows == r.w_rows && c.w_cols == r.w_cols &&
+                       c.i == t.i && c.j == t.j && c.compact == t.compact;
+            });
+            if (it == mmq_counts.end()) {
+                mmq_counts.push_back({r.type,t.i,t.j,t.threads,r.w_rows,r.w_cols,t.compact,t.shared_bytes});
+                it = mmq_counts.end()-1; it->bucket = true;
+            }
+            it->launches += r.launches; it->full_groups += r.full_groups; it->tail_groups += r.tail_groups;
+            it->experts += r.experts; it->ctas += t.ctas;
+            it->rectangular_ctas += t.rectangular_ctas; it->useful_ctas += t.useful_ctas;
+        };
+        for (int wi = 0; wi < mmq::kQwen4BucketWidths; ++wi) { add(receipt.gu[wi]); add(receipt.down[wi]); }
     }
     void routing(int64_t layer, bool mmq, int gt, int dt, const std::vector<int32_t>& counts,
                  const std::vector<int32_t>& order, int group, int sort_mode = 0,
@@ -99,8 +140,9 @@ struct PpTrace {
             (unsigned long long)request,device,(long long)lb,(long long)le,(long long)pos,(long long)rows,
             (long long)begin,(long long)work_end,(long long)pp_trace_now());
         for (const auto& c : mmq_counts)
-            std::fprintf(stderr, "PFTRACE mmq request=%llu device=%d lb=%lld le=%lld pos=%lld rows=%lld backend=qwen4_resident type=%d w_rows=%lld w_cols=%lld I=%d J=%d threads=%d shared_bytes=%llu compact=%d launches=%llu full_groups=%llu tail_groups=%llu experts=%llu ctas=%llu rectangular_ctas=%llu useful_ctas=%llu\n",
+            std::fprintf(stderr, "PFTRACE mmq request=%llu device=%d lb=%lld le=%lld pos=%lld rows=%lld backend=%s type=%d w_rows=%lld w_cols=%lld I=%d J=%d threads=%d shared_bytes=%llu compact=%d launches=%llu full_groups=%llu tail_groups=%llu experts=%llu ctas=%llu rectangular_ctas=%llu useful_ctas=%llu\n",
                 (unsigned long long)request,device,(long long)lb,(long long)le,(long long)pos,(long long)rows,
+                c.bucket ? "qwen4_bucket" : "qwen4_resident",
                 c.type,(long long)c.w_rows,(long long)c.w_cols,c.i,c.j,c.threads,(unsigned long long)c.shared_bytes,(int)c.compact,
                 (unsigned long long)c.launches,(unsigned long long)c.full_groups,(unsigned long long)c.tail_groups,
                 (unsigned long long)c.experts,(unsigned long long)c.ctas,(unsigned long long)c.rectangular_ctas,

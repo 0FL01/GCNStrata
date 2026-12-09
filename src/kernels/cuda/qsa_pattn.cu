@@ -456,13 +456,39 @@ bool pattn_device_ok() {
 
 bool qsa_pattn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
                      const QsaShapes& s, float* scratch, uint64_t scratch_floats, float* attn, int64_t n_q,
-                     void* stream) {
-    return pattn_device_ok() && qsa_pattn_batch_any_arch(q, pools, ids, steps, cap, s, scratch, scratch_floats, attn, n_q, stream);
+                     void* stream, QsaPattnLaunchReceipt* receipt) {
+    if (receipt) *receipt = {};
+    return pattn_device_ok() && qsa_pattn_batch_any_arch(q, pools, ids, steps, cap, s, scratch, scratch_floats, attn, n_q, stream, receipt);
+}
+
+bool qsa_pattn_diagnostic_part(const float* q, const QsaAttnPools& pools, const int32_t* ids,
+                              const int32_t* steps, int64_t cap, const QsaShapes& s,
+                              float* scratch, uint64_t scratch_floats, float* attn,
+                              int64_t n_q, int part, void* stream) {
+    // Do not infer geometry from a buffer size. In particular, this is not an
+    // extra admission path for Flash-Next or a production dispatch toggle.
+    if (G != 8 || s.n_head != 16 || s.n_head_kv != 2 || s.head_dim != HD || s.page_size != 4 ||
+        cap != 2051 || n_q < 1 || n_q > 4096 || (part != 0 && part != 1) ||
+        !q || !ids || !steps || !scratch || !attn || !pools.page_table ||
+        !pools.k_q || !pools.v_q || !pools.k_scale || !pools.v_scale ||
+        pools.k_q4 || pools.v_q4 || pools.k_pool || pools.v_pool ||
+        scratch_floats < (uint64_t)n_q*2*33*PS_BLK || !pattn_device_ok()) return false;
+    const cudaStream_t st = (cudaStream_t)stream;
+    if (part == 0) {
+        const dim3 grid(33,2,(unsigned)n_q);
+        const float scale = 1.0f / sqrtf((float)HD);
+        ps_score_x_kernel<1><<<grid,THREADS,0,st>>>(q,pools,ids,steps,2,4,scale,scratch,33,2051);
+    } else {
+        const dim3 grid(2,(unsigned)n_q);
+        ps_value_d4_kernel<<<grid,64,0,st>>>(pools,steps,scratch,2,33,attn);
+    }
+    return cudaGetLastError() == cudaSuccess;
 }
 
 bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                               int64_t cap, const QsaShapes& s, float* scratch, uint64_t scratch_floats, float* attn,
-                              int64_t n_q, void* stream) {
+                              int64_t n_q, void* stream, QsaPattnLaunchReceipt* receipt) {
+    if (receipt) *receipt = {};
     if (n_q <= 0) return true;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !scratch || !ids || !steps ||
         !pools.page_table || pools.k_q == nullptr || pools.v_q == nullptr || pools.k_q4 != nullptr ||
@@ -478,6 +504,10 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
     if (max_batch < 1) return false;
     const int64_t n_batches = (n_q + max_batch - 1) / max_batch;
     const int64_t batch = (n_q + n_batches - 1) / n_batches;
+    if (receipt) {
+        receipt->queries = n_q; receipt->max_batch = max_batch; receipt->batch = batch;
+        receipt->scratch_floats = scratch_floats; receipt->used_scratch_floats = uint64_t(batch)*per_q;
+    }
     for (int64_t t0 = 0; t0 < n_q; t0 += batch) {
         const int64_t nb = n_q - t0 < batch ? n_q - t0 : batch;
         const dim3 g1((unsigned) n_chunks, (unsigned) s.n_head_kv, (unsigned) nb);
@@ -489,9 +519,16 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
                                                      scratch, n_chunks, (int) cap);
         ps_value_d4_kernel<<<g2, 64, 0, st>>>(pools, sb, scratch, (int) s.n_head_kv, n_chunks,
                                               attn + (size_t) t0 * s.n_head * HD);
+        if (receipt) {
+            ++receipt->score_launches; ++receipt->value_launches;
+            receipt->score_ctas += uint64_t(n_chunks)*uint64_t(s.n_head_kv)*uint64_t(nb);
+            receipt->value_ctas += uint64_t(s.n_head_kv)*uint64_t(nb);
+            receipt->tail = nb;
+        }
     }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
+        if (receipt) *receipt = {};
         // a launch that did not start: say so once, and let the caller run the usual attention over the whole chunk
         static bool warned = false;
         if (!warned) {
@@ -505,9 +542,17 @@ bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const i
 
 #else  // not the experimental sm_60 CUDA build
 bool qsa_pattn_batch(const float*, const QsaAttnPools&, const int32_t*, const int32_t*, int64_t, const QsaShapes&,
-                     float*, uint64_t, float*, int64_t, void*) { return false; }
+                     float*, uint64_t, float*, int64_t, void*, QsaPattnLaunchReceipt* receipt) {
+    if (receipt) *receipt = {};
+    return false;
+}
 bool qsa_pattn_batch_any_arch(const float*, const QsaAttnPools&, const int32_t*, const int32_t*, int64_t, const QsaShapes&,
-                              float*, uint64_t, float*, int64_t, void*) { return false; }
+                              float*, uint64_t, float*, int64_t, void*, QsaPattnLaunchReceipt* receipt) {
+    if (receipt) *receipt = {};
+    return false;
+}
+bool qsa_pattn_diagnostic_part(const float*, const QsaAttnPools&, const int32_t*, const int32_t*, int64_t,
+                              const QsaShapes&, float*, uint64_t, float*, int64_t, int, void*) { return false; }
 #endif
 
 }  // namespace strata::kernels

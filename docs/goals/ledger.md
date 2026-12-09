@@ -692,3 +692,23 @@ notes describe the measured campaign, not the live service.
 - **Evidence:** [public journal](2026-12-08-qwen4-prefill-frontier-public.md),
   [native receipt](../../bench/results/2026-12-08-qwen4-prefill-frontier/public-r1/README.md),
   [HTTP/vision and production](../../bench/results/2026-12-08-qwen4-prefill-frontier/public-r1/HTTP_VISION.md).
+
+## 2026-12-09 — Qwen4 R2 native checkpoint; production qualification open
+
+- Combined resident bucket, prefill-only MTP hidden batching and wider QSA
+  scratch admission pass actual dispatch, 110 state/lifecycle requests, eight
+  full hidden captures and 90 observer-free native timing requests.
+- Matched R1 to candidate medians: 32K 2328.76 to 2479.61 PP (+6.48%);
+  64K 2627.42 to 2787.09 PP (+6.08%). Two append cases improve about 3%.
+  The first 256-token cold request is about 2% slower, largely also present in
+  the new ELF OFF control. Two samples per variant are a screen, not a sustained
+  decode or live AgentOps qualification.
+- Runtime source `5c23dd4cd0268a639a48a4f81e25bed8bd0d91da`, ELF
+  `64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710`.
+  All three new options remain default-off. R1 remains selected production.
+- Next gates: full canonical GDN state, live AgentOps/replay, sustained decode,
+  long context and canonical public source-to-ELF binding. Next hypotheses:
+  exact HC mixed-input kernels, QSA lane shape, guarded grouped MoE and updated
+  owner balance. The 4000+ PP direction remains unproven and active.
+- Evidence: [R2 journal](2026-12-08-qwen4-prefill-frontier-public.md),
+  [numeric screen](../../bench/qwen4_frontier/receipts/round12-native-screen.json).

@@ -236,3 +236,65 @@ qualified Qwen4 baseline remains retained for explicit recovery. The earlier
 pending entries describe the historical native checkpoint, now superseded by
 the [completed service and production result](../../bench/results/2026-12-08-qwen4-prefill-frontier/public-r1/HTTP_VISION.md).
 The 4000 PP direction remains active and requires further measured work.
+
+## R2 native checkpoint: resident bucket, hidden batch and wide QSA
+
+R1 remains the production baseline at this checkpoint. The new options are
+default-off. Native source `5c23dd4cd0268a639a48a4f81e25bed8bd0d91da` builds ELF
+`64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710`.
+Later bench and documentation commits leave runtime `src/` and `include/`
+unchanged; canonical public source/build linkage is a separate requirement.
+
+Ten mirrored clean arms, 90 requests and two samples per variant compare the
+same input token IDs and generation trajectories. R1 to the combined candidate:
+32K 2328.757830 to 2479.611108 PP (+6.477843%); 64K 2627.420456 to
+2787.092795 PP (+6.077152%). The incremental new-ELF OFF to resident bucket
+gain is +2.050518%/+1.250112%, then hidden MTP batch adds
++1.662479%/+0.974708%, then wide QSA adds +2.913519%/+3.623323%, respectively
+32K/64K. These sequential ratios must not be added as independent gains.
+Actual dispatch proves the executed backend and balanced QSA batches: 366
+queries at logical T2560 and 373 at T4096. Merely setting a flag is insufficient.
+
+Append with 1462 fresh/970 reused tokens improves 912.696661 to 943.165620 PP
+(+3.338345%); 2017 fresh/978 reused improves 1053.759594 to 1085.700619 PP
+(+3.031149%). Native state/lifecycle checks pass 110 requests. Eight hidden
+capture requests match full captured hn/h2 tensors at early and late 32K/64K
+calls. The legacy owner observer is not a replacement for the additional full
+canonical GDN gate. The complete clean numeric screen and exact resolved policy
+are in [the R12 receipt](../../bench/qwen4_frontier/receipts/round12-native-screen.json).
+
+The first cold 256-token request is 1.99% slower than R1. Most of that difference
+is already present in the new ELF with every new option OFF (1.81% slower).
+Retain this first-use cost in qualification rather than attributing it to the
+opt-in arithmetic. The 128-token native decode screen is limited; sustained
+decode, long context and live AgentOps remain separate gates.
+
+The current diagnostic 64K wall interval is 23.475174 seconds: last-owner fill
+3.085424, service 18.541582, MTP callback 1.672021 and inter-chunk gaps 0.175631,
+plus a small tail. Owner service intervals overlap and are not added as wall
+time. Owners 1 and 3 remain near the critical path; the earlier split model must
+be updated after these kernels changed the balance.
+
+### Further experiments and rejected mechanisms
+
+Full captured dense FP16 probes did not beat the installed hipBLAS kernels:
+the custom candidates were 1.44 to 2.08 times slower on the tested real shapes.
+BF16 indexer-Q K16 is a smaller positive component result, pending integration.
+Earlier pipe192/128 trials lost 6.83%/4.23% at 64K; their smaller actual chunks
+also leave the HC fast path. A standalone exact HC shape screen now separates
+that arithmetic penalty from scheduling effects. No runtime shape admission is
+expanded by the benchmark alone.
+
+Exact HC half-mixed full-input and weights-only variants are component probes.
+The complete 80-down-matrix CPU scan admits all 320 weight slabs; activation
+admission remains value-dependent. No BF16 underflow or small value is dropped.
+QSA D2/D1 value prototypes reduce static VGPR allocation from 114 to 83/54
+without spills, but introduce inter-wave barriers; only device measurements
+can establish a gain. Guarded wave8 MoE trials retain real routing, mixed
+quantization, full output comparisons and input/guard checks. These experiments
+carry no automatic PP or production claim.
+
+The permanent AgentOps harness now has bounded isolated tasks and independent
+oracles. Its R1 reference completes two repetitions of all four task families
+and a 28-request exact replay. Candidate live time-to-correct-result, actual
+renderer witnesses and the same replay are still required for promotion.

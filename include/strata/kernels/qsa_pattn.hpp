@@ -30,17 +30,34 @@ namespace strata::kernels {
 /// STRATA_PATTN_SM60: 0 off (default, and in a build without the sm_6x kernels); 1 on.
 int pattn_mode();
 
+/// Optional host witness of successful enqueue; stream completion remains the
+/// caller's error gate. No device event, synchronization or allocation added.
+struct QsaPattnLaunchReceipt {
+    int64_t queries = 0, max_batch = 0, batch = 0, tail = 0;
+    uint64_t scratch_floats = 0, used_scratch_floats = 0;
+    uint64_t score_launches = 0, value_launches = 0, score_ctas = 0, value_ctas = 0;
+};
+
 /// qsa_decode_attn_batch for all `n_q` queries of a prompt chunk in one call (int8 K/V, sm_6x, experimental build).
 /// `scratch` / `scratch_floats`: the caller's attention scratch (prefill.cpp: attn_batch x qsa_decode_attn_scratch_floats).
 /// False: not applicable or a launch failed (nothing the caller can rely on was written; it runs the usual loop).
 bool qsa_pattn_batch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
                      const QsaShapes& s, float* scratch, uint64_t scratch_floats, float* attn, int64_t n_q,
-                     void* stream);
+                     void* stream, QsaPattnLaunchReceipt* receipt = nullptr);
 
 /// The same without the compute-capability test, for src/kernels/qsa_pattn_parity.cpp (it runs the kernels on any card
 /// to compare them with the decode kernels' output). False in a build without the sm_6x kernels.
 bool qsa_pattn_batch_any_arch(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                               int64_t cap, const QsaShapes& s, float* scratch, uint64_t scratch_floats, float* attn,
-                              int64_t n_q, void* stream);
+                              int64_t n_q, void* stream, QsaPattnLaunchReceipt* receipt = nullptr);
+
+/// Diagnostic only: launch one existing score (part=0) or value (part=1) kernel
+/// for a FULL batch. The caller retains score scratch until its matching value
+/// launch. Narrow Qwen4/gfx906/INT8 geometry; false before launch on unsupported
+/// inputs. Used by the private-input batch-size probe, never the runtime path.
+bool qsa_pattn_diagnostic_part(const float* q, const QsaAttnPools& pools, const int32_t* ids,
+                              const int32_t* steps, int64_t cap, const QsaShapes& s,
+                              float* scratch, uint64_t scratch_floats, float* attn,
+                              int64_t n_q, int part, void* stream);
 
 }  // namespace strata::kernels

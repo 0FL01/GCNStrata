@@ -20,6 +20,14 @@ Use isolated worktrees. Inspect `git worktree list` and `git status -sb -uall` b
 
 Use host tests, synthetic GGUF fixtures, numerical oracles, configuration admission and isolated compile/link to establish the relevant closure. Device changes require real gfx906 parity, state/restore/STOP checks and matched workload measurements; CPU evidence does not substitute for them. For deterministic token checks use greedy sampling and a fixed adaptive-placement policy, recording the resolved settings.
 
+For significant inference-engine changes after introduction of the permanent
+[AgentOps Harness](tools/agentops/README.md), include live task TTCR qualification
+and exact request replay where needed before the next production promotion,
+alongside kernel, PP/TG and lifecycle evidence. Preserve explicit task failures
+and compare matched source/ELF/configuration, tasks, sampling and budgets. The
+full task suite is a promotion gate, not a requirement for every microbenchmark.
+CPU/mock harness tests do not substitute for a live model baseline.
+
 Follow the installed control plane's current guard, lease, identity and recovery contract before touching shared hardware. An idle sample is not a lease; a stale selected-config binding must not be bypassed. Do not restart, reselect or interrupt production as part of a source cleanup. Bind a new isolated candidate to the actual profile and preserve its rollback identity.
 
 Build and configuration instructions live in [INSTALL](docs/INSTALL.md), [AMD/HIP](docs/AMD_HIP.md), [MODELS](docs/MODELS.md) and [runtime configuration](docs/RUNTIME_CONFIGURATION.md). Model preparation is explicit; it does not install toolchains or select a production preset. Keep documentation factual, with measured results tied to their exact source and conditions. Explain the behavior change and its evidence in commits and reviews.

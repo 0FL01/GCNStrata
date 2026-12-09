@@ -1,6 +1,7 @@
 // src/core/mtp.cpp - see include/strata/core/mtp.hpp.
 #include "strata/core/mtp.hpp"
 #include "strata/core/mtp_prefill_group.hpp"
+#include "strata/core/mtp_prefill_profile.hpp"
 #include "strata/core/coupled_draft.hpp"
 #include "strata/core/spec_prob.hpp"
 #include "strata/core/on_device.hpp"
@@ -18,6 +19,7 @@
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_moe.hpp"
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/qwen4_mtp_hidden.hpp"
 #include "strata/kernels/native_qsa.hpp"
 #include "strata/kernels/native_rope.hpp"
 #include "strata/kernels/native_router.hpp"
@@ -58,6 +60,7 @@ namespace strata::core {
 namespace {
 
 constexpr float EPS = 1e-6f;
+constexpr int kPrefillProfileSlots = 7;   // front 0..4, callback stream span 5..6
 
 // #783 PR-i: STRATA_MTP_CATCHUP_ALL=1 catches the drafter's K/V up for the whole verified window, rejected rows included
 bool mtp_catchup_all() {
@@ -121,6 +124,11 @@ MtpDrafter::~MtpDrafter() {
     if (cs_) cudaStreamSynchronize(cs_);
     for (auto& e : prefill_exec_) if (e) cudaGraphExecDestroy(e);
     for (auto& e : prefill_dev_exec_) if (e) cudaGraphExecDestroy(e);
+    for (auto& e : pf_profile_exec_) if (e) cudaGraphExecDestroy(e);
+    if (pf_profile_dev_) cudaFree(pf_profile_dev_);
+    if (pf_profile_host_) cudaFreeHost(pf_profile_host_);
+    if (pf_hidden_hn_) cudaFreeHost(pf_hidden_hn_);
+    if (pf_hidden_h2_) cudaFreeHost(pf_hidden_h2_);
     if (pf_dev_) cudaFree(pf_dev_);
     if (dense4_) cudaFree(dense4_);
     for (auto& e : round_exec_) if (e) cudaGraphExecDestroy(e);
@@ -250,6 +258,12 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     if (chain_min_outputs_<0 || chain_min_outputs_>=strata::kernels::kVerifyMaxT) { err="mtp: chain capacity out of range"; return false; }
     chain_rows_=std::max(max_t_,chain_min_outputs_+1);
     prefill_group_ = max_t_;
+    const char* pf_profile = std::getenv("STRATA_MTP_PREFILL_PROFILE");
+    if (!pf_profile || std::strcmp(pf_profile, "0") == 0) pf_profile_mode_ = 0;
+    else if (std::strcmp(pf_profile, "first") == 0) pf_profile_mode_ = 1;
+    else if (std::strcmp(pf_profile, "1") == 0 || std::strcmp(pf_profile, "middle") == 0) pf_profile_mode_ = 2;
+    else if (std::strcmp(pf_profile, "last") == 0) pf_profile_mode_ = 3;
+    else { err = "mtp: STRATA_MTP_PREFILL_PROFILE must be 0, 1, first, middle or last"; return false; }
     const char* pf8 = std::getenv("STRATA_QWEN4_MTP_PREFILL8");
     if (pf8 && std::strcmp(pf8, "0") != 0 && std::strcmp(pf8, "1") != 0) {
         err = "mtp: STRATA_QWEN4_MTP_PREFILL8 must be 0 or 1";
@@ -283,6 +297,28 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         return false;
 #endif
     }
+    const char* hidden_batch = std::getenv("STRATA_QWEN4_MTP_HIDDEN_BATCH");
+    if (hidden_batch && std::strcmp(hidden_batch, "0") != 0 && std::strcmp(hidden_batch, "1") != 0) {
+        err = "mtp: STRATA_QWEN4_MTP_HIDDEN_BATCH must be 0 or 1";
+        return false;
+    }
+    prefill_hidden_batch_ = hidden_batch && std::strcmp(hidden_batch, "1") == 0;
+    if (prefill_hidden_batch_) {
+        // PREFILL8 has already admitted the exact Qwen4-35B geometry, gfx906
+        // wave64 and original HC arithmetic. No second decode-width policy.
+        if (prefill_group_ != 8 || max_t_ != 4 || chain_rows_ != 4 || q4_ || q4_head_ || shared) {
+            err = "mtp: hidden batch requires prefill8, max_t/chain_rows=4 and unshared native Q8_0 projections";
+            return false;
+        }
+        for (const auto& control : {std::pair<const char*, const char*>{"STRATA_MMVQ_WAVE", "1"},
+                                   {"STRATA_MMVQ_WAVE_LDS", "0"}, {"STRATA_Q8_PACKED", "0"}}) {
+            const char* value = std::getenv(control.first);
+            if (value && std::strcmp(value, control.second) != 0) {
+                err = std::string("mtp: hidden batch requires ") + control.first + "=" + control.second;
+                return false;
+            }
+        }
+    }
     if (shared != nullptr) {
         if (shared->device_ != device_ || shared->g_ != &g || shared->dense_ == nullptr ||
             shared->experts_ == nullptr || shared->rt_dir_ != rt_dir) {
@@ -302,6 +338,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
     // Loader fix (0.1.15+loaderfix.2): the two reads below are the whole “drafter files” cost; reporting
     // them apart from the rest of the stage is what makes the next regression visible.
     const auto t_files = std::chrono::steady_clock::now();
+    uint64_t dense_blob_bytes = 0;   // new hidden-batch admission; shared weights are excluded
     // ---- the index and the dense weights
     if (shared == nullptr) {
         std::ifstream idx(rt_dir + "/dense.txt");
@@ -317,6 +354,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         }
         std::vector<uint8_t> blob;
         if (!read_file(rt_dir + "/dense.bin", blob)) { err = "mtp: cannot read dense.bin"; return false; }
+        dense_blob_bytes = blob.size();
         const cudaError_t alloc = cudaMalloc((void**) &dense_, blob.size());
         if (alloc != cudaSuccess) {
             size_t free_bytes = 0, total_bytes = 0;
@@ -414,6 +452,51 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
                               "mlp.shared_expert.up_proj.weight", "mlp.shared_expert.down_proj.weight"};
     for (const char* n : required) if (!q8(n)) { err = std::string("mtp: ") + n + " is missing (q8_0)"; return false; }
 
+    if (prefill_hidden_batch_) {
+        const Tensor* hidden = nullptr;
+        for (const Tensor& t : tensors_) if (t.name == "fc_hidden.weight") {
+            if (hidden) { err = "mtp hidden batch: duplicate fc_hidden tensor"; return false; }
+            hidden = &t;
+        }
+        if (!hidden || hidden->kind != "q8_0" || hidden->rows != strata::kernels::kQwen4MtpHiddenN ||
+            hidden->cols != strata::kernels::kQwen4MtpHiddenN ||
+            hidden->bytes != strata::kernels::kQwen4MtpHiddenWeightBytes || hidden->off % 4 != 0 ||
+            hidden->off > dense_blob_bytes || hidden->bytes > dense_blob_bytes - hidden->off) {
+            err = "mtp hidden batch: requires complete aligned Q8_0 2048x2048 fc_hidden tensor";
+            return false;
+        }
+    }
+
+    // Explicit, bounded diagnostic only. Normal graphs and the decode policy
+    // do not observe this flag. The retained raw tensors are private evidence.
+    const char* hidden_dir = std::getenv("STRATA_MTP_HIDDEN_CAPTURE");
+    if (hidden_dir && hidden_dir[0] && std::strcmp(hidden_dir, "0") != 0) {
+#if defined(STRATA_HIP_GFX906)
+        if (!pf_profile_mode_ || !kQ4Lite || g.family != ModelFamily::Qwen4Exp ||
+            g.n_layers != 40 || g.n_embd != MtpHiddenCapture::kN || g.hc != MtpHiddenCapture::kHC ||
+            max_t_ != 4 || prefill_group_ != MtpHiddenCapture::kRows || q4_ || shared != nullptr) {
+            err = "mtp hidden capture: requires sampled Qwen4-35B gfx906 T8/max_t4 with native Q8_0";
+            return false;
+        }
+        const Tensor* hidden = nullptr;
+        for (const Tensor& t : tensors_) if (t.name == "fc_hidden.weight") {
+            if (hidden) { err = "mtp hidden capture: duplicate fc_hidden tensor"; return false; }
+            hidden = &t;
+        }
+        if (!hidden || hidden->kind != "q8_0" || hidden->rows != MtpHiddenCapture::kN ||
+            hidden->cols != MtpHiddenCapture::kN || hidden->bytes != MtpHiddenCapture::kWeightBytes ||
+            !pf_hidden_.init(hidden_dir, pf_profile_mode_, device_, hnorm_stream_, hidden->off, err)) {
+            if (err.empty()) err = "mtp hidden capture: incompatible fc_hidden tensor";
+            return false;
+        }
+        std::fprintf(stderr, "strata mtp hidden capture: armed T8 HC4 N2048; at most %d private samples; "
+                             "capture timing is diagnostic only\n", MtpHiddenCapture::kMaxSamples);
+#else
+        err = "mtp hidden capture: requires the gfx906 build";
+        return false;
+#endif
+    }
+
     // ---- the layer's own K/V (dense attention: no indexer state is read)
     const strata::kernels::QsaShapes s = shapes_of(g);
     const int64_t max_cells = ss.qsa_states[ss.qsa_primary()].max_cells;
@@ -503,6 +586,11 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         arg_scratch_ = b.take<uint8_t>(strata::kernels::argmax_rows_scratch_bytes((int) T));
         top_scratch_ = b.take<uint8_t>(strata::kernels::row_top_prob_scratch_bytes((int) T));
         dummy_inj_ = b.take<float>(HC);
+        // Keep every existing arena offset unchanged. This private tail is
+        // used only between hidden quantization and MMVQ on the owning stream;
+        // the subsequent KV/head paths retain their original xq_ buffer.
+        prefill_hidden_xq_ = prefill_hidden_batch_
+            ? b.take<uint8_t>(strata::kernels::kQwen4MtpHiddenQuantBytes) : nullptr;
     };
     Bump count;
     carve(count);
@@ -987,15 +1075,17 @@ void mtp_list_nodes(cudaGraph_t graph, const char* what) {
 }  // namespace
 
 // The layer for T rows.  full = false stops after the K/V append (the prompt only needs the cache).
-bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::string& err) {
+bool MtpDrafter::record_forward(int T, int step_row0, cudaStream_t cs, std::string& err,
+                               unsigned long long* prefill_stamps, bool hidden_capture) {
     // step_row0 >= 0: the full layer on step rows [step_row0, +T); step_row0 < 0: K/V only on rows [-1 - step_row0, +T)
     const bool full = step_row0 >= 0;
     if (full && T != 1) { err = "mtp: the full layer runs one row at a time (its attention scratch is sized for one)"; return false; }
-    if (!record_front(T, full ? step_row0 : -1 - step_row0, cs, err)) return false;
+    if (!record_front(T, full ? step_row0 : -1 - step_row0, cs, err, prefill_stamps, hidden_capture, !full)) return false;
     return !full || record_rest(step_row0, cs, err);
 }
 
-bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err) {
+bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err,
+                             unsigned long long* prefill_stamps, bool hidden_capture, bool prompt_only) {
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     const int64_t N = g.n_embd, HC = g.hc, NH = g.n_head, HD = g.head_dim, NKV = g.n_head_kv;
@@ -1008,11 +1098,17 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
     const void* wp_fc_hidden = wq("fc_hidden.weight", wt_fc_hidden);
     const void* wp_k_proj = wq("self_attn.k_proj.weight", wt_k_proj);
     const void* wp_v_proj = wq("self_attn.v_proj.weight", wt_v_proj);
+    if (hidden_capture && (!prefill_stamps || !pf_hidden_.enabled() || !pf_hidden_hn_ || !pf_hidden_h2_ ||
+        T != MtpHiddenCapture::kRows || row0 != 0 || wt_fc_hidden != GGML_Q8_0)) {
+        err = "mtp hidden capture: invalid diagnostic graph binding";
+        return false;
+    }
     try {
         // ---- the two input branches
         const WeightRef* we = wt_->find("token_embd.weight");
         if (!we) { err = "mtp: token_embd.weight is missing"; return false; }
         g_mp.stamp(0, cs);
+        if (prefill_stamps) gpu_stamp(prefill_stamps, 0, cs);
         if (const NativeEmbed* ne = native_embed()) {   // plan v0.3 P6: the GGUF-form table
             ne->gather_dev(tok_, T, emb_, cs);
         } else {
@@ -1026,17 +1122,43 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
         native_quantize_q8_1(en_, xq_, (int) N, T, cs);
         native_mmvq(wt_fc_embedding, wp_fc_embedding, xq_, e2_, (int) N, (int) N, T, cs);
         g_mp.stamp(1, cs);
+        if (prefill_stamps) gpu_stamp(prefill_stamps, 1, cs);
         if (hnorm_stream_)   // --mtp-hnorm stream: one RMS per stream, each scaled by its slice of the weight
             native_qsa_rms_norm_grouped(Rin_, f32("pre_fc_norm_hidden.weight"), hn_, (int) N, (int) HC, (int) (T * HC), EPS, cs);
         else
             native_qsa_rms_norm_weighted(Rin_, f32("pre_fc_norm_hidden.weight"), hn_, (int) (HC * N), T, EPS, cs);
-        for (int c0 = 0; c0 < T * HC; c0 += 8) {
-            const int nc = (int) std::min<int64_t>(8, T * HC - c0);
-            native_quantize_q8_1(hn_ + (size_t) c0 * N, xq_, (int) N, nc, cs);
-            native_mmvq(wt_fc_hidden, wp_fc_hidden, xq_, h2_ + (size_t) c0 * N, (int) N, (int) N, nc, cs);
+        if (hidden_capture && cudaMemcpyAsync(pf_hidden_hn_, hn_, MtpHiddenCapture::kBytes,
+                                              cudaMemcpyDeviceToHost, cs) != cudaSuccess) {
+            err = "mtp hidden capture: hn graph readback failed";
+            return false;
+        }
+        if (qwen4_mtp_hidden_batch_scope(prefill_hidden_batch_, prompt_only, max_t_, prefill_group_,
+                                          T, row0, (int) N, (int) HC, wt_fc_hidden)) {
+            if (!qwen4_mtp_hidden_batch(wp_fc_hidden, hn_, prefill_hidden_xq_,
+                                       kQwen4MtpHiddenQuantBytes, h2_, cs)) {
+                err = "mtp hidden batch: admitted graph failed its pointer/layout preflight";
+                return false;
+            }
+            // Construction receipt, not a GPU timer or an execution counter.
+            // Normal graph replay performs no host logging or flag lookup.
+            std::fprintf(stderr, "strata mtp: recorded prefill hidden batch rows=8 hc=4 n=2048 "
+                                 "nc8_groups=4 order=interleaved quant_cols=32 nodes=2 scratch_bytes=%zu\n",
+                         kQwen4MtpHiddenQuantBytes);
+        } else {
+            for (int c0 = 0; c0 < T * HC; c0 += 8) {
+                const int nc = (int) std::min<int64_t>(8, T * HC - c0);
+                native_quantize_q8_1(hn_ + (size_t) c0 * N, xq_, (int) N, nc, cs);
+                native_mmvq(wt_fc_hidden, wp_fc_hidden, xq_, h2_ + (size_t) c0 * N, (int) N, (int) N, nc, cs);
+            }
+        }
+        if (hidden_capture && cudaMemcpyAsync(pf_hidden_h2_, h2_, MtpHiddenCapture::kBytes,
+                                              cudaMemcpyDeviceToHost, cs) != cudaSuccess) {
+            err = "mtp hidden capture: h2 graph readback failed";
+            return false;
         }
         add_streams_broadcast(h2_, e2_, R_, N, (int) HC, T, cs);
         g_mp.stamp(2, cs);
+        if (prefill_stamps) gpu_stamp(prefill_stamps, 2, cs);
         // ---- the attention hyper-connection
         {
             FusedGrArgs fa[kFusedGrMaxT];
@@ -1052,6 +1174,7 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
             fused_gr_read_multi(fa, T, xn_, cs, nullptr, 0, hcs_);
         }
         g_mp.stamp(3, cs);
+        if (prefill_stamps) gpu_stamp(prefill_stamps, 3, cs);
         // ---- attention: K/V into the layer's own cache
         native_quantize_q8_1(mixed_, xq_, (int) N, T, cs);
         native_mmvq(wt_k_proj, wp_k_proj, xq_, kcur_, (int) N, (int) (NKV * HD), T, cs);
@@ -1100,6 +1223,7 @@ bool MtpDrafter::record_front(int T, int row0, cudaStream_t cs, std::string& err
                                    vcur_ + t * NKV * HD, s, cs, &st_.host);
             }
         g_mp.stamp(4, cs);
+        if (prefill_stamps) gpu_stamp(prefill_stamps, 4, cs);
     } catch (const std::exception& e) {
         err = std::string("mtp: ") + e.what();
         return false;
@@ -1394,6 +1518,48 @@ bool MtpDrafter::capture_prefill_dev(int T, std::string& err) {
     return finish_capture(cs_, ok, prefill_dev_exec_[T], "prefill (device inputs)", err);
 }
 
+bool MtpDrafter::capture_prefill_profile(bool mapped_inputs, std::string& err) {
+    if (!pf_profile_mode_) return true;
+    cudaGraphExec_t& exec = pf_profile_exec_[mapped_inputs ? 1 : 0];
+    if (exec) return true;
+    constexpr size_t bytes = kPrefillProfileSlots * sizeof(unsigned long long);
+    if (!pf_profile_dev_) {
+        if (cudaMalloc((void**) &pf_profile_dev_, bytes) != cudaSuccess) {
+            err = "mtp prefill profile: device stamps allocation failed";
+            return false;
+        }
+        vram_ += bytes;
+    }
+    if (!pf_profile_host_ && cudaHostAlloc((void**) &pf_profile_host_, bytes, cudaHostAllocDefault) != cudaSuccess) {
+        err = "mtp prefill profile: pinned readback allocation failed";
+        return false;
+    }
+    // All pinned storage exists before stream capture and remains live until
+    // both profile graphs are destroyed. No allocation lands in a graph.
+    if (pf_hidden_.enabled()) {
+        if ((!pf_hidden_hn_ && cudaHostAlloc((void**) &pf_hidden_hn_, MtpHiddenCapture::kBytes, cudaHostAllocDefault) != cudaSuccess) ||
+            (!pf_hidden_h2_ && cudaHostAlloc((void**) &pf_hidden_h2_, MtpHiddenCapture::kBytes, cudaHostAllocDefault) != cudaSuccess)) {
+            err = "mtp hidden capture: pinned tensor allocation failed";
+            return false;
+        }
+    }
+    if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+        err = "mtp prefill profile: begin capture";
+        return false;
+    }
+    using namespace strata::kernels;
+    if (mapped_inputs) {
+        copy_i32_from_mapped(tok_, m_tok_, prefill_group_, cs_);
+        copy_i32_from_mapped(step_, m_step_, (int64_t) prefill_group_ * 4, cs_);
+        copy_i32_from_mapped(pos_, m_pos_, (int64_t) prefill_group_ * g_->n_head, cs_);
+    }
+    // The same front and pointers as the ordinary graph. Only this diagnostic
+    // graph has the five extra stamp kernels and, when explicitly requested,
+    // two tensor readbacks. The normal graphs remain intact.
+    const bool ok = record_forward(prefill_group_, -1, cs_, err, pf_profile_dev_, pf_hidden_.enabled());
+    return finish_capture(cs_, ok, exec, "prefill (profile sample)", err);
+}
+
 bool MtpDrafter::capture_round(int T, bool coupled, std::string& err) {
     cudaGraphExec_t& exec = coupled ? round_exec_c_[T] : round_exec_[T];
     if (exec) return true;
@@ -1488,6 +1654,7 @@ bool MtpDrafter::prepare_prefill(std::string& err) {
     for (int T = 1; T <= max_t_; ++T)
         if (!capture_prefill_dev(T, err)) return false;   // (STRATA_MTP_PREFILL_SYNC's loop syncs anyway)
     if (prefill_group_ != max_t_ && !capture_prefill_dev(prefill_group_, err)) return false;
+    if (pf_profile_mode_ && !capture_prefill_profile(false, err)) return false;
     return true;
 }
 
@@ -1506,6 +1673,7 @@ bool MtpDrafter::reserve_prefill(int64_t n, std::string& err) {
         for (int T = 1; T <= max_t_; ++T)
             if (!capture_prefill(T, err)) return false;
         if (prefill_group_ != max_t_ && !capture_prefill(prefill_group_, err)) return false;
+        if (pf_profile_mode_ && !capture_prefill_profile(true, err)) return false;
         return true;
     }
     if (!prepare_prefill(err)) return false;
@@ -1547,7 +1715,100 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
     // the old loop ran 30 of 30 rounds clean, prompt speed unchanged.
     const bool per_group_sync = prefill_per_group_sync();
     const int64_t NHp = g_->n_head, per_row = 1 + 4 + NHp;
+    // Sample one full graph, not whichever tail happens to run last. All
+    // instrumentation is absent from the ordinary graphs. Async callers keep
+    // their existing no-wait contract; their callbacks are not sampled.
+    const bool profile = pf_profile_mode_ != 0 && sync;
+    MtpPrefillProfilePlan pp;
+    bool hidden_launched = false;
+    bool profile_span = false;
+    double prepare_ms = 0, record_ms = 0, upload_ms = 0, submit_ms = 0, capture_ms = 0, sync_ms = 0;
+    Clock::time_point phase{};
+    if (profile) {
+        phase = Clock::now();
+        if (!capture_prefill_profile(per_group_sync, err)) return false;
+        pp = mtp_prefill_profile_plan(n, cell0, first_needed, max_t_, prefill_group_, pf_profile_mode_);
+        if (pf_hidden_.enabled() && pp.sample_offset >= 0) {
+            if (!pf_hidden_.room()) {
+                err = "mtp hidden capture: sample bound exhausted; use a fresh diagnostic process";
+                return false;
+            }
+            // A missing/partial graph readback must not look like a valid
+            // all-zero capture. The previous sampled callback already synced.
+            std::memset(pf_hidden_hn_, 0xff, MtpHiddenCapture::kBytes);
+            std::memset(pf_hidden_h2_, 0xff, MtpHiddenCapture::kBytes);
+        }
+        prepare_ms = ms_since(phase);
+        // The legacy loop has no sync when every group is skipped. Do not add
+        // one just to collect a diagnostic; its host-only row remains explicit.
+        profile_span = (!per_group_sync && n > 0) || pp.groups > 0;
+        if (profile_span) strata::kernels::gpu_stamp(pf_profile_dev_, 5, cs_);
+    }
+    auto profile_readback = [&]() {
+        if (!profile || !profile_span) return true;
+        strata::kernels::gpu_stamp(pf_profile_dev_, 6, cs_);
+        // Pinned readback precedes an already existing sync. No per-group
+        // waits, cudaEventSynchronize or post-sync synchronous copy are added.
+        if (cudaMemcpyAsync(pf_profile_host_, pf_profile_dev_, kPrefillProfileSlots * sizeof(unsigned long long),
+                            cudaMemcpyDeviceToHost, cs_) != cudaSuccess) {
+            err = "mtp prefill profile: stamps readback failed";
+            return false;
+        }
+        return true;
+    };
+    auto hidden_report = [&]() {
+        if (!profile || !pf_hidden_.enabled() || pp.sample_offset < 0) return true;
+        if (!hidden_launched) { err = "mtp hidden capture: selected graph did not launch"; return false; }
+        // Both call sites are after the callback's existing synchronization.
+        // No device access or synchronization is performed by the writer.
+        const MtpHiddenCapture::Sample sample{
+            pf_profile_seq_ + 1, cell0, n, prompt_len_, window_, first_needed,
+            cell0 + pp.sample_offset, pp.written_rows, pp.skipped_rows, per_group_sync};
+        if (!pf_hidden_.write(pf_hidden_hn_, pf_hidden_h2_, sample, err)) return false;
+        std::fprintf(stderr, "strata mtp hidden capture: sample=%d profile_seq=%llu cell=%lld rows=8 bytes_per_tensor=%zu\n",
+                     pf_hidden_.count() - 1, (unsigned long long) sample.profile_seq,
+                     (long long) sample.sample_cell, MtpHiddenCapture::kBytes);
+        return true;
+    };
+    auto profile_report = [&](double total_ms) {
+        if (!profile) return;
+        unsigned long long s[kPrefillProfileSlots] = {};
+        if (profile_span) {
+            s[5] = pf_profile_host_[5];
+            s[6] = pf_profile_host_[6];
+            if (pp.sample_offset >= 0)
+                for (int i = 0; i < 5; ++i) s[i] = pf_profile_host_[i];
+        }
+        const bool span_ok = profile_span && s[5] > 0 && s[6] >= s[5];
+        bool sample_ok = span_ok && pp.sample_offset >= 0 && s[0] >= s[5] && s[4] <= s[6];
+        for (int i = 1; i < 5; ++i) sample_ok = sample_ok && s[i] >= s[i - 1];
+        double gpu[4] = {-1, -1, -1, -1};
+        if (sample_ok) for (int i = 0; i < 4; ++i) gpu[i] = (double) (s[i + 1] - s[i]) / 1e6;
+        // One fprintf keeps concurrent owners' records from interleaving. This
+        // stream interval includes host/queue gaps; it is not GPU busy time.
+        std::fprintf(stderr,
+            "strata mtp prefill profile: {\"v\":1,\"seq\":%llu,\"device\":%d,\"cell0\":%lld,\"rows\":%lld,"
+            "\"first_needed\":%lld,\"group\":%d,\"per_group_sync\":%d,\"groups\":%lld,\"full_groups\":%lld,"
+            "\"written_rows\":%lld,\"skipped_rows\":%lld,\"sample_policy\":\"%s\",\"sample_cell\":%lld,"
+            "\"sample_rows\":%d,\"sample_valid\":%d,\"span_valid\":%d,\"host_total_ms\":%.6f,"
+            "\"host_prepare_ms\":%.6f,\"host_record_ms\":%.6f,\"host_upload_ms\":%.6f,"
+            "\"host_capture_ms\":%.6f,\"host_submit_ms\":%.6f,\"host_sync_ms\":%.6f,"
+            "\"gpu_stream_ms\":%.6f,\"gpu_embed_ms\":%.6f,\"gpu_hidden_ms\":%.6f,"
+            "\"gpu_hc_ms\":%.6f,\"gpu_kv_ms\":%.6f,\"gpu_front_ms\":%.6f,"
+            "\"stamps_ns\":[%llu,%llu,%llu,%llu,%llu,%llu,%llu]}\n",
+            (unsigned long long) ++pf_profile_seq_, device_, (long long) cell0, (long long) n,
+            (long long) first_needed, prefill_group_, (int) per_group_sync, (long long) pp.groups,
+            (long long) pp.full_groups, (long long) pp.written_rows, (long long) pp.skipped_rows,
+            pf_profile_mode_ == 1 ? "first" : pf_profile_mode_ == 3 ? "last" : "middle",
+            (long long) (pp.sample_offset < 0 ? -1 : cell0 + pp.sample_offset),
+            pp.sample_offset < 0 ? 0 : prefill_group_, (int) sample_ok, (int) span_ok, total_ms,
+            prepare_ms, record_ms, upload_ms, capture_ms, submit_ms, sync_ms,
+            span_ok ? (double) (s[6] - s[5]) / 1e6 : -1.0, gpu[0], gpu[1], gpu[2], gpu[3],
+            sample_ok ? (double) (s[4] - s[0]) / 1e6 : -1.0,
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6]);
+    };
     if (!per_group_sync && n > 0) {
+        if (profile) phase = Clock::now();
         if (pf_cap_ < n * per_row) {
             if (pf_dev_) cudaFree(pf_dev_);
             pf_dev_ = nullptr;
@@ -1571,10 +1832,12 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
             stp[i * 4 + 3] = (int32_t) (cell + 1);
             for (int64_t h = 0; h < NHp; ++h) ps[i * NHp + h] = (int32_t) cell;
         }
+        if (profile) { record_ms = ms_since(phase); phase = Clock::now(); }
         if (pf_ring_.h2d(pf_dev_, rec.data(), rec.size() * sizeof(int32_t), cs_) != cudaSuccess) {
             err = "mtp prefill: the input records upload failed";
             return false;
         }
+        if (profile) { upload_ms = ms_since(phase); phase = Clock::now(); }
         const int32_t* d_tk = pf_dev_;
         const int32_t* d_stp = d_tk + n;
         const int32_t* d_ps = d_stp + 4 * n;
@@ -1582,16 +1845,21 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
             const auto group = mtp_prefill_group(n - c, cell0 + c, first_needed, max_t_, prefill_group_);
             const int T = group.rows;
             if (group.skip) { c += T; continue; }
+            const bool capturing = profile && !prefill_dev_exec_[T];
+            const Clock::time_point cap0 = capturing ? Clock::now() : Clock::time_point{};
             if (!capture_prefill_dev(T, err)) return false;
+            if (capturing) capture_ms += ms_since(cap0);
+            const cudaGraphExec_t exec = profile && c == pp.sample_offset ? pf_profile_exec_[0] : prefill_dev_exec_[T];
             if (cudaMemcpyAsync(tok_, d_tk + c, (size_t) T * 4, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
                 cudaMemcpyAsync(step_, d_stp + c * 4, (size_t) T * 16, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
                 cudaMemcpyAsync(pos_, d_ps + c * NHp, (size_t) (T * NHp) * 4, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess ||
                 cudaMemcpyAsync(Rin_, R_rows + (size_t) c * HCN, (size_t) T * HCN * sizeof(float), cudaMemcpyDeviceToDevice,
                                 cs_) != cudaSuccess ||
-                cudaGraphLaunch(prefill_dev_exec_[T], cs_) != cudaSuccess) {
+                cudaGraphLaunch(exec, cs_) != cudaSuccess) {
                 err = std::string("mtp prefill: ") + cudaGetErrorString(cudaGetLastError());
                 return false;
             }
+            if (profile && pf_hidden_.enabled() && c == pp.sample_offset) hidden_launched = true;
             c += T;
         }
         if (!sync) {   // the caller orders on stream(); the records are staged (a pageable copy returns once taken)
@@ -1599,18 +1867,28 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
             ms_prefill += ms_since(t0);
             return true;
         }
+        if (!profile_readback()) return false;
+        if (profile) { submit_ms = ms_since(phase) - capture_ms; phase = Clock::now(); }
         if (cudaStreamSynchronize(cs_) != cudaSuccess) {
             err = std::string("mtp prefill: ") + cudaGetErrorString(cudaGetLastError());
             return false;
         }
-        ms_prefill += ms_since(t0);
+        if (profile) sync_ms = ms_since(phase);
+        const double total_ms = ms_since(t0);
+        ms_prefill += total_ms;
+        if (!hidden_report()) return false;
+        profile_report(total_ms);
         return true;
     }
     for (int64_t c = 0; c < n;) {
         const auto group = mtp_prefill_group(n - c, cell0 + c, first_needed, max_t_, prefill_group_);
         const int T = group.rows;
         if (group.skip) { c += T; continue; }
+        const bool capturing = profile && !prefill_exec_[T];
+        if (capturing) phase = Clock::now();
         if (!capture_prefill(T, err)) return false;
+        if (capturing) capture_ms += ms_since(phase);
+        if (profile) phase = Clock::now();
         for (int t = 0; t < T; ++t) {
             const int64_t cell = cell0 + c + t;
             h_tok_[t] = next_tokens[c + t];
@@ -1620,16 +1898,28 @@ bool MtpDrafter::prefill(const float* R_rows, const int32_t* next_tokens, int64_
             h_step_[t * 4 + 3] = (int32_t) (cell + 1);
             for (int64_t h = 0; h < g_->n_head; ++h) h_pos_[t * g_->n_head + h] = (int32_t) cell;
         }
+        if (profile) { record_ms += ms_since(phase); phase = Clock::now(); }
+        const cudaGraphExec_t exec = profile && c == pp.sample_offset ? pf_profile_exec_[1] : prefill_exec_[T];
         if (cudaMemcpyAsync(Rin_, R_rows + (size_t) c * HCN, (size_t) T * HCN * sizeof(float), cudaMemcpyDeviceToDevice,
                             cs_) != cudaSuccess ||
-            cudaGraphLaunch(prefill_exec_[T], cs_) != cudaSuccess ||
-            cudaStreamSynchronize(cs_) != cudaSuccess) {
+            cudaGraphLaunch(exec, cs_) != cudaSuccess) {
             err = std::string("mtp prefill: ") + cudaGetErrorString(cudaGetLastError());
             return false;
         }
+        if (profile && pf_hidden_.enabled() && c == pp.sample_offset) hidden_launched = true;
+        if (profile && c == pp.last_offset && !profile_readback()) return false;
+        if (profile) { submit_ms += ms_since(phase); phase = Clock::now(); }
+        if (cudaStreamSynchronize(cs_) != cudaSuccess) {
+            err = std::string("mtp prefill: ") + cudaGetErrorString(cudaGetLastError());
+            return false;
+        }
+        if (profile) sync_ms += ms_since(phase);
         c += T;
     }
-    ms_prefill += ms_since(t0);
+    const double total_ms = ms_since(t0);
+    ms_prefill += total_ms;
+    if (!hidden_report()) return false;
+    profile_report(total_ms);
     return true;
 }
 

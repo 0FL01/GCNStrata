@@ -1,0 +1,204 @@
+"""Trusted CPU probe/witness inside an explicitly owned inference container.
+
+No native process is created. Rendering uses the packaged, byte-pinned current
+AgentOps renderer and the actual selected /src and tokenizer. Only probe mode
+reads the existing container credential, exclusively for local status requests.
+"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import stat
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+LIMIT = 16 << 20
+SOURCE = Path('/src')
+SENSITIVE = re.compile('KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL', re.I)
+OBSERVER = re.compile('PROFILE|TIMING|TRACE|DUMP|CAPTURE|REPORT|DIRECT_LOG|STATE_HASH|SNAPSHOT_VERIFY|MEMORY_DEBUG|DEBUG')
+OBSERVER_ENV = {'ROCP_TOOL_ATTACH','ROCPROFILER_TOOL_LIBRARIES','HIP_TRACE_API','AMD_LOG_LEVEL',
+                'ROCBLAS_LAYER','TENSILE_DB','HIP_LAUNCH_BLOCKING','AMD_SERIALIZE_KERNEL','AMD_SERIALIZE_COPY'}
+INFO_FIELDS = ('context','kv','expert_slots','spec','mtp_max','prefill_cap','prefill_stages',
+               'prefill_pipe','pipeline_windows')
+
+
+def need(value, reason):
+    if not value:
+        raise RuntimeError(reason)
+
+
+def encoded(value):
+    return (json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':'))+'\n').encode()
+
+
+def sha(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def read(path, bound=LIMIT):
+    before = path.lstat()
+    need(stat.S_ISREG(before.st_mode) and not path.is_symlink() and before.st_size <= bound, 'bounded regular file required')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as source:
+        data = source.read(bound + 1)
+        after = os.fstat(source.fileno())
+    need(len(data) <= bound and (before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns) ==
+         (after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns), 'file changed during read')
+    return data
+
+
+def files_match(root, expected, actual):
+    need(set(expected) == set(actual), 'renderer/tokenizer file set differs')
+    total = 0
+    for name, digest in expected.items():
+        path = Path(name)
+        need(not path.is_absolute() and '..' not in path.parts and path.as_posix() == name, 'noncanonical source filename')
+        data = read(root / name); total += len(data)
+        need(total <= 32 << 20 and sha(data) == digest, 'renderer/tokenizer identity differs')
+
+
+def verify_sources(config, expected, config_sha):
+    raw = read(config, 1 << 20)
+    need(sha(raw) == config_sha, 'actual config identity differs')
+    cfg = json.loads(raw)
+    need(cfg.get('env_to_user') is not True and expected['env_to_user'] is False, 'ambient rendering not admitted')
+    files = [p.relative_to(SOURCE).as_posix() for p in (SOURCE/'serve').glob('*.py')]+['tools/strata_tokenizer.py']
+    files_match(SOURCE, expected['renderer_files'], files)
+    tokenizer = Path(cfg['tokenizer']).resolve()
+    files = [p.relative_to(tokenizer).as_posix() for p in tokenizer.rglob('*') if p.is_file() and '__pycache__' not in p.parts]
+    need(len(files) <= 32, 'tokenizer file-count bound')
+    files_match(tokenizer, expected['tokenizer_files'], files)
+    return cfg
+
+
+def modules_match():
+    for name, relative in {'serve.server':'serve/server.py','serve.frontend':'serve/frontend.py',
+                           'strata_tokenizer':'tools/strata_tokenizer.py'}.items():
+        module = sys.modules.get(name)
+        need(module is not None and Path(module.__file__).resolve() == SOURCE/relative, 'actual module path differs')
+
+
+def relevant(env):
+    return {k:v for k,v in env.items() if not SENSITIVE.search(k) and
+            (k.startswith('STRATA_') or k in {'HIP_VISIBLE_DEVICES','ROCR_VISIBLE_DEVICES','LD_LIBRARY_PATH',
+             'HIP_PATH','HIP_DEVICE_LIB_PATH','LLVM_PATH'} or k in OBSERVER_ENV)}
+
+
+def probe(renderer, config_sha, expected_elf, model, delta):
+    S, cfg = renderer.S, renderer.cfg
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        profile = S.runtime_config.resolve_profile(cfg, resolved_args=S.engine_args(cfg), visible_devices=S.hip_visible(cfg))
+        effort = S.effort_end_args(cfg,S.engine_exe(cfg),renderer.tok) or []
+    argv = [S.engine_exe(cfg),'--serve',*profile.argv,*effort]
+    found = []
+    for path in Path('/proc').iterdir():
+        if not path.name.isdigit(): continue
+        try:
+            if os.path.samefile(path/'exe',cfg['exe']): found.append(path)
+        except OSError:
+            pass
+    need(len(found) == 1, 'native process count differs')
+    path = found[0]
+    need((path/'cmdline').read_bytes().decode().rstrip('\0').split('\0') == argv, 'native argv differs from actual resolved profile')
+    env = dict(part.split('=',1) for part in (path/'environ').read_bytes().decode().split('\0') if '=' in part)
+    need(not any(k in OBSERVER_ENV or k.startswith('STRATA_') and OBSERVER.search(k) for k in env), 'observer in clean task window')
+    need(relevant(env) == relevant(profile.environment), 'native environment differs from actual resolved profile')
+    need(all(env.get(key)==value for key,value in delta.items()), 'declared kernel controls differ')
+    base_environment={key:value for key,value in relevant(env).items() if key not in delta}
+    checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
+              '--kv':'int8','--spec':'4','--adapt-every':'0','--prefill-pipe':'512'}
+    for key, value in checks.items():
+        need(argv.count(key) == 1 and argv.index(key)+1 < len(argv), 'missing or duplicate policy option')
+        actual = argv[argv.index(key)+1]
+        need(float(actual) == float(value) if key == '--prefill-pipe' else actual == value, 'native policy differs')
+    def file_sha(filename):
+        digest = hashlib.sha256()
+        with open(filename,'rb') as source:
+            for block in iter(lambda:source.read(1<<20),b''): digest.update(block)
+        return digest.hexdigest()
+    need(file_sha(path/'exe') == file_sha(cfg['exe']) == expected_elf, 'live or mounted native ELF differs')
+    key = os.environ.get('STRATA_API_KEY','')
+    need(bool(key), 'existing API credential missing')
+    def get(endpoint, auth=True):
+        request = urllib.request.Request('http://127.0.0.1:8080'+endpoint,
+            headers={'Authorization':'Bearer '+key} if auth else {})
+        with urllib.request.urlopen(request,timeout=10) as response:
+            data=response.read(1<<20)
+        return json.loads(data)
+    health, status, metrics = get('/health'), get('/v1/status'), get('/metrics')
+    unauth = False
+    try: get('/v1/models',False)
+    except urllib.error.HTTPError as error: unauth = error.code in (401,403)
+    need(health.get('api_key') and unauth, 'HTTP authentication gate failed')
+    need(status['loaded'] and status['model'] == model and status['activity']['in_flight'] == 0, 'live service model/activity differs')
+    need(status['context']['max_positions'] == status['context']['native'] == 350000, 'live context differs')
+    need(metrics['live']['state'] == 'idle' and metrics['live']['queued'] == 0, 'HTTP service not idle')
+    for field, value in {'context':350000,'kv':'int8','expert_slots':10240,'spec':4,'prefill_pipe':512}.items():
+        need(metrics['engine'][field] == value, 'live runtime policy differs: '+field)
+    return {'pid':int(path.name),'start_ticks':(path/'stat').read_text().rsplit(')',1)[1].split()[19],
+            'elf_sha256':expected_elf,'config_sha256':config_sha,'argv_sha256':sha(encoded(argv)),
+            'environment_sha256':sha(encoded(relevant(env))),
+            'base_environment_sha256':sha(encoded(base_environment)),'renderer':renderer.identity,
+            'loaded':True,'idle':True,'auth':True,
+            'runtime_policy':{key:metrics['engine'].get(key) for key in INFO_FIELDS}}
+
+
+def render(root, packet, config):
+    record = packet['record']
+    need(record['schema'] == 1 and record['kind'] == 'agentops-exact-http-requests', 'invalid frozen replay schema')
+    need(0 < len(record['rows']) <= 48 and sha(encoded(record)) == packet['package_sha256'], 'invalid replay count/identity')
+    for row in record['rows']:
+        need(sha(encoded(row['request'])) == row['request_sha256'], 'frozen request bytes differ')
+    (root/'record.json').write_bytes(encoded(record))
+    sys.argv=[str(root/'render.py'),'--source-root',str(SOURCE),'--config',str(config),
+              '--record',str(root/'record.json'),'--out',str(root/'witness.json')]
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        runpy.run_path(str(root/'render.py'),run_name='__main__')
+    witness=json.loads(read(root/'witness.json'))
+    need(witness['package_sha256'] == packet['package_sha256'] and witness['config_sha256'] == packet['config_sha256'], 'witness binding differs')
+    need(witness['renderer'] == packet['expected_renderer'] and len(witness['rows']) == len(record['rows']), 'witness renderer/count differs')
+    for actual, frozen in zip(witness['rows'],record['rows']):
+        need(actual['request_sha256'] == frozen['request_sha256'] and actual['token_count'] == frozen['expected_usage']['prompt_tokens'], 'actual HTTP input count differs')
+    return witness
+
+
+def main():
+    os.umask(0o077); sys.dont_write_bytecode=True
+    def deadline(_signal,_frame): raise TimeoutError('CPU probe/render deadline')
+    signal.signal(signal.SIGALRM,deadline); signal.alarm(180)
+    raw=sys.stdin.buffer.read(LIMIT+1);need(len(raw)<=LIMIT,'payload bound')
+    packet=json.loads(raw);config=Path(sys.argv[1])
+    need(packet['action'] in ('probe','render'),'unknown CPU action')
+    verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
+    need(set(packet['helpers']) == {'render.py','common.py'},'unexpected helper set')
+    with tempfile.TemporaryDirectory(prefix='agentops-http-proof-',dir='/tmp') as temporary:
+        root=Path(temporary)
+        for name,text in packet['helpers'].items():
+            data=text.encode();need(len(data)<=65536 and sha(data)==packet['helper_sha256'][name],'helper bytes differ')
+            (root/name).write_bytes(data)
+        sys.path.insert(0,str(root))
+        if packet['action']=='render':
+            result={'witness':render(root,packet,config)}
+        else:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                module=runpy.run_path(str(root/'render.py'),run_name='trusted_agentops_renderer')
+                renderer=module['Renderer'](SOURCE,config)
+            need(renderer.identity==packet['expected_renderer'],'actual renderer differs')
+            result={'binding':probe(renderer,packet['config_sha256'],packet['elf_sha256'],packet['model'],packet['environment_delta'])}
+        modules_match()
+        verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
+    signal.alarm(0)
+    print(json.dumps({'status':'PASS','action':packet['action'],**result},sort_keys=True,separators=(',',':')))
+
+
+if __name__=='__main__':
+    try: main()
+    except BaseException as error:
+        print(json.dumps({'status':'FAIL','error_type':type(error).__name__,'detail':str(error)[:600]}))
+        sys.exit(1)
