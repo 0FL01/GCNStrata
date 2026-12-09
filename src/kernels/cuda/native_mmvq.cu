@@ -24,6 +24,7 @@
 // SOFTWARE.
 
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/qwen4_q8_policy.hpp"
 #include "strata/kernels/dp4a.hpp"
 #include "strata/kernels/q8_1_finite.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -3087,6 +3088,27 @@ bool native_mmvq_pair(int ggml_type, const void* w1, const void* w2, const void*
 void native_q8_0_mmvq(const void* weights, const void* x_q8_1, float* y,
                        int n_in, int n_out, int ncols, void* stream) {
     if (q8_packed_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream)) return;   // STRATA_Q8_PACKED=1 tensors
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    // Explicit global wave/LDS controls retain precedence. The Qwen4 policy
+    // uses only full native matrices; distributed row shards keep their own
+    // dispatch. MMQ/prefill operators and unmeasured shapes/widths are untouched.
+    static const bool qwen4_q8 = [] {
+        const char* e = std::getenv("STRATA_Q4_Q8_POLICY");
+        return e && e[0] == '1' && !e[1];
+    }();
+    if (qwen4_q8 && !g_wave_off && !g_wave_lds && g_multi_exact) {
+        const auto p = qwen4_q8_policy(n_in, n_out, ncols);
+        if (p.rows_per_wave && native_qwen4_q8_rows_variant(weights, x_q8_1, y,
+                n_in, n_out, n_out, ncols, p.rows_per_wave, p.activation_lds, stream)) {
+            static const bool reported = [] {
+                std::fprintf(stderr, "strata: STRATA_Q4_Q8_POLICY=1: measured full-row Qwen4 Q8 dispatch active (T1/2/4/8)\n");
+                return true;
+            }();
+            (void)reported;
+            return;
+        }
+    }
+#endif
     small_mmvq<Q80Block, 8>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
 }
 
