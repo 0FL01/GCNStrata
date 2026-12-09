@@ -1,12 +1,21 @@
 # Qwen4 gfx906 Prefill Frontier — public journal
 
-Status: active R&D. R2 is the qualified production baseline after native
-state/STOP, long-context/decode, live AgentOps/replay, HTTP and vision gates.
-The 4000+ PP direction remains unachieved. The full owner journal and operational evidence
-remain private. This public copy preserves the original goal verbatim and
-records only public technical decisions, policy and aggregate measurements.
+Status: final combined prefill milestone; source integration complete. The
+published source combines HC SMALL+HPA, asynchronous MTP prefill scheduling and
+cooperative QSA selection. These controls remain opt-in with generic defaults off.
 
-## Request (verbatim)
+The final scope covers combined qualification under the existing release
+contract and stabilization of the best qualified configuration, or retention of
+the qualified baseline. The former throughput targets are not completion criteria.
+Further kernel and scheduling research is deferred. Installation, live identity
+and production closure are tracked separately in the private owner journal.
+
+The HC qualified-production checkpoint below remains the latest installation
+evidence published here; source integration does not update that evidence. The
+original request and earlier checkpoint queues are historical and do not extend
+the final milestone. Their published measurements and receipts are retained.
+
+## Original request (verbatim; scope superseded by the final milestone)
 
 # Goal: Qwen4 gfx906 Prefill Frontier. Agressive Optimization, be brutal
 
@@ -199,7 +208,7 @@ the exact live binary and logical policy, then used as the new recovery and
 research baseline. The operational admission and rollback contract is retained
 privately and remains unchanged. A laboratory result is not a deployment claim.
 
-## Next hypotheses and deferred AgentOps milestone
+## Historical next hypotheses and deferred AgentOps milestone
 
 The 4000 PP direction is not yet demonstrated and remains active. Investigate
 independent GU/down tiles, resident launch grouping, dense projections,
@@ -1008,8 +1017,9 @@ The actual qualified HC recovery lease is materialized from the reviewed
 contract. Subsequent hardware work must bind this selected HC identity;
 the former R2 recovery lease is retained as historical evidence.
 
-Research continues. The next hardware falsifiers are the frozen 18-request
-HC pipe512/192/128 matrix and the 24-request MTP callback scheduling matrix.
+The research queue at this HC checkpoint is superseded by the final milestone
+below. Its proposed hardware falsifiers were the frozen 18-request HC
+pipe512/192/128 matrix and the 24-request MTP callback scheduling matrix.
 QSA streaming top-k has no measured gain yet: its first build failed an
 inappropriate executable-size heuristic; the corrected build linked but
 failed strict containing-code-object identity. All 26 original kernel bodies,
@@ -1017,5 +1027,34 @@ descriptors and resource fields match; raw objects differ. Compiler CUID
 symbol/hash-table attribution and a reproducible compiler-supported build
 remain separate work. No failed build has been admitted to GPU timing.
 
-The 4000+ PP direction remains open. Distinct historical windows are not
-multiplied into a directly measured cumulative gain.
+The final milestone below replaces the open research direction. Distinct
+historical windows are not multiplied into a directly measured cumulative gain.
+
+## Final combined milestone — source integration and bounded scope
+
+Published integration source:
+[`f7b51137a13adf3c8f0203f83111ac3c10702c7b`](https://github.com/0FL01/GCNStrata/commit/f7b51137a13adf3c8f0203f83111ac3c10702c7b).
+The same source tree contains the HC SMALL row admission and weights-only HPA,
+asynchronous MTP prefill scheduling, and cooperative QSA prefill selection.
+Their controls remain independent:
+
+- HC uses `STRATA_Q4_HC_SMALL_ROWS` and `STRATA_Q4_HC_HPA_WEIGHTS`.
+- `STRATA_QWEN4_MTP_PREFILL_PIPE=2` selects asynchronous snapshot scheduling.
+- `STRATA_QSA_TOPK_PREFILL_COOP=1` requests cooperative prefill selection.
+
+Leaving these controls unset keeps each feature off. Existing admission and
+fallback paths remain in the source; integration does not enable them globally
+or select an installed profile. See the [HC row gate](../../src/prefill/hc_qwen4_rows.hpp),
+[HPA admission](../../src/prefill/hc_qwen4_hpa_state.hpp),
+[MTP scheduler](../../include/strata/program/mtp_prefill_schedule.hpp) and
+[QSA admission](../../include/strata/kernels/qsa_topk_prefill.hpp).
+
+The final scope is combined qualification, selection of the best qualified
+configuration, production closure and cleanup under the existing release
+contract. Correctness, state/STOP behavior, decode, context capacity and expert
+residency remain requirements. New research directions are deferred; the original
+throughput aspirations do not determine completion.
+
+This source entry adds no measurement or production-qualification claim.
+Installation evidence and the final operational decision remain separate from
+source publication and are recorded in the private owner journal.

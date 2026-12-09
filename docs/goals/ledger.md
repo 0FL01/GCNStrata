@@ -919,8 +919,28 @@ notes describe the measured campaign, not the live service.
   draft counters. Cold 32K 2403.2/2521.0 PP, cold 64K 2824.8/2822.2 PP;
   actual 1024-token decode 69.5 t/s. Actual authenticated health and 82 checksum entries
   reclosed; new qualified HC recovery lease materialized.
-- **Next:** HC smaller-pipe scheduling, bounded MTP overlap and QSA selection.
+- **Historical follow-up at this checkpoint:** HC smaller-pipe scheduling, bounded
+  MTP overlap and QSA selection; superseded by the final milestone below.
   QSA build control audit is unresolved: original 26 function bodies/descriptors/
   resources match but containing objects differ. No component gain or GPU pass.
 - **Evidence:** [AgentOps](../../bench/qwen4_frontier/receipts/hc-agentops.json),
   [selected production](../../bench/qwen4_frontier/receipts/hc-production.json).
+
+
+## 2026-12-09 — Final combined prefill milestone: source integration
+
+- **Source decision:** HC SMALL+weights-only HPA, asynchronous MTP prefill
+  scheduling and cooperative QSA selection coexist in published source
+  [`f7b51137a13adf3c8f0203f83111ac3c10702c7b`](https://github.com/0FL01/GCNStrata/commit/f7b51137a13adf3c8f0203f83111ac3c10702c7b).
+- **Defaults:** the feature controls remain independent and opt-in; leaving
+  them unset keeps the existing generic paths. Source integration does not
+  select an installed profile.
+- **Scope:** complete combined qualification and stabilize the best qualified
+  configuration under the existing release contract, or retain the qualified
+  baseline. The former throughput targets are not completion criteria. Further
+  kernel and scheduling research is deferred.
+- **Evidence boundary:** this entry records source integration, without new
+  measurement or production-qualification claims. Installation evidence and
+  final production closure are tracked in the private owner journal. Prior
+  public measurements retain their original identities and conditions.
+- **Source details:** [final milestone](2026-12-08-qwen4-prefill-frontier-public.md#final-combined-milestone--source-integration-and-bounded-scope).

@@ -28,16 +28,25 @@ and verify the actual service on the deployment host.
   records the initial artifact, geometry and runtime work. Its historical
   checkpoints are superseded by the qualified frontier releases below.
 - [Qwen4 prefill frontier](2026-12-08-qwen4-prefill-frontier-public.md):
-  **R2 qualified and deployed; research active.** Matched native R1 -> R2
+  **Final combined milestone; source integration complete.** HC SMALL+HPA,
+  asynchronous MTP prefill scheduling and cooperative QSA selection coexist in
+  the published source with generic defaults off. The release scope covers combined
+  qualification, selection of the best qualified profile and production closure;
+  further research is deferred and the former throughput targets are not
+  completion criteria. Source publication and installation evidence are separate.
+  The journal retains the qualified HC checkpoint and tracks the final scope.
+
+  Historical R2 checkpoint: matched native R1 -> R2
   gains are +6.48% at 32K / +6.08% at 64K, followed by exact canonical state/STOP,
   long-context/decode, live AgentOps/replay and HTTP/vision gates. Actual
   production repeats report 32K 2357.3/2483.7 and 64K 2796.3/2795.4 PP.
-  The 4000+ PP direction remains open. See the
-  [production receipt](../../bench/qwen4_frontier/receipts/r2-production.json).
+  See the historical
+  [R2 production receipt](../../bench/qwen4_frontier/receipts/r2-production.json).
 
 The [initial frontier journal](2026-12-08-qwen4-prefill-frontier-gfx906.md) remains
-the historical campaign record. The linked public checkpoint records the qualified
-R1 and R2 baselines and their separate service qualifications.
+the historical campaign record. The public journal records the qualified R1, R2
+and HC checkpoints, their separate service qualifications, and the final source
+integration scope. Operational closure remains in the private owner journal.
 
 ## Media pipelines (2026-09)
 
