@@ -1,5 +1,14 @@
 # GCNStrata goal map — four gfx906
 
+## Active Qwen4 decode frontier (2026-12-09)
+
+[Qwen4 single-stream decode frontier](2026-12-09-qwen4-decode-frontier-gfx906.md)
+targets at least200 pooled generated tokens/s on real AgentOps, with actual
+TTCR, frozen replay, prefill and production qualification. The starting HC
+replay is70.253 t/s. Hardware profiling, Qwen4 DFlash2 and a parallel expert
+verifier are in progress. This is separate from the closed prefill goal;
+CPU prototypes and donor performance do not establish target acceleration.
+
 Historical deploy/benchmark files are catalogued in [the immutable evidence archive](../EVIDENCE.md). Missing historical relative paths can be restored byte-for-byte; dated entries do not select a deployment or qualify current HEAD.
 
 GCNStrata is the source of truth for goals and the [Hypothesis Ledger](ledger.md).

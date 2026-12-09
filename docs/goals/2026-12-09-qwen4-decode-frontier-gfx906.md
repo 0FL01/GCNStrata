@@ -139,3 +139,82 @@ lease; production selection remained qualified HC, while its service was absent
 during the candidate window. This goal does not interrupt that owner. Prepare
 profiling and implementation, then re-read the actual selection and recovery
 binding before acquiring hardware. No speedup or deployment is claimed here.
+
+### Initial executable implementation checkpoint
+
+The fresh harness-v4 HC replay repeats12993 generated tokens and7888/15315
+accepted/offered in184945.3ms (70.253204596 t/s); prefill reads90331 tokens in
+62310.3ms (1449.6961 t/s), with zero reused tokens. All28 CPU-rendered input ID
+hashes and the installed renderer identity match its qualified witness.
+
+The first DFlash2 port includes actual width2048/Q16:KV2 geometry, HC-mixed
+block-input taps, theta10000000, actual Q5_K embeddings and Q8_0 target head.
+Q4/Q8/BF16 drafter artifacts are separate. A reference follow-up adds per-query
+sliding masks and an FP32 KV ring; the fast arm retains its documented FP16
+approximations. CPU mapping, packing, metadata and6360368 window/head mapping
+comparisons pass; device forward and acceptance remain unmeasured.
+
+Actual verifier MoE capture now has instance-specific filenames for PW parity,
+and retains original slot weights, shared/gate/output and token rows. Its host
+writer/parser tests pass. A native AgentOps driver drains both DONE/summary and
+the later depth-report boundary, avoiding attribution of one request's trailing
+diagnostics to the next. Ten combined host tests pass. Device graph compatibility
+and measured clean/diagnostic deltas remain next gates.
+
+The prior owner completed its own window and recovered HC. This goal's first
+guarded GPU packet is being staged. Source archive transfer timeout was an
+operator transport failure, not a model or runtime failure; no partial archive
+is admitted for execution.
+
+
+Local publication access note: before publishing, read `git-access.private.md` in the existing local private evidence directory referenced above. Operational access details stay outside Git.
+
+## P0 measured checkpoint — selected production changed independently
+
+The initial HC-bound lease refused before stopping production because another
+completed qualification cycle promoted the final combined profile. Readback
+verified source `f7b51137a13adf3c8f0203f83111ac3c10702c7b`, ELF
+`6df697afc1c65b1b0c7571a091406ed54aaed4178d87f750b0dbd7a09b5f8b67`,
+config `15a0bee466c432b5c4f197cea8e90a3a56fc0cb60bd2427170934c55c2a0d364`
+and compose `39d11062723cc402a71d5db90bd3c32999065312d0298236b8b2add8403c0d1b`.
+The installed qualification status is PASS, context is 350000, KV INT8, and
+all 10240 experts remain resident. The changed controls are MTP prefill pipe2
+and cooperative QSA prefill. This goal did not perform that promotion.
+
+A new isolated lease binds the actual selected release, preserving the prior
+lock, idle, owned-process cleanup and same-selection recovery checks. Its SHA
+is `0f8182446e2cba031d8dd6380d694fe06911681edb14ad7e86bebf07d2b7f88e`.
+All 28 requests were rendered again with the actual selected config and have
+identical token IDs and renderer identity to the HC witness. General also
+independently compared the unchanged HC-rendered corpus to the final v4 input
+witness: all request and token-ID hashes match.
+
+The complete native timing replay emitted 12993 tokens, accepted 7888 of 15315
+proposals, and spent 185309.7 ms decoding: **70.115056 t/s**. It read 90331
+prompt tokens in 60662.9 ms (1489.064980 t/s). These are native cold replay
+diagnostics; they do not replace HTTP TTCR or live task qualification.
+
+The actual counter is **5133 windows**, with **2.531268 emitted tokens/window**
+and **36.101636 ms/window**. Weighted components are verifier 31.989256 ms,
+commit/emit 0.849293 ms and draft 3.257643 ms. The original 5105 proxy equals
+the number of noninitial T4 windows here; the counter also includes 28 initial
+T1 windows. Raw accepted counts precede stop/cap truncation, so N minus accepted
+is not a valid general estimator of executed windows. At unchanged latency,
+even four emitted tokens/window would be only about 110.80 t/s.
+
+The short matched corpus (28 requests, caps at 128, 2556 emitted tokens) records
+36817.0 ms clean and 36822.1 ms with timing observers, a 0.014% duration change.
+All output IDs, finish reasons and speculative counters match. The separate
+verifier-event profile is still being collected; its initial rows increase
+verifier time from roughly 32 to 37 ms. Initial operator data places routed
+experts near one fifth of the instrumented verifier, with substantial dense,
+HC, shared-expert and head work. Consequently EP-only expert sharding is not
+assumed to be the main acceleration; clean-path SDK tracing and selective
+dense parallelism now have higher priority.
+
+Private campaign evidence resides in this goal's `selected-final-p0` directory
+on amude; the initial rejected binding is preserved separately. The first
+combined source snapshot `2a745735` is staged with 1075 per-file hashes for
+HIP compilation after the clean/diagnostic comparison. DFlash2 reference and
+fast acceptance screens, actual T1/T2/T4/T8 MoE captures, and the EP hardware
+probe are the next executable gates.
