@@ -1,0 +1,71 @@
+from pathlib import Path
+import struct
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import qualify_spec as gate
+
+
+class QualificationTest(unittest.TestCase):
+    def row(self):
+        owner = {key: '0' for key in gate.q.OWNER}
+        state = {key: 'same' for key in gate.q.COMMITTED}
+        return {'case': 'probe', 'input_sha256': 'a' * 64, 'tokens': [1, 2, 3], 'finish': 'length',
+                'prompt': 30, 'reused': 0, 'read_n': 30, 'generated': 3,
+                'accept': 1, 'offered': 3, 'states': [{'owner': owner, 'state': state}]}
+
+    def test_draft_counters_are_observed_only(self):
+        a, b = self.row(), self.row()
+        b.update(accept=5, offered=14)
+        self.assertTrue(gate.compare_target(a, b)['committed_state_equal'])
+        self.assertFalse(gate.compare_target(a, b)['raw_drafter_and_spare_state_equality_claim'])
+
+    def test_output_work_and_state_mismatch_rejected(self):
+        for key, value in [('tokens', [1, 4, 3]), ('finish', 'stop'), ('reused', 1), ('read_n', 29)]:
+            a, b = self.row(), self.row()
+            b[key] = value
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                gate.compare_target(a, b)
+        a, b = self.row(), self.row()
+        b['states'][0]['state']['gdn'] = 'changed'
+        with self.assertRaises(RuntimeError):
+            gate.compare_target(a, b)
+
+    def test_stop_different_frontier_never_claims_state_equality(self):
+        a, b = self.row(), self.row()
+        a['finish'] = b['finish'] = 'cancel'
+        b['tokens'].append(7)
+        b['generated'] += 1
+        b['states'][0]['state']['gdn'] = 'changed'
+        value = gate.compare_target(a, b, True)
+        self.assertEqual(value['common_tokens'], 3)
+        self.assertFalse(value['committed_state_equal'])
+
+    def test_stop_equal_frontier_checks_state(self):
+        a, b = self.row(), self.row()
+        a['finish'] = b['finish'] = 'cancel'
+        b['states'][0]['state']['gdn'] = 'changed'
+        with self.assertRaises(RuntimeError):
+            gate.compare_target(a, b, True)
+
+    def test_reject_records_match_native_byte_layout(self):
+        tokens = [17, 248319, 0, 13]
+        blob = gate.rejection_payload([11] * 50, tokens)
+        self.assertEqual(len(blob), 52 * (len(tokens) - 1))
+        for j in range(len(tokens) - 1):
+            record = struct.unpack_from('<3q7i', blob, 52 * j)
+            self.assertEqual(record[:3], (50 + j, tokens[j], 8))
+            self.assertNotEqual(record[3], tokens[j + 1])
+            self.assertTrue(all(0 <= x < 248320 for x in record[3:]))
+
+    def test_remove_args_rejects_duplicates_or_missing_values(self):
+        self.assertEqual(gate.remove_args(['--mtp', 'x', '--spec', '4'], ['--mtp']), ['--spec', '4'])
+        for args in (['--mtp'], ['--mtp', 'x', '--mtp', 'y']):
+            with self.assertRaises(RuntimeError):
+                gate.remove_args(args, ['--mtp'])
+
+
+if __name__ == '__main__':
+    unittest.main()
