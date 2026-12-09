@@ -78,6 +78,11 @@ public:
               void* stream, std::string& err, void* borrow = nullptr, uint64_t borrow_bytes = 0,
               bool borrow_spill = false);
 
+    /// Default-off Qwen4 HC weights-only metadata, prepared after mandatory
+    /// serving initialization. Original BF16 tensors and device allocations are
+    /// unchanged. Records complete D2H/CPU startup cost before READY.
+    bool prepare_qwen4_hpa_weights(std::string& err);
+
 #if defined(STRATA_HC_F16_EXACT_BUILT)
     bool prepare_hc_f16_exact(std::string& err);
 #endif

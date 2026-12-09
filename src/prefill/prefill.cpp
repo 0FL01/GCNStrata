@@ -10,6 +10,7 @@
 #if defined(STRATA_QWEN4_HC_BUILT)
 #include "hc_qwen4.hpp"
 #endif
+#include "hc_qwen4_hpa_state.hpp"
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/fused_gr.hpp"
@@ -881,6 +882,7 @@ struct Prefill::Impl {
     bool borrowed = false, borrow_spill = false;
     cudaStream_t cs = nullptr, copy = nullptr;
     Gemm gemm;
+    qwen4_hpa::State hc_hpa; // host metadata only; no device allocation or borrowed storage
     std::unique_ptr<core::LoopRows> loop_rows;
     const core::LoopPlan* loop_plan = nullptr;
     int loop_owner = -1;
@@ -1524,6 +1526,100 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         return false;
     }
     return true;
+}
+
+#if defined(STRATA_QWEN4_HC_BUILT)
+namespace {
+bool split_help_env();
+qwen4_hpa::Binding hpa_binding(const core::WeightRef* w, int layer, int half) {
+    qwen4_hpa::Binding b;
+    b.layer = layer; b.half = half;
+    if (w) {
+        b.data = static_cast<const uint16_t*>(w->data); b.bytes = w->bytes;
+        b.n = w->ne1; b.k = w->ne0;
+        b.bf16 = w->kind == core::WeightKind::Bf16InF32;
+        b.resident = w->resident; b.alternate = w->q8_scale || w->hc_q8;
+    }
+    return b;
+}
+void hpa_cuda_checked(cudaError_t status, const char* operation) {
+    if (status != cudaSuccess) {
+        // No optional fallback with a failed/possibly poisoned device context.
+        // In particular, do not free a D2H destination after a failed drain.
+        std::fprintf(stderr, "QWEN4_HC_HPA_FATAL operation=%s error=%s\n", operation, cudaGetErrorString(status));
+        std::abort();
+    }
+}
+struct HpaOwner {
+    int previous = -1;
+    explicit HpaOwner(int device) {
+        hpa_cuda_checked(cudaGetDevice(&previous), "get-owner");
+        if (previous != device) hpa_cuda_checked(cudaSetDevice(device), "set-owner");
+        int actual = -1;
+        hpa_cuda_checked(cudaGetDevice(&actual), "verify-owner");
+        if (actual != device) { std::fprintf(stderr, "QWEN4_HC_HPA_FATAL owner mismatch\n"); std::abort(); }
+    }
+    ~HpaOwner() { hpa_cuda_checked(cudaSetDevice(previous), "restore-owner"); }
+    HpaOwner(const HpaOwner&) = delete;
+    HpaOwner& operator=(const HpaOwner&) = delete;
+};
+}
+#endif
+
+bool Prefill::prepare_qwen4_hpa_weights(std::string& err) {
+    const auto cfg = qwen4_hpa::config();
+    if (cfg.error) { err = cfg.error; return false; }
+    if (!cfg.requested) return true; // no device query, copy, scan or allocation when disabled
+#if !defined(STRATA_QWEN4_HC_BUILT)
+    err = "STRATA_Q4_HC_HPA_WEIGHTS requires the gfx906 Qwen4 HC build"; return false;
+#else
+    if (qwen4_hc::requested_mode() != qwen4_hc::Mode::separate) {
+        err = "STRATA_Q4_HC_HPA_WEIGHTS requires STRATA_Q4_HC=1"; return false;
+    }
+    Impl& m = *impl_;
+    const auto started = Clock::now();
+    const bool compatible = core::kQ4Lite && m.wt && m.g && m.ss && m.cs &&
+        m.g->n_layers == 40 && m.g->n_embd == 2048 && m.g->hc == 4 && m.g->hc_lr == 256 &&
+        m.g->n_expert == 256 && m.g->n_expert_used == 8 && m.g->n_ff == 512 &&
+        (m.T_max == 2560 || m.T_max == 4096) && !serial_stage_ && !m.loop_plan &&
+        !m.borrowed && !m.borrow_spill && !m.pp && !m.help_pp && !helper_ &&
+        !cpu_share_on() && !split_help_env() && !gr_unfused() && !hc_upmix() &&
+        !hcd_exact() && !m.f16_io && !m.xn_f16 && !m.xn16_lo && !m.lo16_lo &&
+        m.gemm.stream() == m.cs && m.device >= 0 && stage_lb_ >= 0 &&
+        stage_le_ > stage_lb_ && stage_le_ <= 40;
+    std::array<qwen4_hpa::Binding, qwen4_hpa::kMaxMatrices> weights{};
+    unsigned count = 0;
+    if (compatible) {
+        for (int layer = int(stage_lb_); layer < stage_le_; ++layer) for (int half = 0; half < 2; ++half) {
+            const std::string name = "blk." + std::to_string(layer) + (half == 0 ? ".hc_attn_down.weight" : ".hc_ffn_down.weight");
+            weights[count++] = hpa_binding(m.wt->find(name), layer, half);
+        }
+        const HpaOwner owner(m.device);
+        cudaDeviceProp p{};
+        hpa_cuda_checked(cudaGetDeviceProperties(&p, m.device), "properties");
+        const bool device_ok = strata::kernels::gfx_arch_is(p.gcnArchName, "gfx906") && p.warpSize == 64;
+        if (!m.hc_hpa.prepare(cfg, device_ok, m.device, m.cs, int(stage_lb_), int(stage_le_), weights.data(), count,
+            [&](const uint16_t* from, uint16_t* to, size_t bytes, std::string&) {
+                hpa_cuda_checked(cudaMemcpyAsync(to, from, bytes, cudaMemcpyDeviceToHost, m.cs), "weight-readback");
+                hpa_cuda_checked(cudaStreamSynchronize(m.cs), "weight-readback-drain");
+                return true;
+            }, err)) return false;
+    } else {
+        if (!m.hc_hpa.prepare(cfg, false, m.device, m.cs, int(stage_lb_), int(stage_le_), nullptr, 0,
+            [](const uint16_t*, uint16_t*, size_t, std::string&) { return false; }, err)) return false;
+    }
+    std::fprintf(stderr, "QWEN4_HC_HPA_PREPARE device=%d stage_lb=%lld stage_le=%lld active=%d reason=%s "
+                 "matrices=%u slabs=%u admitted_slabs=%u metadata_bytes=%zu d2h_bytes=%llu "
+                 "host_scratch_bytes=%zu requested_device_bytes=0 init_wall_ms=%.6f\n",
+                 m.device, (long long)stage_lb_, (long long)stage_le_, int(m.hc_hpa.active), m.hc_hpa.reason,
+                 m.hc_hpa.count, m.hc_hpa.count * 4, m.hc_hpa.accepted_slabs,
+                 size_t(m.hc_hpa.count) * sizeof(qwen4_hpa::Metadata),
+                 (unsigned long long)m.hc_hpa.readback_bytes,
+                 m.hc_hpa.readback_bytes ? qwen4_hpa::kMatrixBytes : size_t(0), ms_since(started));
+    // Called once after all mandatory serving allocations and before READY.
+    // Every next stage reads only its own immutable BF16 down matrices.
+    return !next_ || next_->prepare_qwen4_hpa_weights(err);
+#endif
 }
 
 #if defined(STRATA_HC_F16_EXACT_BUILT)
@@ -2747,8 +2843,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #if defined(STRATA_QWEN4_HC_BUILT)
     const auto q4_hc_mode = core::kQ4Lite ? qwen4_hc::requested_mode() : qwen4_hc::Mode::off;
     uint64_t q4_hc_counts[4] = {}; // separate down, separate injection, fused, declined
+    uint64_t q4_hpa_launches = 0, q4_hpa_w_slabs = 0;
     struct Q4HcReceipt {
         bool report; int mode, device; int64_t lb, le, n, pos; const uint64_t* counts;
+        bool hpa; const uint64_t *hpa_launches, *hpa_w_slabs;
         ~Q4HcReceipt() {
             if (report && mode) std::fprintf(stderr,
                 "QWEN4_HC mode=%d device=%d stage_lb=%lld stage_le=%lld run_n=%lld pos0=%lld "
@@ -2756,9 +2854,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 mode, device, (long long)lb, (long long)le, (long long)n, (long long)pos,
                 (unsigned long long)counts[0], (unsigned long long)counts[1],
                 (unsigned long long)counts[2], (unsigned long long)counts[3]);
+            if (report && hpa) std::fprintf(stderr,
+                "QWEN4_HC_HPA device=%d stage_lb=%lld stage_le=%lld run_n=%lld pos0=%lld "
+                "launches=%llu W_admitted_slabs=%llu mode_guard=per_CTA descriptor=by_value requested_device_bytes=0\n",
+                device, (long long)lb, (long long)le, (long long)n, (long long)pos,
+                (unsigned long long)*hpa_launches, (unsigned long long)*hpa_w_slabs);
         }
     } q4_hc_receipt{qwen4_hc::report_enabled(), int(q4_hc_mode), m.device,
-                    stage_lb_, stage_le_, n, pos0, q4_hc_counts};
+                    stage_lb_, stage_le_, n, pos0, q4_hc_counts, m.hc_hpa.active, &q4_hpa_launches, &q4_hpa_w_slabs};
 #endif
 #if defined(STRATA_HC_BF16_CLONE_BUILT)
     uint64_t hc_clone_counts[2] = {};
@@ -3422,7 +3525,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     wi->kind == core::WeightKind::Bf16InF32 && wd->data && wi->data &&
                     wd->ne0 == 8192 && wd->ne1 == 256 && wd->bytes >= 8192ull * 256 * 2 &&
                     wi->ne0 == 8192 && wi->ne1 == 4 && wi->bytes >= 8192ull * 4 * 2) {
-                    q4_hc_route = qwen4_hc::down(m.xn16, (const uint16_t*)wd->data,
+                    if (m.hc_hpa.active && q4_hc_mode == qwen4_hc::Mode::separate) {
+                        const auto* metadata = m.hc_hpa.lookup(hpa_binding(wd, int(l), half), T, m.device, m.cs);
+                        if (metadata && qwen4_hc::down_weights_hpa(m.xn16, (const uint16_t*)wd->data,
+                            m.lo, T, m.device, m.cs, *metadata)) {
+                            q4_hc_route = 1;
+                            ++q4_hpa_launches;
+                            q4_hpa_w_slabs += qwen4_hpa::admitted_slabs(*metadata);
+                        }
+                    }
+                    if (!q4_hc_route) q4_hc_route = qwen4_hc::down(m.xn16, (const uint16_t*)wd->data,
                         (const uint16_t*)wi->data, m.lo, m.inj, T, m.device, m.cs);
                     hdown = q4_hc_route != 0;
                     ++q4_hc_counts[q4_hc_route == 2 ? 2 : q4_hc_route == 1 ? 0 : 3];

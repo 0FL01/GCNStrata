@@ -11964,6 +11964,10 @@ int main(int argc, char** argv) {
             return 1;
         }
 #endif
+        if (!sp.prepare_qwen4_hpa_weights(err)) {
+            std::fprintf(stderr, "strata serve: %s\n", err.c_str());
+            return 1;
+        }
         // Preserve every startup free-memory decision, including both optional HC workspaces.
         // The exact temporary duplicate-head reservation becomes usable slack only here, before READY.
         if (!mtp.release_head_borrow_reservation(err)) {

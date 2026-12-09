@@ -609,7 +609,18 @@ if(STRATA_HIP_GFX906)
       $<$<COMPILE_LANGUAGE:HIP>:-O2> $<$<COMPILE_LANGUAGE:HIP>:-fno-fast-math>)
     target_sources(strata_prefill PRIVATE $<TARGET_OBJECTS:strata_qwen4_hc>)
     set_property(SOURCE src/prefill/prefill.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_QWEN4_HC_BUILT=1)
-    add_executable(qwen4_hc_parity tests/hip/hc_qwen4_parity.cpp $<TARGET_OBJECTS:strata_qwen4_hc>)
+    # MODE changes belong to a test-only same-source compilation. Never link it
+    # into strata_prefill: actual parity/timing still call the production object.
+    add_library(strata_qwen4_hc_mode_witness OBJECT EXCLUDE_FROM_ALL tests/hip/hc_qwen4_mode_witness.cu)
+    set_source_files_properties(tests/hip/hc_qwen4_mode_witness.cu PROPERTIES LANGUAGE HIP)
+    set_target_properties(strata_qwen4_hc_mode_witness PROPERTIES
+      HIP_ARCHITECTURES gfx906 HIP_STANDARD 17 HIP_STANDARD_REQUIRED ON HIP_EXTENSIONS OFF
+      INTERPROCEDURAL_OPTIMIZATION FALSE)
+    target_include_directories(strata_qwen4_hc_mode_witness PRIVATE src/prefill)
+    target_compile_options(strata_qwen4_hc_mode_witness PRIVATE
+      $<$<COMPILE_LANGUAGE:HIP>:-O2> $<$<COMPILE_LANGUAGE:HIP>:-fno-fast-math>)
+    add_executable(qwen4_hc_parity tests/hip/hc_qwen4_parity.cpp
+      $<TARGET_OBJECTS:strata_qwen4_hc> $<TARGET_OBJECTS:strata_qwen4_hc_mode_witness>)
     target_include_directories(qwen4_hc_parity PRIVATE src/prefill ${_strata_gpu_include_directories})
     target_link_libraries(qwen4_hc_parity PRIVATE ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
     add_test(NAME qwen4_hc_parity COMMAND qwen4_hc_parity)

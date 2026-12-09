@@ -421,3 +421,38 @@ opens persistent compressed planar down weights (Q5_K/Q6_K), upload-once
 preparation and MTP/virtual-stage scheduling. Those are hypotheses. A replay
 that removes only bubbles/callbacks cannot by itself reach 4000 PP while the
 current last-owner service remains 18.542 seconds per 64K prompt.
+
+
+## Production-linked HC prototypes and R2 API interruption
+
+Two independent default-off controls now have production-linked qualification
+helpers: `STRATA_Q4_HC_SMALL_ROWS=1` admits only the six measured mode-1 row
+counts, and `STRATA_Q4_HC_HPA_WEIGHTS=1` prepares owner-local weight metadata
+before READY and uses the exact-order weights-only fold at T2560/T4096. The
+original BF16 matrices remain resident; no converted-weight device allocation or
+activation scan is introduced. The HPA descriptor is passed by value. Device
+errors are fatal, while host allocation refusal before any enqueue retains the
+original path. Both serving controls remain disabled by default.
+
+The new component helper calls the actual production object for full-word
+parity and complete down-plus-injection ABBA timing. Separate untimed checks
+cover dead-lo lifetime, graph replay, changed and restored actual inputs, nine
+adverse numeric cases, and a test-only same-source MODE set/read/restore witness.
+The MODE compilation is never linked into the serving executable. Its per-wave
+predicate records are not instruction-retirement measurements. Host qualification
+passes 9 component, 11 HPA and 6 small-row groups. New HIP compilation, device
+parity, all-owner preparation accounting, native state/long/decode and live
+AgentOps remain pending; prior standalone gains do not qualify the new ABI.
+See [HC component contract](../../bench/qwen4_frontier/HC_COMPONENT.md),
+[HPA runtime contract](../../bench/qwen4_frontier/HPA_RUNTIME.md) and
+[small-row contract](../../bench/qwen4_frontier/HC_SMALL_ROWS.md).
+
+The subsequent R2 live API attempt passes stream-usage and admission, then
+records a cache-audit TimeoutError with incomplete request accounting. The
+window remains failed; it supplies no completed task-suite or replay claim.
+The supervisor's SSH channel also exits255 before its final recovery receipt.
+The owned candidate reports complete cleanup, and an independent inspection
+under both installed locks confirms the selected R1 identity, healthy/idle
+state and the recovery log's authenticated smoke plus unauthenticated rejection.
+No new service lifecycle action is needed. The original failure receipt remains
+unchanged. The timeout mechanism is under investigation; R2 promotion is held.

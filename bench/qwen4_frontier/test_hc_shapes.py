@@ -280,7 +280,7 @@ class HcShapeTests(unittest.TestCase):
             self.assertEqual(max((2*t*4+row*4+3) for row in rows),t*12-1)
             self.assertLess(t*12,t*256)
 
-    def test_runtime_admission_is_still_measured_only(self):
+    def test_baseline_gate_and_standalone_source_seam_are_preserved(self):
         source = (ROOT/'src/prefill/hc_qwen4.cu').read_text()
         self.assertIn('bool measured_rows(int64_t t) { return t==2560||t==4096; }',source)
         bench = PROBE.read_text()
