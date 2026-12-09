@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Owner-leased target-state, STOP, hot-cache and long-context speculative gates.
+
+The plan pins both actual profiles, ELF files and input fixtures. State mode
+adds declared cache/observer controls and a fixed-B8 all-reject replay; it is
+diagnostic. Performance/capacity modes retain the supplied clean configurations.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import uuid
+import candidate_driver as c
+
+p, q, HERE = c.p, c.q, Path(__file__).resolve().parent
+policy = c.module('qualification_spec_policy', HERE.parent / 'qwen4_frontier' / 'agentops_spec_policy.py')
+MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE', 'STRATA_QWEN4_MTP_PREFILL8',
+           'STRATA_MTP_STAGE0', 'STRATA_QWEN4_MTP_HIDDEN_BATCH'}
+STATE_ENV = {k: v for k, v in q.STATE_ENV.items() if k != 'STRATA_SNAPSHOT_VERIFY'}
+
+
+def remove_args(args, names):
+    result = list(args)
+    for name in names:
+        q.need(result.count(name) <= 1, 'Duplicate option: ' + name)
+        if name in result:
+            at = result.index(name)
+            q.need(at + 1 < len(result), 'Missing option value: ' + name)
+            del result[at:at + 2]
+    return result
+
+
+def compare_target(a, b, cancelled=False):
+    q.need(a['input_sha256'] == b['input_sha256'], 'Target comparison input differs')
+    if cancelled:
+        count = min(len(a['tokens']), len(b['tokens']))
+        q.need(a['finish'] == b['finish'] == 'cancel' and a['tokens'][:count] == b['tokens'][:count], 'STOP output prefix differs')
+        same_frontier = a['generated'] == b['generated'] and a['read_n'] == b['read_n']
+        if same_frontier:
+            q.need(q.committed(a) == q.committed(b), 'STOP target state differs at equal frontier')
+        return {'common_tokens': count, 'equal_frontier': same_frontier,
+                'committed_state_equal': same_frontier and bool(a['states'])}
+    for key in ('tokens', 'finish', 'prompt', 'reused', 'read_n'):
+        q.need(a[key] == b[key], a['case'] + ': target/work mismatch in ' + key)
+    q.need(q.committed(a) == q.committed(b), a['case'] + ': committed target state differs')
+    return {'case': a['case'], 'output_ids_equal': True, 'committed_state_equal': bool(a['states']),
+            'draft_counters_observed': {'reference': [a['accept'], a['offered']], 'candidate': [b['accept'], b['offered']]},
+            'raw_drafter_and_spare_state_equality_claim': False}
+
+
+def rejection_payload(ids, tokens, width=8):
+    q.need(width == 8 and len(tokens) >= 2 and len(ids) + len(tokens) + width < 350000,
+           'Forced-reject fixture must remain inside context')
+    result = bytearray()
+    for j, anchor in enumerate(tokens[:-1]):
+        wrong = (tokens[j + 1] + 1) % 248320
+        result.extend(struct.pack('<3q7i', len(ids) + j, anchor, width, wrong, 0, 0, 0, 0, 0, 0))
+    return bytes(result)
+
+
+def checked_profile(row):
+    q.need(re.fullmatch('[0-9a-f]{40}', row['source_commit']), 'Full profile source commit required')
+    binary = p.pinned(row['binary'], row['elf_sha256'], 'Profile ELF')
+    config = p.pinned(row['config'], row['config_sha256'], 'Profile configuration')
+    cfg = json.loads(Path(config).read_text())
+    args, env = c.resolve(cfg, row['spec'], 0, row['drafter'], 'clean', [])
+    q.need(not {'STRATA_DFLASH2_RECORD', 'STRATA_DFLASH2_REPLAY'} & set(env), 'Clean profile contains proposal recording/replay')
+    return dict(row, binary=binary, args=args, env=env)
+
+
+def inherited_locks(rows):
+    q.need(len(rows) == 2 and {row['fd'] for row in rows} == {8, 9}, 'Both installed lock descriptors required')
+    for row in rows:
+        path = Path(row['path'])
+        q.need(path.is_absolute() and '..' not in path.parts, 'Absolute installed lock path required')
+        fd, installed = os.fstat(row['fd']), path.stat()
+        q.need((fd.st_dev, fd.st_ino) == (installed.st_dev, installed.st_ino), 'Inherited installed lock inode differs')
+        info = Path('/proc/self/fdinfo/' + str(row['fd'])).read_text()
+        q.need(re.search(r'^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+', info, re.M), 'Installed exclusive flock not held')
+
+
+def command(name, owner, image, binary, args, env, mounts, extra):
+    cmd = ['docker', 'run', '--rm', '--init', '-i', '--name', name,
+           '--label', 'qwen4.prefill.frontier=owned', '--label', 'qwen4.qualification.owner=' + owner,
+           '--pull', 'never', '--network', 'none', '--device=/dev/kfd', '--device=/dev/dri',
+           '--group-add=video', '--ipc=host', '--ulimit', 'memlock=-1:-1', '-v', binary + ':/qualified-strata:ro']
+    for source, target in [(x, x) for x in mounts] + extra:
+        q.need(not any(ch in source + target for ch in ':,\r\n\x00'), 'Unsafe readonly bind')
+        cmd += ['-v', source + ':' + target + ':ro']
+    for key, value in sorted(env.items()):
+        q.need(re.fullmatch('[A-Za-z_][A-Za-z_0-9]*', key) and '\x00' not in str(value), 'Invalid native environment')
+        cmd += ['-e', key + '=' + str(value)]
+    return cmd + ['--entrypoint', '/qualified-strata', image, '--serve', *args]
+
+
+def run(a):
+    q.clean_environment(os.environ)
+    q.need('STRATA_SPEC_DEPTH' not in os.environ, 'Remove ambient depth observer')
+    plan_path = p.pinned(a.plan, a.plan_sha256, 'Qualification plan')
+    plan = json.loads(Path(plan_path).read_text())
+    q.need(plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
+    q.need(plan['image'] == q.IMAGE, 'Qualified runtime image differs')
+    name = os.environ.get('QWEN4_LAB_NAME', '')
+    q.need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name), 'Current admitted lease required')
+    corpus_ref, fixture_ref = plan['corpus'], plan['fixtures']
+    corpus = json.loads(Path(p.pinned(corpus_ref['path'], corpus_ref['sha256'], 'Corpus')).read_text())
+    c.validate_corpus(corpus, corpus_ref['render_config_sha256'])
+    fixtures = json.loads(Path(p.pinned(fixture_ref['path'], fixture_ref['sha256'], 'Canonical fixtures')).read_text())
+    for key in ('256', '2048', '65536', '349000'):
+        row = fixtures[key]
+        q.need(len(row['ids']) == int(key) and q.ids_sha(row['ids']) == row.get('input_sha256', row.get('sha256')), 'Canonical fixture identity: ' + key)
+    base_index, other_index = plan['base_index'], plan['other_index']
+    selected = {x['corpus_index']: x for x in p.corpus_rows(corpus, 64, [base_index, other_index])}
+    base, other = selected[base_index], selected[other_index]
+    q.need(base_index != other_index and base['task_id'] != other['task_id'] and base['effective_cap'] == 64,
+           'Two independent actual tasks and a 64-token base required')
+    profiles = {key: checked_profile(plan[key]) for key in ('reference', 'candidate')}
+    q.need(profiles['reference']['drafter'] == 'mtp' and profiles['candidate']['drafter'] == 'dflash2', 'Expected MTP to DFlash2 transition')
+    policy.config_transition(*[json.loads(Path(profiles[key]['config']).read_text()) for key in ('reference', 'candidate')], plan['policy'])
+    p.pinned(plan['policy']['drafter']['path'], plan['policy']['drafter']['sha256'], 'DFlash2 pack')
+    mounts = [str(Path(x).resolve(strict=True)) for x in plan['mounts']]
+    q.need(all(Path(x).is_dir() for x in mounts), 'Explicit model mounts required')
+    if a.check_only:
+        print(json.dumps({'status': 'CPU_ADMISSION_PASS', 'plan_sha256': a.plan_sha256,
+                          'policy': policy.PROFILE, 'gpu_execution': False}, sort_keys=True))
+        return
+    inherited_locks(plan['locks'])
+    out = Path(a.out).absolute()
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    identity = {'plan': plan, 'plan_sha256': a.plan_sha256, 'mode': a.mode,
+                'driver_sha256': q.sha(__file__), 'reader_sha256': q.sha(p.QUALIFY),
+                'state_fields': q.COMMITTED, 'owner_fields': q.OWNER,
+                'http_replay': False, 'ttcr_measured': False, 'clean_performance_claim': a.mode != 'state'}
+    q.dump(out / 'identity.private.json', identity)
+    summary = {'status': 'RUNNING', 'identity': identity, 'arms': []}
+    q.dump(out / 'summary.private.json', summary)
+    reference = {}
+    arm_names = ['reference', 'candidate'] + (['forced-reject'] if a.mode == 'state' else [])
+    try:
+        for arm in arm_names:
+            profile = profiles['reference' if arm == 'reference' else 'candidate']
+            args, env, extra = list(profile['args']), dict(profile['env']), []
+            state = a.mode == 'state'
+            if state:
+                args = q.set_args(args, q.CACHE_ARGS)
+                env.update(STATE_ENV)
+                if arm == 'reference':
+                    args = q.set_args(remove_args(args, ('--mtp', '--mtp-window')), {'--spec': 1})
+                    for key in MTP_ENV:
+                        env.pop(key, None)
+                elif arm == 'forced-reject':
+                    args = q.set_args(args, {'--prompt-cache': 0})
+                    payload = out / 'forced-reject.bin'
+                    payload.write_bytes(rejection_payload(base['ids'], reference['actual/base']['tokens']))
+                    env.update(STRATA_DFLASH2_T='8', STRATA_DFLASH2_REPLAY='/forced-reject.bin')
+                    extra.append((str(payload), '/forced-reject.bin'))
+            armout = out / arm
+            armout.mkdir(mode=0o700)
+            owner = uuid.uuid4().hex
+            cmd = command(name, owner, plan['image'], profile['binary'], args, env, mounts, extra)
+            q.dump(armout / 'resolved.private.json', {'source': profile['source_commit'], 'elf_sha256': profile['elf_sha256'],
+                   'config_sha256': profile['config_sha256'], 'args': args, 'env': env, 'cmd': cmd,
+                   'diagnostic_policy_overrides': state, 'proposal_replay_bypasses_drafter_ask': arm == 'forced-reject'})
+            native, complete, rows, checks = None, False, {}, {}
+            try:
+                native = q.Native(cmd, name, owner, armout / 'native.private.log', a.arm_timeout)
+                native.ready(a.startup_timeout)
+                expected_spec = 1 if state and arm == 'reference' else profile['spec']
+                q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
+                q.dump(armout / 'info.private.json', native.info)
+                def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
+                    if case in reference:
+                        q.need(q.ids_sha(ids) == reference[case]['input_sha256'], 'Derived input diverged: ' + case)
+                    row = native.request(ids, cap, ckpt, None, case, state, a.request_timeout, stop)
+                    if cold:
+                        q.need(row['reused'] == 0, 'Expected cold request: ' + case)
+                    rows[case] = row
+                    with (armout / 'requests.private.jsonl').open('a') as stream:
+                        stream.write(json.dumps(row, sort_keys=True) + '\n')
+                    if case in reference:
+                        checks[case] = compare_target(reference[case], row, bool(stop))
+                    print(json.dumps({'arm': arm, 'case': case, 'generated': row['generated'], 'reused': row['reused'],
+                                      'tg_ms': row['tg_ms'], 'pp_ms': row['pp_ms']}, sort_keys=True), flush=True)
+                    return row
+                if a.mode == 'performance':
+                    gen('warmup/256', fixtures['256']['ids'], cap=16, cold=True)
+                    for repeat in range(2):
+                        gen('pp64k/' + str(repeat), fixtures['65536']['ids'], cap=32, cold=True)
+                elif a.mode == 'capacity':
+                    gen('capacity/349000', fixtures['349000']['ids'], cap=16, cold=True)
+                elif arm == 'forced-reject':
+                    forced = gen('actual/base', base['ids'], cap=64, cold=True)
+                    q.need(forced['accept'] == 0 and forced['offered'] == 7 * (forced['generated'] - 1), 'Forced all-reject B8 coverage missing')
+                    checks['forced_rejection'] = {'rejected_B8_windows': forced['generated'] - 1,
+                        'payload_sha256': q.sha(payload), 'drafter_ask_arithmetic_tested': False}
+                else:
+                    seed = gen('actual/base', base['ids'], ckpt=1, cold=True)
+                    append_ids = base['ids'] + seed['tokens']
+                    append = gen('hot/live-append', append_ids, ckpt=1)
+                    q.need(append['reused'] == len(append_ids) - 1 and append['read_n'] == 1, 'Hot append did not reuse committed prefix')
+                    checks['unsupported_disk_state'] = [native.refusal(op, '/tmp/qualified-refused.s2s') for op in ('SAVE', 'RESTORE')]
+                    detour = gen('hot/detour', other['ids'], cap=16, ckpt=1)
+                    remount_ids = append_ids + append['tokens']
+                    remount = gen('hot/remount', remount_ids, cap=32, ckpt=1)
+                    q.need(remount['reused'] == len(remount_ids) - 1 and remount['read_n'] == 1, 'Park restore lost committed prefix')
+                    q.need(any('conversation cache: parked ' in x for x in detour['events']) and
+                           any('conversation cache: restored ' in x for x in remount['events']), 'Park/restore was not observed')
+                    readbacks = [q.fields(x) for x in remount['events'] if 'PP4_SNAPSHOT_VERIFY ' in x]
+                    q.need({x.get('layers') for x in readbacks if x.get('readback') == 'ok'} ==
+                           {'0:10', '10:20', '20:30', '30:40'}, 'Four-owner restored target readback missing')
+                    checks['park_target_readbacks'] = readbacks
+                    reset_ids = fixtures['256']['ids']
+                    reset = gen('reset/control', reset_ids, cap=32, cold=True)
+                    control = gen('stop/decode-control', fixtures['2048']['ids'], cap=64, cold=True)
+                    cancelled = gen('stop/decode', fixtures['2048']['ids'], cap=4096, stop='decode', cold=True)
+                    count = min(len(control['tokens']), len(cancelled['tokens']))
+                    q.need(control['tokens'][:count] == cancelled['tokens'][:count], 'STOP differs from own clean prefix')
+                    for phase in ('decode', 'prefill'):
+                        if phase == 'prefill':
+                            gen('stop/prefill', fixtures['65536']['ids'], cap=32, stop='prefill', cold=True)
+                        reset_after = gen('reset/after-' + phase, reset_ids, cap=32, cold=True)
+                        checks['own_reset_after_' + phase] = compare_target(reset, reset_after)
+                    if arm == 'candidate':
+                        accepted = sum(x['accept'] for x in rows.values())
+                        offered = sum(x['offered'] for x in rows.values())
+                        q.need(0 < accepted < offered, 'Real accepted/rejected DFlash coverage missing')
+                        checks['real_draft_coverage'] = {'accepted': accepted, 'offered': offered}
+                complete = True
+            finally:
+                q.dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})
+                if native is not None:
+                    native.close(complete)
+            if arm == 'reference':
+                reference = rows
+            q.need(q.sha(profile['binary']) == profile['elf_sha256'], 'Native ELF changed during gate')
+            summary['arms'].append({'arm': arm, 'rows': rows, 'checks': checks})
+            q.dump(out / 'summary.private.json', summary)
+        summary.update(status='TARGET_STATE_AND_ROLLBACK_PASS' if a.mode == 'state' else 'CLEAN_' + a.mode.upper() + '_PASS',
+                       production_selected=False, drafter_hot_taps_restored=False,
+                       hot_scope='Target checkpoint/continuation exactness; DFlash context resets and rebuilds only available taps')
+    except Exception as e:
+        summary.update(status='FAIL', error=repr(e))
+        raise
+    finally:
+        q.dump(out / 'summary.private.json', summary)
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--plan', required=True)
+    parser.add_argument('--plan-sha256', required=True)
+    parser.add_argument('--out', required=True)
+    parser.add_argument('--mode', choices=('state', 'performance', 'capacity'), required=True)
+    parser.add_argument('--check-only', action='store_true', help='Pin/validate inputs only; no Docker or GPU execution')
+    parser.add_argument('--startup-timeout', type=float, default=300)
+    parser.add_argument('--request-timeout', type=float, default=600)
+    parser.add_argument('--arm-timeout', type=float, default=1800)
+    run(parser.parse_args())
+
+
+if __name__ == '__main__':
+    main()
