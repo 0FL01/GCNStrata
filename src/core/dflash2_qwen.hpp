@@ -29,6 +29,18 @@ struct Timing {
     float total_ms = 0;     // GPU events, from embeddings through walk
 };
 
+#ifdef STRATA_DFLASH2_INSPECT
+// Benchmark-only observation. The engine target does not define this macro.
+inline constexpr int kInspectTop = 64, kInspectRank = 256;
+struct Inspection {
+    int steps = 0;
+    std::array<int32_t, kBlock - 1> gold_rank{};  // 1-based full-vocabulary rank, ID tie-break
+    std::array<int32_t, (kBlock - 1) * kInspectTop> top_ids{};
+    std::array<float, (kBlock - 1) * kInspectTop> unary{};
+    std::array<float, (kBlock - 1) * kInspectRank> projected{};
+};
+#endif
+
 // One request/cache per instance, not thread-safe. Owns a nonblocking stream and all scratch.
 // Model files are read-only; only the target embedding and output tensors are uploaded.
 // Engine integration: the drafter can borrow the target's resident output head (unchanged GGUF rows on the
@@ -62,6 +74,13 @@ public:
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr);
+
+#ifdef STRATA_DFLASH2_INSPECT
+    // Observe the immediately preceding ask; context/reset invalidate it.
+    // trajectory contains its anchor followed by B-1 true continuation IDs.
+    // Allocates lazily and reruns only the fast head. Exclude this from timing.
+    Inspection inspect_last(const std::array<int32_t, kBlock>& trajectory, int B);
+#endif
 
 private:
     struct Impl;

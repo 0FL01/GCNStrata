@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Bounded actual-tap DFlash2 study: root-owned GPU capture, then independent CPU selector analysis.
+
+No training. All positions and precision arms are fixed before seeing outcomes.
+The CPU top32/64 walks are diagnostic counterfactuals, not runtime speed claims.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import time
+import uuid
+
+ARTIFACTS = {
+    'BF16': ('qwen4-dflash2-BF16.gguf', '4e3db7408116acb5838afa5f4db98524fcae329ce88fbf7f6dc7ea906d2945d2'),
+    'Q8_0': ('qwen4-dflash2-Q8_0.gguf', 'e862dd73283c6a0bef718322319d75a4b104b457aa250b0e5a1e7c05dc5126e3'),
+    'Q4_0': ('qwen4-dflash2-Q4_0.gguf', '344a5b5d53192e6f07a832617109340bc34e0056faa90342178ea839fb533fae'),
+}
+ARMS = (
+    ('bf16_reference', 'BF16', '0', 'reference', 'native', 'BF16'),
+    ('mixed_q4_q8head', 'Q4_0', '1', 'q8', 'mixed', 'BF16'),
+    ('native_q8_q8head', 'Q8_0', '1', 'q8', 'native', 'Q8_0'),
+    ('mixed_q4_reference_head', 'Q4_0', '1', 'reference', 'mixed', 'BF16'),
+)
+HEADER = struct.Struct('<8s9I2Q')
+
+
+def need(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def sha(path):
+    with Path(path).open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def dump(path, obj):
+    Path(path).write_text(json.dumps(obj, indent=2, allow_nan=False) + '\n')
+
+
+def safe_path(value):
+    path = Path(value)
+    need(path.is_absolute() and ':' not in str(path), 'Absolute bind-safe paths required')
+    return path
+
+
+def stop_owned(name, owner):
+    probe = subprocess.run(['docker', 'inspect', name], capture_output=True, text=True, timeout=15)
+    if probe.returncode == 0:
+        info = json.loads(probe.stdout)[0]
+        need(info['Config']['Labels'].get('qwen4.dflash2.study.owner') == owner, 'Container ownership changed')
+        subprocess.run(['docker', 'stop', '--time', '5', name], check=True, timeout=15)
+
+
+def capture(a):
+    binary, draft_dir, target, stem, out = map(safe_path, (a.binary, a.draft_dir, a.target, a.fixture, a.out))
+    need(re.fullmatch(r'sha256:[0-9a-f]{64}', a.image), 'Pinned Docker image required')
+    need(re.fullmatch(r'[0-9a-f]{40}', a.source), 'Full source commit required')
+    need(1 <= a.anchors <= 120 and 1 <= a.reps <= 20 and 30 <= a.timeout <= 900, 'Capture bounds')
+    build = json.loads(Path(a.build_receipt).read_text())
+    need(build['status'] == 'COMPILE_LINK_PASS' and build['source'] == a.source, 'Build source/closure differs')
+    need(sha(binary) == build['sha256']['dflash2_qwen_bench'], 'Benchmark ELF differs')
+    artifacts = {}
+    for key, (filename, expected) in ARTIFACTS.items():
+        path = draft_dir / filename
+        need(sha(path) == expected, 'Draft artifact differs: ' + key)
+        artifacts[key] = {'path': str(path), 'sha256': expected}
+    fixture = json.loads((stem.parent / 'fixture.private.json').read_text())
+    need(fixture['status'] == 'COMPLETE_BLOCK_INPUT_TAP_FIXTURE' and fixture['width'] == 2048 and
+         fixture['tap_layers'] == [20, 24, 28, 32, 36] and fixture['uncaptured_final_rows_trimmed'] == 1,
+         'Actual fixture coverage differs')
+    for suffix in ('.ids.bin', '.taps.f32', '.start'):
+        path = Path(str(stem) + suffix)
+        need(sha(path) == fixture['sha256'][path.name], 'Fixture hash differs: ' + suffix)
+    out.mkdir(parents=True, exist_ok=False)
+    record = {'status': 'RUNNING', 'source': a.source, 'build': build, 'artifacts': artifacts,
+              'fixture': fixture, 'fixture_stem': str(stem), 'target': str(target),
+              'target_stat': {'bytes': target.stat().st_size, 'mtime_ns': target.stat().st_mtime_ns},
+              'driver_sha256': sha(__file__), 'anchors_requested': a.anchors, 'reps': a.reps,
+              'image': a.image, 'arms': [], 'production_changed': False,
+              'sampling': 'fixed evenly spaced anchors over first <=120 available B8 positions'}
+    receipt = out / 'capture.private.json'
+    dump(receipt, record)
+    try:
+        for arm, precision, fast, head, profile, books in ARMS:
+            owner = uuid.uuid4().hex
+            name = 'qwen4-dflash-study-' + owner[:12]
+            output = out / (arm + '.study.bin')
+            cmd = ['docker', 'run', '--rm', '--name', name, '--pull', 'never', '--network', 'none',
+                   '--device=/dev/kfd', '--device=/dev/dri', '--group-add=video', '--ipc=host',
+                   '--ulimit', 'memlock=-1:-1', '--label', 'qwen4.dflash2.study.owner=' + owner,
+                   '-v', str(binary) + ':/dflash-benchmark:ro']
+            for path in sorted({draft_dir, target.parent, stem.parent}):
+                cmd += ['-v', str(path) + ':' + str(path) + ':ro']
+            cmd += ['-v', str(out) + ':' + str(out) + ':rw']
+            env = {'ROCR_VISIBLE_DEVICES': '0', 'STRATA_DFLASH2_QWEN_FAST': fast,
+                   'STRATA_DFLASH2_QWEN_HEAD': head, 'STRATA_DFLASH2_QWEN_PROFILE': profile}
+            for key, value in env.items():
+                cmd += ['-e', key + '=' + value]
+            cmd += ['--entrypoint', '/dflash-benchmark', a.image, artifacts[precision]['path'], str(target),
+                    'inspect', str(stem), str(output), str(a.anchors), str(a.reps)]
+            item = {'name': arm, 'precision': precision, 'books': books, 'env': env, 'command': cmd,
+                    'output': str(output), 'owner': owner, 'status': 'RUNNING'}
+            record['arms'].append(item)
+            dump(receipt, record)
+            begin = time.monotonic()
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout)
+            except subprocess.TimeoutExpired:
+                stop_owned(name, owner)
+                raise
+            (out / (arm + '.log')).write_text(proc.stdout + '\n' + proc.stderr)
+            item.update(returncode=proc.returncode, elapsed_seconds=time.monotonic() - begin)
+            need(proc.returncode == 0 and '\nPASS STUDY ' in proc.stdout, 'Native study failed: ' + arm)
+            need(60 < output.stat().st_size <= 16 * 1024 * 1024, 'Study output bound')
+            item.update(status='PASS_NATIVE_CAPTURE', sha256=sha(output), bytes=output.stat().st_size)
+            dump(receipt, record)
+        record['status'] = 'PASS_NATIVE_CAPTURE'
+    except Exception as exc:
+        record.update(status='FAIL', error=str(exc))
+        raise
+    finally:
+        dump(receipt, record)
+    print(json.dumps({'status': record['status'], 'receipt': str(receipt), 'arms': len(record['arms'])}))
+
+
+def load_numpy():
+    global np, GGUF
+    for key in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
+        os.environ[key] = '2'
+    import numpy as np
+    here = Path(__file__).resolve()
+    tools = next((p for p in (here.parent / 'tools', here.parents[2] / 'tools')
+                  if (p / 'dflash2_qwen_reference.py').is_file()), None)
+    need(tools is not None, 'Stage tools/dflash2_qwen_reference.py and tools/gguf_reader.py')
+    sys.path.insert(0, str(tools))
+    from dflash2_qwen_reference import GGUF
+
+
+def read_study(path):
+    raw = Path(path).read_bytes()
+    need(HEADER.size <= len(raw) <= 16 * 1024 * 1024, 'Study binary bound')
+    magic, version, count, width, hidden, rank, top, reps, warmups, vocab, first, rows = HEADER.unpack_from(raw)
+    need((magic, version, width, hidden, rank, top, warmups, vocab) ==
+         (b'DF2STDY1', 1, 8, 2048, 256, 64, 2, 248320), 'Study protocol/geometry differs')
+    need(1 <= count <= 120 and 1 <= reps <= 20 and 0 <= first <= rows - width <= 1000000, 'Study dimensions')
+    at, records = HEADER.size, []
+    steps = width - 1
+    last = min(rows - width, first + 119)
+
+    def array(dtype, shape):
+        nonlocal at
+        size = math.prod(shape) * np.dtype(dtype).itemsize
+        need(at + size <= len(raw), 'Truncated study record')
+        a = np.frombuffer(raw, dtype=dtype, count=math.prod(shape), offset=at).reshape(shape).copy()
+        at += size
+        return a
+
+    for index in range(count):
+        pos = int(array('<u8', (1,))[0])
+        expected = first if count == 1 else first + index * (last - first) // (count - 1)
+        need(pos == expected, 'Study position differs from precommitted sampling')
+        truth = array('<i4', (width,))
+        tokens = array('<i4', (steps,))
+        original_ids, original_unary = array('<i4', (steps, 16)), array('<f4', (steps, 16))
+        gold_rank = array('<i4', (steps,))
+        top_ids, unary = array('<i4', (steps, top)), array('<f4', (steps, top))
+        hidden_values = array('<f4', (width, hidden))
+        projected = array('<f4', (steps, rank))
+        timing = array('<f8', (reps, 5))
+        for ids in (truth, tokens, original_ids, top_ids):
+            need(np.all((ids >= 0) & (ids < vocab)), 'Out of vocabulary ID')
+        need(all(np.isfinite(x).all() for x in (unary, hidden_values, projected, timing)), 'Nonfinite observation')
+        need(np.all(timing >= 0) and np.all((gold_rank >= 1) & (gold_rank <= vocab)), 'Invalid timing/rank')
+        need(np.array_equal(original_ids, top_ids[:, :16]) and
+             float(np.max(np.abs(original_unary - unary[:, :16]))) <= 1e-4, 'Diagnostic top16 differs')
+        for s in range(steps):
+            need(len(set(top_ids[s].tolist())) == top and
+                 np.array_equal(np.lexsort((top_ids[s], -unary[s])), np.arange(top)), 'Invalid top64 order')
+            found = np.flatnonzero(top_ids[s] == truth[s + 1])
+            need(bool(len(found)) == bool(gold_rank[s] <= top) and
+                 (not len(found) or found[0] + 1 == gold_rank[s]), 'Gold rank/top64 differs')
+            need(tokens[s] in original_ids[s], 'Ordinary proposal absent from top16')
+        records.append(dict(position=pos, truth=truth, tokens=tokens, gold_rank=gold_rank, top_ids=top_ids,
+                            unary=unary, hidden=hidden_values, projected=projected, timing=timing))
+    need(at == len(raw), 'Trailing study bytes')
+    return {'count': count, 'reps': reps, 'first': first, 'rows': rows, 'records': records}
+
+
+def selector_scores(projected, predecessor, successors, unary):
+    """Independent serial FP32 FMA: same rank order, no GPU kernel reuse."""
+    ps = np.multiply(predecessor, projected, dtype=np.float32)
+    acc = np.zeros(len(successors), dtype=np.float32)
+    for c in range(256):
+        # The exact product of two float32 numbers fits float64. Round once per FMA.
+        acc = (acc.astype(np.float64) + np.float64(ps[c]) * successors[:, c].astype(np.float64)).astype(np.float32)
+    return np.add(acc, unary, dtype=np.float32)
+
+
+def prefix(tokens, truth):
+    wrong = np.flatnonzero(tokens != truth[1:])
+    return int(wrong[0]) if len(wrong) else len(tokens)
+
+
+def histogram(values, bins=8):
+    return np.bincount(np.asarray(values, dtype=np.int32), minlength=bins).tolist()
+
+
+def relative(a, b):
+    a, b = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
+    return np.sqrt(np.sum((a - b) ** 2, axis=-1) / np.maximum(np.sum(b ** 2, axis=-1), 1e-30))
+
+
+def distribution(values):
+    values = np.asarray(values, dtype=np.float64)
+    return {'mean': float(values.mean()), 'median': float(np.median(values)),
+            'p95': float(np.quantile(values, .95)), 'max': float(values.max())}
+
+
+def analyze_arm(study, books_path):
+    records = study['records']
+    all_ids = np.unique(np.concatenate([np.concatenate((r['truth'], r['top_ids'].reshape(-1))) for r in records]))
+    source = GGUF(books_path)
+    need(source.shape('selector_predecessor.weight') == (248320, 256) and
+         source.shape('selector_successor.weight') == (248320, 256), 'Selector codebook geometry')
+    pred = source.f32('selector_predecessor.weight', all_ids)
+    succ = source.f32('selector_successor.weight', all_ids)
+    need(np.isfinite(pred).all() and np.isfinite(succ).all(), 'Nonfinite codebooks')
+
+    def scores(r, s, previous, count):
+        return selector_scores(r['projected'][s], pred[np.searchsorted(all_ids, previous)],
+                               succ[np.searchsorted(all_ids, r['top_ids'][s, :count])], r['unary'][s, :count])
+
+    counts = {str(k): {'teacher_correct': np.zeros(7, dtype=np.int64),
+                       'walk_correct': np.zeros(7, dtype=np.int64), 'prefixes': []} for k in (16, 32, 64)}
+    first_failures = {'complete_7': 0, 'selector_with_gold_in_top16': 0,
+                      'cutoff_rank17_32': 0, 'cutoff_rank33_64': 0, 'cutoff_rank65_plus': 0}
+    rank_rows, native_correct, raw_top1, exposure, cases = [], np.zeros(7, dtype=np.int64), np.zeros(7, dtype=np.int64), 0, []
+    for r in records:
+        gold, ids = r['truth'][1:], r['top_ids']
+        rank_rows.append(r['gold_rank'])
+        native_correct += r['tokens'] == gold
+        raw_top1 += ids[:, 0] == gold
+        native_prefix = prefix(r['tokens'], r['truth'])
+        if native_prefix == 7:
+            first_failures['complete_7'] += 1
+        else:
+            rank = int(r['gold_rank'][native_prefix])
+            key = ('selector_with_gold_in_top16' if rank <= 16 else 'cutoff_rank17_32' if rank <= 32
+                   else 'cutoff_rank33_64' if rank <= 64 else 'cutoff_rank65_plus')
+            first_failures[key] += 1
+        case = {'position': r['position'], 'native_prefix': native_prefix, 'gold_rank': r['gold_rank'].tolist(), 'counterfactual': {}}
+        for k in (16, 32, 64):
+            teacher, walk = [], []
+            previous = int(r['truth'][0])
+            for s in range(7):
+                ts = scores(r, s, int(r['truth'][s]), k)
+                teacher.append(int(ids[s, int(np.argmax(ts))]))
+                ws = ts if previous == int(r['truth'][s]) else scores(r, s, previous, k)
+                token = int(ids[s, int(np.argmax(ws))])
+                walk.append(token)
+                previous = token
+            teacher, walk = np.asarray(teacher), np.asarray(walk)
+            if k == 16:
+                need(np.array_equal(walk, r['tokens']), 'Independent selector differs from native walk at position %d' % r['position'])
+                need(prefix(teacher, r['truth']) == native_prefix, 'Teacher-forced prefix invariant')
+                exposure += int(np.sum(teacher != walk))
+            item = counts[str(k)]
+            item['teacher_correct'] += teacher == gold
+            item['walk_correct'] += walk == gold
+            item['prefixes'].append(prefix(walk, r['truth']))
+            case['counterfactual'][str(k)] = {'teacher_tokens': teacher.tolist(), 'walk_tokens': walk.tolist(),
+                                            'prefix': prefix(walk, r['truth'])}
+        cases.append(case)
+    ranks = np.stack(rank_rows)
+    summary = {'anchors': study['count'], 'proposal_positions': 7 * study['count'],
+               'native_correct_by_depth': native_correct.tolist(), 'raw_head_top1_correct_by_depth': raw_top1.tolist(),
+               'recall_by_depth': {str(k): np.sum(ranks <= k, axis=0).tolist() for k in (1, 16, 32, 64)},
+               'first_rejection_cause': first_failures, 'positions_affected_by_wrong_predecessor': exposure,
+               'independent_selector_exact_tokens': 7 * study['count'], 'selector_candidates': {}}
+    for key, item in counts.items():
+        summary['selector_candidates'][key] = {'teacher_correct_by_depth': item['teacher_correct'].tolist(),
+            'walk_correct_by_depth': item['walk_correct'].tolist(), 'prefix_histogram': histogram(item['prefixes']),
+            'mean_accepted_prefix': float(np.mean(item['prefixes'])), 'mean_output_proxy': 1 + float(np.mean(item['prefixes']))}
+    timing = np.concatenate([r['timing'] for r in records])
+    summary['ordinary_ask_ms'] = {name: distribution(timing[:, i]) for i, name in enumerate(('wall', 'gpu', 'layers', 'head', 'selector'))}
+    summary['timing_samples'] = len(timing)
+    return summary, cases
+
+
+def analyze(a):
+    load_numpy()
+    receipt = json.loads(Path(a.capture).read_text())
+    need(receipt['status'] == 'PASS_NATIVE_CAPTURE', 'Capture is incomplete')
+    need([x['name'] for x in receipt['arms']] == [x[0] for x in ARMS], 'Precision arm inventory differs')
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=False)
+    result = {'status': 'RUNNING', 'capture_sha256': sha(a.capture), 'driver_sha256': sha(__file__), 'arms': {},
+              'scope': 'One actual AgentOps row18 trajectory; overlapping teacher-forced windows; no E2E TG claim',
+              'timing_scope': 'Warmed ordinary native ask only; context encoding, export and diagnostic passes excluded',
+              'wide_scope': 'Top32/64 CPU selector counterfactual on actual native hidden/head; no latency qualification',
+              'teacher_forcing': 'Actual target context taps and anchor; selector additionally receives true previous token for diagnosis',
+              'head_q8': 'All 248320 vocabulary logits, then global top16; Q8 names weight format, not candidate count'}
+    dump(out / 'analysis.private.json', result)
+    begin, studies = time.monotonic(), {}
+    try:
+        for item in receipt['arms']:
+            need(sha(item['output']) == item['sha256'], 'Study capture changed')
+            artifact = receipt['artifacts'][item['books']]
+            need(sha(artifact['path']) == artifact['sha256'], 'Selector codebook artifact changed')
+            study = read_study(item['output'])
+            studies[item['name']] = study
+            summary, cases = analyze_arm(study, artifact['path'])
+            result['arms'][item['name']] = summary
+            dump(out / (item['name'] + '.cases.private.json'), cases)
+            dump(out / 'analysis.private.json', result)
+            print(json.dumps({'arm': item['name'], 'status': 'PASS_CPU_SELECTOR', 'elapsed_seconds': time.monotonic() - begin}), flush=True)
+        reference = studies['bf16_reference']['records']
+        result['precision_comparison'] = {}
+        for name, study in studies.items():
+            if name == 'bf16_reference':
+                continue
+            hidden_errors, projection_errors, overlap, wins, losses = [], [], [], 0, 0
+            need(len(reference) == len(study['records']), 'Arm anchor count differs')
+            for base, candidate in zip(reference, study['records']):
+                need(base['position'] == candidate['position'] and np.array_equal(base['truth'], candidate['truth']), 'Arm trajectory differs')
+                hidden_errors.extend(relative(candidate['hidden'][1:], base['hidden'][1:]))
+                projection_errors.extend(relative(candidate['projected'], base['projected']))
+                overlap.extend(len(set(x[:16]) & set(y[:16])) for x, y in zip(base['top_ids'], candidate['top_ids']))
+                b, c = prefix(base['tokens'], base['truth']), prefix(candidate['tokens'], candidate['truth'])
+                wins += c > b
+                losses += c < b
+            result['precision_comparison'][name] = {'hidden_relative_l2': distribution(hidden_errors),
+                'selector_projection_relative_l2': distribution(projection_errors), 'top16_overlap': distribution(overlap),
+                'prefix_longer_than_bf16': wins, 'prefix_shorter_than_bf16': losses}
+        quantized = studies['mixed_q4_q8head']['records']
+        head_ref = studies['mixed_q4_reference_head']['records']
+        need(all(np.array_equal(x['hidden'], y['hidden']) and np.array_equal(x['projected'], y['projected'])
+                 for x, y in zip(quantized, head_ref)), 'Head-only control changed draft hidden or selector projection')
+        result['head_only_control'] = {'hidden_and_projection_bitwise_identical': True,
+            'q8_activation_prefix_longer': sum(prefix(x['tokens'], x['truth']) > prefix(y['tokens'], y['truth']) for x, y in zip(quantized, head_ref)),
+            'q8_activation_prefix_shorter': sum(prefix(x['tokens'], x['truth']) < prefix(y['tokens'], y['truth']) for x, y in zip(quantized, head_ref))}
+        result['status'] = 'PASS_ACTUAL_TAP_ACCEPTANCE_DIAGNOSTICS'
+    except Exception as exc:
+        result.update(status='FAIL', error=str(exc))
+        raise
+    finally:
+        result['elapsed_seconds'] = time.monotonic() - begin
+        dump(out / 'analysis.private.json', result)
+    print(json.dumps({'status': result['status'], 'receipt': str(out / 'analysis.private.json')}))
+
+
+def main():
+    os.umask(0o077)
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest='action', required=True)
+    c = sub.add_parser('capture')
+    for name in ('binary', 'build-receipt', 'source', 'draft-dir', 'target', 'fixture', 'out', 'image'):
+        c.add_argument('--' + name, required=True)
+    c.add_argument('--anchors', type=int, default=64)
+    c.add_argument('--reps', type=int, default=3)
+    c.add_argument('--timeout', type=int, default=360)
+    c.set_defaults(function=capture)
+    x = sub.add_parser('analyze')
+    x.add_argument('--capture', required=True)
+    x.add_argument('--out', required=True)
+    x.set_defaults(function=analyze)
+    a = p.parse_args()
+    a.function(a)
+
+
+if __name__ == '__main__':
+    main()

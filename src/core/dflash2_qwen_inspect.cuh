@@ -1,0 +1,75 @@
+// Included in the benchmark build only. Ordinary head/selector kernels are unchanged.
+static_assert(kInspectRank == kRank && kInspectTop == 64);
+
+struct DeviceInspection {
+    int32_t truth[kBlock];
+    int32_t gold_rank[kSteps], nonfinite[kSteps];
+    int32_t ids[kSteps * kInspectTop];
+    float unary[kSteps * kInspectTop];
+};
+
+__global__ void inspection_top_parts(const float* logits, Candidate* out) {
+    const int lane = threadIdx.x, first = blockIdx.x * kSpan;
+    logits += size_t(blockIdx.y) * kVocab;
+    out += (blockIdx.y * kTopParts + blockIdx.x) * kInspectTop;
+    constexpr int slots = (kSpan + 63) / 64;
+    Candidate items[slots];
+#pragma unroll
+    for (int j = 0; j < slots; ++j) {
+        const int i = lane + j * 64;
+        const float v = i < kSpan && first + i < kVocab ? logits[first + i] : -INFINITY;
+        items[j] = i < kSpan && first + i < kVocab ? Candidate{isnan(v) ? -INFINITY : v, first + i} : kInvalid;
+    }
+    for (int rank = 0; rank < kInspectTop; ++rank) {
+        Candidate local = kInvalid;
+        int at = 0;
+#pragma unroll
+        for (int j = 0; j < slots; ++j) if (better(items[j], local)) { local = items[j]; at = j; }
+        const auto best = wave_best(local);
+        if (local.id == best.id) items[at] = kInvalid;
+        if (lane == 0) out[rank] = best;
+    }
+}
+
+__global__ void inspection_top_merge(const Candidate* part, DeviceInspection* out) {
+    __shared__ Candidate waves[4];
+    const int t = threadIdx.x, row = blockIdx.x;
+    const Candidate* l = part + (row * kTopParts + 2 * t) * kInspectTop;
+    int left = 0, right = 0;
+    for (int rank = 0; rank < kInspectTop; ++rank) {
+        const auto a = left < kInspectTop ? l[left] : kInvalid;
+        const auto b = right < kInspectTop ? l[kInspectTop + right] : kInvalid;
+        const bool use_left = better(a, b);
+        const auto mine = use_left ? a : b;
+        auto best = wave_best(mine);
+        if (t % 64 == 0) waves[t / 64] = best;
+        __syncthreads();
+        best = waves[0];
+        for (int j = 1; j < 4; ++j) if (better(waves[j], best)) best = waves[j];
+        __syncthreads();
+        if (mine.id == best.id && best.id != INT32_MAX) (use_left ? left : right)++;
+        if (t == 0) { out->ids[row * kInspectTop + rank] = best.id; out->unary[row * kInspectTop + rank] = best.logit; }
+    }
+}
+
+__global__ void inspection_gold_rank(const float* logits, DeviceInspection* out) {
+    __shared__ int counts[256], invalid[256];
+    const int t = threadIdx.x, row = blockIdx.x;
+    const int gold = out->truth[row + 1];
+    logits += size_t(row) * kVocab;
+    const Candidate target{logits[gold], gold};
+    int count = 0, bad = 0;
+    for (int id = t; id < kVocab; id += 256) {
+        const float score = logits[id];
+        count += better({score, id}, target);
+        bad += !isfinite(score);
+    }
+    counts[t] = count;
+    invalid[t] = bad;
+    __syncthreads();
+    for (int stride = 128; stride; stride >>= 1) {
+        if (t < stride) { counts[t] += counts[t + stride]; invalid[t] += invalid[t + stride]; }
+        __syncthreads();
+    }
+    if (t == 0) { out->gold_rank[row] = 1 + counts[0]; out->nonfinite[row] = invalid[0]; }
+}

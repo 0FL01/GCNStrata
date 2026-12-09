@@ -214,6 +214,106 @@ void latency(df::Drafter& d, const std::string& stem, int reps) {
 }
 
 using Histogram = std::array<std::array<int, df::kBlock>, df::kBlock + 1>;
+#ifdef STRATA_DFLASH2_INSPECT
+template <class T> void write(std::ostream& f, const T* values, size_t n) {
+    if (!f.write(reinterpret_cast<const char*>(values), n * sizeof(T))) throw std::runtime_error("short study output write");
+}
+template <class T> void write(std::ostream& f, T value) { write(f, &value, 1); }
+
+void inspect(df::Drafter& d, const std::string& stem, const std::string& path, int anchors, int reps) {
+    if (df::kWidth != 2048) throw std::invalid_argument("study requires Qwen4 width2048");
+    if (anchors < 1 || anchors > 120 || reps < 1 || reps > 20)
+        throw std::invalid_argument("study requires 1..120 anchors and 1..20 repeats");
+    constexpr int width = 8, steps = width - 1, warmups = 2;
+    auto ids_file = open(stem + ".ids.bin"), start = open(stem + ".start"), taps = open(stem + ".taps.f32");
+    const auto bytes = length(ids_file);
+    const int64_t rows = bytes / sizeof(int32_t);
+    int64_t first = 0;
+    if (bytes % sizeof(int32_t) || rows > 1000000 || !(start >> first) || first < 0 ||
+        first + width > rows || length(taps) != rows * tap_bytes)
+        throw std::invalid_argument("invalid study fixture");
+    ids_file.seekg(0);
+    std::vector<int32_t> ids(rows);
+    read(ids_file, ids.data(), rows);
+    if (std::any_of(ids.begin(), ids.end(), [](int id) { return id < 0 || id >= df::kVocab; }))
+        throw std::invalid_argument("invalid study token ID");
+    const int64_t last = std::min<int64_t>(rows - width, first + 119);
+    anchors = int(std::min<int64_t>(anchors, last - first + 1));
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error("cannot create study output");
+    write(out, "DF2STDY1", 8);
+    for (uint32_t v : {1u, uint32_t(anchors), uint32_t(width), uint32_t(df::kWidth), uint32_t(df::kInspectRank),
+                       uint32_t(df::kInspectTop), uint32_t(reps), uint32_t(warmups), uint32_t(df::kVocab)}) write(out, v);
+    write(out, uint64_t(first)); write(out, uint64_t(rows));
+    Buffer staged(batch * df::kTapWidth);
+    d.reset();
+    append_from_file(d, taps, std::max<int64_t>(0, first - df::kWindow + 1), first, staged);
+    int64_t next = first;
+    std::vector<double> all_wall, all_gpu;
+    std::array<int, width> histogram{};
+    for (int index = 0; index < anchors; ++index) {
+        const int64_t pos = anchors == 1 ? first : first + index * (last - first) / (anchors - 1);
+        if (pos > next) append_from_file(d, taps, next, pos, staged);
+        next = pos;
+        std::array<int32_t, width> truth{};
+        std::copy_n(ids.data() + pos, width, truth.begin());
+        for (int i = 0; i < warmups; ++i) (void)d.ask(truth[0], pos, width);
+        std::vector<double> timing(size_t(reps) * 5);
+        df::Result ordinary;
+        for (int i = 0; i < reps; ++i) {
+            df::Timing t;
+            const auto begin = std::chrono::steady_clock::now();
+            const auto r = d.ask(truth[0], pos, width, &t);
+            const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+            if (i && (r.tokens != ordinary.tokens || r.top_ids != ordinary.top_ids || r.unary != ordinary.unary))
+                throw std::runtime_error("repeated ordinary ask is not deterministic");
+            ordinary = r;
+            const std::array<double, 5> sample{wall, t.total_ms, t.layers_ms, t.head_ms, t.selector_ms};
+            std::copy(sample.begin(), sample.end(), timing.begin() + size_t(i) * 5);
+            all_wall.push_back(wall); all_gpu.push_back(t.total_ms);
+        }
+        // The extra ask and all diagnostic passes are outside every timing sample.
+        std::array<float, width * df::kWidth> hidden{};
+        const auto exported = d.ask(truth[0], pos, width, nullptr, hidden.data());
+        if (exported.tokens != ordinary.tokens || exported.top_ids != ordinary.top_ids || exported.unary != ordinary.unary)
+            throw std::runtime_error("export ask differs from timed ordinary ask");
+        const auto detail = d.inspect_last(truth, width);
+        if (std::any_of(hidden.begin(), hidden.end(), [](float x) { return !std::isfinite(x); }) ||
+            std::any_of(detail.projected.begin(), detail.projected.end(), [](float x) { return !std::isfinite(x); }))
+            throw std::runtime_error("nonfinite study activation");
+        for (int s = 0; s < steps; ++s) {
+            const auto* row = detail.top_ids.data() + s * df::kInspectTop;
+            const auto* logits = detail.unary.data() + s * df::kInspectTop;
+            for (int j = 0; j < df::kInspectTop; ++j)
+                if (row[j] < 0 || row[j] >= df::kVocab || !std::isfinite(logits[j]) ||
+                    std::find(row, row + j, row[j]) != row + j ||
+                    (j && (logits[j] > logits[j - 1] || (logits[j] == logits[j - 1] && row[j] < row[j - 1]))))
+                    throw std::runtime_error("invalid diagnostic top64");
+            const auto gold = std::find(row, row + df::kInspectTop, truth[s + 1]);
+            if ((gold != row + df::kInspectTop) != (detail.gold_rank[s] <= df::kInspectTop) ||
+                (gold != row + df::kInspectTop && int(gold - row) + 1 != detail.gold_rank[s]))
+                throw std::runtime_error("full-vocabulary gold rank differs from top64");
+        }
+        int accepted = 0;
+        while (accepted < steps && ordinary.tokens[accepted] == truth[accepted + 1]) ++accepted;
+        ++histogram[accepted];
+        write(out, uint64_t(pos)); write(out, truth.data(), truth.size());
+        write(out, ordinary.tokens.data(), steps); write(out, ordinary.top_ids.data(), steps * df::kTop);
+        write(out, ordinary.unary.data(), steps * df::kTop); write(out, detail.gold_rank.data(), steps);
+        write(out, detail.top_ids.data(), steps * df::kInspectTop); write(out, detail.unary.data(), steps * df::kInspectTop);
+        write(out, hidden.data(), hidden.size()); write(out, detail.projected.data(), steps * df::kInspectRank);
+        write(out, timing.data(), timing.size());
+        std::cout << "INSPECT index=" << index << " pos=" << pos << " prefix=" << accepted << '\n';
+    }
+    out.close();
+    if (!out) throw std::runtime_error("study output close failed");
+    std::cout << "PASS STUDY anchors=" << anchors << " B=" << width << " reps=" << reps << " warmups=" << warmups
+              << " wall_ms=" << median(all_wall) << " gpu_ms=" << median(all_gpu) << " histogram=";
+    for (int i = 0; i < width; ++i) std::cout << (i ? "," : "") << histogram[i];
+    std::cout << '\n';
+}
+#endif
+
 void acceptance(df::Drafter& d, const std::string& stem, Histogram& all) {
     auto ids_file = open(stem + ".ids.bin"), start = open(stem + ".start"), taps = open(stem + ".taps.f32");
     const auto bytes = length(ids_file);
@@ -258,10 +358,12 @@ int main(int argc, char** argv) try {
     const bool val = argc >= 4 && std::string(argv[3]) == "validate";
     const bool bench = argc == 6 && std::string(argv[3]) == "latency";
     const bool study = argc >= 5 && std::string(argv[3]) == "accept";
-    if ((!val || argc < 6 || argc % 2) && !bench && !study) {
+    const bool inspection = argc == 8 && std::string(argv[3]) == "inspect";
+    if ((!val || argc < 6 || argc % 2) && !bench && !study && !inspection) {
         std::cerr << "usage: " << argv[0] << " DRAFT_GGUF TARGET_SHARD validate TAP_STEM ORACLE [TAP_STEM ORACLE ...]\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD latency TAP_STEM REPS\n"
-                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD accept TAP_STEM [TAP_STEM ...]\n";
+                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD accept TAP_STEM [TAP_STEM ...]\n"
+                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD inspect TAP_STEM OUTPUT ANCHORS REPS\n";
         return 2;
     }
     check(cudaSetDevice(0), "set benchmark device 0");
@@ -271,9 +373,23 @@ int main(int argc, char** argv) try {
               << " draft=" << argv[1] << '\n' << std::setprecision(8);
     size_t free_before = 0, free_after = 0, mem_total = 0;
     check(cudaMemGetInfo(&free_before, &mem_total), "read free VRAM");
-    df::Drafter model(argv[1], argv[2]);
+    df::Borrow borrow;
+    borrow.host_embed = inspection;
+    df::Drafter model(argv[1], argv[2], 0, borrow);
     check(cudaMemGetInfo(&free_after, &mem_total), "read initialized free VRAM");
     std::cout << "VRAM init_delta_bytes=" << (int64_t(free_before) - int64_t(free_after)) << '\n';
+#ifdef STRATA_DFLASH2_INSPECT
+    if (inspection) {
+        const auto parse = [](const char* x) {
+            size_t n = 0;
+            int v = std::stoi(x, &n);
+            if (n != std::strlen(x)) throw std::invalid_argument("invalid study integer");
+            return v;
+        };
+        inspect(model, argv[4], argv[5], parse(argv[6]), parse(argv[7]));
+        return 0;
+    }
+#endif
     if (study) {
         Histogram all{};
         for (int i = 4; i < argc; ++i) acceptance(model, argv[i], all);

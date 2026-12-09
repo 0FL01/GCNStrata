@@ -474,6 +474,9 @@ void validate_draft(const GgufFile& f) {
 }
 
 #include "dflash2_qwen_fast.cuh"
+#ifdef STRATA_DFLASH2_INSPECT
+#include "dflash2_qwen_inspect.cuh"
+#endif
 
 struct Layer {
     Matrix ap, fp, q, k, v, o, gate, up, down;
@@ -520,6 +523,12 @@ struct Drafter::Impl {
     float *gate, *up, *gated, *hidden, *logits, *sel, *edges, *partial;
     Candidate* parts;
     DeviceResult *result, *readback = nullptr;
+#ifdef STRATA_DFLASH2_INSPECT
+    int last_steps = 0, last_anchor = -1;
+    float* inspection_logits = nullptr;
+    Candidate* inspection_parts = nullptr;
+    DeviceInspection* inspection_result = nullptr;
+#endif
 
     template <class T> T* alloc(size_t n) {
         void* ptr = nullptr;
@@ -938,6 +947,27 @@ struct Drafter::Impl {
         edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges);
         walk_kernel<<<1, 1, 0, st>>>(result, edges, steps);
     }
+#ifdef STRATA_DFLASH2_INSPECT
+    template <int M> void inspection_fast_head() {
+        // Same Q8 DP4A block arithmetic and L=8,R=2 reduction as packed_head.
+        // Only the epilogue differs: materialize logits instead of local top16.
+        packed_launch<M, 8, 2>(phead, aq2.slice(kWidth, 1), {{inspection_logits, nullptr, nullptr}, {kVocab, 0, 0}}, st);
+    }
+    const float* inspection_head(int steps) {
+        if (!head_mode) return logits;  // Existing reference head already materialized these.
+        if (head_mode != 8 || !int8 || !phead.codes || phead.q4)
+            throw std::invalid_argument("DFlash2 inspection requires reference or FAST1 native Q8 head");
+        if (!inspection_logits) inspection_logits = alloc<float>(size_t(kSteps) * kVocab);
+        switch (steps) {
+#define INSPECT_STEPS(M) case M: inspection_fast_head<M>(); break
+            INSPECT_STEPS(1); INSPECT_STEPS(2); INSPECT_STEPS(3); INSPECT_STEPS(4);
+            INSPECT_STEPS(5); INSPECT_STEPS(6); INSPECT_STEPS(7);
+#undef INSPECT_STEPS
+            default: throw std::logic_error("invalid DFlash2 inspection steps");
+        }
+        return inspection_logits;
+    }
+#endif
 };
 
 Drafter::Drafter(const std::string& draft, const std::string& target, int device, Borrow borrow)
@@ -948,13 +978,21 @@ Drafter::Drafter(const std::string& draft, const std::string& target, int device
 }
 Drafter::~Drafter() = default;
 cudaStream_t Drafter::stream() const { return impl_->st; }
-void Drafter::reset() { impl_->lo = impl_->hi = 0; impl_->empty = true; }
+void Drafter::reset() {
+    impl_->lo = impl_->hi = 0; impl_->empty = true;
+#ifdef STRATA_DFLASH2_INSPECT
+    impl_->last_steps = 0;
+#endif
+}
 
 void Drafter::context(const float* taps, int64_t p, int rows) {
     auto& d = *impl_;
     if (!rows) return;
     if (!taps || rows < 0 || p < 0 || p > INT64_MAX - rows || (!d.empty && p != d.hi))
         throw std::invalid_argument("DFlash2 context: expected a contiguous committed append");
+#ifdef STRATA_DFLASH2_INSPECT
+    d.last_steps = 0;
+#endif
     const OnDevice on(d.device);
     // Skip obsolete rows; each prefix row's context encoding is independent.
     if (rows > kWindow) {
@@ -977,6 +1015,9 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     const OnDevice on(d.device);
     const auto mark = [&](int i) { if (timing) check(cudaEventRecord(d.events[i], d.st), "record ask timing"); };
     const int steps = n - 1;
+#ifdef STRATA_DFLASH2_INSPECT
+    d.last_steps = 0;
+#endif
     mark(0);
     if (d.packed) d.block_packed(anchor, p, n);
     else d.block_layers(anchor, p, n);
@@ -1002,7 +1043,49 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     std::copy_n(d.readback->prob, steps, r.prob.begin());
     std::copy_n(d.readback->ids, steps * kTop, r.top_ids.begin());
     std::copy_n(d.readback->unary, steps * kTop, r.unary.begin());
+#ifdef STRATA_DFLASH2_INSPECT
+    d.last_steps = steps;
+    d.last_anchor = anchor;
+#endif
     return r;
 }
+
+#ifdef STRATA_DFLASH2_INSPECT
+Inspection Drafter::inspect_last(const std::array<int32_t, kBlock>& trajectory, int n) {
+    auto& d = *impl_;
+    if (n < 2 || n > kBlock || d.last_steps != n - 1 || d.last_anchor != trajectory[0] ||
+        std::any_of(trajectory.begin(), trajectory.begin() + n, [](int32_t id) { return id < 0 || id >= kVocab; }))
+        throw std::invalid_argument("DFlash2 inspect_last: no matching immediately preceding ask");
+    const OnDevice on(d.device);
+    if (!d.inspection_parts) d.inspection_parts = d.alloc<Candidate>(size_t(kSteps) * kTopParts * kInspectTop);
+    if (!d.inspection_result) d.inspection_result = d.alloc<DeviceInspection>(1);
+    DeviceInspection raw{};
+    std::copy_n(trajectory.begin(), n, raw.truth);
+    check(cudaMemcpyAsync(d.inspection_result, &raw, sizeof(raw), cudaMemcpyHostToDevice, d.st), "upload inspection truth");
+    const float* logit = d.inspection_head(n - 1);
+    inspection_top_parts<<<dim3(kTopParts, n - 1), 64, 0, d.st>>>(logit, d.inspection_parts);
+    inspection_top_merge<<<n - 1, 256, 0, d.st>>>(d.inspection_parts, d.inspection_result);
+    inspection_gold_rank<<<n - 1, 256, 0, d.st>>>(logit, d.inspection_result);
+    Inspection result;
+    result.steps = n - 1;
+    check(cudaGetLastError(), "launch DFlash2 inspection");
+    check(cudaMemcpyAsync(&raw, d.inspection_result, sizeof(raw), cudaMemcpyDeviceToHost, d.st), "read inspection head");
+    check(cudaMemcpyAsync(result.projected.data(), d.sel, size_t(n - 1) * kRank * sizeof(float), cudaMemcpyDeviceToHost, d.st), "read selector projection");
+    check(cudaStreamSynchronize(d.st), "complete DFlash2 inspection");
+    for (int s = 0; s < n - 1; ++s) {
+        if (raw.nonfinite[s] || raw.gold_rank[s] < 1 || raw.gold_rank[s] > kVocab)
+            throw std::runtime_error("DFlash2 inspection found invalid full-head logits");
+        for (int i = 0; i < kTop; ++i) {
+            const int at = s * kInspectTop + i, old = s * kTop + i;
+            if (raw.ids[at] != d.readback->ids[old] || std::abs(raw.unary[at] - d.readback->unary[old]) > 1e-4f)
+                throw std::runtime_error("DFlash2 diagnostic head differs from ordinary top16");
+        }
+    }
+    std::copy_n(raw.gold_rank, n - 1, result.gold_rank.begin());
+    std::copy_n(raw.ids, (n - 1) * kInspectTop, result.top_ids.begin());
+    std::copy_n(raw.unary, (n - 1) * kInspectTop, result.unary.begin());
+    return result;
+}
+#endif
 
 }  // namespace strata::core::dflash2_qwen
