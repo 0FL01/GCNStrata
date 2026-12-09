@@ -57,6 +57,15 @@ def compare_native(plan, receipts):
              'Native qualification mode/verdict differs')
         p = value['identity']['plan']['candidate']
         need(all(p[k] == identity[k] for k in identity), 'Native qualification identity differs')
+        if plan.get('kind')=='qwen4-dflash2-kernel-production-v1':
+            import agentops_kernel_policy as K
+            K.transition(plan['kernel_transition'])
+            native_plan=value['identity']['plan'];before=plan['before'];reference=native_plan['reference']
+            need(native_plan['schema']==K.NATIVE_SCHEMA and native_plan['kernel_transition']==plan['kernel_transition'] and
+                 reference['source_commit']==before['source_commit'] and reference['elf_sha256']==before['binary']['sha256'] and
+                 reference['config_sha256']==before['config']['sha256'] and
+                 all(native_plan[key]['spec']==8 and native_plan[key]['drafter']=='dflash2' for key in ('reference','candidate')),
+                 'Kernel native gate does not bind selected DFlash8 and exact Q8 transition')
     need([x['arm'] for x in state['arms']] == ['reference', 'candidate', 'forced-reject'], 'Forced rollback gate absent')
     ci = clean['identity']; cm = clean['metrics']
     need(clean['status'] == 'PASS_NATIVE_DIAGNOSTIC' and ci['mode'] == 'clean' and ci['screen_cap'] is None and
@@ -82,6 +91,9 @@ def compare_native(plan, receipts):
 
 def compare_http(plan, root, harness):
     out = root / 'http'; receipt = load(out / 'receipt.private.json')
+    kernel=plan['kind']=='qwen4-dflash2-kernel-production-v1'
+    before_identity={'source_commit':plan['before']['source_commit'],'elf_sha256':plan['before']['binary']['sha256'],
+                     'config_sha256':plan['before']['config']['sha256']}
     need(receipt['status'] == 'COMPLETE' and receipt['qualification'] == 'PASS' and receipt['lease_exit'] == 0 and
          receipt['production_selected'] is False and receipt['candidate_identity'] == plan['identity'] and
          receipt['comparison']['all_tasks_successful_both_arms'] and receipt['comparison']['exact_frozen_replay'],
@@ -108,27 +120,60 @@ def compare_http(plan, root, harness):
          receipt['production_after']['binding']['elf_sha256']==plan['before']['binary']['sha256'] and
          receipt['production_after']['binding']['config_sha256']==plan['before']['config']['sha256'], 'HTTP selected-service recovery not proved')
     baseline_tasks=[]
+    baseline_root=root/('performance-baseline' if kernel else 'baseline')
+    if kernel:
+        import agentops_kernel_policy as K
+        K.transition(plan['kernel_transition'])
+        need(receipt.get('kernel_transition')==plan['kernel_transition'] and
+             receipt.get('comparison_scope')=='same-DFlash8-kernel-runtime' and
+             receipt['reference_identity']==receipt['selected_reference_identity']==before_identity,
+             'HTTP window did not qualify the declared selected DFlash kernel transition')
     for name in ('live-r0','live-r1'):
-        run=load(root/'baseline'/name/'run.json')
+        run=load(baseline_root/name/'run.json')
         need(run['status']=='PASS' and len(run['results'])==4 and all(x['status']=='success' for x in run['results']), 'Qualified TTCR baseline incomplete')
         candidate=load(out/name/'run.json')
         need(all(candidate[k]==run[k] for k in ('tasks','sampling','limits','implementation_sha256')) and
              candidate['implementation_sha256']==plan['harness_implementation_sha256'], 'Live task/harness settings changed')
+        if kernel:
+            need(run['identity']==before_identity and candidate['runtime_policy']==run['runtime_policy'] and
+                 run['runtime_policy']['spec']==8,'Kernel live comparison must preserve selected DFlash8 policy')
         baseline_tasks.extend({'repeat':name,'task_id':x['task_id'],'ttcr_s':x['ttcr_s']} for x in run['results'])
     need([(x['repeat'],x['task_id']) for x in tasks]==[(x['repeat'],x['task_id']) for x in baseline_tasks], 'Unmatched live task order')
-    baseline_replay=load(root/'baseline/replay-r0/run.json'); baseline_totals=harness.aggregate(baseline_replay['rows'])
-    need(baseline_replay['status']=='PASS' and baseline_totals==baseline_replay['totals'], 'Qualified replay baseline differs')
+    canonical_replay=load(root/'baseline/replay-r0/run.json')
+    baseline_replay=load(baseline_root/'replay-r0/run.json'); baseline_totals=harness.aggregate(baseline_replay['rows'])
+    need(canonical_replay['status']=='PASS' and baseline_replay['status'] in (('PASS','MISMATCH') if kernel else ('PASS',)) and
+         baseline_totals==baseline_replay['totals'], 'Qualified replay baseline differs')
     import agentops_spec_policy as S
     from protocol import canonical_message
-    proof=S.replay_compare(baseline_replay,replay,package,out/'replay-r0/private',canonical_message,harness.aggregate)
+    proof=S.replay_compare(canonical_replay,replay,package,out/'replay-r0/private',canonical_message,harness.aggregate)
     need(proof['status']=='EXACT_TARGET_WORK_PASS', 'Recomputed exact HTTP target-work gate failed')
     ttcr=sum(t['ttcr_s'] for t in tasks); old_ttcr=sum(t['ttcr_s'] for t in baseline_tasks)
+    if kernel:
+        selected=load(root/'selected-qualification.private.json'); measured=load(baseline_root/'receipt.private.json')
+        need(receipt['comparison']['replay']==proof,'Kernel HTTP canonical proof differs from the retained window receipt')
+        reference_proof=S.replay_compare(canonical_replay,baseline_replay,package,baseline_root/'replay-r0/private',canonical_message,harness.aggregate)
+        need(selected.get('status')=='PASS' and selected.get('detail_status')=='QUALIFIED_PRODUCTION_PASS' and
+             selected['identity']==before_identity and all(selected[key]==value for key,value in before_identity.items()) and
+             selected['compose_sha256']==plan['before']['compose']['sha256'] and selected['image']==plan['before']['image'] and
+             baseline_replay['identity']==before_identity and replay['runtime_policy']==baseline_replay['runtime_policy'],
+             'Selected installed DFlash reference identity/policy differs')
+        need(measured['status']=='COMPLETE' and measured['qualification']=='PASS' and measured['lease_exit']==0 and
+             not measured.get('errors') and measured['candidate_identity']==before_identity and
+             measured['comparison']['all_tasks_successful_both_arms'] is True and
+             measured['comparison']['replay']==reference_proof,'Qualified selected DFlash window proof differs')
+        prior=selected['admission']['http']
+        reference_live=harness.aggregate([t for name in ('live-r0','live-r1') for r in load(baseline_root/name/'run.json')['results'] for t in r['turns']])
+        need(prior['frozen_replay']==baseline_totals and prior['live_ttcr_total_s']==old_ttcr and prior['live_pooled']==reference_live and
+             receipt['reference_scope']['kind']==K.REFERENCE_KIND and receipt['reference_scope']['installed_qualification_sha256']==
+             sha(root/'selected-qualification.private.json'),'Performance reference is not the actually selected qualified DFlash window')
     need(ttcr <= p_ratio(plan,'max_ttcr_ratio')*old_ttcr, 'Actual live TTCR total regression')
     need(totals['tg_tps'] >= p_ratio(plan,'min_replay_gain')*baseline_totals['tg_tps'], 'Actual frozen pooled TG gain insufficient')
     return {'live_tasks': tasks, 'live_ttcr_total_s': ttcr, 'baseline_live_tasks':baseline_tasks,
             'baseline_live_ttcr_total_s':old_ttcr,'ttcr_ratio':ttcr/old_ttcr,'baseline_replay':baseline_totals,'tg_ratio':totals['tg_tps']/baseline_totals['tg_tps'],
             'live_pooled': harness.aggregate([t for name in ('live-r0','live-r1') for r in load(out/name/'run.json')['results'] for t in r['turns']]),
-            'frozen_replay': totals, 'retained_comparison': receipt['comparison'], 'raw_replay_status': replay['status']}
+            'frozen_replay': totals, 'retained_comparison': receipt['comparison'], 'raw_replay_status': replay['status'],
+            **({'kernel_transition':plan['kernel_transition'],'performance_reference_identity':before_identity,
+                'canonical_reference_identity':canonical_replay['identity'],'reference_raw_status':baseline_replay['status']} if kernel else {})}
 
 
 def p_ratio(plan,key):
@@ -141,7 +186,12 @@ def p_ratio(plan,key):
 def checked_plan(root, expected, selected=True):
     need(sha(root / 'plan.private.json') == expected, 'Explicit promotion plan hash differs')
     p = load(root / 'plan.private.json')
-    need(p['kind'] == 'qwen4-dflash2-production-v1' and p['host'] == 'amude', 'Promotion kind/host differs')
+    need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
+    if p['kind']=='qwen4-dflash2-kernel-production-v1':
+        import agentops_kernel_policy as K
+        K.transition(p['kernel_transition'])
+    else:
+        need('kernel_transition' not in p,'Kernel promotion requires its distinct owner kind')
     for name, digest in p['files'].items():
         q = Path(name); need(not q.is_absolute() and '..' not in q.parts, 'Unsafe packet path')
         need(sha(root / q) == digest, 'Packet file changed: ' + name)
@@ -172,6 +222,13 @@ def main():
          hm['recipe']['candidate']['binary']['sha256'] == p['identity']['elf_sha256'] and
          hm['recipe']['candidate']['config']['sha256'] == p['identity']['config_sha256'], 'Qualified HTTP identity differs')
     C.validate_recipe(hm['recipe'])
+    need(hm['recipe']['candidate'].get('kernel_transition')==p.get('kernel_transition'), 'Promotion/HTTP kernel transition differs')
+    if p.get('kernel_transition'):
+        need(hm['recipe']['production']==p['before'],'Kernel promotion selected profile differs from the qualified HTTP owner')
+        closure={item['container_alias']:item['sha256'] for item in p['artifacts']}
+        expected={'/qualified-strata':p['identity']['elf_sha256'],
+                  **{item['path']:item['sha256'] for item in S.artifact_closure(hm['recipe']['candidate']['speculative_policy'])}}
+        need(len(p['artifacts'])==4 and closure==expected,'Complete kernel ELF and unchanged three-pack release closure required')
     native = compare_native(p, {k: load(root / v) for k, v in p['native_receipts'].items()})
     http = compare_http(p, root, H)
     pub = load(root / 'publication.private.json')
@@ -227,7 +284,7 @@ def main():
     def status(name, elf):
         run([prod/'stratactl','status'],name,60);text=(out/name).read_text()
         need('health: healthy' in text and 'in flight/queued: 0\n' in text and 'Running engine SHA256: '+elf in text,'Status/readback differs')
-    before=inspect();need(owned(before,'before') and before['State']['Running'],'Current f7 container ownership differs')
+    before=inspect();need(owned(before,'before') and before['State']['Running'],'Current selected container ownership differs')
     no_foreign(before);write(out/'before-binding.private.json',binding(before['Id'],'before'))
     status('before-status.private.log',p['before']['binary']['sha256'])
     release.mkdir(mode=0o755);audit.mkdir(mode=0o700)

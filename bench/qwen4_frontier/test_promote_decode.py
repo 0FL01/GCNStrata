@@ -41,4 +41,22 @@ class AdmissionTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):p.p_ratio(bad,key)
 
 
+    def test_kernel_native_gate_requires_selected_eight_to_eight_identity(self):
+        import agentops_kernel_policy as k
+        plan,receipts=self.fixture()
+        old={'source_commit':'d'*40,'elf_sha256':'e'*64,'config_sha256':'f'*64}
+        plan.update(kind=k.PRODUCTION_KIND,kernel_transition={'kind':k.PROFILE,'environment_delta':dict(k.DELTA)},
+                    before={'source_commit':old['source_commit'],'binary':{'sha256':old['elf_sha256']},'config':{'sha256':old['config_sha256']}})
+        for name in ('state','performance','capacity'):
+            native=receipts[name]['identity']['plan']
+            native.update(schema=k.NATIVE_SCHEMA,kernel_transition=copy.deepcopy(plan['kernel_transition']),
+                          reference=dict(old,spec=8,drafter='dflash2'),candidate=dict(plan['identity'],spec=8,drafter='dflash2'))
+        self.assertEqual(p.compare_native(plan,receipts)['state_status'],'TARGET_STATE_AND_ROLLBACK_PASS')
+        for field,value in (('source_commit','0'*40),('config_sha256','0'*64),('spec',4),('drafter','mtp')):
+            bad=copy.deepcopy(receipts);bad['state']['identity']['plan']['reference'][field]=value
+            with self.subTest(field=field),self.assertRaises(RuntimeError):p.compare_native(plan,bad)
+        bad=copy.deepcopy(receipts);bad['performance']['identity']['plan']['kernel_transition']['environment_delta']['STRATA_Q4_HC_DIRECT']='1'
+        with self.assertRaises(RuntimeError):p.compare_native(plan,bad)
+
+
 if __name__=='__main__':unittest.main()
