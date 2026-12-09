@@ -28,8 +28,9 @@ SOURCE = r'''
 #include "strata/core/verify_moe_capture.hpp"
 #include <iostream>
 int main() {
-    strata::core::VerifyMoeCapture c;
     std::string err;
+    for (int replica=0;replica<2;replica++) {
+    strata::core::VerifyMoeCapture c;
     if(!c.init(2,20,30,2048,512,8,256,8,true,err)) {std::cerr<<err;return 3;}
     for (int T : {1,2,4,8}) {
         std::vector<float> x(T*2048), w(T*8), sh(T*2048), ga(T), y(T*2048);
@@ -49,6 +50,7 @@ int main() {
             if(!c.finish(T,1000+rep,tokens.data(),true,true,nullptr,err)) {std::cerr<<err;return 5;}
         }
     }
+    }
 }
 '''
 
@@ -66,7 +68,8 @@ class CaptureTest(unittest.TestCase):
                    'STRATA_Q4_VERIFY_CAPTURE_WINDOWS': '2', 'STRATA_Q4_VERIFY_CAPTURE_EVERY': '2'}
             subprocess.run([str(d/'writer')], env=env, check=True, capture_output=True)
             frames = [read_capture(x) for x in sorted(d.glob('*.bin'))]
-            self.assertEqual(len(frames), 8)
+            self.assertEqual(len(frames), 16)
+            self.assertEqual({c['meta']['instance'] for c in frames}, {1, 2})
             for c in frames:
                 m, a = c['meta'], c['arrays']; t = m['T']
                 self.assertIn(m['pos'], (1001,1003))

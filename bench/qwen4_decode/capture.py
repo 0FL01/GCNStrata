@@ -8,9 +8,9 @@ import math
 from pathlib import Path
 import struct
 
-HEADER = struct.Struct('<16q')
+HEADER = struct.Struct('<17q')
 FIELDS = ('version', 'device', 'layer_begin', 'layer_end', 'layer', 'T', 'N', 'K',
-          'window', 'pos', 'max_t', 'groups', 'flags', 'n_expert', 'n_ff', 'pid')
+          'window', 'pos', 'max_t', 'groups', 'flags', 'n_expert', 'n_ff', 'pid', 'instance')
 
 
 def read_capture(path):
@@ -26,7 +26,7 @@ def read_capture(path):
             k != 8 or meta['n_expert'] != 256 or meta['n_ff'] != 512 or
             not 0 <= meta['layer_begin'] <= meta['layer'] < meta['layer_end'] <= 40 or
             meta['groups'] not in (1, 2) or meta['flags'] & ~0x100ff or
-            (meta['flags'] & 0xff) >= 1 << t or meta['window'] < 1 or meta['pos'] < 0):
+            (meta['flags'] & 0xff) >= 1 << t or meta['window'] < 1 or meta['pos'] < 0 or meta['instance'] < 1):
         raise ValueError('unsupported or invalid Qwen4 capture geometry/metadata')
     size = 8 + HEADER.size + t * (3 * n + 2 * k + 2) * 4
     if len(data) != size:

@@ -4,6 +4,7 @@
 // window completion. Diagnostic runs include copy/file overhead, never clean TG.
 #include <cuda_runtime.h>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -71,6 +72,7 @@ public:
         for (int l : selected) if (l >= lb && l < le) layers_.push_back(l);
         if (layers_.empty()) return true;
         dir_ = dir; device_ = device; lb_ = lb; le_ = le; n_ = n; k_ = k;
+        instance_ = ++next_instance_;
         ff_ = ff; ne_ = ne; max_t_ = max_t;
         stride_ = size_t(max_t_) * (3 * n_ + 2 * k_ + 1) * sizeof(float);
         if (cudaMalloc((void**)&data_, stride_ * layers_.size()) != cudaSuccess ||
@@ -136,12 +138,12 @@ public:
             const Config& cfg = configs_[li][T][resident ? 1 : 0];
             if (!cfg.recorded) { err = "verify MoE capture no recorded layer"; return false; }
             const std::string path = dir_ + "/moe-p" + std::to_string(getpid()) + "-d" + std::to_string(device_) +
-                "-l" + std::to_string(layers_[li]) + "-w" + std::to_string(window) + "-t" + std::to_string(T) + ".bin";
+                "-v" + std::to_string(instance_) + "-l" + std::to_string(layers_[li]) + "-w" + std::to_string(window) + "-t" + std::to_string(T) + ".bin";
             std::FILE* file = std::fopen(path.c_str(), "wbx");
             if (!file) { err = "verify MoE capture create " + path + ": " + std::strerror(errno); return false; }
             const char magic[8] = {'Q','4','M','O','C','A','P','1'};
-            const int64_t header[16] = {1, device_, lb_, le_, layers_[li], T, n_, k_, window, pos,
-                max_t_, cfg.groups, int64_t(cfg.gated_mask) | (int64_t(cfg.resident) << 16), ne_, ff_, int64_t(getpid())};
+            const int64_t header[17] = {1, device_, lb_, le_, layers_[li], T, n_, k_, window, pos,
+                max_t_, cfg.groups, int64_t(cfg.gated_mask) | (int64_t(cfg.resident) << 16), ne_, ff_, int64_t(getpid()), int64_t(instance_)};
             const uint8_t* p = host.data() + li * stride_;
             auto wr = [&](const void* src, size_t bytes) { return std::fwrite(src, 1, bytes, file) == bytes; };
             const bool ok = wr(magic, sizeof magic) && wr(header, sizeof header) &&
@@ -160,6 +162,8 @@ public:
     }
 
 private:
+    inline static std::atomic<uint64_t> next_instance_{0};
+    uint64_t instance_ = 0;
     struct Config { bool recorded = false, resident = false; int groups = 0; uint32_t gated_mask = 0; };
     std::string dir_;
     int device_ = -1, lb_ = 0, le_ = 0, n_ = 0, ff_ = 0, k_ = 0, ne_ = 0, max_t_ = 0;

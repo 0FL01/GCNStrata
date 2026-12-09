@@ -34,16 +34,18 @@ very short diagnostic requests; use real AgentOps inputs.
 
 ## Binary contract
 
-Each file starts with eight ASCII bytes `Q4MOCAP1`, followed by sixteen
+Each file starts with eight ASCII bytes `Q4MOCAP1`, followed by seventeen
 little-endian signed int64 fields in this order:
 
 `version, device, layer_begin, layer_end, layer, T, N, K, owner_window,
-position, max_T, groups, flags, n_expert, n_ff, pid`.
+position, max_T, groups, flags, n_expert, n_ff, pid, verifier_instance`.
 
 `flags` bits 0..7 identify rows whose shared contribution is still ungated;
 bit 16 identifies the all-resident graph. The owner window counter counts
 sampling windows accepted by the width filter, including skipped windows.
-It is not a request ID or a count of committed tokens. Every frame retains
+The process-local verifier instance is also in the filename, so PW2 parity
+verifiers on the same GPU cannot collide. It is not a request ID or a count
+of committed tokens. Every frame retains
 all speculative rows, including rows that may later be rejected.
 
 The arrays are packed without padding: FP32 `X[T,N]`, int32 `ids[T,K]`,
