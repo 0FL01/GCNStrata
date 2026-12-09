@@ -1,4 +1,5 @@
 #pragma once
+#include "strata/core/verify_hc_capture.hpp"
 // Bounded, opt-in Qwen4 verifier fixtures. The graph copies a selected layer's
 // inputs before its scratch is reused; the host exports only after the existing
 // window completion. Diagnostic runs include copy/file overhead, never clean TG.
@@ -33,6 +34,7 @@ public:
 
     bool init(int device, int lb, int le, int n, int ff, int k, int ne,
               int max_t, bool ordinary, std::string& err) {
+        if (!hc_.init(device,lb,le,n,max_t,ordinary&&ff==512&&k==8&&ne==256,err)) return false;
         const char* dir = std::getenv("STRATA_Q4_VERIFY_CAPTURE_DIR");
         if (!dir || !*dir) return true;
         if (!ordinary || n != 2048 || ff != 512 || k != 8 || ne != 256 || max_t > 8) {
@@ -124,6 +126,7 @@ public:
     // head_sampling=false identifies prompt-tail windows and is excluded.
     bool finish(int T, int64_t pos, const int32_t* tokens, bool head_sampling, bool resident,
                 cudaStream_t stream, std::string& err) {
+        if (!hc_.finish(T,pos,tokens,head_sampling,stream,err)) return false;
         if (!data_ || !head_sampling || T < 1 || T > max_t_ || (wanted_t_ && wanted_t_ != T)) return true;
         const int64_t window = ++window_;
         const int64_t seen = seen_[T]++;
@@ -161,7 +164,10 @@ public:
         return true;
     }
 
+    VerifyHcCapture& hc() { return hc_; }
+
 private:
+    VerifyHcCapture hc_;
     inline static std::atomic<uint64_t> next_instance_{0};
     uint64_t instance_ = 0;
     struct Config { bool recorded = false, resident = false; int groups = 0; uint32_t gated_mask = 0; };
