@@ -80,6 +80,20 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                            const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups,
                            int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
                            int64_t grid_groups = 0);
+/// Explicit gfx906 Qwen4 component experiment; ordinary dispatch is unchanged.
+/// Reuses each native K-quant weight part across up to four entries, keeping the
+/// original lane/K order, FP32 expression and ordered per-expert output slots.
+/// phase: 0 whole chain, 1 gate/up + unchanged SwiGLU/quantize, 2 down only.
+struct Qwen4KquantReuse {
+    int gu_rows = 1, down_rows = 1; // independently 1, 2 or 4 rows per logical warp
+    bool gu_lds = false, down_lds = false;
+};
+bool native_qwen4_kquant_grouped(const NativeExpertLayout& L,
+                               const unsigned long long* grp_ptr, const int32_t* grp_start,
+                               const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok,
+                               int64_t cap_groups, int64_t cap_entries, const void* x_q8_1,
+                               void* scratch, float* out, void* stream, Qwen4KquantReuse variant,
+                               int phase = 0);
 /// true: `native_expert_grouped`'s launches before the group stride (STRATA_GROUPED_V1=1 at startup) - a block row
 /// per possible group, SwiGLU and the q8_1 quantization as two kernels over all cap_entries.  Bitwise the same results
 /// (native_grouped_parity checks it); kept for A/B timing.  Set before graph capture; captured graphs keep theirs.

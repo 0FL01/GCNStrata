@@ -5485,4 +5485,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     check("native_expert_grouped/down");
 }
 
+#include "qwen4_kquant_grouped.cuh"
+
 }  // namespace strata::kernels
