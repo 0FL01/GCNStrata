@@ -98,3 +98,17 @@ K tile while changing rows per block, then compare direct activation loads
 without staging and independent token groups. All use the same canonical
 dot8, increasing per-lane K order and XOR32 reduction. They must pass the
 same full-chain oracle before their timings can be interpreted.
+
+## Staging discriminator: limited direct token-pair gain
+
+Source ea27452 passed 482,955,264 full-word comparisons for variants 3–6.
+Keeping the original K tile with fewer rows per CTA was slower at every
+width. Direct full-T reads also lost at T8. Direct token pairs (variant 6)
+improved the actual T8 eight-read chain from 910.399 to 850.200 microseconds,
+a gain of 1.0708× or 7.525 microseconds per HC read. Prefix T5 and T7 gained
+1.1193× and 1.1296×; T6 improved only 0.46%, and T1–4 were slower.
+See [the source-bound staging receipt](receipts/hc-staging-component.json).
+
+The component gain does not yet justify an engine dispatch change. The next
+bounded-register candidates are built to address the observed compiler
+resource pressure; actual device timing remains their acceptance gate.
