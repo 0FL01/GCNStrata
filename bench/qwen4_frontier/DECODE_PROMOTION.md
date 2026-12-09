@@ -45,3 +45,11 @@ config and Compose hashes for existing readers. It also records the detailed
 qualification status, complete closure, before identity, raw evidence hashes
 and actual selected replay metrics. Source-level CPU admission tests do not
 claim hardware execution or exercise real rollback.
+
+The replay and vision subprocesses explicitly use the recorded promotion host
+UID/GID. The service itself retains its qualified user. A CPU container check
+with the same image and qualified atomic JSON writer must prove that nested
+0700 directories and replaced 0600 files remain readable by that host owner.
+The first deployment attempt exposed this ownership boundary: the service
+image defaults to root, while the host owner is UID1000. Its evidence and
+guarded rollback remain separate from the corrected fresh packet.
