@@ -1,5 +1,5 @@
 // Included inside strata::kernels after the unchanged norm/up kernels.
-// Component API only: no environment switch or production dispatch change.
+// Explicit component variants and a default-off measured down-only policy.
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
 namespace {
 static_assert(N == 2048 && HC == 4 && LR == 256);
@@ -174,6 +174,50 @@ void q4_hc_down_direct(const GrMulti& m, cudaStream_t stream) {
         Q4_HC_DIRECT_CASE(5); Q4_HC_DIRECT_CASE(6); Q4_HC_DIRECT_CASE(7); Q4_HC_DIRECT_CASE(8);
     }
 #undef Q4_HC_DIRECT_CASE
+}
+
+bool q4_hc_direct_down(const GrMulti& m, cudaStream_t stream) {
+    static const bool enabled = [] {
+        const char* value = std::getenv("STRATA_Q4_HC_DIRECT");
+        if (!value || std::strcmp(value, "0") == 0) return false;
+        if (std::strcmp(value, "1") != 0) {
+            std::fprintf(stderr, "STRATA_Q4_HC_DIRECT expects exactly 0 or 1\n");
+            std::exit(1);
+        }
+        // Preserve explicit alternate read/tiling experiments. GR_V3,
+        // GR_SPLIT, Q8 and chunk4 already take their established paths first.
+        for (const char* name : {"STRATA_HC_SPLIT", "STRATA_GR_DOWN_TG",
+                "STRATA_GR_DOWN_MAX4", "STRATA_NO_MULTI_GR"})
+            if (std::getenv(name)) return false;
+        return true;
+    }();
+    const int selected = qwen4_hc_direct_variant(m.T);
+    if (!enabled || !selected || !stream || !m.xn) return false;
+    for (int t = 0; t < m.T; ++t) {
+        const auto& a = m.a[t];
+        // The actual frame gate covered ordinary layer reads with injection.
+        // The final mixer and all quantized/fused-Q8 forms retain stock code.
+        if (!a.w_down || !a.w_up || !a.w_inject || !a.inject_out || a.q8_down ||
+            a.q8_up || a.q8_inject || a.s_down || a.s_up || a.q8_mixed) return false;
+    }
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= 64) return false;
+    static std::atomic<unsigned> capability[64]{};
+    unsigned supported = capability[device].load(std::memory_order_relaxed);
+    if (!supported) {
+        cudaDeviceProp prop{};
+        supported = cudaGetDeviceProperties(&prop, device) == cudaSuccess &&
+                    prop.warpSize == 64 && gfx_arch_is(prop.gcnArchName, "gfx906") ? 2 : 1;
+        capability[device].store(supported, std::memory_order_relaxed);
+    }
+    if (supported != 2) return false;
+    static std::atomic<unsigned long long> reported{0};
+    const unsigned long long bit = 1ull << device;
+    if (!(reported.fetch_or(bit, std::memory_order_relaxed) & bit))
+        std::fprintf(stderr, "strata hc: STRATA_Q4_HC_DIRECT=1 active on device%d, T5/7 direct-pairs Q4; T6/8 Q1; T1-4 stock\n", device);
+    if (selected == 6) q4_hc_down_direct<2,4>(m, stream);
+    else q4_hc_down_direct<2,1>(m, stream);
+    return true;
 }
 } // namespace
 #endif

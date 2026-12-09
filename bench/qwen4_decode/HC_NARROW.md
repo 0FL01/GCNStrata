@@ -3,7 +3,8 @@
 This component experiment changes down-projection row/block and activation-tile
 geometry. It retains the production FP32 norm, every ordered BF16 dot8/FMA,
 the lane's global K traversal, XOR32 reduction, SiLU and the original up
-epilogue. No production dispatch changes. `fused_gr_qwen4_narrow` is an
+epilogue. Ordinary dispatch changes only with the separately gated runtime
+flag described below. `fused_gr_qwen4_narrow` is an
 explicit BF16-only gfx906/Qwen4 T1–8 API; unadmitted inputs return false.
 
 The existing T8 staged down projection has 33 blocks and 64 KiB dynamic LDS.
@@ -128,3 +129,18 @@ variant 8 for T6/T8. It still needs the other three GPUs, native dataflow and
 matched engine measurement. A linear extrapolation of the T8 component
 saving to 80 HC reads is about 1.08 milliseconds per window; it is not an
 observed verifier or decode gain. The original up stage remains unchanged.
+
+## Native integration candidate (default off)
+
+`STRATA_Q4_HC_DIRECT=1` enables the measured map only inside the existing
+staged BF16 layer-read down projection. Its default is off. The existing
+norm/up kernels, stage timestamps, scratch ownership, in-place R epilogue
+and fused T1–4 path stay in place. The final mixer, quantized HC weights,
+fused-Q8 output and explicit alternate read/tiling controls retain their
+stock paths. Admission checks gfx906 wave64 and the compiled Qwen4 geometry.
+
+Probe selection `9` uses the same pure width map with the explicit component
+API, including stock T1–4. It is the remaining-device qualification arm.
+The component probe rejects an active runtime flag so its reference cannot
+silently become the candidate. Native graph/state/STOP and matched AgentOps
+timing remain required before enabling this flag in production.

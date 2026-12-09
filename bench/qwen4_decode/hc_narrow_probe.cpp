@@ -1,6 +1,7 @@
 // Actual Qwen4 HC frames: full norm/down/up chains, exact outputs, changing
 // payloads in retained graphs, and distinct matrix rotation. Never a TG benchmark.
 #include "strata/kernels/fused_gr.hpp"
+#include "strata/kernels/qwen4_hc_policy.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
@@ -129,8 +130,9 @@ struct State {
     void launch(int t,int variant,cudaStream_t stream){
         std::array<K::FusedGrArgs,TM> args;uint32_t epsword=uint32_t(frame->h[16]);float eps;std::memcpy(&eps,&epsword,4);
         for(int row=0;row<t;++row){auto& a=args[row];a.R=r.as<float>()+size_t(row)*D;a.R_out=r.as<float>()+size_t(row)*D;a.apply=(frame->h[14]>>row)&1;a.bo_prev=bo.as<float>()+size_t(row)*N;a.inj_prev=ip.as<float>()+size_t(row)*H;a.w_norm=w.norm.as<float>();a.w_down=w.down.as<uint16_t>();a.w_up=w.up.as<uint16_t>();a.w_inject=frame->h[15]?w.inject.as<uint16_t>():nullptr;a.eps=eps;a.lo=lo.as<float>()+size_t(row)*L;a.rs=rs.as<float>()+size_t(row)*H;a.inject_out=io.as<float>()+size_t(row)*H;a.mixed=mixed.as<float>()+size_t(row)*N;}
-        if(!variant)(void)K::fused_gr_read_multi(args.data(),t,xn.as<float>(),stream,nullptr,0,sync.as<unsigned>());
-        else if(!K::fused_gr_qwen4_narrow(args.data(),t,xn.as<float>(),variant,stream))fail("narrow HC candidate rejected actual frame");
+        const int selected=variant==9?K::qwen4_hc_direct_variant(t):variant;
+        if(!selected)(void)K::fused_gr_read_multi(args.data(),t,xn.as<float>(),stream,nullptr,0,sync.as<unsigned>());
+        else if(!K::fused_gr_qwen4_narrow(args.data(),t,xn.as<float>(),selected,stream))fail("narrow HC candidate rejected actual frame");
         ck(cudaGetLastError(),"launch HC chain");
     }
     std::vector<uint32_t> verify(int t,const std::vector<uint32_t>* expected_xn){
@@ -180,9 +182,9 @@ int main(int argc,char** argv){
         if(argc!=6&&argc!=7){std::fprintf(stderr,"usage: hc_narrow_probe PACK FIRST_LIST SECOND_LIST DEVICE REPEATS [VARIANTS_CSV]\n");return 2;}
         const int device=number(argv[4],0,3),repeats=number(argv[5],1,100);
         std::vector<int> variants;std::istringstream selection(argc==7?argv[6]:"1,2");std::string selected;
-        while(std::getline(selection,selected,',')){const int v=number(selected.c_str(),1,8);if(std::find(variants.begin(),variants.end(),v)!=variants.end())fail("duplicate HC variant");variants.push_back(v);}
+        while(std::getline(selection,selected,',')){const int v=number(selected.c_str(),1,9);if(std::find(variants.begin(),variants.end(),v)!=variants.end())fail("duplicate HC variant");variants.push_back(v);}
         if(variants.empty()||(argc==7&&std::string(argv[6]).back()==','))fail("empty HC variant selection");
-        for(const char* key:{"STRATA_GR_V3","STRATA_GR_SPLIT","STRATA_Q4_HC_CHUNK4","STRATA_HC_PERSIST","STRATA_HC_Q8","STRATA_QFUSE"}){const char* v=std::getenv(key);if(v&&std::strcmp(v,"0"))fail(std::string("unqualified baseline override ")+key);}
+        for(const char* key:{"STRATA_GR_V3","STRATA_GR_SPLIT","STRATA_Q4_HC_CHUNK4","STRATA_Q4_HC_DIRECT","STRATA_HC_PERSIST","STRATA_HC_Q8","STRATA_QFUSE"}){const char* v=std::getenv(key);if(v&&std::strcmp(v,"0"))fail(std::string("unqualified baseline override ")+key);}
         const auto first=load_list(argv[2]),second=load_list(argv[3]);if(first.size()!=second.size()||first[0]->t()!=TM||second[0]->t()!=TM||first[0]->h[10]==second[0]->h[10]||first[0]->h[11]==second[0]->h[11])fail("two distinct actual T8 windows required");
         bool first_row_input_changed=false,first_row_output_changed=false;
         for(size_t i=0;i<first.size();++i){const auto& a=*first[i];const auto& b=*second[i];if(a.layer()!=b.layer()||a.half()!=b.half()||a.h[14]!=b.h[14]||a.h[15]!=b.h[15]||a.h[16]!=b.h[16]||a.values[NORM]!=b.values[NORM])fail("actual window changed graph-bound arguments/weights");
