@@ -71,3 +71,37 @@ real gfx906 graph capture and numerical parity remain required.
 ## Native profiling
 
 See [the native profiling driver](PROFILE_NATIVE.md) for the actual AgentOps corpus protocol and clean/diagnostic modes.
+## Native EP2/EP4 hardware component
+
+Build the excluded target `qwen4_decode_ep_probe`. Its command is:
+
+```
+qwen4_decode_ep_probe shard.gguf[,shard...] capture.bin owner,peer[,peer,peer] 100
+```
+
+The probe loads the captured global layer's 256 native expert blobs from the
+actual GGUF shards. A reference graph uses the engine's resident planner,
+Q8_1 activation quantizer, grouped native expert kernels and ordered combine.
+Each EP rank owns an unmodified subset of the native blobs. Both striped
+and contiguous placements compute compact contributions, then scatter their
+FP32 words to the original token/top-k slots in uncached owner VRAM. The
+owner applies the original combine only after every rank has completed.
+Input Q8_1 bytes and route IDs cross the actual peer links in every iteration.
+
+The runtime capture is a required oracle: reference and EP final outputs
+must match it word for word, and EP per-expert contributions must match the
+reference before reduction. All input arrays, model bytes, route plans and
+buffer guards are checked. No synthetic X or invented routing is substituted.
+Use the capture run's exact native-kernel dispatch environment: a dispatch
+change can change arithmetic and is a distinct experiment.
+
+Four reversed-order rounds report owner GPU elapsed time (including input
+transfers, peer work and joins) and host wall time. These are actual-layer
+microbenchmarks, not model TG or complete verifier latency. The EP arm has
+ordinary host launches for every rank; a future whole-window helper graph
+could remove that scheduling cost. All GPU execution and service control
+remain the caller's responsibility under the current hardware lease.
+
+The source was compiled and linked on gfx906's installed HIP toolchain with
+the retained native-kernel libraries. Hardware parity and timing have not
+yet been run at this commit. A successful build establishes no speedup.
