@@ -17,6 +17,7 @@ MOCK = r'''
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 using hipStream_t=void*;using hipblasHandle_t=void*;
 using hipEvent_t=void*;using hipError_t=int;using hipblasStatus_t=int;
 constexpr int hipSuccess=0,HIPBLAS_STATUS_SUCCESS=0,hipStreamNonBlocking=1;
@@ -25,7 +26,9 @@ constexpr int HIPBLAS_OP_T=1,HIPBLAS_OP_N=0,HIP_R_16BF=2,HIP_R_32F=4;
 constexpr int HIPBLAS_COMPUTE_32F=1,HIPBLAS_GEMM_DEFAULT=0;
 struct hipDeviceProp_t{char gcnArchName[32];int warpSize;int multiProcessorCount;};
 inline const char* fault(){const char* p=std::getenv("HC_SHAPE_MOCK_FAULT");return p?p:"";}
-inline bool is(const char* name){return !std::strcmp(fault(),name);}
+inline bool is(const char* name){return (","+std::string(fault())+",").find(","+std::string(name)+",")!=std::string::npos;}
+inline unsigned allocation_calls=0;
+inline void* observed_buffer=nullptr;
 inline hipError_t hipSetDevice(int){if(std::getenv("HC_SHAPE_MOCK_FORBID_DEVICE"))throw std::runtime_error("mock device operation forbidden");return 0;}
 inline hipError_t hipGetDeviceProperties(hipDeviceProp_t* p,int){std::strcpy(p->gcnArchName,is("wrong_arch")?"gfx908":"gfx906");p->warpSize=64;p->multiProcessorCount=60;return 0;}
 inline const char* hipGetErrorString(int){return "mock HIP error";}
@@ -33,7 +36,7 @@ inline hipError_t hipGetLastError(){return 0;}
 inline hipError_t hipStreamCreateWithFlags(hipStream_t* p,int){*p=reinterpret_cast<void*>(1);return 0;}
 inline hipError_t hipStreamDestroy(hipStream_t){return 0;}
 inline hipError_t hipStreamSynchronize(hipStream_t){return 0;}
-inline hipError_t hipMalloc(void** p,size_t n){*p=std::malloc(n);return *p?0:1;}
+inline hipError_t hipMalloc(void** p,size_t n){*p=std::malloc(n);if(++allocation_calls==7&&*p)observed_buffer=static_cast<uint8_t*>(*p)+256;return *p?0:1;}
 inline hipError_t hipFree(void* p){std::free(p);return 0;}
 inline hipError_t hipMemsetAsync(void* p,int v,size_t n,hipStream_t){std::memset(p,v,n);return 0;}
 inline hipError_t hipMemcpy(void* p,const void* q,size_t n,int){std::memcpy(p,q,n);return 0;}
@@ -67,6 +70,8 @@ template<int KT,class S,bool SWIZZLE>void launch(const uint16_t*,const uint16_t*
  static_assert(KT==16&&!SWIZZLE&&sizeof(S)==2);if(n!=256||k!=8192)throw std::runtime_error("candidate geometry");
  ++down_calls;fill(y,n,t,x,is("skip_down_last"));auto* out=reinterpret_cast<uint32_t*>(y);
  if(is("down_word")||(is("late_down_word")&&down_calls>=5))out[0]^=1;
+ if(is("down_nonfinite"))out[0]=0x7fc00000u;
+ if(is("unused_observed"))static_cast<uint32_t*>(observed_buffer)[0]=0;
  if(is("input_word"))const_cast<uint16_t*>(x)[1]^=1;
  if(is("input_guard"))const_cast<uint16_t*>(x)[-1]^=1;
 }
@@ -75,6 +80,7 @@ template<int SPLIT,int KT>hipError_t launch_n4_lds(const uint16_t*,const uint16_
  fill(p,12,t,x);fill(y,4,t,x,is("skip_inject_last"));
  if(is("inject_word"))reinterpret_cast<uint32_t*>(y)[0]^=1;
  if(is("scratch_guard"))reinterpret_cast<uint32_t*>(p)[size_t(t)*12]=0;
+ if(is("partial_nan"))reinterpret_cast<uint32_t*>(p)[0]=0x7fc00000u;
  return 0;
 }
 }
@@ -182,15 +188,52 @@ class HcShapeTests(unittest.TestCase):
             self.assertFalse(any(r.get('status')=='PASS' for r in rows))
 
     def test_poisoned_oracles_reject_missing_writes_and_both_roles(self):
-        for fault in ('skip_down_last','skip_inject_last','down_word','inject_word','reference_nan'):
+        for fault in ('skip_down_last','skip_inject_last','reference_nan','down_nonfinite','partial_nan'):
             with self.subTest(fault=fault):
                 result,rows = self.run_probe(fault=fault)
                 self.assertEqual(result.returncode,1)
                 self.assertFalse(any(r['kind']=='timing' for r in rows))
                 self.assertFalse(any(r.get('status')=='PASS' for r in rows))
 
+    def test_only_initial_finite_mismatch_has_typed_rejection(self):
+        for fault in ('down_word','inject_word'):
+            with self.subTest(fault=fault):
+                result,rows = self.run_probe(fault=fault)
+                self.assertEqual(result.returncode,3,result.stderr)
+                self.assertEqual([r['kind'] for r in rows],
+                    ['identity','device','reference_integrity','parity','integrity','rejection'])
+                self.assertEqual(rows[0]['protocol'],2)
+                self.assertEqual(rows[-1],{'kind':'rejection','status':'NUMERICAL_REJECT',
+                    'reason':'candidate_library_arithmetic','phase':'initial_poisoned_pair',
+                    'timing_records':0,'runtime_qualified':False})
+                self.assertEqual(rows[-3]['nonfinite'],0)
+                self.assertGreater(rows[-3]['down_differ']+rows[-3]['inject_differ'],0)
+                self.assertTrue(rows[-2]['all_input_bytes_equal'])
+                self.assertTrue(rows[-2]['private_partial_checked'])
+                self.assertTrue(rows[-2]['guards_pass'])
+                self.assertEqual(rows[-2]['allocations'],7)
+                self.assertEqual(rows[-2]['guard_bytes'],3584)
+                self.assertFalse(any(r['kind']=='timing' for r in rows))
+
+    def test_arithmetic_difference_never_masks_an_integrity_failure(self):
+        for other in ('input_word','input_guard','scratch_guard','partial_nan','unused_observed','down_nonfinite'):
+            with self.subTest(other=other):
+                result,rows = self.run_probe(fault='down_word,'+other)
+                self.assertEqual(result.returncode,1,result.stderr)
+                self.assertFalse(any(r['kind'] in ('timing','rejection') for r in rows))
+                self.assertFalse(any(r.get('status')=='PASS' for r in rows))
+
+    def test_control_mismatch_cannot_be_a_continuable_rejection(self):
+        for t in ('2560','4096'):
+            with self.subTest(t=t):
+                args=self.args.copy();args[1]=t
+                result,rows=self.run_probe(args,fault='down_word')
+                self.assertEqual(result.returncode,1,result.stderr)
+                self.assertIn('candidate/library arithmetic mismatch',result.stderr)
+                self.assertFalse(any(r['kind'] in ('timing','rejection') for r in rows))
+
     def test_guards_and_full_input_payload_are_checked(self):
-        for fault in ('input_word','input_guard','scratch_guard','wrong_arch'):
+        for fault in ('input_word','input_guard','scratch_guard','unused_observed','wrong_arch'):
             with self.subTest(fault=fault):
                 result,rows = self.run_probe(fault=fault)
                 self.assertEqual(result.returncode,1)
@@ -200,6 +243,7 @@ class HcShapeTests(unittest.TestCase):
     def test_late_timing_corruption_cannot_emit_pass(self):
         result,rows = self.run_probe(fault='late_down_word')
         self.assertEqual(result.returncode,1)
+        self.assertFalse(any(r['kind']=='rejection' for r in rows))
         self.assertFalse(any(r.get('status')=='PASS' for r in rows))
         self.assertFalse(any(r['kind']=='timing' and r['arm']=='production_bf16_k16_gsu3' for r in rows))
 

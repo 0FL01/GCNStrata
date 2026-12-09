@@ -1,7 +1,8 @@
 # Qwen4 gfx906 Prefill Frontier — public journal
 
-Status: active R&D; native, HTTP, vision and actual production qualification
-complete. R1 is the new qualified baseline. The full owner journal and operational evidence
+Status: active R&D. R1 is the qualified production baseline. R2 has a positive
+native screen and an exact public source/ELF bridge; its remaining production
+qualification is open. The full owner journal and operational evidence
 remain private. This public copy preserves the original goal verbatim and
 records only public technical decisions, policy and aggregate measurements.
 
@@ -298,3 +299,89 @@ The permanent AgentOps harness now has bounded isolated tasks and independent
 oracles. Its R1 reference completes two repetitions of all four task families
 and a 28-request exact replay. Candidate live time-to-correct-result, actual
 renderer witnesses and the same replay are still required for promotion.
+
+
+## R13–R15: source identity, component results and revised hypotheses
+
+Public runtime source `b0af266c2c57eb0e437160dfd5ec2ea390767917` was rebuilt
+after touching all 457 tracked runtime inputs. The resulting 36,503,624-byte
+ELF has the exact R12 SHA256:
+`64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710`.
+The original device receipts keep their actual source `5c23dd4` identity. The
+[public source/ELF bridge](../../bench/qwen4_frontier/receipts/public-r2-elf-bridge.json)
+records the independent rebuild. R1 remains production.
+
+The first canonical80 attempt exposed a decode-STOP summary parser mismatch:
+native writes `of planned` only for incomplete prefill. The helper was fixed
+without a runtime change. The second attempt found one differing raw MTP hash
+between control and recovery requests with different preceding histories;
+outputs, counters and committed state matched. The hash covers the target-length
+prefix. Its last one or two MTP cells can retain prior-history bytes after the
+target finishes before the final drafter catch-up. Source/address witnesses
+establish those bounds, not the actual differing device addresses.
+
+The [history-aware helper](../../bench/qwen4_frontier/MTP_HASH_HISTORY.md)
+keeps raw equality strict for matched request histories and explicitly reports
+self-recovery and unproven-STOP scopes. The fresh
+[canonical80 receipt](../../bench/qwen4_frontier/receipts/round13d-canonical80.json)
+now closes all four 20-request arms. Each comparison covers 19 completed logical
+states; the reference/candidate canonical comparison includes all GDN state for
+those 19 states. Raw MTP equality remains strict in 17 matched-history cases,
+including decode-STOP and its subsequent recovery. The prefill-STOP response and
+two subsequent reset/follow-up requests retain explicit unproven-history scopes;
+the prefill-STOP itself has no completed logical-state observation. Failed earlier
+attempts are preserved and are not counted as completed matrices. The lease exits
+zero and restores healthy R1. Live AgentOps/replay, sustained decode and long
+contexts remain separate release gates.
+
+### HPA and wave/QSA discriminators
+
+The [component receipt](../../bench/qwen4_frontier/receipts/round13c-components.json)
+contains four HPA cases, fourteen guarded actual-routing wave8 processes and
+balanced QSA query prefixes 366/373. These measurements do not establish model PP.
+
+Weights-only HPA reduces complete HC-down time by 6.61–6.66% at T2560 and
+9.53–9.87% at T4096, with exact output and full input/guard checks. It retains
+BF16 weights and only stores per-slab admission metadata; conversion to half
+occurs at LDS load. No persistent full FP16 weight copy was measured. All
+measured weight slabs are admitted. Dynamic W/X conversion costs about
+2.7–18.0% more complete-chain time. Its T4096 controls also drift about 2–3%,
+so small GEMM-only changes are not treated as stable wins. Next: a default-off
+weights-only runtime prototype, including initialization cost and exact fallback,
+then actual device and E2E qualification.
+
+Wave8 passes all integrity/oracle gates but increases complete-chain time by
+9.95–9.96% in both routing orders. Full-order stock is 15.436640 ms and wave8
+is 16.9722405 ms. The separate current bucket bracket is 13.937360 ms; no
+bucket+wave8 combination was measured. Per-GU/down timings are unavailable.
+Lower per-thread VGPR use does not establish occupancy: the workgroup doubles
+from 256 to 512 threads. Reject this variant and test distinct Q4 unpacking
+hypotheses with the complete chain, including preparation.
+
+QSA D2/D1 preserve all full-word oracles but lose to production D4. The complete
+score+value pair costs 4.21–4.49% more with D2 and 14.36–14.63% more with D1.
+Value-only increases are 9.82–10.34% and 34.08–34.27%, respectively. Additional
+waves/barriers are source and static-ISA facts; occupancy and stall attribution
+were not measured. Keep D4.
+
+### HC fallback at smaller chunks
+
+The [shape matrix](../../bench/qwen4_frontier/receipts/round14b-hc-shapes.json)
+passes eight library-selection diagnostics and sixteen clean attention/FFN
+cases at T512, T1024, T1792, T2047, T2048, T2560, T4095 and T4096. Every output
+word matches, all input/guard/lifetime checks pass, and no shape is rejected.
+Inputs are actual layer0 W/Wi and prefixes of captured X4096; they are not
+new smaller-chunk runtime captures. Control T2560 also uses that prefix, not
+the independent earlier X2560 trajectory.
+
+At T2048, down+inject falls from 5.5894 to 3.8849 ms for attention and from
+5.5528 to 3.9091 ms for FFN. T1792 falls from 4.8980 to 3.3000 ms and from
+4.8823 to 3.3010 ms. T512/T1024 and both tested tails also improve. The installed
+library solution families stay the same at all eight T. Next: admit only the
+six new measured sizes behind a separate opt-in mode1 gate; qualify actual
+runtime inputs/state before revisiting the smaller pipeline experiment.
+
+Owner balance remains independent. Replay calibrated on the current R12 trace
+predicts +5.70% at 32K and +1.39% at 64K for cut `10,20,31`. Adverse transfer-cost
+sensitivity nearly removes the 64K benefit. This is a scheduling hypothesis,
+not measured E2E improvement; its planned native matrix changes only the cut.

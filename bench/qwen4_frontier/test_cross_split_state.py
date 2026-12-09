@@ -269,6 +269,115 @@ class ProtocolTests(unittest.TestCase):
                     c.snapshot_readbacks({'reused': 259, 'events': events}, split)
 
 
+class HistoryScopeTests(unittest.TestCase):
+    def recovery(self, family='follow', phase='decode', different=True):
+        control = parsed(case=family + '/control')
+        recovered = parsed(case=family + '/after-' + phase)
+        if different:
+            recovered['states'][3]['state']['mtp'] = 'f' * 16
+        return control, recovered
+
+    def history(self, different_stop=False, different_raw=False):
+        prefix = parsed(case='cold/256')
+        stop = parsed(list(range(2048)), cap=4096, case='stop/decode', stop='decode', generated=8)
+        other_stop = parsed(list(range(2048)), cap=4096, case='stop/decode', stop='decode',
+                            generated=12 if different_stop else 8)
+        after = parsed(case='reset/after-decode')
+        other_after = copy.deepcopy(after)
+        if different_raw:
+            other_after['states'][3]['state']['mtp'] = 'f' * 16
+        return [prefix, stop, after], [copy.deepcopy(prefix), other_stop, other_after]
+
+    def test_self_recovery_has_observations_even_when_raw_hashes_happen_to_match(self):
+        for family in ('reset', 'follow'):
+            for phase in ('decode', 'prefill'):
+                for different in (False, True):
+                    a, b = self.recovery(family, phase, different)
+                    result = c.compare_reset_recovery(a, b)
+                    self.assertTrue(result['logical_state_compared'])
+                    self.assertFalse(result['raw_mtp_compared'])
+                    self.assertEqual(result['raw_mtp_scope'], 'different_reset_history')
+                    self.assertEqual(result['raw_mtp_observations'][-1]['equal'], not different)
+                    self.assertEqual(result['case'], b['case'])
+
+    def test_recovery_scope_cannot_relax_output_counters_or_any_committed_family(self):
+        a, b = self.recovery()
+        for owner in range(4):
+            for key in c.COMMITTED:
+                bad = copy.deepcopy(b)
+                bad['states'][owner]['state'][key] = '1' if key == 'L' else '3,4' if key == 'ple_prev' else 'f' * 16
+                with self.subTest(owner=owner, key=key), self.assertRaises(RuntimeError):
+                    c.compare_reset_recovery(a, bad)
+        for key in ('accept', 'offered', 'hits', 'lookups', 'read_n', 'reused'):
+            bad = copy.deepcopy(b); bad[key] += 1
+            with self.subTest(counter=key), self.assertRaises(RuntimeError):
+                c.compare_reset_recovery(a, bad)
+        bad = copy.deepcopy(b); bad['tokens'][0] += 1; bad['output_sha256'] = c.ids_sha(bad['tokens'])
+        with self.assertRaises(RuntimeError): c.compare_reset_recovery(a, bad)
+        for name in ('cold/256', 'follow/control', 'reset/after-decode', 'follow/after-other'):
+            bad = copy.deepcopy(b); bad['case'] = name
+            with self.subTest(case=name), self.assertRaises(RuntimeError): c.compare_reset_recovery(a, bad)
+        bad = parsed(case='follow/after-decode', split=c.NEW_SPLIT)
+        with self.assertRaisesRegex(RuntimeError, 'one arm'): c.compare_reset_recovery(a, bad)
+        with self.assertRaises(TypeError): c.compare(a, a, ignore_mtp=True)
+
+    def test_same_history_raw_mutation_fails_before_and_after_equal_decode_stop(self):
+        a, b = self.history(different_raw=True)
+        with self.assertRaisesRegex(RuntimeError, 'raw MTP'): c.compare_histories(a, b)
+        a, b = self.history(different_stop=True)
+        b[0]['states'][3]['state']['mtp'] = 'f' * 16
+        with self.assertRaisesRegex(RuntimeError, 'raw MTP'): c.compare_histories(a, b)
+        a, b = self.history()
+        result = c.compare_histories(a, b)
+        self.assertTrue(all(row['raw_mtp_compared'] for row in result))
+
+    def test_different_stop_frontier_taints_only_declared_recovery_suffix(self):
+        a, b = self.history(different_stop=True, different_raw=True)
+        result = c.compare_histories(a, b)
+        self.assertTrue(result[0]['raw_mtp_compared'])
+        self.assertFalse(result[1]['logical_state_compared'])
+        self.assertTrue(result[2]['logical_state_compared'])
+        self.assertFalse(result[2]['raw_mtp_compared'])
+        self.assertEqual(result[2]['raw_history_unproven_at']['case'], 'stop/decode')
+        self.assertFalse(result[2]['raw_mtp_observations'][-1]['equal'])
+        b[2]['states'][1]['state']['kv'] = 'f' * 16
+        with self.assertRaisesRegex(RuntimeError, 'committed'): c.compare_histories(a, b)
+        a, b = self.history(different_stop=True)
+        a[2]['case'] = b[2]['case'] = 'cold/unrelated'
+        with self.assertRaisesRegex(RuntimeError, 'recovery suffix'): c.compare_histories(a, b)
+
+    def test_equal_prefill_stop_without_state_cannot_prove_subsequent_raw_history(self):
+        stop = parsed([1] * 65536, case='stop/prefill', cap=64, stop='prefill')
+        after = parsed(case='reset/after-prefill')
+        rows = [parsed(case='cold/256'), stop, after]
+        result = c.compare_histories(rows, copy.deepcopy(rows))
+        self.assertFalse(result[1]['raw_mtp_compared'])
+        self.assertFalse(result[2]['raw_mtp_compared'])
+        self.assertTrue(result[2]['logical_state_compared'])
+        self.assertTrue(all(x['equal'] for x in result[2]['raw_mtp_observations']))
+
+    def test_missing_duplicate_reordered_or_changed_input_history_is_rejected(self):
+        a, b = self.history()
+        for bad in (b[:-1], b + [b[-1]], list(reversed(b))):
+            with self.assertRaisesRegex(RuntimeError, 'histories differ'): c.compare_histories(a, bad)
+        b[1]['input_sha256'] = 'f' * 64
+        with self.assertRaisesRegex(RuntimeError, 'identity'): c.compare_histories(a, b)
+
+
+def matrix_rows(arm):
+    cases = [(f'cold/{n}', n, 32, None) for n in (256, 32768, 65536)]
+    cases += [(f'agentops/task-{task}/turn-{turn}', 256, 32, None)
+              for task in ('a', 'b') for turn in (0, 1)]
+    cases += [(name, 256, 32, None) for name in ('park/seed', 'park/live-append', 'park/detour', 'park/remount')]
+    cases += [('reset/control', 256, 64, None), ('follow/control', 320, 32, None),
+              ('stop/decode-control', 2048, 64, None), ('stop/decode', 2048, 4096, 'decode'),
+              ('reset/after-decode', 256, 64, None), ('follow/after-decode', 320, 32, None),
+              ('stop/prefill', 65536, 64, 'prefill'), ('reset/after-prefill', 256, 64, None),
+              ('follow/after-prefill', 320, 32, None)]
+    return [parsed(list(range(n)), case=case, cap=cap, stop=stop, split=arm['split'], canonical=arm['canonical'])
+            for case, n, cap, stop in cases]
+
+
 class Packet:
     def __init__(self, root, mode='same_split'):
         self.root = root
@@ -406,10 +515,19 @@ class DriverTests(unittest.TestCase):
             arms = d.plan_arms(packet.values['plan'])
             results = {}
             for arm in arms:
-                rows = [parsed(list(range(n)), case='cold/' + str(n), split=arm['split'], canonical=arm['canonical'])
-                        for n in (32768, 65536)]
+                rows = matrix_rows(arm)
                 results[arm['name']] = {'arm': arm, 'status': 'ARM_COMPLETE_PROCESS_EXIT_ZERO', 'process_exit': 0, 'rows': rows}
             self.assertEqual(len(d.matrix_comparisons(results, arms)), 3)
+            for case in ('cold/32768', 'follow/after-decode'):
+                bad = copy.deepcopy(results)
+                row = next(row for row in bad[d.ARMS[-1]]['rows'] if row['case'] == case)
+                row['states'][3]['state']['mtp'] = 'f' * 16
+                with self.subTest(raw_mtp_case=case), self.assertRaisesRegex(RuntimeError, 'raw MTP'):
+                    d.matrix_comparisons(bad, arms)
+            incomplete = copy.deepcopy(results)
+            for arm in incomplete.values(): arm['rows'] = arm['rows'][1:]
+            with self.assertRaisesRegex(RuntimeError, 'strict pre-STOP'):
+                d.matrix_comparisons(incomplete, arms)
             for field, bad_value in (('status', 'FAILED'), ('process_exit', 1), ('process_exit', None)):
                 bad = copy.deepcopy(results); bad[d.ARMS[-1]][field] = bad_value
                 with self.subTest(field=field, value=bad_value), self.assertRaises(RuntimeError):
@@ -427,6 +545,8 @@ class MockNative:
     instances = []
     fail_close = None
     corrupt_arm = None
+    divergent_stop_arm = None
+    post_stop_raw_arm = None
 
     def __init__(self, cmd, name, owner, log, timeout):
         self.cmd, self.name, self.owner = cmd, name, owner
@@ -452,7 +572,11 @@ class MockNative:
         events = ['strata serve: conversation cache: parked fixture'] if case == 'park/detour' else []
         if case == 'park/remount':
             events = ['strata serve: conversation cache: restored fixture'] + snapshot(arm['split'], reused)
-        row = parsed(ids, cap=cap, case=case, split=arm['split'], canonical=arm['canonical'], reused=reused, stop=stop, events=events)
+        generated = {'generated': 16} if self.divergent_stop_arm == self.arm_name and stop == 'decode' else {}
+        row = parsed(ids, cap=cap, case=case, split=arm['split'], canonical=arm['canonical'], reused=reused,
+                     stop=stop, events=events, **generated)
+        if self.post_stop_raw_arm == self.arm_name and case in c.AFTER_STOP_CASES:
+            row['states'][3]['state']['mtp'] = 'f' * 16
         if arm['split'] == c.OLD_SPLIT: q.check_states(row, True)
         if self.corrupt_arm == self.arm_name and case == 'cold/32768':
             row['gdn_layers'][0]['hash'] = 'f' * 16
@@ -472,6 +596,7 @@ class EndToEndMockTests(unittest.TestCase):
     def setUp(self):
         MockNative.instances = []
         MockNative.fail_close = MockNative.corrupt_arm = None
+        MockNative.divergent_stop_arm = MockNative.post_stop_raw_arm = None
 
     def run_mock(self, packet):
         with patch.object(d, 'Native', MockNative), patch.dict(os.environ, {'QWEN4_LAB_NAME': 'qwen4-prefill-frontier-123'}), contextlib.redirect_stdout(io.StringIO()):
@@ -500,9 +625,38 @@ class EndToEndMockTests(unittest.TestCase):
                     self.assertEqual(native.cmd[native.cmd.index('--entrypoint') + 2], q.IMAGE)
                 for checks in summary['comparisons'].values():
                     final = next(row for row in checks if row['case'] == 'follow/after-prefill')
-                    self.assertTrue(final['logical_state_compared'] and final['raw_mtp_compared'])
+                    self.assertTrue(final['logical_state_compared'])
+                    self.assertFalse(final['raw_mtp_compared'])
+                    self.assertEqual(final['raw_history_unproven_at']['case'], 'stop/prefill')
+                    self.assertTrue(all(row['raw_mtp_compared'] for row in checks[:14]))
                 with self.assertRaisesRegex(RuntimeError, 'fresh output'):
                     self.run_mock(packet)
+
+    def test_live_driver_uses_history_scope_before_arm_close_and_in_final_matrix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            packet = Packet(Path(temporary))
+            MockNative.divergent_stop_arm = MockNative.post_stop_raw_arm = 'CANDIDATE_CANONICAL'
+            self.run_mock(packet)
+            summary = json.loads((packet.root / 'out/summary.private.json').read_text())
+            for key in ('candidate_observer_neutrality', 'canonical_logical_state'):
+                rows = summary['comparisons'][key]
+                self.assertTrue(all(row['raw_mtp_compared'] for row in rows[:14]))
+                after = next(row for row in rows if row['case'] == 'follow/after-decode')
+                self.assertTrue(after['logical_state_compared'])
+                self.assertFalse(after['raw_mtp_compared'])
+                self.assertEqual(after['raw_history_unproven_at']['case'], 'stop/decode')
+            after = next(row for row in summary['comparisons']['reference_observer_neutrality']
+                         if row['case'] == 'follow/after-decode')
+            self.assertTrue(after['raw_mtp_compared'])
+
+    def test_live_driver_rejects_post_stop_raw_fault_when_history_matched(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            packet = Packet(Path(temporary))
+            MockNative.post_stop_raw_arm = 'CANDIDATE_CANONICAL'
+            with self.assertRaisesRegex(RuntimeError, 'raw MTP'):
+                self.run_mock(packet)
+            self.assertFalse((packet.root / 'out/summary.private.json').exists())
+            self.assertFalse((packet.root / 'out/CANDIDATE_CANONICAL/completed.private.json').exists())
 
     def test_nonzero_close_and_canonical_corruption_never_publish_pass(self):
         for fault in ('exit', 'state'):

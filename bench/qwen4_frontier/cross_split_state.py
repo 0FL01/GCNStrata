@@ -114,7 +114,7 @@ def validate_state(row, split, canonical):
         need(re.fullmatch(r'(?:-1|0|[1-9][0-9]*),(?:-1|0|[1-9][0-9]*)', state['ple_prev']) is not None,
              'invalid PLE token history')
     need(all(frame['state']['mtp'] == SEED for frame in row['states'][:3]) and
-         row['states'][3]['state']['mtp'] != SEED, 'full raw MTP must belong to physical owner3')
+         row['states'][3]['state']['mtp'] != SEED, 'raw MTP token-prefix hash must belong to physical owner3')
     if canonical:
         wanted = gdn_records(split)
         need(len(row['gdn_layers']) == len(wanted), 'exactly 30 canonical GDN rows required')
@@ -246,8 +246,10 @@ def raw_differences(a, b):
     return differences
 
 
-def compare(a, b, require_canonical=False):
-    """Exact at a matched frontier; asynchronous STOP never supplies a false PASS."""
+def _compare(a, b, require_canonical=False, *, mtp_observation=None):
+    """Internal comparison; only the two history-bound wrappers admit observations."""
+    need(mtp_observation in (None, 'different_reset_history', 'unproven_after_stop'),
+         'invalid internal MTP observation scope')
     need(a['case'] == b['case'] and a['n'] == b['n'] and a['cap'] == b['cap'] and
          a['input_sha256'] == b['input_sha256'], 'matched request identity differs')
     for row in (a, b):
@@ -262,6 +264,7 @@ def compare(a, b, require_canonical=False):
         if not same or not a['states'] or not b['states']:
             return {'case': a['case'], 'equal_frontier': same, 'common_output_tokens': common,
                     'logical_state_compared': False, 'raw_mtp_compared': False,
+                    'raw_mtp_scope': 'unproven_stop_frontier',
                     'reason': 'asynchronous STOP frontier or prefill STOP without state; reset gates remain required'}
     for key in COUNTERS:
         need(a[key] == b[key], a['case'] + ': deterministic mismatch in ' + key)
@@ -270,17 +273,94 @@ def compare(a, b, require_canonical=False):
         need(all(x['state'][k] == y['state'][k] for k in keys), 'committed logical owner state differs')
         if not split_changed or owner in (0, 1):
             need(x['state']['gdn'] == y['state']['gdn'], 'unchanged GDN owner aggregate differs')
-        need(x['state']['mtp'] == y['state']['mtp'], 'entire raw MTP KV hash differs')
+        if mtp_observation is None:
+            need(x['state']['mtp'] == y['state']['mtp'], 'raw MTP KV hash differs at matched request history')
     canonical = split_changed or require_canonical or (a['canonical_enabled'] and b['canonical_enabled'])
     if canonical:
         need(a['canonical_enabled'] and b['canonical_enabled'], 'comparison requires canonical witnesses on both sides')
         logical = lambda row: [{k: x[k] for k in ('layer', 'ordinal', 'L', 'recurrent_bytes', 'conv_bytes', 'bytes', 'hash')}
                                for x in row['gdn_layers']]
         need(logical(a) == logical(b), 'canonical GDN logical state differs')
-    return {'case': a['case'], 'equal_frontier': True, 'logical_state_compared': True,
-            'canonical_gdn_compared': canonical, 'raw_mtp_compared': True,
-            'qsa_scope': 'same ordered global QSA ordinal sets per owner',
-            'raw_observation_differences': raw_differences(a, b)}
+    result = {'case': a['case'], 'equal_frontier': True, 'logical_state_compared': True,
+              'canonical_gdn_compared': canonical, 'raw_mtp_compared': mtp_observation is None,
+              'raw_mtp_scope': mtp_observation or 'matched_request_history',
+              'qsa_scope': 'same ordered global QSA ordinal sets per owner',
+              'raw_observation_differences': raw_differences(a, b)}
+    if mtp_observation is not None:
+        result['raw_mtp_observations'] = [
+            {'owner': x['owner']['owner'], 'reference': x['state']['mtp'],
+             'candidate': y['state']['mtp'], 'equal': x['state']['mtp'] == y['state']['mtp']}
+            for x, y in zip(a['states'], b['states'])]
+    return result
+
+
+def compare(a, b, require_canonical=False):
+    """Strict raw-MTP comparison: caller supplies the same ordered request history."""
+    return _compare(a, b, require_canonical)
+
+
+def compare_reset_recovery(control, recovered):
+    """Only the workload's four self reset/follow checks have different histories.
+
+    Cold target reset does not clear the separate MTP cache. Its final target
+    commit can exceed the final MTP writer; keep raw hashes as observations.
+    All counters, output and committed GDN/QSA/PLE comparisons remain exact.
+    """
+    family = control['case'].split('/')[0]
+    need(family in ('reset', 'follow') and control['case'] == family + '/control' and
+         recovered['case'] in (family + '/after-decode', family + '/after-prefill'),
+         'only declared reset/follow recovery pairs have different-history scope')
+    need(control['declared_split'] == recovered['declared_split'] and
+         control['canonical_enabled'] is recovered['canonical_enabled'] and
+         control['finish'] != 'cancel' and recovered['finish'] != 'cancel' and
+         control['reused'] == recovered['reused'] == 0,
+         'reset recovery requires one arm and completed cold requests')
+    result = _compare(control, {**recovered, 'case': control['case']},
+                      mtp_observation='different_reset_history')
+    result.update(case=recovered['case'], control_case=control['case'],
+                  comparison='reset_recovery')
+    return result
+
+
+STOP_CASES = ('stop/decode', 'stop/prefill')
+AFTER_STOP_CASES = ('reset/after-decode', 'follow/after-decode',
+                    'reset/after-prefill', 'follow/after-prefill')
+
+
+def compare_histories(reference, candidate, require_canonical=False):
+    """Derive raw-MTP scope from complete fresh-process request sequences.
+
+    There is no skip flag or caller-supplied history status. A differing STOP
+    frontier, or a prefill STOP without a completed state witness, makes later
+    raw history unproven. Cold target resets cannot re-establish it. Only the
+    fixed workload's recovery cases may then report MTP observations.
+    """
+    cases = [row['case'] for row in reference]
+    need(cases and len(set(cases)) == len(cases) and
+         cases == [row['case'] for row in candidate], 'ordered unique request histories differ')
+    results, unproven_at = [], None
+    for a, b in zip(reference, candidate):
+        case = a['case']
+        cancelled = a['finish'] == 'cancel' or b['finish'] == 'cancel'
+        if cancelled:
+            need(case in STOP_CASES and a['finish'] == b['finish'] == 'cancel',
+                 'unexpected cancellation in matched request history')
+        else:
+            need(case not in STOP_CASES, 'declared STOP did not cancel')
+        if unproven_at is not None:
+            need(case in STOP_CASES + AFTER_STOP_CASES,
+                 'unproven STOP history escaped its declared recovery suffix')
+        result = _compare(a, b, require_canonical,
+                          mtp_observation='unproven_after_stop' if unproven_at else None)
+        if cancelled and not result['logical_state_compared'] and unproven_at is None:
+            unproven_at = {'case': case, 'reason': result['reason'],
+                           'reference_frontier': {k: a[k] for k in ('generated', 'read_n', 'reused')},
+                           'candidate_frontier': {k: b[k] for k in ('generated', 'read_n', 'reused')}}
+        result['raw_history'] = 'unproven_after_stop' if unproven_at else 'matched'
+        if unproven_at:
+            result['raw_history_unproven_at'] = dict(unproven_at)
+        results.append(result)
+    return results
 
 
 def snapshot_readbacks(row, split):

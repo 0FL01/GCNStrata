@@ -712,3 +712,30 @@ notes describe the measured campaign, not the live service.
   owner balance. The 4000+ PP direction remains unproven and active.
 - Evidence: [R2 journal](2026-12-08-qwen4-prefill-frontier-public.md),
   [numeric screen](../../bench/qwen4_frontier/receipts/round12-native-screen.json).
+
+
+## 2026-12-09 — Qwen4 R13–R15 exact component frontier
+
+- Public runtime `b0af266c2c57eb0e437160dfd5ec2ea390767917` rebuilds to the
+  exact R12 ELF `64aa6ddd…`; identities remain explicit. Production is R1.
+- Weights-only HPA reduces complete HC-down time by 6.6% at T2560 and
+  9.5–9.9% at T4096 on four actual-input cases. Only metadata is persistent;
+  no full FP16 weight copy was measured. Runtime integration is next. Dynamic
+  W/X conversion loses on complete-chain time.
+- Wave8 is exact but costs 9.95% more MoE chain time. QSA D2/D1 are exact but
+  cost 4.2–4.5% / 14.4–14.6% more score+value time. Reject these variants;
+  retain D4. No occupancy/stall claim.
+- HC small/tail shapes: eight diagnostics and sixteen exact clean pairs pass.
+  T2048/T1792 pairs improve about 30–33%. Runtime admission remains opt-in
+  work in progress; captured-prefix evidence does not qualify a model run.
+- Canonical helper fixes cover decode-STOP summary formatting and raw-MTP
+  request-history scope. The fresh four-arm / 80-request matrix passes: 19
+  completed logical states per comparison, 19 canonical GDN comparisons and
+  17 strict matched-history raw-MTP cases per comparison. Prefill-STOP and
+  its following two requests retain explicit raw-history observation scopes.
+  R1 recovery passes. Live AgentOps/replay and long/decode release gates remain.
+- Evidence: [journal](2026-12-08-qwen4-prefill-frontier-public.md),
+  [components](../../bench/qwen4_frontier/receipts/round13c-components.json),
+  [HC shapes](../../bench/qwen4_frontier/receipts/round14b-hc-shapes.json),
+  [canonical80](../../bench/qwen4_frontier/receipts/round13d-canonical80.json),
+  [ELF bridge](../../bench/qwen4_frontier/receipts/public-r2-elf-bridge.json).

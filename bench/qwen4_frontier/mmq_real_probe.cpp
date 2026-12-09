@@ -7,6 +7,7 @@
 #include "mmq_bucketed_probe.hpp"
 #include "mmq_i64_probe.hpp"
 #include "mmq_wave8_probe.hpp"
+#include "mmq_expanded_probe.hpp"
 #include "../../src/prefill/mmq_resident_sort.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <vector>
 
 namespace mmq = strata::prefill::mmq;
+namespace expanded = mmq::probe::expanded;
 static void fail(const char* s) { std::fprintf(stderr,"mmq_real_probe: %s\n",s); std::exit(1); }
 static void ck(cudaError_t e) { if(e!=cudaSuccess) fail(cudaGetErrorString(e)); }
 template<class T> static T* alloc(size_t n) { T* p=nullptr; ck(cudaMalloc((void**)&p,n*sizeof(T))); return p; }
@@ -84,6 +86,28 @@ static std::vector<int> hint_list(const char* text) {
     if(out.empty() || (text && *text && text[std::strlen(text)-1]==',')) fail("empty product hint list");
     return out;
 }
+static bool expanded_requested() {
+    const char* text=std::getenv("STRATA_MMQ_PROBE_Q4K_EXPAND");
+    if(!text || std::strcmp(text,"0")==0) return false;
+    if(std::strcmp(text,"1")!=0) fail("STRATA_MMQ_PROBE_Q4K_EXPAND must be 0 or 1");
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+    return true;
+#else
+    fail("ephemeral Q4_K expansion requires qwen4_mmq_expanded_probe");
+    return false;
+#endif
+}
+static bool lds_unpack_requested() {
+    const char* text=std::getenv("STRATA_MMQ_PROBE_Q4K_LDS_UNPACK");
+    if(!text || std::strcmp(text,"0")==0) return false;
+    if(std::strcmp(text,"1")!=0) fail("STRATA_MMQ_PROBE_Q4K_LDS_UNPACK must be 0 or 1");
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+    return true;
+#else
+    fail("Q4_K LDS unpack requires qwen4_mmq_expanded_probe");
+    return false;
+#endif
+}
 static std::vector<int> order_list(const char* text) {
     if(!text) return {0,1,2};
     std::vector<int> out; std::istringstream input(text); std::string part;
@@ -99,6 +123,7 @@ struct ProductDispatch {
     std::map<int,int> gu_j,down_j;
     int q4k_i64_gu_groups=0;
     int q4k_wave8_gu_groups=0;
+    int q4k_expanded_gu_groups=0,q4k_lds_gu_groups=0,expansion_launches=0;
     uint64_t gu_launches=0,down_launches=0,gu_ctas=0,down_ctas=0,gu_rectangular=0,down_rectangular=0;
     void add(bool down,const mmq::LaunchReceipt& r) {
         if(!r.j) return;
@@ -231,6 +256,8 @@ struct Device {
     const Data& d;
     bool q4k_i64=false;
     bool q4k_wave8=false;
+    bool q4k_expanded=false,q4k_lds=false;
+    mmq::probe::Q4KExpandedLayer expanded_layer;
     uint8_t *w,*gub,*db,*xq,*hq;
     float *x,*gu,*h,*out;
     int32_t *slot,*src,*bounds,*identity;
@@ -269,6 +296,15 @@ struct Device {
         constexpr size_t identity_guard=128;
         slot=alloc<int32_t>(rows); src=alloc<int32_t>(rows); identity=alloc<int32_t>(rows+identity_guard); bounds=alloc<int32_t>(d.ne+1+17*((d.ne+15)/16));
         mmq::iota(identity,rows+identity_guard,nullptr);
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+        if(d.gt!=12 || d.dt!=13 || d.gub!=expanded::native_gu_bytes) fail("expanded target requires actual Q4_K GU/Q5_K down");
+        // Same scratch allocation in control and candidate; only candidate
+        // executes expansion. Never linked into the runtime or other probes.
+        expanded_layer.codes=alloc<uint8_t>(expanded::layer_bytes);
+        expanded_layer.capacity=expanded::layer_bytes;
+        expanded_layer.original=w;expanded_layer.expert_stride=d.blob;
+        expanded_layer.original_bytes=d.weights.size();
+#endif
     }
     ~Device() { for(const auto& a:allocations) cudaFree(a.base); }
     void set(const Layout& l) {upload(slot,l.slot); upload(src,l.src); upload(bounds,l.bounds);}
@@ -332,8 +368,64 @@ struct Device {
         ck(cudaMemset(out,0xff,rows*d.n*sizeof(float)));
         ck(cudaMemset(xq,0xff,mmq::q8_bytes(rows,d.n)));
         ck(cudaMemset(hq,0xff,mmq::q8_bytes(rows,d.ff)));
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+        ck(cudaMemset(expanded_layer.codes,0xff,expanded_layer.capacity));
+#endif
+    }
+    struct ExpansionCheck {
+        size_t words=0,different=0,unwritten_active=0,active_experts=0;
+        bool exact() const {return different==0 && unwritten_active==0;}
+        void print(const char* name) const {
+            std::printf(",\"%s\":{\"words_checked\":%zu,\"different_words\":%zu,\"unwritten_active_words\":%zu,\"active_experts\":%zu,\"exact\":%s}",
+                name,words,different,unwritten_active,active_experts,exact()?"true":"false");
+        }
+    };
+    ExpansionCheck expansion_integrity(const Layout& l) const {
+        ExpansionCheck result;
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+        // Full staging payload, including inactive poisoned expert slots.
+        // Only called outside event brackets, after timed chain or replay.
+        std::vector<uint32_t> chunk(1<<18);
+        for(int e=0;e<expanded::experts;++e) {
+            const bool active=q4k_expanded && l.counts[e]>0;
+            result.active_experts+=active;
+            for(size_t offset=0;offset<expanded::bytes_per_expert/4;offset+=chunk.size()) {
+                const auto* src=static_cast<const uint32_t*>(expanded_layer.codes)+size_t(e)*expanded::bytes_per_expert/4+offset;
+                ck(cudaMemcpy(chunk.data(),src,chunk.size()*4,cudaMemcpyDeviceToHost));
+                for(size_t j=0;j<chunk.size();++j) {
+                    uint32_t expected=0xffffffffu;
+                    if(active) {
+                        const size_t at=offset+j,block=at/expanded::code_words;
+                        const int word=at%expanded::code_words;
+                        uint32_t packed;
+                        std::memcpy(&packed,d.weights.data()+size_t(e)*d.blob+block*expanded::native_block_bytes+
+                            expanded::metadata_bytes+expanded::source_packed_word(word)*4,4);
+                        expected=expanded::code_word_from_packed(packed,word);
+                        result.unwritten_active+=chunk[j]==0xffffffffu;
+                    }
+                    result.different+=chunk[j]!=expected;
+                }
+                result.words+=chunk.size();
+            }
+        }
+#else
+        (void)l;
+#endif
+        return result;
     }
     void gu_product(const mmq::Product& p,ProductDispatch* dispatch) {
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+        if(q4k_lds) {
+            if(!mmq::probe::try_run_q4k_lds_unpack(p,expanded_layer,nullptr)) fail("LDS-only GU admission failed");
+            if(dispatch) ++dispatch->q4k_lds_gu_groups;
+            return;
+        }
+        if(q4k_expanded) {
+            if(!mmq::probe::try_run_q4k_expanded(p,expanded_layer,nullptr)) fail("expanded GU admission failed");
+            if(dispatch) ++dispatch->q4k_expanded_gu_groups;
+            return;
+        }
+#endif
 #if defined(STRATA_QWEN4_MMQ_WAVE8_PROBE)
         if(q4k_wave8 && mmq::probe::try_run_q4k_wave8(p,nullptr)) {
             if(dispatch) ++dispatch->q4k_wave8_gu_groups;
@@ -352,6 +444,18 @@ struct Device {
     }
     void run(const Layout& l,int gu_hint,int down_hint,bool direct=false,ProductDispatch* dispatch=nullptr) {
         mmq::LaunchReceipt receipt;
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+        if(q4k_expanded || q4k_lds) {
+            if(!direct) fail("expanded chain requires resident GU");
+            for(auto& word:expanded_layer.active) word=0;
+            for(int e:l.order) expanded_layer.active[e/64]|=uint64_t(1)<<(e%64);
+            if(q4k_expanded) {
+                // Every global candidate sample/replay pays expansion.
+                mmq::probe::expand_q4k_gu(expanded_layer,nullptr);
+                if(dispatch) ++dispatch->expansion_launches;
+            }
+        }
+#endif
         mmq::quantize_scatter(x,slot,src,xq,d.gt,d.n,d.n,d.t,d.k,nullptr);
         for(size_t gi=0;gi<l.groups.size();gi++) {
             const auto& g=l.groups[gi]; mmq::GatherGroup gg; gg.n=g.last-g.first;
@@ -433,7 +537,9 @@ int main(int argc,char** argv) {
     if(argc<3 || argc>5) fail("usage: mmq_real_probe manifest.txt capture.bin [iterations] [prefix_tokens]");
     const bool q4k_i64=i64_requested();
     const bool q4k_wave8=wave8_requested();
-    if(q4k_i64 && q4k_wave8) fail("separate I64 and eight-wave experiments required");
+    const bool q4k_expanded=expanded_requested();
+    const bool q4k_lds=lds_unpack_requested();
+    if((int)q4k_i64+(int)q4k_wave8+(int)q4k_expanded+(int)q4k_lds>1) fail("separate I64, eight-wave, global expansion and LDS-only experiments required");
     int iters=argc>=4?std::atoi(argv[3]):12; if(iters<1 || iters>100) fail("bad iterations");
     Data d(argv[1],argv[2],argc>=5?std::atoi(argv[4]):0);
     if(!mmq::fits(d.gt,2*d.ff)||!mmq::fits(d.dt,d.n)) fail("MMQ not eligible (set STRATA_MMQ_KQ=1)");
@@ -466,10 +572,14 @@ int main(int argc,char** argv) {
     if(q4k_wave8 && (!direct || mmq::qwen4_compact_requested() ||
         std::any_of(schedules.begin(),schedules.end(),[](int s){return s!=0;})))
         fail("Q4_K eight-wave requires resident, rectangular, grouped mode");
+    if((q4k_expanded || q4k_lds) && (!direct || mmq::qwen4_compact_requested() || d.gt!=12 || d.dt!=13 ||
+        std::any_of(schedules.begin(),schedules.end(),[](int s){return s!=0;})))
+        fail("expanded Q4_K requires the actual Q4/Q5 pair, resident, rectangular, grouped mode");
     // The oracle above always ran the original gather/id/default implementation.
     dev.q4k_i64=q4k_i64;
     dev.q4k_wave8=q4k_wave8;
-    const bool collect_dispatch=independent || schedules.size()>1 || schedules[0]!=0 || q4k_i64 || q4k_wave8;
+    dev.q4k_expanded=q4k_expanded;dev.q4k_lds=q4k_lds;
+    const bool collect_dispatch=independent || schedules.size()>1 || schedules[0]!=0 || q4k_i64 || q4k_wave8 || q4k_expanded || q4k_lds;
     bool all_exact=true;
     for(int sorted:orders) for(int schedule:schedules) for(const auto& [gu_hint,down_hint]:pairs) {
         Layout l(d,sorted); dev.set(l); std::vector<float> ts; ProductDispatch dispatch;
@@ -484,6 +594,7 @@ int main(int argc,char** argv) {
         // Reused correct buffers can otherwise hide an omitted CTA/write.
         const Comparison timed=compare(dev.canonical(l),reference);
         const Integrity timed_integrity=dev.integrity(l);
+        const auto timed_expansion=dev.expansion_integrity(l);
         dev.poison();
         if(schedule) dev.run_phased(l,gu_hint,down_hint,nullptr,schedule==2);
         else dev.run(l,gu_hint,down_hint,direct,nullptr);
@@ -491,8 +602,9 @@ int main(int argc,char** argv) {
         const Comparison down=compare(dev.canonical(l),reference);
         const Comparison gu=compare(dev.canonical(l,dev.gu,2*d.ff),reference_gu);
         const Integrity replay_integrity=dev.integrity(l);
+        const auto replay_expansion=dev.expansion_integrity(l);
         const bool exact=timed.exact() && down.exact() && gu.exact() &&
-            timed_integrity.exact() && replay_integrity.exact();
+            timed_integrity.exact() && replay_integrity.exact() && timed_expansion.exact() && replay_expansion.exact();
         all_exact &= exact;
         const float ms=median(ts);
         const double ops=6.0*d.t*d.k*d.n*d.ff;
@@ -503,6 +615,14 @@ int main(int argc,char** argv) {
             schedule==2?"bucketed_compact":mmq::qwen4_compact_requested()?"group_compact":"group_rectangular");
         std::printf(",\"q4k_i64_requested\":%d,\"q4k_i64_applied_gu_groups\":%d",(int)q4k_i64,dispatch.q4k_i64_gu_groups);
         std::printf(",\"q4k_wave8_requested\":%d,\"q4k_wave8_applied_gu_groups\":%d",(int)q4k_wave8,dispatch.q4k_wave8_gu_groups);
+        std::printf(",\"q4k_expanded_requested\":%d,\"q4k_expanded_applied_gu_groups\":%d,\"expansion_launches\":%d,\"expansion_timed\":%s",
+            (int)q4k_expanded,dispatch.q4k_expanded_gu_groups,dispatch.expansion_launches,q4k_expanded?"true":"false");
+        std::printf(",\"q4k_lds_requested\":%d,\"q4k_lds_applied_gu_groups\":%d",(int)q4k_lds,dispatch.q4k_lds_gu_groups);
+#if defined(STRATA_QWEN4_MMQ_EXPANDED_PROBE)
+        std::printf(",\"expansion_oracle\":\"q4k_ephemeral_codes_v1\",\"expansion_scratch_bytes\":%zu",expanded::layer_bytes);
+        timed_expansion.print("timed_expansion_integrity");
+        replay_expansion.print("replay_expansion_integrity");
+#endif
         std::printf(",\"integrity_oracle\":\"device_canary_inputs_v1\",\"reference_integrity_pass\":true");
         timed_integrity.print("timed_integrity");
         replay_integrity.print("replay_integrity");

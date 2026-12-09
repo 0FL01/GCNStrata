@@ -78,6 +78,7 @@ template<class T> struct Guard {
  void immutable(const std::vector<T>& expected)const{need(read()==expected,"input payload modified");}
 };
 struct Difference {uint64_t words=0,nonfinite=0;size_t first=0;};
+struct ArithmeticReject {};
 Difference compare(const std::vector<uint32_t>& expected,const std::vector<uint32_t>& actual){
  need(expected.size()==actual.size(),"comparison extent");Difference d;
  for(size_t i=0;i<actual.size();++i){
@@ -87,6 +88,9 @@ Difference compare(const std::vector<uint32_t>& expected,const std::vector<uint3
 }
 void finite(const std::vector<uint32_t>& values){
  for(uint32_t v:values)need((v&0x7f800000u)!=0x7f800000u,"unwritten or nonfinite reference/partial");
+}
+void poisoned(const std::vector<uint32_t>& values){
+ for(uint32_t v:values)need(v==0xffffffffu,"unused guarded payload modified");
 }
 int main(int argc,char** argv){
  setvbuf(stdout,nullptr,_IONBF,0);
@@ -112,7 +116,7 @@ int main(int argc,char** argv){
   const auto w=load(wp,size_t(N)*K,wpin),wi=load(wip,4ull*K,wipin);
   auto x=load(xp,size_t(source_rows)*K,xpin);x.resize(size_t(t)*K);
   const auto prefix_pin=fnv(x.data(),x.size()*sizeof(U));
-  std::printf("{\"kind\":\"identity\",\"T\":%d,\"N\":256,\"K\":8192,\"source_rows\":4096,\"prefix_rows\":%d,\"actual_prefix_replay\":true,\"runtime_small_chunk_capture\":false,\"w_fnv64\":\"%016llx\",\"wi_fnv64\":\"%016llx\",\"source_x_fnv64\":\"%016llx\",\"prefix_x_fnv64\":\"%016llx\"}\n",t,t,(unsigned long long)wpin,(unsigned long long)wipin,(unsigned long long)xpin,(unsigned long long)prefix_pin);
+  std::printf("{\"kind\":\"identity\",\"protocol\":2,\"T\":%d,\"N\":256,\"K\":8192,\"source_rows\":4096,\"prefix_rows\":%d,\"actual_prefix_replay\":true,\"runtime_small_chunk_capture\":false,\"w_fnv64\":\"%016llx\",\"wi_fnv64\":\"%016llx\",\"source_x_fnv64\":\"%016llx\",\"prefix_x_fnv64\":\"%016llx\"}\n",t,t,(unsigned long long)wpin,(unsigned long long)wipin,(unsigned long long)xpin,(unsigned long long)prefix_pin);
   if(check_only){std::puts("{\"kind\":\"summary\",\"status\":\"CPU_INPUTS_ONLY\",\"device_parity\":false}");return 0;}
   ck(hipSetDevice(device));hipDeviceProp_t p{};ck(hipGetDeviceProperties(&p,device));
   need(!std::strncmp(p.gcnArchName,"gfx906",6)&&(p.gcnArchName[6]==0||p.gcnArchName[6]==':')&&p.warpSize==64,"gfx906 wave64 required");
@@ -134,16 +138,30 @@ int main(int argc,char** argv){
   auto inputs=[&]{dw.immutable(w);dwi.immutable(wi);dx.immutable(x);};
   reset();original();ck(hipStreamSynchronize(stream.value));
   const auto refd=down.read(),refi=inject.read();finite(refd);finite(refi);inputs();
+  poisoned(partial.read());poisoned(observed.read());
+  const size_t input_bytes=(w.size()+wi.size()+x.size())*sizeof(U);
+  std::printf("{\"kind\":\"reference_integrity\",\"down_words\":%zu,\"inject_words\":%zu,\"allocations\":7,\"guard_bytes\":3584,\"input_bytes\":%zu,\"all_input_bytes_equal\":true,\"guards_pass\":true,\"outputs_finite\":true,\"unused_payloads_poisoned\":true}\n",refd.size(),refi.size(),input_bytes);
   if(dispatch){std::puts("{\"kind\":\"summary\",\"status\":\"BLAS_DISPATCH_ONLY\",\"candidate_parity\":false,\"library_calls\":2}");return 0;}
   auto verify=[&](const char* phase,bool used_partial,bool dead_lo){
    ck(hipStreamSynchronize(stream.value));
    const auto gotd=dead_lo?observed.read():down.read(),goti=inject.read();
    const auto d=compare(refd,gotd),i=compare(refi,goti);
    std::printf("{\"kind\":\"parity\",\"phase\":\"%s\",\"down_words\":%zu,\"inject_words\":%zu,\"down_differ\":%llu,\"inject_differ\":%llu,\"nonfinite\":%llu,\"first_down\":%zu,\"first_inject\":%zu}\n",phase,refd.size(),refi.size(),(unsigned long long)d.words,(unsigned long long)i.words,(unsigned long long)(d.nonfinite+i.nonfinite),d.first,i.first);
-   need(!d.words&&!i.words&&!d.nonfinite&&!i.nonfinite,"candidate/library arithmetic mismatch");
-   if(used_partial)finite(partial.read());else partial.read();
+   // Classify arithmetic only after every allocation and input has been read.
+   // A mismatch must never hide a corrupt input, partial, unused buffer or guard.
+   if(used_partial)finite(partial.read());else poisoned(partial.read());
    if(dead_lo){const auto lo=down.read();for(size_t j=size_t(t)*12;j<lo.size();++j)need(lo[j]==refd[j],"dead-lo scratch extent exceeded");finite(std::vector<uint32_t>(lo.begin(),lo.begin()+size_t(t)*12));}
+   else poisoned(observed.read());
    inputs();
+   need(!d.nonfinite&&!i.nonfinite,"candidate output unwritten or nonfinite");
+   std::printf("{\"kind\":\"integrity\",\"phase\":\"%s\",\"allocations\":7,\"guard_bytes\":3584,\"input_bytes\":%zu,\"all_input_bytes_equal\":true,\"guards_pass\":true,\"outputs_finite\":true,\"private_partial_checked\":%s,\"dead_lo_extent_checked\":%s,\"unused_payloads_poisoned\":true}\n",phase,input_bytes,used_partial?"true":"false",dead_lo?"true":"false");
+   if(d.words||i.words){
+    if(t!=2560&&t!=4096&&!std::strcmp(phase,"initial_poisoned_pair")){
+     std::puts("{\"kind\":\"rejection\",\"status\":\"NUMERICAL_REJECT\",\"reason\":\"candidate_library_arithmetic\",\"phase\":\"initial_poisoned_pair\",\"timing_records\":0,\"runtime_qualified\":false}");
+     throw ArithmeticReject{};
+    }
+    throw std::runtime_error("candidate/library arithmetic mismatch");
+   }
   };
   reset();candidate();verify("initial_poisoned_pair",true,false);
   reset();candidate_down();ck(hipMemcpyAsync(observed.data,down.data,down.count*sizeof(uint32_t),hipMemcpyDeviceToDevice,stream.value));candidate_inject(down.data);verify("dead_lo_after_same_stream_consumer",false,true);
@@ -164,5 +182,6 @@ int main(int argc,char** argv){
    std::printf("{\"kind\":\"timing\",\"arm\":\"%s\",\"round\":%d,\"order\":%d,\"reps\":%d,\"T\":%d,\"gpu_ms\":%.9g,\"wall_ms\":%.9g,\"scope\":\"complete_down_plus_injection_pair\",\"fullword\":true,\"input_payloads_unchanged\":true,\"private_partial_storage\":true}\n",arm,round,order,reps,t,elapsed/reps,wall_ms);
   }
   std::puts("{\"kind\":\"summary\",\"status\":\"PASS\",\"scope\":\"captured-prefix HC pair; runtime shape admission unchanged\",\"runtime_qualified\":false}");return 0;
- }catch(const std::exception& e){std::fprintf(stderr,"hc_shape_probe: %s\n",e.what());return 1;}
+ }catch(const ArithmeticReject&){std::fputs("hc_shape_probe: numerical rejection after complete integrity\n",stderr);return 3;}
+ catch(const std::exception& e){std::fprintf(stderr,"hc_shape_probe: %s\n",e.what());return 1;}
 }

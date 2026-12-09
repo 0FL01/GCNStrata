@@ -2,6 +2,7 @@
 """Validate actual Qwen4 wide4 dispatch; complements native owner/state gates.
 
 Host launch counts only. No GPU busy, occupancy or E2E speed is inferred here.
+The partition is declared by the caller, never inferred from the trace.
 """
 import argparse
 from collections import Counter
@@ -10,13 +11,21 @@ import json
 from pathlib import Path
 import re
 
+DEFAULT_SPLIT = '10,20,30'
+PARTITIONS = {
+    DEFAULT_SPLIT: ((0, 10), (10, 20), (20, 30), (30, 40)),
+    '10,20,31': ((0, 10), (10, 20), (20, 31), (31, 40)),
+}
+
 
 def need(value, why):
     if not value:
         raise RuntimeError(why)
 
 
-def validate(text, enabled, require_shapes=(2560, 4096)):
+def validate(text, enabled, require_shapes=(2560, 4096), *, layer_split=DEFAULT_SPLIT):
+    need(isinstance(layer_split, str) and layer_split in PARTITIONS, 'Unsupported declared layer split')
+    owner_layers = PARTITIONS[layer_split]
     expected, actual = set(), {}
     keys = ('request', 'device', 'lb', 'le', 'pos', 'rows', 'layer')
     counters = Counter()
@@ -31,7 +40,7 @@ def validate(text, enabled, require_shapes=(2560, 4096)):
         need(len(r) == len(fields), 'Duplicate trace field')
         key = tuple(int(r[k]) for k in keys)
         request, device, lb, le, pos, rows, layer = key
-        need(request >= 0 and 0 <= device < 4 and (lb, le) == (10*device, 10*device+10) and
+        need(request >= 0 and 0 <= device < 4 and (lb, le) == owner_layers[device] and
              lb <= layer < le and pos >= 0 and 0 < rows <= 4096, 'Unexpected owner/chunk geometry')
         if not is_dispatch:
             if layer % 4 == 3:
@@ -67,6 +76,7 @@ def validate(text, enabled, require_shapes=(2560, 4096)):
     observed_shapes = {key[5] for key in actual}
     need(set(require_shapes) <= (admitted_shapes if enabled else observed_shapes), 'Required runtime shapes did not execute')
     return {'status': 'QSA_WIDE_DISPATCH_PASS', 'enabled': bool(enabled), 'qsa_layer_chunks': len(actual),
+            'layer_split': layer_split, 'owner_layers': [list(pair) for pair in owner_layers],
             'scope': 'successful host enqueue counts; completion/parity and clean E2E are separate gates',
             'dispatch': [{'mode': mode, 'rows': rows, 'actual_batch': batch, 'layer_chunks': n}
                          for (mode, rows, batch), n in sorted(counters.items())],
@@ -77,11 +87,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('log', type=Path)
     p.add_argument('--enabled', type=int, choices=(0, 1), required=True)
+    p.add_argument('--layer-split', choices=tuple(PARTITIONS), default=DEFAULT_SPLIT,
+                   help='explicit PP4 owner map; every route/dispatch must match (default: %(default)s)')
     p.add_argument('--require-shapes', type=int, nargs='+', default=[2560, 4096])
     p.add_argument('--out', type=Path)
     a = p.parse_args()
     raw = a.log.read_bytes()
-    result = validate(raw.decode(), bool(a.enabled), a.require_shapes)
+    result = validate(raw.decode(), bool(a.enabled), a.require_shapes, layer_split=a.layer_split)
     result['log_sha256'] = hashlib.sha256(raw).hexdigest()
     encoded = json.dumps(result, indent=2, sort_keys=True)+'\n'
     if a.out:

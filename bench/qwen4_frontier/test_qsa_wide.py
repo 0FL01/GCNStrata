@@ -2,8 +2,10 @@
 """Host admission and exact host-launch-loop tests; no device runtime is loaded."""
 from pathlib import Path
 import importlib.util
+import json
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -21,7 +23,8 @@ WIDE_TRACE = module('wide_trace', ROOT/'bench/qwen4_frontier/qsa_wide_trace.py')
 LEGACY_TRACE = module('legacy_trace', ROOT/'bench/prefill_pipe_trace.py')
 
 
-def trace_fixture(enabled):
+def trace_fixture(enabled, layer_split='10,20,30'):
+    cuts = {'10,20,30': (0, 10, 20, 30, 40), '10,20,31': (0, 10, 20, 31, 40)}[layer_split]
     # Independent expected full-chunk dispatch, including an unmeasured tail.
     cases = ((2560, 366, 7, 364, 396), (4096, 373, 11, 366, 400),
              (4095, 100, 41, 95, 0)) if enabled else (
@@ -30,8 +33,8 @@ def trace_fixture(enabled):
     result = []
     for request, (rows, batch, launches, tail, target) in enumerate(cases):
         for layer in range(40):
-            device = layer//10
-            identity = (f'request={request} device={device} lb={device*10} le={device*10+10} '
+            device = next(d for d in range(4) if cuts[d] <= layer < cuts[d+1])
+            identity = (f'request={request} device={device} lb={cuts[device]} le={cuts[device+1]} '
                         f'pos=0 rows={rows} layer={layer}')
             result.append('PFTRACE route '+identity)
             if layer % 4 != 3:
@@ -269,6 +272,66 @@ class QsaWideTests(unittest.TestCase):
         for mutated in mutations:
             with self.subTest(mutation=mutated[-80:]), self.assertRaises(RuntimeError):
                 WIDE_TRACE.validate(mutated, True)
+
+    def test_trace_default_and_explicit_old_partition_are_identical(self):
+        for enabled in (False, True):
+            text = trace_fixture(enabled)
+            default = WIDE_TRACE.validate(text, enabled)
+            explicit = WIDE_TRACE.validate(text, enabled, layer_split='10,20,30')
+            self.assertEqual(default, explicit)
+            self.assertEqual(default['layer_split'], '10,20,30')
+            self.assertEqual(default['owner_layers'], [[0,10],[10,20],[20,30],[30,40]])
+
+    def test_trace_new_partition_preserves_exact_dispatch_checks(self):
+        for enabled in (False, True):
+            text = trace_fixture(enabled, '10,20,31')
+            receipt = WIDE_TRACE.validate(text, enabled, layer_split='10,20,31')
+            self.assertEqual(receipt['owner_layers'], [[0,10],[10,20],[20,31],[31,40]])
+            self.assertEqual(receipt['layer_split'], '10,20,31')
+            self.assertEqual(receipt['qsa_layer_chunks'], 30)
+            self.assertEqual(receipt['dispatch'], WIDE_TRACE.validate(trace_fixture(enabled), enabled)['dispatch'])
+            dispatch = next(line for line in text.splitlines() if 'name=qsa_pattn_dispatch' in line)
+            for bad in (text.replace(dispatch+'\n', '', 1), text+dispatch+'\n',
+                        text.replace('batch=366 ', 'batch=396 ', 1) if enabled else
+                        text.replace('batch=99 ', 'batch=100 ', 1),
+                        text.replace('available_bytes=171368704 ', 'available_bytes=171368705 ', 1) if enabled else
+                        text.replace('available_bytes=0 ', 'available_bytes=1 ', 1),
+                        text.replace('backend=qsa_pattn ', 'backend=fallback ', 1)):
+                with self.assertRaises(RuntimeError):
+                    WIDE_TRACE.validate(bad, enabled, layer_split='10,20,31')
+
+    def test_trace_rejects_undeclared_unknown_and_mixed_partitions(self):
+        old, new = trace_fixture(True), trace_fixture(True, '10,20,31')
+        with self.assertRaises(RuntimeError):
+            WIDE_TRACE.validate(new, True)
+        with self.assertRaises(RuntimeError):
+            WIDE_TRACE.validate(old, True, layer_split='10,20,31')
+        for split in ('10,21,31', '10,20,32', '10,20,31 ', '0,10,20,31,40', '', None, (10,20,31)):
+            with self.subTest(split=split), self.assertRaises(RuntimeError):
+                WIDE_TRACE.validate(new, True, layer_split=split)
+        # Validate non-QSA layer30 as well: moving the GDN layer is the purpose
+        # of this cut, although the physical QSA layer sets are unchanged.
+        layer30 = next(line for line in new.splitlines() if line.endswith('layer=30'))
+        layer31 = next(line for line in new.splitlines() if line.startswith('PFTRACE route ') and line.endswith('layer=31'))
+        for bad in (new.replace('device=2 lb=20 le=31 ', 'device=2 lb=20 le=30 ', 1),
+                    new.replace('device=3 lb=31 le=40 ', 'device=3 lb=30 le=40 ', 1),
+                    new.replace(layer30, layer30.replace('device=2 lb=20 le=31 ', 'device=3 lb=31 le=40 '), 1),
+                    new.replace(layer31, layer31.replace('device=3 lb=31 le=40 ', 'device=2 lb=20 le=31 '), 1)):
+            with self.assertRaises(RuntimeError):
+                WIDE_TRACE.validate(bad, True, layer_split='10,20,31')
+
+    def test_trace_cli_requires_explicit_new_partition(self):
+        with tempfile.TemporaryDirectory(prefix='qsa-split-map-') as folder:
+            log = Path(folder)/'new.log'
+            log.write_text(trace_fixture(True, '10,20,31'))
+            command = [sys.executable, '-B', str(ROOT/'bench/qwen4_frontier/qsa_wide_trace.py'), str(log), '--enabled', '1']
+            accepted = subprocess.run(command+['--layer-split', '10,20,31'], capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertEqual(json.loads(accepted.stdout)['layer_split'], '10,20,31')
+            for extra in ([], ['--layer-split', '10,20,30'], ['--layer-split', '10,20,32']):
+                rejected = subprocess.run(command+extra, capture_output=True, text=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertEqual(rejected.stdout, '')
 
     def test_legacy_trace_parser_preserves_host_span_and_counts(self):
         rows = LEGACY_TRACE.parse(trace_fixture(True).splitlines())

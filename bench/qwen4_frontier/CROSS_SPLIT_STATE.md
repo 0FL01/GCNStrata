@@ -15,14 +15,15 @@ state validation.
 
 ## The two supported comparisons
 
-Each matrix uses four fresh processes with the same ordered inputs and history:
+Each matrix uses four fresh processes with the same ordered inputs. Raw-history
+matching is checked explicitly because asynchronous STOP can diverge:
 
 1. `REFERENCE_LEGACY`: reference policy, canonical observer absent.
 2. `REFERENCE_CANONICAL`: reference policy, `STRATA_STATE_HASH_GDN_FULL=1`.
 3. `CANDIDATE_LEGACY`: candidate policy, canonical observer absent.
 4. `CANDIDATE_CANONICAL`: candidate policy, canonical observer enabled.
 
-All four retain the legacy all-owner hashes, full raw MTP hash and all snapshot
+All four retain the legacy all-owner hashes, raw MTP token-prefix hash and all snapshot
 readback controls. The first pair proves observer neutrality for the reference;
 the second pair proves it for the candidate. The two canonical arms then compare
 logical state. Both observer-neutrality checks preserve the legacy GDN aggregate
@@ -89,9 +90,13 @@ The following existing raw observations are retained and reported separately:
 - `residual` is a temporary boundary HC observation; moving a stage boundary
   changes the logical point represented by owner2's buffer.
 
-These are not broadened logical equality claims. The entire existing raw MTP
-KV hash remains an exact gate at matched committed frontiers. It must be empty
-on owners0–2 and nonempty on owner3; no MTP subset or window reduction is used.
+These are not broadened logical equality claims. The existing raw MTP hash is
+an exact gate when request histories match, not merely when final target
+frontiers match. It covers the four MTP INT8 code/scale arrays at
+`[0, min(L, max_cells))`; it does not hash full capacity or trailing page padding.
+It must be empty on owners0–2 and nonempty on owner3. No MTP subset or reduced
+window hash is substituted. See [MTP history scope](MTP_HASH_HISTORY.md) for the
+source-index proof and the two narrowly scoped comparison entry points.
 
 ## Input, lifecycle and process gates
 
@@ -128,17 +133,31 @@ their stderr summary. A missing frame, wrong byte count, duplicate field,
 premature COMPLETE, native error or nonzero process exit cannot produce PASS.
 
 Asynchronous STOP can end at different frontiers. Its common output prefix is
-always checked; state and full raw MTP are compared only when the frontiers
-match and completed state exists. A prefill STOP must emit no completed state.
-The summary explicitly records skipped STOP comparisons, and subsequent reset
-and continuation comparisons remain mandatory. This is the retained STOP
-contract, not an acceptance waiver.
+always checked; state and raw MTP are compared only when the frontiers match,
+completed state exists and the preceding raw histories match. A prefill STOP
+must emit no completed state. Different STOP frontiers, or a prefill STOP
+without a state witness, make subsequent raw history unproven. Target cold
+reset does not clear the separate MTP allocation, so it cannot restore that
+proof. Only the declared reset/follow suffix may then retain raw MTP as an
+observation; all deterministic outputs, counters and committed GDN/QSA/PLE
+state still compare exactly. The summary names the first unproven boundary.
+The matrix separately requires at least fourteen strict raw comparisons before
+`stop/decode`, covering cold, AgentOps append, park/remount and controls.
+
+Within one arm, `reset/control` versus `reset/after-*`, and `follow/control`
+versus `follow/after-*`, deliberately have different preceding histories.
+`compare_reset_recovery` admits exactly these four cold, completed pairings.
+It preserves every committed/output/counter gate and records raw MTP values
+without a raw-MTP PASS, even when those values happen to agree. The default
+`compare` remains strict and offers no ignore-MTP option. Matched-history
+matrix comparisons, including observer neutrality, still reject an altered
+raw MTP hash. Full hn/h2 capture parity remains a separate unchanged gate.
 
 Remount requires four distinct owner readbacks with exact declared intervals,
 restored token count and the owner3 draft role, plus the existing MTP snapshot
 readback. The latter includes the aligned four-token page span and resident
-storage. Its raw spare-page fingerprint is retained per arm; the postrequest
-entire raw MTP hash is still compared exactly.
+storage. Its raw spare-page fingerprint is retained per arm. The postrequest
+raw MTP hash remains strict in the matched-history pre-STOP park/remount cases.
 
 ## Plan and invocation
 

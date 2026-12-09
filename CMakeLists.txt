@@ -1586,6 +1586,30 @@ if(STRATA_NATIVE_EXPERTS)
     target_include_directories(qwen4_mmq_wave8_probe PRIVATE
       "${_qwen4_wave8_shadow}" ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
     target_link_libraries(qwen4_mmq_wave8_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
+    # Lossless ephemeral Q4_K GU codes. Standalone/default-off; never linked
+    # into strata or strata_mmq. Every candidate sample includes expansion.
+    set(_qwen4_expanded_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_expanded_shadow")
+    set(_qwen4_expanded_outputs
+      "${_qwen4_expanded_shadow}/qwen4_expanded_mmq.cuh"
+      "${_qwen4_expanded_shadow}/mmq.cuh" "${_qwen4_expanded_shadow}/mmq-config-gcn.cuh"
+      "${_qwen4_expanded_shadow}/mmq-load-tiles.cuh" "${_qwen4_expanded_shadow}/mmq-vec-dot.cuh"
+      "${_qwen4_expanded_shadow}/vecdotq.cuh" "${_qwen4_expanded_shadow}/source_manifest.json")
+    add_custom_command(OUTPUT ${_qwen4_expanded_outputs}
+      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_expanded_headers.py"
+        --source "${_strata_mmq}" --output "${_qwen4_expanded_shadow}"
+      DEPENDS bench/qwen4_frontier/prepare_expanded_headers.py bench/qwen4_frontier/prepare_wave8_headers.py
+        "${_strata_mmq}/mmq.cuh" "${_strata_mmq}/mmq-config-gcn.cuh"
+        "${_strata_mmq}/mmq-load-tiles.cuh" "${_strata_mmq}/mmq-vec-dot.cuh" "${_strata_mmq}/vecdotq.cuh"
+      VERBATIM)
+    add_custom_target(qwen4_mmq_expanded_headers DEPENDS ${_qwen4_expanded_outputs})
+    add_executable(qwen4_mmq_expanded_probe EXCLUDE_FROM_ALL
+      bench/qwen4_frontier/mmq_real_probe.cpp bench/qwen4_frontier/mmq_expanded_probe.cu)
+    add_dependencies(qwen4_mmq_expanded_probe qwen4_mmq_expanded_headers)
+    set_source_files_properties(bench/qwen4_frontier/mmq_expanded_probe.cu PROPERTIES LANGUAGE HIP)
+    target_compile_definitions(qwen4_mmq_expanded_probe PRIVATE STRATA_QWEN4_MMQ_EXPANDED_PROBE=1 GGML_USE_HIP)
+    target_include_directories(qwen4_mmq_expanded_probe PRIVATE
+      "${_qwen4_expanded_shadow}" ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
+    target_link_libraries(qwen4_mmq_expanded_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
     if(STRATA_GLIBC_COMPAT_SQRTF)
       target_sources(qwen4_mmq_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
       target_link_options(qwen4_mmq_probe PRIVATE "LINKER:--wrap=sqrtf")
@@ -1595,6 +1619,8 @@ if(STRATA_NATIVE_EXPERTS)
       target_link_options(qwen4_mmq_i64_probe PRIVATE "LINKER:--wrap=sqrtf")
       target_sources(qwen4_mmq_wave8_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
       target_link_options(qwen4_mmq_wave8_probe PRIVATE "LINKER:--wrap=sqrtf")
+      target_sources(qwen4_mmq_expanded_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
+      target_link_options(qwen4_mmq_expanded_probe PRIVATE "LINKER:--wrap=sqrtf")
     endif()
   endif()
   # the NVFP4 AVX-512 and AVX2 rows vs ggml-cpu's vec_dot, and their speed (CPU only; optional arg: a pack's experts.bin)

@@ -1,6 +1,6 @@
 # Smaller HC chunks: bounded exact-shape discriminator
 
-Status: 12 host/UBSan test groups passed; no new device timing or runtime admission.
+Status: 15 host/UBSan test groups passed for protocol v2; no new device timing or runtime admission.
 The target is to remove the HC fallback penalty from a later pipeline-policy
 experiment. This file does not claim that smaller initial chunks eliminate
 pipeline fill, or that a faster HC pair makes a smaller chunk faster end to end.
@@ -79,6 +79,30 @@ its bounded reuse; it is not included in the speed number. One stream's event
 duration and enqueue-to-completion host duration are reported separately.
 No GPU interval sum is presented as request wall time.
 
+## Integrity before numerical rejection (protocol v2)
+
+The original probe stopped immediately after a word mismatch, before the
+remaining partial/input checks. That exit could not safely justify continuing
+another shape. Protocol2 adds an explicit reference-integrity record and a
+separate integrity record after every comparison. All seven allocations have
+both guards read; complete W/Wi/X payloads must equal their uploaded values.
+Active partials must be finite, inactive output/partial storage must retain
+poison, and the dead-lo witness checks its exact overwritten extent. Output
+nonfinites or missing writes are fatal even when a word also differs.
+
+Only a finite mismatch in `initial_poisoned_pair`, after every integrity check,
+may end an unmeasured shape with `NUMERICAL_REJECT` and exit3. This terminal
+receipt requires zero timing records. Controls T2560/T4096 always fail with
+exit1 on a mismatch. A dead-lo or later timed mismatch, corrupted input/guard,
+nonfinite partial/output, HIP error, malformed input or incomplete output is
+also a fatal failure. No generic nonzero exit may be reclassified by a driver.
+
+An outer packet may retain the strictly validated exit3 result and continue
+other new shapes. It must preserve that shape as rejected with no timing or
+runtime qualification. Protocol1 executables lack the complete rejection proof
+and are not eligible for this continuation rule. Numerical kernels and the
+engine's T2560/T4096 admission are unchanged.
+
 ## Owner's build and first hardware matrix
 
 Build in the next allowed CPU window, using the same compiler, headers,
@@ -127,6 +151,29 @@ This is sixteen bounded pair invocations and eight solution-name diagnostics;
 solution selection depends on the shared geometry, while both actual operand
 sets still receive full parity/timing. Reverse execution order on a confirmatory
 run only for a promising point; this is not a variant sweep.
+
+## Strict result parsing
+
+`hc_shape_results.py` validates the complete protocol2 output against the
+declared T, full W/Wi/X pins, selected-prefix pin, device geometry and exact
+repetition count. It rejects duplicate JSON keys, incomplete or extra records,
+wrong ABBA order, missing integrity, nonfinite values and unexpected stderr.
+The clean PASS carries separate event and host comparisons; a new-shape
+numerical rejection has no timing comparison. Exit3 must be explicitly admitted
+by the caller and is forbidden for either control shape.
+
+The diagnostic parser requires exactly two selected-library-kernel names and
+two default BF16/F32 GEMM argument receipts, ordered down then injection. It
+rejects unknown controls, missing calls or different geometry. Library logging
+is never accepted as clean output. A format mismatch is a failed diagnostic
+to investigate from the retained raw logs, not evidence about the kernel's
+numerical behavior. The private owner wrapper still binds ELF/source/library
+identity, physical-device selection, container ownership and safe recovery.
+
+Ten CPU groups exercise the parser using output from the actual C++ host driver
+with memory-only HIP/BLAS substitutes. These checks cover both exits, arithmetic
+and integrity faults, fixture/device identity, record order, timing scope and
+diagnostic framing; they make no claim about device arithmetic or speed.
 
 ## Pipeline interpretation and next gate
 

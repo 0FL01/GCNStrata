@@ -258,6 +258,31 @@ class OracleFlowTest(unittest.TestCase):
                 self.assertFalse(rows)
                 self.assertIn("requires the qwen4_mmq_wave8_probe target", p.stderr)
 
+    def test_expanded_control_is_default_off_and_rejects_wrong_target(self):
+        for label in self.binaries:
+            with self.subTest(label=label):
+                p, rows=self.run_probe(label=label)
+                self.assertEqual(p.returncode,0,p.stderr)
+                self.assertEqual(rows[0]["q4k_expanded_requested"],0)
+                self.assertEqual(rows[0]["expansion_launches"],0)
+                self.assertFalse(rows[0]["expansion_timed"])
+                p, rows=self.run_probe(label=label,extra_env={"STRATA_MMQ_PROBE_Q4K_EXPAND":"1"})
+                self.assertEqual(p.returncode,1)
+                self.assertFalse(rows)
+                self.assertIn("requires qwen4_mmq_expanded_probe",p.stderr)
+
+    def test_lds_control_is_default_off_and_rejects_wrong_target(self):
+        for label in self.binaries:
+            with self.subTest(label=label):
+                p, rows=self.run_probe(label=label)
+                self.assertEqual(p.returncode,0,p.stderr)
+                self.assertEqual(rows[0]["q4k_lds_requested"],0)
+                self.assertEqual(rows[0]["q4k_lds_applied_gu_groups"],0)
+                p, rows=self.run_probe(label=label,extra_env={"STRATA_MMQ_PROBE_Q4K_LDS_UNPACK":"1"})
+                self.assertEqual(p.returncode,1)
+                self.assertFalse(rows)
+                self.assertIn("requires qwen4_mmq_expanded_probe",p.stderr)
+
     def test_wave8_host_dispatch_requested_and_applied_are_distinct(self):
         env = {"STRATA_MMQ_PROBE_Q4K_WAVE8": "1"}
         p, rows = self.run_probe(label="wave8", extra_env=env)

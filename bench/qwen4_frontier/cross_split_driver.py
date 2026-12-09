@@ -294,8 +294,8 @@ def workload(native, bound, arm, armout, reference_inputs=None):
             gen('stop/prefill', fixture['65536']['ids'], cap=64, stop='prefill', cold=True)
         after = gen('reset/after-' + phase, reset_ids, cap=64, cold=True)
         after_follow = gen('follow/after-' + phase, follow_ids, cap=32, cold=True)
-        checks['reset_after_' + phase] = c.compare(reset, {**after, 'case': reset['case']})
-        checks['follow_after_' + phase] = c.compare(follow, {**after_follow, 'case': follow['case']})
+        checks['reset_after_' + phase] = c.compare_reset_recovery(reset, after)
+        checks['follow_after_' + phase] = c.compare_reset_recovery(follow, after_follow)
     accepted, offered = sum(r['accept'] for r in rows), sum(r['offered'] for r in rows)
     q.need(0 < accepted < offered, 'accepted/rejected MTP trajectory coverage missing')
     checks['mtp_coverage'] = {'accepted': accepted, 'offered': offered}
@@ -320,10 +320,15 @@ def matrix_comparisons(results, arms):
         ('reference_observer_neutrality', ARMS[0], ARMS[1], False),
         ('candidate_observer_neutrality', ARMS[2], ARMS[3], False),
         ('canonical_logical_state', ARMS[1], ARMS[3], True)):
-        comparisons[label] = [c.compare(records[left][case], records[right][case], canonical) for case in coverage]
-        deterministic = [entry for entry in comparisons[label] if not entry['case'].startswith('stop/')]
-        q.need(deterministic and all(entry['logical_state_compared'] and entry['raw_mtp_compared'] for entry in deterministic),
-               'incomplete deterministic logical/MTP coverage')
+        comparisons[label] = c.compare_histories(results[left]['rows'], results[right]['rows'], canonical)
+        deterministic = [entry for entry in comparisons[label] if entry['case'] not in c.STOP_CASES]
+        q.need(deterministic and all(entry['logical_state_compared'] for entry in deterministic),
+               'incomplete deterministic logical coverage')
+        q.need('stop/decode' in coverage, 'complete lifecycle history missing')
+        before_stop = comparisons[label][:coverage.index('stop/decode')]
+        q.need(len(before_stop) >= 14 and all(entry['raw_mtp_compared'] and entry['raw_history'] == 'matched'
+                                            for entry in before_stop),
+               'incomplete strict pre-STOP raw MTP history coverage')
         q.need(all(next(x for x in comparisons[label] if x['case'] == 'cold/' + str(n))['logical_state_compared']
                    for n in (32768, 65536)), 'long cold exact state missing')
     return comparisons
@@ -363,11 +368,9 @@ def run(a):
                 if arm['name'].endswith('CANONICAL'):
                     old = results[arm['name'].replace('CANONICAL', 'LEGACY')]['rows']
                     q.need(len(old) == len(rows), 'observer neutrality coverage differs')
-                    for left, right in zip(old, rows):
-                        c.compare(left, right)
+                    c.compare_histories(old, rows)
                 if arm['name'] == ARMS[-1]:
-                    for left, right in zip(results['REFERENCE_CANONICAL']['rows'], rows):
-                        c.compare(left, right, require_canonical=True)
+                    c.compare_histories(results['REFERENCE_CANONICAL']['rows'], rows, require_canonical=True)
                 ok = True
             finally:
                 native.close(ok)  # Shared owned-container cleanup and zero-exit gate remain intact.

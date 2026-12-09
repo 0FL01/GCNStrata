@@ -146,6 +146,36 @@ duplicates and partial trace coverage fail. It complements the existing
 full-request native dispatch validator. The old R1 binary has no new spans
 and remains an independent numeric/clean control, not input to this checker.
 
+## Explicit partition for a split screen
+
+The checker defaults to the original `10,20,30` partition. A caller may declare
+the single candidate `10,20,31` through `--layer-split`; arbitrary cuts and
+automatic detection are not accepted. Every route and QSA dispatch must have
+the exact physical owner and interval for that declared map, including the
+non-QSA layer30 that moves. Wrong, mixed or omitted candidate declarations
+fail. The JSON receipt records `layer_split` and all four `owner_layers`.
+
+```sh
+python3 bench/qwen4_frontier/qsa_wide_trace.py NEW_SPLIT_LOG \
+  --enabled 1 --layer-split 10,20,31
+```
+
+Python callers use the keyword-only `layer_split='10,20,31'`; the existing
+three positional arguments keep the original behavior. No counter, shape,
+fallback, scratch-bound or route/dispatch equality check is weakened. The
+actual2560/4096 balanced batches remain366/373. The existing full-request
+dispatch and logical-state gates are separate and must also use their own
+explicit partition contracts.
+
+Source review of `request.ordinary_scope` in `Prefill::run_impl` and
+`q4_qsa_wide::decide` finds no hardcoded stage boundary or layer count per owner.
+They admit the same local QSA geometry, complete owned arena, capacity and
+nonoverlap/stream restrictions. The two cuts keep QSA layers23/27 on owner2 and
+31/35/39 on owner3. Thus this checker extension requires no runtime change.
+It does not prove that a new split actually preserves allocation admission,
+logical state, expert residency, capacity or performance. Those remain hardware
+gates; the canonical observer's `same_split` mode alone is insufficient.
+
 ## Host tests and remaining device gates
 
 ```sh
