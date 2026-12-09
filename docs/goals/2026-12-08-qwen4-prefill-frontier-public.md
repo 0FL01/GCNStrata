@@ -814,3 +814,100 @@ Build/source/ELF and static resource identities are in
 [the Q5 receipt](../../bench/qwen4_frontier/receipts/q5down-fixed28.json). Original captures, routing/input hashes, operational
 bindings and raw receipts remain private. No serving source or selected
 production profile was changed by this component screen.
+
+
+## HC native85: replicated gain, broader qualification open
+
+The completed R17 HC candidate `6a9d326bc2dbf5e52d28d6a436cabd4428495e70`,
+ELF `f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d`,
+passed its fixed five-arm, 15-process/85-request native screen against qualified
+R2 and same-source OFF. SMALL and HPA are independently controlled; BOTH enables
+`STRATA_Q4_HC_SMALL_ROWS=1` and `STRATA_Q4_HC_HPA_WEIGHTS=1`. The full
+[native85 receipt](../../bench/qwen4_frontier/receipts/hc-native85.json) preserves
+all arm samples, including negative/noisy individual-arm cases.
+
+For BOTH, two fresh-process observations in each of five matched clean cases
+exceed both observations of both controls. Throughput is total actual read tokens
+divided by total native prefill time, not an average of rounded t/s values:
+
+- Cold513:368.707 ->378.626 PP, +2.6902% versus R2.
+- Cold32768:2485.465 ->2519.859 PP, +1.3838%.
+- Cold65536:2796.060 ->2827.936 PP, +1.1400%.
+- Actual AgentOps974-token first turn:827.282 ->847.767 PP, +2.4763%.
+- Actual append1462 fresh/reused970:946.309 ->956.963 PP, +1.1258%.
+
+All arms use the same explicit qualification cache4, startup pipe512 and no
+request-level pipe override. Production cache0 remains a separate comparison.
+The clean50 requests have no state/route/event/BLAS observers. Diagnostic35
+proves exact committed owner states, full legacy raw-MTP history, token/output/
+finish/counters, routed distributions and actual HC owner/request/root scopes,
+including natural2048 admission and2049 fallback boundaries. All80 original
+BF16 weight payloads,335,544,320 bytes, remain unchanged.
+
+HPA preparation admits all320 slabs, requests zero additional device allocation
+and reads320 MiB to host once per fresh model process. Actual clean launch-to-
+READY medians are16637.307 ms for R2 and17090.810 ms for BOTH:453.503 ms added.
+Owner initialization intervals are not summed into a wall-time claim, and this
+is not OS-page-cache-cold startup. The first513-token prompt emits8 tokens;
+BOTH TG577.8/536.0 ms versus R2537.5/538.4 ms retains a first-use outlier for the
+longer decode gate. It is not evidence of a sustained decode regression or pass.
+
+Root accepted progression to canonical state/STOP qualification. Full runtime
+qualification and production promotion are still open. The selected production
+and recovery identity remains qualified R2. Owner and lease exit0, exact owned
+cleanup and authenticated R2 recovery have closed this native85 window.
+
+## Scheduling falsifier: fill does not disappear with a short ramp
+
+The new [chunk scheduling study](../../bench/qwen4_frontier/PHASE_CHUNK_RECON.md)
+uses current R2 CONTROL/TIMING traces and exact source dependencies. Its CPU
+replay reconstructs every owner start/end and all four root walls with zero
+microseconds of calibration error. Future schedules remain counterfactuals;
+calibration is not hardware prediction or clean PP evidence.
+
+A smaller initial chunk followed by unchanged4096 bulk moves most of the fill
+wait to a later chunk. On the measured64K histories its optimistic zero-new-cost
+benefit is only a few milliseconds, and positive per-chunk overhead makes tested
+ramps worse. A second successor credit saves only4.258/11.803 ms at64K in the
+conditional model; third/unlimited credits add nothing. These mechanisms do not
+justify a new queue or ramp implementation at the current exposure.
+
+Uniform logical2560 is still a useful separate hypothesis: a zero-fixed-cost
+model saves1.214/1.231 s, while an assumed512-token-equivalent per-chunk cost
+turns this into a0.195/0.208 s loss. That cost is not measured. Existing knobs
+cannot isolate the hypothesis: the actual planner never selects2560 at65535
+rows/allocation4096 for any positive admitted ratio; setting allocation2560
+also disables the qualified QSA-wide arena. A real falsifier needs an explicit
+logical-chunk policy with persisted plan/resume identity and allocation4096.
+HC improvements can change that optimum; they do not prove this modeled gain.
+
+The next priority after HC qualification is combined scheduling, exact QSA
+selection and exposed MTP work. Evaluate interactions on the actual baseline;
+local phase savings are not independent wall-time gains. The4000/5000PP research
+direction remains open, with no change to model, mixed quantization, residency,
+INT8 KV or350000 capacity.
+
+
+### HC canonical40 completed; production remains R2
+
+The next actual two-process, 40-request gate has now passed. Both R2 and BOTH
+completed the exact retained cold/AgentOps/park/remount/reset/STOP history.
+The [canonical40 receipt](../../bench/qwen4_frontier/receipts/hc-canonical40.json)
+records 19 logical-state and 19 canonical-GDN comparisons, including matched
+STOP during decode, and all 17 strict matched raw-MTP comparisons. Prefill STOP
+and its two following histories retain the prior explicitly unproven raw-MTP
+scope; exact reset/follow logical-state gates remain required and passed.
+
+Both unsupported SAVE/RESTORE commands were refused, all four owner/MTP park
+readbacks passed, and refusal directories remained empty. Both attached clients
+and actual containers exited zero. Root replayed both closed histories from
+persisted raw logs before collection. Owner/lease exit zero, exact owned cleanup,
+authenticated healthy idle R2 recovery and unchanged installed pins close the
+hardware window. This is a state gate using cache4 and inherited observer
+neutrality; it introduces no clean timing or full physical-state claim.
+
+Production-cache0 long/context/decode, HTTP/vision and live AgentOps are next.
+Source inspection confirms cache0 disables prefix resume: the same append-shaped
+974-to-2432 input history has reused0/fresh2432 in production, distinct from the
+cache4 reused970/fresh1462 measurement. Qualification keeps these meanings
+explicit instead of borrowing the shorter cache4 token denominator.

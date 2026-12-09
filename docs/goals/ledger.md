@@ -864,3 +864,24 @@ notes describe the measured campaign, not the live service.
   [Q5 fixed28](../../bench/qwen4_frontier/receipts/q5down-fixed28.json),
   [source/method](../../bench/qwen4_frontier/GDN_PARALLELISM_RECON.md),
   [journal](2026-12-08-qwen4-prefill-frontier-public.md).
+
+
+### Qwen4 HC native85 and chunk scheduling follow-up
+
+- **HC SMALL+HPA advances to broader qualification:** matched clean native32K
+  +1.3838%,64K +1.1400%, real974 first turn +2.4763%, append1462 +1.1258%.
+  All15 processes/85 requests and diagnostic exact state/raw-MTP/dispatch gates
+  closed. Preserve added453.503 ms median startup and the first8-token TG outlier;
+  cache4 is not production cache0. Full qualification/promotion open, R2 selected.
+- **Small-prefix ramp and additional successor credits rejected as next runtime
+  changes:** current calibrated DAG has only millisecond-scale conditional
+  exposure. Uniform logical2560 remains unmeasured and needs an explicit plan
+  identity; allocation-cap2560 would disable the current QSA-wide arena.
+- See [the goal checkpoint](2026-12-08-qwen4-prefill-frontier-public.md) and
+  [native85 receipt](../../bench/qwen4_frontier/receipts/hc-native85.json).
+
+- **HC canonical40 subsequently passed:** 19 logical/canonical-GDN comparisons,
+  all 17 strict matched raw-MTP cases, STOP/reset/follow, park/remount, refused
+  SAVE/RESTORE and full owned/recovery closure. The three prefill-STOP raw-history
+  observations retain their previous limit. Production-cache0/long/decode/API/
+  live qualification remains open; see [canonical40](../../bench/qwen4_frontier/receipts/hc-canonical40.json).
