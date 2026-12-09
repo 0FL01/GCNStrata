@@ -180,7 +180,7 @@ int main(int argc,char** argv){
         if(argc!=6&&argc!=7){std::fprintf(stderr,"usage: hc_narrow_probe PACK FIRST_LIST SECOND_LIST DEVICE REPEATS [VARIANTS_CSV]\n");return 2;}
         const int device=number(argv[4],0,3),repeats=number(argv[5],1,100);
         std::vector<int> variants;std::istringstream selection(argc==7?argv[6]:"1,2");std::string selected;
-        while(std::getline(selection,selected,',')){const int v=number(selected.c_str(),1,6);if(std::find(variants.begin(),variants.end(),v)!=variants.end())fail("duplicate HC variant");variants.push_back(v);}
+        while(std::getline(selection,selected,',')){const int v=number(selected.c_str(),1,8);if(std::find(variants.begin(),variants.end(),v)!=variants.end())fail("duplicate HC variant");variants.push_back(v);}
         if(variants.empty()||(argc==7&&std::string(argv[6]).back()==','))fail("empty HC variant selection");
         for(const char* key:{"STRATA_GR_V3","STRATA_GR_SPLIT","STRATA_Q4_HC_CHUNK4","STRATA_HC_PERSIST","STRATA_HC_Q8","STRATA_QFUSE"}){const char* v=std::getenv(key);if(v&&std::strcmp(v,"0"))fail(std::string("unqualified baseline override ")+key);}
         const auto first=load_list(argv[2]),second=load_list(argv[3]);if(first.size()!=second.size()||first[0]->t()!=TM||second[0]->t()!=TM||first[0]->h[10]==second[0]->h[10]||first[0]->h[11]==second[0]->h[11])fail("two distinct actual T8 windows required");

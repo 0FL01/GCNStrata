@@ -38,6 +38,14 @@ each individual token's complete K traversal and reduction. The additional
 weight reads and direct activation traffic are measured costs, not assumed
 to be free. The normalized scratch and original up stage remain unchanged.
 
+Static resource inspection of sourceea27452 found that direct variant5 at T8
+used256 VGPR and300 bytes of private scratch, while variant6 used137 VGPR
+with no scratch. Variants7/8 therefore retain the respective direct mappings
+but keep only one weight chunk and its successor in flight. Their32 chunk
+additions remain in the same order; there are no activation-staging barriers
+to multiply. This is a register-live-range hypothesis, separate from the
+initial LDS-capacity hypothesis, and requires a new actual-chain device gate.
+
 The paired lists normally contain both HC halves from layers 0, 3, 20 and 39,
 from two distinct actual T8 windows. All outputs are compared with the
 recorded engine values. T1–7 tests use prefixes of those real T8 inputs;

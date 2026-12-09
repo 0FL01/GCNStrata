@@ -98,11 +98,16 @@ void q4_hc_down_rows(const GrMulti& m, cudaStream_t stream) {
 // retains one logical warp and the original h/q K order. Independent token
 // groups are interleaved in the CTA index so nearby CTAs can reuse the same
 // immutable weight rows through the cache; no cache residency is assumed.
-template<int T, int TOKENS>
+template<int T, int TOKENS, int PREFETCH_CHUNKS>
 __global__ void __launch_bounds__(128) q4_hc_down_direct_kernel(GrMulti m) {
     static_assert(T >= 1 && T <= 8 && TOKENS >= 1 && TOKENS <= T);
+    static_assert(PREFETCH_CHUNKS == 1 || PREFETCH_CHUNKS == 4);
     constexpr int BT = 128, W = BT / 32, GROUPS = (T + TOKENS - 1) / TOKENS;
-    constexpr int Q = 4, TILE = 1024, NTILES = D / TILE;
+    // A one-chunk prefetch retains the same32 ordered per-lane chunk sums,
+    // but prevents four unrolled chunks from extending activation lifetimes.
+    // This path has no staging barriers, so smaller register tiles do not
+    // repeat the activation-staging work of rejected variants1/2.
+    constexpr int Q = PREFETCH_CHUNKS, TILE = 256 * Q, NTILES = D / TILE;
     const int lane = int(threadIdx.x) & 31, warp = int(threadIdx.x) >> 5;
     const int global_row = (int(blockIdx.x) / GROUPS) * W + warp;
     const int first_token = (int(blockIdx.x) % GROUPS) * TOKENS;
@@ -157,12 +162,12 @@ __global__ void __launch_bounds__(128) q4_hc_down_direct_kernel(GrMulti m) {
     }
 }
 
-template<int MAX_TOKENS>
+template<int MAX_TOKENS, int PREFETCH_CHUNKS = 4>
 void q4_hc_down_direct(const GrMulti& m, cudaStream_t stream) {
     constexpr unsigned row_blocks = unsigned((LR + HC + 3) / 4);
 #define Q4_HC_DIRECT_CASE(T) case T: { \
     constexpr int tokens = T < MAX_TOKENS ? T : MAX_TOKENS; \
-    q4_hc_down_direct_kernel<T,tokens><<<row_blocks * ((T + tokens - 1) / tokens),128,0,stream>>>(m); \
+    q4_hc_down_direct_kernel<T,tokens,PREFETCH_CHUNKS><<<row_blocks * ((T + tokens - 1) / tokens),128,0,stream>>>(m); \
     break; }
     switch (m.T) {
         Q4_HC_DIRECT_CASE(1); Q4_HC_DIRECT_CASE(2); Q4_HC_DIRECT_CASE(3); Q4_HC_DIRECT_CASE(4);
@@ -176,7 +181,7 @@ void q4_hc_down_direct(const GrMulti& m, cudaStream_t stream) {
 bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
                            int variant, void* stream) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-    if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 || variant < 1 || variant > 6) return false;
+    if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 || variant < 1 || variant > 8) return false;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) return false;
     cudaDeviceProp prop{};
@@ -201,6 +206,8 @@ bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
         case 4: q4_hc_down_rows<64,1024>(m,s); break;
         case 5: q4_hc_down_direct<8>(m,s); break;
         case 6: q4_hc_down_direct<2>(m,s); break;
+        case 7: q4_hc_down_direct<8,1>(m,s); break;
+        case 8: q4_hc_down_direct<2,1>(m,s); break;
     }
     gr_up_fast_kernel<<<UPM_BLOCKS,THREADS,0,s>>>(m);
     return true;
