@@ -161,6 +161,11 @@ def main():
     import agentops_http_candidate as C
     import agentops_spec_policy as S
     import harness as H
+    from protocol import canonical_message
+    permission=load(root/'output-permission.private.json')['receipt']
+    need(permission['status']=='HOST_OWNED_OUTPUT_ROUNDTRIP_PASS' and permission['gpu_execution'] is False and permission['owned_temporary_cleaned'] is True and
+         permission['image']==p['before']['image'] and {'uid':permission['host_uid'],'gid':permission['host_gid']}==p['output_owner'] and
+         permission['qualified_writer_sha256']==p['files']['harness/common.py'], 'Host-readable atomic output proof required')
     need(H.implementation_identity() == p['harness_implementation_sha256'], 'Unchanged qualified harness required')
     hm = C.load(p['http_manifest']['path']); pin(p['http_manifest'])
     need(hm['recipe']['candidate']['source_commit'] == p['identity']['source_commit'] and
@@ -260,13 +265,15 @@ def main():
         inside=Path('/src')/audit.relative_to(prod)
         run(['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B',inside/'harness/harness.py','replay','--record',inside/'replay-package.json','--input-witness',inside/'input-witness.private.json','--identity',inside/'identity.json','--request-timeout','180','--out',inside/'replay'], 'replay.private.log',1800,ok=(0,1))
         actual=load(audit/'replay/run.json');expected_run=load(root/'http/replay-r0/run.json')
+        target_proof=S.replay_compare(load(root/'baseline/replay-r0/run.json'),actual,package,audit/'replay/private',canonical_message,H.aggregate)
+        need(target_proof['status']=='EXACT_TARGET_WORK_PASS','Installed canonical work/usage/finish differs')
         need(actual['status'] in ('PASS','MISMATCH') and actual['identity']==p['identity'] and actual['runtime_policy']==expected_run['runtime_policy'] and len(actual['rows'])==28,'Installed replay incomplete')
         fields=('task_id','index','request_sha256','input_ids_sha256','fresh_tokens','reused_tokens','output_tokens','engine_generated','finish_reason')
         for old,new in zip(expected_run['rows'],actual['rows']):
             need(all(old[k]==new[k] for k in fields) and new['application_exact'] and new['usage_exact'],'Installed exact target work differs')
             need(all((new['history'].get(k) or 0)==0 for k in ('ram_blobs','file_blobs','file_mb')),'Production streamed expert data')
         totals=H.aggregate(actual['rows']);need(totals==actual['totals'] and totals['tg_tps'] >= p_ratio(p,'min_installed_tg_ratio')*http['frozen_replay']['tg_tps'],'Installed pooled TG regression')
-        write(out/'replay-comparison.private.json',{'status':'PASS','expected':http['frozen_replay'],'installed':totals,'requests':28})
+        write(out/'replay-comparison.private.json',{'status':'PASS','expected':http['frozen_replay'],'installed':totals,'requests':28,'target_work_proof':target_proof})
         run(['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B',inside/'vision_probe.py','--root',inside,'--model',p['before']['model'],'--out',inside/'vision.private.json'], 'vision.private.log',660)
         need(load(audit/'vision.private.json')['status']=='PASS','Functional vision gate failed')
         need(owned(inspect(),'candidate',candidate_id),'Installed container replaced');no_foreign(inspect());binding(candidate_id,'candidate');status('accepted-status.private.log',p['identity']['elf_sha256'])
