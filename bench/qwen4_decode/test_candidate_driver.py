@@ -26,6 +26,58 @@ def config(spec=4, pw=0, drafter='mtp'):
 
 
 class CandidateTest(unittest.TestCase):
+    def test_hc_capture_has_separate_bounded_owned_scope(self):
+        _, env = c.resolve(config(8, 0, 'dflash2'), 8, 0, 'dflash2', 'hc', [])
+        self.assertEqual(env['STRATA_Q4_HC_CAPTURE_DIR'], c.exporter.CAPTURE_ROOT)
+        self.assertEqual(env['STRATA_Q4_HC_CAPTURE_WINDOWS'], '2')
+        self.assertEqual(env['STRATA_Q4_HC_CAPTURE_T'], '8')
+        self.assertNotIn('STRATA_Q4_VERIFY_CAPTURE_DIR', env)
+        for control in ('STRATA_Q4_HC_CAPTURE_WINDOWS=17', 'STRATA_Q4_HC_CAPTURE_LAYERS=0,1,2,3,4,5,6,7,8',
+                        'STRATA_Q4_HC_CAPTURE_DIR=/tmp/other', 'STRATA_Q4_VERIFY_CAPTURE_T=8'):
+            with self.assertRaises(RuntimeError):c.resolve(config(8), 8, 0, 'mtp', 'hc', [control])
+        with self.assertRaisesRegex(RuntimeError, 'PW0'):
+            c.resolve(config(8, 2), 8, 2, 'mtp', 'hc', [])
+        with self.assertRaisesRegex(RuntimeError, 'capacity'):
+            c.resolve(config(4), 4, 0, 'mtp', 'hc', [])
+        cfg = config(8);cfg['env']['STRATA_Q4_HC_CAPTURE_T'] = '8'
+        with self.assertRaisesRegex(RuntimeError, 'diagnostic env'):
+            c.resolve(cfg, 8, 0, 'mtp', 'hc', [])
+
+    def test_hc_export_kind_does_not_admit_other_files_or_links(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp);root.chmod(0o700)
+            hc = root / 'hc-p1-d0-v1-l0-h0-w1-t8.bin';hc.write_bytes(b'frame');hc.chmod(0o644)
+            foreign = root / 'moe-p1-d0-v1-l0-w1-t8.bin';foreign.write_bytes(b'other')
+            with self.assertRaisesRegex(RuntimeError, 'Unexpected'):
+                c.exporter.export(root, os.getuid(), os.getgid(), os.getuid(), kind='hc')
+            self.assertEqual(hc.stat().st_mode & 0o777, 0o644);foreign.unlink()
+            link = root / 'hc-p1-d0-v1-l0-h1-w1-t8.bin';link.symlink_to(hc.name)
+            with self.assertRaisesRegex(RuntimeError, 'singly-linked'):
+                c.exporter.export(root, os.getuid(), os.getgid(), os.getuid(), kind='hc')
+            self.assertEqual(hc.stat().st_mode & 0o777, 0o644);link.unlink()
+            result = c.exporter.export(root, os.getuid(), os.getgid(), os.getuid(), kind='hc')
+            self.assertEqual(result['kind'], 'hc');self.assertEqual(result['files'], 1)
+            self.assertEqual(hc.stat().st_mode & 0o777, 0o600)
+
+    def test_hc_index_binds_header_to_request_marker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp);markers = []
+            for half in (0,1):
+                name = f'hc-p1-d0-v1-l0-h{half}-w1-t8.bin'
+                h = [1,0,0,10,0,half,8,2048,4,256,1,128,1,1,255,1,0x358637bd,8]
+                words = 8*(8192+2048+4+8192+256+4+4+2048)+8192
+                (root/name).write_bytes(b'Q4HCCAP1'+struct.pack('<18q',*h)+bytes(words*4)+struct.pack('<8i',*range(8)))
+                markers.append(dict(device=0,layer=0,half=half,window=1,pos=128,T=8,apply_mask=255,
+                                    file=c.exporter.CAPTURE_ROOT+'/'+name))
+            rows = [dict(corpus_index=2,request_sha256='a'*64,capture_markers=markers)]
+            env = {'STRATA_Q4_HC_CAPTURE_T':'8','STRATA_Q4_HC_CAPTURE_LAYERS':'0'}
+            result = c.index_hc_capture(root,rows,env)
+            self.assertEqual(result['status'],'ACTUAL_HC_REQUEST_BOUND');self.assertEqual(len(result['frames']),2)
+            self.assertEqual(result['frames'][0]['corpus_index'],2)
+            markers[0]['pos'] = 129
+            with self.assertRaisesRegex(RuntimeError,'metadata differs'):
+                c.index_hc_capture(root,rows,env)
+
     def test_dflash_runtime_config_is_independent_of_frozen_render_identity(self):
         cfg = config(8, 0, 'dflash2')
         cfg['env']['STRATA_DFLASH2_QWEN_PROFILE'] = 'mixed'

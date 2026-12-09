@@ -30,8 +30,13 @@ exporter = module('candidate_capture_export', HERE / 'capture_export.py')
 CAPTURE_DEFAULTS = {'STRATA_Q4_VERIFY_CAPTURE_T': '0', 'STRATA_Q4_VERIFY_CAPTURE_LAYERS': '0,3,20,23,32,39',
                     'STRATA_Q4_VERIFY_CAPTURE_WINDOWS': '16', 'STRATA_Q4_VERIFY_CAPTURE_SKIP': '8',
                     'STRATA_Q4_VERIFY_CAPTURE_EVERY': '1'}
+HC_DEFAULTS = {'STRATA_Q4_HC_CAPTURE_T': '8', 'STRATA_Q4_HC_CAPTURE_LAYERS': '0,3,20,39',
+               'STRATA_Q4_HC_CAPTURE_WINDOWS': '2', 'STRATA_Q4_HC_CAPTURE_SKIP': '4',
+               'STRATA_Q4_HC_CAPTURE_EVERY': '1'}
 MARKER = re.compile(r'^VERIFY_MOE_CAPTURE device=(\d+) layer=(\d+) window=(\d+) pos=(\d+) T=(\d+) '
                     r'groups=(\d+) flags=(\d+) file=(\S+)$')
+HC_MARKER = re.compile(r'^VERIFY_HC_CAPTURE device=(\d+) layer=(\d+) half=(\d+) window=(\d+) pos=(\d+) '
+                       r'T=(\d+) apply=(\d+) file=(\S+)$')
 PW_MARKER = re.compile(r'^strata serve: --pipeline-windows (\d+): two verifiers per stage, (\d+) stages overlap across ')
 
 
@@ -44,23 +49,26 @@ def option(args, name, default=None):
     return args[at + 1]
 
 
-def controls(values, capture):
-    result = dict(CAPTURE_DEFAULTS) if capture else {}
+def controls(values, capture, kind='moe'):
+    defaults = HC_DEFAULTS if kind == 'hc' else CAPTURE_DEFAULTS
+    prefix = 'STRATA_Q4_HC_CAPTURE_' if kind == 'hc' else 'STRATA_Q4_VERIFY_CAPTURE_'
+    result = dict(defaults) if capture else {}
     seen = set()
     for raw in values:
         key, sep, value = raw.partition('=')
-        q.need(capture and sep and key in CAPTURE_DEFAULTS and key not in seen,
-               '--env permits only unique bounded MoE controls in capture mode')
+        q.need(capture and sep and key in defaults and key not in seen,
+               '--env permits only unique bounded controls of the selected capture kind')
         seen.add(key)
         result[key] = value
     if capture:
-        for suffix, low, high in [('T', 0, 8), ('WINDOWS', 1, 256), ('SKIP', 0, 1000000), ('EVERY', 1, 1000000)]:
-            value = result['STRATA_Q4_VERIFY_CAPTURE_' + suffix]
+        for suffix, low, high in [('T', 0, 8), ('WINDOWS', 1, 16 if kind == 'hc' else 256), ('SKIP', 0, 1000000), ('EVERY', 1, 1000000)]:
+            value = result[prefix + suffix]
             q.need(re.fullmatch(r'\d+', value) and low <= int(value) <= high, 'Invalid capture ' + suffix)
-        text = result['STRATA_Q4_VERIFY_CAPTURE_LAYERS']
+        text = result[prefix + 'LAYERS']
         q.need(re.fullmatch(r'\d+(?:,\d+)*', text), 'Invalid capture layer list')
         layers = list(map(int, text.split(',')))
         q.need(len(set(layers)) == len(layers) and all(0 <= x < 40 for x in layers), 'Invalid/duplicate capture layer')
+        q.need(kind != 'hc' or len(layers) <= 8, 'HC capture admits at most eight layers')
     return result
 
 
@@ -86,12 +94,16 @@ def resolve(cfg, expected_spec, expected_pw, expected_drafter, mode, overrides):
     q.need(mode != 'verify' or expected_pw == 0, 'Verifier profiler does not cover both PW2 parities')
     q.need(env.get('ROCR_VISIBLE_DEVICES', '0,1,2,3') == '0,1,2,3', 'Unexpected GPU visibility')
     env['ROCR_VISIBLE_DEVICES'] = '0,1,2,3'
-    env.update(p.MODE_ENV['timing' if mode in ('capture', 'taps') else mode])
-    env.update(controls(overrides, mode == 'capture'))
+    env.update(p.MODE_ENV['timing' if mode in ('capture', 'taps', 'hc') else mode])
+    env.update(controls(overrides, mode in ('capture', 'hc'), 'hc' if mode == 'hc' else 'moe'))
     if mode == 'capture':
         env['STRATA_Q4_VERIFY_CAPTURE_DIR'] = exporter.CAPTURE_ROOT
         wanted = int(env['STRATA_Q4_VERIFY_CAPTURE_T'])
         q.need(wanted <= expected_spec, 'Capture width exceeds verifier capacity')
+    if mode == 'hc':
+        q.need(expected_pw == 0, 'HC capture requires ordinary PW0')
+        env['STRATA_Q4_HC_CAPTURE_DIR'] = exporter.CAPTURE_ROOT
+        q.need(int(env['STRATA_Q4_HC_CAPTURE_T']) <= expected_spec, 'HC capture width exceeds verifier capacity')
     if mode == 'taps':
         q.need(expected_pw == 0, 'Tap diagnostic requires PW0')
         env['STRATA_DFLASH2_TAPS_DUMP'] = exporter.CAPTURE_ROOT + '/' + exporter.TAPS_NAME
@@ -129,7 +141,7 @@ def export_capture(native, directory, binary, image, kind='moe'):
     elf = [x for x in binds if x.get('Destination') == '/qualified-strata']
     q.need(len(elf) == 1 and elf[0]['Source'] == binary and not elf[0].get('RW'), 'Capture ELF bind changed')
     q.need(not any(x.get('Destination', '').startswith(exporter.CAPTURE_ROOT + '/') for x in binds), 'Nested capture bind')
-    variable = 'STRATA_DFLASH2_TAPS_DUMP' if kind == 'taps' else 'STRATA_Q4_VERIFY_CAPTURE_DIR'
+    variable = {'taps': 'STRATA_DFLASH2_TAPS_DUMP', 'hc': 'STRATA_Q4_HC_CAPTURE_DIR', 'moe': 'STRATA_Q4_VERIFY_CAPTURE_DIR'}[kind]
     value = exporter.CAPTURE_ROOT + '/' + exporter.TAPS_NAME if kind == 'taps' else exporter.CAPTURE_ROOT
     q.need([x for x in config.get('Env', []) if x.startswith(variable + '=')] ==
            [variable + '=' + value], 'Capture directory env changed')
@@ -169,6 +181,32 @@ def index_capture(directory, results, env):
     return reader.route_report(frames)
 
 
+def index_hc_capture(directory, results, env):
+    reader = module('candidate_hc_capture', HERE / 'hc_capture.py')
+    markers = {}
+    for row in results:
+        for marker in row['capture_markers']:
+            path = Path(marker['file'])
+            q.need(str(path.parent) == exporter.CAPTURE_ROOT and path.name not in markers, 'HC capture marker path/uniqueness')
+            markers[path.name] = (row, marker)
+    frames = []
+    for path in sorted(directory.iterdir()):
+        frame = reader.read_hc_capture(path)
+        q.need(path.name in markers, 'HC capture has no request marker')
+        row, marker = markers[path.name]
+        q.need(all(frame['meta'][key] == marker[key] for key in ('device', 'layer', 'half', 'window', 'pos', 'T', 'apply_mask')),
+               'HC metadata differs from ordered request marker')
+        frames.append({'path': str(path), 'sha256': q.sha(path), 'meta': frame['meta'],
+                       'corpus_index': row['corpus_index'], 'request_sha256': row['request_sha256']})
+    q.need(len(frames) == len(markers) > 0, 'HC capture count/marker mismatch')
+    wanted = int(env['STRATA_Q4_HC_CAPTURE_T'])
+    layers = set(map(int, env['STRATA_Q4_HC_CAPTURE_LAYERS'].split(',')))
+    q.need({(x['meta']['layer'], x['meta']['half']) for x in frames} == {(l, h) for l in layers for h in (0, 1)},
+           'Missing requested HC layer/half')
+    q.need(not wanted or {x['meta']['T'] for x in frames} == {wanted}, 'Wrong actual HC capture width')
+    return {'status': 'ACTUAL_HC_REQUEST_BOUND', 'frames': frames, 'width_scope': 'actual captured verifier width'}
+
+
 def run(a):
     q.clean_environment(os.environ)
     q.need('STRATA_SPEC_DEPTH' not in os.environ, 'Remove ambient depth observer')
@@ -190,7 +228,7 @@ def run(a):
     out = Path(a.out).absolute()
     q.need(':' not in str(out), 'Unsafe evidence bind path')
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    capture = out / 'capture' if a.mode in ('capture', 'taps') else None
+    capture = out / 'capture' if a.mode in ('capture', 'taps', 'hc') else None
     if capture:
         capture.mkdir(mode=0o700)
     owner = uuid.uuid4().hex
@@ -219,6 +257,8 @@ def run(a):
         identity['tool_sha256']['capture.py'] = q.sha(HERE / 'capture.py')
     if a.mode == 'taps':
         identity['tool_sha256']['dflash2_tap_fixture.py'] = q.sha(HERE / 'dflash2_tap_fixture.py')
+    if a.mode == 'hc':
+        identity['tool_sha256']['hc_capture.py'] = q.sha(HERE / 'hc_capture.py')
     q.dump(out / 'identity.private.json', identity)
     summary, results, native, complete = {'status': 'RUNNING', 'identity': identity}, [], None, False
     pw_messages = []
@@ -250,9 +290,10 @@ def run(a):
                 until = time.monotonic() + a.request_timeout
                 def take():
                     at, line = native.take(until)
-                    match = MARKER.fullmatch(line.rstrip('\r\n'))
+                    match = (HC_MARKER if a.mode == 'hc' else MARKER).fullmatch(line.rstrip('\r\n'))
                     if match:
-                        marker = dict(zip(('device', 'layer', 'window', 'pos', 'T', 'groups', 'flags'), map(int, match.groups()[:-1])))
+                        fields = ('device', 'layer', 'half', 'window', 'pos', 'T', 'apply_mask') if a.mode == 'hc' else ('device', 'layer', 'window', 'pos', 'T', 'groups', 'flags')
+                        marker = dict(zip(fields, map(int, match.groups()[:-1])))
                         markers.append(dict(marker, file=match[8]))
                     return at, line
                 row = p.receive_profile(take, native.send, source, cap, 'timing' if capture else a.mode, 4, begin)
@@ -262,10 +303,12 @@ def run(a):
                 print(json.dumps({'index': source['corpus_index'], 'mode': a.mode, 'generated': row['generated'],
                                   'tg_ms': row['tg_ms'], 'pp_ms': row['pp_ms'], 'captures': len(markers)}), flush=True)
         if capture:
-            kind = 'taps' if a.mode == 'taps' else 'moe'
+            kind = 'taps' if a.mode == 'taps' else 'hc' if a.mode == 'hc' else 'moe'
             q.dump(out / 'capture-export.private.json', export_capture(native, capture, binary, a.image, kind))
             if a.mode == 'capture':
                 q.dump(out / 'capture-index.private.json', index_capture(capture, results, env))
+            elif a.mode == 'hc':
+                q.dump(out / 'capture-index.private.json', index_hc_capture(capture, results, env))
             else:
                 fixture = module('candidate_dflash2_fixture', HERE / 'dflash2_tap_fixture.py')
                 q.dump(out / 'tap-fixture.private.json', fixture.convert(
@@ -298,7 +341,7 @@ def main():
     cli.add_argument('--expected-spec', required=True, type=int, choices=range(1, 9))
     cli.add_argument('--expected-pipeline-windows', required=True, type=int, choices=(0, 2))
     cli.add_argument('--expected-drafter', required=True, choices=('mtp', 'dflash2', 'none'))
-    cli.add_argument('--mode', choices=('clean', 'timing', 'verify', 'capture', 'taps'), default='timing')
+    cli.add_argument('--mode', choices=('clean', 'timing', 'verify', 'capture', 'taps', 'hc'), default='timing')
     cli.add_argument('--env', action='append', default=[])
     cli.add_argument('--mount', required=True, action='append')
     cli.add_argument('--image', default=q.IMAGE)
