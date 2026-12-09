@@ -381,3 +381,32 @@ artifact pins. The goal remains open below200t/s. Next hardware work is
 the measured Q8 policy, actual HC whole-chain row tiling, grouped K-quant
 reuse and device-coordinated40-layer EP windows. A fresh research lease
 must bind the actually selected post-promotion release.
+
+
+## DFlash199 installed production: new qualified baseline
+
+Promotion v2b completes with source19975338, ELFc9caf606, unchanged
+config21028ee7 and installed composeabf53644. The release contains the
+original Q4_0, Q8_0 and BF16 drafter files as a read-only closure. The
+selected service retains PP4 split10/20/30, adaptive spec capacity8, PW0,
+350000-token INT8 KV, all 10240 resident experts and prefill pipe512.
+
+The installed frozen 28-request replay emits 12993 tokens in 146063.2ms:
+**88.9546t/s**, or 26.73% above its matched f7 replay. Fresh-token prefill
+is1516.4452t/s on 90331 tokens. All 28 application results and usage records
+match; the explicit drafter policy checks canonical output and finish.
+Raw harness MISMATCH is retained: A8597/O10942 are observations, not equality
+requirements. This is an installed replay confirmation; the preceding live
+AgentOps and TTCR result remains the separately recorded primary measure.
+
+The functional red-image request passes, followed by an exact selected
+ELF/config/compose/artifact readback and the same container healthy, loaded
+and idle. The installed qualification and rollout receipt have identical
+SHA7019a6f6. V1's output-ownership failure and verified rollback remain
+retained; v2b uses the CPU-qualified host UID/GID for private evidence.
+
+The [production receipt](../../bench/qwen4_decode/receipts/20261209-dflash199-production.json)
+binds the full source, ELF, config, compose and owner-plan hashes to actual
+installed replay, vision and final-state evidence. This release is the new
+research baseline. The 200t/s goal remains open; the prior native state,
+PP64K and capacity qualifications keep their original scope and caveats.

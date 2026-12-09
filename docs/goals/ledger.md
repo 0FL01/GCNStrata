@@ -993,3 +993,18 @@ Production v1's host-output ownership error triggers verified f7 rollback;
 the UID fix is CPU-tested before a separate promotion retry. The
 [goal](2026-12-09-qwen4-decode-frontier-gfx906.md) stays open below200t/s.
 [Evidence](../../bench/qwen4_decode/receipts/20261209-dflash199-http.json).
+
+
+## 2026-12-09 — Adaptive DFlash2 installed as the decode baseline
+
+Promotion v2b passes for source19975338/ELFc9caf606/config21028ee7,
+composeabf53644 and owner-planff6592db. Installed frozen 28-request replay is
+88.9546t/s on 12993 generated tokens, with exact canonical target work,
+usage and finish. Raw A/O mismatch remains visible under the declared
+drafter policy. Functional vision and final healthy/loaded/idle readback
+pass; all three original drafter files are installed read-only. V1's
+ownership failure and exact f7 rollback remain preserved. The new release
+is the qualified research baseline, while the
+[goal](2026-12-09-qwen4-decode-frontier-gfx906.md) remains open below 200t/s.
+The preceding live 90.9666t/s and TTCR result is unchanged, not remeasured
+by this installed replay. [Production evidence](../../bench/qwen4_decode/receipts/20261209-dflash199-production.json).
