@@ -69,6 +69,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
+#include "strata/spec/mtp_depth_policy.hpp"
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -5482,6 +5483,21 @@ int main(int argc, char** argv) {
 
     // Secure MTP's CUDA0 allocations before the large host arena is registered with both CUDA contexts.
     // In particular WDDM can refuse the draft weights after mapping tens of GiB of host pages.
+    // Research-only MTP depth controller. Mode 1 prices the verifier prefix;
+    // mode 2 additionally bounds autoregressive work with occasional probes.
+    const char* q4_mtp_adapt_env = std::getenv("STRATA_Q4_MTP_ADAPT");
+    const bool q4_mtp_adapt_valid = !q4_mtp_adapt_env ||
+        (q4_mtp_adapt_env[0] >= '0' && q4_mtp_adapt_env[0] <= '2' && !q4_mtp_adapt_env[1]);
+    const int q4_mtp_adapt_mode = q4_mtp_adapt_env && q4_mtp_adapt_valid ? q4_mtp_adapt_env[0] - '0' : 0;
+    if (!q4_mtp_adapt_valid || (q4_mtp_adapt_mode &&
+        (!strata::core::kQ4Lite || !native_pack || !o.serve || o.mtp.empty() ||
+         o.pipeline_windows != 0 || o.batch != 0 || o.batch_mtp || o.suffix_draft != 0 || o.lookup_chain != 0 ||
+         !multi_gpu || split_same || split_auto || split_at != std::vector<int64_t>({10,20,30}) ||
+         stages.size() != 3 || o.spec < 2 || o.spec > 8 || o.mtp_max_t == 1))) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_MTP_ADAPT must be 0, 1, or 2; enabled modes require "
+                             "Qwen4 native MTP serve, PP4 10/20/30, PW0, no batch/lookup/suffix\n");
+        return 2;
+    }
     strata::core::MtpDrafter mtp;
     // Only GpuStage::head has proven longer lifetime on every early return. The single-GPU
     // native_head below is constructed after mtp and can be unloaded/reloaded by head alias mode.
@@ -12509,6 +12525,7 @@ int main(int argc, char** argv) {
         else if (use_mtp && mtp.max_t() > S_mtp) mtp.set_max_drafts(S_mtp - 1);
         strata::spec::SuffixDrafter sfx(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096);
         strata::spec::DraftPolicy policy(S);   // MTP or lookup window, learned over the whole process
+        strata::spec::MtpDepthPolicy mtp_depth_policy;
         // The vision path (--vision): GENI <max_new> <embeddings file> <id,id,...> carries images.  The file is one
         // or more strata-vision records (int32 'SVE1', n, nx, ny, n_embd, then n x n_embd floats) in prompt order;
         // each image's rows go to its run of <|image_pad|> tokens, whose M-RoPE positions are mtmd's: t = p,
@@ -15413,6 +15430,10 @@ int main(int argc, char** argv) {
             ver.set_sampling(req_sp);
             if (pipe) ver_b.set_sampling(req_sp);   // (reaches the later stage's odd verifier)
             if (use_mtp) mtp.set_draft_sampling(req_sp);   // STRATA_SPEC_COUPLED=1: sampled drafts (a no-op otherwise)
+            // Greedy-only experiment. Sampled requests retain the existing
+            // drafter and verifier semantics, including a restored full cap.
+            const bool mtp_adapt_on = q4_mtp_adapt_mode && req_sp.greedy;
+            if (q4_mtp_adapt_mode) mtp.set_max_drafts(S_mtp - 1);
             {   // aux_cpus=0|1: where the non-pool, non-host threads run for this request (-1 = the start-up --aux-cpus); moves
                 // threads only.  An enabled placement is swept at every request: it catches threads created since.
                 static const bool aux_start = strata::aux_cpus::enabled();
@@ -15652,6 +15673,11 @@ int main(int argc, char** argv) {
             strata::spec::PromptLookupSource lookup_src(sfx);
             static const bool chain_fixed = std::getenv("STRATA_LOOKUP_CHAIN_FIXED") != nullptr;   // no policy gate
             int64_t draft_offered = 0, draft_accepted = 0;
+            int mtp_adapt_available = 0;
+            bool mtp_adapt_probe = false;
+            double mtp_adapt_draft_ms = 2.0;
+            int64_t mtp_adapt_generated = 0, mtp_adapt_asks = 0, mtp_adapt_probes = 0;
+            int64_t mtp_adapt_widths[9] = {};
             // what the session holds once this request is done: the prompt read so far, then every committed token
             std::vector<int32_t> consumed;
             consumed.reserve(consumed_reserve);
@@ -16448,6 +16474,11 @@ int main(int argc, char** argv) {
                     T = 1;
                     while (T < S_mtp && dprob[(size_t) T - 1] >= (float) req_spec_min_p) ++T;
                 }
+                if (mtp_adapt_on && !first_window) {
+                    const int available = (int) std::max<int64_t>(0, std::min<int64_t>(
+                        std::min(T - 1, mtp_adapt_available), o.max_context - p - 1));
+                    T = 1 + mtp_depth_policy.choose(dprob.data(), available, mtp_adapt_draft_ms, mtp_adapt_probe);
+                }
                 if (df2) T = 1 + df2_k;   // the drafter's proposals are in drafts[0..df2_k)
                 if (first_window) T = merge_T > 0 ? merge_T : 1;
                 const bool merged = first_window && merge_T > 0;   // the prompt's last tokens and the first token
@@ -16592,6 +16623,10 @@ int main(int argc, char** argv) {
                 int a = merged ? T - 1 : 0;   // a merged window commits every row, as the prompt windows do
                 while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
                 if (df2 && !first_window && T > 1) df2_pol.observe_accept(df2_margin, T - 1, a);
+                if (mtp_adapt_on && !first_window) {
+                    mtp_depth_policy.observe_accept(dprob.data(), T - 1, a);
+                    ++mtp_adapt_widths[T];
+                }
                 // Merged windows contain prompt rows: all must be committed. Keep raw acceptance for the policy.
                 const int kept_rows = merged ? T : strata::core::serve_stop_bound(a + 1, max_new - produced_n, outv.data(), [&](int32_t y) {
                     return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
@@ -16657,8 +16692,24 @@ int main(int argc, char** argv) {
                 // commit, outv[a] is its row 0) - the drafts extend it on the device as the verify rows will
                 if (use_mtp && hist_n > 0 && mtp.coupled() && !eos && produced_n < max_new)
                     mtp.set_draft_history(consumed.data(), (int64_t) consumed.size(), outv[(size_t) a]);
-                const bool drafted = !use_mtp || eos || produced_n >= max_new ||
-                                     mtp.draft(T, outv.data(), p, a, drafts.data(), err, dprob.data(), (float) req_spec_min_p);
+                const bool need_mtp_draft = use_mtp && !eos && produced_n < max_new;
+                if (mtp_adapt_on && need_mtp_draft) {
+                    mtp_adapt_probe = false;
+                    const int cap = q4_mtp_adapt_mode == 2
+                        ? mtp_depth_policy.draft_cap(S_mtp - 1, mtp_adapt_probe) : S_mtp - 1;
+                    mtp.set_max_drafts(cap);
+                }
+                const Clock::time_point mtp_adapt_d0 = mtp_adapt_on ? Clock::now() : Clock::time_point{};
+                const bool drafted = !need_mtp_draft ||
+                                     mtp.draft(T, outv.data(), p, a, drafts.data(), err, dprob.data(),
+                                               (float) req_spec_min_p, mtp_adapt_on ? &mtp_adapt_available : nullptr);
+                if (mtp_adapt_on && need_mtp_draft && drafted) {
+                    mtp_adapt_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - mtp_adapt_d0).count();
+                    mtp_depth_policy.observe_draft(mtp_adapt_available, mtp_adapt_draft_ms);
+                    mtp_adapt_generated += mtp_adapt_available;
+                    ++mtp_adapt_asks;
+                    mtp_adapt_probes += mtp_adapt_probe;
+                }
                 df2_k = 0;
                 if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
@@ -16733,6 +16784,7 @@ int main(int argc, char** argv) {
                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };
                     dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); dt_draft += msd(tw2, tw3);
                     if (df2 && !first_window) df2_pol.observe_cost(T, msd(tw0, tw2));
+                    if (mtp_adapt_on && timed_round) mtp_depth_policy.observe_cost(T, msd(tw0, tw2));
                     ++dec_windows; dec_T += merged ? 1 : T;   // a merged window's prompt rows are not decode rows
                 }
                 pcie_auto_step(req_pcie_frac);   // the default share, refined from the CPU pool's speed (PcieAuto); a request's own share is left alone
@@ -16765,6 +16817,21 @@ int main(int argc, char** argv) {
             if (!ver.wait_commit(err)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
+            }
+            if (q4_mtp_adapt_mode && dec_windows > 0) {
+                std::string widths, costs, conditional;
+                for (int t = 1; t <= 8; ++t) {
+                    widths += " " + std::to_string(mtp_adapt_widths[t]);
+                    char b[32]; std::snprintf(b, sizeof b, " %.2f", mtp_depth_policy.cost(t)); costs += b;
+                }
+                for (int d = 0; d < 7; ++d) {
+                    char b[32]; std::snprintf(b, sizeof b, " %.3f", mtp_depth_policy.conditional(d)); conditional += b;
+                }
+                std::fprintf(stderr, "strata mtp adaptive: mode=%d active=%d asks=%lld generated=%lld probes=%lld "
+                                     "widths%s cost_ms%s conditional%s draft_step_ms=%.3f\n",
+                             q4_mtp_adapt_mode, mtp_adapt_on ? 1 : 0, (long long) mtp_adapt_asks,
+                             (long long) mtp_adapt_generated, (long long) mtp_adapt_probes,
+                             widths.c_str(), costs.c_str(), conditional.c_str(), mtp_depth_policy.draft_step_ms());
             }
             if (df2 && dec_windows > 0) {
                 std::string depth;
