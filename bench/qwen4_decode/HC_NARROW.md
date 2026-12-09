@@ -167,3 +167,18 @@ and the canonical sum of four HC streams. Only staging of the small low-rank
 activation is replicated across the additional blocks. The runtime flag
 continues to select the previously gated down-only policy; this new up is
 component-only. T1–4 still use the checked fused path in the probe.
+
+The first actual device0 gate passed 254,201,856 full-word comparisons. At T8,
+the combined candidate reduced the eight-HC chain from 911.280 to 739.439
+microseconds (1.2324×). The matched down-only control took 803.319 microseconds;
+the new up therefore saved another 63.880 microseconds per eight reads.
+Combined T5/T6/T7 gains were 1.2201×, 1.1901× and 1.2257×; T1–4 stayed on
+the stock fused path. The compiler's up allocation fell from 106 to 68 VGPR,
+with no scratch in either version. This supports the row-parallelism
+experiment without establishing a cache or HBM explanation.
+
+[The up-row component receipt](receipts/hc-up-row-component.json) retains
+the source/ELF/capture/resource pins, exactness closure and all 16 measured
+control/candidate rows. Remaining-device replication and a separately pinned
+combined native integration are next; this component result is not a
+production throughput claim.
