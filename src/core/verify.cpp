@@ -1291,8 +1291,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // DFlash2: the first read of layer l folded layer l-1's FFN write into R, so R is layer l-1's full residual here
         if (const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1); tk >= 0 && taps_ != nullptr) {
             constexpr int KT = strata::kernels::dflash_qwen::kTaps;
-            strata::kernels::dflash_qwen::hc_stream_mean(Rt(tb), n, (int) HC, (int) N, taps_ + ((size_t) tb * KT + tk) * N,
-                                                         (int64_t) KT * N, cs);
+            float* dst = taps_ + ((size_t) tb * KT + tk) * N;
+            if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
+                // Qwen4's checkpoint consumes the mixed, normalized block input.
+                // gr_read_group has materialized mixed_ on this stream already.
+                if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
+                        (size_t) N * sizeof(float), (size_t) N * sizeof(float), n, cudaMemcpyDeviceToDevice, cs) != cudaSuccess) {
+                    err = "verify: Qwen4 DFlash2 block-input tap copy";
+                    return false;
+                }
+            } else {
+                strata::kernels::dflash_qwen::hc_stream_mean(Rt(tb), n, (int) HC, (int) N, dst, (int64_t) KT * N, cs);
+            }
         }
         {   // measurement only: STRATA_DUMMY_NODES=k adds k empty kernel nodes per layer (what one node costs in a window)
             static const int dummy = [] { const char* e = std::getenv("STRATA_DUMMY_NODES"); return e != nullptr ? std::atoi(e) : 0; }();

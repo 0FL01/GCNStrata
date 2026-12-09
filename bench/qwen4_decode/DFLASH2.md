@@ -1,0 +1,93 @@
+# Qwen4 DFlash2 native port
+
+Status: CPU artifact and mapping checks passed. Device forward, acceptance,
+latency, target-state parity and release qualification are still required.
+
+## Source identities and geometry
+
+The checkpoint is
+`RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8`.
+Downloaded Safetensors SHA256:
+`50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d`.
+Config SHA256:
+`62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f`.
+
+The 81 tensors contain 395158784 BF16 parameters. Geometry is hidden2048,
+FF6144, five layers, Q16/KV2/D128, block8/window2048, selector rank256/top16,
+RoPE theta10000000 and RMS epsilon1e-6. Qwen3.8 remains its own compile-time
+geometry with width2560, Q32/KV8 and theta10000.
+
+The donor is `webzone/strata-gfx906@57471502fcea7db6c958c67e86915ee92ab50b7d`:
+`engine/include/strata/core/tap_plan.hpp`, verifier/prefill mixed-input capture,
+and `terminal/tools/dflash2_pack.py`. This port retains GCNStrata's standalone
+drafter, DP4A kernels, host tap sink and native speculative integration.
+
+## Feature semantics
+
+HF target IDs19/23/27/31/35 name the predecessors of the actual block-input
+features20/24/28/32/36. The GGUF converter writes canonical next-layer IDs in
+`dflash.target_layers` and explicit `dflash.tap_style=block-input`, matching the
+existing native GGUF convention6/16/26/36/46 for Qwen3.8. The runtime validates
+both fields. Internal tap routing retains predecessor IDs and assigns capture
+ownership to ID+1, so PP4 split10/20/30 uses GPU2 slots0–2 and GPU3 slots3–4.
+
+Qwen4 capture copies `mixed_` immediately after attention HC read; prefill
+copies `m.mixed` after the attention HC mix. No extra RMSNorm and no residual
+stream mean are applied. Qwen3.8 retains its existing residual-mean feature.
+Verifier copies all rows asynchronously but tags only committed rows after the
+copy event. Rejected rows are excluded from the drafter context.
+
+GQA uses four query heads per attention CTA. Qwen4 has four CTA groups and
+`kv_head=group/2`; all sixteen queries retain their trained KV association.
+This keeps the existing shared-memory and reduction shapes while each KV head
+is read by two groups.
+
+## Preparation and runtime
+
+`tools/dflash2_qwen_pack.py SOURCE CONFIG OUTPUT --matrix Q4_0 --selector Q4_0`
+creates the speed-oriented artifact. Also retain `--matrix Q8_0 --selector BF16`
+and `--matrix BF16 --selector BF16` to distinguish quantization effects from a
+checkpoint/target mismatch. Norms and conv bases are widened exactly to F32.
+The converter bounds memory by processing 4096 rows at a time and writes a
+SHA256 sidecar. Actual target embedding/head formats are independent: the
+current target uses Q5_K embeddings and a Q8_0 head, both width2048/vocab248320.
+
+Build with the qualified q4_lite/gfx906 options. Existing runtime admission
+requires serve mode, no embedded MTP, PW0, no batching, and `--spec 2..8`.
+Set `STRATA_DFLASH2` to the GGUF, `STRATA_DFLASH2_TARGET` to the target GGUF,
+and `STRATA_DFLASH2_T=8` for a fixed first acceptance screen. The default
+placement is the last stage; `STRATA_DFLASH2_DEV` selects another GPU.
+
+The precision controls are independent:
+
+- `STRATA_DFLASH2_QWEN_FAST=0` and `..._HEAD=reference`: FP32 activations,
+  original target-head rows; use the BF16 artifact as the reference arm.
+- `..._FAST=1` enables activation INT8/DP4A and packed matrices. Qwen4 defaults
+  to `..._HEAD=q8`: original Q8_0 bytes are made planar without requantization.
+- `..._HEAD=q4` creates a private Q4_0 draft head; target logits are unchanged.
+- `..._PROFILE=mixed` uses Q8 matrices for the sensitive projections and BF16
+  selector codebooks from sibling `Q8_0.gguf`/`BF16.gguf` artifacts.
+
+The reference arm still stores its prefix KV in FP16, as the retained native
+Qwen3.8 drafter does. The fast arm additionally uses FP16 dot-product attention.
+These are drafter approximations and require measured acceptance. The target
+verifier remains authoritative for every emitted token.
+
+## CPU evidence and limits
+
+Five pack tests pass, covering the real tensor geometry, exact BF16 storage,
+known Q4_0/Q8_0 blocks and rejection of incompatible metadata. The compiled tap
+ownership test passes for both Qwen4 and Qwen3.8. The actual generated Q4_0
+artifact's 81 payloads (222647296 bytes) compare byte-for-byte with the pinned
+donor's quantizer. The runtime's metadata validator, compiled as a host-only
+probe, admits all three generated artifacts.
+
+The host sink resets on each request. A reused/parked prefix does not restore
+its old drafter features; only the available contiguous suffix is fed. This
+can reduce acceptance on hot AgentOps turns and must be measured separately
+from cold full-context acceptance. The CPU bounce and per-tap copy overhead
+remain; later direct-device transfer must preserve ownership and commit order.
+
+No device correctness, acceleration, acceptance or deployment is claimed by
+these CPU checks. Full AgentOps, exact replay and lifecycle gates belong to the
+decode goal's hardware campaign.

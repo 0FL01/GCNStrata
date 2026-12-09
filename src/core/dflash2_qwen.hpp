@@ -1,7 +1,8 @@
-// Standalone Qwen3.8-Flash-Next DFlash2 forward for gfx906 (CUDA-source HIP).
+// Standalone Qwen DFlash2 forward for gfx906 (CUDA-source HIP).
 #pragma once
 
 #include <cuda_runtime.h>
+#include "strata/core/geometry.hpp"
 
 #include <array>
 #include <cstdint>
@@ -10,7 +11,7 @@
 
 namespace strata::core::dflash2_qwen {
 
-inline constexpr int kWidth = 2560, kTaps = 5, kTapWidth = kWidth * kTaps;
+inline constexpr int kWidth = (int) kCompiledGeometry.n_embd, kTaps = 5, kTapWidth = kWidth * kTaps;
 inline constexpr int kBlock = 8, kWindow = 2048, kTop = 16, kVocab = 248320, kMask = 248077;
 
 struct Result {
@@ -30,12 +31,13 @@ struct Timing {
 
 // One request/cache per instance, not thread-safe. Owns a nonblocking stream and all scratch.
 // Model files are read-only; only the target embedding and output tensors are uploaded.
-// Engine integration: the drafter can borrow the target's resident Q6_K output head (unchanged GGUF rows on the
+// Engine integration: the drafter can borrow the target's resident output head (unchanged GGUF rows on the
 // drafter's device) instead of uploading its own copy, and read the two embedding rows an ask needs from the host
-// file instead of uploading the whole Q4_0 table.
+// file instead of uploading the whole embedding table.
 struct Borrow {
-    const void* head = nullptr;   // device, [kVocab] rows of head_stride bytes (Q6_K), on the drafter's device
+    const void* head = nullptr;   // device, [kVocab] native GGUF rows, on the drafter's device
     size_t head_stride = 0;
+    int head_type = 14;           // native GGUF row format; Q4_0, Q8_0 and Q6_K supported
     bool host_embed = false;
 };
 
@@ -49,7 +51,7 @@ public:
     cudaStream_t stream() const;
     void reset();
 
-    // Taps are contiguous device float32 [rows,5,2560] after each *committed* token,
+    // Taps are contiguous device float32 [rows,5,kWidth] after each *committed* token,
     // at absolute positions first_pos .. first_pos+rows-1. The first append after
     // construction/reset may start at any nonnegative position; later appends must
     // abut the preceding ones. Enqueues work on stream(), does not synchronize.

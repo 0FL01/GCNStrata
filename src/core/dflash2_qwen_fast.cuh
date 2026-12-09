@@ -21,7 +21,7 @@ struct Quant {
     }
 };
 struct Outs { float* y[3]; int n[3]; };
-constexpr int kTileK = 2560;
+constexpr int kTileK = kWidth;
 constexpr int kHeadCta = 64, kHeadLists = (kVocab + kHeadCta - 1) / kHeadCta;
 constexpr int kMergeCta = 256, kMergeLists = (kHeadLists + kMergeCta - 1) / kMergeCta;
 
@@ -264,7 +264,7 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
     __shared__ __half2 ks[kChunk][kH / 2 + 1];
     __shared__ __half2 vs[kChunk][kH / 2 + 1];
     __shared__ float p[kBlock * 4][kChunk + 1];
-    const int g = blockIdx.x, c = blockIdx.y, tid = threadIdx.x;
+    const int g = blockIdx.x, kvh = g / kGroupsPerKV, c = blockIdx.y, tid = threadIdx.x;
     const int nq = rows * 4, n_keys = n_ring + rows, k0 = c * kChunk;
     for (int i = tid; i < nq * (kH / 2); i += 256) {
         const int qi = i / (kH / 2), d2 = i % (kH / 2), row = qi / 4, hh = qi % 4;
@@ -276,10 +276,10 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
         __half2 kv = __floats2half2_rn(0.f, 0.f), vv = kv;
         if (kk < n_ring) {
             const size_t slot = (size_t) ((lo0 + kk) & (kWindow - 1));
-            kv = reinterpret_cast<const __half2*>(kc + slot * kKV + g * kH)[d2];
-            vv = reinterpret_cast<const __half2*>(vc + slot * kKV + g * kH)[d2];
+            kv = reinterpret_cast<const __half2*>(kc + slot * kKV + kvh * kH)[d2];
+            vv = reinterpret_cast<const __half2*>(vc + slot * kKV + kvh * kH)[d2];
         } else if (kk < n_keys) {
-            const size_t at = ((size_t) (kk - n_ring) * kKVHeads + g) * kH;
+            const size_t at = ((size_t) (kk - n_ring) * kKVHeads + kvh) * kH;
             const float2 a = reinterpret_cast<const float2*>(kb + at)[d2], b = reinterpret_cast<const float2*>(vb + at)[d2];
             kv = __floats2half2_rn(a.x, a.y);
             vv = __floats2half2_rn(b.x, b.y);
@@ -468,7 +468,7 @@ void packed_head(Packed w, Matrix raw, Quant a, Candidate* parts, DeviceResult* 
     fast_top_merge<<<M, kMergeCta, 0, st>>>(parts, out);
 }
 
-// Requantize the Q6_K head on load, not on each ask. Q4_0 uses the signed
+// Requantize the target head on load, not on each ask. Q4_0 uses the signed
 // abs-max convention (-8 for the extremum); Q8_0 uses a symmetric signed range.
 template <bool Q4>
 __global__ void requant_head(Matrix w, uint8_t* out, __half* scales) {
@@ -476,7 +476,7 @@ __global__ void requant_head(Matrix w, uint8_t* out, __half* scales) {
     const int j = threadIdx.x % 32;
     if (b >= size_t(w.in / 32) * w.out) return;
     const auto* row = w.data + (b / (w.in / 32)) * w.stride;
-    const float v = value<Q6_K>(row, (b % (w.in / 32)) * 32 + j);
+    const float v = row_value(w, row, (b % (w.in / 32)) * 32 + j);
     float extreme = v;
     int index = j;
     for (int off = 16; off; off >>= 1) {

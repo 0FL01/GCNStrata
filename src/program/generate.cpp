@@ -5563,10 +5563,11 @@ int main(int argc, char** argv) {
             const char* bv = std::getenv("STRATA_DFLASH2_BORROW");
             if (bv == nullptr || bv[0] != '0') {
                 bw.host_embed = true;
-                if (last_st && last_st->dev == df2_dev && last_st->head.loaded() && last_st->head.type() == 14 &&
-                    !strata::kernels::native_q6_k_packed_enabled()) {
+                if (last_st && last_st->dev == df2_dev && last_st->head.loaded() &&
+                    ((last_st->head.type() == 14 && !strata::kernels::native_q6_k_packed_enabled()) || last_st->head.type() == 8)) {
                     bw.head = last_st->head.weights();
                     bw.head_stride = last_st->head.row_bytes();
+                    bw.head_type = last_st->head.type();
                 }
             }
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: head %s, embeddings %s\n",

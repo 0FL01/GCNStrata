@@ -3674,6 +3674,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
+                if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
+                    if (half == 0) {
+                        const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
+                        if (tk >= 0) {
+                            if (strata::kernels::dflash_qwen::taps_dump_enabled())
+                                strata::kernels::dflash_qwen::taps_dump_rows(m.mixed, (int) T, N, (int) N, tk, p0, m.cs);
+                            if (strata::kernels::dflash_qwen::sink_enabled())
+                                strata::kernels::dflash_qwen::sink_rows(m.mixed, (int) T, N, (int) N, tk, p0, m.cs);
+                        }
+                    }
+                }
                 if (wd_q8.data) {   // the HC GEMMs that read the scratch are enqueued: the next user waits for them
                     core::NativeDense::hc_bf16_release(m.cs, 0, 0);
                     core::NativeDense::hc_bf16_release(m.cs, 1, 0);
@@ -5464,10 +5475,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 !adapter([&] { return m.loop_rows->after(*stp,m.R,(int)T); },"save core message")) return false;
             // measurement (STRATA_DFLASH2_TAPS_DUMP): layer l's full residual is in R after its FFN write
             if (const int tk = strata::kernels::dflash_qwen::tap_of_layer(l);
-                tk >= 0 && strata::kernels::dflash_qwen::taps_dump_enabled())
+                tk >= 0 && !strata::kernels::dflash_qwen::kBlockInput && strata::kernels::dflash_qwen::taps_dump_enabled())
                 strata::kernels::dflash_qwen::taps_dump_residual(m.R, (int) T, (int) HC, (int) N, tk, p0, m.cs);
             if (const int tk = strata::kernels::dflash_qwen::tap_of_layer(l);
-                tk >= 0 && strata::kernels::dflash_qwen::sink_enabled())   // STRATA_DFLASH2: the drafter's prompt context
+                tk >= 0 && !strata::kernels::dflash_qwen::kBlockInput && strata::kernels::dflash_qwen::sink_enabled())   // STRATA_DFLASH2: the drafter's prompt context
                 strata::kernels::dflash_qwen::sink_residual(m.R, (int) T, (int) HC, (int) N, tk, p0, m.cs);
         }
         if (!ple_land()) return false;   // a stage that ends before layer 1: the rows land anyway, the next gather starts

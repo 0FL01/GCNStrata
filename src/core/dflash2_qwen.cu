@@ -19,12 +19,19 @@
 namespace strata::core::dflash2_qwen {
 namespace {
 
-constexpr int kLayers = 5, kFF = 7680, kH = 128, kQHeads = 32, kKVHeads = 8;
+constexpr int kLayers = 5, kFF = 3 * kWidth, kH = 128;
+constexpr int kQHeads = kQ4Lite ? 16 : 32, kKVHeads = kQ4Lite ? 2 : 8;
+// Four query heads per CTA preserve the existing 256-thread attention layout.
+// Qwen4 has eight queries per KV head: adjacent CTAs read the same KV head.
+constexpr int kQueryGroup = 4, kAttnGroups = kQHeads / kQueryGroup;
+constexpr int kGroupsPerKV = kQHeads / kKVHeads / kQueryGroup;
+static_assert(kQHeads % (kKVHeads * kQueryGroup) == 0);
 constexpr int kQ = kH * kQHeads, kKV = kH * kKVHeads, kRank = 256;
 constexpr int kGroup = 16, kDyn = 4 * (kWidth / kGroup), kSteps = kBlock - 1;
 constexpr int kChunk = 32, kMaxParts = kWindow / kChunk;
 constexpr int kContextBatch = 128;
 constexpr float kEps = 1e-6f;
+constexpr float kTheta = kQ4Lite ? 10000000.f : 10000.f;
 static_assert(kWindow % kChunk == 0 && (kWindow & (kWindow - 1)) == 0);
 
 void check(cudaError_t e, const char* what) {
@@ -44,7 +51,7 @@ struct OnDevice {
     ~OnDevice() { (void)cudaSetDevice(old); }
 };
 
-enum Type : uint32_t { F32 = 0, F16 = 1, Q4_0 = 2, Q8_0 = 8, Q6_K = 14, BF16 = 30 };
+enum Type : uint32_t { F32 = 0, F16 = 1, Q4_0 = 2, Q8_0 = 8, Q4_K = 12, Q5_K = 13, Q6_K = 14, BF16 = 30 };
 struct Matrix {
     const uint8_t* data = nullptr;
     size_t stride = 0;  // bytes per row
@@ -70,12 +77,36 @@ __device__ __forceinline__ float value(const uint8_t* w, int c) {
         const int j = c % 32;
         return half_at(b) * (((b[2 + j % 16] >> (4 * (j / 16))) & 15) - 8);
     }
+    if constexpr (T == Q4_K || T == Q5_K) {
+        const auto* b = w + c / 256 * (T == Q5_K ? 176 : 144);
+        const int j = c % 256, g = j / 32;
+        const auto* sc = b + 4;
+        const int scale = g < 4 ? sc[g] & 63 : (sc[g + 4] & 15) | ((sc[g - 4] >> 6) << 4);
+        const int minimum = g < 4 ? sc[g + 4] & 63 : (sc[g + 4] >> 4) | ((sc[g] >> 6) << 4);
+        const auto* qs = b + (T == Q5_K ? 48 : 16);
+        int q = (qs[32 * (j / 64) + j % 32] >> (4 * (g % 2))) & 15;
+        if constexpr (T == Q5_K) q |= ((b[16 + j % 32] >> g) & 1) << 4;
+        return (half_at(b) * scale) * q - half_at(b + 2) * minimum;
+    }
     if constexpr (T == Q6_K) {
         const auto* b = w + c / 256 * 210;
         const int j = c % 256, ip = j / 128, q = j % 128 / 32, lane = j % 32;
         const int lo = (b[64 * ip + 32 * (q % 2) + lane] >> (4 * (q / 2))) & 15;
         const int hi = (b[128 + 32 * ip + lane] >> (2 * q)) & 3;
         return half_at(b + 208) * reinterpret_cast<const int8_t*>(b)[192 + j / 16] * ((lo | (hi << 4)) - 32);
+    }
+}
+
+__device__ __forceinline__ float row_value(Matrix w, const uint8_t* row, int c) {
+    switch (w.type) {
+        case Q4_0: return value<Q4_0>(row, c);
+        case Q8_0: return value<Q8_0>(row, c);
+        case Q4_K: return value<Q4_K>(row, c);
+        case Q5_K: return value<Q5_K>(row, c);
+        case Q6_K: return value<Q6_K>(row, c);
+        case F16: return value<F16>(row, c);
+        case BF16: return value<BF16>(row, c);
+        default: return value<F32>(row, c);
     }
 }
 
@@ -124,7 +155,7 @@ __global__ void expand_kernel(Matrix w, float* out, size_t n) {
 
 __global__ void embed_kernel(Matrix emb, int32_t anchor, int32_t mask, float* out) {
     const int c = blockIdx.x * 256 + threadIdx.x, r = blockIdx.y;
-    if (c < kWidth) out[r * kWidth + c] = value<Q4_0>(emb.data + size_t(r ? mask : anchor) * emb.stride, c);
+    if (c < kWidth) out[r * kWidth + c] = row_value(emb, emb.data + size_t(r ? mask : anchor) * emb.stride, c);
 }
 
 __device__ __forceinline__ float sum_wave(float x) {
@@ -191,7 +222,7 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
     constexpr int kQueries = kBlock * 4;
     __shared__ float qs[kQueries][kH + 1], ks[kChunk][kH + 1], vs[kChunk][kH + 1];
     __shared__ float ps[kQueries][kChunk + 1];
-    const int g = blockIdx.x, chunk = blockIdx.y, tid = threadIdx.x;
+    const int g = blockIdx.x, kvh = g / kGroupsPerKV, chunk = blockIdx.y, tid = threadIdx.x;
     const int nq = rows * 4, count = min(kChunk, prefix + rows - chunk * kChunk);
     for (int i = tid; i < nq * kH; i += 256) {
         const int j = i / kH, c = i % kH;
@@ -200,11 +231,11 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
     for (int i = tid; i < count * kH; i += 256) {
         const int j = i / kH, c = i % kH, key = chunk * kChunk + j;
         if (key < prefix) {
-            const size_t off = size_t((first + key) & (kWindow - 1)) * kKV + g * kH + c;
+            const size_t off = size_t((first + key) & (kWindow - 1)) * kKV + kvh * kH + c;
             ks[j][c] = __half2float(kc[off]);
             vs[j][c] = __half2float(vc[off]);
         } else {
-            const int off = (key - prefix) * kKV + g * kH + c;
+            const int off = (key - prefix) * kKV + kvh * kH + c;
             ks[j][c] = k[off];
             vs[j][c] = v[off];
         }
@@ -404,7 +435,7 @@ void validate_draft(const GgufFile& f) {
     scalar("dflash.attention.value_length", kH);
     scalar("dflash.attention.causal", 0);
     scalar("dflash.attention.layer_norm_rms_epsilon", kEps);
-    scalar("dflash.rope.freq_base", 10000.0);
+    scalar("dflash.rope.freq_base", kTheta);
     scalar("dflash.block_size", kBlock);
     scalar("dflash.attention.sliding_window", kWindow);
     scalar("dflash.conv_kernel_size", 2);
@@ -412,7 +443,12 @@ void validate_draft(const GgufFile& f) {
     scalar("dflash.selector_rank", kRank);
     scalar("dflash.selector_top_k", kTop);
     scalar("tokenizer.ggml.mask_token_id", kMask);
-    array("dflash.target_layers", {6, 16, 26, 36, 46});
+    if constexpr (kQ4Lite) array("dflash.target_layers", {20, 24, 28, 32, 36});
+    else array("dflash.target_layers", {6, 16, 26, 36, 46});
+    if constexpr (kQ4Lite) {
+        const auto* style = f.get("dflash.tap_style");
+        require(style && style->type == MetaType::STRING && style->s == "block-input", "dflash.tap_style");
+    }
     array("dflash.attention.sliding_window_pattern", {1, 1, 1, 1, 1});
     array("dflash.rope.dimension_sections", {64, 0, 0, 0});
     for (const auto& [key, value] : meta)
@@ -504,7 +540,7 @@ struct Drafter::Impl {
         size_t max_bytes = 0;
         for (auto w : matrices) {
             if (w.in != first.in || w.type != first.type ||
-                (requant ? w.type != Q6_K : w.type != Q4_0 && w.type != Q8_0))
+                (requant ? w.type != Q6_K && w.type != Q8_0 && w.type != Q4_0 : w.type != Q4_0 && w.type != Q8_0))
                 throw std::logic_error("incompatible DFlash2 packed tensors");
             rows += w.out;
             max_bytes = std::max(max_bytes, w.stride * w.out);
@@ -595,7 +631,7 @@ struct Drafter::Impl {
         if (speed != "0" && speed != "1") throw std::invalid_argument("STRATA_DFLASH2_QWEN_FAST must be 0 or 1");
         if (profile != "native" && profile != "mixed") throw std::invalid_argument("unknown DFlash2 profile");
         int8 = speed == "1";
-        const auto hmode = env("STRATA_DFLASH2_QWEN_HEAD", int8 ? "q6" : "reference");
+        const auto hmode = env("STRATA_DFLASH2_QWEN_HEAD", int8 ? (kQ4Lite ? "q8" : "q6") : "reference");
         if (hmode == "q4") head_mode = 4;
         else if (hmode == "q8") head_mode = 8;
         else if (hmode == "q6") head_mode = int8 ? 6 : 0;
@@ -627,22 +663,27 @@ struct Drafter::Impl {
         for (auto& e : events) check(cudaEventCreate(&e), "create DFlash2 event");
         if (borrow.host_embed) {
             tfile = std::make_unique<GgufFile>(target);
-            const auto* te = tfile->find("token_embd.weight");
-            if (!te || te->type != Q4_0 || te->shape != std::vector<uint64_t>{uint64_t(kWidth), uint64_t(kVocab)})
-                throw std::runtime_error(target + ": token_embd.weight is not Q4_0 [2560, 248320]");
-            emb_host = static_cast<const uint8_t*>(tfile->tensor_data(*te));
-            const size_t stride = kWidth / 32 * 18;
+            const auto em = map(*tfile, "token_embd.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, F16, BF16});
+            emb_host = em.data;
+            const size_t stride = em.stride;
             auto* rows = alloc<uint8_t>(2 * stride);
             check(cudaMemcpy(rows + stride, emb_host + size_t(kMask) * stride, stride, cudaMemcpyHostToDevice), "DFlash2 mask embedding");
             check(cudaMallocHost(reinterpret_cast<void**>(&emb_pin), stride), "DFlash2 embedding staging");
-            embedding = {rows, stride, kWidth, 2, Q4_0};
-        } else embedding = load(t, "token_embd.weight", {kWidth, kVocab}, {Q4_0});
-        if (head_mode == 4 || head_mode == 8)
-            phead = pack({map(t, "output.weight", {kWidth, kVocab}, {Q6_K})}, true);
+            embedding = {rows, stride, kWidth, 2, em.type};
+        } else embedding = load(t, "token_embd.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, F16, BF16});
+        const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
+        if (head_mode == 4 || head_mode == 8) {
+            const bool same_format = (head_mode == 4 && source_head.type == Q4_0) || (head_mode == 8 && source_head.type == Q8_0);
+            phead = pack({source_head}, !same_format);
+            head_bytes = (size_t) phead.in / 32 * phead.out * (phead.q4 ? 18 : 34);
+        }
         else if (borrow.head != nullptr) {
-            if (borrow.head_stride != kWidth / 256 * 210) throw std::invalid_argument("DFlash2: the borrowed head is not Q6_K rows");
-            head = {static_cast<const uint8_t*>(borrow.head), borrow.head_stride, kWidth, kVocab, Q6_K};
-        } else head = load(t, "output.weight", {kWidth, kVocab}, {Q6_K});
+            if (borrow.head_stride != source_head.stride || borrow.head_type != (int)source_head.type)
+                throw std::invalid_argument("DFlash2: the borrowed head format does not match the target GGUF");
+            head = {static_cast<const uint8_t*>(borrow.head), borrow.head_stride, kWidth, kVocab, source_head.type};
+        } else head = load(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
+        if (head_mode == 6 && head.type != Q6_K)
+            throw std::invalid_argument("DFlash2: q6 head mode requires a native Q6_K head; use q8 or q4");
         if (packed) {
             pfc = pack({source(sensitive, "fc.weight", kTapWidth, kWidth)});
             psel = pack({source(sensitive, "selector_hidden.weight", kWidth, kRank)});
@@ -691,7 +732,7 @@ struct Drafter::Impl {
             l.vc = alloc<__half>(kWindow * kKV);
         }
         float f_cpu[64];
-        for (int j = 0; j < 64; ++j) f_cpu[j] = 1.f / std::pow(10000.f, float(j) / 64.f);
+        for (int j = 0; j < 64; ++j) f_cpu[j] = 1.f / std::pow(kTheta, float(j) / 64.f);
         auto* f_gpu = alloc<float>(64);
         check(cudaMemcpy(f_gpu, f_cpu, sizeof(f_cpu), cudaMemcpyHostToDevice), "upload RoPE frequencies");
         freq = f_gpu;
@@ -721,7 +762,7 @@ struct Drafter::Impl {
         }
         sel = alloc<float>(kRank * kSteps);
         edges = alloc<float>(kTop * kTop * kSteps);
-        partial = alloc<float>(kKVHeads * kMaxParts * (kBlock * 4) * (kH + 2));
+        partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
         parts = alloc<Candidate>((head_mode ? kHeadLists : kTopParts) * kTop * kSteps);
         result = alloc<DeviceResult>(1);
         check(cudaMallocHost(reinterpret_cast<void**>(&readback), sizeof(DeviceResult)), "allocate DFlash2 readback");
@@ -798,8 +839,8 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            attend3_part_kernel<<<dim3(kKVHeads, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
-            attention_merge<<<dim3(kKVHeads, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
+            attend3_part_kernel<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
@@ -828,8 +869,8 @@ struct Drafter::Impl {
             linear(l.v, a, v, n);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            attention_parts<<<dim3(kKVHeads, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
-            attention_merge<<<dim3(kKVHeads, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
+            attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             linear(l.o, activation(att, kQ, n), projected, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
             rms_kernel<<<n, 256, 0, st>>>(x, l.fn, h);

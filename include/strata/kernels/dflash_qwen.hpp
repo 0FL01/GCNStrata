@@ -1,21 +1,31 @@
-// include/strata/kernels/dflash_qwen.hpp - Qwen3.8-Flash-Next DFlash2 (incoai/Qwen3.8-Flash-Next-DFlash2) target taps.
+// include/strata/kernels/dflash_qwen.hpp - geometry-selected Qwen DFlash2 target taps.
 //
 // The drafter reads five target features per committed position: the residual after zero-based physical layers
 // 5, 15, 25, 35 and 45 (GGUF dflash.target_layers = 6,16,26,36,46: the next layer's input boundary), each the
 // unweighted mean of the four hyper-connection streams (capture patch: hidden.unflatten(-1, (hc, n)).mean(-2)).
 // In the decode verifier the FFN write of layer l is folded into layer l+1's first HC read, so the full residual of
 // layer l exists right after that read (R_out = R in place); bulk prefill materializes it after layer l's FFN write.
+// Qwen4 instead reads the mixed attention input of blocks 20,24,28,32,36 after their HC read;
+// its trained feature is already normalized and must not be averaged over residual streams.
 #pragma once
 
 #include <cstdint>
+#include "strata/core/geometry.hpp"
 
 namespace strata::kernels::dflash_qwen {
 
 constexpr int kTaps = 5;
+// Qwen4 is trained on the next block's mixed attention input, not a stream mean.
+// Keep predecessor IDs here: the verifier captures both styles at layer ID + 1.
+constexpr bool kBlockInput = strata::core::kQ4Lite;
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+constexpr int kTapLayers[kTaps] = {19, 23, 27, 31, 35};
+#else
 constexpr int kTapLayers[kTaps] = {5, 15, 25, 35, 45};
+#endif
 
-/// The tap index of zero-based layer l (its full residual), or -1.
-inline int tap_of_layer(int64_t l) {
+/// The tap index of the checkpoint's zero-based predecessor layer ID, or -1.
+inline constexpr int tap_of_layer(int64_t l) {
     for (int k = 0; k < kTaps; ++k)
         if (kTapLayers[k] == l) return k;
     return -1;
