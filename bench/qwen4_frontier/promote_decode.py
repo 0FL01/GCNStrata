@@ -268,7 +268,7 @@ def main():
         target_proof=S.replay_compare(load(root/'baseline/replay-r0/run.json'),actual,package,audit/'replay/private',canonical_message,H.aggregate)
         need(target_proof['status']=='EXACT_TARGET_WORK_PASS','Installed canonical work/usage/finish differs')
         need(actual['status'] in ('PASS','MISMATCH') and actual['identity']==p['identity'] and actual['runtime_policy']==expected_run['runtime_policy'] and len(actual['rows'])==28,'Installed replay incomplete')
-        fields=('task_id','index','request_sha256','input_ids_sha256','fresh_tokens','reused_tokens','output_tokens','engine_generated','finish_reason')
+        fields=('task_id','index','request_sha256','input_ids_sha256','fresh_tokens','reused_tokens','output_tokens','engine_generated')
         for old,new in zip(expected_run['rows'],actual['rows']):
             need(all(old[k]==new[k] for k in fields) and new['application_exact'] and new['usage_exact'],'Installed exact target work differs')
             need(all((new['history'].get(k) or 0)==0 for k in ('ram_blobs','file_blobs','file_mb')),'Production streamed expert data')
