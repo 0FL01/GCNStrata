@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import statistics
 import subprocess
 import time
@@ -49,7 +50,17 @@ def path_arg(value):
 def locks(plan_path, expected_sha):
     need(sha(plan_path) == expected_sha, 'Installed lease plan hash differs')
     plan = json.loads(Path(plan_path).read_text())
-    need(plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Installed lease plan schema differs')
+    need(plan.get('schema') == 'qwen4.ep-window.lease.v1', 'Installed EP lease plan schema differs')
+    base = path_arg(plan['base']).resolve(strict=True)
+    need(Path.cwd().resolve() == base, 'EP job must run in its admitted campaign base')
+    binding_path = base / 'binding.private.json'
+    binding = json.loads(binding_path.read_text())
+    need(len(plan['selected_pins']) >= 3 and all(Path(path).is_absolute() and re.fullmatch('[0-9a-f]{64}', digest)
+         for path, digest in plan['selected_pins'].items()), 'Selected release ELF/config/compose pins required')
+    need(binding['status'] == plan['binding_status'] and sha(base / 'lease.sh') == binding['lease_sha256'],
+         'Current campaign selected binding/lease script differs')
+    need(all(binding['selected_pins'].get(path) == digest for path, digest in plan['selected_pins'].items()),
+         'Current campaign selected production pins differ')
     rows = plan['locks']
     need(len(rows) == 2 and {x['fd'] for x in rows} == {8, 9}, 'Both inherited installed lock descriptors required')
     result = []
@@ -61,16 +72,49 @@ def locks(plan_path, expected_sha):
         result.append({'fd': row['fd'], 'path': row['path'], 'device': current.st_dev, 'inode': current.st_ino})
     name = os.environ.get('QWEN4_LAB_NAME', '')
     need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name), 'Current admitted lease name required')
-    return name, result
+    return name, result, sha(binding_path)
 
 
 def stat_identity(path):
-    s = path.stat()
-    return {'path': str(path), 'device': s.st_dev, 'inode': s.st_ino, 'bytes': s.st_size, 'mtime_ns': s.st_mtime_ns}
+    s = path.lstat()
+    need(stat.S_ISREG(s.st_mode), 'Regular non-symlink target file required')
+    return {'path': str(path), 'device': s.st_dev, 'inode': s.st_ino, 'bytes': s.st_size,
+            'mtime_ns': s.st_mtime_ns, 'ctime_ns': s.st_ctime_ns}
+
+
+def kfd_pids(root=Path('/sys/class/kfd/kfd/proc')):
+    # This installed sysfs observer is readable by the campaign user. Missing
+    # paths, permissions and unknown entries fail closed; fuser can be blind to
+    # other host users and is deliberately not an empty-context oracle here.
+    need(stat.S_ISDIR(root.stat().st_mode), 'KFD process observer is not a directory')
+    names = sorted(p.name for p in root.iterdir())
+    need(all(re.fullmatch('[0-9]+', name) for name in names), 'Unknown KFD process observer entry')
+    return names
+
+
+def require_kfd_empty():
+    pids = kfd_pids()
+    need(not pids, 'KFD holders before arm; refusing launch without killing any process: ' + ','.join(pids))
+    return {'status': 'EMPTY', 'observer': '/sys/class/kfd/kfd/proc'}
+
+
+def wait_kfd_empty(timeout=45):
+    start = time.monotonic()
+    observed = set()
+    while True:
+        pids = kfd_pids()
+        observed.update(pids)
+        if not pids:
+            return {'status': 'EMPTY', 'observer': '/sys/class/kfd/kfd/proc',
+                    'drained_pids': sorted(observed), 'wait_seconds': time.monotonic() - start}
+        need(time.monotonic() - start < timeout,
+             'KFD holders remain after owned cleanup; refusing next arm: ' + ','.join(pids))
+        time.sleep(0.5)
 
 
 def pin_target(a):
-    name, held = locks(a.lease_plan, a.lease_plan_sha256)
+    name, held, binding_sha256 = locks(a.lease_plan, a.lease_plan_sha256)
+    before_kfd = require_kfd_empty()
     target, out = path_arg(a.target), path_arg(a.out)
     need(not out.exists(), 'Fresh target witness path required')
     before = stat_identity(target)
@@ -80,23 +124,29 @@ def pin_target(a):
         need(f.read(4) == b'GGUF', 'Target is not GGUF')
     full_hash = sha(target)
     need(before == stat_identity(target), 'Target changed during full-file hash')
-    locks(a.lease_plan, a.lease_plan_sha256)
+    after_name, after_held, after_binding = locks(a.lease_plan, a.lease_plan_sha256)
+    need((name, held, binding_sha256) == (after_name, after_held, after_binding), 'Lease binding changed during full target hash')
+    after_kfd = require_kfd_empty()
     out.parent.mkdir(parents=True, exist_ok=True)
     record = {'status': 'FULL_TARGET_SHA256_PINNED', **before, 'sha256': full_hash,
               'elapsed_seconds': time.monotonic() - begin, 'lease_name': name, 'inherited_locks': held,
-              'lease_plan_sha256': a.lease_plan_sha256, 'driver_sha256': sha(__file__),
-              'gpu_execution': False, 'scope': 'Fresh hash of current target bytes, not a historical provenance assertion'}
+              'lease_plan_sha256': a.lease_plan_sha256, 'lease_binding_sha256': binding_sha256, 'driver_sha256': sha(__file__),
+              'gpu_execution': False, 'kfd_before': before_kfd, 'kfd_after': after_kfd,
+              'scope': 'Fresh hash of current target bytes in this paused lease, not a historical provenance assertion'}
     dump(out, record)
     print(json.dumps(record), flush=True)
 
 
-def read_target_pin(path, target):
+def read_target_pin(path, target, lease_name, plan_sha256, binding_sha256):
     pin = json.loads(Path(path).read_text())
     need(pin.get('status') == 'FULL_TARGET_SHA256_PINNED' and re.fullmatch('[0-9a-f]{64}', pin.get('sha256', '')),
          'Full target hash witness required')
     need(all(pin.get(k) == v for k, v in stat_identity(target).items()), 'Target differs from the full-hash witness stat/inode')
+    need(pin.get('lease_name') == lease_name and pin.get('lease_plan_sha256') == plan_sha256 and
+         pin.get('lease_binding_sha256') == binding_sha256,
+         'Target hash witness belongs to another lease name/plan')
     return {'path': str(path), 'receipt_sha256': sha(path), 'witness': pin,
-            'revalidation': 'Current path/device/inode/size/mtime; full bytes hashed once before this campaign matrix'}
+            'revalidation': 'Regular non-symlink path/device/inode/size/mtime/ctime and current lease name/plan; full bytes hashed once in this paused lease'}
 
 
 def load_windows(capture_dir, expected_source, expected_elf, width):
@@ -287,7 +337,7 @@ def parse_native(path, mode, transport, iterations, index):
 
 
 def run(a):
-    name, held = locks(a.lease_plan, a.lease_plan_sha256)
+    name, held, binding_sha256 = locks(a.lease_plan, a.lease_plan_sha256)
     need(re.fullmatch(r'sha256:[0-9a-f]{64}', a.image), 'Pinned runtime image required')
     need(re.fullmatch('[0-9a-f]{40}', a.source), 'Full benchmark source commit required')
     need(1 <= a.iterations <= 100 and 30 <= a.timeout <= 900, 'Bounded runtime required')
@@ -295,7 +345,7 @@ def run(a):
     build = json.loads(Path(a.build_receipt).read_text())
     need(build['status'] == 'COMPILE_LINK_PASS' and build['source'] == a.source and sha(binary) == build['elf_sha256'],
          'Benchmark build source/ELF differs')
-    witness = read_target_pin(path_arg(a.target_pin), target)
+    witness = read_target_pin(path_arg(a.target_pin), target, name, a.lease_plan_sha256, binding_sha256)
     out.mkdir(parents=True, exist_ok=False)
     index = prepare_index(a, out)
     need(str(target) == index['origin']['target'], 'Benchmark target differs from actual capture target')
@@ -304,6 +354,7 @@ def run(a):
               'driver_sha256': sha(__file__), 'capture_reader_sha256': sha(Path(__file__).with_name('capture.py')),
               'index_sha256': sha(out / 'index.private.json'), 'target_pin': witness, 'image': a.image, 'env': env,
               'lease_name': name, 'inherited_locks': held, 'lease_plan_sha256': a.lease_plan_sha256,
+              'lease_binding_sha256': binding_sha256,
               'scope': SCOPE, 'production_changed': False, 'arms': []}
     receipt = out / 'result.private.json'
     dump(receipt, record)
@@ -314,8 +365,10 @@ def run(a):
         previous[sig] = signal.signal(sig, interrupted)
     try:
         for mode, transport in a.arms:
-            locks(a.lease_plan, a.lease_plan_sha256)
-            read_target_pin(path_arg(a.target_pin), target)
+            current_name, current_held, current_binding = locks(a.lease_plan, a.lease_plan_sha256)
+            need((name, held, binding_sha256) == (current_name, current_held, current_binding), 'Campaign lease binding changed between arms')
+            read_target_pin(path_arg(a.target_pin), target, name, a.lease_plan_sha256, binding_sha256)
+            before_kfd = require_kfd_empty()
             owner = uuid.uuid4().hex
             cmd = ['docker', 'run', '--rm', '--name', name, '--pull', 'never', '--network', 'none',
                    '--device=/dev/kfd', '--device=/dev/dri', '--group-add=video', '--ipc=host', '--ulimit', 'memlock=-1:-1',
@@ -327,7 +380,8 @@ def run(a):
                 cmd += ['-e', key + '=' + value]
             cmd += ['--entrypoint', '/ep-window-benchmark', a.image, str(target),
                     index['windows'][0]['list_path'], index['windows'][1]['list_path'], mode, transport, str(a.iterations)]
-            item = {'mode': mode, 'transport': transport, 'owner': owner, 'command': cmd, 'status': 'RUNNING'}
+            item = {'mode': mode, 'transport': transport, 'owner': owner, 'command': cmd,
+                    'kfd_before': before_kfd, 'status': 'RUNNING'}
             record['arms'].append(item)
             dump(receipt, record)
             log_path = out / (mode + '-' + transport + '.log')
@@ -341,6 +395,7 @@ def run(a):
                     signal.signal(sig, signal.SIG_IGN)
                 try:
                     item['cleanup'] = cleanup(name, owner)
+                    item['kfd_after'] = wait_kfd_empty()
                 finally:
                     for sig in previous:
                         signal.signal(sig, interrupted)

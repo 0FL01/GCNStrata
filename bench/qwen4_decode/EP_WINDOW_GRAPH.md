@@ -98,9 +98,15 @@ failures only; they are not benchmark inputs or performance evidence.
 The campaign owner runs `run_ep_window.py run` under the installed lease. The
 wrapper requires inherited exclusive descriptors8/9, checks installed lock
 inodes, uses the lease's container name and validates exact cleanup ownership.
+Its plan names the current campaign base and selected production binding; the
+working directory, lease script hash and selected release pins must match.
+The installed KFD sysfs process observer must be empty before each launch.
+After exact-owned cleanup, it waits at most45s for KFD to drain and refuses any
+next arm if holders remain. It never terminates a foreign process.
 It pins the benchmark ELF, actual captures and runtime image. A separate
 `pin-target` command hashes the current full target once before clean device
-measurements; later matrix arms check the receipt and current file identity.
+measurements; later matrix arms check the same lease name/plan/binding and the
+regular non-symlink target's device, inode, size, mtime and ctime.
 That fresh hash is not asserted to be a historical upstream hash. The native
 process receives only read-only binds and exits after its bounded matrix arm.
 

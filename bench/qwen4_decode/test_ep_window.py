@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 import run_ep_window as w
 
@@ -161,15 +162,58 @@ class ActualWindowAdmission(unittest.TestCase):
         target = self.root / 'target.gguf'
         target.write_bytes(b'GGUF' + b'x' * 100)
         pin = self.root / 'pin.json'
-        w.dump(pin, {'status': 'FULL_TARGET_SHA256_PINNED', **w.stat_identity(target), 'sha256': w.sha(target)})
-        self.assertEqual(w.read_target_pin(pin, target)['witness']['sha256'], w.sha(target))
+        w.dump(pin, {'status': 'FULL_TARGET_SHA256_PINNED', **w.stat_identity(target), 'sha256': w.sha(target),
+                     'lease_name': 'current-lease', 'lease_plan_sha256': 'f' * 64, 'lease_binding_sha256': 'd' * 64})
+        self.assertEqual(w.read_target_pin(pin, target, 'current-lease', 'f' * 64, 'd' * 64)['witness']['sha256'], w.sha(target))
+        with self.assertRaises(RuntimeError): w.read_target_pin(pin, target, 'another-lease', 'f' * 64, 'd' * 64)
+        with self.assertRaises(RuntimeError): w.read_target_pin(pin, target, 'current-lease', 'e' * 64, 'd' * 64)
+        with self.assertRaises(RuntimeError): w.read_target_pin(pin, target, 'current-lease', 'f' * 64, 'c' * 64)
         target.write_bytes(b'GGUF' + b'y' * 104)
-        with self.assertRaises(RuntimeError): w.read_target_pin(pin, target)
+        with self.assertRaises(RuntimeError): w.read_target_pin(pin, target, 'current-lease', 'f' * 64, 'd' * 64)
 
     def test_arms_bounds(self):
         self.assertEqual(w.arms_arg('ep2pp4:dma,ep4:scatter'), [('ep2pp4', 'dma'), ('ep4', 'scatter')])
         for bad in ('', 'ep8:dma', 'ep4:peer_async', 'ep4:dma,ep4:dma'):
             with self.assertRaises(RuntimeError): w.arms_arg(bad)
+
+
+class LeaseAdmission(unittest.TestCase):
+    def test_empty_kfd_directory(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            self.assertEqual(w.kfd_pids(root), [])
+            (root / '123').mkdir()
+            self.assertEqual(w.kfd_pids(root), ['123'])
+
+    def test_missing_kfd_observer_is_error(self):
+        with tempfile.TemporaryDirectory() as name:
+            with self.assertRaises(FileNotFoundError): w.kfd_pids(Path(name) / 'missing')
+
+    def test_unknown_kfd_entry_is_error(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / 'unexpected').mkdir()
+            with self.assertRaises(RuntimeError): w.kfd_pids(root)
+
+    def test_nonempty_kfd_prevents_launch(self):
+        with mock.patch.object(w, 'kfd_pids', return_value=['123']):
+            with self.assertRaises(RuntimeError): w.require_kfd_empty()
+
+    def test_kfd_drain_is_bounded(self):
+        with mock.patch.object(w, 'kfd_pids', return_value=['123']):
+            with self.assertRaises(RuntimeError): w.wait_kfd_empty(timeout=0)
+
+    def test_kfd_drain_observes_empty(self):
+        with mock.patch.object(w, 'kfd_pids', side_effect=[['123'], []]), mock.patch.object(w.time, 'sleep'):
+            self.assertEqual(w.wait_kfd_empty()['drained_pids'], ['123'])
+
+    def test_target_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / 'target').write_bytes(b'GGUF')
+            (root / 'link').symlink_to(root / 'target')
+            with self.assertRaises(RuntimeError): w.stat_identity(root / 'link')
+            self.assertIn('ctime_ns', w.stat_identity(root / 'target'))
 
 
 class NativeReceiptAdmission(unittest.TestCase):
