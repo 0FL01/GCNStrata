@@ -102,3 +102,21 @@ metadata startup receipts, default-off neutrality, actual main-prefill dispatch,
 short/32K/64K cold and append trajectories, full logical state/restore/STOP,
 decode nonregression, long-context capacity, and matched live AgentOps TTCR plus
 frozen replay. Component speedup is not a model PP or production claim.
+
+## Protocol closure
+
+`hc_component_results.py` validates the complete protocol-3 stdout after a
+zero process exit and empty clean stderr. The caller supplies the exact shape,
+flags, repetitions and full-file/prefix FNV witnesses. The parser requires the
+ordered stream/graph/changed-X/restored-X checks, every adverse and MODE record
+when requested, no-write admission checks, both fullword checks around every
+ABBA sample, and a terminal record with exact counts. Missing, duplicate,
+nonfinite, extra or incorrectly typed records fail closed. Only the named
+untimed overflow oracle admits its exact expected nonfinite count.
+
+The result reports GPU-event and host-wall medians separately, with each arm's
+observed drift. It retains `runtime_qualified=false`. It does not use container
+launch wall time as component timing or carry over the prior descriptor ABI's
+performance. `python3 bench/qwen4_frontier/test_hc_component_results.py` checks
+the framing and rejection boundaries using explicitly synthetic protocol
+records; those CPU mocks are not device evidence.

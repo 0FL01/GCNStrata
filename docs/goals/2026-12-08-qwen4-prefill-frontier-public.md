@@ -456,3 +456,80 @@ under both installed locks confirms the selected R1 identity, healthy/idle
 state and the recovery log's authenticated smoke plus unauthenticated rejection.
 No new service lifecycle action is needed. The original failure receipt remains
 unchanged. The timeout mechanism is under investigation; R2 promotion is held.
+
+## R18: native long-context and sustained decode qualification
+
+The [long native receipt](../../bench/qwen4_frontier/receipts/round18-native-long.json)
+closes four fresh ABBA processes and sixteen requests on the independently
+rebuilt public R2 executable. Both candidate observations beat both R1
+observations in all four cases. Rates below divide the combined token count by
+combined phase time; they are not medians or sums of overlapping GPU intervals.
+
+- Cold 131072: **2637.14 -> 2781.29 PP (+5.47%)**. Each request actually
+  generates 512 tokens. Decode is 54.5586 -> 54.5575 t/s (-0.0021%).
+- Cold 349000: **2296.04 -> 2395.25 PP (+4.32%)**. Each request actually
+  generates 512 tokens. Decode is 50.2653 -> 50.2937 t/s (+0.0565%).
+- Actual AgentOps first turn, 974 input tokens: 809.17 -> 837.27 PP (+3.47%).
+- Actual AgentOps append, 2432 total/1462 fresh/970 reused tokens:
+  913.52 -> 947.14 PP (+3.68%). The two short requests generate 32 tokens each;
+  they do not provide an additional sustained-decode claim.
+
+All output IDs, generated counts, reuse and draft acceptance/offered counts
+match. All eight long requests finish naturally at the 512-token limit without
+EOS suppression or padding. All 10240 experts remain resident, no expert blobs
+stream, and INT8 KV capacity remains 350000. The longest tested cold input is
+349000. The unchanged lease exits zero and recovers the selected healthy R1
+with authenticated smoke. The original summary remains untouched; the separate
+review accepts its native long and sustained-decode scope. Live task/replay and
+HTTP/vision deployment gates remain separate. The R12 first-use cold256
+regression remains recorded.
+
+The interrupted API attempt now has a bounded postmortem. Its thirteen saved
+responses match the R1 reference message and usage exactly. Response fourteen
+was not persisted. A CPU reproduction of the actual frozen harness shows that
+a metrics GET timeout after POST can lose that response and produce the same
+incomplete-accounting pattern. This is a possible mechanism, not proof that
+the real fourteenth POST completed: the original exception has no phase stack.
+The later supervisor SSH failure is independent of the harness failure.
+Neither failure is erased or counted as a completed task suite. A fresh attempt
+keeps the same task manifest, budgets, timeout settings and candidate ELF.
+
+## Next falsifiers: actual production HC, Q5 tiles and persistent Q6 down
+
+The production-linked HC helper and native executable at public source
+`6a9d326bc2dbf5e52d28d6a436cabd4428495e70` compile on the installed gfx906
+toolchain. Native ELF is
+`f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d`;
+component ELF is
+`d4e59f2848cd52f54684803b41d05d5d3435eef24e7fb69e61334def811fe730`.
+Their five production HC symbols share the same extracted code object. HPA
+uses 38 VGPR, 24 SGPR, 3072 LDS bytes and zero private bytes in this build.
+The test-only MODE object is separate. This is a static compilation/binding
+result; device parity, actual occupancy and runtime PP are not established.
+
+Three bench-only targets preserve native quantization and arithmetic:
+
+- [Q5 DOWN tiles](../../bench/qwen4_frontier/Q5_DOWN_TILES.md) isolate the
+  J64 I128/512-thread control against I64/256 and I64/512. Original J-selection
+  pricing remains fixed. Less LDS can help; doubled output-row CTAs and repeated
+  activation work can offset it. CPU compilation and 46 positive/negative mock
+  processes pass. No HIP or speed result is claimed.
+- [Compressed Q6 planes](../../bench/qwen4_frontier/NATIVE_Q6_PLANAR.md)
+  change only native-code addresses/alignment at a once-per-load cost, retaining
+  the canonical weights and all original numeric folds. Auxiliary storage is
+  218 MiB per layer. Actual sampled weight/scalar and literal loader/LDS CPU
+  oracles pass; GPU behavior remains unmeasured.
+- [Signed-byte Q6 planes](../../bench/qwen4_frontier/NATIVE_Q6_BYTES.md)
+  remove repeated bit unpacking while retaining scales, d and original integer
+  dot/FP32 fold. This is lossless representation conversion, not requantization.
+  Auxiliary storage is 282 MiB per layer. Its separately compiled stock object
+  never sees the candidate shadow headers. Full-chain time, down-consumer time
+  and once-per-load conversion/upload are explicit separate measurements. The
+  original weights stay resident; a full-runtime peak-memory check is still due.
+
+The [MTP scheduling model](../../bench/qwen4_frontier/MTP_SCHEDULING_RECON.md)
+reproduces all retained R12 chunk boundaries exactly, but counterfactual gains
+are not PP results. A one-slot same-owner asynchronous prototype must first show
+that hiding the host wait outweighs snapshot cost and GPU contention, while
+completed MTP state, STOP, checkpoint and append semantics remain exact. One
+slot already matches two in the calibrated model; no unbounded queue is needed.

@@ -755,3 +755,22 @@ notes describe the measured campaign, not the live service.
   measured critical-path DAG, alongside production-linked HC candidates.
 - Evidence: [journal](2026-12-08-qwen4-prefill-frontier-public.md),
   [Q4 full chain](../../bench/qwen4_frontier/receipts/round16b-q4k-components.json).
+
+## 2026-12-09 — Qwen4 R18 native long/decode gate and next components
+
+- Four fresh ABBA processes / sixteen clean native requests pass identical
+  output, reuse and draft counters. Cold128K weighted PP is 2637.14 -> 2781.29
+  (+5.47%); cold349000 is 2296.04 -> 2395.25 (+4.32%). Every long request
+  actually generates512 tokens. TG changes are -0.0021% / +0.0565%.
+- Actual AgentOps first/append requests gain3.47% / 3.68% native PP. This is
+  not live TTCR. Full residency, INT8/350000 capacity and R1 recovery pass.
+  Candidate remains public source `b0af266`, ELF `64aa6ddd…`; production
+  qualification remains open pending completed live/replay and HTTP gates.
+- New HC native/helper compilation binds the same production code object;
+  HPA static38VGPR/24SGPR/3072LDS/private0 is not device occupancy evidence.
+- CPU-qualified bench-only Q5 J64 tile and persistent compressed/signed-byte
+  Q6 DOWN experiments now have independent controls. No runtime performance
+  is claimed. The calibrated MTP DAG motivates a bounded same-owner input
+  snapshot with complete state/drain obligations, not a flag-only async change.
+- Evidence: [journal](2026-12-08-qwen4-prefill-frontier-public.md),
+  [native long receipt](../../bench/qwen4_frontier/receipts/round18-native-long.json).
