@@ -1,0 +1,69 @@
+"""Explicit selected DFlash8 -> DFlash8 Q8-kernel qualification contract.
+
+This is separate from the retained MTP4 -> DFlash8 policy. The frozen f7
+HTTP package remains the canonical target-work reference; a qualified
+DFlash8 window supplies the live/performance reference without relabelling it.
+"""
+import copy
+import importlib.util
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location('kernel_artifact_policy', Path(__file__).with_name('agentops_spec_policy.py'))
+S = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(S)
+need = S.need
+
+PROFILE = 'qwen4-dflash2-q8-kernel-v1'
+NATIVE_SCHEMA = 'qwen4.decode.kernel-qualification.v1'
+REFERENCE_KIND = 'selected-dflash-kernel-reference-v1'
+PRODUCTION_KIND = 'qwen4-dflash2-kernel-production-v1'
+DELTA = {'STRATA_Q4_Q8_POLICY': '1'}
+DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
+                        'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T'))
+
+
+def transition(value):
+    need(value == {'kind': PROFILE, 'environment_delta': DELTA},
+         'Explicit supported DFlash8 Q8 kernel transition required')
+    return dict(DELTA)
+
+
+def config_transition(base, candidate, policy, declared):
+    delta = transition(declared)
+    artifact = S.artifact_closure(policy)[0]
+    need(base.get('exe') == '/qualified-strata' and base.get('log') == '/dev/stderr',
+         'Selected executable/log differs')
+    args, env = base['args'], base['env']
+    need(S.option(args, '--spec') == '8' and S.option(args, '--pipeline-windows') == '0' and
+         S.option(args, '--prompt-cache') == '0' and not {'--mtp', '--mtp-window'} & set(args),
+         'Kernel transition requires selected DFlash8 PW0 cache0 without MTP')
+    required = {'STRATA_DFLASH2': artifact['path'], 'STRATA_DFLASH2_TARGET': S.option(args, '--native'),
+                'STRATA_DFLASH2_QWEN_HEAD': 'q8', 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
+                'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
+    need({key: value for key, value in env.items() if key.startswith('STRATA_DFLASH2')} == required and
+         not set(S.MTP_ENV) & set(env), 'Selected adaptive DFlash2 controls differ')
+    need(not set(delta) & set(env), 'Selected profile already contains the candidate Q8 override')
+    expected = copy.deepcopy(base)
+    expected['env'].update(delta)
+    need(candidate == expected, 'Candidate differs beyond the explicit Q8 kernel override')
+    return delta
+
+
+def runtime_transition(before, after):
+    need(before['runtime_policy'].get('spec') == 8 and after['runtime_policy'] == before['runtime_policy'],
+         'Kernel transition must preserve observed DFlash8 runtime policy')
+    need(after['argv_sha256'] == before['argv_sha256'] == after['base_argv_sha256'] and
+         after['base_environment_sha256'] == before['environment_sha256'],
+         'Resolved argv/environment differ beyond the admitted Q8 control')
+
+
+def state_reference_environment(env):
+    """Only the state oracle executes no-drafter actual T1 at capacity two."""
+    return {key: value for key, value in env.items() if key not in DFLASH_ENV and key not in S.MTP_ENV}
+
+
+def native_transition(plan, profiles, configs):
+    need(plan.get('schema') == NATIVE_SCHEMA, 'Explicit kernel qualification schema required')
+    need(all(profiles[key]['drafter'] == 'dflash2' and profiles[key]['spec'] == 8
+             for key in ('reference', 'candidate')), 'Kernel profiles must both be DFlash8')
+    return config_transition(configs['reference'], configs['candidate'], plan['policy'], plan['kernel_transition'])

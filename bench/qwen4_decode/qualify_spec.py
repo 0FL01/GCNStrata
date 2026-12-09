@@ -16,6 +16,7 @@ import candidate_driver as c
 
 p, q, HERE = c.p, c.q, Path(__file__).resolve().parent
 policy = c.module('qualification_spec_policy', HERE.parent / 'qwen4_frontier' / 'agentops_spec_policy.py')
+kernel_policy = c.module('qualification_kernel_policy', HERE.parent / 'qwen4_frontier' / 'agentops_kernel_policy.py')
 MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE', 'STRATA_QWEN4_MTP_PREFILL8',
            'STRATA_MTP_STAGE0', 'STRATA_QWEN4_MTP_HIDDEN_BATCH'}
 STATE_ENV = {k: v for k, v in q.STATE_ENV.items() if k != 'STRATA_SNAPSHOT_VERIFY'}
@@ -116,7 +117,9 @@ def run(a):
     q.need('STRATA_SPEC_DEPTH' not in os.environ, 'Remove ambient depth observer')
     plan_path = p.pinned(a.plan, a.plan_sha256, 'Qualification plan')
     plan = json.loads(Path(plan_path).read_text())
-    q.need(plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
+    kernel = plan.get('schema') == kernel_policy.NATIVE_SCHEMA
+    q.need(kernel or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
+    q.need(kernel or 'kernel_transition' not in plan, 'Kernel transition requires its separate qualification schema')
     q.need(plan['image'] == q.IMAGE, 'Qualified runtime image differs')
     name = os.environ.get('QWEN4_LAB_NAME', '')
     if not a.check_only:
@@ -134,14 +137,20 @@ def run(a):
     q.need(base_index != other_index and base['task_id'] != other['task_id'] and base['effective_cap'] == 64,
            'Two independent actual tasks and a 64-token base required')
     profiles = {key: checked_profile(plan[key]) for key in ('reference', 'candidate')}
-    q.need(profiles['reference']['drafter'] == 'mtp' and profiles['candidate']['drafter'] == 'dflash2', 'Expected MTP to DFlash2 transition')
-    policy.config_transition(*[json.loads(Path(profiles[key]['config']).read_text()) for key in ('reference', 'candidate')], plan['policy'])
-    p.pinned(plan['policy']['drafter']['path'], plan['policy']['drafter']['sha256'], 'DFlash2 pack')
+    configs = {key: json.loads(Path(profiles[key]['config']).read_text()) for key in ('reference', 'candidate')}
+    if kernel:
+        kernel_policy.native_transition(plan, profiles, configs)
+        for artifact in policy.artifact_closure(plan['policy']):
+            p.pinned(artifact['path'], artifact['sha256'], 'DFlash2 dependency')
+    else:
+        q.need(profiles['reference']['drafter'] == 'mtp' and profiles['candidate']['drafter'] == 'dflash2', 'Expected MTP to DFlash2 transition')
+        policy.config_transition(configs['reference'], configs['candidate'], plan['policy'])
+        p.pinned(plan['policy']['drafter']['path'], plan['policy']['drafter']['sha256'], 'DFlash2 pack')
     mounts = [str(Path(x).resolve(strict=True)) for x in plan['mounts']]
     q.need(all(Path(x).is_dir() for x in mounts), 'Explicit model mounts required')
     if a.check_only:
         print(json.dumps({'status': 'CPU_ADMISSION_PASS', 'plan_sha256': a.plan_sha256,
-                          'policy': policy.PROFILE, 'gpu_execution': False}, sort_keys=True))
+                          'policy': kernel_policy.PROFILE if kernel else policy.PROFILE, 'gpu_execution': False}, sort_keys=True))
         return
     inherited_locks(plan['locks'])
     out = Path(a.out).absolute()
@@ -169,6 +178,8 @@ def run(a):
                     # drafter the generator nevertheless executes actual T1.
                     for key in MTP_ENV:
                         env.pop(key, None)
+                    if kernel:
+                        env = kernel_policy.state_reference_environment(env)
                 elif arm == 'forced-reject':
                     payload = out / 'forced-reject.bin'
                     payload.write_bytes(rejection_payload(base['ids'], reference['actual/base']['tokens']))
