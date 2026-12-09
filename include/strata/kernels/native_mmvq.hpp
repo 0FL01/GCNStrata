@@ -158,6 +158,14 @@ bool native_mmvq_supported(int ggml_type) noexcept;
 std::size_t native_mmvq_weight_bytes(int ggml_type, int n_in, int n_out);
 void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                  int n_in, int n_out, int ncols, void* stream);
+/// Qwen4 gfx906 row shards of native Q8_0. `weights` begins at the shard's
+/// first complete GGUF row; y[t * ldy + row] stores its rows, with ldy >= rows.
+/// The original wave64 Q8_0 row dot, lane mapping, scale order and XOR reduction
+/// are unchanged. K512/2048/4096, T1..8; no allocation or synchronization.
+/// Returns false without launching if the existing Qwen4 wave path is disabled
+/// or the geometry is unsupported. Never changes the global dispatch policy.
+bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
+                          int n_in, int rows, int ldy, int ncols, void* stream);
 /// gfx906 head split: rows [0, n_out) of a Q6_K (type 14) head, `weights` at the first row, outputs y[t * ldy + r]
 /// (ldy >= n_out) - bitwise the same rows of native_mmvq. False (nothing launched) outside its wave X path
 /// (non-gfx906, ncols > 4, STRATA_Q6_PACKED / STRATA_MMVQ_WAVE=0 / STRATA_GFX906_Q6_HEAD_X=0).

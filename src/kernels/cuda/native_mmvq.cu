@@ -3700,6 +3700,34 @@ bool native_inkling_q4_0_segments_cols(const MmvqSegments& s, int n_in, int ncol
     return true;
 }
 
+bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
+                          int n_in, int rows, int ldy, int ncols, void* stream) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_HIP_GFX906)
+    if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 2048 && n_in != 4096) ||
+        rows <= 0 || ldy < rows || ncols < 1 || ncols > 8) return false;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) return false;
+    static thread_local int previous = -1;
+    static thread_local bool eligible = false;
+    if (device != previous) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, device) != cudaSuccess) return false;
+        eligible = p.warpSize == 64 && gfx_arch_is(p.gcnArchName, "gfx906");
+        previous = device;
+    }
+    if (!eligible) return false;
+    validate_pointer(weights); validate_pointer(x_q8_1); validate_pointer(y); validate_stream(stream);
+    // The Qwen3.8-only Q8 output R2 exception is K6144 -> N2560; none of
+    // these K values can select it. The original Qwen4 call is R1 here.
+    wave_launch<SmallTraits<Q80Block, 8>>(weights, x_q8_1, y, n_in, rows, ncols, stream, ldy);
+    launch_check();
+    return true;
+#else
+    (void)weights; (void)x_q8_1; (void)y; (void)n_in; (void)rows; (void)ldy; (void)ncols; (void)stream;
+    return false;
+#endif
+}
+
 bool native_gdn_segments(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                          int n_in, int n_out, int ncols, void* stream) {
     static const bool on = [] {
