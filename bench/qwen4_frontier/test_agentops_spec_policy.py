@@ -19,10 +19,12 @@ class PolicyTest(unittest.TestCase):
                 'args': ['--spec', '4', '--pipeline-windows', '0', '--prompt-cache', '0',
                          '--mtp', '/model/mtp', '--mtp-window', '32768', '--native', '/model/trunk.gguf'],
                 'env': dict(s.MTP_ENV, STRATA_HC_SPLIT='4')}
-        policy = {'kind': s.PROFILE, 'drafter': {'path': '/draft/model.gguf', 'sha256': 'a' * 64}}
+        policy = {'kind': s.PROFILE, 'drafter': {'path': '/draft/model-Q4_0.gguf', 'sha256': 'a' * 64},
+                  'companions': {key: {'path': '/draft/model-' + key + '.gguf', 'sha256': 'b' * 64}
+                                 for key in ('Q8_0', 'BF16')}}
         candidate = copy.deepcopy(base)
         candidate['args'] = ['--spec', '8', '--pipeline-windows', '0', '--prompt-cache', '0', '--native', '/model/trunk.gguf']
-        candidate['env'] = {'STRATA_HC_SPLIT': '4', 'STRATA_DFLASH2': '/draft/model.gguf',
+        candidate['env'] = {'STRATA_HC_SPLIT': '4', 'STRATA_DFLASH2': '/draft/model-Q4_0.gguf',
                             'STRATA_DFLASH2_TARGET': '/model/trunk.gguf', 'STRATA_DFLASH2_QWEN_HEAD': 'q8',
                             'STRATA_DFLASH2_QWEN_PROFILE': 'mixed', 'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
         return base, candidate, policy
@@ -111,8 +113,20 @@ class PolicyTest(unittest.TestCase):
         manifest = Fixtures.manifest(root)
         manifest['recipe']['candidate'] = {'speculative_policy': policy}
         compose = c.compose_text(Fixtures.compose(), root, manifest['recipe'], manifest['packet_id'])
-        self.assertIn(c.bind_text('/draft/model.gguf', '/draft/model.gguf'), compose)
-        self.assertEqual(compose.count('create_host_path: false'), 5)
+        for artifact in s.artifact_closure(policy):
+            self.assertIn(c.bind_text(artifact['path'], artifact['path']), compose)
+        self.assertEqual(compose.count('create_host_path: false'), 7)
+
+    def test_mixed_dependency_closure_rejects_missing_or_wrong_siblings(self):
+        base, candidate, policy = self.configs()
+        self.assertEqual(len(s.artifact_closure(policy)), 3)
+        for mutation in (lambda p: p.pop('companions'),
+                         lambda p: p['companions'].pop('BF16'),
+                         lambda p: p['companions']['Q8_0'].update(path='/draft/wrong-Q8_0.gguf'),
+                         lambda p: p['drafter'].update(path='/draft/model.gguf'),
+                         lambda p: p['companions']['BF16'].update(sha256='not-a-hash')):
+            bad = copy.deepcopy(policy);mutation(bad)
+            with self.assertRaises(RuntimeError):s.config_transition(base, candidate, bad)
 
 
 if __name__ == '__main__':

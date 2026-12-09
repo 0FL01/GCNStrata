@@ -24,7 +24,33 @@ Prepared jobs and their immutable CPU receipt are in:
 Receipt SHA256: `fb87badabf047add40054bcfb48d2e18dc6097287531045a6f5e60d6a210d3c9`.
 No jobs were inserted into the active queue during preparation.
 
-## Why one new pair is warranted
+## Actual bounded pair
+
+The prepared pair subsequently ran under the root-owned research lease. Both
+arms emitted 1,024 tokens, and both 512-token sequences matched each other and
+the qualified full199 reference exactly (corpus indices 2 and 18).
+
+PW0 measured 14,633.4 ms / 69.9769 t/s; PW2 measured 14,430.9 ms / 70.9588 t/s:
+1.40% pooled decode improvement. The first request slowed 0.75%; the second
+improved 3.84%. Prefill increased 389.2 ms (7.60%), and total native wall time
+increased 185.0 ms (0.94%). This pair does not establish a useful end-to-end gain.
+
+PW2 ran 414 windows: 275 provisional attempts, 94 promotions, 181 rollbacks and 137
+below the gate. Promotions are 22.71% of all windows or 34.18% of attempts. The
+logs report 49 forced-chain disagreements and 71 late chains. The 320 fresh
+windows averaged about 38.92 ms; 94 promoted windows about 14.89 ms. Emitted yield
+fell from 2.599 to 2.473 tokens/window. The new acceptance regime therefore turns
+the earlier substantial decode regression into a marginal result, while the
+longer drafter chain and lower effective yield absorb most of the overlap.
+
+Evidence: `selected-final-r1/mtp1207-pw{0,2}-199-screen512/` and the CPU receipts
+`pw2-pair-199-{actual,prefix-parity}.private.json` under the general-agent private
+directory. Prefix receipt SHA256:
+`74d650e7389b70760d2036774ee8a71cd902d6b3673db41d3c97356cfabfd7ed`.
+No promotion or further retry is justified without a new mechanism addressing
+the additional work, late chains or placement.
+
+## Why one new pair was warranted
 
 The old two-request cap128 screen measured PW0 59.1047 t/s and PW2 53.0757 t/s.
 PW2 promoted only 2 of 112 actual windows. The steady second request reported
