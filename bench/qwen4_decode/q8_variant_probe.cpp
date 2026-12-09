@@ -126,7 +126,12 @@ int main(int argc,char** argv){
                         baseline.run();candidate.run();ck(cudaStreamSynchronize(stream.s),"warm graphs");
                         std::vector<double> a,b;
                         for(int repeat=0;repeat<2;++repeat){a.push_back(baseline.time(stream));b.push_back(candidate.time(stream));b.push_back(candidate.time(stream));a.push_back(baseline.time(stream));}
-                        const auto after=actual.get();for(int t=0;t<T;++t)if(std::memcmp(expected.data()+size_t(t)*m*4,after.data()+size_t(t)*ldy*4,size_t(m)*4))fail("graph replay changed arithmetic");
+                        const auto after=actual.get();
+                        for(int t=0;t<T;++t){
+                            if(std::memcmp(expected.data()+size_t(t)*m*4,after.data()+size_t(t)*ldy*4,size_t(m)*4))fail("graph replay changed arithmetic");
+                            if(std::memcmp(observed.data()+(size_t(t)*ldy+m)*4,after.data()+(size_t(t)*ldy+m)*4,37*4))fail("graph replay changed padding");
+                        }
+                        if(std::memcmp(observed.data()+size_t(T)*ldy*4,after.data()+size_t(T)*ldy*4,size_t(8-T)*ldy*4))fail("graph replay changed inactive tail");
                         std::printf("{\"kind\":\"timing\",\"name\":\"%s\",\"K\":%d,\"M\":%d,\"T\":%d,\"R\":%d,\"LDS\":%d,\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"ratio\":%.6f,\"ABBA_repeats\":2}\n",name.c_str(),k,m,T,R,int(lds),median(a),median(b),median(a)/median(b));
                     }
                 }
