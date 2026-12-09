@@ -127,5 +127,12 @@ class StudyTest(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
 
+    def test_cleanup_lowercase_docker_error(self):
+        reply = subprocess.CompletedProcess([], 1, '[]\n', 'error: no such object: qwen4-prefill-frontier-test')
+        with mock.patch.object(study.subprocess, 'run', return_value=reply) as run:
+            self.assertEqual(study.stop_owned('qwen4-prefill-frontier-test', 'mine')['status'], 'ABSENT')
+            self.assertEqual(run.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -55,7 +55,9 @@ def safe_path(value):
 def stop_owned(name, owner):
     probe = subprocess.run(['docker', 'inspect', name], capture_output=True, text=True, timeout=15)
     if probe.returncode:
-        need('No such object' in probe.stderr or 'No such container' in probe.stderr, 'Cannot inspect study cleanup state')
+        error = probe.stderr.lower()
+        need('no such object' in error or 'no such container' in error,
+             'Cannot inspect study cleanup state: ' + probe.stderr[-1000:])
         return {'status': 'ABSENT'}
     info = json.loads(probe.stdout)[0]
     labels = info['Config'].get('Labels') or {}
@@ -65,7 +67,7 @@ def stop_owned(name, owner):
     if info.get('State', {}).get('Running'):
         subprocess.run(['docker', 'stop', '--time', '5', info['Id']], check=True, timeout=15)
     removed = subprocess.run(['docker', 'rm', info['Id']], capture_output=True, text=True, timeout=15)
-    need(removed.returncode == 0 or 'No such container' in removed.stderr or 'No such object' in removed.stderr,
+    need(removed.returncode == 0 or 'no such container' in removed.stderr.lower() or 'no such object' in removed.stderr.lower(),
          'Owned study container removal failed')
     return {'status': 'REMOVED', 'container_id': info['Id']}
 
@@ -152,8 +154,12 @@ def capture(a):
             record['arms'].append(item)
             dump(receipt, record)
             begin = time.monotonic()
+            native_log = out / (arm + '.log')
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout)
+                # Persist native diagnostics before cleanup, including timeouts/signals.
+                with native_log.open('wb') as log:
+                    proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=a.timeout)
+                item.update(returncode=proc.returncode, elapsed_seconds=time.monotonic() - begin)
             finally:
                 # SIGTERM/INT cleanup is bounded; outer lease cleanup recognizes this exact name.
                 for sig in previous_handlers:
@@ -163,9 +169,7 @@ def capture(a):
                 finally:
                     for sig in previous_handlers:
                         signal.signal(sig, interrupted)
-            (out / (arm + '.log')).write_text(proc.stdout + '\n' + proc.stderr)
-            item.update(returncode=proc.returncode, elapsed_seconds=time.monotonic() - begin)
-            need(proc.returncode == 0 and '\nPASS STUDY ' in proc.stdout, 'Native study failed: ' + arm)
+            need(proc.returncode == 0 and '\nPASS STUDY ' in native_log.read_text(), 'Native study failed: ' + arm)
             need(60 < output.stat().st_size <= 16 * 1024 * 1024, 'Study output bound')
             item.update(status='PASS_NATIVE_CAPTURE', sha256=sha(output), bytes=output.stat().st_size)
             dump(receipt, record)
