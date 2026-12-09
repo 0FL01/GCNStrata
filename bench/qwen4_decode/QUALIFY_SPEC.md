@@ -46,8 +46,11 @@ diagnostic, explicitly bypasses drafter `ask`, and does not establish drafter
 arithmetic. Replay records are 52 bytes (`<3q7i`), one per noninitial window.
 The replay file is consumed once by a fresh process. This arm retains positive
 diagnostic prompt-cache capacity because the native state observer requires it.
-Its only request uses ckpt=0 and must report zero reused tokens; a fresh process
-establishes cold execution without suppressing all four owner fingerprints.
+Its only request uses ckpt=1, matching the reference's turn-boundary prefill
+split, and must report zero reused tokens. A fresh process establishes cold
+execution. Both arms must report identical prefill progress boundaries before
+committed-state comparison; equal prompt IDs alone do not pin FP32 prefill
+chunk geometry.
 
 STOP compares common output prefixes; state equality is claimed only at equal
 committed frontiers. Reset continuation must remain exact in every arm. Draft

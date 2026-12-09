@@ -19,6 +19,7 @@ policy = c.module('qualification_spec_policy', HERE.parent / 'qwen4_frontier' / 
 MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE', 'STRATA_QWEN4_MTP_PREFILL8',
            'STRATA_MTP_STAGE0', 'STRATA_QWEN4_MTP_HIDDEN_BATCH'}
 STATE_ENV = {k: v for k, v in q.STATE_ENV.items() if k != 'STRATA_SNAPSHOT_VERIFY'}
+BASE_CHECKPOINT = 1
 
 
 def remove_args(args, names):
@@ -34,8 +35,8 @@ def remove_args(args, names):
 
 def state_args(args, arm):
     # The native observer intentionally emits owner state only when prompt
-    # cache capacity is positive, including ckpt=0 requests. A fresh process
-    # and ckpt=0 make forced rejection cold without disabling the observer.
+    # cache capacity is positive. A fresh process makes forced rejection cold;
+    # its checkpoint request must still match the reference prefill geometry.
     q.need(arm in ('reference', 'candidate', 'forced-reject'), 'Unknown state arm')
     args = q.set_args(args, q.CACHE_ARGS)
     if arm == 'reference':
@@ -56,6 +57,9 @@ def compare_target(a, b, cancelled=False):
                 'committed_state_equal': same_frontier and bool(a['states'])}
     for key in ('tokens', 'finish', 'prompt', 'reused', 'read_n'):
         q.need(a[key] == b[key], a['case'] + ': target/work mismatch in ' + key)
+    if a['states'] and b['states']:
+        q.need([int(x[0]) for x in a.get('progress', [])] == [int(x[0]) for x in b.get('progress', [])],
+               a['case'] + ': prefill boundaries differ before state comparison')
     q.need(q.committed(a) == q.committed(b), a['case'] + ': committed target state differs')
     return {'case': a['case'], 'output_ids_equal': True, 'committed_state_equal': bool(a['states']),
             'draft_counters_observed': {'reference': [a['accept'], a['offered']], 'candidate': [b['accept'], b['offered']]},
@@ -207,12 +211,12 @@ def run(a):
                 elif a.mode == 'capacity':
                     gen('capacity/349000', fixtures['349000']['ids'], cap=16, cold=True)
                 elif arm == 'forced-reject':
-                    forced = gen('actual/base', base['ids'], cap=64, cold=True)
+                    forced = gen('actual/base', base['ids'], cap=64, ckpt=BASE_CHECKPOINT, cold=True)
                     q.need(forced['accept'] == 0 and forced['offered'] == 7 * (forced['generated'] - 1), 'Forced all-reject B8 coverage missing')
                     checks['forced_rejection'] = {'rejected_B8_windows': forced['generated'] - 1,
                         'payload_sha256': q.sha(payload), 'drafter_ask_arithmetic_tested': False}
                 else:
-                    seed = gen('actual/base', base['ids'], ckpt=1, cold=True)
+                    seed = gen('actual/base', base['ids'], ckpt=BASE_CHECKPOINT, cold=True)
                     append_ids = base['ids'] + seed['tokens']
                     append = gen('hot/live-append', append_ids, ckpt=1)
                     q.need(append['reused'] == len(append_ids) - 1 and append['read_n'] == 1, 'Hot append did not reuse committed prefix')
