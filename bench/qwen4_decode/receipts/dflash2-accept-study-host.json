@@ -1,10 +1,10 @@
 {
   "status": "PASS_CPU_ONLY",
   "test": "python3 bench/qwen4_decode/test_dflash2_accept_study.py",
-  "tests": 9,
+  "tests": 12,
   "selector_scalar_oracle": "libm fmaf, 64 candidate scores x 256 sequential FMAs, exact uint32 equality",
   "format_gates": ["geometry", "fixed positions", "truncation", "trailing bytes", "top16 identity", "gold rank", "finite values"],
-  "native_gpu_compile": "PENDING",
+  "native_gpu_compile": "Code checkpoint4c8d9e10 COMPILE_LINK_PASS in pinned nc-lab SDK; native engine unchanged",
   "actual_tap_gpu_capture": "PENDING",
   "production_changed": false
 }

@@ -84,7 +84,13 @@ benchmark. The build receipt records the exact source, packet and ELF hashes.
 `dflash2_accept_study.py capture` is run only by the current GPU lease owner. It
 uses the pinned image, fixed precision environments, read-only model/fixture
 binds, one owned output directory and bounded owned-container cleanup. The
-separate `analyze` subcommand is CPU-only and runs with two BLAS/OpenMP threads.
+driver requires the pinned installed qualification plan, inherited descriptors8/9
+bound to its lock inodes with exclusive flock, and the current `QWEN4_LAB_NAME`.
+Every arm uses that exact outer-lease container name and owned labels. Signal,
+timeout and other exception paths all perform exact-owner cleanup in `finally`.
+The target identity recorded here is path/stat; its full-file hash witness is
+the separately retained campaign-owner qualification record.
+The separate `analyze` subcommand is CPU-only and runs with two BLAS/OpenMP threads.
 Both stages retain failure receipts. Raw IDs, taps, hidden vectors and per-anchor
 cases remain private. Capture is under20MiB for all four64-anchor arms; it does
 not copy the206MiB tap fixture over SSH.

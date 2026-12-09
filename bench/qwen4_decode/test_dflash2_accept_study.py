@@ -4,8 +4,11 @@ import ctypes
 import importlib.util
 from pathlib import Path
 import struct
+import json
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('study', HERE / 'dflash2_accept_study.py')
@@ -102,6 +105,26 @@ class StudyTest(unittest.TestCase):
         teacher = np.array([1, 2, 99, 4, 5, 6, 7])
         self.assertEqual(study.prefix(native, truth), 2)
         self.assertEqual(study.prefix(teacher, truth), 2)
+
+    def test_installed_lock_descriptors_required(self):
+        with self.assertRaises(RuntimeError):
+            study.inherited_locks([{'fd': 3, 'path': '/tmp/a'}, {'fd': 4, 'path': '/tmp/b'}])
+
+    def test_cleanup_foreign_container_refused(self):
+        info = {'Name': '/qwen4-prefill-frontier-test', 'Id': 'a' * 64,
+                'Config': {'Labels': {'qwen4.prefill.frontier': 'owned',
+                    'qwen4.dflash2.study.owner': 'other', 'qwen4.qualification.owner': 'other'}}}
+        reply = subprocess.CompletedProcess([], 0, json.dumps([info]), '')
+        with mock.patch.object(study.subprocess, 'run', return_value=reply) as run:
+            with self.assertRaises(RuntimeError):
+                study.stop_owned('qwen4-prefill-frontier-test', 'mine')
+            self.assertEqual(run.call_count, 1)
+
+    def test_cleanup_absent_container(self):
+        reply = subprocess.CompletedProcess([], 1, '', 'Error: No such object: qwen4-prefill-frontier-test')
+        with mock.patch.object(study.subprocess, 'run', return_value=reply) as run:
+            self.assertEqual(study.stop_owned('qwen4-prefill-frontier-test', 'mine')['status'], 'ABSENT')
+            self.assertEqual(run.call_count, 1)
 
 
 if __name__ == '__main__':
