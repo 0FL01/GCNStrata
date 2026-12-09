@@ -1,6 +1,56 @@
 // Included in the benchmark build only. Ordinary head/selector kernels are unchanged.
 static_assert(kInspectRank == kRank && kInspectTop == 64);
 
+struct FrozenPrefix {
+    int count = 0;
+    int32_t tokens[2]{};
+};
+
+__global__ void refinement_embed(Matrix emb, int anchor, int mask, FrozenPrefix prefix, float* out) {
+    const int c = blockIdx.x * 256 + threadIdx.x, row = blockIdx.y;
+    const int token = row == 0 ? anchor : row <= prefix.count ? prefix.tokens[row - 1] : mask;
+    if (c < kWidth) out[row * kWidth + c] = row_value(emb, emb.data + size_t(token) * emb.stride, c);
+}
+
+__global__ void refinement_edges(const DeviceResult* raw, const float* projected, Matrix pred, Matrix succ,
+                                 FrozenPrefix prefix, float* edges) {
+    __shared__ float ps[kTop][kRank + 1], ss[kTop][kRank + 1];
+    const int s = blockIdx.x + prefix.count, tid = threadIdx.x;
+    const bool first = s == prefix.count;
+    const int pred_rows = first ? 1 : kTop;
+    for (int i = tid; i < kTop * kRank; i += 256) {
+        const int j = i / kRank, c = i % kRank;
+        if (j < pred_rows) {
+            const int previous = first ? prefix.tokens[prefix.count - 1] : raw->ids[(s - 1) * kTop + j];
+            ps[j][c] = code_at(pred, previous, c) * projected[s * kRank + c];
+        }
+        ss[j][c] = code_at(succ, raw->ids[s * kTop + j], c);
+    }
+    __syncthreads();
+    const int a = tid / kTop, b = tid % kTop;
+    if (a < pred_rows) {
+        float dot = 0.f;
+        for (int c = 0; c < kRank; ++c) dot = fmaf(ps[a][c], ss[b][c], dot);
+        edges[s * kTop * kTop + tid] = raw->unary[s * kTop + b] + dot;
+    }
+}
+
+__global__ void refinement_walk(DeviceResult* out, const float* edges, int steps, FrozenPrefix prefix) {
+    for (int s = 0; s < prefix.count; ++s) {
+        out->tokens[s] = prefix.tokens[s];
+        out->prob[s] = 1.f;
+    }
+    int previous = 0;
+    for (int s = prefix.count; s < steps; ++s) {
+        const float* row = edges + (s * kTop + previous) * kTop;
+        int best = 0;
+        for (int b = 1; b < kTop; ++b) if (row[b] > row[best]) best = b;
+        out->tokens[s] = out->ids[s * kTop + best];
+        out->prob[s] = 1.f;
+        previous = best;
+    }
+}
+
 struct DeviceInspection {
     int32_t truth[kBlock];
     int32_t gold_rank[kSteps], nonfinite[kSteps];

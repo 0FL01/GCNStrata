@@ -99,3 +99,69 @@ Host gate: `python3 bench/qwen4_decode/test_dflash2_accept_study.py` checks vali
 and malformed records, rank/shortlist identity, native FMA ordering and the
 teacher-forced prefix invariant. GPU compile, diagnostic parity, actual recall
 and timings remain required evidence; host checks do not stand in for them.
+
+## Measured acceptance study, 2026-12-09
+
+Source `af71da17bc803d7cde08367af630163ae4364be1`, standalone ELF
+`acf92f3d9034f696d151cf52cd8798c543041e2c039e0e2ca60908dd59339170` passed
+four-arm native capture and independent CPU analysis. All 1792 native proposals
+were reproduced by the independent selector. The compact aggregate receipt is
+`receipts/dflash2-actual-acceptance-study.json`; raw IDs and vectors remain private.
+
+On the 64 fixed row18 anchors, mixedQ4/Q8-head accepted a mean 2.015625 draft
+tokens, BF16/reference and nativeQ8/Q8-head 2.0625, and mixedQ4/reference-head
+2.078125. Complete ordinary ask wall means were 2.9698ms,20.3583ms,3.3291ms and
+10.6595ms respectively. These measurements exclude context encoding and describe
+overlapping windows on one trajectory, not full-corpus throughput.
+
+The first mixedQ4 rejection still had its gold token inside top16 in 47 of 63
+incomplete windows. Top32/64 improved candidate recall but left accepted-prefix
+histograms unchanged in all four precision arms. NativeQ8 preserved every BF16
+accepted prefix here, while the mixed drafter differed on seven anchors.
+Changing only head arithmetic left hidden/projection vectors bitwise unchanged
+and changed the accepted prefix on two anchors. These results do not justify a
+larger runtime shortlist or a slow reference head as the next latency experiment.
+
+The first launch of this study failed in container cleanup after one complete
+arm: Docker reported lower-case `error: no such object`, which the wrapper did
+not recognize. That failed receipt remains retained. Source af71 fixes case
+handling and persists native logs before cleanup; the fresh four-arm run passed.
+
+`ablate` is an additional fixed CPU control: replace the selector walk with raw
+head top1 at every position. It fits no score multiplier or position rule. It
+also counts per-anchor prefix changes under top32/64 to distinguish exact
+prefix preservation from a coincidentally equal histogram. This control needs
+no further model execution.
+
+The fixed head-top1 control passed on the retained captures. It reduced mixedQ4
+mean accepted prefix from2.015625 to1.984375 (two fewer accepted tokens across
+64 windows); BF16 lost six, nativeQ8 seven, and the reference-head mixed arm four.
+The selector costs only0.0738ms in the fast arms. Per-anchor checks also confirmed
+zero prefix changes at K32/64 in all arms, so the equal histograms did not hide
+cancelling wins and losses. See `receipts/dflash2-head-top1-control.json`.
+
+## Own-prefix two-pass mechanism experiment
+
+`capture --refinement` fixes three mixedQ4/Q8-head arms: ordinary B8, a second
+pass after freezing the first ordinary proposal, and a second pass after freezing
+the first two. All share the same precommitted 64 anchors and warmed timing plan.
+This is an untrained input intervention; the checkpoint does not establish that
+replacing mask inputs this way will improve its predictions.
+
+The benchmark-only `ask_refined` API accepts an anchor, position, B8 and a fixed
+prefix count. It generates its own first pass internally. The second pass uses
+those proposed IDs in their input embedding positions and retains them in its
+output. Remaining selector steps start from the last frozen ID even when that
+ID is absent from the second pass's shortlist. No true continuation ID or
+guessed context tap enters either pass, and neither pass appends to the cache.
+All embedding, head and selector work for both passes is included in timing.
+
+The native runner checks repeated outputs, frozen-prefix identity and a fresh
+ordinary ask after each intervention. The CPU analysis independently reconstructs
+the forced-prefix selector walk, requires each first pass to match the fresh
+baseline, and can require all baseline observations to match the prior study.
+It reports paired accepted-prefix changes and marginal latency. Its break-even
+round calculation assumes unchanged verifier/other work and is only a proxy;
+adaptive verifier width and the changed request trajectory need E2E measurement.
+If the mechanism gains enough accepted length to pay for its extra pass, an
+independent actual request is the next gate before any runtime promotion.

@@ -29,6 +29,8 @@ ARMS = (
     ('native_q8_q8head', 'Q8_0', '1', 'q8', 'native', 'Q8_0'),
     ('mixed_q4_reference_head', 'Q4_0', '1', 'reference', 'mixed', 'BF16'),
 )
+REFINEMENT_PREFIXES = {'mixed_q4_baseline': 0, 'mixed_q4_prefix1': 1, 'mixed_q4_prefix2': 2}
+REFINEMENT_ARMS = tuple((name, 'Q4_0', '1', 'q8', 'mixed', 'BF16') for name in REFINEMENT_PREFIXES)
 HEADER = struct.Struct('<8s9I2Q')
 
 
@@ -120,7 +122,8 @@ def capture(a):
               'image': a.image, 'arms': [], 'production_changed': False,
               'lease_name': name, 'lease_plan_sha256': a.lease_plan_sha256, 'inherited_locks': locks,
               'target_identity_scope': 'Existing target path and stat; full-file hash witness belongs to campaign owner',
-              'sampling': 'fixed evenly spaced anchors over first <=120 available B8 positions'}
+              'sampling': 'fixed evenly spaced anchors over first <=120 available B8 positions',
+              'experiment': 'own_prefix_refinement' if a.refinement else 'precision_selector_study'}
     receipt = out / 'capture.private.json'
     dump(receipt, record)
     previous_handlers = {}
@@ -129,7 +132,7 @@ def capture(a):
     for sig in (signal.SIGTERM, signal.SIGINT):
         previous_handlers[sig] = signal.signal(sig, interrupted)
     try:
-        for arm, precision, fast, head, profile, books in ARMS:
+        for arm, precision, fast, head, profile, books in (REFINEMENT_ARMS if a.refinement else ARMS):
             owner = uuid.uuid4().hex
             inherited_locks(plan['locks'])
             output = out / (arm + '.study.bin')
@@ -148,9 +151,13 @@ def capture(a):
             for key, value in env.items():
                 cmd += ['-e', key + '=' + value]
             cmd += ['--entrypoint', '/dflash-benchmark', a.image, artifacts[precision]['path'], str(target),
-                    'inspect', str(stem), str(output), str(a.anchors), str(a.reps)]
+                    'refine' if a.refinement else 'inspect', str(stem), str(output), str(a.anchors), str(a.reps)]
+            if a.refinement:
+                cmd += [str(REFINEMENT_PREFIXES[arm])]
             item = {'name': arm, 'precision': precision, 'books': books, 'env': env, 'command': cmd,
                     'output': str(output), 'owner': owner, 'status': 'RUNNING'}
+            if a.refinement:
+                item['own_frozen_prefix'] = REFINEMENT_PREFIXES[arm]
             record['arms'].append(item)
             dump(receipt, record)
             begin = time.monotonic()
@@ -201,10 +208,16 @@ def read_study(path):
     raw = Path(path).read_bytes()
     need(HEADER.size <= len(raw) <= 16 * 1024 * 1024, 'Study binary bound')
     magic, version, count, width, hidden, rank, top, reps, warmups, vocab, first, rows = HEADER.unpack_from(raw)
-    need((magic, version, width, hidden, rank, top, warmups, vocab) ==
-         (b'DF2STDY1', 1, 8, 2048, 256, 64, 2, 248320), 'Study protocol/geometry differs')
+    need(magic in (b'DF2STDY1', b'DF2RFIN1') and (version, width, hidden, rank, top, warmups, vocab) ==
+         (1, 8, 2048, 256, 64, 2, 248320), 'Study protocol/geometry differs')
     need(1 <= count <= 120 and 1 <= reps <= 20 and 0 <= first <= rows - width <= 1000000, 'Study dimensions')
     at, records = HEADER.size, []
+    frozen = 0
+    if magic == b'DF2RFIN1':
+        need(at + 4 <= len(raw), 'Truncated refinement header')
+        frozen = struct.unpack_from('<I', raw, at)[0]
+        at += 4
+        need(0 <= frozen <= 2, 'Refinement frozen prefix bound')
     steps = width - 1
     last = min(rows - width, first + 119)
 
@@ -222,13 +235,14 @@ def read_study(path):
         need(pos == expected, 'Study position differs from precommitted sampling')
         truth = array('<i4', (width,))
         tokens = array('<i4', (steps,))
+        first_tokens = array('<i4', (steps,)) if magic == b'DF2RFIN1' else tokens.copy()
         original_ids, original_unary = array('<i4', (steps, 16)), array('<f4', (steps, 16))
         gold_rank = array('<i4', (steps,))
         top_ids, unary = array('<i4', (steps, top)), array('<f4', (steps, top))
         hidden_values = array('<f4', (width, hidden))
         projected = array('<f4', (steps, rank))
         timing = array('<f8', (reps, 5))
-        for ids in (truth, tokens, original_ids, top_ids):
+        for ids in (truth, tokens, first_tokens, original_ids, top_ids):
             need(np.all((ids >= 0) & (ids < vocab)), 'Out of vocabulary ID')
         need(all(np.isfinite(x).all() for x in (unary, hidden_values, projected, timing)), 'Nonfinite observation')
         need(np.all(timing >= 0) and np.all((gold_rank >= 1) & (gold_rank <= vocab)), 'Invalid timing/rank')
@@ -240,11 +254,17 @@ def read_study(path):
             found = np.flatnonzero(top_ids[s] == truth[s + 1])
             need(bool(len(found)) == bool(gold_rank[s] <= top) and
                  (not len(found) or found[0] + 1 == gold_rank[s]), 'Gold rank/top64 differs')
-            need(tokens[s] in original_ids[s], 'Ordinary proposal absent from top16')
+            if s >= frozen:
+                need(tokens[s] in original_ids[s], 'Unfrozen proposal absent from top16')
+        need(np.array_equal(tokens[:frozen], first_tokens[:frozen]), 'Own frozen proposals changed')
+        if not frozen:
+            need(np.array_equal(tokens, first_tokens), 'Baseline first-pass identity differs')
         records.append(dict(position=pos, truth=truth, tokens=tokens, gold_rank=gold_rank, top_ids=top_ids,
-                            unary=unary, hidden=hidden_values, projected=projected, timing=timing))
+                            unary=unary, hidden=hidden_values, projected=projected, timing=timing,
+                            first_tokens=first_tokens))
     need(at == len(raw), 'Trailing study bytes')
-    return {'count': count, 'reps': reps, 'first': first, 'rows': rows, 'records': records}
+    return {'count': count, 'reps': reps, 'first': first, 'rows': rows, 'records': records,
+            'frozen': frozen, 'refinement': magic == b'DF2RFIN1'}
 
 
 def selector_scores(projected, predecessor, successors, unary):
@@ -279,7 +299,8 @@ def distribution(values):
 
 def analyze_arm(study, books_path):
     records = study['records']
-    all_ids = np.unique(np.concatenate([np.concatenate((r['truth'], r['top_ids'].reshape(-1))) for r in records]))
+    frozen = study.get('frozen', 0)
+    all_ids = np.unique(np.concatenate([np.concatenate((r['truth'], r['first_tokens'], r['top_ids'].reshape(-1))) for r in records]))
     source = GGUF(books_path)
     need(source.shape('selector_predecessor.weight') == (248320, 256) and
          source.shape('selector_successor.weight') == (248320, 256), 'Selector codebook geometry')
@@ -295,6 +316,8 @@ def analyze_arm(study, books_path):
                        'walk_correct': np.zeros(7, dtype=np.int64), 'prefixes': []} for k in (16, 32, 64)}
     first_failures = {'complete_7': 0, 'selector_with_gold_in_top16': 0,
                       'cutoff_rank17_32': 0, 'cutoff_rank33_64': 0, 'cutoff_rank65_plus': 0}
+    if frozen:
+        first_failures['frozen_first_pass_mismatch'] = 0
     rank_rows, native_correct, raw_top1, exposure, cases = [], np.zeros(7, dtype=np.int64), np.zeros(7, dtype=np.int64), 0, []
     for r in records:
         gold, ids = r['truth'][1:], r['top_ids']
@@ -304,6 +327,8 @@ def analyze_arm(study, books_path):
         native_prefix = prefix(r['tokens'], r['truth'])
         if native_prefix == 7:
             first_failures['complete_7'] += 1
+        elif native_prefix < frozen:
+            first_failures['frozen_first_pass_mismatch'] += 1
         else:
             rank = int(r['gold_rank'][native_prefix])
             key = ('selector_with_gold_in_top16' if rank <= 16 else 'cutoff_rank17_32' if rank <= 32
@@ -311,9 +336,9 @@ def analyze_arm(study, books_path):
             first_failures[key] += 1
         case = {'position': r['position'], 'native_prefix': native_prefix, 'gold_rank': r['gold_rank'].tolist(), 'counterfactual': {}}
         for k in (16, 32, 64):
-            teacher, walk = [], []
-            previous = int(r['truth'][0])
-            for s in range(7):
+            teacher, walk = r['first_tokens'][:frozen].tolist(), r['first_tokens'][:frozen].tolist()
+            previous = int(r['first_tokens'][frozen - 1]) if frozen else int(r['truth'][0])
+            for s in range(frozen, 7):
                 ts = scores(r, s, int(r['truth'][s]), k)
                 teacher.append(int(ids[s, int(np.argmax(ts))]))
                 ws = ts if previous == int(r['truth'][s]) else scores(r, s, previous, k)
@@ -333,7 +358,7 @@ def analyze_arm(study, books_path):
                                             'prefix': prefix(walk, r['truth'])}
         cases.append(case)
     ranks = np.stack(rank_rows)
-    summary = {'anchors': study['count'], 'proposal_positions': 7 * study['count'],
+    summary = {'anchors': study['count'], 'proposal_positions': 7 * study['count'], 'own_frozen_prefix': frozen,
                'native_correct_by_depth': native_correct.tolist(), 'raw_head_top1_correct_by_depth': raw_top1.tolist(),
                'recall_by_depth': {str(k): np.sum(ranks <= k, axis=0).tolist() for k in (1, 16, 32, 64)},
                'first_rejection_cause': first_failures, 'positions_affected_by_wrong_predecessor': exposure,
@@ -410,6 +435,84 @@ def analyze(a):
     print(json.dumps({'status': result['status'], 'receipt': str(out / 'analysis.private.json')}))
 
 
+def analyze_refinement(a):
+    load_numpy()
+    receipt = json.loads(Path(a.capture).read_text())
+    need(receipt['status'] == 'PASS_NATIVE_CAPTURE' and receipt.get('experiment') == 'own_prefix_refinement',
+         'Completed own-prefix capture required')
+    need([x['name'] for x in receipt['arms']] == list(REFINEMENT_PREFIXES), 'Fixed refinement inventory differs')
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=False)
+    result = {'status': 'RUNNING', 'capture_sha256': sha(a.capture), 'driver_sha256': sha(__file__), 'arms': {},
+              'scope': 'One actual trajectory, fixed overlapping anchors; no E2E throughput claim',
+              'conditioning': 'First ordinary ask proposes all tokens; second pass embeds and freezes its first 1/2 proposals',
+              'timing_scope': 'Warmed complete one/two-pass ask including host readback and embedding staging; excludes context and diagnostics',
+              'gold_access': 'Only benchmark scoring/inspection sees continuation IDs; ask_refined accepts anchor and prefix count only',
+              'untrained_mechanism': 'Additional real embeddings in the query block are an untrained intervention, not a supported checkpoint feature'}
+    begin, studies = time.monotonic(), {}
+    try:
+        for item in receipt['arms']:
+            need(sha(item['output']) == item['sha256'], 'Refinement capture changed')
+            books = receipt['artifacts'][item['books']]
+            need(sha(books['path']) == books['sha256'], 'Selector artifact changed')
+            study = read_study(item['output'])
+            need(study['refinement'] and study['frozen'] == item['own_frozen_prefix'] == REFINEMENT_PREFIXES[item['name']],
+                 'Refinement prefix/format differs')
+            studies[item['name']] = study
+            summary, cases = analyze_arm(study, books['path'])
+            summary['complete_ask_ms'] = summary.pop('ordinary_ask_ms')
+            result['arms'][item['name']] = summary
+            dump(out / (item['name'] + '.cases.private.json'), cases)
+        base = studies['mixed_q4_baseline']['records']
+        if a.baseline_capture:
+            previous = json.loads(Path(a.baseline_capture).read_text())
+            need(previous['status'] == 'PASS_NATIVE_CAPTURE', 'Previous baseline capture incomplete')
+            old = next(x for x in previous['arms'] if x['name'] == 'mixed_q4_q8head')
+            need(sha(old['output']) == old['sha256'], 'Previous baseline output changed')
+            old_records = read_study(old['output'])['records']
+            need(len(old_records) == len(base), 'Previous baseline anchor count differs')
+            for before, now in zip(old_records, base):
+                need(before['position'] == now['position'] and all(np.array_equal(before[key], now[key]) for key in
+                     ('truth', 'tokens', 'gold_rank', 'top_ids', 'unary', 'hidden', 'projected')),
+                     'Fresh baseline differs from the original ordinary ask')
+            result['previous_baseline'] = {'capture_sha256': sha(a.baseline_capture),
+                                           'every_observation_except_timing_bitwise_identical': True}
+        base_summary = result['arms']['mixed_q4_baseline']
+        base_mean = base_summary['selector_candidates']['16']['mean_accepted_prefix']
+        base_wall = base_summary['complete_ask_ms']['wall']['mean']
+        result['paired_effect'] = {}
+        for name in ('mixed_q4_prefix1', 'mixed_q4_prefix2'):
+            frozen = REFINEMENT_PREFIXES[name]
+            records = studies[name]['records']
+            need(len(records) == len(base), 'Refinement anchor count differs')
+            transitions = np.zeros((8, 8), dtype=np.int64)
+            for before, after in zip(base, records):
+                need(before['position'] == after['position'] and np.array_equal(before['truth'], after['truth']) and
+                     np.array_equal(before['tokens'], after['first_tokens']), 'Refinement first pass differs from baseline')
+                b, c = prefix(before['tokens'], before['truth']), prefix(after['tokens'], after['truth'])
+                need((b >= frozen and c >= frozen) or (b < frozen and b == c), 'Frozen-prefix acceptance invariant')
+                transitions[b, c] += 1
+            summary = result['arms'][name]
+            delta = summary['selector_candidates']['16']['mean_accepted_prefix'] - base_mean
+            extra_ms = summary['complete_ask_ms']['wall']['mean'] - base_wall
+            # y1/(L+dt) > y0/L requires L > y0*dt/(y1-y0). L is the whole baseline round.
+            required_round = (1 + base_mean) * extra_ms / delta if delta > 0 else None
+            result['paired_effect'][name] = {'prefix_transition_counts': transitions.tolist(),
+                'longer': int(np.triu(transitions, 1).sum()), 'shorter': int(np.tril(transitions, -1).sum()),
+                'mean_additional_accepted': delta, 'mean_extra_ask_wall_ms': extra_ms,
+                'break_even_baseline_whole_round_ms': required_round,
+                'break_even_scope': 'Equal verifier and other work assumed; adaptive verifier width/trajectory can invalidate this proxy'}
+        result['status'] = 'PASS_OWN_PREFIX_REFINEMENT_DIAGNOSTICS'
+    except Exception as exc:
+        result.update(status='FAIL', error=str(exc))
+        raise
+    finally:
+        result['elapsed_seconds'] = time.monotonic() - begin
+        dump(out / 'refinement.private.json', result)
+    print(json.dumps({'status': result['status'], 'receipt': str(out / 'refinement.private.json'),
+                      'paired_effect': result.get('paired_effect', {})}))
+
+
 def ablate(a):
     """Fixed unary-only control. No parameter search or additional model evaluation."""
     load_numpy()
@@ -472,6 +575,7 @@ def main():
     c.add_argument('--anchors', type=int, default=64)
     c.add_argument('--reps', type=int, default=3)
     c.add_argument('--timeout', type=int, default=360)
+    c.add_argument('--refinement', action='store_true')
     c.set_defaults(function=capture)
     x = sub.add_parser('analyze')
     x.add_argument('--capture', required=True)
@@ -481,6 +585,11 @@ def main():
     for name in ('capture', 'analysis', 'out'):
         u.add_argument('--' + name, required=True)
     u.set_defaults(function=ablate)
+    r = sub.add_parser('analyze-refinement')
+    for name in ('capture', 'out'):
+        r.add_argument('--' + name, required=True)
+    r.add_argument('--baseline-capture')
+    r.set_defaults(function=analyze_refinement)
     a = p.parse_args()
     a.function(a)
 

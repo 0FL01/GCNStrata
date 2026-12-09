@@ -220,9 +220,9 @@ template <class T> void write(std::ostream& f, const T* values, size_t n) {
 }
 template <class T> void write(std::ostream& f, T value) { write(f, &value, 1); }
 
-void inspect(df::Drafter& d, const std::string& stem, const std::string& path, int anchors, int reps) {
+void inspect(df::Drafter& d, const std::string& stem, const std::string& path, int anchors, int reps, int frozen = -1) {
     if (df::kWidth != 2048) throw std::invalid_argument("study requires Qwen4 width2048");
-    if (anchors < 1 || anchors > 120 || reps < 1 || reps > 20)
+    if (anchors < 1 || anchors > 120 || reps < 1 || reps > 20 || frozen < -1 || frozen > 2)
         throw std::invalid_argument("study requires 1..120 anchors and 1..20 repeats");
     constexpr int width = 8, steps = width - 1, warmups = 2;
     auto ids_file = open(stem + ".ids.bin"), start = open(stem + ".start"), taps = open(stem + ".taps.f32");
@@ -241,10 +241,11 @@ void inspect(df::Drafter& d, const std::string& stem, const std::string& path, i
     anchors = int(std::min<int64_t>(anchors, last - first + 1));
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) throw std::runtime_error("cannot create study output");
-    write(out, "DF2STDY1", 8);
+    write(out, frozen >= 0 ? "DF2RFIN1" : "DF2STDY1", 8);
     for (uint32_t v : {1u, uint32_t(anchors), uint32_t(width), uint32_t(df::kWidth), uint32_t(df::kInspectRank),
                        uint32_t(df::kInspectTop), uint32_t(reps), uint32_t(warmups), uint32_t(df::kVocab)}) write(out, v);
     write(out, uint64_t(first)); write(out, uint64_t(rows));
+    if (frozen >= 0) write(out, uint32_t(frozen));
     Buffer staged(batch * df::kTapWidth);
     d.reset();
     append_from_file(d, taps, std::max<int64_t>(0, first - df::kWindow + 1), first, staged);
@@ -257,27 +258,46 @@ void inspect(df::Drafter& d, const std::string& stem, const std::string& path, i
         next = pos;
         std::array<int32_t, width> truth{};
         std::copy_n(ids.data() + pos, width, truth.begin());
-        for (int i = 0; i < warmups; ++i) (void)d.ask(truth[0], pos, width);
+        const auto run = [&](df::Timing* timing, float* hidden, df::Result* first_result) {
+            if (frozen > 0) return d.ask_refined(truth[0], pos, width, frozen, first_result, timing, hidden);
+            const auto result = d.ask(truth[0], pos, width, timing, hidden);
+            if (first_result) *first_result = result;
+            return result;
+        };
+        const auto same = [](const df::Result& a, const df::Result& b) {
+            return a.tokens == b.tokens && a.top_ids == b.top_ids && a.unary == b.unary && a.prob == b.prob;
+        };
+        for (int i = 0; i < warmups; ++i) (void)run(nullptr, nullptr, nullptr);
         std::vector<double> timing(size_t(reps) * 5);
-        df::Result ordinary;
+        df::Result ordinary, first_pass;
         for (int i = 0; i < reps; ++i) {
             df::Timing t;
             const auto begin = std::chrono::steady_clock::now();
-            const auto r = d.ask(truth[0], pos, width, &t);
+            df::Result first_result;
+            const auto r = run(&t, nullptr, &first_result);
             const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-            if (i && (r.tokens != ordinary.tokens || r.top_ids != ordinary.top_ids || r.unary != ordinary.unary))
+            if (i && (!same(r, ordinary) || !same(first_result, first_pass)))
                 throw std::runtime_error("repeated ordinary ask is not deterministic");
             ordinary = r;
+            first_pass = first_result;
             const std::array<double, 5> sample{wall, t.total_ms, t.layers_ms, t.head_ms, t.selector_ms};
             std::copy(sample.begin(), sample.end(), timing.begin() + size_t(i) * 5);
             all_wall.push_back(wall); all_gpu.push_back(t.total_ms);
         }
         // The extra ask and all diagnostic passes are outside every timing sample.
         std::array<float, width * df::kWidth> hidden{};
-        const auto exported = d.ask(truth[0], pos, width, nullptr, hidden.data());
-        if (exported.tokens != ordinary.tokens || exported.top_ids != ordinary.top_ids || exported.unary != ordinary.unary)
+        df::Result first_exported;
+        const auto exported = run(nullptr, hidden.data(), &first_exported);
+        if (!same(exported, ordinary) || !same(first_exported, first_pass))
             throw std::runtime_error("export ask differs from timed ordinary ask");
         const auto detail = d.inspect_last(truth, width);
+        if (frozen >= 0) {
+            if (!std::equal(first_pass.tokens.begin(), first_pass.tokens.begin() + frozen, ordinary.tokens.begin()))
+                throw std::runtime_error("refinement changed its own frozen proposals");
+            // Untimed recurrence check: refinement never appends guessed taps or mutates the committed cache.
+            if (!same(d.ask(truth[0], pos, width), first_pass))
+                throw std::runtime_error("ordinary ask changed after refinement");
+        }
         if (std::any_of(hidden.begin(), hidden.end(), [](float x) { return !std::isfinite(x); }) ||
             std::any_of(detail.projected.begin(), detail.projected.end(), [](float x) { return !std::isfinite(x); }))
             throw std::runtime_error("nonfinite study activation");
@@ -298,7 +318,9 @@ void inspect(df::Drafter& d, const std::string& stem, const std::string& path, i
         while (accepted < steps && ordinary.tokens[accepted] == truth[accepted + 1]) ++accepted;
         ++histogram[accepted];
         write(out, uint64_t(pos)); write(out, truth.data(), truth.size());
-        write(out, ordinary.tokens.data(), steps); write(out, ordinary.top_ids.data(), steps * df::kTop);
+        write(out, ordinary.tokens.data(), steps);
+        if (frozen >= 0) write(out, first_pass.tokens.data(), steps);
+        write(out, ordinary.top_ids.data(), steps * df::kTop);
         write(out, ordinary.unary.data(), steps * df::kTop); write(out, detail.gold_rank.data(), steps);
         write(out, detail.top_ids.data(), steps * df::kInspectTop); write(out, detail.unary.data(), steps * df::kInspectTop);
         write(out, hidden.data(), hidden.size()); write(out, detail.projected.data(), steps * df::kInspectRank);
@@ -307,7 +329,8 @@ void inspect(df::Drafter& d, const std::string& stem, const std::string& path, i
     }
     out.close();
     if (!out) throw std::runtime_error("study output close failed");
-    std::cout << "PASS STUDY anchors=" << anchors << " B=" << width << " reps=" << reps << " warmups=" << warmups
+    std::cout << "PASS STUDY anchors=" << anchors << " B=" << width << " frozen=" << frozen
+              << " reps=" << reps << " warmups=" << warmups
               << " wall_ms=" << median(all_wall) << " gpu_ms=" << median(all_gpu) << " histogram=";
     for (int i = 0; i < width; ++i) std::cout << (i ? "," : "") << histogram[i];
     std::cout << '\n';
@@ -359,11 +382,13 @@ int main(int argc, char** argv) try {
     const bool bench = argc == 6 && std::string(argv[3]) == "latency";
     const bool study = argc >= 5 && std::string(argv[3]) == "accept";
     const bool inspection = argc == 8 && std::string(argv[3]) == "inspect";
-    if ((!val || argc < 6 || argc % 2) && !bench && !study && !inspection) {
+    const bool refinement = argc == 9 && std::string(argv[3]) == "refine";
+    if ((!val || argc < 6 || argc % 2) && !bench && !study && !inspection && !refinement) {
         std::cerr << "usage: " << argv[0] << " DRAFT_GGUF TARGET_SHARD validate TAP_STEM ORACLE [TAP_STEM ORACLE ...]\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD latency TAP_STEM REPS\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD accept TAP_STEM [TAP_STEM ...]\n"
-                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD inspect TAP_STEM OUTPUT ANCHORS REPS\n";
+                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD inspect TAP_STEM OUTPUT ANCHORS REPS\n"
+                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD refine TAP_STEM OUTPUT ANCHORS REPS FROZEN\n";
         return 2;
     }
     check(cudaSetDevice(0), "set benchmark device 0");
@@ -374,19 +399,19 @@ int main(int argc, char** argv) try {
     size_t free_before = 0, free_after = 0, mem_total = 0;
     check(cudaMemGetInfo(&free_before, &mem_total), "read free VRAM");
     df::Borrow borrow;
-    borrow.host_embed = inspection;
+    borrow.host_embed = inspection || refinement;
     df::Drafter model(argv[1], argv[2], 0, borrow);
     check(cudaMemGetInfo(&free_after, &mem_total), "read initialized free VRAM");
     std::cout << "VRAM init_delta_bytes=" << (int64_t(free_before) - int64_t(free_after)) << '\n';
 #ifdef STRATA_DFLASH2_INSPECT
-    if (inspection) {
+    if (inspection || refinement) {
         const auto parse = [](const char* x) {
             size_t n = 0;
             int v = std::stoi(x, &n);
             if (n != std::strlen(x)) throw std::invalid_argument("invalid study integer");
             return v;
         };
-        inspect(model, argv[4], argv[5], parse(argv[6]), parse(argv[7]));
+        inspect(model, argv[4], argv[5], parse(argv[6]), parse(argv[7]), refinement ? parse(argv[8]) : -1);
         return 0;
     }
 #endif

@@ -80,6 +80,14 @@ public:
     // trajectory contains its anchor followed by B-1 true continuation IDs.
     // Allocates lazily and reruns only the fast head. Exclude this from timing.
     Inspection inspect_last(const std::array<int32_t, kBlock>& trajectory, int B);
+
+    // Benchmark-only two-pass mechanism control. First run the ordinary ask,
+    // then replace the first 1/2 mask embeddings with that ask's own proposals.
+    // Those proposals are frozen; the remaining selector walk starts from the
+    // last frozen token. There is no gold-token input and no context mutation.
+    // timing sums both passes; first receives the ordinary result when nonnull.
+    Result ask_refined(int32_t anchor_id, int64_t p, int B, int frozen,
+                       Result* first = nullptr, Timing* timing = nullptr, float* host_hidden = nullptr);
 #endif
 
 private:

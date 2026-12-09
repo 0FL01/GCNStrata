@@ -32,6 +32,15 @@ def fixture():
     return header + struct.pack('<Q', 10) + b''.join(x.tobytes() for x in arrays)
 
 
+def refinement_fixture(frozen=1):
+    raw = fixture()
+    header = bytearray(raw[:study.HEADER.size])
+    header[:8] = b'DF2RFIN1'
+    body = raw[study.HEADER.size:]
+    # Extra header count and a copy of first-pass proposals after the final proposals.
+    return bytes(header) + struct.pack('<I', frozen) + body[:68] + body[40:68] + body[68:]
+
+
 class StudyTest(unittest.TestCase):
     def read(self, raw):
         with tempfile.TemporaryDirectory(prefix='dflash-study-test-') as tmp:
@@ -48,6 +57,46 @@ class StudyTest(unittest.TestCase):
         for cut in (1, 7, 64, 8192):
             with self.subTest(cut=cut), self.assertRaises(RuntimeError):
                 self.read(fixture()[:-cut])
+
+    def test_refinement_valid(self):
+        for frozen in (0, 1, 2):
+            result = self.read(refinement_fixture(frozen))
+            self.assertEqual(result['frozen'], frozen)
+            self.assertTrue(result['refinement'])
+
+    def test_refinement_bad_count(self):
+        with self.assertRaises(RuntimeError):
+            self.read(refinement_fixture(3))
+
+    def test_refinement_missing_header(self):
+        with self.assertRaises(RuntimeError):
+            self.read(refinement_fixture()[:study.HEADER.size + 3])
+
+    def test_refinement_frozen_identity(self):
+        raw = bytearray(refinement_fixture())
+        first = study.HEADER.size + 4 + 68
+        struct.pack_into('<i', raw, first, 99)
+        with self.assertRaises(RuntimeError):
+            self.read(raw)
+
+    def test_refinement_frozen_need_not_be_in_new_head(self):
+        raw = bytearray(refinement_fixture())
+        record = study.HEADER.size + 4
+        struct.pack_into('<i', raw, record + 40, 99)
+        struct.pack_into('<i', raw, record + 68, 99)
+        self.assertEqual(self.read(raw)['records'][0]['tokens'][0], 99)
+
+    def test_refinement_unfrozen_must_be_in_new_head(self):
+        raw = bytearray(refinement_fixture())
+        struct.pack_into('<i', raw, study.HEADER.size + 4 + 44, 99)
+        with self.assertRaises(RuntimeError):
+            self.read(raw)
+
+    def test_refinement_baseline_first_pass_identity(self):
+        raw = bytearray(refinement_fixture(0))
+        struct.pack_into('<i', raw, study.HEADER.size + 4 + 68, 99)
+        with self.assertRaises(RuntimeError):
+            self.read(raw)
 
     def test_trailing(self):
         with self.assertRaises(RuntimeError):

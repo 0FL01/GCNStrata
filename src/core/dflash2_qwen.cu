@@ -525,6 +525,7 @@ struct Drafter::Impl {
     DeviceResult *result, *readback = nullptr;
 #ifdef STRATA_DFLASH2_INSPECT
     int last_steps = 0, last_anchor = -1;
+    FrozenPrefix refinement{};
     float* inspection_logits = nullptr;
     Candidate* inspection_parts = nullptr;
     DeviceInspection* inspection_result = nullptr;
@@ -630,6 +631,31 @@ struct Drafter::Impl {
     const uint8_t* emb_host = nullptr;   // its token_embd rows
     uint8_t* emb_pin = nullptr;          // pinned staging for the anchor's row
     void embed_rows(int32_t anchor, int n) {
+#ifdef STRATA_DFLASH2_INSPECT
+        if (refinement.count) {
+            auto input = refinement;
+            int input_anchor = anchor, input_mask = kMask;
+            if (borrow.host_embed) {
+                check(cudaStreamSynchronize(st), "DFlash2 refinement embedding staging reuse");
+                std::memcpy(emb_pin, emb_host + size_t(anchor) * embedding.stride, embedding.stride);
+                for (int i = 0; i < refinement.count; ++i) {
+                    std::memcpy(emb_pin + size_t(i + 1) * embedding.stride,
+                                emb_host + size_t(refinement.tokens[i]) * embedding.stride, embedding.stride);
+                    input.tokens[i] = i + 2;
+                }
+                auto* rows = const_cast<uint8_t*>(embedding.data);
+                check(cudaMemcpyAsync(rows, emb_pin, embedding.stride, cudaMemcpyHostToDevice, st),
+                      "DFlash2 refinement anchor embedding");
+                check(cudaMemcpyAsync(rows + 2 * embedding.stride, emb_pin + embedding.stride,
+                                      size_t(refinement.count) * embedding.stride, cudaMemcpyHostToDevice, st),
+                      "DFlash2 refinement own proposal embeddings");
+                input_anchor = 0;
+                input_mask = 1;
+            }
+            refinement_embed<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, input_anchor, input_mask, input, x);
+            return;
+        }
+#endif
         if (!borrow.host_embed) {
             embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, anchor, kMask, x);
             return;
@@ -693,10 +719,16 @@ struct Drafter::Impl {
             const auto em = map(*tfile, "token_embd.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, F16, BF16});
             emb_host = em.data;
             const size_t stride = em.stride;
-            auto* rows = alloc<uint8_t>(2 * stride);
+            constexpr int extra_rows =
+#ifdef STRATA_DFLASH2_INSPECT
+                2;
+#else
+                0;
+#endif
+            auto* rows = alloc<uint8_t>((2 + extra_rows) * stride);
             check(cudaMemcpy(rows + stride, emb_host + size_t(kMask) * stride, stride, cudaMemcpyHostToDevice), "DFlash2 mask embedding");
-            check(cudaMallocHost(reinterpret_cast<void**>(&emb_pin), stride), "DFlash2 embedding staging");
-            embedding = {rows, stride, kWidth, 2, em.type};
+            check(cudaMallocHost(reinterpret_cast<void**>(&emb_pin), (1 + extra_rows) * stride), "DFlash2 embedding staging");
+            embedding = {rows, stride, kWidth, 2 + extra_rows, em.type};
         } else embedding = load(t, "token_embd.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, F16, BF16});
         const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
         if (head_mode == 4 || head_mode == 8) {
@@ -944,6 +976,13 @@ struct Drafter::Impl {
     void select(int steps, int anchor) {
         if (packed) dense(psel, aq2.slice(kWidth, 1), sel, steps, 2);
         else linear(selector, activation(hidden + kWidth, kWidth, steps), sel, steps);
+#ifdef STRATA_DFLASH2_INSPECT
+        if (refinement.count) {
+            refinement_edges<<<steps - refinement.count, 256, 0, st>>>(result, sel, pred, succ, refinement, edges);
+            refinement_walk<<<1, 1, 0, st>>>(result, edges, steps, refinement);
+            return;
+        }
+#endif
         edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges);
         walk_kernel<<<1, 1, 0, st>>>(result, edges, steps);
     }
@@ -1051,6 +1090,28 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
 }
 
 #ifdef STRATA_DFLASH2_INSPECT
+Result Drafter::ask_refined(int32_t anchor, int64_t p, int n, int frozen,
+                            Result* first, Timing* timing, float* host_hidden) {
+    if (!kQ4Lite || n != kBlock || frozen < 1 || frozen > 2)
+        throw std::invalid_argument("DFlash2 refinement requires Qwen4 B8 and 1/2 own frozen proposals");
+    auto& d = *impl_;
+    if (d.refinement.count) throw std::logic_error("nested DFlash2 refinement");
+    Timing before{}, after{};
+    const auto base = ask(anchor, p, n, timing ? &before : nullptr);
+    if (first) *first = base;
+    d.refinement.count = frozen;
+    std::copy_n(base.tokens.begin(), frozen, d.refinement.tokens);
+    struct ClearPrefix { FrozenPrefix& value; ~ClearPrefix() { value.count = 0; } } clear{d.refinement};
+    const auto result = ask(anchor, p, n, timing ? &after : nullptr, host_hidden);
+    if (timing) {
+        timing->layers_ms = before.layers_ms + after.layers_ms;
+        timing->head_ms = before.head_ms + after.head_ms;
+        timing->selector_ms = before.selector_ms + after.selector_ms;
+        timing->total_ms = before.total_ms + after.total_ms;
+    }
+    return result;
+}
+
 Inspection Drafter::inspect_last(const std::array<int32_t, kBlock>& trajectory, int n) {
     auto& d = *impl_;
     if (n < 2 || n > kBlock || d.last_steps != n - 1 || d.last_anchor != trajectory[0] ||
