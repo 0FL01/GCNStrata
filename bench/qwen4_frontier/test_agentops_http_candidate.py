@@ -169,6 +169,31 @@ class Admission(unittest.TestCase):
             self.assertEqual([call.args[0] for call in called.call_args_list],
                 [['docker','rm','-f','c'*64],['docker','network','rm','d'*64]])
 
+    def test_diagnostics_preserve_owned_exit_and_private_log_without_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);manifest=Fixtures.manifest(root);name='owned-name'
+            state={'Id':'c'*64,'Name':'/'+name,'Config':{'Env':['SECRET=synthetic-private-value'],
+                   'Labels':{'qwen4.prefill.frontier':'owned','qwen4.agentops.packet':'f'*32}},
+                   'State':{'Status':'exited','Running':False,'ExitCode':1,'OOMKilled':False,'Error':''}}
+            result=subprocess.CompletedProcess([],0,b'frontend start\n',b'native precise failure\n')
+            with patch.object(C,'inspect',return_value=state),patch.object(C,'run',return_value=result) as called:
+                receipt=C.retain_candidate_diagnostics(root,name,manifest,'c'*64)
+            called.assert_called_once_with(['docker','logs','--timestamps','--tail','2000','c'*64],timeout=15)
+            self.assertEqual(receipt['container_state']['ExitCode'],1)
+            self.assertIn(b'native precise failure',(root/'candidate.container.private.log').read_bytes())
+            self.assertEqual((root/'candidate.container.private.log').stat().st_mode&0o777,0o600)
+            self.assertEqual((root/'candidate-diagnostics.private.json').stat().st_mode&0o777,0o600)
+            self.assertNotIn(b'synthetic-private-value',(root/'candidate-diagnostics.private.json').read_bytes())
+
+    def test_diagnostics_refuse_replaced_container_before_reading_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);manifest=Fixtures.manifest(root);name='owned-name'
+            state={'Id':'b'*64,'Name':'/'+name,'Config':{'Labels':{
+                   'qwen4.prefill.frontier':'owned','qwen4.agentops.packet':'f'*32}}}
+            with patch.object(C,'inspect',return_value=state),patch.object(C,'run') as called:
+                with self.assertRaises(RuntimeError):C.retain_candidate_diagnostics(root,name,manifest,'c'*64)
+            called.assert_not_called();self.assertFalse(list(root.iterdir()))
+
     def test_unknown_docker_error_does_not_establish_absence(self):
         bad=subprocess.CompletedProcess([],1,b'[]\n',b'permission denied\n')
         with patch.object(C,'run',return_value=bad),self.assertRaises(RuntimeError):C.inspect('container','missing')
