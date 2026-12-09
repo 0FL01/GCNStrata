@@ -128,6 +128,9 @@ def candidate_reference(ref,root):
 
 
 def reference(plan):
+    if plan['reference'].get('kind')=='selected-fixed-replay-v1':
+        from agentops_http_selected import reference as selected_reference
+        return selected_reference(plan)
     ref=plan['reference'];root=Path(ref['directory']);kind=ref.get('kind','selected-window-v1')
     need(kind in ('selected-window-v1','candidate-window-v1'),'explicit supported reference kind required')
     files=REFERENCE_FILES if kind=='selected-window-v1' else CANDIDATE_REFERENCE_FILES
@@ -354,6 +357,9 @@ def validate_plan(plan):
         committed=subprocess.run(['git','-C',str(source.parents[2]),'show',
             plan['wrapper_source_commit']+':bench/qwen4_frontier/'+name],capture_output=True,timeout=10)
         need(committed.returncode==0 and digest(committed.stdout)==sha(source),'wrapper source commit/bytes differ')
+    if plan['reference'].get('kind')=='selected-fixed-replay-v1':
+        from agentops_http_selected import source_binding
+        source_binding(plan)
     plan['_manifest']=manifest
     return manifest,baseline
 
