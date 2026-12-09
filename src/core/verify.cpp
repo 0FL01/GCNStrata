@@ -863,6 +863,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 #endif
     }
     prof_on_ = std::getenv("STRATA_VERIFY_PROFILE") != nullptr;
+    if (!moe_capture_.init(device_, (int)lb_, (int)le_, (int)g.n_embd, (int)g.n_ff,
+                           (int)ss.k, (int)g.n_expert, max_t_, !loop_steps_, err)) return false;
     if (prof_on_) {
         const size_t np = (size_t) g.n_layers * kProfPer + 4;
         if (cudaMalloc((void**) &prof_, np * 8) != cudaSuccess) { prof_on_ = false; prof_ = nullptr; cudaGetLastError(); }
@@ -2201,6 +2203,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         if (remote_opt_) remote_opt_->combine(bo_ + tb * N, y_dummy_ + tb * N, tb, n,
                               device_plan_ ? skip_ + grp : nullptr, ring, cs);
+        if (!moe_capture_.record((int)l, T, tb, n, G, !batch_rec_ && !loop_steps_ && !remote_opt_,
+                                 sg_gated_[grp], ar_on(), mixed_ + tb * N, ids_ + tb * K,
+                                 w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, cs, err)) return false;
         stamp(l, 24, grp);
         const LoopStep* loop = loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
         if (l == g.n_layers - 1 || (loop && (loop->save_message_after || l+1==le_))) {
@@ -3188,6 +3193,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         }
         commit_pending_ = false;
         if (prof_on_ && G == 1) collect_profile();
+        if (!moe_capture_.finish(T, pos0, tokens, head_sampling_, ar_on(), cs_, err)) return false;
         return true;
     }
     progress_at("verify window: waiting for the GPU to finish the window (flags A/B/M raised)", (int64_t) T);
@@ -3219,6 +3225,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     }
     if (h_bal_ != nullptr && !all_resident_ && !bal_paused_) pcie_balance_window(steps, G);
     if (prof_on_ && G == 1) collect_profile();   // the window's GPU stage stamps
+    if (!moe_capture_.finish(T, pos0, tokens, head_sampling_, ar_on(), cs_, err)) return false;
     // ---- a sampled or penalized request: the head's sampling again, host-side so its parameters are this call's
     // own (a captured kernel would replay the same draws forever).  Row t's draw is Philox(seed, pos0 + t): tied to
     // the POSITION it samples, not to how the text was cut into windows, so a seed replays the same text whatever
@@ -4574,6 +4581,7 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     const ModelGeometry& g = *g_;
     fl_active_ = false;
     if (fl_prof_) accumulate_profile(prof_pin_);
+    if (!moe_capture_.finish(fl_T_, last_pos0_, last_tokens_, head_sampling_, ar_on(), cs_, err)) return false;
     ++windows;
     trace_ev("DONE (pipelined)", -1, -1, (int64_t) (now_ms() - fl_launch_ms_));
     if (le_ < g.n_layers) return true;   // an earlier stage: the hand-off is written
