@@ -1,0 +1,80 @@
+# Device-coordinated routed expert window
+
+`qwen4_decode_ep_window_graph` replays forty sequential MoE phases from one
+actual AgentOps verifier window. It requires a separate captured activation,
+route, route coefficient, shared output and expected result for every layer.
+All 10240 expert blobs retain their original native quantized bytes. This is a
+routed-operator chain, not a full verifier or a model throughput benchmark.
+Router, shared-expert computation, dense projections, HC, attention, head and
+commit work are deliberately omitted and are named in the output receipt.
+
+The earlier `ep_probe` launched each layer's peer transfers and graphs through
+host APIs; all measured arms lost to local execution. The new mechanism builds
+and uploads one whole-window graph per GPU. The host launches four graphs per
+window and issues no per-layer scheduling calls. Device flags order input
+broadcast, useful expert work on each rank, original-slot return, canonical
+reduction and the next layer. Every buffer and expert bank stays resident.
+
+## Placement and transport controls
+
+The reference places ten whole expert banks on each original PP4 owner. EP2
+stripes each adjacent twenty-layer region across its two GPUs; `ep2pp4` retains
+the original dense-layer owner, while `ep2pp2` uses one coordinator per pair.
+EP4 stripes every layer across all four devices, retaining the original PP4
+coordinator. Different coordinators change neither original top-k slots nor
+the canonical sum order. No dense, KV or GDN state is relocated by this tool.
+
+Two implementable device-only return mechanisms are compared independently:
+
+- `scatter`: each rank writes only its computed contributions directly to the
+  owner's uncached original slots, then publishes completion.
+- `dma`: each rank returns a fixed worst-case buffer containing its device-built
+  plan and compact outputs through a captured DMA node. The owner scatters only
+  the valid entries. Transfer size cannot silently use a CPU-known route count;
+  all counts stay on the device. The receipt reports useful and transferred
+  bytes separately, so this padding cost remains visible.
+
+Input and result DMA use ordinary `cudaMemcpyAsync(...DeviceToDevice)` on the
+source GPU's stream. The verified HIP7.14 path records graph memcpy nodes;
+`cudaMemcpyPeerAsync` is forbidden inside these captures because it previously
+bypassed capture. Every graph's actual memcpy-node inventory must equal the
+expected number before launch. Flags live in uncached device memory; a mapped
+coherent host block supplies epoch, cancellation and sticky error state.
+Waits are bounded, and all graphs exist before any window starts.
+
+## Correctness and measurement
+
+Every layer must match the actual runtime capture bitwise. Candidate per-expert
+contributions must additionally match the local reference in all original
+slots. The benchmark validates per-rank route coverage, token associations,
+input immutability and allocation canaries before and after paired ABBA timing.
+Every repeated window uses a new epoch. GPU0's final device flag joins the last
+coordinator, and peer graph tails complete before the host changes the epoch.
+
+The warm timing scope includes quantization, route grouping, all inter-GPU input
+and result transport, flags, grouped kernels and canonical combination across
+all forty layers. It excludes loading, graph construction and validation.
+Reference and candidate are resident simultaneously during ABBA timing. Each
+allocation preserves a768MiB device reserve. Expert bank byte counts and the
+communication payload are reported by physical GPU/whole window.
+
+These allocations do not prove that a future engine placement preserves
+context350000. EP2 with PP2 additionally needs a placement decision for dense,
+HC and attention state; it cannot assume twice the original owner state fits.
+EP2 with PP4 and EP4 keep those owners fixed in this component experiment.
+Any integration still requires full-engine capacity, state/STOP/rollback,
+actual AgentOps and clean timing qualification.
+
+## Invocation
+
+The capture list contains exactly forty absolute paths, one actual layer each,
+with matching width, window, position and token rows. It is created from a
+hash-checked all-layer capture receipt, never by repeating layer0 or32.
+
+```
+qwen4_decode_ep_window_graph MODEL CAPTURE_LIST ep2pp4 dma 30
+qwen4_decode_ep_window_graph MODEL CAPTURE_LIST ep4 scatter 30
+```
+
+The campaign owner runs device work under the installed lease. A source or
+compile pass alone is not a device result; no performance gain is claimed yet.
