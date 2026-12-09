@@ -265,3 +265,76 @@ independent mathematical oracle, compares the isolated Dec-7 MTP refresh,
 and implements a verifier with parallel dense/HC/expert execution. The
 **200 t/s goal remains open**. Compact source-bound evidence is in
 [the first checkpoint receipt](../../bench/qwen4_decode/receipts/20261209-p0-dflash2.json).
+
+
+## R1 measured checkpoint: native qualification and verifier discriminators
+
+Source `19975338cd660091da0692dea1958decd026831e`, ELF
+`c9caf6060a7f989694c100561c19214bc50f03a930a7e762dd57f0a6578a884f`,
+adaptive mixed-Q4 DFlash2 config
+`21028ee75b60fce91eeb124e13787288a95076be575335da14555b951daecc0c`
+repeats the full 28-request native AgentOps replay at **88.4471 t/s**:
+12993 actual generated tokens / 146901.3 ms. All emitted IDs, prompt/read/
+reuse counts and finishes match the frozen reference. Prefill is
+90331 / 59628.1 ms = 1514.9066 t/s. This remains below the 200 t/s goal.
+
+The actual four-owner committed-state and rollback gate passes. It includes
+forced rejection (64 emitted tokens, zero accepted of 441 offered), cold/
+append/park-remount paths, decode/prefill STOP and subsequent reset, and the
+profile's explicit disk-session refusals. Two earlier harness attempts are
+retained: prompt-cache disable suppressed the observer; then mismatched
+checkpoint scheduling changed prefill FP32 history. Matching the checkpoint
+geometry resolves that confound without changing engine arithmetic.
+Clean PP64K is 3029.4/3039.6 t/s versus 2987.4/2980.9 for the selected
+reference. The 349000-token capacity gate retains all 10240 resident experts
+and exact output, but its short decode takes1038.3ms versus838.3ms reference.
+Do not extrapolate the short-context AgentOps speed to maximum context.
+
+A completed SDK trace now has an explicit clean-dispatch bridge. Disabling
+the shared-stream fork adds2.36% duration on the matched128-token request;
+SDK instrumentation adds21.31% over that bridge. All128 IDs, work, finish
+and speculative counts match both clean arms. After first emission,
+2141.674ms wall contains2008.625ms union of GPU kernel intervals and
+2008.678ms summed kernels across four GPUs: execution is essentially
+serial. These are diagnostic intervals, not clean adaptive occupancy or
+measured HBM traffic. Q8 MMVQ, routed experts and HC are the main targets.
+
+The captured PeerAsync transport defect is reproduced: owner rows are
+correct, remote quarters stay zero, and the owner graph contains no memcpy
+nodes. Captured ordinary D2D copies and explicit device wordcopy each pass
+23731200 words across all four owners, eight changing epochs andT1/2/4/8.
+The chosen DMA fix is source `00243f77aaf1f45e28e8b8c30ce296186015663b`.
+Full-engine emitted IDs now match. FixedT4 has identical159/288 acceptance
+and98 windows in the two arms; warmed verifier falls31.92 to31.21ms/window,
+but first-request decode grows by1289.8ms. This is not a deployment winner.
+Persistent expert-rank window graphs are a new mechanism to investigate;
+the previous host-scheduled EP single-layer negatives still stand.
+
+The explicit Q8 R1/R2/R4, global/LDS component API passes720 actual-weight
+cases and114130944 fullword comparisons, including graph replay, padding
+and inactive rows. Timed wins depend on full matrix geometry and width.
+The original runtime dispatch remains unchanged at this checkpoint; a
+measured, opt-in policy and full-engine verification are next.
+Grouped routed K-quant work targets repeated decoding of the same expert
+weight across routed tokens while preserving the original reduction.
+
+MTP1207 adaptive-depth full replay is exact at85.3420 t/s, below DFlash2.
+Its PW2 screen improves69.9769 to70.9588 t/s, but total wall grows0.94%
+and prefill grows7.60%; no useful E2E gain is established. Actual-tap DFlash2
+precision and top32/64 candidate studies show no large accepted-prefix
+gain. Untrained own-prefix second passes double ask time (about2.98 to
+5.95ms) with zero or negative net accepted tokens, so they are parked.
+The budget now prioritizes narrow kernels and concurrent target execution.
+
+All33 R1 jobs have closed and the selected f7b5113 production identity was
+restored with healthy/loaded/idle and authenticated/unauthenticated checks.
+Adaptive DFlash2 HTTP/live qualification and promotion are separate gates;
+the first HTTP attempt failed during candidate startup before any task.
+Its failure and successful production recovery are retained. No live TTCR
+or production gain is claimed by this native checkpoint. All53 Python
+decode-harness tests pass after the diagnostic-source integration.
+
+The [R1 receipt](../../bench/qwen4_decode/receipts/20261209-r1-native.json)
+binds metrics, input hashes, gate receipts and the distinct source/ELF
+identities. Raw prompts, tap vectors, traces and ownership logs remain in
+the private evidence directories. The goal remains open.

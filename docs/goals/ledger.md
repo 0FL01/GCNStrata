@@ -960,3 +960,23 @@ notes describe the measured campaign, not the live service.
   dense/HC architecture; do not claim the CPU placement model as speedup.
 - [Goal](2026-12-09-qwen4-decode-frontier-gfx906.md),
   [source-bound receipt](../../bench/qwen4_decode/receipts/20261209-p0-dflash2.json).
+
+
+## 2026-12-09 — Qwen4 decode native qualification and parallel-verifier gates
+
+Adaptive DFlash2 source19975338 repeats the actual28-request replay at
+88.4471 t/s with all12993 emitted IDs and work exact. Four-owner state,
+forced rejection/rollback, STOP/reset, PP64K and349000-token capacity
+gates pass. Long-context short decode regresses and is recorded explicitly.
+HTTP/live and production promotion remain pending; a startup-only failed
+attempt restored the selected f7b5113 release without running tasks.
+
+SDK clean-bridge parity closes; diagnostic kernels are essentially serial.
+Corrected captured DMA closes distributed dense arithmetic, but fixedT4
+warm gains are small and cold cost is material. Q8 R/LDS actual component
+parity passes720 cases/114130944 words; grouped K-quant and persistent EP
+window graphs are the next executable paths. MTP1207 adaptive85.3420 t/s,
+PW2's weak screen and negative two-pass DFlash2 results remain distinct.
+The [goal](2026-12-09-qwen4-decode-frontier-gfx906.md) is open below200 t/s;
+the [native receipt](../../bench/qwen4_decode/receipts/20261209-r1-native.json)
+records exact identities and evidence hashes. Production was restored.
