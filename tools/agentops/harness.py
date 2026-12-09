@@ -12,6 +12,7 @@ import sys
 import time
 
 from common import digest, encoded, strict_json, write_json
+from feedback import shell_feedback
 from oracle import ROOT, TASK_IDS, check, load_task
 from protocol import Client, INFO_FIELDS, canonical_message, idle_metrics, observe_turn
 from sandbox import BoundaryError, Sandbox, workspace_digest
@@ -181,10 +182,12 @@ def attempt(task, client, sandbox, model, sampling, limits, directory, replay_ro
                 result['tool_calls'] += 1
                 tool_start = time.monotonic()
                 name = call['function']['name']
+                raw_output = None
                 try:
                     args = tool_arguments(name, call['function']['arguments'])
                     if name == 'shell':
                         executed = sandbox.shell(files, args['command'], remaining(limits['tool_timeout']))
+                        raw_output = {key: executed[key] for key in ('stdout', 'stderr')}
                         files = executed['workspace']
                         if task.illegal_changes(files):
                             raise BoundaryError('protected task files changed')
@@ -200,11 +203,17 @@ def attempt(task, client, sandbox, model, sampling, limits, directory, replay_ro
                 elapsed = time.monotonic() - tool_start
                 result['tool_s'] += elapsed
                 remaining(limits['tool_timeout'])
-                write_json(turn_dir / ('tool-%02d.json' % (tool_index + 1)),
-                           {'name': name, 'arguments': call['function']['arguments'], 'result': visible,
-                            'wall_s': elapsed, 'workspace_sha256': workspace_digest(files)})
-                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': encoded(visible).decode().strip()})
-                trajectory.append({'tool': name, 'result': visible})
+                model_visible = visible
+                record = {'name': name, 'arguments': call['function']['arguments'], 'result': visible,
+                          'wall_s': elapsed, 'workspace_sha256': workspace_digest(files)}
+                if name == 'shell':
+                    model_visible, record['feedback_normalization'] = shell_feedback(visible)
+                    if raw_output is not None:
+                        record['raw_output'] = raw_output
+                record['model_result'] = model_visible
+                write_json(turn_dir / ('tool-%02d.json' % (tool_index + 1)), record)
+                messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': encoded(model_visible).decode().strip()})
+                trajectory.append({'tool': name, 'result': model_visible})
             if result['status'] == 'failure':
                 break
             if verified == workspace_digest(files):

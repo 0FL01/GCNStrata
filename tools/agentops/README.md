@@ -15,6 +15,38 @@ pulls an image, installs dependencies, starts a model, changes runtime settings,
 resets caches, or acquires a deployment lease. The operator owns the inference
 window and validates the actual source/ELF/configuration before running it.
 
+## Deterministic model feedback
+
+Live tools can print elapsed times inside diagnostic text. A standard Python
+`unittest` footer therefore makes two otherwise identical model inputs differ
+even when the files, command, test counts and outcome are the same. The harness
+replaces only that footer's decimal elapsed-seconds field with the nonnumeric
+marker `?` in the model-visible shell result: `Ran 1 test in ?s`. The marker
+denotes an omitted measurement; it is not a synthetic elapsed time or a value
+chosen from task outcomes.
+
+The rule requires the complete terminal standard footer: the 70-hyphen
+separator, canonical test count/plural, three-decimal duration, blank line and
+valid `OK`/`FAILED` outcome with ordered counters. Incomplete or nonstandard
+reports, other numbers, timestamps, exceptions, counts and failure details stay
+byte-for-byte unchanged. The existing stdout/stderr limits apply first; a
+truncated footer is not normalized. This only changes live model feedback.
+Frozen replay requests are sent exactly as recorded, including any original
+elapsed text.
+
+Each tool receipt keeps `result` as the original capped view, `raw_output` as
+the full bounded stdout/stderr returned by the sandbox, and `model_result` as
+the text actually appended to model history. `feedback_normalization` records
+the fixed policy and per-stream replacement counts. Tool wall time, TTCR,
+deadlines, exit codes, artifact checks, independent oracle and all task/sampling
+budgets are unchanged. The trajectory digest follows model-visible feedback;
+raw evidence remains available separately.
+
+This repair creates a new harness implementation identity. Live runtime
+comparisons require both arms to use that identity and a fresh baseline; old
+live outcomes and CPU qualifications must not be relabeled. Existing frozen
+request replay can be reused with its original package identity.
+
 ## Task set and correctness
 
 Four public, self-contained repositories exercise serving-software work:
