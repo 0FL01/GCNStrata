@@ -4,6 +4,26 @@ This is an explicit component experiment. It does not change an environment
 default or the engine's expert dispatch. Hardware parity and performance are
 pending; the campaign owner alone runs GPU jobs.
 
+## Owned device gate
+
+`run_kquant_component.py` is the host gate for the compiled component. Its
+immutable manifest pins the probe/source/link receipt, all actual captures,
+configuration and the resolved host loader providers. It imports the pinned
+EP runner's installed-lease and fresh full-target-hash checks. An inherited
+FD8/FD9 lease and current selected binding are required; the gate performs no
+service control and acquires no replacement lease.
+
+The caller selects one physical GPU through `--device`; the native probe sees
+only logical device0. Output contains the exact environment/provider closure,
+actual fixture selection, full native stdout/stderr and coverage-checked ABBA
+records. Timeout or interruption only terminates the retained direct child's
+new process group, followed by a bounded KFD drain. Current admission requires
+global KFD empty before/after the component; concurrent device partitions need
+an explicit allocator proof and must not silently weaken that contract.
+
+This remains component evidence. Decisive engine TG, AgentOps, TTCR and capacity
+claims require separate current-target execution and qualification.
+
 ## Measured reason for the experiment
 
 The clean-path SDK trace `selected-final-r1/007-df-fixed8-sh0-sdk` contains 35
