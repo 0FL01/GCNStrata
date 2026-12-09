@@ -65,3 +65,7 @@ every array, metadata field, gated mask and skip/stride/limit behavior through
 the independent Python reader. Truncated, extended, wrong-magic frames and
 duplicate layer controls are rejected. This validates fixture plumbing;
 real gfx906 graph capture and numerical parity remain required.
+
+## Native profiling
+
+See [the native profiling driver](PROFILE_NATIVE.md) for the actual AgentOps corpus protocol and clean/diagnostic modes.
