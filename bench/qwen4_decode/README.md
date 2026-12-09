@@ -105,3 +105,47 @@ remain the caller's responsibility under the current hardware lease.
 The source was compiled and linked on gfx906's installed HIP toolchain with
 the retained native-kernel libraries. Hardware parity and timing have not
 yet been run at this commit. A successful build establishes no speedup.
+
+## Paired owner helper integration
+
+`STRATA_Q4_EP_HELPER=1` is a default-off runtime prototype. It admits only
+Qwen4 PP4 split10/20/30, four visible gfx906 GPUs, ordinary PW0 windows up
+to eight rows, no split groups, full resident native experts and unchanged
+residency/slot-offset tables. Batch slots, pipelined windows, remote-expert
+reduction and adaptive overlap are refused. The peer is `owner ^ 1`.
+
+The original complete expert banks, dense weights, KV/GDN state and tap
+placement remain in place. A peer copies the owner's odd experts without
+changing their format, then compares every copied byte against the original
+over the peer link. Owners compute even experts. Native grouped kernels
+retain each expert's dot product; peer contributions return to their original
+top-k slots before the existing ordered combine. The copied banks consume
+2256, 2320, 2320 and 2712 MiB for owner stages 0..3 on this target. A peer
+allocation must retain a 768 MiB reserve; that admission is not proof of
+prefill transient capacity.
+
+One helper graph covers all ten layers. Each layer exchanges the already
+quantized Q8_1 input and route IDs, then unweighted FP32 contributions.
+Uncached peer flags carry the current host-published window epoch; the
+helper completion event drains before the epoch can be reused. Waits are
+bounded to five seconds. Error/cancel is sticky, the existing verifier
+release path wakes both directions, and failed windows cannot be reused.
+T changes select a separately captured helper graph with the same bounded
+storage and epoch sequence.
+
+The shared planner's executable CPU oracle can be run with:
+
+```
+c++ -O2 -std=c++17 -ffp-contract=off -Iinclude bench/qwen4_decode/test_ep_plan.cpp -o /tmp/qwen4_ep_plan
+/tmp/qwen4_ep_plan [actual-routing.i32]
+```
+
+It checks exact slot coverage, expert pointers, activation token indices,
+first-seen group order and canonical FP32 reduction over T1/2/4/8, including
+an empty rank, all-one-rank skew, reused experts and invalid routes. The
+retained actual layer32 fixture plus randomized cases passed 15,680 cases
+and 881,296 reduced words. Runtime integration is still awaiting HIP compile,
+hardware parity, STOP/state/restore checks and matched AgentOps qualification.
+The first real profile attributes approximately one fifth of verifier time
+to routed experts, so this component alone cannot provide the required
+overall acceleration; it is also a reusable exchange seam for dense work.
