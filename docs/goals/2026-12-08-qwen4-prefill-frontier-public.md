@@ -911,3 +911,58 @@ Source inspection confirms cache0 disables prefix resume: the same append-shaped
 974-to-2432 input history has reused0/fresh2432 in production, distinct from the
 cache4 reused970/fresh1462 measurement. Qualification keeps these meanings
 explicit instead of borrowing the shorter cache4 token denominator.
+
+
+## HC production-cache0 long16 and HTTP gates completed
+
+Four fresh processes R2/BOTH/BOTH/R2 completed all16 fixed requests with
+production cache0, allocation4096, startup pipe512 and no profiler/state
+observers. Input IDs, generated IDs, counters and finish reasons match exactly.
+The [long16 receipt](../../bench/qwen4_frontier/receipts/hc-long-cache0.json)
+retains both raw timing samples for every arm and input hashes. Weighted PP is:
+
+- Cold131072:2781.605 ->2803.277 PP, +0.7791%.
+- Cold349000:2395.144 ->2403.726 PP, +0.3583%.
+- Actual AgentOps974 first turn:919.432 ->937.440 PP, +1.9586%.
+- Actual AgentOps2432 append-shaped full reread:1286.194 ->1302.659 PP, +1.2802%.
+
+Both HC samples beat both interleaved R2 controls in all four cases. At each
+long context, all four processes actually generate512 tokens. Their weighted
+TG changes are -0.0809% and -0.0609%, respectively. Median model-process startup
+adds356.228 ms; that cost remains explicit and is not included in native PP.
+This does not claim cold OS page caches. Cache0 makes every request reused0;
+the2432 denominator cannot be replaced by the1462 fresh-token cache4 result.
+No model, mixed quantization, expert residency, KV format or350000 capacity
+was changed. Root reclosed raw native wires and exact owned cleanup/recovery.
+
+The [HTTP/vision/1024 gate](../../bench/qwen4_frontier/receipts/hc-http-vision-1024.json)
+also passes: eight HTTP requests and one actual red224 image per fresh arm.
+Matched cold32K PP gains are +1.3590%/+1.1705%, and64K +0.9840%/+1.0669%.
+The1024-token decode case measures69.4 versus69.5 t/s; all eight HTTP outputs,
+input/request hashes, usage and draft counters match. Both vision results
+match. Three retained smoke cases verify pipe inheritance, explicit zero and
+reset behavior. All16 HTTP and two vision response/native records were reclosed
+from collected evidence, along with the original comparison functions.
+
+Selected production remains qualified R2 source b0af266, ELF64aa6ddd,
+config cf73c3b3. Candidate6a9d326/ELFf78908ac/config24a11209 is not yet promoted;
+live AgentOps TTCR and exact replay remain. These are separate measurement
+windows, not a multiplied cumulative speedup claim.
+
+### Reusable AgentOps reference preserves executed request bytes
+
+The generic candidate-window supervisor can now use a completed candidate run
+as the next reference. Actual prior live runs provide TTCR; exact replay uses
+the immutable package that prior replay actually executed. A live run can
+generate different tool-call IDs, so substituting its newly generated package
+would change24 follow-up requests in the retained reference history.
+Neither request stream is normalized or rewritten.
+
+The supervisor validates the completed window, original measured source and
+an exact public-source/ELF bridge, input witnesses, cleanup/recovery and all
+eight live task outcomes. New receipts pin the actually executed package and
+finished request count; subsequent windows round-trip that explicit pin.
+Missing/wrong pins, partial replay and stale receipt errors are refused.
+Seven new CPU groups plus21 retained groups pass, including the actual prior
+reference. Worker/container/harness behavior and execution budgets are
+unchanged; this CPU/source result does not count as a new live qualification.

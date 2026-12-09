@@ -885,3 +885,22 @@ notes describe the measured campaign, not the live service.
   SAVE/RESTORE and full owned/recovery closure. The three prefill-STOP raw-history
   observations retain their previous limit. Production-cache0/long/decode/API/
   live qualification remains open; see [canonical40](../../bench/qwen4_frontier/receipts/hc-canonical40.json).
+
+
+
+### Qwen4 HC production-cache0 and HTTP qualification checkpoint
+
+- **Long16 accepted:** four fresh R2/BOTH/BOTH/R2 processes, exact outputs and
+  production cache0. Weighted PP improves131K +0.7791%,349K +0.3583%, actual
+  AgentOps974 +1.9586% and full-reread2432 +1.2802%. Every candidate PP sample
+  beats both controls. Actual512-token TG changes stay within0.081%; startup
+  adds356.228 ms median. [Receipt](../../bench/qwen4_frontier/receipts/hc-long-cache0.json).
+- **HTTP/vision/1024 passed:** eight matched HTTP requests plus one red224 image
+  per arm;32K +1.171 to1.359%,64K +0.984 to1.067%,1024 TG69.5 ->69.4.
+  All outputs/usage/draft counters exact and authenticated R2 recovery closed.
+  [Receipt](../../bench/qwen4_frontier/receipts/hc-http-vision-1024.json).
+- **Live reference correction:** preserve the exact previously executed replay
+  package separately from newly generated live tool-call IDs. Completed-window
+  admission and next-reference round-trip pass28 CPU groups. No new live claim.
+- **Selection:** R2 remains qualified/selected. HC live AgentOps is pending;
+  QSA streaming selection and combined scheduling remain measurement candidates.

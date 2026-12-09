@@ -25,6 +25,8 @@ from agentops_http_candidate import MAX_JSON, data, digest, encoded, load, need,
 
 REFERENCE_FILES = ('receipt.json','run_window.py','live-r0/run.json','live-r1/run.json',
                    'live-r0/private/replay.json','replay-r0/run.json')
+CANDIDATE_REFERENCE_FILES = ('receipt.private.json','live-r0/run.json','live-r1/run.json','replay-r0/run.json',
+    'baseline-input-witness.private.json','candidate-input-witness.private.json','candidate-witness-binding.private.json')
 TASKS = ('stream-usage','admission','cache-audit','retry-debug')
 LIMITS = {'max_turns':12,'max_tools':24,'max_tokens':4096,'max_output_tokens':16384,
           'task_timeout':300,'request_timeout':180,'tool_timeout':20}
@@ -55,17 +57,93 @@ def remote_json(plan,argv,*,payload=None,timeout=720):
     return value
 
 
+def candidate_reference(ref,root):
+    """Admit a completed candidate window without relabelling its measured source."""
+    receipt=load(root/'receipt.private.json')
+    need(receipt.get('kind')=='agentops-owned-candidate-window' and receipt.get('status')=='COMPLETE' and
+         receipt.get('qualification')=='PASS' and type(receipt.get('lease_exit')) is int and receipt['lease_exit']==0 and
+         not receipt.get('errors') and
+         receipt.get('production_selected') is False and receipt.get('owned_forward_closed') is True and
+         receipt.get('candidate_closed')=={'status':'COMPLETE','owned_cleanup':True,'production_selected':False},
+         'candidate reference requires complete qualified cleanup and recovery')
+    need(receipt.get('sandboxes_before')==receipt.get('sandboxes_after') and 'sandboxes_before' in receipt and
+         receipt['comparison']['all_tasks_successful_both_arms'] is True and receipt['comparison']['exact_frozen_replay'] is True,
+         'candidate reference sandbox/task/replay closure differs')
+    for key in ('production_before','production_after'):
+        state=receipt[key];binding=state['binding']
+        need(state['status']=='PASS' and all(binding[k] is True for k in ('loaded','idle','auth')) and
+             binding['elf_sha256']==receipt['reference_identity']['elf_sha256'] and
+             binding['config_sha256']==receipt['reference_identity']['config_sha256'],
+             'candidate reference selected recovery was incomplete')
+    need(stable_binding(receipt['production_before']['binding'])==stable_binding(receipt['production_after']['binding']),
+         'candidate reference restored a different selected process/profile')
+    supervisor=pin(ref['supervisor'])
+    need(sha(supervisor)==receipt['supervisor_sha256'] and
+         ref['supervisor']['source_commit']==receipt['wrapper_source_commit'], 'reference supervisor source binding differs')
+    identity=receipt['candidate_identity'];ready=receipt['candidate_before']
+    need(ready['source_commit']==identity['source_commit'] and ready['binding']['elf_sha256']==identity['elf_sha256'] and
+         ready['binding']['config_sha256']==identity['config_sha256'] and
+         all(ready['binding'][key] is True for key in ('loaded','idle','auth')), 'measured reference identity differs')
+    bridge=load(pin(ref['source_bridge']));build=load(pin(ref['public_build']))
+    need(bridge['status']=='PUBLIC_SOURCE_EXACT_ELF_BRIDGE_PASS' and
+         bridge['original_qualification_source_commit']==identity['source_commit'] and
+         bridge['original_elf_sha256']==bridge['rebuilt_elf_sha256']==identity['elf_sha256'] and
+         bridge['public_build_receipt_sha256']==ref['public_build']['sha256'] and
+         bridge['hardware_requalification_claim'] is False and bridge['qualification_receipts_rewritten'] is False and
+         build['status']=='RUNTIME_BUILD_PASS' and build['source_commit']==bridge['public_source_commit'] and
+         build['source_tree']==bridge['public_source_tree'] and
+         build['source_archive_sha256']==bridge['public_source_archive_sha256'] and
+         build['gpu_execution'] is False and build['production_changed'] is False and
+         len([value for value in build['elfs'].values() if value=={'bytes':bridge['elf_bytes'],
+              'sha256':identity['elf_sha256']}])==1, 'exact public source/ELF bridge is missing')
+    selected_identity={**identity,'source_commit':bridge['public_source_commit']}
+    package_path=pin(ref['replay_package']);package=load(package_path)
+    # This is the package the reference replay actually executed. Its own live
+    # run may have generated different tool-call IDs; those bytes stay untouched.
+    if 'executed_replay_package' in receipt:
+        executed=receipt['executed_replay_package']
+        need(isinstance(executed,dict) and set(executed)=={'sha256','request_count'} and
+             type(executed['request_count']) is int and executed['request_count']==len(package['rows']) and
+             executed['sha256']==receipt['reference_scope']['replay_package_sha256'],
+             'explicit executed reference replay binding differs')
+        executed_sha=executed['sha256']
+    else:
+        need(set(receipt['reference_files'])==set(REFERENCE_FILES),
+             'explicit executed replay package required for a candidate-reference window')
+        executed_sha=receipt['reference_files']['live-r0/private/replay.json']
+    need(ref['replay_package']['sha256']==executed_sha and digest(encoded(package))==executed_sha,
+         'executed reference replay package differs')
+    before=load(root/'baseline-input-witness.private.json')
+    after={'status':'PASS','binding':load(root/'candidate-witness-binding.private.json'),
+           'witness':load(root/'candidate-input-witness.private.json')}
+    need(stable_binding(before['binding'])==stable_binding(receipt['production_before']['binding']) and
+         stable_binding(after['binding'])==stable_binding(ready['binding']), 'reference witness process/profile differs')
+    def runtime(value):
+        return {'binary':{'sha256':value['elf_sha256']},'config':{'sha256':value['config_sha256']}}
+    need(witness_match(before,after,package,runtime(receipt['reference_identity']),runtime(identity))==receipt['input_identity'],
+         'reference actual renderer input witness differs')
+    replay=load(root/'replay-r0/run.json')
+    need(replay['input_witness_sha256']==digest(encoded(after['witness'])), 'reference replay witness binding differs')
+    return receipt,identity,selected_identity,package_path
+
+
 def reference(plan):
-    root=Path(plan['reference']['directory'])
-    need(set(plan['reference']['files'])==set(REFERENCE_FILES),'complete frozen reference file set required')
-    for name,expected in plan['reference']['files'].items():pin({'path':str(root/name),'sha256':expected})
-    receipt=load(root/'receipt.json')
-    need(receipt.get('status')=='COMPLETE' and receipt.get('lease_exit')==0 and receipt.get('after',{}).get('phase')=='closed',
-         'reference API window must have completed with verified cleanup')
-    need(receipt.get('sandbox_cleanup_complete') is True and receipt.get('sandboxes_before')==receipt.get('sandboxes_after'),
-         'reference sandbox resources differ')
-    identity=receipt['identity'];runs=[load(root/(name+'/run.json')) for name in ('live-r0','live-r1')]
-    replay=load(root/'replay-r0/run.json');package=load(root/'live-r0/private/replay.json')
+    ref=plan['reference'];root=Path(ref['directory']);kind=ref.get('kind','selected-window-v1')
+    need(kind in ('selected-window-v1','candidate-window-v1'),'explicit supported reference kind required')
+    files=REFERENCE_FILES if kind=='selected-window-v1' else CANDIDATE_REFERENCE_FILES
+    need(set(ref['files'])==set(files),'complete frozen reference file set required')
+    for name,expected in ref['files'].items():pin({'path':str(root/name),'sha256':expected})
+    if kind=='candidate-window-v1':
+        receipt,identity,selected_identity,package_path=candidate_reference(ref,root)
+    else:
+        receipt=load(root/'receipt.json')
+        need(receipt.get('status')=='COMPLETE' and receipt.get('lease_exit')==0 and receipt.get('after',{}).get('phase')=='closed',
+             'reference API window must have completed with verified cleanup')
+        need(receipt.get('sandbox_cleanup_complete') is True and receipt.get('sandboxes_before')==receipt.get('sandboxes_after'),
+             'reference sandbox resources differ')
+        identity=selected_identity=receipt['identity'];package_path=root/'live-r0/private/replay.json'
+    runs=[load(root/(name+'/run.json')) for name in ('live-r0','live-r1')]
+    replay=load(root/'replay-r0/run.json');package=load(package_path)
     for run in runs:
         need(run['kind']=='agentops-live' and run['status'] in ('PASS','FAIL') and not run.get('fatal_error') and run['identity']==identity,
              'reference live identity/completion differs')
@@ -86,7 +164,16 @@ def reference(plan):
         need(run['implementation_sha256']==plan['harness']['implementation_sha256'],'reference harness identity differs')
         need(run['tasks']==runs[0]['tasks'] and run['sampling']==SAMPLING and run['limits']==LIMITS and
              run['runtime_policy']==runs[0]['runtime_policy'],'reference task/policy changes')
-    return {'receipt':receipt,'live':runs,'replay':replay,'package':package}
+    if kind=='candidate-window-v1':
+        need(all(run['status']=='PASS' and all(row['status']=='success' for row in run['results']) for run in runs) and
+             receipt['implementation_sha256']==plan['harness']['implementation_sha256'] and
+             [(row['name'],row['exit_code'],row['status']) for row in receipt['runs']]==
+                 [('live-r0',0,'PASS'),('live-r1',0,'PASS'),('replay-r0',0,'PASS')],
+             'qualified candidate reference requires all actual live outcomes and process exits to pass')
+    return {'receipt':receipt,'identity':identity,'selected_identity':selected_identity,'live':runs,'replay':replay,
+            'package':package,'package_path':str(package_path),'scope':{'kind':kind,
+            'ttcr':'reference live-r0/live-r1','exact_replay':'package actually executed by reference replay-r0',
+            'replay_package_sha256':digest(encoded(package)),'original_receipts_unchanged':True}}
 
 
 def local_binding(plan,manifest,baseline):
@@ -241,6 +328,12 @@ def compare_runs(compare,baseline,out):
             'exact_frozen_replay':replay['all_rows_application_exact']}
 
 
+def executed_package(replay,package):
+    need(replay['package_sha256']==digest(encoded(package)) and len(replay['rows'])==len(package['rows']),
+         'finished replay did not execute the complete admitted package')
+    return {'sha256':replay['package_sha256'],'request_count':len(replay['rows'])}
+
+
 def validate_plan(plan):
     need(plan.get('schema')==1 and plan.get('kind')=='agentops-candidate-window-plan','plan schema')
     need(isinstance(plan['ssh']['argv'],list) and plan['ssh']['argv'][0]=='ssh' and
@@ -253,7 +346,7 @@ def validate_plan(plan):
     baseline=reference(plan);p=manifest['recipe']['production']
     expected={key:p[name]['sha256'] for key,name in (('elf_sha256','binary'),('config_sha256','config'))}
     expected['source_commit']=p['source_commit']
-    need(baseline['receipt']['identity']==expected,'frozen baseline is not the recovery production identity')
+    need(baseline['selected_identity']==expected,'frozen baseline is not the recovery production identity')
     need(all(run['model']==p['model'] for run in baseline['live']),'baseline model differs')
     need(re.fullmatch('[0-9a-f]{40}',plan['wrapper_source_commit']),'explicit supervisor source commit required')
     for name in ('agentops_http_window.py','agentops_http_candidate.py','agentops_http_container.py'):
@@ -273,7 +366,8 @@ def window(plan_path,out):
     identity={'source_commit':c['source_commit'],'elf_sha256':c['binary']['sha256'],'config_sha256':c['config']['sha256']}
     write(out/'identity.json',identity,fresh=True)
     receipt={'schema':1,'kind':'agentops-owned-candidate-window','status':'RUNNING','candidate_identity':identity,
-             'reference_identity':baseline['receipt']['identity'],'plan_sha256':sha(plan_path),
+             'reference_identity':baseline['identity'],'selected_reference_identity':baseline['selected_identity'],
+             'reference_scope':baseline['scope'],'plan_sha256':sha(plan_path),
              'wrapper_source_commit':plan['wrapper_source_commit'],'supervisor_sha256':sha(__file__),
              'remote_manifest_sha256':plan['manifest']['sha256'],'implementation_sha256':H.implementation_identity(),
              'reference_files':plan['reference']['files'],'runs':[],'production_selected':False}
@@ -323,11 +417,12 @@ def window(plan_path,out):
                     'tasks':[{key:task[key] for key in ('task_id','status','reason','ttcr_s','wall_s')} for task in record['results']]})
                 write(out/'receipt.private.json',receipt)
                 admit_live_result(record,code)
-            argv=[sys.executable,str(harness/'harness.py'),'replay','--record',str(Path(plan['reference']['directory'])/'live-r0/private/replay.json'),
+            argv=[sys.executable,str(harness/'harness.py'),'replay','--record',baseline['package_path'],
                 '--input-witness',str(out/'candidate-input-witness.private.json'),'--request-timeout','180','--out',str(out/'replay-r0'),*common]
             with (out/'replay-r0.log').open('xb') as log:code=run_monitored(argv,env,log,lease,tunnel,1800,output)
             replay=load(out/'replay-r0/run.json');receipt['runs'].append({'name':'replay-r0','exit_code':code,'status':replay['status']})
             need(replay['status'] in ('PASS','MISMATCH') and code in (0,1),'replay process did not finish normally')
+            receipt['executed_replay_package']=executed_package(replay,baseline['package'])
             receipt['comparison']=compare_runs(compare,baseline,out)
             receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and receipt['comparison']['exact_frozen_replay'] else 'FAIL'
             receipt['status']='COMPLETE'
