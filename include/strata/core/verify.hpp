@@ -29,6 +29,7 @@
 #include "strata/core/session.hpp"
 #include "strata/core/verify_moe_capture.hpp"
 #include "strata/core/qwen4_ep_helper.hpp"
+#include "strata/core/qwen4_ep_window.hpp"
 #include "strata/core/qwen4_dense_peers.hpp"
 #include "strata/kernels/sampler.hpp"
 
@@ -106,6 +107,10 @@ public:
     /// `max_t` <= kVerifyMaxT.  `head` may be null (the canonical head is then run per token).
     bool init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
               const NativeHead* head, int max_t, std::string& err);
+
+    /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
+    /// Retains prefill banks, copies/proves foreign quarters, before serving requests.
+    bool prepare_qwen4_ep_window(std::string& err);
 
     /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` = argmax after token t.
     /// The PLE rows are gathered here from `ss.ple_prev` and the tokens.  Captures the T-token graph on first use.
@@ -397,6 +402,11 @@ private:
     VerifyMoeCapture moe_capture_;
     Qwen4EpHelper ep_helper_;
     bool ep_helper_eligible() const;
+    std::shared_ptr<Qwen4EpWindow> ep_window_;
+    // Watchdog publication follows completed startup setup; it never reads a
+    // shared_ptr while the serving thread assigns the linked owners.
+    std::atomic<Qwen4EpWindow*> ep_window_cancel_{nullptr};
+    bool ep_window_eligible() const;
     Qwen4DensePeers dense_peers_;
     bool dense_peers_eligible() const;
     RemoteExpertOpt* remote_opt_ = nullptr;

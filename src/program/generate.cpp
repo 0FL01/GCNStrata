@@ -5554,6 +5554,14 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if (strata::core::Qwen4EpWindow::requested()) {
+        const char* why = !o.serve ? "requires --serve" : o.pipeline_windows != 0 ? "requires --pipeline-windows 0"
+            : o.batch != 0 || o.batch_mtp ? "does not support batch slots" : o.spec < 2 || o.spec > 8 ? "requires --spec 2..8"
+            : o.spec_split ? "requires unsplit verifier windows" : !o.no_prefill_borrow ? "requires --no-prefill-borrow"
+            : o.adapt_every != 0 || o.adapt_async ? "requires immutable expert banks (--adapt-every 0, no --adapt-async)"
+            : o.pcie_frac != 0 ? "requires --pcie-frac 0" : nullptr;
+        if (why) { std::fprintf(stderr, "strata generate: STRATA_Q4_EP_WINDOW: %s\n", why); return 2; }
+    }
     // STRATA_DFLASH2=<draft gguf> (opt-in, serve, no --mtp, --pipeline-windows 0): the native Qwen3.8 DFlash2 drafter
     // (src/core/dflash2_qwen.hpp) proposes up to 7 tokens a window.  It lives on STRATA_DFLASH2_DEV (default: the last
     // stage's GPU) and is allocated here, before the expert caches are sized, so they are sized around it.
@@ -10087,6 +10095,16 @@ int main(int argc, char** argv) {
         // issue #31's thread dumps show the host stuck in that cudaMemcpyAsync on a driver lock for good.  The copy
         // kernel needs no host CUDA call there, and costs ~1-3% decode on IQ3_S (45.3 -> 44.8 tok/s, 8 requests).
         ver.set_pcie_mode(o.pcie_mode == "dma" ? 0 : o.pcie_mode == "direct" ? 1 : 2);
+        // Allocate/prove foreign expert quarters after all ordinary buffers and
+        // all four owner verifiers exist, before accepting any request.
+        if (strata::core::Qwen4EpWindow::requested() && any_loan) {
+            std::fprintf(stderr, "strata serve: Qwen4 EP window cannot lend resident expert slots to prefill\n");
+            return 1;
+        }
+        if (!ver.prepare_qwen4_ep_window(err)) {
+            std::fprintf(stderr, "strata serve: %s\n", err.c_str());
+            return 1;
+        }
         // --pipeline-windows 2: stage 0's GDN state before a speculative commit, restored when the guess was wrong.
         // Window W reads the state its snapshot must hold and no window writes it (only commits do), so it is copied
         // on a side stream while W runs, into the buffer of W's parity, and only W's speculative commit waits for it
