@@ -1170,6 +1170,7 @@ int down_tg(int ct) {
 bool launch_one(const GrMulti& m, int variant, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0);
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
 bool q4_hc_direct_down(const GrMulti& m, cudaStream_t st);
+void q4_hc_direct_up(const GrMulti& m, cudaStream_t st);
 #endif
 void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0) {
     if (variant >= kHcOneDown && launch_one(m, variant, st, stamp_buf, stamp_i0)) return;
@@ -1201,6 +1202,9 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
         return no != nullptr && no[0] != '\0' && no[0] != '0';
     }();
     const bool exact_t = !no_multi_gr;
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    bool q4_combined = false;
+#endif
     for (int c0 = 0; c0 < n_tok; c0 += chunk_tok) {
         const int ct = n_tok - c0 < chunk_tok ? n_tok - c0 : chunk_tok;
         GrMulti c{};
@@ -1217,9 +1221,10 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
         // (decided once per device: this runs per layer when decode is not captured)
         const bool max4 = ct <= 4 && gr_down_max4();
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-        if (staged && fast && norm_fast_on() && q4_hc_direct_down(c, st)) {
-            // Only the down/inject projection changes. Original norm/up,
-            // stage stamps, scratch ownership and in-place epilogue remain.
+        if (ct == n_tok && staged && fast && norm_fast_on() && q4_hc_direct_down(c, st)) {
+            // One admitted complete T5..8 read selects both measured stages.
+            // Norm/stamps/scratch ownership and in-place arithmetic remain.
+            q4_combined = true;
         } else
 #endif
         if (staged) {
@@ -1256,6 +1261,10 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
         }
     }
     if (stamp_buf) gpu_stamp(stamp_buf, stamp_i0 + 1, (void*) st);
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (q4_combined) q4_hc_direct_up(m, st);
+    else
+#endif
 #if STRATA_GR_FAST_BUILD
     if (fast && !q8w) gr_up_fast_kernel<<<UPM_BLOCKS, THREADS, 0, st>>>(m);
     else
