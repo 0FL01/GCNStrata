@@ -101,3 +101,38 @@ remain; later direct-device transfer must preserve ownership and commit order.
 No device correctness, acceleration, acceptance or deployment is claimed by
 these CPU checks. Full AgentOps, exact replay and lifecycle gates belong to the
 decode goal's hardware campaign.
+
+## Independent CPU forward oracle
+
+`tools/dflash2_qwen_reference.py` reads native GGUF or the original BF16
+Safetensors with NumPy and the in-repository header reader. It checks Qwen4
+geometry and block-input metadata, decodes only requested Q5_K embeddings and
+streams the Q8_0 target head in4096-row chunks. The two selector codebooks stay
+mapped in their original precision; the requested candidate rows are decoded.
+Reference activations and KV are FP32, with per-query attention. It preserves
+the donor Torch convolution equation's separate products, so GPU fused sums
+are compared with a numerical tolerance.
+
+The oracle checks all395158784 decoded BF16 coefficients exactly against the
+pinned Safetensors checkpoint. An independent execution of the pinned donor
+Torch equations on those weights, synthetic taps/embeddings and a512-row
+synthetic head matched selector paths and head top1 in all8 tested blocks at
+positions0/4/2048/6701, B2/B8. Maximum hidden relative L2 was1.47e-5. This is a
+math check, not measured AgentOps acceptance. A separate p350000 probe exposed
+0.00295 relative L2 between NumPy and Torch's independently computed FP32 RoPE
+frequencies; preserve that long-position limitation rather than claiming
+bitwise equivalence.
+
+After a real `candidate_driver.py --mode taps` capture, export its oracle in
+a serialized CPU job:
+
+```sh
+DF2_REF_THREADS=2 python3 tools/dflash2_qwen_reference.py DRAFT.gguf \
+  --target TARGET.gguf --fixture OUTPUT/fixture/agentops \
+  --out OUTPUT/oracle --anchors 4 --widths 2 4 8
+```
+
+Then run `dflash2_qwen_bench DRAFT.gguf TARGET.gguf validate
+OUTPUT/fixture/agentops OUTPUT/oracle/agentops.oracle` under the hardware owner.
+The benchmark's historical magic is retained; Qwen4 width comes from the build.
+Keep the chosen reference pack/head settings identical between oracle and GPU.
