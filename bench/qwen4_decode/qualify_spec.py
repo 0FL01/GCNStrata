@@ -32,6 +32,18 @@ def remove_args(args, names):
     return result
 
 
+def state_args(args, arm):
+    # The native observer intentionally emits owner state only when prompt
+    # cache capacity is positive, including ckpt=0 requests. A fresh process
+    # and ckpt=0 make forced rejection cold without disabling the observer.
+    q.need(arm in ('reference', 'candidate', 'forced-reject'), 'Unknown state arm')
+    args = q.set_args(args, q.CACHE_ARGS)
+    if arm == 'reference':
+        args = q.set_args(remove_args(args, ('--mtp', '--mtp-window')), {'--spec': 2})
+    q.need(int(args[args.index('--prompt-cache') + 1]) > 0, 'State observer requires positive prompt cache capacity')
+    return args
+
+
 def compare_target(a, b, cancelled=False):
     q.need(a['input_sha256'] == b['input_sha256'], 'Target comparison input differs')
     if cancelled:
@@ -146,16 +158,14 @@ def run(a):
             args, env, extra = list(profile['args']), dict(profile['env']), []
             state = a.mode == 'state'
             if state:
-                args = q.set_args(args, q.CACHE_ARGS)
+                args = state_args(args, arm)
                 env.update(STATE_ENV)
                 if arm == 'reference':
                     # Native --serve admits capacity >=2. Without either
                     # drafter the generator nevertheless executes actual T1.
-                    args = q.set_args(remove_args(args, ('--mtp', '--mtp-window')), {'--spec': 2})
                     for key in MTP_ENV:
                         env.pop(key, None)
                 elif arm == 'forced-reject':
-                    args = q.set_args(args, {'--prompt-cache': 0})
                     payload = out / 'forced-reject.bin'
                     payload.write_bytes(rejection_payload(base['ids'], reference['actual/base']['tokens']))
                     env.update(STRATA_DFLASH2_T='8', STRATA_DFLASH2_REPLAY='/forced-reject.bin')
