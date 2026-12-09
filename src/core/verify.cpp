@@ -13,6 +13,7 @@
 #include "strata/core/on_device.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/qwen4_kquant_policy.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
 #include "strata/kernels/native_router.hpp"
@@ -2135,6 +2136,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const char* e = std::getenv("STRATA_FUSE_HEAD_GR");
         return e && e[0] == '1';
     }();
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    static const bool q4_kquant_reuse = [] {
+        const char* e = std::getenv("STRATA_Q4_KQUANT_REUSE");
+        if (!e || e[0] != '1' || e[1]) return false;
+        // Explicit native expert experiments keep their established dispatch.
+        for (const char* name : {"STRATA_EXPERT_V2", "STRATA_EXPERT_V2K", "STRATA_GROUPED_V1",
+                 "STRATA_EXP_MODE", "STRATA_EXPDEC", "STRATA_HIP_SWIGLU_FUSED", "STRATA_OLD_IQ_MMVQ",
+                 "STRATA_NO_SUB16_GU", "STRATA_TSUM"})
+            if (std::getenv(name)) return false;
+        return true;
+    }();
+#endif
     const bool fuse_head_gr = !loop_steps_ && fuse_head_gr_env && (le_ == g.n_layers) && (head_ != nullptr && head_->loaded()) &&
                               !cvec().covers(g.n_layers - 1);
     auto post = [&](int64_t l, int grp) -> bool {
@@ -2161,6 +2174,23 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // the layer's GGUF formats (i-quant gate/up, Q2_0 / IQ4_NL down)
                 const auto& f = lay.fmt[(size_t) l];
                 const NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                // This seam is local to the full-resident verifier. EP helper
+                // graphs keep their native dispatch until a composition gate.
+                if (q4_kquant_reuse && ar_on() && G == 1 && gy == 0) {
+                    const auto p = qwen4_kquant_policy(f.gu_type, f.d_type, f.n_embd, f.n_ff, n, cap, cap);
+                    if (p.rows && native_qwen4_kquant_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
+                            nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, dst_buf, cs,
+                            {p.rows, p.rows, p.activation_lds, p.activation_lds}, 0)) {
+                        static const bool reported = [] {
+                            std::fprintf(stderr, "strata: STRATA_Q4_KQUANT_REUSE=1: measured local Qwen4 expert reuse active (T2/4/8)\n");
+                            return true;
+                        }();
+                        (void)reported;
+                        return;
+                    }
+                }
+#endif
                 native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
                                       nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, dst_buf, cs, gy);
             } else {

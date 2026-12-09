@@ -1,8 +1,31 @@
 # Qwen4 narrow grouped K-quant weight reuse
 
 This is an explicit component experiment. It does not change an environment
-default or the engine's expert dispatch. Hardware parity and performance are
-pending; the campaign owner alone runs GPU jobs.
+default. The first local component has passed hardware parity; an opt-in
+verifier dispatch is source-integrated for separate full-engine qualification.
+The campaign owner alone runs GPU jobs.
+
+## First actual component result and runtime policy
+
+The owner-run R2 gate passes 12 actual layer/width cases and six variants,
+comparing 280350720 bytes across eager outputs, poisoned graph replays,
+gate/up/SwiGLU/Q8 scratch, original top-k contributions, ordered combines,
+inputs, weights and canaries. Actual captures cover layers10/20/32 and
+T1/T2/T4/T8. Full-chain T4 saves approximately28–50us per measured layer;
+T8 saves66–95us. T1 loses1–3us for the conservative variants and stays stock.
+These warmed component deltas are not summed into an engine speed claim.
+
+`STRATA_Q4_KQUANT_REUSE=1` selects measured uniform R1/global at T2 and
+R2/LDS at T4/T8, for Q4_K/Q5_K and Q5_K/Q6_K pairs only. Intermediate widths
+retain stock dispatch. The hook is confined to the Qwen4 gfx906 full-resident
+local verifier, G1 and full-capacity group launch. Actual token count is
+passed explicitly to the selector. Native expert override controls take
+precedence. The global grouped API and EP helper dispatch are unchanged;
+EP composition requires its own gate. The flag is off by default.
+
+The [component receipt](receipts/qwen4-kquant-reuse-component.json) binds
+the native ELF, raw log and selected ABBA rows. Full engine, actual AgentOps,
+state and production gates remain pending for this runtime policy.
 
 ## Owned device gate
 
