@@ -21,6 +21,7 @@ import sys
 import time
 import uuid
 import agentops_spec_policy as spec_policy
+import agentops_kernel_policy as kernel_policy
 
 HEX = re.compile('[0-9a-f]{64}\\Z')
 SAFE_PATH = re.compile('/[A-Za-z0-9_./-]+\\Z')
@@ -84,7 +85,11 @@ def pin(item):
     return path
 
 
-def config_delta(base,candidate,delta,policy=None):
+def config_delta(base,candidate,delta,policy=None,kernel_transition=None):
+    if kernel_transition is not None:
+        need(policy is not None and delta==kernel_policy.config_transition(base,candidate,policy,kernel_transition),
+             'Declared Q8 kernel transition differs')
+        return
     if policy is not None:
         need(delta==spec_policy.config_transition(base,candidate,policy),'Declared DFlash2 environment differs')
         return
@@ -108,6 +113,22 @@ def bind_text(source,target):
             '\n        read_only: true\n        bind:\n          create_host_path: false\n')
 
 
+def original_binds(section):
+    """Read only the installed short binds and our exact readonly long form."""
+    short=re.compile(r'      - (/[A-Za-z0-9_./-]+):(/[A-Za-z0-9_./-]+)(?::(?:ro|rw))?\n')
+    long=re.compile(r'      - type: bind\n        source: (/[A-Za-z0-9_./-]+)\n'
+                    r'        target: (/[A-Za-z0-9_./-]+)\n        read_only: true\n'
+                    r'        bind:\n          create_host_path: false\n')
+    result=[];offset=0
+    while offset<len(section):
+        match=short.match(section,offset) or long.match(section,offset)
+        need(match is not None,'unexpected Compose bind syntax')
+        source,target=match.groups();path_safe(source);path_safe(target)
+        need(target not in {target for _,target in result},'duplicate installed Compose mount target')
+        result.append((source,target));offset=match.end()
+    return result
+
+
 def compose_text(original,root,recipe,owner):
     p=recipe['production'];port=recipe['port']
     need('    labels:\n' not in original and '\nnetworks:' not in original,
@@ -125,25 +146,30 @@ def compose_text(original,root,recipe,owner):
     need(len(image_lines)==1,'one explicit service image required')
     text=replace_one(text,image_lines[0],'    image: "'+p['image']+'"')
     text=replace_one(text,p['config']['container_path'],'/qualification-config.json')
-    # Preserve every original bind but make it read-only. Only the service's
-    # short bind syntax is admitted; devices are outside this volumes section.
-    lines=text.splitlines(keepends=True);inside=False;sections=0
-    for i,line in enumerate(lines):
-        if line=='    volumes:\n': inside=True;sections+=1;continue
-        if inside and line.strip() and not line.startswith('      '): inside=False
-        if inside and line.strip():
-            match=re.fullmatch(r'      - (/[A-Za-z0-9_./-]+):(/[A-Za-z0-9_./-]+)(?::(?:ro|rw))?\n',line)
-            need(match is not None,'unexpected Compose bind syntax')
-            source,target=match.groups()
-            if source==p['binary']['path'] and target=='/qualified-strata': source=str(root/'candidate.native')
-            lines[i]=bind_text(source,target)
-    need(sections==1,'one explicit volumes section required')
-    text=''.join(lines)
+    # Installed decode profiles also contain our exact readonly long binds.
+    need(text.count('    volumes:\n')==1,'one explicit volumes section required')
+    start=text.index('    volumes:\n')+len('    volumes:\n')
+    end=start
+    for line in text[start:].splitlines(keepends=True):
+        if not line.startswith('      '):break
+        end+=len(line)
+    binds=original_binds(text[start:end]);converted=[]
+    for source,target in binds:
+        if source==p['binary']['path'] and target=='/qualified-strata':source=str(root/'candidate.native')
+        converted.append(bind_text(source,target))
+    text=text[:start]+''.join(converted)+text[end:]
     need(text.count('        source: '+str(root/'candidate.native')+'\n')==1,'candidate executable bind missing')
     extra=bind_text(str(root/'candidate.json'),'/qualification-config.json')
     if recipe.get('candidate',{}).get('speculative_policy'):
         for artifact in spec_policy.artifact_closure(recipe['candidate']['speculative_policy']):
-            path=path_safe(artifact['path']);extra+=bind_text(path,path)
+            path=path_safe(artifact['path'])
+            if recipe['candidate'].get('kernel_transition'):
+                source=dict((target,source) for source,target in binds).get(path)
+                need(source is not None and any(row['path']==source and row['sha256']==artifact['sha256']
+                     for row in recipe['external_pins']), 'Selected DFlash2 dependency bind/pin differs')
+            else:
+                need(path not in {target for _,target in binds},'Duplicate DFlash2 dependency bind')
+                extra+=bind_text(path,path)
     text=replace_one(text,'    healthcheck:\n',extra+'    healthcheck:\n')
     return text+'\nnetworks:\n  default:\n    labels:\n      qwen4.agentops.packet: "'+owner+'"\n'
 
@@ -166,7 +192,8 @@ def validate_recipe(recipe):
                  *recipe['external_pins']]:pin(item)
     need(recipe['external_pins'],'explicit selected frontend/dependency pins required')
     policy=c.get('speculative_policy')
-    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy)
+    kernel=c.get('kernel_transition')
+    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy,kernel)
     if policy:
         for artifact in spec_policy.artifact_closure(policy):pin(artifact)
     gate=load(c['native_qualification']['path'])
@@ -178,6 +205,15 @@ def validate_recipe(recipe):
              spec_policy.state_policy_matches(plan.get('policy'),policy,plan.get('mounts')) and
              gate.get('production_selected') is False and [arm['arm'] for arm in gate['arms']]==
              ['reference','candidate','forced-reject'],'DFlash2 needs completed source/ELF/config-bound state and rollback gates')
+        if kernel:
+            reference=plan.get('reference',{})
+            need(plan.get('schema')==kernel_policy.NATIVE_SCHEMA and plan.get('kernel_transition')==kernel and
+                 reference.get('source_commit')==p['source_commit'] and reference.get('elf_sha256')==p['binary']['sha256'] and
+                 reference.get('config_sha256')==p['config']['sha256'] and
+                 all(plan[key].get('spec')==8 and plan[key].get('drafter')=='dflash2' for key in ('reference','candidate')),
+                 'Kernel state gate must bind selected DFlash8 and the exact Q8 transition')
+        else:
+            need('kernel_transition' not in plan,'Kernel state proof requires explicit HTTP transition')
     else:
         need(gate.get('status')=='PASS' and gate.get('source_commit')==c['source_commit'] and
              gate.get('elf_sha256')==c['binary']['sha256'],'candidate needs a source/ELF-bound native qualification receipt')
@@ -201,7 +237,8 @@ def prepare(recipe_path,out):
              'renderer-admission.json':recipe['renderer_admission']['path'],
              'agentops_http_candidate.py':str(Path(__file__).resolve()),
              'agentops_http_container.py':str(Path(__file__).with_name('agentops_http_container.py').resolve()),
-             'agentops_spec_policy.py':str(Path(__file__).with_name('agentops_spec_policy.py').resolve())}
+             'agentops_spec_policy.py':str(Path(__file__).with_name('agentops_spec_policy.py').resolve()),
+             'agentops_kernel_policy.py':str(Path(__file__).with_name('agentops_kernel_policy.py').resolve())}
     sources.update({name:row['path'] for name,row in recipe['helpers'].items()})
     for name,path in sources.items():shutil.copyfile(path,out/name)
     original=Path(recipe['production']['compose']['path']).read_text()
@@ -324,7 +361,10 @@ def helper_payload(root,manifest,action,role,record=None):
             'config_sha256':identity['config']['sha256'],'elf_sha256':identity['binary']['sha256'],
             'model':recipe['production']['model'],
             'environment_delta':{} if role=='production' else recipe['candidate']['environment_delta']}
-    if role=='candidate' and recipe['candidate'].get('speculative_policy'):
+    if recipe['candidate'].get('kernel_transition'):
+        result.update(architecture_profile=kernel_policy.PROFILE,
+                      reference_config=load(recipe['production']['config']['path']))
+    elif role=='candidate' and recipe['candidate'].get('speculative_policy'):
         result.update(architecture_profile=recipe['candidate']['speculative_policy']['kind'],
                       reference_config=load(recipe['production']['config']['path']))
     if record is not None:result.update(record=record,package_sha256=digest(encoded(record)))

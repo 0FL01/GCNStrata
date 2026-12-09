@@ -65,5 +65,40 @@ class KernelPolicyTest(unittest.TestCase):
         with self.assertRaises(RuntimeError): k.native_transition(plan, profiles, {'reference': base, 'candidate': candidate})
 
 
+    def test_http_transition_keeps_installed_three_pack_aliases_once(self):
+        import agentops_http_candidate as c
+        from test_agentops_http_candidate import Fixtures
+        _, _, policy, declared = self.configs()
+        recipe=Fixtures.manifest(Path('/private/packet'))['recipe']
+        recipe['candidate']={'speculative_policy':policy,'kernel_transition':declared}
+        recipe['external_pins']=[];extra=''
+        for item in k.S.artifact_closure(policy):
+            source='/installed/dflash/'+Path(item['path']).name
+            recipe['external_pins'].append({'path':source,'sha256':item['sha256']})
+            extra+=c.bind_text(source,item['path'])
+        original=Fixtures.compose().replace('    healthcheck:\n',extra+'    healthcheck:\n')
+        text=c.compose_text(original,Path('/private/packet'),recipe,'f'*32)
+        for item in k.S.artifact_closure(policy):
+            self.assertEqual(text.count('        target: '+item['path']+'\n'),1)
+        self.assertEqual(text.count('create_host_path: false'),7)
+        for bad in (original.replace('create_host_path: false','create_host_path: true',1),
+                    original.replace('read_only: true','read_only: false',1),
+                    original.replace('    healthcheck:\n',extra+'    healthcheck:\n')):
+            with self.assertRaises(RuntimeError):c.compose_text(bad,Path('/private/packet'),recipe,'f'*32)
+        recipe['external_pins'][0]['sha256']='c'*64
+        with self.assertRaises(RuntimeError):c.compose_text(original,Path('/private/packet'),recipe,'f'*32)
+
+    def test_http_normalization_does_not_reintroduce_mtp(self):
+        import agentops_http_container as p
+        base,candidate,policy,declared=self.configs()
+        expected=base['env']
+        self.assertEqual(p.normalize_reference_environment(expected,{},expected,k.PROFILE),expected)
+        self.assertEqual(p.normalize_reference_environment(candidate['env'],k.DELTA,expected,k.PROFILE),expected)
+        with self.assertRaises(RuntimeError):
+            p.normalize_reference_environment(candidate['env'],k.DELTA,expected,k.S.PROFILE)
+        with self.assertRaises(RuntimeError):
+            p.normalize_reference_environment(candidate['env'],dict(k.DELTA,STRATA_OTHER='1'),expected,k.PROFILE)
+
+
 if __name__ == '__main__':
     unittest.main()

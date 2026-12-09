@@ -90,8 +90,22 @@ def relevant(env):
              'HIP_PATH','HIP_DEVICE_LIB_PATH','LLVM_PATH'} or k in OBSERVER_ENV)}
 
 
+def normalize_reference_environment(env,delta,reference,architecture_profile):
+    base={key:value for key,value in env.items() if key not in delta}
+    removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
+             'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
+    need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
+    if architecture_profile=='qwen4-dflash2-q8-kernel-v1':
+        need(delta in ({},{'STRATA_Q4_Q8_POLICY':'1'}),'Unsupported Q8 kernel environment delta')
+    else:
+        need(architecture_profile=='qwen4-dflash2-adaptive-v1','Unsupported reference normalization')
+        base.update(removed)
+    need(base==reference,'Normalized native environment differs from reference profile')
+    return base
+
+
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1'),'Unsupported architectural profile')
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1','qwen4-dflash2-q8-kernel-v1'),'Unsupported architectural profile')
     speculative=architecture_profile is not None
     S, cfg = renderer.S, renderer.cfg
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -124,11 +138,9 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
                                                         visible_devices=S.hip_visible(reference_config))
             ref_effort=S.effort_end_args(reference_config,S.engine_exe(reference_config),renderer.tok) or []
         base_argv=[S.engine_exe(reference_config),'--serve',*ref_profile.argv,*ref_effort]
-        removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
-                 'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
-        need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
-        base_environment.update(removed)
-        need(base_environment==relevant(ref_profile.environment),'Normalized native environment differs from reference profile')
+        base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
+        if architecture_profile=='qwen4-dflash2-q8-kernel-v1':
+            need(base_argv==argv,'Kernel transition changed resolved argv')
     expected_spec=8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
               '--kv':'int8','--spec':str(expected_spec),'--adapt-every':'0','--prefill-pipe':'512'}

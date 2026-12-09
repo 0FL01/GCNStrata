@@ -98,6 +98,27 @@ class CompositeReference(unittest.TestCase):
             (root/'build.json').write_bytes(C.encoded(build));ref['canonical_build']['sha256']=C.sha(root/'build.json')
             with self.assertRaisesRegex(RuntimeError,'canonical measured'):W.reference(plan)
 
+    def test_decode_build_is_bound_only_under_explicit_kernel_reference_kind(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);plan=self.fixture(root);ref=plan['reference']
+            ref.pop('source_bridge');ref.pop('public_build')
+            ref['kind']=W.kernel_policy.REFERENCE_KIND
+            build={'status':'COMPILE_LINK_PASS','source_commit':'a'*40,'sha256':{'strata':'b'*64},
+                   'gpu_execution':False,'source_manifest_sha256':'c'*64,'ggml_tracked_status':'',
+                   'flags':{'STRATA_GEOMETRY':'q4_lite','CMAKE_HIP_ARCHITECTURES':'gfx906'}}
+            identity=C.load(root/'receipt.private.json')['candidate_identity']
+            build['sha256']['strata']=identity['elf_sha256']
+            path=root/'decode-build.json';path.write_bytes(C.encoded(build))
+            ref['decode_build']={'path':str(path),'sha256':C.sha(path)}
+            _,measured,selected,_=W.candidate_reference(ref,root)
+            self.assertEqual(measured,selected)
+            ref['kind']='candidate-window-v1'
+            with self.assertRaises(RuntimeError):W.candidate_reference(ref,root)
+            ref['kind']=W.kernel_policy.REFERENCE_KIND
+            for key,value in [('source_commit','0'*40),('gpu_execution',True),('ggml_tracked_status',' M file')]:
+                bad=copy.deepcopy(build);bad[key]=value;path.write_bytes(C.encoded(bad));ref['decode_build']['sha256']=C.sha(path)
+                with self.assertRaises(RuntimeError):W.candidate_reference(ref,root)
+
     def test_other_live_generated_package_cannot_replace_executed_bytes(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);plan=self.fixture(root);p=root/'live-r0/private/replay.json'
