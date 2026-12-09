@@ -51,3 +51,30 @@ capture member changes `sizeof(Verifier)`, so every translation unit depending
 on `verify_moe_capture.hpp` must be rebuilt. The retained frozen406 Ninja
 dependency closure contains `verify.cpp`, `generate.cpp`, and
 `qwen4_ep_helper.cu`. Replacing only `verify.cpp.o` is insufficient.
+
+## First actual device gate: smaller tiles rejected
+
+The source7695ce8 component completed254,201,856 exact full-word comparisons
+on gfx906 device0, including actual recorded output, in-place updates, guards,
+immutable tensors, and changed A→B→A payloads in the same graphs. Both variants
+were slower at every tested prefix width. At T8 the baseline eight-HC chain
+took908.519 microseconds, variant1 took1075.919 (0.8444×), and variant2
+took1441.079 (0.6303×, matched baseline908.280). The full result and source,
+ELF, capture and private-evidence hashes are in
+[the component receipt](receipts/hc-narrow-component.json).
+
+Neither candidate is admitted to production. Remaining-device repetition of
+the same performance hypothesis was cancelled. The source establishes that
+the initial change kept approximately the same total physical wave count
+(132 versus130), while doubling or quadrupling the number of staging barriers
+and block-replicated activation copies. Registers and per-block LDS fell,
+but that alone did not reduce full-chain latency. These observations do not
+establish an HBM bandwidth limit; no counter attribution has been made.
+For T1–4, the checked reference also uses its existing one-kernel fused path,
+whereas these explicit candidates have separate norm/down/up launches.
+
+The next experiment separates the mechanisms: preserve the original1024-wide
+K tile while changing rows per block, then compare direct activation loads
+without staging and independent token groups. All use the same canonical
+dot8, increasing per-lane K order and XOR32 reduction. They must pass the
+same full-chain oracle before their timings can be interpreted.
