@@ -669,3 +669,148 @@ The corrected frozen v3 preserves the numerical and dispatch gates and reruns
 the entire twenty-two-process matrix. Its owner and recovery lease both exit0;
 the authenticated selected R2 service returns healthy, loaded and idle with
 unchanged executable, configuration and qualification pins.
+
+
+## Current R2 phase budget and selected QSA compiler resources
+
+The [fresh R2 phase receipt](../../bench/qwen4_frontier/receipts/r2-current-phase-profile.json)
+binds two fresh processes and four matched 32K/64K requests to the selected
+`b0af266` source, `64aa6ddd…` ELF and unchanged configuration. Both arms use
+identical trace/state observers and explicit qualification cache4; TIMING
+adds only the existing phase timer. All committed owner states, the complete
+same-history raw MTP hash range, request trajectories and counters match.
+The selected 10240-resident-expert, INT8/350000 profile and authenticated R2
+recovery close successfully. Production cache0 is not relabelled as cache4.
+
+At 64K, the last owner's shared host wall closes exactly as **3095.891 ms
+fill + 18596.882 ms service + 1668.059 ms callbacks + 0.219 ms other chunk-tail
+work + 113.684 ms between chunks + 0.354 ms final drain = 23475.089 ms**.
+Owners 0/1/2 have service totals of 18192.702/18389.645/17584.715 ms. Their work
+overlaps; those totals are not added into wall time. Owner0's remaining
+4244.420 ms is pipeline drain, not proof of idle GPUs.
+
+On owner3, printed stream intervals allocate 3491 ms to HC, 3822 ms to routed
+GU+down and 4650 ms to QSA projection/selection/attention. GDN input
+projections take 2629 ms, convolution/gates 96 ms, recurrence **plus output
+normalization** 816 ms and output projection 880 ms. A recurrence optimization
+cannot claim the whole 4421 ms GDN-family budget. QSA selection is 985 ms at
+64K versus 314 ms at 32K; context and chunk shape both change between these
+observations. The last eight large callbacks are consistent with the source
+MTP suffix clipping rule, but their 1668 ms is not isolated MTP GPU time.
+
+These are stream-event and host intervals, including queue/host waits where
+the emitter charges them. Router synchronization is not CPU routing time;
+owner0 embedding intervals can contain pipeline backpressure. The one paired
+CONTROL/TIMING observation differs by 19.458/12.341 ms at 32K/64K, but both arms
+already have observers. It establishes neither profiler overhead nor a new
+clean PP baseline. The public [reader](../../bench/qwen4_frontier/prefill_phase_report.py)
+and its nine CPU groups replay the actual completed native records, reject
+missing/misordered phase and companion records, and preserve rounding bounds.
+The [source/method note](../../bench/qwen4_frontier/GDN_PARALLELISM_RECON.md)
+keeps actual GDN/BLAS launch names explicitly unobserved.
+
+The failed earlier acquisition remains recorded: its owner wrapper rejected
+an absent-container inspection before starting an experimental native process.
+The exact original stderr was not persisted. A later same-host replay showed
+that generic inspection and typed container inspection use different message
+capitalization/wording. The new frozen wrapper uses typed inspection, validates
+the exact requested name and rejects unknown responses. The complete four-
+request matrix was then run afresh; the failed attempt contributes no timing.
+
+A separate [static QSA audit](../../bench/qwen4_frontier/receipts/r2-qsa-static-resources.json)
+reads the exact selected ELF without executing it. Eleven score/top-k symbols
+share one extracted code object. The counted reg33 top-k has 432 private bytes
+per thread, compiler-reported SGPR/VGPR spills 215/189 and 8654 static instructions;
+the compiled wide counted alternative has private0 and 883 instructions. These
+are compiler resources, not retired work, traffic or occupancy. They motivate
+an exact streaming top-k discriminator on actual captures, including the
+selection-to-current-wide4 attention chain. Existing native wide4 host dispatch
+at rows 2560/4096 remains proven by the phase run; a different switch alone is
+not evidence of selection dispatch or a gain.
+
+Priorities now follow the measured budgets: finish native HC SMALL/HPA,
+measure bounded MTP overlap, test QSA selection, and examine pipeline scheduling.
+Even eliminating the entire measured fill cannot by itself meet 4000 PP while
+the last-owner service interval alone remains 18.597 seconds. The selected R2
+production baseline and its decode qualification remain unchanged.
+
+
+## Q5_K down/J64 I64 screen: numerical PASS, performance rejected
+
+The fixed 28-process component screen rejects both smaller output-row tiles.
+The original bucketed implementation remains the baseline. These measurements
+cover the complete routed MoE chain on one gfx906 GPU; they do not establish a
+model-level PP or decode change.
+
+### Actual result
+
+- **Q4_K/Q5_K, T=2560, 230 active experts:** original bucket 13.939925 ms;
+  rebuilt control 13.942085 ms; I64w4 14.976246 ms (**+7.434% time**);
+  I64w8 16.010406 ms (**+14.853%**).
+- **IQ4_XS/Q5_K, T=4096, 247 active experts:** original bucket 22.937930 ms;
+  rebuilt control 22.931769 ms; I64w4 24.499529 ms (**+6.808% time**);
+  I64w8 26.095372 ms (**+13.765%**).
+
+Each candidate lost to every full control process in both reversed runs.
+Original-bucket before/after drift was +0.0517% and +0.0153%; the rebuilt
+controls differed from the bracket medians by +0.0155% and -0.0269%.
+The loss is substantially larger than those observed control differences.
+The estimator is the helper's upper order statistic of 12 event samples per
+process, followed by the median of the two process medians. The JSON receipt
+preserves each process median and the exact comparison arithmetic.
+
+The full-chain event interval includes activation quantization and routing,
+GU, SwiGLU, hidden quantization and Q5 down. There is no prepack or persistent
+conversion hidden outside this interval. All 28 processes passed poisoned
+fullword GU/down oracles, finiteness, original-input checks, 13 allocation
+guards and Q8 guard bytes after timing and replay. Prefixes 1/33/257 add 12
+numerical/dispatch cases; ten are genuine no-J64 negative controls. The two
+Q4 prefix-257 cases exercise the changed specialization. Across all processes
+there are 228 retained event samples. Independent CPU replay revalidated the
+raw records, actual routing, fixed order, image/mount/environment identities,
+child/container exit codes and owned cleanup. The outer lease and supervisor
+closed successfully, with authenticated recovery of the unchanged qualified R2.
+
+### What the tile change actually did
+
+The [isolated header generator](https://github.com/0FL01/GCNStrata/blob/451b51f3419e9fb98d14cd19079f62d2ad726a9c/bench/qwen4_frontier/prepare_q5down_tile_headers.py)
+changes only Q5_K down at J=64, preserving original J pricing, GU and numerical
+tile-loader/dot/fold headers. The
+[bucketed probe](https://github.com/0FL01/GCNStrata/blob/451b51f3419e9fb98d14cd19079f62d2ad726a9c/bench/qwen4_frontier/mmq_bucketed_probe.cu) launches N/I row tiles.
+Changing I128 to I64 therefore doubles the selected J64 row CTAs. On the
+actual Q4 route this raises total down CTAs from 9,392 to 14,432; on IQ4 from
+12,992 to 20,608. Other J widths retain their original CTAs, and the six
+down launches per full case remain six. GU CTAs remain 4,312 and 6,624.
+
+Static resources improve in one dimension: VGPRs fall from 115 to 79 (four
+waves/CTA) or 86 (eight waves/CTA). All three have zero private storage and
+zero reported register spills. Requested dynamic LDS, **derived from the
+pinned launch formula**, falls from 46,416 B to 27,432 B / 28,456 B. The formula
+includes row IDs, the quantized-weight tile and the 9,216-B activation tile,
+with padding to nthreads*4. Static group-segment size zero does not mean that
+these kernels use no LDS.
+
+Smaller row tiles repeat per-CTA activation staging, lookup/setup and control
+work. I64w4 keeps the same total wave count for selected J64 work, while
+I64w8 doubles it. The unchanged 9,216-B activation slab is associated with
+each smaller row tile; the weight slab halves. This supports a specific
+explanation to test: reduced register/LDS demand failed to repay the extra
+tile setup and repeated activation work. It does **not** measure occupancy,
+HBM traffic, dynamic instruction counts or the causal share of each cost.
+The retained timings cover the whole chain, so no isolated GU/down latency
+is inferred from them.
+
+### Decision and next falsifier
+
+Reject both I64 variants for runtime integration at these captured shapes.
+Keep the default I128/512-thread specialization and pursue the independently
+measured bottlenecks. Reopening this direction would require a materially
+different way to reduce register demand while preserving output-row reuse.
+A minimal falsifier for the explanation would separately time the actual
+J64 down work and measure activation/issue behavior under the same routing;
+repeating the rejected full-chain matrix without such a change adds little.
+
+Build/source/ELF and static resource identities are in
+[the Q5 receipt](../../bench/qwen4_frontier/receipts/q5down-fixed28.json). Original captures, routing/input hashes, operational
+bindings and raw receipts remain private. No serving source or selected
+production profile was changed by this component screen.

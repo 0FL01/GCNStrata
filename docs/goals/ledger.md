@@ -834,3 +834,33 @@ notes describe the measured campaign, not the live service.
   [build](../../bench/qwen4_frontier/receipts/round19-native-down-build.json),
   [native Q6](../../bench/qwen4_frontier/receipts/native-q6-components.json),
   [journal](2026-12-08-qwen4-prefill-frontier-public.md).
+
+
+## 2026-12-09 — Current R2 phases, QSA resources and Q5 tile rejection
+
+- **Current critical path:** four diagnostic requests/two fresh processes
+  close exact same-history owner state/raw MTP and actual dispatch. Owner3
+  64K wall 23475.089 ms comprises fill 3095.891, service 18596.882,
+  callback 1668.059 and the explicitly retained gaps/drain. HC is 3491 ms,
+  routed GU+down 3822 ms; GDN input projections 2629, recurrence plus
+  normalization 816, output projection 880 ms. These per-owner stream
+  intervals include waits; they are not GPU busy measurements or clean PP.
+- **Selected QSA resource hypothesis:** actual ELF 64aa has a counted reg33
+  top-k with 432 private B/thread and compiler-recorded spills. An exact
+  streaming alternative needs actual-input/fullword/attention-chain timing;
+  compiled metadata and a control switch do not establish a speedup.
+- **Q5 decision:** fixed28 passes all numerical, input, guard, actual-grid
+  and closure gates. I64w4/I64w8 increase whole-chain time by 7.434/14.853%
+  for Q4_K/Q5_K T2560 and 6.808/13.765% for IQ4_XS/Q5_K T4096. Each loses
+  to every control. Reject both runtime integrations. Lower VGPR and
+  source-derived LDS come with more selected row CTAs and repeated staging;
+  their causal cost shares and actual occupancy remain unmeasured.
+- **Scope:** selected source b0af/ELF 64aa/config cf73 and production qualification
+  remain unchanged. No PP gain is added. Native HC and MTP scheduling remain
+  qualification candidates. The earlier failed phase acquisition is retained
+  separately; its corrected wrapper reruns the complete matched matrix.
+- **Evidence:** [current phase profile](../../bench/qwen4_frontier/receipts/r2-current-phase-profile.json),
+  [selected QSA resources](../../bench/qwen4_frontier/receipts/r2-qsa-static-resources.json),
+  [Q5 fixed28](../../bench/qwen4_frontier/receipts/q5down-fixed28.json),
+  [source/method](../../bench/qwen4_frontier/GDN_PARALLELISM_RECON.md),
+  [journal](2026-12-08-qwen4-prefill-frontier-public.md).
