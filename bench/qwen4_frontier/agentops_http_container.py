@@ -90,7 +90,9 @@ def relevant(env):
              'HIP_PATH','HIP_DEVICE_LIB_PATH','LLVM_PATH'} or k in OBSERVER_ENV)}
 
 
-def probe(renderer, config_sha, expected_elf, model, delta):
+def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None):
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1'),'Unsupported architectural profile')
+    speculative=architecture_profile is not None
     S, cfg = renderer.S, renderer.cfg
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         profile = S.runtime_config.resolve_profile(cfg, resolved_args=S.engine_args(cfg), visible_devices=S.hip_visible(cfg))
@@ -107,12 +109,29 @@ def probe(renderer, config_sha, expected_elf, model, delta):
     path = found[0]
     need((path/'cmdline').read_bytes().decode().rstrip('\0').split('\0') == argv, 'native argv differs from actual resolved profile')
     env = dict(part.split('=',1) for part in (path/'environ').read_bytes().decode().split('\0') if '=' in part)
-    need(not any(k in OBSERVER_ENV or k.startswith('STRATA_') and OBSERVER.search(k) for k in env), 'observer in clean task window')
+    allowed_precision='STRATA_DFLASH2_QWEN_PROFILE' if speculative else None
+    need(not any(k in OBSERVER_ENV or k.startswith('STRATA_') and OBSERVER.search(k) and k!=allowed_precision for k in env), 'observer in clean task window')
+    need(not {'STRATA_DFLASH2_RECORD','STRATA_DFLASH2_REPLAY'}&set(env),'Proposal recording/replay in clean task window')
+    if speculative:need(env.get(allowed_precision)=='mixed','DFlash2 precision selector differs')
     need(relevant(env) == relevant(profile.environment), 'native environment differs from actual resolved profile')
     need(all(env.get(key)==value for key,value in delta.items()), 'declared kernel controls differ')
     base_environment={key:value for key,value in relevant(env).items() if key not in delta}
+    base_argv=argv
+    if speculative:
+        need(isinstance(reference_config,dict),'Explicit pinned reference configuration required')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            ref_profile=S.runtime_config.resolve_profile(reference_config,resolved_args=S.engine_args(reference_config),
+                                                        visible_devices=S.hip_visible(reference_config))
+            ref_effort=S.effort_end_args(reference_config,S.engine_exe(reference_config),renderer.tok) or []
+        base_argv=[S.engine_exe(reference_config),'--serve',*ref_profile.argv,*ref_effort]
+        removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
+                 'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
+        need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
+        base_environment.update(removed)
+        need(base_environment==relevant(ref_profile.environment),'Normalized native environment differs from reference profile')
+    expected_spec=8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
-              '--kv':'int8','--spec':'4','--adapt-every':'0','--prefill-pipe':'512'}
+              '--kv':'int8','--spec':str(expected_spec),'--adapt-every':'0','--prefill-pipe':'512'}
     for key, value in checks.items():
         need(argv.count(key) == 1 and argv.index(key)+1 < len(argv), 'missing or duplicate policy option')
         actual = argv[argv.index(key)+1]
@@ -139,12 +158,13 @@ def probe(renderer, config_sha, expected_elf, model, delta):
     need(status['loaded'] and status['model'] == model and status['activity']['in_flight'] == 0, 'live service model/activity differs')
     need(status['context']['max_positions'] == status['context']['native'] == 350000, 'live context differs')
     need(metrics['live']['state'] == 'idle' and metrics['live']['queued'] == 0, 'HTTP service not idle')
-    for field, value in {'context':350000,'kv':'int8','expert_slots':10240,'spec':4,'prefill_pipe':512}.items():
+    for field, value in {'context':350000,'kv':'int8','expert_slots':10240,'spec':expected_spec,'prefill_pipe':512}.items():
         need(metrics['engine'][field] == value, 'live runtime policy differs: '+field)
     return {'pid':int(path.name),'start_ticks':(path/'stat').read_text().rsplit(')',1)[1].split()[19],
             'elf_sha256':expected_elf,'config_sha256':config_sha,'argv_sha256':sha(encoded(argv)),
             'environment_sha256':sha(encoded(relevant(env))),
             'base_environment_sha256':sha(encoded(base_environment)),'renderer':renderer.identity,
+            **({'base_argv_sha256':sha(encoded(base_argv)),'architecture_profile':architecture_profile} if speculative else {}),
             'loaded':True,'idle':True,'auth':True,
             'runtime_policy':{key:metrics['engine'].get(key) for key in INFO_FIELDS}}
 
@@ -190,7 +210,8 @@ def main():
                 module=runpy.run_path(str(root/'render.py'),run_name='trusted_agentops_renderer')
                 renderer=module['Renderer'](SOURCE,config)
             need(renderer.identity==packet['expected_renderer'],'actual renderer differs')
-            result={'binding':probe(renderer,packet['config_sha256'],packet['elf_sha256'],packet['model'],packet['environment_delta'])}
+            result={'binding':probe(renderer,packet['config_sha256'],packet['elf_sha256'],packet['model'],packet['environment_delta'],
+                                    packet.get('architecture_profile'),packet.get('reference_config'))}
         modules_match()
         verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
     signal.alarm(0)

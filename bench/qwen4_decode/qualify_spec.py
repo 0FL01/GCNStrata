@@ -103,7 +103,8 @@ def run(a):
     q.need(plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
     q.need(plan['image'] == q.IMAGE, 'Qualified runtime image differs')
     name = os.environ.get('QWEN4_LAB_NAME', '')
-    q.need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name), 'Current admitted lease required')
+    if not a.check_only:
+        q.need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name), 'Current admitted lease required')
     corpus_ref, fixture_ref = plan['corpus'], plan['fixtures']
     corpus = json.loads(Path(p.pinned(corpus_ref['path'], corpus_ref['sha256'], 'Corpus')).read_text())
     c.validate_corpus(corpus, corpus_ref['render_config_sha256'])

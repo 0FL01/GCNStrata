@@ -84,6 +84,20 @@ class CompositeReference(unittest.TestCase):
             self.assertEqual(result['identity']['elf_sha256'],result['selected_identity']['elf_sha256'])
             self.assertEqual(before,{str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()})
 
+    def test_measured_canonical_build_needs_no_relabelled_source_bridge(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);plan=self.fixture(root);ref=plan['reference']
+            build=C.load(root/'build.json')
+            build.update(status='FINAL_COMBINED_NATIVE_BUILD_PASS',source_commit='a'*40)
+            (root/'build.json').write_bytes(C.encoded(build))
+            ref.pop('source_bridge');ref.pop('public_build')
+            ref['canonical_build']={'path':str(root/'build.json'),'sha256':C.sha(root/'build.json')}
+            result=W.reference(plan)
+            self.assertEqual(result['identity'],result['selected_identity'])
+            build['source_commit']='b'*40
+            (root/'build.json').write_bytes(C.encoded(build));ref['canonical_build']['sha256']=C.sha(root/'build.json')
+            with self.assertRaisesRegex(RuntimeError,'canonical measured'):W.reference(plan)
+
     def test_other_live_generated_package_cannot_replace_executed_bytes(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);plan=self.fixture(root);p=root/'live-r0/private/replay.json'
