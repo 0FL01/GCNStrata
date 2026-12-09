@@ -174,7 +174,8 @@ def validate_recipe(recipe):
         identity=gate.get('identity',{});plan=identity.get('plan',{});profile=plan.get('candidate',{})
         need(gate.get('status')=='TARGET_STATE_AND_ROLLBACK_PASS' and identity.get('mode')=='state' and
              profile.get('source_commit')==c['source_commit'] and profile.get('elf_sha256')==c['binary']['sha256'] and
-             profile.get('config_sha256')==c['config']['sha256'] and plan.get('policy')==policy and
+             profile.get('config_sha256')==c['config']['sha256'] and
+             spec_policy.state_policy_matches(plan.get('policy'),policy,plan.get('mounts')) and
              gate.get('production_selected') is False and [arm['arm'] for arm in gate['arms']]==
              ['reference','candidate','forced-reject'],'DFlash2 needs completed source/ELF/config-bound state and rollback gates')
     else:

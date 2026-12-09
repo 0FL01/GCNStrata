@@ -129,5 +129,17 @@ class PolicyTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):s.config_transition(base, candidate, bad)
 
 
+    def test_original_native_policy_requires_its_whole_artifact_directory(self):
+        _, _, policy = self.configs()
+        original = {'kind': policy['kind'], 'drafter': policy['drafter']}
+        self.assertTrue(s.state_policy_matches(policy, policy, []))
+        self.assertTrue(s.state_policy_matches(original, policy, ['/model', '/draft']))
+        self.assertFalse(s.state_policy_matches(original, policy, []))
+        self.assertFalse(s.state_policy_matches(original, policy, ['/draft/model-Q4_0.gguf']))
+        self.assertFalse(s.state_policy_matches(original, policy, None))
+        bad = copy.deepcopy(original);bad['drafter']['sha256'] = 'f' * 64
+        self.assertFalse(s.state_policy_matches(bad, policy, ['/draft']))
+
+
 if __name__ == '__main__':
     unittest.main()
