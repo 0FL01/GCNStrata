@@ -774,3 +774,34 @@ notes describe the measured campaign, not the live service.
   snapshot with complete state/drain obligations, not a flag-only async change.
 - Evidence: [journal](2026-12-08-qwen4-prefill-frontier-public.md),
   [native long receipt](../../bench/qwen4_frontier/receipts/round18-native-long.json).
+
+## 2026-12-09 — Qwen4 R2 qualified and deployed; next frontier active
+
+- **Verdict:** the resident bucket, prefill-only MTP hidden batching and wider
+  QSA scratch admission are accepted for the selected R2 profile. Runtime
+  source `b0af266c2c57eb0e437160dfd5ec2ea390767917` independently rebuilds to
+  ELF `64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710`.
+- **Completed closure:** native dispatch, exact canonical state/STOP, 349000
+  cold input with 512 generated tokens, eight live AgentOps tasks, 28 exact
+  request replays, isolated HTTP/vision and actual production HTTP/vision.
+  The production decode guard actually generates 1024 tokens at 69.4 t/s,
+  versus 69.5 in isolated R2. The fixed four-owner, 10240-resident-expert,
+  INT8/350000 profile is retained.
+- **Matched measurements:** the earlier clean native R1 -> R2 gains remain
+  +6.48% at 32K / +6.08% at 64K. Fresh isolated HTTP gains are 6.47%/6.62% at 32K
+  and6.46%/6.83% at 64K. Live replay PP improves 3.37%, TG changes -0.091%, and
+  exact acceptance remains 7888/15315. Live task total TTCR is 1.13% lower
+  against retained R1 D; one of eight observations is 0.59% slower. This is
+  not a same-window interleaved TTCR comparison.
+- **Actual selection:** production 32K 2357.3/2483.7 and 64K 2796.3/2795.4 PP
+  repeat the isolated R2 result. Qualification SHA256
+  `d1c590b079ed6889c58f47558d9e6301e094e4bec3e3d060eedab4dfd2e68aa6`.
+  Future research recovers R2; R1 remains a retained explicit rollback.
+- **Limits and next tests:** preserve the approximately 2% cold256 first-use
+  regression and failed API attempts. Do not multiply gains from separate
+  windows into a directly measured cumulative claim. The 4000+ direction is
+  still open. Test production-linked HC pairs, persistent native Q6 down,
+  Q5 tile shapes and bounded MTP overlap against reprofiled R2.
+- **Evidence:** [journal](2026-12-08-qwen4-prefill-frontier-public.md),
+  [live AgentOps/replay](../../bench/qwen4_frontier/receipts/r2-agentops-c.json),
+  [HTTP/vision and production](../../bench/qwen4_frontier/receipts/r2-production.json).

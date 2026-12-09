@@ -24,14 +24,20 @@ and verify the actual service on the deployment host.
 
 ## Qwen4-35B-A3B (2026-12-08)
 
-| Goal | Status | Outcome / handoff |
-|---|---|---|
-| [Qwen4-35B-A3B gfx906 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md) | active — preflight only | Artifact and host PLE checks passed; GPU runtime and production qualification remain open. |
-| [Qwen4 prefill frontier](2026-12-08-qwen4-prefill-frontier-public.md) | R1 qualified and deployed — research active | Same-pipe native gain +19.10% at 32K / +18.68% at 64K; actual production HTTP medians 2279.4 / 2628.1 PP. The 4000+ PP research direction remains open. |
+- [Qwen4-35B-A3B gfx906 bring-up](2026-12-08-qwen4-35b-a3b-gfx906.md)
+  records the initial artifact, geometry and runtime work. Its historical
+  checkpoints are superseded by the qualified frontier releases below.
+- [Qwen4 prefill frontier](2026-12-08-qwen4-prefill-frontier-public.md):
+  **R2 qualified and deployed; research active.** Matched native R1 -> R2
+  gains are +6.48% at 32K / +6.08% at 64K, followed by exact canonical state/STOP,
+  long-context/decode, live AgentOps/replay and HTTP/vision gates. Actual
+  production repeats report 32K 2357.3/2483.7 and 64K 2796.3/2795.4 PP.
+  The 4000+ PP direction remains open. See the
+  [production receipt](../../bench/qwen4_frontier/receipts/r2-production.json).
 
 The [initial frontier journal](2026-12-08-qwen4-prefill-frontier-gfx906.md) remains
 the historical campaign record. The linked public checkpoint records the qualified
-R1 baseline and subsequent service qualification.
+R1 and R2 baselines and their separate service qualifications.
 
 ## Media pipelines (2026-09)
 

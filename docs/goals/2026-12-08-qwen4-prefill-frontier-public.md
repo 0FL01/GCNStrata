@@ -1,8 +1,8 @@
 # Qwen4 gfx906 Prefill Frontier — public journal
 
-Status: active R&D. R1 is the qualified production baseline. R2 has a positive
-native screen and an exact public source/ELF bridge; its remaining production
-qualification is open. The full owner journal and operational evidence
+Status: active R&D. R2 is the qualified production baseline after native
+state/STOP, long-context/decode, live AgentOps/replay, HTTP and vision gates.
+The 4000+ PP direction remains unachieved. The full owner journal and operational evidence
 remain private. This public copy preserves the original goal verbatim and
 records only public technical decisions, policy and aggregate measurements.
 
@@ -533,3 +533,65 @@ are not PP results. A one-slot same-owner asynchronous prototype must first show
 that hiding the host wait outweighs snapshot cost and GPU contention, while
 completed MTP state, STOP, checkpoint and append semantics remain exact. One
 slot already matches two in the calibrated model; no unbounded queue is needed.
+
+## R2: live AgentOps, HTTP/vision and production qualification complete
+
+The fresh [AgentOps C receipt](../../bench/qwen4_frontier/receipts/r2-agentops-c.json)
+passes all eight live tasks and twenty-eight frozen request replays. Tasks,
+application trajectories, final artifacts, sampling and low/4096 budgets match
+the retained qualified R1 window D. Aggregate time to correct result is
+609.036 -> 602.129 seconds (-1.13%); one of eight observations is 0.59% slower.
+This is a completed matched qualification, not a broad statistical TTCR claim
+or an interleaved ABBA comparison.
+
+Replay processes the same 90331 fresh input and 12993 output tokens with no
+prefix reuse. Weighted PP is **1391.21 -> 1438.10 (+3.37%)**; weighted decode
+is 70.2829 -> 70.2189 t/s (-0.091%). Draft acceptance is exactly 7888/15315
+(51.505%) in both arms, with zero reasoning recoveries. Input identity is
+checked by CPU rendering through the actual selected source/config/tokenizer;
+this HTTP evidence does not claim a native token-buffer dump. Attempts A and B
+remain explicitly failed records with their original causes and unknowns.
+
+The [HTTP/vision and production receipt](../../bench/qwen4_frontier/receipts/r2-production.json)
+then closes a separate fresh isolated comparison. Both arms use pipe512 and
+the same fixed inputs; only the three R2 optimization flags differ in policy.
+All eight HTTP requests per arm and the actual vision request pass identical
+input/output, usage and draft-counter comparisons. The two cold observations
+are:
+
+- 32K: 2199.0 -> 2341.2 and 2328.7 -> 2482.9 PP (+6.47% / +6.62%).
+- 64K: 2632.4 -> 2802.4 and 2622.7 -> 2801.7 PP (+6.46% / +6.83%).
+- The decode guard actually produces 1024 tokens; both arms report 69.5 t/s.
+
+Explicit promotion selects runtime source
+`b0af266c2c57eb0e437160dfd5ec2ea390767917`, native ELF SHA256
+`64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710`,
+configuration SHA256
+`cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa`.
+The independent R15 rebuild establishes that this public source produces the
+exact executable measured earlier at source `5c23dd4`. Later default-off
+research commits are not relabelled as the source of the selected executable.
+
+Actual selected production repeats all eight HTTP and one vision request
+against isolated R2. Cold32K reports 2357.3 and 2483.7 PP; cold64K reports
+2796.3 and 2795.4 PP. The 1024-token decode guard reports 69.4 versus 69.5 t/s
+in isolated R2. This repeat verifies deployment and is not another optimization
+gain. The authenticated, loaded service is healthy and idle; unauthenticated
+requests are rejected. The unchanged CPU vision encoder produces 49 embeddings
+for the fixed 224-square fixture and the exact expected response.
+
+The production qualification receipt SHA256 is
+`d1c590b079ed6889c58f47558d9e6301e094e4bec3e3d060eedab4dfd2e68aa6`.
+All 10240 experts remain resident, INT8 KV capacity remains 350000, and the
+service reports no expert streaming or prefix reuse in these cold tests.
+The retained R18 longest cold input is 349000 with 512 actual generated tokens.
+R1 is retained as an explicit rollback identity. Subsequent research leases
+bind and recover the now-selected R2 source/ELF/configuration and qualification.
+
+R2 is the new baseline for the next experiments. The cold256 first-use
+regression remains a limit. R1 and R2 gains from separate windows are not
+multiplied into a purported directly measured cumulative gain. Current
+priorities are complete production HC down+inject pairs, native Q5/Q6 down
+discriminators, current R2 phase/owner profiling and the bounded MTP snapshot
+falsifier. Component and scheduling-model improvements still require clean
+native E2E evidence before any further promotion.
