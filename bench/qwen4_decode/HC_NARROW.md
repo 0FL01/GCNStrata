@@ -144,3 +144,13 @@ API, including stock T1–4. It is the remaining-device qualification arm.
 The component probe rejects an active runtime flag so its reference cannot
 silently become the candidate. Native graph/state/STOP and matched AgentOps
 timing remain required before enabling this flag in production.
+
+The combined map then passed on physical GPUs 1, 2 and 3 with another
+419,475,456 full-word comparisons. Its T8 whole-chain gain was 1.1307–1.1339×,
+saving 105.2–107.7 microseconds per eight reads; T5/T6/T7 gains were
+1.1169–1.1203×, 1.0904–1.0920× and 1.1248–1.1256×. Stock T1–4 remained
+within timing variation. This complements the earlier device0 selected
+component gates. The [three-device receipt](receipts/hc-policy-three-gpu.json)
+pins source 8bae9b9, its ELF and the exact capture/measurement receipts.
+It establishes component portability across the four GPUs, while native
+integration and production qualification remain open.
