@@ -80,6 +80,16 @@ def config_transition(base, candidate, policy):
     return delta
 
 
+def state_policy_matches(recorded, policy, mounts):
+    """Admit the original native directory bind without rewriting its receipt."""
+    artifacts = artifact_closure(policy)
+    if recorded == policy:
+        return True
+    legacy = {'kind': policy['kind'], 'drafter': policy['drafter']}
+    return (recorded == legacy and isinstance(mounts, list) and
+            str(Path(artifacts[0]['path']).parent) in mounts)
+
+
 def runtime_transition(before, after):
     need(before['runtime_policy'].get('spec') == 4 and after['runtime_policy'].get('spec') == 8,
          'Observed speculative policy differs')

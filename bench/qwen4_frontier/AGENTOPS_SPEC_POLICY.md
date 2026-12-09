@@ -93,6 +93,13 @@ qualified engine ELF nor its runtime config. Earlier failed windows remain
 unchanged. The bounded private container-log collector runs before cleanup,
 including for exited containers, with exact ownership checks.
 
+The original native state receipt predates the explicit companion fields. It
+is accepted only when its existing kind/main-pack pin matches and its plan
+proves a bind of that exact pack directory. The source, ELF, config and
+three-arm state requirements remain unchanged. The original pack generation
+receipts establish the companion hashes used by the complete HTTP closure;
+the historical state receipt is retained byte for byte.
+
 A CPU check of the same native GGUF reader, metadata validation and tensor
 mapping under the declared container binds should reject the old incomplete
 closure and admit the complete closure. It does not execute HIP, replace the
