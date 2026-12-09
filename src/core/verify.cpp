@@ -2359,7 +2359,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (head_ != nullptr && head_->loaded()) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
-                if (hs_n_ > 0 && !batch_rec_ && T <= kHsMaxT) {   // STRATA_GFX906_HEAD_SPLIT: bitwise the rows below
+                if (dense_peers_.enabled()) {
+                    if (!dense_peers_.head(T, xq_, head_logits_, cs, err)) return false;
+                } else if (hs_n_ > 0 && !batch_rec_ && T <= kHsMaxT) {   // STRATA_GFX906_HEAD_SPLIT: bitwise the rows below
                     const NativeHead::Split& sp = head_->split();
                     strata::kernels::HeadSplitLinks L;
                     L.n = hs_m_;
@@ -2639,7 +2641,7 @@ bool Verifier::capture(int T, std::string& err) {
     if (!ep_helper_.setup(device_, (int)lb_, (int)le_, max_t_, hits_, ep_helper_eligible(), err) ||
         !ep_helper_.capture(T, err)) return false;
     if (ep_helper_.enabled()) parts_ = ep_helper_.parts();
-    if (!dense_peers_.setup(device_, (int)lb_, (int)le_, max_t_, *wt_, *g_, dense_peers_eligible(), err) ||
+    if (!dense_peers_.setup(device_, (int)lb_, (int)le_, max_t_, *wt_, *g_, head_, dense_peers_eligible(), err) ||
         !dense_peers_.capture(T, err)) return false;
     const auto loop_start = loop_steps_ ? Clock::now() : Clock::time_point{};
     if (!hs_setup(err)) return false;   // (allocations: not inside the capture)

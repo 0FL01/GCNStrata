@@ -7,6 +7,7 @@
 
 namespace strata::core {
 class WeightTable;
+class NativeHead;
 struct ModelGeometry;
 
 // STRATA_Q4_DENSE_PEERS=1: four-way output-row partition of the Q8 dense
@@ -21,7 +22,7 @@ public:
     static bool requested();
     bool enabled() const;
     bool setup(int device, int layer_begin, int layer_end, int max_t,
-               const WeightTable& weights, const ModelGeometry& geometry,
+               const WeightTable& weights, const ModelGeometry& geometry, const NativeHead* head,
                bool eligible, std::string& err);
     bool capture(int T, std::string& err);
     bool launch(int T, bool eligible, std::string& err);
@@ -29,6 +30,7 @@ public:
     bool front(int layer, int T, const void* q8, float* a, float* b, float* c,
                void* stream, std::string& err);
     bool out(int layer, int T, const void* q8, float* result, void* stream, std::string& err);
+    bool head(int T, const void* q8, float* logits, void* stream, std::string& err);
     bool finish(std::string& err);
     void signal();
     bool drain(int timeout_ms);

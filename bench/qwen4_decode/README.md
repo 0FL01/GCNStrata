@@ -202,3 +202,30 @@ width/state/STOP/restore checks; and matched AgentOps TG, TTCR and prefill.
 Under the verifier stage profiler, Z/Q/K/V projection costs move into the
 combined front phase, so individual old operator labels no longer isolate
 those projections. Use clean SDK traces and clean E2E arms for conclusions.
+
+The last stage also appends the actual Q8_0 LM head to the same peer graphs.
+The head has K2048 and 248,320 rows; each peer stores 135,086,080 unchanged
+weight bytes. All logits return in their original vocabulary rows, so
+sampling, penalties and nonfinite checks keep their existing full-logit
+inputs. This does not use the old Qwen3.8-only Q6 head split. The last owner
+allocates staging for the larger head result, while other owners keep the
+bounded attention-size staging. Full-head return traffic is part of the
+candidate latency and must be measured, not credited as an ideal 4x gain.
+
+`qwen4_decode_q8_rows_probe` is an excluded-from-all CMake target linked to
+the freshly built native kernels:
+
+```
+qwen4_decode_q8_rows_probe trunk40.gguf actual-moe-capture.bin 0 30
+```
+
+It reads the captured layer's actual Q8 attention/shared weights and the
+actual LM head. For every adaptive T1..8, including repeated wider/narrower
+windows, it compares original MMVQ against uneven contiguous row shards,
+one-row launches, odd tails and `ldy=M+37`. Weight bytes, output padding,
+inactive max-T tails and allocation canaries must stay unchanged. Its
+activation comes from the actual MoE capture, truncated/tiled to each K;
+this is explicitly a component arithmetic oracle, not an assertion that
+those are the runtime attention/head inputs. Reported quarter-row timing
+is compute-only and excludes all peer transport. Runtime parity still
+requires matched verifier/state/AgentOps captures with the candidate flag.

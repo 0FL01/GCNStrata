@@ -1,5 +1,6 @@
 #include "strata/core/qwen4_dense_peers.hpp"
 #include "strata/core/geometry.hpp"
+#include "strata/core/native_head.hpp"
 #include "strata/core/on_device.hpp"
 #include "strata/core/weights.hpp"
 #include "strata/kernels/native_mmvq.hpp"
@@ -24,7 +25,7 @@ bool Qwen4DensePeers::requested() {
 
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
 namespace {
-constexpr int Peers = 3, Layers = 10, Phases = Layers * 2;
+constexpr int Peers = 3, Layers = 10, Phases = Layers * 2 + 1;
 constexpr int FlagStride = 16, MaxInput = 4096, MaxOutput = 12288;
 constexpr unsigned long long WaitNs = 5000000000ull;
 bool check(cudaError_t code, const char* op, std::string& err) {
@@ -113,11 +114,12 @@ struct Qwen4DensePeers::Impl {
         cudaEvent_t done = nullptr;
         cudaGraphExec_t graph[9]{};
     };
-    int owner = -1, lb = -1, max_t = 0;
+    int owner = -1, lb = -1, max_t = 0, phase_count = Layers * 2;
     bool ready = false, in_flight = false;
     uint32_t epoch = 0;
     size_t bank_bytes = 0, stage_words = 0;
     const WeightTable* weights = nullptr;
+    const NativeHead* head = nullptr;
     uint32_t *host_control = nullptr, *owner_control = nullptr, *owner_done = nullptr;
     float* owner_stage = nullptr;
     std::array<Phase,Phases> phases{};
@@ -147,6 +149,12 @@ struct Qwen4DensePeers::Impl {
     bool unchanged(std::string& err) const {
         for (const auto& phase : phases) for (int m = 0; m < phase.count; ++m) {
             const auto& matrix = phase.matrices[m];
+            if (matrix.name == "output.weight") {
+                if (!head || !head->loaded() || head->device() != owner || head->type() != 8 ||
+                    head->weights() != matrix.source || head->weight_bytes() != matrix.bytes * 4 || head->split().n)
+                    return reject("native Q8 head identity changed",err);
+                continue;
+            }
             const auto* w = weights->find(matrix.name);
             if (!w || w->native_type != 8 || w->native_data != matrix.source ||
                 w->ne0 != phase.input || w->ne1 != matrix.rows)
@@ -161,7 +169,7 @@ Qwen4DensePeers::~Qwen4DensePeers() { signal(); cancel_.store(nullptr, std::memo
 bool Qwen4DensePeers::enabled() const { return p_ && p_->ready; }
 
 bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightTable& wt,
-                           const ModelGeometry& g, bool eligible, std::string& err) {
+                           const ModelGeometry& g, const NativeHead* head, bool eligible, std::string& err) {
     if (!requested()) return true;
     if (std::strcmp(std::getenv("STRATA_Q4_DENSE_PEERS"), "1") != 0)
         return reject("STRATA_Q4_DENSE_PEERS accepts only 0 or 1", err);
@@ -173,7 +181,7 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
     if (p_) return reject("an earlier setup failed", err);
     p_ = std::make_unique<Impl>(); auto& p = *p_;
     p.owner = device; p.lb = lb; p.max_t = max_t; p.weights = &wt;
-    p.stage_words = size_t(max_t) * MaxOutput / 4;
+    p.stage_words = size_t(max_t) * (device == 3 ? 248320 : MaxOutput) / 4;
     int count = 0;
     if (!check(cudaGetDeviceCount(&count), "device count", err) || count != 4)
         return reject("requires exactly four visible gfx906 devices", err);
@@ -206,6 +214,18 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
                 phase.rows += matrix.rows;
             }
         }
+    }
+    if (p.owner == 3) {
+        constexpr size_t head_bytes = size_t(2048/32)*34*248320;
+        if (g.n_vocab != 248320 || !head || !head->loaded() || head->device() != p.owner ||
+            head->type() != 8 || head->row_bytes() != size_t(2048/32)*34 ||
+            head->weight_bytes() != head_bytes || head->split().n)
+            return reject("last stage requires the original unsplit Q8_0 2048x248320 head",err);
+        p.head = head; ++p.phase_count;
+        auto& phase = p.phases[Layers*2]; phase.input = 2048; phase.count = 1; phase.rows = 248320;
+        auto& matrix = phase.matrices[0]; matrix.name = "output.weight"; matrix.source = head->weights();
+        matrix.rows = 248320; matrix.bytes = head_bytes/4;
+        p.bank_bytes = (p.bank_bytes+255)&~size_t(255); matrix.offset = p.bank_bytes; p.bank_bytes += matrix.bytes;
     }
     {
         const OnDevice on(p.owner);
@@ -257,7 +277,7 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
         const OnDevice on(peer.device);
         if (!check(cudaStreamBeginCapture(peer.stream,cudaStreamCaptureModeThreadLocal),"peer capture begin",err)) return false;
         bool kernels_ok = true;
-        for (int ph = 0; ph < Phases && kernels_ok; ++ph) {
+        for (int ph = 0; ph < p.phase_count && kernels_ok; ++ph) {
             const auto& phase = p.phases[ph];
             wait_kernel<<<1,64,0,peer.stream>>>(peer.ready+ph*FlagStride,nullptr,nullptr,peer.control);
             size_t offset = 0;
@@ -290,7 +310,7 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
 bool Qwen4DensePeers::record(int ph,int T,const void* q8,float* a,float* b,float* c,void* stream,std::string& err) {
     if (!enabled()) return true;
     auto& p = *p_; const auto cs = static_cast<cudaStream_t>(stream);
-    if (ph < 0 || ph >= Phases || T < 1 || T > p.max_t || !q8) return reject("record shape",err);
+    if (ph < 0 || ph >= p.phase_count || T < 1 || T > p.max_t || !q8) return reject("record shape",err);
     const auto& phase = p.phases[ph]; float* outputs[3] = {a,b,c};
     for (int m = 0; m < phase.count; ++m) if (!outputs[m]) return reject("missing output",err);
     for (auto& peer : p.peers)
@@ -313,6 +333,9 @@ bool Qwen4DensePeers::front(int layer,int T,const void* q8,float* a,float* b,flo
 }
 bool Qwen4DensePeers::out(int layer,int T,const void* q8,float* result,void* stream,std::string& err) {
     return !enabled() || record((layer-p_->lb)*2+1,T,q8,result,nullptr,nullptr,stream,err);
+}
+bool Qwen4DensePeers::head(int T,const void* q8,float* result,void* stream,std::string& err) {
+    return !enabled() || record(Layers*2,T,q8,result,nullptr,nullptr,stream,err);
 }
 bool Qwen4DensePeers::launch(int T,bool eligible,std::string& err) {
     if (!enabled()) return true;
@@ -366,7 +389,7 @@ struct Qwen4DensePeers::Impl {};
 Qwen4DensePeers::Qwen4DensePeers() = default;
 Qwen4DensePeers::~Qwen4DensePeers() = default;
 bool Qwen4DensePeers::enabled() const { return false; }
-bool Qwen4DensePeers::setup(int,int,int,int,const WeightTable&,const ModelGeometry&,bool,std::string& err) {
+bool Qwen4DensePeers::setup(int,int,int,int,const WeightTable&,const ModelGeometry&,const NativeHead*,bool,std::string& err) {
     if (!requested()) return true;
     err = "Qwen4 dense peers require the gfx906 HIP build"; return false;
 }
@@ -375,6 +398,7 @@ bool Qwen4DensePeers::launch(int,bool,std::string&) { return true; }
 bool Qwen4DensePeers::front(int,int,const void*,float*,float*,float*,void*,std::string&) { return true; }
 bool Qwen4DensePeers::out(int,int,const void*,float*,void*,std::string&) { return true; }
 bool Qwen4DensePeers::record(int,int,const void*,float*,float*,float*,void*,std::string&) { return true; }
+bool Qwen4DensePeers::head(int,const void*,float*,void*,std::string&) { return true; }
 bool Qwen4DensePeers::finish(std::string&) { return true; }
 void Qwen4DensePeers::signal() {}
 bool Qwen4DensePeers::drain(int) { return true; }
