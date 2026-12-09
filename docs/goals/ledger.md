@@ -980,3 +980,16 @@ PW2's weak screen and negative two-pass DFlash2 results remain distinct.
 The [goal](2026-12-09-qwen4-decode-frontier-gfx906.md) is open below200 t/s;
 the [native receipt](../../bench/qwen4_decode/receipts/20261209-r1-native.json)
 records exact identities and evidence hashes. Production was restored.
+
+
+## 2026-12-09 — Qwen4 actual live DFlash qualification
+
+Source199/c9/config21028 passes8 actual AgentOps tasks and exact-target
+frozen28 replay. Actual live pooled TG is90.9666t/s versus70.4134 (+29.19%),
+TTCR556.8178s versus685.8234 (−18.81%), with matching trajectories/artifacts.
+Frozen replay is88.9103t/s,12993 actual generated tokens. Complete Q4_0,
+Q8_0 and BF16 draft-file closure resolves the retained startup failures.
+Production v1's host-output ownership error triggers verified f7 rollback;
+the UID fix is CPU-tested before a separate promotion retry. The
+[goal](2026-12-09-qwen4-decode-frontier-gfx906.md) stays open below200t/s.
+[Evidence](../../bench/qwen4_decode/receipts/20261209-dflash199-http.json).

@@ -338,3 +338,46 @@ The [R1 receipt](../../bench/qwen4_decode/receipts/20261209-r1-native.json)
 binds metrics, input hashes, gate receipts and the distinct source/ELF
 identities. Raw prompts, tap vectors, traces and ownership logs remain in
 the private evidence directories. The goal remains open.
+
+
+## DFlash199 live qualification: primary AgentOps gain and deployment correction
+
+The actual live workload now has two complete serial repetitions, four tasks
+each. Both arms generate30504 tokens with the same application trajectories
+and final artifacts. DFlash199 produces **90.9666 t/s** (335331.9ms decode)
+versus selected f7 **70.4134 t/s** (433212.8ms), a **29.19%** pooled TG gain.
+Total live TTCR is556.8178s versus685.8234s, **18.81% shorter**. Live prefill
+is1525.7505 versus1499.7715t/s on175212 fresh tokens. The primary metric is
+these actual live generated tokens; it is not concurrent aggregate throughput.
+
+The separate frozen28 replay is exact for all target work, canonical outputs,
+usage and finishes:12993 tokens/146136.0ms = **88.9103t/s**, versus70.1940t/s
+for the fresh f7 reference. Prefill is1524.4015t/s. Raw harness status remains
+MISMATCH because changing MTP to DFlash changes offered/accepted counters;
+the explicit predeclared drafter policy compares every target-work property
+and retains raw observations. The live8+exact-target replay wrapper reports
+PASS and restores the exact selected f7 release, healthy/loaded/idle, lease0.
+
+HTTP startup failures v3/v4 identified a concrete packaging error: mixed
+profile derives both Q8_0 and BF16 companions from its Q4_0 path. Native
+qualification mounted the entire artifact directory; the initial HTTP
+packet bound only Q4_0. All three original generated-file hashes match,
+and an actual CPU native GGUF loader reproduces the old failure and maps
+all243 tensors with the complete three-file closure. The successful v5
+uses the same source199/ELFc9/config21028 and native state qualification.
+
+Production attempt v1 loaded the qualified engine and completed replay,
+then failed when the host reader encountered root-owned private outputs.
+The immutable owner automatically restored f7. The correction runs replay
+and vision writers with the host UID/GID; the unchanged qualified writer's
+atomic0600 replacement and nested0700 outputs pass a CPU roundtrip in the
+actual selected container. Installed target-work/finish comparison is
+also executed against retained real records before retry. This HTTP
+checkpoint does not yet claim successful production promotion.
+
+The [live receipt](../../bench/qwen4_decode/receipts/20261209-dflash199-http.json)
+records both metrics, TTCR, original evidence hashes and all three drafter
+artifact pins. The goal remains open below200t/s. Next hardware work is
+the measured Q8 policy, actual HC whole-chain row tiling, grouped K-quant
+reuse and device-coordinated40-layer EP windows. A fresh research lease
+must bind the actually selected post-promotion release.
