@@ -20,6 +20,7 @@ import subprocess
 import sys
 import time
 import uuid
+import agentops_spec_policy as spec_policy
 
 HEX = re.compile('[0-9a-f]{64}\\Z')
 SAFE_PATH = re.compile('/[A-Za-z0-9_./-]+\\Z')
@@ -83,7 +84,10 @@ def pin(item):
     return path
 
 
-def config_delta(base,candidate,delta):
+def config_delta(base,candidate,delta,policy=None):
+    if policy is not None:
+        need(delta==spec_policy.config_transition(base,candidate,policy),'Declared DFlash2 environment differs')
+        return
     need(base.get('exe')=='/qualified-strata' and base.get('log')=='/dev/stderr','unexpected selected executable/log')
     need(isinstance(base.get('env'),dict) and isinstance(delta,dict),'explicit environment delta required')
     need(not set(delta)&set(base['env']),'this qualification only adds new kernel controls; existing policy controls remain fixed')
@@ -136,8 +140,11 @@ def compose_text(original,root,recipe,owner):
     need(sections==1,'one explicit volumes section required')
     text=''.join(lines)
     need(text.count('        source: '+str(root/'candidate.native')+'\n')==1,'candidate executable bind missing')
-    text=replace_one(text,'    healthcheck:\n',
-        bind_text(str(root/'candidate.json'),'/qualification-config.json')+'    healthcheck:\n')
+    extra=bind_text(str(root/'candidate.json'),'/qualification-config.json')
+    if recipe.get('candidate',{}).get('speculative_policy'):
+        drafter=path_safe(recipe['candidate']['speculative_policy']['drafter']['path'])
+        extra+=bind_text(drafter,drafter)
+    text=replace_one(text,'    healthcheck:\n',extra+'    healthcheck:\n')
     return text+'\nnetworks:\n  default:\n    labels:\n      qwen4.agentops.packet: "'+owner+'"\n'
 
 
@@ -158,10 +165,20 @@ def validate_recipe(recipe):
                  c['native_qualification'],recipe['lease'],recipe['renderer_admission'],*recipe['helpers'].values(),
                  *recipe['external_pins']]:pin(item)
     need(recipe['external_pins'],'explicit selected frontend/dependency pins required')
-    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'])
+    policy=c.get('speculative_policy')
+    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy)
+    if policy:pin(policy['drafter'])
     gate=load(c['native_qualification']['path'])
-    need(gate.get('status')=='PASS' and gate.get('source_commit')==c['source_commit'] and
-         gate.get('elf_sha256')==c['binary']['sha256'],'candidate needs a source/ELF-bound native qualification receipt')
+    if policy:
+        identity=gate.get('identity',{});plan=identity.get('plan',{});profile=plan.get('candidate',{})
+        need(gate.get('status')=='TARGET_STATE_AND_ROLLBACK_PASS' and identity.get('mode')=='state' and
+             profile.get('source_commit')==c['source_commit'] and profile.get('elf_sha256')==c['binary']['sha256'] and
+             profile.get('config_sha256')==c['config']['sha256'] and plan.get('policy')==policy and
+             gate.get('production_selected') is False and [arm['arm'] for arm in gate['arms']]==
+             ['reference','candidate','forced-reject'],'DFlash2 needs completed source/ELF/config-bound state and rollback gates')
+    else:
+        need(gate.get('status')=='PASS' and gate.get('source_commit')==c['source_commit'] and
+             gate.get('elf_sha256')==c['binary']['sha256'],'candidate needs a source/ELF-bound native qualification receipt')
     build_path=Path(c['build_receipt']['path']);need(build_path.stat().st_size<=MAX_JSON,'build receipt bound')
     build=build_path.read_text()
     need(c['source_commit'] in build and c['binary']['sha256'] in build,'build receipt lacks canonical source/ELF binding')
@@ -181,7 +198,8 @@ def prepare(recipe_path,out):
              'native-qualification.json':recipe['candidate']['native_qualification']['path'],
              'renderer-admission.json':recipe['renderer_admission']['path'],
              'agentops_http_candidate.py':str(Path(__file__).resolve()),
-             'agentops_http_container.py':str(Path(__file__).with_name('agentops_http_container.py').resolve())}
+             'agentops_http_container.py':str(Path(__file__).with_name('agentops_http_container.py').resolve()),
+             'agentops_spec_policy.py':str(Path(__file__).with_name('agentops_spec_policy.py').resolve())}
     sources.update({name:row['path'] for name,row in recipe['helpers'].items()})
     for name,path in sources.items():shutil.copyfile(path,out/name)
     original=Path(recipe['production']['compose']['path']).read_text()
@@ -191,6 +209,7 @@ def prepare(recipe_path,out):
               'compose_sha256':sha(out/'candidate.compose.yaml'),'production_selected':False}
     write(out/'manifest.private.json',manifest,fresh=True)
     external=[recipe['production'][name] for name in ('compose','config','binary','controller')]+recipe['external_pins']
+    if recipe['candidate'].get('speculative_policy'):external.append(recipe['candidate']['speculative_policy']['drafter'])
     with (out/'pins.sha256').open('x') as pins:
         for path in sorted(p for p in out.iterdir() if p.is_file() and p.name!='pins.sha256'):
             pins.write(sha(path)+'  '+path.name+'\n')
@@ -302,6 +321,9 @@ def helper_payload(root,manifest,action,role,record=None):
             'config_sha256':identity['config']['sha256'],'elf_sha256':identity['binary']['sha256'],
             'model':recipe['production']['model'],
             'environment_delta':{} if role=='production' else recipe['candidate']['environment_delta']}
+    if role=='candidate' and recipe['candidate'].get('speculative_policy'):
+        result.update(architecture_profile=recipe['candidate']['speculative_policy']['kind'],
+                      reference_config=load(recipe['production']['config']['path']))
     if record is not None:result.update(record=record,package_sha256=digest(encoded(record)))
     return result
 

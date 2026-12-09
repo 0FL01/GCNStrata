@@ -22,6 +22,7 @@ import time
 
 sys.dont_write_bytecode=True
 from agentops_http_candidate import MAX_JSON, data, digest, encoded, load, need, pin, sha, write
+import agentops_spec_policy as spec_policy
 
 REFERENCE_FILES = ('receipt.json','run_window.py','live-r0/run.json','live-r1/run.json',
                    'live-r0/private/replay.json','replay-r0/run.json')
@@ -84,19 +85,29 @@ def candidate_reference(ref,root):
     need(ready['source_commit']==identity['source_commit'] and ready['binding']['elf_sha256']==identity['elf_sha256'] and
          ready['binding']['config_sha256']==identity['config_sha256'] and
          all(ready['binding'][key] is True for key in ('loaded','idle','auth')), 'measured reference identity differs')
-    bridge=load(pin(ref['source_bridge']));build=load(pin(ref['public_build']))
-    need(bridge['status']=='PUBLIC_SOURCE_EXACT_ELF_BRIDGE_PASS' and
-         bridge['original_qualification_source_commit']==identity['source_commit'] and
-         bridge['original_elf_sha256']==bridge['rebuilt_elf_sha256']==identity['elf_sha256'] and
-         bridge['public_build_receipt_sha256']==ref['public_build']['sha256'] and
-         bridge['hardware_requalification_claim'] is False and bridge['qualification_receipts_rewritten'] is False and
-         build['status']=='RUNTIME_BUILD_PASS' and build['source_commit']==bridge['public_source_commit'] and
-         build['source_tree']==bridge['public_source_tree'] and
-         build['source_archive_sha256']==bridge['public_source_archive_sha256'] and
-         build['gpu_execution'] is False and build['production_changed'] is False and
-         len([value for value in build['elfs'].values() if value=={'bytes':bridge['elf_bytes'],
-              'sha256':identity['elf_sha256']}])==1, 'exact public source/ELF bridge is missing')
-    selected_identity={**identity,'source_commit':bridge['public_source_commit']}
+    if 'canonical_build' in ref:
+        need('source_bridge' not in ref and 'public_build' not in ref,'Ambiguous canonical source binding')
+        build=load(pin(ref['canonical_build']))
+        need(build['status']=='FINAL_COMBINED_NATIVE_BUILD_PASS' and build['source_commit']==identity['source_commit'] and
+             re.fullmatch('[0-9a-f]{40}',build['source_tree']) and re.fullmatch('[0-9a-f]{64}',build['source_archive_sha256']) and
+             build['gpu_execution'] is False and build['production_changed'] is False and
+             len([value for value in build['elfs'].values() if value.get('sha256')==identity['elf_sha256'] and
+                  type(value.get('bytes')) is int and value['bytes']>0])==1,'Direct canonical measured source/ELF binding missing')
+        selected_identity=dict(identity)
+    else:
+        bridge=load(pin(ref['source_bridge']));build=load(pin(ref['public_build']))
+        need(bridge['status']=='PUBLIC_SOURCE_EXACT_ELF_BRIDGE_PASS' and
+             bridge['original_qualification_source_commit']==identity['source_commit'] and
+             bridge['original_elf_sha256']==bridge['rebuilt_elf_sha256']==identity['elf_sha256'] and
+             bridge['public_build_receipt_sha256']==ref['public_build']['sha256'] and
+             bridge['hardware_requalification_claim'] is False and bridge['qualification_receipts_rewritten'] is False and
+             build['status']=='RUNTIME_BUILD_PASS' and build['source_commit']==bridge['public_source_commit'] and
+             build['source_tree']==bridge['public_source_tree'] and
+             build['source_archive_sha256']==bridge['public_source_archive_sha256'] and
+             build['gpu_execution'] is False and build['production_changed'] is False and
+             len([value for value in build['elfs'].values() if value=={'bytes':bridge['elf_bytes'],
+                  'sha256':identity['elf_sha256']}])==1, 'exact public source/ELF bridge is missing')
+        selected_identity={**identity,'source_commit':bridge['public_source_commit']}
     package_path=pin(ref['replay_package']);package=load(package_path)
     # This is the package the reference replay actually executed. Its own live
     # run may have generated different tool-call IDs; those bytes stay untouched.
@@ -199,7 +210,7 @@ def local_binding(plan,manifest,baseline):
          for run in baseline['live']),'matched sampling/tasks/sandbox image required')
     for name in ('render.py','common.py'):
         need(sha(harness/name)==manifest['files'][name],'frozen current renderer helper differs')
-    for name in ('agentops_http_candidate.py','agentops_http_container.py'):
+    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py'):
         need(sha(Path(__file__).with_name(name))==manifest['files'][name],'remote worker source differs')
     return H,compare,qualification['image_sha256']
 
@@ -322,13 +333,21 @@ def admit_live_result(record,code):
          'live protocol/accounting failure; further inference refused')
 
 
-def compare_runs(compare,baseline,out):
-    live=[compare(baseline['live'][i],load(out/('live-r'+str(i)+'/run.json'))) for i in range(2)]
-    replay=compare(baseline['replay'],load(out/'replay-r0/run.json'))
+def compare_runs(compare,baseline,out,policy=None,harness=None):
+    live=[compare(baseline['live'][i],load(out/('live-r'+str(i)+'/run.json')),allow_policy_change=policy is not None) for i in range(2)]
+    if policy:
+        need(policy['kind']==spec_policy.PROFILE and harness is not None,'Explicit qualified replay policy required')
+        from protocol import canonical_message
+        replay=spec_policy.replay_compare(baseline['replay'],load(out/'replay-r0/run.json'),baseline['package'],
+                                         out/'replay-r0/private',canonical_message,harness.aggregate)
+    else:
+        replay=compare(baseline['replay'],load(out/'replay-r0/run.json'))
     for i,result in enumerate(live):write(out/('compare-live-r'+str(i)+'.json'),result,fresh=True)
     write(out/'compare-replay-r0.json',replay,fresh=True)
     return {'live':live,'replay':replay,'all_tasks_successful_both_arms':all(row['all_tasks_successful_both_arms'] for row in live),
-            'exact_frozen_replay':replay['all_rows_application_exact']}
+            'exact_frozen_replay':replay['all_rows_application_exact'],
+            **({'comparison_scope':'policy+runtime','raw_harness_replay_status':replay['raw_harness_status'],
+                'draft_counter_equality_claim':False} if policy else {})}
 
 
 def executed_package(replay,package):
@@ -352,7 +371,7 @@ def validate_plan(plan):
     need(baseline['selected_identity']==expected,'frozen baseline is not the recovery production identity')
     need(all(run['model']==p['model'] for run in baseline['live']),'baseline model differs')
     need(re.fullmatch('[0-9a-f]{40}',plan['wrapper_source_commit']),'explicit supervisor source commit required')
-    for name in ('agentops_http_window.py','agentops_http_candidate.py','agentops_http_container.py'):
+    for name in ('agentops_http_window.py','agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py'):
         source=Path(__file__).with_name(name)
         committed=subprocess.run(['git','-C',str(source.parents[2]),'show',
             plan['wrapper_source_commit']+':bench/qwen4_frontier/'+name],capture_output=True,timeout=10)
@@ -400,10 +419,15 @@ def window(plan_path,out):
                  ready['port']==manifest['recipe']['port'] and ready['binding']['elf_sha256']==c['binary']['sha256'] and
                  ready['binding']['config_sha256']==c['config']['sha256'],'actual candidate READY identity differs')
             receipt['candidate_before']=ready
-            need(ready['binding']['runtime_policy']==before['binding']['runtime_policy'] and
-                 ready['binding']['argv_sha256']==before['binding']['argv_sha256'] and
-                 ready['binding']['base_environment_sha256']==before['binding']['environment_sha256'],
-                 'candidate resolved runtime policy/argv/undeclared environment differs')
+            if c.get('speculative_policy'):
+                spec_policy.runtime_transition(before['binding'],ready['binding'])
+                receipt['comparison_scope']='policy+runtime'
+                receipt['speculative_policy']=c['speculative_policy']
+            else:
+                need(ready['binding']['runtime_policy']==before['binding']['runtime_policy'] and
+                     ready['binding']['argv_sha256']==before['binding']['argv_sha256'] and
+                     ready['binding']['base_environment_sha256']==before['binding']['environment_sha256'],
+                     'candidate resolved runtime policy/argv/undeclared environment differs')
             candidate_witness=remote_json(plan,worker_args(plan,'witness','--role','candidate','--container-id',ready['container_id']),payload=frozen)
             receipt['input_identity']=witness_match(baseline_witness,candidate_witness,baseline['package'],p,c)
             write(out/'candidate-input-witness.private.json',candidate_witness['witness'],fresh=True)
@@ -429,7 +453,7 @@ def window(plan_path,out):
             replay=load(out/'replay-r0/run.json');receipt['runs'].append({'name':'replay-r0','exit_code':code,'status':replay['status']})
             need(replay['status'] in ('PASS','MISMATCH') and code in (0,1),'replay process did not finish normally')
             receipt['executed_replay_package']=executed_package(replay,baseline['package'])
-            receipt['comparison']=compare_runs(compare,baseline,out)
+            receipt['comparison']=compare_runs(compare,baseline,out,c.get('speculative_policy'),H)
             receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and receipt['comparison']['exact_frozen_replay'] else 'FAIL'
             receipt['status']='COMPLETE'
         except BaseException as error:

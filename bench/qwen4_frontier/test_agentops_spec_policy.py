@@ -100,6 +100,20 @@ class PolicyTest(unittest.TestCase):
         b['base_argv_sha256'] = 'different'
         with self.assertRaises(RuntimeError): s.runtime_transition(a, b)
 
+    def test_http_candidate_requires_explicit_policy_and_readonly_drafter(self):
+        import agentops_http_candidate as c
+        from test_agentops_http_candidate import Fixtures
+        base, candidate, policy = self.configs()
+        delta = s.config_transition(base, candidate, policy)
+        c.config_delta(base, candidate, delta, policy)
+        with self.assertRaises(RuntimeError): c.config_delta(base, candidate, delta)
+        root = Path('/private/new-packet')
+        manifest = Fixtures.manifest(root)
+        manifest['recipe']['candidate'] = {'speculative_policy': policy}
+        compose = c.compose_text(Fixtures.compose(), root, manifest['recipe'], manifest['packet_id'])
+        self.assertIn(c.bind_text('/draft/model.gguf', '/draft/model.gguf'), compose)
+        self.assertEqual(compose.count('create_host_path: false'), 5)
+
 
 if __name__ == '__main__':
     unittest.main()
