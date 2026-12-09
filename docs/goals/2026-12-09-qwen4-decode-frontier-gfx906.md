@@ -470,3 +470,27 @@ mapping remain private evidence; the public receipt preserves hashes and scope.
 [Q8 qualification and profiling receipt](../../bench/qwen4_decode/receipts/20261209-r2-q8-profile-and-qualification.json)
 records the strict work bridge and native gates. HTTP64/live TTCR and installed
 release gates continue; the actual-live200t/s goal remains open.
+
+### Source64:104.02t/s on live AgentOps, exact replay gate passed
+
+The complete owned HTTP window passes the separately declared DFlash8 Q8
+kernel transition. Across8 successful live tasks it emits30504 tokens in
+293246.2ms: **104.021808t/s**, versus90.966592t/s selected199 (+14.3517%).
+Application trajectories, final artifacts and token work match. Aggregate
+live TTCR512.906315s versus556.817800s (ratio0.921140).
+
+All28 frozen requests preserve target outputs/work/usage/finishes. Replay emits
+12993 tokens in127578.1ms:101.843498t/s, versus88.910330t/s selected199.
+Replay PP1526.771876t/s; actual live PP1528.124460t/s. Observed replay A8538/
+O10700 differs from the earlier proposal counts; raw `MISMATCH` is retained
+and is not relabelled. The explicit target-work comparison passes.
+
+The HTTP lease exited0 and restored selected199 healthy/loaded/idle. The first
+source64 production packet was refused at CPU admission, before service
+mutation, because its published-source evidence used an incompatible schema.
+A fresh fetch/remote-main/ancestor proof and a separate V2 packet fix that
+evidence mismatch without changing the deployment owner or performance gates.
+
+[Actual live and replay receipt](../../bench/qwen4_decode/receipts/20261209-q8-64-http.json)
+records counts, timings, task results, raw-status scope and hashes. Installed
+source64 qualification continues; the200t/s goal remains open.

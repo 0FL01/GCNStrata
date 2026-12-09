@@ -1026,3 +1026,12 @@ GPU decode; actual routed7.514ms/T4 window differs from EP component14.578ms,
 so no direct component-to-engine speedup is claimed. R2 all30 jobs PASS,
 lease0 and selected199 restored; live64 qualification continues.
 Evidence: `bench/qwen4_decode/receipts/20261209-r2-q8-profile-and-qualification.json`.
+
+### 2026-12-09 — Qwen4 Q8 actual live104.02t/s checkpoint
+
+Source64fd156 passes8 actual AgentOps tasks with30504 generated tokens,
+104.021808t/s versus90.966592; TTCR512.906315vs556.817800s. All28 frozen
+requests exact target work:101.843498t/s,12993tokens. Raw proposal-counter
+MISMATCH retained. HTTP lease0/restorationPASS; production V1 CPU proof-schema
+mismatch causes no service mutation and is superseded by fresh V2 evidence.
+Evidence: `bench/qwen4_decode/receipts/20261209-q8-64-http.json`.
