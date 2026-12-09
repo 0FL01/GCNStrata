@@ -270,10 +270,16 @@ bool q4_hc_direct_down(const GrMulti& m, cudaStream_t stream) {
     static std::atomic<unsigned long long> reported{0};
     const unsigned long long bit = 1ull << device;
     if (!(reported.fetch_or(bit, std::memory_order_relaxed) & bit))
-        std::fprintf(stderr, "strata hc: STRATA_Q4_HC_DIRECT=1 active on device%d, T5/7 direct-pairs Q4; T6/8 Q1; T1-4 stock\n", device);
+        std::fprintf(stderr, "strata hc: STRATA_Q4_HC_DIRECT=1 active on device%d, T5/7 direct-pairs Q4; T6/8 Q1; row-parallel up; T1-4 stock\n", device);
     if (selected == 6) q4_hc_down_direct<2,4>(m, stream);
     else q4_hc_down_direct<2,1>(m, stream);
     return true;
+}
+
+// Reached only after the full-window down admission in launch_multi. No
+// second flag/device decision can select a different half of the chain.
+void q4_hc_direct_up(const GrMulti& m, cudaStream_t stream) {
+    q4_hc_up_rows_kernel<<<N/8,256,0,stream>>>(m);
 }
 } // namespace
 #endif
