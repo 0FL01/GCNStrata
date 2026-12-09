@@ -28,8 +28,11 @@ Changing the ELF requires fresh measurements on that ELF.
 
 ## Scope and acceptance
 
-State mode compares all four owners' committed target fields against spec1 with
-MTP removed. It exercises an actual AgentOps base request, live append, a second
+State mode compares all four owners' committed target fields against actual T1
+with both drafters absent. Native serve requires `--spec 2` verifier capacity;
+the generator still executes one row per window without a drafter, and every
+reference request must report zero accepted/offered draft tokens. The gate
+distinguishes INFO capacity2 from actual T1. It exercises an actual AgentOps base request, live append, a second
 task that parks the first conversation, restored append, unsupported disk-state
 refusal, decode STOP, prefill STOP and fresh reset after each cancellation.
 The hot profile temporarily enables the existing bounded conversation cache.
