@@ -244,7 +244,32 @@ def network_owned(state,name,packet_id,identity=None):
                 (identity is None or state.get('Id')==identity))
 
 
+def declared_bind_mounts(root,manifest):
+    # Compose 2.40 omits false create_host_path values from its JSON model.
+    # Prove the explicit false policy from the pinned source, then compare the
+    # complete resolved mount map. Absence alone is never policy evidence.
+    path=root/'candidate.compose.yaml'
+    need(path.is_file() and not path.is_symlink() and path.stat().st_size<=MAX_JSON and
+         sha(path)==manifest.get('compose_sha256'),'pinned Compose source required')
+    inside=False;sections=0;lines=[]
+    for line in path.read_text().splitlines(keepends=True):
+        if line=='    volumes:\n':inside=True;sections+=1;continue
+        if inside and line.strip() and not line.startswith('      '):inside=False
+        if inside:lines.append(line)
+    block=''.join(lines)
+    pattern=(r'      - type: bind\n        source: (/[A-Za-z0-9_./-]+)\n'
+             r'        target: (/[A-Za-z0-9_./-]+)\n        read_only: true\n'
+             r'        bind:\n          create_host_path: false\n')
+    rows=re.findall(pattern,block)
+    need(sections==1 and rows and block==''.join(bind_text(source,target) for source,target in rows),
+         'every pinned source bind must explicitly refuse writes and host-path creation')
+    mounts={target:path_safe(source) for source,target in rows}
+    need(len(mounts)==len(rows),'duplicate declared bind target')
+    return mounts
+
+
 def effective_compose(document,name,manifest,root):
+    declared=declared_bind_mounts(root,manifest)
     need(set(document.get('services',{}))=={'strata'} and not document.get('volumes') and
          set(document.get('networks',{}))=={'default'},'only one service and its owned default network admitted')
     need(not document['networks']['default'].get('external') and
@@ -259,9 +284,12 @@ def effective_compose(document,name,manifest,root):
          ports[0]['target']==8080 and ports[0].get('protocol','tcp')=='tcp','HTTP must publish only the declared loopback port')
     volumes=service.get('volumes',[])
     need(volumes and all(v.get('type')=='bind' and v.get('read_only') is True and
-         v.get('bind',{}).get('create_host_path') is False for v in volumes),
+         isinstance(v.get('bind',{}),dict) and
+         not set(v.get('bind',{}))-{'create_host_path'} and
+         v.get('bind',{}).get('create_host_path',False) is False for v in volumes),
          'all host binds must be read-only and refuse missing host paths')
     binds={v['target']:v['source'] for v in volumes};need(len(binds)==len(volumes),'duplicate mount target')
+    need(binds==declared,'resolved binds differ from the pinned explicit mount policy')
     need(binds.get('/qualified-strata')==str(root/'candidate.native') and binds.get('/qualification-config.json')==str(root/'candidate.json'),'candidate executable/config mounts')
     need(bool(service.get('environment',{}).get('STRATA_API_KEY')),'selected Compose authentication binding did not resolve')
 

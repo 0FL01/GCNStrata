@@ -22,6 +22,14 @@ import agentops_http_window as W
 
 class Fixtures:
     @staticmethod
+    def freeze_binds(root,manifest,document):
+        text='services:\n  strata:\n    volumes:\n'
+        text+=''.join(C.bind_text(v['source'],v['target']) for v in document['services']['strata']['volumes'])
+        text+='    image: synthetic-never-executed\n'
+        path=root/'candidate.compose.yaml';path.write_text(text)
+        manifest['compose_sha256']=C.sha(path)
+
+    @staticmethod
     def config():
         return {'exe':'/qualified-strata','log':'/dev/stderr','env':{'STRATA_KEEP':'1'},
                 'tokenizer':'/models/tokenizer','model':'/models/model.gguf','max_context':350000,'kv':'int8'}
@@ -82,18 +90,52 @@ class Admission(unittest.TestCase):
                 C.compose_text(text,root,manifest['recipe'],manifest['packet_id'])
 
     def test_effective_compose_rejects_remote_port_write_and_extra_resources(self):
-        root=Path('/private/new-packet');manifest=Fixtures.manifest(root);good=Fixtures.effective(root)
-        C.effective_compose(good,'owned-name',manifest,root)
-        mutations=[lambda d:d['services']['strata']['ports'][0].update(host_ip='0.0.0.0'),
-            lambda d:d['services']['strata']['volumes'][0].update(read_only=False),
-            lambda d:d['services']['strata']['volumes'][0]['bind'].update(create_host_path=True),
-            lambda d:d['services'].update(foreign={}),lambda d:d['networks']['default'].update(external=True),
-            lambda d:d['networks']['default']['labels'].clear(),lambda d:d.update(volumes={'host-data':{}}),
-            lambda d:d['services']['strata']['environment'].clear(),lambda d:d['services']['strata'].update(restart='always'),
-            lambda d:d['services']['strata']['volumes'].append(copy.deepcopy(d['services']['strata']['volumes'][0]))]
-        for index,mutation in enumerate(mutations):
-            bad=copy.deepcopy(good);mutation(bad)
-            with self.subTest(index=index),self.assertRaises(RuntimeError):C.effective_compose(bad,'owned-name',manifest,root)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);manifest=Fixtures.manifest(root);good=Fixtures.effective(root)
+            Fixtures.freeze_binds(root,manifest,good)
+            C.effective_compose(good,'owned-name',manifest,root)
+            mutations=[lambda d:d['services']['strata']['ports'][0].update(host_ip='0.0.0.0'),
+                lambda d:d['services']['strata']['volumes'][0].update(read_only=False),
+                lambda d:d['services']['strata']['volumes'][0]['bind'].update(create_host_path=True),
+                lambda d:d['services'].update(foreign={}),lambda d:d['networks']['default'].update(external=True),
+                lambda d:d['networks']['default']['labels'].clear(),lambda d:d.update(volumes={'host-data':{}}),
+                lambda d:d['services']['strata']['environment'].clear(),lambda d:d['services']['strata'].update(restart='always'),
+                lambda d:d['services']['strata']['volumes'].append(copy.deepcopy(d['services']['strata']['volumes'][0])),
+                lambda d:d['services']['strata']['volumes'][0].update(source='/different/source'),
+                lambda d:d['services']['strata']['volumes'].pop()]
+            for index,mutation in enumerate(mutations):
+                bad=copy.deepcopy(good);mutation(bad)
+                with self.subTest(index=index),self.assertRaises(RuntimeError):C.effective_compose(bad,'owned-name',manifest,root)
+
+    def test_normalized_false_requires_pinned_explicit_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);manifest=Fixtures.manifest(root);good=Fixtures.effective(root)
+            Fixtures.freeze_binds(root,manifest,good)
+            for volume in good['services']['strata']['volumes']:volume['bind']={}
+            C.effective_compose(good,'owned-name',manifest,root)
+            path=root/'candidate.compose.yaml';original=path.read_text()
+            for changed in (original.replace('create_host_path: false','create_host_path: true',1),
+                            original.replace('          create_host_path: false\n','',1),
+                            original.replace('read_only: true','read_only: false',1),
+                            original+'    volumes:\n'):
+                path.write_text(changed);manifest['compose_sha256']=C.sha(path)
+                with self.subTest(changed=changed[-50:]),self.assertRaises(RuntimeError):
+                    C.effective_compose(good,'owned-name',manifest,root)
+            path.write_text(original);manifest['compose_sha256']='0'*64
+            with self.assertRaises(RuntimeError):C.effective_compose(good,'owned-name',manifest,root)
+
+    def test_normalized_bind_boolean_and_options_are_strict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);manifest=Fixtures.manifest(root);good=Fixtures.effective(root)
+            Fixtures.freeze_binds(root,manifest,good)
+            for value in (True,None,0,'false'):
+                bad=copy.deepcopy(good);bad['services']['strata']['volumes'][0]['bind']['create_host_path']=value
+                with self.subTest(value=value),self.assertRaises(RuntimeError):
+                    C.effective_compose(bad,'owned-name',manifest,root)
+            for options in (None,[],{'create_host_path':False,'propagation':'rshared'}):
+                bad=copy.deepcopy(good);bad['services']['strata']['volumes'][0]['bind']=options
+                with self.subTest(options=options),self.assertRaises(RuntimeError):
+                    C.effective_compose(bad,'owned-name',manifest,root)
 
     def test_owned_cleanup_refuses_foreign_or_replaced_resources(self):
         manifest=Fixtures.manifest(Path('/packet'));name='owned-name'

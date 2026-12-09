@@ -739,3 +739,19 @@ notes describe the measured campaign, not the live service.
   [HC shapes](../../bench/qwen4_frontier/receipts/round14b-hc-shapes.json),
   [canonical80](../../bench/qwen4_frontier/receipts/round13d-canonical80.json),
   [ELF bridge](../../bench/qwen4_frontier/receipts/public-r2-elf-bridge.json).
+
+
+## 2026-12-09 — Qwen4 R16 complete-chain negative
+
+- All nineteen actual Q4_K GU/Q5_K down component processes pass full numerical
+  and integrity gates. Global expansion is 18.80744 ms and LDS unpacking
+  16.64432 ms versus current bucket 13.93904 ms: reject +34.93% / +19.41%
+  latency. Keep the current bucket path. No global/LDS+bucket combination or
+  persistent upload-once layout was measured.
+- First Q4/API attempts failed before candidate inference, at environment and
+  normalized-Compose guards; separate fixes retain exact scope and recovery.
+  R2 native performance remains unchanged; live/long qualification is active.
+- Next architectural probes target actual persistent down layouts and the
+  measured critical-path DAG, alongside production-linked HC candidates.
+- Evidence: [journal](2026-12-08-qwen4-prefill-frontier-public.md),
+  [Q4 full chain](../../bench/qwen4_frontier/receipts/round16b-q4k-components.json).

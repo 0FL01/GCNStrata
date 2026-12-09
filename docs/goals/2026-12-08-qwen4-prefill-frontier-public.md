@@ -385,3 +385,39 @@ Owner balance remains independent. Replay calibrated on the current R12 trace
 predicts +5.70% at 32K and +1.39% at 64K for cut `10,20,31`. Adverse transfer-cost
 sensitivity nearly removes the 64K benefit. This is a scheduling hypothesis,
 not measured E2E improvement; its planned native matrix changes only the cut.
+
+
+## R16: exact Q4 unpacking variants rejected
+
+The [actual Q4 chain receipt](../../bench/qwen4_frontier/receipts/round16b-q4k-components.json)
+closes nineteen owned processes on real layer8 Q4_K GU/Q5_K down weights and
+routing. Prefixes 1/33/257, every GU/down output word, immutable inputs, outer
+guards and complete 512 MiB staging poison/decoded-word checks all pass.
+
+Global expansion takes 18.80744 ms versus same-ELF stock 15.43840 ms; LDS
+unpacking takes 16.64432 ms versus its stock 15.44504 ms. The current bucket
+path is 13.93904 ms, so global and LDS cost 34.93% and 19.41% more full-chain
+time. The bucket before/after bracket differs by only -0.0023%. Reject these
+variants. Global preparation is inside the measured chain; neither allocating
+the extra buffer nor reducing an isolated instruction count is a performance
+result. Static resource/traffic observations do not prove occupancy causality.
+These results do not test upload-once persistent planar layouts.
+
+The initial Q4 attempt was stopped before kernel execution by an overly broad
+container environment guard. The corrected packet admits only four exact
+fixed control maps and checks all nineteen generated commands through the real
+lifecycle validator. The separate API attempt also stopped before inference:
+installed Compose omitted explicit false booleans in its normalized JSON. The
+[worker correction](../../bench/qwen4_frontier/receipts/agentops-compose-normalization-cpu.json)
+now proves the explicit read-only/no-host-path-creation policy from the pinned
+source and matches the complete resolved mount map. Twenty-one CPU cases and
+an actual eight-mount Compose preflight pass. Prior failed attempts and healthy
+R1 recoveries remain evidence; neither counts as live qualification.
+
+Current direction: finish R2 live AgentOps/replay and natural cap512 128K/349K
+qualification, then measure the production-linked HC-small/HPA prototypes and
+the independent split10/20/31 experiment. The architecture research map also
+opens persistent compressed planar down weights (Q5_K/Q6_K), upload-once
+preparation and MTP/virtual-stage scheduling. Those are hypotheses. A replay
+that removes only bubbles/callbacks cannot by itself reach 4000 PP while the
+current last-owner service remains 18.542 seconds per 64K prompt.
