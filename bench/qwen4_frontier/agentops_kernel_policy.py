@@ -1,4 +1,4 @@
-"""Explicit selected DFlash8 -> DFlash8 Q8-kernel qualification contract.
+"""Explicit selected DFlash8 -> DFlash8 kernel qualification contracts.
 
 This is separate from the retained MTP4 -> DFlash8 policy. The frozen f7
 HTTP package remains the canonical target-work reference; a qualified
@@ -18,14 +18,24 @@ NATIVE_SCHEMA = 'qwen4.decode.kernel-qualification.v1'
 REFERENCE_KIND = 'selected-dflash-kernel-reference-v1'
 PRODUCTION_KIND = 'qwen4-dflash2-kernel-production-v1'
 DELTA = {'STRATA_Q4_Q8_POLICY': '1'}
+HC_PROFILE = 'qwen4-dflash2-hc-direct-kernel-v1'
+EP_PROFILE = 'qwen4-dflash2-ep-window-kernel-v1'
+EP_HC_PROFILE = 'qwen4-dflash2-ep-window-hc-direct-kernel-v1'
+TRANSITIONS = {PROFILE: DELTA,
+               HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
+               EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
+               EP_HC_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_HC_DIRECT': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
                         'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T'))
 
 
 def transition(value):
-    need(value == {'kind': PROFILE, 'environment_delta': DELTA},
-         'Explicit supported DFlash8 Q8 kernel transition required')
-    return dict(DELTA)
+    need(isinstance(value, dict) and isinstance(value.get('kind'), str) and
+         value['kind'] in TRANSITIONS, 'Explicit supported DFlash8 kernel transition required')
+    delta = TRANSITIONS[value['kind']]
+    need(value == {'kind': value['kind'], 'environment_delta': delta},
+         'Declared kernel controls differ from the named transition')
+    return dict(delta)
 
 
 def config_transition(base, candidate, policy, declared):
@@ -42,10 +52,12 @@ def config_transition(base, candidate, policy, declared):
                 'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
     need({key: value for key, value in env.items() if key.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Selected adaptive DFlash2 controls differ')
-    need(not set(delta) & set(env), 'Selected profile already contains the candidate Q8 override')
+    if declared['kind'] != PROFILE:
+        need(env.get('STRATA_Q4_Q8_POLICY') == '1', 'HC/EP transition requires the selected Q8 policy')
+    need(not set(delta) & set(env), 'Selected profile already contains a candidate kernel override')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
-    need(candidate == expected, 'Candidate differs beyond the explicit Q8 kernel override')
+    need(candidate == expected, 'Candidate differs beyond the explicit kernel overrides')
     return delta
 
 
@@ -54,7 +66,7 @@ def runtime_transition(before, after):
          'Kernel transition must preserve observed DFlash8 runtime policy')
     need(after['argv_sha256'] == before['argv_sha256'] == after['base_argv_sha256'] and
          after['base_environment_sha256'] == before['environment_sha256'],
-         'Resolved argv/environment differ beyond the admitted Q8 control')
+         'Resolved argv/environment differ beyond the admitted kernel controls')
 
 
 def state_reference_environment(env):

@@ -362,7 +362,7 @@ def helper_payload(root,manifest,action,role,record=None):
             'model':recipe['production']['model'],
             'environment_delta':{} if role=='production' else recipe['candidate']['environment_delta']}
     if recipe['candidate'].get('kernel_transition'):
-        result.update(architecture_profile=kernel_policy.PROFILE,
+        result.update(architecture_profile=recipe['candidate']['kernel_transition']['kind'],
                       reference_config=load(recipe['production']['config']['path']))
     elif role=='candidate' and recipe['candidate'].get('speculative_policy'):
         result.update(architecture_profile=recipe['candidate']['speculative_policy']['kind'],

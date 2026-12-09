@@ -100,5 +100,54 @@ class KernelPolicyTest(unittest.TestCase):
             p.normalize_reference_environment(candidate['env'],dict(k.DELTA,STRATA_OTHER='1'),expected,k.PROFILE)
 
 
+    def test_hc_ep_candidates_keep_selected_q8_and_exact_named_delta(self):
+        base, _, policy, _ = self.configs()
+        base['env'].update(k.DELTA)
+        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE):
+            delta = k.TRANSITIONS[kind]
+            declared = {'kind': kind, 'environment_delta': dict(delta)}
+            candidate = copy.deepcopy(base); candidate['env'].update(delta)
+            self.assertEqual(k.config_transition(base, candidate, policy, declared), delta)
+            plan = {'schema': k.NATIVE_SCHEMA, 'policy': policy, 'kernel_transition': declared}
+            profiles = {key: {'drafter': 'dflash2', 'spec': 8} for key in ('reference', 'candidate')}
+            self.assertEqual(k.native_transition(plan, profiles, {'reference':base,'candidate':candidate}),delta)
+            for mutate in (lambda c:c['env'].pop('STRATA_Q4_Q8_POLICY'),
+                           lambda c:c['env'].update(STRATA_DFLASH2_T='8'),
+                           lambda c:c['env'].update(STRATA_Q4_EP_WINDOW_REPORT='1'),
+                           lambda c:c['args'].__setitem__(c['args'].index('--spec')+1,'4')):
+                changed=copy.deepcopy(candidate);mutate(changed)
+                with self.assertRaises(RuntimeError):k.config_transition(base,changed,policy,declared)
+            unqualified=copy.deepcopy(base);unqualified['env'].pop('STRATA_Q4_Q8_POLICY')
+            with self.assertRaises(RuntimeError):k.config_transition(unqualified,candidate,policy,declared)
+            with self.assertRaises(RuntimeError):k.config_transition(candidate,candidate,policy,declared)
+            for bad in (dict(declared,kind=k.PROFILE),
+                        dict(declared,environment_delta=dict(delta,STRATA_OTHER='1')),
+                        dict(declared,approved=True)):
+                with self.assertRaises(RuntimeError):k.transition(bad)
+
+    def test_new_http_profiles_cannot_hide_controls_or_drop_selected_controls(self):
+        import agentops_http_container as p
+        self.assertEqual(p.KERNEL_DELTAS,k.TRANSITIONS)
+        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE):
+            delta=k.TRANSITIONS[kind]
+            reference={'STRATA_Q4_Q8_POLICY':'1','STRATA_DFLASH2_T':'0'}
+            candidate=dict(reference,**delta)
+            self.assertEqual(p.normalize_reference_environment(reference,{},reference,kind),reference)
+            self.assertEqual(p.normalize_reference_environment(candidate,delta,reference,kind),reference)
+            for changed,declared in ((dict(candidate,STRATA_Q4_Q8_POLICY='0'),delta),
+                                     (dict(candidate,**{next(iter(delta)):'0'}),delta),
+                                     (candidate,dict(delta,STRATA_Q4_Q8_POLICY='1')),
+                                     (candidate,k.DELTA)):
+                with self.assertRaises(RuntimeError):p.normalize_reference_environment(changed,declared,reference,kind)
+
+    def test_sequential_ep_after_hc_retains_prior_hc(self):
+        base,_,policy,_=self.configs();base['env'].update(k.DELTA,STRATA_Q4_HC_DIRECT='1')
+        declared={'kind':k.EP_PROFILE,'environment_delta':dict(k.TRANSITIONS[k.EP_PROFILE])}
+        candidate=copy.deepcopy(base);candidate['env'].update(declared['environment_delta'])
+        self.assertEqual(k.config_transition(base,candidate,policy,declared),declared['environment_delta'])
+        candidate['env'].pop('STRATA_Q4_HC_DIRECT')
+        with self.assertRaises(RuntimeError):k.config_transition(base,candidate,policy,declared)
+
+
 if __name__ == '__main__':
     unittest.main()

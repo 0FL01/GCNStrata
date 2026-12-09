@@ -27,6 +27,14 @@ OBSERVER_ENV = {'ROCP_TOOL_ATTACH','ROCPROFILER_TOOL_LIBRARIES','HIP_TRACE_API',
                 'ROCBLAS_LAYER','TENSILE_DB','HIP_LAUNCH_BLOCKING','AMD_SERIALIZE_KERNEL','AMD_SERIALIZE_COPY'}
 INFO_FIELDS = ('context','kv','expert_slots','spec','mtp_max','prefill_cap','prefill_stages',
                'prefill_pipe','pipeline_windows')
+# This probe is copied into the owned container without importing host helpers.
+# Tests keep this closed set equal to the separate admission module's contracts.
+KERNEL_DELTAS = {
+    'qwen4-dflash2-q8-kernel-v1': {'STRATA_Q4_Q8_POLICY':'1'},
+    'qwen4-dflash2-hc-direct-kernel-v1': {'STRATA_Q4_HC_DIRECT':'1'},
+    'qwen4-dflash2-ep-window-kernel-v1': {'STRATA_Q4_EP_WINDOW':'1'},
+    'qwen4-dflash2-ep-window-hc-direct-kernel-v1': {'STRATA_Q4_EP_WINDOW':'1','STRATA_Q4_HC_DIRECT':'1'},
+}
 
 
 def need(value, reason):
@@ -95,8 +103,9 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
     removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
              'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
     need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
-    if architecture_profile=='qwen4-dflash2-q8-kernel-v1':
-        need(delta in ({},{'STRATA_Q4_Q8_POLICY':'1'}),'Unsupported Q8 kernel environment delta')
+    if architecture_profile in KERNEL_DELTAS:
+        need(delta in ({},KERNEL_DELTAS[architecture_profile]),'Unsupported named kernel environment delta')
+        need(all(env.get(key)==value for key,value in delta.items()),'Observed candidate kernel controls differ')
     else:
         need(architecture_profile=='qwen4-dflash2-adaptive-v1','Unsupported reference normalization')
         base.update(removed)
@@ -105,7 +114,7 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
 
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1','qwen4-dflash2-q8-kernel-v1'),'Unsupported architectural profile')
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',*KERNEL_DELTAS),'Unsupported architectural profile')
     speculative=architecture_profile is not None
     S, cfg = renderer.S, renderer.cfg
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -139,7 +148,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             ref_effort=S.effort_end_args(reference_config,S.engine_exe(reference_config),renderer.tok) or []
         base_argv=[S.engine_exe(reference_config),'--serve',*ref_profile.argv,*ref_effort]
         base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
-        if architecture_profile=='qwen4-dflash2-q8-kernel-v1':
+        if architecture_profile in KERNEL_DELTAS:
             need(base_argv==argv,'Kernel transition changed resolved argv')
     expected_spec=8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',

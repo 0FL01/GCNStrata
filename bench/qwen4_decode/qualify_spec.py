@@ -150,7 +150,7 @@ def run(a):
     q.need(all(Path(x).is_dir() for x in mounts), 'Explicit model mounts required')
     if a.check_only:
         print(json.dumps({'status': 'CPU_ADMISSION_PASS', 'plan_sha256': a.plan_sha256,
-                          'policy': kernel_policy.PROFILE if kernel else policy.PROFILE, 'gpu_execution': False}, sort_keys=True))
+                          'policy': plan['kernel_transition']['kind'] if kernel else policy.PROFILE, 'gpu_execution': False}, sort_keys=True))
         return
     inherited_locks(plan['locks'])
     out = Path(a.out).absolute()
