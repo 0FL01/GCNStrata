@@ -439,7 +439,7 @@ def main():
         q.add_argument('--capture-dir', required=True)
         q.add_argument('--capture-source', required=True)
         q.add_argument('--capture-elf', required=True)
-        q.add_argument('--width', type=int, choices=(1, 2, 4, 8), required=True)
+        q.add_argument('--width', type=int, choices=range(1, 9), required=True)
     for q in (pin, prepare, runtime):
         q.add_argument('--out', required=True)
     runtime.add_argument('--binary', required=True)

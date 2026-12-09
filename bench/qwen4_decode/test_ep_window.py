@@ -14,18 +14,18 @@ import run_ep_window as w
 SOURCE, ELF = '1' * 40, '2' * 64
 
 
-def frame(path, layer, window, *, flags=65536, token=None):
-    n, k, t = 2048, 8, 1
+def frame(path, layer, window, *, flags=65536, token=None, t=1):
+    n, k = 2048, 8
     header = [1, layer // 10, layer // 10 * 10, (layer // 10 + 1) * 10,
-              layer, t, n, k, window, 100 + window, 1, 1, flags, 256, 512, 7, 1]
+              layer, t, n, k, window, 100 + window, t, 1, flags, 256, 512, 7, 1]
     data = b'Q4MOCAP1' + struct.pack('<17q', *header)
-    x = [float(layer + window)] * n
-    ids = list(range(k))
-    weights = [0.125] * k
-    shared = [0.25] * n
-    result = [float(2 * layer + window)] * n
-    for fmt, values in [('f', x), ('i', ids), ('f', weights), ('f', shared), ('f', [1.]), ('f', result),
-                        ('i', [window if token is None else token])]:
+    x = [float(layer + window)] * (t*n)
+    ids = list(range(k)) * t
+    weights = [0.125] * (t*k)
+    shared = [0.25] * (t*n)
+    result = [float(2 * layer + window)] * (t*n)
+    for fmt, values in [('f', x), ('i', ids), ('f', weights), ('f', shared), ('f', [1.] * t), ('f', result),
+                        ('i', [window if token is None else token] * t)]:
         data += struct.pack('<' + str(len(values)) + fmt, *values)
     path.write_bytes(data)
     parsed = w.read_capture(path)
@@ -67,6 +67,20 @@ class ActualWindowAdmission(unittest.TestCase):
         self.assertEqual((origin['drafter'], origin['spec']), ('none', 2))
         self.assertEqual([len(x) for x in windows], [40, 40])
         self.assertEqual([x[0]['meta']['window'] for x in windows], [9, 10])
+
+    def test_adaptive_dflash_intermediate_width(self):
+        # Admission-only generated T3 frames: no throughput or route evidence.
+        for i in range(80):
+            self.replace(i, t=3)
+        self.summary['identity'].update(expected_drafter='dflash2', expected_spec=8)
+        self.save()
+        origin, windows = w.load_windows(str(self.root), SOURCE, ELF, 3)
+        self.assertEqual((origin['T'], origin['drafter'], origin['spec']), (3, 'dflash2', 8))
+        self.assertEqual([len(x) for x in windows], [40, 40])
+        self.assertTrue(all(len(f['arrays']['ids']) == 24 and len(f['arrays']['tokens']) == 3
+                            for window in windows for f in window))
+        with self.assertRaises(RuntimeError):
+            w.load_windows(str(self.root), SOURCE, ELF, 4)
 
     def test_missing_layer(self):
         self.index['frames'].pop()

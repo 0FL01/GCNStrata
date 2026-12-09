@@ -115,4 +115,26 @@ process receives only read-only binds and exits after its bounded matrix arm.
 Both native and Python receipts require the actual A→B→A epoch transition,
 all original contribution slots, ABBA order and the 768MiB component reserve.
 Context350000 remains explicitly unqualified by this isolated component.
-A source or compile pass alone is not a device result; no gain is claimed yet.
+A source or compile pass alone is not a device result.
+
+## First measured component and DFlash bridge
+
+The first actual T4 device matrix used native source
+`2b4765cfb4d04efb0b830efd7c11e234dc8d0852`, ELF SHA256
+`7721827a2962db3413b3398bb7e9ef308e766e8bba8f1c1908365945e990310e`,
+and the bounded P0 MTP captures described above. All six placement/transport
+arms passed the actual full-output, contribution, A-to-B-to-A and guard checks.
+The EP4 compact-scatter chain took 8.372795ms versus its paired local-reference
+14.865629ms, a 1.775468x component ratio. Wall medians were 8.446930ms versus
+15.071591ms. EP4 DMA took 12.062872ms; its fixed return payload was 30.205MiB
+against 7.320MiB of useful contributions. EP2/PP4 scatter took 10.531314ms;
+changing only its coordinators to PP2 took 10.453515ms. These measurements favor
+EP4 compact return while retaining PP4 dense, attention and KV owners.
+
+This is a routed-chain result, not a whole-verifier or decode-throughput gain.
+The next bridge captures two complete actual windows from the adaptive DFlash
+profile, with the drafter still using B8 and `STRATA_DFLASH2_T=0`. Capture filters
+observe widths without forcing them. All native widths 1..8, including T3/T5/T6/T7,
+are admitted; the benchmark C++ already supports them. The initial DFlash bridge
+compares only EP4 scatter with its paired local reference at actual T4 and T3.
+Full-engine state, capacity and AgentOps qualification remain separate gates.
