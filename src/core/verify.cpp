@@ -3008,6 +3008,28 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (!pre) refresh_ar();
     if (!capture(T, err) || !capture_commit(err)) return false;
     const bool chain = chain_overlap();
+    const auto stage_dflash_taps = [&]() {
+        // Both split schedules publish this stage's rows. Enqueue behind its graph,
+        // before descending into the next stage; commit tags only the kept rows
+        // after sink_ev_ has completed. In particular, the chain path returns
+        // before the ordinary completion below and must not skip the tap owners.
+        namespace dq = strata::kernels::dflash_qwen;
+        if (!dq::sink_enabled() || taps_ == nullptr) return true;
+        const int64_t le = le_ < 0 ? g.n_layers : le_;
+        bool owns = false;
+        for (int k = 0; k < dq::kTaps; ++k)
+            owns = owns || (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le);
+        if (!owns) return true;
+        if (sink_ev_ == nullptr && cudaEventCreateWithFlags(&sink_ev_, cudaEventDisableTiming) != cudaSuccess) {
+            err = "verify: DFlash2 taps event";
+            return false;
+        }
+        for (int k = 0; k < dq::kTaps; ++k)
+            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
+                dq::sink_stage_rows(taps_ + (size_t) k * g.n_embd, T, (int64_t) dq::kTaps * g.n_embd, (int) g.n_embd, k, pos0, cs_);
+        if (cudaEventRecord(sink_ev_, cs_) != cudaSuccess) { err = "verify: DFlash2 taps event record"; return false; }
+        return true;
+    };
     if (chain) {   // capture the next stage's window here, on this thread, so the helper only stages and launches
         const OnDevice on_next(next_->device_);
         next_->refresh_ar();                     // #871: the variant its prelaunch and its run() will both use
@@ -3184,6 +3206,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // The overlapped split: no host sync between the stages.  The next stage's GPU starts on this stage's flag;
         // this thread goes straight to serving the next stage's layers, and syncs this stage once the chain is done.
         if (!nl.join(err)) return false;
+        if (!stage_dflash_taps()) return false;
         nl.handed = true;
         ++windows;
         const bool ok = next_->run(T, tokens, pos0, pool, next_user_, out, err);
@@ -3240,20 +3263,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     // own (a captured kernel would replay the same draws forever).  Row t's draw is Philox(seed, pos0 + t): tied to
     // the POSITION it samples, not to how the text was cut into windows, so a seed replays the same text whatever
     // the drafts were. Exact: a rejected row's draw is discarded, and no kept decision depends on a reused draw.
-    if (strata::kernels::dflash_qwen::sink_enabled() && taps_ != nullptr) {
-        // STRATA_DFLASH2: this stage's taps of all T rows go to the host ring now, behind the later stages' work; the
-        // commit marks the kept ones once this copy has landed (sink_ev_)
-        namespace dq = strata::kernels::dflash_qwen;
-        if (sink_ev_ == nullptr && cudaEventCreateWithFlags(&sink_ev_, cudaEventDisableTiming) != cudaSuccess) {
-            err = "verify: DFlash2 taps event";
-            return false;
-        }
-        const int64_t le = le_ < 0 ? g.n_layers : le_;
-        for (int k = 0; k < dq::kTaps; ++k)
-            if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
-                dq::sink_stage_rows(taps_ + (size_t) k * g.n_embd, T, (int64_t) dq::kTaps * g.n_embd, (int) g.n_embd, k, pos0, cs_);
-        if (cudaEventRecord(sink_ev_, cs_) != cudaSuccess) { err = "verify: DFlash2 taps event record"; return false; }
-    }
+    if (!stage_dflash_taps()) return false;
     if (le_ < g.n_layers) {   // a layer split's earlier stage: the hand-off is written (synced above)
         ++windows;
         return next_ == nullptr || next_->run(T, tokens, pos0, pool, next_user_, out, err);

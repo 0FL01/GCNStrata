@@ -36,6 +36,11 @@ copies `m.mixed` after the attention HC mix. No extra RMSNorm and no residual
 stream mean are applied. Qwen3.8 retains its existing residual-mean feature.
 Verifier copies all rows asynchronously but tags only committed rows after the
 copy event. Rejected rows are excluded from the drafter context.
+Both sequential and `STRATA_SPLIT_OVERLAP=1` stage completion enqueue these
+copies before recursing into later stages. The overlap path previously returned
+before tap staging, leaving the early tap owner's context unpublished. The
+shared staging path fixes that source-level omission; hardware parity remains
+a gate before enabling this schedule in a qualified profile.
 
 GQA uses four query heads per attention CTA. Qwen4 has four CTA groups and
 `kv_head=group/2`; all sixteen queries retain their trained KV association.
