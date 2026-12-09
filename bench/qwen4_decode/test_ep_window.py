@@ -39,6 +39,7 @@ class ActualWindowAdmission(unittest.TestCase):
         captures.mkdir()
         self.summary = {'status': 'PASS_NATIVE_DIAGNOSTIC', 'identity': {
             'mode': 'capture', 'source_commit': SOURCE, 'elf_sha256': ELF, 'expected_pipeline_windows': 0,
+            'expected_drafter': 'none', 'expected_spec': 2,
             'indices': [2], 'corpus_sha256': '4' * 64, 'runtime_config_sha256': '5' * 64,
             'cmd': ['strata', '--native', '/models/target.gguf', '--native-dense-gguf', '/models/target.gguf']}}
         self.index = {'frames': [frame(captures / ('l%d-w%d.bin' % (l, q)), l, q) for q in (9, 10) for l in range(40)]}
@@ -62,6 +63,7 @@ class ActualWindowAdmission(unittest.TestCase):
     def test_complete_actual_structure(self):
         origin, windows = self.load()
         self.assertEqual(origin['corpus_index'], 2)
+        self.assertEqual((origin['drafter'], origin['spec']), ('none', 2))
         self.assertEqual([len(x) for x in windows], [40, 40])
         self.assertEqual([x[0]['meta']['window'] for x in windows], [9, 10])
 

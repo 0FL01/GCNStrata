@@ -152,7 +152,9 @@ def load_windows(capture_dir, expected_source, expected_elf, width):
     origin = {'capture_dir': str(capture_dir), 'summary_sha256': sha(summary_path), 'index_sha256': sha(index_path),
               'source': expected_source, 'elf_sha256': expected_elf, 'T': width, 'request_sha256': request,
               'corpus_sha256': identity['corpus_sha256'], 'corpus_index': identity['indices'][0],
-              'runtime_config_sha256': identity['runtime_config_sha256'], 'target': target}
+              'runtime_config_sha256': identity['runtime_config_sha256'], 'target': target,
+              'drafter': identity['expected_drafter'], 'spec': identity['expected_spec'],
+              'profile_scope': 'Captured source/config only; not asserted to be the currently selected production drafter'}
     return origin, windows
 
 

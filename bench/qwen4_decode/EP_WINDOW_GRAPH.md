@@ -72,6 +72,12 @@ actual AgentOps and clean timing qualification.
 
 ## Invocation
 
+The initial campaign captures come from the earlier AgentOps P0 binary at fixed
+MTP widths, with no drafter for T1. They are not selected-DFlash routing captures.
+The index records that drafter, speculative width, source and exact config.
+If the architecture wins, selected-DFlash actual routes are the next integration
+gate before drawing conclusions about its observed adaptive-window workload.
+
 Each capture list contains exactly forty absolute paths, one actual layer each,
 with matching width, window, position and token rows. The two lists have the
 same width and capture-time combine flags, but different positions, activations
