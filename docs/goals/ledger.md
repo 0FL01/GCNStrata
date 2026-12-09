@@ -1017,3 +1017,12 @@ versus88.447141t/s selected-source native comparator; PP1512.7628 vs1514.9066.
 Actual live and installed production remain the qualified source199 baseline
 until new state/performance/live/deployment gates complete. Goal remains open.
 Evidence: `bench/qwen4_decode/receipts/20261209-r2-q8-native.json`.
+
+### 2026-12-09 — Qwen4 Q8 native qualification and R2 closure
+
+Source64fd156 passes state/STOP/reject/reuse, PP64K and349000+16 capacity with
+exact target work; PP64K3035.3107vs3038.7588t/s. Fresh SDK confirms serial
+GPU decode; actual routed7.514ms/T4 window differs from EP component14.578ms,
+so no direct component-to-engine speedup is claimed. R2 all30 jobs PASS,
+lease0 and selected199 restored; live64 qualification continues.
+Evidence: `bench/qwen4_decode/receipts/20261209-r2-q8-profile-and-qualification.json`.

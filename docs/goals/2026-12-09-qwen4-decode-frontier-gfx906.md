@@ -435,3 +435,38 @@ component ratios nor this native result close the200t/s actual-live goal.
 New-source state/STOP/reuse, PP64K/capacity, live TTCR and deployment proceed
 under a separately declared spec8→spec8 kernel transition; the old MTP4→DF8
 admission is retained unchanged.
+
+### R2 closed: Q8 native state, capacity and measured GPU budget
+
+Source64fd156 /ELFa87abb1 passes the explicit DFlash8 kernel-transition
+state suite, including real proposals,63 forced B8 rejection windows, hot
+target checkpoint/continuation, STOP and reset. The asynchronous STOP frontiers
+differ (9 vs10 tokens); common and own-control prefixes are exact, without
+claiming state equality across different frontiers. All15 applicable target
+comparisons were independently recomputed.
+
+- Paired PP64K pooled3035.3107 vs3038.7588t/s (ratio0.998865).
+- Context349000+16: exact IDs/full input work, PP2423.5118 vs2423.0895t/s.
+- Every arm retains context350000, INT8 KV and10240 resident experts.
+- All30 queued R2 jobs finished successfully. The lease exited0 and restored
+  the selected source199 healthy, loaded and idle before the new HTTP window.
+
+Fresh source64 SDK profiling has an exact work bridge across clean, SH0 and
+SH0+SDK:128 identical IDs, A82/O135,46 actual windows (initial T1 +45 T4).
+TG durations1885.6/1924.8/2510.7ms quantify SH0 and SDK perturbations. In the
+45-window interval after first emission, GPU union1418.094ms essentially equals
+kernel sum1418.095ms: the four GPUs remain sequential for decode.
+Diagnostic per-window GPU budgets are routed GU/down7.5142ms, target Q8 dense/
+shared/head5.8705ms, fused HC4.6893ms, named drafter3.0880ms, QSA1.9111ms,
+BF16 projections1.7634ms, GDN1.6361ms and GDN commit0.4417ms. The Q8 target
+head is separated by actual grid/call count:1.0250ms/window.
+
+These are diagnostic durations, not clean latency or HBM/occupancy counters.
+The EP component reference14.578ms differs from the actual routed7.514ms
+budget; its5.77ms saving cannot be directly projected onto the engine. Native
+EP qualification will decide its real effect. Full shapes, raw SDK and clock
+mapping remain private evidence; the public receipt preserves hashes and scope.
+
+[Q8 qualification and profiling receipt](../../bench/qwen4_decode/receipts/20261209-r2-q8-profile-and-qualification.json)
+records the strict work bridge and native gates. HTTP64/live TTCR and installed
+release gates continue; the actual-live200t/s goal remains open.
