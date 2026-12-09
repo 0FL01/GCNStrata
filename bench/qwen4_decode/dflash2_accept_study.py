@@ -410,6 +410,58 @@ def analyze(a):
     print(json.dumps({'status': result['status'], 'receipt': str(out / 'analysis.private.json')}))
 
 
+def ablate(a):
+    """Fixed unary-only control. No parameter search or additional model evaluation."""
+    load_numpy()
+    receipt = json.loads(Path(a.capture).read_text())
+    previous = json.loads(Path(a.analysis).read_text())
+    need(receipt['status'] == 'PASS_NATIVE_CAPTURE' and
+         previous['status'] == 'PASS_ACTUAL_TAP_ACCEPTANCE_DIAGNOSTICS' and
+         previous['capture_sha256'] == sha(a.capture), 'Completed original study required')
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=False)
+    result = {'status': 'RUNNING', 'capture_sha256': sha(a.capture), 'analysis_sha256': sha(a.analysis),
+              'driver_sha256': sha(__file__), 'arms': {},
+              'scope': 'Fixed CPU head-top1 control on retained actual native logits; no alpha fit or training',
+              'timing_scope': 'No new GPU timing; original selector GPU duration is an upper bound on removable work'}
+    try:
+        for item in receipt['arms']:
+            need(sha(item['output']) == item['sha256'], 'Study capture changed')
+            records = read_study(item['output'])['records']
+            cases_path = Path(a.analysis).parent / (item['name'] + '.cases.private.json')
+            cases = json.loads(cases_path.read_text())
+            need(len(records) == len(cases), 'Case inventory differs')
+            native, unary, differences, wide_changes = [], [], [], {'32': 0, '64': 0}
+            for r, case in zip(records, cases):
+                n, u = prefix(r['tokens'], r['truth']), prefix(r['top_ids'][:, 0], r['truth'])
+                need(case['position'] == r['position'] and case['native_prefix'] == n and
+                     case['counterfactual']['16']['walk_tokens'] == r['tokens'].tolist(), 'Case/native identity differs')
+                for k in wide_changes:
+                    wide_changes[k] += case['counterfactual'][k]['prefix'] != n
+                native.append(n)
+                unary.append(u)
+                differences.append({'position': r['position'], 'native_prefix': n, 'unary_prefix': u})
+            result['arms'][item['name']] = {
+                'anchors': len(records), 'native_prefix_histogram': histogram(native),
+                'head_top1_prefix_histogram': histogram(unary),
+                'native_mean_accepted_prefix': float(np.mean(native)),
+                'head_top1_mean_accepted_prefix': float(np.mean(unary)),
+                'head_top1_longer': sum(u > n for n, u in zip(native, unary)),
+                'head_top1_shorter': sum(u < n for n, u in zip(native, unary)),
+                'net_accepted_tokens': sum(unary) - sum(native),
+                'wide_candidate_changed_prefixes': wide_changes,
+                'original_selector_gpu_ms': previous['arms'][item['name']]['ordinary_ask_ms']['selector'],
+                'cases_sha256': sha(cases_path)}
+            dump(out / (item['name'] + '.unary.private.json'), differences)
+        result['status'] = 'PASS_FIXED_HEAD_TOP1_CONTROL'
+    except Exception as exc:
+        result.update(status='FAIL', error=str(exc))
+        raise
+    finally:
+        dump(out / 'ablation.private.json', result)
+    print(json.dumps(result))
+
+
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
@@ -425,6 +477,10 @@ def main():
     x.add_argument('--capture', required=True)
     x.add_argument('--out', required=True)
     x.set_defaults(function=analyze)
+    u = sub.add_parser('ablate')
+    for name in ('capture', 'analysis', 'out'):
+        u.add_argument('--' + name, required=True)
+    u.set_defaults(function=ablate)
     a = p.parse_args()
     a.function(a)
 
