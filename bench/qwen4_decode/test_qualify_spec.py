@@ -33,6 +33,15 @@ class QualificationTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             gate.compare_target(a, b)
 
+    def test_state_requires_matching_prefill_boundaries(self):
+        a, b = self.row(), self.row()
+        a['progress'] = [['24', '30', '100', '240'], ['29', '30', '120', '240']]
+        b['progress'] = [['29', '30', '120', '240']]
+        with self.assertRaisesRegex(RuntimeError, 'prefill boundaries differ'):
+            gate.compare_target(a, b)
+        b['progress'] = [['24', '30', '200', '120'], ['29', '30', '240', '120']]
+        self.assertTrue(gate.compare_target(a, b)['committed_state_equal'])
+
     def test_stop_different_frontier_never_claims_state_equality(self):
         a, b = self.row(), self.row()
         a['finish'] = b['finish'] = 'cancel'
