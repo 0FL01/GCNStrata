@@ -290,10 +290,11 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
                 offset += size_t(T)*rows;
             }
             if (!kernels_ok) break;
-            // One captured DMA per phase, instead of one remote fence per
-            // routed row/CTA. Both endpoints are retained for the graph life.
-            kernels_ok = check(cudaMemcpyPeerAsync(p.owner_stage+rank*p.stage_words,p.owner,peer.output,
-                                                    peer.device,offset*sizeof(float),peer.stream),"capture result DMA",err);
+            // The ordinary async API records a graph memcpy node. The HIP
+            // PeerAsync entry point can bypass stream capture entirely.
+            // Current device/stream is the source peer; both endpoints persist.
+            kernels_ok = check(cudaMemcpyAsync(p.owner_stage+rank*p.stage_words,peer.output,
+                                    offset*sizeof(float),cudaMemcpyDeviceToDevice,peer.stream),"capture result DMA",err);
             done_kernel<<<1,64,0,peer.stream>>>(p.owner_done+(rank*Phases+ph)*FlagStride,peer.control);
         }
         cudaGraph_t graph = nullptr;
@@ -314,7 +315,8 @@ bool Qwen4DensePeers::record(int ph,int T,const void* q8,float* a,float* b,float
     const auto& phase = p.phases[ph]; float* outputs[3] = {a,b,c};
     for (int m = 0; m < phase.count; ++m) if (!outputs[m]) return reject("missing output",err);
     for (auto& peer : p.peers)
-        if (!check(cudaMemcpyPeerAsync(peer.q8,peer.device,q8,p.owner,size_t(T)*phase.input/32*36,cs),"capture Q8 input DMA",err)) return false;
+        if (!check(cudaMemcpyAsync(peer.q8,q8,size_t(T)*phase.input/32*36,cudaMemcpyDeviceToDevice,cs),
+                   "capture Q8 input DMA",err)) return false;
     ready_kernel<<<1,64,0,cs>>>(p.peers[0].ready+ph*FlagStride,p.peers[1].ready+ph*FlagStride,p.peers[2].ready+ph*FlagStride,p.owner_control);
     for (int m = 0; m < phase.count; ++m) {
         const auto& matrix = phase.matrices[m];
