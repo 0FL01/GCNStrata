@@ -18,7 +18,7 @@ HC/64K lease, source, configuration or request pins are embedded here.
 Supply the current runtime configuration identity independently from the corpus
 rendering identity, as in `CANDIDATE_DRIVER.md`. A runtime config change never
 relabels the corpus. Select a row whose frozen generated count is at least128;
-index 0 of the initial 28-request corpus satisfies this. The effective native
+index 2 of the qualified 28-request corpus satisfies this. The effective native
 request uses greedy sampling, seed 1234, checkpoint 0 and the configured pipeline
 policy. INFO must retain context 350000, INT8 KV, all 10240 experts resident and
 four prefill stages. The driver checks actual output/counts and cold reuse 0.
@@ -68,8 +68,9 @@ bench/qwen4_decode/profile_native.py
 bench/results/2026-12-08-qwen4-prefill-frontier/qualify.py
 ```
 
-The existing installed closure can be supplied through the manifest next to
-`/home/radneon/strata-rd/qwen4-prefill-frontier-20261208/native64k-loader-v3-20261209/sdk`.
+The existing installed closure manifest is
+`/home/radneon/strata-rd/qwen4-prefill-frontier-20261208/native64k-loader-v3-20261209/sdk/sdk.private.json`.
+Its actual SDK root is the nested `sdk/sdk` directory.
 Read and pin the **actual manifest**; its `root` selects the SDK bind. Old
 production and lease identities in surrounding retained evidence are not
 accepted as identities for this run.
@@ -84,7 +85,7 @@ python3 bench/qwen4_decode/trace_native.py \
   --render-config-sha256 "$RENDER_CONFIG_SHA256" \
   --sdk-manifest "$SDK_MANIFEST" --sdk-manifest-sha256 "$SDK_MANIFEST_SHA256" \
   --expected-spec 4 --expected-pipeline-windows 0 --expected-drafter mtp \
-  --index 0 --cap 128 --mount "$MODEL_ROOT" --out "$FRESH_OUTPUT"
+  --index 2 --cap 128 --mount "$MODEL_ROOT" --out "$FRESH_OUTPUT"
 ```
 
 For a separately pinned DFlash2 configuration use `--expected-spec 8
