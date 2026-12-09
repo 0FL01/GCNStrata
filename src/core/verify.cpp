@@ -3058,6 +3058,16 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     prelaunched_ = 0;
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
+    if (!pre && lb_ == 0 && (Qwen4DensePeers::requested() || Qwen4EpHelper::requested())) {
+        // A peer setup allocates on every participant. Prepare the complete
+        // PP chain before any graph can spin on a cross-device phase: the
+        // usual one-stage lookahead may otherwise allocate on an active peer.
+        for (Verifier* stage = this; stage != nullptr; stage = stage->next_) {
+            const OnDevice on_stage(stage->device_);
+            stage->refresh_ar();
+            if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;
+        }
+    }
     if (!capture(T, err) || !capture_commit(err)) return false;
     const bool chain = chain_overlap();
     const auto stage_dflash_taps = [&]() {
