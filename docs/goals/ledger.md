@@ -1008,3 +1008,12 @@ is the qualified research baseline, while the
 [goal](2026-12-09-qwen4-decode-frontier-gfx906.md) remains open below 200t/s.
 The preceding live 90.9666t/s and TTCR result is unchanged, not remeasured
 by this installed replay. [Production evidence](../../bench/qwen4_decode/receipts/20261209-dflash199-production.json).
+
+### 2026-12-09 — Qwen4 decode R2 Q8 native checkpoint
+
+Published64fd156 retains target/DFlashspec8 and adds measured T1–T8 Q8 dispatch.
+Full frozen native AgentOps:12993 identical IDs/work/finishes,100.970853t/s
+versus88.447141t/s selected-source native comparator; PP1512.7628 vs1514.9066.
+Actual live and installed production remain the qualified source199 baseline
+until new state/performance/live/deployment gates complete. Goal remains open.
+Evidence: `bench/qwen4_decode/receipts/20261209-r2-q8-native.json`.

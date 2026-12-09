@@ -410,3 +410,28 @@ binds the full source, ELF, config, compose and owner-plan hashes to actual
 installed replay, vision and final-state evidence. This release is the new
 research baseline. The 200t/s goal remains open; the prior native state,
 PP64K and capacity qualifications keep their original scope and caveats.
+
+### R2: measured Q8 widths and full native AgentOps gain
+
+The selected source199 DFlash production baseline is qualified at90.9666t/s
+actual live and88.9546t/s installed frozen replay. The next candidate retains
+that target/drafter/spec8 profile and changes only `STRATA_Q4_Q8_POLICY=1`.
+
+- Same-ELF fixed-T4 screen:256 identical IDs, A159/O288 and98 actual windows;
+  verifier36.9671→31.2606ms/window and TG63.3930→73.5738t/s.
+- The first20 measured T1/2/4/8 rules gave93.6851t/s on all28 frozen native
+  requests. Actual all-width component timing then admitted24 additional
+  T3/5/6/7 rules, preserving all20 original selections.
+- Published source64fd156 /ELFa87abb1 /configdccea036 gives **100.970853t/s**:
+ 12993 actual emitted tokens in128680.7ms, all IDs/input-work/finishes exact.
+ This is1.14159× source199's88.4471t/s native replay. PP1512.7628t/s versus
+ 1514.9066t/s (about−0.14%). A8472/O10495 remains observed, not relabeled exact.
+
+[Native receipt](../../bench/qwen4_decode/receipts/20261209-r2-q8-native.json)
+pins both full replay stages and the selected native comparator.
+[All-width operator evidence](../../bench/qwen4_decode/receipts/q8-policy-allwidth-component.json)
+retains720 cases/114130944 exact words and all44 timing choices. Neither
+component ratios nor this native result close the200t/s actual-live goal.
+New-source state/STOP/reuse, PP64K/capacity, live TTCR and deployment proceed
+under a separately declared spec8→spec8 kernel transition; the old MTP4→DF8
+admission is retained unchanged.
