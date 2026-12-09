@@ -944,3 +944,19 @@ notes describe the measured campaign, not the live service.
   final production closure are tracked in the private owner journal. Prior
   public measurements retain their original identities and conditions.
 - **Source details:** [final milestone](2026-12-08-qwen4-prefill-frontier-public.md#final-combined-milestone--source-integration-and-bounded-scope).
+
+
+## 2026-12-09 — Qwen4 decode frontier: first adaptive DFlash2 candidate
+
+- Actual frozen28-request native replay: 12993 emitted token IDs/finish/counts
+  exactly match selected-final MTP4. Adaptive DFlash2 reaches88.4841 t/s;
+  selected-final P0 is70.1151 t/s. FixedT8 regresses to64.4710 t/s.
+- Counted windows replace the anchor proxy: baseline5133, adaptive4437.
+  Adaptive emission2.9283 tokens/window and verifier28.8477 ms show both
+  useful-depth and critical-path contributions. Live TTCR/state/lifecycle
+  qualification and promotion are pending; the200 t/s goal is still open.
+- Actual original-slot EP2/EP4 probes pass fullword comparison but regress
+  complete-chain latency in all16 measured cases. Revise scheduling and
+  dense/HC architecture; do not claim the CPU placement model as speedup.
+- [Goal](2026-12-09-qwen4-decode-frontier-gfx906.md),
+  [source-bound receipt](../../bench/qwen4_decode/receipts/20261209-p0-dflash2.json).

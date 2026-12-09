@@ -218,3 +218,50 @@ combined source snapshot `2a745735` is staged with 1075 per-file hashes for
 HIP compilation after the clean/diagnostic comparison. DFlash2 reference and
 fast acceptance screens, actual T1/T2/T4/T8 MoE captures, and the EP hardware
 probe are the next executable gates.
+
+
+## First actual decode frontier checkpoint — adaptive DFlash2
+
+The integrated Qwen4 port compiled as source `2a745735`, ELF `ea30e773`.
+On all 28 frozen actual AgentOps inputs, adaptive `STRATA_DFLASH2_T=0`
+with spec8 capacity emits all 12993 baseline token IDs exactly, including
+every finish reason and generated count. Pooled native decode is **88.4841 t/s**
+(146840.0 ms), compared with **70.1151 t/s** (185309.7 ms) for selected-final
+MTP4. This is a candidate result; target-state, lifecycle, live AgentOps and
+HTTP TTCR qualification remain open. No production promotion is claimed.
+
+Actual windows fall from 5133 to 4437, emitted tokens/window rise from 2.5313
+to 2.9283, and mean verifier time falls from 31.9893 to 28.8477 ms. Draft
+time is 3.3785 ms/window, including context work. Native replay prefill is
+90331/59610.4 ms = 1515.36 t/s, versus 1489.06 t/s in the P0 baseline arm;
+the candidate removes MTP prefill, so this is a profile effect. TTCR is pending.
+
+Fixed T8 is rejected for deployment: despite 3.5012 emitted tokens/window,
+its 49.9426 ms verifier yields only 64.4710 t/s. The mixed drafter's two-input
+screen costs about 2.97 ms/ask, versus about 20.5 ms for BF16 reference, with
+similar accepted depths. BF16 and mixed screen output IDs equal baseline.
+PW2 MTP with incompatible prefill controls explicitly removed yields 53.08
+versus matched MTP4 59.10 t/s on two short actual inputs; this does not justify
+enabling PW2. The first PW2 admission refusal is retained separately.
+
+Actual T1/T2/T4/T8 routing was captured on eight layers. The hardware EP
+prototype passes original-slot and canonical FP32 output comparison for all
+16 tested layer/width/rank cases (layers0/32, four widths, EP2/EP4), but every
+measured complete chain is slower than its single-device reference. For
+example, layer32 T8 is 441 us reference versus 609 us EP2 and 468 us EP4
+(striped). The earlier weight-only placement model is therefore insufficient.
+Next architecture work must eliminate per-layer host scheduling and measure
+the actual communication/compute phases; distributed dense/HC execution is
+more consequential than expert-only speedup at the observed P0 attribution.
+
+An opt-in HC experiment preserves the admitted BF16 row arithmetic while
+splitting T5..T8 into stream-ordered chunks of at most four rows. It retains
+other precision/dispatch paths and remains default off. Its geometry-aware
+benchmark compares all outputs, repeated graph replay and sync reuse; HIP
+build and device gates are queued. This is a dispatch hypothesis, not a gain.
+
+The next cycle qualifies adaptive DFlash2, verifies actual taps against an
+independent mathematical oracle, compares the isolated Dec-7 MTP refresh,
+and implements a verifier with parallel dense/HC/expert execution. The
+**200 t/s goal remains open**. Compact source-bound evidence is in
+[the first checkpoint receipt](../../bench/qwen4_decode/receipts/20261209-p0-dflash2.json).
