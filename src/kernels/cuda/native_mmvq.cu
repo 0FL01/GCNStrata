@@ -3728,6 +3728,65 @@ bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
 #endif
 }
 
+namespace {
+template<int C, int R>
+void qwen4_q8_variant_n(const void* weights, const void* x, float* y,
+                       int k, int rows, int ldy, bool lds, cudaStream_t stream) {
+    using F = SmallTraits<Q80Block, 8>;
+    const unsigned blocks = unsigned((std::size_t(rows) + 4 * R - 1) / (4 * R));
+    const auto* w = static_cast<const Q80Block*>(weights);
+    const auto* q = static_cast<const Q81Block*>(x);
+    if (lds) {
+        const std::size_t bytes = std::size_t(C) * (k / 32) * sizeof(Q81Block);
+        native_mmvq_wave_lds_kernel<F, C, R><<<blocks, 256, bytes, stream>>>(w, q, y, k, rows, ldy);
+    } else {
+        native_mmvq_wave_kernel<F, C, R><<<blocks, 256, 0, stream>>>(w, q, y, k, rows, ldy);
+    }
+}
+template<int R>
+void qwen4_q8_variant(const void* w, const void* x, float* y,
+                     int k, int rows, int ldy, int cols, bool lds, cudaStream_t stream) {
+    switch (cols) {
+    case 1: qwen4_q8_variant_n<1,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 2: qwen4_q8_variant_n<2,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 3: qwen4_q8_variant_n<3,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 4: qwen4_q8_variant_n<4,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 5: qwen4_q8_variant_n<5,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 6: qwen4_q8_variant_n<6,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 7: qwen4_q8_variant_n<7,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    case 8: qwen4_q8_variant_n<8,R>(w,x,y,k,rows,ldy,lds,stream); break;
+    }
+}
+}
+
+bool native_qwen4_q8_rows_variant(const void* weights, const void* x_q8_1, float* y,
+                                  int n_in, int rows, int ldy, int ncols,
+                                  int rows_per_wave, bool activation_lds, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+    if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 2048 && n_in != 4096) ||
+        rows <= 0 || ldy < rows || ncols < 1 || ncols > 8 ||
+        (rows_per_wave != 1 && rows_per_wave != 2 && rows_per_wave != 4)) return false;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) return false;
+    cudaDeviceProp prop{};
+    if (cudaGetDeviceProperties(&prop, device) != cudaSuccess || prop.warpSize != 64 ||
+        !gfx_arch_is(prop.gcnArchName, "gfx906")) return false;
+    if (activation_lds && (std::size_t(ncols) * (n_in / 32) * sizeof(Q81Block) > 48 * 1024 ||
+                          reinterpret_cast<std::uintptr_t>(x_q8_1) % 16 != 0)) return false;
+    validate_pointer(weights); validate_pointer(x_q8_1); validate_pointer(y); validate_stream(stream);
+    const auto s = static_cast<cudaStream_t>(stream);
+    if (rows_per_wave == 1) qwen4_q8_variant<1>(weights,x_q8_1,y,n_in,rows,ldy,ncols,activation_lds,s);
+    else if (rows_per_wave == 2) qwen4_q8_variant<2>(weights,x_q8_1,y,n_in,rows,ldy,ncols,activation_lds,s);
+    else qwen4_q8_variant<4>(weights,x_q8_1,y,n_in,rows,ldy,ncols,activation_lds,s);
+    launch_check();
+    return true;
+#else
+    (void)weights; (void)x_q8_1; (void)y; (void)n_in; (void)rows; (void)ldy; (void)ncols;
+    (void)rows_per_wave; (void)activation_lds; (void)stream;
+    return false;
+#endif
+}
+
 bool native_gdn_segments(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                          int n_in, int n_out, int ncols, void* stream) {
     static const bool on = [] {
