@@ -805,3 +805,32 @@ notes describe the measured campaign, not the live service.
 - **Evidence:** [journal](2026-12-08-qwen4-prefill-frontier-public.md),
   [live AgentOps/replay](../../bench/qwen4_frontier/receipts/r2-agentops-c.json),
   [HTTP/vision and production](../../bench/qwen4_frontier/receipts/r2-production.json).
+
+## 2026-12-09 — Qwen4 production HC components and native Q6 decision
+
+- **HC admission:** all sixteen production-linked complete down+inject cases
+  pass fullword/input/guard checks and improve both reversed rounds on GPU
+  and wall clocks. HPA pair time falls 8.64–11.45%; SMALL 16.42–37.42%.
+  This admits both families to native screening, not production. The SMALL
+  inputs are retained-capture prefixes; natural runtime chunk dispatch and
+  all-owner HPA startup still require their own evidence.
+- **Native Q6 decision:** fresh fixed22 passes actual layer32 Q5_K/Q6_K
+  fullword/integrity gates. Compressed planes are 0.20% slower per complete
+  4096-token chain. Signed bytes reduce chain time 1.62% and separate down
+  time 5.20%, but add282 MiB per layer and1007–1008 ms preparation. Defer both
+  runtime integrations; the small measured saving does not yet justify the
+  full-model residency and startup cost. No model PP gain is added.
+- **Evidence correction:** the failed Q6 v2 expected an incorrect library
+  `whole` header after twelve successful prefixes. V3 corrects the predicate
+  expectation and reruns all22 processes without loosening numerical or
+  actual-dispatch gates. Both successful component leases recover the exact
+  authenticated, healthy and idle R2 selection with unchanged pins.
+- **Next discriminators:** Q5 J64 smaller tiles retain the native weights
+  without auxiliary expansion; source451b and six actual component ELFs are
+  bound by the R19c build receipt. Static register/LDS metadata is not an
+  actual occupancy result. Native HC and current R2 phase/owner measurements
+  will decide the next runtime changes.
+- **Evidence:** [HC16](../../bench/qwen4_frontier/receipts/hc16-production-components.json),
+  [build](../../bench/qwen4_frontier/receipts/round19-native-down-build.json),
+  [native Q6](../../bench/qwen4_frontier/receipts/native-q6-components.json),
+  [journal](2026-12-08-qwen4-prefill-frontier-public.md).

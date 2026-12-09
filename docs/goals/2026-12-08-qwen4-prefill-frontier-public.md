@@ -595,3 +595,77 @@ priorities are complete production HC down+inject pairs, native Q5/Q6 down
 discriminators, current R2 phase/owner profiling and the bounded MTP snapshot
 falsifier. Component and scheduling-model improvements still require clean
 native E2E evidence before any further promotion.
+
+## Production-linked HC components: both families pass the admission rule
+
+The [HC16 receipt](../../bench/qwen4_frontier/receipts/hc16-production-components.json)
+closes sixteen fresh component processes on the compiled R17 helper/native
+pair. All four HPA and twelve SMALL cases improve the complete down+inject
+pair in both reversed rounds on both GPU and wall clocks. This was the fixed
+family admission rule; no subset of winning shapes is selected after timing.
+
+HPA reduces complete-pair GPU time by **8.64–11.45%** at the two actual large
+shapes (2560 and 4096, attention and FFN). For example, the 2560 attention
+pair is 4.3253 -> 3.9518 ms. SMALL reduces it by **16.42–37.42%** over the
+fixed 512/1024/1792/2047/2048/4095 cases. Every fullword output, guarded
+allocation and original input check passes. The test-only MODE witness remains
+separate from the shared production code object.
+
+These are physical-GPU0 component results. SMALL uses prefixes of the retained
+4096 capture; it does not claim naturally captured small-row model activations.
+The full runtime still needs all-owner HPA preparation, actual dispatch on
+natural chunk/tail shapes, strict state/history parity, clean cold/append PP,
+startup costs and the broader release gates. The selected service remains R2.
+The component lease closes with exit0, authenticated healthy/idle R2 and all
+selected source/ELF/configuration/qualification pins unchanged.
+
+The first native HC wrapper is withheld before hardware after source review
+finds two evidence bugs. Checkpointed AgentOps requests finish a three-row
+suffix through short verify windows, outside `Prefill::run`; expecting PFTRACE
+to cover that suffix would reject correct execution. Aggregate HC counters
+also need to be tied to each observed request/owner/extent. A new frozen wrapper
+will derive the actual batched and verify-window coverage without changing
+the inputs, short-read policy or full DONE accounting. Component success is
+not relabelled as native qualification.
+
+## R19: native Q5/Q6 build and actual Q6 component results
+
+The [R19c build receipt](../../bench/qwen4_frontier/receipts/round19-native-down-build.json)
+binds all six component ELFs to source `451b51f` and the complete 2099-file
+inventory verified before and after compilation. Five unfiltered static
+resource audits and the actual generated-header recipes are retained. The
+Q5 J64 I64 variants reduce VGPR use from 115 to 79/86; they also change the
+row grid. Static LDS metadata is not total dynamic launch LDS, and these facts
+alone establish neither actual occupancy nor a performance gain.
+
+The [Q6 component receipt](../../bench/qwen4_frontier/receipts/native-q6-components.json)
+then completes all twenty-two fresh processes on actual layer32 Q5_K/Q6_K
+inputs and routes, with fullword GU/down equality, original input/auxiliary
+integrity, guards and a separate full-Hq down-consumer check. The two old
+bucket controls report 24.8982 and 24.8878 ms per complete 4096-token chain.
+
+- Compressed planes report 24.9355 and 24.9504 ms: **0.20% slower** than
+  the old bucket median. The address/alignment change has no useful gain at
+  this measured shape. It adds 218 MiB per layer and 183–187 ms preparation.
+- Signed native bytes report 24.4912 and 24.4902 ms: **1.62% less chain
+  time** than the old bucket median, with both observations below all
+  same-ELF and old controls. The separate down-only reduction is **5.20%**.
+  Preparation costs 1007–1008 ms and auxiliary storage is 282 MiB per layer;
+  original quantized weights remain allocated in both same-ELF arms.
+
+The measured benefit survives controls, but removing Q6 unpacking is only a
+small part of the complete routed chain. At this single measured shape, the
+bytes variant needs about 2506 chunks to amortize its measured preparation
+against the old bucket; this arithmetic is not a timed first-use request.
+No whole-model memory or PP qualification is claimed. Defer runtime integration
+of both layouts and test the no-auxiliary Q5 tile alternative next. A different
+Q6 implementation can be reconsidered if it changes this cost/benefit picture.
+
+The earlier v2 Q6 window remains a failed record: twelve prefix processes pass,
+then an incorrect expected `whole=0/0` string rejects the original bucket's
+correct `whole=0/1` header. Source and actual-output replay establish that this
+field describes the library's all-J geometry predicate, not bucket dispatch.
+The corrected frozen v3 preserves the numerical and dispatch gates and reruns
+the entire twenty-two-process matrix. Its owner and recovery lease both exit0;
+the authenticated selected R2 service returns healthy, loaded and idle with
+unchanged executable, configuration and qualification pins.
