@@ -1,6 +1,7 @@
 // Forty actual routed-MoE phases, with one prebuilt graph per physical GPU.
 // This measures a serialized routed chain, not the omitted dense/HC/attention
-// operators or model throughput. Captured X/routes/shared are immutable inputs.
+// operators or model throughput. Two actual windows exercise persistent buffer
+// reuse without recapturing graphs; timing uses the first immutable window.
 #include "ep_common.cuh"
 #include <atomic>
 #include <filesystem>
@@ -10,6 +11,7 @@ using namespace qwen4_ep_bench;
 namespace {
 constexpr int Layers = 40, Devices = 4, FlagStride = 16;
 constexpr size_t ReturnHeader = (sizeof(EpPlan) + 255) & ~size_t(255);
+static_assert(ReturnHeader == 1792, "CPU payload model must follow the native plan ABI");
 constexpr unsigned long long WaitNs = 5000000000ull;
 
 __device__ void error_flag(uint32_t* control, uint32_t code) {
@@ -76,7 +78,7 @@ struct Work {
 };
 
 struct Phase {
-    const Frame& f;
+    Frame f;
     K::NativeExpertLayout layout{};
     int owner = -1, ranks = 0;
     std::array<int, Devices> participants{};
@@ -289,6 +291,19 @@ struct Chain {
         const double wall = std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now() - start).count();
         return {ms * 1000., wall};
     }
+    void reload(const std::vector<std::unique_ptr<Frame>>& frames) {
+        // run() has joined every stream before this untimed host upload. Keep
+        // every graph, allocation, expert pointer, flag and epoch unchanged.
+        for (int l = 0; l < Layers; ++l) {
+            auto& p = *phase[l]; const auto& f = *frames[l];
+            if (f.t != p.f.t || f.layer != p.f.layer || f.h[12] != p.f.h[12])
+                fail("second actual window changes a capture-time combine branch");
+            p.x.put(f.x); p.weights.put(f.w); p.shared.put(f.shared); p.shared_gate.put(f.sg);
+            { On on(p.owner); ck(cudaMemcpy(p.work[p.owner].input.data + size_t(f.t) * f.n / 32 * 36,
+                f.ids.data(), f.ids.size() * 4, cudaMemcpyHostToDevice), "replace actual routes"); }
+            p.f = f;
+        }
+    }
     std::vector<std::vector<uint8_t>> verify(const std::vector<std::vector<uint8_t>>* expected_parts = nullptr) {
         size_t output_words = 0, contribution_words = 0;
         std::vector<std::vector<uint8_t>> result;
@@ -321,7 +336,7 @@ struct Chain {
             for (const auto* b : {&p.x, &p.weights, &p.shared, &p.shared_gate, &p.parts, &p.output}) b->check();
         }
         for (int d = 0; d < Devices; ++d) { gpu[d].flags.check(); scratch[d].check(); }
-        std::printf("{\"kind\":\"parity\",\"arm\":%s,\"output_words\":%zu,\"contribution_words\":%zu,\"runtime_output_exact\":true,\"contributions_reference_exact\":%s,\"guards\":true}\n",json_string(name).c_str(),output_words,contribution_words,expected_parts?"true":"false");
+        std::printf("{\"kind\":\"parity\",\"arm\":%s,\"epoch\":%u,\"position\":%lld,\"window\":%lld,\"output_words\":%zu,\"contribution_words\":%zu,\"runtime_output_exact\":true,\"contributions_reference_exact\":%s,\"guards\":true}\n",json_string(name).c_str(),epoch,(long long)phase[0]->f.h[9],(long long)phase[0]->f.h[8],output_words,contribution_words,expected_parts?"true":"false");
         return result;
     }
     void identity() const {
@@ -345,36 +360,62 @@ void peers() {
 }
 
 double median(std::vector<double> values) { std::sort(values.begin(),values.end()); return (values[(values.size()-1)/2]+values[values.size()/2])/2; }
+void capacity(const Chain& reference, const Chain& candidate, const char* point) {
+    for (int d = 0; d < Devices; ++d) {
+        On on(d); size_t free = 0, total = 0;
+        ck(cudaMemGetInfo(&free, &total), "resident chain capacity");
+        if (free < (size_t(768) << 20)) fail("resident graph allocation consumed the 768MiB reserve");
+        std::printf("{\"kind\":\"capacity\",\"point\":\"%s\",\"device\":%d,\"total_bytes\":%zu,\"free_bytes\":%zu,\"two_chain_bank_bytes\":%zu,\"reserve_mib\":768,\"context350000_qualified\":false}\n",point,d,total,free,reference.resident_bytes[d]+candidate.resident_bytes[d]);
+    }
+}
+std::vector<std::unique_ptr<Frame>> load_frames(const char* list_path) {
+    std::ifstream list(list_path); if (!list) fail("capture list not found");
+    std::vector<std::unique_ptr<Frame>> frames(Layers);
+    std::string path;
+    while (std::getline(list,path)) {
+        if (path.empty() || path.size() > 4096 || path.find('\r') != std::string::npos || !std::filesystem::path(path).is_absolute()) fail("invalid capture list path");
+        auto f = std::make_unique<Frame>(path.c_str());
+        if (f->layer < 0 || f->layer >= Layers || frames[f->layer]) fail("duplicate/out-of-range captured layer");
+        if (f->h[1] != f->layer/10 || !(f->h[12] & (1 << 16))) fail("actual PP4 all-resident capture required");
+        frames[f->layer] = std::move(f);
+    }
+    for (const auto& f : frames) if (!f) fail("every actual layer0..39 required; repeated layer fixtures are not a full chain");
+    const auto& first = *frames[0];
+    for (const auto& f : frames) if (f->t != first.t || f->h[8] != first.h[8] || f->h[9] != first.h[9] || f->tokens != first.tokens)
+        fail("capture layers do not belong to the same actual window");
+    return frames;
+}
 } // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout,nullptr,_IONBF,0);
     try {
-        if (argc != 6) { std::fprintf(stderr,"usage: ep_window_graph MODEL CAPTURE_LIST MODE TRANSPORT ITERATIONS\nMODE: ep2pp4|ep2pp2|ep4; TRANSPORT: dma|scatter\n"); return 2; }
-        const std::string mode(argv[3]), transport(argv[4]);
+        if (argc != 7) { std::fprintf(stderr,"usage: ep_window_graph MODEL FIRST_CAPTURE_LIST SECOND_CAPTURE_LIST MODE TRANSPORT ITERATIONS\nMODE: ep2pp4|ep2pp2|ep4; TRANSPORT: dma|scatter\n"); return 2; }
+        const std::string mode(argv[4]), transport(argv[5]);
         if (mode != "ep2pp4" && mode != "ep2pp2" && mode != "ep4") fail("unsupported EP mode");
         if (transport != "dma" && transport != "scatter") fail("unsupported transport");
-        const int iterations = number(argv[5],1,1000);
-        std::ifstream list(argv[2]); if (!list) fail("capture list not found");
-        std::vector<std::unique_ptr<Frame>> frames(Layers);
-        std::string path;
-        while (std::getline(list,path)) {
-            if (path.empty() || path.size() > 4096 || path.find('\r') != std::string::npos || !std::filesystem::path(path).is_absolute()) fail("invalid capture list path");
-            auto f = std::make_unique<Frame>(path.c_str());
-            if (f->layer < 0 || f->layer >= Layers || frames[f->layer]) fail("duplicate/out-of-range captured layer");
-            if (f->h[1] != f->layer/10 || !(f->h[12] & (1 << 16))) fail("actual PP4 all-resident capture required");
-            frames[f->layer] = std::move(f);
-        }
-        for (const auto& f : frames) if (!f) fail("every actual layer0..39 required; repeated layer fixtures are not a full chain");
+        const int iterations = number(argv[6],1,1000);
+        const auto frames = load_frames(argv[2]), second = load_frames(argv[3]);
         const auto& first = *frames[0];
-        for (const auto& f : frames) if (f->t != first.t || f->h[8] != first.h[8] || f->h[9] != first.h[9] || f->tokens != first.tokens)
-            fail("capture layers do not belong to the same actual window");
+        if (second[0]->t != first.t || second[0]->h[8] == first.h[8] || second[0]->h[9] == first.h[9])
+            fail("a second distinct actual window of the same T is mandatory");
+        for (int l = 0; l < Layers; ++l)
+            if (second[l]->h[12] != frames[l]->h[12] || second[l]->x == frames[l]->x || second[l]->output == frames[l]->output)
+                fail("actual second-window transition must change activation/output while preserving combine branch in every layer");
         peers();
         std::printf("{\"kind\":\"scope\",\"source\":\"actual 40-layer captured routed chain\",\"omitted\":\"router,shared computation,dense,HC,GDN,QSA,head,commit\",\"context350000_qualified\":false,\"T\":%d,\"position\":%lld,\"window\":%lld}\n",first.t,(long long)first.h[9],(long long)first.h[8]);
         Chain reference(argv[1],frames,"reference_pp4",1,false); reference.identity();
         (void)reference.run(); const auto exact = reference.verify();
         Chain candidate(argv[1],frames,mode+"_"+transport,mode=="ep4"?4:2,transport=="dma",mode=="ep2pp2"); candidate.identity();
+        capacity(reference,candidate,"before");
         (void)candidate.run(); (void)candidate.verify(&exact);
+        reference.reload(second); candidate.reload(second);
+        (void)reference.run(); const auto second_exact = reference.verify();
+        (void)candidate.run(); (void)candidate.verify(&second_exact);
+        reference.reload(frames); candidate.reload(frames);
+        (void)reference.run(); (void)reference.verify(&exact);
+        (void)candidate.run(); (void)candidate.verify(&exact);
+        std::printf("{\"kind\":\"epoch_transition\",\"status\":\"PASS\",\"distinct_actual_layers\":40,\"first_position\":%lld,\"second_position\":%lld,\"same_graphs_allocations\":true,\"restored_before_timing\":true}\n",(long long)first.h[9],(long long)second[0]->h[9]);
         for (int i=0;i<5;++i) { (void)reference.run(); (void)candidate.run(); }
         for (int round=0;round<4;++round) {
             const bool candidate_first = round==1 || round==2;
@@ -387,7 +428,8 @@ int main(int argc, char** argv) {
             }
         }
         (void)reference.verify(); (void)candidate.verify(&exact);
-        std::puts("{\"kind\":\"closure\",\"status\":\"PASS\",\"actual_layers\":40,\"canonical_contributions\":true,\"whole_window_device_coordination\":true}");
+        capacity(reference,candidate,"after");
+        std::puts("{\"kind\":\"closure\",\"status\":\"PASS\",\"actual_layers\":40,\"canonical_contributions\":true,\"whole_window_device_coordination\":true,\"distinct_actual_window_transition\":true}");
         return 0;
     } catch (const std::exception& e) { std::fprintf(stderr,"qwen4_ep_window_graph: %s\n",e.what()); return 1; }
 }

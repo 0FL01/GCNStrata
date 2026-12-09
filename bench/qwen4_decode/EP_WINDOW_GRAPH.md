@@ -48,14 +48,19 @@ Every layer must match the actual runtime capture bitwise. Candidate per-expert
 contributions must additionally match the local reference in all original
 slots. The benchmark validates per-rank route coverage, token associations,
 input immutability and allocation canaries before and after paired ABBA timing.
-Every repeated window uses a new epoch. GPU0's final device flag joins the last
-coordinator, and peer graph tails complete before the host changes the epoch.
+An obligatory second actual window changes activations and outputs in all forty
+layers. Both chains upload this window into their existing buffers, verify it,
+then restore and verify the first window without recreating any graph, bank or
+flag. This catches stale payload across epochs; repeating one unchanged input
+alone would not. Every repeated window uses a new epoch. GPU0's final device
+flag joins the last coordinator, and peer graph tails complete before the host
+changes the epoch.
 
 The warm timing scope includes quantization, route grouping, all inter-GPU input
 and result transport, flags, grouped kernels and canonical combination across
 all forty layers. It excludes loading, graph construction and validation.
 Reference and candidate are resident simultaneously during ABBA timing. Each
-allocation preserves a768MiB device reserve. Expert bank byte counts and the
+allocation preserves a 768MiB device reserve. Expert bank byte counts and the
 communication payload are reported by physical GPU/whole window.
 
 These allocations do not prove that a future engine placement preserves
@@ -67,14 +72,33 @@ actual AgentOps and clean timing qualification.
 
 ## Invocation
 
-The capture list contains exactly forty absolute paths, one actual layer each,
-with matching width, window, position and token rows. It is created from a
-hash-checked all-layer capture receipt, never by repeating layer0 or32.
+Each capture list contains exactly forty absolute paths, one actual layer each,
+with matching width, window, position and token rows. The two lists have the
+same width and capture-time combine flags, but different positions, activations
+and results. They are created from a hash-checked all-layer capture receipt,
+never by repeating layer0 or32.
 
 ```
-qwen4_decode_ep_window_graph MODEL CAPTURE_LIST ep2pp4 dma 30
-qwen4_decode_ep_window_graph MODEL CAPTURE_LIST ep4 scatter 30
+qwen4_decode_ep_window_graph MODEL FIRST_LIST SECOND_LIST ep2pp4 dma 30
+qwen4_decode_ep_window_graph MODEL FIRST_LIST SECOND_LIST ep4 scatter 30
 ```
 
-The campaign owner runs device work under the installed lease. A source or
-compile pass alone is not a device result; no performance gain is claimed yet.
+`run_ep_window.py index` binds both complete windows to the successful native
+capture receipt and checks every file hash, request marker, layer and token row.
+Its model reports the rank load, useful versus padded return bytes, and device
+wait/signal count. The generated captures in `test_ep_window.py` test admission
+failures only; they are not benchmark inputs or performance evidence.
+
+The campaign owner runs `run_ep_window.py run` under the installed lease. The
+wrapper requires inherited exclusive descriptors8/9, checks installed lock
+inodes, uses the lease's container name and validates exact cleanup ownership.
+It pins the benchmark ELF, actual captures and runtime image. A separate
+`pin-target` command hashes the current full target once before clean device
+measurements; later matrix arms check the receipt and current file identity.
+That fresh hash is not asserted to be a historical upstream hash. The native
+process receives only read-only binds and exits after its bounded matrix arm.
+
+Both native and Python receipts require the actual A→B→A epoch transition,
+all original contribution slots, ABBA order and the 768MiB component reserve.
+Context350000 remains explicitly unqualified by this isolated component.
+A source or compile pass alone is not a device result; no gain is claimed yet.
