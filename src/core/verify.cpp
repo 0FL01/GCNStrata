@@ -444,6 +444,7 @@ const int64_t g_test_drop = [] {
 void Verifier::signal_gpu_waits() {
     released_.store(true);
     ep_helper_.signal();
+    dense_peers_.signal();
     // the words the spin kernels read (wait_flag_ge, wait_flag_ge_or) are mapped host memory, so a store here
     // reaches them with no API call; UINT32_MAX is past every ring.  (E-6's skip words are device memory, but
     // wait_flag_ge_or also returns on its flag.)  A host function raising flag B later only raises.
@@ -480,7 +481,8 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
-    if (!ep_helper_.drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
+    if (!ep_helper_.drain(std::max(0, timeout_ms - (int)ms_since(t0))) ||
+        !dense_peers_.drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
     trace_ev("RELEASE-DRAINED", -1, -1, (int64_t) ms_since(t0));   // aux: ms the GPU took to finish once released
     return true;
 }
@@ -564,8 +566,10 @@ Verifier::~Verifier() {
         slot.compare_exchange_strong(me, nullptr);
     }
     ep_helper_.signal();
+    dense_peers_.signal();
     if (cs_) cudaStreamSynchronize(cs_);
     (void)ep_helper_.drain(5000);
+    (void)dense_peers_.drain(5000);
     if (sh_cs_) cudaStreamSynchronize(sh_cs_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
@@ -1023,6 +1027,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         err = "verify: Qwen4 EP helper requires one ordinary resident window";
         return false;
     }
+    if (dense_peers_.enabled() && (!dense_peers_eligible() || G != 1)) {
+        err = "verify: Qwen4 dense peers require one ordinary unbranched window";
+        return false;
+    }
     // Pipelined windows must wait for the host verdict/snapshot fence before mutating state.
     const bool self_commit = T == 1 && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit();   // see Verifier::commit
     static const bool dec_batch = [] { const char* v = std::getenv("STRATA_DEC_BATCH"); return v == nullptr || std::atoi(v) != 0; }();
@@ -1432,7 +1440,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
                 const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
-                if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
+                if (dense_peers_.enabled()) {
+                    if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
+                } else if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
                 if (adapted_gdn) {
                     if (!loop_ok(loop_rows_->gdn_attention_qkv(adapted_gdn),"GDN prepared QKV B")) return false;
                 } else if (!lora(LoopTarget::GdnQkv,xm,N,qkv+tb*C,C)) return false;
@@ -1478,7 +1488,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N, (int) HV,
                              n, cs);
                 stamp(l, 4, grp);
-                if (!side_proj) gdn_mm(wg, z, (int) N, (int) ZV);
+                if (!side_proj && !dense_peers_.enabled()) gdn_mm(wg, z, (int) N, (int) ZV);
                 stamp(l, 5, grp);
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
@@ -1530,7 +1540,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
                 if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
-                gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
+                if (dense_peers_.enabled()) {
+                    if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
+                } else gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
                 if (!lora(LoopTarget::GdnOut,y_+tb*ZV,ZV,bo_+tb*N,N)) return false;
             } else {
                 // ======================= QSA =======================
@@ -1582,6 +1594,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // STRATA_DF_BRANCH: the query side (q and its norm/RoPE/rotation on side 0, the indexer query on side 1)
                 // beside the K/V side; the indexer query joins before the block scores, the query before attention
                 const bool qbr = br && qb;
+                if (dense_peers_.enabled() && !dense_peers_.front((int)l, n, xq_, qfull_ + tb*NH*2*HD,
+                        kcur_ + tb*NKV*HD, vcur_ + tb*NKV*HD, cs, err)) return false;
                 if (qbr) {
                     fork(0);
                     native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
@@ -1663,7 +1677,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool q_il = side_proj && g_mmvq_il() &&
                                   strata::kernels::native_mmvq_il_supported(wq->native_type, n, (int) (NH * 2 * HD));
                 auto q_chain = [&](cudaStream_t ns) -> bool {
-                    if (ns == cs) mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD));
+                    if (dense_peers_.enabled()) { /* projection already joined; keep norm/RoPE below */ }
+                    else if (ns == cs) mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD));
                     else if (q_il) strata::kernels::native_mmvq_il(wq->native_type, wq->native_data, xq_, xil_,
                                                                    qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), n, ns);
                     else native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
@@ -1717,8 +1732,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 if (!sidem) idx_key(cs);
                 stamp(l, 7, grp);
-                mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
-                mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
+                if (!dense_peers_.enabled()) {
+                    mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
+                    mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
+                }
                 if (!lora(LoopTarget::QsaK,xm,N,kcur_+tb*NKV*HD,NKV*HD) ||
                     !lora(LoopTarget::QsaV,xm,N,vcur_+tb*NKV*HD,NKV*HD)) return false;
                 if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
@@ -1898,7 +1915,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 14, grp);
                 quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
-                mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);
+                if (dense_peers_.enabled()) {
+                    if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
+                } else mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);
                 if (!lora(LoopTarget::QsaOut,attn32_+tb*NH*HD,NH*HD,bo_+tb*N,N)) return false;
             }
         } catch (const std::exception& e) {
@@ -2610,12 +2629,18 @@ bool Verifier::ep_helper_eligible() const {
            !always_publish_ && !ext_stream_ && !adapt_gate_;
 }
 
+bool Verifier::dense_peers_eligible() const {
+    return ep_helper_eligible() && !df_branch_ && g_side_mixer() == 0 && !Qwen4EpHelper::requested();
+}
+
 bool Verifier::capture(int T, std::string& err) {
     cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
     if (exec_t != nullptr) return true;
     if (!ep_helper_.setup(device_, (int)lb_, (int)le_, max_t_, hits_, ep_helper_eligible(), err) ||
         !ep_helper_.capture(T, err)) return false;
     if (ep_helper_.enabled()) parts_ = ep_helper_.parts();
+    if (!dense_peers_.setup(device_, (int)lb_, (int)le_, max_t_, *wt_, *g_, dense_peers_eligible(), err) ||
+        !dense_peers_.capture(T, err)) return false;
     const auto loop_start = loop_steps_ ? Clock::now() : Clock::time_point{};
     if (!hs_setup(err)) return false;   // (allocations: not inside the capture)
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
@@ -3005,10 +3030,11 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     // 0.1.43: the same gate run() applies before it launches (the adaptive tier's copies land first)
     if (adapt_gate_ != nullptr && adapt_gate_->active.load(std::memory_order_acquire) && ar_on() &&
         !adapt_gate_wait((int32_t) g_->n_layers, err)) return false;
-    if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err)) return false;
+    if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
+            !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
     const cudaError_t le = cudaGraphLaunch(exec_t, cs_);
     trace_ev("LAUNCHED", -1, -1, (int64_t) le);
-    if (le != cudaSuccess) { ep_helper_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
+    if (le != cudaSuccess) { ep_helper_.signal(); dense_peers_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
     hs_note_launch(T);
     (void) cudaStreamQuery(cs_);
     prelaunched_ = T;
@@ -3087,10 +3113,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // 0.1.43: with the all-resident graph the host serves no layer, so nothing can hold a layer back: every copy first
         if (adapt_gate_ != nullptr && adapt_gate_->active.load(std::memory_order_acquire) && ar_on() &&
             !adapt_gate_wait((int32_t) g.n_layers, err)) return false;
-        if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err)) return false;
+        if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
+            !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
         const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
         trace_ev("LAUNCHED", -1, -1, (int64_t) le);
-        if (le != cudaSuccess) { ep_helper_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
+        if (le != cudaSuccess) { ep_helper_.signal(); dense_peers_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
         hs_note_launch(T);
         (void) cudaStreamQuery(cs_);
         VDBG("launched\n");
@@ -3243,9 +3270,13 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             cudaStreamSynchronize(copy_);
             copy_used_ = false;
         }
-        if (!ok) { ep_helper_.signal(); (void)ep_helper_.drain(5000); return false; }
+        if (!ok) {
+            ep_helper_.signal(); dense_peers_.signal();
+            (void)ep_helper_.drain(5000); (void)dense_peers_.drain(5000);
+            return false;
+        }
         if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
-        if (!ep_helper_.finish(err)) return false;
+        if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
             *(volatile uint32_t*) h_plan_err_ = 0;
@@ -3272,7 +3303,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
-    if (!ep_helper_.finish(err)) return false;
+    if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
         *(volatile uint32_t*) h_plan_err_ = 0;

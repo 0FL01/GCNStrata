@@ -29,6 +29,7 @@
 #include "strata/core/session.hpp"
 #include "strata/core/verify_moe_capture.hpp"
 #include "strata/core/qwen4_ep_helper.hpp"
+#include "strata/core/qwen4_dense_peers.hpp"
 #include "strata/kernels/sampler.hpp"
 
 #include <cuda_runtime.h>
@@ -396,6 +397,8 @@ private:
     VerifyMoeCapture moe_capture_;
     Qwen4EpHelper ep_helper_;
     bool ep_helper_eligible() const;
+    Qwen4DensePeers dense_peers_;
+    bool dense_peers_eligible() const;
     RemoteExpertOpt* remote_opt_ = nullptr;
     bool capture(int T, std::string& err);
     // batch windows (see init_slots)

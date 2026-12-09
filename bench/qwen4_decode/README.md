@@ -149,3 +149,56 @@ hardware parity, STOP/state/restore checks and matched AgentOps qualification.
 The first real profile attributes approximately one fifth of verifier time
 to routed experts, so this component alone cannot provide the required
 overall acceleration; it is also a reusable exchange seam for dense work.
+
+## Four-device dense output rows
+
+`STRATA_Q4_DENSE_PEERS=1` is a separate default-off runtime prototype. It
+requires the current Qwen4 PP4 split10/20/30, full resident profile, ordinary
+PW0 windows, and no branch/side-mixer/split/adaptive-overlap mode. It refuses
+simultaneous `STRATA_Q4_EP_HELPER=1`: combining experiments needs a measured
+follow-up, not an unqualified flag cross-product.
+
+All selected actual trunk projections are Q8_0. Each of four devices computes
+a complete contiguous quarter of output rows with the original wave64 R1
+dot and full input vector. There is no partial-dot reduction, requantization
+or reordered FP32 sum. The new `native_qwen4_q8_rows` API takes an explicit
+output leading dimension, so the owner's quarter writes directly into the
+original token histories. Qwen3.8's special K6144 R2 dispatch is excluded by
+the K512/2048/4096 admission. An independent source review found no arithmetic
+or stride blocker; hardware word parity remains required.
+
+Each layer has two exchanges: QKV+Z (GDN) or Q+K+V (QSA), then the output
+projection. The owner retains HC, alpha/beta, recurrence, convolution,
+indexer, attention, KV, commit and tap state. Each peer has one captured
+graph over all ten layers for each supported T. Inputs use the owner's
+already quantized Q8_1 bytes, copied by captured peer DMA. Results use one
+packed DMA per phase into uncached owner staging, followed by one owner
+gather that copies full words into their original rows. No host calls occur
+per layer at replay time. The bulk-DMA transport is a new hypothesis after
+the actual routed-expert probe found every EP2/EP4 case slower despite exact
+outputs; it avoids that probe's per-CTA remote-store fences and per-layer
+host event scheduling, but does not establish a speedup by itself.
+
+Original weights and all 10,240 resident experts remain present. Each owner
+duplicates one quarter of its attention projections onto each of the three
+peers. Setup checks direct peer access, four wave64 gfx906 devices, immutable
+Q8 row geometry and a 768 MiB reserve, then compares all copied weight bytes
+against the original device. Epochs, bounded five-second waits, sticky
+failure/cancel and verifier release/drain prevent reuse of a failed window.
+The owner gathers before publishing the next phase, which protects shared
+staging against reuse across layers and changing T.
+
+```
+c++ -O2 -std=c++17 -Iinclude bench/qwen4_decode/test_dense_rows.cpp -o /tmp/qwen4_dense_rows
+/tmp/qwen4_dense_rows
+```
+
+The CPU oracle passed 60 repeated-width cases and 10,438,272 full-word copies,
+including untouched max-T history tails and canaries. It is an address proof,
+not a GPU arithmetic, visibility, graph-capture or speed result. Required
+hardware gates are original-vs-sharded Q8 outputs with padded leading
+dimensions and odd row tails; actual T1/2/4/8 verifier captures; repeated
+width/state/STOP/restore checks; and matched AgentOps TG, TTCR and prefill.
+Under the verifier stage profiler, Z/Q/K/V projection costs move into the
+combined front phase, so individual old operator labels no longer isolate
+those projections. Use clean SDK traces and clean E2E arms for conclusions.
