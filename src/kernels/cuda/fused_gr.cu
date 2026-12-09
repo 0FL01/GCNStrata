@@ -10,6 +10,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <atomic>
 #include <type_traits>
 #include <cmath>
@@ -2291,6 +2292,27 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
     m.T = n_tok;
     m.sync = hc_sync;
     cudaStream_t st = (cudaStream_t) stream;
+    // Qwen4 decode has a distinct T4/T8 dispatch boundary: the checked
+    // one-kernel read admits at most four rows, while wider windows use the
+    // staged read. Preserve each row's arithmetic and original destinations,
+    // but let two stream-ordered reads use that existing checked fast path.
+    // This also applies to native MTP HC reads; prompt HC uses another API.
+    static const bool q4_chunk4 = [] {
+        const char* value = std::getenv("STRATA_Q4_HC_CHUNK4");
+        if (!value || std::strcmp(value, "0") == 0) return false;
+        if (std::strcmp(value, "1") != 0) {
+            std::fprintf(stderr, "STRATA_Q4_HC_CHUNK4 expects exactly 0 or 1\n");
+            std::exit(1);
+        }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        static_assert(N == 2048 && HC == 4 && LR == 256);
+        std::fprintf(stderr, "strata hc: Qwen4 native reads above four rows split into ordered chunks of four\n");
+        return true;
+#else
+        std::fprintf(stderr, "STRATA_Q4_HC_CHUNK4 requires the gfx906 Qwen4 geometry build\n");
+        std::exit(1);
+#endif
+    }();
     if (a[0].q8_down != nullptr && a[0].q8_up != nullptr) {   // inject: Q8_0 copy, or the BF16 rows
         launch_q8(m, xn_scratch, st, stamp_buf, stamp_i0);   // S23 experiment: STRATA_HC_Q8=1
         const cudaError_t eq = cudaGetLastError();
@@ -2389,7 +2411,21 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
         return false;   // the gfx906 STRATA_GR_SPLIT read: no q8_1 (the caller quantizes), like the v3 path above
     }
     // the default read (STRATA_GR_V3 unset): v1, or the bitwise-equal v2 / v3 this card's check accepted
-    launch_multi(m, fused_gr_variant(), st, stamp_buf, stamp_i0);
+    const int variant = fused_gr_variant();
+    bool chunk = q4_chunk4 && n_tok > 4 && hc_sync && variant >= kHcOneDown && gr_fast() && norm_fast_on();
+    for (int t = 0; chunk && t < n_tok; ++t)
+        chunk = !m.a[t].s_down && !m.a[t].s_up && !m.a[t].q8_down && !m.a[t].q8_up && !m.a[t].q8_mixed;
+    if (chunk) {
+        for (int first = 0; first < n_tok; first += 4) {
+            GrMulti part = m;
+            part.T = std::min(4, n_tok - first);
+            part.xn = xn_scratch + (size_t) first * HC * N;
+            for (int t = 0; t < part.T; ++t) part.a[t] = m.a[first + t];
+            launch_multi(part, variant, st, stamp_buf, stamp_i0);
+        }
+    } else {
+        launch_multi(m, variant, st, stamp_buf, stamp_i0);
+    }
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "fused_gr_read_multi: %s\n", cudaGetErrorString(e));
