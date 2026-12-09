@@ -142,8 +142,8 @@ def compose_text(original,root,recipe,owner):
     need(text.count('        source: '+str(root/'candidate.native')+'\n')==1,'candidate executable bind missing')
     extra=bind_text(str(root/'candidate.json'),'/qualification-config.json')
     if recipe.get('candidate',{}).get('speculative_policy'):
-        drafter=path_safe(recipe['candidate']['speculative_policy']['drafter']['path'])
-        extra+=bind_text(drafter,drafter)
+        for artifact in spec_policy.artifact_closure(recipe['candidate']['speculative_policy']):
+            path=path_safe(artifact['path']);extra+=bind_text(path,path)
     text=replace_one(text,'    healthcheck:\n',extra+'    healthcheck:\n')
     return text+'\nnetworks:\n  default:\n    labels:\n      qwen4.agentops.packet: "'+owner+'"\n'
 
@@ -167,7 +167,8 @@ def validate_recipe(recipe):
     need(recipe['external_pins'],'explicit selected frontend/dependency pins required')
     policy=c.get('speculative_policy')
     config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy)
-    if policy:pin(policy['drafter'])
+    if policy:
+        for artifact in spec_policy.artifact_closure(policy):pin(artifact)
     gate=load(c['native_qualification']['path'])
     if policy:
         identity=gate.get('identity',{});plan=identity.get('plan',{});profile=plan.get('candidate',{})
@@ -209,7 +210,8 @@ def prepare(recipe_path,out):
               'compose_sha256':sha(out/'candidate.compose.yaml'),'production_selected':False}
     write(out/'manifest.private.json',manifest,fresh=True)
     external=[recipe['production'][name] for name in ('compose','config','binary','controller')]+recipe['external_pins']
-    if recipe['candidate'].get('speculative_policy'):external.append(recipe['candidate']['speculative_policy']['drafter'])
+    if recipe['candidate'].get('speculative_policy'):
+        external.extend(spec_policy.artifact_closure(recipe['candidate']['speculative_policy']))
     with (out/'pins.sha256').open('x') as pins:
         for path in sorted(p for p in out.iterdir() if p.is_file() and p.name!='pins.sha256'):
             pins.write(sha(path)+'  '+path.name+'\n')

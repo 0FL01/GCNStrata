@@ -6,7 +6,11 @@ candidate owner wrapper accepts an optional `candidate.speculative_policy`:
 ```json
 {
   "kind": "qwen4-dflash2-adaptive-v1",
-  "drafter": {"path": "/absolute/qwen4-dflash2-Q4_0.gguf", "sha256": "PACK_SHA256"}
+  "drafter": {"path": "/absolute/qwen4-dflash2-Q4_0.gguf", "sha256": "Q4_PACK_SHA256"},
+  "companions": {
+    "Q8_0": {"path": "/absolute/qwen4-dflash2-Q8_0.gguf", "sha256": "Q8_PACK_SHA256"},
+    "BF16": {"path": "/absolute/qwen4-dflash2-BF16.gguf", "sha256": "BF16_PACK_SHA256"}
+  }
 }
 ```
 
@@ -17,7 +21,12 @@ and requires mixed precision, q8 target head, fast1 and adaptive T0. All other
 config fields must be identical. No profiling/capture/replay/record controls
 are admitted in the HTTP profile.
 
-The packet adds one read-only bind for the pinned drafter GGUF. It preserves
+The native `mixed` loader derives both companion filenames from the main
+`Q4_0.gguf` path. It opens and validates all three files: Q8 supplies sensitive
+projections, BF16 supplies the selector codebooks, and Q4 supplies the other
+weights. The packet requires all three original pack hashes and adds three
+read-only file binds at exactly these aliases. The dependency pins are checked
+with the other immutable artifacts before execution and recovery. It preserves
 the existing authenticated service, loopback-only port, immutable image and
 frontend/tokenizer, installed lock checks, owner labels, cleanup and outer
 lease recovery. The actual live process must match the resolved candidate
@@ -71,3 +80,20 @@ Publish code/evidence, bind the release to source/ELF/config/pack, and let the
 owner perform the authorized selected-profile change. Verify the deployed
 process identities and run the same HTTP witness/replay against the selected
 service before treating it as the next production baseline.
+
+## Startup dependency correction
+
+The first HTTP preparation bound only the main Q4 file. Native qualification
+had bound the original artifact directory, so its successful runs did include
+both companions. The retained v4 container stderr established the precise
+HTTP startup failure: the mixed loader could not open the Q8 sibling. Source
+inspection also established the mandatory BF16 sibling. The v5 correction
+binds all three files from the original pack receipts; it changes neither the
+qualified engine ELF nor its runtime config. Earlier failed windows remain
+unchanged. The bounded private container-log collector runs before cleanup,
+including for exited containers, with exact ownership checks.
+
+A CPU check of the same native GGUF reader, metadata validation and tensor
+mapping under the declared container binds should reject the old incomplete
+closure and admit the complete closure. It does not execute HIP, replace the
+subsequent live startup gate, or claim a hardware performance result.

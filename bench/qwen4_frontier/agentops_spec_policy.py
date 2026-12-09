@@ -35,13 +35,29 @@ def option(args, name):
     return args[args.index(name) + 1]
 
 
-def config_transition(base, candidate, policy):
-    need(isinstance(policy, dict) and set(policy) == {'kind', 'drafter'} and policy['kind'] == PROFILE,
+def artifact_closure(policy):
+    """The mixed native loader opens Q4, Q8 sensitive weights and BF16 books."""
+    need(isinstance(policy, dict) and set(policy) == {'kind', 'drafter', 'companions'} and policy['kind'] == PROFILE,
          'Explicit supported speculative transition required')
-    artifact = policy['drafter']
-    need(set(artifact) == {'path', 'sha256'} and re.fullmatch('[0-9a-f]{64}', artifact['sha256']) and
-         re.fullmatch('/[A-Za-z0-9_./-]+', artifact['path']) and '..' not in Path(artifact['path']).parts,
-         'Immutable DFlash2 artifact pin required')
+    companions = policy['companions']
+    need(isinstance(companions, dict) and set(companions) == {'Q8_0', 'BF16'},
+         'Mixed DFlash2 requires both Q8_0 and BF16 companion pins')
+    artifacts = [policy['drafter'], companions['Q8_0'], companions['BF16']]
+    for artifact in artifacts:
+        need(isinstance(artifact, dict) and set(artifact) == {'path', 'sha256'} and
+             isinstance(artifact['sha256'], str) and re.fullmatch('[0-9a-f]{64}', artifact['sha256']) and
+             isinstance(artifact['path'], str) and re.fullmatch('/[A-Za-z0-9_./-]+', artifact['path']) and
+             '..' not in Path(artifact['path']).parts, 'Immutable DFlash2 artifact pin required')
+    path = artifacts[0]['path']
+    need(path.endswith('Q4_0.gguf'), 'Mixed native loader requires a Q4_0.gguf main filename')
+    stem = path[:-len('Q4_0.gguf')]
+    need(all(companions[key]['path'] == stem + key + '.gguf' for key in ('Q8_0', 'BF16')),
+         'Companion paths must match the native mixed-loader sibling names')
+    return artifacts
+
+
+def config_transition(base, candidate, policy):
+    artifact = artifact_closure(policy)[0]
     need(base.get('exe') == '/qualified-strata' and base.get('log') == '/dev/stderr', 'Selected executable/log differs')
     args = list(base['args'])
     need(option(args, '--spec') == '4' and option(args, '--pipeline-windows') == '0' and
