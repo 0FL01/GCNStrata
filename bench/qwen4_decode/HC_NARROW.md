@@ -26,6 +26,18 @@ Build target: `qwen4_decode_hc_narrow_probe`.
 qwen4_decode_hc_narrow_probe PACK FIRST_LIST SECOND_LIST DEVICE REPEATS
 ```
 
+An optional final comma-separated variant selection overrides the original
+`1,2` default. The next experiment uses `3,4,5,6`, so rejected candidates are
+not timed again. Variants3/4 retain the original1024-wide activation tile,
+eight K iterations and64 KiB LDS at T8, with four/two logical rows per block.
+Variant5 removes LDS staging and barriers, reading normalized activations
+directly with the original dot8 helper and four rows per block. Variant6
+uses the same direct path but partitions independent tokens into pairs;
+nearby CTAs share weight rows and own disjoint token outputs. It retains
+each individual token's complete K traversal and reduction. The additional
+weight reads and direct activation traffic are measured costs, not assumed
+to be free. The normalized scratch and original up stage remain unchanged.
+
 The paired lists normally contain both HC halves from layers 0, 3, 20 and 39,
 from two distinct actual T8 windows. All outputs are compared with the
 recorded engine values. T1–7 tests use prefixes of those real T8 inputs;

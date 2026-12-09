@@ -63,7 +63,7 @@ __global__ void __launch_bounds__(BT) q4_hc_down_rows_kernel(GrMulti m) {
         }
         __syncthreads();
         if (h + 2 < NTILES) q4_hc_stage<T,BT,TILE>(m, h + 2, tiles + (h & 1) * buffer);
-        if (h + 1 < NTILES) {
+        if (active && h + 1 < NTILES) {
 #pragma unroll
             for (int q = 0; q < Q; ++q) current[q] = next[q];
         }
@@ -93,13 +93,90 @@ void q4_hc_down_rows(const GrMulti& m, cudaStream_t stream) {
     }
 #undef Q4_HC_CASE
 }
+
+// Separate the activation-staging cost from row/CTA geometry. Every output
+// retains one logical warp and the original h/q K order. Independent token
+// groups are interleaved in the CTA index so nearby CTAs can reuse the same
+// immutable weight rows through the cache; no cache residency is assumed.
+template<int T, int TOKENS>
+__global__ void __launch_bounds__(128) q4_hc_down_direct_kernel(GrMulti m) {
+    static_assert(T >= 1 && T <= 8 && TOKENS >= 1 && TOKENS <= T);
+    constexpr int BT = 128, W = BT / 32, GROUPS = (T + TOKENS - 1) / TOKENS;
+    constexpr int Q = 4, TILE = 1024, NTILES = D / TILE;
+    const int lane = int(threadIdx.x) & 31, warp = int(threadIdx.x) >> 5;
+    const int global_row = (int(blockIdx.x) / GROUPS) * W + warp;
+    const int first_token = (int(blockIdx.x) % GROUPS) * TOKENS;
+    const bool inject = global_row >= LR;
+    const int row = inject ? global_row - LR : global_row;
+    const bool active = global_row < LR + HC && (!inject || m.a[0].w_inject);
+    if (!active) return;
+    const uint16_t* matrix = inject ? m.a[0].w_inject : m.a[0].w_down;
+    const auto* weights = reinterpret_cast<const uint4*>(matrix + size_t(row) * D);
+    uint4 current[Q], next[Q];
+    float acc[TOKENS] = {};
+#pragma unroll
+    for (int q = 0; q < Q; ++q) current[q] = __ldg(weights + lane + 32 * q);
+#pragma unroll 1
+    for (int h = 0; h < NTILES; ++h) {
+        if (h + 1 < NTILES) {
+#pragma unroll
+            for (int q = 0; q < Q; ++q)
+                next[q] = __ldg(weights + (h + 1) * (TILE / 8) + lane + 32 * q);
+        }
+#pragma unroll
+        for (int q = 0; q < Q; ++q) {
+            const int chunk = h * (TILE / 8) + lane + 32 * q;
+            const Bf16x8 w = unpack8(current[q]);
+#pragma unroll
+            for (int local_token = 0; local_token < TOKENS; ++local_token) {
+                const int token = first_token + local_token;
+                if (token < T) {
+                    const float* x = m.xn + size_t(token) * D + chunk * 8;
+                    acc[local_token] += dot8u_ptr(w, x);
+                }
+            }
+        }
+        if (h + 1 < NTILES) {
+#pragma unroll
+            for (int q = 0; q < Q; ++q) current[q] = next[q];
+        }
+    }
+#pragma unroll
+    for (int local_token = 0; local_token < TOKENS; ++local_token) {
+        const int token = first_token + local_token;
+        if (token < T) {
+            const float sum = warp_sum(acc[local_token]);
+            if (lane == local_token) {
+                if (inject) m.a[token].inject_out[row] = sum;
+                else {
+                    const float x = sum / float(HC);
+                    m.a[token].lo[row] = x / (1.0f + __expf(-x));
+                }
+            }
+        }
+    }
+}
+
+template<int MAX_TOKENS>
+void q4_hc_down_direct(const GrMulti& m, cudaStream_t stream) {
+    constexpr unsigned row_blocks = unsigned((LR + HC + 3) / 4);
+#define Q4_HC_DIRECT_CASE(T) case T: { \
+    constexpr int tokens = T < MAX_TOKENS ? T : MAX_TOKENS; \
+    q4_hc_down_direct_kernel<T,tokens><<<row_blocks * ((T + tokens - 1) / tokens),128,0,stream>>>(m); \
+    break; }
+    switch (m.T) {
+        Q4_HC_DIRECT_CASE(1); Q4_HC_DIRECT_CASE(2); Q4_HC_DIRECT_CASE(3); Q4_HC_DIRECT_CASE(4);
+        Q4_HC_DIRECT_CASE(5); Q4_HC_DIRECT_CASE(6); Q4_HC_DIRECT_CASE(7); Q4_HC_DIRECT_CASE(8);
+    }
+#undef Q4_HC_DIRECT_CASE
+}
 } // namespace
 #endif
 
 bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
                            int variant, void* stream) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-    if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 || (variant != 1 && variant != 2)) return false;
+    if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 || variant < 1 || variant > 6) return false;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) return false;
     cudaDeviceProp prop{};
@@ -117,8 +194,14 @@ bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
     }
     const auto s=static_cast<cudaStream_t>(stream);
     gr_norm_split_fast_kernel<<<dim3(unsigned(n_tok),HC),THREADS,0,s>>>(m);
-    if (variant==1) q4_hc_down_rows<128,512>(m,s);
-    else q4_hc_down_rows<64,256>(m,s);
+    switch (variant) {
+        case 1: q4_hc_down_rows<128,512>(m,s); break;
+        case 2: q4_hc_down_rows<64,256>(m,s); break;
+        case 3: q4_hc_down_rows<128,1024>(m,s); break;
+        case 4: q4_hc_down_rows<64,1024>(m,s); break;
+        case 5: q4_hc_down_direct<8>(m,s); break;
+        case 6: q4_hc_down_direct<2>(m,s); break;
+    }
     gr_up_fast_kernel<<<UPM_BLOCKS,THREADS,0,s>>>(m);
     return true;
 #else

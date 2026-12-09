@@ -78,6 +78,8 @@ void fused_gr_set_fast(int on);
 /// Explicit Qwen4 gfx906 component candidate, ordinary dispatch unchanged.
 /// variant1: four rows / 128 threads, two 512-float activation tiles;
 /// variant2: two rows / 64 threads, two 256-float activation tiles.
+/// variant3/4: four/two rows, original1024-float activation tile.
+/// variant5/6: four rows, direct activation loads, all tokens/token-pairs.
 /// Original norm, per-row dot8/K/XOR32 order and up epilogue are retained.
 /// BF16 only, T1..8, no QFUSE; returns false without launch outside this scope.
 bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,

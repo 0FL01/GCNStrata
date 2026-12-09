@@ -1,5 +1,5 @@
 // Actual Qwen4 HC frames: full norm/down/up chains, exact outputs, changing
-// payloads in retained graphs, and cold matrix rotation. Never a TG benchmark.
+// payloads in retained graphs, and distinct matrix rotation. Never a TG benchmark.
 #include "strata/kernels/fused_gr.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -177,8 +177,11 @@ double median(std::vector<double> x){std::sort(x.begin(),x.end());return (x[(x.s
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
-        if(argc!=6){std::fprintf(stderr,"usage: hc_narrow_probe PACK FIRST_LIST SECOND_LIST DEVICE REPEATS\n");return 2;}
+        if(argc!=6&&argc!=7){std::fprintf(stderr,"usage: hc_narrow_probe PACK FIRST_LIST SECOND_LIST DEVICE REPEATS [VARIANTS_CSV]\n");return 2;}
         const int device=number(argv[4],0,3),repeats=number(argv[5],1,100);
+        std::vector<int> variants;std::istringstream selection(argc==7?argv[6]:"1,2");std::string selected;
+        while(std::getline(selection,selected,',')){const int v=number(selected.c_str(),1,6);if(std::find(variants.begin(),variants.end(),v)!=variants.end())fail("duplicate HC variant");variants.push_back(v);}
+        if(variants.empty()||(argc==7&&std::string(argv[6]).back()==','))fail("empty HC variant selection");
         for(const char* key:{"STRATA_GR_V3","STRATA_GR_SPLIT","STRATA_Q4_HC_CHUNK4","STRATA_HC_PERSIST","STRATA_HC_Q8","STRATA_QFUSE"}){const char* v=std::getenv(key);if(v&&std::strcmp(v,"0"))fail(std::string("unqualified baseline override ")+key);}
         const auto first=load_list(argv[2]),second=load_list(argv[3]);if(first.size()!=second.size()||first[0]->t()!=TM||second[0]->t()!=TM||first[0]->h[10]==second[0]->h[10]||first[0]->h[11]==second[0]->h[11])fail("two distinct actual T8 windows required");
         bool first_row_input_changed=false,first_row_output_changed=false;
@@ -193,7 +196,7 @@ int main(int argc,char** argv){
         std::printf("{\"kind\":\"scope\",\"device\":%d,\"captured_T\":8,\"prefix_widths\":[1,2,3,4,5,6,7],\"actual_HC_reads\":%zu,\"distinct_weight_bytes\":%zu,\"checked_baseline_variant\":%d,\"timing\":\"full norm/down/up graph; reset outside events\",\"TG_claim\":false}\n",device,first.size(),weight_bytes,K::fused_gr_variant());
         for(int t=1;t<=TM;++t){
             Chain reference(t,0,first,weights);reference.eager();const auto eager_a=reference.verify();reference.capture();(void)reference.replay();(void)reference.verify(&eager_a);
-            for(int variant=1;variant<=2;++variant){
+            for(int variant:variants){
                 Chain candidate(t,variant,first,weights);candidate.eager();(void)candidate.verify(&eager_a);candidate.capture();(void)candidate.replay();(void)candidate.verify(&eager_a);
                 reference.upload(second);candidate.upload(second);(void)reference.replay();const auto expected_b=reference.verify();(void)candidate.replay();(void)candidate.verify(&expected_b);
                 reference.upload(first);candidate.upload(first);(void)reference.replay();(void)reference.verify(&eager_a);(void)candidate.replay();(void)candidate.verify(&eager_a);
