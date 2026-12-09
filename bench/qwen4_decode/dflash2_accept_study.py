@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -53,10 +54,34 @@ def safe_path(value):
 
 def stop_owned(name, owner):
     probe = subprocess.run(['docker', 'inspect', name], capture_output=True, text=True, timeout=15)
-    if probe.returncode == 0:
-        info = json.loads(probe.stdout)[0]
-        need(info['Config']['Labels'].get('qwen4.dflash2.study.owner') == owner, 'Container ownership changed')
-        subprocess.run(['docker', 'stop', '--time', '5', name], check=True, timeout=15)
+    if probe.returncode:
+        need('No such object' in probe.stderr or 'No such container' in probe.stderr, 'Cannot inspect study cleanup state')
+        return {'status': 'ABSENT'}
+    info = json.loads(probe.stdout)[0]
+    labels = info['Config'].get('Labels') or {}
+    need(info.get('Name') == '/' + name and re.fullmatch('[0-9a-f]{64}', info.get('Id', '')) and
+         labels.get('qwen4.dflash2.study.owner') == owner and labels.get('qwen4.qualification.owner') == owner and
+         labels.get('qwen4.prefill.frontier') == 'owned', 'Container ownership changed')
+    if info.get('State', {}).get('Running'):
+        subprocess.run(['docker', 'stop', '--time', '5', info['Id']], check=True, timeout=15)
+    removed = subprocess.run(['docker', 'rm', info['Id']], capture_output=True, text=True, timeout=15)
+    need(removed.returncode == 0 or 'No such container' in removed.stderr or 'No such object' in removed.stderr,
+         'Owned study container removal failed')
+    return {'status': 'REMOVED', 'container_id': info['Id']}
+
+
+def inherited_locks(rows):
+    need(len(rows) == 2 and {row['fd'] for row in rows} == {8, 9}, 'Both installed lock descriptors required')
+    result = []
+    for row in rows:
+        path = Path(row['path'])
+        need(path.is_absolute() and '..' not in path.parts, 'Absolute installed lock path required')
+        current, installed = os.fstat(row['fd']), path.stat()
+        need((current.st_dev, current.st_ino) == (installed.st_dev, installed.st_ino), 'Inherited installed lock inode differs')
+        info = Path('/proc/self/fdinfo/' + str(row['fd'])).read_text()
+        need(re.search(r'^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+', info, re.M), 'Installed exclusive flock not held')
+        result.append({'fd': row['fd'], 'path': str(path), 'device': current.st_dev, 'inode': current.st_ino})
+    return result
 
 
 def capture(a):
@@ -64,6 +89,12 @@ def capture(a):
     need(re.fullmatch(r'sha256:[0-9a-f]{64}', a.image), 'Pinned Docker image required')
     need(re.fullmatch(r'[0-9a-f]{40}', a.source), 'Full source commit required')
     need(1 <= a.anchors <= 120 and 1 <= a.reps <= 20 and 30 <= a.timeout <= 900, 'Capture bounds')
+    name = os.environ.get('QWEN4_LAB_NAME', '')
+    need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name), 'Current admitted lease name required')
+    need(sha(a.lease_plan) == a.lease_plan_sha256, 'Pinned installed lease plan differs')
+    plan = json.loads(Path(a.lease_plan).read_text())
+    need(plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Installed lease plan schema')
+    locks = inherited_locks(plan['locks'])
     build = json.loads(Path(a.build_receipt).read_text())
     need(build['status'] == 'COMPILE_LINK_PASS' and build['source'] == a.source, 'Build source/closure differs')
     need(sha(binary) == build['sha256']['dflash2_qwen_bench'], 'Benchmark ELF differs')
@@ -85,17 +116,27 @@ def capture(a):
               'target_stat': {'bytes': target.stat().st_size, 'mtime_ns': target.stat().st_mtime_ns},
               'driver_sha256': sha(__file__), 'anchors_requested': a.anchors, 'reps': a.reps,
               'image': a.image, 'arms': [], 'production_changed': False,
+              'lease_name': name, 'lease_plan_sha256': a.lease_plan_sha256, 'inherited_locks': locks,
+              'target_identity_scope': 'Existing target path and stat; full-file hash witness belongs to campaign owner',
               'sampling': 'fixed evenly spaced anchors over first <=120 available B8 positions'}
     receipt = out / 'capture.private.json'
     dump(receipt, record)
+    previous_handlers = {}
+    def interrupted(number, _frame):
+        raise RuntimeError('Study interrupted by signal %d' % number)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        previous_handlers[sig] = signal.signal(sig, interrupted)
     try:
         for arm, precision, fast, head, profile, books in ARMS:
             owner = uuid.uuid4().hex
-            name = 'qwen4-dflash-study-' + owner[:12]
+            inherited_locks(plan['locks'])
             output = out / (arm + '.study.bin')
+            # Preserve host ownership/private mode even when the container runs as root.
+            output.touch(mode=0o600, exist_ok=False)
             cmd = ['docker', 'run', '--rm', '--name', name, '--pull', 'never', '--network', 'none',
                    '--device=/dev/kfd', '--device=/dev/dri', '--group-add=video', '--ipc=host',
                    '--ulimit', 'memlock=-1:-1', '--label', 'qwen4.dflash2.study.owner=' + owner,
+                   '--label', 'qwen4.prefill.frontier=owned', '--label', 'qwen4.qualification.owner=' + owner,
                    '-v', str(binary) + ':/dflash-benchmark:ro']
             for path in sorted({draft_dir, target.parent, stem.parent}):
                 cmd += ['-v', str(path) + ':' + str(path) + ':ro']
@@ -113,9 +154,15 @@ def capture(a):
             begin = time.monotonic()
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout)
-            except subprocess.TimeoutExpired:
-                stop_owned(name, owner)
-                raise
+            finally:
+                # SIGTERM/INT cleanup is bounded; outer lease cleanup recognizes this exact name.
+                for sig in previous_handlers:
+                    signal.signal(sig, signal.SIG_IGN)
+                try:
+                    item['cleanup'] = stop_owned(name, owner)
+                finally:
+                    for sig in previous_handlers:
+                        signal.signal(sig, interrupted)
             (out / (arm + '.log')).write_text(proc.stdout + '\n' + proc.stderr)
             item.update(returncode=proc.returncode, elapsed_seconds=time.monotonic() - begin)
             need(proc.returncode == 0 and '\nPASS STUDY ' in proc.stdout, 'Native study failed: ' + arm)
@@ -127,6 +174,8 @@ def capture(a):
         record.update(status='FAIL', error=str(exc))
         raise
     finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
         dump(receipt, record)
     print(json.dumps({'status': record['status'], 'receipt': str(receipt), 'arms': len(record['arms'])}))
 
@@ -362,7 +411,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='action', required=True)
     c = sub.add_parser('capture')
-    for name in ('binary', 'build-receipt', 'source', 'draft-dir', 'target', 'fixture', 'out', 'image'):
+    for name in ('binary', 'build-receipt', 'source', 'draft-dir', 'target', 'fixture', 'out', 'image', 'lease-plan', 'lease-plan-sha256'):
         c.add_argument('--' + name, required=True)
     c.add_argument('--anchors', type=int, default=64)
     c.add_argument('--reps', type=int, default=3)
