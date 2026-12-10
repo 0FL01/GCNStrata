@@ -102,7 +102,7 @@ def run(a):
          'Explicit recompute profile differs from the frozen numerical target')
     base = gate.p.corpus_rows(corpus, 64, [qplan['base_index']])[0]['ids']
     other = gate.p.corpus_rows(corpus, 64, [qplan['other_index']])[0]['ids']
-    files = {str(Path(a.screen)): a.screen_sha256, str(Path(__file__)): sha(__file__)}
+    files = {str(Path(a.screen)): a.screen_sha256, str(Path(__file__)): sha(__file__), **screen['pins']}
     results = {}
     for mode, directory, terminal_path in [('state', a.state_dir, a.state_job_result), ('capacity', a.capacity_dir, a.capacity_job_result), ('prefill', a.cost_dir, a.cost_job_result)]:
         root = Path(directory); wrapper_path = root / 'receipt.private.json'; summary_path = root / 'native/summary.private.json'
@@ -132,6 +132,8 @@ def run(a):
         files[str(driver_plan)] = driver_digest
         need(sha(argv[2]) == job['script_sha256'], 'Original wrapper entry point differs')
         descriptor_plan = load(driver_plan)
+        for path, digest in descriptor_plan['pins'].items():
+            need(sha(path) == digest, 'Wrapper prerequisite pin changed: ' + path); files[path] = digest
         need(summary['identity']['plan_sha256'] == descriptor_plan['qualification_sha256'] ==
              sha(descriptor_plan['qualification']), 'Original native qualification plan binding differs')
         state = mode == 'state'; native_mode = 'performance' if mode == 'prefill' else mode
