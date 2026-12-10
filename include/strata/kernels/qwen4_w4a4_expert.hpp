@@ -92,4 +92,11 @@ bool qwen4_w4a4_down_grouped(const unsigned long long* group_ptr,
                             const void* hidden_prepared,float* parts,
                             int64_t row_stride,void* stream);
 
+// Experimental bulk dataflow: four activation rows shared by the output-row
+// warps of a CTA. Per-row arithmetic/layout are unchanged. Runtime-unused.
+bool qwen4_w4a4_gu_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,
+                               const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,void*);
+bool qwen4_w4a4_down_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,
+                                 const int32_t*,int,int,const void*,float*,int64_t,void*);
+
 } // namespace strata::kernels
