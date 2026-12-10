@@ -188,6 +188,9 @@ if(BUILD_TESTING)
   add_executable(qwen4_affine_pack_test bench/qwen4_decode/q4_affine_pack_test.cpp src/core/qwen4_affine_pack.cpp)
   target_link_libraries(qwen4_affine_pack_test PRIVATE strata_artifact)
   add_test(NAME qwen4_affine_pack_test COMMAND qwen4_affine_pack_test)
+  add_executable(qwen4_w4a4_pack_test bench/qwen4_decode/w4a4_pack_test.cpp src/core/qwen4_w4a4_pack.cpp src/core/qwen4_affine_pack.cpp)
+  target_link_libraries(qwen4_w4a4_pack_test PRIVATE strata_artifact)
+  add_test(NAME qwen4_w4a4_pack_test COMMAND qwen4_w4a4_pack_test)
 endif()
 
 add_executable(strata-gguf src/artifact/gguf_reader.cpp)
@@ -311,6 +314,7 @@ target_link_libraries(strata-plan PRIVATE strata_plan)
 if(STRATA_HIP_GFX906)
   add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/core/graph.cpp src/core/weights.cpp
                                src/core/qwen4_affine_pack.cpp
+                               src/core/qwen4_w4a4_pack.cpp
                                src/core/layout.cpp)
   target_include_directories(strata_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
@@ -369,6 +373,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/native_gr_norm.cu
                           src/kernels/cuda/native_moe.cu
                           src/kernels/cuda/qwen4_affine_gu.cu
+                          src/kernels/cuda/qwen4_w4a4_expert.cu
                           src/kernels/cuda/native_gdn.cu
                           src/kernels/cuda/native_gr_postops.cu
                           src/kernels/cuda/native_router.cu
