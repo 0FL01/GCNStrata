@@ -1129,3 +1129,14 @@ SDOT8 76.941–76.976TOP/s, HPA9.392–9.516TFLOP/s. No clock/submission flags;
 power unavailable. A1 includes overhead; no summed four-GPU peak, model or TG
 claim. Advance only actual-frame arithmetic/runtime discriminators. Evidence:
 `bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json`.
+
+
+### 2026-12-10 — R8 closed; selected e12 recovered
+
+[E2E operational closure](../../bench/qwen4_decode/receipts/20261210-r8-campaign-closure.json):
+20 immutable jobs accounted for (18 zero exits, one retained qualifier failure,
+one dependency skip), zero timeout/cleanup/unresolved jobs. Guard exit zero;
+all 17 selected pins, healthy loaded idle e12 and installed authenticated CPU
+probe pass. Final width-policy full28 remains native-only evidence; no new
+production selection. Subsequent execution follows the owner native-arithmetic
+decode and prefill priority.

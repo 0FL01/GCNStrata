@@ -2423,3 +2423,30 @@ controls, old/new complete-chain timing, and early 64K prefill/state/quality
 gates. DOT2 instruction throughput alone is not evidence of model benefit.
 
 Receipt: `bench/qwen4_decode/receipts/20261210-r8-hc-dot2-component-negative.json`.
+
+
+## R8 orderly closure and native-arithmetic handoff — 2026-12-10
+
+R8 closes all 20 immutable submissions: 18 processes return zero, the original
+042 observer qualifier fails on its missing `diagnostics` field before the
+diagnostic ELF runs, and dependent 050 is skipped before launch. Both failures
+remain retained; corrected 070 and independent 080 have separate receipts.
+No job times out, no cleanup error remains, and the worker reports no pending
+or unresolved jobs. A zero return code does not convert the retained transport,
+HC or W8A8 performance negatives into advancement.
+
+After the final full28 width-policy experiment, an explicit finish closes the
+worker with 385.788 seconds of its original deadline remaining. The unchanged
+guard exits zero and restores selected source e12, ELF ae46a9d6 and config
+860168c0. All 17 installed selection pins, loaded/idle health, actual engine
+identity, frozen installed CPU authentication probe and unauthenticated
+rejection pass. Old owner/worker processes are gone. Production holds GPUs
+after restoration; this is not a current empty-KFD claim.
+
+The full28 policy result is retained as native evidence; state, 350K, 64K and
+fresh live qualification are deferred, and production selection is unchanged.
+The next primary implementation is native arithmetic for decode and prefill,
+using qualified e12/MICRO4 as the old-arithmetic control. The unfinished paired
+EP2 body remains supporting source, with no new unchanged-exact hardware
+campaign. [R8 closure](../../bench/qwen4_decode/receipts/20261210-r8-campaign-closure.json)
+binds all 20 job/result identities and the 84-file private recovery capture.
