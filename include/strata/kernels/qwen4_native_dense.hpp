@@ -35,6 +35,14 @@ bool qwen4_dense_pack_w4(const void* q8_0,size_t source_bytes,int k,int m,
 bool qwen4_dense_prepare_f32(const float* x,int k,int rows,int bits,void* out,void* stream);
 bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out,void* stream);
 
+// Explicit prompt arithmetic for qwen4-dense-w4a8-decode-w4f16-prefill-v1:
+// expand this SAME W4 bank to row-major FP16 as RN16(RN32(scale * code)),
+// then consume with the selected FP16-input/FP32-output GEMM. There is no
+// original-Q8 fallback. The caller admits finite FP16-convertible weights
+// and owns k*m*2 output bytes, disjoint from the exact packed bank extent.
+bool qwen4_dense_w4_dequant_f16(const void* weights,uint16_t* out,
+                               int k,int m,void* stream);
+
 // tile=0: T1..8, weights reused by all tokens of a logical32-lane row.
 // tile=4: T1..8, full prepared activations staged once per CTA; fixed K.
 // tile=5: T1..8, original narrow dataflow with an inspected 32-VGPR floor.
