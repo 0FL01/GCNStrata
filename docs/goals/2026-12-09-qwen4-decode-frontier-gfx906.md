@@ -930,3 +930,44 @@ Use disjoint GPUs for independent component oracles; reserve all four only
 for full target runs. Continue toward the measured 10-15 ms verifier budget
 and >=200 t/s actual single-stream AgentOps; small native gains remain
 intermediate candidates until live and production gates close.
+
+### R5: full routed MoE TP and ordered worldgraphs are exact but negative
+
+The new output-row MoE TP distributes every routed expert group in all 40
+layers across four cards: full-K GU128 channels, exact Q8_1 block allgather,
+full-K down512 columns, canonical top-eight sum and compact T*N return. The
+original PP4 recurrent/KV owners stay intact. This is a complete runtime
+candidate, not a projection from an isolated component. The earlier diagnostic
+routed budget7.514744 ms/window bounds an ideal TP4 saving to5.636058 ms,
+before communication; this mechanism alone cannot close the200 t/s objective.
+
+The first9071755 executable refuses the actual front-eight IQ4_XS GU format
+at startup. Its baseline preserves canonical output, but there is no candidate
+decode or speed claim. Sourcecf475669 corrects the format/diagnostic closure;
+its complete same-ELF T4/T8 screens preserve256 historical output IDs, input
+work and A159/O288 or A177/O574. The warm second T4 request grows1566.6 to
+1778.3 ms, with noninitial windows26.989 to31.137 ms (+4.148 ms). T8 grows
+2412.7 to3091.4 ms, with windows47.076 to61.516 ms (+14.440 ms). Pooled
+two-request TG ratios are0.882076 and0.793770. The unchanged dataflow is parked.
+
+Ordered worldgraph sourceda7d46e7 launches one four-stage composite graph per
+rank with device epoch barriers and all owner inputs staged before launch.
+Both arms already enable MoE TP; only the worldgraph flag changes. Target
+IDs/work/acceptance remain exact. Warm T4 windows31.200 to32.802 ms add1.602 ms;
+T8 windows61.497 to64.312 ms add2.815 ms. Warm request decode grows1781.7 to
+1862.9 ms and3090.3 to3223.1 ms respectively. Removing host stage joins in
+this implementation does not compensate for its added device synchronization.
+
+All four weight-copy byte proofs, feature activations and post-process empty
+KFD checks pass for each completed pair. State/rollback/STOP,350K capacity,
+full28 AgentOps and live/installed gates were not run for these negative
+screens. They do not replace selected source64 at104.021808 t/s actual live.
+The [combined sanitized receipt](../../bench/qwen4_decode/receipts/20261210-moe-tp-worldgraph-screen.json)
+binds source/ELF/plan/log hashes, each request and noninitial window counts.
+
+A distinct cached-consumer follow-up20687a96 is built, staged and admitted on
+CPU. Before GU/down it copies published input and gathered HQ into each rank's
+cached scratch, reusing existing allocations and preserving the arithmetic.
+Repeated uncached reads are a hypothesis, not a proven attribution. Hardware
+screening follows the tree runtime gates under the remaining owned lease, or
+the next lease if the time budget is insufficient. The >=200 t/s goal stays open.

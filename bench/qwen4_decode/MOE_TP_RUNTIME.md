@@ -1,8 +1,14 @@
 # Qwen4 output-row MoE tensor parallel candidate
 
-Status: CPU layout/planner oracle passed. Exact gfx906 compiler accepted the
-kernel and verifier translation units. Full coherent runtime build and hardware
-qualification are separate gates; no speedup or token parity is claimed here.
+Status: complete coherent runtimes and same-ELF full-target T4/T8 screens passed
+exact token/work/acceptance comparisons, but the original uncached-input path
+and the ordered worldgraph variant are slower. They remain default-off and
+are parked without state/STOP/350K/live promotion gates. The separate cached
+input/HQ follow-up is built and staged, with hardware results still pending.
+
+The [actual runtime screen receipt](receipts/20261210-moe-tp-worldgraph-screen.json)
+records both pairs, their distinct baselines, absolute noninitial-window costs
+and the retained initial format refusal.
 
 ## Mechanism and budget
 
@@ -76,8 +82,10 @@ The test exhaustively checks quarter-row byte coverage and original/packed
 addresses for supported GU/down format pairs, the unchanged reduction
 dimensions, first-seen grouping and original slots for T1..8 with repeated
 expert IDs, and disjoint complete Q8 block ownership. The initial result was
-174,580,992 checks passed. This is a metadata/layout proof, not a floating-point
-GPU oracle.
+174,580,992 checks passed. After adding the actual front-eight-layer IQ4_XS GU
+format, 178,390,272 checks pass. The immutable pack uses IQ4_XS/Q5_K in layers
+0-7, Q4_K/Q5_K in layers 8-31 and Q5_K/Q6_K in layers 32-39. This is a
+metadata/layout proof, not a floating-point GPU state oracle.
 
 For hardware, use one coherent full engine linked from a single source snapshot
 and the exact amude compiler/runtime ABI. Run the existing full-engine campaign
@@ -88,3 +96,27 @@ draft counts, recurrent/KV state, STOP recovery, and absolute noninitial-window
 latency. Only a passing screen justifies fixed T8, adaptive AgentOps and 350K
 capacity gates. Keep source, binary and model hashes in the private packet and
 publish a sanitized measurement receipt after the gates.
+
+## Measured result and next falsifier
+
+Corrected source `cf475669` preserves all 256 historical output IDs and the
+same input work on both fixed-width pairs. T4 keeps A159/O288, T8 A177/O574.
+The warm second request grows from 1566.6 to 1778.3 ms at T4, with mean
+noninitial windows 26.989 to 31.137 ms (+4.148 ms). At T8 it grows from 2412.7
+to 3091.4 ms, with windows 47.076 to 61.516 ms (+14.440 ms).
+
+The full four-stage ordered composite graph (`da7d46e7`) uses MoE TP in both
+arms and changes only `STRATA_Q4_MOE_WORLDGRAPH`. It also preserves outputs
+and acceptance, but adds 1.602 ms/window at T4 and 2.815 ms/window at T8.
+All four copied-weight proofs and post-process empty-KFD checks pass. These
+two-request screens establish neither full AgentOps throughput nor state,
+STOP or context-capacity qualification. No production change follows.
+
+Source `20687a96` tests a different consumer dataflow. It copies each rank's
+published input into cached local scratch before GU, and copies completed
+gathered HQ into cached scratch before down. The existing uncached producer
+buffers, output-row arithmetic and cached owner destination stay intact; the
+change adds no allocation or ABI field. A coherent dependency rebuild verifies
+the previous source closure, rebuilds the one changed implementation object,
+and retains 142 hash-identical objects. The hypothesis is repeated uncached
+consumer cost; its contribution is not established by the negative screens.
