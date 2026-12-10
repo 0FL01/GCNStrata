@@ -137,7 +137,9 @@ def recompute(plan_path, plan_sha, run, job_path, job_sha):
         if name == 'phase':
             banks = numerical.bank_witness((directory / 'phase-bank-startup.private.log').read_text(),
                                           numerical.resolved_implementation({'STRATA_Q4_W4A4': 'g16-g32pp'}))
-            need(banks == load(directory / 'phase-banks.private.json'), 'Raw phase bank witness differs')
+            # The frozen parser uses integer layer keys; JSON serializes them as strings.
+            encoded_banks = (json.dumps(banks, sort_keys=True, indent=2, allow_nan=False) + '\n').encode()
+            need(encoded_banks == (directory / 'phase-banks.private.json').read_bytes(), 'Raw phase bank witness differs')
         arms.append({'arm': name, 'identity': expected_identity, 'status': status,
                      'finish_reason': response['finish_reason'], 'content': response['message'].get('content'),
                      'response_sha256': sha(directory / 'response.private.json'), 'sse_sha256': sha(directory / 'response.sse'),
