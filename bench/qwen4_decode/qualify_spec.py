@@ -109,6 +109,23 @@ def checked_profile(row):
     return dict(row, binary=binary, args=args, env=env)
 
 
+def numerical_bank_startup(native, path, dot, startup_deadline):
+    # READY is on stdout; bank receipts are on independently pumped stderr.
+    # Do not mistake stream delivery order for a missing bank. The existing
+    # startup/arm budget still applies and no first request is sent yet.
+    until = min(native.end, startup_deadline, q.time.monotonic() + 10)
+    log = Path(path).read_text()
+    if not any(line.startswith('AFFINE_GU_BANKS_COMPLETE ') for line in log.splitlines()):
+        while True:
+            _, line = native.take(until)
+            q.need(not line.startswith(('ERR', 'FATAL')), 'Native numerical startup error: ' + line.strip())
+            if line.startswith('AFFINE_GU_BANKS_COMPLETE '):
+                # The pump writes each complete line before putting it on q.
+                log = Path(path).read_text()
+                break
+    return numerical_policy.bank_witness(log, dot)
+
+
 def inherited_locks(rows):
     q.need(len(rows) == 2 and {row['fd'] for row in rows} == {8, 9}, 'Both installed lock descriptors required')
     for row in rows:
@@ -249,12 +266,13 @@ def run(a):
             try:
                 native_class = FullGdnNative if a.gdn_full else q.Native
                 native = native_class(cmd, name, owner, armout / 'native.private.log', a.arm_timeout)
+                startup_deadline = min(native.end, q.time.monotonic() + a.startup_timeout)
                 native.ready(a.startup_timeout)
                 expected_spec = 2 if state and arm == 'reference' else profile['spec']
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
                 if numerical and profile_key == 'candidate':
-                    checks['numerical_resident_banks'] = numerical_policy.bank_witness(
-                        (armout / 'native.private.log').read_text(), env[numerical_policy.CONTROL])
+                    checks['numerical_resident_banks'] = numerical_bank_startup(native,
+                        armout / 'native.private.log', env[numerical_policy.CONTROL], startup_deadline)
                 q.dump(armout / 'info.private.json', native.info)
                 def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
                     if case in reference:
