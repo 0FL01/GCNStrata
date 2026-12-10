@@ -171,7 +171,9 @@ regular file identities. The candidate Compose mounts the new GGUF read-only
 and refuses missing host paths. Do not edit a verified artifact in place.
 
 The HTTP owner runs two separately closed phases. The reference-only phase
-uses the corrected head with `--spec 1` and no MTP/DFlash environment. It records
+uses the corrected head with verifier capacity `--spec 2` and no MTP/DFlash
+environment or lookup proposals. The selected engine requires capacity>=2;
+its ordinary decode loop actually executes T1 without a drafter. It records
 actual raw responses to the admitted fixed input requests. Its comparison to
 the old target may say `MISMATCH`; that receipt is retained unchanged. A new
 canonical package freezes the measured T1 messages, usage, finishes and work,

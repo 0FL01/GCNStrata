@@ -43,7 +43,8 @@ def reference(ref, candidate, harness):
     need(binding['architecture_profile'] == P.T1_PROFILE and binding['head_reference_only'] is True and
          binding['head_target'] == candidate['head_transition']['candidate_target'] and
          binding['elf_sha256'] == identity['elf_sha256'] and binding['config_sha256'] == identity['config_sha256'] and
-         binding['runtime_policy']['spec'] == 1, 'Canonical reference was not observed on same-head no-drafter T1')
+         binding['runtime_policy']['spec'] == 2 and binding.get('actual_window_width') == 1 and
+         binding.get('verifier_capacity') == 2, 'Canonical reference was not observed on same-head no-drafter T1')
     P.runtime_transition(before, binding, True)
     measured = load(root / 'replay-r0/run.json'); source = load(root / 'source-package.private.json')
     need(measured['identity'] == identity and measured['implementation_sha256'] == harness.implementation_identity(),

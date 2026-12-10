@@ -47,9 +47,11 @@ class Admission(unittest.TestCase):
 
     def test_t1_is_explicit_no_drafter_and_cannot_pass_df_admission(self):
         base,candidate,policy,head=fixture()
-        candidate['args'][candidate['args'].index('--spec')+1]='1'
+        candidate['args'][candidate['args'].index('--spec')+1]='2'
         candidate['env']={k:v for k,v in candidate['env'].items() if not k.startswith('STRATA_DFLASH2')}
         C.config_delta(base,candidate,{},policy,head_transition=head,reference_only=True)
+        invalid=copy.deepcopy(candidate);invalid['args'][invalid['args'].index('--spec')+1]='1'
+        with self.assertRaises(RuntimeError):C.config_delta(base,invalid,{},policy,head_transition=head,reference_only=True)
         with self.assertRaises(RuntimeError):C.config_delta(base,candidate,{},policy,head_transition=head)
         candidate['args'].extend(['--mtp','/model/mtp'])
         with self.assertRaises(RuntimeError):C.config_delta(base,candidate,{},policy,head_transition=head,reference_only=True)
@@ -58,7 +60,7 @@ class Admission(unittest.TestCase):
         base,candidate,policy,head=fixture()
         self.assertEqual(R.normalize_head(candidate['args'],candidate['env'],base['args'],base['env'],head,False,True),base['env'])
         R.normalize_head(base['args'],base['env'],base['args'],base['env'],head,False,False)
-        candidate['args'][candidate['args'].index('--spec')+1]='1'
+        candidate['args'][candidate['args'].index('--spec')+1]='2'
         candidate['env']={k:v for k,v in candidate['env'].items() if not k.startswith('STRATA_DFLASH2')}
         R.normalize_head(candidate['args'],candidate['env'],base['args'],base['env'],head,True,True)
         with self.assertRaises(RuntimeError):R.normalize_head(candidate['args'],candidate['env'],base['args'],base['env'],head,False,True)
@@ -112,7 +114,7 @@ class CanonicalReference(unittest.TestCase):
         (self.root/'response-0001.json').write_bytes(P.encoded(self.raw))
         self.measurement={'kind':'agentops-replay','status':'MISMATCH','identity':{'source_commit':'a'*40,'elf_sha256':'b'*64,'config_sha256':'c'*64},
                           'package_sha256':S.digest(self.package),'implementation_sha256':'d'*64,'tasks':self.package['tasks'],
-                          'sampling':self.package['sampling'],'limits':{},'runtime_policy':{'spec':1,'context':350000},
+                          'sampling':self.package['sampling'],'limits':{},'runtime_policy':{'spec':2,'context':350000},
                           'input_witness_sha256':'e'*64,'rows':[row],'totals':{'generated':1}}
 
     def tearDown(self):self.tmp.cleanup()
@@ -123,6 +125,7 @@ class CanonicalReference(unittest.TestCase):
         frozen,proof=P.freeze_t1(self.package,self.measurement,self.root,lambda x:x,self.aggregate)
         self.assertEqual(self.measurement,original);self.assertEqual(self.package,old_package)
         self.assertEqual(proof['raw_t1_status'],'MISMATCH');self.assertEqual(frozen['rows'][0]['request'],self.body)
+        self.assertEqual((proof['actual_window_width'],proof['verifier_capacity']),(1,2))
         self.assertEqual(frozen['rows'][0]['expected_message'],{'content':'new-head'})
         self.assertEqual(frozen['rows'][0]['expected_observation']['finish_reason'],'stop')
 

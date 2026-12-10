@@ -60,7 +60,10 @@ def normalize_head(argv,env,base_argv,base_env,transition,reference_only,candida
     if candidate:expected_env['STRATA_DFLASH2_TARGET']=new
     if reference_only:
         need(candidate,'T1 profile is reference-only')
-        expected_argv[expected_argv.index('--spec')+1]='1'
+        for key in ('--suffix-draft','--lookup-chain'):
+            if key in expected_argv:
+                need(expected_argv.count(key)==1 and expected_argv[expected_argv.index(key)+1]=='0','T1 reference has lookup proposals')
+        expected_argv[expected_argv.index('--spec')+1]='2'
         expected_env={k:v for k,v in expected_env.items() if not k.startswith('STRATA_DFLASH2')}
     need(argv==expected_argv and env==expected_env,'Resolved head/reference argv/environment differs')
     return base_env
@@ -187,7 +190,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
         if architecture_profile in KERNEL_DELTAS:
             need(base_argv==argv,'Kernel transition changed resolved argv')
-    expected_spec=1 if t1 else 8 if speculative else 4
+    expected_spec=2 if t1 else 8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
               '--kv':'int8','--spec':str(expected_spec),'--adapt-every':'0','--prefill-pipe':'512'}
     for key, value in checks.items():
@@ -225,6 +228,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             **({'base_argv_sha256':sha(encoded(base_argv)),'architecture_profile':architecture_profile} if speculative else {}),
             **({'head_target':head_transition['candidate_target' if head_candidate else 'reference_target'],
                 'head_reference_only':t1} if head else {}),
+            **({'actual_window_width':1,'verifier_capacity':2} if t1 else {}),
             'loaded':True,'idle':True,'auth':True,
             'runtime_policy':{key:metrics['engine'].get(key) for key in INFO_FIELDS}}
 

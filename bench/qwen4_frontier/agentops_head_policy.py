@@ -141,6 +141,8 @@ def config_transition(base, candidate, policy, value, reference_only=False):
                           ('--max-context', '350000'), ('--kv', 'int8'), ('--adapt-every', '0')):
         need(S.option(args, key) == expected, 'Head baseline runtime policy differs')
     need(not {'--mtp', '--mtp-window', '--native-head-gguf'} & set(args), 'Head update excludes auxiliary target/MTP overrides')
+    for key in ('--suffix-draft', '--lookup-chain'):
+        if key in args: need(S.option(args, key) == '0', 'Plain T1 reference excludes lookup proposals')
     need(S.option(args, '--native') == S.option(args, '--native-dense-gguf') == value['reference_target'],
          'Exactly one target and its unchanged dense source required')
     required = {'STRATA_DFLASH2': artifact['path'], 'STRATA_DFLASH2_TARGET': value['reference_target'],
@@ -154,7 +156,9 @@ def config_transition(base, candidate, policy, value, reference_only=False):
         expected['args'][args.index(key) + 1] = value['candidate_target']
     expected['env'].update(delta)
     if reference_only:
-        expected['args'][args.index('--spec') + 1] = '1'
+        # Native serve requires verifier capacity>=2. Without a drafter and
+        # lookup proposals its ordinary decode loop actually executes T1.
+        expected['args'][args.index('--spec') + 1] = '2'
         expected['env'] = {k: v for k, v in expected['env'].items() if not k.startswith('STRATA_DFLASH2')}
     need(candidate == expected, 'Candidate differs beyond the head-only or explicit no-drafter reference transition')
     return {} if reference_only else delta
@@ -162,7 +166,7 @@ def config_transition(base, candidate, policy, value, reference_only=False):
 
 def runtime_transition(before, after, reference_only=False):
     need(before['runtime_policy'].get('spec') == 8 and
-         after['runtime_policy'] == dict(before['runtime_policy'], spec=1 if reference_only else 8),
+         after['runtime_policy'] == dict(before['runtime_policy'], spec=2 if reference_only else 8),
          'Observed head runtime policy differs')
     need(before['elf_sha256'] == after['elf_sha256'] and before['renderer'] == after['renderer'] and
          after['base_argv_sha256'] == before['argv_sha256'] and
@@ -173,7 +177,7 @@ def runtime_transition(before, after, reference_only=False):
 
 def freeze_t1(package, measured, response_root, canonical_message, aggregate):
     need(measured['kind'] == 'agentops-replay' and measured['status'] in ('PASS', 'MISMATCH') and
-         measured['runtime_policy']['spec'] == 1 and measured.get('input_witness_sha256') and
+         measured['runtime_policy']['spec'] == 2 and measured.get('input_witness_sha256') and
          measured['package_sha256'] == S.digest(package) and len(measured['rows']) == len(package['rows']) > 0,
          'Complete independent same-head T1 replay required')
     need(measured['totals'] == aggregate(measured['rows']), 'T1 measurement totals differ')
@@ -200,7 +204,9 @@ def freeze_t1(package, measured, response_root, canonical_message, aggregate):
     return result, {'kind': REFERENCE_KIND, 'source_package_sha256': S.digest(package),
                     'canonical_package_sha256': S.digest(result), 'raw_t1_status': measured['status'],
                     'raw_t1_receipt_unchanged': True, 'raw_response_sha256': raw_pins,
-                    'identity': measured['identity'], 'output_head_sha256': GRAFT['new_head_sha256']}
+                    'identity': measured['identity'], 'output_head_sha256': GRAFT['new_head_sha256'],
+                    'actual_window_width': 1, 'verifier_capacity': 2,
+                    'window_scope': 'ordinary decode, no drafter or lookup proposals; prompt merging is separate'}
 
 
 def replay_compare(reference, candidate, package, response_root, canonical_message, aggregate):
@@ -208,7 +214,7 @@ def replay_compare(reference, candidate, package, response_root, canonical_messa
     for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits'):
         need(reference[key] == candidate[key], 'Same-head replay experiment field differs: ' + key)
     need(reference['status'] in ('PASS', 'MISMATCH') and candidate['status'] in ('PASS', 'MISMATCH') and
-         reference['runtime_policy'].get('spec') == 1 and
+         reference['runtime_policy'].get('spec') == 2 and
          candidate['runtime_policy'] == dict(reference['runtime_policy'], spec=8) and
          reference['identity']['source_commit'] == candidate['identity']['source_commit'] and
          reference['identity']['elf_sha256'] == candidate['identity']['elf_sha256'],
