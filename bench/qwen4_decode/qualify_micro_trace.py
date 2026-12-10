@@ -1,11 +1,53 @@
 #!/usr/bin/env python3
 """Original / diagnostic OFF / diagnostic ON, exact target and bounded observer cost."""
-import argparse,json,os,time,uuid
+import argparse,json,os,re,time,uuid
 from pathlib import Path
 import campaign_resources
 import micro_trace
 import qualify_spec as s
 q,p,c=s.q,s.p,s.c
+
+def receive_observed(take, send, ids, cap, case, state_mode, stop=None, started=None):
+    """One actual native request, with both observers on the same ordered lines.
+
+    FullGdnNative does not attach profile diagnostics. Keep q.receive's actual
+    DONE+stderr boundary and the existing full-GDN observer, adding the existing
+    clean diagnostic collector here instead of assuming a different row schema.
+    """
+    q.need(state_mode, 'Micro trace requires full canonical state')
+    state=s.full_gdn_state.Observer()
+    diagnostics=p.Diagnostics()
+    def observed_take():
+        item=take()
+        state.feed(item[1])
+        diagnostics.observe(item[1])
+        return item
+    row=state.finish(q.receive(observed_take,send,ids,cap,case,state_mode,stop,started))
+    row['diagnostics']=diagnostics.finish(row,'clean',4)
+    return row
+
+class ObservedNative(q.Native):
+    def request(self,ids,cap,ckpt,pipe,case,state_mode,timeout=240,stop=None):
+        started=q.time.monotonic_ns()
+        self.send(q.native_request_line(ids,cap,ckpt,pipe))
+        until=q.time.monotonic()+timeout
+        return receive_observed(lambda:self.take(until),self.send,ids,cap,case,
+                                state_mode,stop,started)
+
+def executed_widths(row):
+    prefix='strata dflash2: widths '
+    lines=[line for line in row['diagnostics']['raw'] if line.startswith(prefix)]
+    q.need(len(lines)==1,'Executed width counter frame')
+    match=re.fullmatch(r'strata dflash2: widths cost_mode=(affine|width) '
+        r'noninitial_counts (\d+(?: \d+){7}) noninitial_mean_ms '
+        r'([0-9.]+(?: [0-9.]+){7}) cost_samples (\d+(?: \d+){7})',lines[0])
+    q.need(match is not None,'Malformed executed-width counter frame')
+    counts=list(map(int,match[2].split()))
+    means=list(map(p.finite,match[3].split()))
+    q.need(all(count or mean==0 for count,mean in zip(counts,means)),
+           'Width with no execution reported nonzero mean')
+    q.need(counts[7]>=3,'Both requests must execute at least three T8 windows')
+    return counts
 
 def load(path,digest,label):
     return json.loads(Path(p.pinned(path,digest,label)).read_text())
@@ -114,7 +156,7 @@ def run(a):
             q.dump(armout/'resolved.private.json',{'binary':binary,'elf_sha256':elf,'args':args,'env':env,'cmd':cmd})
             native,complete,rows,checks=None,False,{},{}
             try:
-                native=s.FullGdnNative(cmd,name,owner,armout/'native.private.log',300)
+                native=ObservedNative(cmd,name,owner,armout/'native.private.log',300)
                 native.ready(180);q.need(native.info.get('spec')=='8','Capacity8')
                 for case,ckpt in (('actual/cold',1),('hot/repeat',0)):
                     row=native.request(selected['ids'],plan['cap'],ckpt,None,case,True,180)
@@ -129,10 +171,7 @@ def run(a):
                     else:
                         q.need(0<row['reused']<row['n'] and row['read_n']==row['n']-row['reused'],
                                'Hot repeat must report actual cache reuse and read work')
-                    width_lines=[line for line in row['diagnostics']['raw'] if line.startswith('strata dflash2: widths ')]
-                    q.need(len(width_lines)==1,'Executed width counter frame')
-                    counts=list(map(int,width_lines[0].split(' noninitial_counts ')[1].split(' noninitial_mean_ms ')[0].split()))
-                    q.need(len(counts)==8 and counts[7]>=3,'Both requests must execute at least three T8 windows')
+                    executed_widths(row)
                     if arm=='original':reference[case]=row
                     else:
                         checks[case]=s.compare_target(reference[case],row)
