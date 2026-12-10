@@ -102,6 +102,15 @@ class TraceReader(unittest.TestCase):
                     'Q4TRACE meta gpu=0 version=1 version=1'):
             with self.assertRaises(ValueError):m.parse('\n'.join(lines+[bad]))
 
+    def test_single_probe_requires_explicit_scope(self):
+        lines = []
+        for kind,values in fixture()[0].items():
+            for row in values:
+                lines.append('Q4TRACE '+kind+' gpu=0 '+' '.join(f'{k}={v}' for k,v in row.items()))
+        raw = '\n'.join(lines)
+        with self.assertRaises(ValueError):m.parse(raw)
+        self.assertEqual(set(m.parse(raw,[0])),{0})
+
 
 if __name__ == '__main__':
     unittest.main()

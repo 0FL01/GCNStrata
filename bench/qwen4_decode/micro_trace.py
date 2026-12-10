@@ -112,7 +112,7 @@ def overlap(unions):
     return totals
 
 
-def parse(text):
+def parse(text, expected_gpus=range(4)):
     data = defaultdict(lambda: {'meta': [], 'cal': [], 'sample': []})
     for line in text.splitlines():
         if not line.startswith('Q4TRACE '):
@@ -127,7 +127,7 @@ def parse(text):
         gpu = values.pop('gpu')
         require(gpu in range(4), 'unexpected GPU')
         data[gpu][kind].append(values)
-    require(set(data) == set(range(4)), 'all four GPU observers required')
+    require(set(data) == set(expected_gpus), 'required GPU observers missing/unexpected')
     return data
 
 
@@ -202,9 +202,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--log',type=Path,required=True)
     ap.add_argument('--out',type=Path,required=True)
+    ap.add_argument('--calibration-only',action='store_true',help='synthetic probe on one masked logical GPU0; no model/overlap claim')
     args = ap.parse_args()
     raw = args.log.read_bytes()
-    result = analyze(parse(raw.decode()))
+    if args.calibration_only:
+        data = parse(raw.decode(),[0])[0]
+        require(len(data['meta']) == 1, 'unique probe metadata')
+        meta = data['meta'][0]
+        require(meta['windows'] == 4 and meta['count'] == len(data['sample']) == 30 and
+                meta['dropped'] == 0, 'synthetic probe log coverage')
+        clock = Clock(data['cal'],meta['nominal_khz'],meta['resolution_ns'])
+        for s in data['sample']:
+            require(s['window'] == 3 and s['pos'] == 2048, 'probe focus identity')
+            clock.bounds(s['begin']); clock.bounds(s['end'])
+        result = {'schema':'qwen4.micro-calibration-component.v1','status':'PASS_CALIBRATION_GRAPH_LOG',
+                  'clock':clock.report,'records':30,'dropped':0,'model_or_overlap_claim':False}
+    else:
+        result = analyze(parse(raw.decode()))
     result['input_sha256'] = hashlib.sha256(raw).hexdigest()
     args.out.write_text(json.dumps(result,indent=2,sort_keys=True)+'\n')
     print(json.dumps({k:v for k,v in result.items() if k != 'cards'},sort_keys=True))
