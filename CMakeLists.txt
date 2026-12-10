@@ -396,6 +396,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/kv_stream.cu
                           src/kernels/cuda/kv_q4.cu
                           src/kernels/cuda/fused_gr.cu
+                          src/kernels/cuda/qwen4_hc_dot2.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
                           src/kernels/cuda/qsa_pattn.cu
@@ -1870,6 +1871,18 @@ if(STRATA_NATIVE_EXPERTS)
     add_executable(qwen4_decode_hc_narrow_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_narrow_probe.cpp)
     target_include_directories(qwen4_decode_hc_narrow_probe PRIVATE ${_strata_gpu_include_directories})
     target_link_libraries(qwen4_decode_hc_narrow_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    add_executable(qwen4_decode_hc_dot2_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_probe.cpp)
+    target_include_directories(qwen4_decode_hc_dot2_probe PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(qwen4_decode_hc_dot2_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    add_executable(qwen4_decode_hc_dot2_pack_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_pack_probe.cpp)
+    target_include_directories(qwen4_decode_hc_dot2_pack_probe PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(qwen4_decode_hc_dot2_pack_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    add_executable(qwen4_decode_hc_dot2_up_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_up_probe.cpp)
+    target_include_directories(qwen4_decode_hc_dot2_up_probe PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(qwen4_decode_hc_dot2_up_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    add_executable(qwen4_decode_hc_dot2_bulk_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_bulk_probe.cpp)
+    target_include_directories(qwen4_decode_hc_dot2_bulk_probe PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(qwen4_decode_hc_dot2_bulk_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
     # MODEL-UPDATE: the dense Q8_0 GEMVs at the engine's shapes against the memory bandwidth (a benchmark, no test)
     add_executable(q8_gemv_bench src/kernels/q8_gemv_bench.cpp)
     target_include_directories(q8_gemv_bench PRIVATE ${_strata_gpu_include_directories})
