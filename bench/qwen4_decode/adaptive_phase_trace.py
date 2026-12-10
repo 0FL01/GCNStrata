@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Strict reader for current adaptive T2/T3 phase envelopes, never occupancy.
+
+Every timed window has all 40 layers and all four owners. Native width counters
+and real request intervals bind the samples to actual adaptive execution. Clock
+offset uncertainty is retained; overlapping parent/subphase spans are not added.
+"""
+import argparse
+from collections import defaultdict
+from fractions import Fraction
+import hashlib
+import json
+from pathlib import Path
+import statistics
+
+from phase_clock import Clock, require
+
+FIELDS = {
+    'meta': {'version','nominal_khz','resolution_ns','capacity','limit','windows','count','dropped'},
+    'width': {'T','seen','sampled'},
+    'cal': {'side','ordinal','before','tick','after'},
+    'sample': {'tick','window','pos','T','phase','layer'},
+    'route': {'window','pos','T','layer','c0','c1','c2','c3','d0','d1','d2','d3'},
+    'complete': {'count','dropped'},
+}
+SPANS = {
+    'hc_attn': (11,12), 'hc_ffn': (19,20), 'mixer_including_state': (13,18),
+    'router_and_resident_plan': (20,21), 'shared_expert': (22,23),
+    'routed_input_quantize': (23,24), 'routed_gu': (24,25),
+    'routed_hidden_quantize': (25,26), 'routed_down': (26,27),
+    'shared_join': (27,28), 'combine': (28,29), 'layer_total': (10,30),
+}
+PARTITION = tuple(k for k in SPANS if k != 'layer_total')
+
+
+def parse(text):
+    data = defaultdict(lambda: {k: [] for k in FIELDS})
+    for line in text.splitlines():
+        if not line.startswith('Q4PHASE '):
+            continue
+        _, kind, *items = line.split()
+        require(kind in FIELDS, 'phase observer error or unknown record')
+        values = {}
+        for item in items:
+            require(item.count('=') == 1, 'malformed phase field')
+            key, value = item.split('=')
+            require(key not in values, 'duplicate phase field')
+            values[key] = int(value)
+        require('gpu' in values, 'missing phase owner')
+        gpu = values.pop('gpu')
+        require(gpu in range(4) and set(values) == FIELDS[kind], 'phase owner/field schema')
+        data[gpu][kind].append(values)
+    require(set(data) == set(range(4)), 'all four phase owners required')
+    return data
+
+
+def expected_sequence(gpu):
+    seq = [(-1,p) for p in (0,1,2)]
+    for layer in range(gpu*10, gpu*10+10):
+        inner = (16,17) if layer % 4 == 3 else (14,15)
+        seq.extend((layer,p) for p in (10,11,12,13,*inner,18,19,20,21,22,23,24,25,26,27,28,29,30))
+    if gpu == 3:
+        seq.extend((40,p) for p in (40,41,42,43,44))
+        seq.append((-1,5))
+    else:
+        seq.extend((-1,p) for p in (3,4,5))
+    return seq
+
+
+def mean_bounds(rows):
+    require(bool(rows), 'empty interval population')
+    return [statistics.fmean(x[i] for x in rows) for i in (0,1)]
+
+
+def add_bounds(rows):
+    rows = list(rows)
+    return [sum(x[i] for x in rows) for i in (0,1)]
+
+
+def analyze(data, requests, minimum_per_width=16):
+    require(len(requests) == 2, 'two actual adaptive requests required')
+    require([x['corpus_index'] for x in requests] == [2,18], 'frozen actual requests')
+    require(all(x['first_width'] == 1 and x['raw_before_ns'] < x['raw_after_ns'] and
+                x['input_tokens'] > 0 and x['generated'] == 512 and
+                len(x['noninitial_counts']) == 8 and
+                all(type(n) is int and n >= 0 for n in x['noninitial_counts']) for x in requests),
+            'actual request geometry/native counters')
+    require(all(sum(r['noninitial_counts']) <= r['generated']-1 <=
+                sum((i+1)*n for i,n in enumerate(r['noninitial_counts'])) for r in requests),
+            'native window census cannot cover generated work')
+    require(requests[0]['raw_after_ns'] < requests[1]['raw_before_ns'], 'request intervals overlap')
+    expected_counts = [sum(x['noninitial_counts'][t] for x in requests) for t in range(8)]
+    expected_counts[0] += 2
+    clocks, cards, windows, routes = {}, {}, {}, {}
+    for gpu in range(4):
+        d = data[gpu]
+        require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
+        m, footer = d['meta'][0], d['complete'][0]
+        require(m['version'] == 2 and m['capacity'] == 32768 and m['limit'] == 48,
+                'observer version/capacity/limit')
+        require(m['dropped'] == footer['dropped'] == 0 and
+                m['count'] == footer['count'] == len(d['sample']) <= m['capacity'],
+                'dropped or incomplete observer records')
+        require(len(d['width']) == 8 and {r['T'] for r in d['width']} == set(range(1,9)),
+                'complete unique width inventory')
+        width = {r['T']:r for r in d['width']}
+        require([width[t]['seen'] for t in range(1,9)] == expected_counts and
+                m['windows'] == sum(expected_counts), 'native counters/actual executions differ')
+        for t in range(1,9):
+            require(width[t]['sampled'] == (min(48,width[t]['seen']) if t in (2,3) else 0),
+                    'sampling census differs')
+        clock = Clock(d['cal'],m['nominal_khz'],m['resolution_ns']);clocks[gpu] = clock
+        grouped = defaultdict(list)
+        for sample in d['sample']:
+            require(1 <= sample['window'] <= m['windows'] and sample['T'] in (2,3) and
+                    sample['pos'] >= 0, 'sample window/width/position')
+            clock.bounds(sample['tick'])
+            grouped[sample['window']].append(sample)
+        require(list(grouped) == sorted(grouped), 'nonmonotonic sampled window order')
+        require({t:sum(ss[0]['T']==t for ss in grouped.values()) for t in (2,3)} ==
+                {t:width[t]['sampled'] for t in (2,3)}, 'sampled window count')
+        for window, ss in grouped.items():
+            require([(s['layer'],s['phase']) for s in ss] == expected_sequence(gpu),
+                    'complete ordered phase coverage required')
+            require(len({(s['pos'],s['T']) for s in ss}) == 1 and
+                    all(a['tick'] < b['tick'] for a,b in zip(ss,ss[1:])), 'phase identity/order')
+        windows[gpu] = grouped
+        route_map={}
+        for r in d['route']:
+            key=r['window'],r['layer']
+            require(key not in route_map and r['window'] in grouped and
+                    gpu*10<=r['layer']<gpu*10+10, 'duplicate/foreign route record')
+            first=grouped[r['window']][0]
+            counts=[r['c'+str(i)] for i in range(4)]
+            distinct=[r['d'+str(i)] for i in range(4)]
+            require((r['pos'],r['T'])==(first['pos'],first['T']) and
+                    sum(counts)==r['T']*8 and all(c>=0 and 0<=d<=min(c,64) and
+                    (c==0)==(d==0) for c,d in zip(counts,distinct)), 'invalid actual route census')
+            route_map[key]={'counts4':counts,'distinct4':distinct,
+                'counts2':[counts[0]+counts[2],counts[1]+counts[3]],
+                'distinct2':[distinct[0]+distinct[2],distinct[1]+distinct[3]]}
+        require(set(route_map)=={(w,l) for w in grouped for l in range(gpu*10,gpu*10+10)},
+                'complete forty-layer actual route census required')
+        routes[gpu]=route_map
+        cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],
+                          'stage_entry_to_wait_scope':'embedding plus broadcast' if gpu==0 else 'consumer wait',
+                          'stage_done_excludes_commit':True}
+    require(all(set(windows[g]) == set(windows[0]) for g in range(1,4)), 'cross-owner window inventory')
+    by_width = defaultdict(list)
+    per_layer = defaultdict(lambda:defaultdict(list))
+    all_windows = []
+    for window in windows[0]:
+        identity = {(windows[g][window][0]['pos'],windows[g][window][0]['T']) for g in range(4)}
+        require(len(identity)==1, 'cross-owner position/width differs')
+        pos,T = identity.pop()
+        start = clocks[0].bounds(windows[0][window][0]['tick'])
+        end = clocks[3].bounds(windows[3][window][-1]['tick'])
+        matched = [r for r in requests if r['raw_before_ns'] <= start[0] and
+                   end[1] <= r['raw_after_ns'] and
+                   r['input_tokens'] <= pos < r['input_tokens']+r['generated']]
+        require(len(matched)==1, 'sample outside one actual noninitial request')
+        totals = defaultdict(lambda:[0.,0.]); stages = []; route_load=[]
+        for gpu in range(4):
+            ss = windows[gpu][window];clock=clocks[gpu]
+            phases = {(s['layer'],s['phase']):s['tick'] for s in ss}
+            duration = lambda layer,a,b:clock.duration(phases[layer,a],phases[layer,b])
+            stage = {'gpu':gpu,'entry_to_wait_ms_bounds':duration(-1,0,1),
+                     'payload_ms_bounds':duration(-1,1,2),'stage_ms_bounds':duration(-1,0,5),
+                     'host_entry_ns_bounds':list(map(float,clock.bounds(phases[-1,0]))),
+                     'host_done_ns_bounds':list(map(float,clock.bounds(phases[-1,5])))}
+            if gpu < 3:stage['handoff_ms_bounds']=duration(-1,3,4)
+            for layer in range(gpu*10,gpu*10+10):
+                route_load.append({'layer':layer,**routes[gpu][window,layer]})
+                row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
+                a,b=(16,17) if layer%4==3 else (14,15)
+                row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
+                covered=add_bounds(row[k] for k in PARTITION)
+                # All partition spans share this card's affine rate; subtraction
+                # pairs the same endpoint, rather than subtracting independent bounds.
+                row['layer_other']=[row['layer_total'][i]-covered[i] for i in (0,1)]
+                require(min(row['layer_other']) >= -1e-8, 'overlapping layer partition')
+                for key,value in row.items():
+                    per_layer[layer,T][key].append(value)
+                    for i in (0,1):totals[key][i]+=value[i]
+            if gpu==3:
+                for name,a,b in [('head_hc',40,41),('head_input_quantize',41,42),
+                                 ('head_matrix',42,43),('head_pick',43,44)]:
+                    totals[name]=duration(40,a,b)
+            stages.append(stage)
+        route=add_bounds(totals[k] for k in ('routed_gu','routed_hidden_quantize','routed_down'))
+        body=totals['layer_total']
+        # C is only the observed serial sum minus routed E, not an EP forecast.
+        other=[body[i]-route[i] for i in (0,1)]
+        result={'window':window,'position':pos,'T':T,'corpus_index':matched[0]['corpus_index'],
+                'phase_ms_bounds':dict(totals),'routed_E_ms_bounds':route,
+                'actual_route_load':route_load,
+                'body_C_without_routed_E_ms_bounds':other,'owners':stages,
+                'first_entry_to_final_pick_ms_bounds':[float((end[0]-start[1])/1000000),float((end[1]-start[0])/1000000)]}
+        require(result['first_entry_to_final_pick_ms_bounds'][0]>0,'cross-owner clock order')
+        by_width[T].append(result);all_windows.append(result)
+    require(set(by_width)=={2,3} and all(len(by_width[t])>=minimum_per_width for t in (2,3)),
+            'insufficient actual adaptive T2/T3 coverage')
+    width_report={}
+    for t,rows in sorted(by_width.items()):
+        width_report[str(t)]={'windows':len(rows),
+            'phase_mean_ms_bounds':{k:mean_bounds([r['phase_ms_bounds'][k] for r in rows]) for k in rows[0]['phase_ms_bounds']},
+            'routed_E_mean_ms_bounds':mean_bounds([r['routed_E_ms_bounds'] for r in rows]),
+            'body_C_without_routed_E_mean_ms_bounds':mean_bounds([r['body_C_without_routed_E_ms_bounds'] for r in rows]),
+            'entry_to_final_pick_mean_ms_bounds':mean_bounds([r['first_entry_to_final_pick_ms_bounds'] for r in rows])}
+        for ranks in (2,4):
+            loads=[max(layer['counts'+str(ranks)])/(t*8/ranks)
+                   for r in rows for layer in r['actual_route_load']]
+            width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
+                'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
+                'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
+    return {'schema':'qwen4.adaptive-phase-timeline.v2','status':'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
+            'cards':cards,'widths':width_report,'windows':all_windows,
+            'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
+                      for (layer,t),values in sorted(per_layer.items())],
+            'scope':{'native_operators_unchanged':True,'adaptive_widths_unchanged':True,
+                     'operator_envelopes_include_marker_overhead':True,'subphases_not_additive_with_parent':True,
+                     'body_C_and_routed_E_are_instrumented_sums_not_OFF_cost':True,
+                     'stage_done_excludes_commit':True,'phase_envelopes_are_not_compute_overlap_proof':True,
+                     'original_OFF_ON_cost_controls_required':True,'clean_speed_claim':False}}
+
+
+if __name__ == '__main__':
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--log',type=Path,required=True);ap.add_argument('--requests',type=Path,required=True)
+    ap.add_argument('--out',type=Path,required=True);args=ap.parse_args()
+    raw=args.log.read_bytes();result=analyze(parse(raw.decode()),json.loads(args.requests.read_text()))
+    result['input_sha256']=hashlib.sha256(raw).hexdigest()
+    args.out.write_text(json.dumps(result,sort_keys=True,indent=2)+'\n')
+    print(json.dumps({'status':result['status'],'widths':result['widths']},sort_keys=True))
