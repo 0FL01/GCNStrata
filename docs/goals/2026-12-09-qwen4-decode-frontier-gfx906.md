@@ -3159,3 +3159,40 @@ fresh quality/capacity gates. The head-sharded mixer/whole-expert placement
 continues as an independent complete-layer implementation. No component gain
 or one profile's task result qualifies another profile. Selected production
 remains e12; the>=200t/s single-stream AgentOps goal is open.
+
+
+## R13: phase W4A4 qualifies for incremental installation
+
+The frozen source 96d59d2632657e5e281116c37a8bf837dcfd568c,
+ELF 53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707,
+passed all eight unchanged live AgentOps tasks under its own phase numerical
+identity. Native pooled decode is **127.6613629 t/s** (22,174 generated tokens /
+173.6939 s), versus selected e12 **117.2269959 t/s** (30,504 / 260.2131 s).
+Total successful task TTCR is **381.0991277 s**, versus **478.4987634 s**.
+Output work and trajectories changed; this is actual live-task improvement, not
+a fixed-output-work kernel speedup. The admission scenario regressed
+104.213 s versus 83.869 s, retained in the per-task evidence.
+
+All five release-candidate prerequisites passed: own short state, actual matched
+64K prefill, full own-state/forced-reject/rollback, actual 349,000+16 capacity
+with all 10,240 experts resident, and live quality plus own replay. The 26-request
+own replay preserved application responses, usage, finish and committed token
+work. Its original raw MISMATCH remains unchanged: 22 rows have different,
+internally valid adaptive draft counters under the prospectively frozen
+contract. Actual 64K prefill is **+2.9783% latency**, within the predeclared 1.05
+bound; no prefill speedup is claimed.
+
+Independent root reexecution reproduced both raw closures exactly:
+state/capacity 1d01485f6c7d9326f08f4ac0ceaf99db2ea1f0dec73ed15006b0cb025085851f
+and live HTTP 5de8fc030b683429e35a609477dfeeca745642280b517ddca8206a389d939dca.
+The public receipt is
+[w4a4-phase-r13-qualification.json](../../bench/qwen4_decode/receipts/w4a4-phase-r13-qualification.json);
+details are in
+[QWEN4_W4A4_PHASE_R13.md](../../bench/qwen4_decode/QWEN4_W4A4_PHASE_R13.md).
+
+Production selection remains e12 while the fresh R13 guard owns the GPUs.
+A distinct numerical release admission and own-target installed replay are being
+prepared; the existing MTP1207 alternate must retain its original ELF/config
+pair in a separately selectable descriptor. The combined native body profile
+and complete-layer GDN4/QSA2 plus EP4 continue in parallel. The >=200 t/s goal
+remains open.
