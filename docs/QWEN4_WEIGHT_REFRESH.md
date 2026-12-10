@@ -254,11 +254,44 @@ The independent reference completed at **66.16981 t/s** with no drafter,
 actual width one and verifier capacity two; its selected old-head recovery
 passed. `bench/qwen4_decode/receipts/20261210-head-http-reference.json` records
 the new canonical package hash and cap audit without publishing task contents.
-Corrected-head DFlash HTTP exact replay, live tasks, paired quality review and
-selected production qualification remain required.
+The subsequent corrected-head DFlash HTTP outcome is recorded below. A
+reference freeze alone does not qualify the revised head for production.
 
 Job 067 also completed the original-head MTP1207 fixed-width-4 diagnostic on
 the same engine: 28 requests, 12,993 generated tokens, **98.47180 t/s**, with
 8,655 accepted of 13,062 offered drafts. This is measured original-head MTP
 performance, not corrected-head MTP live performance or an isolated weight-only
 speedup comparison against the older MTP runtime.
+
+## Corrected-head HTTP outcome: rejected for production
+
+`bench/qwen4_decode/receipts/20261210-head-http-qualification.json` records the
+completed candidate window and successful recovery of the original selected64
+service. The corrected head was **not selected**.
+
+The independent same-head T1 comparison passed all 28 requests: actual input
+IDs, canonical messages, finish reasons, usage and target/cache work matched.
+DFlash generated the same 14,185 tokens at **98.94312 t/s**, accepting 8,939 of
+11,120 offered drafts (80.3867%). The raw harness verdict remains `MISMATCH`
+because T1 has zero draft counters; the explicit head-aware comparison checks
+and reports that difference without rewriting the raw evidence.
+
+The unchanged live AgentOps gate passed only **4 of 8 tasks**. Both repetitions
+exhausted the 12-turn budget on `cache-audit`. Both `retry-debug` repetitions
+created an unauthorized `app.py.orig` backup and were rejected by the task
+sandbox. The original-head baseline passed all eight tasks. This blocks
+promotion independently of throughput and of the focused language screen;
+failed tasks do not become an aggregate speed gain.
+
+The matched 20-case language screen improved from 19 to 20 mechanical passes,
+with every response ending normally. The single observed change in pass status
+was the Traditional Chinese control: the old response contained simplified
+`与`, and the revised response did not. The ordinary Russian and European
+baseline answers already had no unwanted Han characters, so this screen does
+not establish reduced leakage for them. All paired visible responses and
+separately returned reasoning are retained privately for independent semantic
+review. This focused result cannot override the live failures.
+
+MTP1207 remains a separate supported weight delivery. Its original-head
+state, capacity and native performance evidence (060, 062 and 067) does not
+depend on promotion of the rejected multilingual head.
