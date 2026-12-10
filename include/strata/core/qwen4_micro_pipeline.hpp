@@ -16,7 +16,9 @@ inline int qwen4_micro_pipeline_setting() {
 }
 inline bool qwen4_micro_pipeline_requested() { return qwen4_micro_pipeline_setting() != 0; }
 constexpr int qwen4_micro_pipeline_groups(int T, int setting) {
-    return T < setting ? T : setting;
+    // Keep at least two rows per group; one-row groups gave no narrow gain.
+    const int useful_groups = T >= 4 ? T / 2 : 1;
+    return useful_groups < setting ? useful_groups : setting;
 }
 constexpr int qwen4_micro_pipeline_begin(int T, int G, int group) {
     return (T * group + G - 1) / G;

@@ -40,3 +40,21 @@ A winning screen still needs actual-T1 full owner state, partial/rejected
 windows, EOS, STOP/reset, hot append/remount,350K capacity, live AgentOps,
 exact installed replay and production recovery evidence. This document
 makes no device correctness or performance claim.
+
+## Measured grouping follow-up
+
+The first coherent runtime (`8ad9331`) passed same-ELF OFF/G2/G4 exact target
+and counter screens on real AgentOps indices 2 and 18. T8 pooled TG was
+53.2346/68.1413/69.0474 t/s; T4 was 73.0469/81.1951/73.3735 t/s. T2 pooled
+differences were below 0.7%, with warm TG 1638.4/1639.0/1640.2 ms: one-row groups
+provided no useful gain. These are native screens, not live qualification.
+The first G4 implementation also passed actual-T1 full canonical GDN state
+comparison, hot append/remount, all-reject windows and STOP/reset.
+
+The next policy therefore requires at least two rows in each group. With
+setting 4, T1..3 use one whole window; T4/5 use two groups; T6/7 use three;
+T8 uses four. Setting 2 caps this at two groups. The requested-policy override
+must suppress legacy split scheduling for T2/3. Resident and profiler guards
+remain active even for a requested one-group window. This follow-up requires
+fresh coherent hardware qualification, especially odd widths and early EOS;
+the first runtime's state receipt does not qualify changed grouping.
