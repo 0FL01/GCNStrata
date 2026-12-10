@@ -1525,3 +1525,50 @@ full-engine350K capacity, production promotion or achievement of>=200t/s.
 [Original micro-pipeline receipt](../../bench/qwen4_decode/receipts/20261210-micro-pipeline-r6-original.json)
 pins every retained file, source/ELF/build closure, per-request timings and work,
 all state limitations, and the failed SDK evidence.
+
+## 2026-12-10 R6: minimum-two-row micro-pipeline odd-prefix and accepted-EOS gate PASS
+
+Job070 completed under the inherited owner lease in214.833s, exit0, no timeout
+or cleanup error, KFD EMPTY. The executable is the new coherent `e12e899`
+ELF `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`;
+this evidence is separate from the preceding `8ad9331` measurements. The gate
+depends on job063's generic full-GDN state PASS. Public qualifier commits
+`22f0a81`, `aab5908`, `de31862` bind the source/config/ELF, complete derived tools
+manifest, corpus, inherited lease and historical selected64 input/output IDs;
+the ELF/config are rehashed after each arm. Root and an independent general
+agent reviewed the protocol. Four CPU tests include280 accepted-EOS simulations.
+
+A fresh same-ELF actual T1 process supplies five live-target oracles. Six fresh
+candidate processes force T2/T3/T5/T6/T7/T8 with micro group cap4, testing actual
+row partitions 2; 3; 3+2; 2+2+2; 3+2+2; 2+2+2+2 respectively. Thus requested mode at T2/T3
+executes one whole group; ragged T5/T7 boundaries also execute. All35 requests
+(1372 generated tokens) pass exact output/finish, all four canonical owner
+GDN/PLE/QSA witnesses and all30 full recurrent+convolution GDN witnesses. That is
+1050 layer witnesses,65,863,680 hashed canonical GDN bytes per request, and30
+cross-arm exact request comparisons. These are final request-frontier witnesses,
+not a per-window memory dump.
+
+Each tested width covers every kept prefix1..T through controlled accept/reject
+proposals on the real base task. The five-request sequence also covers hot append,
+cold reset, a real52-token AgentOps EOS completion, and reset after EOS. The final
+EOS window accepts T−1 drafts but commits only T−1 input rows: the accepted EOS
+and its bonus are not committed as new input. The following reset is exact at
+every width. The concatenated replay keys force the actual accepted frontier
+progression; target predictions remain live. Per-request accepted/offered counts
+and executed-width counters match the fixtures; all four owner capture markers
+match the minimum-two-row group policy. Capture markers alone are not treated as
+execution evidence.
+
+An earlier CPU admission failure (`aab5908`, missing optional corpus field
+`input_sha256`) is retained and launched no GPU job. `de31862` compares the
+computed token-ID digest against the pinned historical digest; the new immutable
+packet passed admission and ran070. This was a reader correction, not a runtime
+or target change.
+
+The gate makes no drafter-latency, sampled-penalty, clean-speed, live-service,
+full350K-capacity or production-selection claim. T4 and broader clean/capacity
+results belong to the separate parent gates. Private45-file evidence collection
+SHA-256 `b63bbe9148313b4c23fe599c701c29113e9c129b02bfdefb2c073faf257524e4`
+and final summary SHA-256
+`5b99ffb819138a4f2d8e9112578d98622fe685e8f48fc7e0a75d219dc536fd00`
+are bound in the [odd-prefix/EOS receipt](../../bench/qwen4_decode/receipts/20261210-micro-min2-odd-eos-r6.json).
