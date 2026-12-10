@@ -78,6 +78,7 @@ __global__ void reset_state(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w) {
         w.control->pending=0;w.control->commit_valid=0;w.control->status=ok?0:4;
         if(ok) {
             ++s.frontier->generation;s.frontier->position=0;s.frontier->reserved=0;
+            s.frontier->pending_owner=0; // serial remains monotone across RESET and scratch replacement
             w.control->serial=0;w.control->ticket={};w.control->commit_keep=0;*s.block_pos=0;
         }
     }
@@ -86,23 +87,31 @@ __global__ void reset_state(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w) {
     if(threadIdx.x<128) {s.dead[threadIdx.x]=0;s.pooled[threadIdx.x]=0;}
 }
 __global__ void begin_window(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w,Qwen4EP4QsaTicket* ticket,int t) {
-    __shared__ int good,base;
+    __shared__ int good,base,restore_spare;
     if(threadIdx.x==0) {
         base=s.frontier->position;
+        const uint64_t state=reinterpret_cast<uint64_t>(s.frontier),owner=reinterpret_cast<uint64_t>(w.control);
+        const bool scratch_free=!w.control->pending||
+            (w.control->ticket.state_cookie==state&&w.control->ticket.generation!=s.frontier->generation);
         good=s.frontier->generation!=0&&base>=0&&base<=s.max_cells-t&&
-             !w.control->pending&&w.control->serial!=UINT64_MAX;
+             s.frontier->pending_owner==0&&scratch_free&&s.frontier->serial!=UINT64_MAX;
         w.control->status=good?0:1;w.control->pending=good?1:0;w.control->commit_valid=0;
         if(good) {
-            w.control->ticket={s.frontier->generation,++w.control->serial,base,t,reinterpret_cast<uint64_t>(s.frontier)};
+            w.control->serial=++s.frontier->serial;s.frontier->pending_owner=owner;
+            w.control->ticket={s.frontier->generation,w.control->serial,base,t,state};
             *ticket=w.control->ticket;
-        } else {*ticket={};w.control->ticket={};}
+        } else {
+            if(s.frontier->pending_owner==owner)s.frontier->pending_owner=0;
+            *ticket={};w.control->ticket={};
+        }
+        restore_spare=!good&&s.frontier->pending_owner==0;
         *w.working_block_pos=*s.block_pos;
     }
     __syncthreads();
     for(int i=threadIdx.x;i<384;i+=blockDim.x)w.working_tail[i]=s.tail[i];
     if(threadIdx.x<128) {
         w.working_dead[threadIdx.x]=s.dead[threadIdx.x];
-        if(!good&&base>=0&&base<=s.max_cells)s.pooled[size_t(base/4)*128+threadIdx.x]=s.dead[threadIdx.x];
+        if(restore_spare&&base>=0&&base<=s.max_cells)s.pooled[size_t(base/4)*128+threadIdx.x]=s.dead[threadIdx.x];
     }
     for(int j=threadIdx.x;j<t;j+=blockDim.x) {
         const int p=good?base+j:-1,n=good?p+1:0;
@@ -138,12 +147,15 @@ __global__ void begin_commit(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w,
     __shared__ int good,k,base;
     if(threadIdx.x==0) {
         const auto a=*ticket,b=w.control->ticket;k=*keep;base=s.frontier->position;
+        const uint64_t owner=reinterpret_cast<uint64_t>(w.control);
         good=w.control->pending&&w.control->status==0&&a.generation==b.generation&&a.serial==b.serial&&
             a.base==b.base&&a.tokens==b.tokens&&a.state_cookie==b.state_cookie&&
             a.state_cookie==reinterpret_cast<uint64_t>(s.frontier)&&a.tokens==t&&
-            a.generation==s.frontier->generation&&a.base==base&&base>=0&&base<=s.max_cells-t&&k>=0&&k<=t;
+            a.generation==s.frontier->generation&&a.serial==s.frontier->serial&&s.frontier->pending_owner==owner&&
+            a.base==base&&base>=0&&base<=s.max_cells-t&&k>=0&&k<=t;
         w.control->commit_valid=good?1:0;w.control->commit_keep=good?k:0;
         w.control->status=good?0:2;w.control->pending=0; // includes keep0 and every rejected commit
+        if(s.frontier->pending_owner==owner)s.frontier->pending_owner=0;
     }
     __syncthreads();
     for(int j=threadIdx.x;j<t;j+=blockDim.x)w.commit_positions[j]=good&&j<k?base+j:-1;
@@ -155,7 +167,8 @@ __global__ void finish_commit(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w) {
         pos=s.frontier->position;w.control->commit_valid=0;
     }
     __syncthreads();
-    if(pos>=0&&pos<=s.max_cells&&threadIdx.x<128)s.pooled[size_t(pos/4)*128+threadIdx.x]=s.dead[threadIdx.x];
+    if(s.frontier->pending_owner==0&&pos>=0&&pos<=s.max_cells&&threadIdx.x<128)
+        s.pooled[size_t(pos/4)*128+threadIdx.x]=s.dead[threadIdx.x];
 }
 void quant(const float* x,const Qwen4EP4QsaScratch& w,int t,void* stream) {
     if(t<=8)native_quantize_q8_1(x,w.xq,N,t,stream);

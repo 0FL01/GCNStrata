@@ -16,6 +16,7 @@ void check(const std::vector<Span>& spans,uintptr_t base,size_t bytes){
 }
 int main(){
     static_assert(sizeof(Qwen4EP4QsaTicket)==32&&sizeof(Qwen4EP4QsaControl)==64);
+    static_assert(sizeof(Qwen4EP4QsaFrontier)==32);
     int cases=0;size_t largest=0;
     for(int n:{4,8192,350000})for(int t:{1,2,3,8,512}){
         const size_t sb=qwen4_ep4_qsa_state_bytes(n),wb=qwen4_ep4_qsa_scratch_bytes(n,t);
@@ -25,7 +26,7 @@ int main(){
         auto p=[](const void* q){return reinterpret_cast<uintptr_t>(q);};
         check({{p(s.k),size_t(n)*256},{p(s.v),size_t(n)*256},{p(s.k_scale),size_t(n)*8},{p(s.v_scale),size_t(n)*8},
             {p(s.page_table),size_t(n)},{p(s.tail),1536},{p(s.dead),512},{p(s.pooled),size_t(n/4+1)*512},
-            {p(s.block_pos),4},{p(s.frontier),16}},p(a),sb);
+            {p(s.block_pos),4},{p(s.frontier),32}},p(a),sb);
         const size_t cap=n<2051?n:2051,blocks=n/4+2,attn=((cap+63)/64)*8*258+64;
         check({{p(w.xq),(size_t(t)*16+128)*144},{p(w.qfull),size_t(t)*4096*4},{p(w.qcur),size_t(t)*2048*4},
             {p(w.kcur),size_t(t)*256*4},{p(w.vcur),size_t(t)*256*4},{p(w.index_q),size_t(t)*512*4},
