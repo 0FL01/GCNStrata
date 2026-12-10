@@ -1665,3 +1665,34 @@ its closure retains the SDK trace failure, reader rejection and wrapper failure.
 The original target head remains selected. The >=200t/s real-AgentOps goal
 remains open. [Native min2 receipt](../../bench/qwen4_decode/receipts/20261210-micro-min2-native-r6.json)
 pins107 retained files and the exact build, jobs, measurements and limits.
+
+## Targeted head correction — retained corpus has no leakage reproduction (2026-12-10)
+
+A CPU-only audit froze the retained original-head live task corpus before
+scanning emissions: seven completed windows,387 request/response pairs and914
+pinned files. Selected64 contributes54 responses;333 belong to earlier
+original-head kernel/profile identities. Entire task families determine the
+fixed split: admission/retry-debug are discovery (205 responses), while
+cache-audit/stream-usage are held out (182). Repeated runs never move a task
+family across the split. Corrected-head outputs, incomplete windows, frozen
+replay duplicates and the already reviewed synthetic20-case screen are excluded.
+
+Both a Unicode Script=Han scan and an independent CJK-name/codepoint scan find
+zero Han emissions. All387 adjacent request/response digest bindings pass.
+The recorded output contains311 reasoning fields (463454 characters) and415
+tool-argument fields (308223 characters), but only41 distinct reasoning texts
+and39 distinct argument texts across four repeated task families. There are
+zero retained final-content fields.76 records have absent/null reasoning,
+including10 selected64 records; only provided reasoning was inspected.
+
+The inputs and outputs also contain zero Cyrillic and zero Kana. This corpus
+therefore provides neither Russian active-task reasoning coverage nor natural
+Chinese/Japanese controls or final-prose coverage. It is not387 independent
+language prompts. No unwanted token IDs exist for evidence-backed Han-row mask
+coverage, and this zero-leakage baseline cannot establish a fix. No new merge,
+GPU campaign, candidate ranking or quality-improvement claim follows. Keep the
+targeted correction hypothesis open and the original head selected; do not
+invent a reproduction to justify a broad adapter. The frozen corpus, empty hit
+files and checker provenance remain private; the
+[sanitized audit receipt](../../bench/qwen4_decode/receipts/20261210-retained-hanzi-audit.json)
+records their hashes and these limits.
