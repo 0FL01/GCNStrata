@@ -40,8 +40,8 @@ Its device probe contains an independent serial GPU oracle, a host FMA oracle,
 full output/padding/input comparisons, noncontiguous routes, empty ranks,
 inactive NaN pointers for mask6, all-null mask0, overflow/alias admission, and
 A/B/A replays of the same captured graph. Initial allocation poison is joined
-before nonblocking-stream use. **The probe has not executed on hardware.** CPU
-and build checks establish no speed, complete-layer, quality, or runtime claim.
+before nonblocking-stream use. This was the pre-hardware admission; the R13 execution is recorded below.
+CPU and build checks alone establish no speed, complete-layer, quality, or runtime claim.
 Hardware execution must use the campaign worker and an independently reviewed
 immutable packet. Shared-output-once and transport correctness still need the
 complete-layer consumer gate.

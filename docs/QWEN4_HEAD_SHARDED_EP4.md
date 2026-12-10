@@ -72,6 +72,14 @@ checks all 524288 recurrent words and all 8192 conv channels of one layer for
 complete unique ownership, including the modulo-head association. The proof
 does not qualify GPU import, commit or restore.
 
+The selected native/verifier/prefill conv history is `[channel, past]`, indexed
+as `hist[channel*3+past]`, with oldest history first. The older generic header's
+`[past, channel]` comment must not be used to implement a native state importer;
+`verify_kernels.cu`, `native_gdn_preprocess.cu` and `prefill/kernels.cu` are the
+actual consumers. The runtime layout oracle separately tags recurrent i/head/j
+and conv channel/past axes; a permutation/roundtrip proof alone would not catch
+a consistently transposed implementation.
+
 The selected generic multi-row/commit recurrence accepts runtime `h_k,h_v` and
 uses dynamic strides. That is a useful implementation foothold, not a speed
 claim: four-way local recurrence has only eight value heads, and smaller grids
