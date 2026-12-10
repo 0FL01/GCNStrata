@@ -1090,14 +1090,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int64_t TS = (s.idx_block - 1) * ID;
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
-    const bool micro = qwen4_micro_pipeline_requested() && T > 1;
-    const int G = micro ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
-                         (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
-    if (micro && (G < 2 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
+    const bool micro_requested = qwen4_micro_pipeline_requested();
+    const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
+                                   (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
+    const bool micro = micro_requested && G > 1;
+    if (micro_requested && (G < 1 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
                   prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
         err = "verify: micro-pipeline lost its ordinary all-resident window contract";
         return false;
     }
+    if (micro_requested)
+        std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d min2rows=1\n", device_, T, G);
     const bool tree_mode = tree_ && T>1;
     if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
     const bool ep4 = ep_window_ && ep_window_->active(T);
