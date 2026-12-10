@@ -18,11 +18,15 @@ plan, original shared expert, native grouped GU/SwiGLU/Down, ordered combine,
 and accepted-state commit. The complete residual is materialized after the
 layer in both arms. The one-layer commit is reported separately; its launch
 overhead is not multiplied by 30 to model the actual batched runtime commit.
+The HIP selected environment leaves one-token self-commit disabled. Its T1
+combine uses the single-token wrapper; T2/T3 use the multi-token wrapper.
+The gfx906 Q8 interleaved MMVQ dispatcher must report unsupported at startup.
 
 The bulk control follows `src/prefill/prefill.cpp`: HC norm/weights-only HPA
 down/injection, original BF16 up, original native dense GEMMs, the complete
 batched GDN recurrence, BF16 router projection/native routing, shared GEMMs,
-and the actual `try_qwen4_bucket` GU/SwiGLU/Down path. It includes mapped route
+and the actual `try_qwen4_bucket` GU/SwiGLU/Down path. The mixer residual write
+and FFN HC norm use the selected fused `gr_write_norm_rs` call. It includes mapped route
 readback and CPU grouping. Shared computation is submitted after the route
 boundary and overlaps host grouping. Original full-group count sorting,
 activation scatter, bucket tile selection, combine and residual write remain
@@ -45,6 +49,7 @@ producer/consumer chain and both EP4 exchanges. Verifier GPU time, GPU span
 through host join and accepted-state commit, and complete host wall time are
 reported separately. Bulk selected GDN commits during its ordinary prefill
 call; EP4's current bulk producer and explicit commit both remain measured.
+Both host envelopes include their elapsed-event reads after the final join.
 
 Event-instrumented diagnostic captures run only after the clean samples.
 Their HC, GDN, routing, shared, routed and exchange costs are reported per
@@ -57,3 +62,10 @@ No production dispatch, existing 070 packet, model identity or lifecycle
 control is changed. A hardware receipt must bind source, coherent device
 objects, selected environment, actual input provenance and campaign ownership
 before any performance conclusion is published.
+
+The first CPU-only build inherited `STRATA_QWEN4_MICRO_TRACE=ON` from the 070
+dependency cache. A device-code audit found dormant instrumentation in 48 Q8
+kernels; this build was not admitted to hardware. The successor must configure
+that option explicitly OFF and bind the selected control's machine code to the
+qualified phase ELF. The original 070 receipt is retained with its own build
+configuration; its absolute timings are not substituted for the paired run.

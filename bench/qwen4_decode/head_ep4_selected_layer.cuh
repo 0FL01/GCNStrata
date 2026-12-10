@@ -99,8 +99,10 @@ struct SelectedLayer {
     void hc(int half,int t){
         const auto& w=bw.hc[half];
         if(t<=8){std::string e;need(K::qwen4_ep4_hc(bw,bs,half,R.as<float>(),half?mixer:nullptr,t,gemm.get(),stream,e),e);return;}
-        if(half)P::gr_write(R.as<float>(),mixer,bs.inject[0],4,t,stream);
-        P::gr_norm_rs(R.as<float>(),w.norm,1.e-6f,bs.rs,bs.xn16,t,stream);
+        // Selected prefill fuses the mixer write with the FFN half's norm
+        // (layer0, no intervening PLE/control-vector boundary).
+        if(half)P::gr_write_norm_rs(R.as<float>(),mixer,bs.inject[0],4,w.norm,1.e-6f,bs.rs,bs.xn16,t,stream);
+        else P::gr_norm_rs(R.as<float>(),w.norm,1.e-6f,bs.rs,bs.xn16,t,stream);
         bool down_hpa=P::qwen4_hpa::admitted_slabs(metadata[half])&&P::qwen4_hc::down_weights_hpa(bs.xn16,w.down,bs.lo,t,dev,stream,metadata[half]);
         const int route=down_hpa?1:P::qwen4_hc::down(bs.xn16,w.down,w.inject,bs.lo,bs.inject[half],t,dev,stream);
         if(t==512)need(route==1,"selected T512 separate HC down dispatch");
@@ -158,7 +160,8 @@ struct SelectedLayer {
         r.cache_begin=bank.data;r.cache_bytes=bank.bytes;r.region_begin=region.data;r.region_bytes=region.bytes;r.xq=xq;r.gu=gu;r.h=hidden;r.hq=hidden_q;r.down=down;r.bounds=bounds;r.ids=identity;r.ids_rows=MaxT*8;
         if(diagnostic)bucket_receipt={};need(P::mmq::try_qwen4_bucket(r,stream,{},diagnostic?&bucket_receipt:nullptr),"selected whole-layer production bucket dispatched");
     }
-    void finish(int t){if(t<=8)K::native_moe_combine_multi(parts.as<float>(),bs.probabilities,bs.shared,bs.block_output,N,8,t,stream);
+    void finish(int t){if(t==1)K::native_moe_combine(parts.as<float>(),bs.probabilities,bs.shared,bs.block_output,N,8,stream);
+        else if(t<=8)K::native_moe_combine_multi(parts.as<float>(),bs.probabilities,bs.shared,bs.block_output,N,8,t,stream);
         else P::moe_combine(down,slot,bs.probabilities,bs.shared,bs.shared_scalar,bs.block_output,t,stream);
         P::gr_write(R.as<float>(),bs.block_output,bs.inject[1],4,t,stream);}
     void body(int t,PhaseMarks* marks=nullptr){
@@ -184,6 +187,8 @@ struct SelectedLayer {
         if(t<=8){need(captured==t&&graph,"selected graph width");ck(cudaGraphLaunch(graph->exec,stream),"selected complete graph");}else body(t,marks);
         ck(cudaEventRecord(verified,stream),"selected body end");join();
         if(t<=8&&accepted>=0)commit(t,accepted);ck(cudaEventRecord(committed,stream),"selected commit end");join();
-        const double wall=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count();float a=0,b=0;ck(cudaEventElapsedTime(&a,started,verified),"selected body time");ck(cudaEventElapsedTime(&b,started,committed),"selected body and commit time");return {double(a)*1000,double(b)*1000,wall};}
+        // Match Layer::run: elapsed-event reads are inside both host envelopes.
+        float a=0,b=0;ck(cudaEventElapsedTime(&a,started,verified),"selected body time");ck(cudaEventElapsedTime(&b,started,committed),"selected body and commit time");
+        return {double(a)*1000,double(b)*1000,std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count()};}
 };
 }
