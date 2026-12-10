@@ -5555,6 +5555,11 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if(const char* mode=std::getenv("STRATA_Q4_MOE_TP")) {
+        if(std::strcmp(mode,"0") && std::strcmp(mode,"1")) {
+            std::fprintf(stderr,"strata generate: STRATA_Q4_MOE_TP accepts only 0 or 1\n");return 2;
+        }
+    }
     if (const char* ranks = std::getenv("STRATA_Q4_EP_RANKS")) {
         const char* enable = std::getenv("STRATA_Q4_EP_WINDOW");
         if (strata::core::qwen4_ep_requested_ranks(ranks) < 0 || !enable || std::strcmp(enable, "1")) {

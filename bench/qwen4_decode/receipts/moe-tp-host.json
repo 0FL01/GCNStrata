@@ -1,0 +1,17 @@
+{
+  "status": "CPU_LAYOUT_PLANNER_PASS",
+  "checks": 174580992,
+  "gpu_execution": false,
+  "source_base": "0a7da8bdd00e5422bf5f92ca884ef1c3b0078ad6",
+  "oracle_source_sha256": "e1cc639632eb6e592d39f4c13453ecd0562d71425b89023a313f1855d07521cc",
+  "oracle_log_sha256": "f25a4a2610b84638cf107c4f83c371fd7b065438bb03c1d8881a5e77c28f7736",
+  "coverage": [
+    "quarter_weight_rows_all_supported_formats",
+    "original_and_compact_offsets",
+    "full_K_dimensions",
+    "T1_through_T8_duplicate_expert_first_seen_groups",
+    "original_top8_slots",
+    "complete_disjoint_Q8_blocks"
+  ],
+  "device_token_state_capacity_performance": "NOT_YET_RUN"
+}

@@ -5,6 +5,7 @@
 // MIT license, third_party/ggml/LICENSE).  The block structs and codebook grids come from its ggml-common.h,
 // included unchanged.
 #include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/qwen4_moe_tp.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/kernels/dp4a.hpp"
@@ -5486,5 +5487,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 }
 
 #include "qwen4_kquant_grouped.cuh"
+#include "qwen4_moe_tp.cuh"
 
 }  // namespace strata::kernels

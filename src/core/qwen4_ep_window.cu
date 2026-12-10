@@ -5,6 +5,8 @@
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/qwen4_ep_plan.hpp"
+#include "strata/kernels/qwen4_moe_tp.hpp"
+#include "strata/kernels/native_moe.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <chrono>
@@ -19,7 +21,11 @@ namespace K = strata::kernels;
 
 bool Qwen4EpWindow::requested() {
     const char* s = std::getenv("STRATA_Q4_EP_WINDOW");
-    return s && s[0] && s[0] != '0';
+    return (s && s[0] && s[0] != '0') || tensor_requested();
+}
+bool Qwen4EpWindow::tensor_requested() {
+    const char* s=std::getenv("STRATA_Q4_MOE_TP");
+    return s && s[0] && s[0]!='0';
 }
 
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
@@ -42,7 +48,7 @@ template<class T> bool alloc(T*& p, size_t count, bool uncached, std::string& er
     return check(rc, "allocation", err) && check(cudaMemset(p, 0, count * sizeof(T)), "allocation clear", err);
 }
 size_t qbytes(int T) { return size_t(T) * N / 32 * 36; }
-size_t input_bytes(int T) { return qbytes(T) + size_t(T) * Top * sizeof(int32_t); }
+size_t input_bytes(int T,bool tensor=false) { return qbytes(T) + size_t(T) * Top * sizeof(int32_t) * (tensor?2:1); }
 
 __device__ void mark_error(uint32_t* control, uint32_t code) {
     // Sticky nonzero stores; no PCIe atomics are assumed.
@@ -112,13 +118,16 @@ __global__ void compare_bank_kernel(const uint8_t* copy, const unsigned long lon
         if (a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w) { mark_error(control, 16); return; }
     }
 }
+#include "qwen4_moe_tp_kernels.cuh"
 } // namespace
 
 struct Qwen4EpWindow::Impl {
     struct Rank {
         uint32_t *control = nullptr, *ready = nullptr, *done = nullptr;
+        uint32_t *mid = nullptr, *hq = nullptr, *hq_quarter = nullptr;
         uint8_t *bank = nullptr, *input = nullptr, *scratch = nullptr;
         float *parts = nullptr, *compact = nullptr;
+        float* sum = nullptr;
         Plan *owner_plan = nullptr, *peer_plan = nullptr;
         unsigned long long *ptrs = nullptr, *original = nullptr;
         cudaStream_t stream = nullptr;
@@ -128,7 +137,7 @@ struct Qwen4EpWindow::Impl {
         size_t bank_bytes = 0;
         bool launched = false;
     };
-    bool ready = false, in_flight = false;
+    bool ready = false, in_flight = false, tensor = false;
     Qwen4EpPlacement placement{};
     int max_t = 0, flight_t = 0, flight_stage = -1, next_stage = 0;
     uint32_t epoch = 0, *host = nullptr;
@@ -151,9 +160,36 @@ struct Qwen4EpWindow::Impl {
             for (void* p : {static_cast<void*>(r.ready), static_cast<void*>(r.done), static_cast<void*>(r.bank),
                  static_cast<void*>(r.input), static_cast<void*>(r.scratch), static_cast<void*>(r.parts),
                  static_cast<void*>(r.compact), static_cast<void*>(r.owner_plan), static_cast<void*>(r.peer_plan),
-                 static_cast<void*>(r.ptrs), static_cast<void*>(r.original)}) if (p) (void)cudaFree(p);
+                 static_cast<void*>(r.ptrs), static_cast<void*>(r.original), static_cast<void*>(r.mid),
+                 static_cast<void*>(r.hq),static_cast<void*>(r.hq_quarter),static_cast<void*>(r.sum)}) if (p) (void)cudaFree(p);
         }
         if (host) { const OnDevice on(0); (void)cudaFreeHost(host); }
+    }
+    bool tensor_gu(int d,int l,int T,cudaStream_t stream,std::string& err) {
+        auto& r=rank[d];Plan* plan=d==l/10?r.owner_plan:r.peer_plan;
+        tp_plan_kernel<<<1,64,0,stream>>>(reinterpret_cast<const int32_t*>(r.input+qbytes(T)),T*Top,
+                                         r.ptrs+l*Experts,plan,r.control);
+        if(!K::native_qwen4_moe_tp_gu(layouts[l],d,d!=l/10,plan,T*Top,r.input,r.scratch,r.hq_quarter,stream))
+            return reject("tensor gate/up geometry",err);
+        TpDestinations destination{},flags{};
+        for(int peer=0;peer<4;++peer) {destination.at[peer]=rank[peer].hq;flags.at[peer]=rank[peer].mid+(l*Ranks+d)*FlagStride;}
+        tp_allgather_kernel<<<32,256,0,stream>>>(r.hq_quarter,destination,d,T*Top);
+        tp_signal_all_kernel<<<1,64,0,stream>>>(flags,r.control);
+        return check(cudaGetLastError(),"tensor GU/allgather publication",err);
+    }
+    bool tensor_down(int d,int l,int T,cudaStream_t stream,std::string& err) {
+        auto& r=rank[d];Plan* plan=d==l/10?r.owner_plan:r.peer_plan;TpDestinations flags{};
+        for(int peer=0;peer<4;++peer) flags.at[peer]=r.mid+(l*Ranks+peer)*FlagStride;
+        tp_wait_all_kernel<<<1,64,0,stream>>>(flags,d,r.control,
+            r.control+ControlPrefix+(d*2+1)*FailureWords,l/10,l);
+        if(!K::native_qwen4_moe_tp_down(layouts[l],d,d!=l/10,plan,T*Top,r.hq,r.compact,stream))
+            return reject("tensor down geometry",err);
+        const auto* weights=reinterpret_cast<const float*>(r.input+qbytes(T)+T*Top*sizeof(int32_t));
+        K::native_moe_combine_multi(r.compact,weights,nullptr,r.sum,512,Top,T,stream);
+        tp_return_kernel<<<32,256,0,stream>>>(reinterpret_cast<const uint32_t*>(r.sum),
+            reinterpret_cast<uint32_t*>(rank[l/10].parts),d,T);
+        signal_kernel<<<1,64,0,stream>>>(rank[l/10].done+(l*Ranks+d)*FlagStride,r.control);
+        return check(cudaGetLastError(),"tensor canonical compact return",err);
     }
     bool unchanged(std::string& err) const {
         for (int d = 0; d < Ranks; ++d) {
@@ -183,6 +219,7 @@ struct Qwen4EpWindow::Impl {
 Qwen4EpWindow::Qwen4EpWindow() = default;
 Qwen4EpWindow::~Qwen4EpWindow() { signal(); cancel_.store(nullptr, std::memory_order_release); }
 bool Qwen4EpWindow::enabled() const { return p_ && p_->ready; }
+bool Qwen4EpWindow::tensor_parallel() const { return enabled() && p_->tensor; }
 bool Qwen4EpWindow::active(int T) const { return enabled() && T >= 2 && T <= p_->max_t; }
 bool Qwen4EpWindow::running(int T) const { return active(T) && p_->in_flight && p_->flight_t == T; }
 float* Qwen4EpWindow::parts(int owner) const { return enabled() && owner >= 0 && owner < Ranks ? p_->rank[owner].parts : nullptr; }
@@ -190,7 +227,16 @@ bool Qwen4EpWindow::check_capacity(std::string& err) const { return !enabled() |
 
 bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) {
     if (!requested()) return true;
-    if (std::strcmp(std::getenv("STRATA_Q4_EP_WINDOW"), "1")) return reject("control accepts only 0 or 1", err);
+    const bool tensor=tensor_requested();
+    const char* ep=std::getenv("STRATA_Q4_EP_WINDOW");
+    if(tensor) {
+        if(std::strcmp(std::getenv("STRATA_Q4_MOE_TP"),"1") || (ep && std::strcmp(ep,"0")) || std::getenv("STRATA_Q4_EP_RANKS"))
+            return reject("MoE tensor mode excludes EP controls and requires exact1",err);
+        for(const char* key:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_GROUPED_V1","STRATA_EXP_MODE",
+                "STRATA_EXPDEC","STRATA_HIP_SWIGLU_FUSED","STRATA_OLD_IQ_MMVQ","STRATA_NO_SUB16_GU",
+                "STRATA_TSUM","STRATA_Q4_KQUANT_REUSE"})
+            if(std::getenv(key)) return reject("MoE tensor mode requires the original native expert dispatch",err);
+    } else if(!ep || std::strcmp(ep,"1")) return reject("control accepts only 0 or 1",err);
     const Qwen4EpPlacement placement{qwen4_ep_requested_ranks(std::getenv("STRATA_Q4_EP_RANKS"))};
     if (!placement.valid()) return reject("STRATA_Q4_EP_RANKS accepts only 2 or 4", err);
     if (enabled() && placement.ranks != p_->placement.ranks) return reject("rank placement changed after setup", err);
@@ -225,7 +271,7 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     if (!layout.native || layout.n_layers != Layers || layout.n_expert != Experts ||
         layout.fmt.size() < Layers || layout.bytes.size() < Layers)
         return reject("complete native expert layout required", err);
-    p_ = std::make_unique<Impl>(); auto& p = *p_; p.max_t = max_t; p.placement = placement;
+    p_ = std::make_unique<Impl>(); auto& p = *p_; p.max_t = max_t; p.placement = placement; p.tensor=tensor;
     std::array<unsigned long long, Layers * Experts> original{};
     for (int d = 0; d < Ranks; ++d) {
         const auto& h = *stages[d].hits;
@@ -237,6 +283,7 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
             if (f.n_embd != N || f.n_ff != FF || !K::native_expert_supported(f.gu_type, f.d_type, N, FF) ||
                 L.tail_off || L.bytes != layout.blob_bytes(l) || !L.bytes || L.bytes % sizeof(uint4))
                 return reject("unsupported native format, tail or geometry", err);
+            if(tensor && !K::qwen4_moe_tp_layout(L,d,false).valid) return reject("unsupported tensor shard format",err);
             for (int e = 0; e < Experts; ++e) {
                 const int at = l * Experts + e, slot = h.h_res[at];
                 if (slot < 0 || slot >= h.n_slots) return reject("source expert is not resident", err);
@@ -261,8 +308,10 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
         for (int l = 0; l < Layers; ++l) if (p.placement.peer(l / 10, d)) {
             r.bank_offset[l] = r.bank_bytes; r.bank_bytes += (Experts / p.placement.ranks) * p.layouts[l].bytes;
         }
-        const size_t buffers = input_bytes(max_t) + scratch + 2 * cap * N * sizeof(float) + 2 * sizeof(Plan) +
-            2 * sizeof(original) + size_t(Layers) * (1 + Ranks) * FlagStride * sizeof(uint32_t);
+        const size_t tensor_buffers=tensor?(cap*(16+4)*36+size_t(max_t)*512*sizeof(float)+
+            size_t(Layers)*Ranks*FlagStride*sizeof(uint32_t)):0;
+        const size_t buffers = input_bytes(max_t,tensor) + scratch + 2 * cap * N * sizeof(float) + 2 * sizeof(Plan) +
+            2 * sizeof(original) + size_t(Layers) * (1 + Ranks) * FlagStride * sizeof(uint32_t)+tensor_buffers;
         size_t free = 0, total = 0;
         if (!check(cudaMemGetInfo(&free, &total), "initial capacity", err)) return false;
         if (r.bank_bytes + buffers + Reserve + GraphReserve > free)
@@ -270,14 +319,30 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
         if (!check(cudaHostGetDevicePointer((void**)&r.control, p.host, 0), "control map", err) ||
             !check(cudaStreamCreateWithFlags(&r.stream, cudaStreamNonBlocking), "peer stream", err) ||
             !check(cudaEventCreateWithFlags(&r.finished, cudaEventDisableTiming), "completion event", err) ||
-            !alloc(r.bank, r.bank_bytes, false, err) || !alloc(r.input, input_bytes(max_t), true, err) ||
+            !alloc(r.bank, r.bank_bytes, false, err) || !alloc(r.input, input_bytes(max_t,tensor), true, err) ||
             !alloc(r.scratch, scratch, false, err) || !alloc(r.parts, cap * N, true, err) ||
             !alloc(r.compact, cap * N, false, err) || !alloc(r.owner_plan, 1, false, err) || !alloc(r.peer_plan, 1, false, err) ||
             !alloc(r.ready, Layers * FlagStride, true, err) || !alloc(r.done, Layers * Ranks * FlagStride, true, err) ||
             !alloc(r.ptrs, original.size(), false, err) || !alloc(r.original, original.size(), false, err)) return false;
+        if(tensor && (!alloc(r.hq,cap*16*9,true,err) || !alloc(r.hq_quarter,cap*4*9,false,err) ||
+            !alloc(r.mid,Layers*Ranks*FlagStride,true,err) || !alloc(r.sum,size_t(max_t)*512,false,err))) return false;
         std::array<unsigned long long, Layers * Experts> ptrs{};
         if (!check(cudaMemcpy(r.original, original.data(), sizeof(original), cudaMemcpyHostToDevice), "source pointers", err)) return false;
-        for (int l = 0; l < Layers; ++l) if (p.placement.contains(l / 10, d))
+        if(tensor) {
+            for(int l=0;l<Layers;++l) {
+                const auto shard=K::qwen4_moe_tp_layout(p.layouts[l],d,l/10!=d);
+                for(int e=0;e<Experts;++e) {
+                    const int at=l*Experts+e;
+                    if(l/10==d) {ptrs[at]=original[at]+shard.source[0];continue;}
+                    auto* destination=r.bank+r.bank_offset[l]+size_t(e)*shard.bytes;
+                    ptrs[at]=reinterpret_cast<unsigned long long>(destination);
+                    for(int part=0;part<3;++part)
+                        if(!check(cudaMemcpyPeerAsync(destination+shard.packed[part],d,
+                            reinterpret_cast<const void*>(original[at]+shard.source[part]),l/10,
+                            shard.extent[part],r.stream),"copy tensor weight rows",err)) return false;
+                }
+            }
+        } else for (int l = 0; l < Layers; ++l) if (p.placement.contains(l / 10, d))
           for (int e = p.placement.shard(d); e < Experts; e += p.placement.ranks) {
             const int at = l * Experts + e;
             if (l / 10 == d) ptrs[at] = original[at];
@@ -290,9 +355,11 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
             }
         }
         if (!check(cudaMemcpyAsync(r.ptrs, ptrs.data(), sizeof(ptrs), cudaMemcpyHostToDevice, r.stream), "rank pointers", err)) return false;
-        for (int l = 0; l < Layers; ++l) if (p.placement.peer(l / 10, d))
-            compare_bank_kernel<<<512,256,0,r.stream>>>(r.bank + r.bank_offset[l], r.original + l * Experts,
+        for (int l = 0; l < Layers; ++l) if (p.placement.peer(l / 10, d)) {
+            if(tensor) tp_compare_bank_kernel<<<512,256,0,r.stream>>>(r.bank+r.bank_offset[l],r.original+l*Experts,p.layouts[l],d,r.control);
+            else compare_bank_kernel<<<512,256,0,r.stream>>>(r.bank + r.bank_offset[l], r.original + l * Experts,
                 p.layouts[l].bytes, p.placement.ranks, p.placement.shard(d), r.control);
+        }
         if (!check(cudaGetLastError(), "byte proof kernels", err) || !check(cudaStreamSynchronize(r.stream), "foreign shard completion", err)) return false;
         if (*(const volatile uint32_t*)(p.host + 2)) return reject("foreign expert bytes differ", err);
         if (!check(cudaFree(r.original), "release proof pointers", err)) return false;
@@ -303,7 +370,9 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     }
     if (!p.reserve(err)) return false;
     p.ready = true;
-    if (p.placement.ranks == 2)
+    if(tensor)
+        std::fprintf(stderr,"strata Qwen4 MoE TP: all40 layers, GU128/down512 rows per rank, exact Q8 block allgather, canonical top8 sum and compact T*N return; cached owner state retained\n");
+    else if (p.placement.ranks == 2)
         std::fprintf(stderr, "strata Qwen4 EP window: EP2 adjacent pairs (0,1)/(2,3), original top-k slots, T2..%d; four stage-local peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
     else
         std::fprintf(stderr, "strata Qwen4 EP window: EP4 striped, original top-k slots, T2..%d; twelve stage-local peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
@@ -324,6 +393,10 @@ bool Qwen4EpWindow::capture(int T, std::string& err) {
             for (int l = owner * 10; l < (owner + 1) * 10; ++l) {
                 wait_kernel<<<1,64,0,r.stream>>>(r.ready + l * FlagStride, r.control,
                     r.control + ControlPrefix + (d * 2) * FailureWords, owner, l, d);
+                if(p.tensor) {
+                    if(!p.tensor_gu(d,l,T,r.stream,err) || !p.tensor_down(d,l,T,r.stream,err)) {ok=false;break;}
+                    continue;
+                }
                 plan_kernel<<<1,64,0,r.stream>>>(reinterpret_cast<const int32_t*>(r.input + qbytes(T)), T * Top,
                                                  p.placement.ranks, p.placement.shard(d), true,
                                                  r.ptrs + l * Experts, r.peer_plan, r.control);
@@ -363,7 +436,7 @@ bool Qwen4EpWindow::validate_owner_graph(int owner, int T, void* opaque, std::st
         if (!check(hipGraphMemcpyNodeGetParams(node, &args), "owner memcpy parameters", err)) return false;
         if (args.srcPtr.ptr != p_->rank[owner].input) continue;
         for (int peer = 0; peer < Ranks; ++peer) if (peer != owner && args.dstPtr.ptr == p_->rank[peer].input) {
-            if (args.extent.width != input_bytes(T) || args.extent.height != 1 || args.extent.depth != 1)
+            if (args.extent.width != input_bytes(T,p_->tensor) || args.extent.height != 1 || args.extent.depth != 1)
                 return reject("owner graph input DMA extent differs", err);
             ++copies[peer];
         }
@@ -428,11 +501,35 @@ bool Qwen4EpWindow::publish(int layer, int T, const void* q8, const int32_t* ids
     return check(cudaGetLastError(), "publish input flags", err);
 }
 
+bool Qwen4EpWindow::publish_tensor(int layer,int T,const void* q8,const int32_t* ids,
+    const float* weights,void* stream,std::string& err) {
+    if(!active(T) || !tensor_parallel() || layer<0 || layer>=Layers || !q8 || !ids || !weights || !stream)
+        return reject("tensor publication arguments",err);
+    auto& p=*p_;const int owner=layer/10;auto& r=p.rank[owner];
+    const auto s=static_cast<cudaStream_t>(stream);
+    tp_pack_kernel<<<1,256,0,s>>>(static_cast<const uint32_t*>(q8),int(qbytes(T)/4),ids,
+        reinterpret_cast<const uint32_t*>(weights),T*Top,reinterpret_cast<uint32_t*>(r.input));
+    for(int peer=0;peer<4;++peer) if(peer!=owner) {
+        if(!check(cudaMemcpyAsync(p.rank[peer].input,r.input,input_bytes(T,true),cudaMemcpyDeviceToDevice,s),
+            "captured tensor input DMA",err)) return false;
+        signal_kernel<<<1,64,0,s>>>(p.rank[peer].ready+layer*FlagStride,r.control);
+    }
+    return p.tensor_gu(owner,layer,T,s,err);
+}
+bool Qwen4EpWindow::combine_tensor(int layer,int T,const float* shared,float* output,void* stream,std::string& err) {
+    if(!active(T) || !tensor_parallel() || layer<0 || layer>=Layers || !shared || !output || !stream)
+        return reject("tensor combine arguments",err);
+    tp_add_shared_kernel<<<unsigned((T*N+255)/256),256,0,static_cast<cudaStream_t>(stream)>>>(
+        p_->rank[layer/10].parts,shared,output,T*N);
+    return check(cudaGetLastError(),"tensor cached owner output",err);
+}
+
 bool Qwen4EpWindow::owner(int layer, int T, const void* q8, const int32_t* ids, void* scratch, void* stream, std::string& err) {
     if (!active(T)) return true;
     if (layer < 0 || layer >= Layers || !q8 || !ids || !scratch || !stream) return reject("owner arguments", err);
     auto& p = *p_; const int owner = layer / 10; auto& r = p.rank[owner];
     const auto s = static_cast<cudaStream_t>(stream);
+    if(p.tensor) return p.tensor_down(owner,layer,T,s,err);
     plan_kernel<<<1,64,0,s>>>(ids, T * Top, p.placement.ranks, p.placement.shard(owner), false,
                              r.ptrs + layer * Experts, r.owner_plan, r.control);
     const auto* plan = r.owner_plan;
@@ -526,6 +623,7 @@ struct Qwen4EpWindow::Impl {};
 Qwen4EpWindow::Qwen4EpWindow() = default;
 Qwen4EpWindow::~Qwen4EpWindow() = default;
 bool Qwen4EpWindow::enabled() const { return false; }
+bool Qwen4EpWindow::tensor_parallel() const { return false; }
 bool Qwen4EpWindow::active(int) const { return false; }
 bool Qwen4EpWindow::running(int) const { return false; }
 float* Qwen4EpWindow::parts(int) const { return nullptr; }
@@ -540,6 +638,8 @@ bool Qwen4EpWindow::launch(int,std::string&) { return true; }
 bool Qwen4EpWindow::launch_stage(int,int,std::string&) { return true; }
 bool Qwen4EpWindow::finish_stage(int,std::string&) { return true; }
 bool Qwen4EpWindow::publish(int,int,const void*,const int32_t*,void*,std::string&) { return true; }
+bool Qwen4EpWindow::publish_tensor(int,int,const void*,const int32_t*,const float*,void*,std::string&) { return false; }
+bool Qwen4EpWindow::combine_tensor(int,int,const float*,float*,void*,std::string&) { return false; }
 bool Qwen4EpWindow::owner(int,int,const void*,const int32_t*,void*,void*,std::string&) { return true; }
 bool Qwen4EpWindow::join(int,void*,std::string&) { return true; }
 bool Qwen4EpWindow::finish(std::string&) { return true; }
