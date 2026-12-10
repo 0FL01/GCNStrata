@@ -1825,3 +1825,38 @@ The goal remains >=200 t/s; the next architecture must improve complete windows,
 including dominant narrow execution. [HTTP receipt](../../bench/qwen4_decode/receipts/20261210-micro-min2-http.json)
 retains exact identities, raw failure status, performance denominators and
 private evidence hashes.
+
+
+### R7 observer component clocks pass; build default now omits instrumentation
+
+Four independent native component jobs030–033 pass on physicalGPUs0–3, each
+masked to logicalGPU0. Every card validates four graph replays and8192 exact
+synthetic integer outputs, then supplies64 clock brackets (32 before/32 after),
+22 phase records and8 sampled bodies with **zero dropped records**. Queried
+wall-clock rate is25000kHz on all four cards. Minimum measured round trips are
+1921/1915/2148/1988ns; fitted rate intervals and every raw log digest are retained
+in the [component/build receipt](../../bench/qwen4_decode/receipts/20261210-micro-observer-component-build-r7.json).
+All four job lifetimes overlap for1.222837013s. This establishes concurrent R&D
+execution and the synthetic mailbox/clock/log contract, not model compute overlap.
+
+Source `0e56325` adds explicit build opt-in
+`STRATA_QWEN4_MICRO_TRACE=ON`; defaultOFF compiles empty device hooks and rejects
+runtime tracing requests. Separate coherent OFF/ON full-engine builds pass in
+62.16/62.77s. Each retains146 objects, with only native_mmvq changed and145
+objects identical to its pinned preceding build. The complete defaultOFF HIP
+fatbin (4,635,016bytes) and gfx906 code object are **byte-identical to original
+e12**, proving ordinary Q8 and the other kernels in that TU retain their device
+code. Opt-in ON preserves every frozen12f device instruction, kernel descriptor
+and AMD metadata entry; its compilation-unit identifier and associated symbol
+hash tables differ, so the complete ON code object is not labelled identical.
+These are build/code-generation checks, not new model qualification.
+
+Corrected qualifier `a2f672a` is prepared on nc-lab only. It passes the retained
+041 target-reference admission, four mutated-contract refusals and seven clock
+reader tests; independent source review found no concrete blocker. Its future
+model packet retains the frozen12f runtime/ELF and explicit cold/hot semantics.
+No042 GPU job was submitted: R7 was closed and fresh HTTP release work has
+priority. Actual model timeline/overlap and its bounded original/OFF/ON timing
+controls remain pending. Affine clock interpolation, uncertainty, conservative
+sample interiors and missing/dropped-record refusal remain mandatory; sampled
+bodies in flight do not establish continuous instruction issue or occupancy.
