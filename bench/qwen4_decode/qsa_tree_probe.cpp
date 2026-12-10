@@ -79,6 +79,7 @@ struct Frame {
     }
 };
 struct Probe {
+    bool batched_attention=false;
     const int max_cells,pages,max_blocks,cap=2051;const K::QsaShapes shape=K::qsa_real_shapes();K::RopeScaling scaling;
     cudaStream_t stream=nullptr;
     Buffer paths,steps,raw,kcur,vcur,qidx,q,tail,dead,block,gamma,prefix,table,node_steps,node_table,accepted,keep,active;
@@ -129,7 +130,9 @@ struct Probe {
         K::Qwen4QsaTreeKv dst{shared.k.as<int8_t>(),shared.v.as<int8_t>(),shared.ks.as<uint16_t>(),shared.vs.as<uint16_t>(),out_tables.as<int32_t>(),pages};
         need(K::qwen4_qsa_tree_kv(view(n),table.as<int32_t>(),nodes.view(node_table.as<int32_t>()),dst,error.as<uint32_t>(),stream),"tree KV admission");
         K::QsaAttnPoolsRows rows;rows.n=n;for(int r=0;r<n;++r)rows.p[r]=shared.view(out_tables.as<int32_t>()+size_t(r)*pages);
-        K::qsa_decode_attn_batch_rows(q.as<float>(),rows,ids.as<int32_t>(),steps.as<int32_t>(),cap,shape,scratch.as<float>(),attention.as<float>(),n,stream);
+        if (batched_attention)
+            need(K::qwen4_tree_qsa_attn_batch(q.as<float>(),rows,ids.as<int32_t>(),steps.as<int32_t>(),cap,shape,scratch.as<float>(),attention.as<float>(),n,stream),"batched tree attention admission");
+        else K::qsa_decode_attn_batch_rows(q.as<float>(),rows,ids.as<int32_t>(),steps.as<int32_t>(),cap,shape,scratch.as<float>(),attention.as<float>(),n,stream);
     }
     void verify(const Frame& f) {
         ck(cudaStreamSynchronize(stream),"candidate join");const uint32_t zero=0;error.exact(&zero,4,0,"device tree validation");
@@ -218,10 +221,11 @@ struct Probe {
 int main(int argc,char** argv) try {
     const int device=argc>1?std::stoi(argv[1]):0,max_cells=argc>2?std::stoi(argv[2]):4096;
     const int first=argc>3?std::stoi(argv[3]):1,last=argc>4?std::stoi(argv[4]):8;
-    need(argc<=5&&device>=0&&device<4&&max_cells>=2064&&max_cells<=350000&&first>=1&&last>=first&&last<=8,
-        "usage: probe [DEVICE0..3] [MAX_CELLS2064..350000] [FIRST_WIDTH1..8] [LAST_WIDTH1..8]");
+    const int batched=argc>5?std::stoi(argv[5]):0;
+    need(argc<=6&&device>=0&&device<4&&max_cells>=2064&&max_cells<=350000&&first>=1&&last>=first&&last<=8&&(batched==0||batched==1),
+        "usage: probe [DEVICE0..3] [MAX_CELLS2064..350000] [FIRST_WIDTH1..8] [LAST_WIDTH1..8] [BATCHED_ATTN0..1]");
     ck(cudaSetDevice(device),"device");cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,device),"device properties");need(std::string(prop.gcnArchName).rfind("gfx906",0)==0&&prop.warpSize==64,"requires gfx906 wave64");
-    Probe p(max_cells);size_t cases=0,nodes=0;
+    Probe p(max_cells);p.batched_attention=batched;size_t cases=0,nodes=0;
     for(int n=first;n<=last;++n)for(int base:{0,1,2,3,2045,2048,max_cells-8}) {
         Frame a(n,base,false,p.shape),b(n,base+8<max_cells?base+1:base-1,true,p.shape);
         p.upload(a);p.run(n);p.verify(a);
@@ -232,6 +236,6 @@ int main(int argc,char** argv) try {
         }
         std::printf("{\"status\":\"CASE_PASS\",\"n\":%d,\"base\":%d,\"max_cells\":%d,\"checked_bytes\":%zu}\n",n,base,max_cells,checked);std::fflush(stdout);
     }
-    std::printf("{\"status\":\"PASS_QSA_TREE_COMPONENT\",\"frames\":%zu,\"nodes\":%zu,\"checked_bytes\":%zu,\"first_width\":%d,\"last_width\":%d,\"max_cells\":%d,\"scope\":\"synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim\"}\n",cases,nodes,checked,first,last,max_cells);
+    std::printf("{\"status\":\"PASS_QSA_TREE_COMPONENT\",\"frames\":%zu,\"nodes\":%zu,\"checked_bytes\":%zu,\"first_width\":%d,\"last_width\":%d,\"max_cells\":%d,\"batched_attention\":%d,\"scope\":\"synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim\"}\n",cases,nodes,checked,first,last,max_cells,batched);
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
