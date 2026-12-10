@@ -1209,3 +1209,70 @@ head partitions through recurrence and output quantization, imports/exports
 canonical state only at explicit request boundaries inside TG, and measures
 the remaining HC/MoE/QSA owner barriers. It is not yet a full distributed
 verifier result. [Dense cached receipt](../../bench/qwen4_decode/receipts/20261210-dense-cached-q8-screen.json).
+
+
+### 2026-12-10 R6 actual — DFS saves2.288ms, QSA row serialization dominates the residual
+
+The prepared campaign above actually ran under the guarded R6 concurrent worker.
+Source `c0c49ee`, runtime ELF `a8cb069f738edbc921e5e34a4b51431624a23303f2b43d305195bb0f771e394f`
+and the original trunk40/historical selected64 oracle were held fixed. Four
+physical-GPU GDN shards PASS:96 graph A-B-A cases,552 node/path oracles and
+125829120 untouched checkpoint words. Worker starts span5.574ms, all four jobs
+overlap for about2.58s, and the total envelope is2.869s. This is actual parallel
+R&D execution; local conv+step graph timings are not model decode throughput.
+The width8 component savings are roughly66–97us/layer, predicting only2–3ms
+across30 GDN layers rather than the whole earlier8.46ms tree penalty.
+
+Fresh same-ELF fixed-T8 AgentOps indices2/18,128 output tokens each, preserve
+all historical output IDs and input/work accounting. Linear/full-node tree/DFS
+pooled decode rates are54.172/51.089/52.511t/s. DFS improves the existing tree
+by2.78%, but remains3.07% behind linear on this small pooled screen. The first
+request includes process/graph cold effects: its TG is2317.3/2604.4/2561.0ms,
+with35 noninitial windows in every arm. Warm index18 is2408.4/2406.5/2314.2ms;
+linear takes47 windows, both trees40, with native noninitial verifier means
+46.986/55.649/53.361ms. DFS therefore saves2.288ms per tree window (92.3ms
+actual warm TG), while a6.375ms penalty against linear remains. Tree selection,
+accept/reject counters and topology are unchanged by DFS. Checkpoint writes
+fall280->39 and320->61 per layer across the two requests. No production gain
+or full-corpus result is claimed.
+
+The actual-T1 versus DFS state gate PASS includes all four canonical owner
+GDN/PLE/QSA witnesses, hot append, detour/park/remount with all-owner readbacks,
+reset, sampled penalties, decode STOP, forced rejection and partial acceptance.
+PP4 disk SAVE/RESTORE remain explicitly refused. Decode STOP has nine common
+output tokens and exact committed state at equal frontier. Interrupted prefill
+has no partial-state equality claim; subsequent reset is exact. The new forced
+EOS gate uses real AgentOps index0 (52 tokens, finish=stop):17 proposal-only
+windows with35/119 acceptance, and the final accepted EOS child6 truncates the
+canonical commit to original row path[0,2,5],keep3. Output IDs and canonical
+state equal fresh T1. Target predictions always run live. These witnesses are
+the established aggregate owner hashes; they are not the later all-30 full-byte
+GDN observer.
+
+A separate matched three-arm verifier profile preserves IDs/work/counters, but
+adds GPU timestamps/readback and disables several fusions. Its latency is
+**diagnostic**, never substituted for the clean measurements above. The
+profiler includes initialT1, unlike the native noninitial width means. Summed
+across four GPUs, index2 with36 profiler windows in every arm isolates QSA
+attention at2.18/6.51/6.52ms per window and KV/index append at0.26/1.26/1.26ms.
+Warm index18 reports2.24/6.79/6.81ms attention and0.26/1.24/1.26ms append.
+GDN recurrence falls3.63->1.52ms from full-node tree to DFS; PLE/HC0 norm adds
+only about0.02ms against linear. QSA per-row execution is consequently the
+largest measured residual: about4.3–4.6ms/window attention plus1ms append.
+Source inspection confirms the generic row API serializes each row into its own
+chunk+merge pair, while native linear attention batches the rows.
+
+Next prototype: a narrowly admitted G8 INT8 tree attention entry point reusing
+the exact native chunk body and decode merge selection, but launching all tree
+rows together. Keep it default off, retain the generic API, and require four
+independent GPU component shards followed by new same-ELF native/state tests.
+This changes the measured dataflow rather than the proposal topology. The
+negative pooled DFS screen does not justify automatic capacity spending:
+immutable job032 was held outside the queue and **has not run**. Full-engine
+349K+16 capacity, adaptive full corpus, live AgentOps and production promotion
+remain open; the >=200t/s goal is unchanged.
+
+[Actual DFS/component/state/profile receipt](../../bench/qwen4_decode/receipts/20261210-tree-dfs-r6-actual.json)
+pins all job/results and clean-versus-instrumented scopes. It supersedes the
+preparation section's hardware-pending status, without turning its unexecuted
+capacity plan into evidence.
