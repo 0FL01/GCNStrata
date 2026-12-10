@@ -33,6 +33,19 @@ the retained component/control entry points stay available and unchanged.
 Kernel bodies and descriptors must be compared to the measured code object in
 the coherent build evidence, not assumed equal from source similarity.
 
+## Resident arithmetic witness
+
+Every converted HC matrix is copied back from its actual resident arena after
+upload and compared byte-for-byte with the expected FP16 image. The loader
+reuses its dead source staging buffer; no extra persistent host or GPU buffer
+is allocated. Contiguous coverage and the complete matrix extent are required.
+Each matrix emits its current device, canonical tensor name, distinct kind 6,
+byte extent, rounded-word count and FNV of the verified payload. One completion
+record per loaded owner summarizes those bytes. A qualifier must validate all
+240 matrices across 80 halves on the four expected ten-layer owners, not accept
+an environment variable or one count alone. This startup check is outside model
+prefill/decode timing. Original pack files remain unchanged.
+
 ## Required hardware discriminator
 
 A short same-new-target actual-T1 versus speculative comparison must first

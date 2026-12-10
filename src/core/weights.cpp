@@ -175,6 +175,10 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
     if(hc_dot2.requested) {err="HC DOT2 requires the gfx906 HIP build";return false;}
 #endif
     if(hc_dot2.requested&&!kQ4Lite) {err="HC DOT2 requires Qwen4 Lite geometry";return false;}
+    int dot2_device=-1;
+    if(hc_dot2.requested&&cudaGetDevice(&dot2_device)!=cudaSuccess) {
+        err="HC DOT2: cannot identify the current arena owner";return false;
+    }
     const std::string path = pack_dir + "/index.txt";
     std::FILE* idx = std::fopen(path.c_str(), "rb");
     if (!idx) { err = "cannot open " + path + " (run tools/pack_index.py)"; return false; }
@@ -275,7 +279,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
 
     const double t_read0 = now_ms();
     double upload_ms = 0;
-    uint64_t dot2_matrices=0,dot2_words=0,dot2_changed=0;
+    uint64_t dot2_matrices=0,dot2_words=0,dot2_changed=0,dot2_verified=0;
     for (size_t row_i = 0; row_i < rows.size(); ++row_i) {
         const IndexRow& r = rows[row_i];
         if (skipped[row_i]) {
@@ -305,6 +309,8 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
             continue;
         }
         const int dot2_role=hc_dot2.requested?qwen4_hc_dot2::matrix(r.name):0;
+        uint64_t dot2_matrix_verified=0,dot2_matrix_changed=0;
+        uint64_t dot2_matrix_fnv=14695981039346656037ull;
         if(dot2_role && (r.kind!=WeightKind::Bf16InF32 || r.code_bits ||
            !qwen4_hc_dot2::shape(dot2_role,r.ne0,r.ne1) ||
            r.dst_bytes!=uint64_t(r.ne0)*r.ne1*2)) {
@@ -481,7 +487,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
                             err="HC DOT2 nonfinite or FP16-overflow weight: "+r.name;
                             if(cur)std::fclose(cur);cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;
                         }
-                        converted[j]=h;dot2_changed+=changed;++dot2_words;
+                        converted[j]=h;dot2_changed+=changed;dot2_matrix_changed+=changed;++dot2_words;
                     }
                     host_src=stage_out;
                 }
@@ -492,11 +498,37 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
                     cudaFreeHost(stage_in); cudaFreeHost(stage_out);
                     return false;
                 }
+                if(dot2_role) {
+                    // Full readback of the actual typed resident payload. The
+                    // old source staging bytes are dead after conversion;
+                    // stage_out still holds the exact expected FP16 image.
+                    if(out_at!=dot2_matrix_verified ||
+                       cudaMemcpy(stage_in,dst_base+r.dst_off+out_at,out_bytes,cudaMemcpyDeviceToHost)!=cudaSuccess ||
+                       std::memcmp(stage_in,host_src,size_t(out_bytes))!=0) {
+                        err="HC DOT2 resident payload readback failed: "+r.name;
+                        if(cur)std::fclose(cur);cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;
+                    }
+                    const auto* verified=static_cast<const uint8_t*>(stage_in);
+                    for(uint64_t j=0;j<out_bytes;++j) {
+                        dot2_matrix_fnv^=verified[j];dot2_matrix_fnv*=1099511628211ull;
+                    }
+                    dot2_matrix_verified+=out_bytes;dot2_verified+=out_bytes;
+                }
                 upload_ms += now_ms() - u0;
                 done += n;
             }
         }
 
+        if(dot2_role) {
+            if(dot2_matrix_verified!=r.dst_bytes) {
+                err="HC DOT2 resident payload coverage failed: "+r.name;
+                if(cur)std::fclose(cur);cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;
+            }
+            std::fprintf(stderr,"QWEN4_HC_DOT2_MATRIX dev=%d name=%s kind=%d elements=%llu bytes=%llu verified_bytes=%llu payload_fnv=%016llx rounded_words=%llu\n",
+                dot2_device,r.name.c_str(),int(WeightKind::Qwen4HcF16),(unsigned long long)(r.ne0*r.ne1),
+                (unsigned long long)r.dst_bytes,(unsigned long long)dot2_matrix_verified,
+                (unsigned long long)dot2_matrix_fnv,(unsigned long long)dot2_matrix_changed);
+        }
         WeightRef wr;
         wr.data = dst_base + r.dst_off;
         wr.bytes = r.dst_bytes;
@@ -536,6 +568,9 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
     if (cudaDeviceSynchronize() != cudaSuccess) { err = "cudaDeviceSynchronize after the load failed"; return false; }
     if(hc_dot2.requested)std::fprintf(stderr,"QWEN4_HC_DOT2_LOAD math=%s matrices=%llu words=%llu rounded_words=%llu extra_vram_bytes=0\n",
         qwen4_hc_dot2::kMathIdentity,(unsigned long long)dot2_matrices,(unsigned long long)dot2_words,(unsigned long long)dot2_changed);
+    if(dot2_matrices)std::fprintf(stderr,"QWEN4_HC_DOT2_BANKS_COMPLETE math=%s dev=%d matrices=%llu words=%llu verified_bytes=%llu rounded_words=%llu full_byte_readback=1 extra_vram_bytes=0\n",
+        qwen4_hc_dot2::kMathIdentity,dot2_device,(unsigned long long)dot2_matrices,
+        (unsigned long long)dot2_words,(unsigned long long)dot2_verified,(unsigned long long)dot2_changed);
     return true;
 }
 
