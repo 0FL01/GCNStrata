@@ -7,7 +7,10 @@
 #include "strata/prefill/kernels.hpp"
 #include "strata/prefill/moe_mmq.hpp"
 #include "strata/prefill/moe_mmq_bucket.hpp"
+#include "../../src/prefill/mmq_resident_sort.hpp"
+#include <atomic>
 #include <numeric>
+#include <thread>
 
 namespace M = strata::prefill::mmq;
 namespace {
@@ -50,13 +53,19 @@ struct BulkRoutes {
     Common& c;
     std::vector<int32_t> counts,offsets,order,bounds,slot,src,ident;
     Buffer device_bounds,device_slot,device_src,device_ident,neutral_gate;
-    explicit BulkRoutes(Common& common):c(common),counts(256),offsets(257),slot(c.f.t*8),src(c.f.t*8),ident(c.f.t*8) {
+    explicit BulkRoutes(Common& common,bool actual=false):c(common),counts(256),offsets(257),slot(c.f.t*8),src(c.f.t*8),ident(c.f.t*8) {
         for(int e:c.f.ids)++counts[e];
         for(int e=0;e<256;++e){offsets[e+1]=offsets[e]+counts[e];if(counts[e])order.push_back(e);}
-        need(order.size()<16,"bounded fixture requires partial production MMQ group");
-        for(int e:order)bounds.push_back(offsets[e]);bounds.push_back(c.f.t*8);
+        need(actual||order.size()<16,"bounded fixture requires partial production MMQ group");
         auto cursor=offsets;
         for(int dst=0;dst<c.f.t*8;++dst){const int j=cursor[c.f.ids[dst]]++;slot[dst]=j;src[j]=dst/8;}
+        if(actual&&order.size()>=16){
+            // Same selected GROUP_SORT policy: full groups by ascending count,
+            // stable expert-ID ties; the last partial group retains its order.
+            strata::prefill::detail::mmq_resident_sort_rows(c.f.ids.data(),c.f.t*8,8,counts,offsets,
+                order,slot.data(),src.data(),strata::prefill::detail::mmq_resident_sort_span(order.size(),16,true));
+        }
+        for(int e:order)bounds.push_back(offsets[e]);bounds.push_back(c.f.t*8);
         std::iota(ident.begin(),ident.end(),0);
         device_bounds.init(c.dev,bounds.size()*4);device_bounds.put(bounds);
         device_slot.init(c.dev,slot.size()*4);device_slot.put(slot);
@@ -204,11 +213,49 @@ void tile_capacity_tail(const Frame& seed,const Weights& w,const Packed& packed,
     std::printf("{\"kind\":\"tile_capacity_tail_pass\",\"cases\":14,\"T1_capacity8\":true,\"misaligned_prepared_rejected\":true,\"inactive_output_suffix_preserved\":true}\n");
 }
 
+void independent_actual_gu(const Weights& w,Common& c,Plan& p,const std::vector<uint8_t>& gu) {
+    // Every actual token/expert entry is distinct work. Parallelize only the
+    // unchanged original-code CPU scalar oracle, outside all GPU event timing.
+    const auto q=c.q.get();std::atomic<int> next{0};std::array<std::exception_ptr,8> errors{};
+    std::vector<std::thread> threads;
+    for(size_t worker=0;worker<errors.size();++worker)threads.emplace_back([&,worker]{try{
+        for(int entry;(entry=next.fetch_add(1))<p.cap;){
+            const int dst=p.host[4+p.cap+1+entry],token=p.host[4+2*p.cap+1+entry],expert=c.f.ids[dst];
+            const auto* original=w.blobs.data()+size_t(w.slots[expert])*w.layout.bytes;
+            for(int row=0;row<1024;++row){
+                const float expected=reference_row(original,q.data()+size_t(token)*64*36,row);
+                const float actual=load<float>(gu.data()+(size_t(entry)*1024+row)*4);
+                need(std::isfinite(expected)&&std::isfinite(actual),"nonfinite actual-prefill GU reference");
+                if(std::memcmp(&actual,&expected,4))fail("actual-prefill scalar GU mismatch entry "+std::to_string(entry)+" row "+std::to_string(row));
+            }
+        }
+    }catch(...){errors[worker]=std::current_exception();}});
+    for(auto& thread:threads)thread.join();for(auto& error:errors)if(error)std::rethrow_exception(error);
+    oracle_words+=size_t(p.cap)*1024;
+}
+
+Frame actual_prefill_frame(const char* path,int layer) {
+    std::ifstream input(path,std::ios::binary);if(!input)fail("cannot open actual prefill dump");
+    std::array<int64_t,3> shape{};read(input,shape.data(),shape.size());
+    need(shape[0]>=32&&shape[0]<=4096&&shape[1]==2048&&shape[2]==8,"actual prefill header shape");
+    Frame f;f.t=int(shape[0]);f.n=2048;f.k=8;f.layer=layer;
+    f.x.resize(size_t(f.t)*f.n);f.ids.resize(size_t(f.t)*f.k);read(input,f.x.data(),f.x.size());read(input,f.ids.data(),f.ids.size());
+    char extra;if(input.read(&extra,1))fail("actual prefill trailing bytes");
+    for(float x:f.x)need(std::isfinite(x),"nonfinite actual prefill activation");
+    for(int t=0;t<f.t;++t){std::set<int> unique;for(int slot=0;slot<8;++slot){const int e=f.ids[t*8+slot];need(e>=0&&e<256&&unique.insert(e).second,"actual prefill route IDs");}}
+    // These are explicit common scaffolds, not captured routing weights or
+    // shared outputs. Timing covers the same real combine in every bulk arm.
+    f.w.assign(size_t(f.t)*8,0.125f);f.shared.assign(size_t(f.t)*2048,0.0f);
+    f.sg.assign(f.t,100.0f);f.output.assign(size_t(f.t)*2048,0.0f);f.tokens.assign(f.t,0);
+    f.h[4]=layer;f.h[5]=f.t;f.h[6]=2048;f.h[7]=8;f.h[10]=f.t;f.h[12]=65536;
+    return f;
+}
+
 void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buffer& old_bank,const Buffer& new_bank,
-               ResidentFixture& resident,int dev,int t,int iterations) {
+               ResidentFixture& resident,int dev,int t,int iterations,bool actual=false) {
     Common c(seed,t,dev);Plan old_plan(c,w,old_bank,w.layout),plan(c,w,new_bank,packed.layout);
     std::unique_ptr<BulkRoutes> routes;
-    if(t>=32){routes=std::make_unique<BulkRoutes>(c);routes->arrange(old_plan);routes->arrange(plan);}
+    if(t>=32){routes=std::make_unique<BulkRoutes>(c,actual);routes->arrange(old_plan);routes->arrange(plan);}
     TileArm scalar4(c,plan,K::Qwen4AffineDot::Dot4,false,routes.get()),scalar8(c,plan,K::Qwen4AffineDot::Dot8,false,routes.get());
     TileArm tile4(c,plan,K::Qwen4AffineDot::Dot4,true,routes.get()),tile8(c,plan,K::Qwen4AffineDot::Dot8,true,routes.get());
     TileArm* arms[4]={&scalar4,&scalar8,&tile4,&tile8};
@@ -218,7 +265,8 @@ void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buf
     const auto gu=scalar4.canonical_gu(),hq=scalar4.hq.get(),parts=scalar4.parts.get(),output=scalar4.out.get();
     (void)error(output,output); // Finite complete output, independently of old-target equality.
     for(auto* a:arms){need(a->canonical_gu()==gu,"tile/scalar GU exact");exact(a->hq,hq,"tile/scalar native hidden");exact(a->parts,parts,"tile/scalar down exact");exact(a->out,output,"tile/scalar complete exact");}
-    independent_gu(w,c,plan,gu);check_prepare(c,scalar4);check_prepare(c,scalar8);
+    if(actual)independent_actual_gu(w,c,plan,gu);else independent_gu(w,c,plan,gu);
+    check_prepare(c,scalar4);check_prepare(c,scalar8);
     {Legacy original(c,old_plan);same_hidden_original_down(original,scalar4);}
     std::vector<uint8_t> mmq_expected;
     if(mmq){mmq_expected=mmq->out.get();const auto delta=error(output,mmq_expected);
@@ -244,7 +292,8 @@ void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buf
         const auto original_x=c.f.x;for(float& v:c.f.x)v=-0.75f*v;c.x.put(c.f.x);c.quantize();
         for(int a=0;a<4;++a)ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"changed tile input");
         if(mmq)ck(cudaGraphLaunch(graphs[0][4].exec,c.stream),"changed MMQ input");
-        ck(cudaStreamSynchronize(c.stream),"changed input join");const auto bg=scalar4.canonical_gu();need(bg!=gu,"changed input was consumed");independent_gu(w,c,plan,bg);
+        ck(cudaStreamSynchronize(c.stream),"changed input join");const auto bg=scalar4.canonical_gu();need(bg!=gu,"changed input was consumed");
+        if(actual)independent_actual_gu(w,c,plan,bg);else independent_gu(w,c,plan,bg);
         const auto by=scalar4.out.get();(void)error(by,by);
         for(auto* a:arms){need(a->canonical_gu()==bg,"changed tile GU");exact(a->out,scalar4.out.get(),"changed complete tile output");}
         if(mmq){const auto b=mmq->out.get();(void)error(b,b);need(b!=mmq_expected,"changed MMQ input was consumed");mmq->run();ck(cudaStreamSynchronize(c.stream),"changed MMQ eager join");exact(mmq->out,b,"MMQ own changed-input graph/eager");}
@@ -256,29 +305,33 @@ void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buf
         const int32_t zero=0;ck(cudaMemcpyAsync(plan.p.data,&zero,4,cudaMemcpyHostToDevice,c.stream),"empty plan count");
         for(auto* a:{&tile4,&tile8}){ck(cudaMemsetAsync(a->gu.data,0xcd,a->gu.bytes,c.stream),"empty tile poison");a->gu_hidden();}
         ck(cudaStreamSynchronize(c.stream),"empty tile join");for(auto* a:{&tile4,&tile8})exact(a->gu,std::vector<uint8_t>(a->gu.bytes,0xcd),"empty group leaves GU untouched");
-        plan.refresh();for(int a:{2,3})ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"valid plan reset");ck(cudaStreamSynchronize(c.stream),"valid plan reset join");
+        if(t<=8)plan.refresh();else plan.p.put(plan.host);
+        for(int a:{2,3})ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"valid plan reset");ck(cudaStreamSynchronize(c.stream),"valid plan reset join");
         for(auto* a:{&tile4,&tile8})exact(a->out,output,"empty/valid tile output reset");
     }
     if(mmq){mmq->diagnostic();mmq->guards();routes->integrity();}
     for(auto* a:arms)a->guards();c.integrity();plan.integrity();old_plan.integrity();
-    std::printf("{\"kind\":\"tile_case_pass\",\"T\":%d,\"actual_capture_T\":%d,\"repeated_capture_for_other_widths\":%s,\"same_math_four_arms_exact\":true,\"production_MMQ_control\":%s,\"CPU_GU_oracle_words_cumulative\":%zu,\"checked_bytes_cumulative\":%zu,\"task_quality_qualified\":false}\n",t,seed.t,t==seed.t?"false":"true",mmq?"true":"false",oracle_words,checked_bytes);std::fflush(stdout);
+    std::printf("{\"kind\":\"tile_case_pass\",\"T\":%d,\"actual_capture_T\":%d,\"repeated_capture_for_other_widths\":%s,\"actual_prefill_activation_routes\":%s,\"synthetic_common_combine_scaffold\":%s,\"same_math_four_arms_exact\":true,\"production_MMQ_control\":%s,\"CPU_GU_oracle_words_cumulative\":%zu,\"checked_bytes_cumulative\":%zu,\"task_quality_qualified\":false}\n",t,seed.t,t==seed.t?"false":"true",actual?"true":"false",actual?"true":"false",mmq?"true":"false",oracle_words,checked_bytes);std::fflush(stdout);
 }
 } // namespace
 
 int main(int argc,char** argv)try{
-    if(argc!=6)fail("usage: q4_affine_tile_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE");
+    if(argc!=6&&argc!=7)fail("usage: q4_affine_tile_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE; or DEVICE ITERATIONS actual ORIGINAL_BANK RAW_PREFILL LAYER");
+    const bool actual=argc==7;if(actual)need(std::string(argv[3])=="actual","explicit actual-prefill mode required");
     for(const char* name:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_GROUPED_V1","STRATA_EXP_MODE","STRATA_EXPDEC","STRATA_HIP_SWIGLU_FUSED","STRATA_OLD_KERNELS","STRATA_NO_SUB16_GU","STRATA_TSUM","STRATA_Q4_KQUANT_REUSE","STRATA_MMQ_QWEN4_COMPACT","STRATA_MMQ_GROUP","STRATA_QUANT_GATHER"})
         if(std::getenv(name))fail(std::string("unselected component override: ")+name);
     for(const char* name:{"STRATA_MMQ_KQ","STRATA_MMQ_QWEN4_RESIDENT","STRATA_MMQ_QWEN4_BUCKET","STRATA_MMQ_QWEN4_GROUP_SORT"}){
         const char* value=std::getenv(name);need(value&&std::string(value)=="1","exact selected MMQ flags required");
     }
     const int dev=number(argv[1],0,3),iterations=number(argv[2],1,1000);
-    Weights original(argv[4]);Frame frame(argv[5]);need(frame.layer==original.layer&&frame.h[12]==65536&&original.ids.size()<16,"actual selected partial-group Q4 fixture");
+    Weights original(argv[4],actual?256:64);Frame frame=actual?actual_prefill_frame(argv[5],number(argv[6],8,31)):Frame(argv[5]);
+    need(frame.layer==original.layer&&frame.h[12]==65536&&(actual||original.ids.size()<16),"actual selected Q4 fixture");
     Packed packed(original);ck(cudaSetDevice(dev),"tile device");cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,dev),"tile device properties");need(std::string(prop.gcnArchName).find("gfx906")==0,"tile gfx906 only");
     Buffer old_bank,new_bank;old_bank.init(dev,original.blobs.size());old_bank.put(original.blobs);new_bank.init(dev,packed.blobs.size());new_bank.put(packed.blobs);
-    ResidentFixture resident(original);tile_capacity_tail(frame,original,packed,new_bank,dev);
+    ResidentFixture resident(original);if(!actual)tile_capacity_tail(frame,original,packed,new_bank,dev);
     int cases=0;std::set<int> unique;
-    for(const auto& item:split(argv[3])){const int t=number(item,1,4096);need(t<=8||t>=32,"width outside narrow/production-bucket scope");need(unique.insert(t).second,"duplicate width");tile_case(frame,original,packed,old_bank,new_bank,resident,dev,t,iterations);++cases;}
+    const auto widths=actual?std::vector<std::string>{std::to_string(frame.t)}:split(argv[3]);
+    for(const auto& item:widths){const int t=number(item,1,4096);need(t<=8||t>=32,"width outside narrow/production-bucket scope");need(unique.insert(t).second,"duplicate width");tile_case(frame,original,packed,old_bank,new_bank,resident,dev,t,iterations,actual);++cases;}
     resident.verify(true);old_bank.equal(original.blobs.data(),original.blobs.size(),"old source weights");new_bank.equal(packed.blobs.data(),packed.blobs.size(),"packed weights");old_bank.check();new_bank.check();
     std::printf("{\"status\":\"PASS_Q4_AFFINE_TILE_COMPONENT\",\"profile\":\"qwen4-q4k-affine-w4a8-v1\",\"cases\":%d,\"independent_GU_words\":%zu,\"checked_bytes\":%zu,\"LDS_bytes_per_CTA\":10240,\"runtime_or_quality_qualified\":false,\"model_capacity_qualified\":false}\n",cases,oracle_words,checked_bytes);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
