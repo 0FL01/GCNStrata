@@ -150,4 +150,56 @@ class NumericalHTTP(unittest.TestCase):
                 N.http_own_replay(run, package, path, lambda x: x, aggregate, N.W4A4_PROFILE)
 
 
+    def own_fixture(self):
+        _, run, package, response = fixture()
+        run['status'] = 'PASS'
+        run['rows'][0].update(application_exact=True, usage_exact=True, counters_exact=True)
+        package['rows'][0].update(expected_message=copy.deepcopy(response['message']),
+                                  expected_usage=copy.deepcopy(response['usage']),
+                                  expected_observation=copy.deepcopy(dict(run['rows'][0], finish_reason=response['finish_reason'])))
+        run['package_sha256'] = N.S.digest(package)
+        return run, package, response
+
+    def own_compare(self, values, contract=None):
+        run, package, response = values
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / 'response-0001.json').write_text(json.dumps(response))
+            return N.http_own_replay(run, package, path, lambda x: x, aggregate, N.W4A4_PROFILE, contract)
+
+    def test_explicit_adaptive_contract_retains_raw_mismatch_and_measured_work(self):
+        values = self.own_fixture(); run, package, response = values
+        run['status'] = 'MISMATCH'
+        row = run['rows'][0]; row.update(draft_offered=5, draft_accepted=3, counters_exact=False)
+        row['history'].update(drafts_offered=5, drafts_accepted=3)
+        response['timings'].update(draft_n=5, draft_n_accepted=3)
+        with self.assertRaises(RuntimeError): self.own_compare(values)
+        proof = self.own_compare(values, N.ADAPTIVE_REPLAY_CONTRACT)
+        self.assertEqual(proof['status'], 'OWN_NUMERICAL_HTTP_RESULT_EXACT_ADAPTIVE_WORK_VALID')
+        self.assertEqual(proof['raw_harness_status'], 'MISMATCH')
+        self.assertEqual(proof['changed_draft_rows'], 1)
+        self.assertEqual(proof['draft_work_rows'][0]['live']['draft_offered'], 4)
+        self.assertEqual(proof['draft_work_rows'][0]['replay']['draft_offered'], 5)
+        self.assertEqual(run['status'], 'MISMATCH')
+
+    def test_adaptive_contract_cannot_change_results_committed_work_or_hide_bad_counts(self):
+        mutations = [lambda x: x[2].update(message={'role': 'assistant', 'content': 'changed'}),
+                     lambda x: x[2].update(finish_reason='stop'),
+                     lambda x: x[0]['rows'][0].update(engine_generated=7),
+                     lambda x: x[0]['rows'][0].update(fresh_tokens=6),
+                     lambda x: x[0]['rows'][0].update(draft_accepted=5),
+                     lambda x: x[2]['usage'].update(completion_tokens=7),
+                     lambda x: x[0]['rows'][0].update(counters_exact=False)]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                values = self.own_fixture(); mutate(values)
+                with self.assertRaises(RuntimeError): self.own_compare(values, N.ADAPTIVE_REPLAY_CONTRACT)
+
+    def test_adaptive_contract_must_be_named_in_full(self):
+        bad = copy.deepcopy(N.ADAPTIVE_REPLAY_CONTRACT)
+        bad['exact'].remove('engine_generated')
+        with self.assertRaisesRegex(RuntimeError, 'Unknown'):
+            self.own_compare(self.own_fixture(), bad)
+
+
 if __name__ == '__main__': unittest.main()

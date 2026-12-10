@@ -22,6 +22,13 @@ PROFILE = 'qwen4-q4k-affine-w4a8-v1'
 CONTROL = 'STRATA_Q4_AFFINE_GU'
 W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
 W4A4_CONTROL = 'STRATA_Q4_W4A4'
+ADAPTIVE_REPLAY_CONTRACT = {
+    'kind': 'numerical-own-replay-adaptive-dflash2-v1',
+    'scheduler_policy': 'qwen4-dflash2-adaptive-v1',
+    'exact': ['canonical_message', 'usage', 'finish_reason', 'fresh_tokens',
+              'reused_tokens', 'output_tokens', 'engine_generated'],
+    'draft_work': 'raw-valid-measured-without-cross-run-equality',
+}
 
 
 def resolved_implementation(env):
@@ -266,23 +273,39 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
             'scope': 'Fixed old HTTP requests, full rendered inputs and actual accounting. Live tasks separately determine semantic quality and useful completion time.'}
 
 
-def http_own_replay(run, package, response_root, canonical_message, aggregate, profile):
+def http_own_replay(run, package, response_root, canonical_message, aggregate, profile, contract=None):
     """Recompute exactness against the new target's own frozen live responses."""
-    need(run.get('status') == 'PASS', 'Own-target replay must reproduce every application response and counter')
+    need(contract is None or contract == ADAPTIVE_REPLAY_CONTRACT, 'Unknown own-target replay contract')
+    adaptive = contract is not None
+    need(run.get('status') in (('PASS', 'MISMATCH') if adaptive else ('PASS',)),
+         'Own-target replay must finish under its declared equality contract')
     # Reuse the raw accounting checks; no cross-profile comparison is inferred.
     checked = http_replay_compare(run, run, package, response_root, canonical_message, aggregate, profile)
-    counters = ('fresh_tokens', 'reused_tokens', 'output_tokens', 'engine_generated', 'draft_offered', 'draft_accepted')
+    stable = ('fresh_tokens', 'reused_tokens', 'output_tokens', 'engine_generated')
+    draft = ('draft_offered', 'draft_accepted')
+    counters = stable + draft
+    draft_rows = []
     for number, (row, frozen) in enumerate(zip(run['rows'], package['rows']), 1):
         response = json.loads((Path(response_root) / ('response-%04d.json' % number)).read_text())
         expected = frozen['expected_observation']
-        need(all(row[key] == expected[key] for key in counters) and
-             all(row[key] is True for key in ('application_exact', 'usage_exact', 'counters_exact')),
+        counter_equal = all(row[key] == expected[key] for key in counters)
+        need(all(row[key] == expected[key] for key in (stable if adaptive else counters)) and
+             all(row[key] is True for key in ('application_exact', 'usage_exact')) and
+             row['counters_exact'] is counter_equal,
              'Own-target replay work or declared verdict differs')
         need(response['usage'] == frozen['expected_usage'] and
              canonical_message(response['message']) == frozen['expected_message'] and
              response['finish_reason'] == expected['finish_reason'], 'Own-target raw HTTP response differs')
-    return {'status': 'OWN_NUMERICAL_HTTP_REPLAY_EXACT', 'profile': profile,
+        draft_rows.append({'task_id': row['task_id'], 'index': row['index'],
+                           'live': {key: expected[key] for key in draft},
+                           'replay': {key: row[key] for key in draft},
+                           'equal': all(row[key] == expected[key] for key in draft)})
+    return {'status': ('OWN_NUMERICAL_HTTP_RESULT_EXACT_ADAPTIVE_WORK_VALID' if adaptive
+                       else 'OWN_NUMERICAL_HTTP_REPLAY_EXACT'), 'profile': profile,
             'request_count': len(checked['rows']), 'package_sha256': run['package_sha256'],
             'input_witness_sha256': run['input_witness_sha256'], 'totals': run['totals'],
+            'contract': contract, 'raw_harness_status': run['status'],
+            'draft_work_rows': draft_rows, 'changed_draft_rows': sum(not row['equal'] for row in draft_rows),
             'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
-            'scope': 'Exact new-target live responses, usage, generated work and draft counters on replay; live task quality is separate.'}
+            'scope': ('Exact own-target responses/usage/finish and committed work, with actual internally consistent adaptive draft work; live task quality is separate.' if adaptive
+                      else 'Exact new-target live responses, usage, generated work and draft counters on replay; live task quality is separate.')}
