@@ -62,60 +62,61 @@ std::string one_glob(const std::string& pattern) {
     return p; // Missing/ambiguous sensor stays missing; no marketing-clock fallback.
 }
 
-__global__ __launch_bounds__(block_size)
+template<int A> __global__ __launch_bounds__(block_size)
 void dot_probe(uint32_t* out, int iterations) {
     const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
-    int a[accumulators];
+    int a[A];
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) a[j] = ((tid & 31u) * 17u + j) & 1023u;
+    for (int j = 0; j < A; ++j) a[j] = ((tid & 31u) * 17u + j) & 1023u;
     #pragma unroll 1
     for (int k = 0; k < iterations; ++k) {
         #pragma unroll
         for (int j = 0; j < accumulators; ++j)
             asm volatile("v_dot4_i32_i8 %0, %1, %2, %0"
-                         : "+v"(a[j]) : "v"(dot_a), "v"(dot_b));
+                         : "+v"(a[j % A]) : "v"(dot_a), "v"(dot_b));
     }
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = uint32_t(a[j]);
+    for (int j = 0; j < A; ++j) out[size_t(tid) * A + j] = uint32_t(a[j]);
 }
 
-// All modes use the same 16 independent accumulators as the original probe.
+// Every loop retains16 vector instructions. A16 is the original independent
+// issue experiment; A1 serializes them on one accumulator without extra loops.
 // Signed nibble squares sum to 60; unsigned squares sum to 764.
-template<bool Unsigned> __global__ __launch_bounds__(block_size)
+template<bool Unsigned, int A> __global__ __launch_bounds__(block_size)
 void dot8_probe(uint32_t* out, int iterations) {
     const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
-    uint32_t a[accumulators];
+    uint32_t a[A];
     constexpr uint32_t packed = 0x1234fedcu;
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) a[j] = ((tid & 31u) * 17u + j) & 1023u;
+    for (int j = 0; j < A; ++j) a[j] = ((tid & 31u) * 17u + j) & 1023u;
     #pragma unroll 1
     for (int k = 0; k < iterations; ++k) {
         #pragma unroll
         for (int j = 0; j < accumulators; ++j) {
             if constexpr (Unsigned)
-                asm volatile("v_dot8_u32_u4 %0, %1, %1, %0" : "+v"(a[j]) : "v"(packed));
+                asm volatile("v_dot8_u32_u4 %0, %1, %1, %0" : "+v"(a[j % A]) : "v"(packed));
             else
-                asm volatile("v_dot8_i32_i4 %0, %1, %1, %0" : "+v"(a[j]) : "v"(packed));
+                asm volatile("v_dot8_i32_i4 %0, %1, %1, %0" : "+v"(a[j % A]) : "v"(packed));
         }
     }
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = a[j];
+    for (int j = 0; j < A; ++j) out[size_t(tid) * A + j] = a[j];
 }
-__global__ __launch_bounds__(block_size)
+template<int A> __global__ __launch_bounds__(block_size)
 void fdot2_probe(uint32_t* out, int iterations) {
     const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
-    float a[accumulators];
+    float a[A];
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) a[j] = float(((tid & 31u) * 17u + j) & 1023u);
+    for (int j = 0; j < A; ++j) a[j] = float(((tid & 31u) * 17u + j) & 1023u);
     #pragma unroll 1
     for (int k = 0; k < iterations; ++k) {
         #pragma unroll
         for (int j = 0; j < accumulators; ++j)
             asm volatile("v_dot2_f32_f16 %0, %1, %2, %0"
-                         : "+v"(a[j]) : "v"(hpa_a), "v"(hpa_b));
+                         : "+v"(a[j % A]) : "v"(hpa_a), "v"(hpa_b));
     }
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = __float_as_uint(a[j]);
+    for (int j = 0; j < A; ++j) out[size_t(tid) * A + j] = __float_as_uint(a[j]);
 }
 template<int selector> __device__ __forceinline__ void hpa_step(float& a) {
     if constexpr (selector == 0)
@@ -131,20 +132,20 @@ template<int selector> __device__ __forceinline__ void hpa_step(float& a) {
         asm volatile("v_fma_mix_f32 %0, %1, %2, %0 op_sel:[1,1,0] op_sel_hi:[1,1,0]"
                      : "+v"(a) : "v"(hpa_a), "v"(hpa_b));
 }
-__global__ __launch_bounds__(block_size)
+template<int A> __global__ __launch_bounds__(block_size)
 void hpa_probe(uint32_t* out, int iterations) {
     const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
-    float a[accumulators];
+    float a[A];
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) a[j] = float(((tid & 31u) * 17u + j) & 1023u);
+    for (int j = 0; j < A; ++j) a[j] = float(((tid & 31u) * 17u + j) & 1023u);
     #pragma unroll 1
     for (int k = 0; k < iterations; ++k) {
-        #define STEP4(j) hpa_step<0>(a[j]); hpa_step<1>(a[j+1]); hpa_step<2>(a[j+2]); hpa_step<3>(a[j+3]);
+        #define STEP4(j) hpa_step<0>(a[(j)%A]); hpa_step<1>(a[(j+1)%A]); hpa_step<2>(a[(j+2)%A]); hpa_step<3>(a[(j+3)%A]);
         STEP4(0) STEP4(4) STEP4(8) STEP4(12)
         #undef STEP4
     }
     #pragma unroll
-    for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = __float_as_uint(a[j]);
+    for (int j = 0; j < A; ++j) out[size_t(tid) * A + j] = __float_as_uint(a[j]);
 }
 __global__ __launch_bounds__(block_size)
 void copy_probe(uint4* __restrict__ dst, const uint4* __restrict__ src, size_t count) {
@@ -157,6 +158,9 @@ struct Options {
     std::vector<int> devices;
     int iterations = 65536, blocks_per_cu = 8, batch = 0, reps = 20, warmups = 5;
     int mib = 256, poll_ms = 10;
+    int accumulator_count = 16;
+    bool single_wave = false;
+    int threads() const { return single_wave ? 64 : block_size; }
 };
 int bounded(const std::string& s, int low, int high) {
     size_t n = 0;
@@ -171,7 +175,8 @@ Options parse(int argc, char** argv) {
         if (k == "--help") {
             std::cout << "roofline_probe --mode sdot4|sdot8|udot8|fdot2|hpa|hbm --devices 0[,1,2,3] --source-commit SHA40\n"
                          "  [--iterations 65536] [--blocks-per-cu 8] [--batch N]\n"
-                         "  [--reps 20] [--warmups 5] [--mib 256] [--poll-ms 10]\n";
+                         "  [--reps 20] [--warmups 5] [--mib 256] [--poll-ms 10]\n"
+                         "  [--accumulators 1|16] [--single-wave 0|1]\n";
             std::exit(0);
         }
         if (++i == argc) throw std::runtime_error("missing argument for " + k);
@@ -189,6 +194,8 @@ Options parse(int argc, char** argv) {
         else if (k == "--warmups") o.warmups = bounded(v, 1, 64);
         else if (k == "--mib") o.mib = bounded(v, 64, 1024);
         else if (k == "--poll-ms") o.poll_ms = bounded(v, 5, 1000);
+        else if (k == "--accumulators") o.accumulator_count = bounded(v, 1, 16);
+        else if (k == "--single-wave") o.single_wave = bounded(v, 0, 1) != 0;
         else throw std::runtime_error("unknown argument: " + k);
     }
     if (o.mode != "sdot4" && o.mode != "sdot8" && o.mode != "udot8" && o.mode != "fdot2" && o.mode != "hpa" && o.mode != "hbm") throw std::runtime_error("mode required");
@@ -196,6 +203,14 @@ Options parse(int argc, char** argv) {
     if (std::set<int>(o.devices.begin(), o.devices.end()).size() != o.devices.size()) throw std::runtime_error("duplicate GPU");
     if (o.source.size() != 40 || o.source.find_first_not_of("0123456789abcdef") != std::string::npos)
         throw std::runtime_error("full source commit required (also pin source/tree/ELF externally)");
+    if (o.accumulator_count != 1 && o.accumulator_count != 16)
+        throw std::runtime_error("accumulators must be exactly1 or16");
+    if (o.single_wave && o.accumulator_count != 1)
+        throw std::runtime_error("single-wave is the one-accumulator dependency experiment");
+    if (o.accumulator_count == 1 && o.iterations > 65536)
+        throw std::runtime_error("dependent chains cap65536 iterations to retain exact FP32/integer output oracles");
+    if (o.mode == "hbm" && (o.single_wave || o.accumulator_count != 16))
+        throw std::runtime_error("HBM keeps the original full-grid geometry");
     if (!o.batch) o.batch = o.mode == "hbm" ? 32 : 1;
     return o;
 }
@@ -246,24 +261,36 @@ struct Group {
     int rep;
     uint64_t begin_ns, queued_ns, end_ns;
 };
+template<int A> const void* compute_kernel(const Options& o) {
+    if (o.mode == "sdot4") return reinterpret_cast<const void*>(dot_probe<A>);
+    if (o.mode == "sdot8") return reinterpret_cast<const void*>(dot8_probe<false,A>);
+    if (o.mode == "udot8") return reinterpret_cast<const void*>(dot8_probe<true,A>);
+    if (o.mode == "fdot2") return reinterpret_cast<const void*>(fdot2_probe<A>);
+    return reinterpret_cast<const void*>(hpa_probe<A>);
+}
+template<int A> void launch_compute(const Options& o, Device& d) {
+    if (o.mode == "sdot4") hipLaunchKernelGGL((dot_probe<A>), dim3(d.blocks), dim3(o.threads()), 0, d.stream,
+        static_cast<uint32_t*>(d.dst), o.iterations);
+    else if (o.mode == "sdot8") hipLaunchKernelGGL((dot8_probe<false,A>), dim3(d.blocks), dim3(o.threads()), 0, d.stream,
+        static_cast<uint32_t*>(d.dst), o.iterations);
+    else if (o.mode == "udot8") hipLaunchKernelGGL((dot8_probe<true,A>), dim3(d.blocks), dim3(o.threads()), 0, d.stream,
+        static_cast<uint32_t*>(d.dst), o.iterations);
+    else if (o.mode == "fdot2") hipLaunchKernelGGL((fdot2_probe<A>), dim3(d.blocks), dim3(o.threads()), 0, d.stream,
+        static_cast<uint32_t*>(d.dst), o.iterations);
+    else hipLaunchKernelGGL((hpa_probe<A>), dim3(d.blocks), dim3(o.threads()), 0, d.stream,
+        static_cast<uint32_t*>(d.dst), o.iterations);
+}
 void launch(const Options& o, Device& d) {
-    if (o.mode == "sdot4") hipLaunchKernelGGL(dot_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
-                                              static_cast<uint32_t*>(d.dst), o.iterations);
-    else if (o.mode == "sdot8") hipLaunchKernelGGL((dot8_probe<false>), dim3(d.blocks), dim3(block_size), 0, d.stream,
-                                                static_cast<uint32_t*>(d.dst), o.iterations);
-    else if (o.mode == "udot8") hipLaunchKernelGGL((dot8_probe<true>), dim3(d.blocks), dim3(block_size), 0, d.stream,
-                                                static_cast<uint32_t*>(d.dst), o.iterations);
-    else if (o.mode == "fdot2") hipLaunchKernelGGL(fdot2_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
-                                                static_cast<uint32_t*>(d.dst), o.iterations);
-    else if (o.mode == "hpa") hipLaunchKernelGGL(hpa_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
-                                                static_cast<uint32_t*>(d.dst), o.iterations);
-    else hipLaunchKernelGGL(copy_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
-                            static_cast<uint4*>(d.dst), static_cast<const uint4*>(d.src), d.bytes / sizeof(uint4));
+    if (o.mode == "hbm") hipLaunchKernelGGL(copy_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
+        static_cast<uint4*>(d.dst), static_cast<const uint4*>(d.src), d.bytes / sizeof(uint4));
+    else if (o.accumulator_count == 1) launch_compute<1>(o,d);
+    else launch_compute<16>(o,d);
     check(hipGetLastError());
 }
 uint64_t work(const Options& o, const Device& d) {
     if (o.mode == "hbm") return uint64_t(o.batch) * d.bytes * 2; // Logical read + write, NOT a DRAM counter.
-    return uint64_t(o.batch) * d.blocks * block_size * accumulators * o.iterations * (o.mode == "hpa" ? 2 : o.mode == "fdot2" ? 4 : o.mode == "sdot4" ? 8 : 16);
+    // accumulator_count changes dependencies/output extent, not instruction count.
+    return uint64_t(o.batch) * d.blocks * o.threads() * accumulators * o.iterations * (o.mode == "hpa" ? 2 : o.mode == "fdot2" ? 4 : o.mode == "sdot4" ? 8 : 16);
 }
 } // namespace
 
@@ -280,10 +307,12 @@ int main(int argc, char** argv) try {
         for (size_t i = 0; i < input.size(); ++i) input[i] = uint32_t(i) * 0x9e3779b9u ^ 0xa53c6d17u;
     }
     std::cout << std::setprecision(9)
-              << "{\"kind\":\"config\",\"schema\":1,\"mode\":" << quote(o.mode)
+              << "{\"kind\":\"config\",\"schema\":2,\"mode\":" << quote(o.mode)
               << ",\"source_commit\":" << quote(o.source) << ",\"gpu_count\":" << o.devices.size()
-              << ",\"iterations\":" << o.iterations << ",\"accumulators\":" << accumulators
-              << ",\"threads_per_block\":" << block_size << ",\"blocks_per_cu\":" << o.blocks_per_cu
+              << ",\"iterations\":" << o.iterations << ",\"accumulators\":" << o.accumulator_count
+              << ",\"instructions_per_thread_iteration\":" << accumulators
+              << ",\"single_wave\":" << (o.single_wave ? "true" : "false")
+              << ",\"threads_per_block\":" << o.threads() << ",\"blocks_per_cu\":" << o.blocks_per_cu
               << ",\"batch\":" << o.batch << ",\"reps\":" << o.reps << ",\"warmups\":" << o.warmups
               << ",\"copy_mib\":" << o.mib << ",\"poll_ms\":" << o.poll_ms
               << ",\"host_clock\":\"CLOCK_MONOTONIC_RAW\",\"hip_runtime\":" << runtime
@@ -306,9 +335,15 @@ int main(int argc, char** argv) try {
         d.mclk = one_glob(base + "/hwmon/hwmon*/freq2_input");
         d.power = one_glob(base + "/hwmon/hwmon*/power1_average");
         d.temperature = one_glob(base + "/hwmon/hwmon*/temp1_input");
-        d.blocks = d.prop.multiProcessorCount * o.blocks_per_cu;
+        d.blocks = o.single_wave ? 1 : d.prop.multiProcessorCount * o.blocks_per_cu;
         d.bytes = o.mode == "hbm" ? input.size() * sizeof(uint32_t)
-                                    : size_t(d.blocks) * block_size * accumulators * sizeof(uint32_t);
+                                    : size_t(d.blocks) * o.threads() * o.accumulator_count * sizeof(uint32_t);
+        const void* kernel = o.mode == "hbm" ? reinterpret_cast<const void*>(copy_probe) :
+            o.accumulator_count == 1 ? compute_kernel<1>(o) : compute_kernel<16>(o);
+        hipFuncAttributes attributes{};
+        check(hipFuncGetAttributes(&attributes,kernel));
+        int resident_blocks = 0;
+        check(hipOccupancyMaxActiveBlocksPerMultiprocessor(&resident_blocks,kernel,o.threads(),0));
         check(hipStreamCreateWithFlags(&d.stream, hipStreamNonBlocking));
         check(hipEventCreate(&d.begin)); check(hipEventCreate(&d.end));
         check(hipMalloc(&d.dst, d.bytes));
@@ -329,6 +364,11 @@ int main(int argc, char** argv) try {
                   << ",\"performance_level\":" << quote(text_file(base + "/power_dpm_force_performance_level"))
                   << ",\"allocated_bytes\":" << d.bytes * (o.mode == "hbm" ? 2 : 1)
                   << ",\"blocks\":" << d.blocks << ",\"work_units_per_sample\":" << work(o, d) << "}\n";
+        std::cout << "{\"kind\":\"compiled_resources\",\"device\":" << id
+                  << ",\"registers_per_thread\":" << attributes.numRegs
+                  << ",\"static_shared_bytes\":" << attributes.sharedSizeBytes
+                  << ",\"local_bytes\":" << attributes.localSizeBytes
+                  << ",\"occupancy_blocks_per_CU\":" << resident_blocks << "}\n";
         devices.push_back(std::move(d));
     }
     std::cout.flush();
@@ -372,18 +412,22 @@ int main(int argc, char** argv) try {
             uint32_t expected;
             if (o.mode == "hbm") expected = input[i];
             else {
-                const int j = i % accumulators;
-                const unsigned seed = (((i / accumulators) & 31u) * 17u + j) & 1023u;
-                if (o.mode == "sdot4") expected = seed + 2u * unsigned(o.iterations);
-                else if (o.mode == "sdot8") expected = seed + 60u * unsigned(o.iterations);
-                else if (o.mode == "udot8") expected = seed + 764u * unsigned(o.iterations);
+                const int j = i % o.accumulator_count;
+                const unsigned seed = (((i / o.accumulator_count) & 31u) * 17u + j) & 1023u;
+                const unsigned repeats = accumulators / o.accumulator_count;
+                if (o.mode == "sdot4") expected = seed + 2u * repeats * unsigned(o.iterations);
+                else if (o.mode == "sdot8") expected = seed + 60u * repeats * unsigned(o.iterations);
+                else if (o.mode == "udot8") expected = seed + 764u * repeats * unsigned(o.iterations);
                 else if (o.mode == "fdot2") {
-                    const float f = float(seed + 11u * unsigned(o.iterations));
+                    const float f = float(seed + 11u * repeats * unsigned(o.iterations));
                     std::memcpy(&expected, &f, sizeof(expected));
                 }
                 else {
                     constexpr int increment[4] = {3, 6, 4, 8};
-                    const float f = float(seed + unsigned(increment[j % 4] * o.iterations));
+                    unsigned sum = 0;
+                    for (int instruction = j; instruction < accumulators; instruction += o.accumulator_count)
+                        sum += increment[instruction % 4];
+                    const float f = float(seed + sum * unsigned(o.iterations));
                     std::memcpy(&expected, &f, sizeof(expected));
                 }
             }
