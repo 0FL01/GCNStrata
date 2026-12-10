@@ -93,10 +93,11 @@ struct HostWeights {
     }
 };
 __global__ void skew(const uint64_t* cycles){if(threadIdx.x==0){const uint64_t begin=uint64_t(clock64()),n=*cycles;while(uint64_t(clock64())-begin<n){}}}
+__global__ void inject_producer_fault(const uint32_t* inject,K::Qwen4EP4ExpertPlan* p){if(threadIdx.x==0&&*inject)p->counts[2]=7;}
 struct Rank {
     int dev;cudaStream_t stream=nullptr;cudaEvent_t started=nullptr,verified=nullptr,committed=nullptr;
     std::vector<std::unique_ptr<Buffer>> weights;
-    Buffer R,seed,state,checkpoint,gscratch,bscratch,escratch,mixer_partial,mixer_sum,expert_partial,routed_sum,keep,delay;
+    Buffer R,seed,state,checkpoint,gscratch,bscratch,escratch,mixer_partial,mixer_sum,expert_partial,routed_sum,keep,delay,fault;
     K::Qwen4EP4BodyWeights bw;K::Qwen4EP4GdnWeights gw;K::Qwen4EP4ExpertBank ew;
     K::Qwen4EP4BodyScratch bs;K::Qwen4EP4GdnScratch gs;K::Qwen4EP4ExpertScratch es;K::Qwen4EP4GdnState st;
     std::unique_ptr<P::Gemm> gemm;std::unique_ptr<P::mmq::Context> mmq;std::unique_ptr<Graph> graph;
@@ -116,10 +117,10 @@ struct Rank {
         const auto bank=w.experts.rank_bank(4,dev,false);ew={static_cast<uint8_t*>(upload(bank)),bank.size(),w.experts.layout,dev};
         R.init(dev,size_t(MaxT)*D*4);seed.init(dev,R.bytes);state.init(dev,Layout::state_words*4);checkpoint.init(dev,state.bytes);
         gscratch.init(dev,K::qwen4_ep4_gdn_scratch_bytes(MaxT));bscratch.init(dev,K::qwen4_ep4_body_scratch_bytes(MaxT));escratch.init(dev,K::qwen4_ep4_expert_scratch_bytes(MaxT));
-        for(auto* b:{&mixer_partial,&mixer_sum,&expert_partial,&routed_sum})b->init(dev,size_t(MaxT)*N*4);keep.init(dev,4);delay.init(dev,8);
+        for(auto* b:{&mixer_partial,&mixer_sum,&expert_partial,&routed_sum})b->init(dev,size_t(MaxT)*N*4);keep.init(dev,4);delay.init(dev,8);fault.init(dev,4);
         need(K::qwen4_ep4_gdn_bind(gscratch.data,gscratch.bytes,MaxT,gs),"bind GDN");need(K::qwen4_ep4_body_bind(bscratch.data,bscratch.bytes,MaxT,bs),"bind body");need(K::qwen4_ep4_expert_bind(escratch.data,escratch.bytes,MaxT,es),"bind experts");
         st={state.as<float>(),state.as<float>()+Layout::recurrent_words};ck(cudaMemset(state.data,0,state.bytes),"zero accepted GDN");ck(cudaMemset(bs.hc_sync,0,64*4),"initialize HC sync");
-        const uint64_t zero=0;delay.put(&zero,8);keep.put(&zero,4);
+        const uint64_t zero=0;delay.put(&zero,8);keep.put(&zero,4);fault.put(&zero,4);
         gemm=std::make_unique<P::Gemm>();need(gemm->init(stream,size_t(D)*256,e),e);mmq=std::make_unique<P::mmq::Context>();
         P::set_act_f16(false);K::fused_gr_set_fast(1);ck(cudaDeviceSynchronize(),"explicit default-to-owned-stream initialization join");
         std::printf("{\"kind\":\"owner\",\"rank\":%d,\"weight_bytes\":%zu,\"experts\":64,\"expert_bytes\":%zu,\"state_bytes\":%zu,\"body_scratch_bytes\":%zu,\"gdn_scratch_bytes\":%zu,\"expert_scratch_bytes\":%zu,\"full_weight_readback\":true}\n",dev,weight_bytes,bank.size(),state.bytes,bscratch.bytes,gscratch.bytes,escratch.bytes);
@@ -137,7 +138,7 @@ struct Rank {
     void check(int t,bool readonly){join();const auto error=values<uint32_t>(gs.status,1,dev);need(!error[0],"GDN device status");const auto plan=values<K::Qwen4EP4ExpertPlan>(es.plan,1,dev);need(!plan[0].counts[2],"routed plan status");
         auto out=R.get();finite(out.data(),size_t(t)*D);for(size_t i=size_t(t)*D*4;i<out.size();++i)need(out[i]==0xa7,"inactive output row overwritten");
         if(readonly)exact(state.get(),saved_state,"verifier canonical state read-only");
-        for(auto* b:{&R,&seed,&state,&checkpoint,&gscratch,&bscratch,&escratch,&mixer_partial,&mixer_sum,&expert_partial,&routed_sum,&keep,&delay})b->check();for(const auto& b:weights)b->check();
+        for(auto* b:{&R,&seed,&state,&checkpoint,&gscratch,&bscratch,&escratch,&mixer_partial,&mixer_sum,&expert_partial,&routed_sum,&keep,&delay,&fault})b->check();for(const auto& b:weights)b->check();
     }
 };
 struct Snapshot {std::vector<uint8_t> R;std::array<std::vector<uint8_t>,4> state;std::vector<int32_t> ids;std::vector<float> probabilities;};
@@ -145,7 +146,7 @@ struct Sequential {Snapshot output;std::vector<std::array<std::vector<uint8_t>,4
 struct Layer {
     std::array<std::unique_ptr<Rank>,4> rank;
     std::unique_ptr<C::Qwen4EP4Exchange> exchange;
-    int captured=0,passes=0;
+    int captured=0,passes=0;bool fault_hook=false;
     Layer(const HostWeights& w){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w);}
     ~Layer(){
         if(exchange)exchange->cancel();bool drained=true;
@@ -163,10 +164,20 @@ struct Layer {
         std::vector<float> sum(size_t(t)*N);for(size_t i=0;i<sum.size();++i)sum[i]=add_rn(add_rn(p[0][i],p[1][i]),add_rn(p[2][i],p[3][i]));finite(sum.data(),sum.size());
         for(auto& r:rank){On on(r->dev);ck(cudaMemcpy((expert?r->routed_sum:r->mixer_sum).data,sum.data(),sum.size()*4,cudaMemcpyHostToDevice),"independent host fixed-tree exchange");}
     }
-    void eager(int t){for(auto& r:rank)r->front(t);host_reduce(false,t);for(auto& r:rank)r->ffn(t);host_reduce(true,t);for(auto& r:rank)r->tail(t);join();}
+    void admit_commit(){
+        // Read ALL rank-local statuses before submitting ANY canonical commit.
+        // Callers have already drained producer streams. No weights/outputs are
+        // read back here; these eight scalar reads belong to the host envelope.
+        std::array<std::array<uint32_t,2>,4> status{};bool good=true;
+        for(int d=0;d<4;++d){status[d][0]=values<uint32_t>(rank[d]->gs.status,1,d)[0];status[d][1]=values<uint32_t>(rank[d]->es.plan->counts+2,1,d)[0];good=good&&!status[d][0]&&!status[d][1];}
+        if(!good){if(exchange)exchange->cancel();fail("owned producer status rejected before all-rank commit");}
+    }
+    void eager(int t){for(auto& r:rank)r->front(t);host_reduce(false,t);for(auto& r:rank)r->ffn(t);host_reduce(true,t);for(auto& r:rank)r->tail(t);join();admit_commit();}
     void bootstrap(const Model& model,const std::vector<int32_t>& ids,int prefix){
         need(prefix>=0&&size_t(prefix)<=ids.size(),"actual prefix length");for(auto& r:rank){On on(r->dev);ck(cudaMemset(r->state.data,0,r->state.bytes),"fresh prefix state");}
-        for(int at=0;at<prefix;){const int t=std::min(MaxT,prefix-at);set_input(model.embedding(ids,at,t),t);for(auto& r:rank){r->reset(false);r->front(t);r->commit(t,t);}join();at+=t;}
+        for(int at=0;at<prefix;){const int t=std::min(MaxT,prefix-at);set_input(model.embedding(ids,at,t),t);for(auto& r:rank){r->reset(false);r->front(t);}join();
+            for(int d=0;d<4;++d)need(values<uint32_t>(rank[d]->gs.status,1,d)[0]==0,"prefix GDN producer status");
+            for(auto& r:rank)r->commit(t,t);join();at+=t;}
         for(auto& r:rank)r->snapshot();
     }
     Snapshot snapshot(int t,bool readonly){
@@ -187,7 +198,7 @@ struct Layer {
         }
         out.output.state=out.prefix_state.back();return out;
     }
-    void capture(int t,int repetitions=1){
+    void capture(int t,int repetitions=1,bool injected_fault_hook=false){
         need(repetitions==1||repetitions==2,"bounded complete-body schedule");
         for(auto& r:rank)r->graph.reset();exchange.reset();captured=0;
         // Eager complete execution warms lazy MMQ/BLAS dispatch before capture.
@@ -198,16 +209,17 @@ struct Layer {
                 if(pass)ck(cudaMemcpyAsync(r.R.data,r.seed.data,size_t(t)*D*4,cudaMemcpyDeviceToDevice,r.stream),"stress real producer input restore");
                 skew<<<1,64,0,r.stream>>>(r.delay.as<uint64_t>());r.front(t);
                 need(exchange->record(d,2*pass,t,15,r.mixer_partial.as<float>(),r.mixer_sum.as<float>(),e),e);
-                r.ffn(t);need(exchange->record(d,2*pass+1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),e),e);r.tail(t);
+                r.ffn(t);if(injected_fault_hook)inject_producer_fault<<<1,64,0,r.stream>>>(r.fault.as<uint32_t>(),r.es.plan);
+                need(exchange->record(d,2*pass+1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),e),e);r.tail(t);
             }
         });}
-        need(exchange->seal(e),e);captured=t;passes=repetitions;
+        need(exchange->seal(e),e);captured=t;passes=repetitions;fault_hook=injected_fault_hook;
     }
-    std::array<double,3> run(int t,int accept=-1,int delayed=-1){
-        need(captured==t&&exchange,"captured width");for(int d=0;d<4;++d){const uint64_t cycles=d==delayed?1000000:0;rank[d]->delay.put(&cycles,8);}reset();
+    std::array<double,3> run(int t,int accept=-1,int delayed=-1,int bad_rank=-1){
+        need(captured==t&&exchange&&(bad_rank<0||fault_hook),"captured width/fault scope");for(int d=0;d<4;++d){const uint64_t cycles=d==delayed?1000000:0;const uint32_t bad=d==bad_rank;rank[d]->delay.put(&cycles,8);rank[d]->fault.put(&bad,4);}reset();
         const auto begin=std::chrono::steady_clock::now();std::string e;const auto generation=exchange->generation();need(exchange->begin(e),e);need(exchange->generation()==generation+1,"fresh replay generation after state RESET");
         for(auto& r:rank){On on(r->dev);ck(cudaEventRecord(r->started,r->stream),"start whole layer");ck(cudaGraphLaunch(r->graph->exec,r->stream),"complete layer replay");ck(cudaEventRecord(r->verified,r->stream),"end verifier body");}
-        need(exchange->finish(e),e); // No canonical state update is submitted before this all-rank success.
+        need(exchange->finish(e),e);admit_commit(); // Transport AND every local producer must succeed before any commit.
         for(auto& r:rank){if(accept>=0)r->commit(t,accept);On on(r->dev);ck(cudaEventRecord(r->committed,r->stream),"end accepted-state commit");}
         join();double body=0,total=0;for(auto& r:rank){On on(r->dev);float a=0,b=0;ck(cudaEventElapsedTime(&a,r->started,r->verified),"body interval");ck(cudaEventElapsedTime(&b,r->started,r->committed),"body and commit interval");body=std::max(body,double(a)*1000);total=std::max(total,double(b)*1000);}
         return {body,total,std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count()};
@@ -234,6 +246,7 @@ int main(int argc,char** argv){
         need(K::native_mmvq_multi_exact(),"explicit native exact-column MMVQ setting");need(P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"resident dynamic whole-expert MMQ mode");
         NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights);
         std::printf("{\"kind\":\"identity\",\"math\":%s,\"layer\":0,\"input_ids\":%zu,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"original_expert_payload_bytes\":%zu,\"original_PP4_expert_duplicate_bytes\":0,\"scope\":\"complete owned layer; no full-model speed or task quality claim\"}\n",json_string(C::kQwen4HeadEp4Math).c_str(),ids.size(),(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len,weights.experts.blobs.size());
+        bool rejected_producer_proven=false;
         for(int t:widths){
             const int pos=t<=8?prefix_len:0;need(size_t(pos)+size_t(t)*2<=ids.size(),"two actual distinct row payloads");
             layer.bootstrap(model,ids,pos);const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);layer.set_input(a,t);layer.reset();layer.eager(t);const auto oracle_a=layer.snapshot(t,true);
@@ -242,7 +255,7 @@ int main(int argc,char** argv){
             layer.set_input(a,t);layer.capture(t);
             for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,replay);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
             // Every narrow rejection frontier, plus first/last/full bulk prefix.
-            std::set<int> keeps=t<=8?std::set<int>{0,1,t}:std::set<int>{0,1,t-1,t};if(t==3)keeps.insert(2);
+            std::set<int> keeps;if(t<=8)for(int k=0;k<=t;++k)keeps.insert(k);else keeps={0,1,t-1,t};
             for(int accepted:keeps){layer.set_input(a,t);layer.reset();layer.eager(t);for(auto& r:layer.rank)r->commit(t,accepted);layer.join();const auto expected=layer.snapshot(t,false);
                 layer.run(t,accepted);equivalent(layer.snapshot(t,false),expected,true);
                 if(t<=8)for(int d=0;d<4;++d)exact(expected.state[d],narrow.prefix_state[accepted][d],"independent sequential actual T1 accepted state");
@@ -250,11 +263,14 @@ int main(int argc,char** argv){
             // Four phases explicitly reuse inbox slot0/1 within one replay.
             // This repeated real producer body is a correctness stress only.
             layer.capture(t,2);for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,(replay+1)%4);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
-            layer.cancelled(t);layer.set_input(a,t);layer.capture(t,1);
+            layer.cancelled(t);layer.set_input(a,t);
+            if(t==1){layer.capture(t,1,true);bool rejected=false;try{layer.run(t,t,-1,2);}catch(const std::exception& e){rejected=std::string(e.what())=="owned producer status rejected before all-rank commit";if(!rejected)throw;}
+                need(rejected,"injected local producer failure must block commit");for(auto& r:layer.rank)exact(r->state.get(),r->saved_state,"failed producer commits no rank");std::string e;need(!layer.exchange->begin(e),"local producer failure poisons arena");rejected_producer_proven=true;}
+            layer.capture(t,1);
             std::vector<double> body,total,wall;for(int i=0;i<iterations;++i){auto x=layer.run(t,t);body.push_back(x[0]);total.push_back(x[1]);wall.push_back(x[2]);}
             layer.snapshot(t,false);std::array<int,4> routed{};for(int id:oracle_a.ids)++routed[id%4];
             std::printf("{\"kind\":\"complete_layer\",\"T\":%d,\"prefix\":%d,\"iterations\":%d,\"body_gpu_critical_median_us\":%.6f,\"body_join_commit_gpu_span_median_us\":%.6f,\"host_begin_finish_commit_median_us\":%.6f,\"owned_entries\":[%d,%d,%d,%d],\"logical_exchanges\":2,\"wire_payload_bytes\":%llu,\"transport_bytes_per_rank\":%zu,\"output_fnv\":\"%016llx\",\"graph_ABA_skew\":true,\"four_phase_slot_reuse\":true,\"cancel_readonly_and_poison\":true,\"own_sequential_T1\":%s,\"all_replicas_exact\":true,\"canonical_readonly_verifier\":true,\"reject_prefixes\":%zu,\"quality_qualified\":false,\"performance_vs_selected_qualified\":false}\n",t,pos,iterations,median(body),median(total),median(wall),routed[0],routed[1],routed[2],routed[3],(unsigned long long)size_t(2)*4*3*t*N*4,layer.exchange->resident_bytes_per_rank(),(unsigned long long)fnv(oracle_a.R.data(),oracle_a.R.size()),t<=8?"true":"false",keeps.size());
         }
-        std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
+        need(rejected_producer_proven,"T1 failed-producer no-commit proof required");std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"failed_local_producer_commits_no_rank\":true,\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_layer_probe: %s\n",e.what());return 1;}
 }

@@ -83,7 +83,10 @@ cannot qualify this architecture or predict a fourfold QSA speedup.
 HC0, owned GDN4 projection/state/readout, exchange, replicated HC1/router/shared,
 whole owned original experts, exchange and final HC consumer. Canonical GDN
 state remains read-only throughout verifier execution. Commit is submitted only
-after the collective's complete all-rank finish witness succeeds.
+after the collective's complete all-rank finish witness succeeds AND all four
+local GDN/route-plan status words are validated. The harness reads all owners
+before it submits the first commit; an injected rank2 plan failure must leave
+every canonical state unchanged and poison the failed arena.
 
 The input is a hash-bound real AgentOps token sequence. Its original embedding
 rows are compacted without changing bytes, decoded by `iq_embed_rows`, copied to
