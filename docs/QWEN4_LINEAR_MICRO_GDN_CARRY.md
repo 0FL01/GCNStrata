@@ -36,11 +36,17 @@ at T6, and 370.335 to 260.926 at T8. These are component savings of 10.85%,
 21.85%, and 29.54%; they do not include projections or communication.
 See `bench/qwen4_decode/receipts/20261210-linear-micro-gdn-carry-r11.json`.
 
-Model timing and qualification are pending. Promotion requires matched real
-AgentOps timing, the full lifecycle/state gate, and preservation of the
-supported 350K capacity. The named qualification transition adds only the
-carry control to an already selected MICRO2/MICRO4 profile. Its actual-T1
-state reference removes drafter and MICRO controls; forced-B8 rejection
-retains carry to exercise speculative state disposal. The native prefix
-path is the baseline; the owner's quality and deterministic numerical-profile
-policy remains controlling.
+The same-ELF runtime screen completed with identical output work and drafter
+counters between OFF and ON. Adaptive throughput changed from 72.495 to
+72.335 t/s (-0.22%), fixed B4 from 81.529 to 80.737 (-0.97%), and fixed B8
+from 68.902 to 68.951 (+0.07%). The warm B8 verifier-plus-commit cost changed
+from 34.018 to 33.871 ms, a much smaller effect than the isolated component.
+These are short, timing-instrumented requests, not the clean production rate.
+The screen does not demonstrate a useful end-to-end gain. Carry remains
+default-off and unselected; no full28/live8/state/capacity campaign was queued.
+
+Qualification tools are prepared but unexecuted. Their named transition adds
+only the carry control to an already selected MICRO2/MICRO4 profile. The
+actual-T1 state reference removes drafter and MICRO controls; forced-B8
+rejection retains carry to exercise speculative state disposal. The owner’s
+quality and deterministic numerical-profile policy remains controlling.
