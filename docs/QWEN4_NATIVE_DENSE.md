@@ -83,3 +83,26 @@ A winning component still needs coherent runtime integration, deterministic
 own-target T1/speculation and all thirty GDN states, actual AgentOps task
 quality and TTCR, prefill/decode measurements, resident-expert census and
 350K capacity. These gates have not been completed by this component source.
+
+## R11/032 hardware result
+
+The first component passed its 2,352 sampled independent CPU output checks,
+237,004,800 full-output replay values, exact narrow/bulk own reduction,
+captured T2 A/B/A refresh, input immutability and allocation/tail checks.
+Job 032 exited zero without timeout or cleanup error and left its GPU empty.
+The receipt is `docs/receipts/20261210-r11-native-dense-component.json`.
+
+Complete representative projection sums, weighted as thirty copies of layer
+0 GDN plus ten copies of layer 3 QSA, are component estimates rather than
+actual model windows. Relative to the selected Q8 baseline, A8 changes latency
+by -15.67% at T1, +17.31% at T2, +14.27% at T3, -1.31% at T8, +74.38% at
+T512 and +100.75% at T4096. A4 changes it by +117.32%, +102.33%, -8.20%,
+-31.00%, -4.29% and +9.02% respectively. Both input preparations and all
+front/output matrices are included.
+
+These results do not justify a full runtime profile. The A4 T1/T2 slowdown
+needs a bounded dataflow investigation; its cause has not been established by
+an ISA count. The next component may stage prepared activations once per CTA
+and specialize the admitted K values, while retaining this measured entry and
+its own arithmetic as an independent comparison. No tensor-error threshold
+was used to reject either numerical profile.
