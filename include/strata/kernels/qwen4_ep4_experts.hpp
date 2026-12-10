@@ -5,6 +5,7 @@
 #include <string>
 namespace strata::prefill::mmq { class Context; }
 namespace strata::kernels {
+enum class Qwen4EP4ExpertMath { Original, PhaseVerifierG16, PhasePromptG32 };
 // Whole immutable experts only: local slot=e/4, owner=e%4. No original PP bank
 // duplicate and no exchange of GU rows, hidden activations, or expert slots.
 struct Qwen4EP4ExpertBank {
@@ -12,6 +13,9 @@ struct Qwen4EP4ExpertBank {
     size_t bytes=0;
     NativeExpertLayout layout{};
     int rank=-1;
+    // Phase banks replace original Q4_K/Q5_K blobs; their layout field records
+    // the admitted original geometry. No original bank must stay resident.
+    Qwen4EP4ExpertMath math=Qwen4EP4ExpertMath::Original;
 };
 struct Qwen4EP4ExpertPlan {
     unsigned long long pointer[64];

@@ -1,0 +1,65 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace strata::core {
+inline constexpr const char* kQwen4HeadEp4PhaseMath =
+    "qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1";
+
+struct Qwen4HeadEp4Options {
+    std::string pack;
+    std::vector<std::string> shards;
+    std::string ple_shard;
+    int max_context=350000;
+    int bulk_rows=512;
+    size_t reserve_bytes=768ull<<20;
+};
+struct Qwen4HeadEp4Memory {
+    std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
+    size_t mapped_embedding=0;
+    int max_context=0,bulk_rows=0;
+};
+enum class Qwen4HeadEp4Mode { VerifierG16, PromptG32 };
+struct Qwen4HeadEp4Result {
+    std::vector<int32_t> picks;
+    int first_head_row=0;
+    double body_us=0,host_us=0;
+    uint64_t generation=0,serial=0;
+};
+
+// One serialized host caller. cancel() may be called concurrently; every other
+// operation, including destruction, waits for that caller and the four streams.
+// A successful run is a pending transaction. Only commit(0..T) advances canonical
+// state; no next run is admitted until that transaction is consumed or reset.
+// All forty producer verdicts and the original head must pass before any rank
+// canonical commit. Any execution error poisons the instance until a drained
+// reset rebuilds the captured transport arenas.
+class Qwen4HeadEp4Runtime {
+public:
+    Qwen4HeadEp4Runtime();
+    ~Qwen4HeadEp4Runtime();
+    Qwen4HeadEp4Runtime(const Qwen4HeadEp4Runtime&)=delete;
+    Qwen4HeadEp4Runtime& operator=(const Qwen4HeadEp4Runtime&)=delete;
+    static bool memory_plan(const Qwen4HeadEp4Options&,Qwen4HeadEp4Memory&,std::string&);
+    bool init(const Qwen4HeadEp4Options&,std::string&);
+    bool reset(std::string&);
+    bool run(const std::vector<int32_t>& tokens,Qwen4HeadEp4Mode,Qwen4HeadEp4Result&,std::string&);
+    bool commit(int keep,std::string&);
+    void cancel();
+    int64_t position() const;
+    const Qwen4HeadEp4Memory& memory() const;
+    // Accepted taps on device3 remain live until the next run/reset. The caller
+    // orders a drafter read before either operation; only [0,accepted_rows) is valid.
+    const float* accepted_taps(int& accepted_rows) const;
+    const void* original_head(int& type,size_t& row_bytes) const;
+    bool copy_logits(int row,std::vector<float>&,std::string&) const;
+    bool state_digest(std::array<uint64_t,4>&,std::string&) const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+}

@@ -1,0 +1,96 @@
+# Full40 head-sharded EP4 runtime
+
+This additive runtime is a distinct numerical target:
+`qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1`.
+`STRATA_QWEN4_HEAD_EP4_RUNTIME` is off by default. The standalone executable
+`qwen4_head_ep4_runtime_probe` does not select or modify a production profile.
+Its first source revision is an implementation awaiting coherent compilation
+and its own full-model hardware gates. The qualified component receipts for
+the original-weight complete layer and QSA2 retain their original scopes.
+
+## Ownership and arithmetic
+
+Every physical rank owns 64 whole experts in every layer: global ID modulo4
+selects the rank, integer division by4 selects its bank slot. Layers8–31 replace
+their original Q4_K/Q5_K device payload with the qualified midpoint W4 bank;
+the same bank uses per16 activation scales for verifier/decode and per32 scales
+for prompt execution. The unused original expert device payload is absent.
+Other layers retain their original native expert formats. Expert outputs are
+weighted in original top8 slot order within each owner and reduced by the fixed
+FP32 tree `((p0+p1)+(p2+p3))`. Shared is added once after that reduction.
+
+GDN uses four disjoint head/state producers with the modulo-preserving value
+head mapping. QSA uses two producers, ranks1 and2, each owning Q8/KV1 and its
+original local Q8_0 front/output projection bytes. Each QSA producer retains a
+full indexer. HC, router and shared remain replicated with the original weights.
+All original dense Q8_0 matrices and the original vocabulary head are retained;
+the dense W4 experimental profile is not part of this identity.
+
+Each layer has exactly two logical exchanges: mixer output, then routed expert
+output. All four ranks signal/acquire every exchange, including the two inactive
+QSA producers. All40 layers are captured in one graph per rank. The original
+embedding table is one portable coherent mapped host allocation with four
+device aliases. Every rank gathers identical rows. One host PLE table gathers
+the n-gram rows; those rows are uploaded to each rank, which executes the same
+original BF16 PLE before layer1. Replicated entry/PLE computation avoids adding
+full8192-wide residual transport to the80-phase body schedule.
+
+The original output HC mixer and original quantized vocabulary head run on
+rank3. Verifier mode returns every row, prompt mode returns its last row. Five
+original DFlash2 target taps are retained on rank3 at the declared block-input
+boundaries, available to a caller only for the accepted prefix.
+
+## Transaction lifetime
+
+Each GDN layer owns separate producer scratch until global acceptance. Each
+active QSA layer owns separate scratch/control/ticket, canonical KV/indexer
+state and a monotone state-authoritative transaction serial. The common HC,
+shared, routed-expert and transport scratch may be reused between layers only
+after their consumer completes. PLE advances a private working history and
+retains its normalized rows; canonical PLE history changes only at commit.
+
+The full graph records all40 mixer/route/finite/protocol verdicts before its
+shared buffers are reused. After the80 exchanges and original head complete,
+the host admits every verdict on all four ranks before launching any canonical
+commit. The separate captured commit graph applies the common accepted prefix
+to every GDN, QSA and PLE state. Invalid producer output blocks the whole commit.
+A fatal device/stream error poisons the runtime; no recovery claim is made for
+partially failed device execution. A normal rejection with keep0 consumes all
+QSA tickets and preserves the accepted logical state.
+
+Every graph replay advances its transport epoch. Healthy RESET keeps captured
+graphs and their monotone exchange epochs, resets logical state and increments
+QSA/runtime generations. A poisoned or cancelled runtime first drains all four
+streams and destroys its dependent graphs/transport before reuse. Destruction
+globally drains all peer senders before freeing any peer-visible memory. If a
+common join cannot be proved, the allocations remain until process exit.
+
+## Explicit memory budget
+
+`--plan` reads only model/native-pack metadata and executes no GPU operation.
+It reports each rank's immutable weights, canonical state, per-layer pending
+arenas, common workspace and maximum resident transport arena bytes. It also
+reports the single host embedding allocation. The largest supported explicit
+shape is350000 cells with512 prompt rows.
+
+The first implementation intentionally retains full per-layer GDN and QSA
+producer scratch. This is admitted only when each actual device has enough
+free memory for that exact plan plus a768MiB reserve. BLAS workspace is included
+explicitly; library/graph allocations consume the reserve and are checked after
+shape warmup/capture. Planned bytes are not a measured peak-memory claim.
+At most eight verifier widths and one prompt width are cached. A new prompt
+width destroys the previous prompt graph after a common join.
+
+## Functional gate and remaining qualifications
+
+`--check` uses pinned real token IDs and tests all40 original-head logits against
+the same runtime's sequential T1 arithmetic, canonical accepted prefixes for
+T1/T2/T3/T8, keep0 A/B/A replay and deterministic RESET replay of a full prompt
+chunk. It reports complete graph and host intervals separately. This initial
+probe does not fill350K, run AgentOps, implement native SAVE/LOAD, or constitute
+an HTTP frontend. Those are further full-runtime acceptance gates, along with
+complete-layer matched cost and cancellation/fault testing, before promotion.
+
+No speedup follows from graph phase counts or component correctness. Hardware
+performance, actual maximum-rank memory, quality and supported context must be
+measured on this new identity.
