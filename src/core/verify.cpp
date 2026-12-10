@@ -1111,9 +1111,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool micro = micro_requested && G > 1;
     const bool phase_trace = qwen4_phase_trace_requested();
     const bool phase_width = phase_trace && (T == 2 || T == 3);
-    auto phase_stamp = [&](Q4Phase phase, int layer = -1) {
+    auto phase_stamp = [&](Q4Phase phase, int layer = -1, const int32_t* route_ids = nullptr) {
         if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
-            qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs);
+            qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
     };
     if (micro_requested && (G < 1 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
                   prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
@@ -2207,7 +2207,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
         }
         stamp(l, 17, grp);
-        phase_stamp(Q4Phase::RouterDone, int(l));
+        phase_stamp(Q4Phase::RouterDone, int(l), ids_ + tb*K);
         phase_stamp(Q4Phase::SharedBegin, int(l));
         bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
         {

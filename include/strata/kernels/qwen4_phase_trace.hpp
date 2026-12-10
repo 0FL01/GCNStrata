@@ -16,7 +16,8 @@ enum class Q4Phase : int {
 bool qwen4_phase_trace_requested() noexcept;
 bool qwen4_phase_trace_prepare(int device, std::string& error);
 void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer,
-                           const int32_t* position, void* stream);
+                           const int32_t* position, void* stream,
+                           const int32_t* route_ids = nullptr);
 // Caller drains main/shared streams before dump/free. Missing footer or error
 // records are a hard refusal in the reader, never incomplete timing evidence.
 void qwen4_phase_trace_finish(int device) noexcept;

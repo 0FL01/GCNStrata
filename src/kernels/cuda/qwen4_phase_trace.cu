@@ -20,6 +20,7 @@ constexpr unsigned Capacity = 32768, SamplesPerWidth = 48, CalibrationSamples = 
 struct Record {
     unsigned long long tick;
     int window, position, width, phase, layer;
+    int route_count[4], route_distinct[4];
 };
 struct Control {
     Record* records;
@@ -27,7 +28,8 @@ struct Control {
     int position, width;
     unsigned seen[9], sampled[9];
 };
-__global__ void marker_kernel(Control* c, int phase, int width, int layer, const int32_t* pos) {
+__global__ void marker_kernel(Control* c, int phase, int width, int layer, const int32_t* pos,
+                              const int32_t* route_ids) {
     if (threadIdx.x || blockIdx.x) return;
     if (phase == int(Q4Phase::StageEntry)) {
         ++c->window;
@@ -45,8 +47,25 @@ __global__ void marker_kernel(Control* c, int phase, int width, int layer, const
     if (!c->active) return;
     const auto tick = static_cast<unsigned long long>(wall_clock64());
     const unsigned i = atomicAdd(&c->count, 1u);
-    if (i < Capacity) c->records[i] = {tick, int(c->window), c->position, width, phase, layer};
-    else atomicAdd(&c->dropped, 1u);
+    if (i >= Capacity) { atomicAdd(&c->dropped, 1u); return; }
+    Record r{};
+    r.tick=tick; r.window=int(c->window); r.position=c->position;
+    r.width=width; r.phase=phase; r.layer=layer;
+    if (phase == int(Q4Phase::RouterDone)) {
+        // The existing one-thread marker reads the already completed native
+        // router IDs. No extra node, plan mutation, synchronization or grouping.
+        bool invalid = route_ids == nullptr || width < 2 || width > 3;
+        if (!invalid) for (int j=0;j<width*8;++j) {
+            const int id=route_ids[j];
+            if (id<0 || id>=256) { invalid=true; break; }
+            ++r.route_count[id%4];
+            bool first=true;
+            for (int k=0;k<j;++k) if (route_ids[k]==id) { first=false; break; }
+            if (first) ++r.route_distinct[id%4];
+        }
+        if (invalid) r.route_count[0]=-1; // reader must refuse, never infer balance
+    }
+    c->records[i]=r;
 }
 
 // Same bounded host-bracketed wall-clock protocol qualified by the 12f observer.
@@ -163,16 +182,17 @@ bool qwen4_phase_trace_prepare(int device, std::string& error) {
     (void)device; error = "phase trace is not compiled; configure STRATA_QWEN4_PHASE_TRACE=ON"; return false;
 #endif
 }
-void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer, const int32_t* position, void* stream) {
+void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer, const int32_t* position, void* stream,
+                           const int32_t* route_ids) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
     using namespace phase_trace_detail;
     int device = -1;
     check(cudaGetDevice(&device), "get phase marker owner");
     if (device < 0 || device > 3 || !owners[device]) throw std::runtime_error("phase marker has no prepared owner");
-    marker_kernel<<<1, 1, 0, static_cast<cudaStream_t>(stream)>>>(owners[device]->control, int(phase), width, layer, position);
+    marker_kernel<<<1, 1, 0, static_cast<cudaStream_t>(stream)>>>(owners[device]->control, int(phase), width, layer, position, route_ids);
     check(cudaGetLastError(), "phase marker launch");
 #else
-    (void)phase; (void)width; (void)layer; (void)position; (void)stream;
+    (void)phase; (void)width; (void)layer; (void)position; (void)stream; (void)route_ids;
 #endif
 }
 Q4PhaseExpertScope::Q4PhaseExpertScope(bool enabled, int width, int layer, const int32_t* position, void* stream) {
@@ -201,16 +221,22 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=1 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u\n",
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=2 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u\n",
                      device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped);
         for (int t = 1; t <= 8; ++t)
             std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u sampled=%u\n", device, t, c.seen[t], c.sampled[t]);
         for (const auto& b : o.brackets)
             std::fprintf(stderr, "Q4PHASE cal gpu=%d side=%d ordinal=%d before=%llu tick=%llu after=%llu\n",
                          device, b.side, b.ordinal, b.before, b.tick, b.after);
-        for (const auto& r : records)
+        for (const auto& r : records) {
             std::fprintf(stderr, "Q4PHASE sample gpu=%d tick=%llu window=%d pos=%d T=%d phase=%d layer=%d\n",
                          device, r.tick, r.window, r.position, r.width, r.phase, r.layer);
+            if (r.phase == int(Q4Phase::RouterDone))
+                std::fprintf(stderr, "Q4PHASE route gpu=%d window=%d pos=%d T=%d layer=%d c0=%d c1=%d c2=%d c3=%d d0=%d d1=%d d2=%d d3=%d\n",
+                             device,r.window,r.position,r.width,r.layer,
+                             r.route_count[0],r.route_count[1],r.route_count[2],r.route_count[3],
+                             r.route_distinct[0],r.route_distinct[1],r.route_distinct[2],r.route_distinct[3]);
+        }
         std::fprintf(stderr, "Q4PHASE complete gpu=%d count=%u dropped=%u\n", device, c.count, c.dropped);
         owners[device].reset();
         check(cudaSetDevice(previous), "restore finish device");
