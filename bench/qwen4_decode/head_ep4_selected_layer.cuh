@@ -18,8 +18,16 @@ struct PhaseMarks {
     int dev;std::vector<cudaEvent_t> events;
     explicit PhaseMarks(int d,int n):dev(d),events(n){On on(d);for(auto& e:events)ck(cudaEventCreate(&e),"phase event");}
     ~PhaseMarks(){On on(dev);for(auto e:events)cudaEventDestroy(e);}
-    void mark(size_t n,cudaStream_t s){need(n<events.size(),"phase index");ck(cudaEventRecord(events[n],s),"diagnostic phase mark");}
-    std::vector<double> read()const{On on(dev);std::vector<double> out;for(size_t i=1;i<events.size();++i){float ms=0;ck(cudaEventElapsedTime(&ms,events[i-1],events[i]),"diagnostic phase interval");out.push_back(double(ms)*1000);}return out;}
+    void mark(size_t n,cudaStream_t s){need(n<events.size(),"phase index");On on(dev);
+        // A default captured event is an internal dependency, not a timestamp
+        // record observable after replay. Diagnostics require external nodes.
+#ifdef STRATA_HIP_GFX906
+        ck(hipEventRecordWithFlags(events[n],s,hipEventRecordExternal),"diagnostic external phase mark");
+#else
+        ck(cudaEventRecordWithFlags(events[n],s,cudaEventRecordExternal),"diagnostic external phase mark");
+#endif
+    }
+    std::vector<double> read()const{On on(dev);for(auto e:events)ck(cudaEventQuery(e),"diagnostic phase completed");std::vector<double> out;for(size_t i=1;i<events.size();++i){float ms=0;ck(cudaEventElapsedTime(&ms,events[i-1],events[i]),"diagnostic phase interval");need(std::isfinite(ms)&&ms>=0,"finite diagnostic interval");out.push_back(double(ms)*1000);}return out;}
 };
 struct SelectedSnapshot {
     std::vector<uint8_t> R,state;

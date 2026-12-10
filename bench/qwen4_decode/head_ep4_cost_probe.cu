@@ -7,6 +7,15 @@
 
 namespace {
 void print_numbers(const std::vector<double>& v){std::printf("[");for(size_t i=0;i<v.size();++i)std::printf("%s%.6f",i?",":"",v[i]);std::printf("]");}
+void phase_event_preflight(Layer& l){
+    for(int d=0;d<4;++d){auto& r=*l.rank[d];On on(d);PhaseMarks marks(d,2);Graph graph;
+        graph.make(d,r.stream,[&]{marks.mark(0,r.stream);marks.mark(1,r.stream);});
+        ck(cudaGraphLaunch(graph.exec,r.stream),"diagnostic event preflight replay");r.join();
+        need(marks.read().size()==1,"diagnostic event preflight interval");
+        // graph is destroyed before its external events, after the stream join.
+    }
+    std::puts("{\"kind\":\"diagnostic_event_preflight\",\"devices\":4,\"external_record_nodes\":true,\"capture_replay_elapsed\":true}");
+}
 void route_record(const char* arm,int t,const std::vector<int32_t>& ids){
     need(ids.size()==size_t(t)*8,"route census extent");std::array<int,256> count{};std::array<int,4> rows{},experts{},maximum{};
     for(int row=0;row<t;++row){bool seen[256]={};for(int k=0;k<8;++k){const int e=ids[row*8+k];need(e>=0&&e<256&&!seen[e],"route census uniqueness");seen[e]=true;++count[e];++rows[e%4];}}
@@ -59,7 +68,7 @@ int main(int argc,char** argv){
         need(P::mmq::qwen4_bucket_requested()&&P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"selected production bucket/resident mode");
         need(P::qwen4_hc::requested_mode()==P::qwen4_hc::Mode::separate,"selected HC separate mode");need(K::native_mmvq_multi_exact(),"selected exact-column MMVQ");
         for(int t:{1,2,3})for(int m:{2048,4096,8192})need(!K::native_mmvq_il_supported(8,t,m),"selected gfx906 IL dispatcher must be unsupported");
-        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights);SelectedLayer selected(weights);
+        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights);phase_event_preflight(layer);SelectedLayer selected(weights);
         std::printf("{\"kind\":\"paired_identity\",\"candidate_math\":%s,\"selected_source\":\"e12e899feb9d40353267c149f2876946aa184e56\",\"layer\":0,\"gu_type\":%d,\"down_type\":%d,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"prefix_rule\":\"same actual token embeddings; each arm reconstructs its own declared prefix state in chunks up to512\",\"clean_cost_excludes\":\"reset,input upload,weight loading,numeric checks,diagnostic events\",\"bulk_control_includes\":\"actual mapped route readback,host grouping,shared overlap,production whole-layer bucket,combine,write\",\"different_trajectories_allowed\":true,\"full_model_speed_claim\":false}\n",json_string(C::kQwen4HeadEp4Math).c_str(),weights.experts.layout.gu_type,weights.experts.layout.d_type,(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len);
         for(int t:widths){const int pos=t<=8?prefix_len:0;need(size_t(pos)+2*size_t(t)<=ids.size(),"two actual row payload extents");const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);
             layer.bootstrap(model,ids,pos);selected.bootstrap(model,ids,pos);selected_own_gate(selected,a,b,t);
@@ -75,9 +84,9 @@ int main(int argc,char** argv){
             std::printf("{\"kind\":\"paired_complete_cost\",\"T\":%d,\"samples_per_arm\":%d,\"selected_body_median_us\":%.6f,\"ep4_body_median_us\":%.6f,\"selected_body_join_commit_median_us\":%.6f,\"ep4_body_join_commit_median_us\":%.6f,\"selected_host_median_us\":%.6f,\"ep4_host_median_us\":%.6f,\"body_ratio\":%.9f,\"complete_host_ratio\":%.9f,\"own_gate\":true,\"task_quality_claim\":false}\n",t,cycles*2,median(samples[0][0]),median(samples[1][0]),median(samples[0][1]),median(samples[1][1]),median(samples[0][2]),median(samples[1][2]),median(samples[1][0])/median(samples[0][0]),median(samples[1][2])/median(samples[0][2]));
             // Diagnostic graph events never enter the paired samples above.
             std::array<std::unique_ptr<PhaseMarks>,4> ep_marks;phase_capture(layer,t,ep_marks);layer.run(t,t);equivalent(layer.snapshot(t,false),ep_committed,true);
-            for(int d=0;d<4;++d){std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"ep4\",\"rank\":%d,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"mixer_exchange\",\"hc1\",\"router\",\"shared\",\"routed_complete\",\"expert_exchange\",\"combine_write\"],\"us\":",d,t);print_numbers(ep_marks[d]->read());std::printf(",\"not_headline_timing\":true,\"do_not_sum_rank_maxima\":true}\n");}
+            for(int d=0;d<4;++d){const auto diagnostic=ep_marks[d]->read();std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"ep4\",\"rank\":%d,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"mixer_exchange\",\"hc1\",\"router\",\"shared\",\"routed_complete\",\"expert_exchange\",\"combine_write\"],\"us\":",d,t);print_numbers(diagnostic);std::printf(",\"not_headline_timing\":true,\"do_not_sum_rank_maxima\":true}\n");}
             PhaseMarks control_marks(0,9);selected.input(a,t);if(t<=8)selected.capture(t,&control_marks);selected.run(t,t,&control_marks);selected_exact(selected.snapshot(t),selected_oracle);
-            std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"selected\",\"rank\":0,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"hc1\",\"router\",\"resident_plan_or_bulk_hostgroup_shared_overlap\",\"shared_or_empty_bulk_boundary\",\"routed_complete\",\"combine_write\"],\"us\":",t);print_numbers(control_marks.read());std::printf(",\"host_group_cpu_us\":%.6f,\"not_headline_timing\":true}\n",t>8?selected.last_host_group_us:0.0);
+            const auto control_diagnostic=control_marks.read();std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"selected\",\"rank\":0,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"hc1\",\"router\",\"resident_plan_or_bulk_hostgroup_shared_overlap\",\"shared_or_empty_bulk_boundary\",\"routed_complete\",\"combine_write\"],\"us\":",t);print_numbers(control_diagnostic);std::printf(",\"host_group_cpu_us\":%.6f,\"not_headline_timing\":true}\n",t>8?selected.last_host_group_us:0.0);
             if(t>8)for(int down=0;down<2;++down)for(int j=0;j<P::mmq::kQwen4BucketWidths;++j){const auto& r=down?selected.bucket_receipt.down[j]:selected.bucket_receipt.gu[j];if(!r.launches)continue;
                 std::printf("{\"kind\":\"selected_bucket_launch\",\"projection\":%s,\"T\":%d,\"type\":%d,\"tile_I\":%d,\"tile_J\":%d,\"experts\":%llu,\"CTAs\":%llu,\"uncompacted_CTAs\":%llu,\"launches\":%llu}\n",down?"\"down\"":"\"gate_up\"",t,r.type,r.tile.i,r.tile.j,(unsigned long long)r.experts,(unsigned long long)r.tile.ctas,(unsigned long long)r.tile.rectangular_ctas,(unsigned long long)r.launches);}
             // Destroy captures before events referenced by those graphs.
