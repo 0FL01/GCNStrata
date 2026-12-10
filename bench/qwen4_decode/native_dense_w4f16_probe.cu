@@ -150,10 +150,14 @@ int main(int argc,char** argv){
                 need(K::qwen4_dense_w4_dequant_f16(w.w4.data,scratch.as<uint16_t>(),w.k,w.m,s.s),"full expansion");s.sync();const auto got=scratch.read();
                 need(!std::memcmp(got.data(),w.expanded.data(),w.expanded.size()*2),"full CPU expansion mismatch");
                 for(size_t i=w.expanded.size()*2;i<got.size();++i)need(got[i]==0xff,"full expansion tail changed");expansion_values+=w.expanded.size();
+                need(K::qwen4_dense_w4_dequant_f16_scalar(w.w4.data,scratch.as<uint16_t>(),w.k,w.m,s.s),"scalar conversion control");
+                s.sync();need(scratch.read()==got,"full scalar/vector expansion equivalence failed");
                 Graph b(s.s,4,[&]{K::dequant_f16(8,w.w8.data,0,w.m,w.k,scratch.as<uint16_t>(),s.s);});
                 Graph c(s.s,4,[&]{need(K::qwen4_dense_w4_dequant_f16(w.w4.data,scratch.as<uint16_t>(),w.k,w.m,s.s),"timed expansion");});
                 b.run();c.run();s.sync();std::vector<double> bt,ct;for(int repeat=0;repeat<2;++repeat){bt.push_back(b.time(s));ct.push_back(c.time(s));ct.push_back(c.time(s));bt.push_back(b.time(s));}
-                std::printf("{\"kind\":\"expansion_timing\",\"name\":\"%s\",\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_baseline\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":4}\n",w.name.c_str(),median(bt),median(ct),median(ct)/median(bt));
+                Graph previous(s.s,4,[&]{need(K::qwen4_dense_w4_dequant_f16_scalar(w.w4.data,scratch.as<uint16_t>(),w.k,w.m,s.s),"scalar timed control");});
+                previous.run();c.run();s.sync();std::vector<double> pt,nt;for(int repeat=0;repeat<2;++repeat){pt.push_back(previous.time(s));nt.push_back(c.time(s));nt.push_back(c.time(s));pt.push_back(previous.time(s));}
+                std::printf("{\"kind\":\"expansion_timing\",\"name\":\"%s\",\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_baseline\":%.9f,\"previous_scalar_us\":%.6f,\"candidate_over_previous_scalar\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":4}\n",w.name.c_str(),median(bt),median(ct),median(ct)/median(bt),median(pt),median(nt)/median(pt));
             }
             if(layer==0){partial_checks(s,*matrices.front());partial_checks(s,*matrices.back());}
             for(int T:{512,4096}){
