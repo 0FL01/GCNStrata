@@ -7,6 +7,36 @@ namespace strata::kernels {
 namespace {
 constexpr int Threads=256,RowLanes=32,RowsPerBlock=Threads/RowLanes;
 bool aligned(const void* p){return p && !(reinterpret_cast<uintptr_t>(p)&15u);}
+
+__global__ void __launch_bounds__(Threads) dequant_f16_kernel(
+        const uint8_t* bank,__half* output,unsigned values){
+    const unsigned i=blockIdx.x*Threads+threadIdx.x;
+    if(i>=values)return;
+    const unsigned group=i/32,groups=values/32;
+    const int nibble=(bank[i/2]>>(4*(i&1)))&15;
+    const int code=nibble>=8?nibble-16:nibble;
+    const float scale=reinterpret_cast<const float*>(bank+size_t(groups)*16)[group];
+    output[i]=__float2half_rn(__fmul_rn(scale,float(code)));
+}
+// Four threads consume one per32 group. Each reads one packed word and
+// writes eight consecutive FP16 values as one aligned16-byte store. Weight
+// scale, signed code and both roundings are the scalar target's arithmetic.
+__global__ void __launch_bounds__(Threads) dequant_f16_vec8_kernel(
+        const uint8_t* bank,__half* output,unsigned values){
+    const unsigned i=blockIdx.x*Threads+threadIdx.x;
+    if(i>=values/8)return;
+    const unsigned group=i/4,groups=values/32;
+    const uint32_t packed=reinterpret_cast<const uint32_t*>(bank)[i];
+    const float scale=reinterpret_cast<const float*>(bank+size_t(groups)*16)[group];
+    __align__(16) __half result[8];
+#pragma unroll
+    for(unsigned j=0;j<8;++j){
+        const int u=(packed>>(4*j))&15,code=u>=8?u-16:u;
+        result[j]=__float2half_rn(__fmul_rn(scale,float(code)));
+    }
+    reinterpret_cast<uint4*>(output)[i]=*reinterpret_cast<const uint4*>(result);
+}
+
 template<int Bits> struct Activation {
     const uint4* high;
     const uint4* low;
@@ -204,6 +234,25 @@ template<int Bits> void launch(const void* bank,const void* prepared,float* out,
 } // namespace
 bool qwen4_dense_prepare_f32(const float* x,int k,int rows,int bits,void* out,void* s){return prepare(x,k,rows,bits,out,s);}
 bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out,void* s){return prepare(x,k,rows,bits,out,s);}
+static bool dequant_dispatch(const void* bank,uint16_t* out,int k,int m,void* stream,bool vectorized){
+    const auto layout=qwen4_dense_w4_layout(k,m);
+    if(!aligned(bank) || !aligned(out) || !layout.bytes)return false;
+    const auto a=reinterpret_cast<uintptr_t>(bank),b=reinterpret_cast<uintptr_t>(out);
+    const size_t bytes=size_t(k)*m*2;
+    if((b>=a && b-a<layout.bytes) || (a>b && a-b<bytes))return false;
+    const unsigned values=unsigned(k)*unsigned(m);
+    if(vectorized)dequant_f16_vec8_kernel<<<(values/8+Threads-1)/Threads,Threads,0,static_cast<cudaStream_t>(stream)>>>(
+        static_cast<const uint8_t*>(bank),reinterpret_cast<__half*>(out),values);
+    else dequant_f16_kernel<<<(values+Threads-1)/Threads,Threads,0,static_cast<cudaStream_t>(stream)>>>(
+        static_cast<const uint8_t*>(bank),reinterpret_cast<__half*>(out),values);
+    return cudaGetLastError()==cudaSuccess;
+}
+bool qwen4_dense_w4_dequant_f16(const void* bank,uint16_t* out,int k,int m,void* stream){
+    return dequant_dispatch(bank,out,k,m,stream,true);
+}
+bool qwen4_dense_w4_dequant_f16_scalar(const void* bank,uint16_t* out,int k,int m,void* stream){
+    return dequant_dispatch(bank,out,k,m,stream,false);
+}
 bool qwen4_dense_w4_mm(const void* bank,const void* prepared,float* out,int k,int m,int rows,int ldy,int bits,int tile,void* stream){
     if(!aligned(bank) || !aligned(prepared) || !out || !qwen4_dense_w4_layout(k,m).bytes ||
        !qwen4_dense_activation_bytes(k,rows,bits) || ldy<m || ldy>1000000 ||

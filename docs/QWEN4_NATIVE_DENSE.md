@@ -235,3 +235,88 @@ session compatibility and full memory accounting. It must not silently route
 prompt work to the original Q8 bank under a W4 identity. Actual bulk timing
 comes before long task qualification; coherent own-target T1/speculation,
 all thirty GDN states, task quality/TTCR and 350K capacity remain required.
+
+## Explicit prompt arithmetic: W4F16 bulk gate
+
+The next candidate identity is `qwen4-dense-w4a8-decode-w4f16-prefill-v1`.
+It consumes the same immutable signed W4 bank in both modes. Scalar target
+decode and verifier rows use the measured W4A8 arithmetic above. The prompt
+API expands each W4 value as `RN16(RN32(scale * signed_code))` into the
+existing FP16 GEMM scratch and runs the selected FP16-input, FP32-output
+hipBLAS GEMM. Expansion is executed and measured on every projection call;
+there is no extra resident FP16 weight bank and no original-Q8 fallback.
+The source weights must have finite FP16 expansions. Prompt versus decode
+is an explicit consumer mode, not a token-count heuristic. A final prompt
+row evaluated through the target T1 API uses the decode mode.
+
+This is a new, declared mixed numerical profile. Vendor GEMM implementation
+and library identity are part of its qualification; prompt results need not
+match the native A8 reduction or the historical Q8 arithmetic. A runtime
+consumer and persistent bank ownership have not yet been implemented.
+
+`qwen4_native_dense_w4f16_probe` is the bounded early actual-bulk gate. It
+uses the retained T4096 FP16 inputs from the selected 64K prompt, at T512 and
+T4096, and all seven front/output projection matrices in representative GDN
+layer 0 and QSA layer 3. These are independently retained projection inputs;
+recurrence and attention are not recomputed between the front and output
+projections. The selected Q8 baseline uses the same input types, leading
+dimensions and hipBLAS handle. Both arms include weight expansion every call.
+
+The probe checks every GPU-expanded FP16 weight against a separate host
+expansion and all outputs against GEMM on the independently host-expanded
+weight image. That is an independent weight-construction oracle, not an
+independent CPU GEMM-reduction oracle. Full output replay, captured graph
+input A/B/A refresh, inactive output rows, allocation canaries, immutable
+inputs/banks, six partial weight shapes and invalid/overlapping argument
+rejections are also checked. Same-stream ordering owns scratch reuse;
+explicit default-stream handoffs precede nonblocking consumers after each
+allocation group. Original-Q8 output errors are diagnostic and do not gate
+the new profile's task quality. Component timings and their 30/10 weighted
+sums are not actual full-model latency, AgentOps throughput or quality.
+
+The early bulk result must be available before a long runtime qualification.
+The R11/035 narrow result remains the basis for decode; this probe does not
+repeat it or silently select the slower old A8 bulk entry.
+
+### R12/030: correct arithmetic, scalar converter cost fails
+
+Source `7d411ba`, ELF `04470ffa…`, completed with exit0 and clean worker
+closure. All60,817,408 expanded FP16 weight values matched the host;
+117,964,800 output values passed the independent host-weight GEMM oracle
+and full replay, and13,107,200 values passed refreshed captured input.
+The six partial shapes and bounds/canaries passed.
+
+Complete representative projection sets cost7.10% more at T512 and0.61%
+more at T4096. The precommitted per-width weighted limit was3%, so this
+receipt does not admit a long runtime qualification. The isolated W4
+converter took248–249 microseconds versus66 for the selected Q8 converter
+on8192×2048 matrices,126.6 versus35.5 on the half-size matrices, and19.7
+versus8.1 on the K/V matrices.
+
+The selected Q8 converter already uses eight values per thread and packed
+16-byte stores; the initial W4 converter used one value per thread and
+16-bit stores. A bounded equivalent vectorized converter is the next
+dataflow experiment. This source difference and measured timing do not
+alone establish a particular occupancy or cache mechanism.
+
+The vectorized successor retains the scalar converter in the same ELF. Four
+threads decode each per32 group; each thread reads one packed32-bit word and
+writes eight FP16 results with an aligned16-byte store. Every expanded weight
+must match both the host oracle and scalar control before timing. Isolated
+scalar/vector ABBA timing and complete projection costs remain separate; the
+profile arithmetic and per-call expansion contract are unchanged.
+
+### R12/031: vector converter and full bulk cost pass
+
+Source `671af6c`, ELF `725ecc2b…`, passed all030 arithmetic checks plus
+full scalar/vector expansion equality. Same-ELF scalar costs reproduced:
+248.52→59.70 microseconds for the largest matrix,126.52→31.70 for a
+half-size matrix and19.68→7.56 for a K/V matrix. The vector converter also
+ran6–11% faster than the selected original Q8 converter.
+
+The complete projection sets, including expansion every call, cost1.02%
+less at T512 and0.46% less at T4096 in the30GDN/10QSA weighted component
+sums. Both precommitted bulk cost limits pass. This admits an early actual
+runtime screen with the035 W4A8 decode arithmetic and this same-bank W4F16
+prompt arithmetic. No resident FP16 bank is needed by this candidate.
+The full model, real task quality and350K capacity remain separate gates.
