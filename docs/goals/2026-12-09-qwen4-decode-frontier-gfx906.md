@@ -1463,3 +1463,65 @@ independent reviews and exclusions are recorded in the
 and [architecture note](../QWEN4_RANK_OWNERSHIP.md).
 
 Architecture and executable commands remain on research branch `rd/qwen4-rank-owned-20261210` at `c365d49`; the unchanged GDN-only runtime is not selected for production.
+
+## 2026-12-10 R6: full-stage micro-pipeline has a measured native gain; SDK trace failed
+
+Reconciled jobs040/041/042/060/061 from the retained45-file collection
+SHA-256 `8d4351151dea53bc6ac925d5e03e448388d02467788f45cdf4624ea4c579fc6c`.
+Runtime `8ad93315b0eff6604fc39d5f5a4377a8ce3422e9`, coherent ELF
+`e1b1ffb8ca95c5ff96b3db7a53a36a67d0a402fd209cb7c2107961d912ca0b6f`,
+keeps the original trunk40 target. This default-off architecture splits an
+already-proposed verifier window into contiguous row groups and hands completed
+groups to the next full stage. It creates a pipeline within one window; it does
+not predict an uncommitted next window. Native OFF/G2/G4 arms use the same ELF,
+fixed width, input IDs and remaining configuration.
+
+The two real AgentOps inputs (indices2 and18,128 generated tokens each) are exact
+across all three arms in output IDs, input/work/finish, and accepted/offered
+counters. These are one matched screen per arm, not a live-service throughput
+claim or a repeated-trial confidence interval. The first request includes cold
+process/graph effects; the second has warmed graphs. Both start with cold prompt
+state, and the pooled numbers retain both requests.
+
+- FixedT8, job040: OFF53.235 / G2 68.141 / G4 69.047t/s, giving G4 **+29.70%**
+  pooled TG. All arms retain177/574 accepted/offered. Warm verifier means fall
+  47.037->34.627->34.003ms/window with47 noninitial windows in every arm.
+  G4 saves13.034ms/window and actual warm TG2410.5->1797.5ms (613.0ms);
+  first-request TG improves2398.4->1910.1ms. This is a substantial absolute
+  verifier saving, though34ms/window still exceeds the10–15ms objective.
+- FixedT4, job041: OFF73.047 / G2 81.195 / G4 73.373t/s. G2 improves pooled TG
+  **+11.15%**, with159/288 accepted/offered unchanged. Warm verifier means are
+  27.058/23.518/26.587ms; G2 saves3.540ms/window and warm TG1570.4->1388.9ms.
+  Four one-row groups give only+0.45% pooled, while two two-row groups improve.
+- FixedT2, job060: OFF68.141 / G2 68.552 / G4 68.238t/s. Warm TG is
+  1638.4/1639.0/1640.2ms and verifier means18.948/18.944/18.969ms. One-row
+  groups provide no useful measured gain. This motivates the separate minimum
+  two-row grouping policy; it is not evidence that more groups always help.
+
+Job042 state PASS used the same runtime ELF and explicit full-GDN observer tools
+`2a960cc`:21 requests,19 complete all30-layer witnesses (65,863,680 recurrent and
+convolution bytes per witnessed request), plus four-owner GDN/PLE/QSA state.
+Actual T1 supplies the oracle. Same-frontier checks cover actual DFlash acceptance,
+hot append, detour/park/remount with owner readbacks, reset and recovery after STOP;
+forced B8 rejection adds63 windows with0/441 accepted/offered. Decode STOP emits9
+reference versus10 candidate tokens: common9 match, and **canonical equality is
+not claimed across those different frontiers**. Interrupted prefill has no complete
+canonical witness; the subsequent reset is exact. PP4 disk SAVE/RESTORE remain
+explicitly refused. Accepted EOS at each odd width is a separate qualification,
+not an implied property of this generic state gate.
+
+Job061 SDK instrumentation **failed** with a30-second handoff timeout into layer30;
+its window was not used. All failure logs and worker receipts are retained; KFD
+drained to EMPTY. The failure occurred under external tracing, but that does not
+establish its cause. Useful simultaneous four-GPU kernel execution is **not
+trace-proven** by this attempt. Clean native timings above remain separate from
+this failed instrumented run.
+
+**Decision:** advance the measured micro-pipeline architecture with width-aware
+minimum two-row groups (`e12e899`), requiring its own state/odd-prefix/EOS,
+full-corpus, capacity and performance evidence. Results from `8ad9331` are not
+transferred to that new ELF. This receipt establishes no live AgentOps gain,
+full-engine350K capacity, production promotion or achievement of>=200t/s.
+[Original micro-pipeline receipt](../../bench/qwen4_decode/receipts/20261210-micro-pipeline-r6-original.json)
+pins every retained file, source/ELF/build closure, per-request timings and work,
+all state limitations, and the failed SDK evidence.
