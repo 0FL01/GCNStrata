@@ -305,3 +305,18 @@ writes eight FP16 results with an aligned16-byte store. Every expanded weight
 must match both the host oracle and scalar control before timing. Isolated
 scalar/vector ABBA timing and complete projection costs remain separate; the
 profile arithmetic and per-call expansion contract are unchanged.
+
+### R12/031: vector converter and full bulk cost pass
+
+Source `671af6c`, ELF `725ecc2b…`, passed all030 arithmetic checks plus
+full scalar/vector expansion equality. Same-ELF scalar costs reproduced:
+248.52→59.70 microseconds for the largest matrix,126.52→31.70 for a
+half-size matrix and19.68→7.56 for a K/V matrix. The vector converter also
+ran6–11% faster than the selected original Q8 converter.
+
+The complete projection sets, including expansion every call, cost1.02%
+less at T512 and0.46% less at T4096 in the30GDN/10QSA weighted component
+sums. Both precommitted bulk cost limits pass. This admits an early actual
+runtime screen with the035 W4A8 decode arithmetic and this same-bank W4F16
+prompt arithmetic. No resident FP16 bank is needed by this candidate.
+The full model, real task quality and350K capacity remain separate gates.
