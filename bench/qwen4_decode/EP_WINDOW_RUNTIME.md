@@ -106,3 +106,38 @@ receipt SHA256 is
 This establishes compilation and ordered-slot closure, not a linked engine
 or runtime parity. The Verifier layout changed: a complete dependency-aware
 engine build must recompile every consumer of its header.
+
+## EP2 adjacent-pair experiment
+
+`STRATA_Q4_EP_WINDOW=1 STRATA_Q4_EP_RANKS=2` selects a separate transport
+experiment. Missing `STRATA_Q4_EP_RANKS` or exact `4` retains EP4; every other
+value is refused, and an explicit rank selection requires the enable flag.
+Owners 0/1 use devices 0/1 and owners 2/3 use devices 2/3. Device parity selects
+the expert shard (`expert_id % 2`). A stage launches only its adjacent partner
+(`owner ^ 1`), alongside its existing owner graph. The window has four helper
+launches plus four owner launches, still no host scheduling inside a layer.
+
+Each GPU retains its full original ten-layer banks and copies 128 experts from
+each of its partner's ten layers. Unrelated stages have no pointers in that
+device's shard map. Startup proves every copied byte against the resident
+source; capacity checks include the actual typed bank sizes and the same
+768 MiB reserve. The owner graph must contain exactly ten input DMA nodes to
+its partner and none to the other two devices. The same epoch, stage order,
+five-second wait bound, original top-k slots, canonical combine and terminal
+cancellation protocol apply. The public verifier/window class layout is
+unchanged.
+
+This tests a cost mechanism exposed by the stage-local EP4 engine screens:
+the foreign contribution payload is one-half of the total instead of
+three-quarters, one input/ready/done exchange replaces three per layer, and
+each participating GPU receives a larger expert batch. It sacrifices ideal
+four-way weight parallelism. The paired mechanism therefore needs actual
+same-ELF T4/T8/adaptive measurements; component speed ratios are insufficient.
+It has no throughput or deployment claim before those gates.
+
+The CPU placement test independently checks all 20480 expert bindings across
+both rank counts, every physical owner, foreign packed offsets, inactive
+devices, empty/skewed routing, and unique original slots. The retained actual
+route planner test separately verifies canonical FP32 reduction. These tests
+do not replace device bank proofs, changing-window outputs, state/rollback,
+hot/reset/STOP, or the 350000-token capacity gate.

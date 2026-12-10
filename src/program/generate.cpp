@@ -62,6 +62,7 @@
 #include "strata/kernels/qsa.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/core/qwen4_ep_placement.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/program/mtp_prefill_schedule_device.hpp"
 #include "../core/dflash2_qwen.hpp"
@@ -5552,6 +5553,13 @@ int main(int argc, char** argv) {
                              (int) slot_mtp.size(), mtp.device(), (double) slot_mtp.front()->vram_bytes() / 1048576.0,
                              (double) fb / 1073741824.0);
             }
+        }
+    }
+    if (const char* ranks = std::getenv("STRATA_Q4_EP_RANKS")) {
+        const char* enable = std::getenv("STRATA_Q4_EP_WINDOW");
+        if (strata::core::qwen4_ep_requested_ranks(ranks) < 0 || !enable || std::strcmp(enable, "1")) {
+            std::fprintf(stderr, "strata generate: STRATA_Q4_EP_RANKS requires exact 2 or 4 and STRATA_Q4_EP_WINDOW=1\n");
+            return 2;
         }
     }
     if (strata::core::Qwen4EpWindow::requested()) {

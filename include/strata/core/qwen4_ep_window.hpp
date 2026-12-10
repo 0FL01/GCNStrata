@@ -9,12 +9,14 @@
 namespace strata::core {
 struct VerifyHits;
 
-// STRATA_Q4_EP_WINDOW=1: each PP4 owner runs beside three foreign peer graphs
+// STRATA_Q4_EP_WINDOW=1: each PP4 owner runs beside foreign peer graphs
 // for its ten-layer stage. Peers drain before the next owner starts; no GPU
 // hosts an owner graph and a waiting peer graph at the same time.
 // PP4 owner graphs keep every other operator/state.
 // Original banks remain resident for prefill; each rank duplicates only its
-// quarter of foreign-layer banks. Initially T1 stays on the local path.
+// shard of foreign-layer banks. Initially T1 stays on the local path.
+// STRATA_Q4_EP_RANKS=2 selects adjacent pairs and one helper per owner;
+// missing or exact4 retains all four ranks and three helpers per owner.
 class Qwen4EpWindow {
 public:
     struct Stage {
