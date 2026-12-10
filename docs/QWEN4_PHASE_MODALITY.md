@@ -68,3 +68,40 @@ image content, malformed-image refusal before rebind, STOP and subsequent reset,
 actual350K capacity, actual64K prefill, unchanged fixed32 vision and real AgentOps.
 Phase and original numerical leaves must be measured with their own explicit
 identity; no standalone result is inherited as this policy's quality evidence.
+
+## Executable first native gate
+
+`bench/qwen4_decode/modality_native_gate.py` is a separate, default-off
+qualification driver for this numerical policy. It uses the unchanged frozen
+whole-line native reader and full 30-layer GDN observer for ordinary requests.
+The actual-T1 and adaptive-spec8 arms execute the same candidate, configuration
+and input sequence. An actual CPU-generated image fixture binds the selected
+renderer, normalized red image, exact fixed32 request and encoder dependencies;
+derived embedding and malformed-file cases are labeled diagnostics.
+
+The first gate covers thirteen requests per arm and five whole-bank generations:
+phase text, original image, original continuation and parked restore, image-free
+compatible-prefix continuation, an embedding-byte cache-identity change, return
+to unrelated phase text, malformed-image refusal, STOP during rebind, and fresh
+phase continuation afterward. A diagnostic `pin=16` is before the first image
+pad; implicit root checkpoints remain disabled. Supplied image keys and the
+embedding-byte hash path each have their own unchanged-image reuse control.
+
+The bank reader requires every generation's 40 layers, four owners and 10240
+experts, exact fixed slot/source/active extents, full valid-payload readback, and
+stable fingerprints when returning to a previous leaf. Each transition must
+complete its bank footer and graph recapture before the policy request marker,
+and its measured time must be contained in request prefill/wall time. No
+inference-time expert streaming is allowed.
+
+STOP is sent only after the first owner has emitted real replacement-bank
+progress and before the whole-model footer arrives. Its separate receiver keeps
+native token, DONE, owner-state and residency accounting, and admits a zero-read
+prefill cancellation without fabricating a progress record. A fatal process is
+retained as a failed first gate; this driver does not claim injected partial-
+failure recovery. Existing PP4 disk SAVE/RESTORE refusal is checked explicitly.
+
+CPU protocol tests are synthetic boundary tests, not hardware evidence. This
+first native gate does not qualify fixed32 HTTP vision quality, AgentOps task
+quality, clean throughput, bulk prefill, or 350K transition capacity. Those remain
+separate gates, with no inheritance from the earlier uninstalled phase profile.
