@@ -28,9 +28,9 @@ struct Buffer {
     uint8_t* allocation=nullptr;uint8_t* p=nullptr;size_t bytes=0;
     Buffer()=default;Buffer(const Buffer&)=delete;Buffer& operator=(const Buffer&)=delete;
     ~Buffer(){if(allocation)cudaFree(allocation);}
-    void init(size_t n) {need(!allocation&&n,"buffer extent");bytes=n;ck(cudaMalloc((void**)&allocation,n+512),"allocate");p=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"guard clear");}
+    void init(size_t n) {need(!allocation&&n,"buffer extent");bytes=n;ck(cudaMalloc((void**)&allocation,n+512),"allocate");p=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"guard clear");ck(cudaStreamSynchronize(nullptr),"publish guards to nonblocking probe stream");}
     template<class T>T* as()const{return reinterpret_cast<T*>(p);}
-    void put(const void* src,size_t n){need(n==bytes,"upload extent");ck(cudaMemcpy(p,src,n,cudaMemcpyHostToDevice),"upload");}
+    void put(const void* src,size_t n){need(n==bytes,"upload extent");ck(cudaMemcpy(p,src,n,cudaMemcpyHostToDevice),"upload");ck(cudaStreamSynchronize(nullptr),"publish upload to nonblocking probe stream");}
     template<class T>void put(const std::vector<T>& v){put(v.data(),v.size()*sizeof(T));}
     std::vector<uint8_t> get(size_t off=0,size_t n=0)const {
         if(!n)n=bytes-off;need(off+n<=bytes,"read extent");std::vector<uint8_t>b(n);ck(cudaMemcpy(b.data(),p+off,n,cudaMemcpyDeviceToHost),"readback");return b;

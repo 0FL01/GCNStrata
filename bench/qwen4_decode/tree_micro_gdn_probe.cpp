@@ -20,11 +20,11 @@ void need(bool x,const char* why){if(!x)throw std::runtime_error(why);}
 void ck(cudaError_t x,const char* why){if(x!=cudaSuccess)throw std::runtime_error(std::string(why)+": "+cudaGetErrorString(x));}
 struct Buffer {
  uint8_t* allocation=nullptr; uint8_t* p=nullptr;size_t bytes;
- explicit Buffer(size_t n):bytes(n){ck(cudaMalloc((void**)&allocation,n+512),"allocate");p=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"guards");}
+ explicit Buffer(size_t n):bytes(n){ck(cudaMalloc((void**)&allocation,n+512),"allocate");p=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"guards");ck(cudaStreamSynchronize(nullptr),"publish guards to nonblocking probe stream");}
  ~Buffer(){if(allocation)cudaFree(allocation);} Buffer(const Buffer&)=delete;
  template<class T>T* as()const{return reinterpret_cast<T*>(p);}
- template<class T>void put(const std::vector<T>& x){need(x.size()*sizeof(T)==bytes,"extent");ck(cudaMemcpy(p,x.data(),bytes,cudaMemcpyHostToDevice),"upload");}
- template<class T>void object(const T& x){need(sizeof(T)==bytes,"object extent");ck(cudaMemcpy(p,&x,bytes,cudaMemcpyHostToDevice),"upload object");}
+ template<class T>void put(const std::vector<T>& x){need(x.size()*sizeof(T)==bytes,"extent");ck(cudaMemcpy(p,x.data(),bytes,cudaMemcpyHostToDevice),"upload");ck(cudaStreamSynchronize(nullptr),"publish upload to nonblocking probe stream");}
+ template<class T>void object(const T& x){need(sizeof(T)==bytes,"object extent");ck(cudaMemcpy(p,&x,bytes,cudaMemcpyHostToDevice),"upload object");ck(cudaStreamSynchronize(nullptr),"publish descriptor to nonblocking probe stream");}
  void poison(cudaStream_t s){ck(cudaMemsetAsync(p,0xcd,bytes,s),"poison");}
  std::vector<uint8_t> get(size_t off=0,size_t n=0)const{if(!n)n=bytes-off;need(off+n<=bytes,"read extent");std::vector<uint8_t>x(n);ck(cudaMemcpy(x.data(),p+off,n,cudaMemcpyDeviceToHost),"readback");return x;}
  void same(size_t off,const Buffer& ref,size_t roff,size_t n,const char* why)const{need(get(off,n)==ref.get(roff,n),why);checked+=n;}
