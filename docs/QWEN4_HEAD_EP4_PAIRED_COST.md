@@ -90,3 +90,26 @@ streams before the width sweep, and validates event completion and finite
 nonnegative intervals. The latter covers the selected bulk host-route path.
 This corrects diagnostic event materialization only. Clean samples still use
 the unchanged uninstrumented graphs and every operator remains unchanged.
+
+## R14 measured complete-layer result
+
+Job062 passed all four own-target width gates, both captured/uncaptured event
+preflights and exact raw recomputation of128 clean samples. The complete-layer
+GPU body is slower than selected e12: T1 348.640→478.880µs, T2
+425.759→565.439µs, T3 521.440→644.000µs, and T512
+19.369→29.564ms. No candidate is promoted by this result.
+
+The separate bulk diagnostics identify approximately4.0–4.4ms per rank in
+each of the two exchanges, and6.52–6.92ms for local routed work versus5.32ms
+for the selected whole-layer bucket. Narrow GDN4 also deserves a bounded
+discriminator; instrumented rank sums include material event and launch-skew
+overhead and must not be used as clean subtraction budgets.
+
+The next isolated transport experiment retains all numerical expressions,
+narrow publishing and the original causal/cancel/commit checks, replacing
+only bulk publish with captured DeviceToDevice copies. It must verify the
+exact graph memcpy-node inventory before replay.
+
+The [public receipt](../bench/qwen4_decode/receipts/20261210-r14-head-ep4-paired-cost.json)
+retains the original failed061, all successful062 width/phase/route/bucket
+results, and hashes of27 rechecked source and raw-evidence files.
