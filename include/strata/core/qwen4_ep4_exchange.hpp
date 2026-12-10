@@ -28,7 +28,11 @@ public:
     Qwen4EP4Exchange(const Qwen4EP4Exchange&) = delete;
     Qwen4EP4Exchange& operator=(const Qwen4EP4Exchange&) = delete;
     bool init(const std::array<void*,4>& ordered_streams, int max_tokens,
-              int phases_per_replay, std::string& error);
+              int phases_per_replay, std::string& error, bool bulk_dma = false);
+    // Explicit transport option only: T>8 uses captured DeviceToDevice copies
+    // on each source stream. T<=8 retains the original publish kernel. Callers
+    // must census every captured graph before launch: four memcpy nodes per
+    // active producer per bulk phase, no children hiding additional copies.
     // Capture ONLY, in strictly increasing phase order 0..phases-1 on each
     // rank. Tokens and masks must match across all four captures. This arena
     // admits one immutable schedule; construct another for another width.

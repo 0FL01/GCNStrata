@@ -70,7 +70,7 @@ struct Qwen4EP4Exchange::Impl {
     uint32_t* control=nullptr; // mapped: base epoch, cancel, per-rank failure
     int capacity=0,phases=0,tokens=0;
     uint64_t generation=0;
-    bool flight=false,initialized=false,sealed=false;
+    bool flight=false,initialized=false,sealed=false,bulk_dma=false;
     std::atomic<bool> failed{false};
     ~Impl() {
         if(control){__atomic_store_n(control+1,1u,__ATOMIC_SEQ_CST);std::atomic_thread_fence(std::memory_order_seq_cst);}
@@ -95,11 +95,11 @@ struct Qwen4EP4Exchange::Impl {
 };
 Qwen4EP4Exchange::Qwen4EP4Exchange()=default;
 Qwen4EP4Exchange::~Qwen4EP4Exchange()=default;
-bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int phases,std::string& error) {
+bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int phases,std::string& error,bool bulk_dma) {
     if(p_)return reject("already initialized",error);
     if(capacity<1||capacity>512||phases<2||phases>82||(phases&1))return reject("capacity/phase admission",error);
     for(void* s:streams)if(!s)return reject("all four ordered streams required",error);
-    auto p=std::make_unique<Impl>();p->capacity=capacity;p->phases=phases;p->phase_mask.assign(size_t(phases),~0u);
+    auto p=std::make_unique<Impl>();p->capacity=capacity;p->phases=phases;p->bulk_dma=bulk_dma;p->phase_mask.assign(size_t(phases),~0u);
     int count=0;if(!check(cudaGetDeviceCount(&count),"device count",error)||count!=4)return reject("exactly four visible devices required",error);
     if(!check(hipHostMalloc(reinterpret_cast<void**>(&p->control),64,
                            hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"coherent control allocation",error))return false;
@@ -141,7 +141,16 @@ bool Qwen4EP4Exchange::record(int rank,int phase,int tokens,unsigned mask,const 
         seen.at[d]=p.ready[rank]+(slot*Ranks+d)*FlagStride;
     }
     const int blocks=std::min(64,(words+255)/256);
-    if(mask&(1u<<rank))publish<<<blocks,256,0,p.stream[rank]>>>(reinterpret_cast<const uint32_t*>(partial),data,words);
+    if(mask&(1u<<rank)) {
+        if(p.bulk_dma&&tokens>8) {
+            // PeerAsync bypassed capture on the pinned HIP implementation.
+            // Ordinary D2D copies on the source stream produce graph nodes;
+            // the caller admits their exact inventory before any replay.
+            for(int d=0;d<Ranks;++d)if(!check(cudaMemcpyAsync(data.at[d],partial,
+                    size_t(words)*sizeof(uint32_t),cudaMemcpyDeviceToDevice,p.stream[rank]),
+                    "captured bulk publish",error)){p.failed=true;return false;}
+        } else publish<<<blocks,256,0,p.stream[rank]>>>(reinterpret_cast<const uint32_t*>(partial),data,words);
+    }
     signal<<<1,1,0,p.stream[rank]>>>(sent,p.device_control[rank],phase);
     acquire<<<1,1,0,p.stream[rank]>>>(seen,p.device_control[rank],rank,phase);
     reduce<<<blocks,256,0,p.stream[rank]>>>(p.inbox[rank]+size_t(slot)*slot_words,output,words,pitch,mask,p.device_control[rank],rank);

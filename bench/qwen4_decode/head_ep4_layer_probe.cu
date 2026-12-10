@@ -104,7 +104,7 @@ struct Rank {
     size_t weight_bytes=0;int input_tokens=0;std::vector<uint8_t> saved_state;
     void* upload(const std::vector<uint8_t>& data){auto b=std::make_unique<Buffer>();b->init(dev,data.size());b->put(data);b->equal(data.data(),data.size(),"entire immutable owned weight");weight_bytes+=data.size();void* p=b->data;weights.push_back(std::move(b));return p;}
     std::vector<uint8_t> rows(const std::vector<uint8_t>& x,size_t bytes,C::Qwen4HeadEp4Rows role){std::vector<uint8_t> out;std::string e;need(C::qwen4_head_ep4_pack_rows(x.data(),x.size(),bytes,role,dev,out,e),e);return out;}
-    Rank(int d,const HostWeights& w):dev(d){
+    Rank(int d,const HostWeights& w,const char* owner_kind="owner"):dev(d){
         On on(dev);ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"owned stream");for(auto* e:{&started,&verified,&committed})ck(cudaEventCreate(e),"owned timing event");
         for(int h=0;h<2;++h){bw.hc[h].down=static_cast<uint16_t*>(upload(w.hc[h][0]));bw.hc[h].up=static_cast<uint16_t*>(upload(w.hc[h][1]));bw.hc[h].inject=static_cast<uint16_t*>(upload(w.hc[h][2]));bw.hc[h].norm=static_cast<float*>(upload(w.hc[h][3]));}
         bw.router=static_cast<uint16_t*>(upload(w.router));bw.shared_gate_scalar=static_cast<uint16_t*>(upload(w.scalar));
@@ -123,7 +123,7 @@ struct Rank {
         const uint64_t zero=0;delay.put(&zero,8);keep.put(&zero,4);fault.put(&zero,4);
         gemm=std::make_unique<P::Gemm>();need(gemm->init(stream,size_t(D)*256,e),e);mmq=std::make_unique<P::mmq::Context>();
         P::set_act_f16(false);K::fused_gr_set_fast(1);ck(cudaDeviceSynchronize(),"explicit default-to-owned-stream initialization join");
-        std::printf("{\"kind\":\"owner\",\"rank\":%d,\"weight_bytes\":%zu,\"experts\":64,\"expert_bytes\":%zu,\"state_bytes\":%zu,\"body_scratch_bytes\":%zu,\"gdn_scratch_bytes\":%zu,\"expert_scratch_bytes\":%zu,\"full_weight_readback\":true}\n",dev,weight_bytes,bank.size(),state.bytes,bscratch.bytes,gscratch.bytes,escratch.bytes);
+        std::printf("{\"kind\":%s,\"rank\":%d,\"weight_bytes\":%zu,\"experts\":64,\"expert_bytes\":%zu,\"state_bytes\":%zu,\"body_scratch_bytes\":%zu,\"gdn_scratch_bytes\":%zu,\"expert_scratch_bytes\":%zu,\"full_weight_readback\":true}\n",json_string(owner_kind).c_str(),dev,weight_bytes,bank.size(),state.bytes,bscratch.bytes,gscratch.bytes,escratch.bytes);
     }
     ~Rank(){On on(dev);if(stream)cudaStreamSynchronize(stream);graph.reset();gemm.reset();mmq.reset();for(auto e:{started,verified,committed})if(e)cudaEventDestroy(e);if(stream)cudaStreamDestroy(stream);}
     void join(){On on(dev);ck(cudaStreamSynchronize(stream),"owned stream join");}
@@ -146,8 +146,8 @@ struct Sequential {Snapshot output;std::vector<std::array<std::vector<uint8_t>,4
 struct Layer {
     std::array<std::unique_ptr<Rank>,4> rank;
     std::unique_ptr<C::Qwen4EP4Exchange> exchange;
-    int captured=0,passes=0;bool fault_hook=false;
-    Layer(const HostWeights& w){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w);}
+    int captured=0,passes=0;bool fault_hook=false,bulk_dma=false;
+    Layer(const HostWeights& w,bool dma=false,const char* owner_kind="owner"):bulk_dma(dma){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w,owner_kind);}
     ~Layer(){
         if(exchange)exchange->cancel();bool drained=true;
         // A launch failure on a later rank may leave earlier graphs waiting.
@@ -203,7 +203,7 @@ struct Layer {
         for(auto& r:rank)r->graph.reset();exchange.reset();captured=0;
         // Eager complete execution warms lazy MMQ/BLAS dispatch before capture.
         reset();eager(t);std::array<void*,4> streams;for(int d=0;d<4;++d)streams[d]=rank[d]->stream;
-        exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string e;need(exchange->init(streams,t,2*repetitions,e),e);
+        exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string e;need(exchange->init(streams,t,2*repetitions,e,bulk_dma),e);
         for(int d=0;d<4;++d){auto& r=*rank[d];r.graph=std::make_unique<Graph>();r.graph->make(d,r.stream,[&]{
             for(int pass=0;pass<repetitions;++pass){
                 // Stress pass two consumes pass one's real output. Its distinct
@@ -213,7 +213,7 @@ struct Layer {
                 r.ffn(t);if(injected_fault_hook)inject_producer_fault<<<1,64,0,r.stream>>>(r.fault.as<uint32_t>(),r.es.plan);
                 need(exchange->record(d,2*pass+1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),e),e);r.tail(t);
             }
-        });}
+        },bulk_dma&&t>8?8*repetitions:0);}
         need(exchange->seal(e),e);captured=t;passes=repetitions;fault_hook=injected_fault_hook;
     }
     std::array<double,3> run(int t,int accept=-1,int delayed=-1,int bad_rank=-1){
@@ -245,9 +245,10 @@ int main(int argc,char** argv){
         std::ifstream input(argv[3]);need(bool(input),"actual frozen IDs");std::vector<int32_t> ids;int64_t id;while(input>>id){need(id>=0&&id<=INT32_MAX,"input token integer");ids.push_back(int32_t(id));}need(input.eof()&&!ids.empty(),"frozen IDs syntax");
         int devices=0;ck(cudaGetDeviceCount(&devices),"visible devices");need(devices==4,"exact four GPU lease");for(int d=0;d<4;++d){cudaDeviceProp p{};ck(cudaGetDeviceProperties(&p,d),"GPU properties");need(std::string(p.gcnArchName).find("gfx906")==0,"gfx906 only");}
         need(K::native_mmvq_multi_exact(),"explicit native exact-column MMVQ setting");need(P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"resident dynamic whole-expert MMQ mode");
-        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights);
+        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights,true);
         std::printf("{\"kind\":\"identity\",\"math\":%s,\"layer\":0,\"input_ids\":%zu,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"original_expert_payload_bytes\":%zu,\"original_PP4_expert_duplicate_bytes\":0,\"scope\":\"complete owned layer; no full-model speed or task quality claim\"}\n",json_string(C::kQwen4HeadEp4Math).c_str(),ids.size(),(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len,weights.experts.blobs.size());
-        bool rejected_producer_proven=false;
+        std::set<int> rejected_producer_widths;
+        std::puts("{\"kind\":\"bulk_dma_transport_identity\",\"bulk_threshold\":8,\"narrow_publish_unchanged\":true,\"same_rank_reduction\":true,\"actual_graph_memcpy_inventory_required\":true}");
         for(int t:widths){
             const int pos=t<=8?prefix_len:0;need(size_t(pos)+size_t(t)*2<=ids.size(),"two actual distinct row payloads");
             layer.bootstrap(model,ids,pos);const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);layer.set_input(a,t);layer.reset();layer.eager(t);const auto oracle_a=layer.snapshot(t,true);
@@ -275,14 +276,16 @@ int main(int argc,char** argv){
             };
             const auto chain_a=chain(a,oracle_a),chain_b=chain(b,oracle_b);need(chain_a.R!=chain_b.R,"causal chain A/B discriminate");
             layer.capture(t,2);for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,(replay+1)%4);equivalent(layer.snapshot(t,true),replay==1?chain_b:chain_a,true);}
+            std::array<size_t,4> reuse_copies{};for(int d=0;d<4;++d)reuse_copies[d]=layer.rank[d]->graph->memcpy_nodes;
             layer.cancelled(t);layer.set_input(a,t);
-            if(t==1){layer.capture(t,1,true);bool rejected=false;try{layer.run(t,t,-1,2);}catch(const std::exception& e){rejected=std::string(e.what())=="owned producer status rejected before all-rank commit";if(!rejected)throw;}
-                need(rejected,"injected local producer failure must block commit");for(auto& r:layer.rank)exact(r->state.get(),r->saved_state,"failed producer commits no rank");std::string e;need(!layer.exchange->begin(e),"local producer failure poisons arena");rejected_producer_proven=true;}
+            if(t==1||t==512){layer.capture(t,1,true);bool rejected=false;try{layer.run(t,t,-1,2);}catch(const std::exception& e){rejected=std::string(e.what())=="owned producer status rejected before all-rank commit";if(!rejected)throw;}
+                need(rejected,"injected local producer failure must block commit");for(auto& r:layer.rank)exact(r->state.get(),r->saved_state,"failed producer commits no rank");std::string e;need(!layer.exchange->begin(e),"local producer failure poisons arena");rejected_producer_widths.insert(t);}
             layer.capture(t,1);
             std::vector<double> body,total,wall;for(int i=0;i<iterations;++i){auto x=layer.run(t,t);body.push_back(x[0]);total.push_back(x[1]);wall.push_back(x[2]);}
             layer.snapshot(t,false);std::array<int,4> routed{};for(int id:oracle_a.ids)++routed[id%4];
             std::printf("{\"kind\":\"complete_layer\",\"T\":%d,\"prefix\":%d,\"iterations\":%d,\"body_gpu_critical_median_us\":%.6f,\"body_join_commit_gpu_span_median_us\":%.6f,\"host_begin_finish_commit_median_us\":%.6f,\"owned_entries\":[%d,%d,%d,%d],\"logical_exchanges\":2,\"wire_payload_bytes\":%llu,\"transport_bytes_per_rank\":%zu,\"output_fnv\":\"%016llx\",\"graph_ABA_skew\":true,\"four_phase_slot_reuse\":true,\"cancel_readonly_and_poison\":true,\"own_sequential_T1\":%s,\"all_replicas_exact\":true,\"canonical_readonly_verifier\":true,\"reject_prefixes\":%zu,\"quality_qualified\":false,\"performance_vs_selected_qualified\":false}\n",t,pos,iterations,median(body),median(total),median(wall),routed[0],routed[1],routed[2],routed[3],(unsigned long long)size_t(2)*4*3*t*N*4,layer.exchange->resident_bytes_per_rank(),(unsigned long long)fnv(oracle_a.R.data(),oracle_a.R.size()),t<=8?"true":"false",keeps.size());
+            std::printf("{\"kind\":\"bulk_dma_transport_gate\",\"T\":%d,\"memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"two_pass_memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"child_nodes\":0,\"two_slot_causal_ABA\":true,\"cancel_readonly\":true,\"producer_failure_no_commit\":%s}\n",t,layer.rank[0]->graph->memcpy_nodes,layer.rank[1]->graph->memcpy_nodes,layer.rank[2]->graph->memcpy_nodes,layer.rank[3]->graph->memcpy_nodes,reuse_copies[0],reuse_copies[1],reuse_copies[2],reuse_copies[3],rejected_producer_widths.count(t)?"true":"false");
         }
-        need(rejected_producer_proven,"T1 failed-producer no-commit proof required");std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"failed_local_producer_commits_no_rank\":true,\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
+        need(rejected_producer_widths==std::set<int>({1,512}),"T1 and bulk failed-producer no-commit proofs required");std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"failed_local_producer_commits_no_rank\":true,\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_layer_probe: %s\n",e.what());return 1;}
 }

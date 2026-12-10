@@ -3401,3 +3401,24 @@ parking and vision are unsupported by this experimental adapter. Broad
 qualification waits for the measured GDN/transport bottlenecks to improve.
 
 Evidence: [native adapter CPU receipt](../../bench/qwen4_decode/receipts/20261210-head-ep4-native-cpu.json).
+
+## R14/063 — captured DMA publication rejected by complete cost
+
+The experimental explicit bulk-DMA option remains disabled by default. Its
+complete layer gate passed all required own-state, accepted-prefix, A/B/A,
+causal two-slot, cancellation and producer-fault checks. Actual graphs showed
+0 memcpy nodes per rank at narrow widths,8 for one bulk body and16 for two.
+
+The same-ELF T512 comparison increased GPU body time from29.544 to32.649ms
+(+10.51%) and complete host time from31.634 to34.755ms (+9.87%). Selected e12
+versus DMA was19.346 versus32.471ms body and19.380 versus34.604ms complete
+host. Keep shader publication in full40; no production adoption is justified.
+Root independently rehashed32 evidence files and recomputed all128 selected
+paired samples and32 same-ELF samples; every public decision matched exactly.
+Raw closure `a3dabbb68af943106e68f2cc4ce21fe354ecd9fdb9f45f2e609abd1e7d1357db`;
+root review `cd0507871094849b9f69ad54cff48c46aee31c15643456658787ad98721bed45`.
+
+See [the scoped DMA result](../QWEN4_HEAD_EP4_BULK_DMA.md) and
+[the complete receipt](../../bench/qwen4_decode/receipts/20261210-r14-head-ep4-bulk-dma.json).
+Original R14/061 failed diagnostics and R14/062 negative complete costs remain
+immutable. Selected production remains e12; the200t/s goal stays open.
