@@ -104,7 +104,6 @@ template<int Tile> struct Shared<8,Tile>{uint4 high[Tile*32],low[Tile*32];float 
 template<int Bits,int T,int Groups,bool RegisterFloor32=false>
 __global__ void __launch_bounds__(Threads) narrow_shared_kernel(const uint8_t* bank,Activation<Bits> x,
         float* output,int m,int ldy){
-    if constexpr(RegisterFloor32)asm volatile("" ::: "v31");
     __shared__ Shared<Bits,T*Groups/32> a;
     const unsigned row=blockIdx.x*RowsPerBlock+(threadIdx.x/32),lane=threadIdx.x&31;
     for(unsigned i=threadIdx.x;i<T*Groups;i+=Threads){
@@ -132,6 +131,7 @@ __global__ void __launch_bounds__(Threads) narrow_shared_kernel(const uint8_t* b
         for(int delta=16;delta;delta>>=1)sum[t]=__fadd_rn(sum[t],__shfl_xor_sync(0xffffffffu,sum[t],delta,32));
         if(!lane)output[size_t(t)*ldy+row]=sum[t];
     }
+    if constexpr(RegisterFloor32)asm volatile("" ::: "v31");
 }
 
 template<int Bits,int Tile>
