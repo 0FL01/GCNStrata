@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""CPU-only closure for immutable R11 W4A4 evidence after a wrapper schema error.
+"""CPU-only closure for immutable W4A4 own-state and capacity evidence.
 
 The original job/result receipts are retained. The complete native reader is
 replayed over the original ordered log bytes, including every token, DONE,
 owner state and all30 GDN states. No inference or service action is performed.
+The default per32 mode requires the original R11 typed-descriptor wrapper
+failure. Explicit G16 mode instead requires the R12 wrappers and jobs to pass;
+neither mode substitutes the other's numerical identity or receipt contract.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import sys
+
+W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
+G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 
 
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -38,7 +44,7 @@ def observer_descriptor(gate, identity, state):
     return expected
 
 
-def parse_arm(gate, arm_dir, stored, ids_for_case, state, files):
+def parse_arm(gate, arm_dir, stored, ids_for_case, state, files, profile=W4A4_PROFILE):
     path = arm_dir / 'native.private.log'; files[str(path)] = sha(path)
     journal_path = arm_dir / 'requests.private.jsonl'; files[str(journal_path)] = sha(journal_path)
     journal = [json.loads(line) for line in journal_path.read_text().splitlines()]
@@ -73,7 +79,8 @@ def parse_arm(gate, arm_dir, stored, ids_for_case, state, files):
         need(info.get(key) == value, 'Actual native INFO contract differs: ' + key)
     banks = stored['checks'].get('numerical_resident_banks')
     if banks is not None:
-        rebuilt_banks = json.loads(json.dumps(gate.numerical_policy.bank_witness(path.read_text(), 'w4a4')))
+        implementation = 'w4a4-g16' if profile == G16_PROFILE else 'w4a4'
+        rebuilt_banks = json.loads(json.dumps(gate.numerical_policy.bank_witness(path.read_text(), implementation)))
         need(rebuilt_banks == banks, 'Full raw resident-bank witness differs')
     return parsed, raw_gdn_rows
 
@@ -85,6 +92,10 @@ def run(a):
     sys.path.insert(0, str(Path(screen['tools']) / 'bench/qwen4_decode'))
     import qualify_spec as gate
     qplan = load(screen['qualification']); fixtures = load(qplan['fixtures']['path']); corpus = load(qplan['corpus']['path'])
+    profile = a.profile
+    need(qplan['numerical_transition']['kind'] == profile and
+         qplan['numerical_transition']['environment_delta'] == {'STRATA_Q4_W4A4': 'g16' if profile == G16_PROFILE else '1'},
+         'Explicit recompute profile differs from the frozen numerical target')
     base = gate.p.corpus_rows(corpus, 64, [qplan['base_index']])[0]['ids']
     other = gate.p.corpus_rows(corpus, 64, [qplan['other_index']])[0]['ids']
     files = {str(Path(a.screen)): a.screen_sha256, str(Path(__file__)): sha(__file__)}
@@ -93,10 +104,19 @@ def run(a):
         root = Path(directory); wrapper_path = root / 'receipt.private.json'; summary_path = root / 'native/summary.private.json'
         wrapper, summary, terminal = load(wrapper_path), load(summary_path), load(terminal_path)
         for path in (wrapper_path, summary_path, Path(terminal_path)): files[str(path)] = sha(path)
-        need(terminal['returncode'] == 1 and not terminal['timed_out'] and terminal['cleanup_error'] is None and
-             wrapper['status'] == 'FAIL_W4A4_NATIVE_GATE' and wrapper['error'] == "RuntimeError('Observer scope differs')" and
+        need(not terminal['timed_out'] and terminal['cleanup_error'] is None and
              wrapper['native_returncode'] == 0 and wrapper['kfd_after'] == 'EMPTY' and wrapper['native_summary_sha256'] == sha(summary_path),
-             'Original wrapper failure was not solely the typed descriptor assertion')
+             'Native completion or owned cleanup differs')
+        if profile == G16_PROFILE:
+            wrapper_status = 'PASS_W4A4_OWN_TARGET_STATE_AND_ROLLBACK' if mode == 'state' else 'PASS_W4A4_350K_CAPACITY'
+            need(terminal['returncode'] == 0 and wrapper['status'] == wrapper_status and 'error' not in wrapper and
+                 wrapper.get('mode') == mode and
+                 (wrapper.get('own_target_state_qualified') is True if mode == 'state' else wrapper.get('capacity_qualified') is True),
+                 'G16 requires its original passing native wrapper and terminal job')
+        else:
+            need(terminal['returncode'] == 1 and wrapper['status'] == 'FAIL_W4A4_NATIVE_GATE' and
+                 wrapper['error'] == "RuntimeError('Observer scope differs')",
+                 'Original wrapper failure was not solely the typed descriptor assertion')
         state = mode == 'state'; expected = 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' if state else 'NUMERICAL_CAPACITY_EXECUTED'
         need(summary['status'] == expected and summary['identity']['mode'] == mode, 'Native hardware qualification did not pass')
         descriptor = observer_descriptor(gate, summary['identity'], state)
@@ -121,10 +141,10 @@ def run(a):
                 if case == 'stop/prefill': return fixtures['65536']['ids']
                 if case == 'capacity/349000': return fixtures['349000']['ids']
                 raise RuntimeError('Unrecognized frozen case: ' + case)
-            found, count = parse_arm(gate, root / 'native' / arm['arm'], arm, input_ids, state, files)
+            found, count = parse_arm(gate, root / 'native' / arm['arm'], arm, input_ids, state, files, profile)
             parsed[arm['arm']] = found; rows += count
             if state:
-                need(arm['checks']['numerical_resident_banks']['math_identity'] == 'qwen4-expert-affine-w4a4-midpoint-v1', 'State arm did not execute own W4A4 target')
+                need(arm['checks']['numerical_resident_banks']['math_identity'] == profile, 'State arm did not execute own W4A4 target')
                 if arm['arm'] == 'reference': need(all(row['accept'] == row['offered'] == 0 for row in found.values()), 'Actual T1 reference offered drafts')
         checks = {}
         if state:
@@ -153,8 +173,11 @@ def run(a):
                          'requests': sum(len(value) for value in parsed.values()), 'checks': checks,
                          'native_summary_sha256': sha(summary_path), 'original_receipts_unchanged': True}
     result = {'schema': 'qwen4.w4a4-runtime-recompute.v1', 'status': 'PASS_STATE_AND_350K_FROM_RAW', 'hardware': results,
-              'files_sha256': files, 'gpu_execution': False, 'service_actions': False, 'original_wrapper_failures_retained': True,
+              'files_sha256': files, 'gpu_execution': False, 'service_actions': False, 'original_wrapper_failures_retained': profile == W4A4_PROFILE,
               'quality_qualified': False, 'prefill_regression_resolved': False, 'production_qualified': False}
+    if profile == G16_PROFILE:
+        result.update(numerical_target=profile, original_passing_receipts_unchanged=True,
+                      historical_per32_failed_receipts_untouched=True)
     out = Path(a.out)
     with out.open('x') as stream: json.dump(result, stream, sort_keys=True, indent=2, allow_nan=False); stream.write('\n')
     print(json.dumps({'status': result['status'], 'out': str(out), 'sha256': sha(out), 'files': len(files),
@@ -165,4 +188,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('screen','screen-sha256','state-dir','state-job-result','capacity-dir','capacity-job-result','out'):
         parser.add_argument('--' + name, required=True)
+    parser.add_argument('--profile', choices=(W4A4_PROFILE, G16_PROFILE), default=W4A4_PROFILE)
     run(parser.parse_args())
