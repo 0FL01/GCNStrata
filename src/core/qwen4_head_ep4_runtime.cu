@@ -104,7 +104,7 @@ __global__ void status_after_layer(const float* R,size_t count,const uint32_t* g
                                   const int32_t* route_status,int t,LayerStatus* output){
     __shared__ uint32_t bad;
     if(threadIdx.x==0)bad=0;__syncthreads();
-    uint32_t local=0;for(size_t i=threadIdx.x;i<count;i+=blockDim.x)local|=!isfinite(R[i]);
+    uint32_t local=0;for(size_t i=threadIdx.x;i<count;i+=blockDim.x)local|=(__float_as_uint(R[i])&0x7f800000u)==0x7f800000u;
     if(local)atomicOr(&bad,local);__syncthreads();
     if(threadIdx.x==0){LayerStatus s;s.finite=bad;s.route=uint32_t(*route_status);s.mixer=gdn?*gdn:control?control->status:0;
         if(control){const auto c=control->ticket,q=*ticket;
@@ -174,12 +174,12 @@ struct Qwen4HeadEp4Runtime::Impl {
     K::PleTable table;K::PleConsts ple_consts{};K::RopeScaling rope{};
     void* host_embedding=nullptr;int embedding_type=-1;size_t embedding_row_bytes=0;
     std::vector<int32_t> tokens,pending_tokens;int64_t pos=0;int accepted=0;
-    uint64_t generation=0,serial=0;bool initialized=false,pending=false,failed=false;
+    uint64_t generation=0,serial=0;bool initialized=false,pending=false,failed=false,commit_started=false;
     int pending_t=0,head_rows=0,first_head_row=0;
     Frame* pending_frame=nullptr;
-    std::atomic<bool> cancelled{false};std::atomic<uint64_t> cancel_serial{0};std::mutex api,cancel_lock;Qwen4EP4Exchange* active=nullptr;
+    std::atomic<bool> cancelled{false},flight{false};std::atomic<uint64_t> cancel_serial{0};std::mutex api,cancel_lock;Qwen4EP4Exchange* active=nullptr;
     void set_active(Qwen4EP4Exchange* e){std::lock_guard<std::mutex> lock(cancel_lock);active=e;}
-    void cancel(){cancel_serial.fetch_add(1,std::memory_order_acq_rel);cancelled=true;std::lock_guard<std::mutex> lock(cancel_lock);if(active)active->cancel();}
+    void cancel(){std::lock_guard<std::mutex> lock(cancel_lock);cancel_serial.fetch_add(1,std::memory_order_acq_rel);cancelled=true;if(active)active->cancel();}
     bool drain(){bool good=true;for(int d=0;d<4;++d)if(rank[d]){if(cudaSetDevice(d)!=cudaSuccess){good=false;continue;}if(rank[d]->stream&&cudaStreamSynchronize(rank[d]->stream)!=cudaSuccess)good=false;}return good;}
     void graphs_clear(){set_active(nullptr);pending_frame=nullptr;verifier.clear();prompt.reset();}
     ~Impl(){cancel();if(!drain()){for(auto& x:verifier)x.second.release();prompt.release();for(auto& r:rank)r.release();std::fprintf(stderr,"head EP4 runtime: common drain failed; all peer consumers/arenas retained until process exit\n");return;}
@@ -232,8 +232,9 @@ struct Qwen4HeadEp4Runtime::Impl {
             for(auto& a:r.layer){if(!a.is_qsa){ck(cudaMemsetAsync(a.state_arena,0,L::state_words*4,r.stream),"reset GDN canonical state");ck(cudaMemsetAsync(a.gs.status,0,4,r.stream),"reset GDN status");}else if(L::qsa_active(d)){std::string e;need(K::qwen4_ep4_qsa_reset(a.qsa_state,a.qs,r.stream,e),e);}}
             ck(cudaMemsetAsync(r.ws.body.hc_sync,0,K::kFusedGrSyncWords*4,r.stream),"reset HC counters");if(d==3)ck(cudaMemsetAsync(r.ws.argmax,0,K::argmax_rows_scratch_bytes(8),r.stream),"reset head counters");}
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemsetAsync(r.ws.expected_pos,0,4,r.stream),"reset logical frontier");status_after_commit<<<1,64,0,r.stream>>>(r.ws.commit_views,r.ws.expected_pos,r.ws.status);}
-        need(drain(),"reset state drain failed");check_commit_status();need(cancel_serial.load(std::memory_order_acquire)==cancellation,"cancelled during reset");
-        tokens.clear();pending_tokens.clear();pos=0;accepted=0;pending=false;pending_t=0;failed=false;cancelled=false;head_rows=0;
+        need(drain(),"reset state drain failed");check_commit_status();
+        {std::lock_guard<std::mutex> lock(cancel_lock);need(cancel_serial.load(std::memory_order_acquire)==cancellation,"cancelled during reset");cancelled=false;}
+        tokens.clear();pending_tokens.clear();pos=0;accepted=0;pending=false;pending_t=0;failed=false;commit_started=false;flight=false;head_rows=0;
     }
     void inputs(const std::vector<int32_t>& input){
         std::vector<int32_t> previous(input.size()*2);for(size_t i=0;i<input.size();++i)for(int j=0;j<2;++j){const int64_t at=int64_t(tokens.size())+int64_t(i)-2+j;previous[2*i+j]=at<0?-1:at<int64_t(tokens.size())?tokens[size_t(at)]:input[size_t(at)-tokens.size()];}
@@ -310,12 +311,12 @@ struct Qwen4HeadEp4Runtime::Impl {
         need(f->exchange->seal(e),e);reserve_check();if(mode==Qwen4HeadEp4Mode::VerifierG16){auto* p=f.get();verifier.emplace(t,std::move(f));return *p;}prompt=std::move(f);return *prompt;
     }
     void run(const std::vector<int32_t>& input,Qwen4HeadEp4Mode mode,Qwen4HeadEp4Result& result){
-        need(initialized&&!failed&&!cancelled.load()&&!pending,"run requires healthy consumed transaction");const int t=int(input.size());
+        need(initialized&&!failed&&!cancelled.load()&&!pending,"run requires healthy consumed transaction");need(input.size()<=size_t(options.bulk_rows),"input width overflow");const int t=int(input.size());
         need((mode==Qwen4HeadEp4Mode::VerifierG16||mode==Qwen4HeadEp4Mode::PromptG32)&&t>=1&&t<=options.bulk_rows&&(mode!=Qwen4HeadEp4Mode::VerifierG16||t<=8),"run phase/width admission");
         need(pos>=0&&pos+t<=options.max_context,"context capacity");for(int x:input)need(x>=0&&x<Vocab,"token ID outside original vocabulary");need(serial<std::numeric_limits<uint64_t>::max(),"transaction serial exhausted");
         accepted=0;head_rows=0;result={};const auto before=std::chrono::steady_clock::now();inputs(input);auto& f=frame(t,mode);set_active(f.exchange.get());std::string e;need(f.exchange->begin(e),e);
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaEventRecord(r.started,r.stream),"whole40 start");ck(cudaGraphLaunch(f.exec[d],r.stream),"whole40 launch");ck(cudaEventRecord(r.ended,r.stream),"whole40 finish marker");}
-        need(f.exchange->finish(e),e);set_active(nullptr);need(!cancelled.load(),"cancelled before global producer admission");
+        flight=true;const bool completed=f.exchange->finish(e);flight=false;need(completed,e);set_active(nullptr);need(!cancelled.load(),"cancelled before global producer admission");
         for(int d=0;d<4;++d){device(d);std::array<LayerStatus,Layers> verdict{};auto& r=*rank[d];ck(cudaMemcpy(verdict.data(),r.ws.status,sizeof verdict,cudaMemcpyDeviceToHost),"all layer producer verdicts");
             for(int l=0;l<Layers;++l)need(!(verdict[l].mixer|verdict[l].route|verdict[l].finite|verdict[l].protocol),"producer rejected before any canonical commit: rank="+std::to_string(d)+" layer="+std::to_string(l));
             float ms=0;ck(cudaEventElapsedTime(&ms,r.started,r.ended),"complete40 interval");result.body_us=std::max(result.body_us,double(ms)*1000);}
@@ -329,22 +330,41 @@ struct Qwen4HeadEp4Runtime::Impl {
         need(initialized&&!failed&&!cancelled.load()&&pending,"commit requires admitted pending transaction");need(keep>=0&&keep<=pending_t,"accepted prefix bound");
         // All forty/all-rank verdicts and the head were read before this point.
         // Per-layer retained producers have not been reused since that gate.
-        need(pending_frame&&pending_frame->t==pending_t,"admitted commit graph missing");const int32_t expected=int32_t(pos+keep);
+        need(pending_frame&&pending_frame->t==pending_t,"admitted commit graph missing");const int32_t expected=int32_t(pos+keep);commit_started=true;
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemcpyAsync(r.ws.keep,&keep,4,cudaMemcpyHostToDevice,r.stream),"common accepted prefix");ck(cudaMemcpyAsync(r.ws.expected_pos,&expected,4,cudaMemcpyHostToDevice,r.stream),"common committed frontier");
             ck(cudaGraphLaunch(pending_frame->commit_exec[d],r.stream),"whole40 accepted prefix launch");}
         need(drain(),"accepted prefix common drain");
-        check_commit_status();tokens.insert(tokens.end(),pending_tokens.begin(),pending_tokens.begin()+keep);pos+=keep;accepted=keep;pending_tokens.clear();pending=false;pending_t=0;pending_frame=nullptr;
+        check_commit_status();tokens.insert(tokens.end(),pending_tokens.begin(),pending_tokens.begin()+keep);pos+=keep;accepted=keep;pending_tokens.clear();pending=false;pending_t=0;pending_frame=nullptr;commit_started=false;
+    }
+    void abort(){
+        need(initialized&&!commit_started,"cannot abort a failed canonical commit or uninitialized runtime");const uint64_t cancellation=cancel_serial.load(std::memory_order_acquire);const bool discard=failed||cancelled.load();
+        need(drain(),"abort common join failed");set_active(nullptr);flight=false;const int32_t zero=0,expected=int32_t(pos);
+        for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemcpyAsync(r.ws.keep,&zero,4,cudaMemcpyHostToDevice,r.stream),"abort keep0");ck(cudaMemcpyAsync(r.ws.expected_pos,&expected,4,cudaMemcpyHostToDevice,r.stream),"abort accepted frontier");
+            for(auto& a:r.layer){if(!a.is_qsa){ck(cudaMemsetAsync(a.gs.status,0,4,r.stream),"discard readonly GDN producer status");continue;}if(!L::qsa_active(d))continue;
+                K::Qwen4EP4QsaFrontier f{};K::Qwen4EP4QsaControl c{};K::Qwen4EP4QsaTicket ticket{};
+                ck(cudaMemcpy(&f,a.qsa_state.frontier,sizeof f,cudaMemcpyDeviceToHost),"abort QSA ownership witness");ck(cudaMemcpy(&c,a.qs.control,sizeof c,cudaMemcpyDeviceToHost),"abort QSA control witness");ck(cudaMemcpy(&ticket,a.ticket,sizeof ticket,cudaMemcpyDeviceToHost),"abort QSA ticket witness");
+                need(f.position==pos,"abort cannot restore a changed canonical frontier");
+                if(f.pending_owner){need(f.pending_owner==reinterpret_cast<uint64_t>(a.qs.control)&&c.pending==1&&ticket.base==pos&&ticket.tokens>=1&&ticket.tokens<=options.bulk_rows,"abort pending owner/ticket mismatch");std::string e;need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,ticket.tokens,r.ws.keep,rope,r.stream,e),e);}
+                else{need(c.pending==0,"abort orphaned pending control");ck(cudaMemsetAsync(&a.qs.control->status,0,4,r.stream),"discard inactive QSA producer verdict");}
+            }
+            status_after_commit<<<1,64,0,r.stream>>>(r.ws.commit_views,r.ws.expected_pos,r.ws.status);
+        }
+        need(drain(),"abort prefix restoration common join");check_commit_status();if(discard)graphs_clear();
+        {std::lock_guard<std::mutex> lock(cancel_lock);need(cancel_serial.load(std::memory_order_acquire)==cancellation,"cancelled during abort");cancelled=false;}
+        failed=false;pending=false;pending_t=0;pending_frame=nullptr;pending_tokens.clear();accepted=0;head_rows=0;
     }
 };
 
 Qwen4HeadEp4Runtime::Qwen4HeadEp4Runtime():p_(std::make_unique<Impl>()){}
 Qwen4HeadEp4Runtime::~Qwen4HeadEp4Runtime()=default;
 bool Qwen4HeadEp4Runtime::memory_plan(const Qwen4HeadEp4Options& o,Qwen4HeadEp4Memory& m,std::string& e){try{head_ep4::Model model(o.pack,o.shards);m=plan(o,model);e.clear();return true;}catch(const std::exception& x){e=x.what();return false;}}
-bool Qwen4HeadEp4Runtime::init(const Qwen4HeadEp4Options& o,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{need(!p_->initialized,"already initialized");p_->load(o);e.clear();return true;}catch(const std::exception& x){p_->failed=true;p_->cancel();e=x.what();return false;}}
+bool Qwen4HeadEp4Runtime::init(const Qwen4HeadEp4Options& o,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{need(!p_->initialized&&!p_->failed,"initialization may be attempted only once");p_->load(o);e.clear();return true;}catch(const std::exception& x){p_->failed=true;p_->cancel();e=x.what();return false;}}
 bool Qwen4HeadEp4Runtime::reset(std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->reset();e.clear();return true;}catch(const std::exception& x){p_->failed=true;p_->cancel();e=x.what();return false;}}
-bool Qwen4HeadEp4Runtime::run(const std::vector<int32_t>& x,Qwen4HeadEp4Mode m,Qwen4HeadEp4Result& r,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->run(x,m,r);e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();p_->set_active(nullptr);e=z.what();return false;}}
+bool Qwen4HeadEp4Runtime::run(const std::vector<int32_t>& x,Qwen4HeadEp4Mode m,Qwen4HeadEp4Result& r,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->run(x,m,r);e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();p_->flight=false;p_->set_active(nullptr);e=z.what();return false;}}
 bool Qwen4HeadEp4Runtime::commit(int n,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->commit(n);e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();e=z.what();return false;}}
 void Qwen4HeadEp4Runtime::cancel(){p_->cancel();}
+bool Qwen4HeadEp4Runtime::abort(std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->abort();e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();e=z.what();return false;}}
+bool Qwen4HeadEp4Runtime::replay_in_flight()const{return p_->flight.load();}
 int64_t Qwen4HeadEp4Runtime::position()const{std::lock_guard<std::mutex> lock(p_->api);return p_->pos;}
 const Qwen4HeadEp4Memory& Qwen4HeadEp4Runtime::memory()const{return p_->census;}
 const float* Qwen4HeadEp4Runtime::accepted_taps(int& n)const{std::lock_guard<std::mutex> lock(p_->api);n=p_->accepted;return p_->initialized&&!p_->failed?p_->rank[3]->ws.taps:nullptr;}

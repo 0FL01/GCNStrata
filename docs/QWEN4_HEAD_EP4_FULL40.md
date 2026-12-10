@@ -4,8 +4,8 @@ This additive runtime is a distinct numerical target:
 `qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1`.
 `STRATA_QWEN4_HEAD_EP4_RUNTIME` is off by default. The standalone executable
 `qwen4_head_ep4_runtime_probe` does not select or modify a production profile.
-Its first source revision is an implementation awaiting coherent compilation
-and its own full-model hardware gates. The qualified component receipts for
+Its first source revision passed coherent compilation; its own full-model
+hardware gates remain outstanding. The qualified component receipts for
 the original-weight complete layer and QSA2 retain their original scopes.
 
 ## Ownership and arithmetic
@@ -61,7 +61,10 @@ QSA tickets and preserves the accepted logical state.
 Every graph replay advances its transport epoch. Healthy RESET keeps captured
 graphs and their monotone exchange epochs, resets logical state and increments
 QSA/runtime generations. A poisoned or cancelled runtime first drains all four
-streams and destroys its dependent graphs/transport before reuse. Destruction
+streams. `abort()` consumes outstanding QSA tickets with keep0, restores the
+accepted logical frontier, and destroys its dependent graphs/transport before
+reuse. It refuses recovery after any failed canonical commit submission.
+Destruction
 globally drains all peer senders before freeing any peer-visible memory. If a
 common join cannot be proved, the allocations remain until process exit.
 
@@ -85,11 +88,12 @@ width destroys the previous prompt graph after a common join.
 
 `--check` uses pinned real token IDs and tests all40 original-head logits against
 the same runtime's sequential T1 arithmetic, canonical accepted prefixes for
-T1/T2/T3/T8, keep0 A/B/A replay and deterministic RESET replay of a full prompt
-chunk. It reports complete graph and host intervals separately. This initial
+T1/T2/T3/T8, discriminating keep0 A/B/A replay, an actually submitted graph's
+cancellation/accepted-prefix recovery, and deterministic RESET replay of a full
+prompt chunk. It reports complete graph and host intervals separately. This initial
 probe does not fill350K, run AgentOps, implement native SAVE/LOAD, or constitute
 an HTTP frontend. Those are further full-runtime acceptance gates, along with
-complete-layer matched cost and cancellation/fault testing, before promotion.
+complete-layer matched cost and producer-fault testing, before promotion.
 
 No speedup follows from graph phase counts or component correctness. Hardware
 performance, actual maximum-rank memory, quality and supported context must be

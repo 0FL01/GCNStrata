@@ -34,10 +34,10 @@ struct Qwen4HeadEp4Result {
 // One serialized host caller. cancel() may be called concurrently; every other
 // operation, including destruction, waits for that caller and the four streams.
 // A successful run is a pending transaction. Only commit(0..T) advances canonical
-// state; no next run is admitted until that transaction is consumed or reset.
+// state; no next run is admitted until that transaction is consumed, aborted or reset.
 // All forty producer verdicts and the original head must pass before any rank
-// canonical commit. Any execution error poisons the instance until a drained
-// reset rebuilds the captured transport arenas.
+// canonical commit. Any execution error poisons the instance until a proven
+// abort or drained reset rebuilds the captured transport arenas.
 class Qwen4HeadEp4Runtime {
 public:
     Qwen4HeadEp4Runtime();
@@ -50,6 +50,11 @@ public:
     bool run(const std::vector<int32_t>& tokens,Qwen4HeadEp4Mode,Qwen4HeadEp4Result&,std::string&);
     bool commit(int keep,std::string&);
     void cancel();
+    // Drain and discard an uncommitted window, including after cancel(), while
+    // preserving every previously accepted logical state. A failed device or
+    // partially submitted canonical commit cannot be recovered by this API.
+    bool abort(std::string&);
+    bool replay_in_flight() const;
     int64_t position() const;
     const Qwen4HeadEp4Memory& memory() const;
     // Accepted taps on device3 remain live until the next run/reset. The caller

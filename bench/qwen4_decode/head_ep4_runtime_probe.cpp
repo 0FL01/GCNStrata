@@ -1,11 +1,13 @@
 #include "strata/core/qwen4_head_ep4_runtime.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace C=strata::core;
@@ -34,11 +36,19 @@ int main(int argc,char** argv){
             need(r.commit(keep,e),e);need(state(r)==reference_state[keep],"all40 accepted-prefix canonical state differs");++cases;
             std::printf("{\"kind\":\"prefix\",\"T\":%d,\"keep\":%d,\"own_t1_full_logits\":true,\"all40_state\":true,\"body_us\":%.9f,\"host_us\":%.9f}\n",t,keep,q.body_us,q.host_us);std::fflush(stdout);}
         reset_prefix(r,ids);const auto base=state(r);std::vector<float> first;
-        for(int replay=0;replay<3;++replay){auto x=slice(ids,32,3);if(replay==1)x[1]=ids[44];run(r,x,Mode::VerifierG16,-1);std::vector<float> actual;need(r.copy_logits(2,actual,e),e);if(replay==0)first=actual;if(replay==2)need(first==actual,"full40 A/B/A replay output");need(r.commit(0,e),e);need(state(r)==base,"keep0 replay canonical state");}
+        const auto different=std::find_if(ids.begin(),ids.end(),[&](int32_t x){return x!=ids[33];});need(different!=ids.end(),"fixture needs a distinct B token");
+        for(int replay=0;replay<3;++replay){auto x=slice(ids,32,3);if(replay==1)x[1]=*different;run(r,x,Mode::VerifierG16,-1);std::vector<float> actual;need(r.copy_logits(2,actual,e),e);if(replay==0)first=actual;
+            if(replay==1)need(std::memcmp(first.data(),actual.data(),actual.size()*4)!=0,"A/B payload discriminator is flat");if(replay==2)need(std::memcmp(first.data(),actual.data(),actual.size()*4)==0,"full40 A/B/A replay output");need(r.commit(0,e),e);need(state(r)==base,"keep0 replay canonical state");}
+        std::atomic<bool> finished{false};bool cancelled_result=true;std::string cancelled_error;
+        std::thread pending([&]{C::Qwen4HeadEp4Result q;cancelled_result=r.run(slice(ids,32,3),Mode::VerifierG16,q,cancelled_error);finished=true;});
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(10);bool observed=false;
+        while(!finished.load()&&std::chrono::steady_clock::now()<until){if(r.replay_in_flight()){observed=true;break;}std::this_thread::sleep_for(std::chrono::microseconds(50));}
+        r.cancel();pending.join();need(observed&&!cancelled_result,"must cancel an actually submitted all-rank graph");need(r.abort(e),e);need(state(r)==base,"cancel/abort changed accepted logical state");
+        run(r,slice(ids,32,3),Mode::VerifierG16,-1);std::vector<float> recovered;need(r.copy_logits(2,recovered,e),e);need(std::memcmp(first.data(),recovered.data(),recovered.size()*4)==0,"new transport after cancel differs at same accepted frontier");need(r.commit(0,e),e);need(state(r)==base,"cancel recovery keep0 state");
         Digest bulk_state{};std::vector<float> bulk_logits;
         for(int replay=0;replay<2;++replay){need(r.reset(e),e);const auto q=run(r,slice(ids,0,options.bulk_rows),Mode::PromptG32,-1);std::vector<float> actual;need(r.copy_logits(options.bulk_rows-1,actual,e),e);need(r.commit(options.bulk_rows,e),e);const auto current=state(r);
-            if(replay==0){bulk_state=current;bulk_logits=actual;}else need(current==bulk_state&&actual==bulk_logits,"own prompt full40 RESET replay");
+            if(replay==0){bulk_state=current;bulk_logits=actual;}else need(current==bulk_state&&std::memcmp(actual.data(),bulk_logits.data(),actual.size()*4)==0,"own prompt full40 RESET replay");
             std::printf("{\"kind\":\"bulk\",\"T\":%d,\"replay\":%d,\"body_us\":%.9f,\"host_us\":%.9f}\n",options.bulk_rows,replay,q.body_us,q.host_us);}
-        std::printf("{\"kind\":\"complete\",\"prefix_cases\":%d,\"own_original_head_logits\":true,\"canonical_gdn_qsa_ple\":true,\"aba_keep0\":true,\"bulk_reset_replay\":true,\"quality_qualified\":false,\"capacity_filled\":false,\"production_dispatch\":false}\n",cases);return 0;
+        std::printf("{\"kind\":\"complete\",\"prefix_cases\":%d,\"own_original_head_logits\":true,\"canonical_gdn_qsa_ple\":true,\"aba_keep0\":true,\"inflight_cancel_preserves_prefix\":true,\"bulk_reset_replay\":true,\"quality_qualified\":false,\"capacity_filled\":false,\"production_dispatch\":false}\n",cases);return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_runtime_probe: %s\n",e.what());return 1;}
 }
