@@ -2217,12 +2217,16 @@ if(STRATA_QWEN4_HEAD_EP4_COMPONENTS)
   if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite" OR NOT TARGET strata_mmq)
     message(FATAL_ERROR "Head EP4 components require gfx906 Qwen4 geometry and MMQ")
   endif()
-  set(_head_ep4_sources src/core/qwen4_ep4_exchange.cu src/prefill/qwen4_ep4_gdn.cu
+  set(_head_ep4_sources src/core/qwen4_ep4_exchange.cu src/prefill/qwen4_ep4_body.cu src/prefill/qwen4_ep4_gdn.cu
       src/prefill/qwen4_ep4_experts.cu src/kernels/cuda/qwen4_ep4_reduce.cu)
   set_source_files_properties(${_head_ep4_sources} PROPERTIES LANGUAGE HIP)
   add_library(strata_head_ep4 STATIC ${_head_ep4_sources})
   target_include_directories(strata_head_ep4 PRIVATE include ${_strata_gpu_include_directories})
   target_link_libraries(strata_head_ep4 PUBLIC strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
+  set_source_files_properties(bench/qwen4_decode/head_ep4_layer_probe.cu PROPERTIES LANGUAGE HIP)
+  add_executable(qwen4_head_ep4_layer_probe bench/qwen4_decode/head_ep4_layer_probe.cu)
+  target_include_directories(qwen4_head_ep4_layer_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_head_ep4_layer_probe PRIVATE strata_head_ep4 strata_artifact)
 endif()
 
 # Additive token-tree arithmetic oracle. No product target dispatches it.

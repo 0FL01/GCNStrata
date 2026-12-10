@@ -1,0 +1,223 @@
+// Complete real-input layer0 discriminator for GDN4 + whole-expert EP4.
+// Numerical/transport admission first. No model-quality or decode-speed claim.
+#include "ep_common.cuh"
+#include "strata/artifact/dequant.hpp"
+#include "strata/core/qwen4_head_ep4_layout.hpp"
+#include "strata/core/qwen4_ep4_exchange.hpp"
+#include "strata/kernels/qwen4_ep4_body.hpp"
+#include "strata/kernels/qwen4_ep4_gdn.hpp"
+#include "strata/kernels/qwen4_ep4_experts.hpp"
+#include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/fused_gr.hpp"
+#include "strata/prefill/gemm.hpp"
+#include "strata/prefill/kernels.hpp"
+#include "strata/prefill/moe_mmq.hpp"
+#include <filesystem>
+#include <map>
+#include <numeric>
+
+using namespace qwen4_ep_bench;
+namespace P=strata::prefill;
+namespace C=strata::core;
+namespace {
+using Layout=C::Qwen4HeadEp4Layout;
+constexpr int N=2048,D=8192,MaxT=512;
+void need(bool v,const std::string& e){if(!v)fail(e);}
+uint64_t fnv(const void* data,size_t bytes){uint64_t h=1469598103934665603ull;const auto* p=static_cast<const uint8_t*>(data);for(size_t i=0;i<bytes;++i){h^=p[i];h*=1099511628211ull;}return h;}
+float add_rn(float a,float b){volatile float x=a+b;return x;}
+std::vector<uint8_t> prefix(const Buffer& b,size_t n){need(n<=b.bytes,"read prefix extent");On on(b.dev);std::vector<uint8_t> x(n);ck(cudaMemcpy(x.data(),b.data,n,cudaMemcpyDeviceToHost),"read active prefix");return x;}
+template<class T>std::vector<T> values(const void* p,size_t n,int dev){On on(dev);std::vector<T> x(n);ck(cudaMemcpy(x.data(),p,n*sizeof(T),cudaMemcpyDeviceToHost),"read logical view");return x;}
+void exact(const std::vector<uint8_t>& a,const std::vector<uint8_t>& b,const char* label){need(a.size()==b.size(),std::string(label)+" extent");if(a!=b){size_t at=0;while(at<a.size()&&a[at]==b[at])++at;fail(std::string(label)+" differs at byte "+std::to_string(at));}}
+void finite(const void* p,size_t n){const auto* x=static_cast<const float*>(p);for(size_t i=0;i<n;++i)need(std::isfinite(x[i]),"nonfinite complete body output");}
+
+struct NativePack {
+    struct Tensor {int file=0,kind=0;uint64_t offset=0,bytes=0,k=0,m=0;};
+    std::filesystem::path root;std::map<std::string,Tensor> tensors;
+    explicit NativePack(const char* path):root(path){
+        std::ifstream in(root/"index.txt");need(bool(in),"native pack index");std::string line;
+        while(std::getline(in,line)){if(line.empty()||line[0]=='#')continue;std::istringstream s(line);std::vector<std::string> f;std::string x;while(s>>x)f.push_back(x);if(f.size()<9)continue;
+            Tensor t{std::stoi(f[1]),std::stoi(f[2]),std::stoull(f[3]),std::stoull(f[4]),std::stoull(f[7]),std::stoull(f[8])};need(tensors.emplace(f[0],t).second,"duplicate native tensor");}
+    }
+    std::vector<uint8_t> load(const std::string& suffix,int k,int m,bool bf16){
+        const std::string name="blk.0."+suffix;const auto it=tensors.find(name);need(it!=tensors.end(),"missing "+name);const auto& t=it->second;
+        need((t.file==0||t.file==3)&&t.k==uint64_t(k)&&std::max<uint64_t>(1,t.m)==uint64_t(m),"native tensor dimensions "+name);
+        need(bf16?(t.kind==4||t.kind==1):t.kind==2,"native tensor kind "+name);
+        const size_t words=size_t(k)*m;need(t.bytes==words*(t.kind==4?2:4),"native tensor bytes "+name);
+        std::ifstream in(root/(t.file==0?"dense.bin":"extra.bin"),std::ios::binary|std::ios::ate);need(bool(in),"native weight file");
+        const uint64_t bytes=uint64_t(in.tellg());need(t.offset<=bytes&&t.bytes<=bytes-t.offset,"native tensor range");in.seekg(t.offset);
+        std::vector<uint8_t> data(size_t(t.bytes));need(bool(in.read(reinterpret_cast<char*>(data.data()),data.size())),"native weight read");
+        if(bf16&&t.kind==1){std::vector<uint8_t> half(words*2);for(size_t i=0;i<words;++i){uint32_t x;std::memcpy(&x,data.data()+4*i,4);need(!(x&65535),"F32 primary is not exact BF16");const uint16_t y=uint16_t(x>>16);std::memcpy(half.data()+2*i,&y,2);}data=std::move(half);}
+        std::printf("{\"kind\":\"native_weight\",\"name\":%s,\"file\":%d,\"offset\":%llu,\"source_bytes\":%llu,\"runtime_bytes\":%zu,\"fnv\":\"%016llx\"}\n",json_string(name).c_str(),t.file,(unsigned long long)t.offset,(unsigned long long)t.bytes,data.size(),(unsigned long long)fnv(data.data(),data.size()));return data;
+    }
+};
+struct Model {
+    struct Ref {const strata::GgufFile* owner;const strata::TensorInfo* tensor;};
+    std::vector<std::unique_ptr<strata::GgufFile>> files;std::map<std::string,Ref> tensors;
+    std::vector<int32_t> prepared_ids;std::vector<float> prepared_embeddings;
+    explicit Model(const std::string& paths){for(const auto& p:split(paths))files.push_back(std::make_unique<strata::GgufFile>(p));
+        for(const auto& f:files)for(const auto& t:f->tensors())need(tensors.emplace(t.name,Ref{f.get(),&t}).second,"duplicate GGUF tensor");}
+    Ref at(const std::string& name)const{const auto i=tensors.find(name);need(i!=tensors.end(),"missing GGUF "+name);return i->second;}
+    std::vector<uint8_t> q80(const std::string& suffix,int k,int m)const{
+        const auto r=at("blk.0."+suffix);need(r.tensor->type==8&&r.tensor->shape==std::vector<uint64_t>{uint64_t(k),uint64_t(m)},"original native Q8 matrix shape");
+        const size_t bytes=size_t(k)*m/32*34;return {r.owner->tensor_data(*r.tensor),r.owner->tensor_data(*r.tensor)+bytes};}
+    void prepare_embeddings(const std::vector<int32_t>& ids){
+        const auto r=at("token_embd.weight");need(K::embed_type_supported(int(r.tensor->type))&&r.tensor->shape.size()==2&&r.tensor->shape[0]==N,"original native token embedding");
+        const size_t row_bytes=K::iq_row_bytes(int(r.tensor->type),N);need(row_bytes&&ids.size()<=350000,"bounded embedding preparation");
+        std::vector<uint8_t> rows(ids.size()*row_bytes);std::vector<int32_t> identity(ids.size());
+        for(size_t row=0;row<ids.size();++row){need(ids[row]>=0&&uint64_t(ids[row])<r.tensor->shape[1],"actual token id range");identity[row]=int32_t(row);
+            std::memcpy(rows.data()+row*row_bytes,r.owner->tensor_data(*r.tensor)+size_t(ids[row])*row_bytes,row_bytes);}
+        // Compact ORIGINAL rows, then the selected embedding kernel itself.
+        // No CPU dequantization approximation, and no resident table replicas.
+        On on(0);Buffer table,tokens,output;table.init(0,rows.size());table.put(rows);tokens.init(0,identity.size()*4);tokens.put(identity);output.init(0,ids.size()*N*4);
+        cudaStream_t stream=nullptr;ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"embedding preparation stream");ck(cudaDeviceSynchronize(),"embedding initializer handoff");
+        K::iq_embed_rows(int(r.tensor->type),table.data,row_bytes,tokens.as<int32_t>(),ids.size(),N,output.as<float>(),stream);ck(cudaStreamSynchronize(stream),"original embedding preparation");
+        prepared_embeddings=values<float>(output.data,ids.size()*N,0);prepared_ids=ids;finite(prepared_embeddings.data(),prepared_embeddings.size());
+        table.equal(rows.data(),rows.size(),"immutable compact original embedding rows");for(auto* b:{&table,&tokens,&output})b->check();ck(cudaStreamDestroy(stream),"embedding stream release");
+        std::printf("{\"kind\":\"embedding_preparation\",\"native_type\":%u,\"original_vocab\":%llu,\"row_bytes\":%zu,\"rows\":%zu,\"raw_rows_fnv\":\"%016llx\",\"output_fnv\":\"%016llx\",\"original_device_dequantizer\":true,\"temporary_payload_released_before_layer_allocations\":true}\n",r.tensor->type,(unsigned long long)r.tensor->shape[1],row_bytes,ids.size(),(unsigned long long)fnv(rows.data(),rows.size()),(unsigned long long)fnv(prepared_embeddings.data(),prepared_embeddings.size()*4));
+    }
+    std::vector<float> embedding(const std::vector<int32_t>& ids,size_t first,int t)const{
+        need(ids==prepared_ids&&first<=ids.size()&&size_t(t)<=ids.size()-first,"prepared actual token extent");
+        return {prepared_embeddings.begin()+first*N,prepared_embeddings.begin()+(first+size_t(t))*N};
+    }
+};
+struct HostWeights {
+    std::vector<uint8_t> hc[2][4],router,scalar,shared[3],qkv,z,out,alpha,beta,conv,gamma,dt,a;
+    Weights experts;
+    HostWeights(NativePack& pack,const Model& model,const std::string& paths):experts(paths,0){
+        for(int h=0;h<2;++h){const std::string p=h?"hc_ffn_":"hc_attn_";hc[h][0]=pack.load(p+"down.weight",D,256,true);hc[h][1]=pack.load(p+"up.weight",256,D,true);hc[h][2]=pack.load(p+"inject.weight",D,4,true);hc[h][3]=pack.load(p+"norm.weight",D,1,false);}
+        router=pack.load("ffn_gate_inp.weight",N,256,true);scalar=pack.load("ffn_gate_inp_shexp.weight",N,1,true);
+        shared[0]=model.q80("ffn_gate_shexp.weight",N,512);shared[1]=model.q80("ffn_up_shexp.weight",N,512);shared[2]=model.q80("ffn_down_shexp.weight",512,N);
+        qkv=model.q80("attn_qkv.weight",N,8192);z=model.q80("attn_gate.weight",N,4096);out=model.q80("ssm_out.weight",4096,N);
+        alpha=pack.load("ssm_alpha.weight",N,32,true);beta=pack.load("ssm_beta.weight",N,32,true);conv=pack.load("ssm_conv1d.weight",4,8192,false);
+        gamma=pack.load("ssm_norm.weight",128,1,false);dt=pack.load("ssm_dt.bias",32,1,false);a=pack.load("ssm_a",32,1,false);
+    }
+};
+__global__ void skew(const uint64_t* cycles){if(threadIdx.x==0){const auto begin=clock64(),n=*cycles;while(clock64()-begin<n){}}}
+struct Rank {
+    int dev;cudaStream_t stream=nullptr;cudaEvent_t started=nullptr,verified=nullptr,committed=nullptr;
+    std::vector<std::unique_ptr<Buffer>> weights;
+    Buffer R,seed,state,checkpoint,gscratch,bscratch,escratch,mixer_partial,mixer_sum,expert_partial,routed_sum,keep,delay;
+    K::Qwen4EP4BodyWeights bw;K::Qwen4EP4GdnWeights gw;K::Qwen4EP4ExpertBank ew;
+    K::Qwen4EP4BodyScratch bs;K::Qwen4EP4GdnScratch gs;K::Qwen4EP4ExpertScratch es;K::Qwen4EP4GdnState st;
+    std::unique_ptr<P::Gemm> gemm;std::unique_ptr<P::mmq::Context> mmq;std::unique_ptr<Graph> graph;
+    size_t weight_bytes=0;std::vector<uint8_t> saved_state;
+    void* upload(const std::vector<uint8_t>& data){auto b=std::make_unique<Buffer>();b->init(dev,data.size());b->put(data);b->equal(data.data(),data.size(),"entire immutable owned weight");weight_bytes+=data.size();void* p=b->data;weights.push_back(std::move(b));return p;}
+    std::vector<uint8_t> rows(const std::vector<uint8_t>& x,size_t bytes,C::Qwen4HeadEp4Rows role){std::vector<uint8_t> out;std::string e;need(C::qwen4_head_ep4_pack_rows(x.data(),x.size(),bytes,role,dev,out,e),e);return out;}
+    Rank(int d,const HostWeights& w):dev(d){
+        On on(dev);ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"owned stream");for(auto* e:{&started,&verified,&committed})ck(cudaEventCreate(e),"owned timing event");
+        for(int h=0;h<2;++h){bw.hc[h].down=static_cast<uint16_t*>(upload(w.hc[h][0]));bw.hc[h].up=static_cast<uint16_t*>(upload(w.hc[h][1]));bw.hc[h].inject=static_cast<uint16_t*>(upload(w.hc[h][2]));bw.hc[h].norm=static_cast<float*>(upload(w.hc[h][3]));}
+        bw.router=static_cast<uint16_t*>(upload(w.router));bw.shared_gate_scalar=static_cast<uint16_t*>(upload(w.scalar));
+        bw.shared_gate=upload(w.shared[0]);bw.shared_up=upload(w.shared[1]);bw.shared_down=upload(w.shared[2]);
+        gw.qkv=upload(rows(w.qkv,N/32*34,C::Qwen4HeadEp4Rows::GdnQkv));gw.z=upload(rows(w.z,N/32*34,C::Qwen4HeadEp4Rows::GdnValue));
+        std::vector<uint8_t> packed;std::string e;need(C::qwen4_head_ep4_pack_q80_output(w.out.data(),w.out.size(),C::Qwen4HeadEp4Columns::GdnOutput,dev,packed,e),e);gw.out=upload(packed);
+        gw.alpha=static_cast<uint16_t*>(upload(rows(w.alpha,N*2,C::Qwen4HeadEp4Rows::GdnValueHead)));gw.beta=static_cast<uint16_t*>(upload(rows(w.beta,N*2,C::Qwen4HeadEp4Rows::GdnValueHead)));
+        gw.conv=static_cast<float*>(upload(rows(w.conv,16,C::Qwen4HeadEp4Rows::GdnQkv)));gw.gamma=static_cast<float*>(upload(w.gamma));
+        gw.dt=static_cast<float*>(upload(rows(w.dt,4,C::Qwen4HeadEp4Rows::GdnValueHead)));gw.a=static_cast<float*>(upload(rows(w.a,4,C::Qwen4HeadEp4Rows::GdnValueHead)));
+        const auto bank=w.experts.rank_bank(4,dev,false);ew={static_cast<uint8_t*>(upload(bank)),bank.size(),w.experts.layout,dev};
+        R.init(dev,size_t(MaxT)*D*4);seed.init(dev,R.bytes);state.init(dev,Layout::state_words*4);checkpoint.init(dev,state.bytes);
+        gscratch.init(dev,K::qwen4_ep4_gdn_scratch_bytes(MaxT));bscratch.init(dev,K::qwen4_ep4_body_scratch_bytes(MaxT));escratch.init(dev,K::qwen4_ep4_expert_scratch_bytes(MaxT));
+        for(auto* b:{&mixer_partial,&mixer_sum,&expert_partial,&routed_sum})b->init(dev,size_t(MaxT)*N*4);keep.init(dev,4);delay.init(dev,8);
+        need(K::qwen4_ep4_gdn_bind(gscratch.data,gscratch.bytes,MaxT,gs),"bind GDN");need(K::qwen4_ep4_body_bind(bscratch.data,bscratch.bytes,MaxT,bs),"bind body");need(K::qwen4_ep4_expert_bind(escratch.data,escratch.bytes,MaxT,es),"bind experts");
+        st={state.as<float>(),state.as<float>()+Layout::recurrent_words};ck(cudaMemset(state.data,0,state.bytes),"zero accepted GDN");ck(cudaMemset(bs.hc_sync,0,64*4),"initialize HC sync");
+        const uint64_t zero=0;delay.put(&zero,8);keep.put(&zero,4);
+        gemm=std::make_unique<P::Gemm>();need(gemm->init(stream,size_t(D)*256,e),e);mmq=std::make_unique<P::mmq::Context>();
+        P::set_act_f16(false);K::fused_gr_set_fast(1);ck(cudaDeviceSynchronize(),"explicit default-to-owned-stream initialization join");
+        std::printf("{\"kind\":\"owner\",\"rank\":%d,\"weight_bytes\":%zu,\"experts\":64,\"expert_bytes\":%zu,\"state_bytes\":%zu,\"body_scratch_bytes\":%zu,\"gdn_scratch_bytes\":%zu,\"expert_scratch_bytes\":%zu,\"full_weight_readback\":true}\n",dev,weight_bytes,bank.size(),state.bytes,bscratch.bytes,gscratch.bytes,escratch.bytes);
+    }
+    ~Rank(){On on(dev);if(stream)cudaStreamSynchronize(stream);graph.reset();gemm.reset();mmq.reset();for(auto e:{started,verified,committed})if(e)cudaEventDestroy(e);if(stream)cudaStreamDestroy(stream);}
+    void join(){On on(dev);ck(cudaStreamSynchronize(stream),"owned stream join");}
+    void input(const std::vector<float>& x,int t){need(x.size()==size_t(t)*N,"input embedding extent");std::vector<float> r(size_t(t)*D);for(int row=0;row<t;++row)for(int h=0;h<4;++h)std::copy_n(x.data()+size_t(row)*N,N,r.data()+size_t(row)*D+h*N);
+        On on(dev);ck(cudaMemset(seed.data,0xa7,seed.bytes),"poison input inactive rows");ck(cudaMemcpy(seed.data,r.data(),r.size()*4,cudaMemcpyHostToDevice),"actual layer0 replicated R");}
+    void reset(bool accepted=true){On on(dev);ck(cudaMemcpyAsync(R.data,seed.data,R.bytes,cudaMemcpyDeviceToDevice,stream),"restore actual R outside measure");if(accepted)ck(cudaMemcpyAsync(state.data,checkpoint.data,state.bytes,cudaMemcpyDeviceToDevice,stream),"restore accepted checkpoint outside measure");}
+    void snapshot(){join();On on(dev);ck(cudaMemcpy(checkpoint.data,state.data,state.bytes,cudaMemcpyDeviceToDevice),"accepted prefix checkpoint");saved_state=state.get();}
+    void front(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,0,R.as<float>(),nullptr,t,gemm.get(),stream,e),e);need(K::qwen4_ep4_gdn_produce(gw,st,gs,bs.mixed,mixer_partial.as<float>(),t,mmq.get(),stream,e),e);}
+    void ffn(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,1,R.as<float>(),mixer_sum.as<float>(),t,gemm.get(),stream,e),e);need(K::qwen4_ep4_router(bw,bs,t,stream,e),e);need(K::qwen4_ep4_shared(bw,bs,t,mmq.get(),stream,e),e);need(K::qwen4_ep4_experts(ew,es,bs.mixed,bs.ids,bs.probabilities,expert_partial.as<float>(),t,mmq.get(),stream,e),e);}
+    void tail(int t){On on(dev);std::string e;need(K::qwen4_ep4_finish_body(bs,routed_sum.as<float>(),R.as<float>(),t,stream,e),e);}
+    void commit(int t,int n){On on(dev);need(n>=0&&n<=t,"host accepted prefix");keep.put(&n,4);std::string e;need(K::qwen4_ep4_gdn_commit(st,gs,t,keep.as<int32_t>(),stream,e),e);}
+    void check(int t,bool readonly){join();const auto error=values<uint32_t>(gs.status,1,dev);need(!error[0],"GDN device status");const auto plan=values<K::Qwen4EP4ExpertPlan>(es.plan,1,dev);need(!plan[0].counts[2],"routed plan status");
+        auto out=R.get();finite(out.data(),size_t(t)*D);for(size_t i=size_t(t)*D*4;i<out.size();++i)need(out[i]==0xa7,"inactive output row overwritten");
+        if(readonly)exact(state.get(),saved_state,"verifier canonical state read-only");
+        for(auto* b:{&R,&seed,&state,&checkpoint,&gscratch,&bscratch,&escratch,&mixer_partial,&mixer_sum,&expert_partial,&routed_sum,&keep,&delay})b->check();for(const auto& b:weights)b->check();
+    }
+};
+struct Snapshot {std::vector<uint8_t> R;std::array<std::vector<uint8_t>,4> state;std::vector<int32_t> ids;std::vector<float> probabilities;};
+struct Layer {
+    std::array<std::unique_ptr<Rank>,4> rank;
+    std::unique_ptr<C::Qwen4EP4Exchange> exchange;
+    int captured=0;
+    Layer(const HostWeights& w){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w);}
+    ~Layer(){for(auto& r:rank)if(r)r->graph.reset();exchange.reset();}
+    void join(){for(auto& r:rank)r->join();}
+    void set_input(const std::vector<float>& x,int t){join();for(auto& r:rank)r->input(x,t);}
+    void reset(){for(auto& r:rank)r->reset();join();}
+    void host_reduce(bool expert,int t){
+        join();std::array<std::vector<float>,4> p;for(int d=0;d<4;++d)p[d]=values<float>((expert?rank[d]->expert_partial:rank[d]->mixer_partial).data,size_t(t)*N,d);
+        std::vector<float> sum(size_t(t)*N);for(size_t i=0;i<sum.size();++i)sum[i]=add_rn(add_rn(p[0][i],p[1][i]),add_rn(p[2][i],p[3][i]));finite(sum.data(),sum.size());
+        for(auto& r:rank){On on(r->dev);ck(cudaMemcpy((expert?r->routed_sum:r->mixer_sum).data,sum.data(),sum.size()*4,cudaMemcpyHostToDevice),"independent host fixed-tree exchange");}
+    }
+    void eager(int t){for(auto& r:rank)r->front(t);host_reduce(false,t);for(auto& r:rank)r->ffn(t);host_reduce(true,t);for(auto& r:rank)r->tail(t);join();}
+    void bootstrap(const Model& model,const std::vector<int32_t>& ids,int prefix){
+        need(prefix>=0&&size_t(prefix)<=ids.size(),"actual prefix length");for(auto& r:rank){On on(r->dev);ck(cudaMemset(r->state.data,0,r->state.bytes),"fresh prefix state");}
+        for(int at=0;at<prefix;){const int t=std::min(MaxT,prefix-at);set_input(model.embedding(ids,at,t),t);for(auto& r:rank){r->reset(false);r->front(t);r->commit(t,t);}join();at+=t;}
+        for(auto& r:rank)r->snapshot();
+    }
+    Snapshot snapshot(int t,bool readonly){
+        for(auto& r:rank)r->check(t,readonly);Snapshot out;out.R=prefix(rank[0]->R,size_t(t)*D*4);out.ids=values<int32_t>(rank[0]->bs.ids,size_t(t)*8,0);out.probabilities=values<float>(rank[0]->bs.probabilities,size_t(t)*8,0);
+        for(int d=0;d<4;++d){exact(prefix(rank[d]->R,out.R.size()),out.R,"all-four complete output replicas");need(values<int32_t>(rank[d]->bs.ids,size_t(t)*8,d)==out.ids,"all-four routing ids");const auto p=values<float>(rank[d]->bs.probabilities,size_t(t)*8,d);need(std::memcmp(p.data(),out.probabilities.data(),p.size()*4)==0,"all-four routing probabilities");out.state[d]=rank[d]->state.get();}
+        return out;
+    }
+    void capture(int t){
+        for(auto& r:rank)r->graph.reset();exchange.reset();captured=0;
+        // Eager complete execution warms lazy MMQ/BLAS dispatch before capture.
+        reset();eager(t);std::array<void*,4> streams;for(int d=0;d<4;++d)streams[d]=rank[d]->stream;
+        exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string e;need(exchange->init(streams,t,2,e),e);
+        for(int d=0;d<4;++d){auto& r=*rank[d];r.graph=std::make_unique<Graph>();r.graph->make(d,r.stream,[&]{
+            skew<<<1,64,0,r.stream>>>(r.delay.as<uint64_t>());r.front(t);
+            need(exchange->record(d,0,t,15,r.mixer_partial.as<float>(),r.mixer_sum.as<float>(),e),e);
+            r.ffn(t);need(exchange->record(d,1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),e),e);r.tail(t);
+        });}
+        need(exchange->seal(e),e);captured=t;
+    }
+    std::array<double,3> run(int t,int accept=-1,int delayed=-1){
+        need(captured==t&&exchange,"captured width");for(int d=0;d<4;++d){const uint64_t cycles=d==delayed?1000000:0;rank[d]->delay.put(&cycles,8);}reset();
+        const auto begin=std::chrono::steady_clock::now();std::string e;need(exchange->begin(e),e);
+        for(auto& r:rank){On on(r->dev);ck(cudaEventRecord(r->started,r->stream),"start whole layer");ck(cudaGraphLaunch(r->graph->exec,r->stream),"complete layer replay");ck(cudaEventRecord(r->verified,r->stream),"end verifier body");}
+        need(exchange->finish(e),e); // No canonical state update is submitted before this all-rank success.
+        for(auto& r:rank){if(accept>=0)r->commit(t,accept);On on(r->dev);ck(cudaEventRecord(r->committed,r->stream),"end accepted-state commit");}
+        join();double body=0,total=0;for(auto& r:rank){On on(r->dev);float a=0,b=0;ck(cudaEventElapsedTime(&a,r->started,r->verified),"body interval");ck(cudaEventElapsedTime(&b,r->started,r->committed),"body and commit interval");body=std::max(body,double(a)*1000);total=std::max(total,double(b)*1000);}
+        return {body,total,std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count()};
+    }
+};
+void equivalent(const Snapshot& x,const Snapshot& y,bool state){exact(x.R,y.R,"full producer/transport/consumer body");need(x.ids==y.ids,"route identity across eager/captured");need(x.probabilities.size()==y.probabilities.size()&&std::memcmp(x.probabilities.data(),y.probabilities.data(),x.probabilities.size()*4)==0,"route probabilities across eager/captured");if(state)for(int d=0;d<4;++d)exact(x.state[d],y.state[d],"accepted-state prefix");}
+double median(std::vector<double> x){need(!x.empty(),"timing samples");std::sort(x.begin(),x.end());return x[x.size()/2];}
+}
+
+int main(int argc,char** argv){
+    setvbuf(stdout,nullptr,_IONBF,0);
+    try{
+        if(argc!=7){std::fprintf(stderr,"usage: head_ep4_layer_probe PACK GGUF_CSV IDS_TEXT PREFIX WIDTHS_CSV ITERATIONS\n");return 2;}
+        const int prefix_len=number(argv[4],0,350000),iterations=number(argv[6],1,1000);
+        std::vector<int> widths;for(const auto& x:split(argv[5]))widths.push_back(number(x,1,512));need(std::set<int>(widths.begin(),widths.end()).size()==widths.size(),"duplicate width");
+        std::ifstream input(argv[3]);need(bool(input),"actual frozen IDs");std::vector<int32_t> ids;int64_t id;while(input>>id){need(id>=0&&id<=INT32_MAX,"input token integer");ids.push_back(int32_t(id));}need(input.eof()&&!ids.empty(),"frozen IDs syntax");
+        int devices=0;ck(cudaGetDeviceCount(&devices),"visible devices");need(devices==4,"exact four GPU lease");for(int d=0;d<4;++d){cudaDeviceProp p{};ck(cudaGetDeviceProperties(&p,d),"GPU properties");need(std::string(p.gcnArchName).find("gfx906")==0,"gfx906 only");}
+        need(K::native_mmvq_multi_exact(),"explicit native exact-column MMVQ setting");need(P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"resident dynamic whole-expert MMQ mode");
+        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights);
+        std::printf("{\"kind\":\"identity\",\"math\":%s,\"layer\":0,\"input_ids\":%zu,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"original_expert_payload_bytes\":%zu,\"original_PP4_expert_duplicate_bytes\":0,\"scope\":\"complete owned layer; no full-model speed or task quality claim\"}\n",json_string(C::kQwen4HeadEp4Math).c_str(),ids.size(),(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len,weights.experts.blobs.size());
+        for(int t:widths){
+            const int pos=t<=8?prefix_len:0;need(size_t(pos)+size_t(t)*2<=ids.size(),"two actual distinct row payloads");
+            layer.bootstrap(model,ids,pos);const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);layer.set_input(a,t);layer.reset();layer.eager(t);const auto oracle_a=layer.snapshot(t,true);
+            layer.set_input(b,t);layer.reset();layer.eager(t);const auto oracle_b=layer.snapshot(t,true);need(oracle_a.R!=oracle_b.R,"discriminating payload A/B");
+            layer.set_input(a,t);layer.capture(t);
+            for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,replay);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
+            // Every narrow rejection frontier, plus first/last/full bulk prefix.
+            std::set<int> keeps=t<=8?std::set<int>{0,1,t}:std::set<int>{0,1,t-1,t};if(t==3)keeps.insert(2);
+            for(int accepted:keeps){layer.set_input(a,t);layer.reset();layer.eager(t);for(auto& r:layer.rank)r->commit(t,accepted);layer.join();const auto expected=layer.snapshot(t,false);
+                layer.run(t,accepted);equivalent(layer.snapshot(t,false),expected,true);
+                if(!accepted)for(int d=0;d<4;++d)exact(expected.state[d],layer.rank[d]->saved_state,"zero acceptance unchanged state");}
+            std::vector<double> body,total,wall;for(int i=0;i<iterations;++i){auto x=layer.run(t,t);body.push_back(x[0]);total.push_back(x[1]);wall.push_back(x[2]);}
+            layer.snapshot(t,false);std::array<int,4> routed{};for(int id:oracle_a.ids)++routed[id%4];
+            std::printf("{\"kind\":\"complete_layer\",\"T\":%d,\"prefix\":%d,\"iterations\":%d,\"body_gpu_critical_median_us\":%.6f,\"body_join_commit_gpu_span_median_us\":%.6f,\"host_begin_finish_commit_median_us\":%.6f,\"owned_entries\":[%d,%d,%d,%d],\"logical_exchanges\":2,\"wire_payload_bytes\":%llu,\"transport_bytes_per_rank\":%zu,\"output_fnv\":\"%016llx\",\"graph_ABA_skew\":true,\"all_replicas_exact\":true,\"canonical_readonly_verifier\":true,\"reject_prefixes\":%zu,\"quality_qualified\":false,\"performance_vs_selected_qualified\":false}\n",t,pos,iterations,median(body),median(total),median(wall),routed[0],routed[1],routed[2],routed[3],(unsigned long long)size_t(2)*4*3*t*N*4,layer.exchange->resident_bytes_per_rank(),(unsigned long long)fnv(oracle_a.R.data(),oracle_a.R.size()),keeps.size());
+        }
+        std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
+    }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_layer_probe: %s\n",e.what());return 1;}
+}
