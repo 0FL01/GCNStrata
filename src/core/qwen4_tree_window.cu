@@ -87,6 +87,9 @@ struct Qwen4TreeWindow::Impl {
     RowPlane* planes = nullptr;
     float* scratch = nullptr;
     float* checkpoint = nullptr;
+    int gdn_first = 0, gdn_layers = 0, micro_cap = 0;
+    Qwen4TreeMicroPlan* host_micro = nullptr;
+    Qwen4TreeMicroPlan* micro = nullptr;
     float* ple_prefix = nullptr;
     cudaGraphExec_t gather = nullptr;
 
@@ -95,9 +98,10 @@ struct Qwen4TreeWindow::Impl {
         int old = 0; (void) cudaGetDevice(&old); (void) cudaSetDevice(device);
         if (gather) cudaGraphExecDestroy(gather);
         for (void* p : {(void*) plan, (void*) path, (void*) planes, (void*) scratch,
-                        (void*) checkpoint, (void*) ple_prefix}) if (p) cudaFree(p);
+                        (void*) checkpoint, (void*) ple_prefix, (void*) micro}) if (p) cudaFree(p);
         if (host) cudaFreeHost(host);
         if (host_rows) cudaFreeHost(host_rows);
+        if (host_micro) cudaFreeHost(host_micro);
         for (void* q : qsa_allocations) cudaFree(q);
         if (error_host) cudaFreeHost(error_host);
         if (active_host) cudaFreeHost(active_host);
@@ -106,12 +110,17 @@ struct Qwen4TreeWindow::Impl {
 };
 
 Qwen4TreeWindow::Qwen4TreeWindow(int device, int max_t, const std::vector<Plane>& rows,
-                                 size_t ple_words, int qsa_layers, int max_cells, cudaStream_t stream): p_(std::make_unique<Impl>()) {
+                                 size_t ple_words, int qsa_layers, int max_cells, cudaStream_t stream,
+                                 int gdn_first, int gdn_layers, int micro_cap): p_(std::make_unique<Impl>()) {
     auto& p = *p_;
     if (device < 0 || max_t < 2 || max_t > 8 || rows.empty() || rows.size() > 64 ||
         ple_words % 4 || qsa_layers < 1 || qsa_layers > 16 || max_cells < 8 ||
         max_cells > 350000 || !stream) throw std::invalid_argument("Qwen4 tree: invalid scratch geometry");
+    if (micro_cap && ((micro_cap != 2 && micro_cap != 4) || gdn_first < 0 ||
+        gdn_layers < 1 || gdn_layers > 8 || gdn_first + gdn_layers > 30))
+        throw std::invalid_argument("Qwen4 tree: invalid per-layer micro checkpoint geometry");
     p.device = device; p.max_t = max_t; p.ple_words = ple_words;
+    p.gdn_first = gdn_first; p.gdn_layers = gdn_layers; p.micro_cap = micro_cap;
     const OnDevice on(device);
     std::vector<RowPlane> table;
     size_t words = 0;
@@ -133,11 +142,17 @@ Qwen4TreeWindow::Qwen4TreeWindow(int device, int max_t, const std::vector<Plane>
     ck(cudaMalloc((void**) &p.planes, table.size() * sizeof(RowPlane)), "plane allocation");
     ck(cudaMemcpy(p.planes, table.data(), table.size() * sizeof(RowPlane), cudaMemcpyHostToDevice), "plane upload");
     ck(cudaMalloc((void**) &p.scratch, words * sizeof(float)), "canonical scratch allocation");
-    const size_t state_words = size_t(max_t) * 128 * 32 * 128;
+    const size_t state_words = size_t(micro_cap ? gdn_layers * Qwen4TreeMicroPlan::kSlots : max_t) * 128 * 32 * 128;
     ck(cudaMalloc((void**) &p.checkpoint, state_words * sizeof(float)), "GDN checkpoint allocation");
     if (ple_words) ck(cudaMalloc((void**) &p.ple_prefix, ple_words * sizeof(float)), "PLE prefix allocation");
     p.bytes = (words + state_words + ple_words) * sizeof(float) + sizeof(Qwen4TokenTree) +
               8 * sizeof(int32_t) + table.size() * sizeof(RowPlane);
+    if (micro_cap) {
+        ck(cudaHostAlloc((void**) &p.host_micro, sizeof(Qwen4TreeMicroPlan), cudaHostAllocDefault), "micro plan host allocation");
+        *p.host_micro = Qwen4TreeMicroPlan{};
+        ck(cudaMalloc((void**) &p.micro, sizeof(Qwen4TreeMicroPlan)), "micro plan allocation");
+        p.bytes += sizeof(Qwen4TreeMicroPlan);
+    }
     p.qsa_layers=qsa_layers; p.max_cells=max_cells;
     const auto alloc=[&](size_t n) {
         void* q=nullptr;ck(cudaMalloc(&q,n),"QSA tree scratch allocation");
@@ -197,6 +212,7 @@ void Qwen4TreeWindow::stage(const Qwen4TokenTree& tree) {
     // Reconstruct all derived mappings. Caller-supplied ancestor/position fields
     // are never trusted, and host/device n is exactly the same validated value.
     *p.host = qwen4_token_tree(tree.parent, tree.token, tree.n);
+    if (p.micro_cap) *p.host_micro = qwen4_tree_micro_plan(*p.host, p.micro_cap);
     p.prepared = true; p.canonical = false;
     std::atomic_thread_fence(std::memory_order_seq_cst);
 }
@@ -206,6 +222,8 @@ bool Qwen4TreeWindow::prepared() const { return p_->prepared; }
 bool Qwen4TreeWindow::canonical() const { return p_->canonical; }
 void Qwen4TreeWindow::record_plan(cudaStream_t stream) {
     ck(cudaMemcpyAsync(p_->plan, p_->host, sizeof(Qwen4TokenTree), cudaMemcpyHostToDevice, stream), "record plan upload");
+    if (p_->micro_cap)
+        ck(cudaMemcpyAsync(p_->micro, p_->host_micro, sizeof(Qwen4TreeMicroPlan), cudaMemcpyHostToDevice, stream), "record micro plan upload");
     ck(cudaMemsetAsync(p_->error_device,0,4,stream),"clear tree status");
 }
 void Qwen4TreeWindow::record_status(cudaStream_t stream) {
@@ -232,7 +250,17 @@ int32_t* Qwen4TreeWindow::qsa_tables() const { return p_->tables; }
 const int32_t* Qwen4TreeWindow::node_steps() const { return p_->node_steps; }
 const int32_t* Qwen4TreeWindow::accepted_path() const { return p_->path; }
 uint32_t* Qwen4TreeWindow::error_device() const { return p_->error_device; }
-float* Qwen4TreeWindow::gdn_checkpoint() const { return p_->checkpoint; }
+float* Qwen4TreeWindow::gdn_checkpoint() const {
+    if(p_->micro_cap)throw std::logic_error("Qwen4 tree: micro checkpoints require an explicit layer owner");
+    return p_->checkpoint;
+}
+bool Qwen4TreeWindow::micro_enabled() const { return p_->micro_cap != 0; }
+const Qwen4TreeMicroPlan* Qwen4TreeWindow::micro_plan() const { return p_->micro; }
+float* Qwen4TreeWindow::gdn_micro_checkpoint(int layer) const {
+    if (!p_->micro_cap || layer < p_->gdn_first || layer >= p_->gdn_first + p_->gdn_layers)
+        throw std::invalid_argument("Qwen4 tree: GDN micro layer is not owned");
+    return p_->checkpoint + size_t(layer - p_->gdn_first) * Qwen4TreeMicroPlan::kSlots * 128 * 32 * 128;
+}
 float* Qwen4TreeWindow::ple_prefix() const { return p_->ple_prefix; }
 void Qwen4TreeWindow::restore_ple(int row, float* hist, const float* snapshots, cudaStream_t stream) {
     if (row < 0 || row >= p_->max_t || !hist || !snapshots || !p_->ple_prefix)
