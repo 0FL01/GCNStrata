@@ -60,7 +60,7 @@ def admit(a):
     historical_path = Path(p.pinned(a.historical_requests, a.historical_requests_sha256, 'Historical target IDs'))
     historical = {r['corpus_index']: r for r in map(json.loads, historical_path.read_text().splitlines())}
     for index in (base_index, 0):
-        q.need(selected[index]['input_sha256'] == historical[index]['input_sha256'], 'Historical input differs')
+        q.need(q.ids_sha(selected[index]['ids']) == historical[index]['input_sha256'], 'Historical input differs')
     q.need(len(historical[base_index]['tokens']) >= 64 and historical[0]['finish'] == 'stop' and
            8 <= len(historical[0]['tokens']) < 96, 'Pinned target does not cover base64 and accepted EOS')
     widths = [int(x) for x in a.widths.split(',')]
