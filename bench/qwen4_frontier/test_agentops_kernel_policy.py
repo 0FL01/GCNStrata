@@ -219,6 +219,36 @@ class KernelPolicyTest(unittest.TestCase):
             changed = copy.deepcopy(candidate); changed['env']['STRATA_DFLASH2_COST_BY_WIDTH'] = value
             with self.assertRaises(RuntimeError): k.config_transition(base, changed, policy, declared)
 
+    def test_linear_carry_requires_selected_micro_and_preserves_every_other_control(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
+        delta = k.TRANSITIONS[k.MICRO_CARRY_PROFILE]
+        declared = {'kind': k.MICRO_CARRY_PROFILE, 'environment_delta': dict(delta)}
+        for groups in ('2', '4'):
+            before = copy.deepcopy(base); before['env']['STRATA_Q4_MICROPIPE'] = groups
+            after = copy.deepcopy(before); after['env'].update(delta)
+            self.assertEqual(k.config_transition(before, after, policy, declared), delta)
+            for value in (None, '', '0', '1', '3'):
+                invalid = copy.deepcopy(before)
+                if value is None: invalid['env'].pop('STRATA_Q4_MICROPIPE')
+                else: invalid['env']['STRATA_Q4_MICROPIPE'] = value
+                changed = copy.deepcopy(invalid); changed['env'].update(delta)
+                with self.assertRaises(RuntimeError): k.config_transition(invalid, changed, policy, declared)
+            for key, value in (('STRATA_Q4_MICROPIPE', '2' if groups == '4' else '4'),
+                               ('STRATA_Q4_MICRO_GDN_CARRY', '0'),
+                               ('STRATA_QWEN4_TREE', '1')):
+                changed = copy.deepcopy(after); changed['env'][key] = value
+                with self.assertRaises(RuntimeError): k.config_transition(before, changed, policy, declared)
+            observed = dict(after['env'])
+            reference = k.state_reference_environment(observed)
+            self.assertNotIn('STRATA_Q4_MICROPIPE', reference)
+            self.assertNotIn('STRATA_Q4_MICRO_GDN_CARRY', reference)
+            self.assertFalse(set(reference) & k.DFLASH_ENV)
+            self.assertEqual(observed, after['env'])
+            self.assertEqual(reference['STRATA_Q4_Q8_POLICY'], '1')
+            replay = k.forced_reject_environment(observed)
+            self.assertEqual(replay['STRATA_Q4_MICROPIPE'], groups)
+            self.assertEqual(replay['STRATA_Q4_MICRO_GDN_CARRY'], '1')
+
     def test_later_kernel_transition_cannot_drop_selected_width_cost(self):
         base, _, policy, _ = self.configs(); base['env'].update(k.DELTA, STRATA_DFLASH2_COST_BY_WIDTH='1')
         declared = {'kind': k.EP_PROFILE, 'environment_delta': dict(k.TRANSITIONS[k.EP_PROFILE])}

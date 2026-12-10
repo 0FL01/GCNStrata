@@ -27,6 +27,7 @@ KQUANT_PROFILE = 'qwen4-dflash2-kquant-reuse-kernel-v1'
 TP_PROFILE = 'qwen4-dflash2-selective-tp-kernel-v1'
 MICRO2_PROFILE = 'qwen4-dflash2-micro-pipeline2-kernel-v1'
 MICRO4_PROFILE = 'qwen4-dflash2-micro-pipeline4-kernel-v1'
+MICRO_CARRY_PROFILE = 'qwen4-dflash2-linear-micro-gdn-carry-kernel-v1'
 TRANSITIONS = {PROFILE: DELTA,
                HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
                EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
@@ -36,7 +37,8 @@ TRANSITIONS = {PROFILE: DELTA,
                KQUANT_PROFILE: {'STRATA_Q4_KQUANT_REUSE': '1'},
                TP_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1'},
                MICRO2_PROFILE: {'STRATA_Q4_MICROPIPE': '2'},
-               MICRO4_PROFILE: {'STRATA_Q4_MICROPIPE': '4'}}
+               MICRO4_PROFILE: {'STRATA_Q4_MICROPIPE': '4'},
+               MICRO_CARRY_PROFILE: {'STRATA_Q4_MICRO_GDN_CARRY': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
                         'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T',
                         'STRATA_DFLASH2_COST_BY_WIDTH'))
@@ -78,7 +80,10 @@ def config_transition(base, candidate, policy, declared):
         need('STRATA_Q4_EP_RANKS' not in env and
              all(env.get(key, '0') == '0' for key in incompatible),
              'Selective TP requires the supported serial PP4 peer-graph schedule')
-    if declared['kind'] in (MICRO2_PROFILE, MICRO4_PROFILE):
+    if declared['kind'] == MICRO_CARRY_PROFILE:
+        need(env.get('STRATA_Q4_MICROPIPE') in ('2', '4'),
+             'Linear GDN carry requires an already selected MICRO2/MICRO4 pipeline')
+    if declared['kind'] in (MICRO2_PROFILE, MICRO4_PROFILE, MICRO_CARRY_PROFILE):
         incompatible = ('STRATA_Q4_EP_WINDOW', 'STRATA_Q4_EP_HELPER', 'STRATA_Q4_DENSE_PEERS',
                         'STRATA_Q4_TP_SELECTIVE', 'STRATA_Q4_MOE_TP', 'STRATA_Q4_MOE_WORLDGRAPH',
                         'STRATA_Q4_RANK_OWNED', 'STRATA_QWEN4_TREE', 'STRATA_SPLIT_OVERLAP',
@@ -101,7 +106,9 @@ def runtime_transition(before, after):
 
 def state_reference_environment(env):
     """Only the state oracle executes no-drafter actual T1 at capacity two."""
-    return {key: value for key, value in env.items() if key not in DFLASH_ENV and key not in S.MTP_ENV}
+    return {key: value for key, value in env.items()
+            if key not in DFLASH_ENV and key not in S.MTP_ENV and
+            key not in ('STRATA_Q4_MICROPIPE', 'STRATA_Q4_MICRO_GDN_CARRY')}
 
 
 def forced_reject_environment(env):
