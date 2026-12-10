@@ -3119,3 +3119,43 @@ and state commit before a full-model screen.
 
 Selected production remains e12. New qualified profiles will be installed
 sequentially; the>=200t/s real AgentOps objective remains open.
+
+
+### R12 closure, integrated native paths and R13 — 2026-12-10
+
+R12 completed17 jobs:16 zero exits and the preserved initial dense admission
+failure. No timeout, unresolved job or cleanup error remains. Normal finish
+has stopping=false and stop_reason=null. The unchanged guard recovered e12
+healthy, loaded and idle;17 selected pins, installed qualification, process,
+mounts and authenticated/unauthenticated checks passed. R13 uses a fresh5400s
+worker under the same5700s guard, bound to the exact closed parent. Existing
+phase045/046 prerequisites stay immutable rather than being measured again.
+[Campaign closure](../../bench/qwen4_decode/receipts/20261210-r12-campaign-closure.json).
+
+The corrected dense runtime passes actualT1/spec64 with all30 GDN states and
+full130-bank readback. Actual64K prefill is43224.8ms versus43242.3ms across two
+requests, effectively equal in this screen. Its original032 refusal remains
+negative and the prepared033 was never queued. HC mixed preserves prefill
+cost, and its clean28 screen reports116.066 versus112.758t/s with13.32% fewer
+output tokens; this is not a fixed-work or live-quality claim. The FP32 router
+complete component reducesT2/T3 costs37.929→22.153us and39.834→24.114us,
+including projection and resident planning, on prefixes of actualT8 captures.
+Its own oracle, batch/row equality, route planning and graph refresh pass.
+[Dense runtime](../QWEN4_NATIVE_DENSE.md), [HC mixed](../../bench/qwen4_decode/HC_DOT2_MIXED.md),
+and [router scope](../QWEN4_ROUTER_F32.md) retain distinct qualification limits.
+
+The integrated source dc4efda builds coherently with both trace families.
+All15 transitive WeightRef consumers were recompiled, verified from actual
+Ninja dependencies and21 compile records; nine existing object hashes changed
+and three objects were added. Original measured source commits are reachable
+from main, including phase96d, HC524, denseed317 and router21e. This build is
+source/ABI evidence, not a new hardware performance result.
+[Integration closure](../../bench/qwen4_decode/receipts/20261210-r12-native-integration-build.json).
+
+The immediate release path is full own-state, actual350K and unchanged AgentOps
+qualification of the phase expert profile. In parallel, an explicitly named
+composition will combine the native expert, HC, dense and router paths with
+fresh quality/capacity gates. The head-sharded mixer/whole-expert placement
+continues as an independent complete-layer implementation. No component gain
+or one profile's task result qualifies another profile. Selected production
+remains e12; the>=200t/s single-stream AgentOps goal is open.
