@@ -23,9 +23,12 @@ constexpr int N=2048,NE=256,Top=8,Cap=64,PlanWords=1024;
 #define HIP(call) do { auto e=(call); if(e!=hipSuccess)throw std::runtime_error(std::string(#call)+": "+hipGetErrorString(e)); }while(0)
 void need(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 uint64_t oracle_words=0,plan_entries=0,refresh_words=0;
+// Allocation poison is on the default stream. Close that initialization before
+// any nonblocking compute-stream consumer, including temporary oracle outputs.
+// Allocation/setup and this join are outside every measured graph.
 template<class T> struct Device {
     T* base=nullptr;T* p=nullptr;size_t n;
-    explicit Device(size_t count):n(count){HIP(hipMalloc(reinterpret_cast<void**>(&base),(n+64)*sizeof(T)));p=base+32;HIP(hipMemset(base,0xa7,(n+64)*sizeof(T)));}
+    explicit Device(size_t count):n(count){HIP(hipMalloc(reinterpret_cast<void**>(&base),(n+64)*sizeof(T)));p=base+32;HIP(hipMemset(base,0xa7,(n+64)*sizeof(T)));HIP(hipDeviceSynchronize());}
     Device(const Device&)=delete;Device& operator=(const Device&)=delete;
     ~Device(){if(base)hipFree(base);}
     void put(const std::vector<T>& v,hipStream_t s){need(v.size()<=n,"upload extent");HIP(hipMemcpyAsync(p,v.data(),v.size()*sizeof(T),hipMemcpyHostToDevice,s));}
