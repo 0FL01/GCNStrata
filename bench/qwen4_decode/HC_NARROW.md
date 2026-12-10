@@ -225,6 +225,14 @@ ABBA timing. It checks all sync words return to zero, exact outputs,
 in-place R updates and canaries. T5–8 select the reference in this variant.
 T1–4 are prefixes of actual T8 captures, not actual narrow trajectories.
 
-Run the prepared component gate with variant CSV `11`. Until its full-chain
-GPU gate passes, this is a resource-organization hypothesis without a speed
-or correctness claim.
+The device0 gate passed 139,825,152 exact word comparisons but slowed every
+narrow width. Full eight-read chains changed from 277.960 to 318.760 us at
+T1, 333.080 to 360.240 us at T2, 384.440 to 411.560 us at T3, and 468.760
+to 482.600 us at T4. The first kernel uses 68–70 VGPR versus 73 for the
+retained fused UPT1 kernel; neither uses scratch. This small static reduction
+does not establish improved occupancy. The added launch and loss of overlap
+remain possible costs, not independently measured explanations.
+
+The [exact negative receipt](receipts/hc-narrow-two-launch.json) retains all
+ABBA rows and resource/ELF/capture pins. Variant11 is parked; no additional
+device replication or native integration is planned for this hypothesis.
