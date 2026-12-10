@@ -193,6 +193,18 @@ def p_ratio(plan,key):
     return value
 
 
+def alternate_release_metadata(plan):
+    if plan['kind'] == 'qwen4-mtp1207-original-head-production-v1':
+        import agentops_mtp_original_release as MO
+        return {'release_annex_kind': MO.KIND, 'active_runtime_changed': False,
+                'selected_parent_qualification_sha256': MO.SELECTED_SHA}
+    if plan['kind'] == 'qwen4-dflash2-kernel-production-v1':
+        import agentops_mtp_release as MR
+        return {'release_annex_kind': MR.KERNEL_KIND, 'kernel_transition': plan['kernel_transition']}
+    need(plan['kind'] == 'qwen4-dflash2-head-production-v1', 'Unknown alternate release metadata owner')
+    return {'head_transition': plan['head_transition'], 'canonical_reference_kind': 'qwen4-same-head-t1-reference-v1'}
+
+
 def checked_plan(root, expected, selected=True):
     need(sha(root / 'plan.private.json') == expected, 'Explicit promotion plan hash differs')
     p = load(root / 'plan.private.json')
@@ -393,8 +405,7 @@ def main():
             result.update(alternate_mtp1207={**alternate,'installed_profile':p['alternate_mtp1207']['profile']['installed_path'],
                                              'installed_runtime':str(release/'mtp1207'),
                                              'installed_files':MR.verify_installed(p,alternate)})
-            if mtp_only:result.update(release_annex_kind=MO.KIND,active_runtime_changed=False,selected_parent_qualification_sha256=MO.SELECTED_SHA)
-            else:result.update(head_transition=p['head_transition'],canonical_reference_kind='qwen4-same-head-t1-reference-v1')
+            result.update(alternate_release_metadata(p))
         result.update(image=p['before']['image'],parent_elf_sha256=p['before']['binary']['sha256'],expert_residency=10240,max_context=350000,kv='int8',prefill_pipe=512,
                       receipts={str(q):sha(q) for q in [out/'admission.private.json',out/'candidate-binding.private.json',out/'packs.private.json',out/'replay-comparison.private.json',out/'accepted-status.private.log',audit/'replay/run.json',audit/'vision.private.json',audit/'input-witness.private.json']})
         write(release/'qualification.json',result);write(release/'manifest.json',result);(release/'source.txt').write_text(p['identity']['source_commit']+'\n');write(out/'promotion.private.json',result)

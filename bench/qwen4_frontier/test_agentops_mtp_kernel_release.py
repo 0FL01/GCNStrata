@@ -7,6 +7,7 @@ from unittest.mock import patch
 import agentops_kernel_policy as K
 import agentops_mtp_release as R
 import test_agentops_mtp_release as fixtures
+import promote_decode as P
 
 
 class KernelAnnex(unittest.TestCase):
@@ -98,3 +99,14 @@ class KernelAnnex(unittest.TestCase):
         df = R.load(self.root / 'candidate.json')
         with self.assertRaises(RuntimeError):
             R.kernel_profile(df, '/fixture/runtime', {'kind': K.TP_PROFILE, 'environment_delta': {'STRATA_Q4_TP_SELECTIVE': '1'}})
+
+    def test_installed_kernel_annex_metadata_does_not_require_a_head_transition(self):
+        metadata = P.alternate_release_metadata(self.plan)
+        self.assertEqual(metadata, {'release_annex_kind': R.KERNEL_KIND,
+                                    'kernel_transition': self.plan['kernel_transition']})
+        head = {'kind': 'qwen4-dflash2-head-production-v1', 'head_transition': {'fixture': True}}
+        self.assertEqual(P.alternate_release_metadata(head), {'head_transition': head['head_transition'],
+                         'canonical_reference_kind': 'qwen4-same-head-t1-reference-v1'})
+        original = P.alternate_release_metadata({'kind': 'qwen4-mtp1207-original-head-production-v1'})
+        self.assertFalse(original['active_runtime_changed'])
+        self.assertNotIn('head_transition', original)
