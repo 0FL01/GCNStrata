@@ -2020,3 +2020,58 @@ See the [negative receipt](../../bench/qwen4_decode/receipts/20261210-persistent
 and [method/decision](../QWEN4_TRANSPORT_WINDOW_DECISION.md). R8 remains open
 for independent corrected observer and frozen width-cost policy experiments;
 its operational recovery target remains installede12.
+
+### R8 micro-pipeline compute observer: bounded overlap evidence
+
+The corrected observer job070 passes with source12f7daf / diagnosticELF f2faee8b,
+compared against the exact e12 originalELF ae46a9d6 and diagnosticOFF. The
+qualifier a2850ae consumes actual ordered native response frames to collect
+width diagnostics; an offline replay of five retained real rows/logs and13
+negative mutations closes the missing-field error in retained failed job042.
+That failure and job040's different historical cache0 target mismatch remain
+unchanged. This run uses the separately pinned job041 actual-T1 target with the
+same3751-token checkpoint1 prefill geometry, not a relabelled historical oracle.
+[Receipt and exact hashes](../../bench/qwen4_decode/receipts/20261210-r8-micro-compute-observer.json).
+
+All three arms emit the same128 target IDs, work, finish, prefill boundaries,
+four canonical owner-bank hashes and all30 GDN states. Their cold speculation
+counters are86/294. The second request is explicitly a hot repeat, without
+RESET:3747 tokens reused, four read,128 generated and78/350 counters. It is
+compared against the paired actual original arm. Selected64's older observer
+does not provide an all30 cross-ELF witness.
+
+The whole cold recorded request takes1675.0ms original,1680.1ms diagnosticOFF
+and1683.4ms diagnosticON. Cold ON/OFF is1.001964; it bounds only this complete
+cold/graph-mixed request, not the isolated focus window. Hot diagnosticOFF /
+original is1.003771 (1863.1/1856.1ms); hot ON/OFF is1.002093, with focused
+recording already disarmed. These are single matched diagnostic controls, not
+new clean throughput results. The production binary remains unchanged; ordinary
+builds omit the observer unless explicitly compiled in.
+
+The retained focus is fixedT8 window3 of request23, position3754. All four cards
+have32 pre and32 post clock brackets, zero dropped samples and feasible affine
+constant-frequency mappings. Maximum endpoint uncertainty is2.352us. Replaying
+the exact rational reader locally reproduces the retained timeline byte values.
+Conservative interiors of sampled Q8 dot/reduce/write bodies prove at least
+two-card overlap for0.986589ms and three-card overlap for0.063272ms. No
+four-card overlap is proved by these sparse samples. This does not prove that
+four-card overlap never occurs; LDS preload, other kernel families and continuous
+instruction issue/occupancy are outside the claim.
+
+The phase markers expose the remaining fixedT8 budget without interpreting
+stage envelopes as continuous useful compute. Four two-row groups spend
+16.957/17.279/16.275/17.844ms inside the respective GPU0/1/2/3 compute envelopes.
+Each group costs roughly4.00–4.54ms. Initial consumer waits are3.898,8.049 and
+12.061ms on GPUs1/2/3. GPU2 adds0.929ms waiting between later groups. GPU3's
+post-group tail is2.500ms and its complete measured stage is32.544ms. Payload
+plus publication totals stay below0.191ms on each card. These measures support
+prioritizing local compute plus pipeline fill/drain over merely reducing
+boundary-copy nodes. They do not assign the remaining envelope to HC, MoE or
+QSA individually. The representative adaptive distribution remains dominated
+byT2/T3, so fixedT8 evidence is not substituted for the full28 corpus.
+
+Next: test a materially different local arithmetic path with an explicit target
+identity. The opt-in HC W16A16/DOT2 prototype must measure actual frames, preserve
+F32 norms/recurrent/residual operations, and qualify its own prefill/T1/spec and
+SAVE/cache boundaries. No new arithmetic profile or diagnostic binary is
+promoted by this observer receipt. The>=200t/s goal remains open.
