@@ -2,6 +2,7 @@
 import copy
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -70,7 +71,7 @@ class NumericalPolicyTest(unittest.TestCase):
                 'reused': 0, 'generated': 3, 'tokens': [1, 2, 3], 'finish': 'length',
                 'pp_ms': 100, 'tg_ms': 30}
 
-    def test_complete_replacement_bank_witness_rejects_partial_or_wrong_layout(self):
+    def bank_log(self):
         lines, verified = [], 0
         for layer in range(40):
             selected = 8 <= layer < 32
@@ -83,6 +84,10 @@ class NumericalPolicyTest(unittest.TestCase):
         lines.append('AFFINE_GU_BANKS_COMPLETE math=' + P.PROFILE + ' dot=4 owners=4 layers=40 experts=10240 '
                      f'packed_experts=6144 extra_bytes=3221225472 verified_bytes={verified} full_byte_readback=1')
         log = '\n'.join(lines) + '\n'
+        return log, verified, lines
+
+    def test_complete_replacement_bank_witness_rejects_partial_or_wrong_layout(self):
+        log, verified, lines = self.bank_log()
         result = P.bank_witness(log, 'dot4')
         self.assertEqual(result['verified_bytes'], verified)
         self.assertEqual(result['packed_experts'], 6144)
@@ -95,6 +100,29 @@ class NumericalPolicyTest(unittest.TestCase):
                               ('wrong-count', log.replace('packed_experts=6144', 'packed_experts=4096'))]:
             with self.subTest(mutation=label), self.assertRaises(RuntimeError): P.bank_witness(broken, 'dot4')
         with self.assertRaises(RuntimeError): P.bank_witness(log, 'dot8')
+
+    def test_stdout_ready_before_stderr_bank_footer_uses_existing_deadline(self):
+        log, verified, lines = self.bank_log()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'native.log'
+            path.write_text('\n'.join(lines[:-1]) + '\n')
+            class DelayedFooter:
+                end = gate.q.time.monotonic() + 1
+                taken = 0
+                def take(self, until):
+                    self.taken += 1
+                    self.until = until
+                    path.write_text(log)
+                    return 0, lines[-1] + '\n'
+            native = DelayedFooter()
+            deadline = gate.q.time.monotonic() + 0.5
+            result = gate.numerical_bank_startup(native, path, 'dot4', deadline)
+            self.assertEqual(native.taken, 1)
+            self.assertLessEqual(native.until, min(native.end, deadline))
+            self.assertEqual(result['verified_bytes'], verified)
+            # A footer already pumped before READY needs no queue consumption.
+            gate.numerical_bank_startup(native, path, 'dot4', deadline)
+            self.assertEqual(native.taken, 1)
 
     def test_clean_work_retains_numerical_divergence_without_quality_claim(self):
         a = self.row(); b = copy.deepcopy(a); b['tokens'] = [1, 7, 9]
