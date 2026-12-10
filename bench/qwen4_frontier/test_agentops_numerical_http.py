@@ -74,7 +74,7 @@ class NumericalHTTP(unittest.TestCase):
                      lambda x: x[1]['rows'][0].update(decode_ms=float('nan')),
                      lambda x: x[3].update(ttft_s=.01),
                      lambda x: x[3].update(request_sha256='f' * 64),
-                     lambda x: x[3].update(finish_reason='length'),
+                     lambda x: x[3].update(finish_reason='cancel'),
                      lambda x: x[1].update(status='PASS')]
         for mutate in mutations:
             with self.subTest(mutation=mutate):
@@ -200,6 +200,64 @@ class NumericalHTTP(unittest.TestCase):
         bad['exact'].remove('engine_generated')
         with self.assertRaisesRegex(RuntimeError, 'Unknown'):
             self.own_compare(self.own_fixture(), bad)
+
+
+    def inserted_output_fixture(self):
+        # Scalar accounting values from retained R11/044 cache-audit turn2.
+        # No private task, request content or model answer is copied.
+        run, package, response = self.own_fixture()
+        frozen = package['rows'][0]; row = run['rows'][0]
+        frozen['request']['max_tokens'] = 6144
+        frozen['request_sha256'] = N.S.digest(N.S.encoded(frozen['request']))
+        row.update(request_sha256=frozen['request_sha256'], fresh_tokens=1280,
+                   engine_generated=3120, output_tokens=3138, decode_ms=25374.8,
+                   prefill_ms=3824.5, http_s=29.450569388922304, ttft_s=1.4564881999976933,
+                   draft_offered=2967, draft_accepted=2142)
+        row['history'].update(prompt_read=1280, prompt_total=1280, engine_generated=3120,
+                              output_tokens=3138, drafts_offered=2967, drafts_accepted=2142)
+        response.update(request_sha256=frozen['request_sha256'], http_s=row['http_s'], ttft_s=row['ttft_s'])
+        response['usage'].update(prompt_tokens=1280, completion_tokens=3138, total_tokens=4418)
+        response['timings'].update(prompt_n=1280, predicted_n=3138, predicted_ms=25374.8,
+                                   prompt_ms=3824.5, draft_n=2967, draft_n_accepted=2142,
+                                   predicted_per_second=123.0, predicted_per_token_ms=8.133)
+        frozen.update(expected_usage=copy.deepcopy(response['usage']),
+                      expected_observation=copy.deepcopy(dict(row, finish_reason=response['finish_reason'])))
+        run['totals'] = aggregate(run['rows']); run['package_sha256'] = N.S.digest(package)
+        return run, package, response
+
+    def test_inserted_frontend_tokens_do_not_inflate_native_generated_work(self):
+        values = self.inserted_output_fixture()
+        proof = self.own_compare(values)
+        self.assertEqual(proof['status'], 'OWN_NUMERICAL_HTTP_REPLAY_EXACT')
+        self.assertEqual(proof['accounting_contract'], 'api-output-and-native-done-segments-v1')
+        self.assertEqual(proof['totals']['engine_generated'], 3120)
+        self.assertGreater(values[2]['usage']['completion_tokens'], proof['totals']['engine_generated'])
+
+    def test_visible_output_and_native_work_each_keep_the_declared_budget(self):
+        for field in ('output_tokens', 'engine_generated'):
+            with self.subTest(field=field):
+                values = self.inserted_output_fixture(); run, package, response = values
+                row = run['rows'][0]; row[field] = 6145; row['history'][field] = 6145
+                if field == 'output_tokens':
+                    response['usage'].update(completion_tokens=6145, total_tokens=7425)
+                    response['timings']['predicted_n'] = 6145
+                with self.assertRaisesRegex(RuntimeError, 'budget'):
+                    N.http_raw_accounting(row, response, package['rows'][0]['request'])
+
+    def test_reported_rate_uses_native_work_not_frontend_insertions(self):
+        for key, wrong in [('predicted_per_second', round(1000 * 3138 / 25374.8, 1)),
+                           ('predicted_per_token_ms', round(25374.8 / 3138, 3))]:
+            with self.subTest(key=key):
+                values = self.inserted_output_fixture(); values[2]['timings'][key] = wrong
+                with self.assertRaisesRegex(RuntimeError, 'native rate'):
+                    self.own_compare(values)
+
+    def test_frontend_early_length_is_not_an_assertion_of_native_cap_exhaustion(self):
+        run, package, response = self.inserted_output_fixture()
+        response['finish_reason'] = 'length'
+        package['rows'][0]['expected_observation']['finish_reason'] = 'length'
+        run['package_sha256'] = N.S.digest(package)
+        self.assertEqual(self.own_compare((run, package, response))['status'], 'OWN_NUMERICAL_HTTP_REPLAY_EXACT')
 
 
 if __name__ == '__main__': unittest.main()

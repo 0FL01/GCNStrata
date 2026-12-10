@@ -198,6 +198,56 @@ def http_runtime_transition(before, after, profile=PROFILE):
          'Numerical HTTP changed resolved policy, argv or undeclared environment')
 
 
+def http_raw_accounting(row, response, request):
+    """Recheck API output separately from native work, matching serve/server.py.
+
+    request_stats sums native DONE segments. request_timings.predicted_n and
+    usage.completion_tokens count frontend output, including inserted reasoning
+    wrap-up/tool tokens; rates use the separate native generated count. A length
+    finish can also denote a frontend early stop, not an exhausted token cap.
+    """
+    usage, timing, history = response['usage'], response['timings'], row['history']
+    counters = {'fresh_tokens': ('prompt_read', 'prompt_n'), 'reused_tokens': ('reused', 'cache_n'),
+                'output_tokens': ('output_tokens', 'predicted_n'),
+                'draft_offered': ('drafts_offered', 'draft_n'),
+                'draft_accepted': ('drafts_accepted', 'draft_n_accepted')}
+    for key, (hkey, tkey) in counters.items():
+        need(type(row[key]) is int and row[key] >= 0 and
+             row[key] == history[hkey] == timing[tkey], 'Numerical raw counter differs: ' + key)
+    generated = row['engine_generated']
+    need(type(generated) is int and generated > 0 and generated == history['engine_generated'],
+         'Numerical native generated/history counter differs')
+    need(row['output_tokens'] == usage['completion_tokens'] and
+         usage['prompt_tokens'] == history['prompt_total'] == row['fresh_tokens'] + row['reused_tokens'] and
+         usage['total_tokens'] == usage['prompt_tokens'] + usage['completion_tokens'] and
+         usage.get('prompt_tokens_details', {}).get('cached_tokens', 0) == row['reused_tokens'],
+         'Numerical HTTP usage/history differs')
+    cap = request['max_tokens']
+    need(type(cap) is int and cap > 0 and generated <= cap and row['output_tokens'] <= cap and
+         0 <= row['draft_accepted'] <= row['draft_offered'], 'Numerical output/draft budget invalid')
+    for key in ('decode_ms', 'prefill_ms', 'http_s', 'ttft_s'):
+        need(type(row[key]) in (int, float) and math.isfinite(row[key]) and row[key] > 0,
+             'Invalid numerical measured timing: ' + key)
+    need(row['decode_ms'] == timing['predicted_ms'] and row['prefill_ms'] == timing['prompt_ms'] and
+         row['http_s'] == response['http_s'] and row['ttft_s'] == response['ttft_s'],
+         'Numerical raw timings differ')
+    # The frontend rounds total ms to one decimal, native tokens/s to one
+    # decimal, and ms/token to three. Check their rounding intervals rather
+    # than treating the visible output count as native work in either rate.
+    low_ms = max(0.0, row['decode_ms'] - 0.05)
+    high_ms = row['decode_ms'] + 0.05
+    bounds = {
+        'predicted_per_second': (1000.0 * generated / high_ms - 0.05,
+                                 1000.0 * generated / low_ms + 0.05 if low_ms else math.inf),
+        'predicted_per_token_ms': (low_ms / generated - 0.0005, high_ms / generated + 0.0005),
+    }
+    for key, (low, high) in bounds.items():
+        if key in timing:
+            value = timing[key]
+            need(type(value) in (int, float) and math.isfinite(value) and
+                 low - 1e-9 <= value <= high + 1e-9, 'Numerical native rate differs: ' + key)
+
+
 def http_replay_compare(a, b, package, response_root, canonical_message, aggregate, profile=PROFILE):
     """Fixed requests and actual accounting; changed answers are diagnostics.
 
@@ -215,10 +265,6 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     need(a.get('input_witness_sha256') and b.get('input_witness_sha256'),
          'Both numerical rendered-input witnesses required')
     rows = []
-    counters = {'fresh_tokens': ('prompt_read', 'prompt_n'), 'reused_tokens': ('reused', 'cache_n'),
-                'engine_generated': ('engine_generated', 'predicted_n'),
-                'draft_offered': ('drafts_offered', 'draft_n'),
-                'draft_accepted': ('drafts_accepted', 'draft_n_accepted')}
     for number, (old, new, frozen) in enumerate(zip(a['rows'], b['rows'], package['rows']), 1):
         need(all(old[key] == new[key] == frozen[key] for key in ('task_id', 'index', 'request_sha256')),
              'Numerical replay request/order differs')
@@ -229,37 +275,16 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
              old['reused_tokens'] == new['reused_tokens'] == 0,
              'Numerical clean replay must execute the same complete prefill work')
         response = json.loads((Path(response_root) / ('response-%04d.json' % number)).read_text())
-        usage, timing, history = response['usage'], response['timings'], new['history']
         need(response['request_sha256'] == frozen['request_sha256'] and
              response['model'] == frozen['request']['model'] and
              response['finish_reason'] in ('stop', 'length', 'tool_calls'), 'Invalid numerical HTTP response')
-        for key, (hkey, tkey) in counters.items():
-            need(type(new[key]) is int and new[key] >= 0 and
-                 new[key] == history[hkey] == timing[tkey], 'Numerical raw counter differs: ' + key)
-        need(type(new['output_tokens']) is int and new['output_tokens'] >= 0 and
-             new['output_tokens'] == history['output_tokens'] == usage['completion_tokens'] and
-             usage['prompt_tokens'] == history['prompt_total'] == new['fresh_tokens'] + new['reused_tokens'] and
-             usage['total_tokens'] == usage['prompt_tokens'] + usage['completion_tokens'] and
-             usage.get('prompt_tokens_details', {}).get('cached_tokens', 0) == new['reused_tokens'],
-             'Numerical HTTP usage/history differs')
-        cap = frozen['request']['max_tokens']
-        need(type(cap) is int and cap > 0 and 0 < new['engine_generated'] <= cap and
-             new['output_tokens'] <= new['engine_generated'] and
-             0 <= new['draft_accepted'] <= new['draft_offered'], 'Numerical output/draft budget invalid')
-        need(response['finish_reason'] != 'length' or new['engine_generated'] == cap,
-             'Numerical length finish did not consume the fixed request budget')
-        for key in ('decode_ms', 'prefill_ms', 'http_s', 'ttft_s'):
-            need(type(new[key]) in (int, float) and math.isfinite(new[key]) and new[key] > 0,
-                 'Invalid numerical measured timing: ' + key)
-        need(new['decode_ms'] == timing['predicted_ms'] and new['prefill_ms'] == timing['prompt_ms'] and
-             new['http_s'] == response['http_s'] and new['ttft_s'] == response['ttft_s'],
-             'Numerical raw timings differ')
+        http_raw_accounting(new, response, frozen['request'])
         rows.append({'task_id': new['task_id'], 'index': new['index'], 'input_and_prefill_work_equal': True,
                      'old_message_equal_diagnostic': canonical_message(response['message']) == frozen['expected_message'],
                      'old_finish_equal_diagnostic': response['finish_reason'] == frozen['expected_observation']['finish_reason'],
                      'old_generated_work_equal_diagnostic': old['engine_generated'] == new['engine_generated'],
                      'baseline_generated': old['engine_generated'], 'candidate_generated': new['engine_generated'],
-                     'request_cap': cap})
+                     'request_cap': frozen['request']['max_tokens']})
     need(a['totals'] == aggregate(a['rows']) and b['totals'] == aggregate(b['rows']),
          'Numerical pooled totals not reproducible')
     raw_pass = all(x[k] for x in b['rows'] for k in ('application_exact', 'usage_exact', 'counters_exact'))
@@ -267,6 +292,7 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     return {'schema': 1, 'kind': 'agentops-numerical-fixed-input-comparison',
             'status': 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS', 'profile': profile, 'rows': rows,
             'all_rows_input_and_accounting_valid': True, 'raw_harness_status': b['status'],
+            'accounting_contract': 'api-output-and-native-done-segments-v1',
             'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
             'baseline_totals': a['totals'], 'candidate_totals': b['totals'],
             'semantic_success': None, 'ttcr_measured': False, 'promotion_qualified': False,
@@ -305,6 +331,7 @@ def http_own_replay(run, package, response_root, canonical_message, aggregate, p
             'request_count': len(checked['rows']), 'package_sha256': run['package_sha256'],
             'input_witness_sha256': run['input_witness_sha256'], 'totals': run['totals'],
             'contract': contract, 'raw_harness_status': run['status'],
+            'accounting_contract': checked['accounting_contract'],
             'draft_work_rows': draft_rows, 'changed_draft_rows': sum(not row['equal'] for row in draft_rows),
             'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
             'scope': ('Exact own-target responses/usage/finish and committed work, with actual internally consistent adaptive draft work; live task quality is separate.' if adaptive
