@@ -405,4 +405,15 @@ void qwen4_hc_dot2_probe_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint1
     throw std::runtime_error("HC DOT2 probe requires gfx906 HIP");
 #endif
 }
+bool qwen4_hc_dot2_read_packed_multi(const FusedGrArgs* a,int n,void* scratch,
+                                    std::size_t bytes,void* stream) {
+    // Keep the measured validation and launch sequence as a single authority.
+    // Only the complete flow2 path is exposed to model runtime callers.
+    qwen4_hc_dot2_probe_multi(a,n,scratch,bytes,2,-1,stream);
+    return a[0].q8_mixed!=nullptr;
+}
+void qwen4_hc_dot2_read_packed_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint16_t* fp,
+                                    void* scratch,std::size_t bytes,void* stream) {
+    qwen4_hc_dot2_probe_batch(first,n,bf,fp,scratch,bytes,2,-1,stream);
+}
 } // namespace strata::kernels

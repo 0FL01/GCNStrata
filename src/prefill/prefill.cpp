@@ -3549,7 +3549,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     a.w_down=(const uint16_t*)wd->data;a.w_up=(const uint16_t*)wu->data;
                     a.w_inject=(const uint16_t*)wi->data;a.eps=EPS;a.lo=m.lo;a.rs=m.grs;
                     a.inject_out=m.inj;a.mixed=m.mixed;
-                    strata::kernels::qwen4_hc_dot2_read_batch(a,int(T),m.mixed_bf,m.mixed_h,m.cs);
+                    // This ordinary HC image carve has no consumer on another
+                    // stream. Typed HC owns its FP16 contents through this read;
+                    // the later residual/norm tail may overwrite it in order.
+                    strata::kernels::qwen4_hc_dot2_read_packed_batch(a,int(T),m.mixed_bf,m.mixed_h,
+                        m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
                     normed=false;
                 } else {
                 if(core::qwen4_hc_dot2::requested()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}

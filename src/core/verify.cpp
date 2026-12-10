@@ -1411,7 +1411,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             bool q8_written=false;
             if (wd[half]->kind==WeightKind::Qwen4HcF16)
-                q8_written=qwen4_hc_dot2_read_multi(fa,n,cs);
+                // This slice already belongs to this owner's HC read until its
+                // stream advances. Disjoint microgroups keep their tb offsets;
+                // the packed image uses only half of the F32 scratch capacity.
+                q8_written=qwen4_hc_dot2_read_packed_multi(fa,n,xn_+(size_t)tb*HC*N,
+                    (size_t)n*HC*N*sizeof(float),cs);
             else if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
