@@ -35,6 +35,8 @@ def admit(a):
     q.need(set(build['objects_changed'])=={'CMakeFiles/strata_engine.dir/src/core/verify.cpp.o',
                                          'CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_mmvq.cu.o'},'Changed objects')
     q.need(set(build['object_before'])==set(build['object_after']) and len(build['object_after'])==146,'Object closure')
+    actual_changed={k for k in build['object_before'] if build['object_before'][k]!=build['object_after'][k]}
+    q.need(actual_changed==set(build['objects_changed']),'Declared changed objects disagree with actual hashes')
     corpus=load(original['corpus']['path'],original['corpus']['sha256'],'Actual corpus')
     c.validate_corpus(corpus,original['corpus']['render_config_sha256'])
     q.need(plan['corpus_index']==23 and plan['cap']==128,'Bounded T8-heavy actual workload')
@@ -82,6 +84,10 @@ def run(a):
                     row=native.request(selected['ids'],plan['cap'],ckpt,None,case,True,180)
                     q.need(row['reused']==0 and row['tokens']==target['tokens'][:128] and row['finish']=='length','Exact historical cold target')
                     q.need(len(row['states'])==4 and len(row['full_gdn_state']['layers'])==30,'All-owner/all30 witness')
+                    width_lines=[line for line in row['diagnostics']['raw'] if line.startswith('strata dflash2: widths ')]
+                    q.need(len(width_lines)==1,'Executed width counter frame')
+                    counts=list(map(int,width_lines[0].split(' noninitial_counts ')[1].split(' noninitial_mean_ms ')[0].split()))
+                    q.need(len(counts)==8 and counts[7]>=3,'First request must reach the third executed T8 window')
                     if arm=='original':reference[case]=row
                     else:
                         checks[case]=s.compare_target(reference[case],row)
@@ -105,10 +111,17 @@ def run(a):
             summary['arms'][arm]={'elf_sha256':elf,'result_sha256':q.sha(armout/'result.private.json'),
                 'native_log_sha256':q.sha(log),'checks':checks,'tg_ms':{case:row['tg_ms'] for case,row in rows.items()}}
         warm=lambda arm:summary['arms'][arm]['tg_ms']['reset/warm-graphs']
-        ratio_off=warm('diagnostic_off')/warm('original');ratio_on=warm('diagnostic_on')/warm('diagnostic_off')
-        summary['perturbation']={'warm_off_over_original':ratio_off,'warm_on_over_off':ratio_on,
-                                'single_matched_trials':True,'first_request_cold_separate':True}
-        q.need(ratio_off<=plan['off_over_original_limit'] and ratio_on<=plan['on_over_off_limit'],'Observer timing perturbation exceeded admitted limits')
+        cold=lambda arm:summary['arms'][arm]['tg_ms']['actual/cold']
+        ratio_off=warm('diagnostic_off')/warm('original')
+        ratio_warm=warm('diagnostic_on')/warm('diagnostic_off')
+        ratio_traced=cold('diagnostic_on')/cold('diagnostic_off')
+        summary['perturbation']={'warm_off_over_original_codegen':ratio_off,
+            'warm_on_over_off_markers_without_focused_recording':ratio_warm,
+            'cold_on_over_off_including_focused_recording':ratio_traced,
+            'recording_request':'actual/cold','recording_cost_scope':'cold first request including graph capture/calibration and focused samples',
+            'single_matched_trials':True,'warm_second_request_has_no_focused_recording':True}
+        q.need(ratio_off<=plan['off_over_original_limit'] and
+               max(ratio_warm,ratio_traced)<=plan['on_over_off_limit'],'Observer timing perturbation exceeded admitted limits')
         p.pinned(a.plan,a.plan_sha256,'Plan after gate');p.pinned(plan['tools_manifest'],plan['tools_manifest_sha256'],'Tools manifest after gate')
         q.need(campaign_resources.validate_lease(base,a.lease_plan,a.lease_plan_sha256)==lease,'Lease changed')
         summary['status']='PASS_MICRO_TRACE_TARGET_CLOCK_CONTROLS'
