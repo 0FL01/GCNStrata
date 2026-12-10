@@ -107,6 +107,21 @@ struct TileArm:Candidate {
     }
 };
 
+void same_hidden_original_down(Legacy& original,TileArm& candidate) {
+    const size_t plane=(size_t(original.plan.cap)*512*4+255)&~size_t(255);
+    ck(cudaMemcpyAsync(original.scratch.data+3*plane,candidate.hq.data,candidate.hq.bytes,
+        cudaMemcpyDeviceToDevice,original.c.stream),"same hidden original-bank down input");
+    original.run(2);ck(cudaStreamSynchronize(original.c.stream),"original-bank down join");
+    const auto old=original.parts.get(),now=candidate.parts.get();
+    if(!candidate.bulk)need(old==now,"original-bank down canonical outputs");
+    else for(int entry=0;entry<original.plan.cap;++entry){
+        const int dst=original.plan.host[4+original.plan.cap+1+entry];
+        need(!std::memcmp(old.data()+size_t(dst)*2048*4,now.data()+size_t(entry)*2048*4,2048*4),
+             "grouped-identity down versus original-bank canonical route");
+    }
+    checked_bytes+=old.size();original.scratch.check();original.parts.check();
+}
+
 struct BucketControl {
     Common& c;BulkRoutes& routes;ResidentFixture& resident;
     Buffer arena,out;M::Qwen4BucketRequest request;M::Qwen4BucketReceipt receipt{};
@@ -201,8 +216,10 @@ void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buf
     std::unique_ptr<BucketControl> mmq;if(routes)mmq=std::make_unique<BucketControl>(c,*routes,resident);
     for(auto* a:arms)a->run(0);if(mmq)mmq->run();ck(cudaStreamSynchronize(c.stream),"all eager operators");
     const auto gu=scalar4.canonical_gu(),hq=scalar4.hq.get(),parts=scalar4.parts.get(),output=scalar4.out.get();
+    (void)error(output,output); // Finite complete output, independently of old-target equality.
     for(auto* a:arms){need(a->canonical_gu()==gu,"tile/scalar GU exact");exact(a->hq,hq,"tile/scalar native hidden");exact(a->parts,parts,"tile/scalar down exact");exact(a->out,output,"tile/scalar complete exact");}
     independent_gu(w,c,plan,gu);check_prepare(c,scalar4);check_prepare(c,scalar8);
+    {Legacy original(c,old_plan);same_hidden_original_down(original,scalar4);}
     std::vector<uint8_t> mmq_expected;
     if(mmq){mmq_expected=mmq->out.get();const auto delta=error(output,mmq_expected);
         std::printf("{\"kind\":\"mmq_arithmetic_difference\",\"T\":%d,\"nrmse\":%.12g,\"max_abs\":%.12g,\"changed_words\":%zu,\"old_tensor_error_gate\":false,\"task_quality_claim\":false}\n",t,delta.nrmse,delta.max_abs,delta.changed);}
@@ -228,8 +245,9 @@ void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buf
         for(int a=0;a<4;++a)ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"changed tile input");
         if(mmq)ck(cudaGraphLaunch(graphs[0][4].exec,c.stream),"changed MMQ input");
         ck(cudaStreamSynchronize(c.stream),"changed input join");const auto bg=scalar4.canonical_gu();need(bg!=gu,"changed input was consumed");independent_gu(w,c,plan,bg);
+        const auto by=scalar4.out.get();(void)error(by,by);
         for(auto* a:arms){need(a->canonical_gu()==bg,"changed tile GU");exact(a->out,scalar4.out.get(),"changed complete tile output");}
-        if(mmq){const auto b=mmq->out.get();need(b!=mmq_expected,"changed MMQ input was consumed");mmq->run();ck(cudaStreamSynchronize(c.stream),"changed MMQ eager join");exact(mmq->out,b,"MMQ own changed-input graph/eager");}
+        if(mmq){const auto b=mmq->out.get();(void)error(b,b);need(b!=mmq_expected,"changed MMQ input was consumed");mmq->run();ck(cudaStreamSynchronize(c.stream),"changed MMQ eager join");exact(mmq->out,b,"MMQ own changed-input graph/eager");}
         c.f.x=original_x;c.x.put(original_x);c.quantize();
         for(int a=0;a<4;++a)ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"tile input reset");if(mmq)ck(cudaGraphLaunch(graphs[0][4].exec,c.stream),"MMQ input reset");
         ck(cudaStreamSynchronize(c.stream),"reset join");for(auto* a:arms)exact(a->out,output,"tile A/B/A restored output");if(mmq)exact(mmq->out,mmq_expected,"MMQ A/B/A restored output");

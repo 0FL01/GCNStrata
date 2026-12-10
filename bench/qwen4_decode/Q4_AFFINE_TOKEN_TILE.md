@@ -74,3 +74,7 @@ Changed-input captured graphs are checked at actual T2 and repeated T64; the
 MMQ graph is compared with its own eager result. MMQ arithmetic differences are
 reported, not used as a legacy-tensor equality requirement. Bulk fixtures still
 repeat captured narrow inputs and do not establish a real prefill trajectory.
+The original-bank native down kernel also receives the candidate's actual HQ
+image: its canonical token-slot output is compared with the candidate's grouped
+identity destination through the independently constructed route map. Finite
+complete outputs are required for both original and changed inputs.
