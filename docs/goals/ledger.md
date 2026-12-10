@@ -1052,3 +1052,10 @@ PASS. First EPc716 T4 epoch fails after successful weight proofs/capture;
 KFD drains. Suspected owner/peer queue cycle motivates ten-layer stage-local
 graphs, not an increased timeout. Live104.021808t/s source64 remains selected.
 Evidence: `bench/qwen4_decode/receipts/20261210-r3-hc-native-ep-epoch.json`.
+
+### 2026-12-10 — Causal prompt lookup parked after actual-ID CPU probe
+
+All28inputs/12993outputs, proposals strictly causal,10000 independent prefix
+checksPASS. Minimum8/12 suffix coverage11.36%/5.44%, lookup-window yield
+3.897/4.638 in a targetT1-fallback simulation. No DFlash-mixture orTG claim;
+limited coverage parks this as a primary path. Evidence: `bench/qwen4_decode/receipts/20261210-causal-prompt-lookup.json`.

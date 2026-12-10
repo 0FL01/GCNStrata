@@ -553,3 +553,17 @@ keeps the failure, successful HC data and qualification boundaries. The
 selected104.021808t/s actual-live source64 remains the production baseline;
 the200t/s objective remains open. Default-off measured per-width DFlash cost
 is published with exact default-behavior CPU proof, awaiting device tests.
+
+### Causal prompt lookup: executable CPU discriminator, parked
+
+The new causal lookup probe scores all28 actual inputs and12993 frozen target
+outputs. Proposals use only prompt and already emitted tokens, selecting the
+latest fully known seven-token continuation of the longest suffix among
+4/8/12/16/24/32. Future labels only score proposals. Independent brute-force
+checking passes10000 prefixes. A minimum8-token match covers11.36% of eligible
+positions and emits3.897 tokens per lookup window in the lookup-plus-T1 CPU
+schedule; minimum12 covers5.44% with4.638 tokens/window. Minimum4 covers26.89%
+but yields3.219. These anchors differ from DFlash, so neither a combined
+acceptance rate nor hardware TG follows. The path is parked as a primary
+architecture: limited long-match coverage does not justify diverting GPU work
+from EP and dense dataflow. [Probe and source-bound evidence](../../bench/qwen4_decode/receipts/20261210-causal-prompt-lookup.json).
