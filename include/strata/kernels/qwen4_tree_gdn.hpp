@@ -5,7 +5,7 @@
 
 namespace strata::kernels {
 
-// Additive experimental entry points; no runtime dispatch uses these APIs.
+// Experimental tree-mode entry points. Ordinary decode keeps the native path.
 // Plan is device memory at a stable address, its n equals n_nodes.  All nodes
 // use the same committed prefix.  Neither function writes committed state.
 void qwen4_tree_gdn_conv(const float* history, const float* qkv, const float* conv_w,
@@ -14,12 +14,15 @@ void qwen4_tree_gdn_conv(const float* history, const float* qkv, const float* co
 
 // checkpoint contains n_nodes * 128 * h_v * 128 floats, in native state layout.
 // It is scratch for ONE layer and can be reused once that layer's outputs are
-// consumed.  Every node's complete recurrent state is retained for the oracle
-// and for later forks.  h, gate/beta, z/y retain the verifier's ordinary row layout.
+// consumed. By default every node's complete recurrent state is retained.
+// fork_checkpoints=true executes plan.gdn_order and writes ONLY nodes selected
+// by plan.gdn_checkpoint_mask. The other checkpoint rows remain untouched;
+// canonical commit still replays the selected input path through native GDN.
+// h, gate/beta, z/y always retain the verifier's original matrix row layout.
 void qwen4_tree_gdn_step(const float* state, const float* h, int channels,
                          const float* gate, const float* beta, const float* z,
                          const float* gamma, float eps, float* y, int h_k, int h_v,
                          const core::Qwen4TokenTree* plan, int n_nodes,
-                         float* checkpoint, void* stream);
+                         float* checkpoint, void* stream, bool fork_checkpoints = false);
 
 } // namespace strata::kernels

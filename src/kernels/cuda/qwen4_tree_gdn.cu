@@ -50,6 +50,7 @@ __global__ void __launch_bounds__(S) conv_tree(const float* __restrict__ hist,
 // Parent loads read only values that this SAME thread stored at an earlier loop
 // iteration.  There is no inter-CTA parent wait or cross-stream state access.
 // The dot/FMA/norm order is copied without changing the reduction tree.
+template<bool ForkCheckpoints>
 __global__ void __launch_bounds__(S * RG) step_tree(const float* __restrict__ state,
                                                     const float* __restrict__ hbuf, int C,
                                                     const float* __restrict__ gate,
@@ -72,17 +73,20 @@ __global__ void __launch_bounds__(S * RG) step_tree(const float* __restrict__ st
     float s[RPG];
 #pragma unroll
     for (int r = 0; r < RPG; ++r) s[r] = __ldg(state + own + r * row_stride);
-    for (int t = 0; t < T; ++t) {
-        const int cur = t & 1, nxt = (t + 1) & 1;
+    for (int ordinal = 0; ordinal < T; ++ordinal) {
+        const int t = ForkCheckpoints ? plan->gdn_order[ordinal] : ordinal;
+        const int previous = ForkCheckpoints && ordinal > 0 ? plan->gdn_order[ordinal - 1] : ordinal - 1;
+        const int cur = ordinal & 1, nxt = (ordinal + 1) & 1;
         const float* ht = hbuf + (size_t) t * C;
         __syncthreads();
-        if (t + 1 < T) {
-            const float* hn = ht + C;
+        if (ordinal + 1 < T) {
+            const int next = ForkCheckpoints ? plan->gdn_order[ordinal + 1] : ordinal + 1;
+            const float* hn = hbuf + (size_t) next * C;
             if (rg == 0) sk[nxt][col] = hn[qk + qh * S + col];
             else if (rg == 1) sq[nxt][col] = hn[qh * S + col];
         }
         const int p = plan->parent[t];
-        if (t > 0 && p != t - 1) {
+        if (ordinal > 0 && p != previous) {
             const float* src = checkpoint + (size_t) p * state_words + own;
 #pragma unroll
             for (int r = 0; r < RPG; ++r) s[r] = src[r * row_stride];
@@ -101,9 +105,13 @@ __global__ void __launch_bounds__(S * RG) step_tree(const float* __restrict__ st
             s[r] = fmaf(g, s[r], sk[cur][rg * RPG + r] * delta);
             o = fmaf(s[r], sq[cur][rg * RPG + r], o);
         }
-        float* dst = checkpoint + (size_t) t * state_words + own;
+        // DFS resumes only branching parents. Native canonical commit replays
+        // the accepted original row path and does not read these checkpoints.
+        if (!ForkCheckpoints || (plan->gdn_checkpoint_mask & (1u << t))) {
+            float* dst = checkpoint + (size_t) t * state_words + own;
 #pragma unroll
-        for (int r = 0; r < RPG; ++r) dst[r * row_stride] = s[r];
+            for (int r = 0; r < RPG; ++r) dst[r * row_stride] = s[r];
+        }
         red_o[rg][col] = o;
         __syncthreads();
         float oc = 0.0f, sq_part = 0.0f;
@@ -138,12 +146,16 @@ void qwen4_tree_gdn_step(const float* state, const float* h, int C,
                          const float* gate, const float* beta, const float* z,
                          const float* gamma, float eps, float* y, int h_k, int h_v,
                          const core::Qwen4TokenTree* plan, int T,
-                         float* checkpoint, void* stream) {
+                         float* checkpoint, void* stream, bool fork_checkpoints) {
     if (!state || !h || !gate || !beta || !z || !gamma || !y || !plan || !checkpoint ||
         C != 8192 || h_k != 16 || h_v != 32 || T < 1 || T > 8 || !(eps > 0.0f))
         throw std::invalid_argument("qwen4_tree_gdn_step: Qwen4 geometry/extent required");
-    step_tree<<<h_v, dim3(S, RG), 0, (cudaStream_t) stream>>>(state, h, C, gate, beta, z,
-        gamma, eps, y, h_k, h_v, T, plan, checkpoint);
+    if (fork_checkpoints)
+        step_tree<true><<<h_v, dim3(S, RG), 0, (cudaStream_t) stream>>>(state, h, C, gate, beta, z,
+            gamma, eps, y, h_k, h_v, T, plan, checkpoint);
+    else
+        step_tree<false><<<h_v, dim3(S, RG), 0, (cudaStream_t) stream>>>(state, h, C, gate, beta, z,
+            gamma, eps, y, h_k, h_v, T, plan, checkpoint);
     check("qwen4_tree_gdn_step");
 }
 } // namespace strata::kernels

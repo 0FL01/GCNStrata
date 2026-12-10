@@ -5596,6 +5596,11 @@ int main(int argc, char** argv) {
     if(tree_env&&std::strcmp(tree_env,"0")!=0&&!df2_tree) {
         std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE must be 0 or 1\n");return 2;
     }
+    const char* tree_gdn_env=std::getenv("STRATA_QWEN4_TREE_GDN_DFS");
+    const bool df2_tree_gdn_dfs=tree_gdn_env&&std::strcmp(tree_gdn_env,"1")==0;
+    if((tree_gdn_env&&std::strcmp(tree_gdn_env,"0")!=0&&!df2_tree_gdn_dfs)||(df2_tree_gdn_dfs&&!df2_tree)) {
+        std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE_GDN_DFS must be 0 or 1 and requires TREE=1 when enabled\n");return 2;
+    }
     const char* tree_record=std::getenv("STRATA_QWEN4_TREE_RECORD");
     const char* tree_replay=std::getenv("STRATA_QWEN4_TREE_REPLAY");
     if((tree_record||tree_replay)&&!df2_tree) {
@@ -15776,7 +15781,7 @@ int main(int argc, char** argv) {
             int64_t df2_hi = -1;
             int df2_k = 0;
             strata::core::Qwen4TokenTree df2_tree_plan;
-            int64_t tree_rounds=0,tree_nodes=0,tree_kept=0;
+            int64_t tree_rounds=0,tree_nodes=0,tree_kept=0,tree_fork_checkpoints=0;
             // STRATA_DFLASH2_T: the window width (1..8), or 0 (the default): ask a full block and verify the prefix the
             // policy prices best (strata/spec/dflash2_policy.hpp; one learned state for greedy and one for sampled requests)
             static const int df2_T = [] {
@@ -16790,7 +16795,10 @@ int main(int argc, char** argv) {
                     draft_offered += T - 1;
                     draft_accepted += a;
                 }
-                if(tree_round) {++tree_rounds;tree_nodes+=T;tree_kept+=kept_rows;}
+                if(tree_round) {
+                    ++tree_rounds;tree_nodes+=T;tree_kept+=kept_rows;
+                    for(int i=0;i<T;++i)tree_fork_checkpoints+=(df2_tree_plan.gdn_checkpoint_mask>>i)&1u;
+                }
                 first_window = false;
                 bool eos = false;
                 for (int i = merged ? a : 0; i < kept_rows && produced_n < max_new && !eos; ++i) {   // (merged: row T-1 only)
@@ -16954,6 +16962,9 @@ int main(int argc, char** argv) {
             }
             if(df2_tree)std::fprintf(stderr,"strata dflash2 tree: %lld windows %lld verifier nodes %lld committed inputs %.6f emitted/window\n",
                 (long long)tree_rounds,(long long)tree_nodes,(long long)tree_kept,tree_rounds?double(tree_kept)/tree_rounds:0.0);
+            if(df2_tree)std::fprintf(stderr,"strata dflash2 tree gdn: dfs=%d fork_checkpoints=%lld all_node_checkpoints=%lld written_checkpoints_per_layer=%lld\n",
+                df2_tree_gdn_dfs?1:0,(long long)tree_fork_checkpoints,(long long)tree_nodes,
+                (long long)(df2_tree_gdn_dfs?tree_fork_checkpoints:tree_nodes));
             if (q4_mtp_adapt_mode && dec_windows > 0) {
                 std::string widths, costs, conditional;
                 for (int t = 1; t <= 8; ++t) {
