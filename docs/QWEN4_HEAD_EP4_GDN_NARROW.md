@@ -15,11 +15,15 @@ Two independent mechanisms are tested on actual layer0 weights and inputs:
   its host admission now also accepts K1024. Ordinary policy and bulk dispatch
   are unchanged.
 
-The four explicit profiles are baseline, bounded recurrence, R2 projections,
+The four explicit profiles are baseline, bounded commit, R2 projections,
 and their combination. Baseline calls the retained producer/commit entry points
 when no diagnostic callback is supplied. Every profile has its own sequential
 T1 oracle and accepted-prefix state; a new trajectory is not a rejection reason.
 The bounded duplicate makes its implementation difference directly inspectable.
+The CPU predecessor also bounded producer recurrence: it raised61 to75 VGPR
+without removing a spill. That unmeasured producer change is omitted. Every
+final profile uses the retained producer recurrence; only commit gets the new
+launch bound. Its exact-ELF resource count is88 VGPR with no spill/private bytes.
 
 `qwen4_head_ep4_gdn_narrow_probe` requires exactly one visible gfx906 GPU and
 accepts a separate logical rank0..3. It owns only local GDN weights and a

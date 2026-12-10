@@ -187,7 +187,8 @@ bool qwen4_ep4_gdn_produce_narrow(const Qwen4EP4GdnWeights& w,const Qwen4EP4GdnS
                                 void* stream,std::string& error) {
     const unsigned p=static_cast<unsigned>(profile);
     if(p>3||t>8)return fail("narrow profile admission",error);
-    if(p==0&&!marks)return qwen4_ep4_gdn_produce(w,state,s,input,partial,t,nullptr,stream,error);
+    // The bounded profile changes only commit: baseline producer has no spill.
+    if(!(p&2u)&&!marks)return qwen4_ep4_gdn_produce(w,state,s,input,partial,t,nullptr,stream,error);
     if(!valid(state,s,t,stream)||!input||!partial||input==partial||!w.qkv||!w.z||!w.out||!w.alpha||!w.beta||
        !w.conv||!w.gamma||!w.dt||!w.a||!native_mmvq_multi_exact())return fail("narrow producer admission",error);
     try {
@@ -203,8 +204,7 @@ bool qwen4_ep4_gdn_produce_narrow(const Qwen4EP4GdnWeights& w,const Qwen4EP4GdnS
         dot(w.qkv,s.xq,s.qkv,N,C);mark(2);dot(w.z,s.xq,s.z,N,V);mark(3);
         gates<<<dim3(HV,t),64,0,st>>>(input,w.alpha,w.beta,w.dt,w.a,s.gate,s.beta);mark(4);
         conv<<<dim3(C/S,t),S,0,st>>>(state.history,s.qkv,w.conv,s.h);mark(5);
-        if(p&1u)recurrence_bounded<false><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,s.y,t,nullptr,s.status);
-        else recurrence<false><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,s.y,t,nullptr,s.status);
+        recurrence<false><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,s.y,t,nullptr,s.status);
         mark(6);norm<<<dim3(HV,t),S,0,st>>>(s.z,w.gamma,s.y);mark(7);
         native_quantize_q8_1(s.y,s.yq,V,t,stream);mark(8);dot(w.out,s.yq,partial,V,N);mark(9);
         return checked(cudaGetLastError(),error);

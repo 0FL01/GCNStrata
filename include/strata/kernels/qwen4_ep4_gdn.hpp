@@ -40,9 +40,9 @@ bool qwen4_ep4_gdn_produce(const Qwen4EP4GdnWeights&,const Qwen4EP4GdnState&,
 bool qwen4_ep4_gdn_commit(const Qwen4EP4GdnState&,const Qwen4EP4GdnScratch&,
                         int tokens,const int32_t* keep,void* stream,std::string& error);
 // Explicit research entry points; no ordinary dispatch changes. Profiles separate
-// the actual 64-thread recurrence launch bound from local Q8 R2 row reuse.
+// the actual 64-thread commit launch bound from local Q8 R2 row reuse.
 // Each profile must qualify its own T1/window/accepted-prefix arithmetic.
-enum class Qwen4EP4GdnNarrowProfile : unsigned { Baseline=0, Bounded=1, Rows2=2, Rows2Bounded=3 };
+enum class Qwen4EP4GdnNarrowProfile : unsigned { Baseline=0, CommitBounded=1, Rows2=2, Rows2CommitBounded=3 };
 // Optional host-side graph-construction diagnostics only. Produce marks 0..9;
 // commit appends 10..11. A null callback emits no event nodes. The caller owns
 // callback context lifetime, stream consistency, and external event record flags.

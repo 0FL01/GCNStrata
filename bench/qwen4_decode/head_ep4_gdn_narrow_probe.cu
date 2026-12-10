@@ -6,9 +6,9 @@
 #undef main
 
 namespace {
-constexpr int NarrowMaxT=8,LocalC=2048,LocalV=1024;
+constexpr int NarrowMaxT=8;
 using Profile=K::Qwen4EP4GdnNarrowProfile;
-const char* profile_name(unsigned p){const char* names[]={"baseline","bounded","rows2","rows2_bounded"};need(p<4,"profile");return names[p];}
+const char* profile_name(unsigned p){const char* names[]={"baseline","commit_bounded","rows2","rows2_commit_bounded"};need(p<4,"profile");return names[p];}
 struct Marks {
     std::array<cudaEvent_t,12> events{};
     Marks(){for(auto& e:events)ck(cudaEventCreate(&e),"diagnostic event");}
