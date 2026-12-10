@@ -1,4 +1,5 @@
 #include "strata/core/runtime_config.hpp"
+#include "strata/core/qwen4_router_policy.hpp"
 #include "strata/core/logit_bias.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
@@ -2301,6 +2302,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata: %s\n", runtime_config_error.c_str());
         return 2;
     }
+    const int router_f32_mode = strata::core::qwen4_router::mode();
+    const bool router_f32_on = router_f32_mode == 1;
+    if (router_f32_mode < 0) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_ROUTER_F32 must be 0 or 1\n"); return 2;
+    }
+#if !defined(STRATA_HIP_GFX906)
+    if (router_f32_on) { std::fprintf(stderr, "strata generate: Qwen4 FP32 router requires gfx906\n"); return 2; }
+#endif
     const auto& affine_config=affine_gu::config();
     const bool affine_on=affine_config.requested;
     if (affine_config.error) {
@@ -3382,6 +3391,19 @@ int main(int argc, char** argv) {
     }
 
     std::string err;
+    if (router_f32_on) {
+        const char* why = !strata::core::kQ4Lite ? "requires Qwen4 N2048/FF512 geometry"
+            : !o.serve || o.batch || o.batch_mtp || o.pipeline_windows != 0 ? "requires single-stream serve with PW0"
+            : o.spec < 2 || o.spec > 8 || o.spec_split ? "requires verifier capacity2..8 and its actual T1 path"
+            : !multi_gpu || split_auto || split_same || o.split_skip_if_fits || primary_device != 0 ||
+              split_at != std::vector<int64_t>{10,20,30} || split_devs != std::vector<int>{1,2,3} ?
+                "requires fixed canonical PP4 owners0..3, split10/20/30"
+            : o.native_preset.empty() || !o.stream_token ? "requires the native streamed target"
+            : nullptr;
+        if (why) { std::fprintf(stderr, "strata generate: FP32 router admission refused: %s\n", why); return 2; }
+        std::fprintf(stderr, "QWEN4_ROUTER_PROFILE math=%s experts=256 topk=8 prompt=fp32 decode=fp32 extra_bytes=0\n",
+                     strata::core::qwen4_router::math_identity);
+    }
     if (affine_on) {
         const auto enabled=[](const char* key) {const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
         const char* all=std::getenv("STRATA_VERIFY_ALL_RESIDENT");
@@ -10607,6 +10629,7 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}, {"vision", o.vision}};
+                if (router_f32_on) c.switches.emplace_back(strata::core::qwen4_router::math_identity, 1);
                 if (affine_on) {
                     c.switches.emplace_back(affine_gu::math_identity(),1);
                     c.switches.emplace_back("qwen4_affine_gu_dot",(int64_t)affine_config.dot);
