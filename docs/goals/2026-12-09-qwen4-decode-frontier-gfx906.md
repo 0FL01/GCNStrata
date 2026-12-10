@@ -2983,3 +2983,49 @@ The next HC candidate investigates original BF16/HPA bulk with an explicit
 FP16 DOT2 narrow sidecar. Retained capacity measurements and the exact645 MiB
 additional payload justify a bounded screen, not a new350K qualification.
 Selected production remains e12; the >=200 t/s AgentOps goal is open.
+
+
+### R11 terminal recovery and R12 continuation — 2026-12-10
+
+All28 R11 jobs are terminal:23 zero exits and5 retained failures, with no
+timeouts, unresolved jobs or cleanup errors. After the last dense component,
+the worker completed normally (`stopping=false`, `stop_reason=null`) and the
+unchanged guard exited zero. The selected e12 service recovered healthy,
+loaded and idle; all17 selected pins, the installed qualification, process,
+compose/config/mount binding and authenticated/unauthenticated checks passed.
+No R11 numerical candidate was promoted. R12 starts from this exact closed
+parent with a fresh bounded lease and the same guard, without extending R11.
+[Terminal R11 receipt](../../bench/qwen4_decode/receipts/20261210-r11-campaign-closure.json).
+
+W4A4 per32 closes at6/8 unchanged live AgentOps tasks: retry-debug changes
+protected task files in both rounds. Its31844 native generated tokens across
+259082.1 ms are122.910846 t/s, an unqualified measurement. API output31880
+includes frontend-inserted reasoning tokens and is not the decode numerator.
+The pinned frontend and its existing accounting tests confirm this distinction.
+The CPU-only reparse checks214 raw files, both unique25-request live rounds
+and all25 own replay responses. Exact application/usage/committed work and
+variable timing-adaptive draft work are documented separately; original strict
+ERROR/MISMATCH and real task failures remain immutable and disqualifying.
+
+The separate per32 bulk4 runtime passes its early64K cost bound at+2.954%
+latency, improving the prior+6.553% regression. It does not repair task quality
+or establish a qualified speed gain.
+[Complete per32 runtime outcomes](../../bench/qwen4_decode/QWEN4_W4A4_R11_RUNTIME_OUTCOMES.md).
+
+Per16 W4A4 is a distinct numerical successor, using the same packed resident
+weights with finer activation scales. Its complete expert operator is
+119.608→67.205 us atT2 and161.347→81.701 us atT3. ActualT512 regresses
+4.510→4.723 ms and hotT4096 remains negative. All four original GPU children
+passed their own oracles; the outer047 parser incorrectly expected per32
+image sizes. The failed original receipt is retained, and independent root
+CPU reexecution of the corrected extent formula reproduces the exact closure.
+The complete opt-in runtime now selects per16 preparation/GU/SwiGLU/Down in
+both prompt and verifier paths, with no per32 substitution. Whole-model state,
+actual prefill,350K and live task quality are fresh R12 gates.
+[Per16 source and component evidence](../../bench/qwen4_decode/QWEN4_W4A4_G16_R11.md).
+
+The merged source at26ec958 builds coherently with both diagnostic families:
+three changed runtime objects and one new G16 kernel. This is integration
+compilation evidence only; candidate device receipts keep their own source/ELF.
+[Integration build](../../bench/qwen4_decode/receipts/20261210-r12-g16-integration-build.json).
+The owner native-first direction is unchanged and the>=200t/s goal stays open.

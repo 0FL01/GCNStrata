@@ -93,6 +93,32 @@
   "context": 350000,
   "date": "2026-12-10",
   "decision": "Do not promote per32 W4A4; preserve bulk dataflow work and test explicit per16 arithmetic on unchanged real tasks. No tensor-error rejection or task/evaluator modifications.",
+  "independent_root_accounting_audit": {
+    "api_output": 31880,
+    "decode_ms": 259082.1,
+    "independent_review_sha256": "a211aa24e01adef495f0ec69584115f568322da64df375f713d5ee22378dfd87",
+    "live_requests_per_round": 25,
+    "native_generated": 31844,
+    "original_raw_replay_status": "MISMATCH",
+    "original_strict_status": "ERROR",
+    "own_replay_requests": 25,
+    "previous_cpu_closure_sha256": "c843563db348cdb8797a9abbebe8161ab85270e6c70041779b96c59ca27f4e61",
+    "promotion_qualified": false,
+    "quality_pass": 6,
+    "quality_total": 8,
+    "raw_closure_sha256": "929d81124a6145b60123b70b57913306e5479a9c888b3c7cbace72cf0c82556f",
+    "raw_files": 214,
+    "source_commit": "32470037d20214379d1fb815c69457f63d41064b",
+    "task_quality_pass": false,
+    "tests": {
+      "inherited_http": 2,
+      "numerical_http": 14,
+      "unchanged_frontend_request_accounting": 10
+    },
+    "unique_turn_inventory_checked": true,
+    "unqualified_tg_tps": 122.91084563541827,
+    "verification_sha256": "8552d7952cf7ce7cf23976e367f07893a335d2ae237aae5d1df25e583af6a4a0"
+  },
   "live044": {
     "accounting_semantics": {
       "engine_generated": "Sum of native DONE generated across request segments; pooled throughput numerator",
