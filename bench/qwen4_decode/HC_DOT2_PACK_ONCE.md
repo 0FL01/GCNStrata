@@ -60,3 +60,24 @@ prefill/T1/spec/rollback consistency under its explicit numerical identity,
 64K prefill performance, actual 350K capacity, and whole-model task/quality/TTCR
 gates. The current two-row batch adapter remains a wide-prefill reuse risk.
 Neither the old numerical profile nor this component alone qualifies production.
+
+## Packed reference correction after R9 jobs010–013
+
+The first frozen packet failed its CPU packed-image check before timing. Each
+shard had already reproduced the retained GPU target's outputs, R and RMS for
+its first width. The measured norm/down and norm/pack ISA both use a binary32
+multiply for residual times norm, then `v_fma_mixlo_f16` for multiplication by
+RMS plus positive zero directly into binary16. The original host check inserted
+an extra binary32 rounding before conversion. It also preserved negative zero
+where the fused positive-zero add produces positive zero.
+
+The corrected independent reference computes the product of those two binary32
+operands exactly in binary64, adds positive zero, then applies explicit software
+nearest-even binary16 rounding. Boundary tests cover every finite adjacent
+binary16 pair, signed zeros and the overflow boundary. Pinned actual operands
+also demonstrate the double-round and zero-sign differences offline. Both the
+packed-image check and the FP64 dot reference use this same documented operand
+definition. GPU source, kernel bodies and arithmetic remain unchanged; fresh
+hardware must pass the strict corrected check. The failed packet remains
+immutable, and its partial parity evidence is not a timing or complete oracle
+result.

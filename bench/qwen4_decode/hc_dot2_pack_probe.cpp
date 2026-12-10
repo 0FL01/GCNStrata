@@ -11,10 +11,12 @@ void packed_image(DotChain& chain) {
         const auto bytes=state->xn.get();
         for(size_t j=0;j<size_t(chain.t)*D;++j) {
             const size_t row=j/D,i=j%D;
-            const float v=(fp32(f.values[AFTER][j])*fp32(f.values[NORM][i]))*
-                           fp32(f.values[RS][row*H+i/N]);
-            const uint16_t want=K::f16_from_f32(v),got=uint16_t(bytes[2*j])|(uint16_t(bytes[2*j+1])<<8);
-            if(got!=want)fail("pack-once normalized FP16 image");
+            const uint16_t want=hc_dot2_reference::normalized_half(
+                fp32(f.values[AFTER][j]),fp32(f.values[NORM][i]),fp32(f.values[RS][row*H+i/N]));
+            const uint16_t got=uint16_t(bytes[2*j])|(uint16_t(bytes[2*j+1])<<8);
+            if(got!=want){char message[256];std::snprintf(message,sizeof message,
+                "pack-once normalized FP16 image layer=%d half=%d window=%lld mode=%d word=%zu got=%04x expected=%04x",
+                f.layer(),f.half(),(long long)f.h[10],chain.mode,j,unsigned(got),unsigned(want));fail(message);}
         }
         for(size_t j=size_t(chain.t)*D*2;j<bytes.size();++j)
             if(bytes[j]!=Poison)fail("pack-once inactive scratch changed");

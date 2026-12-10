@@ -7,6 +7,7 @@
 #include "strata/core/qwen4_hc_dot2_policy.hpp"
 #include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "strata/kernels/iq_kernels.hpp"
+#include "hc_dot2_half_reference.hpp"
 
 namespace HC2 = strata::core::qwen4_hc_dot2;
 namespace {
@@ -119,7 +120,10 @@ void fp64_reference(const Frame& f,const HalfWeights& w,const Snapshot& got) {
         std::vector<float> normalized(D),x(D),low(L),low16(L);
         for(int i=0;i<D;++i) {
             normalized[i]=(fp32(f.values[AFTER][size_t(row)*D+i])*fp32(f.values[NORM][i]))*fp32(f.values[RS][size_t(row)*H+i/N]);
-            x[i]=round16(normalized[i]);if(!std::isfinite(x[i]))fail("FP16 activation overflow");
+            x[i]=K::f32_from_f16(hc_dot2_reference::normalized_half(
+                fp32(f.values[AFTER][size_t(row)*D+i]),fp32(f.values[NORM][i]),
+                fp32(f.values[RS][size_t(row)*H+i/N])));
+            if(!std::isfinite(x[i]))fail("FP16 activation overflow");
         }
         // Full scalar FP64 reductions, no GPU lane/chunk/tree implementation.
         for(int o=0;o<L;++o) {
