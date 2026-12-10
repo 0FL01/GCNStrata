@@ -29,6 +29,7 @@ INFO_FIELDS = ('context','kv','expert_slots','spec','mtp_max','prefill_cap','pre
                'prefill_pipe','pipeline_windows')
 MTP_ANNEX_PROFILE = 'qwen4-dflash2-selected-mtp1207-annex-v1'
 NUMERICAL_PROFILE = 'qwen4-q4k-affine-w4a8-v1'
+W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
 # This probe is copied into the owned container without importing host helpers.
 # Tests keep this closed set equal to the separate admission module's contracts.
 KERNEL_DELTAS = {
@@ -139,7 +140,11 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
     removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
              'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
     need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
-    if architecture_profile == NUMERICAL_PROFILE:
+    if architecture_profile == W4A4_PROFILE:
+        need(delta in ({},{'STRATA_Q4_W4A4':'1'}), 'Unsupported complete W4A4 environment delta')
+        need('STRATA_Q4_AFFINE_GU' not in env and all(env.get(key)==value for key,value in delta.items()),
+             'Observed W4A4 controls differ')
+    elif architecture_profile == NUMERICAL_PROFILE:
         need(delta in ({},{'STRATA_Q4_AFFINE_GU':'dot4'},{'STRATA_Q4_AFFINE_GU':'dot8'}),
              'Unsupported numerical environment delta')
         need(all(env.get(key)==value for key,value in delta.items()),'Observed numerical controls differ')
@@ -155,7 +160,7 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
           head_transition=None,head_candidate=False):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,*KERNEL_DELTAS),'Unsupported architectural profile')
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,W4A4_PROFILE,*KERNEL_DELTAS),'Unsupported architectural profile')
     speculative=architecture_profile is not None
     head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
     t1=architecture_profile==HEAD_T1_PROFILE
@@ -200,7 +205,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             base_environment = relevant(env)
         else:
             base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
-        if architecture_profile in KERNEL_DELTAS or architecture_profile == NUMERICAL_PROFILE:
+        if architecture_profile in KERNEL_DELTAS or architecture_profile in (NUMERICAL_PROFILE,W4A4_PROFILE):
             need(base_argv==argv,'Kernel transition changed resolved argv')
     expected_spec=2 if t1 else 8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',

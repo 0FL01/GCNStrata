@@ -1,7 +1,7 @@
 """Declared native arithmetic: own-target state and separate task quality.
 
 Historical exact kernel/weight transitions retain their meaning. This schema
-admits only the affine Q4_K GU replacement with unchanged original model files,
+admits the affine W4A8 GU or complete W4A4 expert with unchanged model files,
 sampling, context, placement and DFlash policy. Numerical quality is a later
 live task gate; neither a token mismatch nor this module grants that gate.
 """
@@ -20,16 +20,30 @@ need = S.need
 NATIVE_SCHEMA = 'qwen4.decode.numerical-qualification.v1'
 PROFILE = 'qwen4-q4k-affine-w4a8-v1'
 CONTROL = 'STRATA_Q4_AFFINE_GU'
+W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
+W4A4_CONTROL = 'STRATA_Q4_W4A4'
+
+
+def resolved_implementation(env):
+    if W4A4_CONTROL in env:
+        need(env[W4A4_CONTROL] == '1' and CONTROL not in env,
+             'Standalone W4A4 numerical implementation required')
+        return 'w4a4'
+    need(env.get(CONTROL) in ('dot4', 'dot8'), 'Declared affine dot implementation required')
+    return env[CONTROL]
 HTTP_KIND = 'agentops-owned-numerical-window'
 HTTP_PLAN_KIND = 'agentops-numerical-window-plan'
 
 
 def config_transition(base, candidate, policy, declared):
     need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
-         declared.get('kind') == PROFILE, 'Explicit supported numerical target required')
+         declared.get('kind') in (PROFILE, W4A4_PROFILE), 'Explicit supported numerical target required')
     delta = declared['environment_delta']
-    need(isinstance(delta, dict) and set(delta) == {CONTROL} and
-         delta[CONTROL] in ('dot4', 'dot8'), 'Numerical target must name its native dot implementation')
+    if declared['kind'] == W4A4_PROFILE:
+        need(delta == {W4A4_CONTROL: '1'}, 'W4A4 target must name its standalone complete implementation')
+    else:
+        need(isinstance(delta, dict) and set(delta) == {CONTROL} and
+             delta[CONTROL] in ('dot4', 'dot8'), 'Numerical target must name its native dot implementation')
     artifact = S.artifact_closure(policy)[0]
     need(base.get('exe') == '/qualified-strata' and base.get('log') == '/dev/stderr',
          'Selected executable/log differs')
@@ -45,7 +59,7 @@ def config_transition(base, candidate, policy, declared):
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
-         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and CONTROL not in env,
+         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL} & set(env),
          'Numerical v1 requires the resident e12 micro4 comparison profile')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
@@ -71,7 +85,10 @@ def execution_profile_key(arm, mode):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
-    need(dot in ('dot4', 'dot8'), 'Unknown numerical bank dot implementation')
+    need(dot in ('dot4', 'dot8', 'w4a4'), 'Unknown numerical bank implementation')
+    w4a4 = dot == 'w4a4'
+    profile = W4A4_PROFILE if w4a4 else PROFILE
+    expected_extra = 2818572288 if w4a4 else 3221225472
     pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
                r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '
                r'verified_bytes=(\d+) full_payload_fnv=([0-9a-f]{16})$')
@@ -86,8 +103,9 @@ def bank_witness(log, dot):
         need(0 < offset < runtime and source > 0 and verified == 256 * runtime,
              'Native bank byte extents/readback differ')
         if 8 <= layer < 32:
-            need((gu, down, source, runtime, packed, offset) == (12, 13, 1900544, 2424832, 1703936, 1703936),
-                 'Affine Q4_K GU/Q5_K down replacement layout differs')
+            expected = (12, 13, 1900544, 2359296, 1572864, 1572864) if w4a4 else (12, 13, 1900544, 2424832, 1703936, 1703936)
+            need((gu, down, source, runtime, packed, offset) == expected,
+                 'Declared Q4_K GU/Q5_K down replacement layout differs')
         else:
             need(packed == 0 and runtime == source, 'Unselected native bank was transformed')
         rows[layer] = {'owner': dev, 'source_bytes': source, 'runtime_bytes': runtime,
@@ -101,11 +119,11 @@ def bank_witness(log, dot):
     summary = final[0]
     verified = sum(r['verified_bytes'] for r in rows.values())
     extra = sum(256 * (r['runtime_bytes'] - r['source_bytes']) for r in rows.values())
-    need(summary[0] == PROFILE and tuple(map(int, summary[1:])) ==
-         (int(dot[-1]), 4, 40, 10240, 6144, 3221225472, verified, 1) and extra == 3221225472,
+    need(summary[0] == profile and tuple(map(int, summary[1:])) ==
+         (8 if w4a4 else int(dot[-1]), 4, 40, 10240, 6144, expected_extra, verified, 1) and extra == expected_extra,
          'Numerical bank summary does not match all owner payloads')
     return {'layers': rows, 'resident_experts': 10240, 'packed_experts': 6144,
-            'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True,
+            'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True, 'math_identity': profile,
             'hash_scope': 'Loader identity and full runtime payload; not an original GGUF prefix hash'}
 
 
@@ -136,6 +154,8 @@ def compare_work(a, b, cap):
 def http_state_gate(gate, production, candidate, policy):
     identity = gate.get('identity', {})
     plan = identity.get('plan', {})
+    target = candidate['numerical_transition']['kind']
+    need(target in (PROFILE, W4A4_PROFILE), 'Supported HTTP numerical target required')
     need(gate.get('status') == 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' and
          identity.get('mode') == 'state' and plan.get('schema') == NATIVE_SCHEMA and
          plan.get('numerical_transition') == candidate['numerical_transition'] and
@@ -157,25 +177,27 @@ def http_state_gate(gate, production, candidate, policy):
     for arm in gate['arms']:
         banks = arm.get('checks', {}).get('numerical_resident_banks', {})
         need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
-             banks.get('extra_bytes') == 3221225472 and banks.get('full_byte_readback') is True and
+             banks.get('extra_bytes') == (2818572288 if target == W4A4_PROFILE else 3221225472) and
+             (target != W4A4_PROFILE or banks.get('math_identity') == W4A4_PROFILE) and banks.get('full_byte_readback') is True and
              len(banks.get('layers', {})) == 40,
              'Every numerical state arm must execute the complete new resident target')
 
 
-def http_runtime_transition(before, after):
-    need(after.get('architecture_profile') == PROFILE and
+def http_runtime_transition(before, after, profile=PROFILE):
+    need(profile in (PROFILE, W4A4_PROFILE) and after.get('architecture_profile') == profile and
          before['runtime_policy'] == after['runtime_policy'] and
          before['argv_sha256'] == after['argv_sha256'] and
          before['environment_sha256'] == after['base_environment_sha256'],
          'Numerical HTTP changed resolved policy, argv or undeclared environment')
 
 
-def http_replay_compare(a, b, package, response_root, canonical_message, aggregate):
+def http_replay_compare(a, b, package, response_root, canonical_message, aggregate, profile=PROFILE):
     """Fixed requests and actual accounting; changed answers are diagnostics.
 
     Semantic success and TTCR belong to the independently accepted live tasks.
     This receipt never upgrades a raw exact replay or qualifies a speed gain.
     """
+    need(profile in (PROFILE, W4A4_PROFILE), 'Supported replay numerical target required')
     for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits', 'package_sha256', 'runtime_policy'):
         need(a[key] == b[key], 'Unmatched numerical replay field: ' + key)
     need(a['kind'] == 'agentops-replay' and all(x['status'] in ('PASS', 'MISMATCH') for x in (a, b)),
@@ -236,9 +258,31 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     raw_pass = all(x[k] for x in b['rows'] for k in ('application_exact', 'usage_exact', 'counters_exact'))
     need(b['status'] == ('PASS' if raw_pass else 'MISMATCH'), 'Numerical raw replay verdict inconsistent')
     return {'schema': 1, 'kind': 'agentops-numerical-fixed-input-comparison',
-            'status': 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS', 'profile': PROFILE, 'rows': rows,
+            'status': 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS', 'profile': profile, 'rows': rows,
             'all_rows_input_and_accounting_valid': True, 'raw_harness_status': b['status'],
             'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
             'baseline_totals': a['totals'], 'candidate_totals': b['totals'],
             'semantic_success': None, 'ttcr_measured': False, 'promotion_qualified': False,
             'scope': 'Fixed old HTTP requests, full rendered inputs and actual accounting. Live tasks separately determine semantic quality and useful completion time.'}
+
+
+def http_own_replay(run, package, response_root, canonical_message, aggregate, profile):
+    """Recompute exactness against the new target's own frozen live responses."""
+    need(run.get('status') == 'PASS', 'Own-target replay must reproduce every application response and counter')
+    # Reuse the raw accounting checks; no cross-profile comparison is inferred.
+    checked = http_replay_compare(run, run, package, response_root, canonical_message, aggregate, profile)
+    counters = ('fresh_tokens', 'reused_tokens', 'output_tokens', 'engine_generated', 'draft_offered', 'draft_accepted')
+    for number, (row, frozen) in enumerate(zip(run['rows'], package['rows']), 1):
+        response = json.loads((Path(response_root) / ('response-%04d.json' % number)).read_text())
+        expected = frozen['expected_observation']
+        need(all(row[key] == expected[key] for key in counters) and
+             all(row[key] is True for key in ('application_exact', 'usage_exact', 'counters_exact')),
+             'Own-target replay work or declared verdict differs')
+        need(response['usage'] == frozen['expected_usage'] and
+             canonical_message(response['message']) == frozen['expected_message'] and
+             response['finish_reason'] == expected['finish_reason'], 'Own-target raw HTTP response differs')
+    return {'status': 'OWN_NUMERICAL_HTTP_REPLAY_EXACT', 'profile': profile,
+            'request_count': len(checked['rows']), 'package_sha256': run['package_sha256'],
+            'input_witness_sha256': run['input_witness_sha256'], 'totals': run['totals'],
+            'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
+            'scope': 'Exact new-target live responses, usage, generated work and draft counters on replay; live task quality is separate.'}

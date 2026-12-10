@@ -842,7 +842,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
         nat_xq_ = b.take<uint8_t>(T * (N / 32) * 36);
         affine_xq_ = qwen4_affine_gu::requested()
-            ? b.take<uint8_t>(2 * strata::kernels::qwen4_affine_activation_bytes((int)T)) : nullptr;
+            ? b.take<uint8_t>(2 * qwen4_affine_gu::activation_bytes((int)T)) : nullptr;
         hit_scratch_ = b.take<uint8_t>(std::max<uint64_t>(
             strata::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff),
             strata::kernels::native_expert_scratch_bytes((int64_t) (T * K), g.n_ff)));
@@ -2354,12 +2354,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
         if (qwen4_affine_gu::selected_layer(l)) {
-            // The native Q8_1 image is already needed by the shared expert.
-            // Prepare it once for every routed expert. Micro groups consume
-            // plan slot0 immediately; ordinary groups keep independent slots.
-            auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_activation_bytes(max_t_);
-            if (!qwen4_affine_prepare_q81(nat_xq_ + (size_t)tb * (N / 32) * 36,
-                    n, prepared, max_t_, qwen4_affine_gu::config().dot, cs)) {
+            // W4A4 quantizes the original finite FP32 mixed activation. The
+            // shared expert still needs native Q8_1, which remains the input
+            // only for the separate W4A8 profile. Each plan slot owns its image.
+            auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_gu::activation_bytes(max_t_);
+            const bool prepared_ok = qwen4_affine_gu::w4a4()
+                ? qwen4_w4a4_prepare_f32(xm, n, N, prepared, max_t_, cs)
+                : qwen4_affine_prepare_q81(nat_xq_ + (size_t)tb * (N / 32) * 36,
+                    n, prepared, max_t_, qwen4_affine_gu::config().dot, cs);
+            if (!prepared_ok) {
                 err = "verify: native Q4 activation preparation failed"; return false;
             }
         }
@@ -2449,13 +2452,22 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 Qwen4AffineGuOutput gu{reinterpret_cast<float*>(scratch),
                     reinterpret_cast<float*>(scratch + plane), 512, 1};
                 auto* hidden = scratch + 3 * plane;
-                const auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_activation_bytes(max_t_);
-                if (!qwen4_affine_gu::runtime_layout(l, original, runtime) ||
-                    !qwen4_affine_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
-                        prepared, max_t_, gu, qwen4_affine_gu::config().dot, cs) ||
-                    !qwen4_affine_swiglu_q81_grouped(gu, p_start, p_counts, (int)cap, hidden, cs) ||
-                    !native_qwen4_down_grouped(runtime, p_ptr, p_start, p_counts, p_dst,
-                        (int)cap, hidden, parts_out, cs)) {
+                const auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_gu::activation_bytes(max_t_);
+                if (!qwen4_affine_gu::runtime_layout(l, original, runtime)) {
+                    err = "verify: native Q4 expert runtime layout failed"; return false;
+                }
+                const bool expert_ok = qwen4_affine_gu::w4a4()
+                    ? qwen4_w4a4_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
+                        prepared, max_t_, gu, cs) &&
+                      qwen4_w4a4_swiglu_grouped(gu, p_start, p_counts, (int)cap, hidden, cs) &&
+                      qwen4_w4a4_down_grouped(p_ptr, p_start, p_counts, p_dst, (int)cap, (int)cap,
+                        hidden, parts_out, N, cs)
+                    : qwen4_affine_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
+                        prepared, max_t_, gu, qwen4_affine_gu::config().dot, cs) &&
+                      qwen4_affine_swiglu_q81_grouped(gu, p_start, p_counts, (int)cap, hidden, cs) &&
+                      native_qwen4_down_grouped(runtime, p_ptr, p_start, p_counts, p_dst,
+                        (int)cap, hidden, parts_out, cs);
+                if (!expert_ok) {
                     err = "verify: native Q4 affine expert chain failed"; return false;
                 }
             } else if (ep4) {

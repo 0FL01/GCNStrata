@@ -199,7 +199,7 @@ def run(a):
     q.need(all(Path(x).is_dir() for x in mounts), 'Explicit model mounts required')
     if a.check_only:
         print(json.dumps({'status': 'CPU_ADMISSION_PASS', 'plan_sha256': a.plan_sha256,
-                          'policy': numerical_policy.PROFILE if numerical else mtp_weight_policy.PROFILE if mtp_weights else plan['kernel_transition']['kind'] if kernel else policy.PROFILE,
+                          'policy': plan['numerical_transition']['kind'] if numerical else mtp_weight_policy.PROFILE if mtp_weights else plan['kernel_transition']['kind'] if kernel else policy.PROFILE,
                           'gpu_execution': False}, sort_keys=True))
         return
     inherited_locks(plan['locks'])
@@ -272,7 +272,7 @@ def run(a):
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
                 if numerical and profile_key == 'candidate':
                     checks['numerical_resident_banks'] = numerical_bank_startup(native,
-                        armout / 'native.private.log', env[numerical_policy.CONTROL], startup_deadline)
+                        armout / 'native.private.log', numerical_policy.resolved_implementation(env), startup_deadline)
                 q.dump(armout / 'info.private.json', native.info)
                 def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
                     if case in reference:

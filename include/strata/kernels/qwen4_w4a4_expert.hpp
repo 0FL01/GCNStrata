@@ -7,7 +7,7 @@
 
 namespace strata::kernels {
 
-// Component profile qwen4-expert-affine-w4a4-midpoint-v1. The input model
+// Numerical profile qwen4-expert-affine-w4a4-midpoint-v1. The input model
 // remains original Q4_K GU/Q5_K down, N2048/FF512 (layers8..31 of the retained
 // target). Both matrix products consume signed-nibble activations, including
 // prompt execution. No old-arithmetic wide fallback is part of this target.
@@ -93,7 +93,8 @@ bool qwen4_w4a4_down_grouped(const unsigned long long* group_ptr,
                             int64_t row_stride,void* stream);
 
 // Experimental bulk dataflow: four activation rows shared by the output-row
-// warps of a CTA. Per-row arithmetic/layout are unchanged. Runtime-unused.
+// warps of a CTA. Per-row arithmetic/layout are unchanged. The W4A4 runtime
+// uses this only for prompt slices T>=16; verifier/decode keep the narrow path.
 bool qwen4_w4a4_gu_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,
                                const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,void*);
 bool qwen4_w4a4_down_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,

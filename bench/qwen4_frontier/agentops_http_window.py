@@ -393,13 +393,13 @@ def admit_live_result(record,code):
 
 def compare_runs(compare,baseline,out,policy=None,harness=None,kernel_transition=None,numerical_transition=None):
     if numerical_transition:
-        need(numerical_transition.get('kind')==numerical_policy.PROFILE and
+        need(numerical_transition.get('kind') in (numerical_policy.PROFILE,numerical_policy.W4A4_PROFILE) and
              kernel_transition is None and policy is not None and harness is not None,
              'Explicit numerical comparison required')
         live=[compare(baseline['live'][i],load(out/('live-r'+str(i)+'/run.json'))) for i in range(2)]
         from protocol import canonical_message
         replay=numerical_policy.http_replay_compare(baseline['replay'],load(out/'replay-r0/run.json'),
-            baseline['package'],out/'replay-r0/private',canonical_message,harness.aggregate)
+            baseline['package'],out/'replay-r0/private',canonical_message,harness.aggregate,numerical_transition['kind'])
         for i,result in enumerate(live):write(out/('compare-live-r'+str(i)+'.json'),result,fresh=True)
         write(out/'compare-replay-r0.json',replay,fresh=True)
         return {'comparison_scope':'declared-native-arithmetic-with-live-task-acceptance',
@@ -538,7 +538,7 @@ def window(plan_path,out):
                 receipt['comparison_scope']='same-head-T1-canonical-reference' if t1 else 'head-only-model-revision'
                 receipt['speculative_policy']=c['speculative_policy']
             elif numerical:
-                numerical_policy.http_runtime_transition(before['binding'],ready['binding'])
+                numerical_policy.http_runtime_transition(before['binding'],ready['binding'],numerical['kind'])
                 need(ready['numerical_resident_banks']['resident_experts']==10240 and
                      ready['numerical_resident_banks']['packed_experts']==6144 and
                      ready['numerical_resident_banks']['full_byte_readback'] is True and

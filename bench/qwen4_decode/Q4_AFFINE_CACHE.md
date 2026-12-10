@@ -61,11 +61,12 @@ Example CPU invocation from the repository root:
 
 ```sh
 g++ -std=c++20 -O2 -DSTRATA_HIP_GFX906=1 -DSTRATA_GEOMETRY_Q4_LITE=1 -Iinclude \
-  bench/qwen4_decode/q4_affine_cache_test.cpp src/core/qwen4_affine_pack.cpp \
+  bench/qwen4_decode/q4_affine_cache_test.cpp src/core/qwen4_affine_pack.cpp src/core/qwen4_w4a4_pack.cpp \
   -o /tmp/q4-affine-cache-test
 /tmp/q4-affine-cache-test 0
 /tmp/q4-affine-cache-test dot4
 /tmp/q4-affine-cache-test dot8
+/tmp/q4-affine-cache-test w4a4
 ```
 
 This cache integration must link with the matching verifier/prefill numerical

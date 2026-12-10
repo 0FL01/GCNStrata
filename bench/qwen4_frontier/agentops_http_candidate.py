@@ -414,7 +414,7 @@ def helper_payload(root,manifest,action,role,record=None):
                       reference_config=load(recipe['production']['config']['path']),
                       head_transition=recipe['candidate']['head_transition'],head_candidate=role=='candidate')
     elif recipe['candidate'].get('numerical_transition'):
-        result.update(architecture_profile=numerical_policy.PROFILE,
+        result.update(architecture_profile=recipe['candidate']['numerical_transition']['kind'],
                       reference_config=load(recipe['production']['config']['path']))
     elif recipe['candidate'].get('kernel_transition'):
         result.update(architecture_profile=recipe['candidate']['kernel_transition']['kind'],
@@ -573,7 +573,7 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
                 time.sleep(.1)
             (root/'numerical-bank-startup.private.log').write_bytes(raw)
             banks=numerical_policy.bank_witness(raw.decode('utf-8'),
-                recipe['candidate']['environment_delta'][numerical_policy.CONTROL])
+                numerical_policy.resolved_implementation(recipe['candidate']['environment_delta']))
             numerical_banks={'numerical_resident_banks':banks,
                              'numerical_bank_log_sha256':digest(raw)}
             row.update(numerical_banks)
