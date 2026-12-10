@@ -22,7 +22,10 @@ PROFILE = 'qwen4-q4k-affine-w4a8-v1'
 CONTROL = 'STRATA_Q4_AFFINE_GU'
 W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
 W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
-W4A4_PROFILES = (W4A4_PROFILE, W4A4_G16_PROFILE)
+W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
+W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp'}
+W4A4_IMPLEMENTATIONS = {'1': 'w4a4', 'g16': 'w4a4-g16', 'g16-g32pp': 'w4a4-phase'}
+W4A4_PROFILES = tuple(W4A4_CONTROLS)
 W4A4_CONTROL = 'STRATA_Q4_W4A4'
 ADAPTIVE_REPLAY_CONTRACT = {
     'kind': 'numerical-own-replay-adaptive-dflash2-v1',
@@ -35,9 +38,9 @@ ADAPTIVE_REPLAY_CONTRACT = {
 
 def resolved_implementation(env):
     if W4A4_CONTROL in env:
-        need(env[W4A4_CONTROL] in ('1', 'g16') and CONTROL not in env,
+        need(env[W4A4_CONTROL] in W4A4_IMPLEMENTATIONS and CONTROL not in env,
              'Standalone W4A4 numerical implementation required')
-        return 'w4a4-g16' if env[W4A4_CONTROL] == 'g16' else 'w4a4'
+        return W4A4_IMPLEMENTATIONS[env[W4A4_CONTROL]]
     need(env.get(CONTROL) in ('dot4', 'dot8'), 'Declared affine dot implementation required')
     return env[CONTROL]
 HTTP_KIND = 'agentops-owned-numerical-window'
@@ -49,7 +52,7 @@ def config_transition(base, candidate, policy, declared):
          declared.get('kind') in (PROFILE, *W4A4_PROFILES), 'Explicit supported numerical target required')
     delta = declared['environment_delta']
     if declared['kind'] in W4A4_PROFILES:
-        control = 'g16' if declared['kind'] == W4A4_G16_PROFILE else '1'
+        control = W4A4_CONTROLS[declared['kind']]
         need(delta == {W4A4_CONTROL: control}, 'W4A4 target must name its standalone complete implementation')
     else:
         need(isinstance(delta, dict) and set(delta) == {CONTROL} and
@@ -95,9 +98,10 @@ def execution_profile_key(arm, mode):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
-    need(dot in ('dot4', 'dot8', 'w4a4', 'w4a4-g16'), 'Unknown numerical bank implementation')
-    w4a4 = dot in ('w4a4', 'w4a4-g16')
-    profile = W4A4_G16_PROFILE if dot == 'w4a4-g16' else W4A4_PROFILE if w4a4 else PROFILE
+    profiles = {W4A4_IMPLEMENTATIONS[control]: profile for profile, control in W4A4_CONTROLS.items()}
+    need(dot in ('dot4', 'dot8', *profiles), 'Unknown numerical bank implementation')
+    w4a4 = dot in profiles
+    profile = profiles[dot] if w4a4 else PROFILE
     expected_extra = 2818572288 if w4a4 else 3221225472
     pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
                r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '

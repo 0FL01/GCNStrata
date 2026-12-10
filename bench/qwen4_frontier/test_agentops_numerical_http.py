@@ -160,6 +160,18 @@ class NumericalHTTP(unittest.TestCase):
             C.normalize_reference_environment(dict(base, **{N.W4A4_CONTROL: '1'}),
                                               {N.W4A4_CONTROL: '1'}, base, N.W4A4_G16_PROFILE)
 
+    def test_phase_http_control_and_closed_set_match_admission(self):
+        self.assertEqual(C.W4A4_CONTROLS, N.W4A4_CONTROLS)
+        base = {'STRATA_Q4_MICROPIPE': '4', 'STRATA_DFLASH2_T': '0'}
+        delta = {N.W4A4_CONTROL: 'g16-g32pp'}
+        self.assertEqual(C.normalize_reference_environment(dict(base, **delta), delta, base, N.W4A4_PHASE_PROFILE), base)
+        for profile, control in ((N.W4A4_PROFILE, '1'), (N.W4A4_G16_PROFILE, 'g16')):
+            with self.assertRaises(RuntimeError):
+                C.normalize_reference_environment(dict(base, **delta), delta, base, profile)
+            old_delta = {N.W4A4_CONTROL: control}
+            with self.assertRaises(RuntimeError):
+                C.normalize_reference_environment(dict(base, **old_delta), old_delta, base, N.W4A4_PHASE_PROFILE)
+
     def own_fixture(self):
         _, run, package, response = fixture()
         run['status'] = 'PASS'
