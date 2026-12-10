@@ -1276,3 +1276,83 @@ remain open; the >=200t/s goal is unchanged.
 pins all job/results and clean-versus-instrumented scopes. It supersedes the
 preparation section's hardware-pending status, without turning its unexecuted
 capacity plan into evidence.
+
+
+### 2026-12-10 R6 QSA row batch — measured tax removed; pure tree remains default off
+
+Source `49bcac196d666f1038c367528f7e87170fc75239` adds the default-off
+`STRATA_QWEN4_TREE_QSA_BATCH=1` entry point. This addresses the preceding
+profile's largest residual: eight sequential QSA chunk/merge pairs become one
+row-batched pair. Admission is limited to gfx906 wave64, G8/H16/KV2/HD256/page4,
+INT8 shared code/scale pools, stable per-row page tables and at most eight rows.
+The native chunk body, reduction order, scratch layout and decode merge choice
+are unchanged; lane-cell/pre75 and other layouts are refused. The generic
+`qsa_decode_attn_batch_rows` remains per-row. The measured candidate explicitly
+enables TREE, TREE_GDN_DFS and TREE_QSA_BATCH together; T1 remains ordinary native.
+Root and an independent general agent reviewed the exact five-file change with
+no concrete layout, arithmetic or lifetime blocker.
+
+Fresh coherent build PASS:148 objects,9 archives,22 consumers of the attention
+header; source manifest verifies2295 files. Runtime ELF is
+`179e82529e9c59e33a5e2889a128d7c566f4d4ce1745c8d64c27c1be6c64253d`,
+probe `13d49fde4a8f6bf7fb3544fd838cef38441d13c53013697351c3da794ca4a8a1`.
+Same pinned HIP SDK, host Clang23 and ISA floor none deviations remain declared.
+Four physical-GPU component shards PASS:168 A-B-A graph frames plus56 eager,
+1008 total node oracles, widths1–8 and seven prefix positions through349992 at
+capacity350000. Native parent-path attention/indexer/topk, accepted KV commits,
+poisoned inactiveT1 and reset boundaries are exact. All four jobs overlap for
+31.048s; their total worker envelope is32.157s. This is parallel R&D evidence,
+not model throughput or a full-model350K capacity claim.
+
+T8 job038 completed all three native arms, including exact historical selected64
+IDs and work, then failed a final **reader** check: the harness expected numeric2
+for mergeV2. Native `decode_merge_variant` returns the boolean selector1, and
+`launch_merge` dispatches the V2 kernel when that selector is nonzero. All four
+owners correctly reported1. Job038 remains FAIL, dependent039 remains
+DEPENDENCY_FAILED, and their immutable receipts were preserved. A separate
+CPU-only worker job045 independently revalidated every retained output/config,
+tree topology/counter, source/ELF and marker with selector1. Its receipt
+`0e57b333fa7bf5d98c90da27d437bf1d2a2fba72663023764759927d69313dd3`
+is distinct from the failed run. No source or ELF changed for this correction.
+A capture activation marker alone is not claimed as executed-window proof.
+
+The audited clean fixed-T8 three-arm screen (linear / DFS per-row / DFS batched)
+is54.217/52.416/56.344t/s pooled, +3.92% for the batched tree versus linear and
++7.49% versus the per-row tree. On warm index18, noninitial verifier means are
+47.092/53.488/48.637ms: the batch removes **4.851ms/window**, leaving1.545ms of
+tree overhead. Linear uses47 windows and the trees40; actual TG improves
+2413.3->2125.3ms, saving288.0ms. Index2 has35 windows in all arms and still
+regresses2308.5->2418.2ms, despite4.496ms/window saved against the per-row tree.
+The first request includes cold process/graph effects; pooled results retain it.
+These are clean same-ELF single-dataflow comparisons, not instrumented profile TG.
+
+Fresh job046 state PASS uses the same ELF against actual T1: all four canonical
+owner GDN/PLE/QSA witnesses, hot append, park/remount and readbacks, reset,
+sampling penalties, decode STOP, forced rejection and partial branches, and
+accepted EOS followed by canonical-path truncation. Decode STOP has nine common
+tokens and equal committed state; interrupted prefill has no partial-state
+identity claim, and its later reset is exact. Forced reject is0/441, nonadjacent
+partial path42/147; the forced real EOS case emits52 tokens with35/119 and
+canonical last path[0,2,5],keep3. These are aggregate owner witnesses, not the
+new all-30 full-byte GDN protocol. PP4 disk SAVE/RESTORE remain explicitly refused.
+
+Fresh fixed-T4 job047 is numerically exact but does **not** improve the pooled
+screen: linear73.646 / DFS per-row68.080 / DFS batched72.955t/s, −0.94% versus
+linear. Warm verifier means26.944/30.097/27.856ms show2.241ms removed, with0.912ms
+remaining. The warm window count falls51->49 but TG improves only1563.5->1554.3ms
+(9.2ms); the first request regresses1912.6->1954.7ms. A fixed-T8 gain therefore
+has not established a gain at the useful narrower execution widths.
+
+**Decision:** retain the implementation and evidence in main as a default-off
+research capability; park pure-tree production qualification. No full-corpus,
+live AgentOps, full-engine349K capacity or production promotion is established.
+The earlier032 capacity job remains held and unexecuted. In this implementation
+TREE deliberately bypasses the linear width controller: TREE=1 with DFLASH2_T=0
+means a fullB8 tree, not an adaptive tree. It must not be admitted as an unchanged
+adaptive-policy kernel delta. A future transition needs an explicit fixed-budget
+contract or a separately validated tree budget policy. The useful architectural
+continuation is integration with a qualified concurrent micro-pipeline, with
+explicit ancestry/state ownership across row chunks; the >=200t/s goal remains
+open. [QSA batch receipt](../../bench/qwen4_decode/receipts/20261210-tree-qsa-batch-r6.json)
+pins build, source review, all hardware jobs, the preserved reader failure and
+separate audit, fresh state and the clean T4/T8 limitations.
