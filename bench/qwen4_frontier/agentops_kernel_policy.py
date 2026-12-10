@@ -22,11 +22,15 @@ HC_PROFILE = 'qwen4-dflash2-hc-direct-kernel-v1'
 EP_PROFILE = 'qwen4-dflash2-ep-window-kernel-v1'
 EP_HC_PROFILE = 'qwen4-dflash2-ep-window-hc-direct-kernel-v1'
 WIDTH_COST_PROFILE = 'qwen4-dflash2-width-cost-v1'
+EP2_PROFILE = 'qwen4-dflash2-ep2-window-kernel-v1'
+KQUANT_PROFILE = 'qwen4-dflash2-kquant-reuse-kernel-v1'
 TRANSITIONS = {PROFILE: DELTA,
                HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
                EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
                EP_HC_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_HC_DIRECT': '1'},
-               WIDTH_COST_PROFILE: {'STRATA_DFLASH2_COST_BY_WIDTH': '1'}}
+               WIDTH_COST_PROFILE: {'STRATA_DFLASH2_COST_BY_WIDTH': '1'},
+               EP2_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_EP_RANKS': '2'},
+               KQUANT_PROFILE: {'STRATA_Q4_KQUANT_REUSE': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
                         'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T',
                         'STRATA_DFLASH2_COST_BY_WIDTH'))

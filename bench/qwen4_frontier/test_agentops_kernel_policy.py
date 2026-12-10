@@ -115,7 +115,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_hc_ep_candidates_keep_selected_q8_and_exact_named_delta(self):
         base, _, policy, _ = self.configs()
         base['env'].update(k.DELTA)
-        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE):
+        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE):
             delta = k.TRANSITIONS[kind]
             declared = {'kind': kind, 'environment_delta': dict(delta)}
             candidate = copy.deepcopy(base); candidate['env'].update(delta)
@@ -140,7 +140,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_new_http_profiles_cannot_hide_controls_or_drop_selected_controls(self):
         import agentops_http_container as p
         self.assertEqual(p.KERNEL_DELTAS,k.TRANSITIONS)
-        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE):
+        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE):
             delta=k.TRANSITIONS[kind]
             reference={'STRATA_Q4_Q8_POLICY':'1','STRATA_DFLASH2_T':'0'}
             candidate=dict(reference,**delta)
@@ -160,6 +160,21 @@ class KernelPolicyTest(unittest.TestCase):
         candidate['env'].pop('STRATA_Q4_HC_DIRECT')
         with self.assertRaises(RuntimeError):k.config_transition(base,candidate,policy,declared)
 
+
+    def test_ep2_requires_both_controls_and_cannot_relabel_ep4_or_kquant(self):
+        base,_,policy,_=self.configs();base['env'].update(k.DELTA)
+        declared={'kind':k.EP2_PROFILE,'environment_delta':dict(k.TRANSITIONS[k.EP2_PROFILE])}
+        candidate=copy.deepcopy(base);candidate['env'].update(declared['environment_delta'])
+        self.assertEqual(k.config_transition(base,candidate,policy,declared),declared['environment_delta'])
+        for mutate in (lambda c:c['env'].pop('STRATA_Q4_EP_RANKS'),
+                       lambda c:c['env'].pop('STRATA_Q4_EP_WINDOW'),
+                       lambda c:c['env'].update(STRATA_Q4_EP_RANKS='4'),
+                       lambda c:c['env'].update(STRATA_Q4_KQUANT_REUSE='1')):
+            changed=copy.deepcopy(candidate);mutate(changed)
+            with self.assertRaises(RuntimeError):k.config_transition(base,changed,policy,declared)
+        for kind in (k.EP_PROFILE,k.KQUANT_PROFILE):
+            with self.assertRaises(RuntimeError):k.config_transition(base,candidate,policy,
+                {'kind':kind,'environment_delta':dict(k.TRANSITIONS[kind])})
 
     def test_width_cost_is_explicit_and_removed_only_for_no_drafter_state_oracle(self):
         base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
