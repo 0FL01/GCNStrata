@@ -1066,3 +1066,11 @@ Actual28 native102.614121t/s, exact12993IDs/work. PP64K3033.6668t/s,
 349K+16 capacity passes; long-context short TG968.1→1000.8ms regression
 retained. Four-owner state/rollback/STOP exact in admitted scope. Actuallive
 TTCR/production pending; selected64 unchanged. Evidence: `bench/qwen4_decode/receipts/20261210-hc-native-qualification.json`.
+
+### 2026-12-10 — Qwen4 stage-local EP4 negative engine screens
+
+The525e28b stage scheduling fix passes actual output/work parity atT4,T8 and
+adaptive widths, but pooled screens regress1.42%,4.38% and1.63%. This closes
+the first-epoch issue in the measured scope, not the decode-speed goal.
+EP4 remains default-off; adjacent EP2 is a new transport/launch-cost hypothesis.
+Evidence: `bench/qwen4_decode/receipts/20261210-ep-stage-screens.json`.

@@ -580,3 +580,27 @@ The matched-frontier state/rollback/hot/STOP checks are distinct from clean
 performance runs, which carry no state-observer claim. [Native qualification](../../bench/qwen4_decode/receipts/20261210-hc-native-qualification.json)
 records actual counts, raw evidence hashes and independent review. Actual
 live TTCR and installed qualification are still required before selecting HC.
+
+### R3: stage-local EP4 is exact but negative on actual decode screens
+
+Source525e28b fixes the first-epoch failure by launching peer graphs only for
+the current ten-layer owner stage. Same-ELF off/on gates preserve all256 output
+IDs and request work. FixedT4 preservesA159/O288, fixedT8A177/O574.
+
+- T4:3450.4→3500.1ms pooled decode,74.1943→73.1408t/s (−1.42%).
+  The warm second request also regresses1568.7→1588.0ms.
+- T8:4710.1→4925.9ms,54.3513→51.9702t/s (−4.38%).
+- Adaptive:3604.0→3663.6ms,71.0322→69.8766t/s (−1.63%).
+  Actual proposal counts change129/154→139/178; target IDs/work stay exact.
+
+All four expert-bank activations and post-process empty-KFD checks pass. These
+are two-prompt diagnostic screens, not the primary full AgentOps metric. No
+EP4 live, state/capacity qualification or production promotion follows a
+negative screen. The earlier component gain used a local scatter baseline
+that differs from the engine and did not transfer to this architecture.
+
+[Exact screen receipt](../../bench/qwen4_decode/receipts/20261210-ep-stage-screens.json)
+retains raw hashes, cold/warm timings and all three scopes. The next EP
+hypothesis is adjacent two-rank participation, reducing three foreign returns
+and joins per layer to one while retaining canonical top-k slot reduction.
+Selected production remains source64/Q8 at104.021808t/s actual AgentOps.
