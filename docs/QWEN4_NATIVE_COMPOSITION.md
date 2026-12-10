@@ -103,3 +103,28 @@ both FP32 router consumers. The own-state, capacity and prefill closure does
 not establish task quality or deployment eligibility. See
 `receipts/20261210-r13-native-body-composition-native.json` for the public
 closure and private evidence digests.
+
+## Real AgentOps rejection
+
+R13/034 completed its full two-round window, own replay and cleanup. All eight
+real tasks failed: six boundary failures followed explicit extra backup-file
+commands (`app.py.orig` or `analysis.json.bak`), and two `admission` responses
+reached the 4096-token completion limit before implementing the initial stub.
+The corresponding task trajectories and final artifacts repeat across rounds.
+These are task-quality failures, with no HTTP timeout, tool-argument failure or
+GPU cleanup failure. The original receipts remain unchanged.
+
+The 20 own replay requests reproduce canonical responses, usage, finish and
+committed work exactly under the contract declared before execution. Seventeen
+rows have different measured adaptive draft work, which that contract allows.
+Full joint bank readbacks and both router consumers are independently reparsed
+from startup and post-live logs. Independent CPU execution reproduces the same
+closure byte for byte.
+
+Measured live native work is 52210 tokens / 394.1579 seconds, or 132.4596 t/s,
+but successful-task TTCR is undefined and no useful performance improvement
+is claimed. This full composition cannot be deployed. The next controlled
+profile explicitly retains the original dense Q8 weights while keeping phase
+experts, mixed HC and FP32 router. This is a discriminating hypothesis, not
+a demonstrated attribution of the failure to dense quantization. See
+`receipts/20261210-r13-native-body-composition-agentops-negative.json`.
