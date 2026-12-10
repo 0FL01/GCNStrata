@@ -120,6 +120,7 @@ void fixture(int layer,const std::string& wfile,const std::string& afile,const s
 }
 int main(int argc,char** argv){try{
     need(argc==2,"usage: router_f32_probe fixture-manifest.txt");need(!std::getenv("STRATA_Q4_ROUTER_F32"),"component baseline requires absent profile control");
+    std::printf("{\"kind\":\"identity\",\"target\":\"qwen4-router-f32-softmax-top8-v1\",\"N\":2048,\"experts\":256,\"topk\":8,\"baseline\":\"selected_fp64_decode_router\"}\n");
     HIP(hipSetDevice(0));hipDeviceProp_t prop;HIP(hipGetDeviceProperties(&prop,0));need(std::string(prop.gcnArchName).starts_with("gfx906"),"requires gfx906");
     hipStream_t s;HIP(hipStreamCreateWithFlags(&s,hipStreamNonBlocking));stress(s);
     std::ifstream f(argv[1]);need(bool(f),"fixture manifest missing");std::string line;int cases=0;
