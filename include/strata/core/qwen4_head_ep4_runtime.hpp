@@ -2,11 +2,19 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace strata::core {
+struct SessionStatus;
+struct Qwen4HeadEp4SessionOptions {
+    uint64_t memory_reserve_bytes=512ull<<20;
+    uint64_t disk_reserve_bytes=64ull<<20;
+    std::function<void(uint64_t,uint64_t)> progress;
+    std::function<void(const char*,uint64_t)> phase;
+};
 inline constexpr const char* kQwen4HeadEp4PhaseMath =
     "qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1";
 
@@ -70,6 +78,17 @@ public:
     const void* original_head(int& type,size_t& row_bytes) const;
     bool copy_logits(int row,std::vector<float>&,std::string&) const;
     bool state_digest(std::array<uint64_t,4>&,std::string&) const;
+    std::vector<int32_t> accepted_tokens() const;
+    bool usable() const;
+    // SessionFile v1 and its existing numeric format IDs are retained. A new
+    // model/config/layout identity binds the rank-major all40 canonical image.
+    // SAVE streams each local QSA KV prefix without a full host KV clone.
+    bool save_session(const std::string&,size_t&,SessionStatus&,std::string&,
+                      const Qwen4HeadEp4SessionOptions& = {});
+    // Complete file/identity/shape/value validation precedes any device write.
+    // touched=true on a failed transfer is fatal: no partial restore is reused.
+    bool restore_session(const std::string&,size_t&,SessionStatus&,bool& touched,
+                         std::string&,const Qwen4HeadEp4SessionOptions& = {});
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;

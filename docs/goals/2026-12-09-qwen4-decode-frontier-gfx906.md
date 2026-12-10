@@ -3380,3 +3380,24 @@ narrow GDN dispatch/fusion is investigated independently.
 
 Evidence: [complete paired cost receipt](../../bench/qwen4_decode/receipts/20261210-r14-head-ep4-paired-cost.json).
 The functional full40 path remains experimental; the >=200 t/s goal is open.
+
+
+## R14: native EP4 adapter reaches a reviewed CPU checkpoint
+
+The separate default-off native adapter now exposes greedy text generation,
+DFlash2 accepted-tap handoff, current-prefix reuse and an all-owner SessionFile
+v1 path for the experimental full40 runtime. STOP is excluded from the bounded
+canonical commit/token-publication section; cancelled pending work is aborted
+without advancing the accepted frontier. Session restore validates the entire
+identity/layout/value image before device writes and treats partial transfer
+as fatal. Existing product dispatch is unchanged.
+
+The frozen32b4f3a source builds coherently, passes1516 greedy/parser cases
+and a20-owner session roundtrip with10 invalid cases rejected. Independent
+reviews cover the native loop and session ownership separately. This remains
+a CPU/build/source checkpoint: native HTTP/STOP/SAVE/RESTORE hardware gates,
+actual350K fill and real AgentOps quality/speed are not established. Historical
+parking and vision are unsupported by this experimental adapter. Broad
+qualification waits for the measured GDN/transport bottlenecks to improve.
+
+Evidence: [native adapter CPU receipt](../../bench/qwen4_decode/receipts/20261210-head-ep4-native-cpu.json).

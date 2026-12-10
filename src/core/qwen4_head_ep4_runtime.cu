@@ -1,4 +1,6 @@
 #include "strata/core/qwen4_head_ep4_runtime.hpp"
+#include "strata/core/qwen4_head_ep4_session.hpp"
+#include "strata/core/conversation_memory.hpp"
 #include "strata/core/qwen4_head_ep4_layout.hpp"
 #include "strata/core/qwen4_ep4_exchange.hpp"
 #include "qwen4_head_ep4_weights.hpp"
@@ -179,6 +181,7 @@ struct Qwen4HeadEp4Runtime::Impl {
     int pending_t=0,head_rows=0,first_head_row=0;
     int fault_rank=-1,fault_layer=-1;
     Frame* pending_frame=nullptr;
+    SessionFileIdentity session_identity(const Qwen4HeadEp4SessionOptions&);
     std::atomic<bool> cancelled{false},flight{false};std::atomic<uint64_t> cancel_serial{0};std::mutex api,cancel_lock;Qwen4EP4Exchange* active=nullptr;
     void set_active(Qwen4EP4Exchange* e){std::lock_guard<std::mutex> lock(cancel_lock);active=e;}
     void cancel(){std::lock_guard<std::mutex> lock(cancel_lock);cancel_serial.fetch_add(1,std::memory_order_acq_rel);cancelled=true;if(active)active->cancel();}
@@ -392,4 +395,5 @@ bool Qwen4HeadEp4Runtime::state_digest(std::array<uint64_t,4>& out,std::string& 
             out[d]=h;}e.clear();return true;
     }catch(const std::exception& z){e=z.what();return false;}
 }
+#include "qwen4_head_ep4_session.inc"
 }
