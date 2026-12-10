@@ -3326,3 +3326,29 @@ operator or distribution change before broad quality/capacity qualification.
 Native/HTTP integration continues separately. Production selection remains
 e12 under the R14 guarded campaign; no phase or EP4 quality is inherited.
 The >=200 t/s real AgentOps objective remains open.
+
+
+## R14: fixed32 vision regression isolated and retained
+
+The fresh-process paired diagnostic uses the original red224 fixture, identical
+request bytes and unchanged32-token predicate. It reproduces e12 PASS and phase
+FAIL without any preceding replay requests. Both arms consumed91 fresh tokens
+and emitted32; both produced a visible analysis-style preamble despite the
+one-word/disabled-thinking request. The e12 output already names red, whereas
+the phase output has not reached a color within its cap. This establishes the
+short-response trajectory regression, not failure of later color recognition.
+
+Raw SSE, parsed responses, transport bytes and native accounting were retained
+before semantic admission. Independent reparse over113 frozen inputs/raw files
+reproduces the exact closure. Both owned processes cleaned up; the worker
+completed in131.587s without timeout. The original failed installed-v2 record
+remains unchanged, and phase remains unqualified for production.
+
+A separately identified successor will investigate original expert arithmetic
+for entire image-bearing sessions while retaining phase arithmetic for text.
+It must resolve modality before prefill, prevent cross-arithmetic state reuse,
+persist its policy in sessions and pass the unchanged vision gate. This is
+a research direction, with no successor speed or quality claim.
+
+Evidence: [paired fixed32 receipt](../../bench/qwen4_decode/receipts/20261210-r14-fixed32-phase-vision-paired.json).
+Selected production remains e12; the >=200 t/s AgentOps goal remains open.
