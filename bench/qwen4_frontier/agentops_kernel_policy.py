@@ -101,7 +101,12 @@ def runtime_transition(before, after):
 
 def state_reference_environment(env):
     """Only the state oracle executes no-drafter actual T1 at capacity two."""
-    return {key: value for key, value in env.items() if key not in DFLASH_ENV and key not in S.MTP_ENV}
+    # A selected micro-pipeline profile requires DFlash at engine admission.
+    # This diagnostic oracle removes the drafter, so also remove its schedule
+    # control. The pinned source/ELF, target weights and clean candidate stay
+    # unchanged; forced-reject still uses DFlash and retains MICROPIPE.
+    return {key: value for key, value in env.items()
+            if key not in DFLASH_ENV and key not in S.MTP_ENV and key != 'STRATA_Q4_MICROPIPE'}
 
 
 def forced_reject_environment(env):

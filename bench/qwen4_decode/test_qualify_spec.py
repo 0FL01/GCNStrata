@@ -92,6 +92,45 @@ class QualificationTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 gate.remove_args(args, ['--mtp'])
 
+    def test_selected_e12_micro_profile_builds_pinned_actual_t1_command(self):
+        # A CPU command/pinning regression, not an execution of this fixture ELF.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td); binary = root / 'strata'; config = root / 'config.json'
+            binary.write_bytes(b'unit-fixture-not-a-runtime-elf')
+            for groups in ('2', '4'):
+                with self.subTest(groups=groups):
+                    cfg = {'args': ['--native', '/model/trunk.gguf', '--native-dense-gguf', '/model/trunk.gguf',
+                                    '--pack', '/model/pack', '--max-context', '350000', '--kv', 'int8',
+                                    '--spec', '8', '--pipeline-windows', '0', '--prompt-cache', '0', '--adapt-every', '0'],
+                           'env': {'STRATA_Q4_MICROPIPE': groups, 'STRATA_Q4_Q8_POLICY': '1',
+                                   'STRATA_DFLASH2': '/model/draft.gguf', 'STRATA_DFLASH2_TARGET': '/model/trunk.gguf',
+                                   'STRATA_DFLASH2_T': '0', 'STRATA_DFLASH2_COST_BY_WIDTH': '1'}}
+                    config.write_text(json.dumps(cfg))
+                    row = {'source_commit': 'e12e899feb9d40353267c149f2876946aa184e56',
+                           'binary': str(binary), 'elf_sha256': gate.q.sha(binary),
+                           'config': str(config), 'config_sha256': gate.q.sha(config), 'spec': 8, 'drafter': 'dflash2'}
+                    profile = gate.checked_profile(row); original = copy.deepcopy(profile)
+                    args = gate.state_args(profile['args'], 'reference')
+                    env = gate.kernel_policy.state_reference_environment(dict(profile['env'], **gate.STATE_ENV))
+                    cmd = gate.command('fixture', 'fixture-owner', 'fixture-image', profile['binary'], args, env, [], [])
+                    self.assertIn(str(binary) + ':/qualified-strata:ro', cmd)
+                    self.assertEqual(args[args.index('--spec') + 1], '2')
+                    self.assertGreater(int(args[args.index('--prompt-cache') + 1]), 0)
+                    for option in ('--native', '--native-dense-gguf', '--pack', '--max-context', '--kv'):
+                        self.assertEqual(args[args.index(option) + 1], cfg['args'][cfg['args'].index(option) + 1])
+                    self.assertFalse(any(key.startswith('STRATA_DFLASH2') or key == 'STRATA_Q4_MICROPIPE' for key in env))
+                    self.assertEqual(env['STRATA_Q4_Q8_POLICY'], '1')
+                    self.assertEqual(profile, original)
+                    self.assertTrue(all(profile[key] == row[key] for key in row))
+                    forced = gate.kernel_policy.forced_reject_environment(profile['env'])
+                    self.assertEqual(forced['STRATA_Q4_MICROPIPE'], groups)
+                    self.assertEqual(forced['STRATA_DFLASH2'], '/model/draft.gguf')
+                    self.assertNotIn('STRATA_DFLASH2_COST_BY_WIDTH', forced)
+                    candidate_args = gate.state_args(profile['args'], 'candidate')
+                    self.assertEqual(candidate_args[candidate_args.index('--spec') + 1], '8')
+            binary.write_bytes(b'changed-after-pin')
+            with self.assertRaises(RuntimeError): gate.checked_profile(row)
+
 
 class MtpWeightQualificationTest(unittest.TestCase):
     def test_only_runtime_directory_may_change(self):

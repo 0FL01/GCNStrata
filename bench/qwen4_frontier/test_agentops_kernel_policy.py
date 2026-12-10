@@ -229,6 +229,27 @@ class KernelPolicyTest(unittest.TestCase):
         invalid = copy.deepcopy(base); invalid['env']['STRATA_DFLASH2_COST_BY_WIDTH'] = '0'
         with self.assertRaises(RuntimeError): k.config_transition(invalid, candidate, policy, declared)
 
+    def test_selected_micro_cost_oracle_does_not_widen_clean_candidate_delta(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA, STRATA_Q4_MICROPIPE='4')
+        candidate = copy.deepcopy(base); candidate['env']['STRATA_DFLASH2_COST_BY_WIDTH'] = '1'
+        declared = {'kind': k.WIDTH_COST_PROFILE, 'environment_delta': dict(k.TRANSITIONS[k.WIDTH_COST_PROFILE])}
+        self.assertEqual(k.config_transition(base, candidate, policy, declared), declared['environment_delta'])
+        original = copy.deepcopy(base)
+        oracle = k.state_reference_environment(base['env'])
+        self.assertNotIn('STRATA_Q4_MICROPIPE', oracle)
+        self.assertEqual(base, original)
+        self.assertEqual(candidate['env']['STRATA_Q4_MICROPIPE'], '4')
+        for mutate in (lambda c: c['env'].pop('STRATA_Q4_MICROPIPE'),
+                       lambda c: c['env'].update(STRATA_Q4_MICROPIPE='2'),
+                       lambda c: c['args'].__setitem__(c['args'].index('--native') + 1, '/other/head.gguf')):
+            changed = copy.deepcopy(candidate); mutate(changed)
+            with self.assertRaises(RuntimeError): k.config_transition(base, changed, policy, declared)
+        # Existing selected64 -> e12 has no micro flag in the reference.
+        old = copy.deepcopy(base); old['env'].pop('STRATA_Q4_MICROPIPE')
+        self.assertEqual(k.state_reference_environment(old['env']), oracle)
+        micro = {'kind': k.MICRO4_PROFILE, 'environment_delta': dict(k.TRANSITIONS[k.MICRO4_PROFILE])}
+        self.assertEqual(k.config_transition(old, base, policy, micro), micro['environment_delta'])
+
 
 if __name__ == '__main__':
     unittest.main()
