@@ -29,7 +29,18 @@ future-input poisoning, canonical-state immutability, and allocation guards.
 The timing section measures convolution, recurrence, and quantization in
 matched GPU graphs; projections and PP communication remain outside it.
 
-Hardware measurements and model qualification are pending. Promotion requires
-matched real AgentOps timing, the full lifecycle/state gate, and preservation
-of the supported 350K capacity. The native prefix path is the baseline; the
-owner's quality and deterministic numerical-profile policy remains controlling.
+R11 component hardware gate passed 84 cases and 168 groups, checking
+2,382,815,232 bytes. Fused convolution/recurrence/Q8_1 graph medians for three
+layers changed from 141.452 to 126.103 microseconds at T4, 247.543 to 193.458
+at T6, and 370.335 to 260.926 at T8. These are component savings of 10.85%,
+21.85%, and 29.54%; they do not include projections or communication.
+See `bench/qwen4_decode/receipts/20261210-linear-micro-gdn-carry-r11.json`.
+
+Model timing and qualification are pending. Promotion requires matched real
+AgentOps timing, the full lifecycle/state gate, and preservation of the
+supported 350K capacity. The named qualification transition adds only the
+carry control to an already selected MICRO2/MICRO4 profile. Its actual-T1
+state reference removes drafter and MICRO controls; forced-B8 rejection
+retains carry to exercise speculative state disposal. The native prefix
+path is the baseline; the owner's quality and deterministic numerical-profile
+policy remains controlling.

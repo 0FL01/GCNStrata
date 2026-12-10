@@ -1,0 +1,112 @@
+{
+  "schema": "qwen4.linear-micro-gdn-carry-r11.v1",
+  "date": "2026-12-10",
+  "status": "COMPONENT_PASS_RUNTIME_SCREEN_PENDING",
+  "runtime_source_commit": "8b7fa064c32ef5a7199c32539d5d9f09c872d6bf",
+  "elf_sha256": "bc51291a97d9833cf566429b0cf1e180b781c814d69adb27338f3e365aad14e9",
+  "probe_elf_sha256": "973f1469b635c67742192b31225f942694f9fcda318df622007212b4d3070c92",
+  "production_selected": false,
+  "controls": {
+    "STRATA_Q4_MICROPIPE": "4",
+    "STRATA_Q4_MICRO_GDN_CARRY": "1"
+  },
+  "dataflow": {
+    "native_linear_qsa_and_commit_preserved": true,
+    "runtime_t1_t2_t3_dispatch_preserved": true,
+    "checkpoint_mib_per_owner": [
+      16,
+      14,
+      16,
+      14
+    ],
+    "checkpoint_total_mib": 60,
+    "t8_recurrence_updates": {
+      "native_prefix": 20,
+      "carry": 8
+    },
+    "operation_count_is_not_runtime_speedup": true
+  },
+  "build": {
+    "status": "LINEAR_MICRO_GDN_CARRY_BUILD_PASS",
+    "seconds": 148.76202013809234,
+    "source_archive_sha256": "39162d91f51ebbdedc08fe80964fa8cfa003db579b4967d3599d5618e22b2d09",
+    "source_manifest_sha256": "cf3beb51306ec66297f24800456ac47b43590f530d0996b965e478ae11414345",
+    "receipt_sha256": "008fddb43d44aee05dd7d7a5da0757a4431aaf50ec6994cf4b3cb3cf42702a20"
+  },
+  "component": {
+    "status": "PASS_MICRO_GDN_CARRY_COMPONENT",
+    "cases": 84,
+    "groups": 168,
+    "layers": 3,
+    "checked_bytes": 2382815232,
+    "payload_sequence": "A-B-A",
+    "timings": [
+      {
+        "tokens": 4,
+        "fused": false,
+        "native_prefix_us": 144.123917,
+        "carry_us": 125.030317,
+        "ratio": 0.867519564
+      },
+      {
+        "tokens": 4,
+        "fused": true,
+        "native_prefix_us": 141.451931,
+        "carry_us": 126.103144,
+        "ratio": 0.891491143
+      },
+      {
+        "tokens": 6,
+        "fused": false,
+        "native_prefix_us": 252.583866,
+        "carry_us": 193.78149,
+        "ratio": 0.767196628
+      },
+      {
+        "tokens": 6,
+        "fused": true,
+        "native_prefix_us": 247.543068,
+        "carry_us": 193.457508,
+        "ratio": 0.781510505
+      },
+      {
+        "tokens": 8,
+        "fused": false,
+        "native_prefix_us": 375.802994,
+        "carry_us": 262.753468,
+        "ratio": 0.69917875
+      },
+      {
+        "tokens": 8,
+        "fused": true,
+        "native_prefix_us": 370.335007,
+        "carry_us": 260.926285,
+        "ratio": 0.704568242
+      }
+    ],
+    "timing_scope": "median of five alternating 200-replay GPU graphs, three layers, convolution plus recurrence plus complete Q8_1; excludes projections and communication"
+  },
+  "component_seconds": 4.423504056991078,
+  "component_scope": [
+    "Full native prefix outputs and all local Q8_1 bytes compared exactly.",
+    "Checkpoint compared to independently executed native accepted-prefix state.",
+    "Three distinct layers interleaved by group across A/B/A payloads, widths 2\u20138, both group limits, fused and standalone quantization.",
+    "Future rows remain poisoned; canonical recurrent state and convolution history remain immutable; allocation guards checked.",
+    "Timings include convolution, recurrence, and quantization for three layers; projections, QSA, expert work, and PP communication are excluded."
+  ],
+  "kfd_empty_before_and_after": true,
+  "provenance": {
+    "collection_sha256": "b5056cf2bb6d71951215e7bfb64fac44f9c5213cd6d7e3258d5f29da12b9ead6",
+    "files": {
+      "027-linear-micro-carry-component/qwen4_micro_gdn_carry_probe.log": "6838f240d9e403eba3a8cb7d068ebac13ebccbd3fbb6155652d1ea47d746ba82",
+      "027-linear-micro-carry-component/receipt.private.json": "ad00dd497b936eaa2b28043432e0098451fdc44f28859ae7e4eaaa91e43814f3",
+      "jobs/027-linear-micro-carry-component.json": "82ef8823e160daeac47c561dd5886083c48c99c9ac75716f850273951619e833",
+      "jobs/027-linear-micro-carry-component.started.json": "a38c905f0e4302cc3ee27c51dd3d055297ffebbddfdd0c973342f3d66aa3806f",
+      "jobs/027-linear-micro-carry-component.result.json": "540aa98ee29cea6b11f0b9b1d6bc8d625d739a7c4fc3e64a964976c8e39e9a7d"
+    }
+  },
+  "limits": [
+    "No model throughput, AgentOps quality, lifecycle, or 350K capacity claim from this component gate.",
+    "Promotion remains blocked on real AgentOps end-to-end benefit and supported-capacity qualification."
+  ]
+}
