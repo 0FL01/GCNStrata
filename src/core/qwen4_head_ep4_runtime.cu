@@ -186,7 +186,9 @@ struct Qwen4HeadEp4Runtime::Impl {
     void graphs_clear(){set_active(nullptr);pending_frame=nullptr;verifier.clear();prompt.reset();}
     ~Impl(){cancel();std::lock_guard<std::mutex> operation(api);if(!drain()){for(auto& x:verifier)x.second.release();prompt.release();for(auto& r:rank)r.release();std::fprintf(stderr,"head EP4 runtime: common drain failed; all peer consumers/arenas retained until process exit\n");return;}
         graphs_clear();for(auto& r:rank)r.reset();if(host_embedding)(void)cudaFreeHost(host_embedding);}
-    void reserve_check(){for(int d=0;d<4;++d){device(d);size_t free=0,total=0;ck(cudaMemGetInfo(&free,&total),"remaining device memory");need(free>=options.reserve_bytes,"actual device reserve exhausted on rank "+std::to_string(d));}}
+    void reserve_check(){for(int d=0;d<4;++d){device(d);size_t free=0,total=0;ck(cudaMemGetInfo(&free,&total),"remaining device memory");
+        std::fprintf(stderr,"HEAD_EP4_MEMORY dev=%d free_bytes=%zu total_bytes=%zu reserve_bytes=%zu context=%d bulk_rows=%d\n",d,free,total,options.reserve_bytes,options.max_context,options.bulk_rows);
+        need(free>=options.reserve_bytes,"actual device reserve exhausted on rank "+std::to_string(d));}}
     void load(const Qwen4HeadEp4Options& o){
         validate(o);options=o;head_ep4::Model model(o.pack,o.shards);census=plan(o,model);int count=0;ck(cudaGetDeviceCount(&count),"visible devices");need(count==4,"exactly four devices required");
         K::native_mmvq_set_multi_exact(true);K::fused_gr_set_fast(1);K::ple_set_native_bf16(true);K::ple_set_native_postops(true);P::set_act_f16(false);

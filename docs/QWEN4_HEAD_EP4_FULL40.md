@@ -80,7 +80,9 @@ The first implementation intentionally retains full per-layer GDN and QSA
 producer scratch. This is admitted only when each actual device has enough
 free memory for that exact plan plus a768MiB reserve. BLAS workspace is included
 explicitly; library/graph allocations consume the reserve and are checked after
-shape warmup/capture. Planned bytes are not a measured peak-memory claim.
+shape warmup/capture. Each check emits the actual free/total device bytes and
+required reserve on every rank. These checkpoint observations are not a sampled
+peak-memory measurement; planned bytes remain a separate static inventory.
 At most eight verifier widths and one prompt width are cached. A new prompt
 width destroys the previous prompt graph after a common join.
 
