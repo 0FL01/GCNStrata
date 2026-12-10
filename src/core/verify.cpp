@@ -1,5 +1,6 @@
 // src/core/verify.cpp - see include/strata/core/verify.hpp.
 #include "strata/core/batch_rows.hpp"
+#include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
@@ -838,6 +839,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             (uint64_t) kStagingBlobs * strata::kernels::cpu::expert_layout().max_blob);
         hit_xq_ = b.take<uint8_t>(T * (N / 32) * 34); hit_xs_ = b.take<float>(T * (N / 32));
         nat_xq_ = b.take<uint8_t>(T * (N / 32) * 36);
+        affine_xq_ = qwen4_affine_gu::requested()
+            ? b.take<uint8_t>(2 * strata::kernels::qwen4_affine_activation_bytes((int)T)) : nullptr;
         hit_scratch_ = b.take<uint8_t>(std::max<uint64_t>(
             strata::kernels::moe_hit_grouped_scratch_bytes((int64_t) (T * K), g.n_embd, g.n_ff),
             strata::kernels::native_expert_scratch_bytes((int64_t) (T * K), g.n_ff)));
@@ -1007,6 +1010,29 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
     const char* micro_trace_env = std::getenv("STRATA_Q4_MICRO_TRACE");
+    if (qwen4_affine_gu::config().error) { err = qwen4_affine_gu::config().error; return false; }
+    if (qwen4_affine_gu::requested()) {
+        if (!kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 || g.n_expert != 256 ||
+            g.n_ff != 512 || max_t_ < 2 || max_t_ > 8 || !all_resident_ || !affine_xq_ ||
+            split_ || batch_rec_ || loop_steps_ || always_publish_ || ext_stream_ || remote_opt_ ||
+            adapt_gate_ || df_branch_ || g_side_mixer() || Qwen4EpWindow::requested() ||
+            Qwen4EpHelper::requested() || Qwen4DensePeers::requested() ||
+            gfx906_opt_in("STRATA_QWEN4_TREE")) {
+            err = "verify: native Q4 affine GU requires immutable resident main40 owners and one capacity2..8 target";
+            return false;
+        }
+        const auto& layout = strata::kernels::cpu::expert_layout();
+        if (!layout.native || layout.fmt.size() != 40) {
+            err = "verify: native Q4 affine GU lost the source format inventory"; return false;
+        }
+        for (int64_t l = lb_; l < le_; ++l) {
+            const auto& f = layout.fmt[(size_t)l];
+            if (!qwen4_affine_gu::source_layout_valid(l,
+                    strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff))) {
+                err = "verify: invalid source format for native Q4 affine GU"; return false;
+            }
+        }
+    }
     if (micro_trace_env && std::strcmp(micro_trace_env, "0") && std::strcmp(micro_trace_env, "1")) {
         err = "verify: STRATA_Q4_MICRO_TRACE must be exactly 0 or 1"; return false;
     }
@@ -1123,6 +1149,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool tree_qsa_batch = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_QSA_BATCH");
     if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
     const bool ep4 = ep_window_ && ep_window_->active(T);
+    if (qwen4_affine_gu::requested() && (!ar_on() || !affine_xq_ || G < 1 || G > 4 ||
+        (!micro && G > 2) || tree_mode || ep4 || ep_helper_.enabled() || dense_peers_.enabled())) {
+        err = "verify: native Q4 affine GU lost its resident plan and storage contract";
+        return false;
+    }
     if (ep4 && (!ep_window_eligible() || G != 1)) {
         err = "verify: Qwen4 EP window requires one immutable resident PP4 sequence";
         return false;
@@ -2254,6 +2285,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
+        if (qwen4_affine_gu::selected_layer(l)) {
+            // The native Q8_1 image is already needed by the shared expert.
+            // Prepare it once for every routed expert. Micro groups consume
+            // plan slot0 immediately; ordinary groups keep independent slots.
+            auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_activation_bytes(max_t_);
+            if (!qwen4_affine_prepare_q81(nat_xq_ + (size_t)tb * (N / 32) * 36,
+                    n, prepared, max_t_, qwen4_affine_gu::config().dot, cs)) {
+                err = "verify: native Q4 activation preparation failed"; return false;
+            }
+        }
         if (!ep_helper_.publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
         stamp(l, 18, grp);
         return true;
@@ -2329,7 +2370,25 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
-            if (ep4) {
+            if (qwen4_affine_gu::selected_layer(l)) {
+                const auto& f = lay.fmt[(size_t)l];
+                NativeExpertLayout runtime;
+                const auto original = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+                const size_t plane = ((size_t)cap * 512 * sizeof(float) + 255) & ~size_t(255);
+                auto* scratch = static_cast<uint8_t*>(hit_scratch_);
+                Qwen4AffineGuOutput gu{reinterpret_cast<float*>(scratch),
+                    reinterpret_cast<float*>(scratch + plane), 512, 1};
+                auto* hidden = scratch + 3 * plane;
+                const auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_activation_bytes(max_t_);
+                if (!qwen4_affine_gu::runtime_layout(l, original, runtime) ||
+                    !qwen4_affine_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
+                        prepared, max_t_, gu, qwen4_affine_gu::config().dot, cs) ||
+                    !qwen4_affine_swiglu_q81_grouped(gu, p_start, p_counts, (int)cap, hidden, cs) ||
+                    !native_qwen4_down_grouped(runtime, p_ptr, p_start, p_counts, p_dst,
+                        (int)cap, hidden, parts_out, cs)) {
+                    err = "verify: native Q4 affine expert chain failed"; return false;
+                }
+            } else if (ep4) {
                 if (!ep_window_->owner((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36,
                                       ids_ + tb * K, hit_scratch_, cs, err) ||
                     !ep_window_->join((int)l, cs, err)) return false;

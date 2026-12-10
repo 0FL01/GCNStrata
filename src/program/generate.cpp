@@ -22,6 +22,7 @@
 #include "strata/core/device.hpp"
 #include "strata/core/remote_expert_opt.hpp"
 #include "strata/core/expert_cache.hpp"
+#include "strata/program/qwen4_affine_cache.hpp"
 #include "strata/program/split26_fixed.hpp"
 #include "strata/core/conversation_snapshot.hpp"
 #include "strata/core/serve_stop_bound.hpp"
@@ -143,6 +144,8 @@
 
 namespace {
 namespace gdn_state_witness = strata::program::gdn_state_witness;
+namespace affine_gu = strata::core::qwen4_affine_gu;
+namespace affine_cache = strata::program::qwen4_affine_cache;
 // "native" records descriptor provenance, not the outer arena byte geometry. The hybrid
 // pack's native_experts.txt describes uniform Q2_0 blobs too. Admit only that exact
 // geometry (and its native formats), never arbitrary native layouts or padded arenas.
@@ -2297,6 +2300,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata: %s\n", runtime_config_error.c_str());
         return 2;
     }
+    const auto& affine_config=affine_gu::config();
+    const bool affine_on=affine_config.requested;
+    if (affine_config.error) {
+        std::fprintf(stderr,"strata generate: %s\n",affine_config.error); return 2;
+    }
+#if !defined(STRATA_HIP_GFX906)
+    if (affine_on) {std::fprintf(stderr,"strata generate: affine GU requires gfx906\n");return 2;}
+#endif
     using MtpScheduleMode = strata::program::mtp_schedule::Mode;
     MtpScheduleMode mtp_schedule_mode = MtpScheduleMode::off;
     if (!strata::program::mtp_schedule::parse(std::getenv("STRATA_QWEN4_MTP_PREFILL_PIPE"),
@@ -3370,6 +3381,43 @@ int main(int argc, char** argv) {
     }
 
     std::string err;
+    if (affine_on) {
+        const auto enabled=[](const char* key) {const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
+        const char* all=std::getenv("STRATA_VERIFY_ALL_RESIDENT");
+        const char* why=!strata::core::kQ4Lite?"requires Qwen4 N2048/FF512 geometry"
+            : !o.serve || o.batch || o.batch_mtp || enabled("STRATA_BATCH_MTP") || o.pipeline_windows!=0?
+                "requires single-stream serve and explicit PW0"
+            : o.spec<2 || o.spec>8 || o.spec_split?"requires verifier capacity2..8; actual T1 uses that verifier"
+            : !multi_gpu || split_auto || split_same || o.split_skip_if_fits || primary_device!=0 ||
+              split_at!=std::vector<int64_t>{10,20,30} || split_devs!=std::vector<int>{1,2,3}?
+                "requires fixed canonical PP4 owners0..3, split10/20/30"
+            : o.native_preset.empty() || !o.stream_token?"requires the native streamed target"
+            : !o.no_prefill_borrow || o.prefill_head_alias || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096?
+                "requires owned prefill buffers, fixed chunk1..4096 and no borrowing"
+            : o.expert_profile.empty() || o.expert_cache==0 || o.expert_cache_per_layer ||
+              o.adapt_every || o.adapt_async || o.pcie_frac!=0 || o.pcie_frac_auto?
+                "requires an immutable complete resident expert profile and zero PCIe misses"
+            : !all || std::strcmp(all,"1")?"requires STRATA_VERIFY_ALL_RESIDENT=1"
+            : remote_caches || o.remote_expert_opt || o.peer_device>=0 || o.resident_cpu_experts ||
+              o.resident_budget || o.cpu_oracle_q8_0 || o.pool_measure?"excludes CPU/peer/helper expert paths"
+            : loop_lab_on || fixed26 || reserve512_diagnostic || memory_policy_audit ||
+              !o.loop_adapter.empty() || o.graph_only || o.gpu_only_full || o.gpu_stages?
+                "excludes alternate loop/residency execution paths"
+            : o.no_capture || o.no_token_graph || o.no_pool || !o.dump_layers.empty() || !o.dump_halves.empty()?
+                "requires captured resident verifier execution"
+            : o.suffix_draft || o.lookup_chain?"excludes combined lookup proposal branches"
+            : nullptr;
+        if (!why) for (const char* key : {"STRATA_QWEN4_TREE","STRATA_Q4_EP_WINDOW","STRATA_Q4_EP_HELPER",
+                "STRATA_Q4_TP_SELECTIVE","STRATA_Q4_DENSE_PEERS","STRATA_Q4_MOE_TP","STRATA_Q4_MOE_WORLDGRAPH",
+                "STRATA_Q4_RANK_OWNED","STRATA_Q4_FULL_OWNED","STRATA_Q4_PAIR_BODY","STRATA_DF_BRANCH",
+                "STRATA_SIDE_MIXER","STRATA_GFX906_HEAD_SPLIT","STRATA_PREFILL_HELP","STRATA_PREFILL_HELPER_SOURCE",
+                "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN"})
+            if (enabled(key)) {why=key;break;}
+        if (why) {std::fprintf(stderr,"strata generate: affine GU admission refused: %s\n",why);return 2;}
+        std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
+            "original_host_layout=1 extra_per_expert=524288 prefill_chunk=%lld\n",
+            affine_gu::kMathIdentity,(unsigned)affine_config.dot,(long long)o.prefill_chunk);
+    }
     if (!o.native_head_gguf.empty() && !o.stream_token) {
         std::fprintf(stderr, "--native-head-gguf requires --stream-token\n");
         return 2;
@@ -3404,6 +3452,18 @@ int main(int argc, char** argv) {
 #endif
         }
     }
+    if (!affine_cache::layout_ok(strata::core::kCompiledGeometry,err)) {
+        std::fprintf(stderr,"strata generate: %s\n",err.c_str());return 2;
+    }
+#if defined(STRATA_HIP_GFX906)
+    if (affine_on) for (int d=0;d<4;++d) {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop,d)!=cudaSuccess || prop.warpSize!=64 ||
+            std::strncmp(prop.gcnArchName,"gfx906",6) || (prop.gcnArchName[6] && prop.gcnArchName[6]!=':')) {
+            std::fprintf(stderr,"strata generate: affine GU owner%d is not wave64 gfx906\n",d);return 2;
+        }
+    }
+#endif
     const bool native_pack = strata::kernels::cpu::expert_layout().native;
     // STRATA_MMQ_DIRECT: the room each sized expert slot keeps after its blob (0 unless it is on: the slot costs and
     // the arena are then today's, byte for byte)
@@ -4139,8 +4199,8 @@ int main(int argc, char** argv) {
             const auto& lay = strata::kernels::cpu::expert_layout();
             int64_t pairs_bytes = 0;
             for (const auto& pr : prof)
-                pairs_bytes += native_pack ? strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(pr.first), slot_guard)
-                                           : (int64_t) lay.max_blob;
+                pairs_bytes += native_pack ? strata::core::ExpertCache::slot_stride((int64_t) affine_cache::payload_bytes(pr.first), slot_guard)
+                                           : (int64_t) affine_cache::max_payload_bytes();
             size_t fb = 0, tb = 0;
             cudaMemGetInfo(&fb, &tb);
             const int64_t session = (int64_t) strata::core::session_bytes(g, o.max_context, K, 0, g.n_layers);
@@ -4432,7 +4492,7 @@ int main(int argc, char** argv) {
     // here - without it a `--no-prefill-borrow` split filled the cards and the draft head no longer fit)
     const int64_t split_ring_mib =
         (multi_gpu && !pf_borrow && o.prefill_chunk >= strata::prefill::Prefill::stream_all_min_tokens())
-            ? (int64_t) ((96ull * (uint64_t) strata::kernels::cpu::expert_layout().max_blob + (1ull << 20) - 1) >> 20)
+            ? (int64_t) ((96ull * (uint64_t) affine_cache::max_payload_bytes() + (1ull << 20) - 1) >> 20)
             : 0;
     if (split_ring_mib > 0) strata::prefill::Prefill::set_ring_override(96);
     if (o.prefill_pipe >= 0.0) strata::prefill::Prefill::set_pipe(o.prefill_pipe);
@@ -4607,8 +4667,8 @@ int main(int argc, char** argv) {
             total_mass += (mass[r] = hi - lo);
         }
         auto cost = [&](int64_t l) -> int64_t {
-            return native_pack ? strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(l), slot_guard)
-                               : (int64_t) lay.max_blob;
+            return native_pack ? strata::core::ExpertCache::slot_stride((int64_t) affine_cache::payload_bytes(l), slot_guard)
+                               : (int64_t) affine_cache::max_payload_bytes();
         };
         // the predicted window time (ms) of a placement, and the routed mass its caches hold
         std::vector<int64_t> held_cnt((size_t) ns, 0);   // per-stage fill count, for the startability gate
@@ -4723,7 +4783,7 @@ int main(int argc, char** argv) {
         };
         struct PartStat { int64_t lb, le; int64_t used; int64_t cnt; int64_t cap; };
         auto can_start = [&](const std::vector<PartStat>& parts) -> bool {
-            const int64_t kMaxBlob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+            const int64_t kMaxBlob = (int64_t) affine_cache::max_payload_bytes();
             auto slots_est_of = [&](int i, uint64_t cn) -> int64_t {
                 if (parts[i].cnt <= 0) return -1;
                 const uint64_t avg = (parts[i].used > 0)
@@ -6086,7 +6146,7 @@ int main(int argc, char** argv) {
             for (const auto& d : slot_mtp)
                 mtp_bind += (int64_t) d->bind_bytes(native_head.row_bytes(), n_vocab);
         const int64_t reserve = (((int64_t) o.vram_reserve_mib + prefill_mib) << 20) + mtp_bind + pipe_first;
-        const int64_t blob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+        const int64_t blob = (int64_t) affine_cache::max_payload_bytes();
         int64_t slots = ((int64_t) free_b - reserve) / blob;
         if (!profile.empty()) slots = std::min<int64_t>(slots, (int64_t) profile.size());
         o.expert_cache = (int) std::max<int64_t>(slots, 0);
@@ -6151,7 +6211,7 @@ int main(int argc, char** argv) {
         free_b = strata::core::device_free_bytes(); (void) total_b;
         const int64_t prefill_mib = owned_prefill_mib();
         const int64_t reserve = (((int64_t) o.vram_reserve_mib + prefill_mib) << 20) + pipe_first;
-        const int64_t fit = std::max<int64_t>(((int64_t) free_b - reserve) / (int64_t) strata::kernels::cpu::expert_layout().max_blob, 0);
+        const int64_t fit = std::max<int64_t>(((int64_t) free_b - reserve) / (int64_t) affine_cache::max_payload_bytes(), 0);
         if (o.expert_cache > fit) {
             // a WARNING that names the knob: the user asked for this size, and gets fewer slots
             std::fprintf(stderr, "strata generate: WARNING: layer split: --expert-cache %d leaves no room for the "
@@ -6180,19 +6240,19 @@ int main(int argc, char** argv) {
         const size_t free_b = strata::core::device_free_bytes();   // the same reading the shared-cache sizing uses
         const auto& lay = strata::kernels::cpu::expert_layout();
         const int asked = o.expert_cache;
-        const uint64_t budget = (uint64_t) asked * lay.max_blob;
+        const uint64_t budget = (uint64_t) asked * affine_cache::max_payload_bytes();
         size_t free_room = free_b > ((size_t) o.vram_reserve_mib << 20) ? free_b - ((size_t) o.vram_reserve_mib << 20) : 0;
         const uint64_t cap = std::min<uint64_t>(budget, (uint64_t) free_room);
         uint64_t sum = 0;
         for (int64_t l = 0; l < g.n_layers; ++l)
-            sum += (uint64_t) strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(l), slot_guard);
+            sum += (uint64_t) strata::core::ExpertCache::slot_stride((int64_t) affine_cache::payload_bytes(l), slot_guard);
         int64_t q = sum > 0 ? (int64_t) (cap / sum) : 0;
         if (q > g.n_expert) q = g.n_expert;
         if (q > 0) {
             per_layer_bytes = sum;
             sized_slots.reserve((size_t) q * (size_t) g.n_layers);
             for (int64_t l = 0; l < g.n_layers; ++l) {
-                const int64_t b = (int64_t) lay.blob_bytes(l);
+                const int64_t b = (int64_t) affine_cache::payload_bytes(l);
                 for (int64_t s = 0; s < q; ++s) sized_slots.push_back(b);
             }
             o.expert_cache = (int) sized_slots.size();
@@ -6208,16 +6268,16 @@ int main(int argc, char** argv) {
         // what the uniform sizing granted, in the 256-byte slots the loop below counts: the blob formats of 1280 / 2560
         // rows are whole multiples of 256 already; an NVFP4 blob's 16-byte scale tail is not, and the unrounded budget
         // held one slot fewer than asked (--expert-cache 1: none)
-        const uint64_t budget = (uint64_t) o.expert_cache * ((lay.max_blob + 255) / 256 * 256);
+        const uint64_t budget = (uint64_t) o.expert_cache * ((affine_cache::max_payload_bytes() + 255) / 256 * 256);
         uint64_t used = 0;
         const size_t keep_free = ((size_t) o.vram_reserve_mib << 20) + (size_t) pipe_first;
         size_t free_room = free_b > keep_free ? free_b - keep_free : 0;
         const uint64_t cap = std::min<uint64_t>(budget, (uint64_t) free_room);
         for (const auto& pr : profile) {
-            const uint64_t b = (uint64_t) strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(pr.first), slot_guard);
+            const uint64_t b = (uint64_t) strata::core::ExpertCache::slot_stride((int64_t) affine_cache::payload_bytes(pr.first), slot_guard);
             if (used + b > cap) break;
             used += b;
-            sized_slots.push_back((int64_t) lay.blob_bytes(pr.first));
+            sized_slots.push_back((int64_t) affine_cache::payload_bytes(pr.first));
         }
         // #831: the sized-slots loop walks the profile's pairs, so the profile's length is the ceiling; an explicit
         // --expert-cache above it used to be cut with no word.  A warning only (what is allocated does not change).
@@ -6249,7 +6309,7 @@ int main(int argc, char** argv) {
                 sized_slots.clear();
                 if (q <= 0) { o.expert_cache = 0; return false; }
                 for (int64_t l = 0; l < g.n_layers; ++l) {
-                    const int64_t b = (int64_t) lay.blob_bytes(l);
+                    const int64_t b = (int64_t) affine_cache::payload_bytes(l);
                     for (int64_t s = 0; s < q; ++s) sized_slots.push_back(b);
                 }
                 o.expert_cache = (int) sized_slots.size();
@@ -6264,13 +6324,13 @@ int main(int argc, char** argv) {
                 sized_slots.resize(keep);
                 o.expert_cache = (int) keep;
             } else {
-                o.expert_cache = (int) (keep_bytes / (int64_t) strata::kernels::cpu::expert_layout().max_blob);
+                o.expert_cache = (int) (keep_bytes / (int64_t) affine_cache::max_payload_bytes());
             }
             if (o.expert_cache <= 0) { o.expert_cache = 0; sized_slots.clear(); return false; }
             return true;
         };
         auto cache_bytes = [&]() -> int64_t {
-            if (sized_slots.empty()) return (int64_t) o.expert_cache * (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+            if (sized_slots.empty()) return (int64_t) o.expert_cache * (int64_t) affine_cache::max_payload_bytes();
             int64_t b = 0;
             for (const int64_t s : sized_slots) b += strata::core::ExpertCache::slot_stride(s, slot_guard);
             return b;
@@ -6291,7 +6351,7 @@ int main(int argc, char** argv) {
                 err = "ExpertCache: cudaMalloc failed: out of memory (STRATA_TEST_CACHE_FAIL)";
             } else {
                 ok = sized_slots.empty()
-                    ? xcache.open(o.expert_cache, g.n_layers, g.n_expert, (int64_t) strata::kernels::cpu::expert_layout().max_blob, err)
+                    ? xcache.open(o.expert_cache, g.n_layers, g.n_expert, (int64_t) affine_cache::max_payload_bytes(), err)
                     : xcache.open_sized(sized_slots, g.n_layers, g.n_expert, err);
             }
             if (!ok) {
@@ -6379,6 +6439,14 @@ int main(int argc, char** argv) {
         // Blocking fill and byte-exact readback of EVERY live destination precede publication.
         return xc.seal_fixed_map(err) && xc.resident() == strata::program::Split26Fixed::logical[origin];
     };
+    affine_cache::Fill affine_fill;
+    if (affine_on) {
+        int current=-1;
+        bool complete=cudaGetDevice(&current)==cudaSuccess && current==0 &&
+            profile.size()==2560 && xcache.slots()==2560 && stages.size()==3;
+        for (const auto& stage:stages) complete=complete && stage->profile.size()==2560;
+        if (!complete) {std::fprintf(stderr,"strata generate: affine GU complete PP4 profile/cache admission failed\n");return 1;}
+    }
     int64_t prefilled = 0;
     if (fixed26) {
         if (!fixed26_fill(xcache, 0)) {
@@ -6418,20 +6486,19 @@ int main(int argc, char** argv) {
                 break;
             }
             const uint8_t* b = srcp->blob_stable(profile[(size_t) i].first, profile[(size_t) i].second);
-            if (b == nullptr || !xcache.fill_slot_blocking(slot, b, err,
-                    (int64_t) strata::kernels::cpu::expert_layout().blob_bytes(profile[(size_t) i].first))) {
+            if (!affine_fill.slot(xcache,slot,profile[(size_t)i].first,profile[(size_t)i].second,b,err)) {
                 std::fprintf(stderr, "strata generate: the profile fill failed at pair %lld: %s\n",
                              (long long) i, err.c_str());
                 return 1;
             }
-            fill_bytes += strata::kernels::cpu::expert_layout().blob_bytes(profile[(size_t) i].first);
+            fill_bytes += affine_cache::payload_bytes(profile[(size_t) i].first);
             ++prefilled;
         }
         const double fill_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - fill_t0).count();
         // **AND ONE SLOT IS READ BACK AND COMPARED.**  A residency table that is right about indices and wrong
         // about bytes produces a plausible token, which is this project's most expensive failure mode; the
         // cache's own `verify_slot` is the check and it costs one 1.38 MB D2H at startup.
-        if (prefilled > 0 && !xcache.verify_slot(xcache.slot_of(profile[0].first, profile[0].second),
+        if (!affine_on && prefilled > 0 && !xcache.verify_slot(xcache.slot_of(profile[0].first, profile[0].second),
                                 srcp->blob_stable(profile[0].first, profile[0].second), err,
                                 (int64_t) strata::kernels::cpu::expert_layout().blob_bytes(profile[0].first))) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
@@ -6448,7 +6515,7 @@ int main(int argc, char** argv) {
             for (int64_t l = 0; l < g.n_layers; ++l)
                 for (int64_t e = 0; e < g.n_expert; ++e)
                     if (const int32_t s = xcache.slot_of(l, e); s >= 0)
-                        sl.emplace_back(s, (int64_t) strata::kernels::cpu::expert_layout().blob_bytes(l));
+                        sl.emplace_back(s, (int64_t) affine_cache::payload_bytes(l));
             std::sort(sl.begin(), sl.end());
             std::vector<uint64_t> sh(sl.size(), 0);
             std::atomic<size_t> next_slot{0};
@@ -6495,11 +6562,11 @@ int main(int argc, char** argv) {
         if (fixed26) sized.assign((size_t) strata::program::Split26Fixed::physical[1],
                                   strata::program::Split26Fixed::stride);
         else for (const auto& pr : st.profile) {
-            const int64_t b = native_pack ? strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(pr.first), slot_guard)
-                                          : (int64_t) lay.max_blob;
+            const int64_t b = native_pack ? strata::core::ExpertCache::slot_stride((int64_t) affine_cache::payload_bytes(pr.first), slot_guard)
+                                          : (int64_t) affine_cache::max_payload_bytes();
             if (used + b > room) break;
             used += b;
-            sized.push_back((int64_t) lay.blob_bytes(pr.first));
+            sized.push_back((int64_t) affine_cache::payload_bytes(pr.first));
         }
         // #841: a stage's cache can fail to open with the VRAM free (the card's allocation is also charged to the
         // Windows commit, or the free figure ran high): it is tried again with 90% of the slots, up to 3 times, each
@@ -6508,7 +6575,7 @@ int main(int argc, char** argv) {
         st.cache.set_slot_guard(slot_guard);   // STRATA_MMQ_DIRECT: the stages' prompt MMQ reads their own slots
         for (int attempt = 0; !sized.empty(); ++attempt) {
             stage_open = native_pack ? st.cache.open_sized(sized, g.n_layers, g.n_expert, err)
-                                     : st.cache.open((int64_t) sized.size(), g.n_layers, g.n_expert, (int64_t) lay.max_blob, err);
+                                     : st.cache.open((int64_t) sized.size(), g.n_layers, g.n_expert, (int64_t) affine_cache::max_payload_bytes(), err);
             if (stage_open || fixed26 || attempt >= 3) break;
             (void) cudaGetLastError();
             const size_t keep = sized.size() * 9 / 10;
@@ -6523,6 +6590,12 @@ int main(int argc, char** argv) {
                          sized.empty() ? "no room" : err.c_str());
             return 1;
         }
+        if (affine_on) {
+            int current=-1;
+            if (st.cache.slots()!=2560 || cudaGetDevice(&current)!=cudaSuccess || current!=st.dev) {
+                std::fprintf(stderr,"strata generate: affine GU CUDA%d did not retain all2560 slots on its owner\n",st.dev);return 1;
+            }
+        }
         int64_t filled = 0;
         if (fixed26) {
             if (!fixed26_fill(st.cache, 1)) {
@@ -6534,14 +6607,14 @@ int main(int argc, char** argv) {
             const int32_t slot = st.cache.admit(pr.first, pr.second);
             if (slot == strata::core::kNotResident) break;
             const uint8_t* b = srcp->blob_stable(pr.first, pr.second);
-            if (b == nullptr || !st.cache.fill_slot_blocking(slot, b, err, (int64_t) lay.blob_bytes(pr.first))) {
+            if (!affine_fill.slot(st.cache,slot,pr.first,pr.second,b,err)) {
                 std::fprintf(stderr, "strata generate: layer split, CUDA%d profile fill failed at pair %lld: %s\n",
                              st.dev, (long long) filled, err.c_str());
                 return 1;
             }
             ++filled;
         }
-        if (!fixed26 && (filled == 0 || !st.cache.verify_slot(st.cache.slot_of(st.profile[0].first, st.profile[0].second),
+        if (!fixed26 && !affine_on && (filled == 0 || !st.cache.verify_slot(st.cache.slot_of(st.profile[0].first, st.profile[0].second),
                                                  srcp->blob_stable(st.profile[0].first, st.profile[0].second), err,
                                                  (int64_t) lay.blob_bytes(st.profile[0].first)))) {
             std::fprintf(stderr, "strata generate: layer split, CUDA%d expert cache: %s\n", st.dev,
@@ -6552,6 +6625,16 @@ int main(int argc, char** argv) {
                              "(%.2f GiB), %lld of its %zu profiled pairs; slot 0 verified\n",
                      st.dev, (long long) st.lb, (long long) (st.le - 1), (long long) st.cache.slots(), st.cache.gib(),
                      (long long) filled, st.profile.size());
+    }
+    if (affine_on) {
+        bool proven=stages.size()==3 && affine_fill.owner(xcache,0,0,10,err);
+        for (const auto& stage:stages) {
+            const strata::core::OnDevice on(stage->dev);
+            if (proven) proven=affine_fill.owner(stage->cache,stage->dev,stage->lb,stage->le,err);
+        }
+        if (!proven || !affine_fill.finish(err)) {
+            std::fprintf(stderr,"strata generate: affine GU bank admission failed: %s\n",err.c_str());return 1;
+        }
     }
     if (multi_gpu)
         std::fprintf(stderr, "strata generate: layer split: CUDA0 runs layers 0-%lld\n", (long long) (split_at[0] - 1));
@@ -6610,7 +6693,7 @@ int main(int argc, char** argv) {
             const uint64_t cn = strata::prefill::Prefill::bytes_needed(g, i == 0 ? ss : stages[(size_t) i - 1]->ss, c);
             const int64_t slots = xc.slots();
             const uint64_t avg = slots > 0 ? xc.bytes() / (uint64_t) slots
-                                           : (uint64_t) strata::kernels::cpu::expert_layout().max_blob;
+                                           : (uint64_t) affine_cache::max_payload_bytes();
             const int64_t slots_est = (int64_t) (((cn + 255) / 256 * 256 + avg - 1) / avg);
             const bool lends = slots > 0 && slots_est > 0 && slots_est + 128 <= slots && slots_est * 100 <= kPct * slots;
             if (lends) continue;
@@ -6826,7 +6909,7 @@ int main(int argc, char** argv) {
         drive.d.cache = &xcache;
         drive.d.cache_stream = main_cs;
         drive.d.cache_base = (const uint8_t*) xcache.device_slot(0);
-        drive.d.cache_blob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+        drive.d.cache_blob = (int64_t) affine_cache::max_payload_bytes();
         drive.d.cache_slot_off = xcache.slot_offsets();
         drive.d.hit_scratch = hit_scratch;
         drive.d.parts_out = d_parts;
@@ -8721,6 +8804,10 @@ int main(int argc, char** argv) {
                 host_res[(size_t) (l * g.n_expert + e)] = slot;
                 if (slot != strata::core::kNotResident) ++resident;
             }
+        if (affine_on && (host_res.size()!=10240 || resident!=10240 ||
+            std::any_of(host_res.begin(),host_res.end(),[](int32_t s){return s<0 || s>=2560;}))) {
+            std::fprintf(stderr,"strata generate: affine GU resident map changed before publication\n");return 1;
+        }
         if (cudaMalloc((void**) &d_res, host_res.size() * sizeof(int32_t)) != cudaSuccess ||
             cudaMalloc((void**) &d_hit_count, sizeof(int32_t)) != cudaSuccess ||
             res_put(d_res) != cudaSuccess) {
@@ -8775,6 +8862,9 @@ int main(int argc, char** argv) {
         drive.d.host_res = host_res.data();
         std::fprintf(stderr, "strata generate: token graph hit path: %lld resident experts, decided on the device\n",
                      (long long) resident);
+    }
+    if (affine_on && (!thits.on() || !d_res || host_res.size()!=10240)) {
+        std::fprintf(stderr,"strata generate: affine GU requires published native resident hits\n");return 1;
     }
     if (!o.no_capture && !o.no_token_graph && layer_dump == nullptr && half_dump == nullptr &&
         (hit_fn == nullptr || thits.on()) && !native_pack && !multi_gpu) {   // a split's token graph cannot span stages
@@ -8843,7 +8933,7 @@ int main(int argc, char** argv) {
     // bytes -> slots for CUDA0's cache: exact when it knows its per-slot offsets (a native pack's blobs differ
     // per layer), otherwise max_blob each.
     auto slots_from_bytes = [&](uint64_t need) -> int64_t {
-        const int64_t blob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+        const int64_t blob = (int64_t) affine_cache::max_payload_bytes();
         int64_t k = (int64_t) ((need + (uint64_t) blob - 1) / (uint64_t) blob);
         if (xcache.slot_offsets() != nullptr) {   // sized slots: take slots from the end until they hold `need`
             k = 0;
@@ -8859,7 +8949,7 @@ int main(int argc, char** argv) {
         if (k <= 0) return 0;
         if (xcache.slot_offsets() != nullptr)
             return (uint64_t) (xcache.bytes() - (int64_t) xcache.slot_offsets()[xcache.slots() - k]);
-        return (uint64_t) k * (uint64_t) strata::kernels::cpu::expert_layout().max_blob;
+        return (uint64_t) k * (uint64_t) affine_cache::max_payload_bytes();
     };
     auto lend_slots = [&](int64_t c) -> int64_t {
         return slots_from_bytes(strata::prefill::Prefill::bytes_needed(g, ss, c, srcp != nullptr));
@@ -8966,7 +9056,7 @@ int main(int argc, char** argv) {
             // 2.54 MiB max_blob.  Counting the room in slots priced the ring at 0.85x what it costs, `fits` then
             // rejected the whole chunk instead of shrinking the ring, and the scan stopped a step short: measured
             // against chunk 6144/ring 199, 8192 was refused where the same bytes afford a ~87-slot ring.
-            const int64_t blob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+            const int64_t blob = (int64_t) affine_cache::max_payload_bytes();
             const uint64_t avail = bytes_from_slots(budget);
             auto room_of = [&](int64_t t) -> int64_t {
                 const uint64_t nonring = strata::prefill::Prefill::bytes_needed_no_ring(g, ss, t, srcp != nullptr);
@@ -9120,7 +9210,7 @@ int main(int argc, char** argv) {
                 // its tail slots, as the scan's `cache_slots_for` counts them
                 int64_t k = strata::program::split_lend_slots(
                     xc.slots(), xc.bytes(), xc.slot_offsets(),
-                    (uint64_t) strata::kernels::cpu::expert_layout().max_blob, need);
+                    (uint64_t) affine_cache::max_payload_bytes(), need);
                 k = std::min(k, xc.slots() - 128);                       // the scan's 128-slot floor
                 if (o.prefill_auto) k = std::min(k, kAutoLendPct * xc.slots() / 100);   // the auto cap
                 if (k <= 0) continue;
@@ -9452,7 +9542,7 @@ int main(int argc, char** argv) {
         // per layer), otherwise max_blob each.
         auto cache_slots_for = [&](const strata::core::ExpertCache& xc, uint64_t need) -> int64_t {
             return strata::program::split_lend_slots(xc.slots(), xc.bytes(), xc.slot_offsets(),
-                                                     (uint64_t) strata::kernels::cpu::expert_layout().max_blob, need);
+                                                     (uint64_t) affine_cache::max_payload_bytes(), need);
         };
         auto part_slots = [&](const PfPart& p, int64_t c) -> int64_t {
             return cache_slots_for(*p.cache, strata::prefill::Prefill::bytes_needed(g, *p.ses, c, srcp != nullptr));
@@ -9461,7 +9551,7 @@ int main(int argc, char** argv) {
             strata::core::ExpertCache& xc = *p.cache;
             return xc.slot_offsets() ? (uint64_t) (xc.bytes() - (int64_t) xc.slot_offsets()[first])
                                      : (uint64_t) (xc.slots() - first) *
-                                           (uint64_t) strata::kernels::cpu::expert_layout().max_blob;
+                                           (uint64_t) affine_cache::max_payload_bytes();
         };
         // #340: a layer split whose caches already hold most experts streams few of them through the prompt path, so
         // the 384-slot ring (sized for a card that streams nearly every expert of a chunk) only makes every stage's
@@ -9507,7 +9597,7 @@ int main(int argc, char** argv) {
             // its own layer's blob, which on this rig averages 0.85 of it.  In slots the ring looked 18% cheaper
             // than it is, and a chunk whose ring only fitted after that discount was refused outright - the scan
             // stopped one step short while the chunk it did take had room to spare for the cap-sized ring.
-            const int64_t kBlob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+            const int64_t kBlob = (int64_t) affine_cache::max_payload_bytes();
             auto ring_room = [&](int64_t c, const PfPart* only, int64_t cap) -> int64_t {
                 int64_t room = cap;
                 for (const PfPart& p : pf_parts) {
@@ -10498,6 +10588,10 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}, {"vision", o.vision}};
+                if (affine_on) {
+                    c.switches.emplace_back(affine_gu::kMathIdentity,1);
+                    c.switches.emplace_back("qwen4_affine_gu_dot",(int64_t)affine_config.dot);
+                }
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;
@@ -14740,6 +14834,7 @@ int main(int argc, char** argv) {
                 return true;
             };
             auto refill_issue = [&](PfPart& p, std::string& e) -> bool {
+                if (affine_on && !p.lent.empty()) {e="affine GU cache borrowing is forbidden";return false;}
                 tr("refill start", (long long) p.lent.size());
                 if (fixed26 && !fixed26_validate(e)) return false;
                 const strata::core::OnDevice on(p.dev);
@@ -17583,7 +17678,7 @@ int main(int argc, char** argv) {
             } else if (chunk != o.prefill_chunk) {
                 k = 0;                                 // a fixed chunk that does not fit: its own buffers, as before
             }
-            const int64_t blob = (int64_t) strata::kernels::cpu::expert_layout().max_blob;
+            const int64_t blob = (int64_t) affine_cache::max_payload_bytes();
             if (k > 0) {   // the lent slots are refilled after the prompt
                 const int32_t first = (int32_t) (xcache.slots() - k);
 
