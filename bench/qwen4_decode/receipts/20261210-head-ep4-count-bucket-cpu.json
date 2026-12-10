@@ -1,0 +1,20 @@
+{
+  "actual_fixture_raw_log_sha256": "8f7798afe71e2191e3cd74a0676db7fff22b4d78a4ce8ca236940a2279a26438",
+  "actual_rank_plans": 8,
+  "bounded_knapsack_cases": 168,
+  "checks": 21580609,
+  "executable_sha256": "4433ce0a1bf5bdd5601d6bca3a1ac3b2f010b722324d31f0a2d6d1417e78ce58",
+  "gpu_execution": false,
+  "hardware_execution_pending": true,
+  "log_sha256": "29a461f3c3400deac8e090f5881f9b18f2ed291ea829728a93fa50f35a5d0502",
+  "performance_claim": false,
+  "plan_cases": 7628,
+  "quality_claim": false,
+  "source_files_sha256": {
+    "bench/qwen4_decode/fixtures/ep4_bucket_layer0_r14_counts.txt": "59c6667668f89a8810f757c648ab3a7518eaca334e729544c9f2d9fbaad8356e",
+    "bench/qwen4_decode/test_ep4_count_buckets.cpp": "7651070e7395106aaa5594670798a814ede335e1b17f96eafe863d827c17ed9d",
+    "include/strata/prefill/moe_mmq_ep4.hpp": "716d6ceb3d598766ff8ecf5128605727334e9253f8f4933349c5a79c0b92dfdf"
+  },
+  "status": "PASS_EP4_COUNT_BUCKET_CPU",
+  "width_cases": 65024
+}

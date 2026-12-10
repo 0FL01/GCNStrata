@@ -7,6 +7,7 @@
 #include "strata/kernels/qwen4_ep4_body.hpp"
 #include "strata/kernels/qwen4_ep4_gdn.hpp"
 #include "strata/kernels/qwen4_ep4_experts.hpp"
+#include "strata/kernels/qwen4_ep4_reduce.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/kernels/fused_gr.hpp"
 #include "strata/prefill/gemm.hpp"
@@ -101,10 +102,10 @@ struct Rank {
     K::Qwen4EP4BodyWeights bw;K::Qwen4EP4GdnWeights gw;K::Qwen4EP4ExpertBank ew;
     K::Qwen4EP4BodyScratch bs;K::Qwen4EP4GdnScratch gs;K::Qwen4EP4ExpertScratch es;K::Qwen4EP4GdnState st;
     std::unique_ptr<P::Gemm> gemm;std::unique_ptr<P::mmq::Context> mmq;std::unique_ptr<Graph> graph;
-    size_t weight_bytes=0;int input_tokens=0;std::vector<uint8_t> saved_state;
+    size_t weight_bytes=0;int input_tokens=0;bool count_buckets=false;std::vector<uint8_t> saved_state;
     void* upload(const std::vector<uint8_t>& data){auto b=std::make_unique<Buffer>();b->init(dev,data.size());b->put(data);b->equal(data.data(),data.size(),"entire immutable owned weight");weight_bytes+=data.size();void* p=b->data;weights.push_back(std::move(b));return p;}
     std::vector<uint8_t> rows(const std::vector<uint8_t>& x,size_t bytes,C::Qwen4HeadEp4Rows role){std::vector<uint8_t> out;std::string e;need(C::qwen4_head_ep4_pack_rows(x.data(),x.size(),bytes,role,dev,out,e),e);return out;}
-    Rank(int d,const HostWeights& w,const char* owner_kind="owner"):dev(d){
+    Rank(int d,const HostWeights& w,const char* owner_kind="owner",bool buckets=false):dev(d),count_buckets(buckets){
         On on(dev);ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"owned stream");for(auto* e:{&started,&verified,&committed})ck(cudaEventCreate(e),"owned timing event");
         for(int h=0;h<2;++h){bw.hc[h].down=static_cast<uint16_t*>(upload(w.hc[h][0]));bw.hc[h].up=static_cast<uint16_t*>(upload(w.hc[h][1]));bw.hc[h].inject=static_cast<uint16_t*>(upload(w.hc[h][2]));bw.hc[h].norm=static_cast<float*>(upload(w.hc[h][3]));}
         bw.router=static_cast<uint16_t*>(upload(w.router));bw.shared_gate_scalar=static_cast<uint16_t*>(upload(w.scalar));
@@ -132,10 +133,53 @@ struct Rank {
     void reset(bool accepted=true){On on(dev);need(input_tokens>0,"input before replay reset");ck(cudaMemcpyAsync(R.data,seed.data,size_t(input_tokens)*D*4,cudaMemcpyDeviceToDevice,stream),"restore actual R outside measure");if(accepted)ck(cudaMemcpyAsync(state.data,checkpoint.data,state.bytes,cudaMemcpyDeviceToDevice,stream),"restore accepted checkpoint outside measure");}
     void snapshot(){join();On on(dev);ck(cudaMemcpy(checkpoint.data,state.data,state.bytes,cudaMemcpyDeviceToDevice),"accepted prefix checkpoint");saved_state=state.get();}
     void front(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,0,R.as<float>(),nullptr,t,gemm.get(),stream,e),e);need(K::qwen4_ep4_gdn_produce(gw,st,gs,bs.mixed,mixer_partial.as<float>(),t,mmq.get(),stream,e),e);}
-    void ffn(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,1,R.as<float>(),mixer_sum.as<float>(),t,gemm.get(),stream,e),e);need(K::qwen4_ep4_router(bw,bs,t,stream,e),e);need(K::qwen4_ep4_shared(bw,bs,t,mmq.get(),stream,e),e);need(K::qwen4_ep4_experts(ew,es,bs.mixed,bs.ids,bs.probabilities,expert_partial.as<float>(),t,mmq.get(),stream,e),e);}
+    void ffn(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,1,R.as<float>(),mixer_sum.as<float>(),t,gemm.get(),stream,e),e);need(K::qwen4_ep4_router(bw,bs,t,stream,e),e);need(K::qwen4_ep4_shared(bw,bs,t,mmq.get(),stream,e),e);need(K::qwen4_ep4_experts(ew,es,bs.mixed,bs.ids,bs.probabilities,expert_partial.as<float>(),t,mmq.get(),stream,e,count_buckets),e);}
     void tail(int t){On on(dev);std::string e;need(K::qwen4_ep4_finish_body(bs,routed_sum.as<float>(),R.as<float>(),t,stream,e),e);}
     void commit(int t,int n){On on(dev);need(n>=0&&n<=t,"host accepted prefix");keep.put(&n,4);std::string e;need(K::qwen4_ep4_gdn_commit(st,gs,t,keep.as<int32_t>(),stream,e),e);}
+    void bucket_plan_check(int t){
+        if(!count_buckets||t<=8)return;On on(dev);std::string e;P::mmq::EP4CountSelector selector;
+        need(P::mmq::ep4_count_selector(ew.layout.gu_type,ew.layout.d_type,t,selector,e),e);
+        const auto plan=values<K::Qwen4EP4ExpertPlan>(es.plan,1,dev);int32_t counts[64];
+        for(int i=0;i<64;++i)counts[i]=plan[0].start[i+1]-plan[0].start[i];
+        P::mmq::EP4CountBuckets expected;need(P::mmq::ep4_count_reference(selector,counts,t,expected),"CPU count-bucket addressing oracle");
+        const auto actual=values<P::mmq::EP4CountBuckets>(es.buckets,1,dev);
+        need(std::memcmp(&expected,&actual[0],sizeof(expected))==0,"entire GPU bucket plan differs from CPU addressing oracle");
+    }
+    void bucket_operator_oracle(int t,const char* label){
+        need(count_buckets&&t>8,"per-expert oracle scope");join();bucket_plan_check(t);On on(dev);
+        const auto plan=values<K::Qwen4EP4ExpertPlan>(es.plan,1,dev);const auto ids=values<int32_t>(bs.ids,size_t(t)*8,dev);
+        Buffer gu,hidden,hq,parts,partial;gu.init(dev,size_t(t)*8*1024*4);hidden.init(dev,size_t(t)*8*512*4);
+        hq.init(dev,P::mmq::q8_bytes(int64_t(t)*8,512));parts.init(dev,size_t(t)*8*N*4);partial.init(dev,size_t(t)*N*4);
+        ck(cudaDeviceSynchronize(),"independent oracle default-to-owned-stream handoff");
+        ck(cudaMemsetAsync(gu.data,0,gu.bytes,stream),"oracle inactive GU zero");
+        ck(cudaMemsetAsync(parts.data,0xff,parts.bytes,stream),"oracle unowned Down NaN poison");
+        // Preserve any non-numerical image padding, then independently prepare
+        // every hidden activation from the serial per-expert GU products.
+        ck(cudaMemcpyAsync(hq.data,es.hq,hq.bytes,cudaMemcpyDeviceToDevice,stream),"oracle image padding provenance");
+        auto product=[&](bool down){for(int expert=0;expert<64;++expert){
+            const int rows=plan[0].start[expert+1]-plan[0].start[expert];if(!rows)continue;
+            P::mmq::WeightTab tab;tab.p[0]=ew.data+size_t(expert)*ew.layout.bytes+(down?ew.layout.down_off:0);
+            P::mmq::Product p;p.type=down?ew.layout.d_type:ew.layout.gu_type;p.w_rows=down?N:1024;p.w_cols=down?512:N;
+            p.n=1;p.tab=&tab;p.qwen4_resident=true;p.xq=down?hq.data:es.xq;p.bounds=es.plan->start+expert;
+            p.ids=down?es.plan->dst:es.identity;p.total_rows=t*8;p.max_rows=rows;p.dst=down?parts.as<float>():gu.as<float>();p.ld_dst=p.w_rows;
+            mmq->run(p,stream);
+        }};
+        product(false);P::mmq::swiglu(gu.as<float>(),hidden.as<float>(),t*8,512,false,stream);
+        P::mmq::quantize(hidden.as<float>(),nullptr,hq.data,ew.layout.d_type,512,512,t*8,stream);product(true);
+        need(K::qwen4_ep4_accumulate_top8(parts.as<float>(),bs.probabilities,bs.ids,partial.as<float>(),t,dev,{},stream),"independent local reduction");join();
+        need(gu.get()==values<uint8_t>(es.gu,gu.bytes,dev),"all GU rows vs serial per-expert MMQ");
+        need(hidden.get()==values<uint8_t>(es.hidden,hidden.bytes,dev),"all SwiGLU rows vs serial per-expert MMQ");
+        need(hq.get()==values<uint8_t>(es.hq,hq.bytes,dev),"hidden quantized image vs serial per-expert MMQ");
+        const auto expected=parts.get(),actual=values<uint8_t>(es.parts,parts.bytes,dev);size_t owned=0;
+        for(size_t slot=0;slot<ids.size();++slot){const auto* a=actual.data()+slot*N*4;const auto* b=expected.data()+slot*N*4;
+            if(ids[slot]%4==dev){need(std::memcmp(a,b,N*4)==0,"owned Down row vs serial per-expert MMQ");finite(b,N);++owned;}
+            else for(size_t i=0;i<N*4;++i)need(b[i]==0xff,"unowned reference Down row overwritten");}
+        exact(partial.get(),prefix(expert_partial,size_t(t)*N*4),"full local sum with unowned NaN parts");
+        for(auto* b:{&gu,&hidden,&hq,&parts,&partial})b->check();
+        std::printf("{\"kind\":\"count_bucket_operator_oracle\",\"case\":%s,\"T\":%d,\"rank\":%d,\"owned_rows\":%zu,\"gu_bytes\":%zu,\"hidden_bytes\":%zu,\"owned_down_bytes\":%zu,\"partial_bytes\":%zu,\"serial_per_expert_same_width\":true,\"unowned_nan_unread\":true,\"full_plan_cpu_exact\":true,\"outside_timing\":true}\n",json_string(label).c_str(),t,dev,owned,gu.bytes,hidden.bytes,owned*N*4,partial.bytes);
+    }
     void check(int t,bool readonly){join();const auto error=values<uint32_t>(gs.status,1,dev);need(!error[0],"GDN device status");const auto plan=values<K::Qwen4EP4ExpertPlan>(es.plan,1,dev);need(!plan[0].counts[2],"routed plan status");
+        bucket_plan_check(t);
         auto out=R.get();finite(out.data(),size_t(t)*D);for(size_t i=size_t(t)*D*4;i<out.size();++i)need(out[i]==0xa7,"inactive output row overwritten");
         if(readonly)exact(state.get(),saved_state,"verifier canonical state read-only");
         for(auto* b:{&R,&seed,&state,&checkpoint,&gscratch,&bscratch,&escratch,&mixer_partial,&mixer_sum,&expert_partial,&routed_sum,&keep,&delay,&fault})b->check();for(const auto& b:weights)b->check();
@@ -147,7 +191,7 @@ struct Layer {
     std::array<std::unique_ptr<Rank>,4> rank;
     std::unique_ptr<C::Qwen4EP4Exchange> exchange;
     int captured=0,passes=0;bool fault_hook=false,bulk_dma=false;
-    Layer(const HostWeights& w,bool dma=false,const char* owner_kind="owner"):bulk_dma(dma){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w,owner_kind);}
+    Layer(const HostWeights& w,bool dma=false,const char* owner_kind="owner",bool buckets=false):bulk_dma(dma){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w,owner_kind,buckets);}
     ~Layer(){
         if(exchange)exchange->cancel();bool drained=true;
         // A launch failure on a later rank may leave earlier graphs waiting.
@@ -233,6 +277,26 @@ struct Layer {
     }
 };
 void equivalent(const Snapshot& x,const Snapshot& y,bool state){exact(x.R,y.R,"full producer/transport/consumer body");need(x.ids==y.ids,"route identity across eager/captured");need(x.probabilities.size()==y.probabilities.size()&&std::memcmp(x.probabilities.data(),y.probabilities.data(),x.probabilities.size()*4)==0,"route probabilities across eager/captured");if(state)for(int d=0;d<4;++d)exact(x.state[d],y.state[d],"accepted-state prefix");}
+void bucket_route_edges(Layer& layer,int t){
+    need(t==512&&!layer.bulk_dma,"bounded count-bucket edge inventory");
+    for(int test=0;test<3;++test){
+        std::vector<int32_t> ids(size_t(t)*8);std::vector<float> probabilities(ids.size(),0.125f);
+        for(int row=0;row<t;++row)for(int k=0;k<8;++k)ids[size_t(row)*8+k]=test==1?(row*13+k*29)%256:k*4;
+        if(test==2)for(int row=0;row<t;++row)ids[size_t(row)*8+1]=ids[size_t(row)*8];
+        layer.join();for(auto& r:layer.rank){On on(r->dev);std::string e;
+            ck(cudaMemcpyAsync(r->bs.ids,ids.data(),ids.size()*4,cudaMemcpyHostToDevice,r->stream),"edge route upload");
+            ck(cudaMemcpyAsync(r->bs.probabilities,probabilities.data(),probabilities.size()*4,cudaMemcpyHostToDevice,r->stream),"edge probability upload");
+            need(K::qwen4_ep4_experts(r->ew,r->es,r->bs.mixed,r->bs.ids,r->bs.probabilities,r->expert_partial.as<float>(),t,r->mmq.get(),r->stream,e,true),e);
+        }layer.join();
+        if(test<2){for(auto& r:layer.rank)r->bucket_operator_oracle(t,test==0?"eight_hot_owner0_empty_others":"noncontiguous_balanced");}
+        else{
+            for(auto& r:layer.rank)need(values<uint32_t>(r->es.plan->counts+2,1,r->dev)[0]!=0,"duplicate top8 route must reject every owner");
+            bool rejected=false;try{layer.admit_commit();}catch(const std::exception& e){rejected=std::string(e.what())=="owned producer status rejected before all-rank commit";if(!rejected)throw;}
+            need(rejected,"invalid count plan cannot commit");for(auto& r:layer.rank)exact(r->state.get(),r->saved_state,"invalid count plan canonical state unchanged");
+            std::puts("{\"kind\":\"count_bucket_invalid_route\",\"T\":512,\"all_owners_reject\":true,\"no_partial_commit\":true,\"duplicate_top8\":true}");
+        }
+    }
+}
 double median(std::vector<double> x){need(!x.empty(),"timing samples");std::sort(x.begin(),x.end());return x[x.size()/2];}
 }
 
@@ -245,14 +309,16 @@ int main(int argc,char** argv){
         std::ifstream input(argv[3]);need(bool(input),"actual frozen IDs");std::vector<int32_t> ids;int64_t id;while(input>>id){need(id>=0&&id<=INT32_MAX,"input token integer");ids.push_back(int32_t(id));}need(input.eof()&&!ids.empty(),"frozen IDs syntax");
         int devices=0;ck(cudaGetDeviceCount(&devices),"visible devices");need(devices==4,"exact four GPU lease");for(int d=0;d<4;++d){cudaDeviceProp p{};ck(cudaGetDeviceProperties(&p,d),"GPU properties");need(std::string(p.gcnArchName).find("gfx906")==0,"gfx906 only");}
         need(K::native_mmvq_multi_exact(),"explicit native exact-column MMVQ setting");need(P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"resident dynamic whole-expert MMQ mode");
-        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights,true);
-        std::printf("{\"kind\":\"identity\",\"math\":%s,\"layer\":0,\"input_ids\":%zu,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"original_expert_payload_bytes\":%zu,\"original_PP4_expert_duplicate_bytes\":0,\"scope\":\"complete owned layer; no full-model speed or task quality claim\"}\n",json_string(C::kQwen4HeadEp4Math).c_str(),ids.size(),(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len,weights.experts.blobs.size());
+        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights,false,"owner",true);
+        std::printf("{\"kind\":\"identity\",\"math\":%s,\"layer\":0,\"input_ids\":%zu,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"original_expert_payload_bytes\":%zu,\"original_PP4_expert_duplicate_bytes\":0,\"scope\":\"complete owned layer; no full-model speed or task quality claim\"}\n",json_string(P::mmq::kEP4CountBucketMath).c_str(),ids.size(),(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len,weights.experts.blobs.size());
         std::set<int> rejected_producer_widths;
-        std::puts("{\"kind\":\"bulk_dma_transport_identity\",\"bulk_threshold\":8,\"narrow_publish_unchanged\":true,\"same_rank_reduction\":true,\"actual_graph_memcpy_inventory_required\":true}");
+        std::puts("{\"kind\":\"count_bucket_identity\",\"bulk_threshold\":8,\"narrow_unchanged\":true,\"same_rank_reduction\":true,\"bulk_dma\":false,\"route_grouping_on_gpu\":true,\"host_readback_in_dispatch\":false,\"added_plan_bytes_per_rank\":7680}");
         for(int t:widths){
             const int pos=t<=8?prefix_len:0;need(size_t(pos)+size_t(t)*2<=ids.size(),"two actual distinct row payloads");
             layer.bootstrap(model,ids,pos);const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);layer.set_input(a,t);layer.reset();layer.eager(t);const auto oracle_a=layer.snapshot(t,true);
+            if(t>8)for(auto& r:layer.rank)r->bucket_operator_oracle(t,"actual_A");
             layer.set_input(b,t);layer.reset();layer.eager(t);const auto oracle_b=layer.snapshot(t,true);need(oracle_a.R!=oracle_b.R,"discriminating payload A/B");
+            if(t>8){for(auto& r:layer.rank)r->bucket_operator_oracle(t,"actual_B");bucket_route_edges(layer,t);}
             Sequential narrow;if(t<=8){narrow=layer.sequential(a,t);equivalent(narrow.output,oracle_a,false);const auto second=layer.sequential(b,t);equivalent(second.output,oracle_b,false);}
             layer.set_input(a,t);layer.capture(t);
             for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,replay);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
@@ -284,7 +350,7 @@ int main(int argc,char** argv){
             std::vector<double> body,total,wall;for(int i=0;i<iterations;++i){auto x=layer.run(t,t);body.push_back(x[0]);total.push_back(x[1]);wall.push_back(x[2]);}
             layer.snapshot(t,false);std::array<int,4> routed{};for(int id:oracle_a.ids)++routed[id%4];
             std::printf("{\"kind\":\"complete_layer\",\"T\":%d,\"prefix\":%d,\"iterations\":%d,\"body_gpu_critical_median_us\":%.6f,\"body_join_commit_gpu_span_median_us\":%.6f,\"host_begin_finish_commit_median_us\":%.6f,\"owned_entries\":[%d,%d,%d,%d],\"logical_exchanges\":2,\"wire_payload_bytes\":%llu,\"transport_bytes_per_rank\":%zu,\"output_fnv\":\"%016llx\",\"graph_ABA_skew\":true,\"four_phase_slot_reuse\":true,\"cancel_readonly_and_poison\":true,\"own_sequential_T1\":%s,\"all_replicas_exact\":true,\"canonical_readonly_verifier\":true,\"reject_prefixes\":%zu,\"quality_qualified\":false,\"performance_vs_selected_qualified\":false}\n",t,pos,iterations,median(body),median(total),median(wall),routed[0],routed[1],routed[2],routed[3],(unsigned long long)size_t(2)*4*3*t*N*4,layer.exchange->resident_bytes_per_rank(),(unsigned long long)fnv(oracle_a.R.data(),oracle_a.R.size()),t<=8?"true":"false",keeps.size());
-            std::printf("{\"kind\":\"bulk_dma_transport_gate\",\"T\":%d,\"memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"two_pass_memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"child_nodes\":0,\"two_slot_causal_ABA\":true,\"cancel_readonly\":true,\"producer_failure_no_commit\":%s}\n",t,layer.rank[0]->graph->memcpy_nodes,layer.rank[1]->graph->memcpy_nodes,layer.rank[2]->graph->memcpy_nodes,layer.rank[3]->graph->memcpy_nodes,reuse_copies[0],reuse_copies[1],reuse_copies[2],reuse_copies[3],rejected_producer_widths.count(t)?"true":"false");
+            std::printf("{\"kind\":\"count_bucket_transport_gate\",\"T\":%d,\"memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"two_pass_memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"child_nodes\":0,\"bulk_dma\":false,\"two_slot_causal_ABA\":true,\"cancel_readonly\":true,\"producer_failure_no_commit\":%s}\n",t,layer.rank[0]->graph->memcpy_nodes,layer.rank[1]->graph->memcpy_nodes,layer.rank[2]->graph->memcpy_nodes,layer.rank[3]->graph->memcpy_nodes,reuse_copies[0],reuse_copies[1],reuse_copies[2],reuse_copies[3],rejected_producer_widths.count(t)?"true":"false");
         }
         need(rejected_producer_widths==std::set<int>({1,512}),"T1 and bulk failed-producer no-commit proofs required");std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"failed_local_producer_commits_no_rank\":true,\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_layer_probe: %s\n",e.what());return 1;}

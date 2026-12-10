@@ -19,7 +19,7 @@ size_t carve(void* base,int t,Qwen4EP4ExpertScratch& s) {
     const size_t workspace=std::max(gu+hidden+hq,native_expert_scratch_bytes(int64_t(rows),FF));
     auto* work=c.take<uint8_t>(workspace);s.native=work;s.gu=reinterpret_cast<float*>(work);
     s.hidden=work?reinterpret_cast<float*>(work+gu):nullptr;s.hq=work?work+gu+hidden:nullptr;
-    s.identity=c.take<int32_t>(rows);s.capacity=t;return c.used;
+    s.identity=c.take<int32_t>(rows);s.buckets=c.take<prefill::mmq::EP4CountBuckets>(1);s.capacity=t;return c.used;
 }
 bool reject(const char* why,std::string& error){error=std::string("EP4 experts: ")+why;return false;}
 bool checked(cudaError_t value,std::string& error){if(value==cudaSuccess)return true;error=std::string("EP4 experts: ")+cudaGetErrorString(value);return false;}
@@ -60,11 +60,11 @@ bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int t,Qwen4EP4ExpertScratch&
 }
 bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratch& s,const float* input,
                       const int32_t* ids,const float* probabilities,float* partial,int t,
-                      prefill::mmq::Context* bulk,void* stream,std::string& error) {
+                      prefill::mmq::Context* bulk,void* stream,std::string& error,bool count_buckets) {
     const auto& l=bank.layout;
     if(!stream||!input||!ids||!probabilities||!partial||t<1||t>512||t>s.capacity||bank.rank<0||bank.rank>3||!bank.data||
        !l.bytes||l.n_embd!=N||l.n_ff!=FF||l.tail_off||bank.bytes!=Local*l.bytes||!native_expert_supported(l.gu_type,l.d_type,N,FF)||
-       !s.plan||!s.parts||!s.xq||!s.hq||!s.native||!s.gu||!s.hidden||!s.identity)return reject("shape/ownership admission",error);
+       !s.plan||!s.parts||!s.xq||!s.hq||!s.native||!s.gu||!s.hidden||!s.identity||!s.buckets)return reject("shape/ownership admission",error);
     const auto expected=native_expert_layout(l.gu_type,l.d_type,N,FF);
     if(l.bytes!=expected.bytes||l.gu_row!=expected.gu_row||l.d_row!=expected.d_row||
        l.up_off!=expected.up_off||l.down_off!=expected.down_off)return reject("native blob layout differs",error);
@@ -77,6 +77,13 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
             quantize_q8_1_rows(input,t,N,s.xq,stream);
             native_expert_grouped(l,s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,s.plan->token,
                                   Local,t*Top,s.xq,s.native,s.parts,stream,std::min(Local,t*Top));
+        } else if(count_buckets) {
+            prefill::mmq::EP4CountRequest r;
+            r.tokens=t;r.gu_type=l.gu_type;r.down_type=l.d_type;r.bank=bank.data;r.bank_bytes=bank.bytes;
+            r.blob_bytes=l.bytes;r.up_offset=l.up_off;r.down_offset=l.down_off;
+            r.bounds=s.plan->start;r.token=s.plan->token;r.destination=s.plan->dst;r.route_counts=s.plan->counts;
+            r.identity=s.identity;r.input=input;r.xq=s.xq;r.hq=s.hq;r.gu=s.gu;r.hidden=s.hidden;r.parts=s.parts;r.buckets=s.buckets;
+            if(!prefill::mmq::ep4_count_chain(r,stream,error))return false;
         } else {
             // Bounds expose only live rows. Initialize inactive GU rows because
             // the next batched SwiGLU/quantizer visits the fixed-capacity image.

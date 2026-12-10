@@ -2218,10 +2218,12 @@ if(STRATA_QWEN4_HEAD_EP4_COMPONENTS)
     message(FATAL_ERROR "Head EP4 components require gfx906 Qwen4 geometry and MMQ")
   endif()
   set(_head_ep4_sources src/core/qwen4_ep4_exchange.cu src/prefill/qwen4_ep4_body.cu src/prefill/qwen4_ep4_gdn.cu
-      src/prefill/qwen4_ep4_experts.cu src/kernels/cuda/qwen4_ep4_reduce.cu)
+      src/prefill/qwen4_ep4_experts.cu src/prefill/moe_mmq_ep4.cu src/kernels/cuda/qwen4_ep4_reduce.cu)
   set_source_files_properties(${_head_ep4_sources} PROPERTIES LANGUAGE HIP)
+  set_property(SOURCE src/prefill/moe_mmq_ep4.cu APPEND PROPERTY COMPILE_DEFINITIONS GGML_USE_HIP=1)
   add_library(strata_head_ep4 STATIC ${_head_ep4_sources})
-  target_include_directories(strata_head_ep4 PRIVATE include ${_strata_gpu_include_directories})
+  target_include_directories(strata_head_ep4 PRIVATE include ${_strata_gpu_include_directories}
+      ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq})
   target_link_libraries(strata_head_ep4 PUBLIC strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
   set_source_files_properties(bench/qwen4_decode/head_ep4_layer_probe.cu PROPERTIES LANGUAGE HIP)
   add_executable(qwen4_head_ep4_layer_probe bench/qwen4_decode/head_ep4_layer_probe.cu)
@@ -2235,6 +2237,10 @@ endif()
 
 # Additive token-tree arithmetic oracle. No product target dispatches it.
 if(STRATA_BUILD_TESTS)
+  add_executable(qwen4_ep4_count_buckets_test bench/qwen4_decode/test_ep4_count_buckets.cpp)
+  target_include_directories(qwen4_ep4_count_buckets_test PRIVATE include)
+  add_test(NAME qwen4_ep4_count_buckets_test COMMAND qwen4_ep4_count_buckets_test
+      ${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_decode/fixtures/ep4_bucket_layer0_r14_counts.txt)
   add_executable(qwen4_head_ep4_layout_test bench/qwen4_decode/test_head_ep4_layout.cpp
                   src/core/qwen4_head_ep4_layout.cpp)
   target_include_directories(qwen4_head_ep4_layout_test PRIVATE include)
