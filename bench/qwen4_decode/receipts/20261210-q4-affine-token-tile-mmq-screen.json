@@ -46,8 +46,8 @@
       "advance_synthetic_component": false,
       "bulk_pass": false,
       "bulk_ratios": {
-        "768": 4.711070009658648,
-        "4096": 4.936992239892982
+        "4096": 4.936992239892982,
+        "768": 4.711070009658648
       },
       "narrow_pass": false,
       "narrow_ratios": {
@@ -60,8 +60,8 @@
       "advance_synthetic_component": false,
       "bulk_pass": false,
       "bulk_ratios": {
-        "768": 4.874843136352016,
-        "4096": 5.113113115887573
+        "4096": 5.113113115887573,
+        "768": 4.874843136352016
       },
       "narrow_pass": false,
       "narrow_ratios": {
@@ -73,6 +73,58 @@
   },
   "host_probe_review_sha256": "5279c19bfb8fc41f86ef9eda1699a5581257f91b511aef2dd04f95d4763896be",
   "independent_original_code_GU_words": 41058304,
+  "independent_root_retained_data_review": {
+    "GPU_execution_repeated": false,
+    "advance": {
+      "tile4_dot4": {
+        "advance_synthetic_component": false,
+        "bulk_pass": false,
+        "bulk_ratios": {
+          "4096": 4.936992239892982,
+          "768": 4.711070009658648
+        },
+        "narrow_pass": false,
+        "narrow_ratios": {
+          "2": 1.087110697815426,
+          "3": 1.0431791485814625,
+          "4": 1.0333562648769143
+        }
+      },
+      "tile4_dot8": {
+        "advance_synthetic_component": false,
+        "bulk_pass": false,
+        "bulk_ratios": {
+          "4096": 5.113113115887573,
+          "768": 4.874843136352016
+        },
+        "narrow_pass": false,
+        "narrow_ratios": {
+          "2": 1.1598729392069294,
+          "3": 1.087788907581344,
+          "4": 1.0720530810416253
+        }
+      }
+    },
+    "capacity_tail_cases": 56,
+    "checked_bytes": 5478600704,
+    "event_batch_means_retained": 198,
+    "files_rehashed": 14,
+    "independent_GU_words": 41058304,
+    "limits": [
+      "Timing records retain event-batch means, not each graph invocation event.",
+      "Bulk repeats actual T2 rows; separate010 actual T512 capture was not part of030 timing.",
+      "Full independent CPU GU vectors are not in this bundle; review verifies reported counts and exact aggregate accounting.",
+      "No model quality, 350K, clean inference throughput or runtime promotion claim."
+    ],
+    "native_json_rows": 121,
+    "raw_bundle_sha256": "38b6e0731fbde7fcd87ff77e6c74a513162e5c4f2670657285800ca1c4ec734f",
+    "receipt_sha256": "16e65e0e77f987cc8981dec78185900c48d4c8269858975800309cf18e9a9dc8",
+    "review_correction": "Initial expected timing count98 omitted the T64 selected MMQ control; actual unique coverage99. No input, timing or verdict changed.",
+    "review_sha256": "12ba579676ac8ed068e12fc72ca0e1e06a64fafd2231c334433d903085a37d2a",
+    "schema": "qwen4.tile030.root-retained-data-review.v1",
+    "status": "PASS_RETAINED_DATA_RECOMPUTATION",
+    "timing_means_recomputed": 99
+  },
   "limits": [
     "Four GPU component timings are not clean single-stream inference throughput.",
     "Full operator has a real selected bucket MMQ comparator, but bulk activations/routes repeat one retained T2 frame.",

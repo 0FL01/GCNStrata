@@ -2700,3 +2700,40 @@ The predeclared performance condition failed for both tile variants. At actual n
 A separate selected-e12 capture preserved config `860168c`, `--prefill 4096 --prefill-pipe 512`, original index2's 2046 input IDs and cap1. It produced a real **T512** layer10 input with **198 distinct experts**, 4,210,712 bytes. It contains actual FP32 mixed activations and token-slot expert IDs, but no routing weights/shared output. These rows have not yet been measured by the tile screen: its bulk input still repeats one retained T2 frame. The actual capture enables a subsequent operator/dataflow diagnosis with the correct production routing geometry; it does not overturn the frozen negative verdict or authorize a model promotion.
 
 Evidence: [sanitized R10 tile/MMQ receipt](../../bench/qwen4_decode/receipts/20261210-q4-affine-token-tile-mmq-screen.json). Raw bundle SHA `38b6e0731fbde7fcd87ff77e6c74a513162e5c4f2670657285800ca1c4ec734f`; native receipt SHA `16e65e0e77f987cc8981dec78185900c48d4c8269858975800309cf18e9a9dc8`; independent raw reconstruction SHA `c1d4b95660384ea4a10f534d80f56bccc8df526955297462f32138431c258d6e`. Production remains selected e12; the ≥200 t/s live AgentOps goal remains open.
+
+
+### R10 CPU precision discriminator and affine entry alignment
+
+One retained actual layer10 T2 frame (16 routes, 12 original Q4_K GU/Q5_K down
+experts, 22,806,528 raw weight bytes) now has a reproducible CPU activation
+precision discriminator. Source `e842a82` varies only GU activation reconstruction;
+route weights, already-gated shared output, original GU/down weights and hidden
+A8 policy stay fixed. Its A8 reference agrees with the captured combined output
+to NRMSE 1.52445e-7, but uses CPU FP32 BLAS reductions and approximate native
+quantization semantics, so this is not a GPU arithmetic oracle.
+
+Combined-output NRMSE versus that CPU A8 reference is 0.07801 for symmetric A4
+group32, 0.06637 for group16, 0.05505 for group8, 0.07252 for rounded-A8/16,
+0.07420 for high-nibble midpoint and 0.06055 for group32 minmax. These are
+diagnostic fractions, not quality verdicts or acceptance thresholds. All
+numerical fields reproduce exactly in an independent CPU replay. Smaller groups
+and offsets add scale/metadata work; halving DOT8 instructions does not establish
+a factor-two complete-operator gain. One actual frame is not model coverage,
+and GPU speed, native target semantics, task quality, state and capacity remain
+unmeasured. No runtime advancement is selected from this CPU result. Evidence:
+`bench/qwen4_decode/receipts/20261210-q4-activation-a4-cpu-discriminator.json`.
+
+The legacy affine entry now rejects prepared buffers not aligned to 16 bytes
+before launch. Source `b561caa` compiles and retains all seven prior device
+kernel bodies/resources and text/data sections. The whole codeobject differs
+in its HIP compilation-unit symbol identity; the original failed byte-equality
+assertion is retained privately. The new malformed-pointer probe has not been
+executed on a GPU. Frozen R9/064 and R10/030 packets remain unchanged. Evidence:
+`bench/qwen4_decode/receipts/20261210-q4-affine-alignment-guard-cpu.json`.
+
+Root additionally rehashed 14 files from R10/030 and the separate selected
+prefill capture, recomputed all 99 paired timing means and both frozen
+advancement decisions, and confirmed the 41,058,304 reported independent GU
+words, 5,478,600,704 checked bytes and 56 tail cases. Review SHA256 `12ba579676ac8ed068e12fc72ca0e1e06a64fafd2231c334433d903085a37d2a`.
+This retained-data review is not another GPU execution. Both tile variants
+remain parked; selected e12 production and the >=200 t/s live goal are unchanged.
