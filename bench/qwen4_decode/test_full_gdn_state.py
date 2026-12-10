@@ -3,6 +3,7 @@
 import copy
 import unittest
 import full_gdn_state as g
+import qualify_spec as gate
 
 
 def request():
@@ -29,6 +30,53 @@ def observe(source=None, row=None):
 
 
 class FullStateTests(unittest.TestCase):
+    def native_frames(self):
+        frames = []
+        for owner in range(4):
+            qsa = (owner + 1) * 10 // 4 - owner * 10 // 4
+            data = {'owner': str(owner), 'device': str(owner), 'layers': f'{owner * 10}:{(owner + 1) * 10}',
+                    'qsa': str(qsa), 'gdn_rows': str(10 - qsa), 'block_pos': '0', 'residual': '0'}
+            frames.append(g.OWNER + ' '.join(k + '=' + v for k, v in data.items()))
+            state = {k: '0' for k in gate.q.COMMITTED + gate.q.RAW_STATE}
+            state.update(L='2', ple_prev='-1,-1')
+            frames.append(g.STATE + ' '.join(k + '=' + v for k, v in state.items()))
+            for expected in g.inventory():
+                if expected['owner'] == str(owner):
+                    row = dict(expected, L='2', hash=f'{int(expected["layer"]):016x}')
+                    frames.append(g.LAYER + ' '.join(k + '=' + row[k] for k in g.FIELDS))
+        frames += [g.COMPLETE + 'version=1 owners=4 rows=30 L=2',
+                   'strata serve: prompt 2 tokens = 0 reused + 2 read in 1.0 ms']
+        return frames
+
+    def adapter(self, frames):
+        native = object.__new__(gate.FullGdnNative)
+        sent = []
+        native.send = sent.append
+        start = gate.q.time.monotonic_ns()
+        incoming = iter((start + i + 1, line) for i, line in enumerate(frames))
+        native.take = lambda timeout: next(incoming)
+        row = native.request([9, 10], 1, 0, None, 'fixture', True)
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith('GEN 1 '))
+        return row
+
+    def test_native_adapter_drains_both_stream_orders(self):
+        stdout = ['T 17', 'DONE 1 2 1.0 2.0 length 0 0 0 0 0 0 0 0 2 0 chunk=0 experts_streamed=0']
+        stderr = self.native_frames()
+        for frames in (stdout + stderr, stderr + stdout,
+                       stderr[:10] + stdout[:1] + stderr[10:] + stdout[1:]):
+            with self.subTest(first=frames[0]):
+                row = self.adapter(frames)
+                self.assertEqual(row['tokens'], [17])
+                self.assertEqual(len(row['states']), 4)
+                self.assertEqual(len(row['full_gdn_state']['layers']), 30)
+
+    def test_native_adapter_cannot_silently_drop_completion(self):
+        frames = [x for x in self.native_frames() if not x.startswith(g.COMPLETE)]
+        frames += ['T 17', 'DONE 1 2 1.0 2.0 length 0 0 0 0 0 0 0 0 2 0 chunk=0 experts_streamed=0']
+        with self.assertRaisesRegex(RuntimeError, 'completion marker missing'):
+            self.adapter(frames)
+
     def test_all_thirty_complete_extents(self):
         row = observe()
         self.assertEqual(len(row['full_gdn_state']['layers']), 30)
