@@ -2,6 +2,45 @@
 
 Status: active implementation and hardware research. Started 2026-12-09.
 
+## Qualified production checkpoint — 2026-12-10
+
+The selected release is now source `e12e899feb9d40353267c149f2876946aa184e56`,
+ELF `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`,
+config `860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a`:
+adaptive DFlash2, Q8 shape policy and minimum-two-row MICRO4, original target
+head, PP4, context350000 and all10240 experts resident. Fresh live AgentOps
+passes8/8 tasks at **117.226996t/s** versus104.021808t/s, with the same task
+trajectories and final artifacts; total TTCR falls512.906→478.499s.
+Fresh HTTP replay is114.175896t/s. The installed exact frozen28 replay is
+**113.596027t/s** (12993 generated/90331 fresh tokens;114379ms decode),
+0.994921×the fresh HTTP result, above the predeclared0.95 installation gate.
+All28 installed requests report no expert streaming or reasoning recovery.
+
+The installed release also delivers **MTP1207 as a separate supported alternate
+profile** on this exact e12 ELF: five runtime files totaling621788070B,
+provenance manifest and two profile copies. Fresh same-ELF actual-T1/state/STOP,
+350K capacity and exact28 native gates precede installation; native clean TG
+is98.541408t/s. The alternate has spec4/PW0, no MICROPIPE and no DFlash. Its
+seven container-visible runtime/manifest/profile hashes and all eight installed
+files were verified by the rollout. Active DFlash does not load MTP; there is
+no live AgentOps claim for the alternate and no forced-reject claim for its
+state gate. Multilingual Fix v3.2 remains prepared but rejected for selection
+after its retained live/semantic failures; the original target head stays active.
+
+Final qualification/manifest/promotion SHA256 is
+`a83eb7deb58cdbac1136af710a6e7695c5dc69aa7847e24a0bc7a3dea847fd7b`;
+selected compose SHA256 is
+`d9d8f38b4155354573af4e0ca7bd4ac9b28be4965927c028284e59365cb388bd`.
+The owner rollout exits0/PASS. Installed renderer/input witness, authenticated
+loaded/idle readback, original canonical application/usage/finish/work and the
+functional vision fixture pass. Raw harness `MISMATCH` is retained: only the
+predeclared draft counters differ from the original MTP4 reference. Independent
+review reproduces the comparator and verifies49 retained metadata/raw files,
+plus the current selected container/config/mount/health binding. It uses the
+rollout's actual large-payload byte proofs, without a second performance run or
+large-weight rehash. [Production closure](../../bench/qwen4_decode/receipts/20261210-micro-min2-mtp1207-production.json)
+pins the evidence and exact limits. **The>=200t/s goal remains open.**
+
 ## Goal and acceptance
 
 Reach **at least 200 pooled generated tokens/s, single stream, on actual
