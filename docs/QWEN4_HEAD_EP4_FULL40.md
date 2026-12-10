@@ -105,3 +105,37 @@ complete-layer matched cost, before promotion.
 No speedup follows from graph phase counts or component correctness. Hardware
 performance, actual maximum-rank memory, quality and supported context must be
 measured on this new identity.
+
+## R14 functional hardware closure
+
+The frozen `a35dcd4` executable passed the complete forty-layer functional probe
+on all four gfx906 devices in R14 job070. All 18 narrow accepted-prefix cases
+(T1/T2/T3/T8, every keep from zero through T) matched its own sequential T1
+full original-head logits and canonical GDN/QSA/PLE state. Distinct A/B/A,
+in-flight cancellation followed by accepted-prefix recovery, a rejected
+rank2/layer35 producer before any canonical commit, and two T512 reset/replay
+passes also passed. The worker exited zero with clean KFD ownership before
+and after execution. The probe used 350000-capacity allocations; it did not
+fill a 350000-token context.
+
+All 165 owned weight allocations were read back in full. The 160 rank/layer
+expert banks contain exactly 10240 unique experts, with no duplicate original
+PP4 expert device banks. Nineteen memory checkpoints per rank retained at least
+3,179,282,432 free bytes on the most occupied rank, above the 768 MiB reserve.
+This is an observed allocation checkpoint result, not continuous peak sampling.
+
+The diagnostic body averages were approximately 20.30 ms (T1), 26.01 ms (T2),
+30.42 ms (T3), and 48.01 ms (T8); T512 was about 1.698 s. These measurements
+include the full producer/exchange/consumer body and original head, while
+canonical commit is performed separately. They do not establish a performance
+improvement, and the T2/T3 costs require further phase measurement and revision
+before broad qualification. First-width host timings include graph construction.
+The paired selected-layer cost discriminator remains separate. No AgentOps,
+native/HTTP session, filled-capacity, or production qualification is inherited
+from this functional pass.
+
+The compact receipt is
+`bench/qwen4_decode/receipts/20261210-head-ep4-full40-r14-functional.json`; it pins
+the raw log, worker result, complete receipt and independent source reviews.
+The common-device code provenance names the historical phase96d artifact;
+the actual R14 selected baseline is explicitly the restored e12 artifact.
