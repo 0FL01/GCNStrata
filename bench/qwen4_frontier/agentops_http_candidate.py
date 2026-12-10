@@ -282,6 +282,7 @@ def prepare(recipe_path,out):
              'agentops_kernel_policy.py':str(Path(__file__).with_name('agentops_kernel_policy.py').resolve())}
     sources['agentops_head_policy.py']=str(Path(__file__).with_name('agentops_head_policy.py').resolve())
     sources['agentops_numerical_policy.py']=str(Path(__file__).with_name('agentops_numerical_policy.py').resolve())
+    sources['agentops_hc_bank_witness.py']=str(Path(__file__).with_name('agentops_hc_bank_witness.py').resolve())
     sources.update({name:row['path'] for name,row in recipe['helpers'].items()})
     for name,path in sources.items():shutil.copyfile(path,out/name)
     original=Path(recipe['production']['compose']['path']).read_text()
@@ -592,6 +593,13 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
             break
         after=snapshot(root,manifest,name,cid)
         need(after==before,'candidate native process/profile changed during qualification')
+        if recipe['candidate'].get('numerical_transition', {}).get('kind') == numerical_policy.COMPOSITION_PROFILE:
+            logs=run(['docker','logs',cid],timeout=30)
+            need(logs.returncode==0 and len(logs.stdout+logs.stderr)<=MAX_JSON,'Composition consumer log unavailable or oversized')
+            raw=logs.stdout+logs.stderr
+            (root/'numerical-runtime.private.log').write_bytes(raw)
+            row['numerical_runtime_witness']=numerical_policy.runtime_witness(raw.decode('utf-8'),'native-composition')
+            row['numerical_runtime_log_sha256']=digest(raw)
         check_pins(root);row.update(status='COMPLETE',after=after)
     except BaseException as error:
         row.update(status='FAIL',error_type=type(error).__name__,detail=str(error)[:600]);raise
@@ -608,7 +616,10 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
         except BaseException:
             row['owned_cleanup']=False;row['status']='FAIL';raise
         finally:write(root/'candidate-lifecycle.private.json',row)
-    print('AGENTOPS_CANDIDATE_CLOSED '+json.dumps({'status':row['status'],'owned_cleanup':row['owned_cleanup'],'production_selected':False}),flush=True)
+    closed={'status':row['status'],'owned_cleanup':row['owned_cleanup'],'production_selected':False}
+    if 'numerical_runtime_witness' in row:
+        closed.update(numerical_runtime_witness=row['numerical_runtime_witness'],numerical_runtime_log_sha256=row['numerical_runtime_log_sha256'])
+    print('AGENTOPS_CANDIDATE_CLOSED '+json.dumps(closed),flush=True)
 
 
 def witness(root,expected_manifest,role,cid):

@@ -16,6 +16,9 @@ _spec = importlib.util.spec_from_file_location('numerical_spec_artifacts', Path(
 S = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(S)
 need = S.need
+_hc_spec = importlib.util.spec_from_file_location('numerical_hc_banks', Path(__file__).with_name('agentops_hc_bank_witness.py'))
+HC = importlib.util.module_from_spec(_hc_spec)
+_hc_spec.loader.exec_module(HC)
 
 NATIVE_SCHEMA = 'qwen4.decode.numerical-qualification.v1'
 PROFILE = 'qwen4-q4k-affine-w4a8-v1'
@@ -32,7 +35,13 @@ DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
 DENSE_LAYOUT = 'qwen4-dense-sym-w4-per32-f32scale-s16sum-v1'
 ROUTER_PROFILE = 'qwen4-router-f32-softmax-top8-v1'
 ROUTER_CONTROL = 'STRATA_Q4_ROUTER_F32'
-SUPPORTED_PROFILES = (PROFILE, *W4A4_PROFILES, DENSE_PROFILE, ROUTER_PROFILE)
+COMPOSITION_PROFILE = 'qwen4-native-body-composition-v1'
+COMPOSITION_CONTROL = 'STRATA_Q4_NATIVE_COMPOSITION'
+COMPOSITION_LAYOUT = 'qwen4-native-body-pp4-resident-v1'
+COMPOSITION_DELTA = {COMPOSITION_CONTROL: '1', W4A4_CONTROL: 'g16-g32pp',
+                     'STRATA_Q4_HC_DOT2': '2', DENSE_CONTROL: '1', ROUTER_CONTROL: '1'}
+COMPOSITION_OWNER_EXTRA = (625999872, 1561198592, 1565523968, 621674496)
+SUPPORTED_PROFILES = (PROFILE, *W4A4_PROFILES, DENSE_PROFILE, ROUTER_PROFILE, COMPOSITION_PROFILE)
 ADAPTIVE_REPLAY_CONTRACT = {
     'kind': 'numerical-own-replay-adaptive-dflash2-v1',
     'scheduler_policy': 'qwen4-dflash2-adaptive-v1',
@@ -43,6 +52,11 @@ ADAPTIVE_REPLAY_CONTRACT = {
 
 
 def resolved_implementation(env):
+    if COMPOSITION_CONTROL in env:
+        need(all(env.get(k) == v for k, v in COMPOSITION_DELTA.items()) and CONTROL not in env and
+             env.get('STRATA_Q4_HC_HPA_WEIGHTS', '1') == '1',
+             'Composition requires its exact immutable controls and retained BF16 primary')
+        return 'native-composition'
     if ROUTER_CONTROL in env:
         need(env[ROUTER_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, DENSE_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
              'Standalone FP32 router implementation required')
@@ -65,7 +79,12 @@ def config_transition(base, candidate, policy, declared):
     need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
          declared.get('kind') in SUPPORTED_PROFILES, 'Explicit supported numerical target required')
     delta = declared['environment_delta']
-    if declared['kind'] == ROUTER_PROFILE:
+    if declared['kind'] == COMPOSITION_PROFILE:
+        need(delta == COMPOSITION_DELTA, 'Composition target must name every exact leaf implementation')
+        need(base['env'].get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
+             not {'STRATA_Q4_HC_DOT2', COMPOSITION_CONTROL} & set(base['env']),
+             'Composition reference must retain selected BF16 primary and original arithmetic')
+    elif declared['kind'] == ROUTER_PROFILE:
         need(delta == {ROUTER_CONTROL: '1'}, 'Router target must name its standalone FP32 implementation')
     elif declared['kind'] == DENSE_PROFILE:
         need(delta == {DENSE_CONTROL: '1'}, 'Dense profile must name its standalone W4A8/W4F16 implementation')
@@ -90,7 +109,7 @@ def config_transition(base, candidate, policy, declared):
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
-         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL,DENSE_CONTROL,ROUTER_CONTROL} & set(env),
+         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL,DENSE_CONTROL,ROUTER_CONTROL,COMPOSITION_CONTROL} & set(env),
          'Numerical v1 requires the resident e12 micro4 comparison profile')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
@@ -126,6 +145,10 @@ def dense_shapes():
 
 
 def bank_log_ready(log, implementation):
+    if implementation == 'native-composition':
+        return (bool(re.search(r'^NATIVE_COMPOSITION_PROFILE ', log, re.M)) and
+                bank_log_ready(log, 'w4a4-phase') and bank_log_ready(log, 'dense-w4a8-f16') and
+                HC.bank_startup_complete(log) and bank_log_ready(log, 'router-f32'))
     if implementation == 'router-f32':
         return bool(re.search(r'^QWEN4_ROUTER_PROFILE ', log, re.M))
     if implementation == 'dense-w4a8-f16':
@@ -145,6 +168,9 @@ def router_startup_witness(log):
 
 
 def runtime_witness(log, implementation):
+    if implementation == 'native-composition':
+        composition_startup_witness(log)
+        return {'math_identity': COMPOSITION_PROFILE, 'router': runtime_witness(log, 'router-f32')}
     need(implementation == 'router-f32', 'Explicit FP32 router consumer witness required')
     router_startup_witness(log)
     expected = {f'QWEN4_ROUTER_ACTIVE path={path} math={ROUTER_PROFILE} experts=256 topk=8'
@@ -201,7 +227,10 @@ def dense_bank_witness(log):
 
 
 def require_bank_summary(banks, profile):
-    if profile == ROUTER_PROFILE:
+    if profile == COMPOSITION_PROFILE:
+        need(banks == composition_summary(banks.get('components', {})),
+             'Complete composition summary must match all actual component owner payloads')
+    elif profile == ROUTER_PROFILE:
         expected = router_startup_witness(f'QWEN4_ROUTER_PROFILE math={ROUTER_PROFILE} experts=256 topk=8 prompt=fp32 decode=fp32 extra_bytes=0')
         need(banks == expected, 'Explicit unchanged-weight FP32 router witness required')
     elif profile == DENSE_PROFILE:
@@ -223,6 +252,11 @@ def require_bank_summary(banks, profile):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
+    if dot == 'native-composition':
+        composition_startup_witness(log)
+        return composition_summary({'experts': bank_witness(log, 'w4a4-phase'),
+            'dense': dense_bank_witness(log), 'hc': HC.bank_witness(log, '2'),
+            'router': router_startup_witness(log)})
     if dot == 'router-f32':
         return router_startup_witness(log)
     if dot == 'dense-w4a8-f16':
@@ -268,6 +302,116 @@ def bank_witness(log, dot):
     return {'layers': rows, 'resident_experts': 10240, 'packed_experts': 6144,
             'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True, 'math_identity': profile,
             'hash_scope': 'Loader identity and full runtime payload; not an original GGUF prefix hash'}
+
+
+def composition_startup_witness(log):
+    declaration = (f'NATIVE_COMPOSITION_PROFILE math={COMPOSITION_PROFILE} layout={COMPOSITION_LAYOUT} '
+                   'experts=phase-g16-g32 hc=bf16-dot2 dense=w4a8-w4f16 router=fp32 '
+                   'extra_bytes=4374396928 original_head=1')
+    need(log.splitlines().count(declaration) == len(re.findall(r'^NATIVE_COMPOSITION_PROFILE ', log, re.M)) == 1,
+         'One exact joint arithmetic/layout declaration required')
+    return {'math_identity': COMPOSITION_PROFILE, 'layout_identity': COMPOSITION_LAYOUT,
+            'original_head': True, 'extra_bytes': 4374396928}
+
+
+def owner_rows(value, count, label):
+    need(isinstance(value, dict) and len(value) == count and
+         {str(i) for i in value} == {str(i) for i in range(count)}, label + ' owner/layer coverage differs')
+    return {int(i): row for i, row in value.items()}
+
+
+def composition_summary(components):
+    """Recompute joint memory from leaf row extents; primary HC is not extra VRAM."""
+    need(isinstance(components, dict) and set(components) == {'experts', 'dense', 'hc', 'router'},
+         'Every explicit composition component is required')
+    experts, dense, hc, router = [components[k] for k in ('experts', 'dense', 'hc', 'router')]
+    require_bank_summary(experts, W4A4_PHASE_PROFILE)
+    require_bank_summary(dense, DENSE_PROFILE)
+    require_bank_summary(router, ROUTER_PROFILE)
+    erows = owner_rows(experts.get('layers'), 40, 'Expert')
+    drows = dense.get('banks', {})
+    need(set(drows) == set(dense_shapes()), 'All130 dense component matrices required')
+    for layer, row in erows.items():
+        need(row.get('owner') == layer // 10 and type(row.get('runtime_bytes')) is int and
+             type(row.get('source_bytes')) is int and 0 < row['source_bytes'] <= row['runtime_bytes'] and
+             row.get('verified_bytes') == 256 * row['runtime_bytes'] and
+             re.fullmatch('[0-9a-f]{16}', row.get('full_payload_fnv', '')),
+             'Composition expert readback or ownership differs')
+        if 8 <= layer < 32:
+            need((row.get('gu_type'), row.get('down_type'), row['source_bytes'], row['runtime_bytes']) ==
+                 (12, 13, 1900544, 2359296), 'Composition W4 expert layout differs')
+        else: need(row['runtime_bytes'] == row['source_bytes'], 'Unselected expert payload changed')
+    for name, (layer, k, m) in dense_shapes().items():
+        row = drows[name]
+        need((row.get('owner'), row.get('layer'), row.get('K'), row.get('M'), row.get('source_bytes'),
+              row.get('runtime_bytes'), row.get('verified_bytes')) ==
+             (layer // 10, layer, k, m, k*m//32*34, k*m//32*22, k*m//32*22) and
+             re.fullmatch('[0-9a-f]{16}', row.get('full_payload_fnv', '')), 'Composition dense extent differs')
+    dense_owners = owner_rows(dense.get('owners'), 4, 'Dense')
+    dense_layers = owner_rows(dense.get('layers'), 40, 'Dense layer')
+    for dev, row in dense_owners.items():
+        owned = [r for r in drows.values() if r['owner'] == dev]
+        payload = sum(r['runtime_bytes'] for r in owned)
+        need(row == {'first': dev*10, 'last': dev*10+10, 'banks': len(owned),
+                     'payload_bytes': payload, 'verified_bytes': payload}, 'Dense component owner summary differs')
+    for layer, row in dense_layers.items():
+        expected_names = {name for name, r in drows.items() if r['layer'] == layer}
+        need(row.get('owner') == layer // 10 and isinstance(row.get('banks'), list) and
+             len(row['banks']) == len(expected_names) and set(row['banks']) == expected_names,
+             'Dense component layer summary differs')
+    expected_hc = {f'{l}/{h}/{r}': (l // 10, e) for l in range(40)
+                   for h in ('attn', 'ffn') for r, e in HC.ELEMENTS.items()}
+    primary = hc.get('primary_bf16', {})
+    need(hc.get('math_identity') == HC.PROFILE and hc.get('runtime_weight_kind') == 1 and
+         hc.get('decode_sidecar_kind') == 6 and hc.get('matrix_count') == 240 and hc.get('hc_halves') == 80 and
+         hc.get('full_byte_readback') is True and hc.get('verified_bytes') == hc.get('extra_vram_bytes') == 676331520 and
+         primary.get('matrix_count') == 240 and primary.get('verified_bytes') == 676331520 and
+         primary.get('full_byte_readback') is True, 'Both complete HC primary and decode sidecar witnesses required')
+    for part in (hc, primary):
+        need(set(part.get('matrices', {})) == set(expected_hc), 'HC component matrix inventory differs')
+        owners = owner_rows(part.get('owners'), 4, 'HC')
+        for name, (dev, elements) in expected_hc.items():
+            row = part['matrices'][name]
+            need((row.get('owner'), row.get('elements'), row.get('bytes'), row.get('verified_bytes')) ==
+                 (dev, elements, 2*elements, 2*elements) and re.fullmatch('[0-9a-f]{16}', row.get('payload_fnv', '')),
+                 'Composition HC typed readback differs')
+            if part is hc:
+                need(type(row.get('rounded_words')) is int and 0 <= row['rounded_words'] <= elements,
+                     'Invalid HC converted-word count')
+        for dev, row in owners.items():
+            owned = [r for r in part['matrices'].values() if r['owner'] == dev]
+            need(row.get('matrices') == len(owned) == 60 and row.get('verified_bytes') ==
+                 sum(r['verified_bytes'] for r in owned) == 169082880, 'Composition HC owner extent differs')
+            if part is hc:
+                need(row.get('words') == sum(r['elements'] for r in owned) and
+                     row.get('rounded_words') == sum(r['rounded_words'] for r in owned), 'HC owner conversion count differs')
+    owners = {}
+    for dev in range(4):
+        ex = [r for r in erows.values() if r['owner'] == dev]
+        de = [r for r in drows.values() if r['owner'] == dev]
+        hr = [r for r in hc['matrices'].values() if r['owner'] == dev]
+        pr = [r for r in primary['matrices'].values() if r['owner'] == dev]
+        row = {'expert_extra_bytes': sum(256*(r['runtime_bytes']-r['source_bytes']) for r in ex),
+               'expert_verified_bytes': sum(r['verified_bytes'] for r in ex),
+               'dense_extra_bytes': sum(r['runtime_bytes'] for r in de),
+               'dense_verified_bytes': sum(r['verified_bytes'] for r in de),
+               'hc_sidecar_extra_bytes': sum(r['bytes'] for r in hr),
+               'hc_sidecar_verified_bytes': sum(r['verified_bytes'] for r in hr),
+               'hc_primary_verified_bytes': sum(r['verified_bytes'] for r in pr)}
+        row['extra_bytes'] = sum(row[k] for k in ('expert_extra_bytes','dense_extra_bytes','hc_sidecar_extra_bytes'))
+        row['verified_bytes'] = sum(row[k] for k in ('expert_verified_bytes','dense_verified_bytes',
+                                                   'hc_sidecar_verified_bytes','hc_primary_verified_bytes'))
+        need(row['extra_bytes'] == COMPOSITION_OWNER_EXTRA[dev], 'Joint per-owner extra payload differs')
+        owners[dev] = row
+    need(sum(r['expert_extra_bytes'] for r in owners.values()) == experts['extra_bytes'] and
+         sum(r['expert_verified_bytes'] for r in owners.values()) == experts['verified_bytes'] and
+         sum(r['dense_extra_bytes'] for r in owners.values()) == dense['extra_bytes'], 'Joint component totals differ')
+    return {'math_identity': COMPOSITION_PROFILE, 'layout_identity': COMPOSITION_LAYOUT,
+            'components': components, 'owners': {str(d): r for d, r in owners.items()}, 'extra_bytes': 4374396928,
+            'verified_bytes': sum(r['verified_bytes'] for r in owners.values()),
+            'hc_primary_verified_bytes': 676331520, 'primary_hc_counted_as_extra': False,
+            'full_byte_readback': True, 'original_head': True,
+            'scope': 'All expert banks, dense sidecars, HC sidecars and separate primary BF16 readbacks; router retains original weights'}
 
 
 def compare_work(a, b, cap):
@@ -320,10 +464,25 @@ def http_state_gate(gate, production, candidate, policy):
     for arm in gate['arms']:
         banks = arm.get('checks', {}).get('numerical_resident_banks', {})
         require_bank_summary(banks, target)
-        if target == ROUTER_PROFILE:
-            need(arm['checks'].get('numerical_runtime_witness') == {'math_identity': ROUTER_PROFILE,
-                 'executed_paths': ['prefill', 'decode'], 'experts': 256, 'topk': 8, 'unchanged_original_weights': True},
-                 'Every own router state arm must execute both consumers')
+        if target in (ROUTER_PROFILE, COMPOSITION_PROFILE):
+            router = {'math_identity': ROUTER_PROFILE, 'executed_paths': ['prefill', 'decode'],
+                      'experts': 256, 'topk': 8, 'unchanged_original_weights': True}
+            expected = router if target == ROUTER_PROFILE else {'math_identity': COMPOSITION_PROFILE, 'router': router}
+            need(arm['checks'].get('numerical_runtime_witness') == expected,
+                 'Every own numerical state arm must execute both router consumers')
+
+
+def require_http_closed(closed, profile):
+    need(profile in SUPPORTED_PROFILES, 'Explicit completed numerical profile required')
+    expected = {'status': 'COMPLETE', 'owned_cleanup': True, 'production_selected': False}
+    if profile == COMPOSITION_PROFILE:
+        digest = closed.get('numerical_runtime_log_sha256', '')
+        need(re.fullmatch('[0-9a-f]{64}', digest), 'Bound raw composition consumer log required')
+        expected.update(numerical_runtime_witness={'math_identity': COMPOSITION_PROFILE,
+            'router': {'math_identity': ROUTER_PROFILE, 'executed_paths': ['prefill', 'decode'],
+                       'experts': 256, 'topk': 8, 'unchanged_original_weights': True}},
+            numerical_runtime_log_sha256=digest)
+    need(closed == expected, 'Numerical candidate cleanup or executed consumer witness differs')
 
 
 def http_runtime_transition(before, after, profile=PROFILE):

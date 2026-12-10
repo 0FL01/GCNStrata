@@ -629,6 +629,8 @@ def window(plan_path,out):
                     receipt['candidate_closed']=output.message(b'AGENTOPS_CANDIDATE_CLOSED ',1)
                     need(receipt['lease_exit']==0 and receipt['candidate_closed']['status']=='COMPLETE' and
                          receipt['candidate_closed']['owned_cleanup'] and output.error is None,'candidate cleanup or outer recovery failed')
+                    if numerical and numerical['kind'] == numerical_policy.COMPOSITION_PROFILE:
+                        numerical_policy.require_http_closed(receipt['candidate_closed'], numerical['kind'])
                 except BaseException as error:errors.append(error)
             if before is not None:
                 try:
