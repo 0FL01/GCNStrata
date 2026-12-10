@@ -315,6 +315,7 @@ void tile_case(const Frame& seed,const Weights& w,const Packed& packed,const Buf
 }
 } // namespace
 
+#ifndef STRATA_Q4_TILE_NO_MAIN
 int main(int argc,char** argv)try{
     if(argc!=6&&argc!=7)fail("usage: q4_affine_tile_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE; or DEVICE ITERATIONS actual ORIGINAL_BANK RAW_PREFILL LAYER");
     const bool actual=argc==7;if(actual)need(std::string(argv[3])=="actual","explicit actual-prefill mode required");
@@ -335,3 +336,4 @@ int main(int argc,char** argv)try{
     resident.verify(true);old_bank.equal(original.blobs.data(),original.blobs.size(),"old source weights");new_bank.equal(packed.blobs.data(),packed.blobs.size(),"packed weights");old_bank.check();new_bank.check();
     std::printf("{\"status\":\"PASS_Q4_AFFINE_TILE_COMPONENT\",\"profile\":\"qwen4-q4k-affine-w4a8-v1\",\"cases\":%d,\"independent_GU_words\":%zu,\"checked_bytes\":%zu,\"LDS_bytes_per_CTA\":10240,\"runtime_or_quality_qualified\":false,\"model_capacity_qualified\":false}\n",cases,oracle_words,checked_bytes);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
+#endif
