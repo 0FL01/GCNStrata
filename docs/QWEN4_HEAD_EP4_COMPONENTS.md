@@ -75,3 +75,49 @@ commit. State prefix/rejection, all-rank route equality, repeat/RESET and delaye
 inactive QSA rank cases are correctness gates. Report complete layer wall time
 and resource ownership with actual input provenance. Partial-matrix timing
 cannot qualify this architecture or predict a fourfold QSA speedup.
+
+
+## Complete layer discriminator
+
+`qwen4_head_ep4_layer_probe` executes original layer0 weights through replicated
+HC0, owned GDN4 projection/state/readout, exchange, replicated HC1/router/shared,
+whole owned original experts, exchange and final HC consumer. Canonical GDN
+state remains read-only throughout verifier execution. Commit is submitted only
+after the collective's complete all-rank finish witness succeeds.
+
+The input is a hash-bound real AgentOps token sequence. Its original embedding
+rows are compacted without changing bytes, decoded by `iq_embed_rows`, copied to
+host and the temporary preparation buffers are released before layer owners
+allocate. The probe never assumes the embedding is Q8 or approximates its device
+dequantizer on the CPU. Layer0 can reconstruct its accepted state from these
+actual tokens alone: selected prefill/verify broadcast embedding before layer0;
+PLE first modifies the residual at layer1. Prefix construction runs the declared
+own bulk HC/GDN arithmetic and commits each chunk, then snapshots it for replay.
+A second token slice is an explicit changed-proposal payload at the same prefix;
+it is a dataflow stress, not a second observed closed-loop trajectory.
+
+Narrow T1/T2/T3 must agree exactly with sequential own T1 outputs, route IDs,
+probabilities and every accepted-state frontier, including reject-all. Bulk
+uses its declared MMQ mode; it is not required to equal narrow MMVQ arithmetic.
+For both modes an eager path transfers partials to the host and independently
+computes `((p0+p1)+(p2+p3))`, then resumes the real consumers on each rank. The
+captured transport must reproduce every active output and all four replicas.
+All immutable loaded weights receive full byte readback; allocations are guarded.
+
+The four-phase stress repeats the complete producer/consumer body from the same
+input and read-only state inside one replay. It exercises slot reuse, staggered
+producers, A/B/A payloads and fresh epochs after checkpoint RESET. Its timing is
+not reported as model work. Cancellation must fail finish, poison the arena,
+leave canonical state unchanged and preserve canaries; the next measured case
+uses a fresh, drained arena. On exceptional exit the harness cancels and globally
+joins all rank streams before releasing any graph or peer-visible memory.
+
+Measured rows report the complete body critical GPU interval, the interval through
+host join and accepted-state commit, and the full host begin/finish/commit wall
+envelope separately. They include both exchanges, routing, full GU/SwiGLU/Down,
+shared and final HC write. They do not include one-time model preparation or
+untimed checkpoint restoration. Actual route counts per owner and exact
+cross-device payload/inbox bytes are emitted. This is not a selected-production
+speed comparison, a 40-layer latency forecast, task qualification or capacity
+qualification. A matched selected complete-layer control and QSA2 producer are
+still required before a performance advance.

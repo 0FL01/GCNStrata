@@ -92,7 +92,7 @@ struct HostWeights {
         gamma=pack.load("ssm_norm.weight",128,1,false);dt=pack.load("ssm_dt.bias",32,1,false);a=pack.load("ssm_a",32,1,false);
     }
 };
-__global__ void skew(const uint64_t* cycles){if(threadIdx.x==0){const auto begin=clock64(),n=*cycles;while(clock64()-begin<n){}}}
+__global__ void skew(const uint64_t* cycles){if(threadIdx.x==0){const uint64_t begin=uint64_t(clock64()),n=*cycles;while(uint64_t(clock64())-begin<n){}}}
 struct Rank {
     int dev;cudaStream_t stream=nullptr;cudaEvent_t started=nullptr,verified=nullptr,committed=nullptr;
     std::vector<std::unique_ptr<Buffer>> weights;
@@ -100,7 +100,7 @@ struct Rank {
     K::Qwen4EP4BodyWeights bw;K::Qwen4EP4GdnWeights gw;K::Qwen4EP4ExpertBank ew;
     K::Qwen4EP4BodyScratch bs;K::Qwen4EP4GdnScratch gs;K::Qwen4EP4ExpertScratch es;K::Qwen4EP4GdnState st;
     std::unique_ptr<P::Gemm> gemm;std::unique_ptr<P::mmq::Context> mmq;std::unique_ptr<Graph> graph;
-    size_t weight_bytes=0;std::vector<uint8_t> saved_state;
+    size_t weight_bytes=0;int input_tokens=0;std::vector<uint8_t> saved_state;
     void* upload(const std::vector<uint8_t>& data){auto b=std::make_unique<Buffer>();b->init(dev,data.size());b->put(data);b->equal(data.data(),data.size(),"entire immutable owned weight");weight_bytes+=data.size();void* p=b->data;weights.push_back(std::move(b));return p;}
     std::vector<uint8_t> rows(const std::vector<uint8_t>& x,size_t bytes,C::Qwen4HeadEp4Rows role){std::vector<uint8_t> out;std::string e;need(C::qwen4_head_ep4_pack_rows(x.data(),x.size(),bytes,role,dev,out,e),e);return out;}
     Rank(int d,const HostWeights& w):dev(d){
@@ -127,8 +127,8 @@ struct Rank {
     ~Rank(){On on(dev);if(stream)cudaStreamSynchronize(stream);graph.reset();gemm.reset();mmq.reset();for(auto e:{started,verified,committed})if(e)cudaEventDestroy(e);if(stream)cudaStreamDestroy(stream);}
     void join(){On on(dev);ck(cudaStreamSynchronize(stream),"owned stream join");}
     void input(const std::vector<float>& x,int t){need(x.size()==size_t(t)*N,"input embedding extent");std::vector<float> r(size_t(t)*D);for(int row=0;row<t;++row)for(int h=0;h<4;++h)std::copy_n(x.data()+size_t(row)*N,N,r.data()+size_t(row)*D+h*N);
-        On on(dev);ck(cudaMemset(seed.data,0xa7,seed.bytes),"poison input inactive rows");ck(cudaMemcpy(seed.data,r.data(),r.size()*4,cudaMemcpyHostToDevice),"actual layer0 replicated R");}
-    void reset(bool accepted=true){On on(dev);ck(cudaMemcpyAsync(R.data,seed.data,R.bytes,cudaMemcpyDeviceToDevice,stream),"restore actual R outside measure");if(accepted)ck(cudaMemcpyAsync(state.data,checkpoint.data,state.bytes,cudaMemcpyDeviceToDevice,stream),"restore accepted checkpoint outside measure");}
+        On on(dev);ck(cudaMemset(seed.data,0xa7,seed.bytes),"poison input inactive rows");ck(cudaMemset(R.data,0xa7,R.bytes),"poison output inactive rows");ck(cudaMemcpy(seed.data,r.data(),r.size()*4,cudaMemcpyHostToDevice),"actual layer0 replicated R");ck(cudaDeviceSynchronize(),"input default-to-owned-stream handoff");input_tokens=t;}
+    void reset(bool accepted=true){On on(dev);need(input_tokens>0,"input before replay reset");ck(cudaMemcpyAsync(R.data,seed.data,size_t(input_tokens)*D*4,cudaMemcpyDeviceToDevice,stream),"restore actual R outside measure");if(accepted)ck(cudaMemcpyAsync(state.data,checkpoint.data,state.bytes,cudaMemcpyDeviceToDevice,stream),"restore accepted checkpoint outside measure");}
     void snapshot(){join();On on(dev);ck(cudaMemcpy(checkpoint.data,state.data,state.bytes,cudaMemcpyDeviceToDevice),"accepted prefix checkpoint");saved_state=state.get();}
     void front(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,0,R.as<float>(),nullptr,t,gemm.get(),stream,e),e);need(K::qwen4_ep4_gdn_produce(gw,st,gs,bs.mixed,mixer_partial.as<float>(),t,mmq.get(),stream,e),e);}
     void ffn(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,1,R.as<float>(),mixer_sum.as<float>(),t,gemm.get(),stream,e),e);need(K::qwen4_ep4_router(bw,bs,t,stream,e),e);need(K::qwen4_ep4_shared(bw,bs,t,mmq.get(),stream,e),e);need(K::qwen4_ep4_experts(ew,es,bs.mixed,bs.ids,bs.probabilities,expert_partial.as<float>(),t,mmq.get(),stream,e),e);}
@@ -141,12 +141,20 @@ struct Rank {
     }
 };
 struct Snapshot {std::vector<uint8_t> R;std::array<std::vector<uint8_t>,4> state;std::vector<int32_t> ids;std::vector<float> probabilities;};
+struct Sequential {Snapshot output;std::vector<std::array<std::vector<uint8_t>,4>> prefix_state;};
 struct Layer {
     std::array<std::unique_ptr<Rank>,4> rank;
     std::unique_ptr<C::Qwen4EP4Exchange> exchange;
-    int captured=0;
+    int captured=0,passes=0;
     Layer(const HostWeights& w){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w);}
-    ~Layer(){for(auto& r:rank)if(r)r->graph.reset();exchange.reset();}
+    ~Layer(){
+        if(exchange)exchange->cancel();bool drained=true;
+        // A launch failure on a later rank may leave earlier graphs waiting.
+        // Cancel first, join ALL owners, then release any graph/peer payload.
+        for(auto& r:rank)if(r){if(cudaSetDevice(r->dev)!=cudaSuccess){drained=false;continue;}if(cudaStreamSynchronize(r->stream)!=cudaSuccess)drained=false;}
+        if(!drained){std::fprintf(stderr,"head_ep4_layer_probe: unable to prove global join; retaining arenas until process exit\n");exchange.release();for(auto& r:rank)r.release();return;}
+        for(auto& r:rank)if(r)r->graph.reset();exchange.reset();
+    }
     void join(){for(auto& r:rank)r->join();}
     void set_input(const std::vector<float>& x,int t){join();for(auto& r:rank)r->input(x,t);}
     void reset(){for(auto& r:rank)r->reset();join();}
@@ -166,26 +174,49 @@ struct Layer {
         for(int d=0;d<4;++d){exact(prefix(rank[d]->R,out.R.size()),out.R,"all-four complete output replicas");need(values<int32_t>(rank[d]->bs.ids,size_t(t)*8,d)==out.ids,"all-four routing ids");const auto p=values<float>(rank[d]->bs.probabilities,size_t(t)*8,d);need(std::memcmp(p.data(),out.probabilities.data(),p.size()*4)==0,"all-four routing probabilities");out.state[d]=rank[d]->state.get();}
         return out;
     }
-    void capture(int t){
+    Sequential sequential(const std::vector<float>& input,int t){
+        need(t>=1&&t<=8&&input.size()==size_t(t)*N,"actual T1 oracle extent");reset();Sequential out;
+        out.prefix_state.resize(size_t(t)+1);for(int d=0;d<4;++d)out.prefix_state[0][d]=rank[d]->saved_state;
+        for(int at=0;at<t;++at){
+            set_input({input.begin()+size_t(at)*N,input.begin()+size_t(at+1)*N},1);
+            for(auto& r:rank)r->reset(false);eager(1);auto step=snapshot(1,false);
+            for(int d=0;d<4;++d)exact(step.state[d],out.prefix_state[at][d],"T1 verifier read-only accepted prefix");
+            out.output.R.insert(out.output.R.end(),step.R.begin(),step.R.end());out.output.ids.insert(out.output.ids.end(),step.ids.begin(),step.ids.end());
+            out.output.probabilities.insert(out.output.probabilities.end(),step.probabilities.begin(),step.probabilities.end());
+            for(auto& r:rank)r->commit(1,1);join();for(int d=0;d<4;++d)out.prefix_state[size_t(at)+1][d]=rank[d]->state.get();
+        }
+        out.output.state=out.prefix_state.back();return out;
+    }
+    void capture(int t,int repetitions=1){
+        need(repetitions==1||repetitions==2,"bounded complete-body schedule");
         for(auto& r:rank)r->graph.reset();exchange.reset();captured=0;
         // Eager complete execution warms lazy MMQ/BLAS dispatch before capture.
         reset();eager(t);std::array<void*,4> streams;for(int d=0;d<4;++d)streams[d]=rank[d]->stream;
-        exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string e;need(exchange->init(streams,t,2,e),e);
+        exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string e;need(exchange->init(streams,t,2*repetitions,e),e);
         for(int d=0;d<4;++d){auto& r=*rank[d];r.graph=std::make_unique<Graph>();r.graph->make(d,r.stream,[&]{
-            skew<<<1,64,0,r.stream>>>(r.delay.as<uint64_t>());r.front(t);
-            need(exchange->record(d,0,t,15,r.mixer_partial.as<float>(),r.mixer_sum.as<float>(),e),e);
-            r.ffn(t);need(exchange->record(d,1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),e),e);r.tail(t);
+            for(int pass=0;pass<repetitions;++pass){
+                if(pass)ck(cudaMemcpyAsync(r.R.data,r.seed.data,size_t(t)*D*4,cudaMemcpyDeviceToDevice,r.stream),"stress real producer input restore");
+                skew<<<1,64,0,r.stream>>>(r.delay.as<uint64_t>());r.front(t);
+                need(exchange->record(d,2*pass,t,15,r.mixer_partial.as<float>(),r.mixer_sum.as<float>(),e),e);
+                r.ffn(t);need(exchange->record(d,2*pass+1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),e),e);r.tail(t);
+            }
         });}
-        need(exchange->seal(e),e);captured=t;
+        need(exchange->seal(e),e);captured=t;passes=repetitions;
     }
     std::array<double,3> run(int t,int accept=-1,int delayed=-1){
         need(captured==t&&exchange,"captured width");for(int d=0;d<4;++d){const uint64_t cycles=d==delayed?1000000:0;rank[d]->delay.put(&cycles,8);}reset();
-        const auto begin=std::chrono::steady_clock::now();std::string e;need(exchange->begin(e),e);
+        const auto begin=std::chrono::steady_clock::now();std::string e;const auto generation=exchange->generation();need(exchange->begin(e),e);need(exchange->generation()==generation+1,"fresh replay generation after state RESET");
         for(auto& r:rank){On on(r->dev);ck(cudaEventRecord(r->started,r->stream),"start whole layer");ck(cudaGraphLaunch(r->graph->exec,r->stream),"complete layer replay");ck(cudaEventRecord(r->verified,r->stream),"end verifier body");}
         need(exchange->finish(e),e); // No canonical state update is submitted before this all-rank success.
         for(auto& r:rank){if(accept>=0)r->commit(t,accept);On on(r->dev);ck(cudaEventRecord(r->committed,r->stream),"end accepted-state commit");}
         join();double body=0,total=0;for(auto& r:rank){On on(r->dev);float a=0,b=0;ck(cudaEventElapsedTime(&a,r->started,r->verified),"body interval");ck(cudaEventElapsedTime(&b,r->started,r->committed),"body and commit interval");body=std::max(body,double(a)*1000);total=std::max(total,double(b)*1000);}
         return {body,total,std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count()};
+    }
+    void cancelled(int t){
+        need(captured==t&&passes==2,"cancel tests full two-slot reuse schedule");for(auto& r:rank){const uint64_t cycles=1000000;r->delay.put(&cycles,8);}reset();std::string e;need(exchange->begin(e),e);
+        for(auto& r:rank){On on(r->dev);ck(cudaGraphLaunch(r->graph->exec,r->stream),"cancelled producer replay");}
+        exchange->cancel();need(!exchange->finish(e),"cancelled exchange must fail");need(!exchange->begin(e),"cancelled arena must stay poisoned");join();
+        for(auto& r:rank){exact(r->state.get(),r->saved_state,"cancel never submits canonical commit");for(auto* b:{&r->R,&r->seed,&r->state,&r->checkpoint,&r->gscratch,&r->bscratch,&r->escratch,&r->mixer_partial,&r->mixer_sum,&r->expert_partial,&r->routed_sum})b->check();}
     }
 };
 void equivalent(const Snapshot& x,const Snapshot& y,bool state){exact(x.R,y.R,"full producer/transport/consumer body");need(x.ids==y.ids,"route identity across eager/captured");need(x.probabilities.size()==y.probabilities.size()&&std::memcmp(x.probabilities.data(),y.probabilities.data(),x.probabilities.size()*4)==0,"route probabilities across eager/captured");if(state)for(int d=0;d<4;++d)exact(x.state[d],y.state[d],"accepted-state prefix");}
@@ -207,16 +238,22 @@ int main(int argc,char** argv){
             const int pos=t<=8?prefix_len:0;need(size_t(pos)+size_t(t)*2<=ids.size(),"two actual distinct row payloads");
             layer.bootstrap(model,ids,pos);const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);layer.set_input(a,t);layer.reset();layer.eager(t);const auto oracle_a=layer.snapshot(t,true);
             layer.set_input(b,t);layer.reset();layer.eager(t);const auto oracle_b=layer.snapshot(t,true);need(oracle_a.R!=oracle_b.R,"discriminating payload A/B");
+            Sequential narrow;if(t<=8){narrow=layer.sequential(a,t);equivalent(narrow.output,oracle_a,false);const auto second=layer.sequential(b,t);equivalent(second.output,oracle_b,false);}
             layer.set_input(a,t);layer.capture(t);
             for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,replay);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
             // Every narrow rejection frontier, plus first/last/full bulk prefix.
             std::set<int> keeps=t<=8?std::set<int>{0,1,t}:std::set<int>{0,1,t-1,t};if(t==3)keeps.insert(2);
             for(int accepted:keeps){layer.set_input(a,t);layer.reset();layer.eager(t);for(auto& r:layer.rank)r->commit(t,accepted);layer.join();const auto expected=layer.snapshot(t,false);
                 layer.run(t,accepted);equivalent(layer.snapshot(t,false),expected,true);
+                if(t<=8)for(int d=0;d<4;++d)exact(expected.state[d],narrow.prefix_state[accepted][d],"independent sequential actual T1 accepted state");
                 if(!accepted)for(int d=0;d<4;++d)exact(expected.state[d],layer.rank[d]->saved_state,"zero acceptance unchanged state");}
+            // Four phases explicitly reuse inbox slot0/1 within one replay.
+            // This repeated real producer body is a correctness stress only.
+            layer.capture(t,2);for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,(replay+1)%4);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
+            layer.cancelled(t);layer.set_input(a,t);layer.capture(t,1);
             std::vector<double> body,total,wall;for(int i=0;i<iterations;++i){auto x=layer.run(t,t);body.push_back(x[0]);total.push_back(x[1]);wall.push_back(x[2]);}
             layer.snapshot(t,false);std::array<int,4> routed{};for(int id:oracle_a.ids)++routed[id%4];
-            std::printf("{\"kind\":\"complete_layer\",\"T\":%d,\"prefix\":%d,\"iterations\":%d,\"body_gpu_critical_median_us\":%.6f,\"body_join_commit_gpu_span_median_us\":%.6f,\"host_begin_finish_commit_median_us\":%.6f,\"owned_entries\":[%d,%d,%d,%d],\"logical_exchanges\":2,\"wire_payload_bytes\":%llu,\"transport_bytes_per_rank\":%zu,\"output_fnv\":\"%016llx\",\"graph_ABA_skew\":true,\"all_replicas_exact\":true,\"canonical_readonly_verifier\":true,\"reject_prefixes\":%zu,\"quality_qualified\":false,\"performance_vs_selected_qualified\":false}\n",t,pos,iterations,median(body),median(total),median(wall),routed[0],routed[1],routed[2],routed[3],(unsigned long long)size_t(2)*4*3*t*N*4,layer.exchange->resident_bytes_per_rank(),(unsigned long long)fnv(oracle_a.R.data(),oracle_a.R.size()),keeps.size());
+            std::printf("{\"kind\":\"complete_layer\",\"T\":%d,\"prefix\":%d,\"iterations\":%d,\"body_gpu_critical_median_us\":%.6f,\"body_join_commit_gpu_span_median_us\":%.6f,\"host_begin_finish_commit_median_us\":%.6f,\"owned_entries\":[%d,%d,%d,%d],\"logical_exchanges\":2,\"wire_payload_bytes\":%llu,\"transport_bytes_per_rank\":%zu,\"output_fnv\":\"%016llx\",\"graph_ABA_skew\":true,\"four_phase_slot_reuse\":true,\"cancel_readonly_and_poison\":true,\"own_sequential_T1\":%s,\"all_replicas_exact\":true,\"canonical_readonly_verifier\":true,\"reject_prefixes\":%zu,\"quality_qualified\":false,\"performance_vs_selected_qualified\":false}\n",t,pos,iterations,median(body),median(total),median(wall),routed[0],routed[1],routed[2],routed[3],(unsigned long long)size_t(2)*4*3*t*N*4,layer.exchange->resident_bytes_per_rank(),(unsigned long long)fnv(oracle_a.R.data(),oracle_a.R.size()),t<=8?"true":"false",keeps.size());
         }
         std::puts("{\"kind\":\"closure\",\"status\":\"PASS_COMPLETE_LAYER_TRANSPORT_AND_COMMIT\",\"task_quality_qualified\":false,\"full40_runtime_qualified\":false,\"prefill_cost_qualified\":false}");return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_layer_probe: %s\n",e.what());return 1;}
