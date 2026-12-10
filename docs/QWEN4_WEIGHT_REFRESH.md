@@ -239,12 +239,23 @@ state and outputs. Its 349,000-input capacity run completed with 16 generated
 tokens and no streamed experts. Two 64K prefill runs took 21,614.9 and 21,597.5 ms.
 Capacity and clean prefill runs do not claim instrumented state-hash equality.
 
-The full 28-request corrected-head native diagnostic produced 12,103 tokens
+The 28-request corrected-head native diagnostic produced 12,103 tokens
 at **99.41034 t/s**, with 7,649 accepted of 9,200 offered drafts (83.1413%).
 It is a new target and generated different work from the old-head replay, so
 this result is neither an old-target exact replay nor a live AgentOps result.
-Independent corrected-head HTTP reference, live tasks, paired quality review
-and selected production qualification remain required.
+The diagnostic also caps each request at its **old-head frozen generated
+count**, while HTTP replay preserves the original 4,096-token request budget.
+Nine native requests hit that smaller cap. The independent corrected-head T1
+HTTP reference subsequently generated 14,185 tokens; all 2,082 additional
+tokens belong to those nine requests. All 28 actual input-ID hashes and
+resolved sampling controls match. Equal lengths on the other requests do not
+establish token equality; the separate same-head HTTP exact gate does that.
+The independent reference completed at **66.16981 t/s** with no drafter,
+actual width one and verifier capacity two; its selected old-head recovery
+passed. `bench/qwen4_decode/receipts/20261210-head-http-reference.json` records
+the new canonical package hash and cap audit without publishing task contents.
+Corrected-head DFlash HTTP exact replay, live tasks, paired quality review and
+selected production qualification remain required.
 
 Job 067 also completed the original-head MTP1207 fixed-width-4 diagnostic on
 the same engine: 28 requests, 12,993 generated tokens, **98.47180 t/s**, with

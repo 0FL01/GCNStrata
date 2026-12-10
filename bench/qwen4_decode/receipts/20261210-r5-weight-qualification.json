@@ -2479,6 +2479,8 @@
     "066-v32-dflash-native": {
       "corpus_sha256": "b12a0ff66f569ed67d4fd3a68e814cd5e0a832e37308eed8161264c3e24ae9d8",
       "exact_http_output_claim": false,
+      "full_original_request_cap_claim": false,
+      "generation_cap_policy": "old-head frozen actual generated count; original request cap is 4096",
       "metrics": {
         "accepted": 7649,
         "generated": 12103,
@@ -2492,6 +2494,17 @@
         "wall_ms": 181409.524925
       },
       "native_diagnostic_only": true,
+      "native_length_limited_request_indices": [
+        3,
+        13,
+        16,
+        18,
+        19,
+        22,
+        23,
+        25,
+        26
+      ],
       "result_sha256": "e9bfa11b8f07886b77c7b8babeefcd805a08fa58201bede82aece0d388c27401",
       "returncode": 0,
       "runtime_config_sha256": "6116edcfcb45bb796e52b4e5e9ddd56a18c32663466b89047eb2e957771a6bbf",
