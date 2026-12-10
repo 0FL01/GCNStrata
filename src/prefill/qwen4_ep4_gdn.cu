@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <stdexcept>
 
 namespace strata::kernels {
 namespace {
@@ -95,6 +96,39 @@ template<bool Commit> __global__ void recurrence(float* state,const float* h,con
     }
     if(Commit)for(int r=0;r<Rows;++r)base[size_t(r)*HV*S]=s[r];
 }
+// Same declared expressions and geometry as recurrence above. The isolated
+// second symbol keeps the retained baseline callable while testing the actual
+// CTA-size contract. Baseline commit had 19 VGPR spills with an implicit1024
+// maximum-workgroup contract although every launch has only64 threads.
+template<bool Commit> __global__ __launch_bounds__(Cols*RG) void recurrence_bounded(
+    float* state,const float* h,const float* gate,const float* beta,float* output,
+    int tokens,const int32_t* keep,uint32_t* status) {
+    const int head=blockIdx.x,cb=blockIdx.y,col=cb*Cols+threadIdx.x,rg=threadIdx.y,tid=rg*Cols+threadIdx.x;
+    const int count=Commit?*keep:tokens;
+    if(count<0||count>tokens){if(tid==0)atomicExch(status,1u);return;}
+    if(Commit&&count==0)return;
+    __shared__ float q[S],k[S],red[RG][Cols];
+    float s[Rows];float* base=state+(size_t(rg*Rows)*HV+head)*S+col;
+#pragma unroll
+    for(int r=0;r<Rows;++r)s[r]=base[size_t(r)*HV*S];
+    for(int t=0;t<count;++t) {
+        const float* in=h+size_t(t)*C;__syncthreads();
+        for(int j=tid;j<S;j+=Cols*RG){q[j]=in[(head%HK)*S+j];k[j]=in[HK*S+(head%HK)*S+j];}
+        __syncthreads();const float g=__expf(gate[t*HV+head]);float kv=0.f;
+#pragma unroll
+        for(int r=0;r<Rows;++r)kv=__fmaf_rn(s[r],k[rg*Rows+r],kv);
+        red[rg][threadIdx.x]=kv;__syncthreads();
+        const float dot=__fadd_rn(__fadd_rn(__fadd_rn(red[0][threadIdx.x],red[1][threadIdx.x]),red[2][threadIdx.x]),red[3][threadIdx.x]);
+        const float delta=__fmul_rn(__fmaf_rn(-g,dot,in[2*HK*S+head*S+col]),beta[t*HV+head]);float o=0.f;
+#pragma unroll
+        for(int r=0;r<Rows;++r){s[r]=__fmaf_rn(g,s[r],__fmul_rn(k[rg*Rows+r],delta));if(!Commit)o=__fmaf_rn(s[r],q[rg*Rows+r],o);}
+        if(!Commit) {
+            __syncthreads();red[rg][threadIdx.x]=o;__syncthreads();
+            if(rg==0)output[size_t(t)*V+head*S+col]=__fmul_rn(__fadd_rn(__fadd_rn(__fadd_rn(red[0][threadIdx.x],red[1][threadIdx.x]),red[2][threadIdx.x]),red[3][threadIdx.x]),rsqrtf(float(S)));
+        }
+    }
+    if(Commit)for(int r=0;r<Rows;++r)base[size_t(r)*HV*S]=s[r];
+}
 __global__ void norm(const float* z,const float* gamma,float* y) {
     const int head=blockIdx.x,token=blockIdx.y,c=threadIdx.x;const size_t at=size_t(token)*V+head*S+c;
     const float value=y[at],sq=sum32(__fmul_rn(value,value));__shared__ float part[4];
@@ -146,5 +180,51 @@ bool qwen4_ep4_gdn_commit(const Qwen4EP4GdnState& state,const Qwen4EP4GdnScratch
     recurrence<true><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,nullptr,tokens,keep,s.status);
     commit_history<<<C/256,256,0,st>>>(state.history,s.qkv,tokens,keep,s.status);
     return checked(cudaGetLastError(),error);
+}
+bool qwen4_ep4_gdn_produce_narrow(const Qwen4EP4GdnWeights& w,const Qwen4EP4GdnState& state,
+                                const Qwen4EP4GdnScratch& s,const float* input,float* partial,int t,
+                                Qwen4EP4GdnNarrowProfile profile,const Qwen4EP4GdnMarks* marks,
+                                void* stream,std::string& error) {
+    const unsigned p=static_cast<unsigned>(profile);
+    if(p>3||t>8)return fail("narrow profile admission",error);
+    if(p==0&&!marks)return qwen4_ep4_gdn_produce(w,state,s,input,partial,t,nullptr,stream,error);
+    if(!valid(state,s,t,stream)||!input||!partial||input==partial||!w.qkv||!w.z||!w.out||!w.alpha||!w.beta||
+       !w.conv||!w.gamma||!w.dt||!w.a||!native_mmvq_multi_exact())return fail("narrow producer admission",error);
+    try {
+        auto st=reinterpret_cast<cudaStream_t>(stream);
+        auto mark=[&](unsigned n){if(marks&&marks->mark)marks->mark(marks->user,n,stream);};
+        auto dot=[&](const void* weights,const void* image,float* output,int k,int m){
+            if(p&2u){if(!native_qwen4_q8_rows_variant(weights,image,output,k,m,m,t,2,false,stream))
+                throw std::runtime_error("explicit local Q8 R2 admission");}
+            else native_q8_0_mmvq(weights,image,output,k,m,t,stream);
+        };
+        mark(0);if(!checked(cudaMemsetAsync(s.status,0,4,st),error))return false;
+        native_quantize_q8_1(input,s.xq,N,t,stream);mark(1);
+        dot(w.qkv,s.xq,s.qkv,N,C);mark(2);dot(w.z,s.xq,s.z,N,V);mark(3);
+        gates<<<dim3(HV,t),64,0,st>>>(input,w.alpha,w.beta,w.dt,w.a,s.gate,s.beta);mark(4);
+        conv<<<dim3(C/S,t),S,0,st>>>(state.history,s.qkv,w.conv,s.h);mark(5);
+        if(p&1u)recurrence_bounded<false><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,s.y,t,nullptr,s.status);
+        else recurrence<false><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,s.y,t,nullptr,s.status);
+        mark(6);norm<<<dim3(HV,t),S,0,st>>>(s.z,w.gamma,s.y);mark(7);
+        native_quantize_q8_1(s.y,s.yq,V,t,stream);mark(8);dot(w.out,s.yq,partial,V,N);mark(9);
+        return checked(cudaGetLastError(),error);
+    }catch(const std::exception& e){error=std::string("EP4 GDN: ")+e.what();return false;}
+}
+bool qwen4_ep4_gdn_commit_narrow(const Qwen4EP4GdnState& state,const Qwen4EP4GdnScratch& s,int tokens,
+                               const int32_t* keep,Qwen4EP4GdnNarrowProfile profile,const Qwen4EP4GdnMarks* marks,
+                               void* stream,std::string& error) {
+    const unsigned p=static_cast<unsigned>(profile);
+    if(p>3||tokens>8)return fail("narrow commit profile admission",error);
+    if(!(p&1u)&&!marks)return qwen4_ep4_gdn_commit(state,s,tokens,keep,stream,error);
+    if(!valid(state,s,tokens,stream)||!keep)return fail("narrow commit admission",error);
+    try {
+        auto st=reinterpret_cast<cudaStream_t>(stream);
+        if(p&1u)recurrence_bounded<true><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,nullptr,tokens,keep,s.status);
+        else recurrence<true><<<dim3(HV,S/Cols),dim3(Cols,RG),0,st>>>(state.recurrent,s.h,s.gate,s.beta,nullptr,tokens,keep,s.status);
+        if(marks&&marks->mark)marks->mark(marks->user,10,stream);
+        commit_history<<<C/256,256,0,st>>>(state.history,s.qkv,tokens,keep,s.status);
+        if(marks&&marks->mark)marks->mark(marks->user,11,stream);
+        return checked(cudaGetLastError(),error);
+    }catch(const std::exception& e){error=std::string("EP4 GDN: ")+e.what();return false;}
 }
 }

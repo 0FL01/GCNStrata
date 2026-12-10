@@ -2231,6 +2231,10 @@ if(STRATA_QWEN4_HEAD_EP4_COMPONENTS)
   add_executable(qwen4_head_ep4_cost_probe bench/qwen4_decode/head_ep4_cost_probe.cu)
   target_include_directories(qwen4_head_ep4_cost_probe PRIVATE include ${_strata_gpu_include_directories})
   target_link_libraries(qwen4_head_ep4_cost_probe PRIVATE strata_head_ep4 strata_artifact)
+  set_source_files_properties(bench/qwen4_decode/head_ep4_gdn_narrow_probe.cu PROPERTIES LANGUAGE HIP)
+  add_executable(qwen4_head_ep4_gdn_narrow_probe bench/qwen4_decode/head_ep4_gdn_narrow_probe.cu)
+  target_include_directories(qwen4_head_ep4_gdn_narrow_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_head_ep4_gdn_narrow_probe PRIVATE strata_head_ep4 strata_artifact)
 endif()
 
 # Additive token-tree arithmetic oracle. No product target dispatches it.
