@@ -74,3 +74,11 @@ only `gpus` and `exclusive`. Concrete CPU admission parses that exact draft
 through the current campaign worker before publication. V2 also retains the
 raw private Docker-exec stdout envelope before exit and JSON checks, so a
 malformed transfer cannot silently discard its diagnostic bytes.
+
+V2 also remained unsubmitted after review found the canonical KFD status was
+`OWN_DEVICES_EMPTY`, while the new wrapper expected `EMPTY`. V3 binds the
+actual status explicitly and executes the pinned resource helper's empty
+branch on a CPU registry fixture before submission, rejecting a wrong device
+set and a remaining own holder. This validates the status contract; it does
+not substitute for actual post-request GPU cleanup. Both earlier packets and
+the review that superseded v2's publication approval remain intact.

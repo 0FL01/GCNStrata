@@ -279,7 +279,7 @@ def run(args):
     finally:
         try:
             row['kfd_after'] = resources.campaign_kfd([0, 1, 2, 3], timeout=40)
-            need(row['kfd_after']['status'] == 'EMPTY', 'GPU cleanup incomplete')
+            need(row['kfd_after']['status'] == 'OWN_DEVICES_EMPTY', 'GPU cleanup incomplete')
             need(resources.validate_lease(base, args.lease_plan, args.lease_plan_sha256) == lease, 'Campaign owner changed')
         except BaseException as exc:
             row.update(status='ERROR', closure_error=repr(exc))
