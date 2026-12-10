@@ -260,6 +260,9 @@ def main():
     if p.get('head_transition'):
         import agentops_mtp_release as MR
         alternate = MR.validate(p, root)
+    elif p['kind']=='qwen4-dflash2-kernel-production-v1' and 'alternate_mtp1207' in p:
+        import agentops_mtp_release as MR
+        alternate = MR.validate_kernel(p, root)
     elif not mtp_only:need('alternate_mtp1207' not in p, 'MTP release annex requires its explicit owner')
     pub = load(root / 'publication.private.json')
     need(pub == p['publication'] and pub['status']=='MAIN_PUBLICATION_PASS' and pub['candidate_source_commit']==p['identity']['source_commit'] and
@@ -385,7 +388,8 @@ def main():
         for item in p['artifacts']:need(sha(release/item['release_name'])==item['sha256'],'Installed release changed')
         result={'status':'PASS','detail_status':'QUALIFIED_PRODUCTION_PASS',**p['identity'],'identity':p['identity'],'admission':admission,'installed_replay':totals,'container_id':candidate_id,'compose_sha256':p['installed_compose_sha256'],'artifact_closure':p['artifacts'],'plan_sha256':a.plan_sha256,'parent_identity':p['before'],'out':str(out),'audit':str(audit)}
         if alternate:
-            need((MR.validate_original(p,root) if mtp_only else MR.validate(p,root))==alternate,'Alternate MTP admission changed')
+            repeated = MR.validate_original(p,root) if mtp_only else MR.validate_kernel(p,root) if p['kind']=='qwen4-dflash2-kernel-production-v1' else MR.validate(p,root)
+            need(repeated==alternate,'Alternate MTP admission changed')
             result.update(alternate_mtp1207={**alternate,'installed_profile':p['alternate_mtp1207']['profile']['installed_path'],
                                              'installed_runtime':str(release/'mtp1207'),
                                              'installed_files':MR.verify_installed(p,alternate)})

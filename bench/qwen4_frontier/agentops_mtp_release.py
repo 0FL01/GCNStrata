@@ -1,9 +1,11 @@
-"""Install the supported MTP1207 alternate beside an active corrected-head DF.
+"""Install the supported MTP1207 alternate beside a qualified active DF.
 
 This annex delivers actual loadable runtime files and a measured profile. It
 does not select that profile or claim that DFlash loads the MTP drafter.
 """
 import copy
+import json
+import math
 from pathlib import Path
 import shutil
 
@@ -11,6 +13,11 @@ import agentops_mtp_weight_policy as M
 from agentops_http_candidate import load, need, pin, sha
 
 KIND = 'qwen4-mtp1207-release-alternate-v1'
+KERNEL_KIND = 'qwen4-mtp1207-kernel-release-alternate-v1'
+KERNEL_FIELDS = {'capacity_receipt', 'capacity_info', 'clean_receipt', 'clean_requests', 'canonical_requests'}
+# Original-head R5 native067, 28 fixed actual AgentOps inputs, source64. This
+# anchors target output IDs only; its ELF state/capacity gates are never reused.
+KERNEL_CANONICAL_REQUESTS_SHA = '7ff4847018d60b0ab6ecd557cc823c6b83b922db5ce61fc7b3f5b8e9a0b802e2'
 MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE': '2', 'STRATA_QWEN4_MTP_PREFILL8': '1',
            'STRATA_MTP_STAGE0': '1', 'STRATA_QWEN4_MTP_HIDDEN_BATCH': '1'}
 
@@ -38,9 +45,93 @@ def validate_original(plan, root):
     return _validate(plan, root, target, 'candidate')
 
 
-def _validate(plan, root, target, capacity_arm):
+def kernel_profile(df, directory, declared):
+    import agentops_kernel_policy as K
+    delta = K.transition(declared)
+    need(declared['kind'] in (K.MICRO2_PROFILE, K.MICRO4_PROFILE) and
+         set(delta) == {'STRATA_Q4_MICROPIPE'}, 'MTP kernel annex currently admits the explicit PP4 micro transition only')
+    value = copy.deepcopy(df)
+    need({key: value['env'].get(key) for key in delta} == delta, 'Active micro control differs from the declared transition')
+    del value['env']['STRATA_Q4_MICROPIPE']
+    return profile(value, directory)
+
+
+def validate_kernel(plan, root):
+    import agentops_kernel_policy as K
+    need(plan['kind'] == K.PRODUCTION_KIND and 'head_transition' not in plan,
+         'Kernel MTP annex requires the unchanged-head kernel owner')
+    df = load(root / 'candidate.json'); target = M.option(df['args'], '--native')
+    before = load(pin(plan['before']['config']))
+    need(target == M.option(before['args'], '--native'), 'Kernel MTP annex cannot change the selected target head')
+    proof = _validate(plan, root, target, 'candidate', kernel=True)
+    annex = plan['alternate_mtp1207']; state = load(pin(annex['state_receipt']))
+    native_plan = state['identity']['plan']; p = native_plan['candidate']; identity = plan['identity']
+    reference = native_plan['reference']
+    need(all(reference[key] == p[key] for key in ('binary', 'source_commit', 'elf_sha256')) and
+         state['identity']['state_reference'] == {'verifier_capacity': 2, 'actual_window_width': 1, 'drafter': 'none'},
+         'Fresh same-ELF actual-T1 MTP oracle required')
+    arms = {a['arm']: a for a in state['arms']}; checks = arms['candidate']['checks']
+    state_cases = {'actual/base', 'hot/live-append', 'hot/detour', 'hot/remount', 'reset/control',
+                   'stop/decode-control', 'stop/decode', 'stop/prefill',
+                   'reset/after-decode', 'reset/after-prefill'}
+    need(all(set(arm['rows']) == state_cases for arm in arms.values()),
+         'Complete fresh MTP actual/live/STOP/reset state work required')
+    coverage = checks['real_draft_coverage']
+    need(coverage['drafter'] == 'mtp' and 0 < coverage['accepted'] < coverage['offered'] and
+         all(x['accept'] == x['offered'] == 0 for x in arms['reference']['rows'].values()),
+         'MTP real accept/reject and no-drafter reference coverage missing')
+    for phase in ('decode', 'prefill'):
+        need(arms['candidate']['rows']['stop/' + phase]['finish'] == 'cancel' and
+             checks['own_reset_after_' + phase]['output_ids_equal'] is True and
+             checks['own_reset_after_' + phase]['committed_state_equal'] is True,
+             'Fresh MTP STOP/reset closure missing: ' + phase)
+    cap = load(pin(annex['capacity_receipt']))
+    need(cap['identity']['plan'] == native_plan, 'MTP capacity must repeat the same fresh ELF/profile plan')
+    info = load(pin(annex['capacity_info']))
+    need(int(info['context']) == 350000 and int(info['expert_slots']) == 10240 and
+         info['kv'] == 'int8' and int(info['spec']) == 4 and int(info['mtp_max']) == 0,
+         'Fresh MTP observed350K/full-residency runtime differs')
+    clean = load(pin(annex['clean_receipt'])); ci = clean['identity']; cm = clean['metrics']
+    need(clean['status'] == 'PASS_NATIVE_DIAGNOSTIC' and ci['mode'] == 'clean' and ci['screen_cap'] is None and
+         ci['source_commit'] == identity['source_commit'] == p['source_commit'] and
+         ci['elf_sha256'] == identity['elf_sha256'] == p['elf_sha256'] and
+         ci['runtime_config_sha256'] == p['config_sha256'] and ci['expected_drafter'] == 'mtp' and
+         ci['expected_spec'] == 4 and ci['expected_pipeline_windows'] == 0 and ci['indices'] == list(range(28)) and
+         'STRATA_Q4_MICROPIPE' not in ci['env'] and not any(k.startswith('STRATA_DFLASH2') for k in ci['env']),
+         'Fresh MTP clean28 must bind the winning ELF with micro/DF controls absent')
+    need(annex['canonical_requests']['sha256'] == KERNEL_CANONICAL_REQUESTS_SHA,
+         'Original-head canonical28 anchor differs')
+    def rows(item):
+        return [json.loads(line) for line in Path(pin(item)).read_text().splitlines() if line]
+    golden, actual = rows(annex['canonical_requests']), rows(annex['clean_requests'])
+    need(len(golden) == len(actual) == cm['requests'] == 28 and
+         [x['corpus_index'] for x in actual] == list(range(28)), 'Complete ordered MTP actual28 required')
+    for a, b in zip(golden, actual):
+        need(all(a[key] == b[key] for key in ('corpus_index', 'input_sha256', 'request_sha256', 'n',
+                                             'read_n', 'reused', 'cap', 'tokens', 'generated', 'finish')) and
+             b['tail']['experts_streamed'] == '0', 'Fresh MTP canonical target/work differs')
+    need(cm['generated'] == sum(x['generated'] for x in actual) == 12993 and
+         cm['read_n'] == sum(x['read_n'] for x in actual) == 90331 and
+         cm['accepted'] == sum(x['accept'] for x in actual) and
+         cm['offered'] == sum(x['offered'] for x in actual) and 0 <= cm['accepted'] <= cm['offered'] and
+         all(math.isfinite(cm[k]) and cm[k] > 0 for k in ('tg_ms', 'pp_ms', 'pooled_tg_tps')) and
+         math.isclose(cm['tg_ms'], sum(x['tg_ms'] for x in actual), abs_tol=1e-6) and
+         math.isclose(cm['pp_ms'], sum(x['pp_ms'] for x in actual), abs_tol=1e-6) and
+         abs(cm['pooled_tg_tps'] - 1000 * cm['generated'] / cm['tg_ms']) < 1e-9,
+         'Fresh MTP clean metrics are incomplete or not reproducible')
+    return dict(proof, kernel_annex_kind=KERNEL_KIND, source_commit=identity['source_commit'],
+                elf_sha256=identity['elf_sha256'], fresh_elf_gates=True, previous_elf_gates_reused=False,
+                micro_pipeline_in_alternate=False, clean_actual28=cm,
+                clean_receipt_sha256=annex['clean_receipt']['sha256'],
+                clean_requests_sha256=annex['clean_requests']['sha256'],
+                canonical_requests_sha256=annex['canonical_requests']['sha256'],
+                capacity_info_sha256=annex['capacity_info']['sha256'])
+
+
+def _validate(plan, root, target, capacity_arm, *, kernel=False):
     annex = plan['alternate_mtp1207']
-    need(set(annex) == {'kind', 'runtime', 'profile', 'state_receipt'} and annex['kind'] == KIND,
+    need(set(annex) == {'kind', 'runtime', 'profile', 'state_receipt'} | (KERNEL_FIELDS if kernel else set()) and
+         annex['kind'] == (KERNEL_KIND if kernel else KIND),
          'Explicit complete MTP1207 alternate annex required')
     runtime = annex['runtime']; files = M.runtime(runtime)
     need(all(files[name]['sha256'] == digest for name, digest in M.UPDATED.items()), 'MTP1207 weight revision differs')
@@ -48,7 +139,8 @@ def _validate(plan, root, target, capacity_arm):
     need(set(cfg) == {'path', 'sha256', 'installed_path', 'container_alias'} and
          Path(cfg['path']).resolve() == root / 'mtp1207.json', 'Pinned alternate profile in promotion packet required')
     pin(cfg); actual = load(cfg['path']); df = load(root / 'candidate.json')
-    need(actual == profile(df, runtime['path']), 'MTP alternate differs beyond the measured drafter transition')
+    expected = kernel_profile(df, runtime['path'], plan['kernel_transition']) if kernel else profile(df, runtime['path'])
+    need(actual == expected, 'MTP alternate differs beyond the measured drafter transition')
     need(M.option(actual['args'], '--native') == target and
          M.option(actual['args'], '--native-dense-gguf') == target and
          M.option(actual['args'], '--max-context') == '350000', 'Alternate target/context differs')
@@ -76,7 +168,8 @@ def _validate(plan, root, target, capacity_arm):
         check = arms['candidate']['checks'][case]
         need(check['committed_state_equal'] is True and check['output_ids_equal'] is True,
              'MTP alternate target-state/reset control failed: ' + case)
-    cap = load(root / plan['native_receipts']['capacity'])
+    cap_path = pin(annex['capacity_receipt']) if kernel else root / plan['native_receipts']['capacity']
+    cap = load(cap_path)
     need(cap['status'] == 'CLEAN_CAPACITY_PASS' and cap['identity']['plan'][capacity_arm] == p,
          'MTP alternate requires its own observed capacity arm')
     rows = {a['arm']: a for a in cap['arms']}
@@ -88,7 +181,7 @@ def _validate(plan, root, target, capacity_arm):
             'active_dflash_loads_mtp': False, 'alternate_selected': False,
             'profile_sha256': cfg['sha256'], 'runtime_manifest_sha256': runtime['manifest_sha256'],
             'files': files, 'state_receipt_sha256': annex['state_receipt']['sha256'],
-            'capacity_receipt_sha256': sha(root / plan['native_receipts']['capacity']),
+            'capacity_receipt_sha256': sha(cap_path),
             'capacity_arm': capacity_arm, 'same_head_state_and_capacity_pass': True, 'alternate_live_agentops_claim': False}
 
 
