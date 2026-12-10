@@ -2157,3 +2157,44 @@ remain decisive. The paired EP2 replicated-body experiment separately targets
 a material decrease in exchanges; it must retain coherent prefill/T1/spec
 math and real state/capacity gates. The>=200t/s goal remains open.
 Evidence: [native arithmetic receipt](../../bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
+
+
+## R8 HC W16A16/DOT2: numerical closure, complete-chain rejection (2026-12-10)
+
+The opt-in main40 HC prototype `688cf5a6ce8caf6d4964a23819bc54fa22808358`
+converts 240 HC matrices into FP16 in the existing weight arena, assigns distinct
+runtime kind 6 and versioned math identity, and keeps residual/RMS/recurrent
+arithmetic FP32. Its coherent build covers all typed prefill/T1/spec consumers;
+the full runtime was not executed. The failed initial 314 build remains retained.
+
+Owner-queued 100–103 executed four disjoint native gfx906 component shards.
+All exact BF16 capture, canonical FP32 R/RMS, independent FP64, new-target
+prefix/materialized-prefill/Q8-image, guards and changed-input graph A/B/A
+oracles passed. Maximum change from the original mixed output is NRMSE
+0.000144259178216; minimum cosine is 0.999999989596. These are operator results,
+not language quality or 350K qualification. Widths 1–7 are prefixes of two actual
+T8 windows at layers 0/3/20/39, both HC halves. PP4 disk SAVE/RESTORE remains
+unsupported; only its negative admission is required in a future model gate.
+
+The frozen speed discriminator failed at every width. For eight complete HC
+reads, T2 increased 332.960→1018.560 microseconds (0.326893x) and T3 increased
+383.919→1060.240 microseconds (0.362106x). Neither meets the required 10% saving.
+The unchanged prototype is parked; no full-model or live experiment is justified.
+
+Actual linked code-object inspection corrects the resource interpretation:
+norm/down logical metadata reports 37 VGPR (Window) / 42 VGPR (Batch), while both
+kernel descriptors encode 132 allocated VGPR/thread. The same code object is
+present byte-for-byte in the measured probe and unexecuted runtime. LDS 32912 B
+alone limits this entry to one 256-thread CTA per 64 KiB CU. These are static
+resource limits, not measured occupancy. The prior 37 VGPR report must not be
+read as physical allocation. Phase attribution is still unmeasured.
+
+Source inspection identifies a materially different next discriminator:
+pack normalized FP16 operands once per row, then consume small K tiles. The
+rejected entry repeats full RMS/packing in 65 CTAs and holds the full operand
+tile; the original narrow BF16 baseline already overlaps norm/down/up in one
+persistent grid. Any successor must retain explicit math identity, phase
+controls, old/new complete-chain timing, and early 64K prefill/state/quality
+gates. DOT2 instruction throughput alone is not evidence of model benefit.
+
+Receipt: `bench/qwen4_decode/receipts/20261210-r8-hc-dot2-component-negative.json`.
