@@ -425,6 +425,12 @@ def helper_payload(root,manifest,action,role,record=None):
     elif recipe['candidate'].get('numerical_transition'):
         result.update(architecture_profile=recipe['candidate']['numerical_transition']['kind'],
                       reference_config=load(recipe['production']['config']['path']))
+        context=numerical_policy.reference_context(recipe['candidate']['numerical_transition'])
+        if context is not None:
+            production=recipe['production']
+            numerical_policy.require_reference_identity({'source_commit':production['source_commit'],
+                'elf_sha256':production['binary']['sha256'],'config_sha256':production['config']['sha256']},context)
+            result['numerical_reference_context']=context
     elif recipe['candidate'].get('kernel_transition'):
         result.update(architecture_profile=recipe['candidate']['kernel_transition']['kind'],
                       reference_config=load(recipe['production']['config']['path']))

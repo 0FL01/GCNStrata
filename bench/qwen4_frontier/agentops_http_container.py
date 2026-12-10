@@ -38,6 +38,15 @@ COMPOSITION_DELTA = {'STRATA_Q4_NATIVE_COMPOSITION': '1', 'STRATA_Q4_W4A4': 'g16
 ORIGINAL_DENSE_PROFILE = 'qwen4-native-body-original-dense-v1'
 ORIGINAL_DENSE_DELTA = {'STRATA_Q4_NATIVE_COMPOSITION': 'dense-q8', 'STRATA_Q4_HC_DOT2': '2',
                          'STRATA_Q4_DENSE_W4': '0', 'STRATA_Q4_ROUTER_F32': '1'}
+ORIGINAL_DENSE_E12_DELTA = dict(ORIGINAL_DENSE_DELTA, STRATA_Q4_W4A4='g16-g32pp')
+ORIGINAL_DENSE_E12_REFERENCE = {
+    'kind': 'qwen4-restored-e12-reference-v1',
+    'identity': {
+        'source_commit': 'e12e899feb9d40353267c149f2876946aa184e56',
+        'elf_sha256': 'ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2',
+        'config_sha256': '860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a',
+    },
+}
 W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
 W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp'}
@@ -146,12 +155,22 @@ def relevant(env):
              'HIP_PATH','HIP_DEVICE_LIB_PATH','LLVM_PATH'} or k in OBSERVER_ENV)}
 
 
-def normalize_reference_environment(env,delta,reference,architecture_profile):
+def normalize_reference_environment(env,delta,reference,architecture_profile,reference_context=None):
     base={key:value for key,value in env.items() if key not in delta}
     removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
              'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
     need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
-    if architecture_profile == ORIGINAL_DENSE_PROFILE:
+    if reference_context is not None:
+        need(architecture_profile == ORIGINAL_DENSE_PROFILE and reference_context == ORIGINAL_DENSE_E12_REFERENCE,
+             'Unsupported explicit numerical reference context')
+        need(delta in ({}, ORIGINAL_DENSE_E12_DELTA), 'Restored e12 requires all five original-dense controls')
+        need(env.get('STRATA_Q4_HC_HPA_WEIGHTS') == reference.get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
+             'STRATA_Q4_AFFINE_GU' not in env and 'STRATA_Q4_AFFINE_GU' not in reference and
+             not set(ORIGINAL_DENSE_E12_DELTA) & set(reference) and
+             all(env.get(key) == value for key,value in delta.items()) and
+             (delta != {} or not set(ORIGINAL_DENSE_E12_DELTA) & set(env)),
+             'Original dense controls or explicit restored e12 baseline differ')
+    elif architecture_profile == ORIGINAL_DENSE_PROFILE:
         need(delta in ({}, ORIGINAL_DENSE_DELTA), 'Unsupported original dense phase-reference delta')
         need(env.get('STRATA_Q4_W4A4') == reference.get('STRATA_Q4_W4A4') == 'g16-g32pp' and
              env.get('STRATA_Q4_HC_HPA_WEIGHTS') == reference.get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
@@ -192,8 +211,15 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
 
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
-          head_transition=None,head_candidate=False):
+          head_transition=None,head_candidate=False,numerical_reference_context=None):
     need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,ORIGINAL_DENSE_PROFILE,*W4A4_CONTROLS,*KERNEL_DELTAS),'Unsupported architectural profile')
+    need(numerical_reference_context is None or
+         (architecture_profile == ORIGINAL_DENSE_PROFILE and numerical_reference_context == ORIGINAL_DENSE_E12_REFERENCE),
+         'Unsupported live numerical reference context')
+    if numerical_reference_context is not None and delta == {}:
+        need(expected_elf == ORIGINAL_DENSE_E12_REFERENCE['identity']['elf_sha256'] and
+             config_sha == ORIGINAL_DENSE_E12_REFERENCE['identity']['config_sha256'],
+             'Reference process must be the exact restored e12 executable and configuration')
     speculative=architecture_profile is not None
     head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
     t1=architecture_profile==HEAD_T1_PROFILE
@@ -237,7 +263,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
                  'MTP-only release changed the active DFlash runtime')
             base_environment = relevant(env)
         else:
-            base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
+            base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile,numerical_reference_context)
         if architecture_profile in KERNEL_DELTAS or architecture_profile in (NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,ORIGINAL_DENSE_PROFILE,*W4A4_CONTROLS):
             need(base_argv==argv,'Kernel transition changed resolved argv')
     expected_spec=2 if t1 else 8 if speculative else 4
@@ -276,6 +302,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             'environment_sha256':sha(encoded(relevant(env))),
             'base_environment_sha256':sha(encoded(base_environment)),'renderer':renderer.identity,
             **({'base_argv_sha256':sha(encoded(base_argv)),'architecture_profile':architecture_profile} if speculative else {}),
+            **({'numerical_reference_context':numerical_reference_context} if numerical_reference_context is not None else {}),
             **({'head_target':head_transition['candidate_target' if head_candidate else 'reference_target'],
                 'head_reference_only':t1} if head else {}),
             **({'actual_window_width':1,'verifier_capacity':2} if t1 else {}),
@@ -326,7 +353,7 @@ def main():
             need(renderer.identity==packet['expected_renderer'],'actual renderer differs')
             result={'binding':probe(renderer,packet['config_sha256'],packet['elf_sha256'],packet['model'],packet['environment_delta'],
                                     packet.get('architecture_profile'),packet.get('reference_config'),
-                                    packet.get('head_transition'),packet.get('head_candidate',False))}
+                                    packet.get('head_transition'),packet.get('head_candidate',False),packet.get('numerical_reference_context'))}
         modules_match()
         verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
     signal.alarm(0)

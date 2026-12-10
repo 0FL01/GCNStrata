@@ -45,9 +45,18 @@ ORIGINAL_DENSE_PROFILE = 'qwen4-native-body-original-dense-v1'
 ORIGINAL_DENSE_LAYOUT = 'qwen4-native-body-original-dense-pp4-resident-v1'
 ORIGINAL_DENSE_CONTROLS = {COMPOSITION_CONTROL: 'dense-q8', W4A4_CONTROL: 'g16-g32pp',
                            'STRATA_Q4_HC_DOT2': '2', DENSE_CONTROL: '0', ROUTER_CONTROL: '1'}
-# The actual selected reference already owns phase W4A4. Its unchanged control
-# must remain in both environments when the four new controls are normalized.
+# The historical phase-reference contract retains its W4A4 control in both
+# environments. Restored e12 is a separate, explicitly declared reference.
 ORIGINAL_DENSE_DELTA = {k: v for k, v in ORIGINAL_DENSE_CONTROLS.items() if k != W4A4_CONTROL}
+ORIGINAL_DENSE_E12_DELTA = dict(ORIGINAL_DENSE_CONTROLS)
+ORIGINAL_DENSE_E12_REFERENCE = {
+    'kind': 'qwen4-restored-e12-reference-v1',
+    'identity': {
+        'source_commit': 'e12e899feb9d40353267c149f2876946aa184e56',
+        'elf_sha256': 'ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2',
+        'config_sha256': '860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a',
+    },
+}
 ORIGINAL_DENSE_OWNER_EXTRA = (403963904, 1343488000, 1343488000, 403963904)
 ORIGINAL_DENSE_OWNER_BYTES = (343146496, 336461824, 343146496, 336461824)
 BODY_PROFILES = (COMPOSITION_PROFILE, ORIGINAL_DENSE_PROFILE)
@@ -88,12 +97,36 @@ HTTP_KIND = 'agentops-owned-numerical-window'
 HTTP_PLAN_KIND = 'agentops-numerical-window-plan'
 
 
+def reference_context(declared):
+    """Reference admission is distinct from the candidate's runtime arithmetic."""
+    need(isinstance(declared, dict) and declared.get('kind') in SUPPORTED_PROFILES,
+         'Explicit supported numerical target required')
+    if 'reference_context' in declared:
+        need(set(declared) == {'kind', 'environment_delta', 'reference_context'} and
+             declared['kind'] == ORIGINAL_DENSE_PROFILE and
+             declared['reference_context'] == ORIGINAL_DENSE_E12_REFERENCE,
+             'Only the exact restored-e12 original-dense reference context is supported')
+        return copy.deepcopy(declared['reference_context'])
+    need(set(declared) == {'kind', 'environment_delta'}, 'Exact historical numerical declaration required')
+    return None
+
+
+def require_reference_identity(identity, context):
+    need(context == ORIGINAL_DENSE_E12_REFERENCE and
+         {k: identity.get(k) for k in ORIGINAL_DENSE_E12_REFERENCE['identity']} ==
+         ORIGINAL_DENSE_E12_REFERENCE['identity'], 'Actual restored e12 reference identity differs')
+
+
 def config_transition(base, candidate, policy, declared):
-    need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
-         declared.get('kind') in SUPPORTED_PROFILES, 'Explicit supported numerical target required')
+    context = reference_context(declared)
     delta = declared['environment_delta']
     original_dense = declared['kind'] == ORIGINAL_DENSE_PROFILE
-    if original_dense:
+    if context is not None:
+        need(delta == ORIGINAL_DENSE_E12_DELTA and
+             base['env'].get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
+             not (set(ORIGINAL_DENSE_CONTROLS) | {CONTROL}) & set(base['env']),
+             'Restored e12 reference requires original arithmetic and all five explicit body controls')
+    elif original_dense:
         need(delta == ORIGINAL_DENSE_DELTA and base['env'].get(W4A4_CONTROL) == 'g16-g32pp' and
              base['env'].get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
              not {'STRATA_Q4_HC_DOT2', COMPOSITION_CONTROL, DENSE_CONTROL, ROUTER_CONTROL, CONTROL} & set(base['env']),
@@ -127,7 +160,8 @@ def config_transition(base, candidate, policy, declared):
                 'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
-    forbidden = {CONTROL,DENSE_CONTROL,ROUTER_CONTROL,COMPOSITION_CONTROL} | (set() if original_dense else {W4A4_CONTROL})
+    phase_reference = original_dense and context is None
+    forbidden = {CONTROL,DENSE_CONTROL,ROUTER_CONTROL,COMPOSITION_CONTROL} | (set() if phase_reference else {W4A4_CONTROL})
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
          env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not forbidden & set(env),
          'Numerical target requires its exact selected resident comparison profile')
@@ -142,6 +176,9 @@ def native_transition(plan, profiles, configs):
          'Numerical and historical kernel schemas are distinct')
     need(all(profiles[key]['drafter'] == 'dflash2' and profiles[key]['spec'] == 8
              for key in ('reference', 'candidate')), 'Numerical v1 profiles must both be DFlash8')
+    context = reference_context(plan['numerical_transition'])
+    if context is not None:
+        require_reference_identity(profiles['reference'], context)
     return config_transition(configs['reference'], configs['candidate'], plan['policy'], plan['numerical_transition'])
 
 
@@ -529,6 +566,11 @@ def http_state_gate(gate, production, candidate, policy):
     identity = gate.get('identity', {})
     plan = identity.get('plan', {})
     target = candidate['numerical_transition']['kind']
+    context = reference_context(candidate['numerical_transition'])
+    if context is not None:
+        require_reference_identity({'source_commit': production['source_commit'],
+            'elf_sha256': production['binary']['sha256'],
+            'config_sha256': production['config']['sha256']}, context)
     need(target in SUPPORTED_PROFILES, 'Supported HTTP numerical target required')
     need(gate.get('status') == 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' and
          identity.get('mode') == 'state' and plan.get('schema') == NATIVE_SCHEMA and
@@ -572,7 +614,16 @@ def require_http_closed(closed, profile):
     need(closed == expected, 'Numerical candidate cleanup or executed consumer witness differs')
 
 
-def http_runtime_transition(before, after, profile=PROFILE):
+def http_runtime_transition(before, after, profile=PROFILE, context=None):
+    need(context is None or (profile == ORIGINAL_DENSE_PROFILE and context == ORIGINAL_DENSE_E12_REFERENCE),
+         'Unsupported numerical runtime reference context')
+    need(after.get('numerical_reference_context') == context,
+         'Observed numerical reference context differs from the explicit declaration')
+    if context is not None:
+        need(before.get('elf_sha256') == context['identity']['elf_sha256'] and
+             before.get('config_sha256') == context['identity']['config_sha256'] and
+             before.get('numerical_reference_context') in (None, context),
+             'Numerical HTTP baseline is not the exact restored e12 process')
     need(profile in SUPPORTED_PROFILES and after.get('architecture_profile') == profile and
          before['runtime_policy'] == after['runtime_policy'] and
          before['argv_sha256'] == after['argv_sha256'] and

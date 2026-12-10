@@ -22,6 +22,8 @@ def run(a):
  gate.q.clean_environment(os.environ);need('STRATA_SPEC_DEPTH' not in os.environ,'Ambient observer not admitted')
  need(load(plan['qualification'])['numerical_transition']['kind']==gate.numerical_policy.ORIGINAL_DENSE_PROFILE,
       'The exact declared original-dense numerical profile is required')
+ need(gate.numerical_policy.reference_context(load(plan['qualification'])['numerical_transition']) is None,
+      'This historical phase-reference gate does not admit restored-e12 context')
  execution=plan['execution'];campaign=Path(execution['campaign']);out=campaign/a.name
  need(out.parent==campaign and re.fullmatch(r'[A-Za-z0-9_.-]+',a.name),'Output path contract')
  argv=['python3','-B',str(tools/'bench/qwen4_decode/qualify_spec.py'),'--plan',plan['qualification'],
