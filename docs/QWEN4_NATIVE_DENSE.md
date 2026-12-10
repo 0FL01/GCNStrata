@@ -106,3 +106,21 @@ an ISA count. The next component may stage prepared activations once per CTA
 and specialize the admitted K values, while retaining this measured entry and
 its own arithmetic as an independent comparison. No tensor-error threshold
 was used to reject either numerical profile.
+
+## Narrow activation-reuse successor
+
+The optional `tile=4` entry stages the complete prepared activation image once
+per CTA, then reuses it across the eight logical output rows. K2048 and K4096
+are separate compile-time instantiations and the two/four group iterations are
+unrolled. Every CTA thread reaches the single staging barrier; inactive output
+rows return only afterwards. The maximum A8 LDS allocation is 36 KiB at
+T8/K4096, and the maximum A4 allocation is 20 KiB. No new runtime consumer is
+added. The target codes, scales, lane group ownership, rounded additions and
+XOR reduction are unchanged.
+
+The successor probe compares every narrow output with both the retained
+original narrow entry and the original bulk entry, including M1/7/9 tails.
+Separate ABBA records measure the previous and shared narrow entries in the
+same ELF, with both activation preparations included. This is a combined
+staging/specialization intervention; a win alone would not isolate their
+individual causal contributions.

@@ -94,6 +94,42 @@ template<int Bits,int Tile> struct Shared;
 template<int Tile> struct Shared<4,Tile>{uint4 high[Tile*32];float scale[Tile*32];};
 template<int Tile> struct Shared<8,Tile>{uint4 high[Tile*32],low[Tile*32];float scale[Tile*32];};
 
+// Diagnostic alternative for the two admitted K values. Each activation
+// group is staged once per CTA and reused by all eight output rows. This
+// changes data movement only: lane ownership, group order and reductions
+// remain the same as narrow_kernel and bulk_kernel.
+template<int Bits,int T,int Groups>
+__global__ void __launch_bounds__(Threads) narrow_shared_kernel(const uint8_t* bank,Activation<Bits> x,
+        float* output,int m,int ldy){
+    __shared__ Shared<Bits,T*Groups/32> a;
+    const unsigned row=blockIdx.x*RowsPerBlock+(threadIdx.x/32),lane=threadIdx.x&31;
+    for(unsigned i=threadIdx.x;i<T*Groups;i+=Threads){
+        a.high[i]=x.high[i];
+        if constexpr(Bits==8)a.low[i]=x.low[i];
+        a.scale[i]=x.scale[i];
+    }
+    __syncthreads();
+    if(row>=unsigned(m))return; // all threads have completed the only barrier.
+    float sum[T]={};
+#pragma unroll
+    for(unsigned base=0;base<Groups;base+=32){
+        const unsigned g=base+lane;
+        Weight<Bits> w;w.load(bank,row*Groups+g,unsigned(m)*Groups);
+#pragma unroll
+        for(int t=0;t<T;++t){
+            const unsigned i=t*Groups+g;uint4 low{};
+            if constexpr(Bits==8)low=a.low[i];
+            sum[t]=__fadd_rn(sum[t],w.apply(a.high[i],low,a.scale[i]));
+        }
+    }
+#pragma unroll
+    for(int t=0;t<T;++t){
+#pragma unroll
+        for(int delta=16;delta;delta>>=1)sum[t]=__fadd_rn(sum[t],__shfl_xor_sync(0xffffffffu,sum[t],delta,32));
+        if(!lane)output[size_t(t)*ldy+row]=sum[t];
+    }
+}
+
 template<int Bits,int Tile>
 __global__ void __launch_bounds__(Threads) bulk_kernel(const uint8_t* bank,Activation<Bits> x,
         float* output,int k,int m,int rows,int ldy){
@@ -139,6 +175,12 @@ template<class Input> bool prepare(const Input* x,int k,int rows,int bits,void* 
 template<int Bits> void launch(const void* bank,const void* prepared,float* out,int k,int m,int rows,int ldy,int tile,cudaStream_t s){
     const Activation<Bits> x(prepared,size_t(rows)*(k/32));const auto* weights=static_cast<const uint8_t*>(bank);
     if(tile==16){bulk_kernel<Bits,16><<<dim3((m+RowsPerBlock-1)/RowsPerBlock,(rows+15)/16),Threads,0,s>>>(weights,x,out,k,m,rows,ldy);return;}
+    if(tile==4){
+#define DENSE_SHARED_CASE(T) case T:if(k==2048)narrow_shared_kernel<Bits,T,64><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,m,ldy);else narrow_shared_kernel<Bits,T,128><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,m,ldy);break
+        switch(rows){DENSE_SHARED_CASE(1);DENSE_SHARED_CASE(2);DENSE_SHARED_CASE(3);DENSE_SHARED_CASE(4);DENSE_SHARED_CASE(5);DENSE_SHARED_CASE(6);DENSE_SHARED_CASE(7);DENSE_SHARED_CASE(8);}
+#undef DENSE_SHARED_CASE
+        return;
+    }
 #define DENSE_CASE(T) case T:narrow_kernel<Bits,T><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,k,m,ldy);break
     switch(rows){DENSE_CASE(1);DENSE_CASE(2);DENSE_CASE(3);DENSE_CASE(4);DENSE_CASE(5);DENSE_CASE(6);DENSE_CASE(7);DENSE_CASE(8);}
 #undef DENSE_CASE
@@ -149,7 +191,7 @@ bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out
 bool qwen4_dense_w4_mm(const void* bank,const void* prepared,float* out,int k,int m,int rows,int ldy,int bits,int tile,void* stream){
     if(!aligned(bank) || !aligned(prepared) || !out || !qwen4_dense_w4_layout(k,m).bytes ||
        !qwen4_dense_activation_bytes(k,rows,bits) || ldy<m || ldy>1000000 ||
-       (tile!=0 && tile!=16) || (tile==0 && rows>8))return false;
+       (tile!=0 && tile!=4 && tile!=16) || (tile!=16 && rows>8))return false;
     if(bits==8)launch<8>(bank,prepared,out,k,m,rows,ldy,tile,static_cast<cudaStream_t>(stream));
     else launch<4>(bank,prepared,out,k,m,rows,ldy,tile,static_cast<cudaStream_t>(stream));
     return cudaGetLastError()==cudaSuccess;
