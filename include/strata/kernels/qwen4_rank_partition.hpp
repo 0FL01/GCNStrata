@@ -24,6 +24,13 @@ struct Qwen4GdnPartition {
     static constexpr std::size_t full_recurrent = std::size_t(head) * 32 * head;
     static constexpr std::size_t full_state = full_recurrent + std::size_t(full_channels) * 3;
 
+    // GGUF stores epsilon as F32, while ModelGeometry retains it in double.
+    // Compare the exact value consumed by native float kernels, not the
+    // decimal double literal (which differs after F32 metadata expansion).
+    static constexpr bool epsilon_matches(double epsilon) noexcept {
+        return static_cast<float>(epsilon) == 1e-6f;
+    }
+
     STRATA_RANK_HD static constexpr int value_head(int rank, int local_head) noexcept {
         return rank * hk + local_head % hk + (local_head / hk) * 16;
     }

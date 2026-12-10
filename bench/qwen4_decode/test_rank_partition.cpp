@@ -37,6 +37,11 @@ template<int W> static float distributed(std::array<float, W> lane) {
 
 int main() {
     try {
+        require(P::epsilon_matches(1e-6), "default double epsilon has the native float value");
+        require(P::epsilon_matches(static_cast<double>(1e-6f)), "GGUF F32-expanded epsilon is admitted exactly");
+        require(static_cast<double>(1e-6f) != 1e-6, "GGUF F32 reproduces failed double guard");
+        require(!P::epsilon_matches(1e-5), "a different native epsilon is rejected");
+        require(!P::epsilon_matches(std::nextafter(1e-6f, 0.0f)), "adjacent native float epsilon is rejected");
         std::vector<int> qkv(8192), state(P::full_state), value(4096), blocks(128);
         for (int rank = 0; rank < 4; ++rank) {
             for (int h = 0; h < P::hv; ++h)

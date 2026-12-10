@@ -256,7 +256,7 @@ bool Qwen4RankOwned::setup(const std::array<Stage, 4>& stages, std::string& err)
             !s.eligible || !s.weights || !s.session || !s.stream || !g || g->n_layers != 40 ||
             g->n_embd != 2048 || g->ssm_k_heads != 16 || g->ssm_v_heads != 32 || g->ssm_state_size != 128 ||
             g->ssm_conv_channels != 8192 || g->ssm_d_conv != 4 || g->ssm_value_dim != 4096 ||
-            g->qsa_interval != 4 || g->rms_eps != 1e-6 || !s.session->gdn_state ||
+            g->qsa_interval != 4 || !P::epsilon_matches(g->rms_eps) || !s.session->gdn_state ||
             s.session->gdn_ord0 != ordinal(s.begin) || s.session->gdn_alloc != ordinal(s.end) - ordinal(s.begin))
             return reject("requires fully resident ordinary PP4 split10/20/30 Qwen4 geometry", err);
     }
