@@ -150,6 +150,16 @@ class NumericalHTTP(unittest.TestCase):
                 N.http_own_replay(run, package, path, lambda x: x, aggregate, N.W4A4_PROFILE)
 
 
+    def test_g16_http_control_cannot_be_mistaken_for_per32(self):
+        base = {'STRATA_Q4_MICROPIPE': '4', 'STRATA_DFLASH2_T': '0'}
+        delta = {N.W4A4_CONTROL: 'g16'}
+        self.assertEqual(C.normalize_reference_environment(dict(base, **delta), delta, base, N.W4A4_G16_PROFILE), base)
+        with self.assertRaises(RuntimeError):
+            C.normalize_reference_environment(dict(base, **delta), delta, base, N.W4A4_PROFILE)
+        with self.assertRaises(RuntimeError):
+            C.normalize_reference_environment(dict(base, **{N.W4A4_CONTROL: '1'}),
+                                              {N.W4A4_CONTROL: '1'}, base, N.W4A4_G16_PROFILE)
+
     def own_fixture(self):
         _, run, package, response = fixture()
         run['status'] = 'PASS'

@@ -393,7 +393,7 @@ def admit_live_result(record,code):
 
 def compare_runs(compare,baseline,out,policy=None,harness=None,kernel_transition=None,numerical_transition=None):
     if numerical_transition:
-        need(numerical_transition.get('kind') in (numerical_policy.PROFILE,numerical_policy.W4A4_PROFILE) and
+        need(numerical_transition.get('kind') in (numerical_policy.PROFILE,*numerical_policy.W4A4_PROFILES) and
              kernel_transition is None and policy is not None and harness is not None,
              'Explicit numerical comparison required')
         live=[compare(baseline['live'][i],load(out/('live-r'+str(i)+'/run.json'))) for i in range(2)]

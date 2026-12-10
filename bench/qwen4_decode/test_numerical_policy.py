@@ -86,6 +86,19 @@ class NumericalPolicyTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             P.config_transition(candidate, candidate, policy, declared)
 
+    def test_g16_is_a_distinct_complete_runtime_target(self):
+        base, _, policy, _ = self.fixtures()
+        candidate = copy.deepcopy(base); candidate['env'][P.W4A4_CONTROL] = 'g16'
+        declared = {'kind': P.W4A4_G16_PROFILE, 'environment_delta': {P.W4A4_CONTROL: 'g16'}}
+        self.assertEqual(P.config_transition(base, candidate, policy, declared), declared['environment_delta'])
+        for build in (lambda env: env, gate.kernel_policy.state_reference_environment,
+                      gate.kernel_policy.forced_reject_environment):
+            self.assertEqual(P.resolved_implementation(build(copy.deepcopy(candidate['env']))), 'w4a4-g16')
+        with self.assertRaises(RuntimeError):
+            P.config_transition(base, candidate, policy, dict(declared, kind=P.W4A4_PROFILE))
+        old = copy.deepcopy(candidate); old['env'][P.W4A4_CONTROL] = '1'
+        with self.assertRaises(RuntimeError): P.config_transition(base, old, policy, declared)
+
     def row(self):
         return {'case': 'pp64k/0', 'input_sha256': 'a' * 64, 'prompt': 65536, 'read_n': 65536,
                 'reused': 0, 'generated': 3, 'tokens': [1, 2, 3], 'finish': 'length',
@@ -141,6 +154,10 @@ class NumericalPolicyTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): P.bank_witness(bad, 'w4a4')
         for implementation in ('dot4', 'dot8'):
             with self.assertRaises(RuntimeError): P.bank_witness(log, implementation)
+        per16 = log.replace(P.W4A4_PROFILE, P.W4A4_G16_PROFILE)
+        self.assertEqual(P.bank_witness(per16, 'w4a4-g16')['math_identity'], P.W4A4_G16_PROFILE)
+        with self.assertRaises(RuntimeError): P.bank_witness(log, 'w4a4-g16')
+        with self.assertRaises(RuntimeError): P.bank_witness(per16, 'w4a4')
 
     def test_stdout_ready_before_stderr_bank_footer_uses_existing_deadline(self):
         log, verified, lines = self.bank_log()

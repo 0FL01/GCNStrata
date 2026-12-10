@@ -62,7 +62,7 @@ def inputs(path):
            worker['manifest'] == {'path': plan['remote_packet'] + '/manifest.private.json', 'sha256': plan['manifest']['sha256']},
            'Remote worker/HTTP packet binding differs')
     candidate = manifest['recipe']['candidate']; declared = candidate['numerical_transition']
-    C.need(declared['kind'] in (N.PROFILE, N.W4A4_PROFILE), 'Supported own-target numerical profile required')
+    C.need(declared['kind'] in (N.PROFILE, *N.W4A4_PROFILES), 'Supported own-target numerical profile required')
     contract = plan.get('own_replay_contract')
     C.need(contract is None or (contract == N.ADAPTIVE_REPLAY_CONTRACT and
            candidate.get('speculative_policy', {}).get('kind') == contract['scheduler_policy']),
