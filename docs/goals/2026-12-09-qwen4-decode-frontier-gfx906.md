@@ -2847,3 +2847,29 @@ explicit common uniform1/8 and zero-shared scaffold. Tensor NRMSE0.0225207
 against MMQ is descriptive. This component does not qualify captured model
 output, task quality,350K capacity, state or live TTCR; selected production is
 unchanged. Receipt: [actual-prefill screen](../../bench/qwen4_decode/receipts/20261210-q4-affine-actual-prefill-screen.json).
+
+
+### R10 closure and R11 continuation — 2026-12-10
+
+All 11 R10 jobs are terminal: eight returned zero and three retained failures
+are the original HC profile-admission refusal, the corrected HC 64K prefill
+cost regression, and adaptive observer ON initialization refusal. No job timed
+out or left a cleanup error. The worker reached its configured deadline with
+no pending or unresolved work; its original `stopping=true` and
+`stop_reason=campaign_deadline` are retained explicitly. The guard exited zero.
+
+Fresh closure checks verified all 17 selected pins, the installed qualification,
+compose/config/mount/process binding, authenticated access, healthy loaded idle
+status, and absence of the old campaign owner/worker. The guard's authenticated
+text-smoke and unauthenticated rejection evidence remains bound to recovery.
+Production stays source `e12e899` / ELF `ae46a9d6`; no R10 candidate was promoted.
+[Terminal receipt](../../bench/qwen4_decode/receipts/20261210-r10-campaign-closure.json)
+retains the job identities and exact evidence scope.
+
+R11 starts from this verified closure with the unchanged selected guard. Its
+first native experiment is complete W4A4 GU/SwiGLU/Down, including actual
+T512/198-expert prefill against production MMQ. Tree+MICRO grouped-state gates
+and a repaired adaptive phase observer are independent implementation tracks.
+The owner native-first directive, own-target numerical qualification, 350K
+capacity and real AgentOps quality/TTCR requirements remain in force. The
+>=200 t/s goal is open.
