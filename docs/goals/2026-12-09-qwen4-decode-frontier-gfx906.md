@@ -1080,3 +1080,55 @@ matrix-row order, proposal topology and target semantics; require native
 per-path output/fork-state oracles and repeat full runtime state/T8 measurements.
 Full engine349K prefill/capacity and a separately forced EOS target case remain
 unqualified for this prototype. The >=200t/s goal remains open.
+
+### R5 operational closure and required weight qualification
+
+The R5 worker closes after3233.207s with36 submitted jobs:34 exit zero,
+one original MoE-TP startup format refusal and one dependent non-launch.
+There are no timed-out, unresolved or cleanup-failed jobs. The bounded final
+cached-MoE screen completes before the original deadline. The owner drains,
+exits0 and restores the exact selected64 source/ELF/config/compose/qualification;
+fresh readback is healthy, loaded and idle, and authenticated/unauthenticated
+API checks pass. Both old owner processes are gone. Production owns the GPUs
+after recovery; this is not a claim that current KFD is empty.
+[Closure receipt](../../bench/qwen4_decode/receipts/20261210-r5-closure.json).
+
+MTP1207's supported converter and all five runtime files are now measured on
+the selected64 ELF, independently of the DFlash path. Both original-head and
+corrected-head target-state/hot-cache/STOP/reset comparisons pass. Actual
+349000+16 work passes for MTP1207 with both heads. Its full original-head
+28-request fixed4 replay emits the same12993 target IDs at98.47180t/s,
+accept8655/offered13062, decode131946.4ms. This is neither an isolated old/new
+MTP speedup nor corrected-head live qualification. The existing negative
+MTP1207 PW2 result remains binding; do not repeat it without a new mechanism.
+
+Multilingual Fix v3.2 now has the Range-acquired pinned tensors, tokenizer
+row proof, exact Q8 quantization oracle and immutable output.weight graft.
+A complete46GB old/new file read confirms the unchanged prefix/suffix and both
+head images, bound to actual file identities. Corrected-head DFlash passes
+actual-T1 target state, forced rejection, STOP/reset,350K capacity and64K
+prefill. Its full28 replay emits12103 tokens at99.41034t/s,
+accept7649/offered9200 and121747.9ms decode. Changed target outputs are retained
+as such; the original-head corpus is not relabelled an exact new-head oracle.
+[Weight qualification](../../bench/qwen4_decode/receipts/20261210-r5-weight-qualification.json).
+
+After R5 recovery, a separate owned HTTP window begins with actual T1 on the
+new head and verifier capacity2, without a drafter. Its outputs will define a
+new independent frozen oracle. The subsequent DFlash candidate must complete
+actual2x4 AgentOps, exact same-head replay and20 paired quality cases, followed
+by independent semantic review and installed replay. Before measurement the
+head-only budget was fixed at live TG ratio>=0.95 and TTCR ratio<=1.10;
+ordinary kernel promotion gates are unchanged. The proposed release also
+carries the independently state/capacity-qualified MTP1207 runtime and alternate
+profile; its active DFlash process does not load MTP. Neither deliverable is
+claimed deployed at this checkpoint.
+
+The selected production performance baseline remains104.021808t/s live and
+101.420337t/s installed frozen replay. The>=200 objective is open. The next
+runtime packet includes the independently reviewed and coherently built
+cached-consumer selective TP sourced77a3fe, ELF d5e3714e, with hardware tests
+pending. Tree work now removes unnecessary parent-state checkpoint traffic;
+the architecture track moves to persistent rank ownership across dense/HC,
+MoE and recurrent/KV consumers, pricing complete communication and state
+lifetimes. Neither a source prototype nor the3.4758x R&D scheduling speedup
+is a target-inference throughput result.
