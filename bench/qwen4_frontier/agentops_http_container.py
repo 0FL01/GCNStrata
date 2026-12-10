@@ -39,6 +39,7 @@ KERNEL_DELTAS = {
     'qwen4-dflash2-kquant-reuse-kernel-v1': {'STRATA_Q4_KQUANT_REUSE':'1'},
     'qwen4-dflash2-selective-tp-kernel-v1': {'STRATA_Q4_TP_SELECTIVE':'1'},
     'qwen4-dflash2-moe-tp-kernel-v1': {'STRATA_Q4_MOE_TP':'1'},
+    'qwen4-dflash2-moe-worldgraph-kernel-v1': {'STRATA_Q4_MOE_WORLDGRAPH':'1'},
 }
 
 

@@ -3245,7 +3245,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             if(stage->prelaunched_ || stage->primary_commit_live_ || stage->released_.load() ||
                stage->hs_n_ || stage->copy_used_ || !stage->ep_window_eligible() ||
                T>stage->max_t_ || pos0<0 ||
-               pos0+T>stage->ss_->qsa_states[stage->ss_->qsa_primary()].max_cells) {
+               pos0>stage->ss_->qsa_states[stage->ss_->qsa_primary()].max_cells-T) {
                 err="verify: world graph owner is not idle and fully resident";return false;
             }
         }

@@ -9,6 +9,26 @@ from test_agentops_spec_policy import PolicyTest
 
 
 class KernelPolicyTest(unittest.TestCase):
+    def test_world_graph_isolated_from_moe_arithmetic_transition(self):
+        base, _, policy, _ = self.configs()
+        base['env'].update(STRATA_Q4_Q8_POLICY='1', STRATA_Q4_MOE_TP='1')
+        candidate = copy.deepcopy(base)
+        candidate['env']['STRATA_Q4_MOE_WORLDGRAPH'] = '1'
+        delta = {'STRATA_Q4_MOE_WORLDGRAPH': '1'}
+        declared = {'kind': k.MOE_WORLD_PROFILE, 'environment_delta': delta}
+        self.assertEqual(k.config_transition(base, candidate, policy, declared), delta)
+        for mutate in (lambda c: c['env'].pop('STRATA_Q4_MOE_TP'),
+                       lambda c: c['env'].update(STRATA_Q4_MOE_TP='0'),
+                       lambda c: c['env'].update(STRATA_DFLASH2_T='4')):
+            broken = copy.deepcopy(candidate)
+            mutate(broken)
+            with self.assertRaises(RuntimeError):
+                k.config_transition(base, broken, policy, declared)
+        base['env'].pop('STRATA_Q4_MOE_TP')
+        candidate['env'].pop('STRATA_Q4_MOE_TP')
+        with self.assertRaises(RuntimeError):
+            k.config_transition(base, candidate, policy, declared)
+
     def configs(self):
         _, base, policy = PolicyTest().configs()
         candidate = copy.deepcopy(base)
