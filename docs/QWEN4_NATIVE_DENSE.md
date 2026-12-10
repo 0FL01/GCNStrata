@@ -161,3 +161,29 @@ Additional per-projection ABBA timers include that projection's own input
 preparation; these individual timings must not be summed as a model window or
 a full projection set because the front preparation is shared in the latter.
 No runtime dispatch or numerical-profile fallback is introduced.
+
+## R11/034 controlled resource result
+
+All sixteen original/floor kernel pairs have identical emitted instruction
+words through `s_endpgm`. Their actual kernel descriptors change VGPR
+allocation only for A4 T1 (24 to 32) and T2 (28 to 32). Other paired resource
+allocations are unchanged. Job 034 passed the complete own-target closure,
+exited zero and drained its assigned GPU; the receipt is
+`docs/receipts/20261210-r11-native-dense-register-floor.json`.
+
+The GDN projection set fell from 152.070 to 62.685 us at A4 T1 and from
+157.275 to 72.995 us at T2. QSA fell from 105.055 to 58.020 us and from
+113.025 to 68.160 us. The unchanged-allocation paired controls varied by
+about 0.36% or less. Individual timers, each including its own preparation,
+locate the gain in the large K2048 fronts: GDN QKV T2 fell from 75.185 to
+29.060 us and gate from 60.515 to 17.850 us. K4096 outputs and small QSA K/V
+were nearly unchanged. This supports a resource-allocation cause for these
+specific cliffs; achieved occupancy and the underlying cache mechanism were
+not measured, and code placement remains a difference between the paired
+functions.
+
+Against selected Q8, complete A4 projection sums now change latency by
+-3.63% at T1, +0.11% at T2, -7.99% at T3 and -30.70% at T8. Bulk T4096
+still regresses 8.95%. No runtime profile is admitted from this component.
+The exact same floor intervention is therefore worth testing on the shared
+entry's remaining small-width cliffs without changing its arithmetic.
