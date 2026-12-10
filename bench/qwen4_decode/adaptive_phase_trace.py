@@ -21,6 +21,7 @@ FIELDS = {
     'cal': {'side','ordinal','before','tick','after'},
     'sample': {'tick','window','pos','T','phase','layer'},
     'route': {'window','pos','T','layer','c0','c1','c2','c3','d0','d1','d2','d3'},
+    'ids': {'window','pos','T','layer'} | {'i'+str(i) for i in range(24)},
     'complete': {'count','dropped'},
 }
 SPANS = {
@@ -96,7 +97,7 @@ def analyze(data, requests, minimum_per_width=16):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        require(m['version'] == 3 and m['capacity'] == 32768 and m['limit'] == 48 and
+        require(m['version'] == 4 and m['capacity'] == 32768 and m['limit'] == 48 and
                 m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
         require(m['dropped'] == footer['dropped'] == 0 and
@@ -139,6 +140,19 @@ def analyze(data, requests, minimum_per_width=16):
                     require(phases[layer,22] < phases[layer,50] < phases[layer,51] < phases[layer,23],
                             'inline shared-stream order')
         windows[gpu] = grouped
+        route_ids={}
+        for r in d['ids']:
+            key=r['window'],r['layer']
+            require(key not in route_ids and r['window'] in grouped and
+                    gpu*10<=r['layer']<gpu*10+10, 'duplicate/foreign route-ID snapshot')
+            first=grouped[r['window']][0]
+            ids=[r['i'+str(i)] for i in range(24)]
+            require((r['pos'],r['T'])==(first['pos'],first['T']) and
+                    all(0<=i<256 for i in ids[:r['T']*8]) and
+                    all(i==-1 for i in ids[r['T']*8:]) and
+                    all(len(set(ids[t*8:t*8+8]))==8 for t in range(r['T'])),
+                    'invalid actual route-ID snapshot')
+            route_ids[key]=ids[:r['T']*8]
         route_map={}
         for r in d['route']:
             key=r['window'],r['layer']
@@ -147,6 +161,11 @@ def analyze(data, requests, minimum_per_width=16):
             first=grouped[r['window']][0]
             counts=[r['c'+str(i)] for i in range(4)]
             distinct=[r['d'+str(i)] for i in range(4)]
+            require(key in route_ids, 'route census without source IDs')
+            ids=route_ids[key]
+            require(counts==[sum(e%4==i for e in ids) for i in range(4)] and
+                    distinct==[len({e for e in ids if e%4==i}) for i in range(4)],
+                    'host census differs from captured native route IDs')
             require((r['pos'],r['T'])==(first['pos'],first['T']) and
                     sum(counts)==r['T']*8 and all(c>=0 and 0<=d<=min(c,64) and
                     (c==0)==(d==0) for c,d in zip(counts,distinct)), 'invalid actual route census')
@@ -155,6 +174,7 @@ def analyze(data, requests, minimum_per_width=16):
                 'distinct2':[distinct[0]+distinct[2],distinct[1]+distinct[3]]}
         require(set(route_map)=={(w,l) for w in grouped for l in range(gpu*10,gpu*10+10)},
                 'complete forty-layer actual route census required')
+        require(set(route_ids)==set(route_map), 'route-ID and census coverage differs')
         routes[gpu]=route_map
         cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],'shared_fork':bool(m['shared_fork']),
                           'stage_entry_to_wait_scope':'embedding plus broadcast' if gpu==0 else 'consumer wait',
@@ -233,11 +253,12 @@ def analyze(data, requests, minimum_per_width=16):
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
                 'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v3','status':'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
+    return {'schema':'qwen4.adaptive-phase-timeline.v4','status':'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
                       for (layer,t),values in sorted(per_layer.items())],
-            'scope':{'native_operators_unchanged':True,'adaptive_widths_unchanged':True,
+            'scope':{'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
+                     'route_census_verified_from_native_ID_snapshots':True,
                      'operator_envelopes_include_marker_overhead':True,'subphases_not_additive_with_parent':True,
                      'body_C_and_routed_E_are_instrumented_sums_not_OFF_cost':True,
                      'shared_elapsed_and_intersection_are_subsets_not_additive':True,

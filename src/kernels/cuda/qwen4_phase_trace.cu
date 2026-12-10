@@ -20,7 +20,7 @@ constexpr unsigned Capacity = 32768, SamplesPerWidth = 48, CalibrationSamples = 
 struct Record {
     unsigned long long tick;
     int window, position, width, phase, layer;
-    int route_count[4], route_distinct[4];
+    int route_ids[24];
 };
 struct Control {
     Record* records;
@@ -48,24 +48,16 @@ __global__ void marker_kernel(Control* c, int phase, int width, int layer, const
     const auto tick = static_cast<unsigned long long>(wall_clock64());
     const unsigned i = atomicAdd(&c->count, 1u);
     if (i >= Capacity) { atomicAdd(&c->dropped, 1u); return; }
-    Record r{};
+    Record& r = c->records[i];
     r.tick=tick; r.window=int(c->window); r.position=c->position;
     r.width=width; r.phase=phase; r.layer=layer;
     if (phase == int(Q4Phase::RouterDone)) {
-        // The existing one-thread marker reads the already completed native
-        // router IDs. No extra node, plan mutation, synchronization or grouping.
-        bool invalid = route_ids == nullptr || width < 2 || width > 3;
-        if (!invalid) for (int j=0;j<width*8;++j) {
-            const int id=route_ids[j];
-            if (id<0 || id>=256) { invalid=true; break; }
-            ++r.route_count[id%4];
-            bool first=true;
-            for (int k=0;k<j;++k) if (route_ids[k]==id) { first=false; break; }
-            if (first) ++r.route_distinct[id%4];
-        }
-        if (invalid) r.route_count[0]=-1; // reader must refuse, never infer balance
+        // Snapshot only. Distinct-route census belongs on the CPU after the
+        // streams drain: quadratic global reads here materially perturb T2/T3.
+        if (route_ids && width>=2 && width<=3)
+            for (int j=0;j<width*8;++j) r.route_ids[j]=route_ids[j];
+        else r.route_ids[0]=-1; // reader must refuse, never infer balance
     }
-    c->records[i]=r;
 }
 
 // Same bounded host-bracketed wall-clock protocol qualified by the 12f observer.
@@ -224,7 +216,7 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=3 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d\n",
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=4 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d\n",
                      device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork));
         for (int t = 1; t <= 8; ++t)
             std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u sampled=%u\n", device, t, c.seen[t], c.sampled[t]);
@@ -234,11 +226,26 @@ void qwen4_phase_trace_finish(int device) noexcept {
         for (const auto& r : records) {
             std::fprintf(stderr, "Q4PHASE sample gpu=%d tick=%llu window=%d pos=%d T=%d phase=%d layer=%d\n",
                          device, r.tick, r.window, r.position, r.width, r.phase, r.layer);
-            if (r.phase == int(Q4Phase::RouterDone))
+            if (r.phase == int(Q4Phase::RouterDone)) {
+                int count[4]{}, distinct[4]{};
+                bool invalid=r.width<2 || r.width>3;
+                for (int j=0;!invalid && j<r.width*8;++j) {
+                    const int id=r.route_ids[j];
+                    if (id<0 || id>=256) {invalid=true;break;}
+                    ++count[id%4];
+                    bool first=true;
+                    for (int k=0;k<j;++k) if (r.route_ids[k]==id) {first=false;break;}
+                    if (first) ++distinct[id%4];
+                }
+                if (invalid) count[0]=-1;
                 std::fprintf(stderr, "Q4PHASE route gpu=%d window=%d pos=%d T=%d layer=%d c0=%d c1=%d c2=%d c3=%d d0=%d d1=%d d2=%d d3=%d\n",
                              device,r.window,r.position,r.width,r.layer,
-                             r.route_count[0],r.route_count[1],r.route_count[2],r.route_count[3],
-                             r.route_distinct[0],r.route_distinct[1],r.route_distinct[2],r.route_distinct[3]);
+                             count[0],count[1],count[2],count[3],distinct[0],distinct[1],distinct[2],distinct[3]);
+                std::fprintf(stderr, "Q4PHASE ids gpu=%d window=%d pos=%d T=%d layer=%d", device,r.window,r.position,r.width,r.layer);
+                for (int j=0;j<24;++j)
+                    std::fprintf(stderr," i%d=%d",j,!invalid && j<r.width*8 ? r.route_ids[j] : -1);
+                std::fprintf(stderr,"\n");
+            }
         }
         std::fprintf(stderr, "Q4PHASE complete gpu=%d count=%u dropped=%u\n", device, c.count, c.dropped);
         owners[device].reset();
