@@ -100,6 +100,11 @@ struct WeightRef {
     /// STRATA_HC_Q8 (experiment): non-null when `data` holds int8 codes [ne1][ne0] of a BF16 hyper-connection
     /// projection quantized Q8_0-style (one fp32 scale per 32 contiguous values, `q8_scale[ne1][ne0 / 32]`).
     const float* q8_scale = nullptr;
+    /// Mixed HC profile: immutable FP16 decode image in the same owner arena.
+    /// `data` and `kind` remain the canonical BF16 form consumed by prefill.
+    /// No separate allocation or per-call conversion owns this image.
+    const uint16_t* hc_dot2 = nullptr;
+    uint64_t hc_dot2_bytes = 0;
 };
 
 struct LoadReport {

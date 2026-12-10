@@ -8,7 +8,23 @@ void need(bool x,const char* why){if(!x)throw std::runtime_error(why);}
 int main()try {
     need(!HC2::parse(nullptr).requested&&!HC2::parse("0").error,"default OFF");
     need(HC2::parse("1").requested&&!HC2::parse("1").error,"exact ON");
-    for(const char* x:{"","true","01"," 1","1 ","2","-1"})need(HC2::parse(x).error,"strict policy");
+    need(HC2::parse("2").requested&&HC2::parse("2").narrow_only&&!HC2::parse("2").error,"mixed profile ON");
+    for(const char* x:{"","true","01"," 1","1 ","3","-1"})need(HC2::parse(x).error,"strict policy");
+    const auto full=HC2::parse("1"),mixed=HC2::parse("2");
+    strata::core::WeightRef view;
+    view.data=reinterpret_cast<const void*>(0x1000);
+    view.ne0=8192;view.ne1=256;view.bytes=uint64_t(view.ne0)*view.ne1*2;
+    view.kind=strata::core::WeightKind::Qwen4HcF16;
+    need(HC2::decode_weight_valid(view,full)&&HC2::decode_weight(view,full)==view.data,"whole DOT2 keeps primary view");
+    need(!HC2::decode_weight_valid(view,mixed),"mixed rejects missing BF16 primary");
+    view.kind=strata::core::WeightKind::Bf16InF32;
+    view.hc_dot2=reinterpret_cast<const uint16_t*>(0x800000);view.hc_dot2_bytes=view.bytes;
+    need(HC2::decode_weight_valid(view,mixed)&&HC2::decode_weight(view,mixed)==view.hc_dot2,"mixed selects immutable sidecar");
+    need(!HC2::decode_weight_valid(view,full)&&!HC2::decode_weight_valid(view,HC2::parse("0")),"other modes reject mixed view");
+    auto bad=view;bad.hc_dot2=static_cast<const uint16_t*>(view.data);need(!HC2::decode_weight_valid(bad,mixed),"sidecar cannot alias original");
+    bad=view;bad.hc_dot2=reinterpret_cast<const uint16_t*>(0x2000);need(!HC2::decode_weight_valid(bad,mixed),"sidecar cannot overlap original extent");
+    bad=view;--bad.hc_dot2_bytes;need(!HC2::decode_weight_valid(bad,mixed),"sidecar extent mismatch");
+    bad=view;bad.resident=false;need(!HC2::decode_weight_valid(bad,mixed),"unowned skipped matrix");
     size_t accepted=0,changed_count=0,underflow=0;
     for(unsigned b=0;b<65536;++b) {
         uint16_t converted=0;bool changed=false;
@@ -41,5 +57,8 @@ int main()try {
     need(strata::core::session_config_fingerprint(on)!=legacy,"SAVE/config math identity not separated");
     auto other=on;other.switches.back().first="qwen4-hc-w16a16-dot2-f32-v2";
     need(strata::core::session_config_fingerprint(on)!=strata::core::session_config_fingerprint(other),"arithmetic version not separated");
+    auto hybrid=old;hybrid.switches.emplace_back(HC2::math_identity(mixed),1);
+    need(strata::core::session_config_fingerprint(hybrid)!=legacy&&
+         strata::core::session_config_fingerprint(hybrid)!=strata::core::session_config_fingerprint(on),"mixed identity separate from OFF and whole DOT2");
     std::printf("{\"status\":\"PASS_HC_DOT2_CPU_POLICY\",\"source_encodings\":65536,\"accepted\":%zu,\"rounded\":%zu,\"underflow_to_zero\":%zu,\"main40_matrices\":%zu,\"OFF_identity_unchanged\":true,\"ON_version_identity_distinct\":true,\"actual_SAVE_restore_GPU_claim\":false}\n",accepted,changed_count,underflow,matrices);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"test_hc_dot2_policy: %s\n",e.what());return 1;}

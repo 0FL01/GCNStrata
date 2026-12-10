@@ -3556,7 +3556,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
                     normed=false;
                 } else {
-                if(core::qwen4_hc_dot2::requested()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}
+                if(core::qwen4_hc_dot2::requested() && !core::qwen4_hc_dot2::narrow_only()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}
+                if(core::qwen4_hc_dot2::narrow_only() && (wn->kind!=core::WeightKind::F32 ||
+                    !core::qwen4_hc_dot2::decode_weight_valid(*wd) || !core::qwen4_hc_dot2::decode_weight_valid(*wu) ||
+                    !core::qwen4_hc_dot2::decode_weight_valid(*wi))) {err="prefill: mixed HC requires original BF16 and its owned FP16 decode copy";return false;}
+                // Mixed profile deliberately retains this entire BF16/HPA prefill
+                // path. Only core T1 and verifier consumers use the FP16 sidecar.
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;

@@ -3790,16 +3790,21 @@ int main(int argc, char** argv) {
             : o.suffix_draft || o.lookup_chain || loop_serving ? "excludes alternate loop/proposal execution"
             : nullptr;
         for(const char* key:{"STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_HC_PERSIST","STRATA_GR_V3","STRATA_GR_SPLIT",
-            "STRATA_Q4_HC_HPA_WEIGHTS","STRATA_HC_BF16_CLONE","STRATA_HC_F16_EXACT","STRATA_HC_BF16_N4",
+            "STRATA_HC_BF16_CLONE","STRATA_HC_F16_EXACT","STRATA_HC_BF16_N4",
             "STRATA_Q4_HC_CHUNK4","STRATA_Q4_HC_DIRECT",
             "STRATA_QWEN4_TREE","STRATA_Q4_EP_WINDOW","STRATA_Q4_EP_HELPER","STRATA_Q4_TP_SELECTIVE",
             "STRATA_Q4_DENSE_PEERS","STRATA_Q4_MOE_TP","STRATA_Q4_MOE_WORLDGRAPH","STRATA_Q4_RANK_OWNED",
             "STRATA_DF_BRANCH","STRATA_SIDE_MIXER","STRATA_GFX906_HEAD_SPLIT","STRATA_HC_CAPTURE_DIR",
             "STRATA_Q4_HC_CAPTURE_DIR","STRATA_Q4_VERIFY_CAPTURE_DIR"})
             if(enabled(key))why="excludes alternate HC/distributed paths and untyped captures";
+        const char* hpa=std::getenv("STRATA_Q4_HC_HPA_WEIGHTS");
+        if(hc_dot2_cfg.narrow_only && (!hpa || std::strcmp(hpa,"1"))) why="mixed mode requires selected HPA prefill weights";
+        if(!hc_dot2_cfg.narrow_only && enabled("STRATA_Q4_HC_HPA_WEIGHTS")) why="all-DOT2 mode excludes legacy HPA weights";
         if(why) {std::fprintf(stderr,"strata generate: STRATA_Q4_HC_DOT2: %s\n",why);return 2;}
-        std::fprintf(stderr,"strata generate: HC numerical profile %s; prompt/T1/spec share FP16 operands/F32 accumulation; original pack unchanged\n",
-            strata::core::qwen4_hc_dot2::kMathIdentity);
+        std::fprintf(stderr,"strata generate: HC numerical profile %s; %s; original pack unchanged\n",
+            strata::core::qwen4_hc_dot2::math_identity(),hc_dot2_cfg.narrow_only?
+            "owned prefill retains BF16/HPA; core T1/verifier rows1..8 use FP16 DOT2 decode copies":
+            "prompt/T1/spec share FP16 operands/F32 accumulation");
     }
     const bool hc_req8_env = std::getenv("STRATA_HC_REQ8") != nullptr && std::atoi(std::getenv("STRATA_HC_REQ8")) != 0;
     if (hc_req8_env && multi_gpu)
@@ -10517,7 +10522,7 @@ int main(int argc, char** argv) {
                 // RESTORE before payload parsing. Process-local caches cannot
                 // switch the immutable loader kind during the engine lifetime.
                 if(strata::core::qwen4_hc_dot2::requested())
-                    c.switches.emplace_back(strata::core::qwen4_hc_dot2::kMathIdentity,1);
+                    c.switches.emplace_back(strata::core::qwen4_hc_dot2::math_identity(),1);
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;

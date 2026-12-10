@@ -1269,8 +1269,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             wi[h] = need(v, (std::string(pfx[h]) + "inject.weight").c_str(), err);
             if (!wn[h] || !wd[h] || !wu[h] || !wi[h]) return false;
             if(qwen4_hc_dot2::requested() && (wn[h]->kind!=WeightKind::F32 ||
-               wd[h]->kind!=WeightKind::Qwen4HcF16 || wu[h]->kind!=WeightKind::Qwen4HcF16 ||
-               wi[h]->kind!=WeightKind::Qwen4HcF16 || !wd[h]->resident || !wu[h]->resident || !wi[h]->resident)) {
+               !qwen4_hc_dot2::decode_weight_valid(*wd[h]) || !qwen4_hc_dot2::decode_weight_valid(*wu[h]) ||
+               !qwen4_hc_dot2::decode_weight_valid(*wi[h]))) {
                 err="verify: HC DOT2 typed weights are missing";return false;
             }
         }
@@ -1393,8 +1393,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 FusedGrArgs& a = fa[t - tb];
                 a.R = Rt(t); a.R_out = Rt(t); a.apply = apply;
                 a.bo_prev = bo_ + t * N; a.inj_prev = inj_prev + t * HC;
-                a.w_norm = (const float*) wn[half]->data; a.w_down = (const uint16_t*) wd[half]->data;
-                a.w_up = (const uint16_t*) wu[half]->data; a.w_inject = (const uint16_t*) wi[half]->data;
+                a.w_norm = (const float*) wn[half]->data;
+                a.w_down = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*wd[half]):(const uint16_t*)wd[half]->data;
+                a.w_up = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*wu[half]):(const uint16_t*)wu[half]->data;
+                a.w_inject = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*wi[half]):(const uint16_t*)wi[half]->data;
                 a.q8_down = (const uint8_t*) wd[half]->hc_q8; a.q8_up = (const uint8_t*) wu[half]->hc_q8;
                 a.q8_inject = (const uint8_t*) wi[half]->hc_q8;
                 a.s_down = wd[half]->q8_scale; a.s_up = wu[half]->q8_scale;
@@ -1410,7 +1412,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 hc_capture_ok=false;return false;
             }
             bool q8_written=false;
-            if (wd[half]->kind==WeightKind::Qwen4HcF16)
+            if (qwen4_hc_dot2::requested())
                 // This slice already belongs to this owner's HC read until its
                 // stream advances. Disjoint microgroups keep their tb offsets;
                 // the packed image uses only half of the F32 scratch capacity.
