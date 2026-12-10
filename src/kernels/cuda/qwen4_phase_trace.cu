@@ -43,7 +43,7 @@ __global__ void marker_kernel(Control* c, int phase, int width, int layer, const
         }
     }
     if (!c->active) return;
-    const auto tick = wall_clock64();
+    const auto tick = static_cast<unsigned long long>(wall_clock64());
     const unsigned i = atomicAdd(&c->count, 1u);
     if (i < Capacity) c->records[i] = {tick, int(c->window), c->position, width, phase, layer};
     else atomicAdd(&c->dropped, 1u);
