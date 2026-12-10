@@ -27,6 +27,10 @@
 
 namespace K = strata::kernels;
 namespace {
+// Device memset initialization belongs to the default stream; this probe uses
+// nonblocking operator streams. Establish its completion before publishing a
+// new buffer. The diagnostic mode alone retains the old unsynchronized arm.
+bool synchronize_initialization=true;
 [[noreturn]] void fail(const std::string& s) { throw std::runtime_error(s); }
 void ck(cudaError_t e, const char* what) {
     if (e != cudaSuccess) fail(std::string(what)+": "+cudaGetErrorString(e));
@@ -96,6 +100,7 @@ struct Buffer {
         else ck(cudaMalloc((void**)&allocation,n+512),"allocation");
         data=allocation+256;
         ck(cudaMemset(allocation,0xa7,n+512),"guard initialization");
+        if(synchronize_initialization)ck(cudaStreamSynchronize(nullptr),"guard initialization dependency");
     }
     template<class T> T* as() const { return reinterpret_cast<T*>(data); }
     void put(const void* p,size_t n) {if(n!=bytes)fail("upload extent");On on(dev);ck(cudaMemcpy(data,p,n,cudaMemcpyHostToDevice),"upload");}
@@ -145,7 +150,10 @@ void exact(const Buffer& b,const std::vector<uint8_t>& expected,const char* name
     auto actual=b.get();need(actual.size()==expected.size(),"comparison size");
     if(actual!=expected){
         size_t first=0;while(first<actual.size()&&actual[first]==expected[first])++first;
-        fail(std::string(name)+" byte mismatch at "+std::to_string(first));
+        const size_t word=first&~size_t(3);uint32_t a=0,e=0;
+        if(word+4<=actual.size()){std::memcpy(&a,actual.data()+word,4);std::memcpy(&e,expected.data()+word,4);}
+        char detail[128];std::snprintf(detail,sizeof(detail)," byte mismatch at %zu expected_word=%08x actual_word=%08x",first,e,a);
+        fail(std::string(name)+detail);
     }
     checked_bytes+=actual.size();b.check();
 }
@@ -368,6 +376,28 @@ void prepare_edge_cases(int dev){
     ck(cudaStreamDestroy(stream),"prepare stream destroy");
     std::printf("{\"kind\":\"activation_prepare_pass\",\"cases\":%d,\"all_signed_A8_codes\":true,\"ignored_native_halfsum_poison\":true,\"inactive_capacity_bytes_unchanged\":true}\n",cases);
 }
+void import_ordering_diagnostic(const Frame& seed,int dev){
+    Common c(seed,4096,dev);const auto q=c.q.get();
+    const auto expected=prepared_reference(q,4096,K::Qwen4AffineDot::Dot4);
+    size_t old_bad=0,sync_bad=0;bool old_first_poison=true;
+    for(int round=0;round<4;++round)for(bool sync:{false,true,true,false}){
+        synchronize_initialization=sync;
+        Buffer imported;imported.init(dev,expected.size());
+        need(K::qwen4_affine_prepare_q81(c.q.data,4096,imported.data,4096,K::Qwen4AffineDot::Dot4,c.stream),"diagnostic import launch");
+        ck(cudaStreamSynchronize(c.stream),"diagnostic import join");const auto actual=imported.get();
+        size_t different=0,first=actual.size();
+        for(size_t i=0;i<actual.size();++i)if(actual[i]!=expected[i]){++different;first=std::min(first,i);}
+        uint32_t a=0,e=0;
+        if(different){const size_t word=first&~size_t(3);std::memcpy(&a,actual.data()+word,4);std::memcpy(&e,expected.data()+word,4);}
+        if(sync)sync_bad+=different!=0;else{old_bad+=different!=0;if(different)old_first_poison&=a==0xa7a7a7a7u;}
+        std::printf("{\"kind\":\"import_ordering_trial\",\"round\":%d,\"synchronized_initialization\":%s,\"different_bytes\":%zu,\"first_byte\":%lld,\"expected_word\":\"%08x\",\"actual_word\":\"%08x\",\"first_word_is_initialization_poison\":%s}\n",round,sync?"true":"false",different,different?(long long)first:-1ll,e,a,different&&a==0xa7a7a7a7u?"true":"false");
+        imported.check();ck(cudaDeviceSynchronize(),"diagnostic all-stream drain");
+    }
+    synchronize_initialization=true;c.q.equal(q.data(),q.size(),"diagnostic immutable native Q81");c.integrity();
+    need(sync_bad==0,"synchronized import still differs from scalar native-Q81 reference");
+    const bool causal=old_bad>0&&old_first_poison;
+    std::printf("{\"status\":\"%s\",\"original_initialization_failed_trials\":%zu,\"synchronized_initialization_failed_trials\":%zu,\"all_original_first_mismatches_are_poison\":%s,\"trials\":16,\"GPU_kernel_changed\":false,\"oracle_relaxed\":false}\n",causal?"PASS_INIT_DEPENDENCY_CAUSAL_REPRO":"PASS_SYNC_IMPORT_CAUSE_NOT_REPRODUCED",old_bad,sync_bad,old_first_poison?"true":"false");
+}
 double time_graph(Graph& graph,Common& c,int n){
     ck(cudaGraphLaunch(graph.exec,c.stream),"warm graph");ck(cudaEventRecord(c.begin,c.stream),"time begin");
     for(int i=0;i<n;++i)ck(cudaGraphLaunch(graph.exec,c.stream),"timed graph");
@@ -445,12 +475,14 @@ void run_case(const Frame& seed,const Weights& w,const Packed& packed,const Buff
 } // namespace
 
 int main(int argc,char** argv)try{
-    if(argc!=6)fail("usage: q4_affine_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE");
+    if(argc!=6&&argc!=7)fail("usage: q4_affine_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE [import-diagnostic]");
+    const bool diagnose=argc==7;if(diagnose&&std::string(argv[6])!="import-diagnostic")fail("unknown diagnostic mode");
     for(const char* name:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_GROUPED_V1","STRATA_EXP_MODE","STRATA_EXPDEC","STRATA_HIP_SWIGLU_FUSED","STRATA_OLD_KERNELS","STRATA_NO_SUB16_GU","STRATA_TSUM","STRATA_Q4_KQUANT_REUSE"})
         if(std::getenv(name))fail(std::string("kernel override present: ")+name);
     const int dev=number(argv[1],0,3),iterations=number(argv[2],1,1000);
     Weights original(argv[4]);Frame frame(argv[5]);need(frame.layer==original.layer&&frame.h[12]==65536,"actual all-resident ungated Q4 capture");
     Packed packed(original);ck(cudaSetDevice(dev),"set device");cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,dev),"device properties");need(std::string(prop.gcnArchName).find("gfx906")==0,"requires gfx906");
+    if(diagnose){import_ordering_diagnostic(frame,dev);return 0;}
     prepare_edge_cases(dev);
     Buffer old_bank,new_bank;old_bank.init(dev,original.blobs.size());old_bank.put(original.blobs);new_bank.init(dev,packed.blobs.size());new_bank.put(packed.blobs);
     int cases=0;std::set<int> unique;

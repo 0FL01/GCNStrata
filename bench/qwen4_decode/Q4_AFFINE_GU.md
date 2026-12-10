@@ -85,3 +85,12 @@ prefill**. End-to-end prefill/TTCR must therefore be measured separately.
 Old-target output error is reported without an arbitrary rejection threshold.
 Task-quality, deterministic own-target T1/speculation, state lifecycle, actual
 350K residency and live AgentOps speed remain separate runtime gates.
+
+Guard initialization completes on the default stream before the probe publishes
+buffers to its nonblocking operator stream. Optional `import-diagnostic` mode
+retains the original unsynchronized initialization as a bounded control: 16
+ABBA import trials report mismatch locations and actual/expected words. A
+synchronized import must still satisfy the unchanged scalar oracle. A failure
+reproduced as initialization poison only in the unsynchronized arm supports that
+specific ordering diagnosis; absence of a reproduced failure does not establish
+its cause. No model or kernel arithmetic changes in this harness diagnostic.
