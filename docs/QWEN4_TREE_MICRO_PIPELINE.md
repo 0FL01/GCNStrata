@@ -1,8 +1,10 @@
 # Qwen4 tree with whole-stage MICRO4
 
-Status: default-off implementation, CPU lifetime proof; hardware qualification
-is pending. This branch joins the existing tree target with the qualified e12
-whole-stage micro pipeline. It makes no speed, quality or 350K claim.
+Status: default-off implementation with R11 device component proof and a
+closed-loop runtime screen. It is not promoted: the fixed tree policy did not
+improve the complete verifier operator. This branch joins the existing tree
+target with the qualified e12 whole-stage micro pipeline. It makes no live task
+quality or full-model 350K claim.
 
 ## Explicit policy
 
@@ -113,3 +115,34 @@ speed evidence. Only a useful complete closed-loop result justifies broader
 native/full28, 350K and actual AgentOps qualification.
 
 Historical pure-tree negatives and selected production e12 remain unchanged.
+
+## R11 hardware discriminator
+
+The [R11 receipt](../bench/qwen4_decode/receipts/20261210-tree-micro-r11.json)
+binds source `a69b4c7` to the unchanged `200ead8` runtime ELF. The new probes
+exercise the grouped APIs rather than only the historical whole-window tree.
+Explicit default-stream joins publish fixtures before nonblocking streams.
+
+Grouped GDN passed 276 cases and 576 groups across three distinct interleaved
+layers, both complete fused Q8_1 and nonfused output paths, stale A/B/A payloads,
+future-input poisoning, parent-slot and output canaries, and four malformed
+schedules. The independent historical native-path oracle passed 552 nodes.
+Grouped QSA passed 168 graph frames / 756 nodes at widths1..8, page boundaries
+and near350K positions, including immutable canonical prefixes and chosen-path
+KV commit. A first grouped GDN fixture failed its host tree validator because
+sibling token IDs were duplicated; the corrected fixture passed.
+
+The same-ELF, exclusive PP4 pilot used two actual frozen AgentOps requests with
+128 output tokens each, live DFlash proposals, and timing instrumentation.
+All six arms matched the T1 output IDs and output work. Pooled decode was
+58.847 t/s T1, 81.492 linearB4, 76.914 treeB4, 68.786 linearB8, 70.906 treeB8
+and 70.834 adaptive. These short diagnostic figures are not the live production
+throughput baseline. TreeB4 was5.62% slower than linearB4. TreeB8 was3.08%
+faster than linearB8 through acceptance (75 versus82 noninitial windows),
+but its warm complete verifier+commit cost rose34.016 ->35.667ms.
+
+The recurrence count reduction is therefore real source/dataflow work, but
+it is not a measured complete-operator speedup. This fixed tree profile does
+not advance to live AgentOps or deployment. The useful next discriminator is
+linear MICRO with per-layer recurrent carry, retaining native linear QSA and
+commit, which isolates the avoided prefix recurrence from tree bookkeeping.
