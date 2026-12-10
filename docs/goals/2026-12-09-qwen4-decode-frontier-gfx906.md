@@ -477,7 +477,7 @@ The complete owned HTTP window passes the separately declared DFlash8 Q8
 kernel transition. Across8 successful live tasks it emits30504 tokens in
 293246.2ms: **104.021808t/s**, versus90.966592t/s selected199 (+14.3517%).
 Application trajectories, final artifacts and token work match. Aggregate
-live TTCR512.906315s versus556.817800s (ratio0.921140).
+live TTCR512.906315s versus556.817800s (ratio0.921139).
 
 All28 frozen requests preserve target outputs/work/usage/finishes. Replay emits
 12993 tokens in127578.1ms:101.843498t/s, versus88.910330t/s selected199.
@@ -494,3 +494,33 @@ evidence mismatch without changing the deployment owner or performance gates.
 [Actual live and replay receipt](../../bench/qwen4_decode/receipts/20261209-q8-64-http.json)
 records counts, timings, task results, raw-status scope and hashes. Installed
 source64 qualification continues; the200t/s goal remains open.
+
+### Source64 installed: qualified production and new R3 baseline
+
+Source64fd156 /ELFa87abb1 /configdccea036 is actually installed and qualified
+in the distinct `gfx906-qwen4-decode-q8-64fd1568-20261209-v2` release. Its
+installed28-request replay generates12993 tokens in128110.4ms:
+**101.420337t/s**, PP1517.905304t/s, exact target work and finishes. The actual
+live qualification remains104.021808t/s with30504 generated tokens and
+512.906315s aggregate TTCR. The raw installed A8483/O10515 and `MISMATCH`
+proposal-counter status remain recorded, with explicit target equality.
+
+The red224 vision probe passes. Final configured/launched/actual ELF and
+config agree; service is healthy, loaded and idle at qualification completion.
+Context350000, INT8 KV and all10240 experts remain. Qualification SHA42814738
+and Compose SHAdd64e982 bind the actual installed release. V1's CPU evidence
+schema failure is retained; V2 passes the unchanged owner193 contract.
+
+[Installed release receipt](../../bench/qwen4_decode/receipts/20261210-q8-64-production.json)
+is the new baseline. R3 uses a fresh guarded lease with these actual pins;
+EP4, combined HC and measured-cost candidates still need hardware/E2E results.
+
+Profiling scope refinement: the earlier45-window interval starts after target
+T1 emission and still includes initial DFlash prefix reconstruction. Excluding
+the first DFlash window leaves44 T4 windows, GPU sum1369.1677ms and observed
+interval1496.2253ms. HtoD copies fall from83.72 decimal MB across
+the45-window interval to5.12 decimal MB. The reported context45.95ms/45 must
+not be interpreted as a recurring1ms append cost. The large verifier budgets
+remain; this refinement avoids overstating a context-overlap opportunity.
+[Warm-round addendum](../../bench/qwen4_decode/receipts/20261210-q8-warm-rounds.json)
+keeps the original diagnostic evidence and timing perturbation caveats.

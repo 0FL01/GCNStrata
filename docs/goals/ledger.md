@@ -1035,3 +1035,11 @@ requests exact target work:101.843498t/s,12993tokens. Raw proposal-counter
 MISMATCH retained. HTTP lease0/restorationPASS; production V1 CPU proof-schema
 mismatch causes no service mutation and is superseded by fresh V2 evidence.
 Evidence: `bench/qwen4_decode/receipts/20261209-q8-64-http.json`.
+
+### 2026-12-10 — Qwen4 Q8 source64 production qualified
+
+Actual installed64fd156/a87/dccea replay:101.420337t/s,12993 exact generated
+tokens; vision and final healthy/idle identity readback PASS. Actual live
+104.021808t/s/30504tokens, TTCR512.906315s is the new selected baseline.
+Qualification42814738/Compose dd64e982; R3 restoration binds this release.
+Goal200 remains open. Evidence: `bench/qwen4_decode/receipts/20261210-q8-64-production.json`.
