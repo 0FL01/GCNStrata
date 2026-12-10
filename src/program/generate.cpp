@@ -5591,6 +5591,24 @@ int main(int argc, char** argv) {
     // STRATA_DFLASH2=<draft gguf> (opt-in, serve, no --mtp, --pipeline-windows 0): the native Qwen3.8 DFlash2 drafter
     // (src/core/dflash2_qwen.hpp) proposes up to 7 tokens a window.  It lives on STRATA_DFLASH2_DEV (default: the last
     // stage's GPU) and is allocated here, before the expert caches are sized, so they are sized around it.
+    if (strata::core::qwen4_micro_pipeline_requested()) {
+        const auto enabled=[](const char* name) { const char* v=std::getenv(name); return v && std::strcmp(v,"0"); };
+        const int groups=strata::core::qwen4_micro_pipeline_setting();
+        const char* draft=std::getenv("STRATA_DFLASH2");
+        const char* why=(groups!=2 && groups!=4)?"strict control must equal 2 or 4"
+            : !strata::core::kQ4Lite || !draft || !*draft?"requires Qwen4 native DFlash2"
+            : !o.serve || !o.mtp.empty() || o.pipeline_windows || o.batch || o.batch_mtp?"requires single-stream DFlash serve PW0"
+            : o.layer_split!="10,20,30"?"requires PP4 split10/20/30"
+            : o.spec<2 || o.spec>8 || o.spec_split?"requires capacity2..8 without the old CPU-expert split schedule"
+            : !o.no_prefill_borrow || o.adapt_every || o.adapt_async || o.pcie_frac!=0?"requires immutable all-resident expert banks"
+            : o.suffix_draft || o.lookup_chain?"excludes combined lookup proposals"
+            : enabled("STRATA_QWEN4_TREE") || enabled("STRATA_Q4_EP_WINDOW") || enabled("STRATA_Q4_EP_HELPER") ||
+              enabled("STRATA_Q4_TP_SELECTIVE") || enabled("STRATA_Q4_DENSE_PEERS") || enabled("STRATA_Q4_MOE_TP") ||
+              enabled("STRATA_Q4_MOE_WORLDGRAPH") || enabled("STRATA_Q4_RANK_OWNED") || enabled("STRATA_DF_BRANCH") ||
+              enabled("STRATA_SIDE_MIXER") || enabled("STRATA_GFX906_HEAD_SPLIT")?"excludes other distributed, tree and side-branch experiments"
+            : nullptr;
+        if(why) {std::fprintf(stderr,"strata generate: STRATA_Q4_MICROPIPE: %s\n",why);return 2;}
+    }
     const char* tree_env=std::getenv("STRATA_QWEN4_TREE");
     const bool df2_tree=tree_env&&std::strcmp(tree_env,"1")==0;
     if(tree_env&&std::strcmp(tree_env,"0")!=0&&!df2_tree) {
@@ -9965,7 +9983,7 @@ int main(int argc, char** argv) {
                 return v != nullptr && std::atoi(v) != 0;
             }();
             // --pipeline-windows (#859) runs its own overlapped loop with its own hand-offs: the two do not mix
-            const bool overlap = overlap_asked && !split_same && o.pipeline_windows == 0;
+            const bool overlap = (overlap_asked || strata::core::qwen4_micro_pipeline_requested()) && !split_same && o.pipeline_windows == 0;
             if (overlap_asked && o.pipeline_windows > 0)
                 std::fprintf(stderr, "strata serve: STRATA_SPLIT_OVERLAP is off beside --pipeline-windows %d "
                                      "(that loop overlaps the stages itself)\n", o.pipeline_windows);

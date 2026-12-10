@@ -1211,6 +1211,33 @@ __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, 
     }
 }
 
+__global__ void handoff_publish_parts_kernel(float* da, const float* a, int64_t na,
+                                              float* db, const float* b, int64_t nb,
+                                              float* dc, const float* c, int64_t nc,
+                                              uint32_t* counter, uint32_t* flag, uint32_t value,
+                                              const volatile uint32_t* drop) {
+    const int64_t total = na + nb + nc;
+    for (int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x; i < total;
+         i += (int64_t)gridDim.x * blockDim.x) {
+        if (i < na) reinterpret_cast<volatile float*>(da)[i] = a[i];
+        else if (i < na + nb) reinterpret_cast<volatile float*>(db)[i - na] = b[i - na];
+        else reinterpret_cast<volatile float*>(dc)[i - na - nb] = c[i - na - nb];
+    }
+    __threadfence_system();
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        const uint32_t previous = atomicAdd(counter, 1u);
+        if (previous == gridDim.x - 1) {
+            *(volatile uint32_t*)counter = 0;
+            __threadfence_system();
+            if (!drop || *drop == 0) {
+                *(volatile uint32_t*)flag = value;
+                __threadfence_system();
+            }
+        }
+    }
+}
+
 // wait_flag_ge, with the GPU's clock as it arrives (t_in) and as it leaves (t_out), either may be null
 __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint32_t value, volatile unsigned long long* t_in,
                                             volatile unsigned long long* t_out) {
@@ -1237,6 +1264,21 @@ void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int
     const int blocks = (int) (nb256 < 64 ? nb256 : 64);
     handoff_publish_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(dst, a, na, b, nb, c, nc, counter, flag, drop);
     check("handoff_publish");
+}
+
+void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, const float* b, int64_t nb,
+                           float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
+                           uint32_t value, void* stream, const uint32_t* drop) {
+    if (!da || !a || !db || !b || !dc || !c || !counter || !flag || na <= 0 || nb <= 0 || nc <= 0 ||
+        value < 1 || value > 4) {
+        std::fprintf(stderr, "handoff_publish_parts: invalid arguments\n");
+        std::exit(1);
+    }
+    const int64_t needed = (na + nb + nc + 255) / 256;
+    const int blocks = int(needed < 64 ? needed : 64);
+    handoff_publish_parts_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
+        da, a, na, db, b, nb, dc, c, nc, counter, flag, value, drop);
+    check("handoff_publish_parts");
 }
 
 namespace {

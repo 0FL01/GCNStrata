@@ -38,6 +38,8 @@ KERNEL_DELTAS = {
     'qwen4-dflash2-ep2-window-kernel-v1': {'STRATA_Q4_EP_WINDOW':'1','STRATA_Q4_EP_RANKS':'2'},
     'qwen4-dflash2-kquant-reuse-kernel-v1': {'STRATA_Q4_KQUANT_REUSE':'1'},
     'qwen4-dflash2-selective-tp-kernel-v1': {'STRATA_Q4_TP_SELECTIVE':'1'},
+    'qwen4-dflash2-micro-pipeline2-kernel-v1': {'STRATA_Q4_MICROPIPE':'2'},
+    'qwen4-dflash2-micro-pipeline4-kernel-v1': {'STRATA_Q4_MICROPIPE':'4'},
 }
 HEAD_PROFILE='qwen4-dflash2-multilingual-head-v1'
 HEAD_T1_PROFILE='qwen4-multilingual-head-t1-reference-v1'
