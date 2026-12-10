@@ -182,3 +182,27 @@ the source/ELF/capture/resource pins, exactness closure and all 16 measured
 control/candidate rows. Remaining-device replication and a separately pinned
 combined native integration are next; this component result is not a
 production throughput claim.
+
+## Combined down/up replication on all four GPUs
+
+The same probe ELF subsequently passed on physical GPUs 1, 2 and 3. Together
+with device0, the retained gates checked 1,016,807,424 full words, including
+actual captured outputs, in-place updates, canaries, immutable weights and
+changed A-to-B-to-A inputs on the same graphs. All 64 ABBA summaries were
+independently recomputed from the pinned raw logs.
+
+Across all four devices, the full eight-read T8 HC chain fell from
+907.240–911.280 to 738.120–739.439 microseconds, a 1.2285–1.2343× gain.
+The new up kernel contributed another 63.360–66.162 microseconds relative to
+the matched down-only control. Prefix T5/T6/T7 combined gains were
+1.2163–1.2217×, 1.1873–1.1933× and 1.2231–1.2283×. T1–4 retain the
+existing fused implementation. These prefixes come from actual T8 windows;
+they do not replace actual narrow-width verifier trajectories.
+
+The [all-device combined receipt](receipts/hc-up-all-four-gpu.json) retains
+the measurement and exactness closure. Coherent native source `f584c70`
+combines the down map and up kernel under the existing default-off
+`STRATA_Q4_HC_DIRECT` flag only for complete T5–8 layer reads. It introduces
+no new buffers or state. Native fixed-T8 off/on, actual AgentOps, target-state,
+STOP, prefill, capacity and HTTP qualification remain separate gates; the
+component saving is not an observed production throughput or TTCR gain.
