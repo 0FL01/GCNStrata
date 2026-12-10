@@ -57,7 +57,7 @@ int main(int argc,char** argv){
                 need(state==reference_state&&logits.size()==reference_logits.size()&&std::memcmp(logits.data(),reference_logits.data(),logits.size()*4)==0,"clean full40 state/head replay differs");
                 need(runtime.position()==32+t&&runtime.accepted_tokens()==span(ids,0,32+t),"clean complete commit frontier");
                 int accepted=0;need(runtime.accepted_taps(accepted)!=nullptr&&accepted==t,"accepted tap extent after complete commit");
-                std::printf("{\"kind\":\"runtime_replay\",\"block\":%d,\"T\":%d,\"all40_state\":true,\"last_full_original_head\":true,\"all_picks\":true,\"accepted_frontier_and_taps\":true}\n",block,t);
+                std::printf("{\"kind\":\"runtime_replay\",\"block\":%d,\"T\":%d,\"all40_state\":true,\"last_full_original_head\":true,\"all_picks\":true,\"accepted_frontier_and_tap_extent\":true,\"tap_values_compared\":false}\n",block,t);
             }
             // The full40 allocation set is destroyed and globally drained here
             // before the next ABBA block can load another numerical profile.

@@ -69,7 +69,8 @@ sequential, independently loaded blocks: Legacy, successor, successor, Legacy.
 Only one runtime allocation set is live at a time. Model loading, capture,
 warmups and prefix RESET/reconstruction are outside the timed samples. Each
 sample commits all supplied rows; own picks, the last full original-head row,
-all40 state, accepted frontier and accepted taps must replay exactly.
+all40 state and the accepted frontier must replay exactly. The accepted-tap
+pointer and row extent are checked; this probe does not compare tap values.
 
 ```text
 qwen4_head_ep4_runtime_cost_probe PACK PLE CONTEXT BULK IDS_TEXT SAMPLES_PER_BLOCK GGUF...
