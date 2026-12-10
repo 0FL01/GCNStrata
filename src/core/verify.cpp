@@ -888,6 +888,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     Bump real;
     real.base = (uint8_t*) arena_;
     carve(real);
+    if (Qwen4DensePeers::selective_requested()) {
+        if (g.n_layers != 40 || N != 2048 || C != 8192 || ZV != 4096 || NH*2*HD != 8192 || n_vocab_ != 248320) {
+            err="verify: selective TP output geometry differs"; return false;
+        }
+        if (!dense_peers_.prepare_outputs(device_, max_t_, nG*T*C, T*NH*2*HD, T*ZV,
+                device_==3 ? T*(uint64_t)n_vocab_ : 0, qkv_L_, qfull_, z_, head_logits_, err)) return false;
+    }
     {
         const int32_t one = 1;
         if (cudaMemcpy(one_, &one, sizeof one, cudaMemcpyHostToDevice) != cudaSuccess) {
@@ -1460,7 +1467,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
                 const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
-                if (dense_peers_.enabled()) {
+                if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
                 } else if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
                 if (adapted_gdn) {
@@ -1508,7 +1515,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N, (int) HV,
                              n, cs);
                 stamp(l, 4, grp);
-                if (!side_proj && !dense_peers_.enabled()) gdn_mm(wg, z, (int) N, (int) ZV);
+                if (!side_proj && !dense_peers_.active(n)) gdn_mm(wg, z, (int) N, (int) ZV);
                 stamp(l, 5, grp);
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
@@ -1560,7 +1567,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
                 if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
-                if (dense_peers_.enabled()) {
+                if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
                 } else gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
                 if (!lora(LoopTarget::GdnOut,y_+tb*ZV,ZV,bo_+tb*N,N)) return false;
@@ -1614,7 +1621,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // STRATA_DF_BRANCH: the query side (q and its norm/RoPE/rotation on side 0, the indexer query on side 1)
                 // beside the K/V side; the indexer query joins before the block scores, the query before attention
                 const bool qbr = br && qb;
-                if (dense_peers_.enabled() && !dense_peers_.front((int)l, n, xq_, qfull_ + tb*NH*2*HD,
+                if (dense_peers_.active(n) && !dense_peers_.front((int)l, n, xq_, qfull_ + tb*NH*2*HD,
                         kcur_ + tb*NKV*HD, vcur_ + tb*NKV*HD, cs, err)) return false;
                 if (qbr) {
                     fork(0);
@@ -1697,7 +1704,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool q_il = side_proj && g_mmvq_il() &&
                                   strata::kernels::native_mmvq_il_supported(wq->native_type, n, (int) (NH * 2 * HD));
                 auto q_chain = [&](cudaStream_t ns) -> bool {
-                    if (dense_peers_.enabled()) { /* projection already joined; keep norm/RoPE below */ }
+                    if (dense_peers_.active(n)) { /* projection already joined; keep norm/RoPE below */ }
                     else if (ns == cs) mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD));
                     else if (q_il) strata::kernels::native_mmvq_il(wq->native_type, wq->native_data, xq_, xil_,
                                                                    qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), n, ns);
@@ -1752,7 +1759,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 if (!sidem) idx_key(cs);
                 stamp(l, 7, grp);
-                if (!dense_peers_.enabled()) {
+                if (!dense_peers_.active(n)) {
                     mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
                     mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
                 }
@@ -1935,7 +1942,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 14, grp);
                 quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
-                if (dense_peers_.enabled()) {
+                if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
                 } else mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);
                 if (!lora(LoopTarget::QsaOut,attn32_+tb*NH*HD,NH*HD,bo_+tb*N,N)) return false;
@@ -2415,7 +2422,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (head_ != nullptr && head_->loaded()) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
-                if (dense_peers_.enabled()) {
+                if (dense_peers_.active(T)) {
                     if (!dense_peers_.head(T, xq_, head_logits_, cs, err)) return false;
                 } else if (hs_n_ > 0 && !batch_rec_ && T <= kHsMaxT) {   // STRATA_GFX906_HEAD_SPLIT: bitwise the rows below
                     const NativeHead::Split& sp = head_->split();
@@ -2688,7 +2695,8 @@ bool Verifier::ep_helper_eligible() const {
 }
 
 bool Verifier::dense_peers_eligible() const {
-    return ep_helper_eligible() && !df_branch_ && g_side_mixer() == 0 && !Qwen4EpHelper::requested();
+    return ep_helper_eligible() && !df_branch_ && g_side_mixer() == 0 && !Qwen4EpHelper::requested() &&
+           (!Qwen4DensePeers::selective_requested() || !Qwen4EpWindow::requested());
 }
 
 bool Verifier::ep_window_eligible() const {
@@ -2734,7 +2742,7 @@ bool Verifier::capture(int T, std::string& err) {
         !ep_helper_.capture(T, err)) return false;
     if (ep_helper_.enabled()) parts_ = ep_helper_.parts();
     if (!dense_peers_.setup(device_, (int)lb_, (int)le_, max_t_, *wt_, *g_, head_, dense_peers_eligible(), err) ||
-        !dense_peers_.capture(T, err)) return false;
+        (!dense_peers_.selective() && !dense_peers_.capture(T, err))) return false;
     const auto loop_start = loop_steps_ ? Clock::now() : Clock::time_point{};
     if (!hs_setup(err)) return false;   // (allocations: not inside the capture)
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
@@ -2762,6 +2770,10 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     if (ep_window_ && !ep_window_->validate_owner_graph(device_, T, graph, err)) {
+        if (graph) cudaGraphDestroy(graph);
+        return false;
+    }
+    if (!dense_peers_.validate_owner_graph(T,graph,err)) {
         if (graph) cudaGraphDestroy(graph);
         return false;
     }
@@ -2858,6 +2870,11 @@ bool Verifier::capture(int T, std::string& err) {
     if (!made) return false;
     const cudaError_t ue = cudaGraphUpload(exec_t, cs_);
     const cudaError_t us = cudaStreamSynchronize(cs_);
+    // Bind direct-return peer graphs only after owner capture has closed.
+    if (dense_peers_.selective() && (ue != cudaSuccess || us != cudaSuccess || !dense_peers_.capture(T,err))) {
+        if (err.empty()) err="verify: selective owner graph upload failed";
+        cudaGraphExecDestroy(exec_t); exec_t=nullptr; return false;
+    }
     std::fprintf(stderr, "strata verify: captured the %d-token window (upload %s, sync %s)\n", T,
                  cudaGetErrorString(ue), cudaGetErrorString(us));
     if (loop_steps_)
@@ -3112,6 +3129,7 @@ bool Verifier::chain_overlap() const {
 
 bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
     const OnDevice on_device(device_);
+    if (Qwen4DensePeers::selective_requested()) { err="verify: selective TP excludes early PP prelaunch"; return false; }
     prelaunched_ = 0;
     cudaGraphExec_t exec_t = ar_off_ ? exec_nr_[T] : exec_[T];   // #871: the variant the previous stage refreshed
     if (T < 1 || T > max_t_ || exec_t == nullptr) { err = "verify: prelaunch before the window was captured"; return false; }
@@ -3155,6 +3173,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             return true;
         }
     } ep_round;
+    struct DenseStageRound {
+        Qwen4DensePeers* peers=nullptr;
+        bool complete=false;
+        ~DenseStageRound() { if (peers && !complete) { peers->signal(); (void)peers->drain(5000); } }
+    } dense_round;
     if (primary_commit_live_) { err = "verify: primary commit must drain before the next run"; return false; }
     last_batch_ = false;
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
@@ -3188,9 +3211,13 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // Include the last owner and commit graphs, which are instantiated
         // after the peer captures. No capacity queries on warmed windows.
         if (captured && ep_window_ && !ep_window_->check_capacity(err)) return false;
+        if (captured && dense_peers_.selective() && !dense_peers_.check_capacity(err)) return false;
     }
     if (!capture(T, err) || !capture_commit(err)) return false;
     const bool chain = chain_overlap();
+    if (dense_peers_.selective() && (pre || chain || !dense_peers_eligible())) {
+        err="verify: selective TP requires serial PP4 stage ownership"; return false;
+    }
     if (ep_window_ && ep_window_->active(T) && (pre || chain || !ep_window_eligible())) {
         err = "verify: EP window excludes prelaunch and split overlap";
         return false;
@@ -3258,6 +3285,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             }
             if (!ep_window_->launch_stage(device_, T, err)) return false;
         }
+        if (dense_peers_.selective() && dense_peers_.active(T)) dense_round.peers=&dense_peers_;
         if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
             !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
         const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
@@ -3450,6 +3478,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
+    dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
         *(volatile uint32_t*) h_plan_err_ = 0;

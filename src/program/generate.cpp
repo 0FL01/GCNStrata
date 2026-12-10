@@ -5562,6 +5562,22 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    if (const char* tp = std::getenv("STRATA_Q4_TP_SELECTIVE")) {
+        if (std::strcmp(tp,"0") && std::strcmp(tp,"1")) {
+            std::fprintf(stderr,"strata generate: STRATA_Q4_TP_SELECTIVE accepts only 0 or 1\n"); return 2;
+        }
+        if (!std::strcmp(tp,"1")) {
+            const auto enabled=[](const char* name) { const char* v=std::getenv(name); return v && v[0] && std::strcmp(v,"0"); };
+            const char* why = !strata::core::kQ4Lite ? "requires Qwen4 geometry"
+                : !o.serve || o.pipeline_windows != 0 || o.batch != 0 || o.batch_mtp ? "requires single-stream serve PW0"
+                : o.spec < 2 || o.spec > 8 || o.spec_split ? "requires unsplit spec2..8"
+                : !o.no_prefill_borrow || o.adapt_every != 0 || o.adapt_async || o.pcie_frac != 0 ? "requires immutable fully resident banks"
+                : enabled("STRATA_Q4_DENSE_PEERS") || enabled("STRATA_Q4_EP_HELPER") || strata::core::Qwen4EpWindow::requested() ? "excludes other distributed helpers"
+                : enabled("STRATA_SPLIT_OVERLAP") || enabled("STRATA_DF_BRANCH") || enabled("STRATA_SIDE_MIXER") ? "requires serial unbranched PP4"
+                : nullptr;
+            if (why) { std::fprintf(stderr,"strata generate: STRATA_Q4_TP_SELECTIVE: %s\n",why); return 2; }
+        }
+    }
     if (strata::core::Qwen4EpWindow::requested()) {
         const char* why = !o.serve ? "requires --serve" : o.pipeline_windows != 0 ? "requires --pipeline-windows 0"
             : o.batch != 0 || o.batch_mtp ? "does not support batch slots" : o.spec < 2 || o.spec > 8 ? "requires --spec 2..8"

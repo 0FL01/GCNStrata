@@ -14,12 +14,17 @@
 #include <cstring>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace strata::core {
 namespace K = strata::kernels;
 
 bool Qwen4DensePeers::requested() {
     const char* s = std::getenv("STRATA_Q4_DENSE_PEERS");
+    return (s && s[0] != '0' && s[0] != '\0') || selective_requested();
+}
+bool Qwen4DensePeers::selective_requested() {
+    const char* s = std::getenv("STRATA_Q4_TP_SELECTIVE");
     return s && s[0] != '0' && s[0] != '\0';
 }
 
@@ -79,6 +84,24 @@ struct Gather {
     uint32_t* output[3];
     int rows[3], count, T, words;
 };
+struct DirectRows {
+    const uint32_t* source = nullptr;
+    uint32_t* output[3]{};
+    int rows[3]{}, count = 0, T = 0, quarter = 0;
+};
+__global__ void direct_rows_kernel(DirectRows p) {
+    size_t offset = 0;
+    for (int m = 0; m < p.count; ++m) {
+        const int rows = p.rows[m] / 4;
+        for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < size_t(p.T) * rows;
+             i += size_t(gridDim.x) * blockDim.x) {
+            const size_t target = (i / rows) * p.rows[m] + p.quarter * rows + i % rows;
+            reinterpret_cast<volatile uint32_t*>(p.output[m])[target] = p.source[offset + i];
+        }
+        offset += size_t(p.T) * rows;
+    }
+    __threadfence_system();
+}
 __global__ void gather_kernel(Gather g) {
     const int peer = blockIdx.y;
     for (int i = int(blockIdx.x * blockDim.x + threadIdx.x); i < g.words; i += int(gridDim.x * blockDim.x)) {
@@ -103,6 +126,7 @@ struct Qwen4DensePeers::Impl {
         const void* source = nullptr;
         int rows = 0;
         size_t offset = 0, bytes = 0;
+        bool selected = true;
     };
     struct Phase { int input = 0, count = 0, rows = 0; std::array<Matrix,3> matrices{}; };
     struct Peer {
@@ -116,6 +140,11 @@ struct Qwen4DensePeers::Impl {
     };
     int owner = -1, lb = -1, max_t = 0, phase_count = Layers * 2;
     bool ready = false, in_flight = false;
+    bool selective = false, outputs_ready = false, setup_started = false;
+    std::array<float*,4> uncached{};
+    std::array<size_t,4> uncached_words{};
+    std::array<std::array<std::array<float*,3>,Phases>,9> bound{};
+    std::array<const void*,9> bound_input{};
     uint32_t epoch = 0;
     size_t bank_bytes = 0, stage_words = 0;
     const WeightTable* weights = nullptr;
@@ -143,8 +172,18 @@ struct Qwen4DensePeers::Impl {
             const OnDevice on(owner);
             if (owner_done) (void)cudaFree(owner_done);
             if (owner_stage) (void)cudaFree(owner_stage);
+            for (auto* buffer : uncached) if (buffer) (void)cudaFree(buffer);
             if (host_control) (void)cudaFreeHost(host_control);
         }
+    }
+    bool output_range(const float* ptr, size_t words) const {
+        const uintptr_t at = reinterpret_cast<uintptr_t>(ptr);
+        for (size_t i = 0; i < uncached.size(); ++i) {
+            const uintptr_t start = reinterpret_cast<uintptr_t>(uncached[i]);
+            const size_t bytes = uncached_words[i] * sizeof(float);
+            if (start && at >= start && at - start <= bytes && words <= (bytes - (at - start)) / sizeof(float)) return true;
+        }
+        return false;
     }
     bool unchanged(std::string& err) const {
         for (const auto& phase : phases) for (int m = 0; m < phase.count; ++m) {
@@ -167,19 +206,88 @@ struct Qwen4DensePeers::Impl {
 Qwen4DensePeers::Qwen4DensePeers() = default;
 Qwen4DensePeers::~Qwen4DensePeers() { signal(); cancel_.store(nullptr, std::memory_order_release); }
 bool Qwen4DensePeers::enabled() const { return p_ && p_->ready; }
+bool Qwen4DensePeers::selective() const { return p_ && p_->selective; }
+bool Qwen4DensePeers::active(int T) const { return enabled() && (!p_->selective || (T >= 2 && T <= p_->max_t)); }
+bool Qwen4DensePeers::out_active(int T) const { return active(T) && !p_->selective; }
+
+bool Qwen4DensePeers::check_capacity(std::string& err) const {
+    if (!selective()) return true;
+    for (int d = 0; d < 4; ++d) {
+        const OnDevice on(d); size_t free = 0, total = 0;
+        if (!check(cudaMemGetInfo(&free, &total), "selective capacity", err)) return false;
+        if (free < (size_t(768) << 20)) return reject("selective TP consumed the 768 MiB device reserve", err);
+    }
+    return true;
+}
+
+bool Qwen4DensePeers::validate_owner_graph(int T, void* opaque, std::string& err) const {
+    if (!selective() || !active(T)) return true;
+    if (!opaque || !p_->bound_input[T]) return reject("selective owner graph identity",err);
+    auto graph=static_cast<cudaGraph_t>(opaque); size_t count=0;
+    if (!check(hipGraphGetNodes(graph,nullptr,&count),"selective graph inventory",err)) return false;
+    std::vector<hipGraphNode_t> nodes(count);
+    if (!check(hipGraphGetNodes(graph,nodes.data(),&count),"selective graph nodes",err)) return false;
+    std::array<int,Peers> copies{};
+    for (auto node:nodes) {
+        hipGraphNodeType type;
+        if (!check(hipGraphNodeGetType(node,&type),"selective node type",err)) return false;
+        if (type!=hipGraphNodeTypeMemcpy) continue;
+        hipMemcpy3DParms args{};
+        if (!check(hipGraphMemcpyNodeGetParams(node,&args),"selective memcpy parameters",err)) return false;
+        for (int rank=0;rank<Peers;++rank) if (args.dstPtr.ptr==p_->peers[rank].q8) {
+            if (args.srcPtr.ptr!=p_->bound_input[T] || args.extent.width!=size_t(T)*2048/32*36 ||
+                args.extent.height!=1 || args.extent.depth!=1) return reject("selective input DMA identity/extent",err);
+            ++copies[rank];
+        }
+    }
+    for (auto n:copies) if (n!=10+(p_->owner==3)) return reject("selective owner lost captured peer DMA nodes",err);
+    return true;
+}
+
+bool Qwen4DensePeers::prepare_outputs(int device, int max_t, size_t qkv_words, size_t qfull_words,
+                                     size_t z_words, size_t head_words, float*& qkv, float*& qfull,
+                                     float*& z, float*& logits, std::string& err) {
+    if (!selective_requested()) return true;
+    if (std::strcmp(std::getenv("STRATA_Q4_TP_SELECTIVE"), "1") || p_ || device < 0 || device > 3 ||
+        max_t < 2 || max_t > 8 || !qkv_words || qkv_words % (size_t(max_t)*8192) ||
+        qkv_words > size_t(max_t)*30*8192 || qfull_words != size_t(max_t)*8192 ||
+        z_words != size_t(max_t)*4096 || head_words != (device == 3 ? size_t(max_t)*248320 : 0))
+        return reject("selective output geometry/lifetime", err);
+    const OnDevice on(device);
+    p_ = std::make_unique<Impl>(); auto& p = *p_;
+    p.owner = device; p.max_t = max_t; p.selective = true;
+    p.uncached_words = {qkv_words, qfull_words, z_words, head_words};
+    size_t words = 0; for (auto n : p.uncached_words) words += n;
+    size_t free = 0, total = 0;
+    if (!check(cudaMemGetInfo(&free, &total), "selective output capacity", err)) return false;
+    if (words*sizeof(float) + (size_t(768)<<20) > free) return reject("selective outputs exceed reserve", err);
+    for (size_t i = 0; i < p.uncached.size(); ++i)
+        if (p.uncached_words[i] && !alloc(p.uncached[i], p.uncached_words[i], true, err)) return false;
+    qkv = p.uncached[0]; qfull = p.uncached[1]; z = p.uncached[2];
+    if (head_words) logits = p.uncached[3];
+    p.outputs_ready = true;
+    std::fprintf(stderr, "strata Qwen4 selective TP: GPU%d uncached full-history/front/head outputs %zu bytes; original arena retained\n", device, words*sizeof(float));
+    return true;
+}
 
 bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightTable& wt,
                            const ModelGeometry& g, const NativeHead* head, bool eligible, std::string& err) {
     if (!requested()) return true;
-    if (std::strcmp(std::getenv("STRATA_Q4_DENSE_PEERS"), "1") != 0)
-        return reject("STRATA_Q4_DENSE_PEERS accepts only 0 or 1", err);
+    const bool selective = selective_requested();
+    const char* old = std::getenv("STRATA_Q4_DENSE_PEERS");
+    if (selective ? (std::strcmp(std::getenv("STRATA_Q4_TP_SELECTIVE"), "1") || (old && std::strcmp(old,"0")))
+                  : (!old || std::strcmp(old,"1")))
+        return reject("select exactly one strict dense-peers or selective-TP control", err);
     if (!eligible || device < 0 || device > 3 || lb != device * Layers || le != lb + Layers || max_t < 2 || max_t > 8 ||
         g.n_layers != 40 || g.n_embd != 2048 || g.qsa_interval != 4 || g.ssm_conv_channels != 8192 ||
         g.ssm_value_dim != 4096 || g.n_head != 16 || g.n_head_kv != 2 || g.head_dim != 256)
         return reject("requires ordinary Qwen4 PP4 split10/20/30, PW0, no split/branch/side mixer", err);
-    if (enabled()) return p_->unchanged(err);
-    if (p_) return reject("an earlier setup failed", err);
-    p_ = std::make_unique<Impl>(); auto& p = *p_;
+    if (enabled()) { if (p_->selective != selective) return reject("dense mode changed after setup",err); return p_->unchanged(err); }
+    if (p_ && (p_->setup_started || !p_->outputs_ready || !selective || p_->owner != device || p_->max_t != max_t))
+        return reject("an earlier setup failed or output binding differs", err);
+    if (!p_) p_ = std::make_unique<Impl>();
+    auto& p = *p_; p.setup_started = true;
+    if (selective && !p.outputs_ready) return reject("uncached outputs were not prepared before capture", err);
     p.owner = device; p.lb = lb; p.max_t = max_t; p.weights = &wt;
     p.stage_words = size_t(max_t) * (device == 3 ? 248320 : MaxOutput) / 4;
     int count = 0;
@@ -208,9 +316,12 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
                 if (!w || w->native_type != 8 || !w->native_data || w->ne0 != phase.input || w->ne1 != rows[m])
                     return reject("all selected projections must be original Q8_0 rows",err);
                 matrix.source = w->native_data; matrix.rows = rows[m];
+                matrix.selected = !selective || (!half && rows[m] >= 4096);
                 matrix.bytes = size_t(phase.input/32) * 34 * (matrix.rows/4);
-                p.bank_bytes = (p.bank_bytes+255)&~size_t(255);
-                matrix.offset = p.bank_bytes; p.bank_bytes += matrix.bytes;
+                if (matrix.selected) {
+                    p.bank_bytes = (p.bank_bytes+255)&~size_t(255);
+                    matrix.offset = p.bank_bytes; p.bank_bytes += matrix.bytes;
+                }
                 phase.rows += matrix.rows;
             }
         }
@@ -232,8 +343,9 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
         if (!check(hipHostMalloc((void**)&p.host_control,64,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"coherent control",err)) return false;
         std::memset(p.host_control,0,64);
         if (!check(cudaHostGetDevicePointer((void**)&p.owner_control,p.host_control,0),"owner control map",err)) return false;
-        cancel_.store(p.host_control+1,std::memory_order_release);
-        if (!alloc(p.owner_done,Peers*Phases*FlagStride,true,err) || !alloc(p.owner_stage,Peers*p.stage_words,true,err)) return false;
+        if (!selective) cancel_.store(p.host_control+1,std::memory_order_release);
+        if (!alloc(p.owner_done,Peers*Phases*FlagStride,true,err) ||
+            (!selective && !alloc(p.owner_stage,Peers*p.stage_words,true,err))) return false;
     }
     for (int rank = 0; rank < Peers; ++rank) {
         auto& peer = p.peers[rank]; peer.device = (p.owner+rank+1)%4;
@@ -256,6 +368,7 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
             !alloc(peer.q8,size_t(max_t)*MaxInput/32*36,true,err) || !alloc(peer.output,p.stage_words,false,err)) return false;
         for (const auto& phase : p.phases) for (int m = 0; m < phase.count; ++m) {
             const auto& matrix = phase.matrices[m];
+            if (!matrix.selected) continue;
             const auto* source = static_cast<const uint8_t*>(matrix.source)+(rank+1)*matrix.bytes;
             auto* copy = peer.bank+matrix.offset;
             if (!check(cudaMemcpyPeerAsync(copy,peer.device,source,p.owner,matrix.bytes,peer.stream),"copy original dense rows",err)) return false;
@@ -265,11 +378,19 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
         if (*(const volatile uint32_t*)(p.host_control+2)) return reject("dense copied bytes differ",err);
         std::fprintf(stderr,"strata Qwen4 dense peers: GPU%d layers [%d,%d), output quarter %d on GPU%d, copied/proved %zu bytes\n",p.owner,lb,le,rank+1,peer.device,p.bank_bytes);
     }
-    p.ready = true; return true;
+    if (selective && !check_capacity(err)) return false;
+    p.ready = true;
+    if (selective) {
+        // Publish immutable peer stream handles to the watchdog only after all
+        // setup allocations and startup byte checks have completed.
+        cancel_.store(p.host_control+1,std::memory_order_release);
+        std::fprintf(stderr,"strata Qwen4 selective TP: GPU%d front rows4096/8192%s, direct uncached row return, T2..%d, one owner plus three foreign stage graphs\n",p.owner,p.owner==3?" and head248320":"",p.max_t);
+    }
+    return true;
 }
 
 bool Qwen4DensePeers::capture(int T,std::string& err) {
-    if (!enabled()) return true;
+    if (!active(T)) return true;
     auto& p = *p_;
     if (T < 1 || T > p.max_t || p.in_flight) return reject("invalid or in-flight capture",err);
     for (int rank = 0; rank < Peers; ++rank) {
@@ -279,10 +400,22 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
         bool kernels_ok = true;
         for (int ph = 0; ph < p.phase_count && kernels_ok; ++ph) {
             const auto& phase = p.phases[ph];
+            if (p.selective && ph % 2 == 1) continue;
             wait_kernel<<<1,64,0,peer.stream>>>(peer.ready+ph*FlagStride,nullptr,nullptr,peer.control);
             size_t offset = 0;
+            DirectRows direct{}; direct.source = reinterpret_cast<const uint32_t*>(peer.output);
+            direct.T = T; direct.quarter = rank+1;
             for (int m = 0; m < phase.count; ++m) {
                 const auto& matrix = phase.matrices[m]; const int rows = matrix.rows/4;
+                if (!matrix.selected) continue;
+                if (p.selective) {
+                    float* output = p.bound[T][ph][m];
+                    if (!output || !p.output_range(output,size_t(T)*matrix.rows)) {
+                        reject("owner must bind persistent uncached outputs before peer capture",err); kernels_ok=false; break;
+                    }
+                    direct.output[direct.count] = reinterpret_cast<uint32_t*>(output);
+                    direct.rows[direct.count++] = matrix.rows;
+                }
                 if (!K::native_qwen4_q8_rows(peer.bank+matrix.offset,peer.q8,peer.output+offset,
                                             phase.input,rows,rows,T,peer.stream)) {
                     reject("native exact Q8 row path unavailable",err); kernels_ok = false; break;
@@ -293,7 +426,8 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
             // The ordinary async API records a graph memcpy node. The HIP
             // PeerAsync entry point can bypass stream capture entirely.
             // Current device/stream is the source peer; both endpoints persist.
-            kernels_ok = check(cudaMemcpyAsync(p.owner_stage+rank*p.stage_words,peer.output,
+            if (p.selective) direct_rows_kernel<<<128,256,0,peer.stream>>>(direct);
+            else kernels_ok = check(cudaMemcpyAsync(p.owner_stage+rank*p.stage_words,peer.output,
                                     offset*sizeof(float),cudaMemcpyDeviceToDevice,peer.stream),"capture result DMA",err);
             done_kernel<<<1,64,0,peer.stream>>>(p.owner_done+(rank*Phases+ph)*FlagStride,peer.control);
         }
@@ -309,21 +443,37 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
 }
 
 bool Qwen4DensePeers::record(int ph,int T,const void* q8,float* a,float* b,float* c,void* stream,std::string& err) {
-    if (!enabled()) return true;
+    if (!active(T)) return true;
     auto& p = *p_; const auto cs = static_cast<cudaStream_t>(stream);
     if (ph < 0 || ph >= p.phase_count || T < 1 || T > p.max_t || !q8) return reject("record shape",err);
     const auto& phase = p.phases[ph]; float* outputs[3] = {a,b,c};
     for (int m = 0; m < phase.count; ++m) if (!outputs[m]) return reject("missing output",err);
+    if (p.selective) {
+        if (ph % 2 == 1) return reject("selective TP must leave output projections on their original path",err);
+        if (p.bound_input[T] && p.bound_input[T]!=q8) return reject("selective input buffer changed within captured window",err);
+        p.bound_input[T]=q8;
+        for (int m = 0; m < phase.count; ++m) if (phase.matrices[m].selected) {
+            if (!p.output_range(outputs[m],size_t(T)*phase.matrices[m].rows)) return reject("direct output is outside persistent uncached allocation",err);
+            auto& bound=p.bound[T][ph][m];
+            if (bound && bound!=outputs[m]) return reject("direct output pointer changed across graph variants",err);
+            bound=outputs[m];
+        }
+    }
     for (auto& peer : p.peers)
         if (!check(cudaMemcpyAsync(peer.q8,q8,size_t(T)*phase.input/32*36,cudaMemcpyDeviceToDevice,cs),
                    "capture Q8 input DMA",err)) return false;
     ready_kernel<<<1,64,0,cs>>>(p.peers[0].ready+ph*FlagStride,p.peers[1].ready+ph*FlagStride,p.peers[2].ready+ph*FlagStride,p.owner_control);
     for (int m = 0; m < phase.count; ++m) {
         const auto& matrix = phase.matrices[m];
+        if (!matrix.selected) {
+            K::native_q8_0_mmvq(matrix.source,q8,outputs[m],phase.input,matrix.rows,T,cs);
+            continue;
+        }
         if (!K::native_qwen4_q8_rows(matrix.source,q8,outputs[m],phase.input,matrix.rows/4,matrix.rows,T,cs))
             return reject("native owner exact Q8 row path unavailable",err);
     }
     wait_kernel<<<1,64,0,cs>>>(p.owner_done+ph*FlagStride,p.owner_done+(Phases+ph)*FlagStride,p.owner_done+(2*Phases+ph)*FlagStride,p.owner_control);
+    if (p.selective) return check(cudaGetLastError(),"owner selective phase",err);
     Gather gather{}; gather.count = phase.count; gather.T = T; gather.words = T*phase.rows/4;
     for (int rank = 0; rank < Peers; ++rank) gather.source[rank] = reinterpret_cast<const uint32_t*>(p.owner_stage+rank*p.stage_words);
     for (int m = 0; m < phase.count; ++m) { gather.output[m] = reinterpret_cast<uint32_t*>(outputs[m]); gather.rows[m] = phase.matrices[m].rows; }
@@ -340,7 +490,7 @@ bool Qwen4DensePeers::head(int T,const void* q8,float* result,void* stream,std::
     return !enabled() || record(Layers*2,T,q8,result,nullptr,nullptr,stream,err);
 }
 bool Qwen4DensePeers::launch(int T,bool eligible,std::string& err) {
-    if (!enabled()) return true;
+    if (!active(T)) return true;
     auto& p = *p_;
     if (!eligible || T < 1 || T > p.max_t || p.in_flight || p.epoch == UINT32_MAX)
         return reject("launch admission/lifetime",err);
@@ -370,9 +520,10 @@ bool Qwen4DensePeers::finish(std::string& err) {
     return true;
 }
 void Qwen4DensePeers::signal() {
-    if (auto* p = cancel_.load(std::memory_order_acquire)) { *(volatile uint32_t*)p = 1; std::atomic_thread_fence(std::memory_order_seq_cst); }
+    if (auto* p = cancel_.load(std::memory_order_acquire)) std::atomic_ref<uint32_t>(*p).store(1,std::memory_order_release);
 }
 bool Qwen4DensePeers::drain(int timeout_ms) {
+    if (!cancel_.load(std::memory_order_acquire)) return true;
     if (!p_) return true;
     signal(); const auto start = std::chrono::steady_clock::now();
     for (auto& peer : p_->peers) if (peer.stream) {
@@ -384,13 +535,24 @@ bool Qwen4DensePeers::drain(int timeout_ms) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
-    p_->in_flight = false; return true;
+    // The serving thread alone mutates selective serving-state fields.
+    if (!p_->selective) p_->in_flight = false;
+    return true;
 }
 #else
 struct Qwen4DensePeers::Impl {};
 Qwen4DensePeers::Qwen4DensePeers() = default;
 Qwen4DensePeers::~Qwen4DensePeers() = default;
 bool Qwen4DensePeers::enabled() const { return false; }
+bool Qwen4DensePeers::selective() const { return false; }
+bool Qwen4DensePeers::active(int) const { return false; }
+bool Qwen4DensePeers::out_active(int) const { return false; }
+bool Qwen4DensePeers::check_capacity(std::string&) const { return true; }
+bool Qwen4DensePeers::validate_owner_graph(int,void*,std::string&) const { return true; }
+bool Qwen4DensePeers::prepare_outputs(int,int,size_t,size_t,size_t,size_t,float*&,float*&,float*&,float*&,std::string& err) {
+    if (!selective_requested()) return true;
+    err="selective TP requires the gfx906 HIP build"; return false;
+}
 bool Qwen4DensePeers::setup(int,int,int,int,const WeightTable&,const ModelGeometry&,const NativeHead*,bool,std::string& err) {
     if (!requested()) return true;
     err = "Qwen4 dense peers require the gfx906 HIP build"; return false;

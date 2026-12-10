@@ -47,6 +47,14 @@ an explicit allocator proof and must not silently weaken that contract.
 This remains component evidence. Decisive engine TG, AgentOps, TTCR and capacity
 claims require separate current-target execution and qualification.
 
+The host gate admits every actual width T1..8. Intermediate T3/T5/T6/T7
+must be separately captured from real verifier windows; the gate does not
+truncate a wider capture or relabel T4/T8 evidence. The existing native probe
+already validates this range and needs no rebuilt ELF for these widths.
+Its unchanged six variants, full-byte eager/graph oracle and phase ABBA matrix
+remain mandatory for every selected coordinate. Runtime policy stays at the
+measured T2/T4/T8 mapping until new component and engine gates justify a change.
+
 ## Measured reason for the experiment
 
 The clean-path SDK trace `selected-final-r1/007-df-fixed8-sh0-sdk` contains 35

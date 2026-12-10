@@ -10,11 +10,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 import run_kquant_component as gate
 
 
-def records():
+def records(width=1):
     return ([{'kind':'parity','different_words':0,'nonfinite':0},
-             {'kind':'case_pass','layer':10,'T':1},
+             {'kind':'case_pass','layer':10,'T':width},
              {'status':'PASS_KQUANT_COMPONENT','cases':1,'skipped_unsupported':0,'variants':6,'checked_bytes':100}]
-            + [{'kind':'timing','layer':10,'T':1,'rows':r,'lds':lds,'phase':phase,'abba_ms':[1.,.8,.8,1.]}
+            + [{'kind':'timing','layer':10,'T':width,'rows':r,'lds':lds,'phase':phase,'abba_ms':[1.,.8,.8,1.]}
                for r in (1,2,4) for lds in (False,True) for phase in (0,1,2)])
 
 
@@ -59,9 +59,18 @@ class Admission(unittest.TestCase):
 
     def test_bounds_and_duplicate_fixture_rejected(self):
         for values in ('1,1','0','9',''):
-            with self.assertRaises((RuntimeError,ValueError)):gate.numbers(values,(1,2,4,8))
+            with self.assertRaises((RuntimeError,ValueError)):gate.numbers(values,range(1,9))
         for device in (-1,4):
             with self.assertRaises(RuntimeError):gate.controlled_env({'env':{}},device)
+
+    def test_actual_intermediate_widths_require_their_own_coverage(self):
+        self.assertEqual(gate.numbers('7,3,6,5',range(1,9)),[3,5,6,7])
+        for width in (3,5,6,7):
+            closure,timings=gate.validate_closure(records(width),{(10,width)})
+            self.assertEqual(closure['cases'],1)
+            self.assertEqual(len(timings),18)
+            with self.assertRaises(RuntimeError):
+                gate.validate_closure(records(4),{(10,width)})
 
     def test_owned_process_group_is_terminated_and_reaped(self):
         child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'],start_new_session=True)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -20,7 +21,18 @@ public:
     Qwen4DensePeers(const Qwen4DensePeers&) = delete;
     Qwen4DensePeers& operator=(const Qwen4DensePeers&) = delete;
     static bool requested();
+    static bool selective_requested();
     bool enabled() const;
+    bool selective() const;
+    bool active(int T) const;
+    bool out_active(int T) const;
+    // Allocate once before owner/commit capture. Full history/max-T strides
+    // survive; the helper owns these buffers, the verifier owns its old arena.
+    bool prepare_outputs(int device, int max_t, size_t qkv_words, size_t qfull_words,
+                         size_t z_words, size_t head_words, float*& qkv, float*& qfull,
+                         float*& z, float*& logits, std::string& err);
+    bool check_capacity(std::string& err) const;
+    bool validate_owner_graph(int T, void* graph, std::string& err) const;
     bool setup(int device, int layer_begin, int layer_end, int max_t,
                const WeightTable& weights, const ModelGeometry& geometry, const NativeHead* head,
                bool eligible, std::string& err);

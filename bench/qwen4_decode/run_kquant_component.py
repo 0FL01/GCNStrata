@@ -144,7 +144,9 @@ def main():
     need(args.lease_plan_sha256 == manifest['lease_plan_sha256'], 'Wrong declared campaign')
     need(1 <= args.iterations <= 100 and 30 <= args.timeout <= 600, 'Unbounded benchmark request')
     layers = numbers(args.layers, (10, 20, 32))
-    widths = numbers(args.widths, (1, 2, 4, 8))
+    # The native component already accepts every actual T1..8 fixture. This
+    # admission only expands the measured matrix; runtime dispatch is unchanged.
+    widths = numbers(args.widths, range(1, 9))
     coordinates = {(layer, width) for layer in layers for width in widths}
     out = path_arg(str(args.out)).resolve()
     root = path_arg(manifest['task_root']).resolve(strict=True)
