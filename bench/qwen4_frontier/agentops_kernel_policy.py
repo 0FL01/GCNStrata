@@ -25,6 +25,7 @@ WIDTH_COST_PROFILE = 'qwen4-dflash2-width-cost-v1'
 EP2_PROFILE = 'qwen4-dflash2-ep2-window-kernel-v1'
 KQUANT_PROFILE = 'qwen4-dflash2-kquant-reuse-kernel-v1'
 TP_PROFILE = 'qwen4-dflash2-selective-tp-kernel-v1'
+MOE_TP_PROFILE = 'qwen4-dflash2-moe-tp-kernel-v1'
 TRANSITIONS = {PROFILE: DELTA,
                HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
                EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
@@ -32,7 +33,8 @@ TRANSITIONS = {PROFILE: DELTA,
                WIDTH_COST_PROFILE: {'STRATA_DFLASH2_COST_BY_WIDTH': '1'},
                EP2_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_EP_RANKS': '2'},
                KQUANT_PROFILE: {'STRATA_Q4_KQUANT_REUSE': '1'},
-               TP_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1'}}
+               TP_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1'},
+               MOE_TP_PROFILE: {'STRATA_Q4_MOE_TP': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
                         'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T',
                         'STRATA_DFLASH2_COST_BY_WIDTH'))
@@ -68,12 +70,18 @@ def config_transition(base, candidate, policy, declared):
     if declared['kind'] != PROFILE:
         need(env.get('STRATA_Q4_Q8_POLICY') == '1', 'Candidate transition requires the selected Q8 policy')
     need(not set(delta) & set(env), 'Selected profile already contains a candidate kernel override')
-    if declared['kind'] == TP_PROFILE:
+    if declared['kind'] in (TP_PROFILE, MOE_TP_PROFILE):
         incompatible = ('STRATA_Q4_EP_WINDOW', 'STRATA_Q4_EP_HELPER', 'STRATA_Q4_DENSE_PEERS',
-                        'STRATA_SPLIT_OVERLAP', 'STRATA_DF_BRANCH', 'STRATA_SIDE_MIXER')
+                        'STRATA_SPLIT_OVERLAP', 'STRATA_DF_BRANCH', 'STRATA_SIDE_MIXER',
+                        'STRATA_Q4_MOE_TP' if declared['kind'] == TP_PROFILE else 'STRATA_Q4_TP_SELECTIVE')
         need('STRATA_Q4_EP_RANKS' not in env and
              all(env.get(key, '0') == '0' for key in incompatible),
-             'Selective TP requires the supported serial PP4 peer-graph schedule')
+             'Tensor parallel candidate requires its supported serial PP4 peer-graph schedule')
+    if declared['kind'] == MOE_TP_PROFILE:
+        native_overrides = ('STRATA_EXPERT_V2', 'STRATA_EXPERT_V2K', 'STRATA_GROUPED_V1', 'STRATA_EXP_MODE',
+                            'STRATA_EXPDEC', 'STRATA_HIP_SWIGLU_FUSED', 'STRATA_OLD_IQ_MMVQ',
+                            'STRATA_NO_SUB16_GU', 'STRATA_TSUM', 'STRATA_Q4_KQUANT_REUSE')
+        need(not set(native_overrides) & set(env), 'MoE TP requires original native expert dispatch')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
     need(candidate == expected, 'Candidate differs beyond the explicit kernel overrides')

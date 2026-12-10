@@ -1,0 +1,19 @@
+{
+  "status": "FULL_COHERENT_BUILD_PASS",
+  "source_commit": "907175592ef21e87c62646c714bd0b7eaa834ded",
+  "source_closure_sha256": "0f217e747ab3d9667d725ee563e7cea21ab9b68f09c080cbc71076180baf1ad1",
+  "elf_sha256": "56c0d293b109bf654ac334609ec58725fd6fd0115d9e3de1e9450a4189a4ebdb",
+  "elf_bytes": 36701256,
+  "gpu_execution": false,
+  "compiler": "amude-pinned Clang 23 / ROCm core-7.14",
+  "gfx": "gfx906",
+  "host_compilers": "Clang 23 C/C++",
+  "portable": true,
+  "fresh_source_snapshot": true,
+  "external_reused_objects": false,
+  "prefill_HC_enabled": true,
+  "build_log_sha256": "f8fc4d793c7e476ab0d7d96862f5023ccb4aee003a7a47aacc4a5939c7aebf99",
+  "configure_log_sha256": "916a07bf0b43318353f1756a36e2ba2351c9755b63c5f392b03836f19b489c94",
+  "policy_tests_passed": 27,
+  "device_token_state_capacity_performance": "NOT_YET_RUN"
+}
