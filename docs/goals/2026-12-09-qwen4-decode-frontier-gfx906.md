@@ -567,3 +567,16 @@ but yields3.219. These anchors differ from DFlash, so neither a combined
 acceptance rate nor hardware TG follows. The path is parked as a primary
 architecture: limited long-match coverage does not justify diverting GPU work
 from EP and dense dataflow. [Probe and source-bound evidence](../../bench/qwen4_decode/receipts/20261210-causal-prompt-lookup.json).
+
+### HC native qualification complete; actual-live gate remains open
+
+Sourcef584c70/ELFb039855 passes the complete native state/performance/capacity
+suite. PP64K pooled3032.4385→3033.6668t/s (+0.0405%);349K prefill143880.2→
+143901.3ms is unchanged within this comparison. The349K sixteen-token decode
+regresses968.1→1000.8ms and remains explicit. Context350000, INT8 KV and all
+10240 resident experts are preserved. Full actual28 replay stays102.614121t/s
+with12993 exact IDs/work, +1.6275% against the selected64 native reference.
+The matched-frontier state/rollback/hot/STOP checks are distinct from clean
+performance runs, which carry no state-observer claim. [Native qualification](../../bench/qwen4_decode/receipts/20261210-hc-native-qualification.json)
+records actual counts, raw evidence hashes and independent review. Actual
+live TTCR and installed qualification are still required before selecting HC.

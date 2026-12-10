@@ -1059,3 +1059,10 @@ All28inputs/12993outputs, proposals strictly causal,10000 independent prefix
 checksPASS. Minimum8/12 suffix coverage11.36%/5.44%, lookup-window yield
 3.897/4.638 in a targetT1-fallback simulation. No DFlash-mixture orTG claim;
 limited coverage parks this as a primary path. Evidence: `bench/qwen4_decode/receipts/20261210-causal-prompt-lookup.json`.
+
+### 2026-12-10 — Combined HC native state/performance/capacity PASS
+
+Actual28 native102.614121t/s, exact12993IDs/work. PP64K3033.6668t/s,
+349K+16 capacity passes; long-context short TG968.1→1000.8ms regression
+retained. Four-owner state/rollback/STOP exact in admitted scope. Actuallive
+TTCR/production pending; selected64 unchanged. Evidence: `bench/qwen4_decode/receipts/20261210-hc-native-qualification.json`.
