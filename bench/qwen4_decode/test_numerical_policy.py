@@ -66,6 +66,26 @@ class NumericalPolicyTest(unittest.TestCase):
         self.assertEqual(forced[P.CONTROL], 'dot8')
         self.assertEqual(forced['STRATA_Q4_MICROPIPE'], '4')
 
+    def test_complete_w4a4_declaration_and_own_target_state(self):
+        base, _, policy, _ = self.fixtures()
+        candidate = copy.deepcopy(base)
+        candidate['env'][P.W4A4_CONTROL] = '1'
+        declared = {'kind': P.W4A4_PROFILE, 'environment_delta': {P.W4A4_CONTROL: '1'}}
+        self.assertEqual(P.config_transition(base, candidate, policy, declared), {P.W4A4_CONTROL: '1'})
+        for build in (lambda env: env, gate.kernel_policy.state_reference_environment,
+                      gate.kernel_policy.forced_reject_environment):
+            env = build(copy.deepcopy(candidate['env']))
+            self.assertEqual(P.resolved_implementation(env), 'w4a4')
+            self.assertEqual(env[P.W4A4_CONTROL], '1')
+        for delta in ({P.W4A4_CONTROL: '0'}, {P.W4A4_CONTROL: 'dot8'},
+                      {P.W4A4_CONTROL: '1', P.CONTROL: 'dot8'}):
+            changed = copy.deepcopy(base); changed['env'].update(delta)
+            with self.subTest(delta=delta), self.assertRaises(RuntimeError):
+                P.config_transition(base, changed, policy, dict(declared, environment_delta=delta))
+            with self.assertRaises(RuntimeError): P.resolved_implementation(changed['env'])
+        with self.assertRaises(RuntimeError):
+            P.config_transition(candidate, candidate, policy, declared)
+
     def row(self):
         return {'case': 'pp64k/0', 'input_sha256': 'a' * 64, 'prompt': 65536, 'read_n': 65536,
                 'reused': 0, 'generated': 3, 'tokens': [1, 2, 3], 'finish': 'length',
@@ -100,6 +120,27 @@ class NumericalPolicyTest(unittest.TestCase):
                               ('wrong-count', log.replace('packed_experts=6144', 'packed_experts=4096'))]:
             with self.subTest(mutation=label), self.assertRaises(RuntimeError): P.bank_witness(broken, 'dot4')
         with self.assertRaises(RuntimeError): P.bank_witness(log, 'dot8')
+
+    def test_complete_w4a4_banks_cannot_masquerade_as_original_down(self):
+        log, verified, _ = self.bank_log()
+        log = (log.replace('runtime_bytes=2424832', 'runtime_bytes=2359296')
+               .replace('packed_gu_bytes=1703936', 'packed_gu_bytes=1572864')
+               .replace('down_offset=1703936', 'down_offset=1572864')
+               .replace('verified_bytes=620756992', 'verified_bytes=603979776')
+               .replace('math=' + P.PROFILE, 'math=' + P.W4A4_PROFILE)
+               .replace(' dot=4 ', ' dot=8 ')
+               .replace('extra_bytes=3221225472', 'extra_bytes=2818572288')
+               .replace('verified_bytes=' + str(verified), 'verified_bytes=' + str(verified - 402653184)))
+        witness = P.bank_witness(log, 'w4a4')
+        self.assertEqual(witness['math_identity'], P.W4A4_PROFILE)
+        self.assertEqual(witness['extra_bytes'], 2818572288)
+        for bad in (log.replace('down_offset=1572864', 'down_offset=1703936', 1),
+                    log.replace('runtime_bytes=2359296', 'runtime_bytes=2424832', 1),
+                    log.replace('math=' + P.W4A4_PROFILE, 'math=' + P.PROFILE),
+                    log.replace('extra_bytes=2818572288', 'extra_bytes=3221225472')):
+            with self.assertRaises(RuntimeError): P.bank_witness(bad, 'w4a4')
+        for implementation in ('dot4', 'dot8'):
+            with self.assertRaises(RuntimeError): P.bank_witness(log, implementation)
 
     def test_stdout_ready_before_stderr_bank_footer_uses_existing_deadline(self):
         log, verified, lines = self.bank_log()
