@@ -1037,7 +1037,7 @@ around the existing synchronous request boundaries. The coherent dependency
 build changed one CU, retained 146 identical object hashes and changed no ABI
 or GPU arithmetic. Fixed T4 matched historical 256 IDs, work and A159/O288.
 Pooled native throughput 73.18→70.68 t/s; warm second request 1566.6→1632.9 ms.
-The same 48 noninitial windows averaged 26.978→27.662 ms, a 0.684 ms/window loss.
+The same 51 noninitial windows averaged 26.978→27.662 ms, a 0.684 ms/window loss.
 Warm import 10.904 ms + export 16.925 ms = 27.829 ms/request, already inside TG.
 Even hypothetically removing this entire boundary leaves 1605.071 ms, still
 38.471 ms slower than the ordinary verifier. The unchanged chain is parked;

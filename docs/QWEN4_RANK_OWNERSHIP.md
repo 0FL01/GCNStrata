@@ -136,7 +136,7 @@ odd-width matrix and live HTTP remain separate gates before any promotion.
 
 The fixed-T4 discriminator is exact but slower. Pooled native throughput is
 70.68 versus 73.18 t/s; the warm second request is 1,632.9 versus 1,566.6 ms.
-Its 48 noninitial windows average 27.662 versus 26.978 ms, an absolute
+Its 51 noninitial windows average 27.662 versus 26.978 ms, an absolute
 0.684 ms/window regression. The warm state import and export cost 10.904 and
 16.925 ms respectively, both already inside TG. Removing their full 27.829 ms
 hypothetically still leaves 1,605.071 ms, 38.471 ms above the ordinary verifier.
