@@ -1964,6 +1964,42 @@ The current frozen HTTP/promotion packet is unaffected.
 [Preflight receipt](../../bench/qwen4_decode/receipts/20261210-width-cost-micro-preflight.json)
 records the source, artifact and evidence hashes.
 
+### R8 numerical discriminator — resident W8A8 expert replacement
+
+A new isolated component probe converted the decoded original expert weights
+into native Q8_0 while retaining the actual native Q8_1 activations, routing,
+SwiGLU and ordered top8/shared combine. All48 route entries from the three
+retained T2 frames (layers0,10,32;39 distinct banks) were used. This is separate
+from the earlier12-route CPU proxy. Source `0bedbed` links the exact e12 native
+libraries; it does not change ordinary runtime dispatch or production weights.
+
+Job094 passed original-capture bit equality, independent Q8 arithmetic stage
+oracles, each arm's eager/captured byte checks, input/bank readback and canaries.
+The largest independent stage NRMSE was8.43e-8; the CPU ordered combine was
+exact. Full local output NRMSE against the original weights was0.23684%,
+0.79040% and0.87123% (cosine>=0.999962). These are local numerical screens;
+the down oracle consumes actual native SwiGLU-quantized activations and does
+not establish whole-model quality, state/STOP or350K capacity.
+
+The frozen advancement rule did not pass. Full-pipeline ABBA time summed
+0.367356→0.344194ms across the three frames (−6.305%), with7.721µs mean
+saving per layer, below the required15% and15µs. Savings were0.956,5.039 and
+17.166µs. Explanatory GU/SwiGLU timings regressed11.741 and6.316µs on the
+IQ4_XS/Q4_K frames, while Q5_K improved1.855µs; Q8 down saved11.222–15.191µs.
+The full pipeline includes activation quantization, resident planning and
+combine; these isolated phase savings are not added into a verifier claim.
+
+Full W8A8 replacement is parked, with no runtime advancement. Its header-derived
+expert-bank replacement alone adds2.87–3.83GB per owner before unchanged
+state/dense/PLE/drafter/graph memory. The distinct next numerical discriminator
+is lossless Q4_K affine metadata and dual signed-nibble activation planes on
+actual Q4_K GU inputs, preserving original codes rather than extending this
+result to IQ/Q5/Q6. The
+[actual W8A8 receipt](../../bench/qwen4_decode/receipts/20261210-moe-w8a8-actual-component.json)
+retains all three ABBA pairs, byte budgets, fixed limits and independent raw
+review. The installed e12 MICRO4/original-head release remains unchanged;
+>=200 real AgentOps tokens/s remains open.
+
 ### Next ownership decision: permanent TP2 pairs versus persistent compute (CPU model)
 
 The next materially different candidate is two permanent20-layer TP2 pairs,
