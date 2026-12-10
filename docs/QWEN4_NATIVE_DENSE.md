@@ -124,3 +124,22 @@ Separate ABBA records measure the previous and shared narrow entries in the
 same ELF, with both activation preparations included. This is a combined
 staging/specialization intervention; a win alone would not isolate their
 individual causal contributions.
+
+## R11/033 activation-reuse result
+
+The shared entry passed the same complete component closure and every narrow
+output matched both retained entries. Job 033 exited zero with no timeout or
+cleanup error and an empty assigned GPU. The receipt is
+`docs/receipts/20261210-r11-native-dense-shared.json`.
+
+Shared A8 complete projection sums changed selected-baseline latency by
++71.05% at T1, +87.55% at T2, -32.78% at T3 and -26.92% at T8. Shared A4
+changed it by +40.63%, +18.88%, +41.69% and -55.39% respectively. The same-ELF
+previous entry closely reproduced job 032. Bulk code was unchanged and again
+regressed at T4096. This is not a full-profile runtime win.
+
+The fast and slow widths are not ordered by arithmetic count: original A4
+T1/T2, shared A8 T1/T2 and shared A4 T3 exhibit substantial repeatable costs,
+while shared A8 T3 is faster. This motivates a bounded compiled-resource
+experiment. Neither an occupancy problem nor a cache problem has yet been
+established. The receipts preserve all negative cases.
