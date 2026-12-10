@@ -3,6 +3,7 @@
 #include "ep_common.cuh"
 #include "strata/artifact/dequant.hpp"
 #include "strata/core/qwen4_head_ep4_layout.hpp"
+#include "strata/core/qwen4_head_ep4_profile.hpp"
 #include "strata/core/qwen4_ep4_exchange.hpp"
 #include "strata/kernels/qwen4_ep4_body.hpp"
 #include "strata/kernels/qwen4_ep4_gdn.hpp"
@@ -96,6 +97,7 @@ __global__ void skew(const uint64_t* cycles){if(threadIdx.x==0){const uint64_t b
 __global__ void inject_producer_fault(const uint32_t* inject,K::Qwen4EP4ExpertPlan* p){if(threadIdx.x==0&&*inject)p->counts[2]=7;}
 struct Rank {
     int dev;cudaStream_t stream=nullptr;cudaEvent_t started=nullptr,verified=nullptr,committed=nullptr;
+    const C::Qwen4HeadEp4GdnProfile gdn_profile;
     std::vector<std::unique_ptr<Buffer>> weights;
     Buffer R,seed,state,checkpoint,gscratch,bscratch,escratch,mixer_partial,mixer_sum,expert_partial,routed_sum,keep,delay,fault;
     K::Qwen4EP4BodyWeights bw;K::Qwen4EP4GdnWeights gw;K::Qwen4EP4ExpertBank ew;
@@ -104,7 +106,8 @@ struct Rank {
     size_t weight_bytes=0;int input_tokens=0;std::vector<uint8_t> saved_state;
     void* upload(const std::vector<uint8_t>& data){auto b=std::make_unique<Buffer>();b->init(dev,data.size());b->put(data);b->equal(data.data(),data.size(),"entire immutable owned weight");weight_bytes+=data.size();void* p=b->data;weights.push_back(std::move(b));return p;}
     std::vector<uint8_t> rows(const std::vector<uint8_t>& x,size_t bytes,C::Qwen4HeadEp4Rows role){std::vector<uint8_t> out;std::string e;need(C::qwen4_head_ep4_pack_rows(x.data(),x.size(),bytes,role,dev,out,e),e);return out;}
-    Rank(int d,const HostWeights& w,const char* owner_kind="owner"):dev(d){
+    Rank(int d,const HostWeights& w,const char* owner_kind="owner",C::Qwen4HeadEp4GdnProfile profile=C::Qwen4HeadEp4GdnProfile::Legacy):dev(d),gdn_profile(profile){
+        need(C::qwen4_head_ep4_gdn_profile_valid(profile),"explicit layer GDN profile");
         On on(dev);ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"owned stream");for(auto* e:{&started,&verified,&committed})ck(cudaEventCreate(e),"owned timing event");
         for(int h=0;h<2;++h){bw.hc[h].down=static_cast<uint16_t*>(upload(w.hc[h][0]));bw.hc[h].up=static_cast<uint16_t*>(upload(w.hc[h][1]));bw.hc[h].inject=static_cast<uint16_t*>(upload(w.hc[h][2]));bw.hc[h].norm=static_cast<float*>(upload(w.hc[h][3]));}
         bw.router=static_cast<uint16_t*>(upload(w.router));bw.shared_gate_scalar=static_cast<uint16_t*>(upload(w.scalar));
@@ -131,10 +134,17 @@ struct Rank {
         On on(dev);ck(cudaMemset(seed.data,0xa7,seed.bytes),"poison input inactive rows");ck(cudaMemset(R.data,0xa7,R.bytes),"poison output inactive rows");ck(cudaMemcpy(seed.data,r.data(),r.size()*4,cudaMemcpyHostToDevice),"actual layer0 replicated R");ck(cudaDeviceSynchronize(),"input default-to-owned-stream handoff");input_tokens=t;}
     void reset(bool accepted=true){On on(dev);need(input_tokens>0,"input before replay reset");ck(cudaMemcpyAsync(R.data,seed.data,size_t(input_tokens)*D*4,cudaMemcpyDeviceToDevice,stream),"restore actual R outside measure");if(accepted)ck(cudaMemcpyAsync(state.data,checkpoint.data,state.bytes,cudaMemcpyDeviceToDevice,stream),"restore accepted checkpoint outside measure");}
     void snapshot(){join();On on(dev);ck(cudaMemcpy(checkpoint.data,state.data,state.bytes,cudaMemcpyDeviceToDevice),"accepted prefix checkpoint");saved_state=state.get();}
-    void front(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,0,R.as<float>(),nullptr,t,gemm.get(),stream,e),e);need(K::qwen4_ep4_gdn_produce(gw,st,gs,bs.mixed,mixer_partial.as<float>(),t,mmq.get(),stream,e),e);}
+    void mixer(int t){std::string e;
+        if(C::qwen4_head_ep4_gdn_rows2(gdn_profile,t))need(K::qwen4_ep4_gdn_produce_narrow(gw,st,gs,bs.mixed,mixer_partial.as<float>(),t,K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,stream,e),e);
+        else need(K::qwen4_ep4_gdn_produce(gw,st,gs,bs.mixed,mixer_partial.as<float>(),t,mmq.get(),stream,e),e);
+    }
+    void front(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,0,R.as<float>(),nullptr,t,gemm.get(),stream,e),e);mixer(t);}
     void ffn(int t){On on(dev);std::string e;need(K::qwen4_ep4_hc(bw,bs,1,R.as<float>(),mixer_sum.as<float>(),t,gemm.get(),stream,e),e);need(K::qwen4_ep4_router(bw,bs,t,stream,e),e);need(K::qwen4_ep4_shared(bw,bs,t,mmq.get(),stream,e),e);need(K::qwen4_ep4_experts(ew,es,bs.mixed,bs.ids,bs.probabilities,expert_partial.as<float>(),t,mmq.get(),stream,e),e);}
     void tail(int t){On on(dev);std::string e;need(K::qwen4_ep4_finish_body(bs,routed_sum.as<float>(),R.as<float>(),t,stream,e),e);}
-    void commit(int t,int n){On on(dev);need(n>=0&&n<=t,"host accepted prefix");keep.put(&n,4);std::string e;need(K::qwen4_ep4_gdn_commit(st,gs,t,keep.as<int32_t>(),stream,e),e);}
+    void commit(int t,int n){On on(dev);need(n>=0&&n<=t,"host accepted prefix");keep.put(&n,4);std::string e;
+        if(C::qwen4_head_ep4_gdn_rows2(gdn_profile,t))need(K::qwen4_ep4_gdn_commit_narrow(st,gs,t,keep.as<int32_t>(),K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,stream,e),e);
+        else need(K::qwen4_ep4_gdn_commit(st,gs,t,keep.as<int32_t>(),stream,e),e);
+    }
     void check(int t,bool readonly){join();const auto error=values<uint32_t>(gs.status,1,dev);need(!error[0],"GDN device status");const auto plan=values<K::Qwen4EP4ExpertPlan>(es.plan,1,dev);need(!plan[0].counts[2],"routed plan status");
         auto out=R.get();finite(out.data(),size_t(t)*D);for(size_t i=size_t(t)*D*4;i<out.size();++i)need(out[i]==0xa7,"inactive output row overwritten");
         if(readonly)exact(state.get(),saved_state,"verifier canonical state read-only");
@@ -147,7 +157,7 @@ struct Layer {
     std::array<std::unique_ptr<Rank>,4> rank;
     std::unique_ptr<C::Qwen4EP4Exchange> exchange;
     int captured=0,passes=0;bool fault_hook=false,bulk_dma=false;
-    Layer(const HostWeights& w,bool dma=false,const char* owner_kind="owner"):bulk_dma(dma){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w,owner_kind);}
+    Layer(const HostWeights& w,bool dma=false,const char* owner_kind="owner",C::Qwen4HeadEp4GdnProfile profile=C::Qwen4HeadEp4GdnProfile::Legacy):bulk_dma(dma){for(int d=0;d<4;++d)rank[d]=std::make_unique<Rank>(d,w,owner_kind,profile);}
     ~Layer(){
         if(exchange)exchange->cancel();bool drained=true;
         // A launch failure on a later rank may leave earlier graphs waiting.

@@ -79,6 +79,7 @@ size_t workspace(void* arena,int t,int rank,Workspace* out){
 size_t blobs_bytes(const std::vector<head_ep4::Blob>& b){size_t n=0;for(const auto& x:b)n+=align256(x.bytes);return n;}
 void validate(const Qwen4HeadEp4Options& o){
     need(kQ4Lite&&kCompiledGeometry.n_layers==40,"q4_lite40 build required");
+    need(qwen4_head_ep4_gdn_profile_valid(o.gdn_profile),"explicit GDN numerical profile required");
     need(!o.pack.empty()&&!o.shards.empty()&&!o.ple_shard.empty(),"explicit native pack, original GGUF and PLE shard required");
     need(K::qwen4_ep4_qsa_layout::cells(o.max_context)&&o.bulk_rows>=8&&o.bulk_rows<=512,"350K capacity/bulk extent admission");
 }
@@ -225,7 +226,7 @@ struct Qwen4HeadEp4Runtime::Impl {
             if(d==3){p=r.upload(model.head(true),-2);r.head_hc={static_cast<uint16_t*>(p.at("head_down")),static_cast<uint16_t*>(p.at("head_up")),nullptr,static_cast<float*>(p.at("head_norm"))};r.head=p.at("head");r.head_type=model.tensor("output.weight").tensor->type;r.head_row_bytes=K::native_mmvq_weight_bytes(r.head_type,N,1);}
             std::string e;r.gemm=std::make_unique<P::Gemm>();need(r.gemm->init_external(r.stream,nullptr,0,r.ws.blas,BlasWorkspace,e),e);r.mmq=std::make_unique<P::mmq::Context>();
             ck(cudaStreamSynchronize(r.stream),"initialized owner join");need(r.explicit_bytes==census.weights[d]+census.canonical[d]+census.pending[d]+census.workspace[d],"explicit allocation census differs");
-            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",kQwen4HeadEp4PhaseMath,d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
+            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",qwen4_head_ep4_math(options.gdn_profile),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
         }
         K::PleIoOptions io;io.mode=K::PleIo::Mmap;io.lock=true;io.head_dim=128;std::string e;need(table.open(o.ple_shard,e,io),e);need(table.head_dim()==128&&table.rows()==160003584ull,"original Qwen4 PLE table extent");ple_consts=K::ple_artifact_consts();
         initialized=true;reset();reserve_check();
@@ -272,7 +273,11 @@ struct Qwen4HeadEp4Runtime::Impl {
         std::string e;
         for(int l=0;l<Layers;++l){if(warming)P::gr_broadcast(s.embedding,s.R,t,r.stream);if(l==1)ple(r,t);auto& a=r.layer[l];need(K::qwen4_ep4_hc(a.body,s.body,0,s.R,nullptr,t,r.gemm.get(),r.stream,e),e);
             const int tap=K::dflash_qwen::tap_of_layer(l-1);if(r.dev==3&&tap>=0)copy_tap<<<(size_t(t)*N+255)/256,256,0,r.stream>>>(s.body.mixed,s.taps,t,tap);
-            if(!a.is_qsa)need(K::qwen4_ep4_gdn_produce(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,r.mmq.get(),r.stream,e),e);
+            if(!a.is_qsa){
+                if(qwen4_head_ep4_gdn_rows2(options.gdn_profile,t))
+                    need(K::qwen4_ep4_gdn_produce_narrow(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,r.stream,e),e);
+                else need(K::qwen4_ep4_gdn_produce(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,r.mmq.get(),r.stream,e),e);
+            }
             else if(L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_produce(a.qsa,a.qsa_state,a.qs,s.body.mixed,s.mixer_partial,a.ticket,t,rope,r.mmq.get(),r.stream,e),e);
             const unsigned mask=a.is_qsa?L::qsa_producers:15u;
             if(exchange)need(exchange->record(r.dev,2*l,t,mask,s.mixer_partial,s.mixer_sum,e),e);
@@ -292,7 +297,13 @@ struct Qwen4HeadEp4Runtime::Impl {
         if(r.dev==3)head(r,t,mode);ck(cudaGetLastError(),"complete40 enqueue");
     }
     void enqueue_commit(Rank& r,int t){
-        std::string e;for(auto& a:r.layer){if(!a.is_qsa)need(K::qwen4_ep4_gdn_commit(a.gdn_state,a.gs,t,r.ws.keep,r.stream,e),e);else if(L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,r.ws.keep,rope,r.stream,e),e);}
+        std::string e;for(auto& a:r.layer){
+            if(!a.is_qsa){
+                if(qwen4_head_ep4_gdn_rows2(options.gdn_profile,t))
+                    need(K::qwen4_ep4_gdn_commit_narrow(a.gdn_state,a.gs,t,r.ws.keep,K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,r.stream,e),e);
+                else need(K::qwen4_ep4_gdn_commit(a.gdn_state,a.gs,t,r.ws.keep,r.stream,e),e);
+            }else if(L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,r.ws.keep,rope,r.stream,e),e);
+        }
         commit_ple_prefix<<<D/256,256,0,r.stream>>>(r.history,r.ws.ple_norm,r.ws.keep,t);
         status_after_commit<<<1,64,0,r.stream>>>(r.ws.commit_views,r.ws.expected_pos,r.ws.status);ck(cudaGetLastError(),"all-layer accepted prefix enqueue");
     }

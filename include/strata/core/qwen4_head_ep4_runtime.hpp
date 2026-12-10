@@ -1,4 +1,5 @@
 #pragma once
+#include "strata/core/qwen4_head_ep4_profile.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -15,9 +16,6 @@ struct Qwen4HeadEp4SessionOptions {
     std::function<void(uint64_t,uint64_t)> progress;
     std::function<void(const char*,uint64_t)> phase;
 };
-inline constexpr const char* kQwen4HeadEp4PhaseMath =
-    "qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1";
-
 struct Qwen4HeadEp4Options {
     std::string pack;
     std::vector<std::string> shards;
@@ -26,6 +24,10 @@ struct Qwen4HeadEp4Options {
     int bulk_rows=512;
     size_t reserve_bytes=768ull<<20;
     bool allow_diagnostic_verdict_fault=false;
+    // Widths1..8 use the measured local R2 Q8 projections plus bounded commit.
+    // Wider prompt windows retain the original bulk path. This is a distinct
+    // numerical/session identity, including any narrow final prompt chunk.
+    Qwen4HeadEp4GdnProfile gdn_profile=Qwen4HeadEp4GdnProfile::Legacy;
 };
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
