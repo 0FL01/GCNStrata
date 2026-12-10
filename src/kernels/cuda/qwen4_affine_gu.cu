@@ -291,7 +291,8 @@ bool qwen4_affine_prepare_q81(const void* x,int rows,void* out,int cap,Qwen4Affi
 bool qwen4_affine_gu_grouped(const unsigned long long* gp,const int32_t* starts,const int32_t* ng,
         const int32_t* tok,int cap_groups,int cap_entries,const void* prepared,int capacity,
         Qwen4AffineGuOutput output,Qwen4AffineDot dot,void* stream){
-    if(!gp || !starts || !ng || !prepared || cap_groups<1 || cap_groups>256 || cap_entries<1 ||
+    if(!gp || !starts || !ng || !prepared || (reinterpret_cast<uintptr_t>(prepared)&15u) ||
+       cap_groups<1 || cap_groups>256 || cap_entries<1 ||
        cap_entries>65535 || !qwen4_affine_activation_bytes(capacity) || !valid_dot(dot) ||
        !valid_output(output,cap_entries))return false;
     const auto view=qwen4_affine_activation_view(const_cast<void*>(prepared),capacity);
