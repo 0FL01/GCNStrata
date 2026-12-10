@@ -187,3 +187,14 @@ Against selected Q8, complete A4 projection sums now change latency by
 still regresses 8.95%. No runtime profile is admitted from this component.
 The exact same floor intervention is therefore worth testing on the shared
 entry's remaining small-width cliffs without changing its arithmetic.
+
+## Shared register-floor follow-up
+
+The optional `tile=6` entry applies the same empty `v31` clobber to the shared
+narrow entry. Its original `tile=4` control, original narrow and bulk remain
+available in the same ELF. The same full-output, partial-tail and CPU-oracle
+checks apply. Full-set and per-projection ABBA resource timers now compare
+shared original (`tile=4`) against shared floor (`tile=6`), while the primary
+complete-set timer retains the selected Q8 baseline. The emitted machine words
+and actual resource descriptors must be inspected for all thirty-two K/T/bit
+pairs before hardware admission.

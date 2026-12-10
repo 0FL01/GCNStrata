@@ -38,6 +38,7 @@ bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out
 // tile=0: T1..8, weights reused by all tokens of a logical32-lane row.
 // tile=4: T1..8, full prepared activations staged once per CTA; fixed K.
 // tile=5: T1..8, original narrow dataflow with an inspected 32-VGPR floor.
+// tile=6: T1..8, shared narrow dataflow with the same 32-VGPR floor.
 // tile=16: T1..4096, sixteen rows of activations reused in LDS, K32-group
 // chunks. All entries use the same lane accumulation/XOR reduction order.
 // Output row-major [T, ldy], m active values per row. Partial M/T tiles are

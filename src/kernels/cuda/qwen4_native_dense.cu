@@ -101,9 +101,10 @@ template<int Tile> struct Shared<8,Tile>{uint4 high[Tile*32],low[Tile*32];float 
 // group is staged once per CTA and reused by all eight output rows. This
 // changes data movement only: lane ownership, group order and reductions
 // remain the same as narrow_kernel and bulk_kernel.
-template<int Bits,int T,int Groups>
+template<int Bits,int T,int Groups,bool RegisterFloor32=false>
 __global__ void __launch_bounds__(Threads) narrow_shared_kernel(const uint8_t* bank,Activation<Bits> x,
         float* output,int m,int ldy){
+    if constexpr(RegisterFloor32)asm volatile("" ::: "v31");
     __shared__ Shared<Bits,T*Groups/32> a;
     const unsigned row=blockIdx.x*RowsPerBlock+(threadIdx.x/32),lane=threadIdx.x&31;
     for(unsigned i=threadIdx.x;i<T*Groups;i+=Threads){
@@ -184,6 +185,12 @@ template<int Bits> void launch(const void* bank,const void* prepared,float* out,
 #undef DENSE_SHARED_CASE
         return;
     }
+    if(tile==6){
+#define DENSE_SHARED_FLOOR_CASE(T) case T:if(k==2048)narrow_shared_kernel<Bits,T,64,true><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,m,ldy);else narrow_shared_kernel<Bits,T,128,true><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,m,ldy);break
+        switch(rows){DENSE_SHARED_FLOOR_CASE(1);DENSE_SHARED_FLOOR_CASE(2);DENSE_SHARED_FLOOR_CASE(3);DENSE_SHARED_FLOOR_CASE(4);DENSE_SHARED_FLOOR_CASE(5);DENSE_SHARED_FLOOR_CASE(6);DENSE_SHARED_FLOOR_CASE(7);DENSE_SHARED_FLOOR_CASE(8);}
+#undef DENSE_SHARED_FLOOR_CASE
+        return;
+    }
     if(tile==5){
 #define DENSE_FLOOR_CASE(T) case T:narrow_kernel<Bits,T,true><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,k,m,ldy);break
         switch(rows){DENSE_FLOOR_CASE(1);DENSE_FLOOR_CASE(2);DENSE_FLOOR_CASE(3);DENSE_FLOOR_CASE(4);DENSE_FLOOR_CASE(5);DENSE_FLOOR_CASE(6);DENSE_FLOOR_CASE(7);DENSE_FLOOR_CASE(8);}
@@ -200,7 +207,7 @@ bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out
 bool qwen4_dense_w4_mm(const void* bank,const void* prepared,float* out,int k,int m,int rows,int ldy,int bits,int tile,void* stream){
     if(!aligned(bank) || !aligned(prepared) || !out || !qwen4_dense_w4_layout(k,m).bytes ||
        !qwen4_dense_activation_bytes(k,rows,bits) || ldy<m || ldy>1000000 ||
-       (tile!=0 && tile!=4 && tile!=5 && tile!=16) || (tile!=16 && rows>8))return false;
+       (tile!=0 && tile!=4 && tile!=5 && tile!=6 && tile!=16) || (tile!=16 && rows>8))return false;
     if(bits==8)launch<8>(bank,prepared,out,k,m,rows,ldy,tile,static_cast<cudaStream_t>(stream));
     else launch<4>(bank,prepared,out,k,m,rows,ldy,tile,static_cast<cudaStream_t>(stream));
     return cudaGetLastError()==cudaSuccess;
