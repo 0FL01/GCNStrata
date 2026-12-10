@@ -43,6 +43,10 @@ def run(a):
     spec = importlib.util.spec_from_file_location('modality_selected_renderer', a.renderer)
     renderer_module = importlib.util.module_from_spec(spec); spec.loader.exec_module(renderer_module)
     renderer = renderer_module.Renderer(a.source_root, a.config)
+    need(sha(a.renderer_admission) == a.renderer_admission_sha256, 'Frozen selected renderer admission changed')
+    admission = json.loads(Path(a.renderer_admission).read_text())
+    need(admission['selected_config_sha256'] == CONFIG_SHA and renderer.identity == admission['renderer'],
+         'Actual selected frontend overlays/tokenizer/settings must match before CPU encoding')
     S, service = renderer.S, renderer.service
     cfg = copy.deepcopy(renderer.cfg['vision'])
     need(cfg.get('gpu') is False, 'The selected image encoder must already be configured for CPU')
@@ -115,6 +119,7 @@ def run(a):
     files = {p.name:sha(p) for p in sorted(out.iterdir()) if p.is_file()}
     receipt = {'schema':'qwen4.modality-image-fixture-result.v1','status':'PASS_ACTUAL_CPU_IMAGE_FIXTURE',
         'source_sha256':sha(__file__),'renderer_sha256':a.renderer_sha256,'files_sha256':files,
+        'renderer_admission_sha256':a.renderer_admission_sha256,
         'request_sha256':REQUEST_SHA,'selected_config_sha256':CONFIG_SHA,'prompt_tokens':91,'image_tokens':n,
         'encoder_cpu':True,'gpu_devices_exposed':False,'target_model_execution':False,
         'service_actions':False,'encoder_shutdown':True,'temporary_encoder_directory_removed':not vision.dir.exists()}
@@ -125,6 +130,7 @@ def run(a):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('source-root','config','request','renderer','renderer-sha256','out'):
+    for name in ('source-root','config','request','renderer','renderer-sha256',
+                 'renderer-admission','renderer-admission-sha256','out'):
         parser.add_argument('--'+name,required=True)
     os.umask(0o077); run(parser.parse_args())
