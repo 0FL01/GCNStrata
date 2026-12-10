@@ -1,4 +1,5 @@
 #include "strata/core/qwen4_ep_window.hpp"
+#include "strata/core/qwen4_ep_placement.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/on_device.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
@@ -87,10 +88,10 @@ __global__ void pack_kernel(const uint32_t* q8, int qwords, const int32_t* ids, 
     for (int i = threadIdx.x; i < qwords; i += blockDim.x) input[i] = q8[i];
     for (int i = threadIdx.x; i < entries; i += blockDim.x) input[qwords + i] = uint32_t(ids[i]);
 }
-__global__ void plan_kernel(const int32_t* ids, int entries, int rank, bool compact,
+__global__ void plan_kernel(const int32_t* ids, int entries, int ranks, int rank, bool compact,
                             const unsigned long long* ptrs, Plan* plan, uint32_t* control) {
     if (threadIdx.x) return;
-    K::qwen4_ep_rank_plan_fill(ids, entries, Ranks, rank, compact, ptrs, *plan);
+    K::qwen4_ep_rank_plan_fill(ids, entries, ranks, rank, compact, ptrs, *plan);
     if (plan->counts[2]) mark_error(control, 2);
 }
 __global__ void scatter_kernel(const uint32_t* compact, const Plan* plan, uint32_t* parts) {
@@ -102,10 +103,10 @@ __global__ void scatter_kernel(const uint32_t* compact, const Plan* plan, uint32
     __threadfence_system();
 }
 __global__ void compare_bank_kernel(const uint8_t* copy, const unsigned long long* original,
-                                   size_t blob, int rank, uint32_t* control) {
-    const size_t vectors = blob / sizeof(uint4), count = (Experts / Ranks) * vectors;
+                                   size_t blob, int ranks, int rank, uint32_t* control) {
+    const size_t vectors = blob / sizeof(uint4), count = (Experts / ranks) * vectors;
     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count; i += size_t(gridDim.x) * blockDim.x) {
-        const int e = int(i / vectors) * Ranks + rank;
+        const int e = int(i / vectors) * ranks + rank;
         const auto* src = reinterpret_cast<const uint4*>(original[e]);
         const uint4 a = reinterpret_cast<const uint4*>(copy)[i], b = src[i % vectors];
         if (a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w) { mark_error(control, 16); return; }
@@ -128,6 +129,7 @@ struct Qwen4EpWindow::Impl {
         bool launched = false;
     };
     bool ready = false, in_flight = false;
+    Qwen4EpPlacement placement{};
     int max_t = 0, flight_t = 0, flight_stage = -1, next_stage = 0;
     uint32_t epoch = 0, *host = nullptr;
     std::array<Rank, Ranks> rank{};
@@ -189,6 +191,9 @@ bool Qwen4EpWindow::check_capacity(std::string& err) const { return !enabled() |
 bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) {
     if (!requested()) return true;
     if (std::strcmp(std::getenv("STRATA_Q4_EP_WINDOW"), "1")) return reject("control accepts only 0 or 1", err);
+    const Qwen4EpPlacement placement{qwen4_ep_requested_ranks(std::getenv("STRATA_Q4_EP_RANKS"))};
+    if (!placement.valid()) return reject("STRATA_Q4_EP_RANKS accepts only 2 or 4", err);
+    if (enabled() && placement.ranks != p_->placement.ranks) return reject("rank placement changed after setup", err);
     if (enabled()) return p_->unchanged(err);
     if (p_) return reject("an earlier setup failed", err);
     const int max_t = stages[0].max_t;
@@ -220,7 +225,7 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     if (!layout.native || layout.n_layers != Layers || layout.n_expert != Experts ||
         layout.fmt.size() < Layers || layout.bytes.size() < Layers)
         return reject("complete native expert layout required", err);
-    p_ = std::make_unique<Impl>(); auto& p = *p_; p.max_t = max_t;
+    p_ = std::make_unique<Impl>(); auto& p = *p_; p.max_t = max_t; p.placement = placement;
     std::array<unsigned long long, Layers * Experts> original{};
     for (int d = 0; d < Ranks; ++d) {
         const auto& h = *stages[d].hits;
@@ -253,15 +258,15 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     const size_t cap = size_t(max_t) * Top, scratch = K::native_expert_scratch_bytes(cap, FF);
     for (int d = 0; d < Ranks; ++d) {
         const OnDevice on(d); auto& r = p.rank[d];
-        for (int l = 0; l < Layers; ++l) if (l / 10 != d) {
-            r.bank_offset[l] = r.bank_bytes; r.bank_bytes += (Experts / Ranks) * p.layouts[l].bytes;
+        for (int l = 0; l < Layers; ++l) if (p.placement.peer(l / 10, d)) {
+            r.bank_offset[l] = r.bank_bytes; r.bank_bytes += (Experts / p.placement.ranks) * p.layouts[l].bytes;
         }
         const size_t buffers = input_bytes(max_t) + scratch + 2 * cap * N * sizeof(float) + 2 * sizeof(Plan) +
             2 * sizeof(original) + size_t(Layers) * (1 + Ranks) * FlagStride * sizeof(uint32_t);
         size_t free = 0, total = 0;
         if (!check(cudaMemGetInfo(&free, &total), "initial capacity", err)) return false;
         if (r.bank_bytes + buffers + Reserve + GraphReserve > free)
-            return reject("foreign quarters and buffers do not preserve the 768 MiB reserve", err);
+            return reject("foreign shards and buffers do not preserve the 768 MiB reserve", err);
         if (!check(cudaHostGetDevicePointer((void**)&r.control, p.host, 0), "control map", err) ||
             !check(cudaStreamCreateWithFlags(&r.stream, cudaStreamNonBlocking), "peer stream", err) ||
             !check(cudaEventCreateWithFlags(&r.finished, cudaEventDisableTiming), "completion event", err) ||
@@ -272,21 +277,23 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
             !alloc(r.ptrs, original.size(), false, err) || !alloc(r.original, original.size(), false, err)) return false;
         std::array<unsigned long long, Layers * Experts> ptrs{};
         if (!check(cudaMemcpy(r.original, original.data(), sizeof(original), cudaMemcpyHostToDevice), "source pointers", err)) return false;
-        for (int l = 0; l < Layers; ++l) for (int e = d; e < Experts; e += Ranks) {
+        for (int l = 0; l < Layers; ++l) if (p.placement.contains(l / 10, d))
+          for (int e = p.placement.shard(d); e < Experts; e += p.placement.ranks) {
             const int at = l * Experts + e;
             if (l / 10 == d) ptrs[at] = original[at];
             else {
-                uint8_t* dst = r.bank + r.bank_offset[l] + size_t(e / Ranks) * p.layouts[l].bytes;
+                uint8_t* dst = r.bank + r.bank_offset[l] + size_t(e / p.placement.ranks) * p.layouts[l].bytes;
                 ptrs[at] = reinterpret_cast<unsigned long long>(dst);
                 // Startup only, outside capture. Every copied byte is proved below.
                 if (!check(cudaMemcpyPeerAsync(dst, d, reinterpret_cast<const void*>(original[at]), l / 10,
-                                              p.layouts[l].bytes, r.stream), "copy foreign quarter", err)) return false;
+                                              p.layouts[l].bytes, r.stream), "copy foreign shard", err)) return false;
             }
         }
         if (!check(cudaMemcpyAsync(r.ptrs, ptrs.data(), sizeof(ptrs), cudaMemcpyHostToDevice, r.stream), "rank pointers", err)) return false;
-        for (int l = 0; l < Layers; ++l) if (l / 10 != d)
-            compare_bank_kernel<<<512,256,0,r.stream>>>(r.bank + r.bank_offset[l], r.original + l * Experts, p.layouts[l].bytes, d, r.control);
-        if (!check(cudaGetLastError(), "byte proof kernels", err) || !check(cudaStreamSynchronize(r.stream), "foreign quarter completion", err)) return false;
+        for (int l = 0; l < Layers; ++l) if (p.placement.peer(l / 10, d))
+            compare_bank_kernel<<<512,256,0,r.stream>>>(r.bank + r.bank_offset[l], r.original + l * Experts,
+                p.layouts[l].bytes, p.placement.ranks, p.placement.shard(d), r.control);
+        if (!check(cudaGetLastError(), "byte proof kernels", err) || !check(cudaStreamSynchronize(r.stream), "foreign shard completion", err)) return false;
         if (*(const volatile uint32_t*)(p.host + 2)) return reject("foreign expert bytes differ", err);
         if (!check(cudaFree(r.original), "release proof pointers", err)) return false;
         r.original = nullptr;
@@ -296,7 +303,10 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     }
     if (!p.reserve(err)) return false;
     p.ready = true;
-    std::fprintf(stderr, "strata Qwen4 EP window: EP4 striped, original top-k slots, T2..%d; twelve stage-local peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
+    if (p.placement.ranks == 2)
+        std::fprintf(stderr, "strata Qwen4 EP window: EP2 adjacent pairs (0,1)/(2,3), original top-k slots, T2..%d; four stage-local peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
+    else
+        std::fprintf(stderr, "strata Qwen4 EP window: EP4 striped, original top-k slots, T2..%d; twelve stage-local peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
     return true;
 }
 
@@ -305,7 +315,7 @@ bool Qwen4EpWindow::capture(int T, std::string& err) {
     auto& p = *p_;
     if (p.in_flight) return reject("capture while peers are in flight", err);
     for (int owner = 0; owner < Ranks; ++owner) for (int d = 0; d < Ranks; ++d) {
-        if (d == owner) continue;
+        if (!p.placement.peer(owner, d)) continue;
         auto& r = p.rank[d]; if (r.graphs[owner][T]) continue;
         const OnDevice on(d);
         if (!check(cudaStreamBeginCapture(r.stream, cudaStreamCaptureModeThreadLocal), "peer capture begin", err)) return false;
@@ -314,11 +324,12 @@ bool Qwen4EpWindow::capture(int T, std::string& err) {
             for (int l = owner * 10; l < (owner + 1) * 10; ++l) {
                 wait_kernel<<<1,64,0,r.stream>>>(r.ready + l * FlagStride, r.control,
                     r.control + ControlPrefix + (d * 2) * FailureWords, owner, l, d);
-                plan_kernel<<<1,64,0,r.stream>>>(reinterpret_cast<const int32_t*>(r.input + qbytes(T)), T * Top, d, true,
+                plan_kernel<<<1,64,0,r.stream>>>(reinterpret_cast<const int32_t*>(r.input + qbytes(T)), T * Top,
+                                                 p.placement.ranks, p.placement.shard(d), true,
                                                  r.ptrs + l * Experts, r.peer_plan, r.control);
                 const auto* plan = r.peer_plan;
                 K::native_expert_grouped(p.layouts[l], plan->ptr, plan->start, plan->counts, plan->dst, plan->tok,
-                    T * Top, T * Top, r.input, r.scratch, r.compact, r.stream, std::max(1, T * Top / Ranks));
+                    T * Top, T * Top, r.input, r.scratch, r.compact, r.stream, std::max(1, T * Top / p.placement.ranks));
                 scatter_kernel<<<dim3(N / 256, T * Top),256,0,r.stream>>>(reinterpret_cast<const uint32_t*>(r.compact), plan,
                     reinterpret_cast<uint32_t*>(p.rank[l / 10].parts));
                 signal_kernel<<<1,64,0,r.stream>>>(p.rank[l / 10].done + (l * Ranks + d) * FlagStride, r.control);
@@ -358,7 +369,8 @@ bool Qwen4EpWindow::validate_owner_graph(int owner, int T, void* opaque, std::st
         }
     }
     for (int peer = 0; peer < Ranks; ++peer)
-        if (copies[peer] != (peer == owner ? 0 : 10)) return reject("owner graph did not capture all 30 input DMA nodes", err);
+        if (copies[peer] != (p_->placement.peer(owner, peer) ? 10 : 0))
+            return reject("owner graph input DMA count differs from admitted rank placement", err);
     return true;
 }
 
@@ -369,7 +381,8 @@ bool Qwen4EpWindow::launch(int T, std::string& err) {
         *(const volatile uint32_t*)(p.host + 2))
         return reject("released, failed or in-flight window cannot launch", err);
     for (int owner = 0; owner < Ranks; ++owner) for (int d = 0; d < Ranks; ++d)
-        if (d != owner && !p.rank[d].graphs[owner][T]) return reject("all twelve stage peer graphs must exist before launch", err);
+        if (p.placement.peer(owner, d) && !p.rank[d].graphs[owner][T])
+            return reject("all admitted stage peer graphs must exist before launch", err);
     for (const auto& r : p.rank) if (r.launched) return reject("an earlier stage did not drain", err);
     if (!p.unchanged(err)) return false;
     *(volatile uint32_t*)p.host = ++p.epoch;
@@ -390,7 +403,7 @@ bool Qwen4EpWindow::launch_stage(int owner, int T, std::string& err) {
     for (const auto& r : p.rank) if (r.launched) return reject("overlapping peer stage", err);
     p.flight_stage = owner;
     for (int d : {3, 2, 1, 0}) {
-        if (d == owner) continue; // no waiting peer graph on the owner's GPU
+        if (!p.placement.peer(owner, d)) continue; // no waiting peer graph on the owner's GPU
         const OnDevice on(d); auto& r = p.rank[d];
         if (!check(cudaGraphLaunch(r.graphs[owner][T], r.stream), "stage peer launch", err)) { signal(); return false; }
         r.launched = true;
@@ -407,7 +420,7 @@ bool Qwen4EpWindow::publish(int layer, int T, const void* q8, const int32_t* ids
     pack_kernel<<<1,256,0,s>>>(static_cast<const uint32_t*>(q8), int(qbytes(T) / 4), ids, T * Top,
                               reinterpret_cast<uint32_t*>(r.input));
     if (!check(cudaGetLastError(), "pack owner input", err)) return false;
-    for (int peer = 0; peer < Ranks; ++peer) if (peer != owner) {
+    for (int peer = 0; peer < Ranks; ++peer) if (p.placement.peer(owner, peer)) {
         // Captured ordinary D2D on the source stream: PeerAsync is forbidden here.
         if (!check(cudaMemcpyAsync(p.rank[peer].input, r.input, input_bytes(T), cudaMemcpyDeviceToDevice, s), "captured input DMA", err)) return false;
         signal_kernel<<<1,64,0,s>>>(p.rank[peer].ready + layer * FlagStride, r.control);
@@ -420,18 +433,19 @@ bool Qwen4EpWindow::owner(int layer, int T, const void* q8, const int32_t* ids, 
     if (layer < 0 || layer >= Layers || !q8 || !ids || !scratch || !stream) return reject("owner arguments", err);
     auto& p = *p_; const int owner = layer / 10; auto& r = p.rank[owner];
     const auto s = static_cast<cudaStream_t>(stream);
-    plan_kernel<<<1,64,0,s>>>(ids, T * Top, owner, false, r.ptrs + layer * Experts, r.owner_plan, r.control);
+    plan_kernel<<<1,64,0,s>>>(ids, T * Top, p.placement.ranks, p.placement.shard(owner), false,
+                             r.ptrs + layer * Experts, r.owner_plan, r.control);
     const auto* plan = r.owner_plan;
     K::native_expert_grouped(p.layouts[layer], plan->ptr, plan->start, plan->counts, plan->dst, plan->tok,
-        T * Top, T * Top, q8, scratch, r.parts, s, std::max(1, T * Top / Ranks));
-    return check(cudaGetLastError(), "owner local quarter", err);
+        T * Top, T * Top, q8, scratch, r.parts, s, std::max(1, T * Top / p.placement.ranks));
+    return check(cudaGetLastError(), "owner local shard", err);
 }
 
 bool Qwen4EpWindow::join(int layer, void* stream, std::string& err) {
     if (!enabled()) return true;
     if (layer < 0 || layer >= Layers || !stream) return reject("join arguments", err);
     auto& r = p_->rank[layer / 10];
-    for (int peer = 0; peer < Ranks; ++peer) if (peer != layer / 10)
+    for (int peer = 0; peer < Ranks; ++peer) if (p_->placement.peer(layer / 10, peer))
         wait_kernel<<<1,64,0,static_cast<cudaStream_t>(stream)>>>(r.done + (layer * Ranks + peer) * FlagStride, r.control,
             r.control + ControlPrefix + ((layer / 10) * 2 + 1) * FailureWords, layer / 10, layer, peer);
     return check(cudaGetLastError(), "join original contribution slots", err);
@@ -443,8 +457,12 @@ bool Qwen4EpWindow::finish_stage(int owner, std::string& err) {
     if (owner != p.flight_stage || owner != p.next_stage || owner < 0 || owner >= Ranks)
         return reject("stage completion order differs", err);
     for (int d = 0; d < Ranks; ++d) {
-        const OnDevice on(d); auto& r = p.rank[d];
-        if (d == owner) { if (r.launched) return reject("owner also launched a peer graph", err); continue; }
+        auto& r = p.rank[d];
+        if (!p.placement.peer(owner, d)) {
+            if (r.launched) return reject("inactive rank launched a peer graph", err);
+            continue;
+        }
+        const OnDevice on(d);
         if (!r.launched || !check(cudaEventSynchronize(r.finished), "stage peer completion", err)) return false;
         r.launched = false;
     }
