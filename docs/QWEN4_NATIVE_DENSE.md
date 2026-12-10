@@ -277,3 +277,24 @@ sums are not actual full-model latency, AgentOps throughput or quality.
 The early bulk result must be available before a long runtime qualification.
 The R11/035 narrow result remains the basis for decode; this probe does not
 repeat it or silently select the slower old A8 bulk entry.
+
+### R12/030: correct arithmetic, scalar converter cost fails
+
+Source `7d411ba`, ELF `04470ffa…`, completed with exit0 and clean worker
+closure. All60,817,408 expanded FP16 weight values matched the host;
+117,964,800 output values passed the independent host-weight GEMM oracle
+and full replay, and13,107,200 values passed refreshed captured input.
+The six partial shapes and bounds/canaries passed.
+
+Complete representative projection sets cost7.10% more at T512 and0.61%
+more at T4096. The precommitted per-width weighted limit was3%, so this
+receipt does not admit a long runtime qualification. The isolated W4
+converter took248–249 microseconds versus66 for the selected Q8 converter
+on8192×2048 matrices,126.6 versus35.5 on the half-size matrices, and19.7
+versus8.1 on the K/V matrices.
+
+The selected Q8 converter already uses eight values per thread and packed
+16-byte stores; the initial W4 converter used one value per thread and
+16-bit stores. A bounded equivalent vectorized converter is the next
+dataflow experiment. This source difference and measured timing do not
+alone establish a particular occupancy or cache mechanism.
