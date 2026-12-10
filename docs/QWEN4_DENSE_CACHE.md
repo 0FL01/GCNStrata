@@ -41,3 +41,18 @@ warm absolute verifier-window latency separately. A losing screen parks the
 candidate; a useful screen must continue through actual T1 state, STOP/reset,
 hot append/remount,350K capacity, full native and live AgentOps qualification
 before any production use. CPU build and policy checks are not device evidence.
+
+## Independent Q8 row-dispatch discriminator
+
+Source inspection found that the original peer row helper always launches the
+older R1/global kernel, while selected full Qwen4 front/head shapes use R2/LDS
+at T4/T8. The earlier TP comparisons therefore changed both distribution and
+kernel geometry. An additional strict `STRATA_Q4_TP_Q8_SHAPE=1` control, requiring
+selective TP, local cache and selected Q8 policy, chooses the existing exact row
+variant from the original full-matrix shape. It leaves R1/global available as a
+same-ELF arm. It does not claim that a full-matrix timing win transfers to a
+quarter matrix. The explicit `qwen4-dflash2-selective-tp-cached-q8-shape-kernel-v1`
+profile admits only all three controls. A bounded three-arm T4 discriminator
+will compare selected local execution, cached TP with R1/global, and cached TP
+with the original full-shape policy. Output IDs/work and historical target
+checks remain mandatory, followed by wider/state gates only if justified.

@@ -5,6 +5,7 @@
 #include "strata/core/weights.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/kernels/qwen4_dense_rows.hpp"
+#include "strata/kernels/qwen4_q8_policy.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
@@ -26,9 +27,14 @@ static bool local_cache_requested() {
     return value && std::strcmp(value, "0") != 0;
 }
 
+static bool q8_shape_requested() {
+    const char* value = std::getenv("STRATA_Q4_TP_Q8_SHAPE");
+    return value && std::strcmp(value, "0") != 0;
+}
+
 bool Qwen4DensePeers::requested() {
     const char* s = std::getenv("STRATA_Q4_DENSE_PEERS");
-    return (s && s[0] != '0' && s[0] != '\0') || selective_requested() || local_cache_requested();
+    return (s && s[0] != '0' && s[0] != '\0') || selective_requested() || local_cache_requested() || q8_shape_requested();
 }
 bool Qwen4DensePeers::selective_requested() {
     const char* s = std::getenv("STRATA_Q4_TP_SELECTIVE");
@@ -49,6 +55,20 @@ template<class T> bool alloc(T*& p, size_t count, bool uncached, std::string& er
     const auto rc = uncached ? hipExtMallocWithFlags((void**)&p, count * sizeof(T), hipDeviceMallocUncached)
                              : cudaMalloc((void**)&p, count * sizeof(T));
     return check(rc, "allocation", err) && check(cudaMemset(p, 0, count * sizeof(T)), "allocation clear", err);
+}
+// The previous row helper always uses R1/global, while selected full Qwen4
+// matrices dispatch R2/LDS. Keep that old path as a controlled arm. This new
+// opt-in chooses using the original full matrix geometry, not quarter rows.
+// Quarter-row timing is not inferred from the full-matrix measurements.
+bool q8_rows(const void* weights, const void* input, float* output, int k,
+             int rows, int full_rows, int ldy, int T, bool use_shape, void* stream) {
+    if (use_shape) {
+        const auto shape = K::qwen4_q8_policy(k, full_rows, T);
+        if (shape.rows_per_wave)
+            return K::native_qwen4_q8_rows_variant(weights, input, output, k, rows, ldy, T,
+                                                   shape.rows_per_wave, shape.activation_lds, stream);
+    }
+    return K::native_qwen4_q8_rows(weights, input, output, k, rows, ldy, T, stream);
 }
 __device__ void fail_window(uint32_t* control, uint32_t error) {
     // Nonzero is sticky for the lifetime of this instance. No PCIe atomics.
@@ -166,7 +186,7 @@ struct Qwen4DensePeers::Impl {
     };
     int owner = -1, lb = -1, max_t = 0, phase_count = Layers * 2;
     bool ready = false, in_flight = false;
-    bool selective = false, local_cache = false, outputs_ready = false, setup_started = false;
+    bool selective = false, local_cache = false, q8_shape = false, outputs_ready = false, setup_started = false;
     std::array<float*,4> uncached{}, cached{};
     std::array<size_t,4> uncached_words{};
     std::array<std::array<std::array<float*,3>,Phases>,9> bound{};
@@ -299,7 +319,7 @@ bool Qwen4DensePeers::prepare_outputs(int device, int max_t, size_t qkv_words, s
         return reject("local cache requires original persistent owner arenas", err);
     const OnDevice on(device);
     p_ = std::make_unique<Impl>(); auto& p = *p_;
-    p.owner = device; p.max_t = max_t; p.selective = true; p.local_cache = local_cache;
+    p.owner = device; p.max_t = max_t; p.selective = true; p.local_cache = local_cache; p.q8_shape = q8_shape_requested();
     if (local_cache) p.cached = {qkv, qfull, z, logits};
     p.uncached_words = {qkv_words, qfull_words, z_words, head_words};
     size_t words = 0; for (auto n : p.uncached_words) words += n;
@@ -324,6 +344,11 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
     if (!requested()) return true;
     const bool selective = selective_requested();
     const bool local_cache = local_cache_requested();
+    const bool q8_shape = q8_shape_requested();
+    const char* selected_q8 = std::getenv("STRATA_Q4_Q8_POLICY");
+    if (q8_shape && (!selective || !local_cache || std::strcmp(std::getenv("STRATA_Q4_TP_Q8_SHAPE"), "1") ||
+                     !selected_q8 || std::strcmp(selected_q8, "1")))
+        return reject("Q8 shape requires selective TP, local cache and selected Q8 policy with strict controls", err);
     if (local_cache && (!selective || std::strcmp(std::getenv("STRATA_Q4_TP_LOCAL_CACHE"), "1")))
         return reject("local cache requires explicit selective TP and strict control one", err);
     const char* old = std::getenv("STRATA_Q4_DENSE_PEERS");
@@ -334,8 +359,8 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
         g.n_layers != 40 || g.n_embd != 2048 || g.qsa_interval != 4 || g.ssm_conv_channels != 8192 ||
         g.ssm_value_dim != 4096 || g.n_head != 16 || g.n_head_kv != 2 || g.head_dim != 256)
         return reject("requires ordinary Qwen4 PP4 split10/20/30, PW0, no split/branch/side mixer", err);
-    if (enabled()) { if (p_->selective != selective || p_->local_cache != local_cache) return reject("dense mode changed after setup",err); return p_->unchanged(err); }
-    if (p_ && (p_->setup_started || !p_->outputs_ready || !selective || p_->local_cache != local_cache || p_->owner != device || p_->max_t != max_t))
+    if (enabled()) { if (p_->selective != selective || p_->local_cache != local_cache || p_->q8_shape != q8_shape) return reject("dense mode changed after setup",err); return p_->unchanged(err); }
+    if (p_ && (p_->setup_started || !p_->outputs_ready || !selective || p_->local_cache != local_cache || p_->q8_shape != q8_shape || p_->owner != device || p_->max_t != max_t))
         return reject("an earlier setup failed or output binding differs", err);
     if (!p_) p_ = std::make_unique<Impl>();
     auto& p = *p_; p.setup_started = true;
@@ -433,6 +458,8 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
     }
     if (selective && !check_capacity(err)) return false;
     p.ready = true;
+    if (q8_shape)
+        std::fprintf(stderr, "strata Qwen4 selective TP: GPU%d original full-matrix Q8 shape policy active for all row quarters\n", p.owner);
     if (selective) {
         // Publish immutable peer stream handles to the watchdog only after all
         // setup allocations and startup byte checks have completed.
@@ -475,8 +502,8 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
                     direct.output[direct.count] = reinterpret_cast<uint32_t*>(transport);
                     direct.rows[direct.count++] = matrix.rows;
                 }
-                if (!K::native_qwen4_q8_rows(peer.bank+matrix.offset,input,peer.output+offset,
-                                            phase.input,rows,rows,T,peer.stream)) {
+                if (!q8_rows(peer.bank+matrix.offset,input,peer.output+offset,
+                             phase.input,rows,matrix.rows,rows,T,p.q8_shape,peer.stream)) {
                     reject("native exact Q8 row path unavailable",err); kernels_ok = false; break;
                 }
                 offset += size_t(T)*rows;
@@ -528,7 +555,7 @@ bool Qwen4DensePeers::record(int ph,int T,const void* q8,float* a,float* b,float
             K::native_q8_0_mmvq(matrix.source,q8,outputs[m],phase.input,matrix.rows,T,cs);
             continue;
         }
-        if (!K::native_qwen4_q8_rows(matrix.source,q8,outputs[m],phase.input,matrix.rows/4,matrix.rows,T,cs))
+        if (!q8_rows(matrix.source,q8,outputs[m],phase.input,matrix.rows/4,matrix.rows,matrix.rows,T,p.q8_shape,cs))
             return reject("native owner exact Q8 row path unavailable",err);
     }
     wait_kernel<<<1,64,0,cs>>>(p.owner_done+ph*FlagStride,p.owner_done+(Phases+ph)*FlagStride,p.owner_done+(2*Phases+ph)*FlagStride,p.owner_control);

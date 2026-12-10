@@ -115,7 +115,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_hc_ep_candidates_keep_selected_q8_and_exact_named_delta(self):
         base, _, policy, _ = self.configs()
         base['env'].update(k.DELTA)
-        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE, k.TP_PROFILE, k.TP_CACHE_PROFILE):
+        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE, k.TP_PROFILE, k.TP_CACHE_PROFILE, k.TP_CACHE_Q8_PROFILE):
             delta = k.TRANSITIONS[kind]
             declared = {'kind': kind, 'environment_delta': dict(delta)}
             candidate = copy.deepcopy(base); candidate['env'].update(delta)
@@ -140,7 +140,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_new_http_profiles_cannot_hide_controls_or_drop_selected_controls(self):
         import agentops_http_container as p
         self.assertEqual(p.KERNEL_DELTAS,k.TRANSITIONS)
-        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE,k.TP_PROFILE,k.TP_CACHE_PROFILE):
+        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE,k.TP_PROFILE,k.TP_CACHE_PROFILE, k.TP_CACHE_Q8_PROFILE):
             delta=k.TRANSITIONS[kind]
             reference={'STRATA_Q4_Q8_POLICY':'1','STRATA_DFLASH2_T':'0'}
             candidate=dict(reference,**delta)
@@ -209,6 +209,20 @@ class KernelPolicyTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): k.config_transition(changed,after,policy,declared)
         wrong={'kind':k.TP_PROFILE,'environment_delta':dict(k.TRANSITIONS[k.TP_PROFILE])}
         with self.assertRaises(RuntimeError): k.config_transition(base,candidate,policy,wrong)
+
+    def test_cached_tp_q8_shape_is_an_explicit_separate_transition(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
+        declared={'kind':k.TP_CACHE_Q8_PROFILE,'environment_delta':dict(k.TRANSITIONS[k.TP_CACHE_Q8_PROFILE])}
+        candidate=copy.deepcopy(base);candidate['env'].update(declared['environment_delta'])
+        self.assertEqual(k.config_transition(base,candidate,policy,declared),declared['environment_delta'])
+        for key in declared['environment_delta']:
+            for value in (None,'0','2',''):
+                changed=copy.deepcopy(candidate)
+                if value is None:changed['env'].pop(key)
+                else:changed['env'][key]=value
+                with self.assertRaises(RuntimeError):k.config_transition(base,changed,policy,declared)
+        wrong={'kind':k.TP_CACHE_PROFILE,'environment_delta':dict(k.TRANSITIONS[k.TP_CACHE_PROFILE])}
+        with self.assertRaises(RuntimeError):k.config_transition(base,candidate,policy,wrong)
 
     def test_width_cost_is_explicit_and_removed_only_for_no_drafter_state_oracle(self):
         base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
