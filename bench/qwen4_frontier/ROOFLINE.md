@@ -41,9 +41,10 @@ longer-batch packet is required before making a roof claim. Do not select only t
 fastest result or silently change iterations after looking at device results.
 
 The first packet is a discriminator, not a promotion gate. Report per-card rates
-and dependency cost. Four disjoint jobs have separate host timing domains and
-must not be summed into a fictitious simultaneous-system measurement. A future
-explicit four-device probe has a shared host span for that distinct question.
+and dependency cost. The jobs use the same host monotonic clock domain, but have
+separate measurement envelopes and no synchronized sample schedule. Their rates
+must not simply be summed into a simultaneous-system measurement. A future
+explicit four-device probe has a shared measurement span for that distinct question.
 
 ## Interpretation limits
 

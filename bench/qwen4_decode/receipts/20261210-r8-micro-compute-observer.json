@@ -221,6 +221,7 @@
     "offline_actual_rows_and_negative_mutations_sha256": "bb2d72ace3656faf837c4410b91964c3d8f87658521d9c44e99170b6593473c7",
     "plan_sha256": "1a2acbc60164fa51c424f72e9b97537a324ddd46a012d29c53f29389f8becd8f",
     "reader_replay_exact": true,
+    "root_independent_review_sha256": "61aa757d0b7787ce4cdebf3ba6195d860b7edef3e950c4795716f9e03e73ca90",
     "same_geometry_041_e12_t1_row_sha256": "349855c10b98b3d79685a433044dea36a4c0ce1c44eedb88b6b8fa33d1635633",
     "same_geometry_041_selected64_t1_row_sha256": "30c358526f152aa059a7a95386189cd62dcaf237fe1954dcae9b626e16798f63",
     "same_geometry_041_summary_sha256": "d1f15d459b1bfffe15611e9dae38a98732b4a176e081b2ee6b6d9d5bd034cb7c",

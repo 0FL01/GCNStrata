@@ -501,7 +501,8 @@
     "independently_rehashed_files": 13,
     "lease_plan_sha256": "74a46dbea3ac04532a28e2f739f3bb8e581cd98f2a80cb60efa0c57e5b987e2c",
     "private_receipt_sha256": "811f78e20ef5993d64e8ba6405d5896baeed716e0b94217cb105756100f07d3f",
-    "raw_collection_sha256": "e6baa73e607df473003ac65908912a4d8406b06a77fdf84fb732fcc3eaf7958e"
+    "raw_collection_sha256": "e6baa73e607df473003ac65908912a4d8406b06a77fdf84fb732fcc3eaf7958e",
+    "root_independent_review_sha256": "cc3c6c00b37edd1e1659141176a89c9691a7fdd93bf0e100a8fa284ae764e009"
   },
   "execution_status": "PASS_NATIVE_SCREEN",
   "goal_status": "OPEN",
