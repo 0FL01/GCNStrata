@@ -236,5 +236,17 @@
     "source_CPU_review": "e6e618d7c6cf8832f38ab170a0d0981fc0e98ba586f9705e59883b9cfa1e6b00",
     "packet_review": "02f54a9d451cf8fc8d8ed7bdfe3a9923e0c3d023dd8cdec4c49282e1b2f9cd38",
     "stage_admission": "b1f38f367207835221835500ba51e8e69c2aea5ecbe2dd45f3ba45267c53e90b"
+  },
+  "independent_root_review": {
+    "status": "RAW_REHASH_AND_EVENT_RECOMPUTE_PASS",
+    "receipt_sha256": "6e26f33edbc1a18c9f973122e07fba68664706293b70d5bab0d60733360f51be",
+    "raw_sha256": "60d0127a5f1038f070a86890592bb1f122308303e9229c28741e90e6aed862df",
+    "files_rehashed": 26,
+    "bytes_rehashed": 583478,
+    "native_json_rows": 988,
+    "full_chain_event_samples": 1152,
+    "prepared_phase_event_samples": 360,
+    "graph_cases": 24,
+    "scope": "Retained hashes, raw events, ABBA medians and logged oracle summaries. No new GPU run or independent FP64 tensor recomputation."
   }
 }

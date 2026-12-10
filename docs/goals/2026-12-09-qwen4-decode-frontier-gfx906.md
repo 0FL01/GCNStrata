@@ -2519,3 +2519,5 @@ claim follows; two-row batch reuse still requires an early 64K prefill gate.
 Old-target tensor differences remain diagnostic under the owner's native
 arithmetic direction. Receipt:
 `bench/qwen4_decode/receipts/20261210-r9-hc-pack-once-negative.json`.
+
+Root independently rehashed all 26 retained files (583478 bytes), recomputed 1152 whole-chain event samples plus 360 prepared-phase samples from 988 JSON rows, and confirmed the T2/T3 regressions and 24 logged graph cases. Review receipt SHA256 `6e26f33edbc1a18c9f973122e07fba68664706293b70d5bab0d60733360f51be`; this is retained-data verification, not a second GPU execution or fresh task-quality result.
