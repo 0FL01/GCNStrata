@@ -9,8 +9,10 @@
 namespace strata::core {
 struct VerifyHits;
 
-// STRATA_Q4_EP_WINDOW=1: four persistent peer graphs cover the complete
-// forty-layer routed chain. PP4 owner graphs keep every other operator/state.
+// STRATA_Q4_EP_WINDOW=1: each PP4 owner runs beside three foreign peer graphs
+// for its ten-layer stage. Peers drain before the next owner starts; no GPU
+// hosts an owner graph and a waiting peer graph at the same time.
+// PP4 owner graphs keep every other operator/state.
 // Original banks remain resident for prefill; each rank duplicates only its
 // quarter of foreign-layer banks. Initially T1 stays on the local path.
 class Qwen4EpWindow {
@@ -33,6 +35,8 @@ public:
     bool validate_owner_graph(int owner, int T, void* graph, std::string& err) const;
     bool check_capacity(std::string& err) const;
     bool launch(int T, std::string& err);
+    bool launch_stage(int owner, int T, std::string& err);
+    bool finish_stage(int owner, std::string& err);
     bool publish(int layer, int T, const void* q8, const int32_t* ids, void* stream, std::string& err);
     bool owner(int layer, int T, const void* q8, const int32_t* ids, void* scratch, void* stream, std::string& err);
     bool join(int layer, void* stream, std::string& err);

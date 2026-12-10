@@ -3113,8 +3113,8 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                    std::string& err) {
     using namespace strata::kernels;
     const OnDevice on_device(device_);
-    // Only owner0 owns this guard. It outlives recursive PP4 run() calls;
-    // intermediate stages must not drain peers waiting for later layers.
+    // Owner0 owns the window guard. Each stage drains its three foreign
+    // peer tails before recursion; errors still cancel the whole epoch.
     struct EpWindowRound {
         Qwen4EpWindow* world = nullptr;
         bool complete = false;
@@ -3226,6 +3226,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                 err = "verify: EP owner entered without a matching root window";
                 return false;
             }
+            if (!ep_window_->launch_stage(device_, T, err)) return false;
         }
         if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
             !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
@@ -3417,6 +3418,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
+    if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
