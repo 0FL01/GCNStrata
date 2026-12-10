@@ -1183,3 +1183,29 @@ but is not yet a causal GDN stage attribution. R6 hardware, throughput, quality
 and production qualification remain pending. [Preparation receipt](../../bench/qwen4_decode/receipts/20261210-tree-dfs-r6-prepared.json)
 pins CPU/build/admission evidence and an independent source review of the dense
 cached Q8 full-shape discriminator8e3b670 (24 policy tests PASS; no GPU claim).
+
+### R6: cached selective TP and original-shape Q8 dispatch falsifier (2026-12-10)
+
+The three-arm fixed-T4 same-ELF screen compares selected local execution,
+cached selective TP with its original R1 row kernels, and cached selective TP
+with the original full-matrix-aware R2/LDS Q8 policy. The latter closes a real
+dispatch difference in earlier TP screens. Source `8e3b6705`, ELF `4902dbb8`,
+all three arms match the historical 256 target IDs, target input/work and
+accepted159/offered288. All four cached consumers and twelve copied weight
+banks are observed; the R2/LDS activation appears on all four cards only in
+its declared arm. Worker020 returns0 and drains KFD.
+
+The result remains negative. Warm second-request TG is1567.5ms selected,
+1692.1ms cachedR1 and1592.7ms cachedR2. Native noninitial warm window latency
+is27.009,29.431 and27.489ms respectively: original-shape dispatch removes
+1.942ms of the R1 loss, but R2 still costs0.480ms/window over selected.
+First-request TG includes graph capture and is1948.6,3113.7 and2990.8ms;
+cold-inclusive pooled TG is72.8079,53.2690 and55.8525t/s. These short native
+screens do not substitute for the installed frozen replay or live AgentOps.
+
+Keep the controls default-off and stop unchanged T8/state/capacity/live
+qualification for this dataflow. The next ownership prototype retains GDN
+head partitions through recurrence and output quantization, imports/exports
+canonical state only at explicit request boundaries inside TG, and measures
+the remaining HC/MoE/QSA owner barriers. It is not yet a full distributed
+verifier result. [Dense cached receipt](../../bench/qwen4_decode/receipts/20261210-dense-cached-q8-screen.json).
