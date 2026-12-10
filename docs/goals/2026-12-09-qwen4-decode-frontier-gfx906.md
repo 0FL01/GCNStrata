@@ -3241,3 +3241,36 @@ CPU checks on the exact packaged helper and actual installed startup log prove
 all40 bank witnesses and reject malformed payloads. This changes the adapter,
 not the measured runtime or prior qualification. A freshv2 rollout is prepared
 with separate destinations and a new installed replay. The>=200t/s goal remains open.
+
+
+## R13: complete GDN4/EP4 layer and QSA2 producer hardware gates
+
+The complete layer0 GDN4/whole-expert EP4 component passed on all four GPUs
+under the R13 owner. It includes both hyper-connection reads, complete mixer
+projections and recurrence, routing, shared expert, GU/SwiGLU/Down, two rank
+exchanges and final residual write. All replicas, sequential own-T1 narrow
+frontiers, every narrow accepted prefix, causal two-slot reuse, cancellation
+and injected producer failure before any canonical commit passed. Original
+actual token embeddings and layer0 IQ4_XS/Q5_K banks were used; its prefix
+state is reconstructed by its own producer, not the original model prestate.
+The [complete-layer receipt](../../bench/qwen4_decode/receipts/head-ep4-r13-complete-layer.json)
+retains the original source, ELF, raw records, exclusive ownership and clean exit.
+
+The independent QSA2 producer passed 52 numerical cases and 16,941,056 checked
+output words, including all narrow keep frontiers, keep0, stale and foreign
+tickets, authoritative state lineage across replacement scratch, A/B/A graph
+replay and RESET. It uses Q8/KV1 on each of ranks1/2 and replicates the full
+indexer. Twenty original weight witnesses are retained. Its actual rounded-F16
+input surrogate and reconstructed prefix are explicitly scoped in the
+[QSA2 receipt](../../bench/qwen4_decode/receipts/ep4-qsa2-r13-component.json);
+this is not a full-model state or quality qualification.
+
+Both source components remain additive, with no product dispatch activation.
+The main integration repeats the independent state-axis/layout and two-slot
+dependency checks; these CPU checks do not establish device memory visibility.
+A later matched-control CPU audit found dormant MICRO trace instrumentation
+in the first complete-layer build's Q8 dependency. The hardware correctness
+receipts remain unchanged; their absolute times are not a claimed gain. A
+clean successor must compare the complete layer against the actual selected
+phase kernels, including bulk host grouping and production bucket dispatch.
+Full40 runtime, measured 350K capacity and real AgentOps gates remain open.
