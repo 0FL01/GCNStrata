@@ -2140,6 +2140,10 @@ if(STRATA_QWEN4_TREE_GDN_PROBE)
                  src/kernels/cuda/qwen4_tree_gdn.cu)
   target_include_directories(qwen4_tree_gdn_probe PRIVATE include ${_strata_gpu_include_directories})
   target_link_libraries(qwen4_tree_gdn_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+  add_executable(qwen4_tree_micro_gdn_probe EXCLUDE_FROM_ALL bench/qwen4_decode/tree_micro_gdn_probe.cpp
+                 src/kernels/cuda/qwen4_tree_gdn.cu)
+  target_include_directories(qwen4_tree_micro_gdn_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_tree_micro_gdn_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
 endif()
 
 # QSA ancestor overlays retain native top-k/INT8 attention and prefix ownership.
