@@ -1,5 +1,30 @@
 # Q4 affine GU: grouped activation tile discriminator
 
+## Actual selected prefill input
+
+The optional `DEVICE ITERATIONS actual ORIGINAL_BANK RAW_PREFILL LAYER` probe
+mode consumes the unchanged selected runtime's `STRATA_DUMP_MOE_INPUT` format.
+It uses the observed T, original token-major FP32 mixed input, and original
+token-slot expert IDs. It accepts all 256 possible experts and reconstructs the
+selected full-group row sort with the same production host helper, including
+the unchanged partial-group tail. It does not repeat a narrow input to synthesize
+the prefill distribution.
+
+The raw hook does not capture routing weights, shared output, or a reference
+model output. This mode explicitly uses uniform `1/8` routing weights and a
+zero shared output in every arm. The actual prefill combine is included in the
+complete event interval with that common scaffold. The scalar original-code GU
+oracle covers every actual token/expert/output row, then the changed-input
+variant; eight bounded CPU workers run this arithmetic outside GPU event timing.
+The same-HQ original-bank down/mapping control and each MMQ graph's own eager
+reference remain mandatory. No comparison to an invented captured output occurs.
+
+This is a distribution and complete-operator diagnostic. The failed synthetic
+tile advancement gate remains failed; an actual-input timing result does not
+admit a model campaign, replace the earlier receipt, or establish task quality.
+
+## Component dataflow
+
 This component-only entry, `qwen4_affine_gu_grouped_tile4`, changes activation
 movement while preserving the explicit `qwen4-q4k-affine-w4a8-v1` arithmetic.
 No runtime dispatch calls it. The retained scalar entry remains available for

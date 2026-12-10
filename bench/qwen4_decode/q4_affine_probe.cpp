@@ -67,6 +67,7 @@ struct Frame {
     int t=0,n=0,k=0,layer=0;
     std::vector<float> x,w,shared,sg,output;
     std::vector<int32_t> ids,tokens;
+    Frame() = default; // The separate actual-prefill reader validates its own raw format.
     explicit Frame(const char* path) {
         std::ifstream f(path,std::ios::binary); if(!f) fail("cannot open capture");
         char magic[8]; read(f,magic,8); if(std::memcmp(magic,"Q4MOCAP1",8)) fail("capture magic");
@@ -129,11 +130,12 @@ struct Weights {
     int layer = -1;
     std::vector<uint8_t> blobs;
     std::vector<int32_t> ids, slots;
-    explicit Weights(const std::string& path) : slots(256,-1) {
+    explicit Weights(const std::string& path,int max_experts=64) : slots(256,-1) {
+        if(max_experts<1||max_experts>256)fail("native bank expert bound");
         std::ifstream f(path,std::ios::binary);if(!f)fail("cannot open bounded native bank");
         char magic[8];read(f,magic,8);if(std::memcmp(magic,"Q4W8PK01",8))fail("native bank magic");
         std::array<uint64_t,8> h{};read(f,h.data(),h.size());
-        if(h[0]!=1||h[1]>=40||h[4]!=2048||h[5]!=512||h[6]<1||h[6]>64||
+        if(h[0]!=1||h[1]>=40||h[4]!=2048||h[5]!=512||h[6]<1||h[6]>uint64_t(max_experts)||
            (h[2]!=12&&h[2]!=13&&h[2]!=23)||(h[3]!=13&&h[3]!=14))fail("native bank admission");
         layer=int(h[1]);layout=K::native_expert_layout(int(h[2]),int(h[3]),2048,512);
         if(layout.bytes!=h[7]||layout.tail_off||!K::native_expert_supported(layout.gu_type,layout.d_type,2048,512))fail("native bank layout");
