@@ -10,10 +10,10 @@ using namespace strata::kernels;
 
 int main() {
     size_t checks=0;
-    for(int gu:{12,13}) for(int down:{13,14}) {
+    for(int gu:{12,13,23}) for(int down:{13,14}) {
         NativeExpertLayout base;
         base.gu_type=gu;base.d_type=down;base.n_embd=2048;base.n_ff=512;
-        base.gu_row=8*(gu==12?144:176);base.d_row=2*(down==13?176:210);
+        base.gu_row=8*(gu==12?144:gu==13?176:136);base.d_row=2*(down==13?176:210);
         base.up_off=512*base.gu_row;base.down_off=2*base.up_off;
         base.bytes=base.down_off+2048*base.d_row;
         std::vector<unsigned char> covered(base.bytes);

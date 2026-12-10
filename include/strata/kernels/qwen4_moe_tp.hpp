@@ -14,7 +14,8 @@ struct Qwen4MoeTpLayout {
 inline Qwen4MoeTpLayout qwen4_moe_tp_layout(const NativeExpertLayout& original, int rank, bool compact) {
     Qwen4MoeTpLayout x;
     if (rank<0 || rank>3 || original.n_embd!=2048 || original.n_ff!=512 || original.tail_off ||
-        (original.gu_type!=12 && original.gu_type!=13) || (original.d_type!=13 && original.d_type!=14)) return x;
+        (original.gu_type!=12 && original.gu_type!=13 && original.gu_type!=23) ||
+        (original.d_type!=13 && original.d_type!=14)) return x;
     x.extent[0]=x.extent[1]=128*original.gu_row; x.extent[2]=512*original.d_row;
     x.source[0]=rank*x.extent[0]; x.source[1]=original.up_off+rank*x.extent[1];
     x.source[2]=original.down_off+rank*x.extent[2];
