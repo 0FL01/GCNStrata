@@ -42,16 +42,27 @@ uint64_t fnv1a64(const uint8_t* p,uint64_t n,uint64_t h){for(uint64_t i=0;i<n;++
 }
 int main(int argc,char** argv){
     try{
-        need(argc==2,"mode required");const bool g16=!std::strcmp(argv[1],"g16");
+        need(argc==2,"mode required");const bool phase_mixed=!std::strcmp(argv[1],"g16-g32pp");
+        const bool g16=phase_mixed||!std::strcmp(argv[1],"g16");
         const bool w4=g16||!std::strcmp(argv[1],"w4a4");
-        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",g16?"g16":w4?"1":"0",1);fixture();
+        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",phase_mixed?"g16-g32pp":g16?"g16":w4?"1":"0",1);fixture();
         need(C::profile::parse("dot4","1").error,"overlapping numerical profiles admitted");
         need(C::profile::parse("0","01").error,"noncanonical W4A4 control admitted");
         need(C::profile::parse("dot8","g16").error,"G16/affine overlap admitted");
         need(C::profile::parse("0","G16").error,"noncanonical G16 control admitted");
         need(!C::profile::parse("0","g16").error&&C::profile::parse("0","g16").w4a4_g16,
              "explicit G16 profile not resolved");
+        need(C::profile::parse("dot4","g16-g32pp").error,"mixed/affine overlap admitted");
+        need(C::profile::parse("0","g16-g32").error,"undeclared mixed profile admitted");
+        const auto mixed=C::profile::parse("0","g16-g32pp");
+        need(!mixed.error&&mixed.w4a4&&mixed.w4a4_g16&&mixed.w4a4_prefill_g32,"explicit phase profile not resolved");
         const bool on=C::profile::requested();std::string err;need(!C::profile::config().error,"invalid profile");
+        need(C::profile::w4a4_use_g16(C::profile::W4A4Consumer::Decode)==g16&&
+             C::profile::w4a4_use_g16(C::profile::W4A4Consumer::Prefill)==(g16&&!phase_mixed),"consumer arithmetic differs");
+        const std::string frozen_identity=C::profile::math_identity();
+        setenv("STRATA_Q4_W4A4",w4?"0":"g16-g32pp",1);
+        need(C::profile::requested()==on&&C::profile::w4a4()==w4&&frozen_identity==C::profile::math_identity(),
+             "request-time environment changed immutable process arithmetic");
         const uint64_t extra=w4?458752:524288,payload=1900544+extra;
         need(C::layout_ok(strata::core::kCompiledGeometry,err),err.c_str());
         uint64_t added=0;std::array<uint64_t,4> owner{};
@@ -85,7 +96,7 @@ int main(int argc,char** argv){
                 need(C::profile::activation_bytes(8)==(g16?14336:11264)&&
                      C::profile::hidden_bytes(64)==(g16?28672:22528),"W4A4 scratch geometry");
                 need(C::profile::hidden_bytes(64)<=64*(512/32)*36,"native hidden scratch bound");
-                need(!std::strcmp(C::profile::math_identity(),g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
+                need(!std::strcmp(C::profile::math_identity(),phase_mixed?C::profile::kW4A4PhaseMathIdentity:g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
                      "W4A4 numerical identity");
             }else{
                 std::vector<uint8_t> packed(K::kQwen4AffineGuBytes);

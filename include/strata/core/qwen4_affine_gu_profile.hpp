@@ -10,6 +10,7 @@
 namespace strata::core::qwen4_affine_gu {
 
 inline constexpr const char* kMathIdentity = "qwen4-q4k-affine-w4a8-v1";
+inline constexpr const char* kW4A4PhaseMathIdentity = "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3";
 inline constexpr int kLayerBegin = 8;
 inline constexpr int kLayerEnd = 32;
 inline constexpr size_t kExtraBytes = kernels::kQwen4AffineGuBytes - kernels::kQwen4AffineOriginalGuBytes;
@@ -21,6 +22,7 @@ struct Config {
     const char* error = nullptr;
     bool w4a4 = false;
     bool w4a4_g16 = false;
+    bool w4a4_prefill_g32 = false;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -34,14 +36,15 @@ inline Config parse(const char* value) noexcept {
 inline Config parse(const char* affine, const char* w4a4) noexcept {
     const auto old = parse(affine);
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
-    const bool g16 = !std::strcmp(w4a4, "g16");
+    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp");
+    const bool g16 = !std::strcmp(w4a4, "g16") || phase_mixed;
     if (std::strcmp(w4a4, "1") && !g16)
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0, 1 or g16", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1, g16 or g16-g32pp", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16};
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed};
 }
 
 // Numerical profile and storage are immutable for the life of this process.
@@ -54,7 +57,8 @@ inline bool requested() noexcept { return config().requested; }
 inline bool w4a4() noexcept { return config().w4a4; }
 inline bool w4a4_g16() noexcept { return config().w4a4_g16; }
 inline const char* math_identity() noexcept {
-    return w4a4_g16() ? kernels::kQwen4W4A4G16Math
+    return config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
+         : w4a4_g16() ? kernels::kQwen4W4A4G16Math
          : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
 }
 inline size_t extra_bytes() noexcept {
@@ -73,23 +77,27 @@ inline size_t hidden_bytes(int entries) noexcept {
          : w4a4() ? kernels::qwen4_w4a4_activation_bytes(entries,512)
                  : size_t(entries)*(512/32)*36;
 }
-// Every entry for the selected numerical target is resolved together. Bulk
-// changes data movement within that same target; it never chooses per32
-// arithmetic for a per16 prompt or verifier. Process-immutable config also
-// determines all allocation extents and the session math identity above.
-inline auto w4a4_prepare_entry() noexcept {
-    return w4a4_g16() ? kernels::qwen4_w4a4_g16_prepare_f32 : kernels::qwen4_w4a4_prepare_f32;
+// The mixed target explicitly declares phase arithmetic: all prompt API rows
+// use per32 and every target T1/verifier row uses per16. Width only chooses
+// the equivalent narrow/bulk dataflow within that declared consumer mode.
+// Allocation extents above are the maximum of both modes; weights are shared.
+enum class W4A4Consumer { Decode, Prefill };
+inline bool w4a4_use_g16(W4A4Consumer consumer) noexcept {
+    return w4a4_g16() && !(config().w4a4_prefill_g32 && consumer == W4A4Consumer::Prefill);
 }
-inline auto w4a4_gu_entry(bool bulk = false) noexcept {
-    return w4a4_g16()
+inline auto w4a4_prepare_entry(W4A4Consumer consumer = W4A4Consumer::Decode) noexcept {
+    return w4a4_use_g16(consumer) ? kernels::qwen4_w4a4_g16_prepare_f32 : kernels::qwen4_w4a4_prepare_f32;
+}
+inline auto w4a4_gu_entry(bool bulk = false, W4A4Consumer consumer = W4A4Consumer::Decode) noexcept {
+    return w4a4_use_g16(consumer)
         ? (bulk ? kernels::qwen4_w4a4_g16_gu_grouped_bulk4 : kernels::qwen4_w4a4_g16_gu_grouped)
         : (bulk ? kernels::qwen4_w4a4_gu_grouped_bulk4 : kernels::qwen4_w4a4_gu_grouped);
 }
-inline auto w4a4_swiglu_entry() noexcept {
-    return w4a4_g16() ? kernels::qwen4_w4a4_g16_swiglu_grouped : kernels::qwen4_w4a4_swiglu_grouped;
+inline auto w4a4_swiglu_entry(W4A4Consumer consumer = W4A4Consumer::Decode) noexcept {
+    return w4a4_use_g16(consumer) ? kernels::qwen4_w4a4_g16_swiglu_grouped : kernels::qwen4_w4a4_swiglu_grouped;
 }
-inline auto w4a4_down_entry(bool bulk = false) noexcept {
-    return w4a4_g16()
+inline auto w4a4_down_entry(bool bulk = false, W4A4Consumer consumer = W4A4Consumer::Decode) noexcept {
+    return w4a4_use_g16(consumer)
         ? (bulk ? kernels::qwen4_w4a4_g16_down_grouped_bulk4 : kernels::qwen4_w4a4_g16_down_grouped)
         : (bulk ? kernels::qwen4_w4a4_down_grouped_bulk4 : kernels::qwen4_w4a4_down_grouped);
 }
