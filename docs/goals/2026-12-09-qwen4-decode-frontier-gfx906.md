@@ -2017,6 +2017,37 @@ The current frozen HTTP/promotion packet is unaffected.
 [Preflight receipt](../../bench/qwen4_decode/receipts/20261210-width-cost-micro-preflight.json)
 records the source, artifact and evidence hashes.
 
+### R8 bounded T4 exploration after the changed micro4 cost curve
+
+The new default-off source `8595119` adds a causal, bounded intervention to the
+existing width estimator. It allows16 ordinary eligible choices first, spaces
+forced T4 choices by at least16 further eligible decisions, and stops after
+three usable T4 samples, four forced choices or150ms observed forced-window
+cost. It uses only available proposals/current margins and completed timing.
+The150ms limit stops future choices; it is not preemption of an executing call.
+Its coherent e12-derived build retains145 of146 objects, changing only generate.
+
+Job110 passed every frozen screen gate. Fresh same-ELF OFF–ON–ON–OFF runs of
+indices2 then18 generated2048 tokens per condition with exact target/work/finish
+and PP geometry, also matching the retained selected-e12 control. Pooled TG
+rose86.0367→89.8577t/s (+4.44%); warm latency ratios were0.94712/0.94786 and PP
+ratio1.00492. Each ON process used two interventions costing47.147/47.131ms;
+T4 was trained before the warm request and no additional intervention occurred
+there. Independent raw reviews reconstructed all13 files, eight rows and gates.
+The unchanged080 result remains negative and undertrained.
+
+The admitted same-ELF full28 continuation120 preserved all12993 generated and
+90331 fresh tokens, finish/work and PP read geometry. Its gain was smaller:
+112.7526→113.9844t/s (+1.0925%), saving1245.3ms of pooled decode time.
+PP59646.8→59688.9ms (+0.071%). The ON process used its four lifetime choices,
+120.734ms total, without abandoned choices or budget reset. All56 requests across both arms
+remained fully resident. This is a diagnostic result; new state,
+capacity and live AgentOps qualification are absent and production remains e12.
+The native arithmetic implementation is the primary next track.
+[Evidence](../../bench/qwen4_decode/receipts/20261210-bounded-width-exploration.json)
+retains both stages, build/plan/raw hashes and independent reviews, without
+promoting the two-prompt gain to a full-corpus or live claim.
+
 ### R8 numerical discriminator — resident W8A8 expert replacement
 
 A new isolated component probe converted the decoded original expert weights
