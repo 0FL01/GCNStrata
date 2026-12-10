@@ -6,16 +6,22 @@ replayed over the original ordered log bytes, including every token, DONE,
 owner state and all30 GDN states. No inference or service action is performed.
 The default per32 mode requires the original R11 typed-descriptor wrapper
 failure. Explicit G16 mode instead requires the R12 wrappers and jobs to pass;
-neither mode substitutes the other's numerical identity or receipt contract.
+neither mode substitutes another numerical identity or receipt contract. Phase
+v3 additionally rechecks the immutable closed prerequisite and fresh execution
+plan using the source-pinned CPU-only v2 admission driver.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
 
 W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
 G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
+PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
+PROFILES = {W4A4_PROFILE: ('1', 'w4a4'), G16_PROFILE: ('g16', 'w4a4-g16'),
+            PHASE_PROFILE: ('g16-g32pp', 'w4a4-phase')}
 
 
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -79,10 +85,40 @@ def parse_arm(gate, arm_dir, stored, ids_for_case, state, files, profile=W4A4_PR
         need(info.get(key) == value, 'Actual native INFO contract differs: ' + key)
     banks = stored['checks'].get('numerical_resident_banks')
     if banks is not None:
-        implementation = 'w4a4-g16' if profile == G16_PROFILE else 'w4a4'
+        implementation = PROFILES[profile][1]
         rebuilt_banks = json.loads(json.dumps(gate.numerical_policy.bank_witness(path.read_text(), implementation)))
         need(rebuilt_banks == banks, 'Full raw resident-bank witness differs')
     return parsed, raw_gdn_rows
+
+
+def phase_prerequisite(wrapper, terminal, terminal_path, files):
+    result_path = Path(terminal_path)
+    need(result_path.name.endswith('.result.json'), 'Original terminal result path required')
+    job_path = result_path.with_name(result_path.name[:-len('.result.json')] + '.json')
+    job = load(job_path)
+    need(sha(job_path) == terminal['job_sha256'], 'Phase submitted job changed')
+    argv = job['argv']
+    need(len(argv) == 9 and argv[:2] == ['python3', '-B'] and
+         argv[3::2] == ['--plan', '--plan-sha256', '--name'] and argv[8] == terminal['job'],
+         'Explicit original cross-campaign driver invocation required')
+    need(sha(argv[2]) == job['script_sha256'] ==
+         '8ee44deac84c332ec3ec770b9cb22ce3cab0edf69e3db078ee0c12de6eb94577',
+         'Reviewed v2 admission driver changed')
+    need(sha(argv[4]) == argv[6] == wrapper['plan_sha256'], 'Phase execution plan differs')
+    execution_plan = load(argv[4])
+    need(execution_plan['schema'] == 'qwen4.w4a4-native-gate.v2' and
+         execution_plan['execution'] == wrapper['execution'] and execution_plan['mode'] == wrapper['mode'], 'Phase execution owner/mode differs')
+    for path, digest in execution_plan['pins'].items():
+        need(sha(path) == digest, 'Pinned execution prerequisite changed: ' + path)
+        files[path] = digest
+    for path in (job_path, Path(argv[2]), Path(argv[4])): files[str(path)] = sha(path)
+    checked = subprocess.run(argv + ['--check-only'], capture_output=True, text=True, timeout=180)
+    need(checked.returncode == 0, 'Frozen cross-campaign CPU admission failed: ' + checked.stderr[-2000:])
+    admission = json.loads(checked.stdout)
+    need(admission['status'] == 'CPU_W4A4_NATIVE_GATE_ADMISSION_PASS' and admission['gpu_execution'] is False,
+         'Unexpected phase CPU admission result')
+    return {'execution': wrapper['execution'], 'plan_sha256': argv[6], 'job_sha256': terminal['job_sha256'],
+            'parent_closure_sha256': wrapper['parent_closure_sha256'], 'cpu_admission': admission}
 
 
 def run(a):
@@ -94,12 +130,12 @@ def run(a):
     qplan = load(screen['qualification']); fixtures = load(qplan['fixtures']['path']); corpus = load(qplan['corpus']['path'])
     profile = a.profile
     need(qplan['numerical_transition']['kind'] == profile and
-         qplan['numerical_transition']['environment_delta'] == {'STRATA_Q4_W4A4': 'g16' if profile == G16_PROFILE else '1'},
+         qplan['numerical_transition']['environment_delta'] == {'STRATA_Q4_W4A4': PROFILES[profile][0]},
          'Explicit recompute profile differs from the frozen numerical target')
     base = gate.p.corpus_rows(corpus, 64, [qplan['base_index']])[0]['ids']
     other = gate.p.corpus_rows(corpus, 64, [qplan['other_index']])[0]['ids']
     files = {str(Path(a.screen)): a.screen_sha256, str(Path(__file__)): sha(__file__)}
-    results = {}
+    results = {}; provenance = {}
     for mode, directory, terminal_path in [('state', a.state_dir, a.state_job_result), ('capacity', a.capacity_dir, a.capacity_job_result)]:
         root = Path(directory); wrapper_path = root / 'receipt.private.json'; summary_path = root / 'native/summary.private.json'
         wrapper, summary, terminal = load(wrapper_path), load(summary_path), load(terminal_path)
@@ -107,16 +143,19 @@ def run(a):
         need(not terminal['timed_out'] and terminal['cleanup_error'] is None and
              wrapper['native_returncode'] == 0 and wrapper['kfd_after'] == 'EMPTY' and wrapper['native_summary_sha256'] == sha(summary_path),
              'Native completion or owned cleanup differs')
-        if profile == G16_PROFILE:
+        if profile != W4A4_PROFILE:
             wrapper_status = 'PASS_W4A4_OWN_TARGET_STATE_AND_ROLLBACK' if mode == 'state' else 'PASS_W4A4_350K_CAPACITY'
             need(terminal['returncode'] == 0 and wrapper['status'] == wrapper_status and 'error' not in wrapper and
                  wrapper.get('mode') == mode and
                  (wrapper.get('own_target_state_qualified') is True if mode == 'state' else wrapper.get('capacity_qualified') is True),
-                 'G16 requires its original passing native wrapper and terminal job')
+                 'This numerical profile requires its original passing native wrapper and terminal job')
         else:
             need(terminal['returncode'] == 1 and wrapper['status'] == 'FAIL_W4A4_NATIVE_GATE' and
                  wrapper['error'] == "RuntimeError('Observer scope differs')",
                  'Original wrapper failure was not solely the typed descriptor assertion')
+        if profile == PHASE_PROFILE:
+            provenance[mode] = phase_prerequisite(wrapper, terminal, terminal_path, files)
+            need(provenance[mode]['execution'] == provenance['state']['execution'], 'State/capacity execution context differs')
         state = mode == 'state'; expected = 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' if state else 'NUMERICAL_CAPACITY_EXECUTED'
         need(summary['status'] == expected and summary['identity']['mode'] == mode, 'Native hardware qualification did not pass')
         descriptor = observer_descriptor(gate, summary['identity'], state)
@@ -175,9 +214,10 @@ def run(a):
     result = {'schema': 'qwen4.w4a4-runtime-recompute.v1', 'status': 'PASS_STATE_AND_350K_FROM_RAW', 'hardware': results,
               'files_sha256': files, 'gpu_execution': False, 'service_actions': False, 'original_wrapper_failures_retained': profile == W4A4_PROFILE,
               'quality_qualified': False, 'prefill_regression_resolved': False, 'production_qualified': False}
-    if profile == G16_PROFILE:
+    if profile != W4A4_PROFILE:
         result.update(numerical_target=profile, original_passing_receipts_unchanged=True,
                       historical_per32_failed_receipts_untouched=True)
+    if profile == PHASE_PROFILE: result['closed_prerequisite_and_execution'] = provenance
     out = Path(a.out)
     with out.open('x') as stream: json.dump(result, stream, sort_keys=True, indent=2, allow_nan=False); stream.write('\n')
     print(json.dumps({'status': result['status'], 'out': str(out), 'sha256': sha(out), 'files': len(files),
@@ -188,5 +228,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('screen','screen-sha256','state-dir','state-job-result','capacity-dir','capacity-job-result','out'):
         parser.add_argument('--' + name, required=True)
-    parser.add_argument('--profile', choices=(W4A4_PROFILE, G16_PROFILE), default=W4A4_PROFILE)
+    parser.add_argument('--profile', choices=tuple(PROFILES), default=W4A4_PROFILE)
     run(parser.parse_args())
