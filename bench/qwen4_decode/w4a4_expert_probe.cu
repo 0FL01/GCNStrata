@@ -9,6 +9,7 @@
 
 namespace {
 size_t w4_gu_words=0,w4_down_words=0,w4_combine_words=0,w4_image_bytes=0;
+bool bulk4=false;
 float divide_rn(float a,float b){volatile float r=a/b;return r;}
 template<class T>void wstore(uint8_t* p,T v){std::memcpy(p,&v,sizeof v);}
 
@@ -114,10 +115,12 @@ struct W4Arm {
     }
     void prepare(){need(K::qwen4_w4a4_prepare_f32(c.x.as<float>(),c.f.t,2048,prepared.data,input_capacity,c.stream),"W4 input preparation");}
     void gu_hidden(){
-        need(K::qwen4_w4a4_gu_grouped(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.tok(),plan.cap_groups,entries,prepared.data,input_capacity,view(),c.stream),"W4 GU");
+        const auto fn=bulk4?K::qwen4_w4a4_gu_grouped_bulk4:K::qwen4_w4a4_gu_grouped;
+        need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.tok(),plan.cap_groups,entries,prepared.data,input_capacity,view(),c.stream),"W4 GU");
         need(K::qwen4_w4a4_swiglu_grouped(view(),plan.starts(),plan.p.as<int32_t>(),entries,h.data,c.stream),"W4 SwiGLU/image");
     }
-    void down(){need(K::qwen4_w4a4_down_grouped(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.dst(),plan.cap_groups,entries,h.data,parts.as<float>(),2048,c.stream),"W4 down");}
+    void down(){const auto fn=bulk4?K::qwen4_w4a4_down_grouped_bulk4:K::qwen4_w4a4_down_grouped;
+        need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.dst(),plan.cap_groups,entries,h.data,parts.as<float>(),2048,c.stream),"W4 down");}
     void run(int phase){if(phase==0){prepare();plan.refresh();}if(phase!=2)gu_hidden();if(phase!=1)down();if(phase==0)c.combine(parts,out);}
     std::vector<uint8_t> canonical_gu(){
         auto raw=gu.get();std::vector<uint8_t> out(size_t(plan.cap)*1024*4);
@@ -264,6 +267,11 @@ void w4_case(const Frame& seed,const Weights& weights,const W4Packed& packed,con
 } // namespace
 
 int main(int argc,char** argv)try{
+    if(const char* variant=std::getenv("STRATA_PROBE_W4A4_BULK4")){
+        need(std::string(variant)=="0" || std::string(variant)=="1","explicit bulk4 probe mode");
+        bulk4=std::string(variant)=="1";
+    }
+    std::fprintf(stderr,"W4A4_DATAFLOW=%s\n",bulk4?"bulk4-lds":"original-register-loop");
     if(argc!=6&&argc!=7)fail("usage: w4a4_expert_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE; or DEVICE ITERATIONS actual ORIGINAL_BANK RAW_PREFILL LAYER");
     need(std::fesetround(FE_TONEAREST)==0,"CPU nearest-even rounding");const bool actual=argc==7;if(actual)need(std::string(argv[3])=="actual","explicit actual-prefill mode");
     for(const char* name:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_GROUPED_V1","STRATA_EXP_MODE","STRATA_EXPDEC","STRATA_HIP_SWIGLU_FUSED","STRATA_OLD_KERNELS","STRATA_NO_SUB16_GU","STRATA_TSUM","STRATA_Q4_KQUANT_REUSE","STRATA_MMQ_QWEN4_COMPACT","STRATA_MMQ_GROUP","STRATA_QUANT_GATHER"})
