@@ -2481,3 +2481,41 @@ using qualified e12/MICRO4 as the old-arithmetic control. The unfinished paired
 EP2 body remains supporting source, with no new unchanged-exact hardware
 campaign. [R8 closure](../../bench/qwen4_decode/receipts/20261210-r8-campaign-closure.json)
 binds all 20 job/result identities and the 84-file private recovery capture.
+
+
+## R9 — HC pack-once numeric closure; narrow complete chain still slower
+
+The default-off `1bf889f` dataflow packs normalized FP16 operands once per
+row/head and uses an 8 KiB tiled down projection. It retains the up/mix entry.
+R9 jobs 010–013 failed the independent packed-image check before timing. The
+linked ISA exposed a reference error: `v_fma_mixlo_f16` rounds the last product
+directly into FP16 and adds positive zero, whereas the host check introduced an
+extra FP32 rounding and preserved a negative-zero sign. Host-only correction
+`9db5148` passed 253,952 boundary checks and 65,536 actual first-row operands;
+nine old-reference differences were independently reproduced. Failed runs
+remain retained. All GPU kernel bytes and the unexecuted runtime ELF are unchanged.
+
+Fresh jobs 020–023 ran as four disjoint physical-GPU components. The corrected
+packed bytes, canonical F32 R/RMS, retained-profile outputs, inactive scratch,
+canaries and 24 width/mode graph A/B/A cases passed. Inputs remain 16 actual T8
+frames at layers 0/3/20/39, both halves; T1–7 are their prefixes. Raw nine-event
+samples were retained and independently recomputed.
+
+Complete eight-HC T2 cost was 333.040us original BF16 versus 560.800us pack-once
+(+68.39% slower); T3 was 384.640 versus 556.879us (+44.78%). Against the rejected
+retained FP16 implementation, pack-once saved 44.85% at T2 and 47.35% at T3.
+The frozen at-least-10% saving versus original BF16 at both T2/T3 therefore
+fails: park this unchanged path and do not spend a full-runtime gate on it.
+T7/T8 component costs improve, but they do not rescue the dominant narrow gate.
+
+Prepared phase diagnostics isolate a useful next question, not an additive
+model budget. At T2, retained norm/down 640.962us became norm/pack 46.880 plus
+tiled down 146.720us; unchanged up remained 406.880us for eight HC halves. At T3,
+new phases were 47.360/147.200/386.240us. Up alone exceeds the old complete chain.
+Inspect actual up-kernel loads, reductions and grid work before another
+prototype. This is a joint dataflow/resource change, not isolated proof of a
+register or occupancy cause. No model speed, wide-prefill, 350K or task-quality
+claim follows; two-row batch reuse still requires an early 64K prefill gate.
+Old-target tensor differences remain diagnostic under the owner's native
+arithmetic direction. Receipt:
+`bench/qwen4_decode/receipts/20261210-r9-hc-pack-once-negative.json`.

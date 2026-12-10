@@ -1,0 +1,240 @@
+{
+  "schema": "qwen4-hc-pack-once-r9-v2",
+  "status": "COMPONENT_NUMERIC_PASS_PERFORMANCE_PARK",
+  "source": {
+    "gpu_dataflow": "1bf889fe848c573e4f61c53171d0134a15656c39",
+    "corrected_host_oracle": "9db51480682ab14eb10b55160bdf90eb291b940f",
+    "measured_probe_sha256": "9a0af26ba4cb08a5e64849d229d1731ee67e57e7baa717dec50db7cf80a0fe2e",
+    "device_codeobject_sha256": "5904efee62c9f9489c68af9cdffbf23d5d053712594a792daaf95cd5f2f695f8",
+    "device_codeobject_unchanged_from_failed_v1": true,
+    "unexecuted_runtime_sha256": "3409cdd408a5819ba4f63bbe20e73f12e97f25bba61903aa67f8d754844c6bb5",
+    "runtime_dispatch_changed": false,
+    "production_changed": false
+  },
+  "identity": {
+    "lease_plan_sha256": "15f7128db42869cc4dad80a58fe6e90ab6b1399535bd21bfb44b20f5bb9371a6",
+    "binding_sha256": "912ad7ecf7c80ce9085407cd5f6e5e24cd186288d868b7900f36f8a11da1c207",
+    "manifest_sha256": "7699887444e20f837e007136aa50753888289a86824ab810154f39520dae6de1"
+  },
+  "inputs": {
+    "actual_windows": [
+      5,
+      6
+    ],
+    "actual_T": 8,
+    "layers": [
+      0,
+      3,
+      20,
+      39
+    ],
+    "both_HC_halves": true,
+    "distinct_frames": 16,
+    "widths_1_to_7": "prefixes of retained T8 inputs; not independently captured narrow trajectories",
+    "complete_chain": "eight distinct actual HC reads; each has its retained input, not a whole-model inference"
+  },
+  "failed_v1": {
+    "jobs": [
+      "010",
+      "011",
+      "012",
+      "013"
+    ],
+    "preserved_raw_sha256": "26409f3d0341d5f7036787422ac72b074c132d4e38abf56c267a33090399985f",
+    "native_returncode_each": 1,
+    "failure": "strict CPU normalized FP16 image comparison, before timing",
+    "partial_scope": "original captured BF16 output; retained FP16 oracle and first-width GPU output/R/RMS parity passed before image failure"
+  },
+  "oracle_correction": {
+    "cause": "measured v_mul_f32 then v_fma_mixlo_f16 performs single final half rounding and adds positive zero; old CPU reference inserted binary32 rounding and retained negative-zero sign",
+    "new_reference": "exact binary64 product of the two binary32 operands, positive-zero add, explicit software nearest-even binary16 conversion",
+    "boundary_checks": 253952,
+    "actual_first_row_operands": 65536,
+    "old_reference_differences": 9,
+    "source_arithmetic_changed": false,
+    "GPU_kernel_changed": false
+  },
+  "qualification": {
+    "jobs": [
+      "020",
+      "021",
+      "022",
+      "023"
+    ],
+    "physical_GPU_masks": [
+      [
+        0
+      ],
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3
+      ]
+    ],
+    "worker_returncode_each": 0,
+    "timeout_each": false,
+    "cleanup_error_each": null,
+    "original_capture_exact": true,
+    "canonical_F32_R_RMS_exact": true,
+    "strict_corrected_packed_image_exact": true,
+    "retained_numerical_profile_outputs_exact": true,
+    "inactive_scratch_and_guards_pass": true,
+    "prefix_prefill_Q8_graph_A_B_A_cases": 24,
+    "unique_native_numerical_rows": 96,
+    "raw_native_JSON_rows": 988,
+    "full_float_arrays_retained": false,
+    "process_interval_intersection_seconds": 4.093804462,
+    "continuous_model_compute_overlap_claim": false
+  },
+  "numerical_diagnostics": {
+    "new_inject_vs_fp64": {
+      "max_nrmse": 9.29041168336e-08,
+      "max_abs_over_rms": 2.70464504391e-07,
+      "min_cosine": 1,
+      "max_absolute": 1.67765847436e-05
+    },
+    "new_inject_vs_original_bf16": {
+      "max_nrmse": 0.000133806057671,
+      "max_abs_over_rms": 0.000301839672234,
+      "min_cosine": 0.999999991077,
+      "max_absolute": 0.0191955566406
+    },
+    "new_lo_vs_fp64": {
+      "max_nrmse": 1.01389149946e-07,
+      "max_abs_over_rms": 2.01083099077e-06,
+      "min_cosine": 1,
+      "max_absolute": 2.02655792236e-06
+    },
+    "new_lo_vs_original_bf16": {
+      "max_nrmse": 0.000136475462766,
+      "max_abs_over_rms": 0.00141032274938,
+      "min_cosine": 0.999999990746,
+      "max_absolute": 0.00213146209717
+    },
+    "new_mixed_vs_fp64": {
+      "max_nrmse": 1.68922045743e-06,
+      "max_abs_over_rms": 8.59775812691e-05,
+      "min_cosine": 0.999999999999,
+      "max_absolute": 3.46599329883e-05
+    },
+    "new_mixed_vs_original_bf16": {
+      "max_nrmse": 0.000144259178216,
+      "max_abs_over_rms": 0.00369731418648,
+      "min_cosine": 0.999999989596,
+      "max_absolute": 0.0025532245636
+    }
+  },
+  "complete_chain_8_HC_us": [
+    {
+      "T": 1,
+      "original_BF16_us": 277.5200009345,
+      "pack_vs_original_us": 389.5199894905,
+      "retained_FP16_us": 644.5595026015,
+      "pack_vs_retained_us": 389.9195045235
+    },
+    {
+      "T": 2,
+      "original_BF16_us": 333.0399990085,
+      "pack_vs_original_us": 560.7995092865,
+      "retained_FP16_us": 1015.599489212,
+      "pack_vs_retained_us": 560.08002162
+    },
+    {
+      "T": 3,
+      "original_BF16_us": 384.63999331,
+      "pack_vs_original_us": 556.8794906139999,
+      "retained_FP16_us": 1058.3999752995,
+      "pack_vs_retained_us": 557.1999847889999
+    },
+    {
+      "T": 4,
+      "original_BF16_us": 469.0404981375,
+      "pack_vs_original_us": 608.8009774684999,
+      "retained_FP16_us": 1349.279463291,
+      "pack_vs_retained_us": 608.959972858
+    },
+    {
+      "T": 5,
+      "original_BF16_us": 685.440003872,
+      "pack_vs_original_us": 630.079507828,
+      "retained_FP16_us": 1402.563512325,
+      "pack_vs_retained_us": 630.082011223
+    },
+    {
+      "T": 6,
+      "original_BF16_us": 716.8814837935,
+      "pack_vs_original_us": 697.2815096375,
+      "retained_FP16_us": 1704.8835158349998,
+      "pack_vs_retained_us": 698.0015039445
+    },
+    {
+      "T": 7,
+      "original_BF16_us": 832.5600028040001,
+      "pack_vs_original_us": 721.5200066565001,
+      "retained_FP16_us": 1743.7595129014999,
+      "pack_vs_retained_us": 722.3194837575
+    },
+    {
+      "T": 8,
+      "original_BF16_us": 909.9200069905,
+      "pack_vs_original_us": 807.279974222,
+      "retained_FP16_us": 2057.8401088715,
+      "pack_vs_retained_us": 807.0400059225
+    }
+  ],
+  "timing_method": {
+    "controls": "same ELF original BF16 and byte-identical retained688 FP16 kernel bodies",
+    "pairs": "separate original/pack and retained/pack ABBA pairs",
+    "rounds_per_pair": 4,
+    "raw_event_samples_per_arm_round": 9,
+    "aggregation": "median of four round medians, independently recomputed from all raw event samples",
+    "reset_and_readback": "outside events"
+  },
+  "prepared_phase_8_HC_us": {
+    "2": {
+      "retained_norm_down_us": 640.962004662,
+      "retained_up_us": 407.840996981,
+      "new_norm_pack_us": 46.87999934,
+      "new_tiled_down_us": 146.720007062,
+      "unchanged_up_us": 406.879991293
+    },
+    "3": {
+      "retained_norm_down_us": 690.883994102,
+      "retained_up_us": 385.762989521,
+      "new_norm_pack_us": 47.359999269,
+      "new_tiled_down_us": 147.200003266,
+      "unchanged_up_us": 386.240005493
+    }
+  },
+  "phase_scope": "prepared-input captured graphs; cache order and boundaries differ from complete-chain runs; phase sums are not additive model latency or isolated causal attribution",
+  "decision": {
+    "frozen_gate": "at least10percent complete-chain latency saved versus original BF16 at both T2 andT3",
+    "pass": false,
+    "T2_slowdown_percent": 68.38803475740673,
+    "T3_slowdown_percent": 44.77940419606436,
+    "action": "park unchanged dataflow; no full-runtime gate",
+    "next_question": "unchanged up phase exceeds the old complete read; inspect its actual loads, reductions and work decomposition before another prototype",
+    "quality_policy": "old-target tensor differences are diagnostic; retained-target exactness qualifies this dataflow experiment, not a general quality ceiling"
+  },
+  "limitations": [
+    "T8 prefix operator costs do not establish actual narrow model savings or throughput",
+    "No wide-prefill reuse, actual350K, native state, AgentOps quality or TTCR claim",
+    "The two-row batch adapter remains a wide-prefill reuse risk; an eventual runtime winner needs early64Kprefill before whole-corpus/live gates"
+  ],
+  "evidence_sha256": {
+    "hardware020_023": "60d0127a5f1038f070a86890592bb1f122308303e9229c28741e90e6aed862df",
+    "independent_recompute": "b88a630e8e75667fddc19a84f8b43b96adca094c2873482b703b2315406245d0",
+    "recompute_script": "a4ad60280052cf19ef49387dd6a831a9ac8a5b16fc6b0e28a22a0766cba9ad8b",
+    "build": "40915d28358817844c6dd6506ed7e4705ea1ded5d627cbe6a26665c411f81077",
+    "source_manifest": "6a6bef439aad9eca61d093d1521acaf38f4583531ba9a8b2b8d20b90752b2f65",
+    "resource_census": "dbdd7ae0ce4116df61fe02eba452eb8ba9577931a81bc404683ba83b1e1e8213",
+    "oracle_correction": "860f783063b4bd2a23e2128c7e304248709018acaf9319d82d8380e2d920b298",
+    "source_CPU_review": "e6e618d7c6cf8832f38ab170a0d0981fc0e98ba586f9705e59883b9cfa1e6b00",
+    "packet_review": "02f54a9d451cf8fc8d8ed7bdfe3a9923e0c3d023dd8cdec4c49282e1b2f9cd38",
+    "stage_admission": "b1f38f367207835221835500ba51e8e69c2aea5ecbe2dd45f3ba45267c53e90b"
+  }
+}
