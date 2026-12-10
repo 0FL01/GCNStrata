@@ -1112,3 +1112,11 @@ unchanged353 phases exceed the predeclared3.795383ms allowance. Park that
 unchanged model rewrite pending material phase/barrier reduction. This is no
 additive engine decomposition, universal TP2 bound or model/TG qualification.
 Evidence: `bench/qwen4_decode/receipts/20261210-transport-window-floor.json`.
+
+### 2026-12-10 — Cooperative complete transport does not remove phase cost
+
+MICRO:16copyCTAs and one cooperative kernel/device pass18 payload/fault/reset
+cases with real compiled residency admission. T3 TP2 graph5.434740→cooperative
+6.872401ms; TP4 6.904314→8.449299ms. Park the unchanged mechanism; no isolated
+barrier/fence attribution or model/TG claim. Evidence:
+`bench/qwen4_decode/receipts/20261210-persistent-transport-window-negative.json`.
