@@ -30,7 +30,9 @@ W4A4_CONTROL = 'STRATA_Q4_W4A4'
 DENSE_PROFILE = 'qwen4-dense-w4a8-decode-w4f16-prefill-v1'
 DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
 DENSE_LAYOUT = 'qwen4-dense-sym-w4-per32-f32scale-s16sum-v1'
-SUPPORTED_PROFILES = (PROFILE, *W4A4_PROFILES, DENSE_PROFILE)
+ROUTER_PROFILE = 'qwen4-router-f32-softmax-top8-v1'
+ROUTER_CONTROL = 'STRATA_Q4_ROUTER_F32'
+SUPPORTED_PROFILES = (PROFILE, *W4A4_PROFILES, DENSE_PROFILE, ROUTER_PROFILE)
 ADAPTIVE_REPLAY_CONTRACT = {
     'kind': 'numerical-own-replay-adaptive-dflash2-v1',
     'scheduler_policy': 'qwen4-dflash2-adaptive-v1',
@@ -41,6 +43,10 @@ ADAPTIVE_REPLAY_CONTRACT = {
 
 
 def resolved_implementation(env):
+    if ROUTER_CONTROL in env:
+        need(env[ROUTER_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, DENSE_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
+             'Standalone FP32 router implementation required')
+        return 'router-f32'
     if DENSE_CONTROL in env:
         need(env[DENSE_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
              'Standalone dense W4 implementation required')
@@ -59,7 +65,9 @@ def config_transition(base, candidate, policy, declared):
     need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
          declared.get('kind') in SUPPORTED_PROFILES, 'Explicit supported numerical target required')
     delta = declared['environment_delta']
-    if declared['kind'] == DENSE_PROFILE:
+    if declared['kind'] == ROUTER_PROFILE:
+        need(delta == {ROUTER_CONTROL: '1'}, 'Router target must name its standalone FP32 implementation')
+    elif declared['kind'] == DENSE_PROFILE:
         need(delta == {DENSE_CONTROL: '1'}, 'Dense profile must name its standalone W4A8/W4F16 implementation')
     elif declared['kind'] in W4A4_PROFILES:
         control = W4A4_CONTROLS[declared['kind']]
@@ -82,7 +90,7 @@ def config_transition(base, candidate, policy, declared):
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
-         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL,DENSE_CONTROL} & set(env),
+         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL,DENSE_CONTROL,ROUTER_CONTROL} & set(env),
          'Numerical v1 requires the resident e12 micro4 comparison profile')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
@@ -118,9 +126,34 @@ def dense_shapes():
 
 
 def bank_log_ready(log, implementation):
+    if implementation == 'router-f32':
+        return bool(re.search(r'^QWEN4_ROUTER_PROFILE ', log, re.M))
     if implementation == 'dense-w4a8-f16':
         return len(re.findall(r'^DENSE_W4_OWNER_COMPLETE ', log, re.M)) >= 4
     return bool(re.search(r'^AFFINE_GU_BANKS_COMPLETE ', log, re.M))
+
+
+def router_startup_witness(log):
+    declaration = (f'QWEN4_ROUTER_PROFILE math={ROUTER_PROFILE} experts=256 topk=8 '
+                   'prompt=fp32 decode=fp32 extra_bytes=0')
+    need(log.splitlines().count(declaration) == len(re.findall(r'^QWEN4_ROUTER_PROFILE ', log, re.M)) == 1,
+         'One exact FP32 router startup declaration required')
+    return {'math_identity': ROUTER_PROFILE, 'experts': 256, 'topk': 8,
+            'prompt': 'fp32', 'decode': 'fp32', 'extra_bytes': 0,
+            'replacement_bank': False, 'original_router_weights': True,
+            'witness_scope': 'Runtime arithmetic declaration; no replacement weight payload or readback claimed'}
+
+
+def runtime_witness(log, implementation):
+    need(implementation == 'router-f32', 'Explicit FP32 router consumer witness required')
+    router_startup_witness(log)
+    expected = {f'QWEN4_ROUTER_ACTIVE path={path} math={ROUTER_PROFILE} experts=256 topk=8'
+                for path in ('prefill', 'decode')}
+    observed = [row for row in log.splitlines() if row.startswith('QWEN4_ROUTER_ACTIVE ')]
+    need(len(observed) == 2 and set(observed) == expected,
+         'Both exact FP32 prompt and decode consumers must execute under one immutable profile')
+    return {'math_identity': ROUTER_PROFILE, 'executed_paths': ['prefill', 'decode'],
+            'experts': 256, 'topk': 8, 'unchanged_original_weights': True}
 
 
 def dense_bank_witness(log):
@@ -168,7 +201,10 @@ def dense_bank_witness(log):
 
 
 def require_bank_summary(banks, profile):
-    if profile == DENSE_PROFILE:
+    if profile == ROUTER_PROFILE:
+        expected = router_startup_witness(f'QWEN4_ROUTER_PROFILE math={ROUTER_PROFILE} experts=256 topk=8 prompt=fp32 decode=fp32 extra_bytes=0')
+        need(banks == expected, 'Explicit unchanged-weight FP32 router witness required')
+    elif profile == DENSE_PROFILE:
         need(banks.get('resident_dense_banks') == 130 and len(banks.get('banks', {})) == 130 and
              len(banks.get('layers', {})) == 40 and len(banks.get('owners', {})) == 4 and
              banks.get('extra_bytes') == banks.get('verified_bytes') == 879493120 and
@@ -187,6 +223,8 @@ def require_bank_summary(banks, profile):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
+    if dot == 'router-f32':
+        return router_startup_witness(log)
     if dot == 'dense-w4a8-f16':
         return dense_bank_witness(log)
     profiles = {W4A4_IMPLEMENTATIONS[control]: profile for profile, control in W4A4_CONTROLS.items()}
@@ -282,6 +320,10 @@ def http_state_gate(gate, production, candidate, policy):
     for arm in gate['arms']:
         banks = arm.get('checks', {}).get('numerical_resident_banks', {})
         require_bank_summary(banks, target)
+        if target == ROUTER_PROFILE:
+            need(arm['checks'].get('numerical_runtime_witness') == {'math_identity': ROUTER_PROFILE,
+                 'executed_paths': ['prefill', 'decode'], 'experts': 256, 'topk': 8, 'unchanged_original_weights': True},
+                 'Every own router state arm must execute both consumers')
 
 
 def http_runtime_transition(before, after, profile=PROFILE):
