@@ -56,8 +56,26 @@ not extra memory.
 
 ## Qualification scope
 
-CPU policy and coherent build do not qualify this profile. R14 must bind
-the newly selected phase source/ELF/configuration, run a fresh own-T1 versus
-spec short window and actual bulk prefill first, and then preserve the
-unchanged full state, 350K and live AgentOps criteria. Historical task failures
-and the qualified phase trajectory remain independent evidence.
+The initial phase-reference plan was not executed. Phase installation rolled
+back after its unchanged fixed32 vision gate, so R14 explicitly used the
+actual restored e12 source, ELF and configuration. The separate declaration
+adds `qwen4-restored-e12-reference-v1` and all five environment deltas; the
+historical phase-reference contract remains distinct and unchanged.
+
+R14/030–033 passed own-target T1/spec, complete state and rollback, actual
+cold64K and actual349K+16 capacity gates. The independent raw reader rehashed
+235 files and reproduced 21 state requests / 570 full-GDN layer witnesses,
+two capacity requests and six prefill requests. Matching frontiers preserve
+exact committed state and token output; asynchronous STOP compares the common
+generated prefix, followed by exact reset-state checks. Existing PP4 disk
+SAVE/RESTORE refusal remains the supported boundary.
+
+The two cold64K rows per arm total 44593.8 ms for the candidate versus
+43250.4 ms for selected e12: ratio 1.0310609844, within the prospective 1.05
+early-cost gate. The capacity gate read 349000 fresh tokens and generated16
+in both arms without expert streaming. These bounded measurements qualify
+neither real task quality nor deployment. The next live eight-task window
+must use fresh campaign ownership and its own replay, with no quality
+inherited from the failed full composition or the phase profile.
+
+Evidence: `bench/qwen4_decode/receipts/20261210-r14-original-dense-native.json`.
