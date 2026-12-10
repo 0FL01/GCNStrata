@@ -25,6 +25,14 @@ def load_pin(path, digest, what):
 
 
 def admit(a):
+    tools_path = Path(a.tools_manifest).resolve()
+    tools = load_pin(tools_path, a.tools_manifest_sha256, 'Qualification tools manifest')
+    for relative, digest in tools['files'].items():
+        path = Path(relative)
+        q.need(not path.is_absolute() and '..' not in path.parts, 'Relative tool manifest path required')
+        p.pinned(tools_path.parent / path, digest, 'Qualification tool: ' + relative)
+    relative_self = Path(__file__).resolve().relative_to(tools_path.parent).as_posix()
+    q.need(tools['files'].get(relative_self) == q.sha(__file__), 'Qualifier absent from pinned tools')
     plan = load_pin(a.plan, a.plan_sha256, 'Micro odd/EOS plan')
     q.need(plan.get('schema') == s.kernel_policy.NATIVE_SCHEMA, 'Kernel qualification plan required')
     q.need(plan['kernel_transition'] == {
@@ -84,6 +92,7 @@ def run(a):
                 'driver_sha256': q.sha(__file__), 'fixture_builder_sha256': q.sha(fixture.__file__),
                 'full_gdn_reader_sha256': q.sha(full_gdn_state.__file__), 'native_reader_sha256': q.sha(p.QUALIFY),
                 'historical_requests_sha256': a.historical_requests_sha256, 'lease': lease,
+                'tools_manifest_sha256': a.tools_manifest_sha256,
                 'widths': widths, 'expected_group_rows': {str(w): fixture.GROUP_ROWS[w] for w in widths},
                 'expected_schedule': 'G=min(requested_cap4,max(1,T//2)); contiguous balanced groups',
                 'full_gdn_protocol': full_gdn_state.PROTOCOL, 'full_gdn_rows': 30,
@@ -180,9 +189,15 @@ def run(a):
             finally:
                 q.dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})
                 if native: native.close(complete)
+            p.pinned(profile['binary'], profile['elf_sha256'], 'Runtime after arm')
+            p.pinned(profile['config'], profile['config_sha256'], 'Configuration after arm')
             summary['arms'][arm] = {'checks': checks, 'result_sha256': q.sha(armout / 'result.private.json'),
                                     'requests_sha256': q.sha(armout / 'requests.private.jsonl'),
                                     'native_log_sha256': q.sha(armout / 'native.private.log')}
+        p.pinned(a.plan, a.plan_sha256, 'Plan after gate')
+        p.pinned(a.tools_manifest, a.tools_manifest_sha256, 'Tools manifest after gate')
+        q.need(campaign_resources.validate_lease(base, a.lease_plan, a.lease_plan_sha256) == lease,
+               'Owner lease changed during gate')
         summary['status'] = 'PASS_MICRO_ODD_PREFIX_EOS_FULL_CANONICAL_STATE'
     except BaseException as e:
         summary.update(status='FAIL', error=str(e)); raise
@@ -199,7 +214,8 @@ def run(a):
 if __name__ == '__main__':
     a = argparse.ArgumentParser()
     for name in ('plan', 'plan-sha256', 'lease-plan', 'lease-plan-sha256',
-                 'historical-requests', 'historical-requests-sha256', 'out'):
+                 'historical-requests', 'historical-requests-sha256', 'tools-manifest',
+                 'tools-manifest-sha256', 'out'):
         a.add_argument('--' + name, required=True)
     a.add_argument('--widths', default='2,3,5,6,7,8')
     a.add_argument('--arm-timeout', type=int, default=420)
