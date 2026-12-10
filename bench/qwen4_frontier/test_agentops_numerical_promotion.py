@@ -56,7 +56,10 @@ class NumericalReleaseAdmission(unittest.TestCase):
     def test_running_or_foreign_campaign_cannot_promote(self):
         before={'source_commit':'a'*40,'binary':{'sha256':'b'*64},'config':{'sha256':'c'*64}}
         identity={'source_commit':before['source_commit'],'elf_sha256':'b'*64,'config_sha256':'c'*64}
-        closed={'campaign':'R13','lease_exit':0,'counts':{'unresolved':0,'timed_out':0},
+        closed={'status':'CLOSED_RECOVERED_SELECTED_PRODUCTION','campaign':'R13','lease_exit':0,
+                'worker':{'error':None,'stopping':False,'stop_reason':None,'pending_jobs':[],
+                          'unresolved_jobs':[],'jobs_completed':1},
+                'counts':{'unresolved':0,'timed_out':0,'submitted':1},
                 'production':{'identity':identity,'healthy_loaded_idle':True,'old_owner_processes_gone':True,
                     'selection_changed':False,'authenticated_smoke_and_unauthenticated_rejection':True},
                 'results':[{'cleanup_error':None,'timed_out':False}]}
