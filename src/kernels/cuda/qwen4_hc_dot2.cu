@@ -122,6 +122,82 @@ __global__ __launch_bounds__(Threads) void norm_down(Access rows) {
         }
     }
 }
+// Pack once per original row/head. The two float4 contributions per thread,
+// logical32 XOR reduction and eight-part sum are the retained norm_down order.
+template<class Access>
+__global__ __launch_bounds__(Threads) void norm_pack_once(Access rows,uint16_t* packed) {
+    __shared__ float part[8],scale;
+    const int tid=threadIdx.x,c=blockIdx.y,k=blockIdx.x;
+    const FusedGrArgs a=rows.row(k);
+    const float gw=a.apply?2.0f*sig(a.inj_prev[c]/float(HC)):0.0f;
+    float4 r[2],g[2];float ss=0;
+    #pragma unroll
+    for(int q=0;q<2;++q) {
+        const int i=c*N+tid*4+q*Threads*4;
+        r[q]=*reinterpret_cast<const float4*>(a.R+i);
+        if(a.apply) {
+            const float4 b=*reinterpret_cast<const float4*>(a.bo_prev+i%N);
+            r[q].x=fmaf(b.x,gw,r[q].x);r[q].y=fmaf(b.y,gw,r[q].y);
+            r[q].z=fmaf(b.z,gw,r[q].z);r[q].w=fmaf(b.w,gw,r[q].w);
+        }
+        g[q]=*reinterpret_cast<const float4*>(a.w_norm+i);
+        const float sq=r[q].x*r[q].x+r[q].y*r[q].y+r[q].z*r[q].z+r[q].w*r[q].w;
+        ss+=sq;
+    }
+    const float v=sum32(ss);if((tid&31)==0)part[tid>>5]=v;
+    __syncthreads();
+    if(tid==0){float s=0;for(int w=0;w<8;++w)s+=part[w];scale=rsqrtf(s/float(N)+a.eps);a.rs[c]=scale;}
+    __syncthreads();
+    #pragma unroll
+    for(int q=0;q<2;++q) {
+        const int i=c*N+tid*4+q*Threads*4;
+        const uint32_t x=uint32_t(half_bits((r[q].x*g[q].x)*scale))|
+                         (uint32_t(half_bits((r[q].y*g[q].y)*scale))<<16);
+        const uint32_t y=uint32_t(half_bits((r[q].z*g[q].z)*scale))|
+                         (uint32_t(half_bits((r[q].w*g[q].w)*scale))<<16);
+        *reinterpret_cast<uint2*>(packed+size_t(k)*D+i)=make_uint2(x,y);
+    }
+}
+
+// A row keeps the exact lane64 chunk order of the retained entry. Only the
+// operand producer/storage changes; no K-split or reassociated partial sum.
+template<class Access>
+__global__ __launch_bounds__(Threads) void down_packed_tiles(Access rows,const uint16_t* packed) {
+    constexpr int Tile=2048,Q=Tile/(64*8);
+    __shared__ __align__(16) uint16_t x[Rows][Tile];
+    const int tid=threadIdx.x,lane=tid&63,wave=tid>>6,base=blockIdx.y*Rows;
+    const int count=min(Rows,rows.n-base);
+    const bool injection=blockIdx.x==LR/4;
+    const int out=injection?wave:int(blockIdx.x)*4+wave;
+    const FusedGrArgs first=rows.row(base);
+    const uint16_t* w=(injection?first.w_inject:first.w_down)+size_t(out)*D;
+    float acc[Rows]={};
+    for(int kt=0;kt<D;kt+=Tile) {
+        uint4 wv[Q];
+        #pragma unroll
+        for(int q=0;q<Q;++q)wv[q]=__ldg(reinterpret_cast<const uint4*>(w+kt)+lane+q*64);
+        for(int i=tid;i<count*(Tile/8);i+=Threads) {
+            const int k=i/(Tile/8),chunk=i%(Tile/8);
+            const uint4 v=*reinterpret_cast<const uint4*>(packed+size_t(base+k)*D+kt+chunk*8);
+            *reinterpret_cast<uint4*>(x[k]+chunk*8)=v;
+        }
+        __syncthreads();
+        #pragma unroll
+        for(int q=0;q<Q;++q) {
+            #pragma unroll
+            for(int k=0;k<Rows;++k)if(k<count)acc[k]+=dot8(wv[q],x[k]+(lane+q*64)*8);
+        }
+        __syncthreads();
+    }
+    #pragma unroll
+    for(int k=0;k<Rows;++k)if(k<count) {
+        const float s=sum64(acc[k]);
+        if(lane==0){const FusedGrArgs a=rows.row(base+k);
+            if(injection)a.inject_out[out]=s;
+            else {const float v=s/float(HC);a.lo[out]=v/(1.0f+__expf(-v));}}
+    }
+}
+
 struct Q81 {half2 ds;int8_t qs[32];};
 static_assert(sizeof(Q81)==36,"native Q8_1 block");
 template<class Access>
@@ -174,6 +250,17 @@ template<class Access>void launch(const Access& a,void* stream) {
     norm_down<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
     up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
 }
+template<class Access>void probe_launch(const Access& a,uint16_t* scratch,int flow,int phase,void* stream) {
+    const auto cs=static_cast<cudaStream_t>(stream);
+    if(flow==0){
+        if(phase<0||phase==0)norm_down<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+        if(phase<0||phase==1)up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+    }else{
+        if(phase<0||phase==0)norm_pack_once<<<dim3(a.n,HC),Threads,0,cs>>>(a,scratch);
+        if(phase<0||phase==1)down_packed_tiles<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a,scratch);
+        if(phase<0||phase==2)up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+    }
+}
 #endif
 void validate(const FusedGrArgs& a) {
     if(!a.R||!a.R_out||!a.w_norm||!a.w_down||!a.w_up||!a.w_inject||!a.lo||!a.rs||
@@ -203,6 +290,36 @@ void qwen4_hc_dot2_read_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint16
     launch(Batch{first,n,bf,fp},stream);
 #else
     (void)first;(void)n;(void)bf;(void)fp;(void)stream;throw std::runtime_error("HC DOT2 requires the gfx906 HIP build");
+#endif
+}
+void qwen4_hc_dot2_probe_multi(const FusedGrArgs* a,int n,void* scratch,
+                             std::size_t bytes,int flow,int phase,void* stream) {
+#if defined(STRATA_HIP_GFX906)
+    if(!a||n<1||n>kFusedGrMaxT||flow<0||flow>1||phase< -1||phase>(flow?2:1)||
+       (flow&&(!scratch||(reinterpret_cast<uintptr_t>(scratch)&15u)||bytes<size_t(n)*D*2)))
+        throw std::invalid_argument("HC DOT2 probe: invalid scope/scratch/phase");
+    Window w{};w.n=n;
+    for(int k=0;k<n;++k){validate(a[k]);w.a[k]=a[k];
+        if(a[k].w_norm!=a[0].w_norm||a[k].w_down!=a[0].w_down||a[k].w_up!=a[0].w_up||
+           a[k].w_inject!=a[0].w_inject||bool(a[k].q8_mixed)!=bool(a[0].q8_mixed))
+            throw std::invalid_argument("HC DOT2 probe: row matrices/image mismatch");}
+    probe_launch(w,static_cast<uint16_t*>(scratch),flow,phase,stream);
+#else
+    (void)a;(void)n;(void)scratch;(void)bytes;(void)flow;(void)phase;(void)stream;
+    throw std::runtime_error("HC DOT2 probe requires gfx906 HIP");
+#endif
+}
+void qwen4_hc_dot2_probe_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint16_t* fp,
+                             void* scratch,std::size_t bytes,int flow,int phase,void* stream) {
+#if defined(STRATA_HIP_GFX906)
+    validate(first);
+    if(n<1||first.apply||first.q8_mixed||flow<0||flow>1||phase< -1||phase>(flow?2:1)||
+       (flow&&(!scratch||(reinterpret_cast<uintptr_t>(scratch)&15u)||bytes<size_t(n)*D*2)))
+        throw std::invalid_argument("HC DOT2 probe batch: invalid scope/scratch/phase");
+    probe_launch(Batch{first,n,bf,fp},static_cast<uint16_t*>(scratch),flow,phase,stream);
+#else
+    (void)first;(void)n;(void)bf;(void)fp;(void)scratch;(void)bytes;(void)flow;(void)phase;(void)stream;
+    throw std::runtime_error("HC DOT2 probe requires gfx906 HIP");
 #endif
 }
 } // namespace strata::kernels

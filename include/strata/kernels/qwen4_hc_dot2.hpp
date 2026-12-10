@@ -1,5 +1,6 @@
 #pragma once
 #include "strata/kernels/fused_gr.hpp"
+#include <cstddef>
 #include <cstdint>
 
 namespace strata::kernels {
@@ -14,4 +15,15 @@ bool qwen4_hc_dot2_read_multi(const FusedGrArgs* rows, int n, void* stream);
 // The optional output images use the ordinary RNE BF16 / FP16 conversions.
 void qwen4_hc_dot2_read_batch(const FusedGrArgs& first, int n,
                             uint16_t* mixed_bf16, uint16_t* mixed_f16, void* stream);
+
+// Component-only discriminator: flow0 is the retained repeated-RMS path;
+// flow1 packs normalized operands once, then consumes K2048 tiles. phase=-1
+// executes the full read. Separate phases are diagnostic, not model timing.
+// flow0 phases: {norm/down,up}; flow1: {norm/pack,down,up}. Borrowed scratch
+// owns at least n*8192*sizeof(uint16_t) aligned bytes until stream completion.
+void qwen4_hc_dot2_probe_multi(const FusedGrArgs* rows, int n, void* scratch,
+                             std::size_t scratch_bytes, int flow, int phase, void* stream);
+void qwen4_hc_dot2_probe_batch(const FusedGrArgs& first, int n, uint16_t* mixed_bf16,
+                             uint16_t* mixed_f16, void* scratch, std::size_t scratch_bytes,
+                             int flow, int phase, void* stream);
 } // namespace strata::kernels

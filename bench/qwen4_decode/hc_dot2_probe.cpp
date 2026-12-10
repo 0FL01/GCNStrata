@@ -53,10 +53,11 @@ struct Extra {
 };
 struct DotChain : Chain {
     int mode; // 0=window, 1=materialized contiguous prefill, 2=window fused Q8 image
+    int flow; // -1 retained entry; 0 same entry with phase API; 1 pack once
     std::vector<std::unique_ptr<HalfWeights>>& halves;
     std::vector<std::unique_ptr<Extra>> extra;
     DotChain(int width,int access,const Frames& frames,std::vector<std::unique_ptr<Weights>>& w,
-             std::vector<std::unique_ptr<HalfWeights>>& h):Chain(width,-1,frames,w),mode(access),halves(h) {
+             std::vector<std::unique_ptr<HalfWeights>>& h,int dataflow=-1):Chain(width,-1,frames,w),mode(access),flow(dataflow),halves(h) {
         for(const auto& f:frames){extra.push_back(std::make_unique<Extra>());extra.back()->upload(*f);}
     }
     ~DotChain(){if(stream)(void)cudaStreamSynchronize(stream);}
@@ -66,7 +67,7 @@ struct DotChain : Chain {
         for(size_t i=0;i<states.size();++i){auto& x=*extra[i];if(mode==1)ck(cudaMemcpyAsync(states[i]->r.data,x.after.data,x.after.bytes,cudaMemcpyDeviceToDevice,stream),"materialize prefill R outside timing");
             for(auto* b:{&x.bf,&x.fp,&x.q,&x.qref})ck(cudaMemsetAsync(b->data,Poison,b->bytes,stream),"poison HC images");}
     }
-    void launch() {
+    void launch(int phase=-1) {
         for(size_t i=0;i<states.size();++i){auto& s=*states[i];auto& h=*halves[i];auto& x=*extra[i];
             std::array<K::FusedGrArgs,TM> a{};
             for(int row=0;row<t;++row){auto& z=a[row];z.R=s.r.as<float>()+size_t(row)*D;z.R_out=s.r.as<float>()+size_t(row)*D;
@@ -76,7 +77,10 @@ struct DotChain : Chain {
                 z.inject_out=s.io.as<float>()+size_t(row)*H;z.mixed=s.mixed.as<float>()+size_t(row)*N;
                 if(mode==2)z.q8_mixed=x.q.data+size_t(row)*N/32*36;
             }
-            if(mode==1)K::qwen4_hc_dot2_read_batch(a[0],t,x.bf.as<uint16_t>(),x.fp.as<uint16_t>(),stream);
+            if(flow>=0){
+                if(mode==1)K::qwen4_hc_dot2_probe_batch(a[0],t,x.bf.as<uint16_t>(),x.fp.as<uint16_t>(),s.xn.data,s.xn.bytes,flow,phase,stream);
+                else K::qwen4_hc_dot2_probe_multi(a.data(),t,s.xn.data,s.xn.bytes,flow,phase,stream);
+            }else if(mode==1)K::qwen4_hc_dot2_read_batch(a[0],t,x.bf.as<uint16_t>(),x.fp.as<uint16_t>(),stream);
             else if(K::qwen4_hc_dot2_read_multi(a.data(),t,stream)!=(mode==2))fail("HC DOT2 image dispatch");
         }
         ck(cudaGetLastError(),"launch HC DOT2 chain");
@@ -148,6 +152,7 @@ void paired_inputs(const Frames& a,const Frames& b) {
 }
 } // namespace
 
+#ifndef HC_DOT2_SHARED_IMPLEMENTATION
 int main(int argc,char** argv) try {
     setvbuf(stdout,nullptr,_IONBF,0);
     if(argc!=6&&argc!=7)fail("usage: hc_dot2_probe PACK FIRST_LIST SECOND_LIST DEVICE REPEATS [WIDTHS_CSV]");
@@ -192,3 +197,4 @@ int main(int argc,char** argv) try {
     for(size_t i=0;i<weights.size();++i){weights[i]->check();half[i]->check();}
     std::printf("{\"status\":\"PASS_HC_DOT2_COMPONENT\",\"checked_words\":%zu,\"canonical_F32_R_and_RMS\":true,\"actual_original_capture_exact\":true,\"new_target_prefix_prefill_q8_images\":true,\"changed_graph_payloads\":true,\"model_quality_qualified\":false}\n",compared_words);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"hc_dot2_probe: %s\n",e.what());return 1;}
+#endif
