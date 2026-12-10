@@ -55,6 +55,27 @@ diagnostic OFF comparison is necessary: added dormant device branches and
 clock temporaries can change register pressure. OFF versus ON bounds observer
 perturbation. Neither diagnostic timing is a clean speed claim.
 
+The v2 qualifier deliberately pins the completed R7 041 same-geometry T1
+reference: original selected64 and e12 emitted identical128 IDs and matched
+the four-owner committed state; e12 additionally supplies all30 GDN hashes.
+Its checkpoint1/cache geometry includes PP3747 before PP3750. The historical
+cache0 comparison lacks PP3747 and differs after83 tokens even with selected64
+actualT1. The original040 failure remains a failed historical comparison;
+neither the historical oracle nor the measured diagnostic12f ELF is changed.
+Observed boundary differences do not isolate their causal effect.
+
+Each arm runs actual/cold followed by hot/repeat in the same process. There
+is no RESET command. The first request must match the pinned fresh T1 IDs,
+work, PP boundaries and canonical state. The second must report actual reuse
+and compare IDs, reuse/read counts, PP boundaries, A/O and all-owner/all30
+state with the original ELF's hot repeat. It is not labelled a cold request.
+Raw rows are persisted before assertions. The third executed T8 window is in
+the first request: cold ON/OFF therefore bounds that whole request's native
+TG with recording, under cold/graph mixed conditions. Hot OFF/original bounds
+dormant code-generation cost separately; hot ON/OFF covers marker overhead
+after focused recording has ended. These single matched trials do not bound
+the overhead of the isolated focused window.
+
 Start R7 with separate calibration/component evidence, then a short full
 fixedT8 request under the owned worker. Preserve every failed calibration or
 coverage result. The reader prints positive overlap only if conservative
