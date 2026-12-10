@@ -4566,7 +4566,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 // src_dev maps grouped entries back to it. Both
                                 // numerical profiles fit in the admitted arena.
                                 const bool prepared_ok = core::qwen4_affine_gu::w4a4()
-                                    ? core::qwen4_affine_gu::w4a4_prepare_entry()(m.mixed, (int)T, N,
+                                    ? core::qwen4_affine_gu::w4a4_prepare_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(m.mixed, (int)T, N,
                                         m.Xq, (int)m.T_max, m.cs)
                                     : strata::kernels::qwen4_affine_prepare_f32(m.mixed, (int)T,
                                         m.Xq, (int)m.T_max, core::qwen4_affine_gu::config().dot, m.cs);
@@ -5309,14 +5309,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // Bulk4 reuses four A4 rows without changing the
                             // per-row reduction. Keep short prompt slices and
                             // all decode/verifier execution on the narrow path.
-                            const auto w4a4_gu = core::qwen4_affine_gu::w4a4_gu_entry(T >= 16);
-                            const auto w4a4_down = core::qwen4_affine_gu::w4a4_down_entry(T >= 16);
+                            const auto w4a4_gu = core::qwen4_affine_gu::w4a4_gu_entry(T >= 16, core::qwen4_affine_gu::W4A4Consumer::Prefill);
+                            const auto w4a4_down = core::qwen4_affine_gu::w4a4_down_entry(T >= 16, core::qwen4_affine_gu::W4A4Consumer::Prefill);
                             pt.mark(kPfGemmGU, cs);
                             const bool gu_ok = core::qwen4_affine_gu::w4a4()
                                 ? w4a4_gu(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
                                     m.Xq, (int)m.T_max, gu, m.cs) &&
-                                  core::qwen4_affine_gu::w4a4_swiglu_entry()(gu, m.bounds_dev,
+                                  core::qwen4_affine_gu::w4a4_swiglu_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(gu, m.bounds_dev,
                                     device_plan->counts, (int)(T*K), m.Hq, m.cs)
                                 : strata::kernels::qwen4_affine_gu_grouped(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
