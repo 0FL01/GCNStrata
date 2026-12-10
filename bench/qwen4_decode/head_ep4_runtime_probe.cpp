@@ -47,7 +47,7 @@ int main(int argc,char** argv){
         r.cancel();pending.join();need(observed&&!cancelled_result,"must cancel an actually submitted all-rank graph");need(r.abort(e),e);need(state(r)==base,"cancel/abort changed accepted logical state");
         run(r,slice(ids,32,3),Mode::VerifierG16,-1);std::vector<float> recovered;need(r.copy_logits(2,recovered,e),e);need(std::memcmp(first.data(),recovered.data(),recovered.size()*4)==0,"new transport after cancel differs at same accepted frontier");need(r.commit(0,e),e);need(state(r)==base,"cancel recovery keep0 state");
         need(r.diagnostic_verdict_fault(2,35,e),e);C::Qwen4HeadEp4Result fault_result;
-        need(!r.run(slice(ids,32,3),Mode::VerifierG16,fault_result,e)&&e=="producer rejected before any canonical commit: rank=2 layer=35","late retained producer verdict must reject the whole transaction");
+        need(!r.run(slice(ids,32,3),Mode::VerifierG16,fault_result,e)&&e=="head EP4 runtime: producer rejected before any canonical commit: rank=2 layer=35","late retained producer verdict must reject the whole transaction");
         need(r.abort(e),e);need(state(r)==base,"late producer failure changed an accepted canonical prefix");
         need(r.diagnostic_verdict_fault(-1,-1,e),e);run(r,slice(ids,32,3),Mode::VerifierG16,-1);
         recovered.clear();need(r.copy_logits(2,recovered,e),e);need(std::memcmp(first.data(),recovered.data(),recovered.size()*4)==0,"producer fault recovery differs at the accepted frontier");need(r.commit(0,e),e);need(state(r)==base,"producer fault recovery keep0 state");
