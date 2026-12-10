@@ -45,3 +45,11 @@ and build checks establish no speed, complete-layer, quality, or runtime claim.
 Hardware execution must use the campaign worker and an independently reviewed
 immutable packet. Shared-output-once and transport correctness still need the
 complete-layer consumer gate.
+
+## R13 hardware qualification
+
+The isolated reduction component passed on physical GPU3 under the existing R13 campaign worker. All ten cases (T1, T2, T3, T8 and T512, each with mixed or empty ownership) matched every FP32 output word against both the CPU `std::fma` oracle and an independent serial GPU oracle. Thirty graph A/B/A executions also passed. Unowned NaNs, noncontiguous original slots, active masks including QSA2 mask6, zero owners, padding/canaries and invalid extent/alias cases were exercised.
+
+The [component receipt](../bench/qwen4_decode/receipts/ep4-reduce-r13-component.json) binds source `1e3079a51f0535078fe4281792970c815c3fd1eb`, ELF `285f6f317d63e3dc14c05a24ea927c164bad232a7869e5eaa937cdcf503557a4`, the four raw hardware files, CPU/build evidence and independent source/driver reviews. The worker exited0 with no cleanup error and no remaining GPU holders. A parser-only ISA expectation failure was retained; the corrected census recognized gfx906 FMAC, with unchanged source and ELF.
+
+This qualifies the local owned-slot accumulator and explicit four-rank arithmetic. It makes no transport, complete-layer latency, model-quality, capacity or production claim. Those require the independent complete-layer and runtime experiments.
