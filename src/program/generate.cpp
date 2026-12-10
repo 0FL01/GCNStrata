@@ -66,6 +66,7 @@
 #include "strata/core/qwen4_ep_placement.hpp"
 #include "strata/core/qwen4_dflash_tree.hpp"
 #include "strata/core/qwen4_tree_fixture.hpp"
+#include "strata/core/qwen4_tree_micro.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/program/mtp_prefill_schedule_device.hpp"
 #include "../core/dflash2_qwen.hpp"
@@ -5651,6 +5652,11 @@ int main(int argc, char** argv) {
     // STRATA_DFLASH2=<draft gguf> (opt-in, serve, no --mtp, --pipeline-windows 0): the native Qwen3.8 DFlash2 drafter
     // (src/core/dflash2_qwen.hpp) proposes up to 7 tokens a window.  It lives on STRATA_DFLASH2_DEV (default: the last
     // stage's GPU) and is allocated here, before the expert caches are sized, so they are sized around it.
+    const auto tree_execution = strata::core::qwen4_tree_execution();
+    const bool df2_tree_micro = tree_execution == strata::core::Qwen4TreeExecution::MicroPipeline;
+    if (tree_execution == strata::core::Qwen4TreeExecution::Invalid) {
+        std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE_MICRO must be 0 or 1\n");return 2;
+    }
     if (strata::core::qwen4_micro_pipeline_requested()) {
         const auto enabled=[](const char* name) { const char* v=std::getenv(name); return v && std::strcmp(v,"0"); };
         const int groups=strata::core::qwen4_micro_pipeline_setting();
@@ -5662,7 +5668,7 @@ int main(int argc, char** argv) {
             : o.spec<2 || o.spec>8 || o.spec_split?"requires capacity2..8 without the old CPU-expert split schedule"
             : !o.no_prefill_borrow || o.adapt_every || o.adapt_async || o.pcie_frac!=0?"requires immutable all-resident expert banks"
             : o.suffix_draft || o.lookup_chain?"excludes combined lookup proposals"
-            : enabled("STRATA_QWEN4_TREE") || enabled("STRATA_Q4_EP_WINDOW") || enabled("STRATA_Q4_EP_HELPER") ||
+            : (enabled("STRATA_QWEN4_TREE") && !df2_tree_micro) || enabled("STRATA_Q4_EP_WINDOW") || enabled("STRATA_Q4_EP_HELPER") ||
               enabled("STRATA_Q4_TP_SELECTIVE") || enabled("STRATA_Q4_DENSE_PEERS") || enabled("STRATA_Q4_MOE_TP") ||
               enabled("STRATA_Q4_MOE_WORLDGRAPH") || enabled("STRATA_Q4_RANK_OWNED") || enabled("STRATA_DF_BRANCH") ||
               enabled("STRATA_SIDE_MIXER") || enabled("STRATA_GFX906_HEAD_SPLIT")?"excludes other distributed, tree and side-branch experiments"
@@ -5683,6 +5689,19 @@ int main(int argc, char** argv) {
     const bool df2_tree_qsa_batch=tree_qsa_env&&std::strcmp(tree_qsa_env,"1")==0;
     if((tree_qsa_env&&std::strcmp(tree_qsa_env,"0")!=0&&!df2_tree_qsa_batch)||(df2_tree_qsa_batch&&!df2_tree)) {
         std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE_QSA_BATCH must be 0 or 1 and requires TREE=1 when enabled\n");return 2;
+    }
+    if (df2_tree_micro) {
+        const auto enabled=[](const char* name) { const char* v=std::getenv(name);return v&&std::strcmp(v,"0"); };
+        const int budget=strata::core::qwen4_tree_micro_fixed_budget();
+        const char* why=!df2_tree || strata::core::qwen4_micro_pipeline_setting()!=4 ? "requires TREE=1 and MICROPIPE=4"
+            : !df2_tree_qsa_batch || df2_tree_gdn_dfs ? "requires QSA_BATCH=1 and DFS=0"
+            : budget<2 || budget>o.spec ? "requires explicit fixed DFLASH2_T=2..capacity; adaptive T0 is not implemented"
+            : enabled("STRATA_DFLASH2_COST_BY_WIDTH") || enabled("STRATA_DFLASH2_WIDTH_EXPLORE") ? "excludes adaptive cost-policy experiments"
+            : enabled("STRATA_Q4_HC_DOT2") || enabled("STRATA_Q4_NATIVE_AFFINE") ||
+              enabled("STRATA_Q4_FULL_OWNED") || enabled("STRATA_Q4_FULL_COLLECTIVE_FUSED") ? "excludes separate numerical and rank-owned profiles"
+            : nullptr;
+        if(why) {std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE_MICRO: %s\n",why);return 2;}
+        std::fprintf(stderr,"strata tree micro: fixed node budget%d, MICRO4 min2 rows, per-layer parent slots4, original node IDs\n",budget);
     }
     const char* tree_record=std::getenv("STRATA_QWEN4_TREE_RECORD");
     const char* tree_replay=std::getenv("STRATA_QWEN4_TREE_REPLAY");
@@ -15900,6 +15919,7 @@ int main(int argc, char** argv) {
             int df2_k = 0;
             strata::core::Qwen4TokenTree df2_tree_plan;
             int64_t tree_rounds=0,tree_nodes=0,tree_kept=0,tree_fork_checkpoints=0;
+            int64_t tree_micro_checkpoints=0,tree_micro_prefix_updates=0;
             // STRATA_DFLASH2_T: the window width (1..8), or 0 (the default): ask a full block and verify the prefix the
             // policy prices best (strata/spec/dflash2_policy.hpp; one learned state for greedy and one for sampled requests)
             static const int df2_T = [] {
@@ -16916,6 +16936,11 @@ int main(int argc, char** argv) {
                 if(tree_round) {
                     ++tree_rounds;tree_nodes+=T;tree_kept+=kept_rows;
                     for(int i=0;i<T;++i)tree_fork_checkpoints+=(df2_tree_plan.gdn_checkpoint_mask>>i)&1u;
+                    if(df2_tree_micro) {
+                        const auto schedule=strata::core::qwen4_tree_micro_plan(df2_tree_plan,4);
+                        for(int i=0;i<T;++i)tree_micro_checkpoints+=(schedule.save_mask>>i)&1u;
+                        for(int g=0;g<schedule.groups;++g)tree_micro_prefix_updates+=schedule.begin[g+1];
+                    }
                 }
                 first_window = false;
                 bool eos = false;
@@ -17082,7 +17107,9 @@ int main(int argc, char** argv) {
                 (long long)tree_rounds,(long long)tree_nodes,(long long)tree_kept,tree_rounds?double(tree_kept)/tree_rounds:0.0);
             if(df2_tree)std::fprintf(stderr,"strata dflash2 tree gdn: dfs=%d fork_checkpoints=%lld all_node_checkpoints=%lld written_checkpoints_per_layer=%lld\n",
                 df2_tree_gdn_dfs?1:0,(long long)tree_fork_checkpoints,(long long)tree_nodes,
-                (long long)(df2_tree_gdn_dfs?tree_fork_checkpoints:tree_nodes));
+                (long long)(df2_tree_micro?tree_micro_checkpoints:df2_tree_gdn_dfs?tree_fork_checkpoints:tree_nodes));
+            if(df2_tree_micro)std::fprintf(stderr,"strata dflash2 tree micro: fixed_budget=%d planned_node_updates_per_layer=%lld planned_parent_writes_per_layer=%lld ordinary_micro_prefix_updates_per_layer=%lld\n",
+                strata::core::qwen4_tree_micro_fixed_budget(),(long long)tree_nodes,(long long)tree_micro_checkpoints,(long long)tree_micro_prefix_updates);
             if (q4_mtp_adapt_mode && dec_windows > 0) {
                 std::string widths, costs, conditional;
                 for (int t = 1; t <= 8; ++t) {

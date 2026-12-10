@@ -16,6 +16,9 @@ bool valid(const Qwen4QsaTreeView& t, uint32_t* error, void* stream) {
     return t.paths && t.steps && t.n>=1 && t.n<=8 && t.max_cells>0 &&
            t.max_cells<=INT_MAX-8 && error && stream;
 }
+bool valid_rows(const Qwen4QsaTreeView& t, int first, int count, uint32_t* error, void* stream) {
+    return valid(t,error,stream) && first>=0 && count>=1 && first<=t.n-count;
+}
 void check() {const auto e=cudaGetLastError();if(e!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(e));}
 __device__ float warp_sum(float x) {
 #pragma unroll
@@ -95,9 +98,9 @@ __global__ void tree_dead(Qwen4QsaTreeView t,const float* raw,const float* commi
 template<bool TAB>
 __global__ void tree_pooled(Qwen4QsaTreeView t,const float* raw,const float* tail,
                             const float* gamma,float eps,Qwen4QsaTreeIndexer out,int pos_base,
-                            float theta,RopeKernelArgs k,const int32_t* mtab,RopeTab rt,const uint32_t* error) {
+                            float theta,RopeKernelArgs k,const int32_t* mtab,RopeTab rt,const uint32_t* error,int first_row) {
     if(*error)return;
-    const int row=blockIdx.y,rel=blockIdx.x,d=threadIdx.x;
+    const int row=first_row+blockIdx.y,rel=blockIdx.x,d=threadIdx.x;
     const int base=t.steps[kStepPos],b=base/R+rel;
     const bool complete=b<t.steps[row*kStepCount+kStepNBid];
     __shared__ float values[D],partials[32];
@@ -122,9 +125,9 @@ __global__ void tree_pooled(Qwen4QsaTreeView t,const float* raw,const float* tai
         rotate_value<TAB>(values,d,pos_base+R*b,theta,k,mtab,rt):out.dead[d];
 }
 __global__ void tree_tail(Qwen4QsaTreeView t,const float* raw,const float* committed,
-                          const int32_t* old_block,Qwen4QsaTreeIndexer out,int pos_base,const uint32_t* error) {
+                          const int32_t* old_block,Qwen4QsaTreeIndexer out,int pos_base,const uint32_t* error,int first_row) {
     if(*error)return;
-    const int row=blockIdx.x,base=t.steps[kStepPos],pos=t.steps[row*kStepCount+kStepPos];
+    const int row=first_row+blockIdx.x,base=t.steps[kStepPos],pos=t.steps[row*kStepCount+kStepPos];
     for(int x=threadIdx.x;x<3*D;x+=blockDim.x) {
         const int slot=x/D,d=x%D;
         const int cell=pos-((pos-slot+R)%R);
@@ -137,9 +140,9 @@ __global__ void tree_tail(Qwen4QsaTreeView t,const float* raw,const float* commi
     }
 }
 __global__ void patch_scores(Qwen4QsaTreeView t,const float* pooled,const float* query,
-                             int max_blocks,float* out,const uint32_t* error) {
+                             int max_blocks,float* out,const uint32_t* error,int first_row) {
     if(*error)return;
-    const int row=blockIdx.x,rel=threadIdx.x/32,lane=threadIdx.x%32;
+    const int row=first_row+blockIdx.x,rel=threadIdx.x/32,lane=threadIdx.x%32;
     if(rel>=3)return;
     const int b=t.steps[kStepPos]/R+rel;
     if(b>=t.steps[row*kStepCount+kStepNBid]||b>=max_blocks)return;
@@ -156,9 +159,9 @@ __global__ void patch_scores(Qwen4QsaTreeView t,const float* pooled,const float*
     }
     if(lane==0)out[(size_t)row*max_blocks+b]=score;
 }
-__global__ void tree_tables(Qwen4QsaTreeView t,const int32_t* canonical,Qwen4QsaTreeKv out,uint32_t* error) {
+__global__ void tree_tables(Qwen4QsaTreeView t,const int32_t* canonical,Qwen4QsaTreeKv out,uint32_t* error,int first_row) {
     if(*error)return;
-    const int row=blockIdx.y,first=t.steps[kStepPos]/R,last=t.steps[row*kStepCount+kStepPos]/R;
+    const int row=first_row+blockIdx.y,first=t.steps[kStepPos]/R,last=t.steps[row*kStepCount+kStepPos]/R;
     for(int b=blockIdx.x*blockDim.x+threadIdx.x;b<out.logical_pages;b+=gridDim.x*blockDim.x) {
         const int p=canonical[b];
         if(p<0||p>=out.logical_pages) {atomicOr(error,2u);continue;}
@@ -166,9 +169,9 @@ __global__ void tree_tables(Qwen4QsaTreeView t,const int32_t* canonical,Qwen4Qsa
     }
 }
 __global__ void tree_pages(Qwen4QsaTreeView t,const int32_t* canonical,QsaAttnPools nodes,
-                           Qwen4QsaTreeKv out,uint32_t* error) {
+                           Qwen4QsaTreeKv out,uint32_t* error,int first_row) {
     if(*error)return;
-    const int row=blockIdx.y,rel=blockIdx.x,base=t.steps[kStepPos],last=t.steps[row*kStepCount+kStepPos];
+    const int row=first_row+blockIdx.y,rel=blockIdx.x,base=t.steps[kStepPos],last=t.steps[row*kStepCount+kStepPos];
     const int b=base/R+rel,page=out.logical_pages+row*3+rel;
     for(int x=threadIdx.x;x<H*R*HD;x+=blockDim.x) {
         const int h=x/(R*HD),cell=b*R+(x/HD)%R,d=x%HD;
@@ -230,10 +233,10 @@ __global__ void commit_pages(Qwen4QsaTreeView t,const int32_t* rows,const int32_
 }
 } // namespace
 
-bool qwen4_qsa_tree_indexer(const Qwen4QsaTreeView& t,const float* raw,const float* tail,const float* dead,
+bool qwen4_qsa_tree_indexer_rows(const Qwen4QsaTreeView& t,int first,int count,const float* raw,const float* tail,const float* dead,
                           const int32_t* block_pos,const float* gamma,float eps,const Qwen4QsaTreeIndexer& out,
                           const QsaShapes& s,int pos_base,const RopeScaling& scaling,uint32_t* error,void* stream) {
-    if(!valid(t,error,stream)||!raw||!tail||!dead||!block_pos||!gamma||!out.pooled||!out.tail||!out.dead||!out.block_pos||
+    if(!valid_rows(t,first,count,error,stream)||!raw||!tail||!dead||!block_pos||!gamma||!out.pooled||!out.tail||!out.dead||!out.block_pos||
        s.idx_dim!=D||s.idx_n_head!=4||s.idx_block!=R||s.n_rot!=ROT||s.idx_top_k!=2048||
        pos_base<0||pos_base%R||int64_t(pos_base)+t.max_cells>INT_MAX||!std::isfinite(eps)||eps<=0||rope_scaling_invalid(scaling))return false;
     auto cs=static_cast<cudaStream_t>(stream);
@@ -241,24 +244,37 @@ bool qwen4_qsa_tree_indexer(const Qwen4QsaTreeView& t,const float* raw,const flo
     const float theta=powf(float(scaling.freq_base),-2.0f/ROT);
     const RopeKernelArgs k=scaling.kernel_args(ROT);const RopeTab rt=rope_table_for(scaling);const int32_t* mtab=mrope_table();
 #define TREE_INDEXER(TAB) tree_dead<TAB><<<1,THREADS,0,cs>>>(t,raw,dead,gamma,eps,out.dead,theta,k,mtab,rt,error); \
-    tree_pooled<TAB><<<dim3(3,t.n),THREADS,0,cs>>>(t,raw,tail,gamma,eps,out,pos_base,theta,k,mtab,rt,error)
+    tree_pooled<TAB><<<dim3(3,count),THREADS,0,cs>>>(t,raw,tail,gamma,eps,out,pos_base,theta,k,mtab,rt,error,first)
     if(rt.cos) {TREE_INDEXER(true);} else {TREE_INDEXER(false);}
 #undef TREE_INDEXER
-    tree_tail<<<t.n,256,0,cs>>>(t,raw,tail,block_pos,out,pos_base,error);check();return true;
+    tree_tail<<<count,256,0,cs>>>(t,raw,tail,block_pos,out,pos_base,error,first);check();return true;
 }
-bool qwen4_qsa_tree_score_patch(const Qwen4QsaTreeView& t,const float* pooled,const float* q,int max_blocks,
+bool qwen4_qsa_tree_score_patch_rows(const Qwen4QsaTreeView& t,int first,int count,const float* pooled,const float* q,int max_blocks,
                               float* scores,uint32_t* error,void* stream) {
-    if(!valid(t,error,stream)||!pooled||!q||!scores||max_blocks<t.max_cells/R+1)return false;
-    patch_scores<<<t.n,128,0,static_cast<cudaStream_t>(stream)>>>(t,pooled,q,max_blocks,scores,error);check();return true;
+    if(!valid_rows(t,first,count,error,stream)||!pooled||!q||!scores||max_blocks<t.max_cells/R+1)return false;
+    patch_scores<<<count,128,0,static_cast<cudaStream_t>(stream)>>>(t,pooled,q,max_blocks,scores,error,first);check();return true;
 }
-bool qwen4_qsa_tree_kv(const Qwen4QsaTreeView& t,const int32_t* table,const QsaAttnPools& nodes,
+bool qwen4_qsa_tree_kv_rows(const Qwen4QsaTreeView& t,int first,int count,const int32_t* table,const QsaAttnPools& nodes,
                       const Qwen4QsaTreeKv& out,uint32_t* error,void* stream) {
-    if(!valid(t,error,stream)||!table||!nodes.k_q||!nodes.v_q||!nodes.k_scale||!nodes.v_scale||!nodes.page_table||
+    if(!valid_rows(t,first,count,error,stream)||!table||!nodes.k_q||!nodes.v_q||!nodes.k_scale||!nodes.v_scale||!nodes.page_table||
        !out.k_q||!out.v_q||!out.k_scale||!out.v_scale||!out.tables||out.logical_pages!=(t.max_cells+3)/4)return false;
     const auto cs=static_cast<cudaStream_t>(stream);
     validate_tree<<<1,64,0,cs>>>(t,error);
-    tree_tables<<<dim3(64,t.n),256,0,cs>>>(t,table,out,error);
-    tree_pages<<<dim3(3,t.n),256,0,cs>>>(t,table,nodes,out,error);check();return true;
+    tree_tables<<<dim3(64,count),256,0,cs>>>(t,table,out,error,first);
+    tree_pages<<<dim3(3,count),256,0,cs>>>(t,table,nodes,out,error,first);check();return true;
+}
+bool qwen4_qsa_tree_indexer(const Qwen4QsaTreeView& t,const float* raw,const float* tail,const float* dead,
+                          const int32_t* block_pos,const float* gamma,float eps,const Qwen4QsaTreeIndexer& out,
+                          const QsaShapes& s,int pos_base,const RopeScaling& scaling,uint32_t* error,void* stream) {
+    return qwen4_qsa_tree_indexer_rows(t,0,t.n,raw,tail,dead,block_pos,gamma,eps,out,s,pos_base,scaling,error,stream);
+}
+bool qwen4_qsa_tree_score_patch(const Qwen4QsaTreeView& t,const float* pooled,const float* q,int max_blocks,
+                              float* scores,uint32_t* error,void* stream) {
+    return qwen4_qsa_tree_score_patch_rows(t,0,t.n,pooled,q,max_blocks,scores,error,stream);
+}
+bool qwen4_qsa_tree_kv(const Qwen4QsaTreeView& t,const int32_t* table,const QsaAttnPools& nodes,
+                      const Qwen4QsaTreeKv& out,uint32_t* error,void* stream) {
+    return qwen4_qsa_tree_kv_rows(t,0,t.n,table,nodes,out,error,stream);
 }
 bool qwen4_qsa_tree_commit(const Qwen4QsaTreeView& t,const int32_t* rows,const int32_t* keep,
                           const QsaAttnPools& nodes,const Qwen4QsaTreeKv& out,

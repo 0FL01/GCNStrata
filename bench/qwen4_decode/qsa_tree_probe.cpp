@@ -5,6 +5,7 @@
 #include "strata/kernels/native_qsa_indexer.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/qsa_select.hpp"
+#include "strata/core/qwen4_micro_pipeline.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
@@ -27,9 +28,9 @@ struct Buffer {
     uint8_t* allocation=nullptr;uint8_t* p=nullptr;size_t bytes=0;
     Buffer()=default;Buffer(const Buffer&)=delete;Buffer& operator=(const Buffer&)=delete;
     ~Buffer(){if(allocation)cudaFree(allocation);}
-    void init(size_t n) {need(!allocation&&n,"buffer extent");bytes=n;ck(cudaMalloc((void**)&allocation,n+512),"allocate");p=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"guard clear");}
+    void init(size_t n) {need(!allocation&&n,"buffer extent");bytes=n;ck(cudaMalloc((void**)&allocation,n+512),"allocate");p=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"guard clear");ck(cudaStreamSynchronize(nullptr),"publish guards to nonblocking probe stream");}
     template<class T>T* as()const{return reinterpret_cast<T*>(p);}
-    void put(const void* src,size_t n){need(n==bytes,"upload extent");ck(cudaMemcpy(p,src,n,cudaMemcpyHostToDevice),"upload");}
+    void put(const void* src,size_t n){need(n==bytes,"upload extent");ck(cudaMemcpy(p,src,n,cudaMemcpyHostToDevice),"upload");ck(cudaStreamSynchronize(nullptr),"publish upload to nonblocking probe stream");}
     template<class T>void put(const std::vector<T>& v){put(v.data(),v.size()*sizeof(T));}
     std::vector<uint8_t> get(size_t off=0,size_t n=0)const {
         if(!n)n=bytes-off;need(off+n<=bytes,"read extent");std::vector<uint8_t>b(n);ck(cudaMemcpy(b.data(),p+off,n,cudaMemcpyDeviceToHost),"readback");return b;
@@ -80,11 +81,13 @@ struct Frame {
 };
 struct Probe {
     bool batched_attention=false;
+    bool micro=false;
     const int max_cells,pages,max_blocks,cap=2051;const K::QsaShapes shape=K::qsa_real_shapes();K::RopeScaling scaling;
     cudaStream_t stream=nullptr;
     Buffer paths,steps,raw,kcur,vcur,qidx,q,tail,dead,block,gamma,prefix,table,node_steps,node_table,accepted,keep,active;
     Buffer out_pooled,out_tail,out_dead,out_block,out_tables,scores,ids,attention,scratch,error;
     Buffer ref_tail,ref_dead,ref_pooled,ref_block,ref_scores,ref_ids,ref_attention,ref_scratch;
+    Buffer full_raw,full_k,full_v,full_qidx,full_q;
     Pools shared,nodes,reference;
     std::vector<uint8_t> original_k,original_v,original_ks,original_vs;
     std::vector<float> original_prefix;
@@ -95,6 +98,7 @@ struct Probe {
         const auto alloc=[&](Buffer& b,size_t bytes){b.init(bytes);buffers.push_back(&b);};
         for(auto* b:{&paths})alloc(*b,64*4);for(auto* b:{&steps,&node_steps})alloc(*b,8*K::kStepCount*4);
         alloc(raw,8*128*4);for(auto* b:{&kcur,&vcur,&qidx})alloc(*b,8*512*4);alloc(q,8*4096*4);
+        alloc(full_raw,raw.bytes);alloc(full_k,kcur.bytes);alloc(full_v,vcur.bytes);alloc(full_qidx,qidx.bytes);alloc(full_q,q.bytes);
         for(auto* b:{&tail,&ref_tail})alloc(*b,3*128*4);for(auto* b:{&dead,&gamma,&out_dead,&ref_dead})alloc(*b,128*4);
         for(auto* b:{&block,&ref_block,&error})alloc(*b,4);for(auto* b:{&prefix,&ref_pooled})alloc(*b,size_t(max_blocks)*128*4);
         alloc(table,size_t(pages)*4);alloc(node_table,2*4);for(auto* b:{&out_pooled,&out_tail})alloc(*b,8*3*128*4);
@@ -117,9 +121,42 @@ struct Probe {
     K::Qwen4QsaTreeView view(int n)const{return {paths.as<int32_t>(),steps.as<int32_t>(),n,max_cells};}
     void upload(const Frame& f) {
         paths.put(f.paths);steps.put(f.steps);raw.put(f.raw);kcur.put(f.k);vcur.put(f.v);qidx.put(f.qidx);q.put(f.q);tail.put(f.tail);dead.put(f.dead);
+        if(micro){full_raw.put(f.raw);full_k.put(f.k);full_v.put(f.v);full_qidx.put(f.qidx);full_q.put(f.q);}
         const int32_t bp=f.np>=4?(f.np/4-1)*4:0;block.put(&bp,4);
     }
-    void run(int n) {
+    void run_micro(int n,bool inspect) {
+        ck(cudaMemsetAsync(error.p,0,4,stream),"clear micro error");
+        for(auto* b:{&raw,&kcur,&vcur,&qidx,&q,&out_pooled,&out_tail,&out_block,&out_tables,&scores,&ids,&attention})
+            ck(cudaMemsetAsync(b->p,0xcd,b->bytes,stream),"poison future micro rows");
+        const int groups=strata::core::qwen4_micro_pipeline_groups(n,4);
+        for(int g=0;g<groups;++g){
+            const int first=strata::core::qwen4_micro_pipeline_begin(n,groups,g),end=strata::core::qwen4_micro_pipeline_begin(n,groups,g+1),count=end-first;
+            for(const auto item:{std::pair<Buffer*,Buffer*>(&raw,&full_raw),{&kcur,&full_k},{&vcur,&full_v},{&qidx,&full_qidx},{&q,&full_q}}){
+                const size_t stride=item.first->bytes/8;
+                ck(cudaMemcpyAsync(item.first->p+first*stride,item.second->p+first*stride,count*stride,cudaMemcpyDeviceToDevice,stream),"publish micro inputs");
+            }
+            K::Qwen4QsaTreeIndexer idx{out_pooled.as<float>(),out_tail.as<float>(),out_dead.as<float>(),out_block.as<int32_t>()};
+            need(K::qwen4_qsa_tree_indexer_rows(view(n),first,count,raw.as<float>(),tail.as<float>(),dead.as<float>(),block.as<int32_t>(),gamma.as<float>(),1e-6f,idx,shape,0,scaling,error.as<uint32_t>(),stream),"micro indexer admission");
+            K::qsa_block_scores(prefix.as<float>(),out_dead.as<float>(),qidx.as<float>()+first*512,steps.as<int32_t>()+first*K::kStepCount,count,max_blocks,shape,scores.as<float>()+size_t(first)*max_blocks,stream);
+            need(K::qwen4_qsa_tree_score_patch_rows(view(n),first,count,out_pooled.as<float>(),qidx.as<float>(),max_blocks,scores.as<float>(),error.as<uint32_t>(),stream),"micro score admission");
+            K::qsa_block_topk(scores.as<float>()+size_t(first)*max_blocks,steps.as<int32_t>()+first*K::kStepCount,count,max_blocks,cap,shape,ids.as<int32_t>()+first*cap,stream);
+            K::kv_append_q8_steps(nodes.k.as<int8_t>(),nodes.v.as<int8_t>(),nodes.ks.as<uint16_t>(),nodes.vs.as<uint16_t>(),node_table.as<int32_t>(),node_steps.as<int32_t>()+first*K::kStepCount,K::kStepCount,kcur.as<float>()+first*512,vcur.as<float>()+first*512,512,count,shape,stream,nullptr);
+            K::Qwen4QsaTreeKv dst{shared.k.as<int8_t>(),shared.v.as<int8_t>(),shared.ks.as<uint16_t>(),shared.vs.as<uint16_t>(),out_tables.as<int32_t>(),pages};
+            need(K::qwen4_qsa_tree_kv_rows(view(n),first,count,table.as<int32_t>(),nodes.view(node_table.as<int32_t>()),dst,error.as<uint32_t>(),stream),"micro KV admission");
+            K::QsaAttnPoolsRows rows;rows.n=count;for(int r=0;r<count;++r)rows.p[r]=shared.view(out_tables.as<int32_t>()+size_t(first+r)*pages);
+            need(K::qwen4_tree_qsa_attn_batch(q.as<float>()+size_t(first)*4096,rows,ids.as<int32_t>()+first*cap,steps.as<int32_t>()+first*K::kStepCount,cap,shape,scratch.as<float>(),attention.as<float>()+size_t(first)*4096,count,stream),"micro attention admission");
+            if(inspect){
+                ck(cudaStreamSynchronize(stream),"micro group inspection");const uint32_t zero=0;error.exact(&zero,4,0,"micro ordered device status");
+                for(auto* b:{&out_pooled,&out_tail,&out_block,&out_tables,&scores,&ids,&attention})if(end<8){
+                    const auto future=b->get(size_t(end)*b->bytes/8,size_t(8-end)*b->bytes/8);
+                    for(auto x:future)need(x==0xcd,"future micro output row written");checked+=future.size();
+                }
+                for(auto* b:buffers)b->guard();
+            }
+        }
+    }
+    void run(int n,bool inspect=false) {
+        if(micro){run_micro(n,inspect);return;}
         ck(cudaMemsetAsync(error.p,0,4,stream),"clear error");
         K::Qwen4QsaTreeIndexer idx{out_pooled.as<float>(),out_tail.as<float>(),out_dead.as<float>(),out_block.as<int32_t>()};
         need(K::qwen4_qsa_tree_indexer(view(n),raw.as<float>(),tail.as<float>(),dead.as<float>(),block.as<int32_t>(),gamma.as<float>(),1e-6f,idx,shape,0,scaling,error.as<uint32_t>(),stream),"tree indexer admission");
@@ -221,14 +258,14 @@ struct Probe {
 int main(int argc,char** argv) try {
     const int device=argc>1?std::stoi(argv[1]):0,max_cells=argc>2?std::stoi(argv[2]):4096;
     const int first=argc>3?std::stoi(argv[3]):1,last=argc>4?std::stoi(argv[4]):8;
-    const int batched=argc>5?std::stoi(argv[5]):0;
-    need(argc<=6&&device>=0&&device<4&&max_cells>=2064&&max_cells<=350000&&first>=1&&last>=first&&last<=8&&(batched==0||batched==1),
-        "usage: probe [DEVICE0..3] [MAX_CELLS2064..350000] [FIRST_WIDTH1..8] [LAST_WIDTH1..8] [BATCHED_ATTN0..1]");
+    const int batched=argc>5?std::stoi(argv[5]):0,micro=argc>6?std::stoi(argv[6]):0;
+    need(argc<=7&&device>=0&&device<4&&max_cells>=2064&&max_cells<=350000&&first>=1&&last>=first&&last<=8&&(batched==0||batched==1)&&(micro==0||micro==1)&&(!micro||batched),
+        "usage: probe [DEVICE0..3] [MAX_CELLS2064..350000] [FIRST_WIDTH1..8] [LAST_WIDTH1..8] [BATCHED_ATTN0..1] [MICRO0..1]");
     ck(cudaSetDevice(device),"device");cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,device),"device properties");need(std::string(prop.gcnArchName).rfind("gfx906",0)==0&&prop.warpSize==64,"requires gfx906 wave64");
-    Probe p(max_cells);p.batched_attention=batched;size_t cases=0,nodes=0;
+    Probe p(max_cells);p.batched_attention=batched;p.micro=micro;size_t cases=0,nodes=0;
     for(int n=first;n<=last;++n)for(int base:{0,1,2,3,2045,2048,max_cells-8}) {
         Frame a(n,base,false,p.shape),b(n,base+8<max_cells?base+1:base-1,true,p.shape);
-        p.upload(a);p.run(n);p.verify(a);
+        p.upload(a);p.run(n,true);p.verify(a);
         Graph graph;graph.capture(p.stream,[&]{p.run(n);});
         for(const Frame* frame:{&a,&b,&a}) {
             p.upload(*frame);ck(cudaMemsetAsync(p.attention.p,0xcd,p.attention.bytes,p.stream),"poison graph output");
@@ -236,6 +273,6 @@ int main(int argc,char** argv) try {
         }
         std::printf("{\"status\":\"CASE_PASS\",\"n\":%d,\"base\":%d,\"max_cells\":%d,\"checked_bytes\":%zu}\n",n,base,max_cells,checked);std::fflush(stdout);
     }
-    std::printf("{\"status\":\"PASS_QSA_TREE_COMPONENT\",\"frames\":%zu,\"nodes\":%zu,\"checked_bytes\":%zu,\"first_width\":%d,\"last_width\":%d,\"max_cells\":%d,\"batched_attention\":%d,\"scope\":\"synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim\"}\n",cases,nodes,checked,first,last,max_cells,batched);
+    std::printf("{\"status\":\"PASS_QSA_TREE_COMPONENT\",\"frames\":%zu,\"nodes\":%zu,\"checked_bytes\":%zu,\"first_width\":%d,\"last_width\":%d,\"max_cells\":%d,\"batched_attention\":%d,\"micro\":%d,\"scope\":\"synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; micro mode poisons future inputs and inspects range writes; no engine/TG claim\"}\n",cases,nodes,checked,first,last,max_cells,batched,micro);
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}

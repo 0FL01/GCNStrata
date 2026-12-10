@@ -30,7 +30,7 @@ template<class T> struct Device {
     explicit Device(size_t count): n(count) { ck(cudaMalloc((void**) &p, n * sizeof(T)), "malloc"); }
     ~Device() { if (p) cudaFree(p); }
     Device(const Device&) = delete;
-    void put(const T* v, size_t count) { if (count > n) throw std::runtime_error("put extent"); ck(cudaMemcpy(p, v, count * sizeof(T), cudaMemcpyHostToDevice), "put"); }
+    void put(const T* v, size_t count) { if (count > n) throw std::runtime_error("put extent"); ck(cudaMemcpy(p, v, count * sizeof(T), cudaMemcpyHostToDevice), "put"); ck(cudaStreamSynchronize(nullptr), "publish upload to nonblocking probe stream"); }
     void put(const std::vector<T>& v) { put(v.data(), v.size()); }
     std::vector<T> get(size_t count = 0) const { if (!count) count = n; if (count > n) throw std::runtime_error("get extent"); std::vector<T> v(count); ck(cudaMemcpy(v.data(), p, count * sizeof(T), cudaMemcpyDeviceToHost), "get"); return v; }
 };

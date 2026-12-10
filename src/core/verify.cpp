@@ -1054,6 +1054,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: phase observer requires selected adaptive DFlash2, MICRO4 and capacity8";
         return false;
     }
+    const auto tree_execution = qwen4_tree_execution();
+    const bool tree_micro = tree_execution == Qwen4TreeExecution::MicroPipeline;
+    if (tree_execution == Qwen4TreeExecution::Invalid ||
+        (tree_micro && (!gfx906_opt_in("STRATA_QWEN4_TREE") || qwen4_micro_pipeline_setting() != 4 ||
+          !gfx906_opt_in("STRATA_QWEN4_TREE_QSA_BATCH") || gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS") ||
+          qwen4_tree_micro_fixed_budget() < 2 || qwen4_tree_micro_fixed_budget() > max_t_))) {
+        err = "verify: TREE_MICRO=1 requires TREE=1, MICROPIPE=4, QSA_BATCH=1, DFS=0 and explicit fixed node budget2..capacity";
+        return false;
+    }
     if (qwen4_micro_pipeline_requested()) {
         const int groups = qwen4_micro_pipeline_setting();
         if ((groups != 2 && groups != 4) || !kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 ||
@@ -1061,10 +1070,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             le_ != lb_ + 10 || !all_resident_ || batch_rec_ || loop_steps_ || always_publish_ ||
             ext_stream_ || remote_opt_ || adapt_gate_ || df_branch_ || g_side_mixer() ||
             prof_on_ || trace_m_ || h_bal_ || g_test_stall || Qwen4EpWindow::requested() ||
-            Qwen4EpHelper::requested() || Qwen4DensePeers::requested() || gfx906_opt_in("STRATA_QWEN4_TREE") ||
+            Qwen4EpHelper::requested() || Qwen4DensePeers::requested() ||
+            (gfx906_opt_in("STRATA_QWEN4_TREE") && !tree_micro) ||
             (lb_ > 0 && (!hflag_in_h_ || !hflag_in_d_)) ||
             (le_ < g.n_layers && (!hflag_out_h_ || !hflag_out_d_ || !hcount_d_))) {
-            err = "verify: micro-pipeline requires resident flagged PP4 owners and capacity2..8; excludes other peer, tree, profiler and CPU paths";
+            err = "verify: micro-pipeline requires resident flagged PP4 owners and capacity2..8; tree needs explicit TREE_MICRO; excludes other peer, profiler and CPU paths";
             return false;
         }
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
@@ -1075,10 +1085,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
-            loop_steps_ || always_publish_ || ext_stream_ || hflag_in_d_ || hflag_out_d_ ||
+            loop_steps_ || always_publish_ || ext_stream_ || ((!tree_micro) && (hflag_in_d_ || hflag_out_d_)) ||
             df_branch_ || g_side_mixer() || Qwen4EpWindow::requested() || Qwen4EpHelper::requested() ||
             Qwen4DensePeers::requested()) {
-            err="verify: Qwen4 tree requires one resident serial PP4 sequence without stage/mixer branches or dense peers";return false;
+            err="verify: Qwen4 tree requires resident serial PP4 or explicitly admitted TREE_MICRO without mixer branches or dense peers";return false;
         }
         for(int64_t qi=ss.qsa_ord0;qi<ss.qsa_ord0+ss.qsa_alloc;++qi) {
             const auto& q=ss.qsa_states[qi];
@@ -1089,12 +1099,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         try {
             std::vector<Qwen4TreeWindow::Plane> planes;
             int64_t gi=0,qi=0;
+            int tree_gdn_first=-1, tree_gdn_layers=0;
             for(int64_t l=0;l<le_;++l) {
                 if(is_qsa_layer(g,l)) {
                     if(l>=lb_)planes.push_back({idx_raw_L_+qi*T*ID,size_t(ID)});
                     ++qi;
                 } else {
                     if(l>=lb_) {
+                        if(tree_gdn_first<0)tree_gdn_first=int(gi);
+                        ++tree_gdn_layers;
                         const auto j=gi-gdn_history_ord0_;
                         planes.push_back({qkv_L_+j*T*C,size_t(C)});planes.push_back({h_L_+j*T*C,size_t(C)});
                         planes.push_back({gate_L_+j*T*HV,size_t(HV)});planes.push_back({beta_L_+j*T*HV,size_t(HV)});
@@ -1106,8 +1119,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             if(taps_)planes.push_back({taps_,size_t(strata::kernels::dflash_qwen::kTaps*N)});
             if(ss.ple.ready()&&ple_stage())planes.push_back({hist_snap_,size_t(HS)});
             tree_=std::make_unique<Qwen4TreeWindow>(device_,max_t_,planes,
-                ss.ple.ready()&&ple_stage()?size_t(HS):0,int(nQ),int(ss.max_cells),cs_);
-            std::fprintf(stderr,"strata verify: Qwen4 parent-state tree GPU%d scratch %.2f MiB gdn_dfs=%d\n",device_,double(tree_->scratch_bytes())/1048576.0,gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS")?1:0);
+                ss.ple.ready()&&ple_stage()?size_t(HS):0,int(nQ),int(ss.max_cells),cs_,
+                tree_gdn_first,tree_gdn_layers,tree_micro?4:0);
+            std::fprintf(stderr,"strata verify: Qwen4 parent-state tree GPU%d scratch %.2f MiB gdn_dfs=%d micro=%d gdn_layers=%d checkpoint_slots=%d\n",
+                device_,double(tree_->scratch_bytes())/1048576.0,gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS")?1:0,
+                tree_micro?1:0,tree_gdn_layers,tree_micro?Qwen4TreeMicroPlan::kSlots:max_t_);
         } catch(const std::exception& e) {err=std::string("verify tree init: ")+e.what();return false;}
     }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
@@ -1166,9 +1182,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (micro_requested)
         std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d min2rows=1\n", device_, T, G);
     const bool tree_mode = tree_ && T>1;
+    const bool tree_micro = tree_mode && tree_->micro_enabled();
     const bool tree_gdn_dfs = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS");
     const bool tree_qsa_batch = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_QSA_BATCH");
-    if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
+    if(tree_mode && (batch_rec_ || (G!=1&&!tree_micro) ||
+        (tree_micro && (!micro_requested || qwen4_micro_pipeline_setting()!=4 || tree_gdn_dfs || !tree_qsa_batch)))) {
+        err="verify tree: grouped window requires the explicit per-layer TREE_MICRO policy";return false;
+    }
     const bool ep4 = ep_window_ && ep_window_->active(T);
     if (qwen4_affine_gu::requested() && (!ar_on() || !affine_xq_ || G < 1 || G > 4 ||
         (!micro && G > 2) || tree_mode || ep4 || ep_helper_.enabled() || dense_peers_.enabled())) {
@@ -1647,7 +1667,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                 } else
                 // a one-token window keeps its token: it advances the conv history and the state itself (commit)
-                if(tree_mode)qwen4_tree_gdn_conv(conv,qkv,(const float*)wc->data,hb,(int)C,(int)(2*HK),EPS,tree_->device_plan(),n,cs);
+                if(tree_micro)qwen4_tree_gdn_conv_rows(conv,qkv,(const float*)wc->data,hb,(int)C,(int)(2*HK),EPS,tree_->device_plan(),T,tb,n,cs);
+                else if(tree_mode)qwen4_tree_gdn_conv(conv,qkv,(const float*)wc->data,hb,(int)C,(int)(2*HK),EPS,tree_->device_plan(),n,cs);
                 else if (fuse_ab)   // 143-amdk: the conv and the a/b projections in one launch
                     gdn_conv_ab_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, n, tb, self_commit,
                                       xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
@@ -1722,14 +1743,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                             (int) HK, (int) HV, t - first, keep_rows ? one_ : nullptr, cs, 0);
                     }
                 } else
-                if(tree_mode)qwen4_tree_gdn_step(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,tree_->device_plan(),n,tree_->gdn_checkpoint(),cs,tree_gdn_dfs);
+                if(tree_micro)qwen4_tree_gdn_step_rows(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,
+                    tree_->device_plan(),tree_->micro_plan(),T,tb,n,tree_->gdn_micro_checkpoint(int(gi)),tree_->error_device(),cs,g_qfuse()?(void*)xq_:nullptr);
+                else if(tree_mode)qwen4_tree_gdn_step(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,tree_->device_plan(),n,tree_->gdn_checkpoint(),cs,tree_gdn_dfs);
                 else gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
                 stamp(l, 6, grp);
                 phase_stamp(Q4Phase::GdnRecDone, int(l));
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
-                if (!g_qfuse() || batch_rec_ || tree_mode) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
+                if (!g_qfuse() || batch_rec_ || (tree_mode&&!tree_micro)) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
@@ -1830,7 +1853,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 };
                 auto idx_append = [&](cudaStream_t ns) {
                     if(tree_mode) {
-                        if(!qwen4_qsa_tree_indexer(tree_->qsa_view(step_,n),idx_raw,st.idx_tail,st.idx_dead,st.idx_block_pos,(const float*)wikn->data,EPS,tree_->qsa_indexer(),s,0,rope_scaling(),tree_->error_device(),ns))
+                        if(!qwen4_qsa_tree_indexer_rows(tree_->qsa_view(step_,T),tb,n,idx_raw,st.idx_tail,st.idx_dead,st.idx_block_pos,(const float*)wikn->data,EPS,tree_->qsa_indexer(),s,0,rope_scaling(),tree_->error_device(),ns))
                             throw std::runtime_error("Qwen4 tree indexer admission");
                     } else if (dec_batch && !g_no_batch_kv && !batch_rec_) {
                         const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
@@ -1862,7 +1885,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 auto idx_select = [&](cudaStream_t ns) {
                     qsa_block_scores(st.idx_pooled, tree_mode?tree_->qsa_indexer().dead:st.idx_dead, qidx_ + tb * IQ * ID, step_ + tb * kStepCount, n, max_blocks_,
                                      s, scores_ + (size_t) tb * max_blocks_, ns);
-                    if(tree_mode&&!qwen4_qsa_tree_score_patch(tree_->qsa_view(step_,n),tree_->qsa_indexer().pooled,qidx_,max_blocks_,scores_,tree_->error_device(),ns))
+                    if(tree_mode&&!qwen4_qsa_tree_score_patch_rows(tree_->qsa_view(step_,T),tb,n,tree_->qsa_indexer().pooled,qidx_,max_blocks_,scores_,tree_->error_device(),ns))
                         throw std::runtime_error("Qwen4 tree score admission");
                     qsa_block_topk(scores_ + (size_t) tb * max_blocks_, step_ + tb * kStepCount, n, max_blocks_, cap_, s,
                                    sel_ + (size_t) tb * cap_, ns);
@@ -1948,9 +1971,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // batch's rows each have their own K/V, so that case keeps the loop)
                 if(tree_mode) {
                     const auto nodes=tree_->qsa_nodes(qi);
-                    kv_append_q8_steps(const_cast<int8_t*>(nodes.k_q),const_cast<int8_t*>(nodes.v_q),const_cast<uint16_t*>(nodes.k_scale),const_cast<uint16_t*>(nodes.v_scale),nodes.page_table,tree_->node_steps(),kStepCount,kcur_,vcur_,NKV*HD,n,s,cs,nullptr);
+                    kv_append_q8_steps(const_cast<int8_t*>(nodes.k_q),const_cast<int8_t*>(nodes.v_q),const_cast<uint16_t*>(nodes.k_scale),const_cast<uint16_t*>(nodes.v_scale),nodes.page_table,tree_->node_steps()+tb*kStepCount,kStepCount,kcur_+tb*NKV*HD,vcur_+tb*NKV*HD,NKV*HD,n,s,cs,nullptr);
                     const Qwen4QsaTreeKv dst{st.k_q,st.v_q,st.k_scale,st.v_scale,tree_->qsa_tables(),int(st.n_pages)};
-                    if(!qwen4_qsa_tree_kv(tree_->qsa_view(step_,n),st.page_table,nodes,dst,tree_->error_device(),cs))throw std::runtime_error("Qwen4 tree KV admission");
+                    if(!qwen4_qsa_tree_kv_rows(tree_->qsa_view(step_,T),tb,n,st.page_table,nodes,dst,tree_->error_device(),cs))throw std::runtime_error("Qwen4 tree KV admission");
                 } else if (dec_batch && !g_no_batch_kv && !batch_rec_) {
                     const int32_t* step_b = step_ + tb * kStepCount;
                     const float* kc_b = kcur_ + tb * NKV * HD;
@@ -2102,13 +2125,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const QsaAttnPools pools = qsa_attn_pools(st);
                 if(tree_mode) {
                     QsaAttnPoolsRows rows;rows.n=n;
-                    for(int t=0;t<n;++t) {rows.p[t]=pools;rows.p[t].page_table=tree_->qsa_tables()+size_t(t)*st.n_pages;}
+                    for(int t=0;t<n;++t) {rows.p[t]=pools;rows.p[t].page_table=tree_->qsa_tables()+size_t(tb+t)*st.n_pages;}
                     if (tree_qsa_batch) {
-                        if (!qwen4_tree_qsa_attn_batch(qcur_,rows,sel_,step_,cap_,s,attn_scratch_,attn_,n,cs)) {
+                        if (!qwen4_tree_qsa_attn_batch(qcur_+tb*NH*HD,rows,sel_+size_t(tb)*cap_,step_+tb*kStepCount,cap_,s,
+                                attn_scratch_+size_t(tb)*attn_scratch_floats_,attn_+tb*NH*HD,n,cs)) {
                             err="verify tree: batched QSA requires native gfx906 Qwen4 INT8 rows without alternate attention controls";
                             return false;
                         }
-                    } else qsa_decode_attn_batch_rows(qcur_,rows,sel_,step_,cap_,s,attn_scratch_,attn_,n,cs);
+                    } else qsa_decode_attn_batch_rows(qcur_+tb*NH*HD,rows,sel_+size_t(tb)*cap_,step_+tb*kStepCount,cap_,s,
+                                attn_scratch_+size_t(tb)*attn_scratch_floats_,attn_+tb*NH*HD,n,cs);
                 } else qsa_decode_attn_batch(qcur_ + tb * NH * HD, pools, sel_ + (size_t) tb * cap_, step_ + tb * kStepCount, cap_,
                                       s, attn_scratch_ + (size_t) tb * attn_scratch_floats_, attn_ + tb * NH * HD, n, cs);
                 }
@@ -2559,8 +2584,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     };
 
     if (micro) {
-        // Publish each known group through the entire stage. GDN replays its
-        // retained per-layer [0,te) inputs; QSA/PLE keep canonical row order.
+        // Publish each known group through the entire stage. The ordinary path
+        // replays GDN prefixes; TREE_MICRO resumes per-layer parent checkpoints
+        // and executes each node once. QSA/PLE retain original global node IDs.
         for (int grp = 0; grp < G; ++grp) {
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
@@ -2589,7 +2615,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
-        if (le_ < g.n_layers) { micro_stamp(MicroTracePhase::StageDone); return true; } // do not lower ready back to1
+        if (le_ < g.n_layers) {
+            micro_stamp(MicroTracePhase::StageDone);
+            if(tree_mode)tree_->record_status(cs);
+            return true; // do not lower ready back to1
+        }
     } else {
         for (int grp = 0; grp < G; ++grp)
             if (!pre(lb_, grp)) return false;
@@ -2600,6 +2630,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
     }
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
+        if(tree_mode)tree_->record_status(cs);
         float* hout = hand_out_ + (size_t) hrow0 * HB;
         if (loop_steps_) {
             copy_from_mapped(hout,R_,(int64_t)T*HC*N,cs);
@@ -3454,7 +3485,9 @@ bool Verifier::run_tree(const Qwen4TokenTree& plan,int64_t pos0,PoolMultiFn pool
         const auto valid=qwen4_token_tree(plan.parent,plan.token,plan.n);
         if(valid.n<2) {err="verify tree: at least two nodes required";return false;}
         for(Verifier* v=this;v;v=v->next_) {
-            if(!v->tree_||v->tree_->prepared()||valid.n>v->max_t_||v->batch_rec_||v->chain_overlap()) {
+            if(!v->tree_||v->tree_->prepared()||valid.n>v->max_t_||v->batch_rec_||
+               (v->chain_overlap()&&!v->tree_->micro_enabled()) ||
+               (v->tree_->micro_enabled()&&qwen4_tree_execution()!=Qwen4TreeExecution::MicroPipeline)) {
                 err="verify tree: owner scratch or lifecycle mismatch";return false;
             }
         }

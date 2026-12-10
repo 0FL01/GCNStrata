@@ -1,6 +1,7 @@
 #pragma once
 
 #include "strata/core/qwen4_token_tree.hpp"
+#include "strata/core/qwen4_tree_micro.hpp"
 #include "strata/kernels/qwen4_qsa_tree.hpp"
 #include <cuda_runtime.h>
 #include <cstddef>
@@ -16,7 +17,8 @@ class Qwen4TreeWindow {
 public:
     struct Plane { float* rows; size_t row_words; };
     Qwen4TreeWindow(int device, int max_t, const std::vector<Plane>& canonical_planes,
-                    size_t ple_words, int qsa_layers, int max_cells, cudaStream_t stream);
+                    size_t ple_words, int qsa_layers, int max_cells, cudaStream_t stream,
+                    int gdn_first = 0, int gdn_layers = 0, int micro_cap = 0);
     ~Qwen4TreeWindow();
     Qwen4TreeWindow(const Qwen4TreeWindow&) = delete;
     Qwen4TreeWindow& operator=(const Qwen4TreeWindow&) = delete;
@@ -40,6 +42,9 @@ public:
     const int32_t* accepted_path() const;
     uint32_t* error_device() const;
     float* gdn_checkpoint() const;
+    bool micro_enabled() const;
+    const Qwen4TreeMicroPlan* micro_plan() const;
+    float* gdn_micro_checkpoint(int global_gdn_layer) const;
     float* ple_prefix() const;
     // Restore the node's parent post-state (or the immutable prefix for root)
     // before running the existing single-row PLE arithmetic.
