@@ -674,6 +674,7 @@
       },
       "status": "TARGET_STATE_AND_ROLLBACK_PASS",
       "summary_sha256": "c316dc077e54c4dfc0478d9158b6f86681f19ee9ccb65df6e7df0e3a014ae1d9",
+      "target_head": "original",
       "timed_out": false
     },
     "061-v32-dflash-state": {
@@ -1394,6 +1395,7 @@
       },
       "status": "TARGET_STATE_AND_ROLLBACK_PASS",
       "summary_sha256": "706cfafe4fb81b2273d284372f8c64e3892a959d6728f80a392ca30cc03bcf9a",
+      "target_head": "multilingual-v32",
       "timed_out": false
     },
     "062-mtp1207-capacity": {
@@ -1493,6 +1495,7 @@
       },
       "status": "CLEAN_CAPACITY_PASS",
       "summary_sha256": "90fd6f723a7c61ece9347b335a4d18c58399be6424066f889a522b9df8f8ca47",
+      "target_head": "original",
       "timed_out": false
     },
     "063-v32-mtp1207-state": {
@@ -2168,6 +2171,7 @@
       },
       "status": "TARGET_STATE_AND_ROLLBACK_PASS",
       "summary_sha256": "1e67af174187ac94a356fd4d9977d3487484e57e0ff82d7f4f5c7b1123312379",
+      "target_head": "multilingual-v32",
       "timed_out": false
     },
     "064-v32-dflash-capacity": {
@@ -2266,6 +2270,7 @@
       },
       "status": "CLEAN_CAPACITY_PASS",
       "summary_sha256": "99043712315258fe097e278b9e6eae2cdec66539c026e20455c286bc123a7334",
+      "target_head": "multilingual-v32",
       "timed_out": false
     },
     "065-v32-dflash-prefill": {
@@ -2468,6 +2473,7 @@
       },
       "status": "CLEAN_PERFORMANCE_PASS",
       "summary_sha256": "0d27ddbd358cd3c2f7018fbed991c78a8976e12e9debd84d775328357f43f6ae",
+      "target_head": "multilingual-v32",
       "timed_out": false
     },
     "066-v32-dflash-native": {
@@ -2491,6 +2497,31 @@
       "runtime_config_sha256": "6116edcfcb45bb796e52b4e5e9ddd56a18c32663466b89047eb2e957771a6bbf",
       "status": "PASS_NATIVE_DIAGNOSTIC",
       "summary_sha256": "a94877686b5b6148d58efcf669a3410a057ddc2677c76051b5b624479bd37c51",
+      "target_head": "multilingual-v32",
+      "timed_out": false
+    },
+    "067-mtp1207-native": {
+      "corpus_sha256": "b12a0ff66f569ed67d4fd3a68e814cd5e0a832e37308eed8161264c3e24ae9d8",
+      "exact_http_output_claim": false,
+      "metrics": {
+        "accepted": 8655,
+        "generated": 12993,
+        "offered": 13062,
+        "pooled_pp_tps": 1488.770480050235,
+        "pooled_tg_tps": 98.47180370210934,
+        "pp_ms": 60674.9,
+        "read_n": 90331,
+        "requests": 28,
+        "tg_ms": 131946.4,
+        "wall_ms": 192696.790336
+      },
+      "native_diagnostic_only": true,
+      "result_sha256": "3f410a8d2ef205cad99c5ecbfa7e240177f8a27bb758a6e32b3593946f49e405",
+      "returncode": 0,
+      "runtime_config_sha256": "bd183470828138e782921b2bac2735ae9f3e2bfd872449a2e45b7a1f203751f2",
+      "status": "PASS_NATIVE_DIAGNOSTIC",
+      "summary_sha256": "958c3aa8524b66e935ca4b8c2d17de7bf37f977fa3ad40f4163a662a15cf1aa8",
+      "target_head": "original",
       "timed_out": false
     }
   },

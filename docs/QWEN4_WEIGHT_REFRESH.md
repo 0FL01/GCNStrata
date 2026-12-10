@@ -245,3 +245,9 @@ It is a new target and generated different work from the old-head replay, so
 this result is neither an old-target exact replay nor a live AgentOps result.
 Independent corrected-head HTTP reference, live tasks, paired quality review
 and selected production qualification remain required.
+
+Job 067 also completed the original-head MTP1207 fixed-width-4 diagnostic on
+the same engine: 28 requests, 12,993 generated tokens, **98.47180 t/s**, with
+8,655 accepted of 13,062 offered drafts. This is measured original-head MTP
+performance, not corrected-head MTP live performance or an isolated weight-only
+speedup comparison against the older MTP runtime.
