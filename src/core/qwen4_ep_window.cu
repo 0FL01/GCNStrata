@@ -300,7 +300,9 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
             if (f.n_embd != N || f.n_ff != FF || !K::native_expert_supported(f.gu_type, f.d_type, N, FF) ||
                 L.tail_off || L.bytes != layout.blob_bytes(l) || !L.bytes || L.bytes % sizeof(uint4))
                 return reject("unsupported native format, tail or geometry", err);
-            if(tensor && !K::qwen4_moe_tp_layout(L,d,false).valid) return reject("unsupported tensor shard format",err);
+            if(tensor && !K::qwen4_moe_tp_layout(L,d,false).valid)
+                return reject("unsupported tensor shard at layer "+std::to_string(l)+" GU="+
+                    std::to_string(f.gu_type)+" down="+std::to_string(f.d_type),err);
             for (int e = 0; e < Experts; ++e) {
                 const int at = l * Experts + e, slot = h.h_res[at];
                 if (slot < 0 || slot >= h.n_slots) return reject("source expert is not resident", err);
