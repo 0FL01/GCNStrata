@@ -23,6 +23,7 @@
 #include "mmq_resident_sort.hpp"
 #include "pp_trace.hpp"
 #include "strata/core/mtp.hpp"
+#include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/core/pinned_ring.hpp"
 #include "strata/core/progress.hpp"
 #include "strata/core/on_device.hpp"
@@ -1369,6 +1370,40 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         (!serial_stage_ && (stage_le_ < g.n_layers) != (next_ != nullptr))) {
         err = "prefill: the stage's layer range is wrong";
         return false;
+    }
+    if (core::qwen4_affine_gu::config().error) {
+        err = core::qwen4_affine_gu::config().error; return false;
+    }
+    if (core::qwen4_affine_gu::requested()) {
+        const auto& layout = strata::kernels::cpu::expert_layout();
+        if (!core::kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 || g.n_ff != 512 ||
+            g.n_expert != 256 || K != 8 || chunk < 1 || chunk > 4096 || borrow || borrow_spill ||
+            serial_stage_ || m.pp || m.help_pp || helper_ || cpu_share_on() ||
+            !cache || !cache->valid() || !host_res || !layout.native || layout.fmt.size() != 40 ||
+            !mmq_plan().any || mmq_plan().fallback ||
+            strata::kernels::qwen4_affine_activation_bytes((int)chunk) > moe_bufs((size_t)chunk).xq ||
+            (size_t)chunk * K * (512 / 32) * 36 > moe_bufs((size_t)chunk).hq) {
+            err = "prefill: native Q4 affine GU requires owned main40 resident stages and capacity1..4096";
+            return false;
+        }
+        for (int64_t l = stage_lb_; l < stage_le_; ++l) {
+            const auto& f = layout.fmt[(size_t)l];
+            const auto source = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
+            if (!core::qwen4_affine_gu::source_layout_valid(l, source)) {
+                err = "prefill: invalid original native Q4 affine format"; return false;
+            }
+            const auto bytes = core::qwen4_affine_gu::cache_blob_bytes(l, layout.blob_bytes(l));
+            for (int e = 0; e < 256; ++e) {
+                const int32_t slot = host_res[(size_t)l * 256 + e];
+                if (!bytes || slot < 0 || slot >= cache->slots() || cache->slot_of(l, e) != slot ||
+                    cache->slot_room(slot) < bytes || !cache->device_slot(slot)) {
+                    err = "prefill: native Q4 affine resident bank is incomplete"; return false;
+                }
+            }
+        }
+        std::fprintf(stderr, "strata prefill: numerical profile %s GPU%d layers%lld..%lld capacity%lld; resident GU replacement\n",
+            core::qwen4_affine_gu::kMathIdentity, m.device, (long long)stage_lb_,
+            (long long)stage_le_, (long long)chunk);
     }
     // the CPU share's staged-chunk limit, before the ring is sized below (a caller that sizes loans first armed it)
     arm_cpu_share(cpu_pool_ != nullptr);
@@ -4494,6 +4529,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         }
                         const size_t mmq_gub = use_mmq ? mmq::matrix_bytes(mmq_gt, kFF2, N) : 0;
                         const size_t mmq_db = use_mmq ? mmq::matrix_bytes(mmq_dt, N, kFF) : 0;
+                        const bool affine_layer = core::qwen4_affine_gu::selected_layer(l);
+                        if (affine_layer && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
+                            m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || helped ||
+                            serial_stage_ || loop || visit >= 0 || m.f16_io || rows_cpu || rows_peer ||
+                            !on_peer.empty() || !order_peer.empty() || order.empty() || order.size() > 256 ||
+                            rows_local != T*K || T < 1 || T*K > 65535 ||
+                            (stream_all && seq_start[(size_t)vi] != seq_start[(size_t)vi+1]))) {
+                            err = "prefill: native Q4 affine layer lost its local immutable route contract";
+                            return false;
+                        }
                         // R&D: the native decode grouped kernel can read each B3 blob
                         // where it already lives. Keep the existing route, staged misses
                         // and weighted combine; skip MMQ gathers and per-group setup.
@@ -4516,7 +4561,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // step 2b: the layer's activations as q8_1 rows in expert order, straight from `mixed`:
                             // each token quantized once and written to its K rows (slot_dev, the inverse of src_dev).
                             // NVFP4 w4a4 activations carry a per-row scale (Xscale): that mode keeps the gather.
-                            if (mmq::fp4_activations(mmq_gt))
+                            if (affine_layer) {
+                                // The affine bank reads the original token once;
+                                // src_dev maps each grouped entry back to it.
+                                // The existing Xq arena holds eight MMQ rows per
+                                // token, so the 2432-byte prepared row fits here.
+                                if (!strata::kernels::qwen4_affine_prepare_f32(m.mixed, (int)T,
+                                    m.Xq, (int)m.T_max, core::qwen4_affine_gu::config().dot, m.cs)) {
+                                    err = "prefill: native Q4 activation preparation failed"; return false;
+                                }
+                            } else if (mmq::fp4_activations(mmq_gt))
                                 mmq::quantize(m.mixed, m.src_dev, m.Xq, mmq_gt, N, N, T * K, m.cs, m.Xscale);
                             else
                                 mmq::quantize_scatter(m.mixed, m.slot_dev, m.src_dev, m.Xq, mmq_gt, N, N, T, (int) K, m.cs);
@@ -5210,7 +5264,62 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             if (trace.begin) trace.mmq_bucket(receipt);
                             return true;
                         };
-                        if (mmq::qwen4_bucket_requested() && T >= 32 && T <= 4096 && bucket_layer()) {
+                        if (affine_layer) {
+                            // This profile owns the GU and its native activation
+                            // arithmetic for both narrow and bulk rows. The
+                            // original source layout remains a file-read schema.
+                            const auto& f = lay.fmt[(size_t)l];
+                            const auto source = strata::kernels::native_expert_layout(f.gu_type, f.d_type, N, kFF);
+                            strata::kernels::NativeExpertLayout runtime;
+                            if (!core::qwen4_affine_gu::runtime_layout(l, source, runtime)) {
+                                err = "prefill: invalid native Q4 runtime layout"; return false;
+                            }
+                            struct AffinePlan {
+                                unsigned long long ptr[256] = {};
+                                int32_t counts[4] = {};
+                            } plan;
+                            static_assert(sizeof(AffinePlan) <= 4096);
+                            plan.counts[0] = (int32_t)order.size();
+                            plan.counts[1] = (int32_t)(T*K);
+                            bool seen[256] = {};
+                            for (size_t j = 0; j < order.size(); ++j) {
+                                const int e = order[j];
+                                if (e < 0 || e >= 256 || seen[e] ||
+                                    m.bounds_host[j] < 0 || m.bounds_host[j+1] <= m.bounds_host[j]) {
+                                    err = "prefill: malformed native Q4 grouped plan"; return false;
+                                }
+                                seen[e] = true;
+                                const int32_t slot = m.host_res[(size_t)l*256 + e];
+                                if (slot < 0 || slot >= m.cache->slots() || m.cache->slot_of(l,e) != slot ||
+                                    m.cache->slot_room(slot) < runtime.bytes || !m.cache->device_slot(slot)) {
+                                    err = "prefill: native Q4 expert lost its resident packed bank"; return false;
+                                }
+                                plan.ptr[j] = reinterpret_cast<unsigned long long>(m.cache->device_slot(slot));
+                            }
+                            if (m.bounds_host.front() != 0 || m.bounds_host[order.size()] != T*K ||
+                                m.up_ring.h2d(m.grp_gu, &plan, sizeof(plan), m.cs) != cudaSuccess) {
+                                err = "prefill: native Q4 grouped-plan upload failed"; return false;
+                            }
+                            auto* device_plan = reinterpret_cast<AffinePlan*>(m.grp_gu);
+                            // Native MMQ's ordinary GU rows are [gate512|up512].
+                            strata::kernels::Qwen4AffineGuOutput gu{m.GU, m.GU + kFF, kFF2, 1};
+                            pt.mark(kPfGemmGU, cs);
+                            if (!strata::kernels::qwen4_affine_gu_grouped(device_plan->ptr, m.bounds_dev,
+                                    device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
+                                    m.Xq, (int)m.T_max, gu, core::qwen4_affine_gu::config().dot, m.cs) ||
+                                !strata::kernels::qwen4_affine_swiglu_q81_grouped(gu, m.bounds_dev,
+                                    device_plan->counts, (int)(T*K), m.Hq, m.cs)) {
+                                err = "prefill: native Q4 GU/activation execution failed"; return false;
+                            }
+                            pt.mark(kPfGemmD, cs);
+                            if (!strata::kernels::native_qwen4_down_grouped(runtime, device_plan->ptr,
+                                    m.bounds_dev, device_plan->counts, m.ids_identity, (int)order.size(),
+                                    m.Hq, m.Dm, m.cs)) {
+                                err = "prefill: native Q4 original-down execution failed"; return false;
+                            }
+                            stats_.experts_resident += (int64_t)order.size();
+                            stats_.experts_direct += (int64_t)order.size();
+                        } else if (mmq::qwen4_bucket_requested() && T >= 32 && T <= 4096 && bucket_layer()) {
                             // All useful GU and down tiles are queued on m.cs.
                             // No streamed entries were admitted, so no credits or
                             // ring release events are bypassed by this branch.
@@ -5394,7 +5503,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         const int64_t gpu_rows = T * K - rows_cpu;
                         const int64_t bgu = bad(m.GU, gpu_rows * kFF2), bdm = bad(m.Dm, T * K * N),
                                       bbo = bad(m.bo, T * N);
-                        const int64_t bh = m.H ? bad(m.H, gpu_rows * kFF) : -1;
+                        const int64_t bh = m.H && !core::qwen4_affine_gu::selected_layer(l)
+                            ? bad(m.H, gpu_rows * kFF) : -1;
                         static int64_t reported = -1;
                         if ((bgu || bdm || bbo || bh > 0) && reported != stats_.chunks) {
                             reported = stats_.chunks;
