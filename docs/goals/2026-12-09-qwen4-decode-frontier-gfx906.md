@@ -1738,3 +1738,60 @@ hot diagnostic OFF/original separately bounds code-generation cost. Neither
 bounds an isolated focused window. The diagnostic runtime12f/ELF remains
 frozen, and a build-time opt-in with default stubs is required before source
 integration so normal Q8 code generation omits observer instrumentation.
+
+
+### R7 closes selected64→e12 native gates; full 40-layer ownership and fused transport are negative (2026-12-10)
+
+R7 used the exact R6 selected64 guard and a fresh owner/lease binding. The
+cross-ELF wrapper now passes both inherited lock FDs 8/9 to the native child;
+its actual process-launch function passed a CPU same-inode inheritance test
+and a negative check-only test. Old R6/083 remains an immutable pre-GPU failure.
+R7/005 selected64→e12 state passed eight matched committed-frontier cases,
+four-owner park/readback, reset and 63 forced B8 rejections. Actual DFlash
+coverage was A195/O265. STOP's asynchronous frontiers differed, so no
+cross-ELF STOP state-equality claim is made for that row; R6 full-GDN and
+odd/EOS proofs remain separate. R7/010 passed the 349000+16 capacity fixture
+without expert streaming. R7/020 passed the two 64K clean prefill/nonregression
+gate; it is not another full 28 or live throughput measurement. See
+`bench/qwen4_decode/receipts/20261210-micro-selected-cross-elf-r7.json`.
+
+The new full 40-layer architecture is executable and source-pinned on research commit
+`0ea16f317ceeb8cfe8d5090e4129812cb6d15fd8`: four ordered rank graphs continue
+HC→mixer→HC→MoE in cached local consumer planes, with persistent GDN state,
+all 10240 experts resident, and canonical QSA/PLE islands. Its T1 and T4 screens
+each matched 256 historical target IDs/work; T4 matched A159/O288. It is slower:
+warm T4 windows 27.042→37.680ms, warm TG 1570.4→2149.1ms, pooled 73.6627→55.3011t/s.
+Boundary import/export costs 27.942 ms per warm request and are inside TG;
+removing them still leaves 550.758 ms extra latency. Actual T4 startup GPU3 free
+memory was 1772 MiB before capture, not a 350K capacity qualification. Keep the
+unchanged 352-phase path parked. Exact evidence:
+`bench/qwen4_decode/receipts/20261210-full40-persistent-ownership-screen.json`.
+
+Source `5b98259f9252ad9ccd92d4eb69ff693ca43c0051` changed 340 exchanges from four
+kernel nodes to two, removing 680 nodes per rank while preserving payload and
+unique phase inboxes. Its four-GPU oracle passed 166 cases and 65868800 words.
+The complete same-ELF full 40-layer T4 comparison also matched all 256 target IDs/work
+and A159/O288, but warm windows worsened 37.685→44.252ms, warm TG 2149.6→2485.5ms,
+and pooled TG 55.11896→48.93902t/s. Boundary cost changed only 27.866→28.116ms.
+This falsifies this combined one-CTA transport implementation; it does not
+separate fence cost from lower copy parallelism or prove launch cost irrelevant.
+Park the unchanged fused path. Late cancellation after the final successful
+wait still needs an explicit lifecycle guard/proof before any promotion.
+See `bench/qwen4_decode/receipts/20261210-full40-fused-collective-screen.json`.
+Negative experimental runtime code remains on research branches; this journal
+and receipt update does not import it into main.
+
+R7 closed all 16 jobs: 14 returned 0, one failed 040 historical-control comparison,
+and one invalid 006 reservation was rejected before execution. Fresh 007 passed;
+041's matched-geometry discriminator is recorded separately and preserves 040.
+There were no timeouts, unresolved jobs or cleanup errors. The guarded lease
+exited 0; owner and worker were gone. Exact selected64 production recovered
+healthy/loaded/idle and passed authenticated smoke plus unauthenticated
+rejection. Private closure SHA:
+`2c8cd13edf2e45b738438d74b9031a31575512828f411d148577152a45007695`.
+`bench/qwen4_decode/receipts/20261210-r7-campaign-closure.json` retains every
+terminal job/result hash. This is historical recovery evidence before the
+separate fresh HTTP campaign, not an empty-KFD claim while production runs.
+The 200 t/s goal remains open; next architecture selection must address dominant
+T2/T3 complete-window latency and quantify occupancy, communication and barrier
+cost before another full-runtime experiment.
