@@ -86,3 +86,20 @@ These results admit extended own-state/rollback/STOP and actual 349K capacity
 work. They do not qualify task quality, decode throughput or production. Those
 must be measured on this exact composition, including its live AgentOps TTCR
 and own replay, before a release decision.
+
+## Full native raw closure
+
+R13/032 and /033 completed without timeout or cleanup error. The independently
+re-executed raw reader binds 228 files and reproduces the same closure SHA256.
+The state gate contains 21 requests, 570 typed GDN layer witnesses, real
+210/243 draft acceptance and 63 forced B8 rejection windows. Equality applies
+to matching committed frontiers; asynchronous STOP frontiers are not asserted
+equal, and reset/continuation is tested separately. Both capacity arms actually
+read 349000 fresh prompt tokens and generate 16 tokens. The earlier actual
+64K prefill ratio remains 1.0301704997502177 against selected e12.
+
+Every candidate arm reparses all expert, dense and HC payload readbacks and
+both FP32 router consumers. The own-state, capacity and prefill closure does
+not establish task quality or deployment eligibility. See
+`receipts/20261210-r13-native-body-composition-native.json` for the public
+closure and private evidence digests.
