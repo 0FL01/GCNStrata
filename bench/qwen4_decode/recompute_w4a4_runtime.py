@@ -73,7 +73,8 @@ def parse_arm(gate, arm_dir, stored, ids_for_case, state, files):
         need(info.get(key) == value, 'Actual native INFO contract differs: ' + key)
     banks = stored['checks'].get('numerical_resident_banks')
     if banks is not None:
-        need(gate.numerical_policy.bank_witness(path.read_text(), 'w4a4') == banks, 'Full raw resident-bank witness differs')
+        rebuilt_banks = json.loads(json.dumps(gate.numerical_policy.bank_witness(path.read_text(), 'w4a4')))
+        need(rebuilt_banks == banks, 'Full raw resident-bank witness differs')
     return parsed, raw_gdn_rows
 
 
