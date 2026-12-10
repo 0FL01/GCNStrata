@@ -3111,6 +3111,10 @@ bool Verifier::capture(int T, std::string& err) {
     // First-request pipeline preparation captures every shape on each stage/parity.
     // Completed graphs are progress; a single stalled capture still has the ordinary watchdog deadline.
     if (ue == cudaSuccess && us == cudaSuccess) progress_beat();
+    else if (qwen4_affine_gu::modality_requested()) {
+        err="verify: modality target graph upload or join failed";
+        cudaGraphExecDestroy(exec_t); exec_t=nullptr; return false;
+    }
     else if (loop_steps_ && always_publish_) { err="known-wave target graph upload failed"; return false; }
     return true;
 }
@@ -3254,7 +3258,14 @@ bool Verifier::capture_commit(std::string& err) {
         return false;
     }
     cudaGraphDestroy(graph);
-    if (loop_steps_ && always_publish_ &&
+    if (qwen4_affine_gu::modality_requested()) {
+        const cudaError_t upload=cudaGraphUpload(commit_exec_,cs_);
+        const cudaError_t joined=cudaStreamSynchronize(cs_);
+        if (upload!=cudaSuccess || joined!=cudaSuccess) {
+            err="verify: modality commit graph upload or join failed";
+            cudaGraphExecDestroy(commit_exec_); commit_exec_=nullptr; return false;
+        }
+    } else if (loop_steps_ && always_publish_ &&
         (cudaGraphUpload(commit_exec_,cs_)!=cudaSuccess || cudaStreamSynchronize(cs_)!=cudaSuccess)) {
         err="known-wave commit graph upload failed"; return false;
     }
