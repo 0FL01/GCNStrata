@@ -47,6 +47,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "qwen4_micro_trace.cuh"
+
 namespace strata::kernels {
 namespace {
 
@@ -1577,6 +1579,8 @@ __global__ void native_mmvq_wave_kernel(const typename F::Block* __restrict__ w,
     const int lane = int(threadIdx.x) & 63;
     const int row0 = (int(blockIdx.x) * 4 + (int(threadIdx.x) >> 6)) * R;
     if (row0 >= n_out) return;
+    unsigned long long trace_begin = 0;
+    if constexpr (std::is_same_v<typename F::Block, Q80Block>) trace_begin = micro_trace_detail::begin();
     const int blocks_per_row = n_in / F::DIV;
     const int x_stride = n_in / Q8K;
     const int kqs = F::kqs(lane);
@@ -1601,6 +1605,7 @@ __global__ void native_mmvq_wave_kernel(const typename F::Block* __restrict__ w,
             for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
             if (lane == 0 && row0 + i < n_out) y[std::size_t(j) * ldy + row0 + i] = v;
         }
+    if constexpr (std::is_same_v<typename F::Block, Q80Block>) micro_trace_detail::end(trace_begin, 0, n_in, n_out, NCOLS, R);
 }
 
 constexpr int kQ6HoistK = 2304, kQ6HoistNb = kQ6HoistK / QK, kQ6HoistNx = kQ6HoistK / Q8K;
@@ -1783,6 +1788,8 @@ __global__ void native_mmvq_wave_lds_kernel(const typename F::Block* __restrict_
     const int lane = int(threadIdx.x) & 63;
     const int row0 = (int(blockIdx.x) * 4 + (int(threadIdx.x) >> 6)) * R;
     if (row0 >= n_out) return;
+    unsigned long long trace_begin = 0;
+    if constexpr (std::is_same_v<typename F::Block, Q80Block>) trace_begin = micro_trace_detail::begin();
     const int blocks_per_row = n_in / F::DIV;
     const int kqs = F::kqs(lane);
     float tmp[NCOLS][R] = {};
@@ -1806,6 +1813,7 @@ __global__ void native_mmvq_wave_lds_kernel(const typename F::Block* __restrict_
             for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
             if (lane == 0 && row0 + i < n_out) y[std::size_t(j) * ldy + row0 + i] = v;
         }
+    if constexpr (std::is_same_v<typename F::Block, Q80Block>) micro_trace_detail::end(trace_begin, 1, n_in, n_out, NCOLS, R);
 }
 bool g_wave_lds = std::getenv("STRATA_MMVQ_WAVE_LDS") && std::string(std::getenv("STRATA_MMVQ_WAVE_LDS")) == "1";
 

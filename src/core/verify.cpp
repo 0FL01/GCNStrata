@@ -28,6 +28,7 @@
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/qwen4_micro_trace.hpp"
 #include "strata/kernels/native_gr_postops.hpp"
 #include "strata/kernels/native_ple_postops.hpp"
 #include "strata/kernels/native_qsa.hpp"
@@ -579,6 +580,7 @@ Verifier::~Verifier() {
     (void)dense_peers_.drain(5000);
     if (ep_window_) (void)ep_window_->drain(5000);
     if (sh_cs_) cudaStreamSynchronize(sh_cs_);
+    strata::kernels::qwen4_micro_trace_finish(device_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
@@ -1004,6 +1006,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
+    const char* micro_trace_env = std::getenv("STRATA_Q4_MICRO_TRACE");
+    if (micro_trace_env && std::strcmp(micro_trace_env, "0") && std::strcmp(micro_trace_env, "1")) {
+        err = "verify: STRATA_Q4_MICRO_TRACE must be exactly 0 or 1"; return false;
+    }
+    if (qwen4_micro_trace_requested() && (!qwen4_micro_pipeline_requested() ||
+        qwen4_micro_pipeline_setting() != 4 || max_t_ != 8 ||
+        !std::getenv("STRATA_DFLASH2_T") || std::strcmp(std::getenv("STRATA_DFLASH2_T"), "8"))) {
+        err = "verify: diagnostic micro trace requires fixed T8 and four requested groups"; return false;
+    }
     if (qwen4_micro_pipeline_requested()) {
         const int groups = qwen4_micro_pipeline_setting();
         if ((groups != 2 && groups != 4) || !kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 ||
@@ -1019,6 +1030,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
                      device_, (long long)lb_, (long long)le_, groups);
+        if (qwen4_micro_trace_requested() && !qwen4_micro_trace_prepare(device_, err)) return false;
     }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
@@ -1095,6 +1107,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool micro = micro_requested && G > 1;
+    const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
+    auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
+        if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
+    };
     if (micro_requested && (G < 1 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
                   prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
         err = "verify: micro-pipeline lost its ordinary all-resident window contract";
@@ -1196,6 +1212,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     }
     copy_i32_from_mapped(step_, m_step_, (int64_t) T * kStepCount, in_s);
     copy_i32_from_mapped(pos_, m_pos_, (int64_t) MT * (NH + NKV + IQ), in_s);
+    micro_stamp(MicroTracePhase::StageEntry);
     // per-ROW positions of the K rows [t][NKV] and the indexer query rows [t][IQ] (for batched RoPE)
     const int32_t* pos_k = pos_ + MT * NH;
     const int32_t* pos_i = pos_ + MT * (NH + NKV);
@@ -2438,18 +2455,23 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // retained per-layer [0,te) inputs; QSA/PLE keep canonical row order.
         for (int grp = 0; grp < G; ++grp) {
             const int tb = tb_[grp], n = te_[grp] - tb;
+            micro_stamp(MicroTracePhase::GroupEntry, grp);
             if (lb_ > 0) {
                 const float* hin = hand_in_ + (size_t)hrow0 * HB;
                 wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
+                micro_stamp(MicroTracePhase::WaitDone, grp);
                 copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
                 copy_from_mapped(inj2_ + tb * HC, hin + (size_t)T * (HC + 1) * N + (size_t)tb * HC, (int64_t)n * HC, cs);
             }
+            if (lb_ == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
+            micro_stamp(MicroTracePhase::PayloadDone, grp);
             if (!pre(lb_, grp)) return false;
             for (int64_t l = lb_; l < le_; ++l) {
                 if (!post(l, grp)) return false;
                 if (l + 1 < le_ && !pre(l + 1, grp)) return false;
             }
+            micro_stamp(MicroTracePhase::ComputeDone, grp);
             if (le_ < g.n_layers) {
                 float* hout = hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
@@ -2457,8 +2479,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
                     hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
             }
+            micro_stamp(MicroTracePhase::PublishDone, grp);
         }
-        if (le_ < g.n_layers) return true; // do not lower ready back to1
+        if (le_ < g.n_layers) { micro_stamp(MicroTracePhase::StageDone); return true; } // do not lower ready back to1
     } else {
         for (int grp = 0; grp < G; ++grp)
             if (!pre(lb_, grp)) return false;
@@ -2601,6 +2624,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     }
     if(tree_mode)tree_->record_status(cs);
     stamp(g.n_layers, 1, 0);
+    micro_stamp(MicroTracePhase::StageDone);
     return true;
 }
 
