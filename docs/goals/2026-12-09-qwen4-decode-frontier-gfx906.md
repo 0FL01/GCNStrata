@@ -2956,3 +2956,30 @@ Its source is published on the closed research branch; main retains the
 [negative runtime screen](../../bench/qwen4_decode/receipts/20261210-linear-micro-gdn-carry-r11.json).
 The main implementation effort continues with complete expert arithmetic,
 native dense GDN/QSA projections and an HC bulk weight-reuse repair.
+
+
+### R11 HC bulk closed and prospective adaptive replay contract — 2026-12-10
+
+HC bulk8 passes 48 component cases, complete pack/down/up and both native
+output images, including 218393600 compared words. Summed bulk latency is
+0.820420 times the old DOT2 flow2. Actual complete-model 64K prefill still
+regresses: selected HPA43320.9 ms versus DOT2 bulk46645.4 ms across two cold
+requests, ratio1.076741. All240 matrices/80 halves pass actual-byte checks;
+the strict cost gate fails despite successful native execution and clean
+cleanup. The unchanged candidate is closed, with full source retained on its
+research branch and no additional state/capacity/live promotion campaign.
+[HC component and full-prefill closure](../../bench/qwen4_decode/HC_DOT2_BULK.md).
+
+Future numerical HTTP windows may explicitly declare the adaptive DFlash2
+replay contract before execution. Canonical responses, usage, finish reasons
+and all committed token counts remain exact. Actual draft offered/accepted
+counts must match raw HTTP/history and valid budgets, but timing-trained draft
+widths may differ between runs. The strict default still requires identical
+draft work. Raw PASS/MISMATCH records remain unchanged and recomputable. This
+prospective contract does not retroactively pass R11/044, whose original
+supervisor ERROR and real task failures remain disqualifying.
+
+The next HC candidate investigates original BF16/HPA bulk with an explicit
+FP16 DOT2 narrow sidecar. Retained capacity measurements and the exact645 MiB
+additional payload justify a bounded screen, not a new350K qualification.
+Selected production remains e12; the >=200 t/s AgentOps goal is open.
