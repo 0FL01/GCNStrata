@@ -19,9 +19,16 @@
 namespace strata::core {
 namespace K = strata::kernels;
 
+// A separate dataflow experiment. Peer transport remains uncached for PCIe
+// coherence; repeated local consumers use the original cached owner arenas.
+static bool local_cache_requested() {
+    const char* value = std::getenv("STRATA_Q4_TP_LOCAL_CACHE");
+    return value && std::strcmp(value, "0") != 0;
+}
+
 bool Qwen4DensePeers::requested() {
     const char* s = std::getenv("STRATA_Q4_DENSE_PEERS");
-    return (s && s[0] != '0' && s[0] != '\0') || selective_requested();
+    return (s && s[0] != '0' && s[0] != '\0') || selective_requested() || local_cache_requested();
 }
 bool Qwen4DensePeers::selective_requested() {
     const char* s = std::getenv("STRATA_Q4_TP_SELECTIVE");
@@ -84,6 +91,25 @@ struct Gather {
     uint32_t* output[3];
     int rows[3], count, T, words;
 };
+struct MirrorRows {
+    const uint32_t* source[3]{};
+    uint32_t* output[3]{};
+    int rows[3]{}, count = 0, T = 0;
+};
+// Peers have already fenced their uncached writes before owner_done. Copy only
+// their three quarters, preserving the owner's original cached quarter and the
+// verifier's full-history strides. This is a word copy, never a reduction.
+__global__ void mirror_rows_kernel(MirrorRows p) {
+    const int matrix = int(blockIdx.y);
+    if (matrix >= p.count) return;
+    const int rows = p.rows[matrix], quarter = rows / 4;
+    const int foreign = rows - quarter;
+    for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+         i < size_t(p.T) * foreign; i += size_t(gridDim.x) * blockDim.x) {
+        const size_t at = (i / foreign) * rows + quarter + i % foreign;
+        p.output[matrix][at] = reinterpret_cast<const volatile uint32_t*>(p.source[matrix])[at];
+    }
+}
 struct DirectRows {
     const uint32_t* source = nullptr;
     uint32_t* output[3]{};
@@ -132,7 +158,7 @@ struct Qwen4DensePeers::Impl {
     struct Peer {
         int device = -1;
         uint32_t *control = nullptr, *ready = nullptr;
-        uint8_t *bank = nullptr, *q8 = nullptr;
+        uint8_t *bank = nullptr, *q8 = nullptr, *local_q8 = nullptr;
         float* output = nullptr;
         cudaStream_t stream = nullptr;
         cudaEvent_t done = nullptr;
@@ -140,8 +166,8 @@ struct Qwen4DensePeers::Impl {
     };
     int owner = -1, lb = -1, max_t = 0, phase_count = Layers * 2;
     bool ready = false, in_flight = false;
-    bool selective = false, outputs_ready = false, setup_started = false;
-    std::array<float*,4> uncached{};
+    bool selective = false, local_cache = false, outputs_ready = false, setup_started = false;
+    std::array<float*,4> uncached{}, cached{};
     std::array<size_t,4> uncached_words{};
     std::array<std::array<std::array<float*,3>,Phases>,9> bound{};
     std::array<const void*,9> bound_input{};
@@ -166,7 +192,7 @@ struct Qwen4DensePeers::Impl {
             if (peer.done) (void)cudaEventDestroy(peer.done);
             if (peer.stream) (void)cudaStreamDestroy(peer.stream);
             for (void* p : {static_cast<void*>(peer.ready), static_cast<void*>(peer.bank),
-                            static_cast<void*>(peer.q8), static_cast<void*>(peer.output)}) if (p) (void)cudaFree(p);
+                            static_cast<void*>(peer.q8), static_cast<void*>(peer.local_q8), static_cast<void*>(peer.output)}) if (p) (void)cudaFree(p);
         }
         if (owner >= 0) {
             const OnDevice on(owner);
@@ -179,11 +205,24 @@ struct Qwen4DensePeers::Impl {
     bool output_range(const float* ptr, size_t words) const {
         const uintptr_t at = reinterpret_cast<uintptr_t>(ptr);
         for (size_t i = 0; i < uncached.size(); ++i) {
-            const uintptr_t start = reinterpret_cast<uintptr_t>(uncached[i]);
+            const uintptr_t start = reinterpret_cast<uintptr_t>(local_cache ? cached[i] : uncached[i]);
             const size_t bytes = uncached_words[i] * sizeof(float);
             if (start && at >= start && at - start <= bytes && words <= (bytes - (at - start)) / sizeof(float)) return true;
         }
         return false;
+    }
+    float* transport_output(float* ptr, size_t words) const {
+        if (!output_range(ptr, words)) return nullptr;
+        if (!local_cache) return ptr;
+        const uintptr_t at = reinterpret_cast<uintptr_t>(ptr);
+        for (size_t i = 0; i < cached.size(); ++i) {
+            const uintptr_t start = reinterpret_cast<uintptr_t>(cached[i]);
+            const size_t bytes = uncached_words[i] * sizeof(float);
+            if (start && at >= start && at - start <= bytes &&
+                words <= (bytes - (at - start)) / sizeof(float))
+                return reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(uncached[i]) + at - start);
+        }
+        return nullptr;
     }
     bool unchanged(std::string& err) const {
         for (const auto& phase : phases) for (int m = 0; m < phase.count; ++m) {
@@ -253,9 +292,15 @@ bool Qwen4DensePeers::prepare_outputs(int device, int max_t, size_t qkv_words, s
         qkv_words > size_t(max_t)*30*8192 || qfull_words != size_t(max_t)*8192 ||
         z_words != size_t(max_t)*4096 || head_words != (device == 3 ? size_t(max_t)*248320 : 0))
         return reject("selective output geometry/lifetime", err);
+    const bool local_cache = local_cache_requested();
+    if (local_cache && std::strcmp(std::getenv("STRATA_Q4_TP_LOCAL_CACHE"), "1"))
+        return reject("local cache control must be exactly zero or one", err);
+    if (local_cache && (!qkv || !qfull || !z || (head_words && !logits)))
+        return reject("local cache requires original persistent owner arenas", err);
     const OnDevice on(device);
     p_ = std::make_unique<Impl>(); auto& p = *p_;
-    p.owner = device; p.max_t = max_t; p.selective = true;
+    p.owner = device; p.max_t = max_t; p.selective = true; p.local_cache = local_cache;
+    if (local_cache) p.cached = {qkv, qfull, z, logits};
     p.uncached_words = {qkv_words, qfull_words, z_words, head_words};
     size_t words = 0; for (auto n : p.uncached_words) words += n;
     size_t free = 0, total = 0;
@@ -263,10 +308,14 @@ bool Qwen4DensePeers::prepare_outputs(int device, int max_t, size_t qkv_words, s
     if (words*sizeof(float) + (size_t(768)<<20) > free) return reject("selective outputs exceed reserve", err);
     for (size_t i = 0; i < p.uncached.size(); ++i)
         if (p.uncached_words[i] && !alloc(p.uncached[i], p.uncached_words[i], true, err)) return false;
-    qkv = p.uncached[0]; qfull = p.uncached[1]; z = p.uncached[2];
-    if (head_words) logits = p.uncached[3];
+    if (!local_cache) {
+        qkv = p.uncached[0]; qfull = p.uncached[1]; z = p.uncached[2];
+        if (head_words) logits = p.uncached[3];
+    }
     p.outputs_ready = true;
-    std::fprintf(stderr, "strata Qwen4 selective TP: GPU%d uncached full-history/front/head outputs %zu bytes; original arena retained\n", device, words*sizeof(float));
+    if (local_cache)
+        std::fprintf(stderr, "strata Qwen4 selective TP: GPU%d local cached consumers; uncached remote mirrors only\n", device);
+    std::fprintf(stderr, "strata Qwen4 selective TP: GPU%d uncached full-history/front/head %s %zu bytes; original arena retained\n", device, local_cache ? "mirrors" : "outputs", words*sizeof(float));
     return true;
 }
 
@@ -274,6 +323,9 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
                            const ModelGeometry& g, const NativeHead* head, bool eligible, std::string& err) {
     if (!requested()) return true;
     const bool selective = selective_requested();
+    const bool local_cache = local_cache_requested();
+    if (local_cache && (!selective || std::strcmp(std::getenv("STRATA_Q4_TP_LOCAL_CACHE"), "1")))
+        return reject("local cache requires explicit selective TP and strict control one", err);
     const char* old = std::getenv("STRATA_Q4_DENSE_PEERS");
     if (selective ? (std::strcmp(std::getenv("STRATA_Q4_TP_SELECTIVE"), "1") || (old && std::strcmp(old,"0")))
                   : (!old || std::strcmp(old,"1")))
@@ -282,8 +334,8 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
         g.n_layers != 40 || g.n_embd != 2048 || g.qsa_interval != 4 || g.ssm_conv_channels != 8192 ||
         g.ssm_value_dim != 4096 || g.n_head != 16 || g.n_head_kv != 2 || g.head_dim != 256)
         return reject("requires ordinary Qwen4 PP4 split10/20/30, PW0, no split/branch/side mixer", err);
-    if (enabled()) { if (p_->selective != selective) return reject("dense mode changed after setup",err); return p_->unchanged(err); }
-    if (p_ && (p_->setup_started || !p_->outputs_ready || !selective || p_->owner != device || p_->max_t != max_t))
+    if (enabled()) { if (p_->selective != selective || p_->local_cache != local_cache) return reject("dense mode changed after setup",err); return p_->unchanged(err); }
+    if (p_ && (p_->setup_started || !p_->outputs_ready || !selective || p_->local_cache != local_cache || p_->owner != device || p_->max_t != max_t))
         return reject("an earlier setup failed or output binding differs", err);
     if (!p_) p_ = std::make_unique<Impl>();
     auto& p = *p_; p.setup_started = true;
@@ -365,7 +417,8 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
             !check(cudaStreamCreateWithFlags(&peer.stream,cudaStreamNonBlocking),"peer stream",err) ||
             !check(cudaEventCreateWithFlags(&peer.done,cudaEventDisableTiming),"peer completion",err) ||
             !alloc(peer.ready,Phases*FlagStride,true,err) || !alloc(peer.bank,p.bank_bytes,false,err) ||
-            !alloc(peer.q8,size_t(max_t)*MaxInput/32*36,true,err) || !alloc(peer.output,p.stage_words,false,err)) return false;
+            !alloc(peer.q8,size_t(max_t)*MaxInput/32*36,true,err) || !alloc(peer.output,p.stage_words,false,err) ||
+            (local_cache && !alloc(peer.local_q8,size_t(max_t)*MaxInput/32*36,false,err))) return false;
         for (const auto& phase : p.phases) for (int m = 0; m < phase.count; ++m) {
             const auto& matrix = phase.matrices[m];
             if (!matrix.selected) continue;
@@ -384,7 +437,7 @@ bool Qwen4DensePeers::setup(int device, int lb, int le, int max_t, const WeightT
         // Publish immutable peer stream handles to the watchdog only after all
         // setup allocations and startup byte checks have completed.
         cancel_.store(p.host_control+1,std::memory_order_release);
-        std::fprintf(stderr,"strata Qwen4 selective TP: GPU%d front rows4096/8192%s, direct uncached row return, T2..%d, one owner plus three foreign stage graphs\n",p.owner,p.owner==3?" and head248320":"",p.max_t);
+        std::fprintf(stderr,"strata Qwen4 selective TP: GPU%d front rows4096/8192%s, %s, T2..%d, one owner plus three foreign stage graphs\n",p.owner,p.owner==3?" and head248320":"",local_cache?"cached local consumers with uncached transport mirrors":"direct uncached row return",p.max_t);
     }
     return true;
 }
@@ -402,6 +455,10 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
             const auto& phase = p.phases[ph];
             if (p.selective && ph % 2 == 1) continue;
             wait_kernel<<<1,64,0,peer.stream>>>(peer.ready+ph*FlagStride,nullptr,nullptr,peer.control);
+            if (p.local_cache && !check(cudaMemcpyAsync(peer.local_q8, peer.q8,
+                    size_t(T)*phase.input/32*36, cudaMemcpyDeviceToDevice, peer.stream),
+                    "capture local Q8 cache copy", err)) { kernels_ok = false; break; }
+            const void* input = p.local_cache ? peer.local_q8 : peer.q8;
             size_t offset = 0;
             DirectRows direct{}; direct.source = reinterpret_cast<const uint32_t*>(peer.output);
             direct.T = T; direct.quarter = rank+1;
@@ -413,10 +470,12 @@ bool Qwen4DensePeers::capture(int T,std::string& err) {
                     if (!output || !p.output_range(output,size_t(T)*matrix.rows)) {
                         reject("owner must bind persistent uncached outputs before peer capture",err); kernels_ok=false; break;
                     }
-                    direct.output[direct.count] = reinterpret_cast<uint32_t*>(output);
+                    float* transport = p.transport_output(output, size_t(T)*matrix.rows);
+                    if (!transport) { reject("remote output mirror binding differs", err); kernels_ok = false; break; }
+                    direct.output[direct.count] = reinterpret_cast<uint32_t*>(transport);
                     direct.rows[direct.count++] = matrix.rows;
                 }
-                if (!K::native_qwen4_q8_rows(peer.bank+matrix.offset,peer.q8,peer.output+offset,
+                if (!K::native_qwen4_q8_rows(peer.bank+matrix.offset,input,peer.output+offset,
                                             phase.input,rows,rows,T,peer.stream)) {
                     reject("native exact Q8 row path unavailable",err); kernels_ok = false; break;
                 }
@@ -473,7 +532,20 @@ bool Qwen4DensePeers::record(int ph,int T,const void* q8,float* a,float* b,float
             return reject("native owner exact Q8 row path unavailable",err);
     }
     wait_kernel<<<1,64,0,cs>>>(p.owner_done+ph*FlagStride,p.owner_done+(Phases+ph)*FlagStride,p.owner_done+(2*Phases+ph)*FlagStride,p.owner_control);
-    if (p.selective) return check(cudaGetLastError(),"owner selective phase",err);
+    if (p.selective) {
+        if (p.local_cache) {
+            MirrorRows mirror{}; mirror.T = T;
+            for (int m = 0; m < phase.count; ++m) if (phase.matrices[m].selected) {
+                float* transport = p.transport_output(outputs[m], size_t(T)*phase.matrices[m].rows);
+                if (!transport) return reject("owner output mirror binding differs", err);
+                mirror.source[mirror.count] = reinterpret_cast<const uint32_t*>(transport);
+                mirror.output[mirror.count] = reinterpret_cast<uint32_t*>(outputs[m]);
+                mirror.rows[mirror.count++] = phase.matrices[m].rows;
+            }
+            if (mirror.count) mirror_rows_kernel<<<dim3(128,mirror.count),256,0,cs>>>(mirror);
+        }
+        return check(cudaGetLastError(),"owner selective phase",err);
+    }
     Gather gather{}; gather.count = phase.count; gather.T = T; gather.words = T*phase.rows/4;
     for (int rank = 0; rank < Peers; ++rank) gather.source[rank] = reinterpret_cast<const uint32_t*>(p.owner_stage+rank*p.stage_words);
     for (int m = 0; m < phase.count; ++m) { gather.output[m] = reinterpret_cast<uint32_t*>(outputs[m]); gather.rows[m] = phase.matrices[m].rows; }
