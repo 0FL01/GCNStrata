@@ -45,3 +45,23 @@ compares the color predicate AST directly with the original helper. Four tests
 cover nine semantic boundaries, failed-answer retention before metrics, exact
 SSE-parser results, partial malformed-stream retention, parser restoration and
 exclusive output creation. Hardware execution is a later campaign-owned step.
+
+## Isolated worker driver
+
+`vision_paired_gate.py` binds the literal selected e12 and experimental phase
+identities to the fresh campaign and its target pin. It requires a descendant
+of the all-four exclusive worker reservation and inherited installed locks.
+Each arm gets a distinct immutable manifest and a sequential owned container;
+no selected service is started or changed. Compose retains the selected image,
+model and vision configuration, converts mounts to explicit read-only binds,
+uses an owned loopback port, and preserves the credential binding in memory.
+Existing pinned HTTP ownership, actual-process/config snapshots, diagnostics
+and guarded cleanup helpers are reused.
+
+These are explicitly diagnostic arm manifests, not AgentOps qualification
+packets. The baseline arm runs exact e12 and the phase arm changes only the
+phase control and its exact ELF. Both must start with zero preceding inference
+requests. A semantic FAIL is recorded and the second arm still runs; transport,
+accounting, ownership or cleanup errors stop the pair. Completed measurement
+can contain a failed color verdict and never authorizes promotion. The complete
+input closure is rehashed before and after the pair.
