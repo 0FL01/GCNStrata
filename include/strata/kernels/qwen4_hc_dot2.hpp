@@ -17,9 +17,11 @@ void qwen4_hc_dot2_read_batch(const FusedGrArgs& first, int n,
                             uint16_t* mixed_bf16, uint16_t* mixed_f16, void* stream);
 
 // Component-only discriminator: flow0 is the retained repeated-RMS path;
-// flow1 packs normalized operands once, then consumes K2048 tiles. phase=-1
+// flow1 packs normalized operands once, then consumes K2048 tiles. flow2 keeps
+// that producer/down path and replaces up with independent eight-lane rows;
+// its optional Q8_1 image is a separate, included stream-ordered node. phase=-1
 // executes the full read. Separate phases are diagnostic, not model timing.
-// flow0 phases: {norm/down,up}; flow1: {norm/pack,down,up}. Borrowed scratch
+// flow0 phases: {norm/down,up}; flow1/2: {norm/pack,down,up+image}. Borrowed scratch
 // owns at least n*8192*sizeof(uint16_t) aligned bytes until stream completion.
 void qwen4_hc_dot2_probe_multi(const FusedGrArgs* rows, int n, void* scratch,
                              std::size_t scratch_bytes, int flow, int phase, void* stream);

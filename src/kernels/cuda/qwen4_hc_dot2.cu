@@ -250,6 +250,84 @@ template<class Access>void launch(const Access& a,void* stream) {
     norm_down<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
     up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
 }
+// One eight-lane group owns one complete output row. Four independent weight
+// vectors and epilogue operands are issued before the lo dependency is consumed.
+// Folding the old XOR16/XOR8 stages locally retains the canonical XOR32 tree;
+// XOR4/2/1 are the only cross-lane reductions. There is no serial output loop.
+template<class Access>
+__global__ __launch_bounds__(Threads) void up_rows8(Access rows) {
+    constexpr int TileCols=8;
+    static_assert(HC*TileCols*8==Threads);
+    __shared__ __align__(16) uint16_t lo[Rows][LR];
+    __shared__ float gates[Rows][HC][TileCols];
+    const int tid=threadIdx.x,lane=tid&7,group=tid>>3,base=blockIdx.y*Rows;
+    const int count=min(Rows,rows.n-base),d0=blockIdx.x*TileCols;
+    const int c=group/TileCols,col=group%TileCols,d=d0+col,i=c*N+d;
+    const FusedGrArgs first=rows.row(base);
+    const auto* weight=reinterpret_cast<const uint4*>(first.w_up+size_t(i)*LR);
+    uint4 w[4];
+    #pragma unroll
+    for(int q=0;q<4;++q)w[q]=__ldg(weight+lane+8*q);
+    float rv=0,wn=0,scale=0,bo=0,previous_gate=0;
+    bool apply=false;
+    if(lane<count) {
+        const FusedGrArgs a=rows.row(base+lane);
+        rv=a.R[i];wn=a.w_norm[i];scale=a.rs[c];apply=a.apply;
+        if(apply){bo=a.bo_prev[d];previous_gate=2.0f*sig(a.inj_prev[c]/float(HC));}
+    }
+    for(int j=tid;j<count*LR;j+=Threads)
+        lo[j/LR][j%LR]=half_bits(rows.row(base+j/LR).lo[j%LR]);
+    __syncthreads();
+    float mine=0;
+    #pragma unroll
+    for(int k=0;k<Rows;++k)if(k<count) {
+        const float p0=dot8(w[0],lo[k]+lane*8);
+        const float p1=dot8(w[1],lo[k]+(lane+8)*8);
+        const float p2=dot8(w[2],lo[k]+(lane+16)*8);
+        const float p3=dot8(w[3],lo[k]+(lane+24)*8);
+        float sum=(p0+p2)+(p1+p3);
+        #pragma unroll
+        for(int delta=4;delta;delta>>=1)sum+=__shfl_xor(sum,delta,64);
+        if(lane==k)mine=sum;
+    }
+    if(lane<count) {
+        const FusedGrArgs a=rows.row(base+lane);
+        if(apply){rv=fmaf(bo,previous_gate,rv);a.R_out[i]=rv;}
+        gates[lane][c][col]=((rv*wn)*scale)*sig(mine);
+    }
+    __syncthreads();
+    if(tid<count*TileCols) {
+        const int k=tid/TileCols,col=tid%TileCols;float sum=0;
+        #pragma unroll
+        for(int head=0;head<HC;++head)sum+=gates[k][head][col];
+        const float out=sum/float(HC);
+        rows.row(base+k).mixed[d0+col]=out;rows.image(base+k,d0+col,out);
+    }
+}
+
+// A TileCols8 producer cannot own a whole Q8_1 group. An explicitly timed
+// stream-ordered image node reads completed canonical mixed values; it never
+// relies on a cross-CTA last-writer counter or an unowned allocation.
+__global__ __launch_bounds__(Threads) void up_rows8_q81(Window rows) {
+    const int logical=blockIdx.x*(Threads/32)+(threadIdx.x>>5),lane=threadIdx.x&31;
+    if(logical>=rows.n*(N/32))return;
+    const int k=logical/(N/32),block=logical%(N/32);
+    const FusedGrArgs a=rows.row(k);
+    const float xi=a.mixed[block*32+lane];float am=fabsf(xi),sum=xi;
+    #pragma unroll
+    for(int delta=16;delta;delta>>=1)am=fmaxf(am,__shfl_xor_sync(0xffffffffu,am,delta));
+    #pragma unroll
+    for(int delta=16;delta;delta>>=1)sum+=__shfl_xor_sync(0xffffffffu,sum,delta);
+    const float d=q8_1_finite(am/127.0f);
+    auto* out=reinterpret_cast<Q81*>(a.q8_mixed)+block;
+    out->qs[lane]=q8_1_quant(xi,d,am);if(lane==0)out->ds=q8_1_ds(d,sum);
+}
+void rows8_image(const Window& a,cudaStream_t cs) {
+    if(a.a[0].q8_mixed)
+        up_rows8_q81<<<(a.n*(N/32)+Threads/32-1)/(Threads/32),Threads,0,cs>>>(a);
+}
+void rows8_image(const Batch&,cudaStream_t) {}
+
 template<class Access>void probe_launch(const Access& a,uint16_t* scratch,int flow,int phase,void* stream) {
     const auto cs=static_cast<cudaStream_t>(stream);
     if(flow==0){
@@ -258,7 +336,12 @@ template<class Access>void probe_launch(const Access& a,uint16_t* scratch,int fl
     }else{
         if(phase<0||phase==0)norm_pack_once<<<dim3(a.n,HC),Threads,0,cs>>>(a,scratch);
         if(phase<0||phase==1)down_packed_tiles<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a,scratch);
-        if(phase<0||phase==2)up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+        if(phase<0||phase==2) {
+            if(flow==2){
+                up_rows8<<<dim3(N/8,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+                rows8_image(a,cs);
+            }else up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+        }
     }
 }
 #endif
@@ -295,7 +378,7 @@ void qwen4_hc_dot2_read_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint16
 void qwen4_hc_dot2_probe_multi(const FusedGrArgs* a,int n,void* scratch,
                              std::size_t bytes,int flow,int phase,void* stream) {
 #if defined(STRATA_HIP_GFX906)
-    if(!a||n<1||n>kFusedGrMaxT||flow<0||flow>1||phase< -1||phase>(flow?2:1)||
+    if(!a||n<1||n>kFusedGrMaxT||flow<0||flow>2||phase< -1||phase>(flow?2:1)||
        (flow&&(!scratch||(reinterpret_cast<uintptr_t>(scratch)&15u)||bytes<size_t(n)*D*2)))
         throw std::invalid_argument("HC DOT2 probe: invalid scope/scratch/phase");
     Window w{};w.n=n;
@@ -313,7 +396,7 @@ void qwen4_hc_dot2_probe_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint1
                              void* scratch,std::size_t bytes,int flow,int phase,void* stream) {
 #if defined(STRATA_HIP_GFX906)
     validate(first);
-    if(n<1||first.apply||first.q8_mixed||flow<0||flow>1||phase< -1||phase>(flow?2:1)||
+    if(n<1||first.apply||first.q8_mixed||flow<0||flow>2||phase< -1||phase>(flow?2:1)||
        (flow&&(!scratch||(reinterpret_cast<uintptr_t>(scratch)&15u)||bytes<size_t(n)*D*2)))
         throw std::invalid_argument("HC DOT2 probe batch: invalid scope/scratch/phase");
     probe_launch(Batch{first,n,bf,fp},static_cast<uint16_t*>(scratch),flow,phase,stream);
