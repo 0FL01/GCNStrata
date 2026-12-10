@@ -9,7 +9,7 @@
     "cached_followup": {
       "compiler": "Clang23 / exact amude ROCm core7.14, gfx906; C/C++ portable build",
       "elf_sha256": "3416bf680505c6f19a88afd353d982e61692f6e7adbecaa6af619fd8bbf2deef",
-      "historical256ID_gate_passed": false,
+      "historical256ID_gate_passed": true,
       "raw_build_receipt_sha256": "640ea3db39296c722176076ae5aeb987672d2c2c7a5843f75e03be2bcab1ad32",
       "source_commit": "20687a9640ced45303ffa2bd859a24c3f7e69ee4",
       "status": "FULL_COHERENT_BUILD_PASS"
@@ -31,6 +31,15 @@
       "status": "FULL_COHERENT_BUILD_PASS"
     }
   },
+  "cached_gate_scheduling": {
+    "after": "083-tree-native-perf8",
+    "job_seconds": 68.394859062,
+    "job_timeout_seconds": 110,
+    "preceding_returncode": 0,
+    "remaining_lease_at_publish_seconds": 153.13979077339172,
+    "subsequent_jobs_published": false,
+    "watcher_decision_sha256": "4f7a453298b0b7673fc61aecd31b8a398f1bd41bafcaee2b13beb97c8de78521"
+  },
   "date": "2026-12-10",
   "format_inventory": {
     "cpu_layout_checks_passed": 178390272,
@@ -51,14 +60,16 @@
   },
   "mechanisms": {
     "moe_tp": "All40 routed MoE layers output-row TP4; full-K GU128 and down512 rows/rank, exact Q8_1 block allgather, canonical top8 reduction and compact T*N return; PP4 state owners retained.",
+    "moe_tp_cached_input_HQ": "Original MoE TP with owner input and fully gathered HQ copied into each rank cached scratch before GU/down; same arithmetic, no allocation or ABI change.",
     "worldgraph": "One per-device ordered four-stage composite graph, owner/peer childgraphs and device epoch barriers; all owner inputs staged before launching. Baseline already MoE TP, only WORLDGRAPH toggled."
   },
   "next_distinct_hypothesis": {
     "mechanism": "Copy owner input and gathered HQ into each rank cached scratch before GU/down reads; preserves existing uncached producer buffers, arithmetic and final cached owner destination, no new allocations.",
     "reason": "Potential repeated uncached consumer cost; cause remains a hypothesis.",
     "rebuild": "Single changed implementation TU; source closure checked, one object rebuilt and142 identical objects reused, no changed ABI/header.",
+    "result": "T4 warm windows26.981 to31.286ms, +4.305ms. Input/HQ caching did not remove the MoE TP regression. T8/full/state/capacity/live not pursued.",
     "source_commit": "20687a9640ced45303ffa2bd859a24c3f7e69ee4",
-    "status": "BUILT_STAGED_CPU_ADMISSION_PASS_HARDWARE_PENDING"
+    "status": "EXACT_T4_NATIVE_SCREEN_PERFORMANCE_NEGATIVE"
   },
   "private_evidence_sha256": "6bb3fc47d16ff4e3f26f6f349fd51e180575ff6ddf3ab7f6d742acdaac6ddda7",
   "production": {
@@ -491,6 +502,111 @@
       "warm_second_request_tg_delta_ms": 132.8,
       "warm_second_request_window_delta_ms": 2.815,
       "width": 8
+    },
+    {
+      "activation": {
+        "all4_copied_weight_byte_proofs": true,
+        "moe_tp": true
+      },
+      "arms": {
+        "off": {
+          "canonical_output_work_equal": true,
+          "metrics": {
+            "accepted": 159,
+            "generated": 256,
+            "offered": 288,
+            "pooled_pp_tps": 1352.0333883334952,
+            "pooled_tg_tps": 73.62880727084472,
+            "pp_ms": 5151.5,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 3476.9,
+            "wall_ms": 8646.203189
+          },
+          "native_log_sha256": "fd4a8e872b758fa2a85abe7e6979e365d0135a114f8414fb6c381d787b1f1be5",
+          "noninitial_weighted_mean_ms": 27.208812500000004,
+          "per_request": [
+            {
+              "accepted": 82,
+              "corpus_index": 2,
+              "generated": 128,
+              "noninitial_mean_ms": 27.467,
+              "noninitial_window_count": 45,
+              "offered": 135,
+              "tg_ms": 1910.7
+            },
+            {
+              "accepted": 77,
+              "corpus_index": 18,
+              "generated": 128,
+              "noninitial_mean_ms": 26.981,
+              "noninitial_window_count": 51,
+              "offered": 153,
+              "tg_ms": 1566.2
+            }
+          ],
+          "requests": 2,
+          "requests_sha256": "edeab081790ffd223d9eedee781bf6f43b466c822f85bc47344954d1d8bed609",
+          "summary_sha256": "d0085ed0261acdb0905194f70312bffad1c1f17deccbf0a31f849b2463b592f7"
+        },
+        "on": {
+          "canonical_output_work_equal": true,
+          "metrics": {
+            "accepted": 159,
+            "generated": 256,
+            "offered": 288,
+            "pooled_pp_tps": 1352.4271844660195,
+            "pooled_tg_tps": 65.5536208132746,
+            "pp_ms": 5150.0,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 3905.2,
+            "wall_ms": 9071.663164
+          },
+          "native_log_sha256": "c847f45a329591cd540be057355486cf09690c4cd6343254c8239185e6db5c58",
+          "noninitial_weighted_mean_ms": 31.6600625,
+          "per_request": [
+            {
+              "accepted": 82,
+              "corpus_index": 2,
+              "generated": 128,
+              "noninitial_mean_ms": 32.084,
+              "noninitial_window_count": 45,
+              "offered": 135,
+              "tg_ms": 2119.6
+            },
+            {
+              "accepted": 77,
+              "corpus_index": 18,
+              "generated": 128,
+              "noninitial_mean_ms": 31.286,
+              "noninitial_window_count": 51,
+              "offered": 153,
+              "tg_ms": 1785.6
+            }
+          ],
+          "requests": 2,
+          "requests_sha256": "b3f752a50cdcb5f341b6d0c29cec35e7c7a80f71c5f239827c61847195509a8d",
+          "summary_sha256": "1e32e8e3e74e7858a3dba1889a297fe201d473bcbd368002a3442d8403281d2e"
+        }
+      },
+      "decision": "PARK_CACHED_CONSUMER_DATAFLOW_NEGATIVE",
+      "elf_sha256": "3416bf680505c6f19a88afd353d982e61692f6e7adbecaa6af619fd8bbf2deef",
+      "historical_canonical_target_and_work_exact": true,
+      "job": "090-moe-tp-cached-fixed4",
+      "kfd_after": "EMPTY",
+      "mechanism": "moe_tp_cached_input_HQ",
+      "paired_target_and_counters_exact": true,
+      "plan_sha256": "15964c963c913f3b30ce7f02a70e6b16575c8b5f996acceca03bd099bc642cc8",
+      "pooled_tg_ratio": 0.8903257195534159,
+      "private_evidence_sha256": "54a94843ec8c8a42d843193ccd9394cbc0e625e5aab5e81fc5b4bbcd4d77a150",
+      "raw_job_result_sha256": "523c463df222edfb2a64b301056423c200b9928e88f89bb4dc88867859b738e3",
+      "raw_receipt_sha256": "c047eb8df76c5b2ccbd5facb4894b829051975640768963180350312e11e8703",
+      "raw_status": "PASS_NATIVE_MOE_TP_GATE",
+      "source_commit": "20687a9640ced45303ffa2bd859a24c3f7e69ee4",
+      "warm_second_request_tg_delta_ms": 219.4,
+      "warm_second_request_window_delta_ms": 4.305,
+      "width": 4
     }
   ],
   "schema": "qwen4.moe-tp-worldgraph-screen.v1",

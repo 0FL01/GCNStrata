@@ -971,3 +971,24 @@ cached scratch, reusing existing allocations and preserving the arithmetic.
 Repeated uncached reads are a hypothesis, not a proven attribution. Hardware
 screening follows the tree runtime gates under the remaining owned lease, or
 the next lease if the time budget is insufficient. The >=200 t/s goal stays open.
+
+### R5: cached MoE consumer follow-up also parked
+
+The distinct20687a96 cached-input/HQ prototype completes its T4 pair in68.4s
+after tree job083, before the original R5 deadline. The bounded publisher
+requires at least130s remaining and publishes with153.14s left; no later MoE
+job is queued. Both arms use ELF3416bf68 and preserve all256 canonical output
+IDs, input work and A159/O288. All four copied-weight proofs and final empty
+KFD pass. Warm second-request decode grows1566.2 to1785.6 ms (+219.4 ms);
+mean noninitial windows grow26.981 to31.286 ms (+4.305 ms). The two-request
+TG ratio is0.890326 (73.628807 to65.553621 t/s).
+
+Copying published Q8 input and gathered HQ into each rank's cached scratch
+did not remove the MoE TP regression. No exact cache-cost attribution follows
+from comparing separate ELFs/runs. This candidate is parked without T8,
+state/STOP/capacity/live or production gates; another MoE attempt needs a
+materially different dataflow. The combined screen receipt now includes090
+with the immutable packet, raw-log, scheduler decision and cleanup evidence.
+The next independent dense TP candidate preserves original cached owner
+histories/logits, using uncached remote mirrors only; its full coherent build
+and independent review are complete, but hardware qualification is pending.
