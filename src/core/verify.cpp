@@ -448,6 +448,7 @@ void Verifier::signal_gpu_waits() {
     ep_helper_.signal();
     dense_peers_.signal();
     if (auto* world = ep_window_cancel_.load(std::memory_order_acquire)) world->signal();
+    if (auto* ranks = rank_owned_cancel_.load(std::memory_order_acquire)) ranks->signal();
     // the words the spin kernels read (wait_flag_ge, wait_flag_ge_or) are mapped host memory, so a store here
     // reaches them with no API call; UINT32_MAX is past every ring.  (E-6's skip words are device memory, but
     // wait_flag_ge_or also returns on its flag.)  A host function raising flag B later only raises.
@@ -488,6 +489,8 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
         !dense_peers_.drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
     if (auto* world = ep_window_cancel_.load(std::memory_order_acquire))
         if (!world->drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
+    if (auto* ranks = rank_owned_cancel_.load(std::memory_order_acquire))
+        if (!ranks->drain(std::max(0, timeout_ms - (int)ms_since(t0)))) return false;
     trace_ev("RELEASE-DRAINED", -1, -1, (int64_t) ms_since(t0));   // aux: ms the GPU took to finish once released
     return true;
 }
@@ -574,16 +577,20 @@ Verifier::~Verifier() {
     dense_peers_.signal();
     ep_window_cancel_.store(nullptr, std::memory_order_release);
     if (ep_window_) ep_window_->signal();
+    rank_owned_cancel_.store(nullptr, std::memory_order_release);
+    if (rank_owned_) rank_owned_->signal();
     if (cs_) cudaStreamSynchronize(cs_);
     (void)ep_helper_.drain(5000);
     (void)dense_peers_.drain(5000);
     if (ep_window_) (void)ep_window_->drain(5000);
+    if (rank_owned_) (void)rank_owned_->drain(5000);
     if (sh_cs_) cudaStreamSynchronize(sh_cs_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
+    if (rank_commit_exec_) cudaGraphExecDestroy(rank_commit_exec_);
     for (auto& kv : exec_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
@@ -1432,7 +1439,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
         };
         try {
-            if (!is_qsa_layer(g, l)) {
+            if (!is_qsa_layer(g, l) && rank_owned_active()) {
+                if (G != 1 || tb != 0 || n != T || !rank_owned_eligible() ||
+                    !rank_owned_->record((int)l, T, xm, bo_, cs, err)) {
+                    if (err.empty()) err = "verify: rank GDN chain lost its single-window contract";
+                    return false;
+                }
+            } else if (!is_qsa_layer(g, l)) {
                 // ======================= GDN =======================
                 const WeightRef *wqkv = need(v, "attn_qkv.weight", err), *wg = need(v, "attn_gate.weight", err),
                                 *wout = need(v, "ssm_out.weight", err), *wa = need(v, "ssm_alpha.weight", err),
@@ -2767,6 +2780,56 @@ bool Verifier::ep_window_eligible() const {
            !Qwen4EpHelper::requested() && !Qwen4DensePeers::requested();
 }
 
+bool Verifier::rank_owned_eligible() const {
+    return ep_window_eligible() && !Qwen4EpWindow::requested() && !tree_ && !prof_on_ &&
+           !hs_n_ && !copy_used_ && !last_batch_ && !primary_commit_live_;
+}
+
+bool Verifier::prepare_qwen4_rank_owned(std::string& err) {
+    if (!Qwen4RankOwned::requested()) return true;
+    if (rank_owned_) return rank_owned_->enabled();
+    if (lb_ != 0) { err = "verify: rank ownership startup needs the first owner"; return false; }
+    std::array<Qwen4RankOwned::Stage, 4> info{};
+    std::array<Verifier*, 4> owners{};
+    Verifier* stage = this;
+    for (int d = 0; d < 4; ++d) {
+        if (!stage) { err = "verify: rank ownership requires four linked owners"; return false; }
+        const OnDevice on(stage->device_); stage->refresh_ar(); owners[d] = stage;
+        info[d] = {stage->device_, (int)stage->lb_, (int)stage->le_, stage->max_t_,
+                   stage->wt_, stage->g_, stage->ss_, stage->cs_, stage->rank_owned_eligible()};
+        stage = stage->next_;
+    }
+    if (stage) { err = "verify: rank ownership has more than four stages"; return false; }
+    auto ranks = std::make_shared<Qwen4RankOwned>();
+    if (!ranks->setup(info, err)) return false;
+    for (auto* owner : owners) {
+        owner->rank_owned_ = ranks;
+        owner->rank_owned_cancel_.store(ranks.get(), std::memory_order_release);
+    }
+    return true;
+}
+
+bool Verifier::begin_rank_decode(std::string& err) {
+    if (!Qwen4RankOwned::requested()) return true;
+    if (!rank_owned_ || lb_ != 0 || !wait_commit(err)) {
+        if (err.empty()) err = "verify: rank generation begins only at the prepared first owner";
+        return false;
+    }
+    for (Verifier* v = this; v; v = v->next_) {
+        const OnDevice on(v->device_); v->refresh_ar();
+        if (!v->rank_owned_eligible() || v->prelaunched_ || v->released_.load()) {
+            err = "verify: owner changed eligibility before rank decode"; return false;
+        }
+    }
+    return rank_owned_->import_state(err);
+}
+
+bool Verifier::rank_state_boundary(std::string& err) {
+    if (!rank_owned_) return true;
+    if (lb_ != 0) { err = "verify: rank external boundary needs the first owner"; return false; }
+    return wait_commit(err) && rank_owned_->boundary(err);
+}
+
 bool Verifier::prepare_qwen4_ep_window(std::string& err) {
     if (!Qwen4EpWindow::requested()) return true;
     if (ep_window_) return ep_window_->enabled();
@@ -2798,8 +2861,10 @@ bool Verifier::capture(int T, std::string& err) {
         err = "verify: EP window must be prepared during serve startup";
         return false;
     }
+    const bool ranked = rank_owned_active();
     cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
-    if (exec_t != nullptr) return true;
+    if (ranked ? rank_captured_[T] : exec_t != nullptr) return true;
+    if (ranked && !rank_owned_eligible()) { err = "verify: unsupported rank owner capture"; return false; }
     if (ep_window_ && !ep_window_->capture(T, err)) return false;
     if (!ep_helper_.setup(device_, (int)lb_, (int)le_, max_t_, hits_, ep_helper_eligible(), err) ||
         !ep_helper_.capture(T, err)) return false;
@@ -2928,6 +2993,14 @@ bool Verifier::capture(int T, std::string& err) {
 #endif
     }
 #endif
+    if (ranked) {
+        const bool bound = rank_owned_->bind_owner(device_, T, graph, err);
+        cudaGraphDestroy(graph);
+        if (!bound) return false;
+        rank_captured_[T] = true;
+        progress_beat();
+        return true;
+    }
     const bool made = instantiate_evicting(exec_t, graph, {}, "verify: instantiate: ", err);
     cudaGraphDestroy(graph);
     if (!made) return false;
@@ -2951,7 +3024,9 @@ bool Verifier::capture(int T, std::string& err) {
 }
 
 bool Verifier::capture_commit(std::string& err) {
-    if (commit_exec_ != nullptr) return true;
+    const bool ranked = rank_owned_active();
+    cudaGraphExec_t& current_commit = ranked ? rank_commit_exec_ : commit_exec_;
+    if (current_commit != nullptr) return true;
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     SessionState& ss = *ss_;
@@ -2989,8 +3064,8 @@ bool Verifier::capture_commit(std::string& err) {
         // state in two launches instead of two per layer (~70 graph nodes fewer; the same arithmetic per layer, bitwise).
         // The commit runs between a window and the draft round, which on HIP waits for it.
         static const bool commit_batch = [] { const char* e = std::getenv("STRATA_COMMIT_BATCH"); return !e || e[0] != '0'; }();
-        bool gdn_batched = false;
-        if (commit_batch && !loop_steps_) {
+        bool gdn_batched = ranked; // local rank histories commit together on all four rank streams
+        if (!ranked && commit_batch && !loop_steps_) {
             int64_t n_gdn = 0;
             bool norms_ok = true;   // the per-layer loop checks each layer's ssm_norm.weight: keep that check
             for (int64_t l = lb_; l < le_ && norms_ok; ++l)
@@ -3083,14 +3158,14 @@ bool Verifier::capture_commit(std::string& err) {
         if (graph) cudaGraphDestroy(graph);
         return false;
     }
-    if (ce != cudaSuccess || cudaGraphInstantiate(&commit_exec_, graph, 0) != cudaSuccess) {
+    if (ce != cudaSuccess || cudaGraphInstantiate(&current_commit, graph, 0) != cudaSuccess) {
         if (graph) cudaGraphDestroy(graph);
         err = std::string("verify: commit capture: ") + cudaGetErrorString(ce);
         return false;
     }
     cudaGraphDestroy(graph);
     if (loop_steps_ && always_publish_ &&
-        (cudaGraphUpload(commit_exec_,cs_)!=cudaSuccess || cudaStreamSynchronize(cs_)!=cudaSuccess)) {
+        (cudaGraphUpload(current_commit,cs_)!=cudaSuccess || cudaStreamSynchronize(cs_)!=cudaSuccess)) {
         err="known-wave commit graph upload failed"; return false;
     }
     return true;
@@ -3291,7 +3366,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     prelaunched_ = 0;
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
-    if (!pre && lb_ == 0 && (Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
+    if (!pre && lb_ == 0 && (rank_owned_active() || Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
                              (Qwen4EpWindow::requested() && T >= 2))) {
         // A peer setup allocates on every participant. Prepare the complete
         // PP chain before any graph can spin on a cross-device phase: the
@@ -3304,14 +3379,15 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                 err = "verify: EP window owner eligibility changed";
                 return false;
             }
-            captured = captured || (stage->ar_off_ ? stage->exec_nr_[T] : stage->exec_[T]) == nullptr ||
-                       stage->commit_exec_ == nullptr;
+            captured = captured || (stage->rank_owned_active() ? !stage->rank_captured_[T] || !stage->rank_commit_exec_ :
+                       (stage->ar_off_ ? stage->exec_nr_[T] : stage->exec_[T]) == nullptr || stage->commit_exec_ == nullptr);
             if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;
         }
         // Include the last owner and commit graphs, which are instantiated
         // after the peer captures. No capacity queries on warmed windows.
         if (captured && ep_window_ && !ep_window_->check_capacity(err)) return false;
         if (captured && dense_peers_.selective() && !dense_peers_.check_capacity(err)) return false;
+        if (captured && rank_owned_active() && !rank_owned_->check_capacity(err)) return false;
     }
     if (!capture(T, err) || !capture_commit(err)) return false;
     const bool chain = chain_overlap();
@@ -3321,6 +3397,41 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (ep_window_ && ep_window_->active(T) && (pre || chain || !ep_window_eligible())) {
         err = "verify: EP window excludes prelaunch and split overlap";
         return false;
+    }
+    if (rank_owned_active() && (chain || !rank_owned_eligible() || (!pre && lb_ != 0))) {
+        err = "verify: persistent ranks require one complete first-owner launch"; return false;
+    }
+    if (rank_owned_active() && lb_ == 0 && !pre) {
+        struct RankRound {
+            Qwen4RankOwned* ranks; bool complete = false;
+            ~RankRound() { if (!complete) { ranks->signal(); (void)ranks->drain(5000); } }
+        } round{rank_owned_.get()};
+        if (!rank_owned_->capture(T, err)) return false;
+        for (Verifier* stage = this; stage; stage = stage->next_) {
+            if (stage->prelaunched_ || stage->primary_commit_live_ || stage->released_.load() ||
+                !stage->rank_owned_eligible() || T > stage->max_t_ || pos0 < 0 ||
+                pos0 > stage->ss_->qsa_states[stage->ss_->qsa_primary()].max_cells - T) {
+                err = "verify: rank owner is not idle or in bounds"; return false;
+            }
+        }
+        // All owner inputs precede any epoch publication or graph launch.
+        for (Verifier* stage = this; stage; stage = stage->next_) {
+            const OnDevice owner(stage->device_);
+            if (stage != this && stage->pre_launch_ && !stage->pre_launch_(stage->cs_, err)) return false;
+            if (!stage->staged_) stage->stage_inputs(T, tokens, pos0);
+            stage->staged_ = false;
+            if (stage->trace_h_) std::memset(stage->trace_h_, 0, stage->trace_n_ * 8);
+            if (stage->h_bal_) std::memset(stage->h_bal_, 0, stage->bal_p_.size() * 4 * 8);
+            if (stage->h_plan_err_) *(volatile uint32_t*)stage->h_plan_err_ = 0;
+            if (!(stage->ss_->ple.ready() && stage->ple_stage())) *(volatile uint32_t*)stage->h_flag_ = 1;
+            stage->trace_ev("WINDOW", -1, -1, pos0 * 16 + T);
+        }
+        std::atomic_thread_fence(std::memory_order_seq_cst); _mm_sfence();
+        if (!rank_owned_->launch(T, err)) return false;
+        for (Verifier* stage = this; stage; stage = stage->next_) stage->prelaunched_ = T;
+        const bool ok = run(T, tokens, pos0, pool, user, out, err);
+        if (!ok || !rank_owned_->finish(err)) return false;
+        round.complete = true; return true;
     }
     const auto stage_dflash_taps = [&]() {
         // Both split schedules publish this stage's rows. Enqueue behind its graph,
@@ -3872,6 +3983,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         return false;
     }
     if (n_keep < 1 || n_keep > last_t_) { err = "verify: commit count out of range"; return false; }
+    if (rank_owned_active() && lb_ == 0 && !rank_owned_->commit(n_keep, last_t_, err)) return false;
     if(tree_&&last_t_>1) {
         try {
             if(!tree_->canonical()) {
@@ -3935,7 +4047,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
                              (long long) ct.n);
         }
         if (ct.on) cudaEventRecord(ct.b, cs_);
-        const cudaError_t le = cudaGraphLaunch(commit_exec_, cs_);
+        const cudaError_t le = cudaGraphLaunch(rank_owned_active() ? rank_commit_exec_ : commit_exec_, cs_);
         if (ct.on) { cudaEventRecord(ct.e, cs_); ct.pending = true; }
         if (le != cudaSuccess) { err = std::string("verify: commit launch: ") + cudaGetErrorString(le); return false; }
         if (defer_this) primary_commit_live_ = true;   // remains live even if recording its event fails
@@ -3981,11 +4093,13 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     }
     if(tree_&&tree_->error()) {err="verify tree: canonical commit device validation failed";return false;}
     if(tree_&&last_t_>1)tree_->finish_commit();
+    if (rank_owned_active() && lb_ == 0 && !rank_owned_->wait_commit(err)) return false;
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
     return !defer_this || next_->wait_commit(err);
 }
 
 bool Verifier::wait_commit(std::string& err) {
+    if (rank_owned_ && lb_ == 0 && !rank_owned_->wait_commit(err)) return false;
     if (primary_commit_live_) {
         const OnDevice on_device(device_);
         const cudaError_t se = commit_pending_ ? cudaEventSynchronize(commit_done_) : cudaStreamSynchronize(cs_);
@@ -4015,7 +4129,7 @@ bool Verifier::wait_commit(std::string& err) {
 
 bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& err) {
     const OnDevice on_device(device_);
-    if (Qwen4EpHelper::requested() || Qwen4EpWindow::requested()) { err = "verify: Qwen4 EP does not support batch slots"; return false; }
+    if (Qwen4EpHelper::requested() || Qwen4EpWindow::requested() || Qwen4RankOwned::requested()) { err = "verify: Qwen4 distributed experiments do not support batch slots"; return false; }
     if (g_ == nullptr || ss_ == nullptr) { err = "verify: init_slots before init"; return false; }
     if (slots.empty()) {
         err = "verify: init_slots needs at least one session";

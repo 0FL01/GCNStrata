@@ -5580,6 +5580,19 @@ int main(int argc, char** argv) {
             if (why) { std::fprintf(stderr,"strata generate: STRATA_Q4_TP_SELECTIVE: %s\n",why); return 2; }
         }
     }
+    if (strata::core::Qwen4RankOwned::requested()) {
+        const auto enabled=[](const char* name) { const char* v=std::getenv(name); return v && std::strcmp(v,"0"); };
+        const char* why = std::strcmp(std::getenv("STRATA_Q4_RANK_OWNED"),"1") ? "strict control must equal 1"
+            : !strata::core::kQ4Lite || !o.serve ? "requires Qwen4 single-stream --serve"
+            : o.pipeline_windows || o.batch || o.batch_mtp || o.layer_split!="10,20,30" ? "requires ordinary PP4 split10/20/30 PW0"
+            : o.spec<2 || o.spec>8 || o.spec_split ? "requires unsplit spec2..8"
+            : !o.no_prefill_borrow || o.adapt_every || o.adapt_async || o.pcie_frac!=0 ? "requires immutable all-resident expert banks"
+            : enabled("STRATA_Q4_EP_HELPER") || strata::core::Qwen4EpWindow::requested() || enabled("STRATA_Q4_TP_SELECTIVE") ||
+              enabled("STRATA_Q4_DENSE_PEERS") || enabled("STRATA_QWEN4_TREE") || enabled("STRATA_ONE_TOKEN_COMMIT") ||
+              enabled("STRATA_SPLIT_OVERLAP") || enabled("STRATA_DF_BRANCH") || enabled("STRATA_SIDE_MIXER") ? "excludes other peer, tree, split and one-token self-commit paths"
+            : nullptr;
+        if(why) {std::fprintf(stderr,"strata generate: STRATA_Q4_RANK_OWNED: %s\n",why);return 2;}
+    }
     if (strata::core::Qwen4EpWindow::requested()) {
         const char* why = !o.serve ? "requires --serve" : o.pipeline_windows != 0 ? "requires --pipeline-windows 0"
             : o.batch != 0 || o.batch_mtp ? "does not support batch slots" : o.spec < 2 || o.spec > 8 ? "requires --spec 2..8"
@@ -10170,7 +10183,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: Qwen4 EP window cannot lend resident expert slots to prefill\n");
             return 1;
         }
-        if (!ver.prepare_qwen4_ep_window(err)) {
+        if (!ver.prepare_qwen4_ep_window(err) || !ver.prepare_qwen4_rank_owned(err)) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }
@@ -13818,7 +13831,7 @@ int main(int argc, char** argv) {
             // the last request's final commit may still be running on the verifier's stream (set_commit_async):
             // everything below reads, restores or zeroes the session from other streams and the host (the end of the
             // last request waited already; this covers a request that ended on an error path)
-            if (!ver.wait_commit(err)) {
+            if (!ver.wait_commit(err) || !ver.rank_state_boundary(err)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
             }
@@ -15771,6 +15784,9 @@ int main(int argc, char** argv) {
             for (int64_t i = 0; i < p; ++i) consumed.push_back((int32_t) ids[(size_t) i]);
             const char* finish = "length";
             const Clock::time_point d0 = Clock::now();
+            // Import after the decode timer starts. Prefill, checkpoint and restore
+            // have finished on canonical session state before this generation.
+            if (!ver.begin_rank_decode(err)) { std::printf("ERR %s\n",err.c_str()); return 1; }
             // STRATA_DFLASH2 state of this request: the drafter's context reaches df2_hi (-1: empty); df2_k proposals for
             // the next window are in drafts[0..df2_k)
             int64_t df2_hi = -1;
@@ -16946,12 +16962,15 @@ int main(int argc, char** argv) {
                 x = outv[(size_t) kept_rows - 1];
                 p += kept_rows;
             }
-            const double decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
-            // the last commit (set_commit_async): the session is complete before anything reads or copies it
-            if (!ver.wait_commit(err)) {
+            double decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
+            // The final canonical materialization precedes cache/hash consumers,
+            // including EOS and STOP, and remains inside the candidate TG timer.
+            if (!ver.wait_commit(err) || !ver.rank_state_boundary(err)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
             }
+            if (strata::core::Qwen4RankOwned::requested())
+                decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
             if(df2_tree)std::fprintf(stderr,"strata dflash2 tree: %lld windows %lld verifier nodes %lld committed inputs %.6f emitted/window\n",
                 (long long)tree_rounds,(long long)tree_nodes,(long long)tree_kept,tree_rounds?double(tree_kept)/tree_rounds:0.0);
             if (q4_mtp_adapt_mode && dec_windows > 0) {

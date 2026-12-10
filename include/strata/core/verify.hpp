@@ -31,6 +31,7 @@
 #include "strata/core/qwen4_ep_helper.hpp"
 #include "strata/core/qwen4_ep_window.hpp"
 #include "strata/core/qwen4_dense_peers.hpp"
+#include "strata/core/qwen4_rank_owned.hpp"
 #include "strata/core/qwen4_tree_window.hpp"
 #include "strata/kernels/sampler.hpp"
 
@@ -112,6 +113,11 @@ public:
     /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
     /// Retains prefill banks, copies/proves foreign quarters, before serving requests.
     bool prepare_qwen4_ep_window(std::string& err);
+    bool prepare_qwen4_rank_owned(std::string& err);
+    // Prefill/checkpoint/restore use canonical session state. The decode-only
+    // generation is explicit, never inferred from sequence position.
+    bool begin_rank_decode(std::string& err);
+    bool rank_state_boundary(std::string& err);
 
     /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` = argmax after token t.
     /// The PLE rows are gathered here from `ss.ple_prev` and the tokens.  Captures the T-token graph on first use.
@@ -413,6 +419,12 @@ private:
     bool ep_window_eligible() const;
     Qwen4DensePeers dense_peers_;
     bool dense_peers_eligible() const;
+    std::shared_ptr<Qwen4RankOwned> rank_owned_;
+    std::atomic<Qwen4RankOwned*> rank_owned_cancel_{nullptr};
+    bool rank_owned_active() const { return rank_owned_ && rank_owned_->active(); }
+    bool rank_owned_eligible() const;
+    bool rank_captured_[9]{};
+    cudaGraphExec_t rank_commit_exec_ = nullptr;
     RemoteExpertOpt* remote_opt_ = nullptr;
     bool capture(int T, std::string& err);
     // batch windows (see init_slots)

@@ -27,6 +27,7 @@ def budget(width: int, cells: int) -> dict:
             "rank_state_bytes": gdn * state // 4,
             "foreign_projection_bytes_all_ranks": gdn * projected_weights * 3 // 4,
             "full_projection_bytes": gdn * projected_weights,
+            "packed_projection_bytes_added_all_ranks": gdn * projected_weights,
             "per_layer_wire_bytes": {"mixed_input": publish, "q8_blocks": block_gather, "output": result},
             "window_wire_bytes": gdn * (publish + block_gather + result),
             "request_boundary_state_bytes_both_directions": 2 * gdn * state,

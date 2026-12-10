@@ -26,6 +26,7 @@ EP2_PROFILE = 'qwen4-dflash2-ep2-window-kernel-v1'
 KQUANT_PROFILE = 'qwen4-dflash2-kquant-reuse-kernel-v1'
 TP_PROFILE = 'qwen4-dflash2-selective-tp-kernel-v1'
 TP_CACHE_PROFILE = 'qwen4-dflash2-selective-tp-cached-kernel-v1'
+RANK_OWNED_PROFILE = 'qwen4-dflash2-rank-owned-kernel-v1'
 TRANSITIONS = {PROFILE: DELTA,
                HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
                EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
@@ -34,7 +35,8 @@ TRANSITIONS = {PROFILE: DELTA,
                EP2_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_EP_RANKS': '2'},
                KQUANT_PROFILE: {'STRATA_Q4_KQUANT_REUSE': '1'},
                TP_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1'},
-               TP_CACHE_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1', 'STRATA_Q4_TP_LOCAL_CACHE': '1'}}
+               TP_CACHE_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1', 'STRATA_Q4_TP_LOCAL_CACHE': '1'},
+               RANK_OWNED_PROFILE: {'STRATA_Q4_RANK_OWNED': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
                         'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T',
                         'STRATA_DFLASH2_COST_BY_WIDTH'))
@@ -70,6 +72,13 @@ def config_transition(base, candidate, policy, declared):
     if declared['kind'] != PROFILE:
         need(env.get('STRATA_Q4_Q8_POLICY') == '1', 'Candidate transition requires the selected Q8 policy')
     need(not set(delta) & set(env), 'Selected profile already contains a candidate kernel override')
+    if declared['kind'] == RANK_OWNED_PROFILE:
+        incompatible = ('STRATA_Q4_EP_WINDOW', 'STRATA_Q4_EP_HELPER', 'STRATA_Q4_DENSE_PEERS',
+                        'STRATA_Q4_TP_SELECTIVE', 'STRATA_Q4_TP_LOCAL_CACHE', 'STRATA_Q4_MOE_TP',
+                        'STRATA_Q4_MOE_WORLDGRAPH', 'STRATA_QWEN4_TREE', 'STRATA_SPLIT_OVERLAP',
+                        'STRATA_DF_BRANCH', 'STRATA_SIDE_MIXER', 'STRATA_ONE_TOKEN_COMMIT')
+        need(all(env.get(key, '0') == '0' for key in incompatible),
+             'Persistent rank ownership requires its own single-stream full-window schedule')
     if declared['kind'] in (TP_PROFILE, TP_CACHE_PROFILE):
         incompatible = ('STRATA_Q4_EP_WINDOW', 'STRATA_Q4_EP_HELPER', 'STRATA_Q4_DENSE_PEERS',
                         'STRATA_SPLIT_OVERLAP', 'STRATA_DF_BRANCH', 'STRATA_SIDE_MIXER',

@@ -115,7 +115,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_hc_ep_candidates_keep_selected_q8_and_exact_named_delta(self):
         base, _, policy, _ = self.configs()
         base['env'].update(k.DELTA)
-        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE, k.TP_PROFILE, k.TP_CACHE_PROFILE):
+        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE, k.TP_PROFILE, k.TP_CACHE_PROFILE, k.RANK_OWNED_PROFILE):
             delta = k.TRANSITIONS[kind]
             declared = {'kind': kind, 'environment_delta': dict(delta)}
             candidate = copy.deepcopy(base); candidate['env'].update(delta)
@@ -140,7 +140,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_new_http_profiles_cannot_hide_controls_or_drop_selected_controls(self):
         import agentops_http_container as p
         self.assertEqual(p.KERNEL_DELTAS,k.TRANSITIONS)
-        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE,k.TP_PROFILE,k.TP_CACHE_PROFILE):
+        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE,k.TP_PROFILE,k.TP_CACHE_PROFILE,k.RANK_OWNED_PROFILE):
             delta=k.TRANSITIONS[kind]
             reference={'STRATA_Q4_Q8_POLICY':'1','STRATA_DFLASH2_T':'0'}
             candidate=dict(reference,**delta)
@@ -151,6 +151,21 @@ class KernelPolicyTest(unittest.TestCase):
                                      (candidate,dict(delta,STRATA_Q4_Q8_POLICY='1')),
                                      (candidate,k.DELTA)):
                 with self.assertRaises(RuntimeError):p.normalize_reference_environment(changed,declared,reference,kind)
+
+    def test_rank_ownership_rejects_other_state_and_peer_schedules(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
+        delta = k.TRANSITIONS[k.RANK_OWNED_PROFILE]
+        declared = {'kind':k.RANK_OWNED_PROFILE, 'environment_delta':dict(delta)}
+        candidate = copy.deepcopy(base); candidate['env'].update(delta)
+        self.assertEqual(k.config_transition(base,candidate,policy,declared),delta)
+        for key in ('STRATA_Q4_EP_WINDOW','STRATA_Q4_TP_SELECTIVE','STRATA_QWEN4_TREE',
+                    'STRATA_ONE_TOKEN_COMMIT','STRATA_SPLIT_OVERLAP','STRATA_Q4_MOE_WORLDGRAPH'):
+            before = copy.deepcopy(base); before['env'][key] = '1'
+            after = copy.deepcopy(before); after['env'].update(delta)
+            with self.assertRaises(RuntimeError): k.config_transition(before,after,policy,declared)
+        for value in ('0','2',''):
+            after = copy.deepcopy(candidate); after['env']['STRATA_Q4_RANK_OWNED'] = value
+            with self.assertRaises(RuntimeError): k.config_transition(base,after,policy,declared)
 
     def test_sequential_ep_after_hc_retains_prior_hc(self):
         base,_,policy,_=self.configs();base['env'].update(k.DELTA,STRATA_Q4_HC_DIRECT='1')
