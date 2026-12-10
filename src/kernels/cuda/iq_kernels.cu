@@ -5,6 +5,7 @@
 // MIT license, third_party/ggml/LICENSE).  The block structs and codebook grids come from its ggml-common.h,
 // included unchanged.
 #include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/kernels/dp4a.hpp"
@@ -5419,6 +5420,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     }
 #endif
     check("native_expert_grouped/gu");
+    qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
     const long long nh = (long long) cap_entries * L.n_ff;
     // gfx906: the separate SwiGLU and q8_1 passes stay the default (the A/B baseline); the RDNA one-pass
     // kernel (bitwise the same) with STRATA_HIP_SWIGLU_FUSED=1
@@ -5432,6 +5434,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                                                                                 (int) L.n_ff, hq);
     }
     check("native_expert_grouped/swiglu");
+    qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
     }
     if (g_exp_phase == 1) return;
     const int d_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_ff == 640) ? (L.d_type == 20 || L.d_type == 40 || L.d_type == 3 || L.d_type == 2 ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
