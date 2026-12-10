@@ -319,6 +319,7 @@ if(STRATA_HIP_GFX906)
   add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/core/graph.cpp src/core/weights.cpp
                                src/core/qwen4_affine_pack.cpp
                                src/core/qwen4_w4a4_pack.cpp
+                               src/core/qwen4_head_ep4_layout.cpp
                                src/core/layout.cpp)
   target_include_directories(strata_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
@@ -2187,6 +2188,10 @@ endif()
 
 # Additive token-tree arithmetic oracle. No product target dispatches it.
 if(STRATA_BUILD_TESTS)
+  add_executable(qwen4_head_ep4_layout_test bench/qwen4_decode/test_head_ep4_layout.cpp
+                  src/core/qwen4_head_ep4_layout.cpp)
+  target_include_directories(qwen4_head_ep4_layout_test PRIVATE include)
+  add_test(NAME qwen4_head_ep4_layout_test COMMAND qwen4_head_ep4_layout_test)
   add_executable(qwen4_token_tree_test bench/qwen4_decode/test_token_tree.cpp)
   target_include_directories(qwen4_token_tree_test PRIVATE include)
   add_test(NAME qwen4_token_tree_test COMMAND qwen4_token_tree_test)
