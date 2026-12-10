@@ -205,7 +205,8 @@ int main(int argc,char** argv){
                 for(int p=0;p<base;){const int t=std::min(512,base-p);a.set_input(input,p,t);a.set_keep(t);st.join_default();produce(a,weights,t,ctx,st);commit(a,weights,t,st);st.sync();need(a.status()==0,"prefix build");p+=t;}
                 ck(cudaMemcpyAsync(prefix.data,a.state.data,a.state.bytes,cudaMemcpyDeviceToDevice,st.s),"retain numerical prefix");st.sync();
                 for(int t:{1,2,3,512}){
-                    std::vector<int> keeps={0,t};if(t>1)keeps.insert(keeps.begin()+1,1);if(t>3)keeps.insert(keeps.begin()+2,t/2);
+                    std::vector<int> keeps;
+                    if(t<=8)for(int keep=0;keep<=t;++keep)keeps.push_back(keep);else keeps={0,1,t/2,t};
                     for(int keep:keeps){case_numeric(a,ref,weights,input,prefix,base,t,keep,ctx,st,segment);++cases;}
                 }
             }
