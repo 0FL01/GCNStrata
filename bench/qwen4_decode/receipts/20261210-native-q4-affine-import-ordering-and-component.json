@@ -787,6 +787,11 @@
     "047": "ee637b5d1b418bed6a2b25619d8a21668a7a5c30e2f9baca0db50ef2a710b7f8",
     "048": "8a2745207d203d5e5fee7ed84125e5d0570ed9b5b32ebbbbc90e91ab7a9d9d84"
   },
+  "root_independent_review": {
+    "scope": "Retained artifact hashes, recorded numerical/state witnesses and independently recomputed timing/accounting. No new GPU run, model quality or promotion claim.",
+    "sha256": "5f0b6eb56aaf9bd2b3efbb22e62ea9ce48ea7adc76ffa043da00c12cc22a9881",
+    "status": "ROOT_RAW_RECOMPUTE_PASS_STRICT_COMPONENT_ALL_WIDTHS"
+  },
   "runtime_source_commit": "937b96d554a508d9130d5d2dfe938d4ae5f18e8f",
   "schema": "qwen4.native-q4-affine.corrected-component.public.v1",
   "source_commit": "ba33bced074b5f4c10cb3b3ea566d4861e11ecb1",

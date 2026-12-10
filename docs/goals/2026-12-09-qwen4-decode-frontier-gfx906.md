@@ -2615,3 +2615,30 @@ Same-ELF complete DOT8 versus DOT4 costs were T1 0.071589 versus 0.074047 ms, T2
 Bulk did not select DOT8: T4096 complete cost was 97.139282 ms versus DOT4 94.874110; native down alone was about 54.8 ms in either arm. T768 was 17.101625 versus 17.032770 ms. Both comparisons still use repeated actual T2 routes and the native grouped control, not the production MMQ prefill baseline. The next material discriminator must expose multiple grouped token rows/activation reuse and measure the complete operator against the actual MMQ path where applicable. Existing GU already reuses each expert's weights in registers across its entry loop, so another proposal must not claim that existing reuse as a new mechanism.
 
 Evidence: `bench/qwen4_decode/receipts/20261210-native-q4-affine-preload-component.json`, raw SHA `c9d54e65…`, actual receipt `c08b8a3e…`, frozen plan `6517a66b…`. All real task-quality, full-context capacity and clean full-model speed gates remain separate. Selected production is unchanged.
+
+
+### R9 independent evidence and experimental source integration
+
+The main branch now retains the opt-in affine source history (including measured
+`937b96d`, probe correction `ba33bce`, and vector-load prototype `08d2ed9`) plus
+separate numerical native/HTTP qualification. Default dispatch and selected e12
+production are unchanged. The fixed-input native driver is source-pinned at
+`1986761`; its frozen observed output caps are a diagnostic, not live task budgets.
+Ninety-five relevant merged-tree CPU tests passed across numerical, exact-profile,
+HTTP admission and full-GDN qualification. The runtime C++/CMake subtree before
+new component work is byte-identical to the coherently built `08d2ed9` source;
+this is source binding, not a new selected production build.
+
+Root independently rehashed and recomputed the retained HC 060–063, affine
+047–048, preload 064, and short/full-model 050/070 bundles. Reviews are
+`bf2b86ee2247be86f653f9754720e9ef48454559960c79116ea8961e33c26c3f`,
+`5f0b6eb56aaf9bd2b3efbb22e62ea9ce48ea7adc76ffa043da00c12cc22a9881`,
+`8b61b899cb4cdec51fa867aa44c7a0f6b35c797ac0375128eec49844c9320f3e`,
+and `2d2532e201377242e7a5c1ca88d2ac352461c40044a5fd90ddce48bade4843b5`.
+The last review confirms the short own-target 64-token/four-owner/30-GDN result
+and all 56 full28 request records. Affine 937 remains unqualified for live quality
+and 350K: its fixed-input prefill regresses 24.93%, while changed output work
+(10727 versus 12993 generated tokens) prevents a comparable speed/TTCR claim.
+Do not repeat unchanged 937 long gates. Continue the changed HC dataflow and
+complete-operator token/activation tiling with the actual production MMQ bucket
+control; no single component rate establishes the 200 t/s goal.

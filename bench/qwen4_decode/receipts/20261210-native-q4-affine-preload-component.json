@@ -833,6 +833,11 @@
   "raw_files_verified": 9,
   "raw_sha256": "c9d54e6575ddd10b74314df2ef8e5d2b3766611e15b1d756d8863bd0c2962c92",
   "receipt_sha256": "c08b8a3ed0b39b33a34f240da594ffaa3506ea2c8c7b532f7bba3f3169ece944",
+  "root_independent_review": {
+    "scope": "Retained artifact hashes, recorded numerical/state witnesses and independently recomputed timing/accounting. No new GPU run, model quality or promotion claim.",
+    "sha256": "8b61b899cb4cdec51fa867aa44c7a0f6b35c797ac0375128eec49844c9320f3e",
+    "status": "ROOT_RAW_RECOMPUTE_PASS_PRELOAD_COMPONENT_ALL_WIDTHS"
+  },
   "root_packet_review_sha256": "e7e2dc14b90bb6ef3c3fecd596d2f7abc348b32e88b75b8be803e2ca4d777d9f",
   "runtime_sha256": "cd33149dcb83838246047d469c39bf884accc88d6e83cd3eb66f1a0a94e2d4d7",
   "schema": "qwen4.native-q4-preload.component.public.v1",

@@ -1954,6 +1954,11 @@
       ]
     ]
   },
+  "root_independent_review": {
+    "scope": "Retained artifact hashes, recorded numerical/state witnesses and independently recomputed timing/accounting. No new GPU run, model quality or promotion claim.",
+    "sha256": "bf2b86ee2247be86f653f9754720e9ef48454559960c79116ea8961e33c26c3f",
+    "status": "ROOT_RECOMPUTE_PASS_COMPONENT_NUMERICS_AND_SPEED_PASS"
+  },
   "runtime_dispatch_changed": false,
   "schema": 1,
   "source": {

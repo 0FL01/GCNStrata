@@ -131,6 +131,11 @@
     "output_ids_equal": true,
     "raw_drafter_and_spare_state_equality_claim": false
   },
+  "root_independent_review": {
+    "scope": "Retained artifact hashes, recorded numerical/state witnesses and independently recomputed timing/accounting. No new GPU run, model quality or promotion claim.",
+    "sha256": "2d2532e201377242e7a5c1ca88d2ac352461c40044a5fd90ddce48bade4843b5",
+    "status": "ROOT_RECOMPUTE_PASS_SHORT_OWN_TARGET_AND_FULL28_DIAGNOSTIC"
+  },
   "runtime": {
     "build_receipt_sha256": "c35e2e5460784625d035c4a6243c72103173c2f2ffe7b24340fde71a881e2c92",
     "elf_sha256": "853ca460366db0e9d1e0f02a5215c37e6f707e651dd7e5ad5fd58414df590637",
