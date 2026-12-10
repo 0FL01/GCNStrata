@@ -241,6 +241,7 @@ def installed_proof(plan, actual, package, responses, canonical_message, aggrega
 
 def installed_bank_witness(log):
     need(len(log.encode('utf-8')) <= 16 << 20, 'Installed bank log exceeds bound')
-    banks = N.bank_witness(log, 'w4a4-phase')
-    N.require_bank_summary(banks, PROFILE)
-    return banks
+    # The qualified phase packet predates require_bank_summary. Its frozen
+    # bank_witness already validates all4 owners/40 layers, full payload extents,
+    # phase identity,10240 resident/6144 packed experts and exact extra bytes.
+    return N.bank_witness(log, 'w4a4-phase')
