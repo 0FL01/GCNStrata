@@ -181,6 +181,8 @@ def run(a):
                     if kernel:
                         env = kernel_policy.state_reference_environment(env)
                 elif arm == 'forced-reject':
+                    if kernel:
+                        env = kernel_policy.forced_reject_environment(env)
                     payload = out / 'forced-reject.bin'
                     payload.write_bytes(rejection_payload(base['ids'], reference['actual/base']['tokens']))
                     env.update(STRATA_DFLASH2_T='8', STRATA_DFLASH2_REPLAY='/forced-reject.bin')
@@ -191,7 +193,9 @@ def run(a):
             cmd = command(name, owner, plan['image'], profile['binary'], args, env, mounts, extra)
             q.dump(armout / 'resolved.private.json', {'source': profile['source_commit'], 'elf_sha256': profile['elf_sha256'],
                    'config_sha256': profile['config_sha256'], 'args': args, 'env': env, 'cmd': cmd,
-                   'diagnostic_policy_overrides': state, 'proposal_replay_bypasses_drafter_ask': arm == 'forced-reject'})
+                   'diagnostic_policy_overrides': state, 'proposal_replay_bypasses_drafter_ask': arm == 'forced-reject',
+                   'width_cost_policy_bypassed_for_forced_replay': arm == 'forced-reject' and
+                       profile['env'].get('STRATA_DFLASH2_COST_BY_WIDTH') == '1'})
             native, complete, rows, checks = None, False, {}, {}
             try:
                 native = q.Native(cmd, name, owner, armout / 'native.private.log', a.arm_timeout)

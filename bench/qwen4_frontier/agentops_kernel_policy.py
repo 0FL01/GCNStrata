@@ -81,6 +81,13 @@ def state_reference_environment(env):
     return {key: value for key, value in env.items() if key not in DFLASH_ENV and key not in S.MTP_ENV}
 
 
+def forced_reject_environment(env):
+    """Fixed-width replay diagnoses target rollback, not adaptive cost choices."""
+    result = dict(env)
+    result.pop('STRATA_DFLASH2_COST_BY_WIDTH', None)
+    return result
+
+
 def native_transition(plan, profiles, configs):
     need(plan.get('schema') == NATIVE_SCHEMA, 'Explicit kernel qualification schema required')
     need(all(profiles[key]['drafter'] == 'dflash2' and profiles[key]['spec'] == 8

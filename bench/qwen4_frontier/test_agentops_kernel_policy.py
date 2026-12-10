@@ -64,6 +64,18 @@ class KernelPolicyTest(unittest.TestCase):
         profiles['reference']['drafter'] = 'mtp'
         with self.assertRaises(RuntimeError): k.native_transition(plan, profiles, {'reference': base, 'candidate': candidate})
 
+    def test_forced_replay_bypasses_only_width_cost_without_mutating_candidate(self):
+        env = {'STRATA_DFLASH2_COST_BY_WIDTH': '1', 'STRATA_DFLASH2_T': '0',
+               'STRATA_DFLASH2': '/qualified-drafter', 'STRATA_Q4_Q8_POLICY': '1',
+               'STRATA_TARGET_STATE_HASH': '1', 'STRATA_Q4_HC_DIRECT': '1'}
+        original = dict(env)
+        replay = k.forced_reject_environment(env)
+        self.assertEqual(replay, {key: value for key, value in env.items()
+                                  if key != 'STRATA_DFLASH2_COST_BY_WIDTH'})
+        self.assertEqual(env, original)
+        self.assertEqual(k.forced_reject_environment(replay), replay)
+        self.assertIsNot(k.forced_reject_environment(replay), replay)
+
 
     def test_http_transition_keeps_installed_three_pack_aliases_once(self):
         import agentops_http_candidate as c
