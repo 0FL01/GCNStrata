@@ -1,3 +1,4 @@
+#include "strata/core/qwen4_dense_w4_profile.hpp"
 #if defined(STRATA_HC_BF16_CLONE_BUILT)
 #include "hc_bf16_clone_gate.hpp"
 #endif
@@ -10,6 +11,8 @@
 #if defined(STRATA_QWEN4_HC_BUILT)
 #include "hc_qwen4.hpp"
 #endif
+#include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "hc_qwen4_hpa_state.hpp"
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
@@ -2770,6 +2773,14 @@ const core::WeightRef* need(const core::LayerView& v, const char* suffix, std::s
 }
 bool native_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y, int64_t T, const std::string& name,
                  std::string& err, int64_t ldy = 0, int64_t ldx = 0) {
+    const auto dense_shape=core::qwen4_dense_w4::shape(name);
+    if(core::qwen4_dense_w4::requested() && dense_shape.selected){
+        if(!w || !core::qwen4_dense_w4::weight_valid(*w,dense_shape) ||
+           !gm.dense_w4(X,w->dense_w4,Y,T,w->ne1,w->ne0,ldy,ldx)){
+            err="prefill: explicit W4F16 admission/launch failed: "+name;return false;
+        }
+        return true;
+    }
     if (!w->native_data) { err = "prefill: " + name + " has no native GGUF blocks (run with --native)"; return false; }
     gm.native(X, w->native_type, w->native_data, Y, T, w->ne1, w->ne0, ldy, 0.0f, ldx);
     return true;
@@ -3561,10 +3572,40 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     wd = &wd_q8; wu = &wu_q8;
                 }
                 pt.mark(kPfHc, cs);
-                // the xn16 token stride of this chunk (the writers of both halves and of the fused write-backs use it)
+                // Also used by the existing FP32 residual write/norm tail.
                 const int64_t ldx = hcd_exact() && T >= std::max<int64_t>(pf_switch_min_t(), 64) && !gr_unfused() &&
                                             !m.xn16_lo ? D + XN_PAD : D;
-                const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;   // xn16 holds FP16 (its writers and readers below)
+                const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
+                if(wd->kind==core::WeightKind::Qwen4HcF16) {
+                    // This numerical profile owns HC arithmetic in every prompt
+                    // and target decode row. Other prefill operators retain their
+                    // existing representations; no global FP16 prefill switch.
+                    if(!core::qwen4_hc_dot2::requested() || !core::kQ4Lite || g.n_layers!=40 ||
+                       wn->kind!=core::WeightKind::F32 || wu->kind!=core::WeightKind::Qwen4HcF16 ||
+                       wi->kind!=core::WeightKind::Qwen4HcF16 || !wd->resident || !wu->resident || !wi->resident ||
+                       m.f16_io || m.xn_f16 || m.xn16_lo || m.lo16_lo || m.mixed_bf_lo ||
+                       m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ ||
+                       gr_unfused() || hc_upmix() || hcd_exact() || cpu_share_on() || split_help_env()) {
+                        err="prefill: HC DOT2 requires owned ordinary Qwen4 main40 rows";return false;
+                    }
+                    strata::kernels::FusedGrArgs a;
+                    a.R=m.R;a.R_out=m.R;a.apply=false;a.w_norm=(const float*)wn->data;
+                    a.w_down=(const uint16_t*)wd->data;a.w_up=(const uint16_t*)wu->data;
+                    a.w_inject=(const uint16_t*)wi->data;a.eps=EPS;a.lo=m.lo;a.rs=m.grs;
+                    a.inject_out=m.inj;a.mixed=m.mixed;
+                    // This ordinary HC image carve has no consumer on another
+                    // stream. Typed HC owns its FP16 contents through this read;
+                    // the later residual/norm tail may overwrite it in order.
+                    strata::kernels::qwen4_hc_dot2_read_packed_batch(a,int(T),m.mixed_bf,m.mixed_h,
+                        m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
+                    normed=false;
+                } else {
+                if(core::qwen4_hc_dot2::requested() && !core::qwen4_hc_dot2::narrow_only()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}
+                if(core::qwen4_hc_dot2::narrow_only() && (wn->kind!=core::WeightKind::F32 ||
+                    !core::qwen4_hc_dot2::decode_weight_valid(*wd) || !core::qwen4_hc_dot2::decode_weight_valid(*wu) ||
+                    !core::qwen4_hc_dot2::decode_weight_valid(*wi))) {err="prefill: mixed HC requires original BF16 and its owned FP16 decode copy";return false;}
+                // Mixed profile deliberately retains this entire BF16/HPA prefill
+                // path. Only core T1 and verifier consumers use the FP16 sidecar.
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
@@ -3709,6 +3750,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
+                } // explicit HC arithmetic kind
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
                         const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
@@ -4566,7 +4608,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 // src_dev maps grouped entries back to it. Both
                                 // numerical profiles fit in the admitted arena.
                                 const bool prepared_ok = core::qwen4_affine_gu::w4a4()
-                                    ? core::qwen4_affine_gu::w4a4_prepare_entry()(m.mixed, (int)T, N,
+                                    ? core::qwen4_affine_gu::w4a4_prepare_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(m.mixed, (int)T, N,
                                         m.Xq, (int)m.T_max, m.cs)
                                     : strata::kernels::qwen4_affine_prepare_f32(m.mixed, (int)T,
                                         m.Xq, (int)m.T_max, core::qwen4_affine_gu::config().dot, m.cs);
@@ -5309,14 +5351,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // Bulk4 reuses four A4 rows without changing the
                             // per-row reduction. Keep short prompt slices and
                             // all decode/verifier execution on the narrow path.
-                            const auto w4a4_gu = core::qwen4_affine_gu::w4a4_gu_entry(T >= 16);
-                            const auto w4a4_down = core::qwen4_affine_gu::w4a4_down_entry(T >= 16);
+                            const auto w4a4_gu = core::qwen4_affine_gu::w4a4_gu_entry(T >= 16, core::qwen4_affine_gu::W4A4Consumer::Prefill);
+                            const auto w4a4_down = core::qwen4_affine_gu::w4a4_down_entry(T >= 16, core::qwen4_affine_gu::W4A4Consumer::Prefill);
                             pt.mark(kPfGemmGU, cs);
                             const bool gu_ok = core::qwen4_affine_gu::w4a4()
                                 ? w4a4_gu(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
                                     m.Xq, (int)m.T_max, gu, m.cs) &&
-                                  core::qwen4_affine_gu::w4a4_swiglu_entry()(gu, m.bounds_dev,
+                                  core::qwen4_affine_gu::w4a4_swiglu_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(gu, m.bounds_dev,
                                     device_plan->counts, (int)(T*K), m.Hq, m.cs)
                                 : strata::kernels::qwen4_affine_gu_grouped(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),

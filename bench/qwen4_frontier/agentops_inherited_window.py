@@ -62,7 +62,7 @@ def inputs(path):
            worker['manifest'] == {'path': plan['remote_packet'] + '/manifest.private.json', 'sha256': plan['manifest']['sha256']},
            'Remote worker/HTTP packet binding differs')
     candidate = manifest['recipe']['candidate']; declared = candidate['numerical_transition']
-    C.need(declared['kind'] in (N.PROFILE, *N.W4A4_PROFILES), 'Supported own-target numerical profile required')
+    C.need(declared['kind'] in N.SUPPORTED_PROFILES, 'Supported own-target numerical profile required')
     contract = plan.get('own_replay_contract')
     C.need(contract is None or (contract == N.ADAPTIVE_REPLAY_CONTRACT and
            candidate.get('speculative_policy', {}).get('kind') == contract['scheduler_policy']),
@@ -157,8 +157,7 @@ def window(a):
                ready['owner']['lease_plan_sha256'] == worker['campaign']['plan']['sha256'], 'Inherited actual READY identity differs')
         N.http_runtime_transition(baseline['receipt']['candidate_before']['binding'], observed['binding'], candidate['numerical_transition']['kind'])
         banks = observed['numerical_resident_banks']
-        C.need(banks['resident_experts'] == 10240 and banks['packed_experts'] == 6144 and banks['full_byte_readback'] is True,
-               'Observed complete numerical bank required')
+        N.require_bank_summary(banks, candidate['numerical_transition']['kind'])
         receipt['candidate_before'] = observed; receipt['campaign_owner'] = ready['owner']
         env = dict(os.environ, STRATA_API_KEY=W.fetch_credential(plan, observed['container_id']))
         monitor = WorkerMonitor(plan, worker)

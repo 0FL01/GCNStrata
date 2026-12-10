@@ -3070,3 +3070,92 @@ preserves BF16/HPA prompt execution and uses an explicit FP16 DOT2 decode
 sidecar; independent ownership review and all15 transitive WeightRef rebuilds
 pass before its bounded hardware screen. Selected e12 production and the
 >=200 t/s real-task objective remain unchanged.
+
+
+### R12 successful G16 tasks and explicit phase successor — 2026-12-10
+
+Complete G16 passed its own state/rollback and actual349000+16 capacity gates,
+with all10240 experts resident. Its unchanged live AgentOps tasks passed8/8,
+including both retry-debug runs. The pooled16114 native generated tokens across
+121886.4ms give132.205070t/s; complete successful TTCR is354.236661s versus
+selected478.498760s. This is a real task-window gain, with changed output work;
+the admission task separately regressed by about2x and is not hidden by the
+aggregate. The independently rerun CPU closure reproduces all237 raw files and
+the exact digest, including56 live requests and28 own replay responses.
+
+The replay contract was declared before execution: canonical responses, usage,
+finish and committed work are exact; valid adaptive draft offered/accepted
+counts may differ. The original raw MISMATCH remains retained. Complete G16
+still fails the separate prefill bound: two actual64K prompts take47034.1ms
+versus43509.7ms, +8.10%. It is not promoted.
+[Complete G16 live result and limits](../../bench/qwen4_decode/QWEN4_W4A4_G16_R12_LIVE.md).
+
+The explicit phase target uses G16 activation groups for decode and G32 for
+prefill over the same W4 expert bank. It passes the2046-input/64-output own-T1
+and speculative gate with all30 GDN states, plus the actual64K cost gate:
+44590.0ms versus43300.4ms, +2.98%, inside the frozen1.05 bound. This remains
+a small prefill regression against production. The phase profile requires
+its own full state,350K and live task qualification; the earlier G16 quality
+result cannot substitute for those gates.
+[Phase source and early gates](../../bench/qwen4_decode/QWEN4_W4A4_PHASE_R12.md).
+
+The dense prompt path now preserves its chosen W4-to-FP16 arithmetic while
+expanding eight values per thread with aligned stores. Complete GDN/QSA
+projection costs pass the predeclared bulk gate atT512 andT4096, with weighted
+ratios0.989809 and0.995441. All expanded weights match the independent host
+oracle and retained scalar same-ELF control. The unchanged scalar negative
+is retained; neither component result qualifies full runtime or task quality.
+[Native dense evidence](../QWEN4_NATIVE_DENSE.md).
+
+A new ownership design keeps GDN/QSA heads local through their mixer and whole
+experts local through GU/Down, with two output reductions per layer. Its82
+logical exchanges replace the old intermediate collectives but carry more
+payload, so no communication speedup is assumed. The source-grounded inventory
+identifies GDN modulo-head permutation, QSA G4/paired-KV requirements, local
+bulk geometry and all40-layer session ownership as implementation work. Its
+next discriminator includes complete layers, real producers, both exchanges
+and state commit before a full-model screen.
+[Head-sharded mixer and whole-expert EP4 design](../QWEN4_HEAD_SHARDED_EP4.md).
+
+Selected production remains e12. New qualified profiles will be installed
+sequentially; the>=200t/s real AgentOps objective remains open.
+
+
+### R12 closure, integrated native paths and R13 — 2026-12-10
+
+R12 completed17 jobs:16 zero exits and the preserved initial dense admission
+failure. No timeout, unresolved job or cleanup error remains. Normal finish
+has stopping=false and stop_reason=null. The unchanged guard recovered e12
+healthy, loaded and idle;17 selected pins, installed qualification, process,
+mounts and authenticated/unauthenticated checks passed. R13 uses a fresh5400s
+worker under the same5700s guard, bound to the exact closed parent. Existing
+phase045/046 prerequisites stay immutable rather than being measured again.
+[Campaign closure](../../bench/qwen4_decode/receipts/20261210-r12-campaign-closure.json).
+
+The corrected dense runtime passes actualT1/spec64 with all30 GDN states and
+full130-bank readback. Actual64K prefill is43224.8ms versus43242.3ms across two
+requests, effectively equal in this screen. Its original032 refusal remains
+negative and the prepared033 was never queued. HC mixed preserves prefill
+cost, and its clean28 screen reports116.066 versus112.758t/s with13.32% fewer
+output tokens; this is not a fixed-work or live-quality claim. The FP32 router
+complete component reducesT2/T3 costs37.929→22.153us and39.834→24.114us,
+including projection and resident planning, on prefixes of actualT8 captures.
+Its own oracle, batch/row equality, route planning and graph refresh pass.
+[Dense runtime](../QWEN4_NATIVE_DENSE.md), [HC mixed](../../bench/qwen4_decode/HC_DOT2_MIXED.md),
+and [router scope](../QWEN4_ROUTER_F32.md) retain distinct qualification limits.
+
+The integrated source dc4efda builds coherently with both trace families.
+All15 transitive WeightRef consumers were recompiled, verified from actual
+Ninja dependencies and21 compile records; nine existing object hashes changed
+and three objects were added. Original measured source commits are reachable
+from main, including phase96d, HC524, denseed317 and router21e. This build is
+source/ABI evidence, not a new hardware performance result.
+[Integration closure](../../bench/qwen4_decode/receipts/20261210-r12-native-integration-build.json).
+
+The immediate release path is full own-state, actual350K and unchanged AgentOps
+qualification of the phase expert profile. In parallel, an explicitly named
+composition will combine the native expert, HC, dense and router paths with
+fresh quality/capacity gates. The head-sharded mixer/whole-expert placement
+continues as an independent complete-layer implementation. No component gain
+or one profile's task result qualifies another profile. Selected production
+remains e12; the>=200t/s single-stream AgentOps goal is open.

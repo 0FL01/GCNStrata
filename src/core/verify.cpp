@@ -5,6 +5,8 @@
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
+#include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
 #include "strata/core/remote_expert_opt.hpp"
@@ -30,6 +32,7 @@
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/core/qwen4_dense_w4_profile.hpp"
 #include "strata/kernels/qwen4_micro_trace.hpp"
 #include "strata/kernels/native_gr_postops.hpp"
 #include "strata/kernels/native_ple_postops.hpp"
@@ -377,6 +380,10 @@ const WeightRef* need(const LayerView& v, const char* suffix, std::string& err) 
 
 bool native_of(const WeightRef* w, const std::string& name, std::string& err) {
     if (w == nullptr) return false;
+    const auto dense_shape=qwen4_dense_w4::shape(name);
+    if(qwen4_dense_w4::requested() && dense_shape.selected && !qwen4_dense_w4::weight_valid(*w,dense_shape)){
+        err="verify: missing or invalid explicit W4 bank: "+name;return false;
+    }
     if (w->native_data == nullptr) {
         err = "verify: " + name + " is not served natively (run with --native)";
         return false;
@@ -819,6 +826,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         inj_ = b.take<float>(T * HC); inj2_ = b.take<float>(T * HC);
         lo_ = b.take<float>(T * (uint64_t) g.hc_lr); rs_ = b.take<float>(T * HC); xn_ = b.take<float>(T * HC * N);
         hcs_ = b.take<unsigned>(strata::kernels::kFusedGrSyncWords);
+        if(qwen4_dense_w4::requested() &&
+           strata::kernels::native_q8_1_bytes(max_in,int(T))<strata::kernels::qwen4_dense_activation_bytes(4096,int(T),8))
+            throw std::runtime_error("dense W4 verifier A8 image exceeds owner scratch");
         xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         sh_xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         xil_ = b.take<uint8_t>(strata::kernels::native_q8_1_il_bytes(max_in, 4));
@@ -1214,6 +1224,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int side_mixer_mode = loop_steps_ ? 0 : g_side_mixer();
     const bool side_mixer = side_mixer_mode >= 1;
     const bool side_proj = side_mixer_mode >= 2 && !batch_rec_;   // fork b063c13: the GDN gate projection, the QSA queries
+    const bool dense_w4_on=qwen4_dense_w4::requested();
+    if(dense_w4_on && (qwen4_dense_w4::config().error || !kQ4Lite || g.n_layers!=40 ||
+       T<1 || T>8 || side_mixer_mode || df_branch_ || dense_peers_.enabled() || tree_ || batch_rec_ || loop_steps_)){
+        err="verify: explicit dense W4 requires admitted Qwen4 linear PP4 without alternate dense branches";return false;
+    }
     auto branch = [&](cudaEvent_t e, cudaStream_t from, cudaStream_t to, const char* what) {
         if (cudaEventRecord(e, from) == cudaSuccess && cudaStreamWaitEvent(to, e, 0) == cudaSuccess) return true;
         err = std::string("verify: the mixer branch could not ") + what;
@@ -1363,6 +1378,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             wu[h] = need(v, (std::string(pfx[h]) + "up.weight").c_str(), err);
             wi[h] = need(v, (std::string(pfx[h]) + "inject.weight").c_str(), err);
             if (!wn[h] || !wd[h] || !wu[h] || !wi[h]) return false;
+            if(qwen4_hc_dot2::requested() && (wn[h]->kind!=WeightKind::F32 ||
+               !qwen4_hc_dot2::decode_weight_valid(*wd[h]) || !qwen4_hc_dot2::decode_weight_valid(*wu[h]) ||
+               !qwen4_hc_dot2::decode_weight_valid(*wi[h]))) {
+                err="verify: HC DOT2 typed weights are missing";return false;
+            }
         }
         // the previous layer's FFN write, folded into this layer's first read (a control vector after it has
         // already applied it)
@@ -1483,8 +1503,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 FusedGrArgs& a = fa[t - tb];
                 a.R = Rt(t); a.R_out = Rt(t); a.apply = apply;
                 a.bo_prev = bo_ + t * N; a.inj_prev = inj_prev + t * HC;
-                a.w_norm = (const float*) wn[half]->data; a.w_down = (const uint16_t*) wd[half]->data;
-                a.w_up = (const uint16_t*) wu[half]->data; a.w_inject = (const uint16_t*) wi[half]->data;
+                a.w_norm = (const float*) wn[half]->data;
+                a.w_down = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*wd[half]):(const uint16_t*)wd[half]->data;
+                a.w_up = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*wu[half]):(const uint16_t*)wu[half]->data;
+                a.w_inject = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*wi[half]):(const uint16_t*)wi[half]->data;
                 a.q8_down = (const uint8_t*) wd[half]->hc_q8; a.q8_up = (const uint8_t*) wu[half]->hc_q8;
                 a.q8_inject = (const uint8_t*) wi[half]->hc_q8;
                 a.s_down = wd[half]->q8_scale; a.s_up = wu[half]->q8_scale;
@@ -1501,7 +1523,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
-            if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
+            if (qwen4_hc_dot2::requested())
+                // This slice already belongs to this owner's HC read until its
+                // stream advances. Disjoint microgroups keep their tb offsets;
+                // the packed image uses only half of the F32 scratch capacity.
+                q8_written=qwen4_hc_dot2_read_packed_multi(fa,n,xn_+(size_t)tb*HC*N,
+                    (size_t)n*HC*N*sizeof(float),cs);
+            else if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
             phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));
@@ -1542,6 +1570,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // bytes): Turing default (+0.5..+1 % decode, two launches fewer per GDN layer and per QSA layer); STRATA_QIL=0 / 1
         // forces it off / on
         auto quant_in = [&](const float* x, int n_in) {
+            if(dense_w4_on){
+#if defined(STRATA_HIP_GFX906)
+                if(!strata::kernels::qwen4_dense_prepare_f32(x,n_in,n,8,xq_,cs))
+                    throw std::runtime_error("dense W4 direct A8 prepare failed");
+                il_ready=false;return;
+#else
+                throw std::runtime_error("dense W4 requires gfx906");
+#endif
+            }
 #if !defined(STRATA_USE_HIP)
             static const int qil_env = [] { const char* v = std::getenv("STRATA_QIL"); return v != nullptr ? std::atoi(v) : -1; }();
             const bool qil = qil_env > 0;
@@ -1555,6 +1592,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             il_ready = false;
         };
         auto mm = [&](const WeightRef* w, float* out, int n_in, int n_out) {
+            if(dense_w4_on){
+#if defined(STRATA_HIP_GFX906)
+                const auto layout=strata::kernels::qwen4_dense_w4_layout(n_in,n_out);
+                if(!w || w->ne0!=n_in || w->ne1!=n_out || w->dense_w4_bytes!=layout.bytes ||
+                   !strata::kernels::qwen4_dense_w4_mm(w->dense_w4,xq_,out,n_in,n_out,n,n_out,8,6,cs))
+                    throw std::runtime_error("dense W4 verifier projection failed");
+                return;
+#else
+                throw std::runtime_error("dense W4 requires gfx906");
+#endif
+            }
             if (g_mmvq_il() && strata::kernels::native_mmvq_il_supported(w->native_type, n, n_out)) {
                 if (!il_ready && n >= 2) {   // one column reads the plain q8_1 blocks
                     strata::kernels::native_q8_1_interleave(xq_, xil_, n_in, n, cs);
@@ -1579,6 +1627,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return false;
                 // Use the same packed Q8_1 columns in xq_, on the projection's original stream (and event edges).
                 auto gdn_seg = [&](const WeightRef* w, float* out, int n_in, int n_out, cudaStream_t s) {
+                    if(dense_w4_on)return false;
                     return native_gdn_segments(w->native_type, w->native_data, xq_, out, n_in, n_out, n, s);
                 };
                 auto gdn_mm = [&](const WeightRef* w, float* out, int n_in, int n_out) {
@@ -1599,7 +1648,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                  (int) HV, n, side_);
                     if (cudaEventRecord(mjoin_, side_) != cudaSuccess) { err = "verify: the GDN gates' branch could not join"; return false; }
                 }
-                if (!q8_attn) quant_in(xm, (int) N);
+                if (dense_w4_on || !q8_attn) quant_in(xm, (int) N);
                 LoopRows::GdnAttention adapted_gdn;
                 // Native single-group W1/W2 only. Prefill, split/batched windows, profiled/side-stream
                 // routes and all other tensor/layout contracts retain the original target-specific calls.
@@ -1752,7 +1801,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 phase_stamp(Q4Phase::GdnRecDone, int(l));
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
-                if (!g_qfuse() || batch_rec_ || (tree_mode&&!tree_micro)) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
+                if (dense_w4_on || !g_qfuse() || batch_rec_ || (tree_mode&&!tree_micro)) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
@@ -1804,7 +1853,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return e == nullptr || std::atoi(e) != 0;
                 }();
                 const bool qb = dec_batch && n > 1 && native_qsa_enabled() && native_rope_enabled() && (!st.kv_q4 || qb_q4);
-                if (!q8_attn) quant_in(xm, (int) N);
+                if (dense_w4_on || !q8_attn) quant_in(xm, (int) N);
                 // STRATA_DF_BRANCH: the query side (q and its norm/RoPE/rotation on side 0, the indexer query on side 1)
                 // beside the K/V side; the indexer query joins before the block scores, the query before attention
                 const bool qbr = br && qb;

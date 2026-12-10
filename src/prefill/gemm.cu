@@ -1,3 +1,4 @@
+#include "strata/kernels/qwen4_native_dense.hpp"
 #if defined(STRATA_HC_BF16_CLONE_BUILT)
 #include "hc_bf16_clone_gate.hpp"
 #endif
@@ -559,6 +560,24 @@ void Gemm::f16_inplace(const uint16_t* X, const uint16_t* W, float* Y, int64_t T
             (void) hipMemcpyToSymbol(HIP_SYMBOL(g_f16_nonfinite), &zero_count, sizeof zero_count);
         }
     }
+}
+
+bool Gemm::dense_w4(const uint16_t* X,const void* W,float* Y,int64_t T,int64_t N,int64_t K,
+                    int64_t ldy,int64_t ldx){
+#if defined(STRATA_HIP_GFX906)
+    if(!X || !Y || T<1 || T>4096 || (K!=2048 && K!=4096) || N<1 || N>8192 ||
+       !strata::kernels::qwen4_dense_w4_layout(int(K),int(N)).bytes ||
+       (ldx && ldx!=K) || ldy<0 || ldy>1000000 || (ldy && ldy<N) || f16_io_ || !scratch_ || N*K>scratch_elems_)return false;
+    if(ldy==0)ldy=N;
+    if(!strata::kernels::qwen4_dense_w4_dequant_f16(W,scratch_,int(K),int(N),stream_))return false;
+    const float one=1.0f,zero=0.0f;
+    ck(cublasGemmEx((cublasHandle_t)handle_,CUBLAS_OP_T,CUBLAS_OP_N,int(N),int(T),int(K),&one,
+                    scratch_,CUDA_R_16F,int(K),X,CUDA_R_16F,int(K),&zero,Y,CUDA_R_32F,int(ldy),
+                    CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT),"dense W4 prompt GEMM");
+    STRATA_ABSORB_HIPBLAS_STICKY("dense W4 prompt GEMM");return true;
+#else
+    (void)X;(void)W;(void)Y;(void)T;(void)N;(void)K;(void)ldy;(void)ldx;return false;
+#endif
 }
 
 void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float* Y, int64_t T, int64_t N, int64_t K,

@@ -1,6 +1,6 @@
 # HC DOT2 bulk weight reuse
 
-The full experimental implementation is retained on the [closed research branch](https://github.com/0FL01/GCNStrata/tree/rd/qwen4-hc-dot2-bulk-r11-closed), source `662f0f3`. Main records the measured result below; this bulk runtime is not selected or incorporated as a production change.
+The original negative full-bulk experiment remains on the [closed research branch](https://github.com/0FL01/GCNStrata/tree/rd/qwen4-hc-dot2-bulk-r11-closed), source `662f0f3`. Its implementation is now retained in main as the basis for the explicit mixed HC successor. The unchanged all-DOT2 bulk profile remains unqualified and is not selected in production.
 
 This candidate addresses the wide-prefill cost of the existing
 `qwen4-hc-w16a16-dot2-f32-v1` runtime. The earlier narrow runtime saved HC work

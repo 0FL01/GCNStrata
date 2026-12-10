@@ -320,3 +320,67 @@ sums. Both precommitted bulk cost limits pass. This admits an early actual
 runtime screen with the035 W4A8 decode arithmetic and this same-bank W4F16
 prompt arithmetic. No resident FP16 bank is needed by this candidate.
 The full model, real task quality and350K capacity remain separate gates.
+
+## Opt-in owner runtime candidate
+
+`STRATA_Q4_DENSE_W4=1` declares the mixed profile above. It transforms all130
+main-layer GDN/QSA projection matrices once at load and attaches immutable W4
+sidecars to the same `NativeDense` owners as their original Q8 matrices. The
+original banks remain resident in this first implementation. Both planning
+and actual load account for the extra879,493,120 payload bytes, including
+per-allocation granule estimates. All sidecar bytes are independently copied
+back and compared before publication. Each owner must contain exactly its
+ten main layers and32 or33 banks; startup emits all130 bank witnesses and
+four owner summaries. Shared experts, small gates/indexers and the original
+head remain their explicitly unchanged suboperators.
+
+Scalar target and verifier projection consumers read direct F32 activations
+into the declared A8 image; inherited historical Q8_1 images cannot be used.
+The image fits the existing owner scratch by an explicit capacity check.
+Verifier MICRO groups share prepared front inputs, and the existing shared
+expert fork/join remains active. Alternate dense branches, tree execution,
+dense peers and other numerical profiles are refused in this standalone
+candidate. A required projection with an absent or malformed W4 bank fails
+admission instead of falling back to Q8.
+
+Prompt consumers use the measured vectorized W4 expansion on every call and
+the explicit FP16-input/FP32-output GEMM in the same prefill stream. The
+existing scratch must hold the whole matrix. There is no resident FP16 bank
+or alternate MMQ/F16-output dispatch. Each bank's scales are checked to
+produce finite FP16 weights before upload.
+
+Math and layout identities enter the conversation/session fingerprint. The
+profile config is process-immutable across RESET, STOP, speculative rollback
+and reused conversations. Startup requires the fixed PP4 split, original
+resident experts, verifier capacity2..8 and owned prefill buffers. The actual
+T1 target uses that verifier. This implementation is a candidate: own-target
+state, rollback,350K capacity, full runtime costs and real task quality still
+require separate hardware receipts before production qualification.
+
+## R12 whole-runtime screen and next composition
+
+The vector expansion successor031 passes the early actual-input bulk screen; its
+full host-expansion, own-output and scalar/vector equality evidence is retained in
+[the vector receipt](receipts/20261210-r12-native-dense-w4f16-vec8.json). This is a
+component result, not model task quality.
+
+Runtime032 retained a real admission failure: `--native` resolves the preserved
+BF16 SSM/router/indexer and PLE/shared scalar-gate controls true, while the new
+dense guard had incorrectly excluded either. The fixed source `ed31795` removes
+only those exclusions. All130 selected large matrices still require their original
+Q8_0 source, exact shape and full derived W4 readback. Only `generate.cpp.o` changes
+from the coherent parent; the other153 objects, including every kernel, remain
+exact. The prepared033 cost job was never queued.
+
+Fresh034 passes same-target actualT1/spec64 output IDs, committed state and all30
+GDN state hashes, with50/56 draft tokens accepted and all130 banks read back on
+four owners. Fresh035 passes two clean64K requests per process against selected
+e12: pooled prefill43224.8ms versus43242.3ms, ratio0.9995953. This is effectively
+equal in the bounded screen, not a prefill speedup claim.
+
+[The whole-runtime receipt](receipts/20261210-r12-native-dense-runtime.json) keeps
+the failed032 and successful034/035 identities separate. Full rollback/STOP,
+actual349K capacity, clean decode speed and live AgentOps task quality remain
+unqualified. The next full qualification target is an explicit composition with
+phase W4A4, HC mixed and the FP32 router; individual results do not qualify that
+new target.

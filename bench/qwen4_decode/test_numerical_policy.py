@@ -99,6 +99,20 @@ class NumericalPolicyTest(unittest.TestCase):
         old = copy.deepcopy(candidate); old['env'][P.W4A4_CONTROL] = '1'
         with self.assertRaises(RuntimeError): P.config_transition(base, old, policy, declared)
 
+    def test_phase_mixed_is_an_explicit_third_runtime_target(self):
+        base, _, policy, _ = self.fixtures()
+        candidate = copy.deepcopy(base); candidate['env'][P.W4A4_CONTROL] = 'g16-g32pp'
+        declared = {'kind': P.W4A4_PHASE_PROFILE, 'environment_delta': {P.W4A4_CONTROL: 'g16-g32pp'}}
+        self.assertEqual(P.config_transition(base, candidate, policy, declared), declared['environment_delta'])
+        for build in (lambda env: env, gate.kernel_policy.state_reference_environment,
+                      gate.kernel_policy.forced_reject_environment):
+            self.assertEqual(P.resolved_implementation(build(copy.deepcopy(candidate['env']))), 'w4a4-phase')
+        for profile, control in ((P.W4A4_PROFILE, '1'), (P.W4A4_G16_PROFILE, 'g16')):
+            with self.assertRaises(RuntimeError):
+                P.config_transition(base, candidate, policy, dict(declared, kind=profile))
+            old = copy.deepcopy(candidate); old['env'][P.W4A4_CONTROL] = control
+            with self.assertRaises(RuntimeError): P.config_transition(base, old, policy, declared)
+
     def row(self):
         return {'case': 'pp64k/0', 'input_sha256': 'a' * 64, 'prompt': 65536, 'read_n': 65536,
                 'reused': 0, 'generated': 3, 'tokens': [1, 2, 3], 'finish': 'length',
@@ -158,6 +172,12 @@ class NumericalPolicyTest(unittest.TestCase):
         self.assertEqual(P.bank_witness(per16, 'w4a4-g16')['math_identity'], P.W4A4_G16_PROFILE)
         with self.assertRaises(RuntimeError): P.bank_witness(log, 'w4a4-g16')
         with self.assertRaises(RuntimeError): P.bank_witness(per16, 'w4a4')
+        phase = log.replace(P.W4A4_PROFILE, P.W4A4_PHASE_PROFILE)
+        self.assertEqual(P.bank_witness(phase, 'w4a4-phase')['math_identity'], P.W4A4_PHASE_PROFILE)
+        for other in (log, per16):
+            with self.assertRaises(RuntimeError): P.bank_witness(other, 'w4a4-phase')
+        for implementation in ('w4a4', 'w4a4-g16'):
+            with self.assertRaises(RuntimeError): P.bank_witness(phase, implementation)
 
     def test_stdout_ready_before_stderr_bank_footer_uses_existing_deadline(self):
         log, verified, lines = self.bank_log()
