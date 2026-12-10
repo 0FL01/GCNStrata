@@ -1120,3 +1120,12 @@ cases with real compiled residency admission. T3 TP2 graph5.434740→cooperative
 6.872401ms; TP4 6.904314→8.449299ms. Park the unchanged mechanism; no isolated
 barrier/fence attribution or model/TG claim. Evidence:
 `bench/qwen4_decode/receipts/20261210-persistent-transport-window-negative.json`.
+
+### 2026-12-10 — Native gfx906 arithmetic discriminator qualified
+
+MICRO:44 cases /307,758,336 final-output words /880 timing samples pass on
+four overlapping independent GPU jobs. A16 FDOT2 spans18.811–19.038TFLOP/s,
+SDOT8 76.941–76.976TOP/s, HPA9.392–9.516TFLOP/s. No clock/submission flags;
+power unavailable. A1 includes overhead; no summed four-GPU peak, model or TG
+claim. Advance only actual-frame arithmetic/runtime discriminators. Evidence:
+`bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json`.

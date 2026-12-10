@@ -2094,3 +2094,30 @@ identity. The opt-in HC W16A16/DOT2 prototype must measure actual frames, preser
 F32 norms/recurrent/residual operations, and qualify its own prefill/T1/spec and
 SAVE/cache boundaries. No new arithmetic profile or diagnostic binary is
 promoted by this observer receipt. The>=200t/s goal remains open.
+
+### R8 native arithmetic discriminator: actual gfx906 instruction rates
+
+Frozen `8e7c4a1` / ELF `48797f36` passes all44 final-output oracles across
+four independently scheduled physical cards:307,758,336 compared words and
+880 retained timing samples. The four jobs overlap9.5305s; their sample/case
+envelopes are not synchronized, so their rates are not added into a four-GPU
+throughput claim. Independent review rehashes166 retained files and replays
+all44 driver/analyzer cases. No clock/submission criterion is flagged; all44
+cases lack power readback, so no energy claim is made.
+
+Per-card A16 medians span37.462–37.874TOP/s for SDOT4,76.941–76.976TOP/s for
+SDOT8,76.936–76.977TOP/s for UDOT8,18.811–19.038TFLOP/s for FDOT2 and
+9.392–9.516TFLOP/s for HPA. The logical read+write HBM-copy arm spans
+752.0–762.4GB/s. Actual sampled SCLK across A16 cases is1.316–1.348GHz;
+these are empirical kernel observations, not marketing or architectural peaks.
+A1 single-wave medians are approximately4.838ns/vector-instruction for SDOT4,
+5.581ns for DOT8 and4.466ns for FDOT2/HPA, including loop/launch/writeback.
+They do not isolate instruction latency or exact cycle counts.
+
+The observed arithmetic ratios justify bounded real-frame HC DOT2 and MoE
+conversion discriminators, not an engine-speed prediction. Mixed-format
+weights, activation conversion, reduction/state quality and full runtime costs
+remain decisive. The paired EP2 replicated-body experiment separately targets
+a material decrease in exchanges; it must retain coherent prefill/T1/spec
+math and real state/capacity gates. The>=200t/s goal remains open.
+Evidence: [native arithmetic receipt](../../bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
