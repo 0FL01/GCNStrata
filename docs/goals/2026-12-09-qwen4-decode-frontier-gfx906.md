@@ -2423,3 +2423,34 @@ controls, old/new complete-chain timing, and early 64K prefill/state/quality
 gates. DOT2 instruction throughput alone is not evidence of model benefit.
 
 Receipt: `bench/qwen4_decode/receipts/20261210-r8-hc-dot2-component-negative.json`.
+
+
+### R10/050 — actual selected prefill T512 rejects unchanged affine paths (2026-12-10)
+
+Source `421d853`, component ELF `f0e8c055`, source capture from selected
+`e12e899`/config `860168c0` with `--prefill 4096 --prefill-pipe 512`. The first
+actual layer10 pipe contains512 token rows,4096 routes and198 distinct experts;
+198 exact original Q4_K GU/Q5_K down blobs were range-extracted with current
+campaign target/stat provenance. The actual activations/routes replace030's
+repeated T2 distribution. No full model was copied for this component.
+
+Four concurrent card-local replicas pass the original-code GU oracle for A/B
+(8,388,608 words per card), all four same-target GU arms, same-HQ original-bank
+down/canonical mapping, graphs/reset and934,019,072 checked bytes per card.
+The full selected resident MMQ control takes4.4704–4.4911ms, versus scalar
+DOT4 11.5367–11.5553ms, preload DOT8 11.4727–11.4944ms, tile4 DOT4
+11.6229–11.6402ms and tile4 DOT8 11.9389–11.9623ms. These are paired
+complete-operator timings on each GPU, not combined throughput.
+
+Original native Q5 down alone takes7.051–7.065ms, already more than complete
+MMQ; GU/SwiGLU/image takes4.330–4.815ms. The unchanged affine paths remain
+parked.030's negative verdict is preserved. The next bounded arithmetic
+discriminator must address complete GU plus down, with one explicitly defined
+new target across narrow and bulk consumers and the selected MMQ complete
+control. A GU-only improvement does not admit a runtime.
+
+The capture lacks routing weights/shared outputs, so every bulk arm uses an
+explicit common uniform1/8 and zero-shared scaffold. Tensor NRMSE0.0225207
+against MMQ is descriptive. This component does not qualify captured model
+output, task quality,350K capacity, state or live TTCR; selected production is
+unchanged. Receipt: [actual-prefill screen](../../bench/qwen4_decode/receipts/20261210-q4-affine-actual-prefill-screen.json).
