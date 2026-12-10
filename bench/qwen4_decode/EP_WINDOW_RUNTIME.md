@@ -36,12 +36,23 @@ prefill redistribution for this first candidate. Admission reserves at least
 768MiB after allocations and graph capture; a fresh context350000 run remains
 necessary. The component's duplicate-bank memory does not qualify that limit.
 
-Four persistent peer graphs cover the foreign phases of the full forty-layer
-window, one graph per physical GPU. The four existing PP4 owner graphs keep
-their dense/HC/GDN/QSA/head operations and target state. The host launches the
-peer graphs once, then follows the existing four-stage owner schedule: eight
-graph launches per window, no host expert scheduling per layer. This differs
-from the isolated component's four total launches and must be measured.
+Three persistent foreign peer graphs accompany each ten-layer owner stage.
+The owner's GPU has no EP peer graph in flight. After the owner graph finishes,
+its three peer tails drain before the next PP4 owner starts. The four existing
+owner graphs keep their dense/HC/GDN/QSA/head operations and target state.
+This uses sixteen graph launches per window and no host expert scheduling per
+layer. All twelve peer graphs are captured before the window begins.
+
+The first c716 runtime attempt, with a full-forty-layer peer graph alongside
+each owner's separate graph, failed at its first T4 window with device wait
+timeout code1 after bank proof and graph construction passed. That schedule
+could place a waiting future-stage peer ahead of its own producer in a shared
+HIP hardware queue. The retained gfx906 queue tests in the November20 head
+journal show why stream priority/CU masks are not a sufficient guarantee on
+this stack. Stage-local scheduling removes that dependency cycle structurally;
+the actual native device gate must establish the result. The five-second
+timeout is unchanged. Failure-only records identify rank, ready/done wait,
+owner, layer, peer, expected/observed epoch and elapsed clock ticks.
 
 After router and shared-expert work, the owner packs its actual Q8_1 input and
 top-k IDs. Captured ordinary D2D copies publish the small packet to the three
@@ -57,12 +68,12 @@ combine. No rank-local FP32 reduction is introduced.
 One input packet, peer plan, scratch and compact output per rank are reused
 across layers. This is ordered by the global layer chain: the owner cannot
 advance to the next layer until every peer has finished reading the packet and
-published completion after its scatter. A peer graph skips its own ten layers;
-it waits on the next foreign-layer flag while its ordinary owner graph runs.
-Owner and peer plans/scratch are separate. Epochs cannot advance until all four
-peer tails finish. The root verifier guard covers recursive stage calls and
-signals/drains every peer on error; intermediate owners never wait for future
-peer phases on the host. The watchdog uses an atomic publication after setup.
+published completion after its scatter. A stage peer graph covers exactly the
+current owner's ten layers. Owner and peer plans/scratch are separate. The
+same epoch covers all four stages, and cannot advance until all twelve peer
+tails have finished. Stage entry/completion requires owner order0,1,2,3 with
+no overlapping stage. The root verifier guard covers recursive stage calls and
+signals/drains every peer on error. The watchdog uses an atomic publication after setup.
 Its drain only signals the coherent cancellation word and queries immutable
 stream handles; serving launch/finish alone update the host epoch lifecycle.
 Cancellation is terminal. A capacity check after every newly captured full

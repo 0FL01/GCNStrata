@@ -25,6 +25,7 @@ bool Qwen4EpWindow::requested() {
 namespace {
 constexpr int N = 2048, FF = 512, Top = 8, Experts = 256, Layers = 40, Ranks = 4, FlagStride = 16;
 constexpr unsigned long long WaitNs = 5000000000ull;
+constexpr int ControlPrefix = 16, FailureWords = 8, ControlWords = ControlPrefix + Ranks * 2 * FailureWords;
 constexpr size_t Reserve = size_t(768) << 20, GraphReserve = size_t(16) << 20;
 using Plan = K::Qwen4EpPlan;
 
@@ -47,7 +48,15 @@ __device__ void mark_error(uint32_t* control, uint32_t code) {
     *(volatile uint32_t*)(control + 2) = code;
     __threadfence_system();
 }
-__global__ void wait_kernel(const volatile uint32_t* flag, uint32_t* control) {
+__device__ void wait_failure(uint32_t* f, uint32_t code, uint32_t epoch, int owner, int layer, int peer, uint32_t seen, uint32_t ticks) {
+    // One sequential stream owns each channel; preserve its first failure.
+    // There are no normal-path host writes and no remote atomics.
+    if (*(volatile uint32_t*)f) return;
+    f[1] = epoch; f[2] = uint32_t(owner); f[3] = uint32_t(layer);
+    f[4] = uint32_t(peer); f[5] = seen; f[6] = epoch; f[7] = ticks;
+    __threadfence_system(); *(volatile uint32_t*)f = code; __threadfence_system();
+}
+__global__ void wait_kernel(const volatile uint32_t* flag, uint32_t* control, uint32_t* failure, int owner, int layer, int peer) {
     if (threadIdx.x) return;
     const uint32_t epoch = *(const volatile uint32_t*)control;
     const auto start = wall_clock64();
@@ -56,8 +65,14 @@ __global__ void wait_kernel(const volatile uint32_t* flag, uint32_t* control) {
         if (*(const volatile uint32_t*)(control + 2)) return;
         const uint32_t seen = *flag;
         if (seen == epoch) break;
-        if (seen > epoch) { mark_error(control, 8); return; }
-        if ((wall_clock64() - start) * 40ull > WaitNs) { mark_error(control, 1); return; }
+        if (seen > epoch) {
+            wait_failure(failure, 8, epoch, owner, layer, peer, seen, uint32_t(wall_clock64() - start));
+            mark_error(control, 8); return;
+        }
+        if ((wall_clock64() - start) * 40ull > WaitNs) {
+            wait_failure(failure, 1, epoch, owner, layer, peer, seen, uint32_t(wall_clock64() - start));
+            mark_error(control, 1); return;
+        }
         __nanosleep(100);
     }
     __threadfence_system();
@@ -107,13 +122,13 @@ struct Qwen4EpWindow::Impl {
         unsigned long long *ptrs = nullptr, *original = nullptr;
         cudaStream_t stream = nullptr;
         cudaEvent_t finished = nullptr;
-        std::array<cudaGraphExec_t, 9> graphs{};
+        std::array<std::array<cudaGraphExec_t, 9>, Ranks> graphs{};
         std::array<size_t, Layers> bank_offset{};
         size_t bank_bytes = 0;
         bool launched = false;
     };
     bool ready = false, in_flight = false;
-    int max_t = 0, flight_t = 0;
+    int max_t = 0, flight_t = 0, flight_stage = -1, next_stage = 0;
     uint32_t epoch = 0, *host = nullptr;
     std::array<Rank, Ranks> rank{};
     std::array<const VerifyHits*, Ranks> sources{};
@@ -128,7 +143,7 @@ struct Qwen4EpWindow::Impl {
         for (int d = 0; d < Ranks; ++d) {
             const OnDevice on(d); auto& r = rank[d];
             if (r.stream) (void)cudaStreamSynchronize(r.stream);
-            for (auto graph : r.graphs) if (graph) (void)cudaGraphExecDestroy(graph);
+            for (const auto& stage : r.graphs) for (auto graph : stage) if (graph) (void)cudaGraphExecDestroy(graph);
             if (r.finished) (void)cudaEventDestroy(r.finished);
             if (r.stream) (void)cudaStreamDestroy(r.stream);
             for (void* p : {static_cast<void*>(r.ready), static_cast<void*>(r.done), static_cast<void*>(r.bank),
@@ -232,8 +247,8 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     }
     {
         const OnDevice on(0);
-        if (!check(hipHostMalloc((void**)&p.host, 64, hipHostMallocMapped | hipHostMallocPortable | hipHostMallocCoherent), "coherent control", err)) return false;
-        std::memset(p.host, 0, 64); cancel_.store(p.host + 1, std::memory_order_release);
+        if (!check(hipHostMalloc((void**)&p.host, ControlWords * sizeof(uint32_t), hipHostMallocMapped | hipHostMallocPortable | hipHostMallocCoherent), "coherent control", err)) return false;
+        std::memset(p.host, 0, ControlWords * sizeof(uint32_t)); cancel_.store(p.host + 1, std::memory_order_release);
     }
     const size_t cap = size_t(max_t) * Top, scratch = K::native_expert_scratch_bytes(cap, FF);
     for (int d = 0; d < Ranks; ++d) {
@@ -281,7 +296,7 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     }
     if (!p.reserve(err)) return false;
     p.ready = true;
-    std::fprintf(stderr, "strata Qwen4 EP window: EP4 striped, original top-k slots, T2..%d; four whole-window peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
+    std::fprintf(stderr, "strata Qwen4 EP window: EP4 striped, original top-k slots, T2..%d; twelve stage-local peer launches plus four PP4 owner launches, no host scheduling per layer\n", max_t);
     return true;
 }
 
@@ -289,14 +304,16 @@ bool Qwen4EpWindow::capture(int T, std::string& err) {
     if (!active(T)) return true;
     auto& p = *p_;
     if (p.in_flight) return reject("capture while peers are in flight", err);
-    for (int d = 0; d < Ranks; ++d) {
-        auto& r = p.rank[d]; if (r.graphs[T]) continue;
+    for (int owner = 0; owner < Ranks; ++owner) for (int d = 0; d < Ranks; ++d) {
+        if (d == owner) continue;
+        auto& r = p.rank[d]; if (r.graphs[owner][T]) continue;
         const OnDevice on(d);
         if (!check(cudaStreamBeginCapture(r.stream, cudaStreamCaptureModeThreadLocal), "peer capture begin", err)) return false;
         bool ok = true;
         try {
-            for (int l = 0; l < Layers; ++l) if (l / 10 != d) {
-                wait_kernel<<<1,64,0,r.stream>>>(r.ready + l * FlagStride, r.control);
+            for (int l = owner * 10; l < (owner + 1) * 10; ++l) {
+                wait_kernel<<<1,64,0,r.stream>>>(r.ready + l * FlagStride, r.control,
+                    r.control + ControlPrefix + (d * 2) * FailureWords, owner, l, d);
                 plan_kernel<<<1,64,0,r.stream>>>(reinterpret_cast<const int32_t*>(r.input + qbytes(T)), T * Top, d, true,
                                                  r.ptrs + l * Experts, r.peer_plan, r.control);
                 const auto* plan = r.peer_plan;
@@ -310,9 +327,9 @@ bool Qwen4EpWindow::capture(int T, std::string& err) {
         cudaGraph_t graph = nullptr;
         const auto kernel_error = cudaGetLastError(), end_error = cudaStreamEndCapture(r.stream, &graph);
         ok = check(kernel_error, "peer capture kernels", err) && check(end_error, "peer capture end", err) && ok;
-        if (ok) ok = check(cudaGraphInstantiate(&r.graphs[T], graph, nullptr, nullptr, 0), "peer instantiate", err);
+        if (ok) ok = check(cudaGraphInstantiate(&r.graphs[owner][T], graph, nullptr, nullptr, 0), "peer instantiate", err);
         if (graph) (void)cudaGraphDestroy(graph);
-        if (ok) ok = check(cudaGraphUpload(r.graphs[T], r.stream), "peer upload", err) &&
+        if (ok) ok = check(cudaGraphUpload(r.graphs[owner][T], r.stream), "peer upload", err) &&
                      check(cudaStreamSynchronize(r.stream), "peer upload completion", err);
         if (!ok) return false;
     }
@@ -351,17 +368,33 @@ bool Qwen4EpWindow::launch(int T, std::string& err) {
     if (p.in_flight || p.epoch == UINT32_MAX || std::atomic_ref<uint32_t>(p.host[1]).load(std::memory_order_acquire) ||
         *(const volatile uint32_t*)(p.host + 2))
         return reject("released, failed or in-flight window cannot launch", err);
-    for (const auto& r : p.rank) if (!r.graphs[T]) return reject("all four peer graphs must exist before launch", err);
+    for (int owner = 0; owner < Ranks; ++owner) for (int d = 0; d < Ranks; ++d)
+        if (d != owner && !p.rank[d].graphs[owner][T]) return reject("all twelve stage peer graphs must exist before launch", err);
+    for (const auto& r : p.rank) if (r.launched) return reject("an earlier stage did not drain", err);
     if (!p.unchanged(err)) return false;
     *(volatile uint32_t*)p.host = ++p.epoch;
     std::atomic_thread_fence(std::memory_order_seq_cst);
     p.in_flight = true;
     p.flight_t = T;
+    p.flight_stage = -1;
+    p.next_stage = 0;
+    return true;
+}
+
+bool Qwen4EpWindow::launch_stage(int owner, int T, std::string& err) {
+    if (!active(T)) return true;
+    auto& p = *p_;
+    if (!running(T) || owner != p.next_stage || owner < 0 || owner >= Ranks || p.flight_stage != -1 ||
+        std::atomic_ref<uint32_t>(p.host[1]).load(std::memory_order_acquire) || *(const volatile uint32_t*)(p.host + 2))
+        return reject("stage entered without a matching drained predecessor", err);
+    for (const auto& r : p.rank) if (r.launched) return reject("overlapping peer stage", err);
+    p.flight_stage = owner;
     for (int d : {3, 2, 1, 0}) {
+        if (d == owner) continue; // no waiting peer graph on the owner's GPU
         const OnDevice on(d); auto& r = p.rank[d];
-        if (!check(cudaGraphLaunch(r.graphs[T], r.stream), "whole-window peer launch", err)) { signal(); return false; }
+        if (!check(cudaGraphLaunch(r.graphs[owner][T], r.stream), "stage peer launch", err)) { signal(); return false; }
         r.launched = true;
-        if (!check(cudaEventRecord(r.finished, r.stream), "peer completion record", err)) { signal(); return false; }
+        if (!check(cudaEventRecord(r.finished, r.stream), "stage peer completion record", err)) { signal(); return false; }
     }
     return true;
 }
@@ -399,21 +432,46 @@ bool Qwen4EpWindow::join(int layer, void* stream, std::string& err) {
     if (layer < 0 || layer >= Layers || !stream) return reject("join arguments", err);
     auto& r = p_->rank[layer / 10];
     for (int peer = 0; peer < Ranks; ++peer) if (peer != layer / 10)
-        wait_kernel<<<1,64,0,static_cast<cudaStream_t>(stream)>>>(r.done + (layer * Ranks + peer) * FlagStride, r.control);
+        wait_kernel<<<1,64,0,static_cast<cudaStream_t>(stream)>>>(r.done + (layer * Ranks + peer) * FlagStride, r.control,
+            r.control + ControlPrefix + ((layer / 10) * 2 + 1) * FailureWords, layer / 10, layer, peer);
     return check(cudaGetLastError(), "join original contribution slots", err);
+}
+
+bool Qwen4EpWindow::finish_stage(int owner, std::string& err) {
+    if (!enabled() || !p_->in_flight) return reject("stage finish without an active window", err);
+    auto& p = *p_;
+    if (owner != p.flight_stage || owner != p.next_stage || owner < 0 || owner >= Ranks)
+        return reject("stage completion order differs", err);
+    for (int d = 0; d < Ranks; ++d) {
+        const OnDevice on(d); auto& r = p.rank[d];
+        if (d == owner) { if (r.launched) return reject("owner also launched a peer graph", err); continue; }
+        if (!r.launched || !check(cudaEventSynchronize(r.finished), "stage peer completion", err)) return false;
+        r.launched = false;
+    }
+    const uint32_t error = *(const volatile uint32_t*)(p.host + 2);
+    if (error) {
+        for (int d = 0; d < Ranks; ++d) for (int kind = 0; kind < 2; ++kind) {
+            const volatile uint32_t* f = p.host + ControlPrefix + (d * 2 + kind) * FailureWords;
+            if (!f[0]) continue;
+            std::fprintf(stderr, "strata Qwen4 EP failure: epoch=%u owner_stage=%u rank=%d wait=%s layer=%u peer=%u observed=%u expected=%u code=%u elapsed_ticks=%u\n",
+                         f[1], f[2], d, kind ? "done" : "ready", f[3], f[4], f[5], f[6], f[0], f[7]);
+        }
+        err = "Qwen4 EP window: rejected epoch, error code " + std::to_string(error) + ", stage " + std::to_string(owner);
+        return false;
+    }
+    p.flight_stage = -1;
+    ++p.next_stage;
+    return true;
 }
 
 bool Qwen4EpWindow::finish(std::string& err) {
     if (!enabled() || !p_->in_flight) return true;
     auto& p = *p_;
-    for (int d = 0; d < Ranks; ++d) {
-        const OnDevice on(d); auto& r = p.rank[d];
-        if (!r.launched || !check(cudaEventSynchronize(r.finished), "whole-window peer completion", err)) return false;
-        r.launched = false;
-    }
+    if (p.flight_stage != -1 || p.next_stage != Ranks)
+        return reject("window ended before all four stages drained", err);
+    for (const auto& r : p.rank) if (r.launched) return reject("window has an undrained peer", err);
+    if (*(const volatile uint32_t*)(p.host + 2)) return reject("window ended with a failed epoch", err);
     p.in_flight = false;
-    const uint32_t error = *(const volatile uint32_t*)(p.host + 2);
-    if (error) { err = "Qwen4 EP window: rejected epoch, error code " + std::to_string(error); return false; }
     return true;
 }
 void Qwen4EpWindow::signal() {
@@ -461,6 +519,8 @@ bool Qwen4EpWindow::capture(int,std::string&) { return true; }
 bool Qwen4EpWindow::validate_owner_graph(int,int,void*,std::string&) const { return true; }
 bool Qwen4EpWindow::check_capacity(std::string&) const { return true; }
 bool Qwen4EpWindow::launch(int,std::string&) { return true; }
+bool Qwen4EpWindow::launch_stage(int,int,std::string&) { return true; }
+bool Qwen4EpWindow::finish_stage(int,std::string&) { return true; }
 bool Qwen4EpWindow::publish(int,int,const void*,const int32_t*,void*,std::string&) { return true; }
 bool Qwen4EpWindow::owner(int,int,const void*,const int32_t*,void*,void*,std::string&) { return true; }
 bool Qwen4EpWindow::join(int,void*,std::string&) { return true; }
