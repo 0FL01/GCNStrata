@@ -21,12 +21,15 @@ DELTA = {'STRATA_Q4_Q8_POLICY': '1'}
 HC_PROFILE = 'qwen4-dflash2-hc-direct-kernel-v1'
 EP_PROFILE = 'qwen4-dflash2-ep-window-kernel-v1'
 EP_HC_PROFILE = 'qwen4-dflash2-ep-window-hc-direct-kernel-v1'
+WIDTH_COST_PROFILE = 'qwen4-dflash2-width-cost-v1'
 TRANSITIONS = {PROFILE: DELTA,
                HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
                EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
-               EP_HC_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_HC_DIRECT': '1'}}
+               EP_HC_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_HC_DIRECT': '1'},
+               WIDTH_COST_PROFILE: {'STRATA_DFLASH2_COST_BY_WIDTH': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
-                        'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T'))
+                        'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T',
+                        'STRATA_DFLASH2_COST_BY_WIDTH'))
 
 
 def transition(value):
@@ -50,10 +53,14 @@ def config_transition(base, candidate, policy, declared):
     required = {'STRATA_DFLASH2': artifact['path'], 'STRATA_DFLASH2_TARGET': S.option(args, '--native'),
                 'STRATA_DFLASH2_QWEN_HEAD': 'q8', 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
                 'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
+    if 'STRATA_DFLASH2_COST_BY_WIDTH' in env:
+        need(env['STRATA_DFLASH2_COST_BY_WIDTH'] == '1' and env.get('STRATA_Q4_Q8_POLICY') == '1',
+             'Selected width-cost policy or its Q8 baseline differs')
+        required['STRATA_DFLASH2_COST_BY_WIDTH'] = '1'
     need({key: value for key, value in env.items() if key.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Selected adaptive DFlash2 controls differ')
     if declared['kind'] != PROFILE:
-        need(env.get('STRATA_Q4_Q8_POLICY') == '1', 'HC/EP transition requires the selected Q8 policy')
+        need(env.get('STRATA_Q4_Q8_POLICY') == '1', 'Candidate transition requires the selected Q8 policy')
     need(not set(delta) & set(env), 'Selected profile already contains a candidate kernel override')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)

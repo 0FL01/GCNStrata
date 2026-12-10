@@ -103,7 +103,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_hc_ep_candidates_keep_selected_q8_and_exact_named_delta(self):
         base, _, policy, _ = self.configs()
         base['env'].update(k.DELTA)
-        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE):
+        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE):
             delta = k.TRANSITIONS[kind]
             declared = {'kind': kind, 'environment_delta': dict(delta)}
             candidate = copy.deepcopy(base); candidate['env'].update(delta)
@@ -128,7 +128,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_new_http_profiles_cannot_hide_controls_or_drop_selected_controls(self):
         import agentops_http_container as p
         self.assertEqual(p.KERNEL_DELTAS,k.TRANSITIONS)
-        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE):
+        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE):
             delta=k.TRANSITIONS[kind]
             reference={'STRATA_Q4_Q8_POLICY':'1','STRATA_DFLASH2_T':'0'}
             candidate=dict(reference,**delta)
@@ -147,6 +147,29 @@ class KernelPolicyTest(unittest.TestCase):
         self.assertEqual(k.config_transition(base,candidate,policy,declared),declared['environment_delta'])
         candidate['env'].pop('STRATA_Q4_HC_DIRECT')
         with self.assertRaises(RuntimeError):k.config_transition(base,candidate,policy,declared)
+
+
+    def test_width_cost_is_explicit_and_removed_only_for_no_drafter_state_oracle(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
+        delta = k.TRANSITIONS[k.WIDTH_COST_PROFILE]
+        declared = {'kind': k.WIDTH_COST_PROFILE, 'environment_delta': dict(delta)}
+        candidate = copy.deepcopy(base); candidate['env'].update(delta)
+        self.assertEqual(k.config_transition(base, candidate, policy, declared), delta)
+        self.assertNotIn('STRATA_DFLASH2_COST_BY_WIDTH', k.state_reference_environment(candidate['env']))
+        self.assertEqual(candidate['env']['STRATA_DFLASH2_COST_BY_WIDTH'], '1')
+        for value in ('0', '2', ''):
+            changed = copy.deepcopy(candidate); changed['env']['STRATA_DFLASH2_COST_BY_WIDTH'] = value
+            with self.assertRaises(RuntimeError): k.config_transition(base, changed, policy, declared)
+
+    def test_later_kernel_transition_cannot_drop_selected_width_cost(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA, STRATA_DFLASH2_COST_BY_WIDTH='1')
+        declared = {'kind': k.EP_PROFILE, 'environment_delta': dict(k.TRANSITIONS[k.EP_PROFILE])}
+        candidate = copy.deepcopy(base); candidate['env'].update(declared['environment_delta'])
+        self.assertEqual(k.config_transition(base, candidate, policy, declared), declared['environment_delta'])
+        changed = copy.deepcopy(candidate); changed['env'].pop('STRATA_DFLASH2_COST_BY_WIDTH')
+        with self.assertRaises(RuntimeError): k.config_transition(base, changed, policy, declared)
+        invalid = copy.deepcopy(base); invalid['env']['STRATA_DFLASH2_COST_BY_WIDTH'] = '0'
+        with self.assertRaises(RuntimeError): k.config_transition(invalid, candidate, policy, declared)
 
 
 if __name__ == '__main__':

@@ -34,6 +34,7 @@ KERNEL_DELTAS = {
     'qwen4-dflash2-hc-direct-kernel-v1': {'STRATA_Q4_HC_DIRECT':'1'},
     'qwen4-dflash2-ep-window-kernel-v1': {'STRATA_Q4_EP_WINDOW':'1'},
     'qwen4-dflash2-ep-window-hc-direct-kernel-v1': {'STRATA_Q4_EP_WINDOW':'1','STRATA_Q4_HC_DIRECT':'1'},
+    'qwen4-dflash2-width-cost-v1': {'STRATA_DFLASH2_COST_BY_WIDTH':'1'},
 }
 
 
