@@ -1,10 +1,12 @@
-// Repeated retained actual rows discriminate bulk weight reuse only. Full model
+// Rotated retained actual rows discriminate bulk weight reuse and block bases.
+// Every eight-row block rotates its captured-row mapping by one. Full model
 // prefill remains a separate hardware gate against selected HPA production.
 #define HC_DOT2_SHARED_IMPLEMENTATION 1
 #include "hc_dot2_probe.cpp"
 #undef HC_DOT2_SHARED_IMPLEMENTATION
 
 namespace {
+int captured_row(int row) { return (row + row / TM) % TM; }
 struct BulkState {
     int n,capacity; Weights& weight; HalfWeights& half; const Frame* frame;
     Buffer r,lo,rs,io,mixed,packed,bf,fp;
@@ -17,7 +19,7 @@ struct BulkState {
     void upload(const Frame& f) {
         if(f.values[NORM]!=weight.hn||f.t()!=TM)fail("bulk input weights/rows differ");
         frame=&f;input.assign(size_t(capacity)*D,PoisonWord);
-        for(int row=0;row<n;++row)std::copy_n(f.values[AFTER].begin()+size_t(row%TM)*D,D,input.begin()+size_t(row)*D);
+        for(int row=0;row<n;++row)std::copy_n(f.values[AFTER].begin()+size_t(captured_row(row))*D,D,input.begin()+size_t(row)*D);
         r.put(input.data(),r.bytes);
     }
     void reset(cudaStream_t stream) {
@@ -34,11 +36,11 @@ struct BulkState {
     void check(const Snapshot& expected) {
         const std::array<Buffer*,4> buffers={&lo,&rs,&io,&mixed};const int widths[4]={L,H,H,N};
         for(int part=0;part<4;++part){std::vector<uint32_t> want(size_t(capacity)*widths[part],PoisonWord);
-            for(int row=0;row<n;++row)std::copy_n(expected[part].begin()+size_t(row%TM)*widths[part],widths[part],want.begin()+size_t(row)*widths[part]);
+            for(int row=0;row<n;++row)std::copy_n(expected[part].begin()+size_t(captured_row(row))*widths[part],widths[part],want.begin()+size_t(row)*widths[part]);
             compare(buffers[part]->words(),want,"bulk own-target repeated actual row");}
         r.equals(input.data(),r.bytes,"bulk immutable residual including inactive tail");
         std::vector<uint16_t> want_p(size_t(capacity)*D,0xa7a7),want_b(size_t(capacity)*N,0xa7a7),want_f=want_b;
-        for(int row=0;row<n;++row){const int old=row%TM;
+        for(int row=0;row<n;++row){const int old=captured_row(row);
             for(int i=0;i<D;++i)want_p[size_t(row)*D+i]=hc_dot2_reference::normalized_half(
                 fp32(frame->values[AFTER][size_t(old)*D+i]),fp32(frame->values[NORM][i]),fp32(expected[NEW_RS][size_t(old)*H+i/N]));
             for(int i=0;i<N;++i){const float v=fp32(expected[NEW_MIX][size_t(old)*N+i]);
@@ -98,7 +100,7 @@ int main(int argc,char** argv)try{
             std::printf("{\"kind\":\"hc_bulk_complete_round\",\"T\":%d,\"flow\":%d,\"round\":%d,\"first\":%s,\"chain_us\":%.9f,\"events_us\":[",n,chain.flow,round,turn==0?"true":"false",us);
             for(size_t i=0;i<times.size();++i)std::printf("%s%.9f",i?",":"",times[i]);std::puts("]}");}
         control.check(ca);candidate.check(ca);
-        std::printf("{\"kind\":\"hc_bulk_summary\",\"T\":%d,\"actual_HC_reads\":%zu,\"layer\":%d,\"control_us\":%.9f,\"candidate_us\":%.9f,\"ratio\":%.9f,\"same_target_exact\":true,\"both_images_included\":true,\"repeated_actual_T8_rows\":true,\"selected_HPA_comparison\":false}\n",n,a.size(),a[0]->layer(),median(medians[0]),median(medians[1]),median(medians[1])/median(medians[0]));
+        std::printf("{\"kind\":\"hc_bulk_summary\",\"T\":%d,\"actual_HC_reads\":%zu,\"layer\":%d,\"control_us\":%.9f,\"candidate_us\":%.9f,\"ratio\":%.9f,\"same_target_exact\":true,\"both_images_included\":true,\"repeated_actual_T8_rows\":true,\"rotating_captured_rows\":true,\"selected_HPA_comparison\":false}\n",n,a.size(),a[0]->layer(),median(medians[0]),median(medians[1]),median(medians[1])/median(medians[0]));
     }
     for(size_t i=0;i<weights.size();++i){weights[i]->check();halves[i]->check();}
     std::printf("{\"status\":\"PASS_HC_DOT2_BULK_REUSE_COMPONENT\",\"compared_words\":%zu,\"full_model_speed_claim\":false}\n",compared_words);return 0;
