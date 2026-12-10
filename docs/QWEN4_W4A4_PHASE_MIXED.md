@@ -28,3 +28,7 @@ not qualify that runtime's task quality. Neither historical result qualifies
 this new mixed target. The current source requires fresh own T1/speculation,
 all30GDN state/rollback/STOP/reset, actual64K cost,350K capacity and unchanged
 live AgentOps tasks with own replay before any production selection.
+
+## Early R12 hardware evidence
+
+The own-target short gate045 passed exact64-token T1/spec results and all30 GDN final states. Full64K prefill ratio was1.0297826348 versus selected e12, within the frozen1.05 bound. Full state/rollback,350K and real task quality remain open for this distinct target. See [the hardware receipt and scope](../bench/qwen4_decode/QWEN4_W4A4_PHASE_R12.md).
