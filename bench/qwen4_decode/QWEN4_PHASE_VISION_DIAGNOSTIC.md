@@ -1,0 +1,47 @@
+# Fixed red224 phase diagnostic
+
+The phase v2 installation passed its resident-bank check and own26 text replay,
+then failed the unchanged red224 color predicate. It restored exact e12.
+The original helper persisted nothing before that predicate, so its actual
+answer is unknown. The retained32-token `length` result alone cannot explain
+the failure: the predicate accepts both `stop` and `length`.
+
+`vision_observed_probe.py` runs the same request through the exact frozen
+AgentOps transport. It tees parser input into a private SSE file and writes the
+parsed response before reading final metrics, checking accounting, or applying
+the color predicate. It preserves partial SSE on transport/parser failure.
+Output files are exclusive, synced writes; existing evidence cannot be replaced.
+No credentials or HTTP headers are written. The caller owns the isolated
+loopback endpoint and campaign lease. This helper starts no service.
+
+The fixture remains the pinned224px red PNG. The original prompt,32-token cap,
+greedy sampling, seed1234, disabled thinking and disabled checkpoint are fixed.
+The original color predicate and no-expert-streaming check are unchanged. A
+semantic failure still exits1; an infrastructure/accounting error exits2.
+The caller must retain both arms even if one has a semantic failure.
+
+## Prospective paired scope
+
+Use the actual recovered e12 identity as the campaign selection. Run separate
+owned endpoints for exact e12 and exact phase96d/53630831/cb80, with identical
+renderer, vision encoder/projector, fixture, request and fresh process history.
+Both use all four GPUs exclusively and retain startup banks, raw SSE, parsed
+response, native accounting and cleanup. Pin the actual selected e12 guard
+separately from the uninstalled phase experiment.
+
+This first pair diagnoses the fixed request in a fresh process. It cannot erase
+the original v2 failure, which occurred after26 replay requests. If both fresh
+arms pass, a separately frozen sequence may replay that exact preceding request
+corpus before the same32-token request. Different budgets or prompts, if ever
+needed to identify a failure mechanism, are separately labeled diagnostics.
+They cannot satisfy the original32-token functional gate. No response or
+promotion result is inferred from these CPU tests.
+
+## CPU closure
+
+The first CPU admission evaluates the original probe's request expression using
+the actual pinned PNG and proves identical encoded request bytes. It also
+compares the color predicate AST directly with the original helper. Four tests
+cover nine semantic boundaries, failed-answer retention before metrics, exact
+SSE-parser results, partial malformed-stream retention, parser restoration and
+exclusive output creation. Hardware execution is a later campaign-owned step.
