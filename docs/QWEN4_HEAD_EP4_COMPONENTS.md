@@ -107,10 +107,14 @@ computes `((p0+p1)+(p2+p3))`, then resumes the real consumers on each rank. The
 captured transport must reproduce every active output and all four replicas.
 All immutable loaded weights receive full byte readback; allocations are guarded.
 
-The four-phase stress repeats the complete producer/consumer body from the same
-input and read-only state inside one replay. It exercises slot reuse, staggered
-producers, A/B/A payloads and fresh epochs after checkpoint RESET. Its timing is
-not reported as model work. Cancellation must fail finish, poison the arena,
+The four-phase stress chains two complete producer/consumer bodies inside one
+replay: the second consumes the first body's output while canonical GDN state
+stays read-only. An eager host-reduction chain is the reference. Both reused
+slots must have distinct producer payloads, and the final output must differ
+from the first body's output, so an early overwrite cannot hide behind identical
+data. This exercises slot reuse, staggered producers, A/B/A inputs and fresh
+epochs after checkpoint RESET. Its timing is not reported as model work.
+Cancellation must fail finish, poison the arena,
 leave canonical state unchanged and preserve canaries; the next measured case
 uses a fresh, drained arena. On exceptional exit the harness cancels and globally
 joins all rank streams before releasing any graph or peer-visible memory.

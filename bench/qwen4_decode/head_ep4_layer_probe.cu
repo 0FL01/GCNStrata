@@ -206,7 +206,8 @@ struct Layer {
         exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string e;need(exchange->init(streams,t,2*repetitions,e),e);
         for(int d=0;d<4;++d){auto& r=*rank[d];r.graph=std::make_unique<Graph>();r.graph->make(d,r.stream,[&]{
             for(int pass=0;pass<repetitions;++pass){
-                if(pass)ck(cudaMemcpyAsync(r.R.data,r.seed.data,size_t(t)*D*4,cudaMemcpyDeviceToDevice,r.stream),"stress real producer input restore");
+                // Stress pass two consumes pass one's real output. Its distinct
+                // payload must not overwrite an inbox still read by pass one.
                 skew<<<1,64,0,r.stream>>>(r.delay.as<uint64_t>());r.front(t);
                 need(exchange->record(d,2*pass,t,15,r.mixer_partial.as<float>(),r.mixer_sum.as<float>(),e),e);
                 r.ffn(t);if(injected_fault_hook)inject_producer_fault<<<1,64,0,r.stream>>>(r.fault.as<uint32_t>(),r.es.plan);
@@ -261,8 +262,19 @@ int main(int argc,char** argv){
                 if(t<=8)for(int d=0;d<4;++d)exact(expected.state[d],narrow.prefix_state[accepted][d],"independent sequential actual T1 accepted state");
                 if(!accepted)for(int d=0;d<4;++d)exact(expected.state[d],layer.rank[d]->saved_state,"zero acceptance unchanged state");}
             // Four phases explicitly reuse inbox slot0/1 within one replay.
-            // This repeated real producer body is a correctness stress only.
-            layer.capture(t,2);for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,(replay+1)%4);equivalent(layer.snapshot(t,true),replay==1?oracle_b:oracle_a,true);}
+            // A causal two-body chain prevents identical payloads from hiding
+            // an early overwrite. Canonical GDN state stays read-only here.
+            const auto chain=[&](const std::vector<float>& input,const Snapshot& first){
+                layer.set_input(input,t);layer.reset();layer.eager(t);equivalent(layer.snapshot(t,true),first,true);
+                std::array<std::vector<uint8_t>,4> mixer,expert;
+                for(int d=0;d<4;++d){mixer[d]=prefix(layer.rank[d]->mixer_partial,size_t(t)*N*4);expert[d]=prefix(layer.rank[d]->expert_partial,size_t(t)*N*4);}
+                layer.eager(t);const auto second=layer.snapshot(t,true);need(second.R!=first.R,"causal pass two differs from pass one");
+                bool distinct_mixer=false,distinct_expert=false;
+                for(int d=0;d<4;++d){distinct_mixer|=mixer[d]!=prefix(layer.rank[d]->mixer_partial,size_t(t)*N*4);distinct_expert|=expert[d]!=prefix(layer.rank[d]->expert_partial,size_t(t)*N*4);}
+                need(distinct_mixer&&distinct_expert,"both reused slots have distinct producer payloads");return second;
+            };
+            const auto chain_a=chain(a,oracle_a),chain_b=chain(b,oracle_b);need(chain_a.R!=chain_b.R,"causal chain A/B discriminate");
+            layer.capture(t,2);for(int replay=0;replay<3;++replay){layer.set_input(replay==1?b:a,t);layer.run(t,-1,(replay+1)%4);equivalent(layer.snapshot(t,true),replay==1?chain_b:chain_a,true);}
             layer.cancelled(t);layer.set_input(a,t);
             if(t==1){layer.capture(t,1,true);bool rejected=false;try{layer.run(t,t,-1,2);}catch(const std::exception& e){rejected=std::string(e.what())=="owned producer status rejected before all-rank commit";if(!rejected)throw;}
                 need(rejected,"injected local producer failure must block commit");for(auto& r:layer.rank)exact(r->state.get(),r->saved_state,"failed producer commits no rank");std::string e;need(!layer.exchange->begin(e),"local producer failure poisons arena");rejected_producer_proven=true;}
