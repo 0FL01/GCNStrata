@@ -55,3 +55,34 @@ owners, exact byte totals, and both router consumers. The next hardware sequence
 is own-target actual T1/spec state followed by clean actual 64K prefill; extended
 rollback/STOP, capacity and live AgentOps TTCR follow only after those gates.
 No standalone task-quality or performance result is inherited.
+
+## R13 hardware screen
+
+Frozen runtime `475a0428` / ELF `3164faed` was built from coherent `dc4efdad`:
+only the selector/identity host object changed and all 56 kernel objects stayed
+byte-exact. Bench helpers `2edec40f` require the new target's complete joint bank
+proof; `d7176625` also closes both ordinary HTTP helper-source inventories.
+The public screen receipt is
+`docs/receipts/20261210-r13-native-body-composition-screen.json`.
+
+R13/030 completed all three fresh-process arms in 225.695 seconds: same-ELF
+OFF/T1 and composition ON/T1 / ON/spec on one actual cap64 request. The two ON
+arms produced exact output IDs, committed state and all 30 GDN state hashes.
+The short speculative request accepted/offered 54/54; it makes no rejection or
+real-task coverage claim. Each ON process fully read back 25,200,164,864 bytes
+across the expert, dense and both HC inventories, observed both router paths,
+and reported the derived per-owner extra bytes above. Startup was approximately
+92 seconds per ON process versus 16.89 seconds OFF. This is a startup observation,
+not steady-state decode performance.
+
+R13/031 then measured two cold 65,536-token requests per fresh process after a
+256-token warmup, generation cap32, with the full model and clean timing.
+Selected e12 pooled prefill was 43,237.6 ms; composition was 44,542.1 ms, ratio
+1.03017050. It passes the prospectively frozen 1.05 early-cost limit and shows a
+3.017% prefill regression, not a prefill speedup. Both jobs ended exit0, without
+timeout or cleanup error, with KFD empty. Their raw receipts remain immutable.
+
+These results admit extended own-state/rollback/STOP and actual 349K capacity
+work. They do not qualify task quality, decode throughput or production. Those
+must be measured on this exact composition, including its live AgentOps TTCR
+and own replay, before a release decision.
