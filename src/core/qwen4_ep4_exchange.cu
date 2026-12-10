@@ -73,7 +73,7 @@ struct Qwen4EP4Exchange::Impl {
     bool flight=false,initialized=false,sealed=false;
     std::atomic<bool> failed{false};
     ~Impl() {
-        if(control){*reinterpret_cast<volatile uint32_t*>(control+1)=1;std::atomic_thread_fence(std::memory_order_seq_cst);}
+        if(control){__atomic_store_n(control+1,1u,__ATOMIC_SEQ_CST);std::atomic_thread_fence(std::memory_order_seq_cst);}
         bool joined=true;
         // These allocations are peer destinations. Drain EVERY sender before
         // freeing ANY recipient, including on partial initialization/failure.
@@ -170,7 +170,11 @@ bool Qwen4EP4Exchange::begin(std::string& error) {
     for(int d=0;d<Ranks;++d) {
         if(!check(cudaSetDevice(d),"begin device",error)||!check(cudaStreamSynchronize(p.stream[d]),"begin drain",error)){p.failed=true;return false;}
     }
-    for(int i=1;i<6;++i)p.control[i]=0;
+    if(p.failed.load(std::memory_order_acquire))return reject("cancelled during begin drain",error);
+    // Cancellation is terminal for this arena. Never clear its atomic host
+    // word in begin(): a concurrent cancel must not be lost between the
+    // initial admission and graph submission. GPU polling remains coherent.
+    for(int i=2;i<6;++i)p.control[i]=0;
     p.control[0]=uint32_t(base);std::atomic_thread_fence(std::memory_order_seq_cst);
     ++p.generation;p.flight=true;return true;
 }
@@ -190,10 +194,10 @@ bool Qwen4EP4Exchange::finish(std::string& error) {
         if(!check(cudaMemcpy(values.data(),p.ready[d]+((p.phases-1)&1)*Ranks*FlagStride,sizeof values,cudaMemcpyDeviceToHost),"final epoch witness",error)){ok=false;continue;}
         for(int producer=0;producer<Ranks;++producer)if(values[producer*FlagStride]!=expected){error="EP4 exchange: final phase not executed in this generation";ok=false;}
     }
-    if(!ok||p.control[1]){p.failed=true;if(ok){error="EP4 exchange: cancelled replay";ok=false;}}
+    if(!ok||__atomic_load_n(p.control+1,__ATOMIC_ACQUIRE)||p.failed.load(std::memory_order_acquire)){p.failed=true;if(ok){error="EP4 exchange: cancelled replay";ok=false;}}
     return ok;
 }
-void Qwen4EP4Exchange::cancel(){if(p_){p_->failed=true;if(p_->control){*reinterpret_cast<volatile uint32_t*>(p_->control+1)=1;std::atomic_thread_fence(std::memory_order_seq_cst);}}}
+void Qwen4EP4Exchange::cancel(){if(p_){p_->failed.store(true,std::memory_order_release);if(p_->control){__atomic_store_n(p_->control+1,1u,__ATOMIC_SEQ_CST);std::atomic_thread_fence(std::memory_order_seq_cst);}}}
 uint64_t Qwen4EP4Exchange::generation()const{return p_?p_->generation:0;}
 size_t Qwen4EP4Exchange::resident_bytes_per_rank()const{return p_?inbox_bytes(p_->capacity)+size_t(2)*Ranks*FlagStride*4:0;}
 }

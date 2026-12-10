@@ -1,5 +1,6 @@
 #include "strata/kernels/qwen4_ep4_experts.hpp"
 #include "strata/kernels/qwen4_ep4_reduce.hpp"
+#include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
 #include "strata/prefill/moe_mmq.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -14,8 +15,10 @@ struct Carve {uint8_t* base;size_t used=0;
 size_t carve(void* base,int t,Qwen4EP4ExpertScratch& s) {
     Carve c{reinterpret_cast<uint8_t*>(base)};const size_t rows=size_t(t)*Top;
     s.plan=c.take<Qwen4EP4ExpertPlan>(1);s.parts=c.take<float>(rows*N);
-    s.xq=c.take<uint8_t>(std::max(size_t(t)*N/32*36,prefill::mmq::q8_bytes(int64_t(rows),N)));
-    const size_t gu=align(rows*2*FF*4),hidden=align(rows*FF*4),hq=align(prefill::mmq::q8_bytes(int64_t(rows),FF));
+    s.xq=c.take<uint8_t>(std::max({size_t(t)*N/32*36,prefill::mmq::q8_bytes(int64_t(rows),N),
+                                 qwen4_w4a4_g16_activation_bytes(t,N)}));
+    const size_t gu=align(rows*2*FF*4),hidden=align(rows*FF*4),
+                 hq=align(std::max(prefill::mmq::q8_bytes(int64_t(rows),FF),qwen4_w4a4_g16_activation_bytes(int(rows),FF)));
     const size_t workspace=std::max(gu+hidden+hq,native_expert_scratch_bytes(int64_t(rows),FF));
     auto* work=c.take<uint8_t>(workspace);s.native=work;s.gu=reinterpret_cast<float*>(work);
     s.hidden=work?reinterpret_cast<float*>(work+gu):nullptr;s.hq=work?work+gu+hidden:nullptr;
@@ -62,18 +65,40 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
                       const int32_t* ids,const float* probabilities,float* partial,int t,
                       prefill::mmq::Context* bulk,void* stream,std::string& error) {
     const auto& l=bank.layout;
+    const bool phase=bank.math!=Qwen4EP4ExpertMath::Original;
+    const bool g16=bank.math==Qwen4EP4ExpertMath::PhaseVerifierG16;
+    const size_t blob=phase?kQwen4W4A4ExpertBytes:l.bytes;
     if(!stream||!input||!ids||!probabilities||!partial||t<1||t>512||t>s.capacity||bank.rank<0||bank.rank>3||!bank.data||
-       !l.bytes||l.n_embd!=N||l.n_ff!=FF||l.tail_off||bank.bytes!=Local*l.bytes||!native_expert_supported(l.gu_type,l.d_type,N,FF)||
+       !l.bytes||l.n_embd!=N||l.n_ff!=FF||l.tail_off||bank.bytes!=Local*blob||!native_expert_supported(l.gu_type,l.d_type,N,FF)||
        !s.plan||!s.parts||!s.xq||!s.hq||!s.native||!s.gu||!s.hidden||!s.identity)return reject("shape/ownership admission",error);
     const auto expected=native_expert_layout(l.gu_type,l.d_type,N,FF);
     if(l.bytes!=expected.bytes||l.gu_row!=expected.gu_row||l.d_row!=expected.d_row||
        l.up_off!=expected.up_off||l.down_off!=expected.down_off)return reject("native blob layout differs",error);
-    if(t>8&&(!bulk||!prefill::mmq::qwen4_resident_requested()||prefill::mmq::qwen4_compact_requested()||
+    if(phase&&(l.gu_type!=12||l.d_type!=13||l.bytes!=kQwen4W4A4OriginalExpertBytes||
+       (bank.math!=Qwen4EP4ExpertMath::PhaseVerifierG16&&bank.math!=Qwen4EP4ExpertMath::PhasePromptG32)||
+       (g16&&t>8)))return reject("phase numerical bank or verifier width differs",error);
+    if(!phase&&t>8&&(!bulk||!prefill::mmq::qwen4_resident_requested()||prefill::mmq::qwen4_compact_requested()||
        !prefill::mmq::qwen4_tab_fits(l.gu_type,2*FF,N)||!prefill::mmq::qwen4_tab_fits(l.d_type,N,FF)))return reject("bulk resident table admission",error);
     try {
         auto st=reinterpret_cast<cudaStream_t>(stream);
-        plan_routes<<<1,Local,0,st>>>(ids,t,bank.rank,bank.data,l.bytes,s.plan);
-        if(t<=8) {
+        plan_routes<<<1,Local,0,st>>>(ids,t,bank.rank,bank.data,blob,s.plan);
+        if(phase) {
+            const int entries=t*Top;const bool wide=t>=16;
+            const Qwen4AffineGuOutput gu{s.gu,s.gu+FF,2*FF,1};
+            const bool prepared=g16?qwen4_w4a4_g16_prepare_f32(input,t,N,s.xq,t,stream):
+                                    qwen4_w4a4_prepare_f32(input,t,N,s.xq,t,stream);
+            if(!prepared)return reject("phase activation preparation rejected",error);
+            const bool gu_ok=g16?qwen4_w4a4_g16_gu_grouped(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->token,Local,entries,s.xq,t,gu,stream):
+                wide?qwen4_w4a4_gu_grouped_bulk4(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->token,Local,entries,s.xq,t,gu,stream):
+                     qwen4_w4a4_gu_grouped(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->token,Local,entries,s.xq,t,gu,stream);
+            if(!gu_ok)return reject("phase GU rejected",error);
+            if(!(g16?qwen4_w4a4_g16_swiglu_grouped(gu,s.plan->start,s.plan->counts,entries,s.hq,stream):
+                     qwen4_w4a4_swiglu_grouped(gu,s.plan->start,s.plan->counts,entries,s.hq,stream)))return reject("phase SwiGLU preparation rejected",error);
+            const bool down_ok=g16?qwen4_w4a4_g16_down_grouped(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,Local,entries,s.hq,s.parts,N,stream):
+                wide?qwen4_w4a4_down_grouped_bulk4(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,Local,entries,s.hq,s.parts,N,stream):
+                     qwen4_w4a4_down_grouped(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,Local,entries,s.hq,s.parts,N,stream);
+            if(!down_ok)return reject("phase Down rejected",error);
+        } else if(t<=8) {
             quantize_q8_1_rows(input,t,N,s.xq,stream);
             native_expert_grouped(l,s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,s.plan->token,
                                   Local,t*Top,s.xq,s.native,s.parts,stream,std::min(Local,t*Top));

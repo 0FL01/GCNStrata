@@ -1,0 +1,128 @@
+{
+  "campaign": "R14",
+  "common_device_provenance": {
+    "current_selected_reference": false,
+    "elf_sha256": "53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707",
+    "historical_phase_artifact": true,
+    "quality_inherited": false,
+    "source_commit": "96d59d2632657e5e281116c37a8bf837dcfd568c"
+  },
+  "diagnostic_timings": {
+    "bulk": [
+      {
+        "T": 512,
+        "body_us": 1698165.771484375,
+        "host_us": 6906043.601,
+        "kind": "bulk",
+        "replay": 0
+      },
+      {
+        "T": 512,
+        "body_us": 1698116.821289062,
+        "host_us": 1711689.526,
+        "kind": "bulk",
+        "replay": 1
+      }
+    ],
+    "narrow": {
+      "1": {
+        "body_us_max": 20354.719161987,
+        "body_us_mean": 20299.199104309002,
+        "body_us_min": 20243.679046631,
+        "cases": 2
+      },
+      "2": {
+        "body_us_max": 26085.920333862,
+        "body_us_mean": 26009.97225443533,
+        "body_us_min": 25925.756454468,
+        "cases": 3
+      },
+      "3": {
+        "body_us_max": 30573.440551758,
+        "body_us_mean": 30416.27979278575,
+        "body_us_min": 30276.479721069,
+        "cases": 4
+      },
+      "8": {
+        "body_us_max": 48324.794769287,
+        "body_us_mean": 48008.728451199,
+        "body_us_min": 47909.759521484,
+        "cases": 9
+      }
+    },
+    "scope": "body events include full forty-layer producer/exchange/consumer and original head; host includes admission and first-width graph capture; canonical commit is separately performed and is not included in these fields"
+  },
+  "elf_sha256": "f55a8647108a46cc829ce64e41c59f18b7e342961ae47f29e45ebef671588ed8",
+  "evidence_sha256": {
+    "driver_review": "4e292692408dece74af77dc531437ef0cd5ddfc30eeff9d2ead163085dee1680",
+    "job": "66cd5300750329b2916d2a8d2824ab13b5be69fdb495dcd7895a58e7a6af6cab",
+    "native_log": "a72a7c519be55e4191f1674c8c2c3a5aae8c859cc92101951c884364552965a0",
+    "plan": "c411ce9c9d9fcf2e2073123979a8777edbb7595f3939621c6a1a0025ee845573",
+    "raw_inventory": "b27922c048657e53a19c9a4e2eb990ff554a2b3f9c92adc1ceef428d94b53860",
+    "receipt": "8c244029d2b91a3d3aec80eeed5cbb32c977aa7352a82716f9bb36d42daeb9e6",
+    "source_review_loader": "35027c9c7c69fca881d506d23056df9a994a8ddff2b529189bfbf8efa0b20c59",
+    "source_review_native": "b9f666ec4d5e87b16aea410726c01b0892cf3a787bb7aaa1388281991ebbea01",
+    "source_review_root": "ed7968887edf0b2c200ceac45a245a35219e4503309bc54c87a6ccaf0833496f",
+    "worker": "8a406e3910bcc8aed57eaafb5eba34eddc209d137ffa4e1d287213d114e86d05"
+  },
+  "functional": {
+    "aba_keep0": true,
+    "bulk_reset_replay": true,
+    "canonical_gdn_qsa_ple": true,
+    "capacity_filled": false,
+    "inflight_cancel_preserves_prefix": true,
+    "kind": "complete",
+    "own_original_head_logits": true,
+    "prefix_cases": 18,
+    "production_dispatch": false,
+    "quality_qualified": false,
+    "rank2_layer35_verdict_commits_none": true
+  },
+  "job": "070-head-ep4-full40-functional",
+  "kfd_after": "OWN_DEVICES_EMPTY",
+  "kfd_before": "OWN_DEVICES_EMPTY",
+  "math": "qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1",
+  "probe_seconds": 112.72256367804948,
+  "qualified": {
+    "agentops_quality": false,
+    "filled_350k": false,
+    "functional_state": true,
+    "native_http_protocol": false,
+    "production_dispatch": false,
+    "selected_paired_cost": false
+  },
+  "residency": {
+    "allocated_context": 350000,
+    "bulk_rows": 512,
+    "capacity_filled": false,
+    "continuous_peak_sampled": false,
+    "expert_banks": 160,
+    "full_byte_readback": true,
+    "observed_memory_checkpoints_per_rank": 19,
+    "observed_min_free_bytes": [
+      9158262784,
+      3187671040,
+      3179282432,
+      8577351680
+    ],
+    "original_duplicate_expert_device_banks": 0,
+    "owners": 4,
+    "reserve_bytes_per_rank": 805306368,
+    "unique_experts": 10240,
+    "weight_readbacks": 165
+  },
+  "schema": "qwen4.head-ep4-full40-hardware-public.v1",
+  "selected_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "source_commit": "a35dcd4fe433532614993a2045c4ab3e5a52f9f7",
+  "status": "PASS_FULL40_FUNCTIONAL_DIAGNOSTIC",
+  "worker": {
+    "cleanup_error": null,
+    "returncode": 0,
+    "seconds": 114.6661278,
+    "timed_out": false
+  }
+}

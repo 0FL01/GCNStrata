@@ -3300,3 +3300,29 @@ diagnostic will compare e12 and phase under one fresh campaign with the same
 32-token request and unchanged predicate, retaining raw SSE and parsed response
 before semantic checks. This is a new measurement, not a production retry or
 a replacement for the failed v2 receipt. The >=200 t/s goal remains open.
+
+
+## R14: complete forty-layer EP4 functional gate
+
+The isolated default-off runtime at source `a35dcd4` passed its first four-GPU
+functional gate with all 10,240 whole experts resident and no duplicate original
+PP4 expert banks. All 18 narrow accepted-prefix cases matched its own sequential
+T1 full original-head logits and canonical GDN/QSA/PLE state. Distinct A/B/A,
+keep0, an in-flight cancellation, and a rejected rank2/layer35 verdict before
+any canonical commit also passed. T512 RESET/replay was deterministic. The
+worker completed in 114.67 seconds with no timeout or cleanup error.
+
+All 165 weight allocations were read back; 19 memory checkpoints per rank
+retained at least 3,179,282,432 free bytes. Actual allocations support the
+350000-capacity layout, but this probe did not fill a 350000-token context.
+The [functional hardware receipt](../../bench/qwen4_decode/receipts/20261210-head-ep4-full40-r14-functional.json)
+binds the original source, ELF, raw records and independent source reviews.
+
+Functional body averages were 20.30/26.01/30.42/48.01 ms for T1/T2/T3/T8;
+T512 took about 1.698 s. These fields exclude the separate canonical commit;
+first-width host times include graph construction. They establish no
+end-to-end gain. Complete-layer paired phase budgets will choose the next
+operator or distribution change before broad quality/capacity qualification.
+Native/HTTP integration continues separately. Production selection remains
+e12 under the R14 guarded campaign; no phase or EP4 quality is inherited.
+The >=200 t/s real AgentOps objective remains open.
