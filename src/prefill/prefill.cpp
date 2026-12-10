@@ -1,3 +1,4 @@
+#include "strata/core/qwen4_dense_w4_profile.hpp"
 #if defined(STRATA_HC_BF16_CLONE_BUILT)
 #include "hc_bf16_clone_gate.hpp"
 #endif
@@ -2772,6 +2773,14 @@ const core::WeightRef* need(const core::LayerView& v, const char* suffix, std::s
 }
 bool native_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y, int64_t T, const std::string& name,
                  std::string& err, int64_t ldy = 0, int64_t ldx = 0) {
+    const auto dense_shape=core::qwen4_dense_w4::shape(name);
+    if(core::qwen4_dense_w4::requested() && dense_shape.selected){
+        if(!w || !core::qwen4_dense_w4::weight_valid(*w,dense_shape) ||
+           !gm.dense_w4(X,w->dense_w4,Y,T,w->ne1,w->ne0,ldy,ldx)){
+            err="prefill: explicit W4F16 admission/launch failed: "+name;return false;
+        }
+        return true;
+    }
     if (!w->native_data) { err = "prefill: " + name + " has no native GGUF blocks (run with --native)"; return false; }
     gm.native(X, w->native_type, w->native_data, Y, T, w->ne1, w->ne0, ldy, 0.0f, ldx);
     return true;

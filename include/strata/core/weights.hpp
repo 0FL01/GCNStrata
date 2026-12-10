@@ -105,6 +105,11 @@ struct WeightRef {
     /// No separate allocation or per-call conversion owns this image.
     const uint16_t* hc_dot2 = nullptr;
     uint64_t hc_dot2_bytes = 0;
+
+    // Borrowed immutable sidecar from the same NativeDense owner as native_data.
+    // This explicit profile consumes the same bank in decode and prefill.
+    const void* dense_w4 = nullptr;
+    uint64_t dense_w4_bytes = 0;
 };
 
 struct LoadReport {

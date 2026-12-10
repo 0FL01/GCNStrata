@@ -25,6 +25,7 @@
 #include "strata/core/remote_expert_opt.hpp"
 #include "strata/core/expert_cache.hpp"
 #include "strata/program/qwen4_affine_cache.hpp"
+#include "strata/core/qwen4_dense_w4_profile.hpp"
 #include "strata/program/split26_fixed.hpp"
 #include "strata/core/conversation_snapshot.hpp"
 #include "strata/core/serve_stop_bound.hpp"
@@ -148,6 +149,7 @@
 namespace {
 namespace gdn_state_witness = strata::program::gdn_state_witness;
 namespace affine_gu = strata::core::qwen4_affine_gu;
+namespace dense_w4 = strata::core::qwen4_dense_w4;
 namespace affine_cache = strata::program::qwen4_affine_cache;
 // "native" records descriptor provenance, not the outer arena byte geometry. The hybrid
 // pack's native_experts.txt describes uniform Q2_0 blobs too. Admit only that exact
@@ -2308,8 +2310,11 @@ int main(int argc, char** argv) {
     if (router_f32_mode < 0) {
         std::fprintf(stderr, "strata generate: STRATA_Q4_ROUTER_F32 must be 0 or 1\n"); return 2;
     }
+    const auto& dense_config=dense_w4::config();const bool dense_on=dense_config.requested;
+    if(dense_config.error){std::fprintf(stderr,"strata generate: %s\n",dense_config.error);return 2;}
 #if !defined(STRATA_HIP_GFX906)
     if (router_f32_on) { std::fprintf(stderr, "strata generate: Qwen4 FP32 router requires gfx906\n"); return 2; }
+    if(dense_on){std::fprintf(stderr,"strata generate: dense W4 requires gfx906\n");return 2;}
 #endif
     const auto& affine_config=affine_gu::config();
     const bool affine_on=affine_config.requested;
@@ -3405,6 +3410,49 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "QWEN4_ROUTER_PROFILE math=%s experts=256 topk=8 prompt=fp32 decode=fp32 extra_bytes=0\n",
                      strata::core::qwen4_router::math_identity);
     }
+    if(dense_on){
+        const auto enabled=[](const char* key){const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
+        const char* all=std::getenv("STRATA_VERIFY_ALL_RESIDENT");
+        const char* why=!strata::core::kQ4Lite?"requires Qwen4 main40 N2048 geometry"
+            : affine_on?"requires a standalone dense profile"
+            : !o.serve || o.batch || o.batch_mtp || !o.mtp.empty() || enabled("STRATA_BATCH_MTP") || o.pipeline_windows!=0?
+                "requires single-stream serve, PW0 and the original target head"
+            : o.spec<2 || o.spec>8 || o.spec_split?"requires verifier capacity2..8; actual T1 uses that verifier"
+            : !multi_gpu || split_auto || split_same || o.split_skip_if_fits || primary_device!=0 ||
+              split_at!=std::vector<int64_t>{10,20,30} || split_devs!=std::vector<int>{1,2,3}?
+                "requires fixed PP4 owners0..3 split10/20/30"
+            // --native enables BF16 SSM/router/indexer and PLE/shared scalar gates.
+            // Those unselected projections are preserved; the loader separately
+            // requires original Q8_0 storage for every selected dense W4 matrix.
+            : o.native_preset.empty() || !o.stream_token?
+                "requires the original native streamed target"
+            : !o.no_prefill_borrow || o.prefill_head_alias || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096?
+                "requires owned prefill buffers and fixed chunk1..4096"
+            : o.expert_profile.empty() || o.expert_cache==0 || o.expert_cache_per_layer ||
+              o.adapt_every || o.adapt_async || o.pcie_frac!=0 || o.pcie_frac_auto?
+                "requires the complete immutable original expert profile"
+            : !all || std::strcmp(all,"1")?"requires STRATA_VERIFY_ALL_RESIDENT=1"
+            : remote_caches || o.remote_expert_opt || o.peer_device>=0 || o.resident_cpu_experts ||
+              o.resident_budget || o.cpu_oracle_q8_0 || o.pool_measure?"excludes alternate expert owners"
+            : loop_lab_on || fixed26 || reserve512_diagnostic || memory_policy_audit ||
+              !o.loop_adapter.empty() || o.graph_only || o.gpu_only_full || o.gpu_stages?
+                "excludes alternate loop/residency execution"
+            : o.no_capture || o.no_token_graph || o.no_pool || !o.dump_layers.empty() || !o.dump_halves.empty()?
+                "requires captured resident verifier execution"
+            : o.suffix_draft || o.lookup_chain?"excludes combined lookup proposal branches"
+            : nullptr;
+        if(!why)for(const char* key:{"STRATA_QWEN4_TREE","STRATA_Q4_EP_WINDOW","STRATA_Q4_EP_HELPER",
+                "STRATA_Q4_TP_SELECTIVE","STRATA_Q4_DENSE_PEERS","STRATA_Q4_MOE_TP","STRATA_Q4_MOE_WORLDGRAPH",
+                "STRATA_Q4_RANK_OWNED","STRATA_Q4_FULL_OWNED","STRATA_Q4_PAIR_BODY","STRATA_DF_BRANCH",
+                "STRATA_SIDE_MIXER","STRATA_GFX906_HEAD_SPLIT","STRATA_PREFILL_HELP","STRATA_PREFILL_HELPER_SOURCE",
+                "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN",
+                "STRATA_Q4_HC_DOT2","STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_Q8_PACKED",
+                "STRATA_DENSE_MMQ","STRATA_HIP_PROMPT_F16","STRATA_PF_PAD"})
+            if(enabled(key)){why=key;break;}
+        if(why){std::fprintf(stderr,"strata generate: dense W4 admission refused: %s\n",why);return 2;}
+        std::fprintf(stderr,"DENSE_W4_PROFILE math=%s layout=%s layers=40 banks=130 payload_bytes=879493120 originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32\n",
+                     dense_w4::kMathIdentity,dense_w4::kLayoutIdentity);
+    }
     if (affine_on) {
         const auto enabled=[](const char* key) {const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
         const char* all=std::getenv("STRATA_VERIFY_ALL_RESIDENT");
@@ -3480,7 +3528,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: %s\n",err.c_str());return 2;
     }
 #if defined(STRATA_HIP_GFX906)
-    if (affine_on) for (int d=0;d<4;++d) {
+    if (affine_on || dense_on) for (int d=0;d<4;++d) {
         cudaDeviceProp prop{};
         if (cudaGetDeviceProperties(&prop,d)!=cudaSuccess || prop.warpSize!=64 ||
             std::strncmp(prop.gcnArchName,"gfx906",6) || (prop.gcnArchName[6] && prop.gcnArchName[6]!=':')) {
@@ -10669,6 +10717,10 @@ int main(int argc, char** argv) {
                 // switch the immutable loader kind during the engine lifetime.
                 if(strata::core::qwen4_hc_dot2::requested())
                     c.switches.emplace_back(strata::core::qwen4_hc_dot2::math_identity(),1);
+                if(dense_on){
+                    c.switches.emplace_back(dense_w4::kMathIdentity,1);
+                    c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
+                }
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;

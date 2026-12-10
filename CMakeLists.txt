@@ -316,9 +316,12 @@ target_link_libraries(strata-plan PRIVATE strata_plan)
 # ---- strata_core (GPU runtime) ---------------------------------------------
 # Only built when a GPU backend is on, so the Phase 1 targets keep working without a toolkit.
 if(STRATA_HIP_GFX906)
+  set_source_files_properties(src/core/qwen4_native_dense_pack.cpp src/kernels/cuda/qwen4_native_dense.cu
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
   add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/core/graph.cpp src/core/weights.cpp
                                src/core/qwen4_affine_pack.cpp
                                src/core/qwen4_w4a4_pack.cpp
+                               src/core/qwen4_native_dense_pack.cpp
                                src/core/layout.cpp)
   target_include_directories(strata_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
@@ -379,6 +382,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/qwen4_affine_gu.cu
                           src/kernels/cuda/qwen4_w4a4_expert.cu
                           src/kernels/cuda/qwen4_w4a4_g16_expert.cu
+                          src/kernels/cuda/qwen4_native_dense.cu
                           src/kernels/cuda/native_gdn.cu
                           src/kernels/cuda/native_gr_postops.cu
                           src/kernels/cuda/native_router.cu
@@ -1276,6 +1280,9 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(qwen4_native_dense_pack_test PRIVATE include)
   target_compile_options(qwen4_native_dense_pack_test PRIVATE -ffp-contract=off)
   add_test(NAME qwen4_native_dense_pack_test COMMAND qwen4_native_dense_pack_test)
+  add_executable(qwen4_dense_w4_profile_test tests/qwen4_dense_w4_profile_test.cpp)
+  target_include_directories(qwen4_dense_w4_profile_test PRIVATE include)
+  add_test(NAME qwen4_dense_w4_profile_test COMMAND qwen4_dense_w4_profile_test)
 endif()
 if(STRATA_BUILD_TESTS OR STRATA_BUILD_CONVERSATION_TESTS)
   add_executable(qwen4_kquant_policy_test tests/qwen4_kquant_policy_test.cpp)
