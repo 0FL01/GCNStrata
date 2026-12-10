@@ -75,3 +75,29 @@ A policy comparator verifies exact request bytes, CPU-rendered input IDs,
 canonical application response, finish, usage and fresh/reused/generated work.
 Only draft acceptance/offered counts may differ. The original harness's raw
 `MISMATCH` verdict is retained when those counters change.
+
+## Explicit native numerical target
+
+The separate `qwen4.decode.numerical-qualification.v1` schema admits
+`numerical_transition.kind=qwen4-q4k-affine-w4a8-v1` and the single environment
+delta `STRATA_Q4_AFFINE_GU=dot4|dot8` over the resident e12 MICRO4 comparison
+profile. Original model files, drafter, sampling, context and placements remain
+pinned. This does not change any historical exact kernel/weight receipt.
+
+In **state** mode, all three arms execute the candidate source, ELF and numerical
+target. The reference removes the drafter and micro scheduling and executes
+actual T1 at capacity2. Accepted/rejected proposals, forced B8 rejection, all
+committed fields, optional full GDN witnesses, hot append/park restore, STOP and
+reset retain their exact same-target requirements. The receipt explicitly binds
+the candidate as this reference. It makes no equality claim against old MMQ.
+
+In **performance/capacity** modes, the real old baseline and the candidate execute
+the same complete prompt and request budget. Output IDs, finish and generated
+work differences remain recorded as diagnostics. Invalid accounting, partial
+prefill, changed input or non-finite timings are still errors. These modes report
+`NUMERICAL_PERFORMANCE_EXECUTED` or `NUMERICAL_CAPACITY_EXECUTED`, with no task
+quality or promotion verdict. They do not turn early EOS or longer output into a
+quality-adjusted speedup. Promotion additionally requires unchanged-budget live
+AgentOps and held-out task outcomes, TTCR, useful prefill/decode, own-target
+state stability and 350K functionality. Exact frozen HTTP replay against the old
+target remains diagnostic for a declared numerical profile.

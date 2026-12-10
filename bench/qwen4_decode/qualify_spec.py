@@ -19,6 +19,7 @@ p, q, HERE = c.p, c.q, Path(__file__).resolve().parent
 policy = c.module('qualification_spec_policy', HERE.parent / 'qwen4_frontier' / 'agentops_spec_policy.py')
 kernel_policy = c.module('qualification_kernel_policy', HERE.parent / 'qwen4_frontier' / 'agentops_kernel_policy.py')
 mtp_weight_policy = c.module('qualification_mtp_weight_policy', HERE.parent / 'qwen4_frontier' / 'agentops_mtp_weight_policy.py')
+numerical_policy = c.module('qualification_numerical_policy', HERE.parent / 'qwen4_frontier' / 'agentops_numerical_policy.py')
 MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE', 'STRATA_QWEN4_MTP_PREFILL8',
            'STRATA_MTP_STAGE0', 'STRATA_QWEN4_MTP_HIDDEN_BATCH'}
 STATE_ENV = {k: v for k, v in q.STATE_ENV.items() if k != 'STRATA_SNAPSHOT_VERIFY'}
@@ -141,8 +142,10 @@ def run(a):
     plan = json.loads(Path(plan_path).read_text())
     kernel = plan.get('schema') == kernel_policy.NATIVE_SCHEMA
     mtp_weights = plan.get('schema') == mtp_weight_policy.NATIVE_SCHEMA
-    q.need(kernel or mtp_weights or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
+    numerical = plan.get('schema') == numerical_policy.NATIVE_SCHEMA
+    q.need(kernel or mtp_weights or numerical or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
     q.need(kernel or 'kernel_transition' not in plan, 'Kernel transition requires its separate qualification schema')
+    q.need(numerical or 'numerical_transition' not in plan, 'Numerical transition requires its separate qualification schema')
     q.need(plan['image'] == q.IMAGE, 'Qualified runtime image differs')
     name = os.environ.get('QWEN4_LAB_NAME', '')
     if not a.check_only:
@@ -161,7 +164,11 @@ def run(a):
            'Two independent actual tasks and a 64-token base required')
     profiles = {key: checked_profile(plan[key]) for key in ('reference', 'candidate')}
     configs = {key: json.loads(Path(profiles[key]['config']).read_text()) for key in ('reference', 'candidate')}
-    if mtp_weights:
+    if numerical:
+        numerical_policy.native_transition(plan, profiles, configs)
+        for artifact in policy.artifact_closure(plan['policy']):
+            p.pinned(artifact['path'], artifact['sha256'], 'DFlash2 dependency')
+    elif mtp_weights:
         mtp_weight_policy.native_transition(plan, profiles, configs)
     elif kernel:
         kernel_policy.native_transition(plan, profiles, configs)
@@ -175,7 +182,7 @@ def run(a):
     q.need(all(Path(x).is_dir() for x in mounts), 'Explicit model mounts required')
     if a.check_only:
         print(json.dumps({'status': 'CPU_ADMISSION_PASS', 'plan_sha256': a.plan_sha256,
-                          'policy': mtp_weight_policy.PROFILE if mtp_weights else plan['kernel_transition']['kind'] if kernel else policy.PROFILE,
+                          'policy': numerical_policy.PROFILE if numerical else mtp_weight_policy.PROFILE if mtp_weights else plan['kernel_transition']['kind'] if kernel else policy.PROFILE,
                           'gpu_execution': False}, sort_keys=True))
         return
     inherited_locks(plan['locks'])
@@ -191,6 +198,13 @@ def run(a):
         'recurrent_and_conv_bytes': 65863680, 'same_frontier_only': True} if a.gdn_full else None)
     if mtp_weights:
         identity['mtp_weight_transition'] = {'kind': mtp_weight_policy.PROFILE, 'forced_reject_fixture': False}
+    if numerical:
+        identity['numerical_target'] = {'transition': plan['numerical_transition'],
+            'policy_reader_sha256': q.sha(numerical_policy.__file__),
+            'state_reference_profile': 'candidate', 'old_target_equality_required': False,
+            'own_target_state_equality_required': True, 'live_task_quality_qualified': False}
+        identity['state_reference'].update(source_commit=profiles['candidate']['source_commit'],
+            elf_sha256=profiles['candidate']['elf_sha256'], config_sha256=profiles['candidate']['config_sha256'])
     q.dump(out / 'identity.private.json', identity)
     summary = {'status': 'RUNNING', 'identity': identity, 'arms': []}
     q.dump(out / 'summary.private.json', summary)
@@ -198,7 +212,9 @@ def run(a):
     arm_names = ['reference', 'candidate'] + (['forced-reject'] if a.mode == 'state' and not mtp_weights else [])
     try:
         for arm in arm_names:
-            profile = profiles['reference' if arm == 'reference' else 'candidate']
+            profile_key = (numerical_policy.execution_profile_key(arm, a.mode) if numerical else
+                           'reference' if arm == 'reference' else 'candidate')
+            profile = profiles[profile_key]
             args, env, extra = list(profile['args']), dict(profile['env']), []
             state = a.mode == 'state'
             if state:
@@ -211,10 +227,10 @@ def run(a):
                     # drafter the generator nevertheless executes actual T1.
                     for key in MTP_ENV:
                         env.pop(key, None)
-                    if kernel:
+                    if kernel or numerical:
                         env = kernel_policy.state_reference_environment(env)
                 elif arm == 'forced-reject':
-                    if kernel:
+                    if kernel or numerical:
                         env = kernel_policy.forced_reject_environment(env)
                     payload = out / 'forced-reject.bin'
                     payload.write_bytes(rejection_payload(base['ids'], reference['actual/base']['tokens']))
@@ -236,6 +252,9 @@ def run(a):
                 native.ready(a.startup_timeout)
                 expected_spec = 2 if state and arm == 'reference' else profile['spec']
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
+                if numerical and profile_key == 'candidate':
+                    checks['numerical_resident_banks'] = numerical_policy.bank_witness(
+                        (armout / 'native.private.log').read_text(), env[numerical_policy.CONTROL])
                 q.dump(armout / 'info.private.json', native.info)
                 def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
                     if case in reference:
@@ -249,7 +268,8 @@ def run(a):
                     with (armout / 'requests.private.jsonl').open('a') as stream:
                         stream.write(json.dumps(row, sort_keys=True) + '\n')
                     if case in reference:
-                        checks[case] = compare_target(reference[case], row, bool(stop))
+                        checks[case] = (numerical_policy.compare_work(reference[case], row, cap)
+                            if numerical and not state else compare_target(reference[case], row, bool(stop)))
                     print(json.dumps({'arm': arm, 'case': case, 'generated': row['generated'], 'reused': row['reused'],
                                       'tg_ms': row['tg_ms'], 'pp_ms': row['pp_ms']}, sort_keys=True), flush=True)
                     return row
@@ -312,6 +332,11 @@ def run(a):
         if mtp_weights:
             summary.update(forced_reject_tested=False, drafter_hot_taps_restored=None,
                            hot_scope='Target checkpoint/continuation exactness; raw MTP drafter state is not compared')
+        if numerical:
+            summary.update(status='NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' if a.mode == 'state' else
+                           'NUMERICAL_' + a.mode.upper() + '_EXECUTED',
+                           old_target_equality_claim=False, live_task_quality_qualified=False,
+                           promotion_qualified=False)
     except Exception as e:
         summary.update(status='FAIL', error=repr(e))
         raise
