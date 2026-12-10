@@ -21,6 +21,8 @@ NATIVE_SCHEMA = 'qwen4.decode.numerical-qualification.v1'
 PROFILE = 'qwen4-q4k-affine-w4a8-v1'
 CONTROL = 'STRATA_Q4_AFFINE_GU'
 W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
+W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
+W4A4_PROFILES = (W4A4_PROFILE, W4A4_G16_PROFILE)
 W4A4_CONTROL = 'STRATA_Q4_W4A4'
 ADAPTIVE_REPLAY_CONTRACT = {
     'kind': 'numerical-own-replay-adaptive-dflash2-v1',
@@ -33,9 +35,9 @@ ADAPTIVE_REPLAY_CONTRACT = {
 
 def resolved_implementation(env):
     if W4A4_CONTROL in env:
-        need(env[W4A4_CONTROL] == '1' and CONTROL not in env,
+        need(env[W4A4_CONTROL] in ('1', 'g16') and CONTROL not in env,
              'Standalone W4A4 numerical implementation required')
-        return 'w4a4'
+        return 'w4a4-g16' if env[W4A4_CONTROL] == 'g16' else 'w4a4'
     need(env.get(CONTROL) in ('dot4', 'dot8'), 'Declared affine dot implementation required')
     return env[CONTROL]
 HTTP_KIND = 'agentops-owned-numerical-window'
@@ -44,10 +46,11 @@ HTTP_PLAN_KIND = 'agentops-numerical-window-plan'
 
 def config_transition(base, candidate, policy, declared):
     need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
-         declared.get('kind') in (PROFILE, W4A4_PROFILE), 'Explicit supported numerical target required')
+         declared.get('kind') in (PROFILE, *W4A4_PROFILES), 'Explicit supported numerical target required')
     delta = declared['environment_delta']
-    if declared['kind'] == W4A4_PROFILE:
-        need(delta == {W4A4_CONTROL: '1'}, 'W4A4 target must name its standalone complete implementation')
+    if declared['kind'] in W4A4_PROFILES:
+        control = 'g16' if declared['kind'] == W4A4_G16_PROFILE else '1'
+        need(delta == {W4A4_CONTROL: control}, 'W4A4 target must name its standalone complete implementation')
     else:
         need(isinstance(delta, dict) and set(delta) == {CONTROL} and
              delta[CONTROL] in ('dot4', 'dot8'), 'Numerical target must name its native dot implementation')
@@ -92,9 +95,9 @@ def execution_profile_key(arm, mode):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
-    need(dot in ('dot4', 'dot8', 'w4a4'), 'Unknown numerical bank implementation')
-    w4a4 = dot == 'w4a4'
-    profile = W4A4_PROFILE if w4a4 else PROFILE
+    need(dot in ('dot4', 'dot8', 'w4a4', 'w4a4-g16'), 'Unknown numerical bank implementation')
+    w4a4 = dot in ('w4a4', 'w4a4-g16')
+    profile = W4A4_G16_PROFILE if dot == 'w4a4-g16' else W4A4_PROFILE if w4a4 else PROFILE
     expected_extra = 2818572288 if w4a4 else 3221225472
     pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
                r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '
@@ -162,7 +165,7 @@ def http_state_gate(gate, production, candidate, policy):
     identity = gate.get('identity', {})
     plan = identity.get('plan', {})
     target = candidate['numerical_transition']['kind']
-    need(target in (PROFILE, W4A4_PROFILE), 'Supported HTTP numerical target required')
+    need(target in (PROFILE, *W4A4_PROFILES), 'Supported HTTP numerical target required')
     need(gate.get('status') == 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' and
          identity.get('mode') == 'state' and plan.get('schema') == NATIVE_SCHEMA and
          plan.get('numerical_transition') == candidate['numerical_transition'] and
@@ -184,14 +187,14 @@ def http_state_gate(gate, production, candidate, policy):
     for arm in gate['arms']:
         banks = arm.get('checks', {}).get('numerical_resident_banks', {})
         need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
-             banks.get('extra_bytes') == (2818572288 if target == W4A4_PROFILE else 3221225472) and
-             (target != W4A4_PROFILE or banks.get('math_identity') == W4A4_PROFILE) and banks.get('full_byte_readback') is True and
+             banks.get('extra_bytes') == (2818572288 if target in W4A4_PROFILES else 3221225472) and
+             (target not in W4A4_PROFILES or banks.get('math_identity') == target) and banks.get('full_byte_readback') is True and
              len(banks.get('layers', {})) == 40,
              'Every numerical state arm must execute the complete new resident target')
 
 
 def http_runtime_transition(before, after, profile=PROFILE):
-    need(profile in (PROFILE, W4A4_PROFILE) and after.get('architecture_profile') == profile and
+    need(profile in (PROFILE, *W4A4_PROFILES) and after.get('architecture_profile') == profile and
          before['runtime_policy'] == after['runtime_policy'] and
          before['argv_sha256'] == after['argv_sha256'] and
          before['environment_sha256'] == after['base_environment_sha256'],
@@ -254,7 +257,7 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     Semantic success and TTCR belong to the independently accepted live tasks.
     This receipt never upgrades a raw exact replay or qualifies a speed gain.
     """
-    need(profile in (PROFILE, W4A4_PROFILE), 'Supported replay numerical target required')
+    need(profile in (PROFILE, *W4A4_PROFILES), 'Supported replay numerical target required')
     for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits', 'package_sha256', 'runtime_policy'):
         need(a[key] == b[key], 'Unmatched numerical replay field: ' + key)
     need(a['kind'] == 'agentops-replay' and all(x['status'] in ('PASS', 'MISMATCH') for x in (a, b)),
