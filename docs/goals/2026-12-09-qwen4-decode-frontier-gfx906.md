@@ -1132,3 +1132,54 @@ the architecture track moves to persistent rank ownership across dense/HC,
 MoE and recurrent/KV consumers, pricing complete communication and state
 lifetimes. Neither a source prototype nor the3.4758x R&D scheduling speedup
 is a target-inference throughput result.
+
+
+### 2026-12-10 R6 preparation — DFS fork-only GDN checkpoint prototype
+
+Source `c0c49eeb0194b83f6690c8f1ca8fba1c1c5277d1` adds the default-off
+`STRATA_QWEN4_TREE_GDN_DFS=1` discriminator. The validated descriptor carries a
+stable DFS order and a mask of parents with multiple children. GDN execution
+keeps direct-child state in registers and writes only fork-parent checkpoints;
+matrix inputs, outputs, gates, retained history and canonical acceptance keep
+their original row IDs. Returning to a sibling restores exactly its fork-parent.
+The bound is one stored state at width4 and three at width8, versus four/eight
+in the existing mode; chains store none. Canonical native accepted-path replay
+is unchanged. Tree mode now also rejects dense-peer/selective-TP combinations.
+
+CPU oracles PASS:5914 trees,46233 parent paths/DFS states,362879 acceptance
+cases and11121 fork checkpoints. The separate proposal-only forced-EOS fixture
+builder passes97 target lengths/1713 records, with97 accepted EOS children then
+canonical truncations. This is fixture construction evidence, not an actual
+target EOS hardware gate. Independent source review found no concrete DFS
+dataflow blocker and emphasized that the larger tree descriptor requires a
+complete rebuild of every consumer, including `qwen4_tree_window.cu`.
+
+A fresh coherent CMake build includes148 objects and9 archives; observed header
+consumers are11 for `layer.hpp`,4 for `verify.hpp` and8 for the changed token-tree
+descriptor. Final runtime ELF is
+`a8cb069f738edbc921e5e34a4b51431624a23303f2b43d305195bb0f771e394f`,
+native GDN probe `ca4b18ce925e988ee8b0333d90b2b8c6ad0c5c7053bb0a5e319fc873ce8622bf`.
+HIP Clang/LLVM match the hardware SDK; host Clang23, portable OFF and ISA floor
+none (SSE4.2 GGML; no AVX/FMA/BMI2) differ from production GCC15/native. An
+initial unused HC CMake option was caught and corrected through tracked
+reconfigure/rebuild; final clone/N4/F16 options are all OFF. Fresh same-ELF
+OFF/TREE/DFS plus historical selected64 target IDs remain mandatory.
+
+R6 is CPU-prepared, not launched by this receipt. R5 closure has36 terminal
+jobs, zero timeout/unresolved,34 successes, one startup failure and one dependent
+rejection. All retained terminal evidence and job hashes were verified. The
+concurrent worker/resources exactly match published830e42b; only the outer lease
+timeout changes3600->5700s for a5400s worker. Selected identity pins, healthy/idle
+preflight, both inherited owner locks, owned cleanup and recovery guards remain
+intact. Current service identity is deliberately not asserted during the separate
+HTTP campaign; startup must freshly verify selected64 after that owner recovers.
+
+The immutable queue contains four disjoint one-GPU GDN shards, then an exclusive
+T8 three-arm actual AgentOps screen, actual-T1/canonical state gate including
+forced rejection/partial/EOS, and fresh same-ELF349K+16 capacity gate. All use the
+original trunk40/historical target; operational production selection is a separate
+identity. The prior+4.049/+8.461ms tree overhead motivates this dataflow change
+but is not yet a causal GDN stage attribution. R6 hardware, throughput, quality
+and production qualification remain pending. [Preparation receipt](../../bench/qwen4_decode/receipts/20261210-tree-dfs-r6-prepared.json)
+pins CPU/build/admission evidence and an independent source review of the dense
+cached Q8 full-shape discriminator8e3b670 (24 policy tests PASS; no GPU claim).
