@@ -12,9 +12,11 @@ void phase_event_preflight(Layer& l){
         graph.make(d,r.stream,[&]{marks.mark(0,r.stream);marks.mark(1,r.stream);});
         ck(cudaGraphLaunch(graph.exec,r.stream),"diagnostic event preflight replay");r.join();
         need(marks.read().size()==1,"diagnostic event preflight interval");
+        marks.mark(0,r.stream);marks.mark(1,r.stream);r.join();
+        need(marks.read().size()==1,"uncaptured diagnostic event preflight interval");
         // graph is destroyed before its external events, after the stream join.
     }
-    std::puts("{\"kind\":\"diagnostic_event_preflight\",\"devices\":4,\"external_record_nodes\":true,\"capture_replay_elapsed\":true}");
+    std::puts("{\"kind\":\"diagnostic_event_preflight\",\"devices\":4,\"external_record_nodes\":true,\"capture_replay_elapsed\":true,\"uncaptured_elapsed\":true}");
 }
 void route_record(const char* arm,int t,const std::vector<int32_t>& ids){
     need(ids.size()==size_t(t)*8,"route census extent");std::array<int,256> count{};std::array<int,4> rows{},experts{},maximum{};

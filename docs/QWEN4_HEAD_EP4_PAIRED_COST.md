@@ -85,7 +85,8 @@ R14 job061 completed its T1 own-target gate and clean ABBA samples, then failed
 while reading the first event-instrumented diagnostic interval. The original
 failure and complete T1 samples are retained; T2, T3 and T512 were not measured.
 The diagnostic successor records explicit external event nodes during capture,
-checks a captured elapsed-time interval on each of the four streams before the
-width sweep, and validates event completion and finite nonnegative intervals.
+checks captured and uncaptured elapsed-time intervals on each of the four
+streams before the width sweep, and validates event completion and finite
+nonnegative intervals. The latter covers the selected bulk host-route path.
 This corrects diagnostic event materialization only. Clean samples still use
 the unchanged uninstrumented graphs and every operator remains unchanged.
