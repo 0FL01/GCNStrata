@@ -3196,3 +3196,18 @@ prepared; the existing MTP1207 alternate must retain its original ELF/config
 pair in a separately selectable descriptor. The combined native body profile
 and complete-layer GDN4/QSA2 plus EP4 continue in parallel. The >=200 t/s goal
 remains open.
+
+
+## R13: deterministic EP4 reduction primitives
+
+The original-slot local top8 accumulation and masked four-rank FP32 pair tree
+passed ten hardware cases and thirty captured A/B/A replays on one gfx906.
+Full-word independent CPU and serial GPU oracles, empty owners with poisoned
+unowned slots, QSA mask6, zero mask, canaries and invalid extent/alias guards
+passed. Original source1e3079a and the exact probe ELF are retained in the
+[component receipt](../../bench/qwen4_decode/receipts/ep4-reduce-r13-component.json).
+This qualifies the bounded arithmetic primitives. Peer transport, complete-layer
+cost, QSA integration, full40-layer state/capacity and real AgentOps quality
+remain separate gates; no model-throughput gain is attributed to this result.
+The main-merge CPU fixture repeats all ten cases and its reduction-order/FMA
+discriminators without additional GPU work. The >=200t/s objective remains open.
