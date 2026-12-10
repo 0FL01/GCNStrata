@@ -973,3 +973,29 @@ production remains source64/Q8; the R5 maintenance lease is still open here.
 - Host discriminator PASS: 5914 tree topologies, 46233 ancestor/conv/PLE paths and 362879 canonical-acceptance cases; candidate-only selector tie/finite checks and strict diagnostic proposal-file admission. Separate `STRATA_QWEN4_TREE_RECORD/REPLAY` records only candidate parents/IDs keyed by position/anchor/width; the target oracle remains live, allowing forced rejected and non-adjacent partial paths without mislabelling the linear replay gate.
 - Fresh coherent CMake build PASS: 156 build tasks, 146 fresh objects, including all 11 observed consumers of changed `QsaState` layout and all 4 consumers of changed `Verifier` layout. Candidate ELF `0399d7284db6115973553b480c506975b11e0219506ce689dbdf94583b94424e`. HIP compiler/LLVM and gfx906 options are pinned; C/CXX Clang23 and portable AVX2 GGML differ from production GCC15/native, so runtime claims require same-ELF OFF/ON plus historical target IDs. No old ABI objects were reused.
 - Scope remains a component-qualified runtime prototype. Full model state/STOP/hot-cache/350K capacity, AgentOps quality and live throughput have not yet passed. No production promotion or >=200 t/s claim follows from these component receipts. Tree8's existing row18 CPU proxy improves mean accepted inputs only 12.44%; target verifier latency and concurrent multi-GPU dataflow remain the main limit.
+
+### R6: cached selective TP and original-shape Q8 dispatch falsifier (2026-12-10)
+
+The three-arm fixed-T4 same-ELF screen compares selected local execution,
+cached selective TP with its original R1 row kernels, and cached selective TP
+with the original full-matrix-aware R2/LDS Q8 policy. The latter closes a real
+dispatch difference in earlier TP screens. Source `8e3b6705`, ELF `4902dbb8`,
+all three arms match the historical 256 target IDs, target input/work and
+accepted159/offered288. All four cached consumers and twelve copied weight
+banks are observed; the R2/LDS activation appears on all four cards only in
+its declared arm. Worker020 returns0 and drains KFD.
+
+The result remains negative. Warm second-request TG is1567.5ms selected,
+1692.1ms cachedR1 and1592.7ms cachedR2. Native noninitial warm window latency
+is27.009,29.431 and27.489ms respectively: original-shape dispatch removes
+1.942ms of the R1 loss, but R2 still costs0.480ms/window over selected.
+First-request TG includes graph capture and is1948.6,3113.7 and2990.8ms;
+cold-inclusive pooled TG is72.8079,53.2690 and55.8525t/s. These short native
+screens do not substitute for the installed frozen replay or live AgentOps.
+
+Keep the controls default-off and stop unchanged T8/state/capacity/live
+qualification for this dataflow. The next ownership prototype retains GDN
+head partitions through recurrence and output quantization, imports/exports
+canonical state only at explicit request boundaries inside TG, and measures
+the remaining HC/MoE/QSA owner barriers. It is not yet a full distributed
+verifier result. [Dense cached receipt](../../bench/qwen4_decode/receipts/20261210-dense-cached-q8-screen.json).
