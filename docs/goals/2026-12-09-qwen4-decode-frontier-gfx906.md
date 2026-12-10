@@ -604,3 +604,29 @@ retains raw hashes, cold/warm timings and all three scopes. The next EP
 hypothesis is adjacent two-rank participation, reducing three foreign returns
 and joins per layer to one while retaining canonical top-k slot reduction.
 Selected production remains source64/Q8 at104.021808t/s actual AgentOps.
+
+### R3 closure: width-specific cost does not improve full AgentOps
+
+The new cost policy's same-ELF two-prompt screen gains2.727%, but the full
+actual28 replay is neutral:12993 exact IDs/90331 read tokens,128687.4ms decode,
+100.965596t/s versus source64's100.970853t/s (ratio0.99994794). PP1511.46175t/s
+versus1512.76278. Actual noninitial widths T1..8 are
+[7,1162,1630,821,77,265,151,268],4381 windows; A8625/O11300.
+The policy changes allocation without reducing total decode time.
+
+[Full cost evidence](../../bench/qwen4_decode/receipts/20261210-width-cost-full.json)
+retains exact width/sample counts and the positive short screen separately.
+The feature remains default-off; state/capacity/live qualification and
+promotion are not pursued for this unchanged neutral candidate. Repricing
+can be revisited after a materially different verifier cost curve.
+
+R3 submitted33 jobs,31 returned0, two research failures were retained, and
+no job timed out. The guard exited0 and restored source64/Q8 healthy, loaded,
+and idle. [Recovery receipt](../../bench/qwen4_decode/receipts/20261210-r3-closure.json)
+pins the closed job ledger. Selected actual-live remains104.021808t/s.
+HC's1.627% full-native gain still needs live TTCR/installation qualification.
+
+R4 has a fresh selected64 lease. Execute independent EP2 and local Kquant
+screens from coherent source df37199, then full/native gates only for actual
+winners. Selective TP moves from a promising uncached component to the real
+verifier; its cached-output device-consumer failure is preserved.

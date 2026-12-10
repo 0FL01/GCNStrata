@@ -1074,3 +1074,12 @@ adaptive widths, but pooled screens regress1.42%,4.38% and1.63%. This closes
 the first-epoch issue in the measured scope, not the decode-speed goal.
 EP4 remains default-off; adjacent EP2 is a new transport/launch-cost hypothesis.
 Evidence: `bench/qwen4_decode/receipts/20261210-ep-stage-screens.json`.
+
+### 2026-12-10 — R3 closes; width cost full-neutral, selected64 restored
+
+Width-median cost passes all12993 frozen target IDs/work but100.965596t/s
+versus100.970853t/s native baseline. Short+2.727% does not transfer; no
+promotion. R3 closes33jobs/2retainedfailures/0timeouts, leaseexit0 and exact
+selected64 healthy loaded idle. R4 addresses EP2/Kquant and selectiveTP.
+Evidence: `bench/qwen4_decode/receipts/20261210-width-cost-full.json` and
+`bench/qwen4_decode/receipts/20261210-r3-closure.json`.
