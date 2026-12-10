@@ -115,14 +115,11 @@ def numerical_bank_startup(native, path, dot, startup_deadline):
     # startup/arm budget still applies and no first request is sent yet.
     until = min(native.end, startup_deadline, q.time.monotonic() + 10)
     log = Path(path).read_text()
-    if not any(line.startswith('AFFINE_GU_BANKS_COMPLETE ') for line in log.splitlines()):
-        while True:
-            _, line = native.take(until)
-            q.need(not line.startswith(('ERR', 'FATAL')), 'Native numerical startup error: ' + line.strip())
-            if line.startswith('AFFINE_GU_BANKS_COMPLETE '):
-                # The pump writes each complete line before putting it on q.
-                log = Path(path).read_text()
-                break
+    while not numerical_policy.bank_log_ready(log, dot):
+        _, line = native.take(until)
+        q.need(not line.startswith(('ERR', 'FATAL')), 'Native numerical startup error: ' + line.strip())
+        # The pump writes each complete line before putting it on q.
+        log = Path(path).read_text()
     return numerical_policy.bank_witness(log, dot)
 
 

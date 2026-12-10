@@ -563,12 +563,13 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
         numerical_banks={}
         if recipe['candidate'].get('numerical_transition'):
             bank_deadline=min(deadline,time.monotonic()+10)
+            bank_implementation=numerical_policy.resolved_implementation(recipe['candidate']['environment_delta'])
             while True:
                 logs=run(['docker','logs',cid],timeout=30)
                 need(logs.returncode==0,'Numerical startup log unavailable')
                 raw=logs.stdout+logs.stderr
                 need(len(raw)<=MAX_JSON,'Numerical startup log exceeds evidence bound')
-                if b'\nAFFINE_GU_BANKS_COMPLETE ' in b'\n'+raw:break
+                if numerical_policy.bank_log_ready(raw.decode('utf-8'),bank_implementation):break
                 need(time.monotonic()<bank_deadline,'Numerical startup footer missing')
                 time.sleep(.1)
             (root/'numerical-bank-startup.private.log').write_bytes(raw)
