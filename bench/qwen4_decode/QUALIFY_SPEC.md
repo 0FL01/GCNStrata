@@ -101,3 +101,30 @@ quality-adjusted speedup. Promotion additionally requires unchanged-budget live
 AgentOps and held-out task outcomes, TTCR, useful prefill/decode, own-target
 state stability and 350K functionality. Exact frozen HTTP replay against the old
 target remains diagnostic for a declared numerical profile.
+
+## Numerical HTTP task qualification
+
+`agentops-numerical-window-plan` admits only the declared affine Q4_K GU
+profile above. Its completed receipt is `agentops-owned-numerical-window`,
+separate from historical exact kernel and head windows. All three native state
+arms must have executed the new target and witnessed all 10240 resident experts
+(including 6144 transformed GU payloads). The HTTP worker independently retains
+and parses the actual loader bank log before announcing readiness. Native
+source, ELF, config, drafter, input renderer, task definitions, budgets and
+sampling remain pinned.
+
+The existing independently accepted live AgentOps tasks determine semantic
+success and TTCR. Frozen replay checks exact HTTP requests and rendered input
+IDs, complete fresh prefill work, raw response/history counters, finite timings
+and fixed output budgets. New messages, completion lengths and finish reasons
+are recorded as diagnostics, not compared to the old target as a quality gate.
+Raw `MISMATCH` receipts stay unchanged. A replay execution does not establish
+semantic quality, a speed gain or held-out coverage. The declared task suite,
+its held-out scope, live useful completion time, long-context/capacity results
+and clean performance still need explicit review before production selection;
+the numerical HTTP receipt itself sets `promotion_qualified=false`.
+
+CPU checks: `bench/qwen4_frontier/test_agentops_numerical_http.py` accepts a
+changed answer with coherent accounting and rejects changed inputs, cache work,
+raw counters, timing, budget, state identity, incomplete banks and unsupported
+environment normalization. Historical exact admission tests remain unchanged.
