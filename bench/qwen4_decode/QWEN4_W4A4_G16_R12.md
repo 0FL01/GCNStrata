@@ -80,3 +80,7 @@ The [machine-readable receipt](receipts/w4a4-g16-r12-native.json) binds all
 four jobs, source and build identities, independent source reviews, 72 raw
 files, state closure and the negative prefill decision. Raw request/model
 artifacts and private access details remain outside Git.
+
+## Subsequent live task qualification
+
+R12/044 completed:8/8 task executions passed,132.205t/s and354.237s successful TTCR. Own28-response replay passed its prospectively declared adaptive contract. The64K prefill cost failure above remains a release blocker; see [the complete live evidence](QWEN4_W4A4_G16_R12_LIVE.md).
