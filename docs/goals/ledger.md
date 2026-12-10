@@ -1043,3 +1043,12 @@ tokens; vision and final healthy/idle identity readback PASS. Actual live
 104.021808t/s/30504tokens, TTCR512.906315s is the new selected baseline.
 Qualification42814738/Compose dd64e982; R3 restoration binds this release.
 Goal200 remains open. Evidence: `bench/qwen4_decode/receipts/20261210-q8-64-production.json`.
+
+### 2026-12-10 — R3 HC native gain; EP phase scheduling revised
+
+Combined HC fixedT8 same-ELF +3.679% with exact256IDs/A177O574; adaptive28
+102.614121t/s and12993 exact target IDs (+1.6275% vs native64), state/rollback
+PASS. First EPc716 T4 epoch fails after successful weight proofs/capture;
+KFD drains. Suspected owner/peer queue cycle motivates ten-layer stage-local
+graphs, not an increased timeout. Live104.021808t/s source64 remains selected.
+Evidence: `bench/qwen4_decode/receipts/20261210-r3-hc-native-ep-epoch.json`.

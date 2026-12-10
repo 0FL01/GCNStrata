@@ -524,3 +524,32 @@ not be interpreted as a recurring1ms append cost. The large verifier budgets
 remain; this refinement avoids overstating a context-overlap opportunity.
 [Warm-round addendum](../../bench/qwen4_decode/receipts/20261210-q8-warm-rounds.json)
 keeps the original diagnostic evidence and timing perturbation caveats.
+
+### R3: measured HC gain and the first EP epoch failure
+
+Combined HC sourcef584c70/ELFb039855 preserves all256 fixedT8 output IDs,
+work and A177/O574. Same-ELF clean pooled TG54.3975→56.3988t/s (+3.679%).
+The full adaptive28 replay preserves12993 target IDs/work/finishes and
+reaches102.614121t/s (126620.0ms), +1.6275% versus the qualified native64
+reference. PP is1514.8964t/s. This is a native result, not a new live baseline.
+State/rollback/hot/STOP/reset gates pass, including63 forcedB8 rejections;
+the9-versus10-token STOP frontiers do not establish state equality. PP64K,
+capacity and actual live/production gates remain separate.
+
+EP sourcec7165ab/ELF247346d passes copied foreign-weight byte proofs and all
+T1/T4 owner captures, with2243MiB still free onGPU3, but fails its firstT4
+epoch with device-wait error1. It drains to emptyKFD; no EP engine speedup
+is established. The old component gain is retained with its distinct scope.
+Source review identifies a possible queue cycle: the current owner's peer
+graph waits for a future stage before that owner's graph is submitted.
+Retained actual gfx906 queue tests support this mechanism; priority/queue-limit
+tuning is not a proven fix. The revised implementation uses three foreign
+peer graphs for each ten-layer owner stage and drains before advancing:
+16launches/window, still zero host scheduling per layer, unchanged timeout
+and canonical top-k contribution order. Hardware proof remains pending.
+
+[R3 checkpoint evidence](../../bench/qwen4_decode/receipts/20261210-r3-hc-native-ep-epoch.json)
+keeps the failure, successful HC data and qualification boundaries. The
+selected104.021808t/s actual-live source64 remains the production baseline;
+the200t/s objective remains open. Default-off measured per-width DFlash cost
+is published with exact default-behavior CPU proof, awaiting device tests.
