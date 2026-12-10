@@ -2186,6 +2186,20 @@ if(STRATA_UD_ADAPTED_GDN_PROBE)
   target_include_directories(adapted_gdn_contract_test PRIVATE include)
 endif()
 
+# Additive head-sharded EP4 components. No product target dispatches these.
+option(STRATA_QWEN4_HEAD_EP4_COMPONENTS "Build GDN4/QSA2 whole-expert EP4 components" OFF)
+if(STRATA_QWEN4_HEAD_EP4_COMPONENTS)
+  if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite" OR NOT TARGET strata_mmq)
+    message(FATAL_ERROR "Head EP4 components require gfx906 Qwen4 geometry and MMQ")
+  endif()
+  set(_head_ep4_sources src/core/qwen4_ep4_exchange.cu src/prefill/qwen4_ep4_gdn.cu
+      src/prefill/qwen4_ep4_experts.cu src/kernels/cuda/qwen4_ep4_reduce.cu)
+  set_source_files_properties(${_head_ep4_sources} PROPERTIES LANGUAGE HIP)
+  add_library(strata_head_ep4 STATIC ${_head_ep4_sources})
+  target_include_directories(strata_head_ep4 PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(strata_head_ep4 PUBLIC strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
+endif()
+
 # Additive token-tree arithmetic oracle. No product target dispatches it.
 if(STRATA_BUILD_TESTS)
   add_executable(qwen4_head_ep4_layout_test bench/qwen4_decode/test_head_ep4_layout.cpp
