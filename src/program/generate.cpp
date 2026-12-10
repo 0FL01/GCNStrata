@@ -13986,9 +13986,12 @@ int main(int argc, char** argv) {
                     // Drain ALL owners before destroying the first graph or
                     // overwriting the first byte, including shared side streams.
                     for (int st=0;st<n_stages;++st) {
-                        const strata::core::OnDevice on(stage_ver(st).device());
-                        if (cudaDeviceSynchronize()!=cudaSuccess) {
-                            std::printf("ERR modality all-owner drain failed\n"); return 1;
+                        const int expected=stage_ver(st).device();
+                        const strata::core::OnDevice on(expected);
+                        int current=-1;
+                        if (cudaGetDevice(&current)!=cudaSuccess || current!=expected ||
+                            cudaDeviceSynchronize()!=cudaSuccess) {
+                            std::printf("ERR modality all-owner drain or device selection failed\n"); return 1;
                         }
                     }
                     for (int st=0;st<n_stages;++st)
@@ -14007,6 +14010,10 @@ int main(int argc, char** argv) {
                     affine_cache::Fill refill(wanted,next_generation);
                     auto rebind_owner = [&](strata::core::ExpertCache& cache,int dev,int64_t lb,int64_t le) {
                         const strata::core::OnDevice on(dev);
+                        int current=-1;
+                        if (cudaGetDevice(&current)!=cudaSuccess || current!=dev) {
+                            err="modality bank replacement selected the wrong owner"; return false;
+                        }
                         for (int64_t layer=lb;layer<le;++layer) for (int64_t expert=0;expert<256;++expert) {
                             const int32_t at=cache.slot_of(layer,expert); // never admit or move a slot
                             if (!refill.slot(cache,at,layer,expert,srcp->blob_stable(layer,expert),err)) return false;
@@ -14034,6 +14041,11 @@ int main(int argc, char** argv) {
                             std::printf("ERR modality graph recapture failed: %s\n",err.c_str()); return 1;
                         }
                         strata::core::progress_beat();
+                    }
+                    int restored_device=-1;
+                    if (cudaSetDevice(primary_device)!=cudaSuccess || cudaGetDevice(&restored_device)!=cudaSuccess ||
+                        restored_device!=primary_device) {
+                        std::printf("ERR modality primary-device restoration failed\n"); return 1;
                     }
                     modality_generation=next_generation;
                     std::fprintf(stderr,"QWEN4_MODALITY_TRANSITION policy=%s generation=%llu from=%s to=%s "

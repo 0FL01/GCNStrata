@@ -4194,6 +4194,10 @@ bool Verifier::wait_commit(std::string& err) {
 
 bool Verifier::invalidate_expert_graphs(std::string& err) {
     const OnDevice on_device(device_);
+    int current=-1;
+    if (cudaGetDevice(&current)!=cudaSuccess || current!=device_) {
+        err="verify: modality graph invalidation selected the wrong owner"; return false;
+    }
     if (!qwen4_affine_gu::modality_requested() || !g_ || released_.load() ||
         fl_active_ || prelaunched_ || loop_steps_ || tree_ || ep_window_ ||
         ep_helper_.enabled() || dense_peers_.enabled() || hs_n_ != 0) {
@@ -4936,6 +4940,12 @@ void Verifier::diag_pipelined(std::FILE* f, const char* name) const {
 
 bool Verifier::capture_all(std::string& err) {
     const OnDevice on_device(device_);
+    if (qwen4_affine_gu::modality_requested()) {
+        int current=-1;
+        if (cudaGetDevice(&current)!=cudaSuccess || current!=device_) {
+            err="verify: modality graph capture selected the wrong owner"; return false;
+        }
+    }
     if (g_ == nullptr) { err = "verify: capture_all before init"; return false; }
     if (remote_opt_ != nullptr) { err = "verify: pipelined windows do not serve --remote-expert-opt"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
