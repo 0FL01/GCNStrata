@@ -41,6 +41,10 @@ template<class T> bool alloc(T*& p, size_t count, bool uncached, std::string& er
     return check(code, "allocation", err) && check(cudaMemset(p, 0, count * sizeof(T)), "allocation clear", err);
 }
 bool is_on(const char* name) { const char* e = std::getenv(name); return e && std::strcmp(e, "0"); }
+cudaError_t copy_state(void* dst, int to, const void* src, int from, size_t bytes, cudaStream_t stream) {
+    return to == from ? cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDeviceToDevice, stream) :
+                        cudaMemcpyPeerAsync(dst, to, src, from, bytes, stream);
+}
 int ordinal(int layer) { return layer - layer / 4; }
 __device__ void fail(uint32_t* control, uint32_t reason) {
     *(volatile uint32_t*)(control + 2) = reason; __threadfence_system();
@@ -158,7 +162,7 @@ struct Qwen4RankOwned::Impl {
     std::array<Stage, 4> stage{};
     std::array<Rank, 4> rank{};
     uint32_t* host = nullptr;
-    bool ready = false, active = false, flight = false, dirty = false;
+    bool ready = false, active = false, flight = false, dirty = false, qfuse = false;
     int max_t = 0, width = 0;
     uint64_t generation = 0;
     size_t bank_bytes = 0;
@@ -207,7 +211,8 @@ struct Qwen4RankOwned::Impl {
         K::gdn_conv_ab_multi(state + P::recurrent, qkv, w.conv, h, P::channels, 2 * P::hk, 1e-6f,
             T, 0, false, r.local_input, w.alpha, w.beta, w.dt, w.a, gate, beta, P::input, P::hv, cs);
         K::gdn_step_norm_multi(state, h, P::channels, gate, beta, r.z, w.gamma, 1e-6f, r.y,
-            P::hk, P::hv, T, nullptr, cs, 0, r.hq);
+            P::hk, P::hv, T, nullptr, cs, 0, qfuse ? r.hq : nullptr);
+        if (!qfuse) K::native_quantize_q8_1(r.y, r.hq, P::values, T, cs);
         Destinations outputs{}; Flags signal{}, observed{};
         for (int peer = 0; peer < 4; ++peer) {
             outputs.at[peer] = reinterpret_cast<uint32_t*>(rank[peer].gather);
@@ -270,6 +275,8 @@ bool Qwen4RankOwned::setup(const std::array<Stage, 4>& stages, std::string& err)
         }
     }
     p_ = std::make_unique<Impl>(); auto& p = *p_; p.stage = stages; p.max_t = mt;
+    const char* qfuse = std::getenv("STRATA_QFUSE");
+    p.qfuse = qfuse && std::atoi(qfuse) != 0; // the existing verifier selector, including its default
     if (!check(hipHostMalloc((void**)&p.host, 64, hipHostMallocMapped | hipHostMallocPortable | hipHostMallocCoherent),
                "coherent control", err)) return false;
     std::memset(p.host, 0, 64);
@@ -382,7 +389,7 @@ bool Qwen4RankOwned::import_state(std::string& err) {
         for (int d = 0; d < 4; ++d) {
             import_kernel<<<256, 256, 0, r.stream>>>(r.transfer, s.session->gdn_state, d, count);
             if (!check(cudaGetLastError(), "state pack", err) ||
-                !check(cudaMemcpyPeerAsync(p.rank[d].state + size_t(first) * P::state, d, r.transfer, owner,
+                !check(copy_state(p.rank[d].state + size_t(first) * P::state, d, r.transfer, owner,
                     size_t(count) * P::state * 4, r.stream), "state shard import", err) ||
                 !check(cudaStreamSynchronize(r.stream), "state import completion", err)) return false;
         }
@@ -404,7 +411,7 @@ bool Qwen4RankOwned::boundary(std::string& err) {
             if (!check(cudaStreamSynchronize(static_cast<cudaStream_t>(s.stream)), "canonical export drain", err)) return false;
             const int first = ordinal(s.begin), count = ordinal(s.end) - first;
             for (int d = 0; d < 4; ++d) {
-                if (!check(cudaMemcpyPeerAsync(r.transfer, owner, p.rank[d].state + size_t(first) * P::state, d,
+                if (!check(copy_state(r.transfer, owner, p.rank[d].state + size_t(first) * P::state, d,
                         size_t(count) * P::state * 4, r.stream), "state shard export", err)) return false;
                 export_kernel<<<256, 256, 0, r.stream>>>(r.transfer, s.session->gdn_state, d, count);
                 if (!check(cudaGetLastError(), "state unpack", err) ||
