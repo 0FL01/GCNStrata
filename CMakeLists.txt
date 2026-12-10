@@ -2111,6 +2111,24 @@ if(STRATA_UD_ADAPTED_GDN_PROBE)
   target_include_directories(adapted_gdn_contract_test PRIVATE include)
 endif()
 
+# Additive token-tree arithmetic oracle. No product target dispatches it.
+if(STRATA_BUILD_TESTS)
+  add_executable(qwen4_token_tree_test bench/qwen4_decode/test_token_tree.cpp)
+  target_include_directories(qwen4_token_tree_test PRIVATE include)
+  add_test(NAME qwen4_token_tree_test COMMAND qwen4_token_tree_test)
+endif()
+option(STRATA_QWEN4_TREE_GDN_PROBE "Build the Qwen4 tree GDN parent-path oracle" OFF)
+if(STRATA_QWEN4_TREE_GDN_PROBE)
+  if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite")
+    message(FATAL_ERROR "Tree GDN oracle requires gfx906 Qwen4 geometry")
+  endif()
+  set_source_files_properties(src/kernels/cuda/qwen4_tree_gdn.cu PROPERTIES LANGUAGE HIP)
+  add_executable(qwen4_tree_gdn_probe EXCLUDE_FROM_ALL bench/qwen4_decode/tree_gdn_probe.cpp
+                 src/kernels/cuda/qwen4_tree_gdn.cu)
+  target_include_directories(qwen4_tree_gdn_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_tree_gdn_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+endif()
+
 # Default `all` builds the product and preparation executables only.
 # Existing STRATA_BUILD_TESTS enables the full development suite; no new option.
 # Individual helper targets remain explicitly buildable for R&D and qualification.
