@@ -38,6 +38,7 @@ KERNEL_DELTAS = {
     'qwen4-dflash2-ep2-window-kernel-v1': {'STRATA_Q4_EP_WINDOW':'1','STRATA_Q4_EP_RANKS':'2'},
     'qwen4-dflash2-kquant-reuse-kernel-v1': {'STRATA_Q4_KQUANT_REUSE':'1'},
     'qwen4-dflash2-selective-tp-kernel-v1': {'STRATA_Q4_TP_SELECTIVE':'1'},
+    'qwen4-dflash2-moe-tp-kernel-v1': {'STRATA_Q4_MOE_TP':'1'},
 }
 
 
