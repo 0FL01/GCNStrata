@@ -1356,3 +1356,110 @@ explicit ancestry/state ownership across row chunks; the >=200t/s goal remains
 open. [QSA batch receipt](../../bench/qwen4_decode/receipts/20261210-tree-qsa-batch-r6.json)
 pins build, source review, all hardware jobs, the preserved reader failure and
 separate audit, fresh state and the clean T4/T8 limitations.
+
+
+## Owner direction — targeted multilingual head correction (2026-12-10)
+
+Supersede the full-strength Global v3.2 promotion attempt, not the multilingual
+objective. The pinned rank37 adapter is broader than the actual Hanzi leakage
+problem. Its merge, Q8_0 quantizer and immutable head graft are verified:
+requantized original BF16 matches the original production head byte-for-byte,
+all non-head bytes match, and all28 corrected-head DFlash replays match the
+independent corrected-head T1 target. Yet live AgentOps drops8/8 to4/8:
+cache-audit exhausts the12-turn budget twice; retry-debug creates the forbidden
+app.py.orig twice. Independent semantic review rejects language nonregression.
+The20-case mechanical screen improves19->20 only on Traditional Chinese; the
+original Russian/European responses already had no unwanted Hanzi. Do not
+ship or rerun the unchanged full-strength global merge as a winner.
+
+Investigate a targeted vocabulary-row merge using the same pinned BF16 base,
+Global v3.2 A/B tensors and exact tokenizer mapping. Compare unmodified target,
+global alpha0.25/0.5 and Hanzi-only alpha0.25/0.5/1:
+W'_i = W_i + alpha * m_i * (B @ A)_i, with adapter alpha/r=1.
+Use a documented, tokenizer-aware Unicode Han row mask; distinguish pure Han
+rows from mixed-script/byte-fragment tokens, exclude specials/padding, and
+report coverage of actual unwanted emissions. For unselected rows copy the
+original Q8_0 bytes exactly; selected rows are merged from BF16 in FP32 and
+quantized once. Verify head-only graft and every consumer's vocabulary/head
+binding. A row mask cannot determine whether a Han token is legitimate prose,
+Japanese, code or a quoted literal in context; do not claim that all code rows
+are protected or impose a blanket Hanzi logit ban. If mask coverage is poor,
+choose a more appropriate targeted correction from evidence.
+
+First obtain a reproducible corpus of real unwanted Hanzi leakage on the
+original selected target, including Russian agent reasoning and final prose.
+Keep independent held-out examples and legitimate Chinese/Japanese,
+translations, intentional Unicode, code/JSON/tool-call controls. A baseline
+with zero leakage cannot establish a fix. Use paired actual outputs and
+semantic review, not just character counts. Reuse prepared donor tensors,
+weight-refresh tooling and existing receipts; parallelize CPU preparation and
+independent component work. Narrow the candidates on measured leakage and
+quality before spending full GPU windows; do not let this independent track
+block the concurrent decode200 research or original-head MTP1207 delivery.
+
+Acceptance: demonstrate a meaningful reduction in unwanted Hanzi on held-out
+reproductions without losing AgentOps capability, language semantics, legitimate
+Unicode or code/tool behavior. Require the unchanged live AgentOps task suite
+to pass, a fresh candidate-head T1 exact replay oracle for DFlash, and the
+existing head-transition performance/capacity budget. No loosening task limits
+or treating changed-target output as a kernel regression. Promote the strongest
+evidence-backed correction only; if none qualifies, retain original head and
+record the remaining hypothesis. See docs/QWEN4_WEIGHT_REFRESH.md and
+bench/qwen4_decode/receipts/20261210-head-http-qualification.json for the
+rejected baseline and established weight provenance.
+
+### R6: persistent GDN rank ownership closes exact state, misses latency budget (2026-12-10)
+
+Implemented a default-off full-runtime discriminator: one ordered 40-layer
+graph on each of four GPUs, with all 30 GDN mixers distributed as complete
+projection → conv/AB → recurrence/gate → whole-Q8-block gather → output
+projection chains. Each rank retains paired HK4/HV8 head partitions, canonical
+native reductions and its own recurrent/convolution histories. HC, routed MoE
+and ten QSA layers remain measured owner islands. All 10,240 expert slots stay
+resident. This is a closed distributed state/mixer chain, not a claim that the
+entire verifier is tensor-parallel.
+
+The first actual-T1 candidate in job 050 refused startup: the correct GGUF FP32
+epsilon expands to double 9.999999974752427e-7 and failed a double-literal
+comparison. Retain the failed receipt and no inference claim. Source 1ce9ea0
+changes only admission to exact native-FP32 equality; adjacent FP32 values
+remain rejected. Job 051 then passed the original 256 target IDs and work with
+no drafter, and proved all four packed banks and state generations. It was
+slower at T1: 50.78 versus 58.83 native t/s.
+
+Job 052 passed actual-T1 reference versus adaptive DFlash2 and forced all-reject
+B8 with a strict full canonical GDN observer. Each nonempty request witnesses
+30 arrays on four physical owners, 65,863,680 recurrent/conv bytes. At matching
+frontiers all 64-bit full-array hashes and existing target state fields agree:
+actual base, hot append, detour/park restore, reset, STOP recovery and 63 forced
+rejected windows. This is hash equality, not returned-state byte dumps.
+Decode STOP produced the same common prefix with 9 versus 10 observed tokens,
+so cross-arm state equality is not claimed at that differing frontier. Prefill
+STOP carries no state claim; unsupported disk SAVE/RESTORE still refuse.
+The real candidate observed 197 accepted of 258 offered drafts. Full state
+hardware evidence is pinned to source 1ce9ea0 / ELF 07a79558, not inferred from a
+component oracle.
+
+Job 053 used source 3f2259c / ELF fb4a76a0 on both arms, adding only host clocks
+around the existing synchronous request boundaries. The coherent dependency
+build changed one CU, retained 146 identical object hashes and changed no ABI
+or GPU arithmetic. Fixed T4 matched historical 256 IDs, work and A159/O288.
+Pooled native throughput 73.18→70.68 t/s; warm second request 1566.6→1632.9 ms.
+The same 51 noninitial windows averaged 26.978→27.662 ms, a 0.684 ms/window loss.
+Warm import 10.904 ms + export 16.925 ms = 27.829 ms/request, already inside TG.
+Even hypothetically removing this entire boundary leaves 1605.071 ms, still
+38.471 ms slower than the ordinary verifier. The unchanged chain is parked;
+no T8, 350K capacity or live qualification is justified for this variant.
+
+The source-derived T4 payload is 5,345,280 bytes/window across the 30 GDN layers,
+plus 131,727,360 bytes/request for canonical state import/export. Persistent
+histories carry zero per-window payload. The remaining architectural target is
+10–15 ms/window: integrate HC and MoE ownership so downstream consumers retain
+the partitioned or replicated cached values, replacing repeated owner-input
+publishes and output returns rather than composing more helpers. Production
+remains unchanged and the ≥200 t/s goal stays open. Evidence, compiler scope,
+independent reviews and exclusions are recorded in the
+[rank-owned GDN receipt](../../bench/qwen4_decode/receipts/20261210-rank-owned-gdn-screen.json)
+and [architecture note](../QWEN4_RANK_OWNERSHIP.md).
+
+Architecture and executable commands remain on research branch `rd/qwen4-rank-owned-20261210` at `c365d49`; the unchanged GDN-only runtime is not selected for production.
