@@ -198,3 +198,40 @@ shared original (`tile=4`) against shared floor (`tile=6`), while the primary
 complete-set timer retains the selected Q8 baseline. The emitted machine words
 and actual resource descriptors must be inspected for all thirty-two K/T/bit
 pairs before hardware admission.
+
+## R11/035 useful narrow result and consolidated decision
+
+Job 035 passed all 203 records, 2,352 sampled CPU output checks, 237,004,800
+full replay values, all-entry narrow equivalence, partial tails and captured
+T2 A/B/A refresh. It exited zero without timeout/cleanup error and left the
+assigned GPU empty. The complete receipt is
+`docs/receipts/20261210-r11-native-dense-shared-floor.json`; it links the
+retained negative 032/033 cases and controlled 034 evidence.
+
+The practical shared-floor entry reduces selected-Q8 complete projection-set
+latency for A8 by 23.39% at T1, 22.77% at T2, 32.66% at T3 and 26.86% at T8.
+The representative T2 sum is 2.870450 to 2.216950 ms and T3 is 3.418400 to
+2.301800 ms. A4 reductions are 32.66%, 29.55%, 35.21% and 55.35% respectively.
+Both preparations and all front/output matrices are included. These weighted
+sums remain component estimates from prefill slices, not measured decode
+windows or real-task speed.
+
+For this shared entry, moving the empty clobber to the function end preserves
+the computation and load schedule but adds final EXEC save/restore and scalar
+output-address register changes. Consequently 035 is a practical equivalent
+variant, not a metadata-only causal comparison. The exact sixteen-pair
+instruction identity in 034 remains the isolated resource evidence. All
+thirty-two shared pairs and sixty-four actual descriptors are retained in the
+035 receipt. Two A8 T8/K2048 descriptors allocate 68 VGPRs despite a compiler
+metadata count of 62 in both arms; the actual allocation conservatively
+covers the metadata count and is explicitly recorded.
+
+The unchanged DOT8 bulk is still unsuitable as a complete runtime: A8 T4096
+regresses 101.64%, A4 T4096 8.77%. The next candidate therefore explicitly
+combines W4A8 narrow decode with W4F16 prompt GEMM over the same W4 bank.
+This requires a distinct numerical identity that names both modes, original
+FP16 prompt inputs, defined W4-to-FP16 expansion, owner-local bank lifetime,
+session compatibility and full memory accounting. It must not silently route
+prompt work to the original Q8 bank under a W4 identity. Actual bulk timing
+comes before long task qualification; coherent own-target T1/speculation,
+all thirty GDN states, task quality/TTCR and 350K capacity remain required.
