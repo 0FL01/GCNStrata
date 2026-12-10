@@ -246,12 +246,18 @@ def main():
                   **{item['path']:item['sha256'] for item in S.artifact_closure(hm['recipe']['candidate']['speculative_policy'])}}
         need(len(p['artifacts'])==4 and closure==expected,'Complete kernel ELF and unchanged three-pack release closure required')
     native = compare_native(p, {k: load(root / v) for k, v in p['native_receipts'].items()})
+    alternate = None
+    if p.get('head_transition'):
+        import agentops_mtp_release as MR
+        alternate = MR.validate(p, root)
+    else:need('alternate_mtp1207' not in p, 'MTP release annex requires its explicit head owner')
     http = compare_http(p, root, H)
     pub = load(root / 'publication.private.json')
     need(pub == p['publication'] and pub['status']=='MAIN_PUBLICATION_PASS' and pub['candidate_source_commit']==p['identity']['source_commit'] and
          pub['candidate_is_ancestor_of_main'] is True and pub['remote_main_verified'] is True, 'Published exact source proof differs')
     admission = {'status': 'DECODE_PRODUCTION_ADMISSION_PASS', 'identity': p['identity'], 'native': native, 'http': http,
                  'publication': pub, 'artifact_closure': p['artifacts'], 'plan_sha256': a.plan_sha256}
+    if alternate:admission['alternate_mtp1207'] = alternate
     if a.admit_only:
         print(json.dumps(admission, sort_keys=True)); return
     need(socket.gethostname().split('.')[0] == p['host'] and str(root) == p['packet'], 'Wrong host/packet')
@@ -269,6 +275,10 @@ def main():
     need(release.parent == prod/'releases' and cfg.parent == prod/'configs' and audit.parent == prod/'qualification' and backup.parent == prod,
          'Unexpected installed destination')
     need(all(not x.exists() for x in (release,cfg,audit,out,backup)) and not cfg.with_suffix('.shared-settings.json').exists(), 'Fresh installation/output required')
+    if alternate:
+        need(all(not q.exists() for q in MR.destinations(p)) and
+             not Path(p['alternate_mtp1207']['profile']['installed_path']).with_suffix('.shared-settings.json').exists(),
+             'Fresh MTP runtime/profile destinations required')
     out.mkdir(mode=0o700); write(out/'admission.private.json',admission)
     def run(argv, name, timeout=1200, ok=(0,), payload=None):
         with (out/name).open('xb') as log:
@@ -308,6 +318,7 @@ def main():
         dest=release/item['release_name'];dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(item['path'],dest);dest.chmod(0o555 if item['release_name']=='strata' else 0o444)
         need(sha(dest)==item['sha256'],'Installed artifact differs')
     shutil.copyfile(root/'candidate.json',cfg);cfg.chmod(0o444);need(sha(cfg)==p['identity']['config_sha256'],'Installed config differs')
+    if alternate:MR.install(p)
     shutil.copyfile(prod/'compose.yaml',backup);backup.chmod(0o444)
     for name in ('harness','replay-package.json','identity.json','vision_probe.py','red224.png'):
         q=root/name
@@ -330,9 +341,11 @@ def main():
         status('candidate-status.private.log',p['identity']['elf_sha256']);probe=binding(candidate_id,'candidate');write(out/'candidate-binding.private.json',probe)
         need(probe['binding']['renderer']==load(root/'http/candidate-input-witness.private.json')['renderer'],'Installed renderer differs')
         # Verify container-visible pack bytes, not only host release files.
-        code="import hashlib,json;from pathlib import Path;print(json.dumps({p:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in "+repr([x['container_alias'] for x in p['artifacts'] if x['release_name']!='strata'])+"}))"
+        expected_packs={x['container_alias']:x['sha256'] for x in p['artifacts'] if x['release_name']!='strata'}
+        if alternate:expected_packs.update(MR.readback(p,alternate))
+        code="import hashlib,json;from pathlib import Path;print(json.dumps({p:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in "+repr(list(expected_packs))+"}))"
         r=C.run(['docker','exec',candidate_id,'python3','-c',code],timeout=90);need(r.returncode==0,'Installed pack readback failed')
-        packs=C.data(r.stdout);need(packs=={x['container_alias']:x['sha256'] for x in p['artifacts'] if x['release_name']!='strata'},'Container-visible closure differs');write(out/'packs.private.json',packs)
+        packs=C.data(r.stdout);need(packs==expected_packs,'Container-visible closure differs');write(out/'packs.private.json',packs)
         package=load(root/'replay-package.json');w=binding(candidate_id,'candidate','render',package)['witness']
         expected=load(root/'http/candidate-input-witness.private.json');need(w==expected,'Installed input witness differs');write(audit/'input-witness.private.json',w)
         inside=Path('/src')/audit.relative_to(prod)
@@ -359,11 +372,17 @@ def main():
         need(sha(prod/'compose.yaml')==p['installed_compose_sha256'] and sha(cfg)==p['identity']['config_sha256'] and sha(backup)==p['before']['compose']['sha256'],'Installed selection changed')
         for item in p['artifacts']:need(sha(release/item['release_name'])==item['sha256'],'Installed release changed')
         result={'status':'PASS','detail_status':'QUALIFIED_PRODUCTION_PASS',**p['identity'],'identity':p['identity'],'admission':admission,'installed_replay':totals,'container_id':candidate_id,'compose_sha256':p['installed_compose_sha256'],'artifact_closure':p['artifacts'],'plan_sha256':a.plan_sha256,'parent_identity':p['before'],'out':str(out),'audit':str(audit)}
-        if p.get('head_transition'):result.update(head_transition=p['head_transition'],canonical_reference_kind='qwen4-same-head-t1-reference-v1')
+        if p.get('head_transition'):
+            need(MR.validate(p,root)==alternate,'Alternate MTP admission changed')
+            result.update(head_transition=p['head_transition'],canonical_reference_kind='qwen4-same-head-t1-reference-v1',
+                          alternate_mtp1207={**alternate,'installed_profile':p['alternate_mtp1207']['profile']['installed_path'],
+                                             'installed_runtime':str(release/'mtp1207'),
+                                             'installed_files':MR.verify_installed(p,alternate)})
         result.update(image=p['before']['image'],parent_elf_sha256=p['before']['binary']['sha256'],expert_residency=10240,max_context=350000,kv='int8',prefill_pipe=512,
                       receipts={str(q):sha(q) for q in [out/'admission.private.json',out/'candidate-binding.private.json',out/'packs.private.json',out/'replay-comparison.private.json',out/'accepted-status.private.log',audit/'replay/run.json',audit/'vision.private.json',audit/'input-witness.private.json']})
         write(release/'qualification.json',result);write(release/'manifest.json',result);(release/'source.txt').write_text(p['identity']['source_commit']+'\n');write(out/'promotion.private.json',result)
         paths=[release/x['release_name'] for x in p['artifacts']]+[release/'qualification.json',release/'manifest.json',release/'source.txt',cfg,prod/'compose.yaml',backup,root/'plan.private.json']
+        if alternate:paths.extend(MR.destinations(p))
         with (release/'SHA256SUMS').open('x') as f:
             for q in sorted(set(paths)):f.write(sha(q)+'  '+str(q)+'\n')
         for q in release.rglob('*'):

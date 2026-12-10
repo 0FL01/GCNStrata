@@ -204,6 +204,19 @@ Installed replay still requires exact same-head work and at least 95% of the
 qualified corrected-head replay speed. Selection, owned rollback, installed
 renderer/readback, residency and vision gates stay with the existing owner.
 
+Every corrected-head production packet also carries an explicit
+`qwen4-mtp1207-release-alternate-v1` annex. `agentops_mtp_release.py` admits the
+five supported runtime files, their original manifest, and the exact measured
+corrected-head MTP4 profile. It requires the independent MTP state gate and the
+actual corrected-head MTP capacity arm. Promotion copies the runtime into the
+versioned release, records the alternate profile in both `profiles/mtp1207.json`
+and the installed configuration directory, and binds the release runtime
+read-only at the qualified `--mtp` path. Container readback and final installed
+hash checks include the alternate files and profile. The release manifest
+states that DFlash remains active and does not load MTP; the alternate profile
+is available for an explicit later selection, without a new weight conversion.
+It does not inherit the active DFlash live AgentOps qualification.
+
 ## R5 native evidence, 10 December 2026
 
 The sanitized `bench/qwen4_decode/receipts/20261210-r5-weight-qualification.json`
