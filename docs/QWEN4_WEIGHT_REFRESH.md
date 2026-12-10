@@ -194,10 +194,41 @@ mechanical quality screen still requires review of all text before promotion.
 `promote_decode.py` admits `qwen4-dflash2-head-production-v1` separately from
 kernel speedup promotions. Its admission recomputes the new T1 exact replay,
 all eight task results and matched quality checks, and requires a pinned review
-of all20 old/new outputs. The head-specific performance budget is explicit:
-at most10% aggregate live TTCR growth and at most5% pooled live TG regression;
-an operator can require stricter values. These thresholds do not assert equal
+of all 20 old/new outputs. The head-specific performance budget is explicit:
+at most 10% aggregate live TTCR growth and at most 5% pooled live TG regression;
+an operator can require stricter values before measurement. The immutable HTTP
+packet records the chosen budget, and promotion requires those same values.
+These thresholds do not assert equal
 old/new token work or a quality improvement when the baseline already passed.
-Installed replay still requires exact same-head work and at least95% of the
+Installed replay still requires exact same-head work and at least 95% of the
 qualified corrected-head replay speed. Selection, owned rollback, installed
 renderer/readback, residency and vision gates stay with the existing owner.
+
+## R5 native evidence, 10 December 2026
+
+The sanitized `bench/qwen4_decode/receipts/20261210-r5-weight-qualification.json`
+binds the measurements to engine source `64fd1568`, ELF `a87abb1d…`, and the
+separate preparation/qualification implementation `9beb348`. The active
+production selection was not changed by these native gates.
+
+MTP1207 passed independent same-head T1 target-state, hot append/remount and
+reset controls with both the original and corrected heads. It also passed the
+349,000-input plus 16-output capacity gate: the corrected-head MTP1207 arm is
+the reference arm of job 064, not an unmeasured extrapolation from old-head
+memory use. The MTP qualification deliberately reports that the DFlash-only
+forced-reject fixture was not exercised. Cancellation can stop at different
+frontiers; exact subsequent reset controls passed, while unequal stopped-state
+diagnostics remain visible in the receipt.
+
+Corrected-head DFlash passed the same-head target-state/hot/reset gate and 63
+forced-rejected B8 windows (0 accepted / 441 offered), including exact committed
+state and outputs. Its 349,000-input capacity run completed with 16 generated
+tokens and no streamed experts. Two 64K prefill runs took 21,614.9 and 21,597.5 ms.
+Capacity and clean prefill runs do not claim instrumented state-hash equality.
+
+The full 28-request corrected-head native diagnostic produced 12,103 tokens
+at **99.41034 t/s**, with 7,649 accepted of 9,200 offered drafts (83.1413%).
+It is a new target and generated different work from the old-head replay, so
+this result is neither an old-target exact replay nor a live AgentOps result.
+Independent corrected-head HTTP reference, live tasks, paired quality review
+and selected production qualification remain required.

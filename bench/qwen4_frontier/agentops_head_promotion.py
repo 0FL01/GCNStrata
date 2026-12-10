@@ -91,6 +91,8 @@ def compare_http(plan, root, harness):
     for key, lower, upper in (('max_ttcr_ratio', 1., 1.1), ('min_live_tg_ratio', .95, 1.)):
         value = plan['thresholds'][key]
         need(type(value) in (float, int) and lower <= value <= upper, 'Unreviewed head quality/performance threshold')
+        need(candidate['head_performance_budget'][key] == value,
+             'Promotion threshold differs from the immutable pre-measurement HTTP packet')
     need(ttcr <= plan['thresholds']['max_ttcr_ratio'] * old_ttcr and
          pooled['tg_tps'] >= plan['thresholds']['min_live_tg_ratio'] * old_live['tg_tps'],
          'Head correction exceeds the explicit live TTCR/TG nonregression budget')
