@@ -3029,3 +3029,44 @@ three changed runtime objects and one new G16 kernel. This is integration
 compilation evidence only; candidate device receipts keep their own source/ELF.
 [Integration build](../../bench/qwen4_decode/receipts/20261210-r12-g16-integration-build.json).
 The owner native-first direction is unchanged and the>=200t/s goal stays open.
+
+
+### R11 dense arithmetic closure and current architecture decision — 2026-12-10
+
+The complete native dense component now has a useful narrow entry. W4A8 with
+shared activation reuse and a measured register-allocation floor reduces the
+representative full GDN/QSA projection sum by23.39% atT1,22.77% atT2,32.66%
+atT3 and26.86% atT8. W4A4 reduces it by32.66%,29.55%,35.21% and55.35%.
+Both input preparations are included. The fixtures are retained actual prefill
+activations; narrow rows are slices, not new decode captures. These are
+component results rather than model-window or task-speed claims. All203 records,
+2352 independent CPU output samples,237004800 replay values, tails and captured
+A/B/A refresh pass.
+
+The controlled034 comparison preserves every machine instruction across sixteen
+kernel pairs and changes allocation only for the problematic A4 T1/T2 cases.
+The practical035 shared variant also changes final EXEC bookkeeping, so its
+speedup is not described as a metadata-only causal comparison. Original032/033
+negative widths remain in the receipts. Bulk DOT8 still regresses atT4096:
+W4A8+101.64%, W4A4+8.77%. The next explicit runtime therefore combines W4A8
+decode with W4F16 prompt GEMM using the same packed W4 bank; actual bulk timing
+must pass before long quality qualification. The component source is integrated
+without a new runtime consumer. Root CPU packaging checks103104 groups and
+3299328 codes on the merged tree.
+[Dense source and measured decisions](../QWEN4_NATIVE_DENSE.md).
+
+R11/031 has closed the immediate ownership decision. Its instrumented actual
+T2/T3 routed envelopes are4.59530/6.39036 ms, while the unchanged body consumes
+14.3252/16.3150 ms. Observer overhead and count-only imbalance are explicitly
+retained. Unchanged-body Global EP4 is not a standalone path to the target;
+prioritize complete native body arithmetic, then reassess a combined placement
+change from measured full-model costs. This does not reopen the losing353-phase
+TP2 or old TP4 design.
+[Global EP4 decision](../QWEN4_GLOBAL_EP4_BODY.md).
+
+R12 G16 has passed its first own-target and state/rollback jobs. Fresh capacity,
+actual prefill and unchanged live AgentOps remain separate gates. HC mixed
+preserves BF16/HPA prompt execution and uses an explicit FP16 DOT2 decode
+sidecar; independent ownership review and all15 transitive WeightRef rebuilds
+pass before its bounded hardware screen. Selected e12 production and the
+>=200 t/s real-task objective remain unchanged.

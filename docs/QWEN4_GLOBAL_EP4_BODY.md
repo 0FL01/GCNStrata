@@ -84,17 +84,24 @@ The retained actual layer10 T512 prefill has 4096 route entries assigned
 1449/861/953/833 across ranks, with 48/47/51/52 distinct experts. The busiest
 rank has 1.415 times the balanced mean. Counts alone omit group reuse, native
 format costs and kernel geometry; this frame is neither an adaptive T2/T3
-sample nor a model-wide load-balance prediction. The new phase observer has
-source hooks for narrow route-owner counts alongside latency; its hardware
-measurement is still pending.
+sample nor a model-wide load-balance prediction. The repaired R11/031 observer now measures actual adaptive T2/T3 routes
+and operator envelopes. It reports routed work of 4.59530/6.39036 ms and body
+work excluding that routed work of 14.3252/16.3150 ms. Four-way route-count
+imbalance averages 1.6258/1.5696 times the balanced mean. These counts are not
+weighted expert costs or achieved EP scaling. The instrumented width cost is
+10.61%/7.75% above OFF, so its phase sums must not be subtracted as exact OFF
+operator costs. The original/OFF/ON runs preserve output and committed state.
+See the [retained observer receipt](../bench/qwen4_decode/receipts/20261210-r11-adaptive-phase-route-snapshot.json).
 
 With unchanged local body cost C, routed costs E0..E3 and all uncovered extra
 cost H, the candidate costs `C + max(E0,E1,E2,E3) + H`. Ideal four-way balance
 would require at least 9.879 ms of current routed work at T3 to reach a 15 ms
-window when H is zero, or 11.212 ms when H is 1 ms. The current routed budget
-and its imbalance must be measured before committing to the ownership rewrite.
-The CPU calculator preserves that unknown explicitly and never substitutes the
-actual T512 histogram into a T3 latency forecast.
+window when H is zero, or 11.212 ms when H is 1 ms. The observed T3 routed envelope is below that standalone condition, even
+before route imbalance or new communication. Defer the unchanged-body ownership
+rewrite and first reduce the measured dense/HC body. This does not rule out EP4
+as a later contribution with a faster native body. The original CPU calculator
+retains its historical unknown and must not substitute the actual T512 histogram
+into a T3 latency forecast; the subsequent observer is separate evidence.
 
 The first hardware candidate must execute the complete forty-layer model and
 its prompt path, own-target T1/spec/rollback/lifecycle and all canonical plus
