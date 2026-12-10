@@ -63,6 +63,9 @@ struct Qwen4EP4QsaScratch {
 // Pure checked arena layout, also used by the CPU fixture. No allocation or GPU
 // operation. All fields start on256-byte boundaries. This API owns identity
 // page tables; a captured/permuted cache must be imported into identity layout.
+// Every operation touching a State or Scratch is serialized on one ordered
+// stream, or by equivalent explicit caller ordering. pending_owner is a state
+// protocol check, not an atomic lock for concurrent cross-stream operations.
 namespace qwen4_ep4_qsa_layout {
 inline bool cells(int n) { return n>=4 && n<=350000 && n%4==0; }
 struct Cursor {
