@@ -85,3 +85,30 @@ retained instrumented evidence, not an exact subtraction from OFF timing.
 A successor replaces that census with a route-ID snapshot and host analysis
 before drawing finer body-cost conclusions. See
 `bench/qwen4_decode/receipts/20261210-r11-adaptive-phase-fork.json`.
+
+## R11 native route snapshots
+
+Protocol v4 copies the actual 16/24 router IDs into the bounded record instead
+of calculating distinct counts on the GPU. The host calculates the census;
+the strict reader independently checks it against all original IDs, their
+per-token uniqueness, range and inactive padding. Non-route markers write only
+their header. Native operators, adaptive policy and shared scheduling remain
+unchanged.
+
+R11/031 passes all three original/OFF/ON arms, exact output and committed/full
+GDN state, 48 T2 plus 48 T3 windows, four clocks and all forty layers. Its
+RouterDone-to-SharedBegin gap falls to 0.28208/0.37272 ms from the retained
+v3 1.44054/2.47582 ms. ON/OFF native-width mean ratios fall from 1.14137/1.10796
+to 1.10607/1.07752. These are bounded single-trial diagnostics; adaptive paths
+can differ and no marker-cost subtraction or clean speed claim follows.
+
+The v4 instrumented routed budgets are 4.59530/6.39036 ms at T2/T3. The mixers
+cost 7.07711/8.15346 ms: GDN layers contribute 3.46875/4.23873 ms and QSA layers
+3.60837/3.91474 ms. GDN recurrence is a 0.47178/0.59753 ms subset; QSA attention
+is a 1.03968/1.14140 ms subset. The remaining mixer cost motivates complete
+front/output projection work with native arithmetic and its own numerical
+target. The routed budget still does not support Global EP4 as a sufficient
+standalone route to the target. Native ID count imbalance averages
+1.62578/1.56962 across four ranks and remains a count metric, not achieved EP
+speedup. Receipt:
+`bench/qwen4_decode/receipts/20261210-r11-adaptive-phase-route-snapshot.json`.

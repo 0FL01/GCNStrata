@@ -33,8 +33,10 @@ def fixture():
                         d['route'].append({'window':window,'pos':pos,'T':T,'layer':layer,
                             **{'c'+str(i):T*2 for i in range(4)},
                             **{'d'+str(i):T*2 for i in range(4)}})
+                        d['ids'].append({'window':window,'pos':pos,'T':T,'layer':layer,
+                            **{'i'+str(i):i if i<T*8 else -1 for i in range(24)}})
         d['sample'].sort(key=lambda s:s['tick'])
-        d['meta']=[{'version':3,'nominal_khz':100000,'resolution_ns':1,'capacity':32768,
+        d['meta']=[{'version':4,'nominal_khz':100000,'resolution_ns':1,'capacity':32768,
                     'limit':48,'windows':186,'count':len(d['sample']),'dropped':0,'shared_fork':1}]
         seen=[2,32,32,0,0,0,0,120]
         d['width']=[{'T':t,'seen':seen[t-1],'sampled':32 if t in (2,3) else 0} for t in range(1,9)]
@@ -74,6 +76,10 @@ class Tests(unittest.TestCase):
             lambda d,r:d[0]['route'][0].update(c0=99),
             lambda d,r:d[1]['route'][0].update(d1=0),
             lambda d,r:d[2]['route'][0].update(layer=1),
+            lambda d,r:d[0]['ids'].pop(),
+            lambda d,r:d[1]['ids'][0].update(i0=255),
+            lambda d,r:d[2]['ids'][0].update(i1=0),
+            lambda d,r:d[3]['ids'][0].update(i23=0),
             lambda d,r:d[3]['cal'].pop(),
             lambda d,r:d[3]['cal'][-1].update(tick=d[3]['cal'][-2]['tick']),
             lambda d,r:d[0]['meta'][0].update(nominal_khz=200000),
@@ -94,6 +100,8 @@ class Tests(unittest.TestCase):
         for gpu in range(4):
             for row in d[gpu]['route']:
                 for i in range(4):row['c'+str(i)]=row['d'+str(i)]=row['T']*8 if i==3 else 0
+            for row in d[gpu]['ids']:
+                for i in range(24):row['i'+str(i)]=i*4+3 if i<row['T']*8 else -1
         out=a.analyze(a.parse(emit(d)),r)
         self.assertEqual(out['widths']['2']['route_count_imbalance_4']['max_max_over_balanced'],4.)
         self.assertEqual(out['widths']['3']['route_count_imbalance_2']['max_max_over_balanced'],2.)
