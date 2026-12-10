@@ -154,6 +154,8 @@ def compare_work(a, b, cap):
 def http_state_gate(gate, production, candidate, policy):
     identity = gate.get('identity', {})
     plan = identity.get('plan', {})
+    target = candidate['numerical_transition']['kind']
+    need(target in (PROFILE, W4A4_PROFILE), 'Supported HTTP numerical target required')
     need(gate.get('status') == 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' and
          identity.get('mode') == 'state' and plan.get('schema') == NATIVE_SCHEMA and
          plan.get('numerical_transition') == candidate['numerical_transition'] and
@@ -175,25 +177,27 @@ def http_state_gate(gate, production, candidate, policy):
     for arm in gate['arms']:
         banks = arm.get('checks', {}).get('numerical_resident_banks', {})
         need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
-             banks.get('extra_bytes') == 3221225472 and banks.get('full_byte_readback') is True and
+             banks.get('extra_bytes') == (2818572288 if target == W4A4_PROFILE else 3221225472) and
+             (target != W4A4_PROFILE or banks.get('math_identity') == W4A4_PROFILE) and banks.get('full_byte_readback') is True and
              len(banks.get('layers', {})) == 40,
              'Every numerical state arm must execute the complete new resident target')
 
 
-def http_runtime_transition(before, after):
-    need(after.get('architecture_profile') == PROFILE and
+def http_runtime_transition(before, after, profile=PROFILE):
+    need(profile in (PROFILE, W4A4_PROFILE) and after.get('architecture_profile') == profile and
          before['runtime_policy'] == after['runtime_policy'] and
          before['argv_sha256'] == after['argv_sha256'] and
          before['environment_sha256'] == after['base_environment_sha256'],
          'Numerical HTTP changed resolved policy, argv or undeclared environment')
 
 
-def http_replay_compare(a, b, package, response_root, canonical_message, aggregate):
+def http_replay_compare(a, b, package, response_root, canonical_message, aggregate, profile=PROFILE):
     """Fixed requests and actual accounting; changed answers are diagnostics.
 
     Semantic success and TTCR belong to the independently accepted live tasks.
     This receipt never upgrades a raw exact replay or qualifies a speed gain.
     """
+    need(profile in (PROFILE, W4A4_PROFILE), 'Supported replay numerical target required')
     for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits', 'package_sha256', 'runtime_policy'):
         need(a[key] == b[key], 'Unmatched numerical replay field: ' + key)
     need(a['kind'] == 'agentops-replay' and all(x['status'] in ('PASS', 'MISMATCH') for x in (a, b)),
@@ -254,9 +258,31 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     raw_pass = all(x[k] for x in b['rows'] for k in ('application_exact', 'usage_exact', 'counters_exact'))
     need(b['status'] == ('PASS' if raw_pass else 'MISMATCH'), 'Numerical raw replay verdict inconsistent')
     return {'schema': 1, 'kind': 'agentops-numerical-fixed-input-comparison',
-            'status': 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS', 'profile': PROFILE, 'rows': rows,
+            'status': 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS', 'profile': profile, 'rows': rows,
             'all_rows_input_and_accounting_valid': True, 'raw_harness_status': b['status'],
             'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
             'baseline_totals': a['totals'], 'candidate_totals': b['totals'],
             'semantic_success': None, 'ttcr_measured': False, 'promotion_qualified': False,
             'scope': 'Fixed old HTTP requests, full rendered inputs and actual accounting. Live tasks separately determine semantic quality and useful completion time.'}
+
+
+def http_own_replay(run, package, response_root, canonical_message, aggregate, profile):
+    """Recompute exactness against the new target's own frozen live responses."""
+    need(run.get('status') == 'PASS', 'Own-target replay must reproduce every application response and counter')
+    # Reuse the raw accounting checks; no cross-profile comparison is inferred.
+    checked = http_replay_compare(run, run, package, response_root, canonical_message, aggregate, profile)
+    counters = ('fresh_tokens', 'reused_tokens', 'output_tokens', 'engine_generated', 'draft_offered', 'draft_accepted')
+    for number, (row, frozen) in enumerate(zip(run['rows'], package['rows']), 1):
+        response = json.loads((Path(response_root) / ('response-%04d.json' % number)).read_text())
+        expected = frozen['expected_observation']
+        need(all(row[key] == expected[key] for key in counters) and
+             all(row[key] is True for key in ('application_exact', 'usage_exact', 'counters_exact')),
+             'Own-target replay work or declared verdict differs')
+        need(response['usage'] == frozen['expected_usage'] and
+             canonical_message(response['message']) == frozen['expected_message'] and
+             response['finish_reason'] == expected['finish_reason'], 'Own-target raw HTTP response differs')
+    return {'status': 'OWN_NUMERICAL_HTTP_REPLAY_EXACT', 'profile': profile,
+            'request_count': len(checked['rows']), 'package_sha256': run['package_sha256'],
+            'input_witness_sha256': run['input_witness_sha256'], 'totals': run['totals'],
+            'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
+            'scope': 'Exact new-target live responses, usage, generated work and draft counters on replay; live task quality is separate.'}

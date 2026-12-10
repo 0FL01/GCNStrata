@@ -123,4 +123,31 @@ class NumericalHTTP(unittest.TestCase):
                 with self.assertRaises(RuntimeError): N.http_state_gate(bad, prod, cand, {})
 
 
+    def test_w4a4_control_normalization_is_distinct(self):
+        base = {'STRATA_Q4_MICROPIPE': '4', 'STRATA_DFLASH2_T': '0'}
+        delta = {N.W4A4_CONTROL: '1'}
+        self.assertEqual(C.normalize_reference_environment(dict(base, **delta), delta, base, N.W4A4_PROFILE), base)
+        for changed in ({N.W4A4_CONTROL: '0'}, {N.W4A4_CONTROL: '1', N.CONTROL: 'dot8'}):
+            with self.assertRaises(RuntimeError):
+                C.normalize_reference_environment(dict(base, **changed), changed, base, N.W4A4_PROFILE)
+
+    def test_own_replay_checks_frozen_new_response_not_only_reported_pass(self):
+        _, run, package, response = fixture()
+        run['status'] = 'PASS'
+        run['rows'][0].update(application_exact=True, usage_exact=True, counters_exact=True)
+        frozen = package['rows'][0]
+        frozen.update(expected_message=response['message'], expected_usage=response['usage'])
+        frozen['expected_observation'] = dict(run['rows'][0], finish_reason=response['finish_reason'])
+        run['package_sha256'] = N.S.digest(package)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory); raw = path / 'response-0001.json'
+            raw.write_text(json.dumps(response))
+            proof = N.http_own_replay(run, package, path, lambda x: x, aggregate, N.W4A4_PROFILE)
+            self.assertEqual(proof['status'], 'OWN_NUMERICAL_HTTP_REPLAY_EXACT')
+            response['message'] = {'role': 'assistant', 'content': 'changed despite PASS'}
+            raw.write_text(json.dumps(response))
+            with self.assertRaises(RuntimeError):
+                N.http_own_replay(run, package, path, lambda x: x, aggregate, N.W4A4_PROFILE)
+
+
 if __name__ == '__main__': unittest.main()
