@@ -1,7 +1,7 @@
 # Complete layer0 EP4 / selected cost discriminator
 
 This component compares the complete frozen GDN4/whole-expert EP4 layer with
-an explicit extraction of the selected phase runtime's layer0 operators. It
+an explicit extraction of the selected e12 runtime's layer0 operators. It
 does not extrapolate one layer to 40 layers or qualify model task quality.
 
 Both arms read the same actual frozen token IDs, original device-dequantized
@@ -11,7 +11,7 @@ expert range 8..31. The old layer8 T512 component is not this control.
 
 ## Selected control
 
-The control is bound to source `96d59d2632657e5e281116c37a8bf837dcfd568c`.
+The control is bound to source `e12e899feb9d40353267c149f2876946aa184e56`.
 Its narrow calls follow `src/core/verify.cpp`: fused HC read, original Q8_1
 dense projections, full GDN verify, generic FP64 router normalization, resident
 plan, original shared expert, native grouped GU/SwiGLU/Down, ordered combine,
@@ -67,5 +67,16 @@ The first CPU-only build inherited `STRATA_QWEN4_MICRO_TRACE=ON` from the 070
 dependency cache. A device-code audit found dormant instrumentation in 48 Q8
 kernels; this build was not admitted to hardware. The successor must configure
 that option explicitly OFF and bind the selected control's machine code to the
-qualified phase ELF. The original 070 receipt is retained with its own build
+qualified selected e12 ELF. The original 070 receipt is retained with its own build
 configuration; its absolute timings are not substituted for the paired run.
+
+The phase-bound `e90d573` predecessor was never admitted to hardware. Phase
+production promotion subsequently failed its vision semantic gate and restored
+e12, so this successor explicitly names the actual selected e12 reference.
+All 13 linked control device codeobjects occur byte-for-byte in the selected
+`ae46a9d6` ELF. Its config is the same control environment with the transformed
+expert profile absent; layer0 never enters that profile. The retained source
+diff confirms that the original layer0 verifier and prefill calls are unchanged.
+This changes the reference binding and report metadata, not either arm's
+operator implementation or arithmetic. A fresh campaign and independent
+concrete packet admission are required.
