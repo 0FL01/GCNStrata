@@ -128,3 +128,33 @@ cross-device payload/inbox bytes are emitted. This is not a selected-production
 speed comparison, a 40-layer latency forecast, task qualification or capacity
 qualification. A matched selected complete-layer control and QSA2 producer are
 still required before a performance advance.
+
+## R13 complete layer hardware result
+
+Frozen source `23e9a95537bd9fca2c98597cb6fc9358c8420fb6` and ELF
+`62ae1ab48e9c60a4e30796ee6076f015c0a8e2d587299813a43c3b75dfe0bccf`
+passed the complete layer0 gate on four gfx906 devices. The immutable receipt is
+[`head-ep4-r13-complete-layer.json`](../bench/qwen4_decode/receipts/head-ep4-r13-complete-layer.json).
+
+All T1/T2/T3/T512 cases passed full output/route replica comparison, read-only
+verification state, accepted-prefix commits, guarded allocations and full weight
+readback. The distinct-payload causal four-phase graph, staggered A/B/A replay,
+fresh epochs, cancellation poison and injected local-producer no-partial-commit
+checks passed. Worker exit was zero and all KFD owners drained.
+
+Complete body GPU medians were 511.359, 468.479 and 553.600 microseconds for
+T1/T2/T3. The respective host envelopes through global join and accepted-state
+commit were 850.640, 798.243 and 891.996 microseconds. T512 body cost was
+29.5654 milliseconds and its full host envelope was 31.6801 milliseconds.
+These are twelve-sample absolute component timings; there is no selected paired
+cost or full-model speed claim. The original layer0 expert formats are IQ4_XS
+and Q5_K, outside the phase-W4A4 eligible layers. Earlier measurements from a
+different layer or operator are not a valid speed comparison.
+
+The next cost gate is the same actual layer0 producer/consumer workload through
+the selected runtime arithmetic, with clean full-body timing and separately
+measured diagnostic phase budgets. A full40 implementation must retain each
+layer's GDN producer inputs and QSA transaction until the global head acceptance
+is known, admit every producer before any canonical commit, and account for
+bulk scratch in the maximum-rank 350K memory budget. QSA2 integration, real
+AgentOps task quality and full-context capacity remain separate gates.
