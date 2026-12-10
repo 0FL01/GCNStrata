@@ -393,7 +393,7 @@ def admit_live_result(record,code):
 
 def compare_runs(compare,baseline,out,policy=None,harness=None,kernel_transition=None,numerical_transition=None):
     if numerical_transition:
-        need(numerical_transition.get('kind') in (numerical_policy.PROFILE,*numerical_policy.W4A4_PROFILES) and
+        need(numerical_transition.get('kind') in numerical_policy.SUPPORTED_PROFILES and
              kernel_transition is None and policy is not None and harness is not None,
              'Explicit numerical comparison required')
         live=[compare(baseline['live'][i],load(out/('live-r'+str(i)+'/run.json'))) for i in range(2)]
@@ -539,10 +539,8 @@ def window(plan_path,out):
                 receipt['speculative_policy']=c['speculative_policy']
             elif numerical:
                 numerical_policy.http_runtime_transition(before['binding'],ready['binding'],numerical['kind'])
-                need(ready['numerical_resident_banks']['resident_experts']==10240 and
-                     ready['numerical_resident_banks']['packed_experts']==6144 and
-                     ready['numerical_resident_banks']['full_byte_readback'] is True and
-                     re.fullmatch('[0-9a-f]{64}',ready['numerical_bank_log_sha256']),
+                numerical_policy.require_bank_summary(ready['numerical_resident_banks'],numerical['kind'])
+                need(re.fullmatch('[0-9a-f]{64}',ready['numerical_bank_log_sha256']),
                      'Actual numerical HTTP bank witness incomplete')
                 receipt.update(comparison_scope='declared-native-arithmetic',speculative_policy=c['speculative_policy'],
                     numerical_resident_banks=ready['numerical_resident_banks'],

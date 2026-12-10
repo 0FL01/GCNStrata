@@ -27,6 +27,10 @@ W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE:
 W4A4_IMPLEMENTATIONS = {'1': 'w4a4', 'g16': 'w4a4-g16', 'g16-g32pp': 'w4a4-phase'}
 W4A4_PROFILES = tuple(W4A4_CONTROLS)
 W4A4_CONTROL = 'STRATA_Q4_W4A4'
+DENSE_PROFILE = 'qwen4-dense-w4a8-decode-w4f16-prefill-v1'
+DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
+DENSE_LAYOUT = 'qwen4-dense-sym-w4-per32-f32scale-s16sum-v1'
+SUPPORTED_PROFILES = (PROFILE, *W4A4_PROFILES, DENSE_PROFILE)
 ADAPTIVE_REPLAY_CONTRACT = {
     'kind': 'numerical-own-replay-adaptive-dflash2-v1',
     'scheduler_policy': 'qwen4-dflash2-adaptive-v1',
@@ -37,6 +41,10 @@ ADAPTIVE_REPLAY_CONTRACT = {
 
 
 def resolved_implementation(env):
+    if DENSE_CONTROL in env:
+        need(env[DENSE_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
+             'Standalone dense W4 implementation required')
+        return 'dense-w4a8-f16'
     if W4A4_CONTROL in env:
         need(env[W4A4_CONTROL] in W4A4_IMPLEMENTATIONS and CONTROL not in env,
              'Standalone W4A4 numerical implementation required')
@@ -49,9 +57,11 @@ HTTP_PLAN_KIND = 'agentops-numerical-window-plan'
 
 def config_transition(base, candidate, policy, declared):
     need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
-         declared.get('kind') in (PROFILE, *W4A4_PROFILES), 'Explicit supported numerical target required')
+         declared.get('kind') in SUPPORTED_PROFILES, 'Explicit supported numerical target required')
     delta = declared['environment_delta']
-    if declared['kind'] in W4A4_PROFILES:
+    if declared['kind'] == DENSE_PROFILE:
+        need(delta == {DENSE_CONTROL: '1'}, 'Dense profile must name its standalone W4A8/W4F16 implementation')
+    elif declared['kind'] in W4A4_PROFILES:
         control = W4A4_CONTROLS[declared['kind']]
         need(delta == {W4A4_CONTROL: control}, 'W4A4 target must name its standalone complete implementation')
     else:
@@ -72,7 +82,7 @@ def config_transition(base, candidate, policy, declared):
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
-         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL} & set(env),
+         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL,DENSE_CONTROL} & set(env),
          'Numerical v1 requires the resident e12 micro4 comparison profile')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
@@ -96,8 +106,89 @@ def execution_profile_key(arm, mode):
     return 'candidate' if mode == 'state' or arm != 'reference' else 'reference'
 
 
+def dense_shapes():
+    result = {}
+    for layer in range(40):
+        shapes = ([('attn_q.weight', 2048, 8192), ('attn_k.weight', 2048, 512),
+                   ('attn_v.weight', 2048, 512), ('attn_output.weight', 4096, 2048)] if layer % 4 == 3 else
+                  [('attn_qkv.weight', 2048, 8192), ('attn_gate.weight', 2048, 4096), ('ssm_out.weight', 4096, 2048)])
+        for suffix, k, m in shapes:
+            result[f'blk.{layer}.{suffix}'] = (layer, k, m)
+    return result
+
+
+def bank_log_ready(log, implementation):
+    if implementation == 'dense-w4a8-f16':
+        return len(re.findall(r'^DENSE_W4_OWNER_COMPLETE ', log, re.M)) >= 4
+    return bool(re.search(r'^AFFINE_GU_BANKS_COMPLETE ', log, re.M))
+
+
+def dense_bank_witness(log):
+    profile = (f'DENSE_W4_PROFILE math={DENSE_PROFILE} layout={DENSE_LAYOUT} layers=40 banks=130 '
+               'payload_bytes=879493120 originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32')
+    need(log.splitlines().count(profile) == len(re.findall(r'^DENSE_W4_PROFILE ', log, re.M)) == 1,
+         'One exact dense arithmetic/layout startup declaration required')
+    expected = dense_shapes()
+    pattern = (r'^DENSE_W4_BANK dev=(\d+) layer=(\d+) name=(\S+) K=(\d+) M=(\d+) source_bytes=(\d+) '
+               r'packed_bytes=(\d+) verified_bytes=(\d+) full_payload_fnv=([0-9a-f]{16})$')
+    matches = re.findall(pattern, log, re.M)
+    need(len(matches) == len(re.findall(r'^DENSE_W4_BANK ', log, re.M)) == 130,
+         'Exactly130 complete dense sidecar witnesses required')
+    banks, layers = {}, {}
+    for dev, layer, name, k, m, source, packed, verified, payload_hash in matches:
+        dev, layer, k, m, source, packed, verified = map(int, (dev, layer, k, m, source, packed, verified))
+        need(name in expected and name not in banks and (layer, k, m) == expected[name] and dev == layer // 10,
+             'Dense bank name, shape or owner differs')
+        need(source == k * m // 32 * 34 and packed == verified == k * m // 32 * 22,
+             'Dense source, sidecar or full readback extent differs')
+        banks[name] = {'owner': dev, 'layer': layer, 'K': k, 'M': m, 'source_bytes': source,
+                       'runtime_bytes': packed, 'verified_bytes': verified, 'full_payload_fnv': payload_hash}
+        layers.setdefault(layer, {'owner': dev, 'banks': []})['banks'].append(name)
+    need(set(banks) == set(expected) and set(layers) == set(range(40)), 'Dense bank coverage differs')
+    pattern = (r'^DENSE_W4_OWNER_COMPLETE math=(\S+) layout=(\S+) dev=(\d+) first=(\d+) last=(\d+) '
+               r'banks=(\d+) payload_bytes=(\d+) verified_bytes=(\d+) full_byte_readback=1 fp16_finite=1 originals_retained=1$')
+    matches = re.findall(pattern, log, re.M)
+    need(len(matches) == len(re.findall(r'^DENSE_W4_OWNER_COMPLETE ', log, re.M)) == 4,
+         'Four complete dense owner summaries required')
+    owners = {}
+    for math_id, layout, dev, first, last, count, payload, verified in matches:
+        dev, first, last, count, payload, verified = map(int, (dev, first, last, count, payload, verified))
+        owned = [v for v in banks.values() if v['owner'] == dev]
+        need(math_id == DENSE_PROFILE and layout == DENSE_LAYOUT and dev in range(4) and dev not in owners and
+             (first, last) == (10 * dev, 10 * dev + 10) and count == len(owned) == (32 if dev % 2 == 0 else 33) and
+             payload == verified == sum(v['runtime_bytes'] for v in owned), 'Dense owner summary differs')
+        owners[dev] = {'first': first, 'last': last, 'banks': count, 'payload_bytes': payload, 'verified_bytes': verified}
+    payload = sum(v['runtime_bytes'] for v in banks.values())
+    need(payload == 879493120 and set(owners) == set(range(4)), 'Dense total payload/owner coverage differs')
+    return {'banks': banks, 'layers': layers, 'owners': owners, 'resident_dense_banks': 130,
+            'extra_bytes': payload, 'verified_bytes': payload, 'full_byte_readback': True,
+            'finite_prompt_weights': True, 'original_dense_weights_retained': True,
+            'math_identity': DENSE_PROFILE, 'layout_identity': DENSE_LAYOUT,
+            'hash_scope': 'Full derived dense W4 payload; original expert banks are outside this witness'}
+
+
+def require_bank_summary(banks, profile):
+    if profile == DENSE_PROFILE:
+        need(banks.get('resident_dense_banks') == 130 and len(banks.get('banks', {})) == 130 and
+             len(banks.get('layers', {})) == 40 and len(banks.get('owners', {})) == 4 and
+             banks.get('extra_bytes') == banks.get('verified_bytes') == 879493120 and
+             banks.get('math_identity') == DENSE_PROFILE and banks.get('layout_identity') == DENSE_LAYOUT and
+             banks.get('full_byte_readback') is True and banks.get('finite_prompt_weights') is True and
+             banks.get('original_dense_weights_retained') is True,
+             'Complete explicit dense W4 owner payload required')
+    else:
+        need(profile in (PROFILE, *W4A4_PROFILES), 'Unknown bank summary profile')
+        need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
+             banks.get('extra_bytes') == (2818572288 if profile in W4A4_PROFILES else 3221225472) and
+             (profile not in W4A4_PROFILES or banks.get('math_identity') == profile) and banks.get('full_byte_readback') is True and
+             len(banks.get('layers', {})) == 40,
+             'Every numerical state arm must execute the complete new resident target')
+
+
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
+    if dot == 'dense-w4a8-f16':
+        return dense_bank_witness(log)
     profiles = {W4A4_IMPLEMENTATIONS[control]: profile for profile, control in W4A4_CONTROLS.items()}
     need(dot in ('dot4', 'dot8', *profiles), 'Unknown numerical bank implementation')
     w4a4 = dot in profiles
@@ -169,7 +260,7 @@ def http_state_gate(gate, production, candidate, policy):
     identity = gate.get('identity', {})
     plan = identity.get('plan', {})
     target = candidate['numerical_transition']['kind']
-    need(target in (PROFILE, *W4A4_PROFILES), 'Supported HTTP numerical target required')
+    need(target in SUPPORTED_PROFILES, 'Supported HTTP numerical target required')
     need(gate.get('status') == 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' and
          identity.get('mode') == 'state' and plan.get('schema') == NATIVE_SCHEMA and
          plan.get('numerical_transition') == candidate['numerical_transition'] and
@@ -190,15 +281,11 @@ def http_state_gate(gate, production, candidate, policy):
          'Numerical state arms incomplete')
     for arm in gate['arms']:
         banks = arm.get('checks', {}).get('numerical_resident_banks', {})
-        need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
-             banks.get('extra_bytes') == (2818572288 if target in W4A4_PROFILES else 3221225472) and
-             (target not in W4A4_PROFILES or banks.get('math_identity') == target) and banks.get('full_byte_readback') is True and
-             len(banks.get('layers', {})) == 40,
-             'Every numerical state arm must execute the complete new resident target')
+        require_bank_summary(banks, target)
 
 
 def http_runtime_transition(before, after, profile=PROFILE):
-    need(profile in (PROFILE, *W4A4_PROFILES) and after.get('architecture_profile') == profile and
+    need(profile in SUPPORTED_PROFILES and after.get('architecture_profile') == profile and
          before['runtime_policy'] == after['runtime_policy'] and
          before['argv_sha256'] == after['argv_sha256'] and
          before['environment_sha256'] == after['base_environment_sha256'],
@@ -261,7 +348,7 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     Semantic success and TTCR belong to the independently accepted live tasks.
     This receipt never upgrades a raw exact replay or qualifies a speed gain.
     """
-    need(profile in (PROFILE, *W4A4_PROFILES), 'Supported replay numerical target required')
+    need(profile in SUPPORTED_PROFILES, 'Supported replay numerical target required')
     for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits', 'package_sha256', 'runtime_policy'):
         need(a[key] == b[key], 'Unmatched numerical replay field: ' + key)
     need(a['kind'] == 'agentops-replay' and all(x['status'] in ('PASS', 'MISMATCH') for x in (a, b)),

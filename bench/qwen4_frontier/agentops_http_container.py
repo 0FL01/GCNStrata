@@ -30,6 +30,7 @@ INFO_FIELDS = ('context','kv','expert_slots','spec','mtp_max','prefill_cap','pre
 MTP_ANNEX_PROFILE = 'qwen4-dflash2-selected-mtp1207-annex-v1'
 NUMERICAL_PROFILE = 'qwen4-q4k-affine-w4a8-v1'
 W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
+DENSE_PROFILE = 'qwen4-dense-w4a8-decode-w4f16-prefill-v1'
 W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
 W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp'}
@@ -143,7 +144,11 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
     removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
              'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
     need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
-    if architecture_profile in W4A4_CONTROLS:
+    if architecture_profile == DENSE_PROFILE:
+        need(delta in ({},{'STRATA_Q4_DENSE_W4':'1'}), 'Unsupported explicit dense environment delta')
+        need(not {'STRATA_Q4_AFFINE_GU','STRATA_Q4_W4A4','STRATA_Q4_HC_DOT2'} & set(env) and
+             all(env.get(key)==value for key,value in delta.items()), 'Observed dense controls differ')
+    elif architecture_profile in W4A4_CONTROLS:
         control = W4A4_CONTROLS[architecture_profile]
         need(delta in ({},{'STRATA_Q4_W4A4':control}), 'Unsupported complete W4A4 environment delta')
         need('STRATA_Q4_AFFINE_GU' not in env and all(env.get(key)==value for key,value in delta.items()),
@@ -164,7 +169,7 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
           head_transition=None,head_candidate=False):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,*W4A4_CONTROLS,*KERNEL_DELTAS),'Unsupported architectural profile')
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,DENSE_PROFILE,*W4A4_CONTROLS,*KERNEL_DELTAS),'Unsupported architectural profile')
     speculative=architecture_profile is not None
     head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
     t1=architecture_profile==HEAD_T1_PROFILE
@@ -209,7 +214,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             base_environment = relevant(env)
         else:
             base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
-        if architecture_profile in KERNEL_DELTAS or architecture_profile in (NUMERICAL_PROFILE,*W4A4_CONTROLS):
+        if architecture_profile in KERNEL_DELTAS or architecture_profile in (NUMERICAL_PROFILE,DENSE_PROFILE,*W4A4_CONTROLS):
             need(base_argv==argv,'Kernel transition changed resolved argv')
     expected_spec=2 if t1 else 8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
