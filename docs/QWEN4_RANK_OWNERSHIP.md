@@ -8,8 +8,8 @@ experimental MoE branch and the goal journal. Those dataflows are parked.
 
 ## First closed chain
 
-The next executable experiment is one persistent four-rank context across all
-30 GDN mixers, ordered with the remaining ten QSA owner islands. The closed
+The default-off executable runtime uses one persistent four-rank context across
+all 30 GDN mixers, ordered with the remaining ten QSA owner islands. The closed
 distributed chain is original mixed input → QKV/Z row projections → conv/AB →
 GDN recurrence and output gate → whole Q8_1 blocks → output projection. QKV,
 conv outputs, gate/beta histories and state stay on their rank; only the
@@ -95,7 +95,59 @@ c++ -std=c++17 -O2 -ffp-contract=off -Iinclude bench/qwen4_decode/test_rank_part
 python3 bench/qwen4_decode/rank_ownership_budget.py --width 4 --cells 393216
 ```
 
-The mapping oracle passed 1,326,573 checks. Runtime integration, coherent build,
-GPU arithmetic, state/restore/STOP, capacity, native E2E and live qualification
-remain separate proof obligations. No promotion or speed claim follows from
-this host-only evidence.
+The mapping and exact-epsilon admission oracle passed 1,326,578 checks. The
+full-state protocol has nine host tests, including both native stream orderings
+and missing completion; the existing qualification tests and kernel-policy
+tests also pass. The runtime has an independent source review, and the full
+canonical state observer has two independent reader/lifecycle reviews.
+
+R6 retains a real startup failure: the first candidate rejected the correct
+GGUF epsilon because a stored FP32 `1e-6` expands to a different double than the
+double literal `1e-6`. Source `1ce9ea0` requires equality after conversion to the
+native FP32 value. This changes admission, not kernel arithmetic; adjacent FP32
+values remain rejected. The failed candidate never reached inference, and its
+receipt remains distinct.
+
+Source `1ce9ea0` and coherent ELF `07a79558` passed actual no-drafter T1 on two
+real AgentOps requests: all 256 historical output IDs, input work and draft
+counters match, and all four packed weight banks and both state generations
+are observed. T1 was slower: 50.78 versus 58.83 pooled native t/s.
+
+The same ELF passed the full state/rollback gate with actual-T1 reference,
+adaptive DFlash2 candidate and a forced all-reject B8 arm. Every nonempty state
+witness covers all 30 canonical recurrent/convolution arrays on four physical
+owners, 65,863,680 bytes per request. At matching committed frontiers, all
+64-bit fingerprints and the existing target state fields match. This includes
+hot continuation, detour/park restore, reset after decode and prefill STOP, and
+63 forced rejected windows. These are full-array hash comparisons, not returned
+state byte dumps. Decode STOP has a matching common output prefix but different
+observed frontiers (nine versus ten tokens), so cross-arm state equality is not
+claimed there. Prefill STOP emits no state claim. Unsupported disk SAVE/RESTORE
+still refuse before state access; raw drafter/spare state equality is outside
+the gate's scope.
+
+Source `3f2259c` adds host clocks around the existing synchronous state import
+and export boundaries. A coherent dependency rebuild changes that one CU;
+146 other object hashes are identical and no ABI or GPU arithmetic changes.
+Import, export and cold graph capture remain inside reported TG. The state
+hardware gate belongs to the exact earlier ELF; the separate T4 discriminator
+compares both arms on the new timing ELF. Capacity at 350K, forced EOS, a complete
+odd-width matrix and live HTTP remain separate gates before any promotion.
+
+The fixed-T4 discriminator is exact but slower. Pooled native throughput is
+70.68 versus 73.18 t/s; the warm second request is 1,632.9 versus 1,566.6 ms.
+Its 48 noninitial windows average 27.662 versus 26.978 ms, an absolute
+0.684 ms/window regression. The warm state import and export cost 10.904 and
+16.925 ms respectively, both already inside TG. Removing their full 27.829 ms
+hypothetically still leaves 1,605.071 ms, 38.471 ms above the ordinary verifier.
+Moving the required state work outside the timer would therefore neither be a
+valid measurement nor explain away the steady-state loss.
+
+The unchanged GDN-only dataflow is parked. Its reusable result is the exact
+persistent head/state lifecycle and the closed full-K projection-to-recurrence
+chain, with a measured owner-island boundary cost. A broader HC/MoE ownership
+prototype should replace the existing owner-input publish and owner-output
+return when its consumers already retain replicated cached values; composing
+those same boundaries again would keep avoidable communication. See
+`bench/qwen4_decode/receipts/20261210-rank-owned-gdn-screen.json` for immutable
+source/build, failure, state and timing scopes. Production is unchanged.
