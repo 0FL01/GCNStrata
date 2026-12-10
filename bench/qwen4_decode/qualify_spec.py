@@ -331,7 +331,7 @@ def run(a):
                         offered = sum(x['offered'] for x in rows.values())
                         q.need(0 < accepted < offered, 'Real accepted/rejected drafter coverage missing')
                         checks['real_draft_coverage'] = {'drafter': profile['drafter'], 'accepted': accepted, 'offered': offered}
-                if numerical and profile_key == 'candidate' and numerical_policy.resolved_implementation(env) in ('router-f32', 'native-composition'):
+                if numerical and profile_key == 'candidate' and numerical_policy.resolved_implementation(env) in ('router-f32', *numerical_policy.BODY_IMPLEMENTATIONS.values()):
                     checks['numerical_runtime_witness'] = numerical_policy.runtime_witness(
                         (armout / 'native.private.log').read_text(), numerical_policy.resolved_implementation(env))
                 complete = True

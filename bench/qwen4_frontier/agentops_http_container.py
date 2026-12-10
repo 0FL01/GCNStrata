@@ -35,6 +35,9 @@ ROUTER_PROFILE = 'qwen4-router-f32-softmax-top8-v1'
 COMPOSITION_PROFILE = 'qwen4-native-body-composition-v1'
 COMPOSITION_DELTA = {'STRATA_Q4_NATIVE_COMPOSITION': '1', 'STRATA_Q4_W4A4': 'g16-g32pp',
                      'STRATA_Q4_HC_DOT2': '2', 'STRATA_Q4_DENSE_W4': '1', 'STRATA_Q4_ROUTER_F32': '1'}
+ORIGINAL_DENSE_PROFILE = 'qwen4-native-body-original-dense-v1'
+ORIGINAL_DENSE_DELTA = {'STRATA_Q4_NATIVE_COMPOSITION': 'dense-q8', 'STRATA_Q4_HC_DOT2': '2',
+                         'STRATA_Q4_DENSE_W4': '0', 'STRATA_Q4_ROUTER_F32': '1'}
 W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
 W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp'}
@@ -148,7 +151,15 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
     removed={'STRATA_QWEN4_MTP_PREFILL_PIPE':'2','STRATA_QWEN4_MTP_PREFILL8':'1',
              'STRATA_MTP_STAGE0':'1','STRATA_QWEN4_MTP_HIDDEN_BATCH':'1'}
     need(not set(removed)&set(env),'Removed MTP controls remain in DFlash2 process')
-    if architecture_profile == COMPOSITION_PROFILE:
+    if architecture_profile == ORIGINAL_DENSE_PROFILE:
+        need(delta in ({}, ORIGINAL_DENSE_DELTA), 'Unsupported original dense phase-reference delta')
+        need(env.get('STRATA_Q4_W4A4') == reference.get('STRATA_Q4_W4A4') == 'g16-g32pp' and
+             env.get('STRATA_Q4_HC_HPA_WEIGHTS') == reference.get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
+             'STRATA_Q4_AFFINE_GU' not in env and not set(ORIGINAL_DENSE_DELTA) & set(reference) and
+             all(env.get(key) == value for key,value in delta.items()) and
+             (delta != {} or not set(ORIGINAL_DENSE_DELTA) & set(env)),
+             'Original dense controls or selected phase baseline differ')
+    elif architecture_profile == COMPOSITION_PROFILE:
         need(delta in ({}, COMPOSITION_DELTA), 'Unsupported explicit native composition delta')
         need('STRATA_Q4_AFFINE_GU' not in env and env.get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
              all(env.get(k) == v for k, v in delta.items()) and
@@ -182,7 +193,7 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
           head_transition=None,head_candidate=False):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,*W4A4_CONTROLS,*KERNEL_DELTAS),'Unsupported architectural profile')
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,ORIGINAL_DENSE_PROFILE,*W4A4_CONTROLS,*KERNEL_DELTAS),'Unsupported architectural profile')
     speculative=architecture_profile is not None
     head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
     t1=architecture_profile==HEAD_T1_PROFILE
@@ -227,7 +238,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             base_environment = relevant(env)
         else:
             base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
-        if architecture_profile in KERNEL_DELTAS or architecture_profile in (NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,*W4A4_CONTROLS):
+        if architecture_profile in KERNEL_DELTAS or architecture_profile in (NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,ORIGINAL_DENSE_PROFILE,*W4A4_CONTROLS):
             need(base_argv==argv,'Kernel transition changed resolved argv')
     expected_spec=2 if t1 else 8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
