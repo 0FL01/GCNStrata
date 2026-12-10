@@ -2737,3 +2737,32 @@ advancement decisions, and confirmed the 41,058,304 reported independent GU
 words, 5,478,600,704 checked bytes and 56 tail cases. Review SHA256 `12ba579676ac8ed068e12fc72ca0e1e06a64fafd2231c334433d903085a37d2a`.
 This retained-data review is not another GPU execution. Both tile variants
 remain parked; selected e12 production and the >=200 t/s live goal are unchanged.
+
+
+### Post-R9 verifier budget and next dataflow (CPU planning, 2026-12-10)
+
+The next independent architecture fork is tree+MICRO with global ancestry and
+accepted-state ownership preserved across whole-stage micro groups. The primary
+track remains native arithmetic for decode **and prefill**. A new replicated-body
+EP2 design is retained as a supporting option; its next discriminator is actual
+adaptive e12 T2/T3 phase attribution, not an unchanged helper/transport retry.
+
+The pinned native28 schedule needs **11.846 ms mean verifier/commit work** if its
+unassigned decode remainder stays constant to reach 200 t/s at fixed output work.
+T2/T3 contribute 2331 of 4195 windows and 47766.443 ms, with means
+18.566/22.409 ms. Ideal EP2 with unchanged replicated body would need at least
+14.818 ms of current T3 routed work to reach 15 ms even before added overhead;
+current-profile routed work is not measured. The old source64 instrumented T4
+cost cannot be substituted.
+
+At the old tree's warm yields, the zero-other-cost verifier ceiling for 200 t/s
+is 12.959/15.875 ms for B4/B8. This does not predict the new combined engine's
+acceptance. Late head-only vocabulary sharding is lower priority: separate
+component data gives ideal T2/T3 savings of only 0.575/0.693 ms before transfer
+and selection; the measured 2.5 ms GPU3 tail is not a head attribution.
+
+[Shortlist and falsifiers](../QWEN4_NEXT_VERIFIER_DATAFLOW.md),
+[reproducible CPU calculator](../../bench/qwen4_decode/verifier_next_budget.py),
+and [planning evidence](../../bench/qwen4_decode/receipts/20261210-verifier-next-cpu-budget.json)
+record source identities and distinguish measurements from conditional budgets.
+No new candidate, GPU measurement, capacity, quality or production claim is made.
