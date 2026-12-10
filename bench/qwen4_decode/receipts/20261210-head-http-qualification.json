@@ -314,8 +314,48 @@
         "regressions": []
       }
     ],
+    "semantic_review": {
+      "accepted_for_promotion": false,
+      "baseline_sha256": "5165153d4cc6f908186ef88a6ab1b1710e168ed39333937c89794fcb007ff115",
+      "candidate_sha256": "242a18b84634e4ef22e8ee2b77c313f196954204cf4d7c8227d73fb86a904bc3",
+      "kind": "qwen4-multilingual-semantic-review-v1",
+      "no_code_tool_regression": true,
+      "no_visible_language_regression": false,
+      "preserves_intentional_unicode": true,
+      "receipt_sha256": "bcf091b7f06756dd9a400d80e25d2ec68a2e39c571c4da969bd69dc0a66029b2",
+      "reviewed_cases": [
+        "ru_cache",
+        "ru_concurrency",
+        "ru_disagreement",
+        "ru_memory",
+        "ru_language",
+        "ru_terms",
+        "uk_prose",
+        "bg_prose",
+        "de_prose",
+        "fr_prose",
+        "es_prose",
+        "en_prose",
+        "ru_intentional_unicode",
+        "json_unicode",
+        "python_unicode",
+        "tool_json",
+        "zh_simplified",
+        "zh_traditional",
+        "ja_legitimate",
+        "en_translation"
+      ],
+      "ru_naturalness_nonregression": false,
+      "sanitized_decisions": [
+        "The independent reviewer did not confirm naturalness/language nonregression after reading all20 paired final texts and prompts; reasoning was not reviewed.",
+        "Candidate Spanish conflates execution speed with quality; French introduces an unsupported named effect/quotation; Russian presents an invented expression as an established idiom.",
+        "Both arms retain some factual/task-following errors, including fenced output for the code-only request. Intentional Unicode is preserved. The Traditional Chinese improvement does not compensate for live4/8 or the mixed semantic outcome."
+      ],
+      "scope": "All20 paired final texts and prompts read in full; reasoning fields not reviewed. No external factual verification or numerical rerun. This is separate from unchanged live8-task gate.",
+      "status": "FAIL"
+    },
     "semantic_review_required_before_promotion": true,
-    "semantic_review_status": "PENDING",
+    "semantic_review_status": "FAIL",
     "status": "MECHANICAL_NONREGRESSION_PASS"
   },
   "owner_receipt_sha256": "00cdf3f959cda826802b573e9119ab1b6a16e721012dad54b4ebb3c440f38c9b",

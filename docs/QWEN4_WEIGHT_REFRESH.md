@@ -292,6 +292,17 @@ not establish reduced leakage for them. All paired visible responses and
 separately returned reasoning are retained privately for independent semantic
 review. This focused result cannot override the live failures.
 
+The independent review subsequently read all 20 paired final texts and prompts
+and **did not confirm semantic nonregression**. It identified a Spanish answer
+that conflates speed and quality, an unsupported named effect in French, and
+an invented Russian expression presented as an established idiom. Both arms
+also retain some factual and instruction-following errors, including Markdown
+fences for a code-only request. Intentional Unicode was preserved. The review
+did not inspect the separately returned reasoning and did not perform external
+fact checking; its input hashes and sanitized decisions are bound in
+the public HTTP receipt. Production rejection therefore has independent live
+task and semantic grounds.
+
 MTP1207 remains a separate supported weight delivery. Its original-head
 state, capacity and native performance evidence (060, 062 and 067) does not
 depend on promotion of the rejected multilingual head.
