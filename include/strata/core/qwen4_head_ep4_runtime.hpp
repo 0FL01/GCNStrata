@@ -17,6 +17,7 @@ struct Qwen4HeadEp4Options {
     int max_context=350000;
     int bulk_rows=512;
     size_t reserve_bytes=768ull<<20;
+    bool allow_diagnostic_verdict_fault=false;
 };
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
@@ -56,6 +57,10 @@ public:
     // preserving every previously accepted logical state. A failed device or
     // partially submitted canonical commit cannot be recovered by this API.
     bool abort(std::string&);
+    // Explicit probe opt-in only. Changes one retained producer verdict, never
+    // canonical state or a QSA transaction. Requires a healthy consumed window;
+    // (-1,-1) disables the fault. Changing it invalidates the captured graphs.
+    bool diagnostic_verdict_fault(int rank,int layer,std::string&);
     bool replay_in_flight() const;
     int64_t position() const;
     const Qwen4HeadEp4Memory& memory() const;

@@ -89,11 +89,16 @@ width destroys the previous prompt graph after a common join.
 `--check` uses pinned real token IDs and tests all40 original-head logits against
 the same runtime's sequential T1 arithmetic, canonical accepted prefixes for
 T1/T2/T3/T8, discriminating keep0 A/B/A replay, an actually submitted graph's
-cancellation/accepted-prefix recovery, and deterministic RESET replay of a full
-prompt chunk. It reports complete graph and host intervals separately. This initial
+cancellation/accepted-prefix recovery, a retained rank2/layer35 producer-verdict
+failure that must preserve the complete accepted prefix after abort, and
+deterministic RESET replay of a full prompt chunk. The fault hook requires an
+explicit diagnostic option, is off by default, and changes only a retained
+verdict after its producer; the original QSA ticket/control remains valid for
+keep0 recovery. Normal runtime graphs omit the injection entirely. The probe
+reports complete graph and host intervals separately. This initial
 probe does not fill350K, run AgentOps, implement native SAVE/LOAD, or constitute
 an HTTP frontend. Those are further full-runtime acceptance gates, along with
-complete-layer matched cost and producer-fault testing, before promotion.
+complete-layer matched cost, before promotion.
 
 No speedup follows from graph phase counts or component correctness. Hardware
 performance, actual maximum-rank memory, quality and supported context must be

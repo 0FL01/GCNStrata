@@ -114,6 +114,7 @@ __global__ void status_after_layer(const float* R,size_t count,const uint32_t* g
                 c.base!=q.base||c.tokens!=q.tokens||c.state_cookie!=q.state_cookie;}
         *output=s;}
 }
+__global__ void inject_retained_verdict(LayerStatus* status){status->route=1;}
 __global__ void commit_ple_prefix(float* history,const float* normalized,const int32_t* keep,int tokens){
     const int c=int(blockIdx.x)*int(blockDim.x)+int(threadIdx.x),n=*keep;if(c>=D||n<1||n>tokens)return;
     for(int row=0;row<Hist;++row){const int at=n-Hist+row;history[c*Hist+row]=at>=0?normalized[size_t(at)*D+c]:history[c*Hist+row+n];}
@@ -176,6 +177,7 @@ struct Qwen4HeadEp4Runtime::Impl {
     std::vector<int32_t> tokens,pending_tokens;int64_t pos=0;int accepted=0;
     uint64_t generation=0,serial=0;bool initialized=false,pending=false,failed=false,commit_started=false;
     int pending_t=0,head_rows=0,first_head_row=0;
+    int fault_rank=-1,fault_layer=-1;
     Frame* pending_frame=nullptr;
     std::atomic<bool> cancelled{false},flight{false};std::atomic<uint64_t> cancel_serial{0};std::mutex api,cancel_lock;Qwen4EP4Exchange* active=nullptr;
     void set_active(Qwen4EP4Exchange* e){std::lock_guard<std::mutex> lock(cancel_lock);active=e;}
@@ -278,6 +280,8 @@ struct Qwen4HeadEp4Runtime::Impl {
             if(exchange)need(exchange->record(r.dev,2*l+1,t,15,s.expert_partial,s.routed_sum,e),e);else ck(cudaMemcpyAsync(s.routed_sum,s.expert_partial,size_t(t)*N*4,cudaMemcpyDeviceToDevice,r.stream),"warm local expert consumer");
             need(K::qwen4_ep4_finish_body(s.body,s.routed_sum,s.R,t,r.stream,e),e);
             status_after_layer<<<1,256,0,r.stream>>>(s.R,size_t(t)*D,a.is_qsa?nullptr:a.gs.status,a.is_qsa?a.qsa_state.frontier:nullptr,a.is_qsa?a.qs.control:nullptr,a.ticket,s.expert.plan->counts+2,t,s.status+l);
+            if(!warming&&options.allow_diagnostic_verdict_fault&&r.dev==fault_rank&&l==fault_layer)
+                inject_retained_verdict<<<1,1,0,r.stream>>>(s.status+l);
             if(warming&&a.is_qsa&&L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,s.keep,rope,r.stream,e),e);
         }
         if(r.dev==3)head(r,t,mode);ck(cudaGetLastError(),"complete40 enqueue");
@@ -336,6 +340,11 @@ struct Qwen4HeadEp4Runtime::Impl {
         need(drain(),"accepted prefix common drain");
         check_commit_status();tokens.insert(tokens.end(),pending_tokens.begin(),pending_tokens.begin()+keep);pos+=keep;accepted=keep;pending_tokens.clear();pending=false;pending_t=0;pending_frame=nullptr;commit_started=false;
     }
+    void diagnostic_verdict_fault(int d,int l){
+        need(initialized&&options.allow_diagnostic_verdict_fault&&!failed&&!cancelled.load()&&!pending,"diagnostic fault requires explicit opt-in and healthy consumed transaction");
+        need((d==-1&&l==-1)||(d>=0&&d<4&&l>=0&&l<Layers),"diagnostic fault rank/layer bound");
+        need(drain(),"diagnostic fault common join failed");graphs_clear();fault_rank=d;fault_layer=l;
+    }
     void abort(){
         need(initialized&&!commit_started,"cannot abort a failed canonical commit or uninitialized runtime");const uint64_t cancellation=cancel_serial.load(std::memory_order_acquire);const bool discard=failed||cancelled.load();
         need(drain(),"abort common join failed");set_active(nullptr);flight=false;const int32_t zero=0,expected=int32_t(pos);
@@ -364,6 +373,7 @@ bool Qwen4HeadEp4Runtime::run(const std::vector<int32_t>& x,Qwen4HeadEp4Mode m,Q
 bool Qwen4HeadEp4Runtime::commit(int n,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->commit(n);e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();e=z.what();return false;}}
 void Qwen4HeadEp4Runtime::cancel(){p_->cancel();}
 bool Qwen4HeadEp4Runtime::abort(std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->abort();e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();e=z.what();return false;}}
+bool Qwen4HeadEp4Runtime::diagnostic_verdict_fault(int d,int l,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->diagnostic_verdict_fault(d,l);e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();e=z.what();return false;}}
 bool Qwen4HeadEp4Runtime::replay_in_flight()const{return p_->flight.load();}
 int64_t Qwen4HeadEp4Runtime::position()const{std::lock_guard<std::mutex> lock(p_->api);return p_->pos;}
 const Qwen4HeadEp4Memory& Qwen4HeadEp4Runtime::memory()const{return p_->census;}
