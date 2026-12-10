@@ -13,6 +13,7 @@ import re
 import struct
 import uuid
 import candidate_driver as c
+import full_gdn_state
 
 p, q, HERE = c.p, c.q, Path(__file__).resolve().parent
 policy = c.module('qualification_spec_policy', HERE.parent / 'qwen4_frontier' / 'agentops_spec_policy.py')
@@ -22,6 +23,21 @@ MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE', 'STRATA_QWEN4_MTP_PREFILL8',
            'STRATA_MTP_STAGE0', 'STRATA_QWEN4_MTP_HIDDEN_BATCH'}
 STATE_ENV = {k: v for k, v in q.STATE_ENV.items() if k != 'STRATA_SNAPSHOT_VERIFY'}
 BASE_CHECKPOINT = 1
+
+
+class FullGdnNative(q.Native):
+    """Explicit observer adapter; q.Native and q.receive remain unchanged."""
+    def request(self, ids, cap, ckpt, pipe, case, state_mode, timeout=240, stop=None):
+        q.need(state_mode, 'Full GDN observer requires state mode')
+        started = q.time.monotonic_ns()
+        self.send(q.native_request_line(ids, cap, ckpt, pipe))
+        until = q.time.monotonic() + timeout
+        observer = full_gdn_state.Observer()
+        def take():
+            item = self.take(until)
+            observer.feed(item[1])
+            return item
+        return observer.finish(q.receive(take, self.send, ids, cap, case, state_mode, stop, started))
 
 
 def remove_args(args, names):
@@ -55,15 +71,19 @@ def compare_target(a, b, cancelled=False):
         same_frontier = a['generated'] == b['generated'] and a['read_n'] == b['read_n']
         if same_frontier:
             q.need(q.committed(a) == q.committed(b), 'STOP target state differs at equal frontier')
+            full_gdn_state.compare(a, b)
         return {'common_tokens': count, 'equal_frontier': same_frontier,
-                'committed_state_equal': same_frontier and bool(a['states'])}
+                'committed_state_equal': same_frontier and bool(a['states']),
+                'full_gdn_state_equal': same_frontier and bool(a.get('full_gdn_state', {}).get('layers'))}
     for key in ('tokens', 'finish', 'prompt', 'reused', 'read_n'):
         q.need(a[key] == b[key], a['case'] + ': target/work mismatch in ' + key)
     if a['states'] and b['states']:
         q.need([int(x[0]) for x in a.get('progress', [])] == [int(x[0]) for x in b.get('progress', [])],
                a['case'] + ': prefill boundaries differ before state comparison')
     q.need(q.committed(a) == q.committed(b), a['case'] + ': committed target state differs')
+    full_equal = full_gdn_state.compare(a, b)
     return {'case': a['case'], 'output_ids_equal': True, 'committed_state_equal': bool(a['states']),
+            'full_gdn_state_equal': full_equal,
             'draft_counters_observed': {'reference': [a['accept'], a['offered']], 'candidate': [b['accept'], b['offered']]},
             'raw_drafter_and_spare_state_equality_claim': False}
 
@@ -115,6 +135,7 @@ def command(name, owner, image, binary, args, env, mounts, extra):
 
 def run(a):
     q.clean_environment(os.environ)
+    q.need(not a.gdn_full or a.mode == 'state', 'Full GDN observer is diagnostic state mode only')
     q.need('STRATA_SPEC_DEPTH' not in os.environ, 'Remove ambient depth observer')
     plan_path = p.pinned(a.plan, a.plan_sha256, 'Qualification plan')
     plan = json.loads(Path(plan_path).read_text())
@@ -165,6 +186,9 @@ def run(a):
                 'state_fields': q.COMMITTED, 'owner_fields': q.OWNER,
                 'http_replay': False, 'ttcr_measured': False, 'clean_performance_claim': a.mode != 'state',
                 'state_reference': {'verifier_capacity': 2, 'actual_window_width': 1, 'drafter': 'none'}}
+    identity['full_gdn_observer'] = ({'protocol': full_gdn_state.PROTOCOL,
+        'reader_sha256': q.sha(full_gdn_state.__file__), 'rows': 30, 'owners': 4,
+        'recurrent_and_conv_bytes': 65863680, 'same_frontier_only': True} if a.gdn_full else None)
     if mtp_weights:
         identity['mtp_weight_transition'] = {'kind': mtp_weight_policy.PROFILE, 'forced_reject_fixture': False}
     q.dump(out / 'identity.private.json', identity)
@@ -180,6 +204,8 @@ def run(a):
             if state:
                 args = state_args(args, arm)
                 env.update(STATE_ENV)
+                if a.gdn_full:
+                    env['STRATA_STATE_HASH_GDN_FULL'] = '1'
                 if arm == 'reference':
                     # Native --serve admits capacity >=2. Without either
                     # drafter the generator nevertheless executes actual T1.
@@ -205,7 +231,8 @@ def run(a):
                        profile['env'].get('STRATA_DFLASH2_COST_BY_WIDTH') == '1'})
             native, complete, rows, checks = None, False, {}, {}
             try:
-                native = q.Native(cmd, name, owner, armout / 'native.private.log', a.arm_timeout)
+                native_class = FullGdnNative if a.gdn_full else q.Native
+                native = native_class(cmd, name, owner, armout / 'native.private.log', a.arm_timeout)
                 native.ready(a.startup_timeout)
                 expected_spec = 2 if state and arm == 'reference' else profile['spec']
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
@@ -300,6 +327,7 @@ def main():
     parser.add_argument('--out', required=True)
     parser.add_argument('--mode', choices=('state', 'performance', 'capacity'), required=True)
     parser.add_argument('--check-only', action='store_true', help='Pin/validate inputs only; no Docker or GPU execution')
+    parser.add_argument('--gdn-full', action='store_true', help='Require all 30 full canonical recurrent/conv state witnesses; state mode only')
     parser.add_argument('--startup-timeout', type=float, default=300)
     parser.add_argument('--request-timeout', type=float, default=600)
     parser.add_argument('--arm-timeout', type=float, default=1800)
