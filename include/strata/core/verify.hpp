@@ -422,6 +422,7 @@ private:
     std::shared_ptr<Qwen4RankOwned> rank_owned_;
     std::atomic<Qwen4RankOwned*> rank_owned_cancel_{nullptr};
     bool rank_owned_active() const { return rank_owned_ && rank_owned_->active(); }
+    bool full_owned_active() const { return rank_owned_ && rank_owned_->full_active(); }
     bool rank_owned_eligible() const;
     bool rank_captured_[9]{};
     cudaGraphExec_t rank_commit_exec_ = nullptr;

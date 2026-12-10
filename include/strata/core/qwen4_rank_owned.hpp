@@ -10,6 +10,7 @@ namespace strata::core {
 class WeightTable;
 struct ModelGeometry;
 struct SessionState;
+struct VerifyHits;
 
 // First closed persistent-rank chain: all 30 GDN mixers, full native row dots,
 // per-rank recurrent/conv state and histories, whole-Q8-block producer/consumer.
@@ -25,20 +26,33 @@ public:
         SessionState* session = nullptr;
         void* stream = nullptr;
         bool eligible = false;
+        const VerifyHits* hits = nullptr;
     };
     Qwen4RankOwned();
     ~Qwen4RankOwned();
     Qwen4RankOwned(const Qwen4RankOwned&) = delete;
     Qwen4RankOwned& operator=(const Qwen4RankOwned&) = delete;
     static bool requested();
+    static bool full_requested();
     bool enabled() const;
     bool active() const;
+    bool full_active() const;
     bool setup(const std::array<Stage, 4>& stages, std::string& err);
     // Explicit generation transition, called only after canonical prefill.
     bool import_state(std::string& err);
     // Drain, materialize canonical state, invalidate the distributed generation.
     bool boundary(std::string& err);
     bool record(int layer, int T, const float* mixed, float* output, void* stream, std::string& err);
+    // Full40 ownership keeps cached residual/consumer values on every rank.
+    // Canonical residual boundaries are seed, layer1 PLE and final head only.
+    bool full_seed(int T, const float* residual, void* stream, std::string& err);
+    bool full_ple_input(int T, float* residual, float* output, float* inject, void* stream, std::string& err);
+    bool full_ple_output(int T, const float* residual, void* stream, std::string& err);
+    bool full_hc(int layer, int half, int T, bool apply, float* mixed, float* inject,
+                 void* stream, std::string& err);
+    bool full_qsa_output(int layer, int T, const float* output, void* stream, std::string& err);
+    bool full_moe(int layer, int T, void* stream, std::string& err);
+    bool full_final(int T, float* residual, float* output, float* inject, void* stream, std::string& err);
     bool bind_owner(int owner, int T, void* raw_graph, std::string& err);
     bool capture(int T, std::string& err);
     bool launch(int T, std::string& err);

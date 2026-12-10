@@ -1082,6 +1082,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const int G = (split_ && T >= 2 && !batch_rec_) ? 2 : 1;   // a batch window is one group
+    const bool full_owned = full_owned_active();
+    if (full_owned && (G != 1 || !rank_owned_eligible() || cvec().loaded())) {
+        err = "verify: full40 ownership requires one ordinary resident window without control vectors";
+        return false;
+    }
     const bool tree_mode = tree_ && T>1;
     if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
     const bool ep4 = ep_window_ && ep_window_->active(T);
@@ -1175,7 +1180,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // ---- the embeddings, broadcast to the hc streams - or, in a later stage of a layer split, the previous stage's
     // residual, pending write and inject (see set_stage)
     const int64_t HB = Verifier::handoff_floats(g);
-    if (lb_ > 0) {
+    if (lb_ > 0 && full_owned) {
+        // Full residual is already cached on every rank; no PP payload is read.
+    } else if (lb_ > 0) {
         const float* hin = hand_in_ + (size_t) hrow0 * HB;   // the group's rows: [R][bo][inj] contiguous
         // the overlapped split: this graph was launched before the previous stage finished - wait for its hand-off
         if (hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
@@ -1202,6 +1209,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              row_codes, row_groups, emb_, cs);
         broadcast_streams(emb_, R_, N, (int) HC, T, cs);
     }
+    if (full_owned && lb_ == 0 && !rank_owned_->full_seed(T, R_, cs, err)) return false;
     auto loop_ok = [&](hipError_t rc, const char* phase) {
         if (rc == hipSuccess) return true;
         err=std::string("verify Loop ")+phase+": "+hipGetErrorString(rc);
@@ -1253,6 +1261,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return !loop || !loop->lora || loop_ok(loop_rows_->add(*loop,target,x,x_stride,y,y_stride,n),"LoRA");
         };
         if (l == 1 && ple_on) {
+            if (full_owned && !rank_owned_->full_ple_input(T, R_, bo_, inj2_, cs, err)) return false;
             if (grp == 0) {
                 if (ar_on()) wait_flag_ge(m_flag_, 1, cs);
                 copy_from_mapped(ple_, m_ple_, (int64_t) T * N, cs);
@@ -1351,9 +1360,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             if(tree_mode)copy_from_mapped(ss.ple.hist,tree_->ple_prefix(),HS,cs);
             pending = false;
+            if (full_owned && !rank_owned_->full_ple_output(T, R_, cs, err)) return false;
         }
         bool hc_capture_ok = true;
         auto gr_read_group = [&](int half, bool apply, float* inj_prev, float* inj_out) {
+            if (full_owned) {
+                hc_capture_ok = rank_owned_->full_hc((int)l, half, T, apply, mixed_, inj_out, cs, err);
+                return false; // The selected original quantizer consumes the gathered mixed vector.
+            }
             FusedGrArgs fa[kFusedGrMaxT];
             for (int t = tb; t < te; ++t) {
                 FusedGrArgs& a = fa[t - tb];
@@ -2027,8 +2041,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return false;
         }
         stamp(l, 16, grp);
+        if (full_owned && is_qsa_layer(g, l) && !rank_owned_->full_qsa_output((int)l, T, bo_, cs, err)) return false;
         const bool q8_ffn = gr_read_group(1, true, inj_, inj2_);   // true: nat_xq_ holds the MoE input's q8_1 (STRATA_QFUSE)
         if (!hc_capture_ok) return false;
+        if (full_owned) return rank_owned_->full_moe((int)l, T, cs, err);
         stamp(l, 32, grp);   // the profile only: the FFN-side read ends here, the router starts
         // with CPU experts in the window the shared expert forks off once the doorbell is published (it no longer
         // competes with it for the GPU's first microseconds); STRATA_SH_FORK_LATE=0 forks at the top as before
@@ -2234,6 +2250,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                               !cvec().covers(g.n_layers - 1);
     auto post = [&](int64_t l, int grp) -> bool {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
+        if (full_owned) {
+            if (l == g.n_layers - 1) {
+                if (!rank_owned_->full_final(T, R_, bo_, inj2_, cs, err)) return false;
+                if (!fuse_head_gr) {
+                    if (dec_batch && !g_no_multi_gr) gr_write_multi(Rt(tb), bo_ + tb * N, inj2_ + tb * HC, gs, Rt(tb), n, cs);
+                    else for (int t = tb; t < te; ++t) gr_write(Rt(t), bo_ + t * N, inj2_ + t * HC, gs, Rt(t), cs);
+                }
+            }
+            return true;
+        }
         const uint32_t ring = (uint32_t) ((l - lb_) * G + grp + 1);
         const int64_t cap = (int64_t) n * K, capx = (int64_t) max_t_ * K;
         int32_t* pl = plan_ + (size_t) grp * (size_t) (plan_i32_ + 16);
@@ -2412,6 +2438,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (l + 1 < le_ && !pre(l + 1, grp)) return false;
         }
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
+        if (full_owned) return true;
         float* hout = hand_out_ + (size_t) hrow0 * HB;
         if (loop_steps_) {
             copy_from_mapped(hout,R_,(int64_t)T*HC*N,cs);
@@ -2782,7 +2809,8 @@ bool Verifier::ep_window_eligible() const {
 
 bool Verifier::rank_owned_eligible() const {
     return ep_window_eligible() && !Qwen4EpWindow::requested() && !tree_ && !prof_on_ &&
-           !hs_n_ && !copy_used_ && !last_batch_ && !primary_commit_live_;
+           !hs_n_ && !copy_used_ && !last_batch_ && !primary_commit_live_ &&
+           (!Qwen4RankOwned::full_requested() || !strata::kernels::cvec().loaded());
 }
 
 bool Verifier::prepare_qwen4_rank_owned(std::string& err) {
@@ -2796,7 +2824,7 @@ bool Verifier::prepare_qwen4_rank_owned(std::string& err) {
         if (!stage) { err = "verify: rank ownership requires four linked owners"; return false; }
         const OnDevice on(stage->device_); stage->refresh_ar(); owners[d] = stage;
         info[d] = {stage->device_, (int)stage->lb_, (int)stage->le_, stage->max_t_,
-                   stage->wt_, stage->g_, stage->ss_, stage->cs_, stage->rank_owned_eligible()};
+                   stage->wt_, stage->g_, stage->ss_, stage->cs_, stage->rank_owned_eligible(), &stage->hits_};
         stage = stage->next_;
     }
     if (stage) { err = "verify: rank ownership has more than four stages"; return false; }

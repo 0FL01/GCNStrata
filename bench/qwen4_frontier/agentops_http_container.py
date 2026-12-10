@@ -40,6 +40,7 @@ KERNEL_DELTAS = {
     'qwen4-dflash2-selective-tp-kernel-v1': {'STRATA_Q4_TP_SELECTIVE':'1'},
     'qwen4-dflash2-selective-tp-cached-kernel-v1': {'STRATA_Q4_TP_SELECTIVE':'1','STRATA_Q4_TP_LOCAL_CACHE':'1'},
     'qwen4-dflash2-rank-owned-kernel-v1': {'STRATA_Q4_RANK_OWNED':'1'},
+    'qwen4-dflash2-full-owned-kernel-v1': {'STRATA_Q4_RANK_OWNED':'1','STRATA_Q4_FULL_OWNED':'1'},
 }
 HEAD_PROFILE='qwen4-dflash2-multilingual-head-v1'
 HEAD_T1_PROFILE='qwen4-multilingual-head-t1-reference-v1'

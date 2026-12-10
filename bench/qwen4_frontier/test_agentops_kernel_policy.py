@@ -167,6 +167,22 @@ class KernelPolicyTest(unittest.TestCase):
             after = copy.deepcopy(candidate); after['env']['STRATA_Q4_RANK_OWNED'] = value
             with self.assertRaises(RuntimeError): k.config_transition(base,after,policy,declared)
 
+    def test_full_ownership_preserves_selected_arithmetic_and_two_control_binding(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
+        delta = k.TRANSITIONS[k.FULL_OWNED_PROFILE]
+        declared = {'kind':k.FULL_OWNED_PROFILE, 'environment_delta':dict(delta)}
+        candidate = copy.deepcopy(base); candidate['env'].update(delta)
+        self.assertEqual(k.config_transition(base,candidate,policy,declared),delta)
+        for key,value in (('STRATA_QFUSE','1'),('STRATA_HC_Q8','1'),('STRATA_ROUTE_PER_TOKEN','0'),
+                          ('STRATA_ROUTE_PROJ_PER_TOKEN','0'),('STRATA_Q4_MICROPIPE','2'),
+                          ('STRATA_Q4_KQUANT_REUSE','1'),('STRATA_Q4_FULL_OWNED','1')):
+            before = copy.deepcopy(base); before['env'][key] = value
+            after = copy.deepcopy(before); after['env'].update(delta)
+            with self.assertRaises(RuntimeError): k.config_transition(before,after,policy,declared)
+        for key in delta:
+            after = copy.deepcopy(candidate); del after['env'][key]
+            with self.assertRaises(RuntimeError): k.config_transition(base,after,policy,declared)
+
     def test_sequential_ep_after_hc_retains_prior_hc(self):
         base,_,policy,_=self.configs();base['env'].update(k.DELTA,STRATA_Q4_HC_DIRECT='1')
         declared={'kind':k.EP_PROFILE,'environment_delta':dict(k.TRANSITIONS[k.EP_PROFILE])}
