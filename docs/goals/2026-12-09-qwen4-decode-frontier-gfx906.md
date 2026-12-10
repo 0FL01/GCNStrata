@@ -3451,3 +3451,41 @@ See [the GDN scope and measurement](../QWEN4_HEAD_EP4_GDN_NARROW.md) and
 The next distinct numerical profile must establish clean complete-layer and
 full40 gains, then task/state/capacity qualification. Existing bulk dispatch
 and the selected e12 production profile are unchanged;200t/s remains open.
+
+
+## R14 closure and original-dense native qualification
+
+R14 closed normally with all 12 jobs resolved: nine zero exits and three
+retained nonzero exits, no timeout or unresolved job. The guard exited zero;
+the exact selected e12 production release, configuration and all 17 selection
+pins were restored. Health, loaded/idle state, authenticated smoke and
+unauthenticated rejection, and the independent installed process/renderer
+probe passed. Closure SHA256:
+`9a38cc1ebec870c32f72a9dcf81f3c8c5d957aad380791d243f774513a9fe949`.
+The 061 diagnostic capture failure and 071/072 post-execution median-reader
+failures remain unchanged; the latter raw hardware results were independently
+recomputed without rerunning the GPU measurements.
+
+The default-off original-dense Q8 ablation (`42db832887df2c319b1251da96d419ded4d5f582`,
+`qwen4-native-body-original-dense-v1`) passed R14/030–033 against the actual
+e12 baseline. Its joint full readback covers 25,679,888,384 bytes, including
+130 original Q8 dense matrices, all 10,240 resident experts and both HC
+primary/sidecar payloads. Complete own-target state and rollback cover 21
+requests and 570 GDN layer witnesses; STOP compares the common generated
+frontier and exact subsequent reset state. Both capacity arms actually
+prefilled 349,000 fresh tokens and generated 16 with no expert streaming.
+
+Two cold64K rows per arm total 44,593.8 ms candidate versus 43,250.4 ms e12
+(ratio 1.0310609844, below the prospective 1.05 limit). This is an early
+prefill gate, with no real-task or production qualification claim. All 235
+raw files were rehashed and an independent reader execution reproduced the
+closure byte for byte. Public receipt:
+`bench/qwen4_decode/receipts/20261210-r14-original-dense-native.json`.
+
+The original-dense source and explicit restored-e12 comparison declaration
+are now integrated without changing production defaults. R15 executes the
+unchanged eight-task AgentOps workload plus the candidate's own committed
+replay under fresh ownership. R15 also admits complete-layer/full40 GDN
+measurements and GPU count-bucket expert work separately. Neither an
+isolated kernel gain nor a failed task's token rate satisfies the open
+200 native generated t/s objective.

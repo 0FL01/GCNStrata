@@ -3411,9 +3411,10 @@ int main(int argc, char** argv) {
 
     std::string err;
     if (composition_on) {
-        std::fprintf(stderr, "NATIVE_COMPOSITION_PROFILE math=%s layout=%s experts=phase-g16-g32 hc=bf16-dot2 dense=w4a8-w4f16 router=fp32 extra_bytes=%llu original_head=1\n",
-            native_body::kMathIdentity, native_body::kLayoutIdentity,
-            (unsigned long long)native_body::kExtraBytes);
+        std::fprintf(stderr, "NATIVE_COMPOSITION_PROFILE math=%s layout=%s experts=phase-g16-g32 hc=bf16-dot2 dense=%s router=fp32 extra_bytes=%llu original_head=1\n",
+            native_body::math_identity(composition_config), native_body::layout_identity(composition_config),
+            composition_config.original_dense ? "original-q8" : "w4a8-w4f16",
+            (unsigned long long)native_body::extra_bytes(composition_config));
     }
     if (router_f32_on) {
         const char* why = !strata::core::kQ4Lite ? "requires Qwen4 N2048/FF512 geometry"
@@ -10740,8 +10741,8 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
                 }
                 if(composition_on){
-                    c.switches.emplace_back(native_body::kMathIdentity,1);
-                    c.switches.emplace_back(native_body::kLayoutIdentity,1);
+                    c.switches.emplace_back(native_body::math_identity(composition_config),1);
+                    c.switches.emplace_back(native_body::layout_identity(composition_config),1);
                 }
                 config_fp = strata::core::session_config_fingerprint(c);
             }

@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include "strata/core/weights.hpp"
 #include "strata/core/qwen4_dense_w4_profile.hpp"
+#include "strata/core/qwen4_native_composition.hpp"
 #include "strata/artifact/gguf_reader.hpp"
 #include "strata/kernels/fused_gr.hpp"
 #include "strata/kernels/gfx_arch.hpp"
@@ -210,9 +211,9 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                 }
                 const auto& ref = found->second;
                 const auto dense_shape=qwen4_dense_w4::shape(tensor.name);
-                if(qwen4_dense_w4::requested() && dense_shape.selected &&
+                if((qwen4_dense_w4::requested() || qwen4_native_composition::original_dense_requested()) && dense_shape.selected &&
                    (tensor.type!=8 || !dense_shape.k || ref.ne0!=dense_shape.k || ref.ne1!=dense_shape.m)){
-                    err="dense W4 planner requires the declared original Q8_0 geometry: "+tensor.name;return false;
+                    err="declared dense profile planner requires original Q8_0 geometry: "+tensor.name;return false;
                 }
                 if (!strata::kernels::native_mmvq_supported(tensor.type)) continue;
                 if (tensor.name == "blk.1.ple_key.weight" && !ref.quantized()) continue;
@@ -268,9 +269,11 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         return l < layer_lo || l >= layer_hi;
     };
     if(qwen4_dense_w4::config().error){err=qwen4_dense_w4::config().error;return false;}
-    const bool dense_requested=qwen4_dense_w4::requested();int dense_owner=-1;
-    if(dense_requested && (cudaGetDevice(&dense_owner)!=cudaSuccess || dense_owner<0 || dense_owner>3)){
-        err="dense W4 requires a canonical PP4 owner";return false;
+    const bool dense_requested=qwen4_dense_w4::requested();
+    const bool original_dense_requested=qwen4_native_composition::original_dense_requested();
+    const bool selected_dense=dense_requested || original_dense_requested;int dense_owner=-1;
+    if(selected_dense && (cudaGetDevice(&dense_owner)!=cudaSuccess || dense_owner<0 || dense_owner>3)){
+        err="declared dense profile requires a canonical PP4 owner";return false;
     }
     if (scratch_ || !weights_.empty()) { err = "native dense: already loaded"; return false; }
     if (shards.empty()) { err = "native dense: at least one GGUF shard is required"; return false; }
@@ -278,7 +281,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         std::vector<Pending> pending;
         std::set<std::string> seen;
         int max_in = 0;
-        uint64_t total = 0, hc_q8_bytes = 0, allocated = 0, dense_payload = 0;
+        uint64_t total = 0, hc_q8_bytes = 0, allocated = 0, dense_payload = 0, original_dense_payload = 0;
         std::set<std::string> dense_names;
         uint64_t split_count = 0, split_tensors = 0;
         std::set<uint64_t> split_numbers;
@@ -357,10 +360,10 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 }
                 auto& ref = found->second;
                 const auto dense_shape=qwen4_dense_w4::shape(tensor.name);
-                if(dense_requested && dense_shape.selected &&
+                if(selected_dense && dense_shape.selected &&
                    (tensor.type!=8 || !dense_shape.k || ref.ne0!=dense_shape.k || ref.ne1!=dense_shape.m ||
                     dense_shape.layer/10!=dense_owner)){
-                    err="dense W4 requires the declared original Q8_0 shape and PP owner: "+tensor.name;return false;
+                    err="declared dense profile requires original Q8_0 shape and PP owner: "+tensor.name;return false;
                 }
                 if (ref.native_data || ref.dense_w4) { err = "native dense: override already attached"; return false; }
                 if (!strata::kernels::native_mmvq_supported(tensor.type)) continue;
@@ -402,6 +405,22 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                         err = "native dense packed upload " + tensor.name + ": " + cudaGetErrorString(packed_status);
                         return false;
                     }
+                }
+                if(original_dense_requested && dense_shape.selected){
+                    // Observe the actual original Q8 allocation before publishing
+                    // WeightRef. This adds no device payload or compute dispatch.
+                    std::vector<uint8_t> readback(bytes);
+                    const auto read_status=cudaMemcpy(readback.data(),data.get(),bytes,cudaMemcpyDeviceToHost);
+                    if(read_status!=cudaSuccess || std::memcmp(readback.data(),gguf.tensor_data(tensor),bytes)){
+                        err="original dense Q8 full source-equal readback failed: "+tensor.name;return false;
+                    }
+                    uint64_t hash=1469598103934665603ull;
+                    for(uint8_t byte:readback){hash^=byte;hash*=1099511628211ull;}
+                    if(!dense_names.insert(tensor.name).second){err="duplicate original dense Q8 bank: "+tensor.name;return false;}
+                    original_dense_payload+=bytes;
+                    std::fprintf(stderr,"DENSE_Q8_ORIGINAL_BANK dev=%d layer=%d name=%s K=%d M=%d type=8 source_bytes=%llu verified_bytes=%llu full_payload_fnv=%016llx\n",
+                        dense_owner,dense_shape.layer,tensor.name.c_str(),dense_shape.k,dense_shape.m,
+                        (unsigned long long)bytes,(unsigned long long)readback.size(),(unsigned long long)hash);
                 }
                 DevicePtr dense_bank;uint64_t dense_bytes=0;
                 if(dense_requested && dense_shape.selected){
@@ -515,14 +534,14 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     }
             }
         }
-        if(dense_requested){
+        if(selected_dense){
             std::set<std::string> expected;
             for(int layer=dense_owner*10;layer<dense_owner*10+10;++layer)for(const char* suffix:qwen4_dense_w4::kSuffixes){
                 const auto name="blk."+std::to_string(layer)+"."+suffix;const auto shape=qwen4_dense_w4::shape(name);
                 if(shape.k)expected.insert(name);
             }
-            if(dense_names!=expected){err="dense W4 owner is missing a required projection bank";return false;}
-            if(strata::kernels::native_q8_1_bytes(max_in)<strata::kernels::qwen4_dense_activation_bytes(4096,1,8)){
+            if(dense_names!=expected){err="declared dense owner is missing a required projection bank";return false;}
+            if(dense_requested && strata::kernels::native_q8_1_bytes(max_in)<strata::kernels::qwen4_dense_activation_bytes(4096,1,8)){
                 err="dense W4 scalar scratch is smaller than its direct A8 image";return false;
             }
         }
@@ -563,6 +582,10 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
             "DENSE_W4_OWNER_COMPLETE math=%s layout=%s dev=%d first=%d last=%d banks=%zu payload_bytes=%llu verified_bytes=%llu full_byte_readback=1 fp16_finite=1 originals_retained=1\n",
             qwen4_dense_w4::kMathIdentity,qwen4_dense_w4::kLayoutIdentity,dense_owner,dense_owner*10,dense_owner*10+10,
             dense_w4_count_,(unsigned long long)dense_payload,(unsigned long long)dense_payload);
+        if(original_dense_requested)std::fprintf(stderr,
+            "DENSE_Q8_ORIGINAL_OWNER_COMPLETE math=%s dev=%d first=%d last=%d banks=%zu source_bytes=%llu verified_bytes=%llu full_byte_readback=1 source_equal=1 extra_bytes=0\n",
+            qwen4_native_composition::kOriginalDenseMathIdentity,dense_owner,dense_owner*10,dense_owner*10+10,
+            dense_names.size(),(unsigned long long)original_dense_payload,(unsigned long long)original_dense_payload);
         if (hc_q8_env())
             std::fprintf(stderr, "strata: STRATA_HC_Q8=1: %.2f GiB of Q8_0 hyper-connection projections for the verify read\n",
                          (double) hc_q8_bytes / 1073741824.0);

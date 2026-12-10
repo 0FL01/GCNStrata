@@ -538,7 +538,8 @@ def window(plan_path,out):
                 receipt['comparison_scope']='same-head-T1-canonical-reference' if t1 else 'head-only-model-revision'
                 receipt['speculative_policy']=c['speculative_policy']
             elif numerical:
-                numerical_policy.http_runtime_transition(before['binding'],ready['binding'],numerical['kind'])
+                numerical_policy.http_runtime_transition(before['binding'],ready['binding'],numerical['kind'],
+                                                         numerical_policy.reference_context(numerical))
                 numerical_policy.require_bank_summary(ready['numerical_resident_banks'],numerical['kind'])
                 need(re.fullmatch('[0-9a-f]{64}',ready['numerical_bank_log_sha256']),
                      'Actual numerical HTTP bank witness incomplete')

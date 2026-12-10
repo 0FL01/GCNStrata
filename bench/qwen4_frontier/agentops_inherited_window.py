@@ -155,7 +155,8 @@ def window(a):
                observed['binding']['config_sha256'] == identity['config_sha256'] and
                ready['owner']['binding_sha256'] == worker['campaign']['binding_sha256'] and
                ready['owner']['lease_plan_sha256'] == worker['campaign']['plan']['sha256'], 'Inherited actual READY identity differs')
-        N.http_runtime_transition(baseline['receipt']['candidate_before']['binding'], observed['binding'], candidate['numerical_transition']['kind'])
+        N.http_runtime_transition(baseline['receipt']['candidate_before']['binding'], observed['binding'],
+                                 candidate['numerical_transition']['kind'], N.reference_context(candidate['numerical_transition']))
         banks = observed['numerical_resident_banks']
         N.require_bank_summary(banks, candidate['numerical_transition']['kind'])
         receipt['candidate_before'] = observed; receipt['campaign_owner'] = ready['owner']
