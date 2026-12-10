@@ -102,6 +102,19 @@ bool qwen4_affine_gu_grouped(const unsigned long long* packed_group_ptr,
                             Qwen4AffineGuOutput output, Qwen4AffineDot dot,
                             void* stream);
 
+// Component-only alternative: stage four grouped activation rows in 10 KiB
+// of transposed LDS and share each row among eight output-row logical warps.
+// Weights remain in registers across the complete group, as in the retained
+// entry above. Arithmetic/order, plan/output layout and lifetime are unchanged.
+// prepared must be 16-byte aligned; the host entry rejects other pointers.
+// No engine dispatch selects this function until a separate full-model gate.
+bool qwen4_affine_gu_grouped_tile4(const unsigned long long* packed_group_ptr,
+                                  const int32_t* group_start, const int32_t* n_groups,
+                                  const int32_t* ent_tok, int cap_groups, int cap_entries,
+                                  const void* prepared, int activation_capacity,
+                                  Qwen4AffineGuOutput output, Qwen4AffineDot dot,
+                                  void* stream);
+
 // Explicit phase APIs, no mutable global bench phase. SwiGLU reads the same
 // strided GU output, visits only active contiguous grouped entries and writes
 // native Q8_1 [cap_entries,512/32]. The native expression/finite quantizer are

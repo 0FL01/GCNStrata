@@ -125,6 +125,28 @@ template<bool Dot8>struct WeightGroup {
         const float affine=__fmaf_rn(a,float(dot),correction);
         return __fmul_rn(x.scale[group],affine);
     }
+    __device__ __forceinline__ float apply_shared(const uint32_t* code,
+                                                 float dx,int sx) const {
+#pragma clang fp contract(off)
+        int dot;
+        if constexpr(Dot8){
+            int high=0,low=0;
+#pragma unroll
+            for(int j=0;j<4;++j){
+                high=dot8(words[j],code[j*64],high);
+                low=dot8(words[j],code[(4+j)*64],low);
+            }
+            dot=16*high+low+8*sum;
+        }else{
+            int total=0;
+#pragma unroll
+            for(int j=0;j<8;++j)total=STRATA_DP4A(int(words[j]),int(code[j*64]),total);
+            dot=total-8*sx;
+        }
+        const float correction=__fmul_rn(b,float(sx));
+        const float affine=__fmaf_rn(a,float(dot),correction);
+        return __fmul_rn(dx,affine);
+    }
 };
 
 // One logical32-lane warp owns one complete output row. Both group halves
@@ -155,6 +177,75 @@ __global__ void __launch_bounds__(Threads) gu_kernel(
             float* dst=row<512?out.gate:out.up;
             dst[int64_t(e)*out.row_stride+int64_t(row&511)*out.column_stride]=v;
         }
+    }
+}
+
+// The retained GU holds weights across the expert's entries but reloads each
+// activation independently in every output-row warp. This discriminator keeps
+// those weights and arithmetic, and cooperatively shares four original entry
+// rows among all eight output-row warps. Word-major LDS avoids the stride-eight
+// read bank conflicts that a direct copy of the group-major layout would cause.
+template<bool Dot8>
+__global__ void __launch_bounds__(Threads) gu_tile4_kernel(
+        const unsigned long long* group_ptr,const int32_t* starts,const int32_t* ng,
+        const int32_t* tok,int cap_groups,int cap_entries,
+        Qwen4AffineActivationView x,Qwen4AffineGuOutput out) {
+#pragma clang fp contract(off)
+    constexpr int Tile=4;
+    __shared__ uint32_t codes[Tile][8][64];
+    __shared__ float scales[Tile][64];
+    __shared__ int sums[Tile][64];
+    const int g=blockIdx.y,count=*ng;
+    if(count<0 || count>cap_groups || g>=count)return;
+    const int lo=starts[g],hi=starts[g+1];
+    if(lo<0 || hi<lo || hi>cap_entries)return;
+    const auto* bank=reinterpret_cast<const uint8_t*>(group_ptr[g]);
+    if(!bank)return;
+    const int tid=threadIdx.x,lane=tid&31;
+    const int row=int(blockIdx.x)*RowsPerBlock+(tid>>5);
+    WeightGroup<Dot8> first,second;
+    first.load(bank,size_t(row)*64+lane);
+    second.load(bank,size_t(row)*64+lane+32);
+    for(int base=lo;base<hi;base+=Tile){
+        const int rows=min(Tile,hi-base);
+        // Adjacent threads read the two contiguous uint4 halves of one group.
+        // Each stored LDS word has one producer; subsequent row warps share it.
+        for(int j=tid;j<rows*128;j+=Threads){
+            const int e=j/128,group=(j%128)/2,half=j&1;
+            const int t=tok?tok[base+e]:base+e;
+            if(t>=0 && t<x.capacity){
+                const auto* src=x.codes+size_t(t)*512+group*8+half*4;
+                const uint4 v=*reinterpret_cast<const uint4*>(src);
+                codes[e][half*4][group]=v.x;
+                codes[e][half*4+1][group]=v.y;
+                codes[e][half*4+2][group]=v.z;
+                codes[e][half*4+3][group]=v.w;
+            }
+        }
+        for(int j=tid;j<rows*64;j+=Threads){
+            const int e=j/64,group=j%64,t=tok?tok[base+e]:base+e;
+            if(t>=0 && t<x.capacity){
+                scales[e][group]=x.scale[size_t(t)*64+group];
+                sums[e][group]=x.sum[size_t(t)*64+group];
+            }
+        }
+        __syncthreads();
+#pragma unroll
+        for(int e=0;e<Tile;++e)if(e<rows){
+            const int t=tok?tok[base+e]:base+e;
+            if(t>=0 && t<x.capacity){
+                float v=__fadd_rn(first.apply_shared(&codes[e][0][lane],scales[e][lane],sums[e][lane]),
+                                 second.apply_shared(&codes[e][0][lane+32],scales[e][lane+32],sums[e][lane+32]));
+#pragma unroll
+                for(int o=16;o;o>>=1)v=__fadd_rn(v,__shfl_xor_sync(0xffffffffu,v,o,32));
+                if(!lane){
+                    float* dst=row<512?out.gate:out.up;
+                    dst[int64_t(base+e)*out.row_stride+int64_t(row&511)*out.column_stride]=v;
+                }
+            }
+        }
+        // No producer may overwrite this tile until every row warp is done.
+        __syncthreads();
     }
 }
 
@@ -216,12 +307,25 @@ bool qwen4_affine_swiglu_q81_grouped(Qwen4AffineGuOutput gu,const int32_t* start
     swiglu_kernel<<<blocks,Threads,0,static_cast<cudaStream_t>(stream)>>>(gu,starts,ng,cap_entries,static_cast<Q81*>(hq));
     return cudaGetLastError()==cudaSuccess;
 }
+bool qwen4_affine_gu_grouped_tile4(const unsigned long long* gp,const int32_t* starts,const int32_t* ng,
+        const int32_t* tok,int cap_groups,int cap_entries,const void* prepared,int capacity,
+        Qwen4AffineGuOutput output,Qwen4AffineDot dot,void* stream){
+    if(!gp || !starts || !ng || !prepared || (reinterpret_cast<uintptr_t>(prepared)&15u) ||
+       cap_groups<1 || cap_groups>256 || cap_entries<1 || cap_entries>65535 ||
+       !qwen4_affine_activation_bytes(capacity) || !valid_dot(dot) || !valid_output(output,cap_entries))return false;
+    const auto view=qwen4_affine_activation_view(const_cast<void*>(prepared),capacity);
+    const dim3 grid(1024/RowsPerBlock,cap_groups);
+    if(dot==Qwen4AffineDot::Dot8)gu_tile4_kernel<true><<<grid,Threads,0,static_cast<cudaStream_t>(stream)>>>(gp,starts,ng,tok,cap_groups,cap_entries,view,output);
+    else gu_tile4_kernel<false><<<grid,Threads,0,static_cast<cudaStream_t>(stream)>>>(gp,starts,ng,tok,cap_groups,cap_entries,view,output);
+    return cudaGetLastError()==cudaSuccess;
+}
 } // namespace strata::kernels
 #else
 namespace strata::kernels {
 bool qwen4_affine_prepare_f32(const float*,int,void*,int,Qwen4AffineDot,void*){return false;}
 bool qwen4_affine_prepare_q81(const void*,int,void*,int,Qwen4AffineDot,void*){return false;}
 bool qwen4_affine_gu_grouped(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,Qwen4AffineDot,void*){return false;}
+bool qwen4_affine_gu_grouped_tile4(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,Qwen4AffineDot,void*){return false;}
 bool qwen4_affine_swiglu_q81_grouped(Qwen4AffineGuOutput,const int32_t*,const int32_t*,int,void*,void*){return false;}
 } // namespace strata::kernels
 #endif
