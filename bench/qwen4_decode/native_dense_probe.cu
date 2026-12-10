@@ -159,7 +159,7 @@ int main(int argc,char** argv){
                     ck(cudaStreamSynchronize(nullptr),"prepared allocation default-stream handoff");
                     const auto prepare=[&]{if(bulk){need(K::qwen4_dense_prepare_f16(xf16.as<uint16_t>(),2048,T,bits,af.data,s.s),"front f16 prepare");need(K::qwen4_dense_prepare_f16(xo16.as<uint16_t>(),4096,T,bits,ao.data,s.s),"out f16 prepare");}
                         else {need(K::qwen4_dense_prepare_f32(xf.as<float>(),2048,T,bits,af.data,s.s),"front f32 prepare");need(K::qwen4_dense_prepare_f32(xo.as<float>(),4096,T,bits,ao.data,s.s),"out f32 prepare");}};
-                    const auto candidate=[&]{prepare();for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];need(K::qwen4_dense_w4_mm(w.w4.data,w.k==2048?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,bulk?16:4,s.s),"dense launch");}};
+                    const auto candidate=[&]{prepare();for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];need(K::qwen4_dense_w4_mm(w.w4.data,w.k==2048?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,bulk?16:5,s.s),"dense launch");}};
                     for(auto& y:output)ck(cudaMemsetAsync(y->data,0xff,y->bytes,s.s),"poison");candidate();s.sync();
                     const auto pa=af.read(),pb=ao.read();check_prepare(ff,pa,2048,T,bits);check_prepare(fo,pb,4096,T,bits);
                     std::vector<std::vector<uint8_t>> expected;
@@ -171,7 +171,7 @@ int main(int argc,char** argv){
                             need(K::qwen4_dense_pack_w4(w.raw.data(),size_t(partial)*(w.k/32)*34,w.k,partial,host.data(),host.size(),error),"partial matrix pack");
                             Buffer weight(host.size()),y(size_t(T+2)*(partial+5)*4);weight.put(host.data());
                             ck(cudaStreamSynchronize(nullptr),"partial allocation default-stream handoff");
-                            for(int tile:{0,4,16}){
+                            for(int tile:{0,4,5,16}){
                                 ck(cudaMemsetAsync(y.data,0xff,y.bytes,s.s),"partial poison");
                                 need(K::qwen4_dense_w4_mm(weight.data,af.data,y.as<float>(),w.k,partial,T,partial+5,bits,tile,s.s),"partial matrix launch");s.sync();const auto got=y.read();
                                 for(int t=0;t<T+2;++t)for(int row=0;row<partial+5;++row){const auto value=get<uint32_t>(got.data()+(size_t(t)*(partial+5)+row)*4);
@@ -190,7 +190,10 @@ int main(int argc,char** argv){
                     if(!bulk){
                         for(auto& y:output)ck(cudaMemsetAsync(y->data,0xff,y->bytes,s.s),"original narrow equivalence poison");
                         for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];need(K::qwen4_dense_w4_mm(w.w4.data,w.k==2048?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,0,s.s),"original narrow equivalence");}
-                        s.sync();for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"shared/original narrow own arithmetic differs");
+                        s.sync();for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"floor/original narrow own arithmetic differs");
+                        for(auto& y:output)ck(cudaMemsetAsync(y->data,0xff,y->bytes,s.s),"shared narrow equivalence poison");
+                        for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];need(K::qwen4_dense_w4_mm(w.w4.data,w.k==2048?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,4,s.s),"shared narrow equivalence");}
+                        s.sync();for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"floor/shared narrow own arithmetic differs");
                         for(auto& y:output)ck(cudaMemsetAsync(y->data,0xff,y->bytes,s.s),"bulk equivalence poison");
                         for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];need(K::qwen4_dense_w4_mm(w.w4.data,w.k==2048?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,16,s.s),"narrow-to-bulk equivalence");}
                         s.sync();for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"bulk/narrow own arithmetic differs");
@@ -225,7 +228,16 @@ int main(int argc,char** argv){
                             for(int repeat=0;repeat<2;++repeat){ot.push_back(old.time(s));nt.push_back(c.time(s));nt.push_back(c.time(s));ot.push_back(old.time(s));}
                             own_previous_us=median(ot);
                             s.sync();for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"old/new timing own output differs");
-                            std::printf("{\"kind\":\"narrow_dataflow_timing\",\"layer\":%d,\"T\":%d,\"activation_bits\":%d,\"previous_us\":%.6f,\"shared_us\":%.6f,\"shared_over_previous\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":%d}\n",layer,T,bits,own_previous_us,median(nt),median(nt)/own_previous_us,nodes);
+                            std::printf("{\"kind\":\"narrow_dataflow_timing\",\"layer\":%d,\"T\":%d,\"activation_bits\":%d,\"previous_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_previous\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":%d}\n",layer,T,bits,own_previous_us,median(nt),median(nt)/own_previous_us,nodes);
+                        }
+                        if(!bulk)for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];
+                            const auto projection=[&](int tile){const bool front=w.k==2048;
+                                need(K::qwen4_dense_prepare_f32(front?xf.as<float>():xo.as<float>(),w.k,T,bits,front?af.data:ao.data,s.s),"individual projection prepare");
+                                need(K::qwen4_dense_w4_mm(w.w4.data,front?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,tile,s.s),"individual projection launch");};
+                            Graph po(s.s,nodes,[&]{projection(0);}),pn(s.s,nodes,[&]{projection(5);});po.run();pn.run();s.sync();std::vector<double> ot,nt;
+                            for(int repeat=0;repeat<2;++repeat){ot.push_back(po.time(s));nt.push_back(pn.time(s));nt.push_back(pn.time(s));ot.push_back(po.time(s));}
+                            s.sync();need(output[i]->read()==expected[i],"individual projection timed output differs");
+                            std::printf("{\"kind\":\"projection_resource_timing\",\"name\":\"%s\",\"T\":%d,\"activation_bits\":%d,\"includes_own_input_preparation\":true,\"summable_as_full_projection_set\":false,\"previous_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_previous\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":%d}\n",w.name.c_str(),T,bits,median(ot),median(nt),median(nt)/median(ot),nodes);
                         }
                         std::printf("{\"kind\":\"timing\",\"layer\":%d,\"family\":\"%s\",\"T\":%d,\"activation_bits\":%d,\"matrices\":%zu,\"includes_both_input_preparations\":true,\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_baseline\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":%d}\n",layer,qsa?"QSA":"GDN",T,bits,matrices.size(),median(bt),median(ct),median(ct)/median(bt),nodes);
                     }

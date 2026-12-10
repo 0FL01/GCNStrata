@@ -143,3 +143,21 @@ T1/T2, shared A8 T1/T2 and shared A4 T3 exhibit substantial repeatable costs,
 while shared A8 T3 is faster. This motivates a bounded compiled-resource
 experiment. Neither an occupancy problem nor a cache problem has yet been
 established. The receipts preserve all negative cases.
+
+## Controlled register-floor component
+
+The optional `tile=5` entry is the retained original narrow dataflow with a
+physical `v31` clobber in an empty volatile assembly statement. It emits no
+instruction or memory operation and leaves the target arithmetic unchanged.
+The actual codeobject must show at least 32 allocated VGPRs. The diagnostic
+hypothesis is that the severe small-width cliffs correlate with allocations
+of 24-28 VGPRs, while several fast instances allocate at least 32. This is a
+single intervention rather than a register-count sweep; causal interpretation
+still requires actual hardware and emitted-code inspection.
+
+The probe compares every active narrow result with original, shared and bulk
+entries. Full projection-set ABBA timers include the two shared preparations.
+Additional per-projection ABBA timers include that projection's own input
+preparation; these individual timings must not be summed as a model window or
+a full projection set because the front preparation is shared in the latter.
+No runtime dispatch or numerical-profile fallback is introduced.
