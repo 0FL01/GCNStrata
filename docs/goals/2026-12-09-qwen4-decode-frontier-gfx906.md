@@ -2920,3 +2920,39 @@ integration evidence only; each hardware receipt remains attached to its own
 source/ELF. Selected production remains `e12e899` and the >=200 t/s live
 AgentOps goal remains open.
 [Integration checkpoint](../../bench/qwen4_decode/receipts/20261210-r11-integration-checkpoint.json).
+
+
+### R11 complete native runtime and closed carry branch — 2026-12-10
+
+The W4A4 runtime at `3f57233` / ELF `89178c2c` passes its own actual-T1,
+speculative, full-GDN, forced-reject, STOP/reset and hot-prefix state gates.
+All10240 experts remain resident. Actual349000-token input plus16 output
+tokens executes in both selected and candidate arms. The native qualifiers
+returned zero; outer042/043 wrappers returned one solely because a boolean
+assertion was incorrectly applied to the typed observer descriptor. Those
+negative wrappers remain immutable. A separate raw-log reparse checks21 state
+requests,570 full-GDN layer witnesses, both capacity requests and all19 files;
+independent root reexecution produces the identical closure.
+
+The complete64K runtime is6.55% slower than selected prefill and retains its
+negative early cost gate. Bulk4 passes the same arithmetic oracles and cuts
+actualT512 complete cost to3.762 ms versus4.480 ms MMQ. A separate runtime
+uses bulk4 only for prompt slices T>=16 while keeping narrow verifier entries.
+Its full model cost remains a separate hardware gate.
+[Bulk implementation and limits](../QWEN4_W4A4_BULK.md).
+
+Real AgentOps evaluation has now exposed a quality failure: first live round
+passes three of four unchanged tasks, while retry-debug ends in BoundaryError.
+Its122.308 t/s is not a qualified performance result. The second round and
+own-target replay are separate ongoing evidence; this profile is not eligible
+for production on this checkpoint. Continue native arithmetic/calibration or
+mixed precision against the unchanged tasks, preserving this actual failure.
+[Native admission and first quality failure](../../bench/qwen4_decode/receipts/20261210-w4a4-runtime-admission-r11.json).
+
+The linear MICRO carry follow-up passes its component gate but the full
+runtime remains flat: adaptive−0.22%, B4−0.97%, B8+0.07%, equal output work
+and drafter counters. No broad qualification or live campaign is warranted.
+Its source is published on the closed research branch; main retains the
+[negative runtime screen](../../bench/qwen4_decode/receipts/20261210-linear-micro-gdn-carry-r11.json).
+The main implementation effort continues with complete expert arithmetic,
+native dense GDN/QSA projections and an HC bulk weight-reuse repair.
