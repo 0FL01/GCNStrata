@@ -2423,3 +2423,16 @@ controls, old/new complete-chain timing, and early 64K prefill/state/quality
 gates. DOT2 instruction throughput alone is not evidence of model benefit.
 
 Receipt: `bench/qwen4_decode/receipts/20261210-r8-hc-dot2-component-negative.json`.
+
+
+### 2026-12-10 R9: native Q4 affine GU, first concurrent four-GPU component
+
+The first implemented native arithmetic point is `qwen4-q4k-affine-w4a8-v1`: signed-nibble Q4_K GU with affine metadata and either direct DOT4 or dual-plane DOT8. Only original Q4_K GU layers 8–31 are eligible; Q5 down remains byte-identical. The replacement resident blob adds 524,288 bytes per expert, 3 GiB across all 6,144 eligible experts (256/1,280/1,280/256 MiB by owner). This replaces GU inside the existing resident slot; it does not duplicate the original GU bank. Source CPU packing and finite-half/code coverage passed, but these bytes alone do not prove 350K runtime capacity.
+
+R9/040 ran four concurrent component children, with widths [1,2], [3,4], [8,64], and [768,4096] on separate GPU masks. Source `0d7c5b7`, probe `cb00ae9b…`, matched runtime kernels `937b96d`. Completed widths 1,2,3,4,8,64,768 passed the independent original-code scalar GU oracle, DOT4/DOT8 comparison, same-HQ original-bank down control, layout checks and applicable graph/inactive/guard checks. Other widths repeat one actual layer-10 T2 frame; they are not independent captured narrow or wide prefill trajectories. The four process intervals overlapped by 0.615 seconds; this is process evidence, not a measured compute-overlap claim.
+
+Paired complete-operator times favored DOT4 on completed cases: T2 0.120304 → 0.107224 ms, T3 0.160621 → 0.140461 ms, T4 0.201197 → 0.170429 ms, and T8 0.366253 → 0.301933 ms. Initial DOT8 was slower (0.197197/0.274176/0.349880/0.651056 ms respectively). T768 was 24.347757 → 16.979251 ms with DOT4 and 52.233116 ms with DOT8, against the native grouped control, not the production MMQ prefill path. These are isolated complete-operator measurements under concurrent component load; no full-model speedup is inferred. All completed cases happened to match the old output, but old-target tensor error was not an admission gate.
+
+The job as a whole remains **FAIL**: GPU3 stopped at T4096 with Q81 import representation byte mismatch 8,390,048, in the scale plane. No T4096 completion or model admission is claimed. Probe source inspection found a missing explicit dependency between default-stream allocation poison and a nonblocking consumer; that is a hypothesis, not a proven attribution. Probe-only `ba33bce` adds the initialization join outside events and an original/synchronized diagnostic, without changing kernels, arithmetic or the strict oracle. The original failed packet and raw evidence remain immutable.
+
+Sanitized evidence is `bench/qwen4_decode/receipts/20261210-native-q4-affine-initial-component.json`; raw collection SHA `51b37f95…`, independent collection SHA `fdb63c99…`. The independent scalar oracle covers GU; down uses the same candidate HQ, and SwiGLU/HQ comparisons share the new kernel. The full model's new-target T1/spec/state, capacity, task-quality and TTCR gates remain ahead. Selected production is still e12 MICRO4 plus its separate supported MTP1207 alternate. The ≥200 t/s goal remains open.
