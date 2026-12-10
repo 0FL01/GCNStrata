@@ -28,7 +28,7 @@ complete mixer output; PLE broadcasts the post-PLE residual. The final owner
 imports the last pending residual/output/injection into the original head.
 
 Request import/export uses the previously qualified generation lifecycle and
-remains inside TG timing. STOP/error invalidates use of failed output. Expert
+remains inside TG timing. Errors observed by the coordinator refuse the window. Expert
 source slot/address closure is checked at import and every launch. The new
 mode refuses incompatible routing, QFUSE, HC quantization, side experiments,
 nonresident execution, Cvec, tree and micro schedules rather than falling back.
@@ -54,3 +54,32 @@ Before a production proposal: exact actual T1/historical tokens, full canonical
 state fingerprints and accepted-prefix/rollback/STOP/reset/park, odd widths and
 EOS, 350K capacity with reserve, full actual28 and real same-head AgentOps are
 required. CPU layout/admission checks and compilation are not these gates.
+
+## First complete hardware discriminator
+
+Source `0ea16f317ceeb8cfe8d5090e4129812cb6d15fd8`, ELF
+`a005e69605c09b57d3b589d50d31602f1562b6bb1020dde9bb78d02d82983d39`,
+passed the original-target T1 and fixed-T4 two-request screens. Each arm matched
+all 256 historical output IDs and target work. T4 also matched A159/O288.
+All four GDN, HC/shared/router and foreign-expert bank proofs and both request
+generation import/export pairs were observed.
+
+The result is negative. At T1 the warm second TG rose from 1938.6 to 3031.2 ms.
+At T4 the warm noninitial window rose from 27.042 to 37.680 ms; warm TG rose
+from 1570.4 to 2149.1 ms. Pooled TG fell from 73.6627 to 55.3011 t/s. The
+27.942 ms request boundary cost is included in TG; removing it would still
+leave 550.758 ms extra latency on the warm request. This is an ownership and
+collective cost problem, not an export-timer artifact.
+
+These are frozen native AgentOps screens, not live qualification, full state,
+350K capacity, or a comparison against the newer best PP4 micro schedule. Keep
+the unchanged 352-phase path parked. Combining the payload and publication,
+then the wait and cached copy, is a separate hypothesis: it changes graph node
+count while preserving payload words and ownership. It requires its own
+four-GPU transport oracle and same-ELF whole-window comparison.
+
+The source's `finish()` checks the device error word. A late cancellation after
+the last successful wait is not separately proven to set that error word;
+its guard and lifecycle proof remain required before any production proposal.
+See the exact evidence and scope in
+[`20261210-full40-persistent-ownership-screen.json`](../bench/qwen4_decode/receipts/20261210-full40-persistent-ownership-screen.json).
