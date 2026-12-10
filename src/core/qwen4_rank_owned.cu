@@ -379,6 +379,7 @@ bool Qwen4RankOwned::setup(const std::array<Stage, 4>& stages, std::string& err)
 bool Qwen4RankOwned::import_state(std::string& err) {
     if (!requested()) return true;
     if (!enabled() || p_->active || p_->flight) return reject("import requires an idle invalid generation", err);
+    const auto started = std::chrono::steady_clock::now();
     auto& p = *p_;
     if (!wait_commit(err) || *(const volatile uint32_t*)(p.host + 1) || *(const volatile uint32_t*)(p.host + 2))
         return reject("import after failed or cancelled generation", err);
@@ -395,13 +396,15 @@ bool Qwen4RankOwned::import_state(std::string& err) {
         }
     }
     ++p.generation; p.active = true; p.dirty = false;
-    std::fprintf(stderr, "strata Qwen4 rank state: generation=%llu imported canonical state, 30 layers, no per-window state transport\n",
-                 static_cast<unsigned long long>(p.generation));
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    std::fprintf(stderr, "strata Qwen4 rank state: generation=%llu imported canonical state, 30 layers, no per-window state transport, import_ms=%.3f\n",
+                 static_cast<unsigned long long>(p.generation), elapsed_ms);
     return true;
 }
 
 bool Qwen4RankOwned::boundary(std::string& err) {
     if (!enabled() || !p_->active) return true;
+    const auto started = std::chrono::steady_clock::now();
     auto& p = *p_;
     if (p.flight) return reject("external boundary during an unfinished window", err);
     if (!wait_commit(err) || *(const volatile uint32_t*)(p.host + 2)) return reject("external boundary after rank failure", err);
@@ -419,8 +422,9 @@ bool Qwen4RankOwned::boundary(std::string& err) {
             }
         }
     }
-    std::fprintf(stderr, "strata Qwen4 rank state: generation=%llu materialized=%d canonical state, generation invalidated\n",
-                 static_cast<unsigned long long>(p.generation), p.dirty ? 1 : 0);
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    std::fprintf(stderr, "strata Qwen4 rank state: generation=%llu materialized=%d canonical state, generation invalidated, export_ms=%.3f\n",
+                 static_cast<unsigned long long>(p.generation), p.dirty ? 1 : 0, elapsed_ms);
     p.active = false; p.dirty = false; return true;
 }
 
