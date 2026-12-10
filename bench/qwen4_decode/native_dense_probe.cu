@@ -139,10 +139,12 @@ int main(int argc,char** argv){
             std::vector<float> ff(hf.size()),fo(ho.size());for(size_t i=0;i<hf.size();++i){ff[i]=fp16(hf[i]);need(std::isfinite(ff[i]),"nonfinite actual front input");}for(size_t i=0;i<ho.size();++i){fo[i]=fp16(ho[i]);need(std::isfinite(fo[i]),"nonfinite actual output input");}
             Buffer xf(ff.size()*4),xo(fo.size()*4),xf16(hf.size()*2),xo16(ho.size()*2),scratch(size_t(8192)*2048*2);
             xf.put(ff.data());xo.put(fo.data());xf16.put(hf.data());xo16.put(ho.data());
+            ck(cudaStreamSynchronize(nullptr),"initial allocation default-stream handoff");
             for(int T:{1,2,3,7,8,512,4096}){
                 const bool bulk=T>8;Buffer qf(K::native_q8_1_bytes(2048,bulk?1:T)),qo(K::native_q8_1_bytes(4096,bulk?1:T));
                 std::vector<std::unique_ptr<Buffer>> reference,output;std::vector<std::vector<uint8_t>> baseline;
                 for(auto& wp:matrices){reference.emplace_back(new Buffer(size_t(T)*wp->m*4));output.emplace_back(new Buffer(size_t(T+2)*(wp->m+37)*4));}
+                ck(cudaStreamSynchronize(nullptr),"case allocation default-stream handoff");
                 const auto base=[&]{
                     if(!bulk){K::native_quantize_q8_1(xf.as<float>(),qf.data,2048,T,s.s);K::native_quantize_q8_1(xo.as<float>(),qo.data,4096,T,s.s);}
                     for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];const bool front=w.k==2048;
@@ -154,6 +156,7 @@ int main(int argc,char** argv){
                 base();s.sync();for(auto& r:reference)baseline.push_back(r->read());
                 for(int bits:{8,4}){
                     Buffer af(K::qwen4_dense_activation_bytes(2048,T,bits)),ao(K::qwen4_dense_activation_bytes(4096,T,bits));
+                    ck(cudaStreamSynchronize(nullptr),"prepared allocation default-stream handoff");
                     const auto prepare=[&]{if(bulk){need(K::qwen4_dense_prepare_f16(xf16.as<uint16_t>(),2048,T,bits,af.data,s.s),"front f16 prepare");need(K::qwen4_dense_prepare_f16(xo16.as<uint16_t>(),4096,T,bits,ao.data,s.s),"out f16 prepare");}
                         else {need(K::qwen4_dense_prepare_f32(xf.as<float>(),2048,T,bits,af.data,s.s),"front f32 prepare");need(K::qwen4_dense_prepare_f32(xo.as<float>(),4096,T,bits,ao.data,s.s),"out f32 prepare");}};
                     const auto candidate=[&]{prepare();for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];need(K::qwen4_dense_w4_mm(w.w4.data,w.k==2048?af.data:ao.data,output[i]->as<float>(),w.k,w.m,T,w.m+37,bits,bulk?16:0,s.s),"dense launch");}};
@@ -167,6 +170,7 @@ int main(int argc,char** argv){
                             const auto layout=K::qwen4_dense_w4_layout(w.k,partial);std::vector<uint8_t> host(layout.bytes);std::string error;
                             need(K::qwen4_dense_pack_w4(w.raw.data(),size_t(partial)*(w.k/32)*34,w.k,partial,host.data(),host.size(),error),"partial matrix pack");
                             Buffer weight(host.size()),y(size_t(T+2)*(partial+5)*4);weight.put(host.data());
+                            ck(cudaStreamSynchronize(nullptr),"partial allocation default-stream handoff");
                             for(int tile:{0,16}){
                                 ck(cudaMemsetAsync(y.data,0xff,y.bytes,s.s),"partial poison");
                                 need(K::qwen4_dense_w4_mm(weight.data,af.data,y.as<float>(),w.k,partial,T,partial+5,bits,tile,s.s),"partial matrix launch");s.sync();const auto got=y.read();
@@ -191,11 +195,24 @@ int main(int argc,char** argv){
                     // An independent T1 call checks every output at all three
                     // sampled token positions in the full bulk projection.
                     if(bulk)for(int t:{0,T/2,T-1})for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];Buffer oneq(K::qwen4_dense_activation_bytes(w.k,1,bits)),oney(size_t(w.m)*4);
+                        ck(cudaStreamSynchronize(nullptr),"T1 allocation default-stream handoff");
                         const float* original=(w.k==2048?xf.as<float>():xo.as<float>())+size_t(t)*w.k;
                         need(K::qwen4_dense_prepare_f32(original,w.k,1,bits,oneq.data,s.s),"T1 prepare");need(K::qwen4_dense_w4_mm(w.w4.data,oneq.data,oney.as<float>(),w.k,w.m,1,w.m,bits,0,s.s),"T1 reference");s.sync();const auto own=oney.read();
                         need(!std::memcmp(own.data(),expected[i].data()+size_t(t)*(w.m+37)*4,own.size()),"bulk/T1 all-output arithmetic mismatch");oneq.guards();oney.guards();}
                     if(T!=7){
                         const int nodes=bulk?2:16;Graph b(s.s,nodes,base),c(s.s,nodes,candidate);b.run();c.run();s.sync();std::vector<double> bt,ct;
+                        if(T==2){
+                            std::vector<float> changed_front(ff.begin(),ff.begin()+size_t(T)*2048),changed_out(fo.begin(),fo.begin()+size_t(T)*4096);
+                            for(auto& x:changed_front)x=-x;for(auto& x:changed_out)x=-x;
+                            ck(cudaMemcpyAsync(xf.data,changed_front.data(),changed_front.size()*4,cudaMemcpyHostToDevice,s.s),"graph payload B front");
+                            ck(cudaMemcpyAsync(xo.data,changed_out.data(),changed_out.size()*4,cudaMemcpyHostToDevice,s.s),"graph payload B out");c.run();s.sync();uint64_t changed=0;
+                            for(size_t i=0;i<matrices.size();++i){auto& w=*matrices[i];const auto payload_b=output[i]->read();output_checks(w,payload_b,T,w.m+37);
+                                for(int t=0;t<T;++t)for(int r=0;r<w.m;++r){const size_t at=(size_t(t)*(w.m+37)+r)*4;const float a=get<float>(expected[i].data()+at),v=get<float>(payload_b.data()+at);need(v==-a,"captured graph failed refreshed sign-flip payload");changed+=v!=a;}}
+                            need(changed>0,"graph payload witness has no changed outputs");
+                            ck(cudaMemcpyAsync(xf.data,ff.data(),changed_front.size()*4,cudaMemcpyHostToDevice,s.s),"graph payload A restore front");
+                            ck(cudaMemcpyAsync(xo.data,fo.data(),changed_out.size()*4,cudaMemcpyHostToDevice,s.s),"graph payload A restore out");c.run();s.sync();
+                            for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"captured graph A/B/A restoration mismatch");
+                        }
                         for(int repeat=0;repeat<2;++repeat){bt.push_back(b.time(s));ct.push_back(c.time(s));ct.push_back(c.time(s));bt.push_back(b.time(s));}
                         s.sync();for(size_t i=0;i<matrices.size();++i)need(output[i]->read()==expected[i],"timed graph changed own output");
                         std::printf("{\"kind\":\"timing\",\"layer\":%d,\"family\":\"%s\",\"T\":%d,\"activation_bits\":%d,\"matrices\":%zu,\"includes_both_input_preparations\":true,\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_baseline\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":%d}\n",layer,qsa?"QSA":"GDN",T,bits,matrices.size(),median(bt),median(ct),median(ct)/median(bt),nodes);

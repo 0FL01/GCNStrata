@@ -22,6 +22,7 @@ int main(){
             std::memcpy(in.data()+34*b,&scale,2);
             const int amplitude=int(b%128)+1;
             for(int j=0;j<32;++j)in[34*b+2+j]=uint8_t(std::clamp(int((b*37+j*19)%256)-128,-amplitude,amplitude-1));
+            if(b%251==0)std::memset(in.data()+34*b+2,0,32);
         }
         copy=in;std::string error;
         need(K::qwen4_dense_pack_w4(in.data(),in.size(),k,m,out.data()+256,l.bytes,error));

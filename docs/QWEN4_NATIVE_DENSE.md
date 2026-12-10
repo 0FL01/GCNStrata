@@ -64,6 +64,10 @@ The probe checks independent CPU preparation/oracle samples, all-output
 deterministic replay, all-output narrow/bulk equivalence at small widths,
 sampled token rows against independent T1 calls at bulk widths, partial M/T
 tiles, padding/canaries and immutable source images. NRMSE is a diagnostic.
+Every allocation group explicitly hands off default-stream initialization to
+the nonblocking compute stream before use. A bounded T2 captured-graph A/B/A
+test flips both input signs, checks all refreshed outputs and restores the
+original input/output bytes before timing.
 It times the complete GDN three-matrix and QSA four-matrix projection sets,
 including both shared front and output preparations. Captured front and output
 inputs are retained separately; the component does not compute intervening
