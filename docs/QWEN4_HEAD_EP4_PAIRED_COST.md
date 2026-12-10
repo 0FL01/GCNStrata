@@ -1,0 +1,59 @@
+# Complete layer0 EP4 / selected cost discriminator
+
+This component compares the complete frozen GDN4/whole-expert EP4 layer with
+an explicit extraction of the selected phase runtime's layer0 operators. It
+does not extrapolate one layer to 40 layers or qualify model task quality.
+
+Both arms read the same actual frozen token IDs, original device-dequantized
+embeddings, layer0 Q8 dense matrices, BF16/F32 body weights, and all 256 original
+IQ4_XS/Q5_K expert banks. Layer0 is outside the phase profile's transformed
+expert range 8..31. The old layer8 T512 component is not this control.
+
+## Selected control
+
+The control is bound to source `96d59d2632657e5e281116c37a8bf837dcfd568c`.
+Its narrow calls follow `src/core/verify.cpp`: fused HC read, original Q8_1
+dense projections, full GDN verify, generic FP64 router normalization, resident
+plan, original shared expert, native grouped GU/SwiGLU/Down, ordered combine,
+and accepted-state commit. The complete residual is materialized after the
+layer in both arms. The one-layer commit is reported separately; its launch
+overhead is not multiplied by 30 to model the actual batched runtime commit.
+
+The bulk control follows `src/prefill/prefill.cpp`: HC norm/weights-only HPA
+down/injection, original BF16 up, original native dense GEMMs, the complete
+batched GDN recurrence, BF16 router projection/native routing, shared GEMMs,
+and the actual `try_qwen4_bucket` GU/SwiGLU/Down path. It includes mapped route
+readback and CPU grouping. Shared computation is submitted after the route
+boundary and overlaps host grouping. Original full-group count sorting,
+activation scatter, bucket tile selection, combine and residual write remain
+in the measured operator. Bulk control deliberately retains this host
+boundary; it is not replaced by a cached route or a synthetic GPU-only plan.
+
+Each arm reconstructs its own declared GDN prefix from the same actual token
+embeddings in chunks of at most 512. Numerical equality between arms is not a
+gate. The selected control additionally proves exact A/B/A output, routes and
+state, and each narrow accepted frontier against its sequential own T1 calls.
+The EP4 arm retains the reviewed 070 producer, transport and commit code and
+checks captured results against its eager own-target output/state.
+
+## Measurement
+
+Widths are T1, T2, T3 and T512. Every clean cycle is selected/EP4/EP4/selected;
+all raw samples are retained. The interval excludes immutable weight loading,
+input upload, reset, numeric readback and diagnostics. It includes the full
+producer/consumer chain and both EP4 exchanges. Verifier GPU time, GPU span
+through host join and accepted-state commit, and complete host wall time are
+reported separately. Bulk selected GDN commits during its ordinary prefill
+call; EP4's current bulk producer and explicit commit both remain measured.
+
+Event-instrumented diagnostic captures run only after the clean samples.
+Their HC, GDN, routing, shared, routed and exchange costs are reported per
+rank; maxima from different ranks must not be added as a critical path.
+Full per-expert route histograms and actual selected bucket CTA receipts
+expose work differences. The EP4 rectangular `max_rows=T` launch is a
+performance hypothesis until those measurements identify its actual cost.
+
+No production dispatch, existing 070 packet, model identity or lifecycle
+control is changed. A hardware receipt must bind source, coherent device
+objects, selected environment, actual input provenance and campaign ownership
+before any performance conclusion is published.
