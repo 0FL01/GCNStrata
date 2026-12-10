@@ -159,3 +159,32 @@ environment variable. Run the same prompt/sampling settings for both heads
 and inspect all text, truncation and failures. Mechanical flags are evidence
 to review; they do not prove semantic quality or a broad leakage rate. A screen
 with zero baseline leakage cannot establish an improvement by itself.
+
+## HTTP admission for the corrected target
+
+`agentops_head_policy.py` defines a separate head revision contract. It requires
+the selected source/ELF, tokenizer, context, quantization and runtime policy to
+stay fixed. Only the two target GGUF arguments and DFlash's target-head path
+change. A complete CPU pass hashes the prefix, explicit Q8_0 head and suffix of
+both versioned files; subsequent owner checks bind those proofs to the actual
+regular file identities. The candidate Compose mounts the new GGUF read-only
+and refuses missing host paths. Do not edit a verified artifact in place.
+
+The HTTP owner runs two separately closed phases. The reference-only phase
+uses the corrected head with `--spec 1` and no MTP/DFlash environment. It records
+actual raw responses to the admitted fixed input requests. Its comparison to
+the old target may say `MISMATCH`; that receipt is retained unchanged. A new
+canonical package freezes the measured T1 messages, usage, finishes and work,
+with hashes of every raw response and the source package. That phase is never
+a live-task or production qualification.
+
+The corrected DFlash phase requires this independent T1 reference, eight live
+AgentOps task outcomes, actual source/tokenizer input witnesses, the matched
+20-case old/new-head quality screen and exact replay against the new canonical
+package. Draft counters are measured but are not required to equal T1's zero
+counts. The old selected DFlash window supplies only the separately labelled
+performance/TTCR baseline. No old-head output equality is asserted.
+
+Both phases retain the installed locks, owner labels, actual mounted renderer,
+full resident 350K policy, cleanup and selected-service recovery checks. A
+mechanical quality screen still requires review of all text before promotion.

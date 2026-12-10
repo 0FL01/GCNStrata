@@ -39,6 +39,31 @@ KERNEL_DELTAS = {
     'qwen4-dflash2-kquant-reuse-kernel-v1': {'STRATA_Q4_KQUANT_REUSE':'1'},
     'qwen4-dflash2-selective-tp-kernel-v1': {'STRATA_Q4_TP_SELECTIVE':'1'},
 }
+HEAD_PROFILE='qwen4-dflash2-multilingual-head-v1'
+HEAD_T1_PROFILE='qwen4-multilingual-head-t1-reference-v1'
+
+
+def normalize_head(argv,env,base_argv,base_env,transition,reference_only,candidate):
+    need(isinstance(transition,dict) and transition.get('kind')==HEAD_PROFILE and
+         type(reference_only) is bool and type(candidate) is bool,'Explicit head reference binding required')
+    old,new=transition['reference_target'],transition['candidate_target']
+    need(old!=new and all(isinstance(p,str) and re.fullmatch('/[A-Za-z0-9_./-]+',p) and
+         '..' not in Path(p).parts for p in (old,new)),'Head target path differs')
+    expected_argv=list(base_argv);expected_env=dict(base_env)
+    for key in ('--native','--native-dense-gguf','--spec'):
+        need(expected_argv.count(key)==1 and expected_argv.index(key)+1<len(expected_argv),'Unique head runtime option required')
+    need(expected_env.get('STRATA_DFLASH2_TARGET')==old and
+         expected_argv[expected_argv.index('--spec')+1]=='8','Selected head reference is not DFlash8')
+    for key in ('--native','--native-dense-gguf'):
+        need(expected_argv[expected_argv.index(key)+1]==old,'Head reference target binding differs')
+        if candidate:expected_argv[expected_argv.index(key)+1]=new
+    if candidate:expected_env['STRATA_DFLASH2_TARGET']=new
+    if reference_only:
+        need(candidate,'T1 profile is reference-only')
+        expected_argv[expected_argv.index('--spec')+1]='1'
+        expected_env={k:v for k,v in expected_env.items() if not k.startswith('STRATA_DFLASH2')}
+    need(argv==expected_argv and env==expected_env,'Resolved head/reference argv/environment differs')
+    return base_env
 
 
 def need(value, reason):
@@ -117,9 +142,12 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
     return base
 
 
-def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',*KERNEL_DELTAS),'Unsupported architectural profile')
+def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
+          head_transition=None,head_candidate=False):
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,*KERNEL_DELTAS),'Unsupported architectural profile')
     speculative=architecture_profile is not None
+    head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
+    t1=architecture_profile==HEAD_T1_PROFILE
     S, cfg = renderer.S, renderer.cfg
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         profile = S.runtime_config.resolve_profile(cfg, resolved_args=S.engine_args(cfg), visible_devices=S.hip_visible(cfg))
@@ -139,7 +167,8 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
     allowed_precision='STRATA_DFLASH2_QWEN_PROFILE' if speculative else None
     need(not any(k in OBSERVER_ENV or k.startswith('STRATA_') and OBSERVER.search(k) and k!=allowed_precision for k in env), 'observer in clean task window')
     need(not {'STRATA_DFLASH2_RECORD','STRATA_DFLASH2_REPLAY'}&set(env),'Proposal recording/replay in clean task window')
-    if speculative:need(env.get(allowed_precision)=='mixed','DFlash2 precision selector differs')
+    if speculative and not t1:need(env.get(allowed_precision)=='mixed','DFlash2 precision selector differs')
+    if t1:need(not any(k.startswith('STRATA_DFLASH2') for k in env) and '--mtp' not in argv,'T1 reference loaded a drafter')
     need(relevant(env) == relevant(profile.environment), 'native environment differs from actual resolved profile')
     need(all(env.get(key)==value for key,value in delta.items()), 'declared kernel controls differ')
     base_environment={key:value for key,value in relevant(env).items() if key not in delta}
@@ -151,10 +180,14 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
                                                         visible_devices=S.hip_visible(reference_config))
             ref_effort=S.effort_end_args(reference_config,S.engine_exe(reference_config),renderer.tok) or []
         base_argv=[S.engine_exe(reference_config),'--serve',*ref_profile.argv,*ref_effort]
-        base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
+        if head:
+            base_environment=normalize_head(argv,relevant(env),base_argv,relevant(ref_profile.environment),
+                                            head_transition,t1,head_candidate)
+        else:
+            base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
         if architecture_profile in KERNEL_DELTAS:
             need(base_argv==argv,'Kernel transition changed resolved argv')
-    expected_spec=8 if speculative else 4
+    expected_spec=1 if t1 else 8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
               '--kv':'int8','--spec':str(expected_spec),'--adapt-every':'0','--prefill-pipe':'512'}
     for key, value in checks.items():
@@ -190,6 +223,8 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             'environment_sha256':sha(encoded(relevant(env))),
             'base_environment_sha256':sha(encoded(base_environment)),'renderer':renderer.identity,
             **({'base_argv_sha256':sha(encoded(base_argv)),'architecture_profile':architecture_profile} if speculative else {}),
+            **({'head_target':head_transition['candidate_target' if head_candidate else 'reference_target'],
+                'head_reference_only':t1} if head else {}),
             'loaded':True,'idle':True,'auth':True,
             'runtime_policy':{key:metrics['engine'].get(key) for key in INFO_FIELDS}}
 
@@ -236,7 +271,8 @@ def main():
                 renderer=module['Renderer'](SOURCE,config)
             need(renderer.identity==packet['expected_renderer'],'actual renderer differs')
             result={'binding':probe(renderer,packet['config_sha256'],packet['elf_sha256'],packet['model'],packet['environment_delta'],
-                                    packet.get('architecture_profile'),packet.get('reference_config'))}
+                                    packet.get('architecture_profile'),packet.get('reference_config'),
+                                    packet.get('head_transition'),packet.get('head_candidate',False))}
         modules_match()
         verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
     signal.alarm(0)

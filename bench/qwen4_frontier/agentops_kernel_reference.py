@@ -11,7 +11,8 @@ import agentops_spec_policy as S
 from agentops_http_candidate import digest, encoded, load, need, pin
 
 
-def reference(plan):
+def reference(plan,_depth=0):
+    need(_depth<8,'Selected performance-reference source chain exceeds its explicit bound')
     import agentops_http_window as W
     ref=plan['reference'];root=Path(ref['directory'])
     need(ref.get('kind')==K.REFERENCE_KIND and set(ref['files'])==set(W.CANDIDATE_REFERENCE_FILES),
@@ -23,7 +24,21 @@ def reference(plan):
     need(canonical_ref.get('kind') in ('selected-window-v1','candidate-window-v1','selected-fixed-replay-v1'),
          'Canonical reference must be an original exact MTP4 record')
     canonical=W.reference(dict(plan,reference=canonical_ref))
-    need(receipt['reference_identity']==canonical['identity'],'DFlash window canonical source differs')
+    if receipt.get('kernel_transition'):
+        K.transition(receipt['kernel_transition'])
+        parent_ref=ref.get('performance_parent',{})
+        need(parent_ref.get('kind')==K.REFERENCE_KIND and parent_ref.get('directory')!=ref['directory'],
+             'Selected kernel window needs its independently qualified performance parent')
+        # A finite supplied JSON tree is the source chain, never filesystem discovery.
+        parent=reference(dict(plan,reference=parent_ref),_depth+1)
+        need(receipt['reference_identity']==receipt['selected_reference_identity']==parent['identity'] and
+             receipt['comparison'].get('canonical_reference_identity')==canonical['identity'] and
+             receipt['comparison'].get('performance_reference_identity')==parent['identity'] and
+             receipt['comparison'].get('performance_reference_totals')==parent['replay']['totals'] and
+             parent['package']==canonical['package'], 'Selected kernel parent/canonical source chain differs')
+    else:
+        need('performance_parent' not in ref and receipt['reference_identity']==canonical['identity'],
+             'DFlash window canonical source differs')
     package=load(package_path)
     need(package==canonical['package'],'DFlash and canonical replay packages differ')
     runs=[load(root/name/'run.json') for name in ('live-r0','live-r1')]

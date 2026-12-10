@@ -24,6 +24,7 @@ sys.dont_write_bytecode=True
 from agentops_http_candidate import MAX_JSON, data, digest, encoded, load, need, pin, sha, write
 import agentops_spec_policy as spec_policy
 import agentops_kernel_policy as kernel_policy
+import agentops_head_policy as head_policy
 
 REFERENCE_FILES = ('receipt.json','run_window.py','live-r0/run.json','live-r1/run.json',
                    'live-r0/private/replay.json','replay-r0/run.json')
@@ -224,7 +225,7 @@ def local_binding(plan,manifest,baseline):
          for run in baseline['live']),'matched sampling/tasks/sandbox image required')
     for name in ('render.py','common.py'):
         need(sha(harness/name)==manifest['files'][name],'frozen current renderer helper differs')
-    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py','agentops_kernel_policy.py'):
+    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py'):
         need(sha(Path(__file__).with_name(name))==manifest['files'][name],'remote worker source differs')
     return H,compare,qualification['image_sha256']
 
@@ -394,12 +395,21 @@ def validate_plan(plan):
     need(all(run['model']==p['model'] for run in baseline['live']),'baseline model differs')
     need(re.fullmatch('[0-9a-f]{40}',plan['wrapper_source_commit']),'explicit supervisor source commit required')
     source_names=['agentops_http_window.py','agentops_http_candidate.py','agentops_http_container.py',
-                  'agentops_spec_policy.py','agentops_kernel_policy.py']
-    if manifest['recipe']['candidate'].get('kernel_transition'):
+                  'agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py']
+    if manifest['recipe']['candidate'].get('kernel_transition') or manifest['recipe']['candidate'].get('head_transition'):
         need(plan['reference'].get('kind')==kernel_policy.REFERENCE_KIND,'Explicit kernel reference kind required')
         source_names.append('agentops_kernel_reference.py')
     else:
         need(plan['reference'].get('kind')!=kernel_policy.REFERENCE_KIND,'Kernel reference needs explicit candidate transition')
+    if manifest['recipe']['candidate'].get('head_transition'):
+        head_policy.transition(manifest['recipe']['candidate']['head_transition'])
+        source_names.append('agentops_http_head_window.py')
+        qol=Path(__file__).parents[1]/'qwen4_decode/multilingual_qol.py'
+        committed=subprocess.run(['git','-C',str(qol.parents[2]),'show',
+            plan['wrapper_source_commit']+':bench/qwen4_decode/multilingual_qol.py'],capture_output=True,timeout=10)
+        need(committed.returncode==0 and digest(committed.stdout)==sha(qol),'Multilingual screen source binding differs')
+        t1=manifest['recipe']['candidate'].get('head_reference_only',False)
+        need(type(t1) is bool and ('same_head_reference' in plan)!=t1,'Distinct canonical T1 and DFlash window plans required')
     for name in source_names:
         source=Path(__file__).with_name(name)
         committed=subprocess.run(['git','-C',str(source.parents[2]),'show',
@@ -415,6 +425,10 @@ def validate_plan(plan):
 def window(plan_path,out):
     plan=load(plan_path);manifest,baseline=validate_plan(plan)
     H,compare,image=local_binding(plan,manifest,baseline)
+    c=manifest['recipe']['candidate'];head=c.get('head_transition');t1=c.get('head_reference_only',False)
+    if head:
+        import agentops_http_head_window as HW
+        if not t1:baseline=HW.bind_reference(plan,baseline,c,H)
     out=Path(out).resolve();need(not out.exists() and out.parent.is_dir(),'fresh output under an existing parent required')
     out.mkdir(mode=0o700);harness=Path(plan['harness']['directory']);p=manifest['recipe']['production'];c=manifest['recipe']['candidate']
     identity={'source_commit':c['source_commit'],'elf_sha256':c['binary']['sha256'],'config_sha256':c['config']['sha256']}
@@ -425,6 +439,9 @@ def window(plan_path,out):
              'wrapper_source_commit':plan['wrapper_source_commit'],'supervisor_sha256':sha(__file__),
              'remote_manifest_sha256':plan['manifest']['sha256'],'implementation_sha256':H.implementation_identity(),
              'reference_files':plan['reference']['files'],'runs':[],'production_selected':False}
+    if head:
+        receipt.update(head_transition=head,head_reference_only=t1)
+        if t1:receipt['kind']='agentops-owned-head-reference-window'
     write(out/'receipt.private.json',receipt,fresh=True)
     lease=tunnel=output=None;env=None;before=None;errors=[]
     def interrupted(signum,_frame):raise KeyboardInterrupt('supervisor signal '+str(signum))
@@ -440,6 +457,10 @@ def window(plan_path,out):
             baseline_witness=remote_json(plan,worker_args(plan,'witness','--role','production','--container-id',before['container_id']),payload=frozen)
             write(out/'baseline-input-witness.private.json',baseline_witness,fresh=True)
             env=dict(os.environ,STRATA_API_KEY=fetch_credential(plan,before['container_id']))
+            if head and not t1:
+                HW.baseline_qol(plan,out,env,p['model'])
+                observed=remote_json(plan,worker_args(plan,'selected'))
+                need(observed==before,'Selected profile changed during baseline quality screen')
             lease=subprocess.Popen(remote_argv(plan,['sh','lease.sh',*worker_args(plan,'serve')]),
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=lease_err)
             output=LeaseOutput(lease,out/'lease.stdout')
@@ -448,7 +469,11 @@ def window(plan_path,out):
                  ready['port']==manifest['recipe']['port'] and ready['binding']['elf_sha256']==c['binary']['sha256'] and
                  ready['binding']['config_sha256']==c['config']['sha256'],'actual candidate READY identity differs')
             receipt['candidate_before']=ready
-            if c.get('kernel_transition'):
+            if head:
+                head_policy.runtime_transition(before['binding'],ready['binding'],t1)
+                receipt['comparison_scope']='same-head-T1-canonical-reference' if t1 else 'head-only-model-revision'
+                receipt['speculative_policy']=c['speculative_policy']
+            elif c.get('kernel_transition'):
                 kernel_policy.runtime_transition(before['binding'],ready['binding'])
                 receipt['comparison_scope']='same-DFlash8-kernel-runtime'
                 receipt['speculative_policy']=c['speculative_policy']
@@ -469,7 +494,7 @@ def window(plan_path,out):
             with socket.socket() as reservation:reservation.bind(('127.0.0.1',0));port=reservation.getsockname()[1]
             tunnel=open_forward(plan,port,forward_err)
             common=['--base-url','http://127.0.0.1:'+str(port)+'/v1','--key-env','STRATA_API_KEY','--identity',str(out/'identity.json')]
-            for repeat in range(2):
+            for repeat in range(0 if t1 else 2):
                 name='live-r'+str(repeat)
                 argv=[sys.executable,str(harness/'harness.py'),'live','--image',image,'--qualification',plan['harness']['qualification']['path'],
                     '--tasks',','.join(TASKS),'--model',p['model'],'--reasoning-effort','low','--seed','1234',
@@ -487,8 +512,20 @@ def window(plan_path,out):
             replay=load(out/'replay-r0/run.json');receipt['runs'].append({'name':'replay-r0','exit_code':code,'status':replay['status']})
             need(replay['status'] in ('PASS','MISMATCH') and code in (0,1),'replay process did not finish normally')
             receipt['executed_replay_package']=executed_package(replay,baseline['package'])
-            receipt['comparison']=compare_runs(compare,baseline,out,c.get('speculative_policy'),H,c.get('kernel_transition'))
-            receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and receipt['comparison']['exact_frozen_replay'] else 'FAIL'
+            if head and t1:
+                receipt['canonical_reference']=HW.finish_reference(baseline,replay,out,H)
+                receipt['qualification']='PASS'
+            elif head:
+                HW.qol(['--base-url','http://127.0.0.1:'+str(port)+'/v1','--model',p['model'],
+                        '--label','corrected-v3.2-head'],out/'qol-candidate.private.json',env,lease,tunnel,output)
+                receipt['comparison']=HW.compare_runs(compare,baseline,out,H)
+                receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and \
+                    receipt['comparison']['exact_frozen_replay'] and \
+                    receipt['comparison']['quality']['status']=='MECHANICAL_NONREGRESSION_PASS' else 'FAIL'
+                receipt['same_head_reference']=plan['same_head_reference']
+            else:
+                receipt['comparison']=compare_runs(compare,baseline,out,c.get('speculative_policy'),H,c.get('kernel_transition'))
+                receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and receipt['comparison']['exact_frozen_replay'] else 'FAIL'
             receipt['status']='COMPLETE'
         except BaseException as error:
             receipt.update(status='ERROR',error_type=type(error).__name__,detail=str(error)[:600]);errors.append(error)

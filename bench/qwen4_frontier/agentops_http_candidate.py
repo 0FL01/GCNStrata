@@ -22,6 +22,7 @@ import time
 import uuid
 import agentops_spec_policy as spec_policy
 import agentops_kernel_policy as kernel_policy
+import agentops_head_policy as head_policy
 
 HEX = re.compile('[0-9a-f]{64}\\Z')
 SAFE_PATH = re.compile('/[A-Za-z0-9_./-]+\\Z')
@@ -85,7 +86,13 @@ def pin(item):
     return path
 
 
-def config_delta(base,candidate,delta,policy=None,kernel_transition=None):
+def config_delta(base,candidate,delta,policy=None,kernel_transition=None,head_transition=None,reference_only=False):
+    if head_transition is not None:
+        need(kernel_transition is None and policy is not None and
+             delta==head_policy.config_transition(base,candidate,policy,head_transition,reference_only),
+             'Declared head-only transition differs')
+        return
+    need(reference_only is False,'Reference-only profile requires its explicit head transition')
     if kernel_transition is not None:
         need(policy is not None and delta==kernel_policy.config_transition(base,candidate,policy,kernel_transition),
              'Declared Q8 kernel transition differs')
@@ -163,13 +170,17 @@ def compose_text(original,root,recipe,owner):
     if recipe.get('candidate',{}).get('speculative_policy'):
         for artifact in spec_policy.artifact_closure(recipe['candidate']['speculative_policy']):
             path=path_safe(artifact['path'])
-            if recipe['candidate'].get('kernel_transition'):
+            if recipe['candidate'].get('kernel_transition') or recipe['candidate'].get('head_transition'):
                 source=dict((target,source) for source,target in binds).get(path)
                 need(source is not None and any(row['path']==source and row['sha256']==artifact['sha256']
                      for row in recipe['external_pins']), 'Selected DFlash2 dependency bind/pin differs')
             else:
                 need(path not in {target for _,target in binds},'Duplicate DFlash2 dependency bind')
                 extra+=bind_text(path,path)
+    if recipe.get('candidate',{}).get('head_transition'):
+        path=path_safe(recipe['candidate']['head_transition']['candidate_target'])
+        need(path not in {target for _,target in binds},'Duplicate corrected target bind')
+        extra+=bind_text(path,path)
     text=replace_one(text,'    healthcheck:\n',extra+'    healthcheck:\n')
     return text+'\nnetworks:\n  default:\n    labels:\n      qwen4.agentops.packet: "'+owner+'"\n'
 
@@ -193,11 +204,32 @@ def validate_recipe(recipe):
     need(recipe['external_pins'],'explicit selected frontend/dependency pins required')
     policy=c.get('speculative_policy')
     kernel=c.get('kernel_transition')
-    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy,kernel)
+    head=c.get('head_transition');reference_only=c.get('head_reference_only',False)
+    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy,kernel,head,reference_only)
+    if head:
+        need(c['source_commit']==p['source_commit'] and c['binary']['sha256']==p['binary']['sha256'],
+             'Head qualification must preserve the selected source and actual ELF')
+        head_policy.validate_files(head)
     if policy:
         for artifact in spec_policy.artifact_closure(policy):pin(artifact)
     gate=load(c['native_qualification']['path'])
-    if policy:
+    if head:
+        identity=gate.get('identity',{});plan=identity.get('plan',{});profile=plan.get('candidate',{})
+        need(gate.get('status')=='TARGET_STATE_AND_ROLLBACK_PASS' and identity.get('mode')=='state' and
+             profile.get('source_commit')==c['source_commit'] and profile.get('elf_sha256')==c['binary']['sha256'] and
+             plan.get('schema')=='qwen4.decode.spec-qualification.v1' and
+             spec_policy.state_policy_matches(plan.get('policy'),policy,plan.get('mounts')) and
+             gate.get('production_selected') is False and [arm['arm'] for arm in gate['arms']]==
+             ['reference','candidate','forced-reject'], 'Head update needs completed same-head T1/state/rollback gates')
+        checked=load(profile['config']);need(sha(profile['config'])==profile['config_sha256'],'Native corrected profile changed')
+        head_policy.config_transition(load(p['config']['path']),checked,policy,head)
+        if not reference_only:need(profile['config_sha256']==c['config']['sha256'],'Native and HTTP corrected DF profile differ')
+        reference=load(plan['reference']['config'])
+        need(sha(plan['reference']['config'])==plan['reference']['config_sha256'] and
+             spec_policy.option(reference['args'],'--native')==head['candidate_target'] and
+             spec_policy.option(reference['args'],'--native-dense-gguf')==head['candidate_target'],
+             'Native reference is not the same corrected head')
+    elif policy:
         identity=gate.get('identity',{});plan=identity.get('plan',{});profile=plan.get('candidate',{})
         need(gate.get('status')=='TARGET_STATE_AND_ROLLBACK_PASS' and identity.get('mode')=='state' and
              profile.get('source_commit')==c['source_commit'] and profile.get('elf_sha256')==c['binary']['sha256'] and
@@ -239,6 +271,7 @@ def prepare(recipe_path,out):
              'agentops_http_container.py':str(Path(__file__).with_name('agentops_http_container.py').resolve()),
              'agentops_spec_policy.py':str(Path(__file__).with_name('agentops_spec_policy.py').resolve()),
              'agentops_kernel_policy.py':str(Path(__file__).with_name('agentops_kernel_policy.py').resolve())}
+    sources['agentops_head_policy.py']=str(Path(__file__).with_name('agentops_head_policy.py').resolve())
     sources.update({name:row['path'] for name,row in recipe['helpers'].items()})
     for name,path in sources.items():shutil.copyfile(path,out/name)
     original=Path(recipe['production']['compose']['path']).read_text()
@@ -250,6 +283,8 @@ def prepare(recipe_path,out):
     external=[recipe['production'][name] for name in ('compose','config','binary','controller')]+recipe['external_pins']
     if recipe['candidate'].get('speculative_policy'):
         external.extend(spec_policy.artifact_closure(recipe['candidate']['speculative_policy']))
+    if recipe['candidate'].get('head_transition'):
+        external.extend(recipe['candidate']['head_transition'][key] for key in ('graft','proof'))
     with (out/'pins.sha256').open('x') as pins:
         for path in sorted(p for p in out.iterdir() if p.is_file() and p.name!='pins.sha256'):
             pins.write(sha(path)+'  '+path.name+'\n')
@@ -268,6 +303,8 @@ def check_pins(root):
         need(path.is_file() and sha(path)==expected,'packet or installed selection pin changed: '+path.name)
     manifest=load(root/'manifest.private.json')
     need(manifest.get('kind')=='agentops-owned-http-packet' and manifest.get('schema')==1,'packet schema')
+    if manifest['recipe']['candidate'].get('head_transition'):
+        head_policy.validate_files(manifest['recipe']['candidate']['head_transition'])
     return manifest
 
 
@@ -361,7 +398,12 @@ def helper_payload(root,manifest,action,role,record=None):
             'config_sha256':identity['config']['sha256'],'elf_sha256':identity['binary']['sha256'],
             'model':recipe['production']['model'],
             'environment_delta':{} if role=='production' else recipe['candidate']['environment_delta']}
-    if recipe['candidate'].get('kernel_transition'):
+    if recipe['candidate'].get('head_transition'):
+        t1=role=='candidate' and recipe['candidate'].get('head_reference_only',False)
+        result.update(architecture_profile=head_policy.T1_PROFILE if t1 else head_policy.PROFILE,
+                      reference_config=load(recipe['production']['config']['path']),
+                      head_transition=recipe['candidate']['head_transition'],head_candidate=role=='candidate')
+    elif recipe['candidate'].get('kernel_transition'):
         result.update(architecture_profile=recipe['candidate']['kernel_transition']['kind'],
                       reference_config=load(recipe['production']['config']['path']))
     elif role=='candidate' and recipe['candidate'].get('speculative_policy'):
