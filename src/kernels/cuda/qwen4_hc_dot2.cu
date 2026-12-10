@@ -161,17 +161,17 @@ __global__ __launch_bounds__(Threads) void norm_pack_once(Access rows,uint16_t* 
 
 // A row keeps the exact lane64 chunk order of the retained entry. Only the
 // operand producer/storage changes; no K-split or reassociated partial sum.
-template<class Access>
+template<class Access, int BatchRows=Rows>
 __global__ __launch_bounds__(Threads) void down_packed_tiles(Access rows,const uint16_t* packed) {
     constexpr int Tile=2048,Q=Tile/(64*8);
-    __shared__ __align__(16) uint16_t x[Rows][Tile];
-    const int tid=threadIdx.x,lane=tid&63,wave=tid>>6,base=blockIdx.y*Rows;
-    const int count=min(Rows,rows.n-base);
+    __shared__ __align__(16) uint16_t x[BatchRows][Tile];
+    const int tid=threadIdx.x,lane=tid&63,wave=tid>>6,base=blockIdx.y*BatchRows;
+    const int count=min(BatchRows,rows.n-base);
     const bool injection=blockIdx.x==LR/4;
     const int out=injection?wave:int(blockIdx.x)*4+wave;
     const FusedGrArgs first=rows.row(base);
     const uint16_t* w=(injection?first.w_inject:first.w_down)+size_t(out)*D;
-    float acc[Rows]={};
+    float acc[BatchRows]={};
     for(int kt=0;kt<D;kt+=Tile) {
         uint4 wv[Q];
         #pragma unroll
@@ -185,12 +185,12 @@ __global__ __launch_bounds__(Threads) void down_packed_tiles(Access rows,const u
         #pragma unroll
         for(int q=0;q<Q;++q) {
             #pragma unroll
-            for(int k=0;k<Rows;++k)if(k<count)acc[k]+=dot8(wv[q],x[k]+(lane+q*64)*8);
+            for(int k=0;k<BatchRows;++k)if(k<count)acc[k]+=dot8(wv[q],x[k]+(lane+q*64)*8);
         }
         __syncthreads();
     }
     #pragma unroll
-    for(int k=0;k<Rows;++k)if(k<count) {
+    for(int k=0;k<BatchRows;++k)if(k<count) {
         const float s=sum64(acc[k]);
         if(lane==0){const FusedGrArgs a=rows.row(base+k);
             if(injection)a.inject_out[out]=s;
@@ -254,14 +254,14 @@ template<class Access>void launch(const Access& a,void* stream) {
 // vectors and epilogue operands are issued before the lo dependency is consumed.
 // Folding the old XOR16/XOR8 stages locally retains the canonical XOR32 tree;
 // XOR4/2/1 are the only cross-lane reductions. There is no serial output loop.
-template<class Access>
+template<class Access, int BatchRows=Rows>
 __global__ __launch_bounds__(Threads) void up_rows8(Access rows) {
     constexpr int TileCols=8;
     static_assert(HC*TileCols*8==Threads);
-    __shared__ __align__(16) uint16_t lo[Rows][LR];
-    __shared__ float gates[Rows][HC][TileCols];
-    const int tid=threadIdx.x,lane=tid&7,group=tid>>3,base=blockIdx.y*Rows;
-    const int count=min(Rows,rows.n-base),d0=blockIdx.x*TileCols;
+    __shared__ __align__(16) uint16_t lo[BatchRows][LR];
+    __shared__ float gates[BatchRows][HC][TileCols];
+    const int tid=threadIdx.x,lane=tid&7,group=tid>>3,base=blockIdx.y*BatchRows;
+    const int count=min(BatchRows,rows.n-base),d0=blockIdx.x*TileCols;
     const int c=group/TileCols,col=group%TileCols,d=d0+col,i=c*N+d;
     const FusedGrArgs first=rows.row(base);
     const auto* weight=reinterpret_cast<const uint4*>(first.w_up+size_t(i)*LR);
@@ -280,7 +280,7 @@ __global__ __launch_bounds__(Threads) void up_rows8(Access rows) {
     __syncthreads();
     float mine=0;
     #pragma unroll
-    for(int k=0;k<Rows;++k)if(k<count) {
+    for(int k=0;k<BatchRows;++k)if(k<count) {
         const float p0=dot8(w[0],lo[k]+lane*8);
         const float p1=dot8(w[1],lo[k]+(lane+8)*8);
         const float p2=dot8(w[2],lo[k]+(lane+16)*8);
@@ -335,10 +335,14 @@ template<class Access>void probe_launch(const Access& a,uint16_t* scratch,int fl
         if(phase<0||phase==1)up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
     }else{
         if(phase<0||phase==0)norm_pack_once<<<dim3(a.n,HC),Threads,0,cs>>>(a,scratch);
-        if(phase<0||phase==1)down_packed_tiles<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a,scratch);
+        if(phase<0||phase==1) {
+            if(flow==3)down_packed_tiles<Access,8><<<dim3(LR/4+1,(a.n+7)/8),Threads,0,cs>>>(a,scratch);
+            else down_packed_tiles<<<dim3(LR/4+1,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a,scratch);
+        }
         if(phase<0||phase==2) {
-            if(flow==2){
-                up_rows8<<<dim3(N/8,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
+            if(flow==2||flow==3){
+                if(flow==3)up_rows8<Access,8><<<dim3(N/8,(a.n+7)/8),Threads,0,cs>>>(a);
+                else up_rows8<<<dim3(N/8,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
                 rows8_image(a,cs);
             }else up_mix<<<dim3(N/Cols,(a.n+Rows-1)/Rows),Threads,0,cs>>>(a);
         }
@@ -378,7 +382,7 @@ void qwen4_hc_dot2_read_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint16
 void qwen4_hc_dot2_probe_multi(const FusedGrArgs* a,int n,void* scratch,
                              std::size_t bytes,int flow,int phase,void* stream) {
 #if defined(STRATA_HIP_GFX906)
-    if(!a||n<1||n>kFusedGrMaxT||flow<0||flow>2||phase< -1||phase>(flow?2:1)||
+    if(!a||n<1||n>kFusedGrMaxT||flow<0||flow>3||phase< -1||phase>(flow?2:1)||
        (flow&&(!scratch||(reinterpret_cast<uintptr_t>(scratch)&15u)||bytes<size_t(n)*D*2)))
         throw std::invalid_argument("HC DOT2 probe: invalid scope/scratch/phase");
     Window w{};w.n=n;
@@ -396,7 +400,7 @@ void qwen4_hc_dot2_probe_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint1
                              void* scratch,std::size_t bytes,int flow,int phase,void* stream) {
 #if defined(STRATA_HIP_GFX906)
     validate(first);
-    if(n<1||first.apply||first.q8_mixed||flow<0||flow>2||phase< -1||phase>(flow?2:1)||
+    if(n<1||first.apply||first.q8_mixed||flow<0||flow>3||phase< -1||phase>(flow?2:1)||
        (flow&&(!scratch||(reinterpret_cast<uintptr_t>(scratch)&15u)||bytes<size_t(n)*D*2)))
         throw std::invalid_argument("HC DOT2 probe batch: invalid scope/scratch/phase");
     probe_launch(Batch{first,n,bf,fp},static_cast<uint16_t*>(scratch),flow,phase,stream);
@@ -414,6 +418,6 @@ bool qwen4_hc_dot2_read_packed_multi(const FusedGrArgs* a,int n,void* scratch,
 }
 void qwen4_hc_dot2_read_packed_batch(const FusedGrArgs& first,int n,uint16_t* bf,uint16_t* fp,
                                     void* scratch,std::size_t bytes,void* stream) {
-    qwen4_hc_dot2_probe_batch(first,n,bf,fp,scratch,bytes,2,-1,stream);
+    qwen4_hc_dot2_probe_batch(first,n,bf,fp,scratch,bytes,n>=8?3:2,-1,stream);
 }
 } // namespace strata::kernels

@@ -33,7 +33,8 @@ void qwen4_hc_dot2_read_packed_batch(const FusedGrArgs& first, int n,
 // flow1 packs normalized operands once, then consumes K2048 tiles. flow2 keeps
 // that producer/down path and replaces up with independent eight-lane rows;
 // its optional Q8_1 image is a separate, included stream-ordered node. phase=-1
-// executes the full read. Separate phases are diagnostic, not model timing.
+// executes the full read. flow3 reuses each matrix tile across eight input rows
+// with the same v1 arithmetic. Separate phases are diagnostic, not model timing.
 // flow0 phases: {norm/down,up}; flow1/2: {norm/pack,down,up+image}. Borrowed scratch
 // owns at least n*8192*sizeof(uint16_t) aligned bytes until stream completion.
 void qwen4_hc_dot2_probe_multi(const FusedGrArgs* rows, int n, void* scratch,
