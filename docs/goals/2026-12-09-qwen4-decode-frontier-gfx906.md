@@ -1860,3 +1860,48 @@ priority. Actual model timeline/overlap and its bounded original/OFF/ON timing
 controls remain pending. Affine clock interpolation, uncertainty, conservative
 sample interiors and missing/dropped-record refusal remain mandatory; sampled
 bodies in flight do not establish continuous instruction issue or occupancy.
+
+### 2026-12-10 — reprice the existing adaptive policy on the micro4 curve
+
+This is CPU preparation of a bounded follow-up, not a measured improvement.
+The serial-verifier width-cost experiment was neutral on full28 (100.965596
+versus100.970853t/s), so its two-prompt gain did not justify promotion. The
+new minimum-two-row micro-pipeline changes the measured cost curve materially:
+its4195 noninitial full28 windows have T3/T4 means22.409/23.512ms,
+T5/T6 means27.532/28.864ms and T7/T8 means32.909/34.369ms. The extra row costs
+only1.103,1.332 and1.460ms at these steps. These are native run+commit/output
+measurements, excluding the next drafter call; pooled TG remains the outcome.
+
+Exact source `e12e899` already admits `STRATA_DFLASH2_COST_BY_WIDTH=1` with
+MICRO4, adaptive DFlash2, spec8 and PW0. No new runtime or estimator is needed.
+The existing flag uses recent per-width medians after three post-first-visit
+samples, with affine fallback for unmeasured widths; it also observes the
+completed cost before the next width choice. This full existing behavior is
+the treatment, not an isolated median-estimator ablation. There is no forced
+exploration. Acceptance and measured drafter cost still determine whether the
+cheap even-width step is worthwhile; aggregate means do not establish a
+counterfactual speedup.
+
+Frozen plan `955d957476176d610df03d4596d336a7b671d97ab98ed99a293d1a57bd84ed37`
+uses the same e12 ELF, MICRO4 profile and original target weights, with only
+the existing cost flag added. Four fresh native processes run OFF–ON–ON–OFF;
+each executes actual AgentOps indices2 then18 at cap512. Exact canonical
+output IDs, input/work/finish and paired PP read geometry are required.
+Accepted/offered and chosen-width counts may change with the treatment.
+Before any GPU execution, advance to a separate paired full28 canary only
+for pooled TG gain>=2%, each ON warm-index18 TG time<=1.01×the mean OFF warm
+time, pooled PP time<=1.02×OFF, and at least three measured samples for each
+of T2/T3/T4 before the warm request in both ON arms. Insufficient training is
+inconclusive. A full28 diagnostic still requires the retained state, capacity,
+live task and installed replay gates before selection.
+
+The local packet is frozen but not uploaded or queued. Sixteen CPU checks
+cover actual retained-log parsing, explicit profile admission, target/work and
+PP-boundary rejection, allowed draft-trajectory changes, and synthetic
+advance-gate failures. An independent source review found no concrete
+causal or lifetime blocker; no GPU or performance claim follows. Future
+actual-T1 state-reference derivation removes MICROPIPE only along with the
+drafter, keeping the pinned e12 ELF/weights and clean candidate unchanged.
+The current frozen HTTP/promotion packet is unaffected.
+[Preflight receipt](../../bench/qwen4_decode/receipts/20261210-width-cost-micro-preflight.json)
+records the source, artifact and evidence hashes.
