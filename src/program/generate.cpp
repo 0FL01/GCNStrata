@@ -3400,8 +3400,11 @@ int main(int argc, char** argv) {
             : !multi_gpu || split_auto || split_same || o.split_skip_if_fits || primary_device!=0 ||
               split_at!=std::vector<int64_t>{10,20,30} || split_devs!=std::vector<int>{1,2,3}?
                 "requires fixed PP4 owners0..3 split10/20/30"
-            : o.native_preset.empty() || !o.stream_token || o.native_bf16 || o.native_bf16_extra?
-                "requires the original native streamed target and dense sources"
+            // --native enables BF16 SSM/router/indexer and PLE/shared scalar gates.
+            // Those unselected projections are preserved; the loader separately
+            // requires original Q8_0 storage for every selected dense W4 matrix.
+            : o.native_preset.empty() || !o.stream_token?
+                "requires the original native streamed target"
             : !o.no_prefill_borrow || o.prefill_head_alias || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096?
                 "requires owned prefill buffers and fixed chunk1..4096"
             : o.expert_profile.empty() || o.expert_cache==0 || o.expert_cache_per_layer ||
