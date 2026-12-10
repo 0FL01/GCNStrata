@@ -401,6 +401,14 @@ def effective_compose(document,name,manifest,root):
     need(bool(service.get('environment',{}).get('STRATA_API_KEY')),'selected Compose authentication binding did not resolve')
 
 
+def numerical_bank_implementation(root,manifest):
+    """Resolve the complete owned profile, including retained reference controls."""
+    config=root/'candidate.json'
+    need(sha(config)==manifest['recipe']['candidate']['config']['sha256'],
+         'Owned numerical candidate config changed')
+    return numerical_policy.resolved_implementation(load(config)['env'])
+
+
 def helper_payload(root,manifest,action,role,record=None):
     recipe=manifest['recipe'];identity=recipe['production'] if role=='production' else recipe['candidate']
     result={'action':action,'helpers':{name:(root/name).read_text() for name in ('render.py','common.py')},
@@ -564,7 +572,7 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
         numerical_banks={}
         if recipe['candidate'].get('numerical_transition'):
             bank_deadline=min(deadline,time.monotonic()+10)
-            bank_implementation=numerical_policy.resolved_implementation(recipe['candidate']['environment_delta'])
+            bank_implementation=numerical_bank_implementation(root,manifest)
             while True:
                 logs=run(['docker','logs',cid],timeout=30)
                 need(logs.returncode==0,'Numerical startup log unavailable')
@@ -574,8 +582,7 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
                 need(time.monotonic()<bank_deadline,'Numerical startup footer missing')
                 time.sleep(.1)
             (root/'numerical-bank-startup.private.log').write_bytes(raw)
-            banks=numerical_policy.bank_witness(raw.decode('utf-8'),
-                numerical_policy.resolved_implementation(recipe['candidate']['environment_delta']))
+            banks=numerical_policy.bank_witness(raw.decode('utf-8'),bank_implementation)
             numerical_banks={'numerical_resident_banks':banks,
                              'numerical_bank_log_sha256':digest(raw)}
             row.update(numerical_banks)

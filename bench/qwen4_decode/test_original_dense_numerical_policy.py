@@ -3,11 +3,13 @@ import copy
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import test_composition_numerical_policy as prior
 N,C=prior.N,prior.C
+import agentops_http_candidate as Candidate
 
 
 def original_dense_log():
@@ -155,5 +157,21 @@ class OriginalDenseNumericalPolicy(unittest.TestCase):
         for wrong in (old,dict(closed,numerical_runtime_witness=N.runtime_witness(prior.composition_log(),'native-composition')),
                       dict(closed,numerical_runtime_log_sha256='bad'),dict(closed,production_selected=True)):
             with self.assertRaises(RuntimeError):N.require_http_closed(wrong,N.ORIGINAL_DENSE_PROFILE)
+
+    def test_owned_http_startup_resolves_full_pinned_config_not_delta(self):
+        _,candidate,_,declared=self.fixtures()
+        with self.assertRaises(RuntimeError):N.resolved_implementation(declared['environment_delta'])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);config=root/'candidate.json';config.write_text(json.dumps(candidate))
+            manifest={'recipe':{'candidate':{'config':{'sha256':Candidate.sha(config)},
+                       'numerical_transition':declared,'environment_delta':declared['environment_delta']}}}
+            implementation=Candidate.numerical_bank_implementation(root,manifest)
+            self.assertEqual(implementation,'native-original-dense')
+            self.assertTrue(N.bank_log_ready(body_log(),implementation))
+            N.require_bank_summary(N.bank_witness(body_log(),implementation),N.ORIGINAL_DENSE_PROFILE)
+            config.write_text(json.dumps(dict(candidate,env=declared['environment_delta'])))
+            with self.assertRaises(RuntimeError):Candidate.numerical_bank_implementation(root,manifest)
+            manifest['recipe']['candidate']['config']['sha256']=Candidate.sha(config)
+            with self.assertRaises(RuntimeError):Candidate.numerical_bank_implementation(root,manifest)
 
 if __name__=='__main__':unittest.main()
