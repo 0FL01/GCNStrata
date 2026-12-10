@@ -3422,3 +3422,32 @@ See [the scoped DMA result](../QWEN4_HEAD_EP4_BULK_DMA.md) and
 [the complete receipt](../../bench/qwen4_decode/receipts/20261210-r14-head-ep4-bulk-dma.json).
 Original R14/061 failed diagnostics and R14/062 negative complete costs remain
 immutable. Selected production remains e12; the200t/s goal stays open.
+
+## R14/071–072 — measured narrow GDN4 projection and commit improvement
+
+Two disjoint GPU jobs completed the four-profile own-arithmetic discriminator:
+physicalGPU0/logicalrank0 and physicalGPU1/logicalrank3. Each native child
+returned0 and emitted1126 records, including16 numerical cases covering72
+accepted prefixes and1056 clean ABBA samples. Both original worker results
+remain1: the frozen C++ reporter chose the upper middle of22 samples while
+its Python reader averaged the middle pair. No raw artifact or original
+result was rewritten, and no extra GPU run was needed.
+
+An explicit CPU successor reproduces that original failure, verifies every
+native upper-median witness with unchanged tolerances, repeats all inventory,
+state, timing and cleanup checks, and separately computes conventional
+medians. Root independently reproduced both complete receipts byte-for-byte.
+Combined R2 projections plus bounded commit reduced clean producer+commit
+T2 from187.680 to88.320us onrank0 and187.280 to87.920us onrank3. T3 fell from
+198.080 to97.760us and197.040 to97.760us. R2 accounts for most of the gain;
+commit-only saves about5–8us. This isolated GDN4 operator uses actual layer0
+weights and HC-produced inputs with its own16-token prefix, not an old
+captured prestate. It is not a full-layer or end-to-end speed qualification.
+
+Root raw/public review:
+`a170d527d4e7c2b3152ba0cb97a19dd9e3b44038002ed1eff85d4193815a75e4`.
+See [the GDN scope and measurement](../QWEN4_HEAD_EP4_GDN_NARROW.md) and
+[the complete receipt](../../bench/qwen4_decode/receipts/20261210-head-ep4-gdn-narrow-r14.json).
+The next distinct numerical profile must establish clean complete-layer and
+full40 gains, then task/state/capacity qualification. Existing bulk dispatch
+and the selected e12 production profile are unchanged;200t/s remains open.
