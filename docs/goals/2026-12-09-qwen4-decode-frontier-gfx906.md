@@ -1696,3 +1696,45 @@ invent a reproduction to justify a broad adapter. The frozen corpus, empty hit
 files and checker provenance remain private; the
 [sanitized audit receipt](../../bench/qwen4_decode/receipts/20261210-retained-hanzi-audit.json)
 records their hashes and these limits.
+
+
+### R7 observer target discriminator: matched geometry exact, historical failure retained
+
+The first observer qualification (040) stopped in the original, uninstrumented
+`e12e899` arm: the first actual/cold request differed from its historical cache0
+output after 83 identical tokens. Diagnostic OFF and ON never ran. Preserve
+that result as **FAIL**; it supplies no model compute-overlap evidence.
+
+Fresh-process discriminator 041 used the same actual AgentOps input (index23,
+3751 tokens), cap128, greedy sampling, checkpoint1 and state/cache geometry in
+four arms: selected source64 actualT1, e12 actualT1, e12 linearT8 and e12
+micro4T8. All four emitted exactly the same 128 IDs and matched the four-owner
+committed-state fingerprints. The three e12 arms additionally matched all30
+full canonical GDN fingerprints, covering 65,863,680 recurrent+convolution
+bytes at frontier L3878. Selected64 has the legacy four-owner observer only;
+no full30 witness is claimed for that executable.
+
+All four measured PP boundaries were `[768,1536,2304,3072,3747,3750]`.
+The retained historical cache0 reference instead has
+`[768,1536,2304,3072,3750]`. Selected64 actualT1 itself reproduces the same
+historical divergence; therefore this bounded matched-geometry experiment
+finds no e12-specific or micro-specific regression. The extra PP3747 boundary
+is an observed difference, **not an independently isolated causal mechanism**.
+The historical oracle is unchanged, and 040 remains a failed comparison.
+
+[Sanitized source/ELF-bound discriminator receipt](../../bench/qwen4_decode/receipts/20261210-micro-target-geometry-r7.json)
+retains all arm/request hashes, exact comparisons, historical divergence and
+private evidence digests. Source `fda2937` persists rows before assertions.
+This single input does not establish full task quality, live performance,
+350K execution, STOP/reset or production qualification. Cold arm timings are
+retained only for audit.
+
+The corrected observer must use the explicitly pinned fresh same-geometry T1
+target from041, keeping the historical comparison separate. The native
+protocol has no RESET command: a second identical request is **hot/repeat**,
+and its actual reuse, work, IDs and canonical state must match across arms.
+Cold diagnostic ON/OFF bounds the whole request containing focused recording;
+hot diagnostic OFF/original separately bounds code-generation cost. Neither
+bounds an isolated focused window. The diagnostic runtime12f/ELF remains
+frozen, and a build-time opt-in with default stubs is required before source
+integration so normal Q8 code generation omits observer instrumentation.
