@@ -1795,3 +1795,33 @@ separate fresh HTTP campaign, not an empty-KFD claim while production runs.
 The 200 t/s goal remains open; next architecture selection must address dominant
 T2/T3 complete-window latency and quantify occupancy, communication and barrier
 cost before another full-runtime experiment.
+
+
+### Min2 pipeline passes actual AgentOps at 117.23 t/s; installation is a separate gate (2026-12-10)
+
+The fresh source e12 / ELF ae46a9d6 original-head HTTP window completed all eight
+unchanged live tasks. Both repeats retain identical application trajectories
+and final artifacts to selected64, with zero tool-argument errors. Actual
+pooled decode is 117.226996 t/s (30504 tokens / 260213.1 ms), versus 104.021808 t/s
+(30504 / 293246.2 ms), a 12.6946% gain. Input work remains 175212 fresh tokens.
+Total live TTCR falls 512.906315→478.498763 s, ratio 0.9329165.
+
+The 28-request frozen HTTP replay preserves application output and work,
+12993 generated / 90331 fresh tokens. It reaches 114.175896 t/s against the
+explicit selected64 performance reference 101.843498 t/s, ratio 1.12109165.
+The raw harness retains MISMATCH / exit 1: its original target fixture used
+different speculation, so offered/accepted counters differ. Independent raw
+review confirms that these are the only differences permitted by the existing
+frozen comparator. No oracle was edited after observing results. HTTP carries
+no native output-ID dump; the separate native full-28 gate supplies that proof.
+
+The window exited its lease with code 0, closed its owned candidate and forward, retained no
+task containers/volumes and restored exact selected64 healthy/loaded/idle with
+authenticated checks. Source e12 is already an ancestor of published main.
+The concrete kernel release plus freshly qualified MTP1207 alternate is
+admitted, but installation, installed 28-request replay and final readback remain a
+separate operation. The active live drafter here is DFlash2, not MTP1207.
+The goal remains >=200 t/s; the next architecture must improve complete windows,
+including dominant narrow execution. [HTTP receipt](../../bench/qwen4_decode/receipts/20261210-micro-min2-http.json)
+retains exact identities, raw failure status, performance denominators and
+private evidence hashes.
