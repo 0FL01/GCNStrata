@@ -65,3 +65,23 @@ complete phase identity, clock bounds and route census remain mandatory.
 A separate same-original-ELF `STRATA_SH_STREAM=0` control may measure inline
 scheduling against selected e12, with its own output/state and timing checks.
 It is a candidate scheduling change, not observer-overhead evidence.
+
+R11/030 passes original/OFF/ON output and all-owner/full-GDN state, 48 actual
+windows of each T2/T3, all clocks, all forty layers, route census and the frozen
+perturbation limits. The selected shared path is confirmed forked. The separate
+inline candidate is slower: 86.39090 to 84.01431 t/s in this state-instrumented
+1024-token screen, so it remains unselected.
+
+Instrumented routed GU/hidden/down totals are 4.67294/6.44130 ms at T2/T3.
+HC reads total 3.52108/4.08225 ms, mixer 7.13487/8.24507 ms and router/plan
+1.98069/2.09751 ms. The route-count maximum over balanced mean averages
+1.62461/1.56979 for four ranks; those counts are not weighted kernel cost.
+Global EP4 alone lacks the routed budget needed by its idealized 15 ms target.
+
+The main-stream gap from RouterDone to SharedBegin costs 1.44054/2.47582 ms,
+with no native model operation between the two markers. The first marker's
+serial quadratic route census accounts for material observer work. This is
+retained instrumented evidence, not an exact subtraction from OFF timing.
+A successor replaces that census with a route-ID snapshot and host analysis
+before drawing finer body-cost conclusions. See
+`bench/qwen4_decode/receipts/20261210-r11-adaptive-phase-fork.json`.
