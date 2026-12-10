@@ -49,6 +49,7 @@ def run(a):
     manifest = load(C.pin(plan['manifest']))
     harness, binding = S.local_binding(plan, manifest)
     from protocol import canonical_message
+    from compare import compare
     identity = {'source_commit': 'a6b17152897c3f7778c3ccc6b20576e794c22ad4',
                 'elf_sha256': 'e02a5ecd19b03c3bc894b14449e0c270fbe1475d69a8e68190e403c28e90357d',
                 'config_sha256': '6dac5e47efcbbdfd2e55480d7c25c57cf213cfaa496e4dd428eb640848c28f52'}
@@ -119,7 +120,7 @@ def run(a):
             for key, results in [('candidate', live), ('reference', baseline['live'])]}
     need(receipt['totals'] == {'candidate': totals, 'reference': reference_totals} and receipt['ttcr_s'] == ttcr,
          'Raw pooled native work, measured times or complete successful TTCR differ from receipt')
-    need(receipt['comparison'] == [I.compare(baseline['live'][i], live[i]) for i in range(2)] and
+    need(receipt['comparison'] == [compare(baseline['live'][i], live[i]) for i in range(2)] and
          receipt['all_tasks_successful_both_arms'] is True, 'Actual unchanged task comparison differs')
     need(inventory(root) == before, 'Original HTTP receipts changed during CPU analysis')
     result = {'schema': 'qwen4.w4a4-g16-http-closure.v1', 'status': 'CLOSED_QUALITY_PASS_WITH_EXACT_COMMITTED_REPLAY',
