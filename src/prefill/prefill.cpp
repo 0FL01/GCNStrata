@@ -5306,9 +5306,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             auto* device_plan = reinterpret_cast<AffinePlan*>(m.grp_gu);
                             // Native MMQ's ordinary GU rows are [gate512|up512].
                             strata::kernels::Qwen4AffineGuOutput gu{m.GU, m.GU + kFF, kFF2, 1};
+                            // Bulk4 reuses four A4 rows without changing the
+                            // per-row reduction. Keep short prompt slices and
+                            // all decode/verifier execution on the narrow path.
+                            const auto w4a4_gu = T >= 16
+                                ? strata::kernels::qwen4_w4a4_gu_grouped_bulk4
+                                : strata::kernels::qwen4_w4a4_gu_grouped;
+                            const auto w4a4_down = T >= 16
+                                ? strata::kernels::qwen4_w4a4_down_grouped_bulk4
+                                : strata::kernels::qwen4_w4a4_down_grouped;
                             pt.mark(kPfGemmGU, cs);
                             const bool gu_ok = core::qwen4_affine_gu::w4a4()
-                                ? strata::kernels::qwen4_w4a4_gu_grouped(device_plan->ptr, m.bounds_dev,
+                                ? w4a4_gu(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
                                     m.Xq, (int)m.T_max, gu, m.cs) &&
                                   strata::kernels::qwen4_w4a4_swiglu_grouped(gu, m.bounds_dev,
@@ -5323,7 +5332,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                             pt.mark(kPfGemmD, cs);
                             const bool down_ok = core::qwen4_affine_gu::w4a4()
-                                ? strata::kernels::qwen4_w4a4_down_grouped(device_plan->ptr, m.bounds_dev,
+                                ? w4a4_down(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.ids_identity, (int)order.size(), (int)(T*K),
                                     m.Hq, m.Dm, N, m.cs)
                                 : strata::kernels::native_qwen4_down_grouped(runtime, device_plan->ptr,
