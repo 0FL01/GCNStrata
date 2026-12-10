@@ -157,7 +157,7 @@ int main(int argc,char** argv){
                 b.run();c.run();s.sync();std::vector<double> bt,ct;for(int repeat=0;repeat<2;++repeat){bt.push_back(b.time(s));ct.push_back(c.time(s));ct.push_back(c.time(s));bt.push_back(b.time(s));}
                 Graph previous(s.s,4,[&]{need(K::qwen4_dense_w4_dequant_f16_scalar(w.w4.data,scratch.as<uint16_t>(),w.k,w.m,s.s),"scalar timed control");});
                 previous.run();c.run();s.sync();std::vector<double> pt,nt;for(int repeat=0;repeat<2;++repeat){pt.push_back(previous.time(s));nt.push_back(c.time(s));nt.push_back(c.time(s));pt.push_back(previous.time(s));}
-                std::printf("{\"kind\":\"expansion_timing\",\"name\":\"%s\",\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_baseline\":%.9f,\"previous_scalar_us\":%.6f,\"candidate_over_previous_scalar\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":4}\n",w.name.c_str(),median(bt),median(ct),median(ct)/median(bt),median(pt),median(nt)/median(pt));
+                std::printf("{\"kind\":\"expansion_timing\",\"name\":\"%s\",\"baseline_us\":%.6f,\"candidate_us\":%.6f,\"candidate_over_baseline\":%.9f,\"previous_scalar_us\":%.6f,\"same_elf_candidate_us\":%.6f,\"candidate_over_previous_scalar\":%.9f,\"ABBA_repeats\":2,\"graph_iterations\":4}\n",w.name.c_str(),median(bt),median(ct),median(ct)/median(bt),median(pt),median(nt),median(nt)/median(pt));
             }
             if(layer==0){partial_checks(s,*matrices.front());partial_checks(s,*matrices.back());}
             for(int T:{512,4096}){
