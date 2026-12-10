@@ -42,6 +42,9 @@ bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out
 // and owns k*m*2 output bytes, disjoint from the exact packed bank extent.
 bool qwen4_dense_w4_dequant_f16(const void* weights,uint16_t* out,
                                int k,int m,void* stream);
+// Same-ELF scalar dataflow control for the component experiment.
+bool qwen4_dense_w4_dequant_f16_scalar(const void* weights,uint16_t* out,
+                                      int k,int m,void* stream);
 
 // tile=0: T1..8, weights reused by all tokens of a logical32-lane row.
 // tile=4: T1..8, full prepared activations staged once per CTA; fixed K.
