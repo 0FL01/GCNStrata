@@ -51,7 +51,7 @@ def analyze(rows):
     require(len(configs) == 1 and configs[0]["schema"] == 1, "config/schema")
     cfg = configs[0]
     mode, reps = cfg["mode"], cfg["reps"]
-    require(mode in ("hpa", "sdot4", "hbm"), "unknown mode")
+    require(mode in ("hpa", "fdot2", "sdot4", "sdot8", "udot8", "hbm"), "unknown mode")
     require(cfg["threads_per_block"] == 256 and cfg["accumulators"] == 16 and
             1 <= cfg["blocks_per_cu"] <= 16 and 16 <= cfg["iterations"] <= 1048576,
             "probe geometry/iteration scope")
@@ -78,7 +78,7 @@ def analyze(rows):
         require(math.isfinite(s["event_ms"]) and s["event_ms"] > 0, "event duration")
     scale = 1e9 if mode == "hbm" else 1e12
     result = {"mode": mode, "source_commit_claim": cfg["source_commit"], "gpu_count": len(ids),
-              "unit": "logical_copy_GB_s" if mode == "hbm" else ("TFLOP_s" if mode == "hpa" else "TOP_s"),
+              "unit": "logical_copy_GB_s" if mode == "hbm" else ("TFLOP_s" if mode in ("hpa", "fdot2") else "TOP_s"),
               "devices": [], "notes": [
                   "Bind this source claim to a clean source/tree, probe ELF and compiler manifest externally.",
                   "Clock readbacks are sparse observations, not cycle-integrated clocks or strict frequency bounds.",
@@ -94,7 +94,7 @@ def analyze(rows):
             expected = cfg["batch"] * cfg["copy_mib"] * 1024**2 * 2
         else:
             expected = cfg["batch"] * d["blocks"] * cfg["threads_per_block"] * cfg["accumulators"] * cfg["iterations"]
-            expected *= 2 if mode == "hpa" else 8
+            expected *= 2 if mode == "hpa" else 4 if mode == "fdot2" else 8 if mode == "sdot4" else 16
         require(expected == d["work_units_per_sample"], "instruction/byte count mismatch")
         total_work += expected
         times = [s["event_ms"] for s in samples if s["device"] == d["device"]]
@@ -102,7 +102,7 @@ def analyze(rows):
                   any(g["begin_ns"] <= c["begin_ns"] <= c["end_ns"] <= g["end_ns"] for g in groups)]
         sclk = [c["sclk_hz"] for c in clocks if c["sclk_hz"] > 0]
         mclk = [c["mclk_hz"] for c in clocks if c["mclk_hz"] > 0]
-        model = ([d["cu"] * 64 * (2 if mode == "hpa" else 8) * f / 1e12 for f in sclk]
+        model = ([d["cu"] * 64 * (2 if mode == "hpa" else 4 if mode == "fdot2" else 8 if mode == "sdot4" else 16) * f / 1e12 for f in sclk]
                  if mode != "hbm" else [2 * f * d["memory_bus_bits"] / 8 / 1e9 for f in mclk])
         result["devices"].append({"device": d["device"], "bdf": d["bdf"], "work_units_per_sample": expected,
                                   "event_ms": stats(times), "rate": stats([expected / (t * .001) / scale for t in times]),

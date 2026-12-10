@@ -79,6 +79,44 @@ void dot_probe(uint32_t* out, int iterations) {
     for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = uint32_t(a[j]);
 }
 
+// All modes use the same 16 independent accumulators as the original probe.
+// Signed nibble squares sum to 60; unsigned squares sum to 764.
+template<bool Unsigned> __global__ __launch_bounds__(block_size)
+void dot8_probe(uint32_t* out, int iterations) {
+    const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+    uint32_t a[accumulators];
+    constexpr uint32_t packed = 0x1234fedcu;
+    #pragma unroll
+    for (int j = 0; j < accumulators; ++j) a[j] = ((tid & 31u) * 17u + j) & 1023u;
+    #pragma unroll 1
+    for (int k = 0; k < iterations; ++k) {
+        #pragma unroll
+        for (int j = 0; j < accumulators; ++j) {
+            if constexpr (Unsigned)
+                asm volatile("v_dot8_u32_u4 %0, %1, %1, %0" : "+v"(a[j]) : "v"(packed));
+            else
+                asm volatile("v_dot8_i32_i4 %0, %1, %1, %0" : "+v"(a[j]) : "v"(packed));
+        }
+    }
+    #pragma unroll
+    for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = a[j];
+}
+__global__ __launch_bounds__(block_size)
+void fdot2_probe(uint32_t* out, int iterations) {
+    const unsigned tid = blockIdx.x * blockDim.x + threadIdx.x;
+    float a[accumulators];
+    #pragma unroll
+    for (int j = 0; j < accumulators; ++j) a[j] = float(((tid & 31u) * 17u + j) & 1023u);
+    #pragma unroll 1
+    for (int k = 0; k < iterations; ++k) {
+        #pragma unroll
+        for (int j = 0; j < accumulators; ++j)
+            asm volatile("v_dot2_f32_f16 %0, %1, %2, %0"
+                         : "+v"(a[j]) : "v"(hpa_a), "v"(hpa_b));
+    }
+    #pragma unroll
+    for (int j = 0; j < accumulators; ++j) out[size_t(tid) * accumulators + j] = __float_as_uint(a[j]);
+}
 template<int selector> __device__ __forceinline__ void hpa_step(float& a) {
     if constexpr (selector == 0)
         asm volatile("v_fma_mix_f32 %0, %1, %2, %0 op_sel:[0,0,0] op_sel_hi:[1,1,0]"
@@ -131,7 +169,7 @@ Options parse(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         std::string k = argv[i];
         if (k == "--help") {
-            std::cout << "roofline_probe --mode sdot4|hpa|hbm --devices 0[,1,2,3] --source-commit SHA40\n"
+            std::cout << "roofline_probe --mode sdot4|sdot8|udot8|fdot2|hpa|hbm --devices 0[,1,2,3] --source-commit SHA40\n"
                          "  [--iterations 65536] [--blocks-per-cu 8] [--batch N]\n"
                          "  [--reps 20] [--warmups 5] [--mib 256] [--poll-ms 10]\n";
             std::exit(0);
@@ -153,7 +191,7 @@ Options parse(int argc, char** argv) {
         else if (k == "--poll-ms") o.poll_ms = bounded(v, 5, 1000);
         else throw std::runtime_error("unknown argument: " + k);
     }
-    if (o.mode != "sdot4" && o.mode != "hpa" && o.mode != "hbm") throw std::runtime_error("mode required");
+    if (o.mode != "sdot4" && o.mode != "sdot8" && o.mode != "udot8" && o.mode != "fdot2" && o.mode != "hpa" && o.mode != "hbm") throw std::runtime_error("mode required");
     if (o.devices.size() != 1 && o.devices.size() != 4) throw std::runtime_error("select one or four GPUs explicitly");
     if (std::set<int>(o.devices.begin(), o.devices.end()).size() != o.devices.size()) throw std::runtime_error("duplicate GPU");
     if (o.source.size() != 40 || o.source.find_first_not_of("0123456789abcdef") != std::string::npos)
@@ -211,6 +249,12 @@ struct Group {
 void launch(const Options& o, Device& d) {
     if (o.mode == "sdot4") hipLaunchKernelGGL(dot_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
                                               static_cast<uint32_t*>(d.dst), o.iterations);
+    else if (o.mode == "sdot8") hipLaunchKernelGGL((dot8_probe<false>), dim3(d.blocks), dim3(block_size), 0, d.stream,
+                                                static_cast<uint32_t*>(d.dst), o.iterations);
+    else if (o.mode == "udot8") hipLaunchKernelGGL((dot8_probe<true>), dim3(d.blocks), dim3(block_size), 0, d.stream,
+                                                static_cast<uint32_t*>(d.dst), o.iterations);
+    else if (o.mode == "fdot2") hipLaunchKernelGGL(fdot2_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
+                                                static_cast<uint32_t*>(d.dst), o.iterations);
     else if (o.mode == "hpa") hipLaunchKernelGGL(hpa_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
                                                 static_cast<uint32_t*>(d.dst), o.iterations);
     else hipLaunchKernelGGL(copy_probe, dim3(d.blocks), dim3(block_size), 0, d.stream,
@@ -219,7 +263,7 @@ void launch(const Options& o, Device& d) {
 }
 uint64_t work(const Options& o, const Device& d) {
     if (o.mode == "hbm") return uint64_t(o.batch) * d.bytes * 2; // Logical read + write, NOT a DRAM counter.
-    return uint64_t(o.batch) * d.blocks * block_size * accumulators * o.iterations * (o.mode == "hpa" ? 2 : 8);
+    return uint64_t(o.batch) * d.blocks * block_size * accumulators * o.iterations * (o.mode == "hpa" ? 2 : o.mode == "fdot2" ? 4 : o.mode == "sdot4" ? 8 : 16);
 }
 } // namespace
 
@@ -331,6 +375,12 @@ int main(int argc, char** argv) try {
                 const int j = i % accumulators;
                 const unsigned seed = (((i / accumulators) & 31u) * 17u + j) & 1023u;
                 if (o.mode == "sdot4") expected = seed + 2u * unsigned(o.iterations);
+                else if (o.mode == "sdot8") expected = seed + 60u * unsigned(o.iterations);
+                else if (o.mode == "udot8") expected = seed + 764u * unsigned(o.iterations);
+                else if (o.mode == "fdot2") {
+                    const float f = float(seed + 11u * unsigned(o.iterations));
+                    std::memcpy(&expected, &f, sizeof(expected));
+                }
                 else {
                     constexpr int increment[4] = {3, 6, 4, 8};
                     const float f = float(seed + unsigned(increment[j % 4] * o.iterations));
