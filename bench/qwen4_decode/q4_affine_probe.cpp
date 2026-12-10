@@ -424,6 +424,10 @@ void run_case(const Frame& seed,const Weights& w,const Packed& packed,const Buff
     independent_gu(w,c,new_plan,dg);check_prepare(c,direct);check_prepare(c,dual);old_down_control(old,direct);
     const auto original=old.out.get();const Error changed=error(dy,original);
     if(t==seed.t){
+        for(auto* a:{&direct,&dual})
+            need(!K::qwen4_affine_gu_grouped(new_plan.gp(),new_plan.starts(),new_plan.p.as<int32_t>(),
+                new_plan.tok(),new_plan.cap_groups,new_plan.cap,a->prepared.data+4,c.f.t,a->view(),a->dot,c.stream),
+                "unaligned prepared GU input rejected before launch");
         Candidate interleaved(c,new_plan,K::Qwen4AffineDot::Dot8,2);interleaved.run(0);
         ck(cudaStreamSynchronize(c.stream),"interleaved output join");need(interleaved.canonical_gu()==dg,"element-interleaved GU stride");
         exact(interleaved.hq,dh,"element-interleaved hidden");exact(interleaved.parts,dp,"element-interleaved down");interleaved.guards();

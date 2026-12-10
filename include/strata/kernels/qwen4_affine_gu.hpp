@@ -95,6 +95,8 @@ struct Qwen4AffineGuOutput {
 // round(b*sum_x)); term=round(dx*affine). Lane i adds group i and i+32,
 // then a logical32-lane XOR reduction in order16,8,4,2,1. Dot4 and Dot8 must
 // reproduce this same new target. Legacy FP32 intermediate bits are not a gate.
+// prepared must be 16-byte aligned; the host entry rejects other pointers
+// before any launch. Token/group strides preserve alignment of vector loads.
 bool qwen4_affine_gu_grouped(const unsigned long long* packed_group_ptr,
                             const int32_t* group_start, const int32_t* n_groups,
                             const int32_t* ent_tok, int cap_groups, int cap_entries,
