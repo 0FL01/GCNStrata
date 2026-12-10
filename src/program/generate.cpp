@@ -63,6 +63,8 @@
 #include "strata/core/native_head.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/qwen4_ep_placement.hpp"
+#include "strata/core/qwen4_dflash_tree.hpp"
+#include "strata/core/qwen4_tree_fixture.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/program/mtp_prefill_schedule_device.hpp"
 #include "../core/dflash2_qwen.hpp"
@@ -5589,6 +5591,33 @@ int main(int argc, char** argv) {
     // STRATA_DFLASH2=<draft gguf> (opt-in, serve, no --mtp, --pipeline-windows 0): the native Qwen3.8 DFlash2 drafter
     // (src/core/dflash2_qwen.hpp) proposes up to 7 tokens a window.  It lives on STRATA_DFLASH2_DEV (default: the last
     // stage's GPU) and is allocated here, before the expert caches are sized, so they are sized around it.
+    const char* tree_env=std::getenv("STRATA_QWEN4_TREE");
+    const bool df2_tree=tree_env&&std::strcmp(tree_env,"1")==0;
+    if(tree_env&&std::strcmp(tree_env,"0")!=0&&!df2_tree) {
+        std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE must be 0 or 1\n");return 2;
+    }
+    const char* tree_record=std::getenv("STRATA_QWEN4_TREE_RECORD");
+    const char* tree_replay=std::getenv("STRATA_QWEN4_TREE_REPLAY");
+    if((tree_record||tree_replay)&&!df2_tree) {
+        std::fprintf(stderr,"strata generate: tree fixtures require STRATA_QWEN4_TREE=1\n");return 2;
+    }
+    std::unique_ptr<strata::core::Qwen4TreeFixture> tree_fixture;
+    if(tree_record||tree_replay) {
+        try { tree_fixture=std::make_unique<strata::core::Qwen4TreeFixture>(tree_record,tree_replay); }
+        catch(const std::exception& e) {std::fprintf(stderr,"strata generate: %s\n",e.what());return 2;}
+    }
+    if(df2_tree) {
+        const char* draft=std::getenv("STRATA_DFLASH2");
+        const char* why=!strata::core::kQ4Lite?"requires Qwen4 geometry"
+            : !draft||!*draft?"requires native DFlash2"
+            : !o.serve||!o.mtp.empty()||o.pipeline_windows||o.batch?"requires single-stream DFlash serve"
+            : o.layer_split!="10,20,30"?"requires PP4 split10,20,30"
+            : o.spec<2||o.spec>8?"requires spec2..8"
+            : o.suffix_draft||o.lookup_chain?"does not combine lookup proposals"
+            : std::getenv("STRATA_DFLASH2_REPLAY")||std::getenv("STRATA_DFLASH2_RECORD")?"requires live selector edges"
+            : nullptr;
+        if(why) {std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE: %s\n",why);return 2;}
+    }
     const char* df2_cost_env = std::getenv("STRATA_DFLASH2_COST_BY_WIDTH");
     const bool df2_cost_by_width = df2_cost_env && std::strcmp(df2_cost_env, "1") == 0;
     if (df2_cost_env && std::strcmp(df2_cost_env, "0") != 0 && !df2_cost_by_width) {
@@ -15746,6 +15775,8 @@ int main(int argc, char** argv) {
             // the next window are in drafts[0..df2_k)
             int64_t df2_hi = -1;
             int df2_k = 0;
+            strata::core::Qwen4TokenTree df2_tree_plan;
+            int64_t tree_rounds=0,tree_nodes=0,tree_kept=0;
             // STRATA_DFLASH2_T: the window width (1..8), or 0 (the default): ask a full block and verify the prefix the
             // policy prices best (strata/spec/dflash2_policy.hpp; one learned state for greedy and one for sampled requests)
             static const int df2_T = [] {
@@ -16581,6 +16612,12 @@ int main(int argc, char** argv) {
                                          : from_sfx ? sbuf[(size_t) i - 1]
                                                     : drafts[(size_t) i - 1];
                 for (int i = 0; i < chain_n; ++i) window[(size_t) (T_mtp + i)] = cbuf[(size_t) i];
+                const bool tree_round=df2_tree&&!first_window&&df2_k>0;
+                strata::core::Qwen4TreeAcceptance tree_accept;
+                if(tree_round) {
+                    if(df2_tree_plan.n!=T||df2_tree_plan.token[0]!=x) {std::printf("ERR DFlash tree pending anchor mismatch\n");return 1;}
+                    std::copy_n(df2_tree_plan.token,T,window.begin());
+                }
                 drive.d.layers = 0;
                 drive.d.experts = 0;
                 drive.d.failed = false;
@@ -16649,7 +16686,15 @@ int main(int argc, char** argv) {
                     // fed-back head `x` (it joins `consumed` only after this window commits), then the drafts
                     // before that row - what plain decode would have counted there.  (Until 0.1.19 only row 0
                     // was staged, and the drafted rows read unwritten slots.)
-                    strata::kernels::penalty_rows(consumed.data(), (int64_t) consumed.size(), window.data(), T,
+                    if(tree_round) {
+                        std::vector<int32_t> one_history(size_t(T)*hist_n);
+                        for(int row=0;row<T;++row) {
+                            int32_t path[8];const int npath=df2_tree_plan.depth[row]+1;
+                            for(int d=0;d<npath;++d)path[d]=df2_tree_plan.token[df2_tree_plan.at_depth[row][d]];
+                            strata::kernels::penalty_rows(consumed.data(),(int64_t)consumed.size(),path,npath,hist_n,one_history.data());
+                            std::copy_n(one_history.data()+size_t(npath-1)*hist_n,hist_n,hist_stage.data()+size_t(row)*hist_n);
+                        }
+                    } else strata::kernels::penalty_rows(consumed.data(), (int64_t) consumed.size(), window.data(), T,
                                                   hist_n, hist_stage.data());
                     const strata::core::OnDevice on_h(hist_dev);
                     cudaMemcpy(d_hist, hist_stage.data(), (size_t) T * (size_t) hist_n * sizeof(int32_t),
@@ -16662,7 +16707,9 @@ int main(int argc, char** argv) {
                 // a suffix window and the lookup chain's tail are point masses and keep the exact-match rule
                 // (never on a first window: a merged one holds prompt tokens, not drafts)
                 if (use_mtp && mtp.prob() && !from_sfx && !first_window && T_mtp > 1) ver.set_spec_q(mtp.spec_q(), T_mtp - 1);
-                if (!ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) {
+                const bool verified=tree_round ? ver.run_tree(df2_tree_plan,p,win_pool_fn,win_pool_user,outv.data(),err)
+                    : ver.run(T,window.data(),p,win_pool_fn,win_pool_user,outv.data(),err);
+                if (!verified || drive.d.failed) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
                 }
@@ -16682,8 +16729,14 @@ int main(int argc, char** argv) {
                     }
                 }
                 int a = merged ? T - 1 : 0;   // a merged window commits every row, as the prompt windows do
-                while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
-                if (df2 && !first_window && T > 1) df2_pol.observe_accept(df2_margin, T - 1, a);
+                if(tree_round) {
+                    tree_accept=strata::core::qwen4_tree_accept(df2_tree_plan,outv.data());
+                    for(int i=0;i<tree_accept.n_keep;++i) {
+                        window[i]=df2_tree_plan.token[tree_accept.rows[i]];outv[i]=tree_accept.emitted[i];
+                    }
+                    a=tree_accept.n_keep-1;
+                } else while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
+                if (df2 && !first_window && T > 1 && !tree_round) df2_pol.observe_accept(df2_margin, T - 1, a);
                 if (mtp_adapt_on && !first_window) {
                     mtp_depth_policy.observe_accept(dprob.data(), T - 1, a);
                     ++mtp_adapt_widths[T];
@@ -16694,7 +16747,7 @@ int main(int argc, char** argv) {
                 });
                 if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
                 if (chain_n > 0) { ++chain_windows; chain_drafts += chain_n; chain_ok += std::max(0, a - (T_mtp - 1)); }
-                if (!from_sfx && !first_window)
+                if (!from_sfx && !first_window && !tree_round)
                     for (int d = 0; d < T_mtp - 1 && d < 8 && d <= a; ++d) { ++dp_tested[d]; dp_ok[d] += d < a; }
                 const Clock::time_point tw1 = Clock::now();
                 std::thread adapt_thr;   // the adaptive tier beside the commit and the draft (as in generate)
@@ -16705,7 +16758,9 @@ int main(int argc, char** argv) {
                 // Merged prompt/decode windows are new in main and stay on the original commit path.
                 const bool defer_primary_commit = primary_commit_eligible && !merged;
                 PrimaryCommitScope primary_scope{ver, defer_primary_commit, defer_primary_commit ? &adapt_thr : nullptr};
-                if (!ver.commit(kept_rows, err, defer_primary_commit ? &primary_context : nullptr)) {
+                const bool committed=tree_round ? ver.commit_tree(tree_accept.rows,kept_rows,err)
+                    : ver.commit(kept_rows,err,defer_primary_commit?&primary_context:nullptr);
+                if (!committed) {
                     if (defer_primary_commit) { std::string drain_err; primary_scope.active = !ver.wait_commit(drain_err); }
                     if (adapt_thr.joinable()) adapt_thr.join();
                     std::printf("ERR %s\n", err.c_str());
@@ -16735,6 +16790,7 @@ int main(int argc, char** argv) {
                     draft_offered += T - 1;
                     draft_accepted += a;
                 }
+                if(tree_round) {++tree_rounds;tree_nodes+=T;tree_kept+=kept_rows;}
                 first_window = false;
                 bool eos = false;
                 for (int i = merged ? a : 0; i < kept_rows && produced_n < max_new && !eos; ++i) {   // (merged: row T-1 only)
@@ -16794,7 +16850,11 @@ int main(int argc, char** argv) {
                             static std::FILE* rec = [] { const char* f = std::getenv("STRATA_DFLASH2_RECORD"); return f ? std::fopen(f, "ab") : nullptr; }();
                             static std::FILE* rep = [] { const char* f = std::getenv("STRATA_DFLASH2_REPLAY"); return f ? std::fopen(f, "rb") : nullptr; }();
                             const int32_t anchor = outv[(size_t) kept_rows - 1];
-                            if (rep != nullptr) {
+                            if(tree_fixture&&tree_fixture->replay()) {
+                                df2_tree_plan=tree_fixture->proposal(np,anchor,B);
+                                df2_k=B-1;
+                                for(int i=1;i<B;++i)drafts[size_t(i-1)]=df2_tree_plan.token[i];
+                            } else if (rep != nullptr) {
                                 int64_t key[3];
                                 int32_t tok[7];
                                 if (std::fread(key, sizeof key, 1, rep) != 1 || std::fread(tok, sizeof tok, 1, rep) != 1 ||
@@ -16805,7 +16865,12 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                strata::core::dflash2_qwen::SelectorLattice lattice;
+                                const auto r = df2_tree ? df2->ask_lattice(anchor,np,B,lattice) : df2->ask(anchor, np, B);
+                                if(df2_tree) {
+                                    df2_tree_plan=strata::core::qwen4_dflash_tree(anchor,r.top_ids.data(),lattice.edges.data(),r.steps,B);
+                                    if(tree_fixture)df2_tree_plan=tree_fixture->proposal(np,anchor,B,&df2_tree_plan);
+                                }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
@@ -16833,7 +16898,7 @@ int main(int argc, char** argv) {
                         df2_ask_last = std::chrono::duration<double, std::milli>(Clock::now() - k0).count();
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
-                        if (df2_T == 0 && df2_k > 0) {
+                        if (df2_T == 0 && df2_k > 0 && !df2_tree) {
                             df2_k = df2_pol.choose(df2_margin, df2_k, df2_ask_last);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
@@ -16887,6 +16952,8 @@ int main(int argc, char** argv) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
             }
+            if(df2_tree)std::fprintf(stderr,"strata dflash2 tree: %lld windows %lld verifier nodes %lld committed inputs %.6f emitted/window\n",
+                (long long)tree_rounds,(long long)tree_nodes,(long long)tree_kept,tree_rounds?double(tree_kept)/tree_rounds:0.0);
             if (q4_mtp_adapt_mode && dec_windows > 0) {
                 std::string widths, costs, conditional;
                 for (int t = 1; t <= 8; ++t) {

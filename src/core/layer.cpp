@@ -645,11 +645,19 @@ int64_t qsa_kv_resident() { return g_kv_resident; }
 int64_t qsa_kv_resident_min() { return 20480; }
 uint64_t qsa_kv_host_bytes() { return g_kv_host_bytes; }
 
+namespace {
+int tree_spare_pages(const ModelGeometry& g, const KvPlan& p, int64_t ring_cells) {
+    const char* e=std::getenv("STRATA_QWEN4_TREE");
+    return e && e[0]=='1' && e[1]==0 && kQ4Lite && g.n_layers==40 &&
+        g_kv_int8 && !g_kv_q4 && !g_kv_hybrid && p.mode==0 && ring_cells==0 ? 24 : 0;
+}
+}
+
 uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_rope, int64_t ring_cells) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
     uint64_t n = 0;
-    n += kv_pool_bytes(s, p.slots, g_kv_hybrid && ring_cells <= 0,
+    n += kv_pool_bytes(s, p.slots + tree_spare_pages(g,p,ring_cells), g_kv_hybrid && ring_cells <= 0,
                            g_kv_int8 || g_kv_hybrid) + 4 * 16;   // K/V pools (the VRAM slots)
     n += (uint64_t) p.pages * 4;                                               // page_table
     if (p.mode == 1) n += strata::kernels::kv_stream_map_bytes(p.slots) + 6 * 16;   // the residency map
@@ -684,7 +692,8 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.kv_rot = st.kv_q4 || (st.kv_int8 && g_kv_int8_rot);   // K8V4 rotates only V (below)
     st.kv_mode = p.mode;
     st.n_slots = p.slots;
-    const uint64_t rows = (uint64_t) p.slots * s.n_head_kv * s.page_size;   // VRAM rows: the slots
+    st.tree_spare_pages=tree_spare_pages(g,p,ring_cells);
+    const uint64_t rows = (uint64_t) (p.slots+st.tree_spare_pages) * s.n_head_kv * s.page_size;
     const uint64_t q4_row = strata::kernels::kv_q4_bytes_per_head((int) s.head_dim);
     if (st.kv_hybrid) {
         st.k_q = c.take<int8_t>(rows * s.head_dim);

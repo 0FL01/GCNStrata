@@ -14,6 +14,7 @@
 #include "strata/core/peer_experts.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/qwen4_kquant_policy.hpp"
+#include "strata/kernels/qwen4_tree_gdn.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
 #include "strata/kernels/native_router.hpp"
@@ -587,6 +588,7 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
+    tree_.reset();
     if (arena_b_) cudaFree(arena_b_);
     if (h_commitb_) cudaFreeHost(h_commitb_);
     if (qcnt_) cudaFree(qcnt_);
@@ -1002,6 +1004,42 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
+    if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
+        if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
+            loop_steps_ || always_publish_ || ext_stream_ || hflag_in_d_ || hflag_out_d_ ||
+            df_branch_ || g_side_mixer() || Qwen4EpWindow::requested() || Qwen4EpHelper::requested()) {
+            err="verify: Qwen4 tree requires one resident serial PP4 sequence without stage/mixer branches";return false;
+        }
+        for(int64_t qi=ss.qsa_ord0;qi<ss.qsa_ord0+ss.qsa_alloc;++qi) {
+            const auto& q=ss.qsa_states[qi];
+            if(!q.kv_int8||q.kv_mode||q.kv_rot||q.n_slots!=q.n_pages||q.tree_spare_pages!=24) {
+                err="verify: Qwen4 tree requires resident canonical INT8 KV with reserved spare pages";return false;
+            }
+        }
+        try {
+            std::vector<Qwen4TreeWindow::Plane> planes;
+            int64_t gi=0,qi=0;
+            for(int64_t l=0;l<le_;++l) {
+                if(is_qsa_layer(g,l)) {
+                    if(l>=lb_)planes.push_back({idx_raw_L_+qi*T*ID,size_t(ID)});
+                    ++qi;
+                } else {
+                    if(l>=lb_) {
+                        const auto j=gi-gdn_history_ord0_;
+                        planes.push_back({qkv_L_+j*T*C,size_t(C)});planes.push_back({h_L_+j*T*C,size_t(C)});
+                        planes.push_back({gate_L_+j*T*HV,size_t(HV)});planes.push_back({beta_L_+j*T*HV,size_t(HV)});
+                    }
+                    ++gi;
+                }
+            }
+            planes.push_back({R_,size_t(HC*N)});
+            if(taps_)planes.push_back({taps_,size_t(strata::kernels::dflash_qwen::kTaps*N)});
+            if(ss.ple.ready()&&ple_stage())planes.push_back({hist_snap_,size_t(HS)});
+            tree_=std::make_unique<Qwen4TreeWindow>(device_,max_t_,planes,
+                ss.ple.ready()&&ple_stage()?size_t(HS):0,int(nQ),int(ss.max_cells),cs_);
+            std::fprintf(stderr,"strata verify: Qwen4 parent-state tree GPU%d scratch %.2f MiB\n",device_,double(tree_->scratch_bytes())/1048576.0);
+        } catch(const std::exception& e) {err=std::string("verify tree init: ")+e.what();return false;}
+    }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
                  all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : "");
@@ -1037,6 +1075,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const int G = (split_ && T >= 2 && !batch_rec_) ? 2 : 1;   // a batch window is one group
+    const bool tree_mode = tree_ && T>1;
+    if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
     const bool ep4 = ep_window_ && ep_window_->active(T);
     if (ep4 && (!ep_window_eligible() || G != 1)) {
         err = "verify: Qwen4 EP window requires one immutable resident PP4 sequence";
@@ -1107,6 +1147,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 
     // ---- the window's inputs, from mapped staging.  With branches the steps and positions (first read by the first
     // layer's mixer) cross PCIe on side 1 beside the embedding and the first hyper-connection read.
+    if(tree_mode) {
+        tree_->record_plan(cs);
+        if(ple_on)copy_from_mapped(tree_->ple_prefix(),ss.ple.hist,HS,cs);
+    }
     copy_i32_from_mapped(tok_, m_tok_, T, cs);
     bool inputs_pending = false;
     cudaStream_t in_s = cs;
@@ -1255,7 +1299,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const char* e = std::getenv("STRATA_DF_PLE");
                 return e != nullptr && std::atoi(e) != 0;
             }();
-            const bool ple_post = ple_batch_kv && ple_post_env && !batch_rec_;
+            const bool ple_post = ple_batch_kv && ple_post_env && !batch_rec_ && !tree_mode;
             // #783 PR-g (stuchapin909): the window's residual writes in one launch (STRATA_NO_MULTI_GR=1: per token)
             const bool multi_write = !ple_post && dec_batch && !g_no_multi_gr && n > 1;
             if (multi_write) gr_write_multi(Rt(tb), bo_ + tb * N, inj2_ + tb * HC, gs, Rt(tb), n, cs);
@@ -1283,6 +1327,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 po.normalized = normalized;
                 po.result = Rt(t);
                 float* hist = batch_rec_ ? slot_ss(t).ple_hist : ss.ple.hist;   // the row's own history
+                if(tree_mode)tree_->restore_ple(t,hist,hist_snap_,cs);
                 try {
                     if (ple_batch_kv) {
                         ple_block_projected(xn_ + (size_t) t * HC * N, z_ + (size_t) t * N, Rt(t), hist,
@@ -1297,6 +1342,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 if (!keep_rows) copy_from_mapped(hist_snap_ + (size_t) t * HS, hist, HS, cs);
             }
+            if(tree_mode)copy_from_mapped(ss.ple.hist,tree_->ple_prefix(),HS,cs);
             pending = false;
         }
         bool hc_capture_ok = true;
@@ -1466,7 +1512,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!gdn_seg(wg, z, (int) N, (int) ZV, df_side_[1]))
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
-                const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
+                const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem && !tree_mode;
                 if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
                 } else if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
@@ -1487,7 +1533,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                 } else
                 // a one-token window keeps its token: it advances the conv history and the state itself (commit)
-                if (fuse_ab)   // 143-amdk: the conv and the a/b projections in one launch
+                if(tree_mode)qwen4_tree_gdn_conv(conv,qkv,(const float*)wc->data,hb,(int)C,(int)(2*HK),EPS,tree_->device_plan(),n,cs);
+                else if (fuse_ab)   // 143-amdk: the conv and the a/b projections in one launch
                     gdn_conv_ab_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, n, tb, self_commit,
                                       xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
                                       (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
@@ -1560,12 +1607,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                             (int) HK, (int) HV, t - first, keep_rows ? one_ : nullptr, cs, 0);
                     }
                 } else
-                gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
+                if(tree_mode)qwen4_tree_gdn_step(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,tree_->device_plan(),n,tree_->gdn_checkpoint(),cs);
+                else gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
                 stamp(l, 6, grp);
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
-                if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
+                if (!g_qfuse() || batch_rec_ || tree_mode) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
@@ -1665,7 +1713,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (grp == 0) copy_from_mapped(tail_snap_ + (size_t) qi * TS, st.idx_tail, TS, ns);
                 };
                 auto idx_append = [&](cudaStream_t ns) {
-                    if (dec_batch && !g_no_batch_kv && !batch_rec_) {
+                    if(tree_mode) {
+                        if(!qwen4_qsa_tree_indexer(tree_->qsa_view(step_,n),idx_raw,st.idx_tail,st.idx_dead,st.idx_block_pos,(const float*)wikn->data,EPS,tree_->qsa_indexer(),s,0,rope_scaling(),tree_->error_device(),ns))
+                            throw std::runtime_error("Qwen4 tree indexer admission");
+                    } else if (dec_batch && !g_no_batch_kv && !batch_rec_) {
                         const QsaIndexerBuffers ib{st.idx_tail, st.idx_dead, st.idx_pooled, st.idx_block_pos};
                         native_qsa_indexer_append_steps(idx_raw + tb * ID, step_ + tb * kStepCount + kStepPos, kStepCount,
                                                         n, 0, (const float*) wikn->data, EPS, ib, s, st.max_cells,
@@ -1693,8 +1744,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         }
                 };
                 auto idx_select = [&](cudaStream_t ns) {
-                    qsa_block_scores(st.idx_pooled, st.idx_dead, qidx_ + tb * IQ * ID, step_ + tb * kStepCount, n, max_blocks_,
+                    qsa_block_scores(st.idx_pooled, tree_mode?tree_->qsa_indexer().dead:st.idx_dead, qidx_ + tb * IQ * ID, step_ + tb * kStepCount, n, max_blocks_,
                                      s, scores_ + (size_t) tb * max_blocks_, ns);
+                    if(tree_mode&&!qwen4_qsa_tree_score_patch(tree_->qsa_view(step_,n),tree_->qsa_indexer().pooled,qidx_,max_blocks_,scores_,tree_->error_device(),ns))
+                        throw std::runtime_error("Qwen4 tree score admission");
                     qsa_block_topk(scores_ + (size_t) tb * max_blocks_, step_ + tb * kStepCount, n, max_blocks_, cap_, s,
                                    sel_ + (size_t) tb * cap_, ns);
                 };
@@ -1777,7 +1830,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!sidem) idx_snap(cs);
                 // #783 PR-d (stuchapin909): the window's K/V cells in one launch per pool instead of one per token (a
                 // batch's rows each have their own K/V, so that case keeps the loop)
-                if (dec_batch && !g_no_batch_kv && !batch_rec_) {
+                if(tree_mode) {
+                    const auto nodes=tree_->qsa_nodes(qi);
+                    kv_append_q8_steps(const_cast<int8_t*>(nodes.k_q),const_cast<int8_t*>(nodes.v_q),const_cast<uint16_t*>(nodes.k_scale),const_cast<uint16_t*>(nodes.v_scale),nodes.page_table,tree_->node_steps(),kStepCount,kcur_,vcur_,NKV*HD,n,s,cs,nullptr);
+                    const Qwen4QsaTreeKv dst{st.k_q,st.v_q,st.k_scale,st.v_scale,tree_->qsa_tables(),int(st.n_pages)};
+                    if(!qwen4_qsa_tree_kv(tree_->qsa_view(step_,n),st.page_table,nodes,dst,tree_->error_device(),cs))throw std::runtime_error("Qwen4 tree KV admission");
+                } else if (dec_batch && !g_no_batch_kv && !batch_rec_) {
                     const int32_t* step_b = step_ + tb * kStepCount;
                     const float* kc_b = kcur_ + tb * NKV * HD;
                     const float* vc_b = vcur_ + tb * NKV * HD;
@@ -1925,7 +1983,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 stamp(l, 12, grp);
                 if (qbr) join(0);   // the query, for attention
                 const QsaAttnPools pools = qsa_attn_pools(st);
-                qsa_decode_attn_batch(qcur_ + tb * NH * HD, pools, sel_ + (size_t) tb * cap_, step_ + tb * kStepCount, cap_,
+                if(tree_mode) {
+                    QsaAttnPoolsRows rows;rows.n=n;
+                    for(int t=0;t<n;++t) {rows.p[t]=pools;rows.p[t].page_table=tree_->qsa_tables()+size_t(t)*st.n_pages;}
+                    qsa_decode_attn_batch_rows(qcur_,rows,sel_,step_,cap_,s,attn_scratch_,attn_,n,cs);
+                } else qsa_decode_attn_batch(qcur_ + tb * NH * HD, pools, sel_ + (size_t) tb * cap_, step_ + tb * kStepCount, cap_,
                                       s, attn_scratch_ + (size_t) tb * attn_scratch_floats_, attn_ + tb * NH * HD, n, cs);
                 }
                 stamp(l, 13, grp);
@@ -2467,6 +2529,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)
         if (nan_guard_on() && !nf_fused) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
     }
+    if(tree_mode)tree_->record_status(cs);
     stamp(g.n_layers, 1, 0);
     return true;
 }
@@ -2905,6 +2968,21 @@ bool Verifier::capture_commit(std::string& err) {
     bool ok = true;
     try {
         copy_i32_from_mapped(commit_, m_commit_, 2 + MT, cs_);
+        if(tree_) {
+            tree_->record_commit_control(cs_);
+            int qi=0;
+            for(int64_t l=0;l<le_;++l) {
+                if(!is_qsa_layer(g,l))continue;
+                if(l>=lb_) {
+                    const auto& st=ss.qsa_states[qi];
+                    const Qwen4QsaTreeKv dst{st.k_q,st.v_q,st.k_scale,st.v_scale,nullptr,int(st.n_pages)};
+                    if(!qwen4_qsa_tree_commit(tree_->qsa_view(step_,MT),tree_->accepted_path(),commit_,
+                            tree_->qsa_nodes(qi),dst,st.page_table,tree_->error_device(),cs_,tree_->commit_active()))
+                        throw std::runtime_error("Qwen4 tree commit admission");
+                }
+                ++qi;
+            }
+        }
         int64_t qsa_index = 0, gdn_index = 0;
         for (int64_t l = 0; l < lb_; ++l) (is_qsa_layer(g, l) ? qsa_index : gdn_index) += 1;
         // engine-latency (STRATA_COMMIT_BATCH, default on; =0 keeps the per-layer loop): every GDN layer's conv history and
@@ -2994,6 +3072,7 @@ bool Verifier::capture_commit(std::string& err) {
             }
         }
         if (ok && ss.ple.ready() && ple_stage()) copy_indexed(ss.ple.hist, hist_snap_, HS, commit_ + 1, HS, cs_);
+        if(tree_)tree_->record_status(cs_);
     } catch (const std::exception& e) {
         err = std::string("verify commit: ") + e.what();
         ok = false;
@@ -3025,8 +3104,9 @@ void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
     int32_t* const pi = pk + (size_t) max_t_ * g.n_head_kv;
     for (int t = 0; t < T; ++t) {
         h_tok_[t] = tokens[t];
-        qsa_step_fill(h_step_ + t * kStepCount, pos0 + t, s);
-        const int32_t pos_t = (int32_t) (pos0 + t);
+        const int depth=tree_&&tree_->prepared()?tree_->host_plan().depth[t]:t;
+        qsa_step_fill(h_step_ + t * kStepCount, pos0 + depth, s);
+        const int32_t pos_t = (int32_t) (pos0 + depth);
         for (int64_t h = 0; h < g.n_head; ++h) h_pos_[t * g.n_head + h] = pos_t;
         for (int64_t h = 0; h < g.n_head_kv; ++h) pk[t * g.n_head_kv + h] = pos_t;
         for (int64_t h = 0; h < g.idx_q_heads; ++h) pi[t * g.idx_q_heads + h] = pos_t;
@@ -3157,6 +3237,21 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     return true;
 }
 
+bool Verifier::run_tree(const Qwen4TokenTree& plan,int64_t pos0,PoolMultiFn pool,void* user,
+                        int32_t* out,std::string& err) {
+    try {
+        const auto valid=qwen4_token_tree(plan.parent,plan.token,plan.n);
+        if(valid.n<2) {err="verify tree: at least two nodes required";return false;}
+        for(Verifier* v=this;v;v=v->next_) {
+            if(!v->tree_||v->tree_->prepared()||valid.n>v->max_t_||v->batch_rec_||v->chain_overlap()) {
+                err="verify tree: owner scratch or lifecycle mismatch";return false;
+            }
+        }
+        for(Verifier* v=this;v;v=v->next_)v->tree_->stage(valid);
+        return run(valid.n,valid.token,pos0,pool,user,out,err);
+    } catch(const std::exception& e) {err=std::string("verify tree: ")+e.what();return false;}
+}
+
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
     using namespace strata::kernels;
@@ -3178,6 +3273,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         bool complete=false;
         ~DenseStageRound() { if (peers && !complete) { peers->signal(); (void)peers->drain(5000); } }
     } dense_round;
+    if(T<1||T>max_t_) {err="verify: window size out of range";return false;}
+    if(tree_&&T>1&&!tree_->prepared()) {
+        int32_t parents[8];for(int t=0;t<T;++t)parents[t]=t-1;
+        tree_->stage(qwen4_token_tree(parents,tokens,T));
+    }
     if (primary_commit_live_) { err = "verify: primary commit must drain before the next run"; return false; }
     last_batch_ = false;
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
@@ -3228,7 +3328,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // after sink_ev_ has completed. In particular, the chain path returns
         // before the ordinary completion below and must not skip the tap owners.
         namespace dq = strata::kernels::dflash_qwen;
-        if (!dq::sink_enabled() || taps_ == nullptr) return true;
+        if (!dq::sink_enabled() || taps_ == nullptr || (tree_&&T>1)) return true;
         const int64_t le = le_ < 0 ? g.n_layers : le_;
         bool owns = false;
         for (int k = 0; k < dq::kTaps; ++k)
@@ -3258,6 +3358,10 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (do_ple) {
         int32_t prev[2] = {ss.ple_prev[0], ss.ple_prev[1]};
         for (int t = 0; t < T; ++t) {
+            if(tree_&&T>1) {
+                const auto pair=qwen4_tree_ple_prev(tree_->host_plan(),t,{ss.ple_prev[0],ss.ple_prev[1]});
+                prev[0]=pair[0];prev[1]=pair[1];
+            }
             ngram_rows(&tokens[t], prev, 1, ss.ple.consts, ple_rows + t * PLE_N_HEADS);
             prev[0] = prev[1];
             prev[1] = tokens[t];
@@ -3458,7 +3562,8 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         }
         commit_pending_ = false;
         if (prof_on_ && G == 1) collect_profile();
-        if (!moe_capture_.finish(T, pos0, tokens, head_sampling_, ar_on(), cs_, err)) return false;
+        if(tree_&&T>1&&tree_->error()) {err="verify: Qwen4 tree device validation failed";return false;}
+    if (!moe_capture_.finish(T, pos0, tokens, head_sampling_, ar_on(), cs_, err)) return false;
         return true;
     }
     progress_at("verify window: waiting for the GPU to finish the window (flags A/B/M raised)", (int64_t) T);
@@ -3493,6 +3598,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     }
     if (h_bal_ != nullptr && !all_resident_ && !bal_paused_) pcie_balance_window(steps, G);
     if (prof_on_ && G == 1) collect_profile();   // the window's GPU stage stamps
+    if(tree_&&T>1&&tree_->error()) {err="verify: Qwen4 tree device validation failed";return false;}
     if (!moe_capture_.finish(T, pos0, tokens, head_sampling_, ar_on(), cs_, err)) return false;
     // ---- a sampled or penalized request: the head's sampling again, host-side so its parameters are this call's
     // own (a captured kernel would replay the same draws forever).  Row t's draw is Philox(seed, pos0 + t): tied to
@@ -3531,7 +3637,12 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         spec_q_ = nullptr;
         spec_nq_ = 0;
         if (judged) ++spec_windows;
-        else sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);
+        else if(tree_&&T>1) {
+            for(int row=0;row<T;++row) {
+                sp.counter=(uint64_t)(pos0+tree_->host_plan().depth[row]);
+                sample_tokens(head_logits_+size_t(row)*n_vocab_,1,(int)n_vocab_,hist_d_?hist_d_+size_t(row)*hist_len_:nullptr,hist_len_,sp,m_out_+row,cs_);
+            }
+        } else sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);
         if (cudaStreamSynchronize(cs_) != cudaSuccess) {   // m_out_ is the mapped h_out_: synced, it is readable
             err = "verify: the head sampling failed";
             return false;
@@ -3737,6 +3848,22 @@ bool Verifier::can_defer_primary_commit(const PrimaryCommitContext& context) con
            strata::kernels::gfx_arch_is(p1.gcnArchName, "gfx906");
 }
 
+bool Verifier::commit_tree(const int32_t* rows,int n_keep,std::string& err) {
+    try {
+        for(Verifier* v=this;v;v=v->next_) {
+            if(!v->tree_||!v->tree_->prepared()||v->tree_->canonical()||v->last_t_<2) {
+                err="verify tree: no pending ancestor window";return false;
+            }
+        }
+        for(Verifier* v=this;v;v=v->next_) {
+            const OnDevice on(v->device_);
+            v->tree_->canonicalize(rows,n_keep,v->cs_);
+            for(int i=0;i<n_keep;++i)v->last_tokens_[i]=v->tree_->host_plan().token[rows[i]];
+        }
+        return commit(n_keep,err);
+    } catch(const std::exception& e) {err=std::string("verify tree commit: ")+e.what();return false;}
+}
+
 bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* context) {
     const OnDevice on_device(device_);
     const bool defer_this = context != nullptr && can_defer_primary_commit(*context);
@@ -3745,6 +3872,22 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         return false;
     }
     if (n_keep < 1 || n_keep > last_t_) { err = "verify: commit count out of range"; return false; }
+    if(tree_&&last_t_>1) {
+        try {
+            if(!tree_->canonical()) {
+                int32_t rows[8];for(int i=0;i<8;++i)rows[i]=i;
+                tree_->canonicalize(rows,n_keep,cs_);
+            }
+            namespace dq=strata::kernels::dflash_qwen;
+            if(dq::sink_enabled()&&taps_) {
+                if(!sink_ev_&&cudaEventCreateWithFlags(&sink_ev_,cudaEventDisableTiming)!=cudaSuccess)throw std::runtime_error("tap event");
+                for(int k=0;k<dq::kTaps;++k)
+                    if(dq::kTapLayers[k]+1>=lb_&&dq::kTapLayers[k]+1<le_)
+                        dq::sink_stage_rows(taps_+size_t(k)*g_->n_embd,n_keep,int64_t(dq::kTaps)*g_->n_embd,int(g_->n_embd),k,last_pos0_,cs_);
+                if(cudaEventRecord(sink_ev_,cs_)!=cudaSuccess)throw std::runtime_error("tap event record");
+            }
+        } catch(const std::exception& e) {err=std::string("verify canonical tree: ")+e.what();return false;}
+    }
     if (strata::kernels::dflash_qwen::taps_dump_enabled() && g_ != nullptr && taps_ != nullptr) {   // measurement: the kept rows' taps
         namespace dq = strata::kernels::dflash_qwen;
         const int64_t le = le_ < 0 ? g_->n_layers : le_;
@@ -3766,6 +3909,7 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
     bool sync_after_next = false;
     h_commit_[0] = n_keep;
     h_commit_[1] = n_keep - 1;
+    if(tree_)tree_->set_commit_active(last_t_>1);
     for (int t = 0; t < max_t_; ++t) h_commit_[2 + t] = t < n_keep ? (int32_t) (last_pos0_ + t) : -1;
     if (last_t_ == 1 && !always_publish_ && one_token_self_commit()) {
         // a one-token window has advanced the state itself (record_window): no commit graph
@@ -3801,9 +3945,9 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         // STRATA_COMMIT_PARALLEL=1 (opt-in): an earlier stage's commit graph is waited for after the later stages' have been
         // launched (the same graphs and streams; only the host's waiting order changes), so the four cards commit at once
         static const bool commit_parallel = [] { const char* v = std::getenv("STRATA_COMMIT_PARALLEL"); return v != nullptr && v[0] == '1'; }();
-        if (!defer_this && (!g_commit_async || next_ != nullptr) && commit_parallel && next_ != nullptr) {
+        if (!defer_this && (!g_commit_async || next_ != nullptr || tree_) && commit_parallel && next_ != nullptr) {
             sync_after_next = true;
-        } else if (!defer_this && (!g_commit_async || next_ != nullptr)) {
+        } else if (!defer_this && (!g_commit_async || next_ != nullptr || tree_)) {
             const cudaError_t se = cudaStreamSynchronize(cs_);
             if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
         } else {
@@ -3835,6 +3979,8 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         const cudaError_t se = cudaStreamSynchronize(cs_);
         if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
     }
+    if(tree_&&tree_->error()) {err="verify tree: canonical commit device validation failed";return false;}
+    if(tree_&&last_t_>1)tree_->finish_commit();
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
     return !defer_this || next_->wait_commit(err);
 }

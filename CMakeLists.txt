@@ -476,13 +476,17 @@ if(STRATA_HIP_GFX906)
     src/core/expert_cache.cpp src/core/native_head.cpp src/core/native_dense.cpp src/core/verify.cpp src/core/mtp.cpp
     src/core/conversation_snapshot.cpp src/core/conversation_state.cpp src/core/conversation_memory.cpp src/core/peer_experts.cpp
     src/core/conversation_file.cpp)
+  target_sources(strata_engine PRIVATE src/core/qwen4_tree_window.cu
+    src/kernels/cuda/qwen4_tree_gdn.cu src/kernels/cuda/qwen4_qsa_tree.cu)
   target_include_directories(strata_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(strata_engine PUBLIC strata_core strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
   if(STRATA_HIP_GFX906)
     # STRATA_DFLASH2 (opt-in): the native Qwen3.8 DFlash2 drafter in the serve loop
     target_sources(strata_engine PRIVATE src/core/dflash2_qwen.cu src/core/loop_math_gfx906.cu
       src/core/loop_checkpoint.cpp src/core/loop_device_gfx906.cpp)
-    set_source_files_properties(src/core/dflash2_qwen.cu src/core/loop_math_gfx906.cu PROPERTIES LANGUAGE HIP)
+    set_source_files_properties(src/core/dflash2_qwen.cu src/core/loop_math_gfx906.cu
+      src/core/qwen4_tree_window.cu src/kernels/cuda/qwen4_tree_gdn.cu
+      src/kernels/cuda/qwen4_qsa_tree.cu PROPERTIES LANGUAGE HIP)
     target_link_libraries(strata_engine PUBLIC ${_strata_gpu_blas_target})
     # Published-tensor fixture supplied explicitly; this does not download weights in a normal build.
     add_executable(loop_math_gfx906_bench EXCLUDE_FROM_ALL tests/hip/loop_math_gfx906_bench.cpp
@@ -2116,6 +2120,12 @@ if(STRATA_BUILD_TESTS)
   add_executable(qwen4_token_tree_test bench/qwen4_decode/test_token_tree.cpp)
   target_include_directories(qwen4_token_tree_test PRIVATE include)
   add_test(NAME qwen4_token_tree_test COMMAND qwen4_token_tree_test)
+  add_executable(qwen4_dflash_tree_test bench/qwen4_decode/test_dflash_tree.cpp)
+  target_include_directories(qwen4_dflash_tree_test PRIVATE include)
+  add_test(NAME qwen4_dflash_tree_test COMMAND qwen4_dflash_tree_test)
+  add_executable(qwen4_tree_fixture_test bench/qwen4_decode/test_tree_fixture.cpp)
+  target_include_directories(qwen4_tree_fixture_test PRIVATE include)
+  add_test(NAME qwen4_tree_fixture_test COMMAND qwen4_tree_fixture_test)
 endif()
 option(STRATA_QWEN4_TREE_GDN_PROBE "Build the Qwen4 tree GDN parent-path oracle" OFF)
 if(STRATA_QWEN4_TREE_GDN_PROBE)
@@ -2127,6 +2137,19 @@ if(STRATA_QWEN4_TREE_GDN_PROBE)
                  src/kernels/cuda/qwen4_tree_gdn.cu)
   target_include_directories(qwen4_tree_gdn_probe PRIVATE include ${_strata_gpu_include_directories})
   target_link_libraries(qwen4_tree_gdn_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+endif()
+
+# QSA ancestor overlays retain native top-k/INT8 attention and prefix ownership.
+option(STRATA_QWEN4_TREE_QSA_PROBE "Build the Qwen4 tree QSA parent-path oracle" OFF)
+if(STRATA_QWEN4_TREE_QSA_PROBE)
+  if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite")
+    message(FATAL_ERROR "Tree QSA oracle requires gfx906 Qwen4 geometry")
+  endif()
+  set_source_files_properties(src/kernels/cuda/qwen4_qsa_tree.cu PROPERTIES LANGUAGE HIP)
+  add_executable(qwen4_tree_qsa_probe EXCLUDE_FROM_ALL bench/qwen4_decode/qsa_tree_probe.cpp
+                 src/kernels/cuda/qwen4_qsa_tree.cu)
+  target_include_directories(qwen4_tree_qsa_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_tree_qsa_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
 endif()
 
 # Default `all` builds the product and preparation executables only.
