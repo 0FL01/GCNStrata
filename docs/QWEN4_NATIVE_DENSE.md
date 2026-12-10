@@ -305,3 +305,39 @@ writes eight FP16 results with an aligned16-byte store. Every expanded weight
 must match both the host oracle and scalar control before timing. Isolated
 scalar/vector ABBA timing and complete projection costs remain separate; the
 profile arithmetic and per-call expansion contract are unchanged.
+
+## Opt-in owner runtime candidate
+
+`STRATA_Q4_DENSE_W4=1` declares the mixed profile above. It transforms all130
+main-layer GDN/QSA projection matrices once at load and attaches immutable W4
+sidecars to the same `NativeDense` owners as their original Q8 matrices. The
+original banks remain resident in this first implementation. Both planning
+and actual load account for the extra879,493,120 payload bytes, including
+per-allocation granule estimates. All sidecar bytes are independently copied
+back and compared before publication. Each owner must contain exactly its
+ten main layers and32 or33 banks; startup emits all130 bank witnesses and
+four owner summaries. Shared experts, small gates/indexers and the original
+head remain their explicitly unchanged suboperators.
+
+Scalar target and verifier projection consumers read direct F32 activations
+into the declared A8 image; inherited historical Q8_1 images cannot be used.
+The image fits the existing owner scratch by an explicit capacity check.
+Verifier MICRO groups share prepared front inputs, and the existing shared
+expert fork/join remains active. Alternate dense branches, tree execution,
+dense peers and other numerical profiles are refused in this standalone
+candidate. A required projection with an absent or malformed W4 bank fails
+admission instead of falling back to Q8.
+
+Prompt consumers use the measured vectorized W4 expansion on every call and
+the explicit FP16-input/FP32-output GEMM in the same prefill stream. The
+existing scratch must hold the whole matrix. There is no resident FP16 bank
+or alternate MMQ/F16-output dispatch. Each bank's scales are checked to
+produce finite FP16 weights before upload.
+
+Math and layout identities enter the conversation/session fingerprint. The
+profile config is process-immutable across RESET, STOP, speculative rollback
+and reused conversations. Startup requires the fixed PP4 split, original
+resident experts, verifier capacity2..8 and owned prefill buffers. The actual
+T1 target uses that verifier. This implementation is a candidate: own-target
+state, rollback,350K capacity, full runtime costs and real task quality still
+require separate hardware receipts before production qualification.

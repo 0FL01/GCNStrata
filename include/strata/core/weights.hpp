@@ -99,6 +99,10 @@ struct WeightRef {
     /// STRATA_HC_Q8 (experiment): non-null when `data` holds int8 codes [ne1][ne0] of a BF16 hyper-connection
     /// projection quantized Q8_0-style (one fp32 scale per 32 contiguous values, `q8_scale[ne1][ne0 / 32]`).
     const float* q8_scale = nullptr;
+    // Borrowed immutable sidecar from the same NativeDense owner as native_data.
+    // This explicit profile consumes the same bank in decode and prefill.
+    const void* dense_w4 = nullptr;
+    uint64_t dense_w4_bytes = 0;
 };
 
 struct LoadReport {

@@ -82,6 +82,10 @@ public:
     void bind_hc_f16_exact(hc_f16_exact::State* state) { hc_exact_ = state; }
 #endif
 
+    // Explicit W4 profile prompt mode; same bank as decode, expansion every
+    // call into this stream's existing scratch, pinned FP16/F32 GEMM path.
+    bool dense_w4(const uint16_t* X,const void* W,float* Y,int64_t T,int64_t N,int64_t K,
+                  int64_t ldy=0,int64_t ldx=0);
     uint16_t* scratch() const { return scratch_; }
     int64_t scratch_elems() const { return scratch_elems_; }
     void* stream() const { return stream_; }
