@@ -341,3 +341,31 @@ resident experts, verifier capacity2..8 and owned prefill buffers. The actual
 T1 target uses that verifier. This implementation is a candidate: own-target
 state, rollback,350K capacity, full runtime costs and real task quality still
 require separate hardware receipts before production qualification.
+
+## R12 whole-runtime screen and next composition
+
+The vector expansion successor031 passes the early actual-input bulk screen; its
+full host-expansion, own-output and scalar/vector equality evidence is retained in
+[the vector receipt](receipts/20261210-r12-native-dense-w4f16-vec8.json). This is a
+component result, not model task quality.
+
+Runtime032 retained a real admission failure: `--native` resolves the preserved
+BF16 SSM/router/indexer and PLE/shared scalar-gate controls true, while the new
+dense guard had incorrectly excluded either. The fixed source `ed31795` removes
+only those exclusions. All130 selected large matrices still require their original
+Q8_0 source, exact shape and full derived W4 readback. Only `generate.cpp.o` changes
+from the coherent parent; the other153 objects, including every kernel, remain
+exact. The prepared033 cost job was never queued.
+
+Fresh034 passes same-target actualT1/spec64 output IDs, committed state and all30
+GDN state hashes, with50/56 draft tokens accepted and all130 banks read back on
+four owners. Fresh035 passes two clean64K requests per process against selected
+e12: pooled prefill43224.8ms versus43242.3ms, ratio0.9995953. This is effectively
+equal in the bounded screen, not a prefill speedup claim.
+
+[The whole-runtime receipt](receipts/20261210-r12-native-dense-runtime.json) keeps
+the failed032 and successful034/035 identities separate. Full rollback/STOP,
+actual349K capacity, clean decode speed and live AgentOps task quality remain
+unqualified. The next full qualification target is an explicit composition with
+phase W4A4, HC mixed and the FP32 router; individual results do not qualify that
+new target.
