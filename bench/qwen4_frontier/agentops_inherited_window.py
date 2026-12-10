@@ -63,6 +63,10 @@ def inputs(path):
            'Remote worker/HTTP packet binding differs')
     candidate = manifest['recipe']['candidate']; declared = candidate['numerical_transition']
     C.need(declared['kind'] in (N.PROFILE, N.W4A4_PROFILE), 'Supported own-target numerical profile required')
+    contract = plan.get('own_replay_contract')
+    C.need(contract is None or (contract == N.ADAPTIVE_REPLAY_CONTRACT and
+           candidate.get('speculative_policy', {}).get('kind') == contract['scheduler_policy']),
+           'Adaptive own replay requires its explicit prospective DFlash2 contract')
     commit = plan['wrapper_source_commit']; C.need(re.fullmatch('[0-9a-f]{40}', commit), 'Exact source commit required')
     for name in ('agentops_inherited_window.py', 'agentops_inherited_http.py', 'agentops_http_candidate.py',
                  'agentops_http_container.py', 'agentops_http_window.py', 'agentops_http_selected.py',
@@ -131,6 +135,7 @@ def window(a):
                'manifest_sha256': plan['manifest']['sha256'], 'wrapper_source_commit': plan['wrapper_source_commit'],
                'harness': binding, 'runs': [], 'production_selected': False, 'selected_service_actions': False,
                'outer_campaign_recovery_claim': False, 'old_target_equality_claim': False}
+    receipt['own_replay_contract'] = plan.get('own_replay_contract')
     C.write(out / 'receipt.private.json', receipt)
     tunnel = env = ready = None; errors = []
     def interrupted(signum, _frame): raise KeyboardInterrupt('Inherited supervisor signal ' + str(signum))
@@ -187,7 +192,8 @@ def window(a):
         with (out / 'own-replay-r0.log').open('xb') as log: code = W.run_monitored(argv, env, log, monitor, tunnel, 1800)
         replay = C.load(out / 'own-replay-r0/run.json'); receipt['runs'].append({'name': 'own-replay-r0', 'exit_code': code, 'status': replay['status']})
         C.need(replay['identity'] == identity and replay['implementation_sha256'] == binding['implementation_sha256'], 'Own replay source/harness differs')
-        receipt['own_replay'] = N.http_own_replay(replay, package, out / 'own-replay-r0/private', canonical_message, harness.aggregate, candidate['numerical_transition']['kind'])
+        receipt['own_replay'] = N.http_own_replay(replay, package, out / 'own-replay-r0/private', canonical_message, harness.aggregate,
+                                               candidate['numerical_transition']['kind'], plan.get('own_replay_contract'))
         receipt['comparison'] = [compare(baseline['live'][i], live[i]) for i in range(2)]
         receipt['all_tasks_successful_both_arms'] = all(row['all_tasks_successful_both_arms'] for row in receipt['comparison'])
         receipt['task_counts'] = {'reference': 8, 'candidate': 8, 'candidate_pass': sum(task['status'] == 'success' for run in live for task in run['results'])}
