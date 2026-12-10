@@ -1795,3 +1795,37 @@ separate fresh HTTP campaign, not an empty-KFD claim while production runs.
 The 200 t/s goal remains open; next architecture selection must address dominant
 T2/T3 complete-window latency and quantify occupancy, communication and barrier
 cost before another full-runtime experiment.
+
+### Next ownership decision: permanent TP2 pairs versus persistent compute (CPU model)
+
+The next materially different candidate is two permanent20-layer TP2 pairs,
+not EP helpers on four serial owners. The source-bound
+[pair ownership budget](../QWEN4_PAIR_OWNERSHIP_BUDGET.md) preserves full K,
+paired HK8/HV16 state, canonical PP4 prefill/QSA/PLE ownership and a complete
+pending `R+BO+inject` handoff after layer19. At T4, logical aggregate peer
+payload falls21,645,312→7,542,912 bytes, but the serial phase chain is352→353.
+Exact byte inversion of the four observed foreign MoE banks gives additional
+half-bank bytes `[2432696320,2365587456,2843738112,2432696320]`; heterogeneous
+quantization is preserved and owner originals remain borrowed. These are
+allocation/transport calculations, not a TP2 runtime or350K capacity PASS.
+
+The independent CPU validator matched all16 plans and32,836,752 single-writer
+words against frozen communication probe `dd0cf04`, all40 full-shape Q8 policy
+cases, observed TP4 bank extents, paired state and whole-Q8 bijections. The
+actual Radeon Pro VII hardware record has60 CUs; use compiled resource limits
+and actual device properties for any resident-grid launch. No GPU work was
+performed for this model. See
+`bench/qwen4_decode/receipts/20261210-pair-ownership-cpu-model.json`.
+
+Predeclare the discriminator before a large rewrite: the stable T3 zero-compute
+pair schedule should fit3.795ms, the remaining15ms allowance in an explicitly
+optimistic model that halves every measured22.409ms baseline cost. This is a
+planning screen, not an additive or mathematical compute bound. A slower
+schedule requires a measured phase/barrier reduction before repeating it in
+the full model. A genuinely persistent alternative can keep all40 HC/MoE and
+30GDN layers in12 compute segments around QSA/PLE islands, but a straightforward
+HC implementation alone needs400 grid-ordering points. It therefore needs
+resident-grid progress and complete barrier-cost evidence, not another claim
+based on fewer launches. Actual transport measurements and runtime selection
+remain pending; the next hardware lease must use the final selected identity
+after the separate production rollout.
