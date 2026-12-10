@@ -1902,7 +1902,26 @@ bodies in flight do not establish continuous instruction issue or occupancy.
 
 ### 2026-12-10 — reprice the existing adaptive policy on the micro4 curve
 
-This is CPU preparation of a bounded follow-up, not a measured improvement.
+R8 job080 completed the frozen OFF–ON–ON–OFF screen. All eight requests
+preserved canonical target IDs, input/work/finish and paired PP read geometry.
+The existing cost flag was slower: pooled TG85.4017→83.3157t/s (−2.44%),
+with the two warm-index18 latency ratios1.0271 and1.0310, exceeding the
+frozen1.01 ceiling. PP ratio0.9962 passed. Each arm generated1024 tokens;
+OFF and ON each generated2048 tokens from13930 freshly read input tokens.
+
+Both ON arms had only one usable T4 cost sample before the warm request,
+versus the frozen minimum of three; neither warm request visited T4. Thus
+`INCONCLUSIVE_UNTRAINED` is the declared scientific decision, alongside the
+observed negative TG result. The affine fallback and lack of exploration
+leave a specific untested question about a trained T4 price; they do not
+justify a speedup claim or relax this result. No full28 canary was queued and
+the selected policy remains unchanged. Earlier job050 never executed after
+its dependency failed; fresh080 preserved the same plan and thresholds.
+The [actual screen receipt](../../bench/qwen4_decode/receipts/20261210-width-cost-micro-screen.json)
+records all four arms, retained raw hashes and an independent recomputation.
+This is not a campaign closure or a new live/state/capacity qualification.
+
+The preceding frozen preflight used the following causal argument.
 The serial-verifier width-cost experiment was neutral on full28 (100.965596
 versus100.970853t/s), so its two-prompt gain did not justify promotion. The
 new minimum-two-row micro-pipeline changes the measured cost curve materially:
@@ -1934,7 +1953,7 @@ of T2/T3/T4 before the warm request in both ON arms. Insufficient training is
 inconclusive. A full28 diagnostic still requires the retained state, capacity,
 live task and installed replay gates before selection.
 
-The local packet is frozen but not uploaded or queued. Sixteen CPU checks
+At preflight the local packet was frozen but not uploaded or queued. Sixteen CPU checks
 cover actual retained-log parsing, explicit profile admission, target/work and
 PP-boundary rejection, allowed draft-trajectory changes, and synthetic
 advance-gate failures. An independent source review found no concrete
