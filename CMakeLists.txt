@@ -82,6 +82,10 @@ option(STRATA_QWEN4_MICRO_TRACE "Build diagnostic Qwen4 Q8 compute sampling (nev
 if(STRATA_QWEN4_MICRO_TRACE AND NOT STRATA_HIP_GFX906)
   message(FATAL_ERROR "Qwen4 micro trace requires STRATA_HIP_GFX906=ON")
 endif()
+option(STRATA_QWEN4_PHASE_TRACE "Build diagnostic adaptive Qwen4 phase markers (never production)" OFF)
+if(STRATA_QWEN4_PHASE_TRACE AND NOT STRATA_HIP_GFX906)
+  message(FATAL_ERROR "Qwen4 phase trace requires STRATA_HIP_GFX906=ON")
+endif()
 if(STRATA_GFX906_QWEN4_HC AND NOT STRATA_HIP_GFX906)
   message(FATAL_ERROR "Qwen4 HC kernels require the gfx906 compatibility backend")
 endif()
@@ -399,6 +403,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/qsa_select.cu
                           src/kernels/cuda/verify_kernels.cu
                           src/kernels/cuda/iq_kernels.cu
+                          src/kernels/cuda/qwen4_phase_trace.cu
                           src/kernels/ngram.cpp
                           src/ngram/ple_reader.cpp
                           src/platform/direct_file.cpp)
@@ -408,6 +413,10 @@ if(STRATA_HIP_GFX906)
     # compile its begin/end hooks to empty stubs, retaining ordinary Q8 codegen.
     set_property(SOURCE src/kernels/cuda/native_mmvq.cu APPEND PROPERTY
                  COMPILE_DEFINITIONS STRATA_Q4_MICRO_TRACE_BUILD=1)
+  endif()
+  if(STRATA_QWEN4_PHASE_TRACE)
+    set_property(SOURCE src/kernels/cuda/qwen4_phase_trace.cu APPEND PROPERTY
+                 COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
   endif()
   # #512: the top-k's active-block bound (Turing's dispatch, forced on any card by STRATA_TOPK_ACTIVE_ANY) against
   # the capacity rule, selected ids bitwise

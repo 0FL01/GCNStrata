@@ -4,6 +4,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
 #include "strata/core/remote_expert_opt.hpp"
@@ -582,6 +583,7 @@ Verifier::~Verifier() {
     if (ep_window_) (void)ep_window_->drain(5000);
     if (sh_cs_) cudaStreamSynchronize(sh_cs_);
     strata::kernels::qwen4_micro_trace_finish(device_);
+    strata::kernels::qwen4_phase_trace_finish(device_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
@@ -1041,6 +1043,17 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         !std::getenv("STRATA_DFLASH2_T") || std::strcmp(std::getenv("STRATA_DFLASH2_T"), "8"))) {
         err = "verify: diagnostic micro trace requires fixed T8 and four requested groups"; return false;
     }
+    const char* phase_env = std::getenv("STRATA_Q4_PHASE_TRACE");
+    if (phase_env && std::strcmp(phase_env, "0") && std::strcmp(phase_env, "1")) {
+        err = "verify: STRATA_Q4_PHASE_TRACE must be exactly 0 or 1"; return false;
+    }
+    if (strata::kernels::qwen4_phase_trace_requested() &&
+        (!qwen4_micro_pipeline_requested() || qwen4_micro_pipeline_setting() != 4 || max_t_ != 8 ||
+         !std::getenv("STRATA_DFLASH2_T") || std::strcmp(std::getenv("STRATA_DFLASH2_T"), "0") ||
+         !std::getenv("STRATA_DFLASH2"))) {
+        err = "verify: phase observer requires selected adaptive DFlash2, MICRO4 and capacity8";
+        return false;
+    }
     if (qwen4_micro_pipeline_requested()) {
         const int groups = qwen4_micro_pipeline_setting();
         if ((groups != 2 && groups != 4) || !kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 ||
@@ -1057,6 +1070,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
                      device_, (long long)lb_, (long long)le_, groups);
         if (strata::kernels::qwen4_micro_trace_requested() && !strata::kernels::qwen4_micro_trace_prepare(device_, err)) return false;
+        if (strata::kernels::qwen4_phase_trace_requested() &&
+            !strata::kernels::qwen4_phase_trace_prepare(device_, sh_stream_on(), err)) return false;
     }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
@@ -1136,6 +1151,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
+    };
+    const bool phase_trace = qwen4_phase_trace_requested();
+    const bool phase_width = phase_trace && (T == 2 || T == 3);
+    auto phase_stamp = [&](Q4Phase phase, int layer = -1, const int32_t* route_ids = nullptr) {
+        if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
+            qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
     };
     if (micro_requested && (G < 1 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
                   prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
@@ -1244,6 +1265,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     copy_i32_from_mapped(step_, m_step_, (int64_t) T * kStepCount, in_s);
     copy_i32_from_mapped(pos_, m_pos_, (int64_t) MT * (NH + NKV + IQ), in_s);
     micro_stamp(MicroTracePhase::StageEntry);
+    phase_stamp(Q4Phase::StageEntry);
     // per-ROW positions of the K rows [t][NKV] and the indexer query rows [t][IQ] (for batched RoPE)
     const int32_t* pos_k = pos_ + MT * NH;
     const int32_t* pos_i = pos_ + MT * (NH + NKV);
@@ -1255,6 +1277,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const float* hin = hand_in_ + (size_t) hrow0 * HB;   // the group's rows: [R][bo][inj] contiguous
         // the overlapped split: this graph was launched before the previous stage finished - wait for its hand-off
         if (hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
+        phase_stamp(Q4Phase::WaitDone);
         copy_from_mapped(R_, hin, (int64_t) T * HC * N, cs);
         if (!loop_steps_) {
             copy_from_mapped(bo_, hin + (size_t) T * HC * N, (int64_t) T * N, cs);
@@ -1280,6 +1303,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              row_codes, row_groups, emb_, cs);
         broadcast_streams(emb_, R_, N, (int) HC, T, cs);
     }
+    if (lb_ == 0) phase_stamp(Q4Phase::WaitDone);
+    phase_stamp(Q4Phase::PayloadDone);
     auto loop_ok = [&](hipError_t rc, const char* phase) {
         if (rc == hipSuccess) return true;
         err=std::string("verify Loop ")+phase+": "+hipGetErrorString(rc);
@@ -1308,6 +1333,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
         const LoopStep* loop = loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
         stamp(l, 0, grp);
+        phase_stamp(Q4Phase::LayerBegin, int(l));
         const LayerView v(wt, l);
         const char* pfx[2] = {"hc_attn_", "hc_ffn_"};
         const WeightRef *wn[2], *wd[2], *wu[2], *wi[2];
@@ -1453,10 +1479,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (!moe_capture_.hc().before((int)l,half,T,tb,n,G,!batch_rec_&&!loop_steps_&&!remote_opt_,fa,cs,err)) {
                 hc_capture_ok=false;return false;
             }
+            phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
             if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
+            phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));
             if (!moe_capture_.hc().after((int)l,half,T,fa,cs,err)) { hc_capture_ok=false;return false; }
             return q8_written;
         };
@@ -1487,6 +1515,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             inputs_pending = false;
         }
         stamp(l, 1, grp);
+        phase_stamp(Q4Phase::MixerBegin, int(l));
         float* xm = mixed_ + tb * N;
         bool il_ready = false;   // xil_ holds xq_'s interleaved copy (reset whenever xq_ is rewritten)
         // a projection input's q8_1 blocks and their interleaved copy in one launch (native_quantize_q8_1_il, the same
@@ -1649,6 +1678,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 stamp(l, 4, grp);
                 if (!side_proj && !dense_peers_.active(n)) gdn_mm(wg, z, (int) N, (int) ZV);
                 stamp(l, 5, grp);
+                phase_stamp(Q4Phase::GdnRecBegin, int(l));
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
                     return false;
@@ -1696,6 +1726,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 else gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
                 stamp(l, 6, grp);
+                phase_stamp(Q4Phase::GdnRecDone, int(l));
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
                 if (!g_qfuse() || batch_rec_ || tree_mode) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
@@ -2066,6 +2097,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // KV streaming: the n selections' blocks resident (device-side, inside the graph)
                 qsa_kv_resolve(st, *g_, sel_ + (size_t) tb * cap_, step_ + tb * kStepCount, n, cap_, cs);
                 stamp(l, 12, grp);
+                phase_stamp(Q4Phase::QsaAttnBegin, int(l));
                 if (qbr) join(0);   // the query, for attention
                 const QsaAttnPools pools = qsa_attn_pools(st);
                 if(tree_mode) {
@@ -2081,6 +2113,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                       s, attn_scratch_ + (size_t) tb * attn_scratch_floats_, attn_ + tb * NH * HD, n, cs);
                 }
                 stamp(l, 13, grp);
+                phase_stamp(Q4Phase::QsaAttnDone, int(l));
                 if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(attn_ + tb * NH * HD, (int64_t) n * NH, cs);   // back: H^-1 = H
                 if (qb) native_qsa_gate_apply(attn_ + tb * NH * HD, qfull_ + tb * NH * 2 * HD, attn32_ + tb * NH * HD,
                                               (int) (n * NH), (int) HD, cs);
@@ -2104,6 +2137,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return false;
         }
         stamp(l, 16, grp);
+        phase_stamp(Q4Phase::MixerDone, int(l));
         const bool q8_ffn = gr_read_group(1, true, inj_, inj2_);   // true: nat_xq_ holds the MoE input's q8_1 (STRATA_QFUSE)
         if (!hc_capture_ok) return false;
         stamp(l, 32, grp);   // the profile only: the FFN-side read ends here, the router starts
@@ -2229,6 +2263,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
         }
         stamp(l, 17, grp);
+        phase_stamp(Q4Phase::RouterDone, int(l), ids_ + tb*K);
+        // These two main-stream markers retain the ordered partition. With a
+        // fork they bound only the dispatch gap, never shared arithmetic.
+        phase_stamp(Q4Phase::SharedBegin, int(l));
         bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
         {
             const WeightRef *wgi = need(v, "ffn_gate_inp_shexp.weight", err), *wsg = need(v, "ffn_gate_shexp.weight", err),
@@ -2242,6 +2280,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             nsw.up_type = wsu->native_type; nsw.up_data = wsu->native_data;
             nsw.down_type = wsd->native_type; nsw.down_data = wsd->native_data;
             nsw.q8_1 = sh_fork ? sh_xq_ : xq_;
+            if (phase_width)
+                qwen4_phase_trace_mark(Q4Phase::SharedWorkBegin, T, int(l), step_ + kStepPos, sh_stream);
             // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
             // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
             // native_quantize_q8_1 write the same bytes)
@@ -2277,8 +2317,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 err = std::string("verify shared expert: ") + e.what();
                 return false;
             }
+            if (phase_width)
+                qwen4_phase_trace_mark(Q4Phase::SharedWorkDone, T, int(l), step_ + kStepPos, sh_stream);
             if (sh_fork) cudaEventRecord(ev_join_, sh_cs_);
         }
+        phase_stamp(Q4Phase::SharedDone, int(l));
         if (strata::kernels::cpu::expert_layout().native) {
             if (!qdedup)
                 if (!q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
@@ -2360,6 +2403,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                 }
 #endif
+                Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
                 native_expert_grouped(L, gp, gs, gn, p_dst, p_tok, cap, cap,
                                       nat_xq_ + (size_t) tb * (N / 32) * 36, hit_scratch_, dst_buf, cs, gy);
             } else {
@@ -2370,6 +2414,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
+            phase_stamp(Q4Phase::RoutedBegin, int(l));
             if (qwen4_affine_gu::selected_layer(l)) {
                 const auto& f = lay.fmt[(size_t)l];
                 NativeExpertLayout runtime;
@@ -2398,6 +2443,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     !ep_helper_.join((int)l, cs, err)) return false;
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
+            phase_stamp(Q4Phase::RoutedDownDone, int(l));
         } else {
             if (device_plan_) {   // E-6: skipped when the device planned this group (all its experts resident)
                 wait_flag_ge_or(m_flagA_, ring, skip_ + grp, cs);
@@ -2468,6 +2514,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
+        phase_stamp(Q4Phase::SharedJoinDone, int(l));
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
@@ -2495,6 +2542,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                  sg_gated_[grp], ar_on(), mixed_ + tb * N, ids_ + tb * K,
                                  w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, cs, err)) return false;
         stamp(l, 24, grp);
+        phase_stamp(Q4Phase::CombineDone, int(l));
         const LoopStep* loop = loop_steps_ ? loop_steps_+(l-lb_) : nullptr;
         if (l == g.n_layers - 1 || (loop && (loop->save_message_after || l+1==le_))) {
             if (!fuse_head_gr) {
@@ -2506,6 +2554,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             cvec_apply(Rt(tb), l, n, HC * N, bo_ + tb * N, N, inj2_ + tb * HC, HC, true, cs);
         }
         if (loop && loop->save_message_after && !loop_ok(loop_rows_->after(*loop,Rt(tb),n),"save message")) return false;
+        phase_stamp(Q4Phase::LayerDone, int(l));
         return true;
     };
 
@@ -2557,8 +2606,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return true;
         }
         if (hflag_out_d_ != nullptr && !batch_rec_) {   // the overlapped split: payload + the next stage's flag
+            phase_stamp(Q4Phase::HandoffBegin);
             handoff_publish(hout, R_, (int64_t) T * HC * N, bo_, (int64_t) T * N, inj2_, (int64_t) T * HC, hcount_d_,
                             hflag_out_d_, cs, g_test_drop > 0 ? hdrop_d_ : nullptr);   // the test word only with the hook on
+            phase_stamp(Q4Phase::HandoffDone);
+            phase_stamp(Q4Phase::StageDone);
             return true;
         }
         copy_from_mapped(hout, R_, (int64_t) T * HC * N, cs);
@@ -2569,6 +2621,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 
     // ---- the head, T columns, and the argmax of each
     stamp(g.n_layers, 0, 0);
+    phase_stamp(Q4Phase::HeadBegin, int(g.n_layers));
     {
         const WeightRef *hn = wt.find("output_hc_norm.weight"), *hd = wt.find("output_hc_down.weight"),
                         *hu = wt.find("output_hc_up.weight");
@@ -2633,9 +2686,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
             }
         }
+        phase_stamp(Q4Phase::HeadMixDone, int(g.n_layers));
         if (head_ != nullptr && head_->loaded()) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
+                phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
                 if (dense_peers_.active(T)) {
                     if (!dense_peers_.head(T, xq_, head_logits_, cs, err)) return false;
                 } else if (hs_n_ > 0 && !batch_rec_ && T <= kHsMaxT) {   // STRATA_GFX906_HEAD_SPLIT: bitwise the rows below
@@ -2662,6 +2717,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 return false;
             }
         }
+        phase_stamp(Q4Phase::HeadDotDone, int(g.n_layers));
         // Greedy, the default, is recorded here as before (no extra launch or sync per window). A request that
         // samples or penalizes is sampled again host-side after the replay (run()) with its own parameters and a
         // fresh draw counter: a captured sampler would bake them in and replay the same draws forever.
@@ -2684,6 +2740,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if(tree_mode)tree_->record_status(cs);
     stamp(g.n_layers, 1, 0);
     micro_stamp(MicroTracePhase::StageDone);
+    phase_stamp(Q4Phase::HeadPickDone, int(g.n_layers));
+    phase_stamp(Q4Phase::StageDone);
     return true;
 }
 
