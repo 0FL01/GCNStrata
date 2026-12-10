@@ -24,7 +24,7 @@ struct BulkState {
         for(auto* b:{&lo,&rs,&io,&mixed,&packed,&bf,&fp})ck(cudaMemsetAsync(b->data,Poison,b->bytes,stream),"bulk output reset");
     }
     void launch(int flow,cudaStream_t stream) {
-        K::FusedGrArgs a{};a.R=r.as<float>();a.R_out=a.R;a.apply=false;
+        K::FusedGrArgs a{};a.R=r.as<float>();a.R_out=r.as<float>();a.apply=false;
         a.w_norm=weight.norm.as<float>();a.w_down=half.down.as<uint16_t>();
         a.w_up=half.up.as<uint16_t>();a.w_inject=half.inject.as<uint16_t>();
         a.eps=fp32(uint32_t(frame->h[16]));a.lo=lo.as<float>();a.rs=rs.as<float>();
