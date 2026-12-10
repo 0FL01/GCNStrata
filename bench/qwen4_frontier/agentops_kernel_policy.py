@@ -24,13 +24,15 @@ EP_HC_PROFILE = 'qwen4-dflash2-ep-window-hc-direct-kernel-v1'
 WIDTH_COST_PROFILE = 'qwen4-dflash2-width-cost-v1'
 EP2_PROFILE = 'qwen4-dflash2-ep2-window-kernel-v1'
 KQUANT_PROFILE = 'qwen4-dflash2-kquant-reuse-kernel-v1'
+TP_PROFILE = 'qwen4-dflash2-selective-tp-kernel-v1'
 TRANSITIONS = {PROFILE: DELTA,
                HC_PROFILE: {'STRATA_Q4_HC_DIRECT': '1'},
                EP_PROFILE: {'STRATA_Q4_EP_WINDOW': '1'},
                EP_HC_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_HC_DIRECT': '1'},
                WIDTH_COST_PROFILE: {'STRATA_DFLASH2_COST_BY_WIDTH': '1'},
                EP2_PROFILE: {'STRATA_Q4_EP_WINDOW': '1', 'STRATA_Q4_EP_RANKS': '2'},
-               KQUANT_PROFILE: {'STRATA_Q4_KQUANT_REUSE': '1'}}
+               KQUANT_PROFILE: {'STRATA_Q4_KQUANT_REUSE': '1'},
+               TP_PROFILE: {'STRATA_Q4_TP_SELECTIVE': '1'}}
 DFLASH_ENV = frozenset(('STRATA_DFLASH2', 'STRATA_DFLASH2_TARGET', 'STRATA_DFLASH2_QWEN_HEAD',
                         'STRATA_DFLASH2_QWEN_PROFILE', 'STRATA_DFLASH2_QWEN_FAST', 'STRATA_DFLASH2_T',
                         'STRATA_DFLASH2_COST_BY_WIDTH'))
@@ -66,6 +68,12 @@ def config_transition(base, candidate, policy, declared):
     if declared['kind'] != PROFILE:
         need(env.get('STRATA_Q4_Q8_POLICY') == '1', 'Candidate transition requires the selected Q8 policy')
     need(not set(delta) & set(env), 'Selected profile already contains a candidate kernel override')
+    if declared['kind'] == TP_PROFILE:
+        incompatible = ('STRATA_Q4_EP_WINDOW', 'STRATA_Q4_EP_HELPER', 'STRATA_Q4_DENSE_PEERS',
+                        'STRATA_SPLIT_OVERLAP', 'STRATA_DF_BRANCH', 'STRATA_SIDE_MIXER')
+        need('STRATA_Q4_EP_RANKS' not in env and
+             all(env.get(key, '0') == '0' for key in incompatible),
+             'Selective TP requires the supported serial PP4 peer-graph schedule')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
     need(candidate == expected, 'Candidate differs beyond the explicit kernel overrides')
