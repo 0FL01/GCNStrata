@@ -5565,6 +5565,22 @@ int main(int argc, char** argv) {
     // STRATA_DFLASH2=<draft gguf> (opt-in, serve, no --mtp, --pipeline-windows 0): the native Qwen3.8 DFlash2 drafter
     // (src/core/dflash2_qwen.hpp) proposes up to 7 tokens a window.  It lives on STRATA_DFLASH2_DEV (default: the last
     // stage's GPU) and is allocated here, before the expert caches are sized, so they are sized around it.
+    const char* df2_cost_env = std::getenv("STRATA_DFLASH2_COST_BY_WIDTH");
+    const bool df2_cost_by_width = df2_cost_env && std::strcmp(df2_cost_env, "1") == 0;
+    if (df2_cost_env && std::strcmp(df2_cost_env, "0") != 0 && !df2_cost_by_width) {
+        std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH must be 0 or 1\n"); return 2;
+    }
+    if (df2_cost_by_width) {
+        const char* draft = std::getenv("STRATA_DFLASH2");
+        const char* width = std::getenv("STRATA_DFLASH2_T");
+        const char* why = !strata::core::kQ4Lite ? "requires Qwen4 geometry"
+            : !draft || !*draft ? "requires STRATA_DFLASH2"
+            : width && std::strcmp(width, "0") != 0 ? "requires adaptive STRATA_DFLASH2_T=0"
+            : o.suffix_draft > 0 || o.lookup_chain > 0 ? "does not price lookup/chain proposals"
+            : std::getenv("STRATA_DFLASH2_REPLAY") ? "requires real drafter margins, not replay"
+            : nullptr;
+        if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH: %s\n", why); return 2; }
+    }
     std::unique_ptr<strata::core::dflash2_qwen::Drafter> df2;
     int df2_dev = -1;
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
@@ -15712,13 +15728,16 @@ int main(int argc, char** argv) {
                 const char* e = std::getenv("STRATA_DFLASH2_T");
                 return std::clamp(e != nullptr ? std::atoi(e) : 0, 0, 8);
             }();
-            static strata::spec::Dflash2Policy df2_pols[2];
+            static strata::spec::Dflash2Policy df2_pols[2] = {
+                strata::spec::Dflash2Policy(df2_cost_by_width), strata::spec::Dflash2Policy(df2_cost_by_width)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             int64_t df2_k_sum = 0, df2_k_n = 0;
             double df2_ctx_ms = 0, df2_ask_ms = 0;
             int64_t df2_asks = 0, df2_ctx_rows = 0;
+            std::array<int64_t, 9> df2_widths{};
+            std::array<double, 9> df2_width_ms{};
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
             if (df2) {
                 df2->reset();
@@ -16706,6 +16725,14 @@ int main(int argc, char** argv) {
                 ++rounds;
                 if (drive.d.fs) drive.d.fs->completed.fetch_add(1, std::memory_order_release);
                 const Clock::time_point tw2 = Clock::now();
+                if (df2 && timed_round && T >= 1 && T <= 8) {
+                    const double ms = std::chrono::duration<double, std::milli>(tw2 - tw0).count();
+                    ++df2_widths[T];
+                    df2_width_ms[T] += ms;
+                    // Opt-in mode sees the completed round before pricing the next prefix.
+                    // The initial/merged prompt window is outside this timing model.
+                    if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
+                }
                 // coupled drafts with penalties: the next window's row-0 history (`consumed` holds this window's
                 // commit, outv[a] is its row 0) - the drafts extend it on the device as the verify rows will
                 if (use_mtp && hist_n > 0 && mtp.coupled() && !eos && produced_n < max_new)
@@ -16801,7 +16828,7 @@ int main(int argc, char** argv) {
                     const Clock::time_point tw3 = Clock::now();
                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };
                     dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); dt_draft += msd(tw2, tw3);
-                    if (df2 && !first_window) df2_pol.observe_cost(T, msd(tw0, tw2));
+                    if (df2 && !df2_cost_by_width && !first_window) df2_pol.observe_cost(T, msd(tw0, tw2));
                     if (mtp_adapt_on && timed_round) mtp_depth_policy.observe_cost(T, msd(tw0, tw2));
                     ++dec_windows; dec_T += merged ? 1 : T;   // a merged window's prompt rows are not decode rows
                 }
@@ -16857,6 +16884,16 @@ int main(int argc, char** argv) {
                     if (dp_tested[d] > 0) depth += " " + std::to_string(dp_ok[d]) + "/" + std::to_string(dp_tested[d]);
                 std::string wt;
                 for (int t = 1; t <= 8; ++t) { char b[24]; std::snprintf(b, sizeof b, " %.1f", df2_pol.cost(t)); wt += b; }
+                std::string widths, measured, samples;
+                for (int t = 1; t <= 8; ++t) {
+                    widths += " " + std::to_string(df2_widths[t]);
+                    char b[40];
+                    std::snprintf(b, sizeof b, " %.3f", df2_widths[t] ? df2_width_ms[t] / (double) df2_widths[t] : 0.0);
+                    measured += b;
+                    samples += " " + std::to_string(df2_pol.cost_samples(t));
+                }
+                std::fprintf(stderr, "strata dflash2: widths cost_mode=%s noninitial_counts%s noninitial_mean_ms%s cost_samples%s\n",
+                             df2_cost_by_width ? "width-median" : "affine", widths.c_str(), measured.c_str(), samples.c_str());
                 char ptab[512];
                 df2_pol.table(ptab, sizeof ptab);
                 std::fprintf(stderr, "strata dflash2: policy %s, mean k %.2f, W(T)%s ms; p(depth|margin bucket)%s\n",
