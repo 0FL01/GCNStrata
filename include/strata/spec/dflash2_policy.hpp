@@ -5,12 +5,15 @@
 //     E(k) = 1 + sum_{j=1..k} prod_{i<j} p_i,    score(k) = E(k) / (W(1 + k) + ask)
 // p_i is the acceptance probability of proposal i given that the ones before it were accepted, learned online per
 // (depth, confidence bucket); the confidence is the drafter's unary margin of the proposed token (its target-head
-// logit minus the best other candidate's).  W(T) is the measured window cost (run + commit), a weighted line in T
-// through the recent windows of every width, with a prior line.  Acceptance is the exact-match rule, so the choice changes speed only:
+// logit minus the best other candidate's). W(T) defaults to a weighted line in T through measured run + commit
+// windows. Opt-in cost_by_width uses a recent per-width median once that width has three post-first-visit samples,
+// retaining the affine estimate for unobserved widths. Acceptance is the exact-match rule, so the choice changes speed only:
 // what is emitted is the target's own token in either case.
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 
@@ -20,7 +23,7 @@ class Dflash2Policy {
 public:
     static constexpr int kSteps = 7, kBuckets = 6, kMaxT = 8;
 
-    Dflash2Policy() {
+    explicit Dflash2Policy(bool cost_by_width = false) : cost_by_width_(cost_by_width) {
         static constexpr double prior[kBuckets] = {0.35, 0.55, 0.70, 0.82, 0.92, 0.97};
         for (int d = 0; d < kSteps; ++d)
             for (int b = 0; b < kBuckets; ++b) { n_[d][b] = kPriorWeight; ok_[d][b] = kPriorWeight * prior[b]; }
@@ -44,10 +47,36 @@ public:
         return ok_[depth][b] / n_[depth][b];
     }
 
-    /// W(T) = a + b (T - 1): an exponentially weighted least-squares line through the measured windows (all widths
-    /// share it, so a width the policy rarely picks is still priced from the others), with a prior line as weight
+    /// Per-width price when measured in the opt-in mode; otherwise the original affine fallback.
     double cost(int T) const {
         T = std::clamp(T, 1, kMaxT);
+        if (cost_by_width_ && width_[T].size >= kMinWidthSamples) {
+            // A recent per-width median can represent occupancy/dispatch cliffs. The first
+            // visit is excluded (it may build a graph); one later stall cannot set a width's
+            // price. Repeated genuine changes still replace the old samples. No target or
+            // future acceptance labels enter the timing estimate.
+            auto values = width_[T].ms;
+            const int n = std::min(width_[T].size, kWidthSamples);
+            for (int i = 1; i < n; ++i) {
+                const double value = values[i];
+                int j = i;
+                while (j > 0 && values[j - 1] > value) { values[j] = values[j - 1]; --j; }
+                values[j] = value;
+            }
+            return n % 2 ? values[n / 2] : 0.5 * (values[n / 2 - 1] + values[n / 2]);
+        }
+        const double result = affine_cost(T);
+        return cost_by_width_ ? std::max(result, 0.1) : result;
+    }
+    uint64_t cost_observations(int T) const { return width_[std::clamp(T, 1, kMaxT)].seen; }
+    uint64_t cost_samples(int T) const {
+        const uint64_t seen = cost_observations(T);
+        return seen ? seen - 1 : 0;
+    }
+    bool measured_width(int T) const { return cost_samples(T) >= kMinWidthSamples; }
+
+private:
+    double affine_cost(int T) const {
         // the decayed sums of the measured windows plus a prior line of constant weight (it never decays away, so a
         // run of one width alone cannot leave the slope undetermined)
         const double S = s_ + p_[0], X = sx_ + p_[1], Y = sy_ + p_[2], XX = sxx_ + p_[3], XY = sxy_ + p_[4];
@@ -56,6 +85,7 @@ public:
         const double a = (Y - b * X) / S;
         return a + std::max(b, 0.5) * (T - 1);
     }
+public:
     /// the learned acceptance by depth (rows) and bucket (columns), for the log
     void table(char* out, size_t n) const {
         size_t at = 0;
@@ -88,13 +118,29 @@ public:
     }
     void observe_cost(int T, double ms) {
         if (T < 1 || T > kMaxT || !(ms > 0.0)) return;
-        if (ms > 2.5 * cost(T)) return;   // a width's first window (graph capture), a stall: not its price
+        if (cost_by_width_) {
+            if (!std::isfinite(ms)) return;
+            WidthCost& w = width_[T];
+            if (++w.seen == 1) return;   // first timed visit of this width: possible graph construction
+            w.ms[w.next] = ms;
+            w.next = (w.next + 1) % kWidthSamples;
+            w.size = std::min(w.size + 1, kWidthSamples);
+        }
+        if (ms > 2.5 * affine_cost(T)) return;   // affine fallback excludes graph/stall outliers as before
         const double x = T - 1;
         s_ = s_ * kDecay + 1; sx_ = sx_ * kDecay + x; sy_ = sy_ * kDecay + ms; sxx_ = sxx_ * kDecay + x * x; sxy_ = sxy_ * kDecay + x * ms;
     }
 
 private:
     static constexpr double kPriorWeight = 8.0, kPriorLine = 2.0, kDecay = 0.995;
+    static constexpr int kWidthSamples = 9, kMinWidthSamples = 3;
+    struct WidthCost {
+        std::array<double, kWidthSamples> ms{};
+        uint64_t seen = 0;
+        int size = 0, next = 0;
+    };
+    bool cost_by_width_ = false;
+    std::array<WidthCost, kMaxT + 1> width_{};
     static constexpr double kPriorB = 7.6;
     static double prior_ms(int T) { return 21.0 + kPriorB * (T - 1); }
     double ok_[kSteps][kBuckets], n_[kSteps][kBuckets];
