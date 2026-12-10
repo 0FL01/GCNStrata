@@ -1083,3 +1083,12 @@ promotion. R3 closes33jobs/2retainedfailures/0timeouts, leaseexit0 and exact
 selected64 healthy loaded idle. R4 addresses EP2/Kquant and selectiveTP.
 Evidence: `bench/qwen4_decode/receipts/20261210-width-cost-full.json` and
 `bench/qwen4_decode/receipts/20261210-r3-closure.json`.
+
+### 2026-12-10 — R4 reconciliation and R5 resumption
+
+Adjacent EP2 atop PP4 is exact but slower: T4 -6.45%, T8 -13.97%; parked.
+Local Kquant full-native102.269319t/s,12993 exact IDs/work, state/rollback,
+PP64K and349K capacity PASS; live/production pending. GDN tree parent paths
+pass two134234112-word oracles; QSA/runtime pending. R4 drains15 jobs with
+2 preserved packaging/export failures, lease0 and selected64 restored.
+Evidence: `bench/qwen4_decode/receipts/20261210-r4-reconciled.json`.

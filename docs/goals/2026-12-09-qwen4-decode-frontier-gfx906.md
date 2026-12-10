@@ -220,6 +220,109 @@ fast acceptance screens, actual T1/T2/T4/T8 MoE captures, and the EP hardware
 probe are the next executable gates.
 
 
+## Owner addition — Dec-7 MTP refresh and multilingual Q8_0 head (2026-12-09)
+
+Two additional deliverables are required inside this decode goal. Execute them
+in parallel with the architecture frontier; the MTP refresh is an early
+decode baseline improvement, the head correction is a Quality of Life task.
+Do not reopen the prefill project or replace the abliterated trunk with a
+different model. Local inspected paths, exact offsets and bounded sample
+hashes are in `dec7-mtp-multilingual-weight-recon.private.md` in the existing
+local private evidence directory. Keep that operational note outside Git.
+
+### MTP-1207: replace only the obsolete drafter tensors
+
+Qwen updated MTP on Dec 7, official commit
+https://huggingface.co/Qwen/Qwen4-35B-A3B/commit/e45bb9529f2e6c3f4c2c91984926a3e1619f296d .
+Read the upstream comparison and implementation context:
+- https://www.reddit.com/r/LocalLLaMA/comments/1yfsvs7/qwen435ba3b_mtp_update_beforeafter/
+- https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/README.md
+- https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/graft_mtp.py
+- https://github.com/Niko1221/Strata/issues/8749
+
+Unsloth reports per-position acceptance .87/.49/.16 -> .85/.68/.54,
+mean emitted length2.51->3.07 and built-in TG192.1->220.8 on B200.
+Reddit draft-depth sweeps and Strata issue measurements are different
+hardware/quantization, not expected gains on our AgentOps corpus.
+
+Use HTTP Range to retrieve just the updated native MTP tensor payloads:
+https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
+
+Verified header: data_start11006560; all30 blk.40 tensors match current
+shard1 shapes/types, contiguous bytes=22180463712-22774349919 inclusive,
+593886208 B (17 Q5_K,11 F32,2 BF16). Bounded samples of attn_q, expert down
+and nextn.enorm differ from the old local shard. Validate all actual tensor
+descriptors and payload hashes, verify HTTP206/Content-Range/extent; do not
+download the entire model or use a stock whole-file SHA check as if it were
+the abliterated target. Reuse unchanged token IDs/embeddings/trunk/PLE.
+
+Build a new native blk40 MTP runtime using the actual production derivation
+and donor `terminal/tools/qwen4_mtp_rt.py --experts native` where compatible.
+The live engine reads a separate --mtp runtime, not blk.40 in the original
+GGUF. Change the actual loaded dense.bin/experts.bin/runtime identity;
+updating only the unused original shard is not completion. Preserve the
+draft vocabulary contract. The user's Fedora IQ3_S multilingual v2 model
+has Q4_K MTP and is a reference, not a byte-compatible Q5_K MTP donor.
+
+Measure old/new MTP on the same target and existing AgentOps corpus,
+accepted-depth distribution, actual emitted tokens/window, full round
+latency, TG/TTCR. Explore draft depth/spec and min-p adaptively, including
+the updated longer acceptance tail; distinguish proposal count from
+Strata's anchor-inclusive window size. MTP-only changes must preserve
+target output/state correctness; draft counters are expected to change.
+Integrate the winning native MTP weights/profile as the baseline for
+further decode research, alongside DFlash2 where it is useful.
+
+### Multilingual QoL: replace output.weight with a corrected Q8_0 head
+
+Use LPFchan's output-head-only fix, not a global Hanzi token ban:
+https://huggingface.co/LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA/tree/b34eb577a3a488f593a992c8f7a2f82cbf940a67
+Pinned Global v3.2, rank=alpha=37, scale1, A[37,2048], B[248320,37].
+It conditions foreign-script suppression on the active language, with
+v3.1 Cyrillic improvements and v3.2 Traditional Chinese correction. Legitimate
+Chinese/Japanese, intentional quoted Unicode, technical terms and code must
+remain possible. Publisher reports strong leakage reduction; verify locally.
+
+A directly transplantable Q8_0 v2.0 merged head exists at
+https://huggingface.co/Josyhf/Qwen4-35B-A3B-Multilingual-Fix-v2.0-GGUF/resolve/c972af108be6198d1a14dd780ff7b114a78e2aff/Qwen4-35B-A3B-Multilingual-Fix-v2.0-Q4_K_M.gguf
+Verified HTTP206 header: output.weight shape[2048,248320], type8,
+bytes=11006240-551350559 inclusive, 540344320 B. This is v2.0 rank29,
+not current v3.2. The Fedora reference also contains a different Q8_0 head.
+Check exact tokenizer row identity and merge provenance before transplanting
+any premerged head. No need to fetch the donor's other weights.
+
+Prefer current v3.2 if directly reproducible: HTTP Range the original BF16
+lm_head.weight only from
+https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/e45bb9529f2e6c3f4c2c91984926a3e1619f296d/model-00032-of-00033.safetensors
+(actual verified BF16 range bytes=59192-1017177911, shape[248320,2048]),
+and the pinned LPFchan peft/adapter_model.safetensors A and B payloads
+(bytes=222-151773 and 151774-18527453, respectively). Merge W'=W+BA in
+FP32, then quantize once with the pinned compatible GGML Q8_0 quantizer.
+Alternatively use a verified ready-merged compatible Q8_0 donor; v2.0 is a
+known fallback. Avoid applying a second delta or requantizing the IQ3_S trunk.
+Record the actual chosen adapter version and head identity.
+
+Current target output.weight is Q8_0 [2048,248320], exactly540344320 B.
+Replace only this tensor in a versioned target/derived artifact or native
+head binding. Preserve every non-target tensor, metadata/tokenizer/row
+mapping and weight identity. Actual derived trunk40 and native head must
+load the corrected bytes; refresh dependent MTP shortlist, DFlash2 head
+bindings/pack as necessary. Do not assume a separate drafter inherits a
+patched head automatically.
+
+Qualify MTP-only independently from the head change. The multilingual
+correction intentionally changes target logits and may change generated
+tokens: do not require old head's exact output trajectory for that change.
+Establish the corrected target's own reference, verify speculative
+execution against it, run live AgentOps and focused Russian/other non-Chinese
+prose leakage tests (unwanted Hanzi/mixed-script rate, intentional Unicode,
+English/code/tool JSON and legitimate Chinese controls). Demonstrate actual
+QoL improvement without material decode/TTCR or task-quality regression.
+Deliver both weight updates into the selected production profile, with
+reproducible tensor-range/packing tools, version/hash evidence and code/docs
+in main. Keep the primary >=200 t/s AgentOps decode target unchanged.
+
+
 ## First actual decode frontier checkpoint — adaptive DFlash2
 
 The integrated Qwen4 port compiled as source `2a745735`, ELF `ea30e773`.
@@ -265,6 +368,120 @@ independent mathematical oracle, compares the isolated Dec-7 MTP refresh,
 and implements a verifier with parallel dense/HC/expert execution. The
 **200 t/s goal remains open**. Compact source-bound evidence is in
 [the first checkpoint receipt](../../bench/qwen4_decode/receipts/20261209-p0-dflash2.json).
+
+
+## Owner direction — verifier-first decode architecture (2026-12-10)
+
+Keep the >=200 t/s AgentOps goal, the MTP1207 and multilingual deliverables,
+and the existing autonomous execution contract. Reprioritize the main
+research budget now: verifier cost and actual concurrent GPU execution,
+not more marginal drafter-precision/depth tuning. Close and integrate
+already-useful candidates without making the frontier wait on them.
+The following is evidence and a hypothesis map, not a fixed sequence.
+
+Fresh independent review: local `verifier-critical-path-recon-20261210.private.md`
+in the existing private evidence directory contains source-bound artifact
+references and reproducible calculations. Read it and the latest actual
+receipts; do not re-run the already answered component questions merely
+because this direction is new.
+
+**Measured diagnosis.** Adaptive DFlash2 gives88.48 t/s (clean repeat88.45),
+2.928 emitted tokens/window,33.094ms total,28.848ms verifier. FixedT8 gives
+3.501 emitted/window but49.943ms verifier and64.47 t/s. MTP1207 adaptive
+full28 reaches85.34 t/s. Corrected DFlash2 state/rollback and capacity
+checks passed; finish its existing qualification and use useful deployed
+gains as the next baseline. At current adaptive acceptance,150/200 t/s
+require verifier about15.28/10.40ms (1.89x/2.77x), allowing the measured
+draft+commit cost. These are budgeting targets, not a predicted speedup.
+
+The fixedT8 SDK trace with shared-stream fork disabled shows essentially
+serial GPU kernels: 2141.674ms wall,2008.625ms union,2008.678ms summed
+kernels, aggregate active device-time23.45% of four-device wall capacity.
+Outside-kernel time only6.2%. This diagnostic is not clean occupancy.
+Grouped kernel-time shares: Q8_0 MMVQ27.13%, routed MoE25.67%, HC16.53%.
+These three dominate. Do not frame the problem as just host launch gaps,
+PCIe payload bandwidth or a slow drafter. Revalidate attribution under
+the actual chosen decode widths and clean dispatch.
+
+**Priority A — fast narrow verifier kernels.**
+Exploit real reuse, not just more GPU copies of the old slow kernels.
+Actual T1/T2/T4/T8 MoE captures (32 per width, eight layers) give mean
+unique expert counts8/12.94/21.03/33.31. At T8 there are64 routed entries
+but only33.31 distinct experts: potential1.92x weight/decode reuse within
+a window. In `src/kernels/cuda/iq_kernels.cu` the observed scalar native
+GU/down kernels call row_dot for each entry. Generalize or replace the
+existing multi-column paths for actual Qwen4 K2048/FF512 and Q4_K,
+IQ4_XS,Q5_K,Q6_K. Compare register-level reused compressed weights,
+small-N grouped MMVQ/MMQ, activation quant reuse and persistent native
+layouts. Price the complete route/GU/SwiGLU/down/combine chain at
+T1/2/3/4/5/6/7/8, weighting by measured runtime distribution; inspect
+actual dispatch, not theoretical occupancy or prefill proxy. Preserve
+the original numerical reduction where required.
+
+Q8_0 wave MMVQ R1 is the largest single traced signature. It already
+reuses a loaded weight across token columns, so target the remaining
+activation loads, row/lane tiling, dot/reduction cost, cache and LDS
+pressure. Source24ec0fb has now passed720 cases/114130944 comparisons:
+use actual matrix/width-specific R1/R2/R4+LDS results, not one blanket
+flag. Some T4 configurations regress; T8 R4+LDS has promising cases.
+Confirm ambiguous baseline timings and integrate selected wins. Consider
+persistent planar layout, Q8 grouped projections and quantization reuse;
+compare actual LM head and GDN/QSA/shared projection shapes. HC T8
+gr_down_staged uses64KiB LDS; investigate smaller-footprint exact
+low-rank kernels, split/staged row tiles, and selective projection
+parallelism, including the already-tested HC chunk4 path.
+
+**Priority B — genuinely concurrent target dataflow.**
+Make several GPUs do useful work at the same time within a window.
+Treat existing PP4 as a memory placement, not an execution requirement.
+EP2/EP4 host-scheduled single-layer prototypes lost to local despite
+exact ordered gathers. The newest dense graph transport matrix already
+localized a concrete failure: peer_async produces missing remote
+quarters, whereas explicit device wordcopy and captured DMA each pass
+all four owners, T1/2/4/8, eight epochs,23731200 compared words per
+transport. Use these working alternatives and measure whole-chain
+latency, synchronization and actual overlap; stop revisiting the
+known-failed transport unchanged.
+
+Prefer persistent parallel per-rank graphs with device-side coordination,
+native resident weight shards, minimal exchange and head-local state.
+Investigate EP2 x PP2 and EP4 with selective output-row TP for
+Q8 projections/HC and LM head, GDN/QSA partitioning where it reduces
+dependencies. Avoid forcing a gather at every operator if a local
+partition can flow into the next consumer. Consider a hybrid
+prefill/decode execution over the same physical weights. Evaluate
+placement by full-window latency and capacity, not isolated GEMV or
+EP speedup. The actual tensor inventory suggests substantial room:
+nominal active weight payload3.19GB at T1, extrapolated unique5.18GB
+at T8, versus measured verifier24.75ms/49.94ms respectively. This is
+a payload lower-bound model, not measured HBM utilization. Use actual
+per-rank bytes and graph timelines to price the new architecture.
+
+**Priority C — speculation co-design, after reducing verifier cost.**
+The actual tap acceptance diagnostic64 anchors yields mean output
+proxy3.02 mixed Q4/Q8 head versus3.06 native Q8/BF16, with asks
+2.97/3.33/20.36ms. Top32/64 adds no accepted-prefix improvement
+in that sample; most first failures already have gold in top16.
+Do not burn the main budget on higher precision or selector width
+without a new mechanism. Do not assume five accepted tokens as a
+prerequisite for200; make3–4 outputs/window cheap first. Reprice the
+depth policy once W(T) changes, especially T4/T8, and revisit true
+drafter/verifier overlap. The new MTP1207 PW2 short matched screen
+is70.96 versus69.98 PW0, not yet a strong speedup. Preserve both
+drafter options, compare using real AgentOps rather than isolated
+acceptance, and continue larger speculative architecture changes if
+the measured opportunity supports them.
+
+**Execution vector.** Run the promising narrow-kernel and persistent
+parallel-verifier work concurrently. Bind hypotheses to absolute
+milliseconds saved in a measured window and to expected effect at
+actual emitted length; prioritize experiments capable of moving the
+verifier from~29ms toward15ms, then10ms. Land verified intermediate
+improvements and reprofile rather than accumulating a large speculative
+patch stack. Work aggressively; move off a disproven mechanism promptly.
+The150 milestone is a useful diagnostic waypoint, not the closure target.
+Keep200 t/s single-stream AgentOps as the final goal; preserve the
+independently required weight/head updates and actual production delivery.
 
 
 ## R1 measured checkpoint: native qualification and verifier discriminators
@@ -381,6 +598,42 @@ artifact pins. The goal remains open below200t/s. Next hardware work is
 the measured Q8 policy, actual HC whole-chain row tiling, grouped K-quant
 reuse and device-coordinated40-layer EP windows. A fresh research lease
 must bind the actually selected post-promotion release.
+
+
+## Owner direction — parallel GPU experimentation (2026-12-10)
+
+Optimize research throughput as aggressively as model throughput. A single
+four-GPU host is not a reason to serialize independent component tests.
+The current campaign worker starts one subprocess and blocks in
+current.wait(); the Q8 component launcher also runs its layer cases
+sequentially on device0. This is a scheduling limitation, not a hardware
+requirement.
+
+Within an owned research campaign, use independent GPU workers and
+schedule jobs by their actual device-set/resource requirements. Run
+single-device Q8, K-quant, HC, drafter and other component experiments
+concurrently on distinct physical GPUs; shard independent fixture/shape
+matrices across the cards. Use disjoint pairs for suitable two-device
+experiments. Do not expose or allocate four devices to every independent
+one-device benchmark by default. Keep ready jobs running rather than
+leaving three GPUs idle while one benchmark completes. The campaign-wide
+lease can coordinate the pool; it does not require serial execution of
+the pool's jobs.
+
+Reserve all four GPUs for experiments that actually require them
+(full-model PP4, EP4/distributed verifier, AgentOps qualification).
+Separate functional/component screening from decisive timing: compare
+matched arms on the same physical device, account for shared PCIe/host
+and thermal contention, and confirm ambiguous or deployment-critical
+performance measurements in a clean window. Do not multiply GPU time
+or count aggregate test throughput as single-stream model TG.
+
+Adapt existing launchers to device-set scheduling and minimize needless
+service restart/model reload cycles. Measure campaign wall time and
+per-device utilization before/after; deliver evidence of real concurrent
+component execution, not just concurrent CPU builds. Choose the simplest
+working implementation and keep the decode200, MTP1207, multilingual and
+production deliverables moving. No new hardware is required for this work.
 
 
 ## DFlash199 installed production: new qualified baseline
@@ -630,3 +883,50 @@ R4 has a fresh selected64 lease. Execute independent EP2 and local Kquant
 screens from coherent source df37199, then full/native gates only for actual
 winners. Selective TP moves from a promising uncached component to the real
 verifier; its cached-output device-consumer failure is preserved.
+
+
+### R4 reconciliation: adjacent EP2 parked; Kquant native gates pass
+
+Retained source df37199a / ELF dc7d97a5 completed the R4 campaign. Adjacent
+EP2 preserves the 256 fixed-screen output IDs, input work and speculative
+counts, but T4 decode grows 3455.5 to 3693.9 ms (74.0848 to 69.3034 t/s,
+-6.45%), and T8 grows 4715.1 to 5481.0 ms (54.2937 to 46.7068 t/s,
+-13.97%). This architecture is parked together with stage-local EP4.
+Another EP attempt needs a materially different full-target dataflow.
+
+Local Kquant reuse improves the same-ELF T4 screen from 3468.2 to 3381.5 ms
+(+2.56% TG). All 28 native AgentOps requests preserve 12993 output IDs,
+work and finishes: 127046.9 ms / **102.269319 t/s**, +1.286% against the
+historical qualified source64 native replay. PP is 1515.9642 t/s.
+State/rollback, hot append/remount, STOP/reset and 63 forced B8 rejection
+windows pass. The asynchronous STOP frontiers are 9 and 10 tokens: only
+matched-frontier and own-control equality is asserted. PP64K pools
+3034.0179 versus 3034.1092 t/s; capacity349000+16 preserves output IDs,
+INT8 KV, context350000 and all10240 resident experts. Capacity decode is
+973.0 versus972.4 ms. Actual live TTCR and installed qualification remain
+open; this native result does not replace selected104.021808 t/s live.
+
+GDN tree parent-state GPU oracles pass both native arithmetic paths, each
+with36 cases,204 nodes and134234112 compared words across changing A-B-A
+payloads. The initial executable-permission failure is retained. QSA tree
+and full runtime integration remain unfinished at this checkpoint.
+Capture T3 failed during export with too many open files; bounded T5/T6/T7
+capture jobs succeeded, and no successful T3 export is inferred.
+
+R4 drains15 jobs:13 successful,2 retained failures,0 timeouts. Its worker
+and unchanged lease exit normally and restore exact selected64 production,
+healthy, loaded and idle. The retrospective closure binds every original
+job/start/result/log hash. Empty KFD is evidence from the completed job and
+recovery boundary, not a claim about the subsequently running service.
+Selective TP source a6fe5e1 was staged but not built or GPU-qualified.
+[R4 reconciliation receipt](../../bench/qwen4_decode/receipts/20261210-r4-reconciled.json).
+
+### R5 execution direction
+
+Resume from the actual source64 deployment, with isolated concurrent work
+on a device-set campaign scheduler, selective TP hardware qualification,
+QSA/tree runtime closure and the required MTP1207/multilingual v3.2 weights.
+Use disjoint GPUs for independent component oracles; reserve all four only
+for full target runs. Continue toward the measured 10-15 ms verifier budget
+and >=200 t/s actual single-stream AgentOps; small native gains remain
+intermediate candidates until live and production gates close.
