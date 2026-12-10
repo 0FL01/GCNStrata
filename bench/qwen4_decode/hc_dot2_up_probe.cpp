@@ -5,6 +5,9 @@
 #undef HC_DOT2_SHARED_IMPLEMENTATION
 
 namespace {
+// Buffer initialization uses the default stream; each probe consumer owns a
+// nonblocking stream. Make the allocation handoff explicit, outside all events.
+void allocations_ready(){ck(cudaStreamSynchronize(nullptr),"complete default-stream allocation initialization");}
 void packed_image(DotChain& chain) {
     if(chain.flow<1)return;
     for(auto& state:chain.states) {
@@ -27,6 +30,7 @@ struct OriginalImage : Chain {
     std::vector<std::unique_ptr<Buffer>> q,qref;
     OriginalImage(int t,const Frames& f,std::vector<std::unique_ptr<Weights>>& w):Chain(t,0,f,w) {
         for(size_t i=0;i<f.size();++i){q.push_back(std::make_unique<Buffer>(TM*N/32*36));qref.push_back(std::make_unique<Buffer>(TM*N/32*36));}
+        allocations_ready();
     }
     ~OriginalImage(){if(stream)(void)cudaStreamSynchronize(stream);}
     void reset(){Chain::reset();for(auto& x:q)ck(cudaMemsetAsync(x->data,Poison,x->bytes,stream),"poison original image");}
@@ -73,13 +77,13 @@ int main(int argc,char** argv)try {
     K::fused_gr_check();K::fused_gr_set_fast(1);ck(cudaGetLastError(),"native control admission");
     Pack pack(argv[1]);std::vector<std::unique_ptr<Weights>> weights;std::vector<std::unique_ptr<HalfWeights>> half;
     for(const auto& f:first){weights.push_back(std::make_unique<Weights>(pack,*f));half.push_back(std::make_unique<HalfWeights>(*weights.back()));}
-    Chain original8(TM,0,first,weights);original8.eager();(void)original8.verify();original8.upload(second);original8.eager();(void)original8.verify();
-    DotChain canonical(TM,0,first,weights,half);canonical.eager();const auto a=canonical.verify();
+    Chain original8(TM,0,first,weights);allocations_ready();original8.eager();(void)original8.verify();original8.upload(second);original8.eager();(void)original8.verify();
+    DotChain canonical(TM,0,first,weights,half);allocations_ready();canonical.eager();const auto a=canonical.verify();
     for(size_t i=0;i<first.size();++i)fp64_reference(*first[i],*half[i],a[i]);
     canonical.upload(second);canonical.eager();const auto b=canonical.verify();
     for(size_t i=0;i<second.size();++i)fp64_reference(*second[i],*half[i],b[i]);
     for(int t:widths)for(int mode=0;mode<3;++mode) {
-        DotChain candidate(t,mode,first,weights,half,2);candidate.eager();(void)candidate.verify(&a);packed_image(candidate);candidate.capture();
+        DotChain candidate(t,mode,first,weights,half,2);allocations_ready();candidate.eager();(void)candidate.verify(&a);packed_image(candidate);candidate.capture();
         (void)candidate.replay();(void)candidate.verify(&a);packed_image(candidate);
         candidate.upload(second);(void)candidate.replay();(void)candidate.verify(&b);packed_image(candidate);
         candidate.upload(first);(void)candidate.replay();(void)candidate.verify(&a);packed_image(candidate);
@@ -87,8 +91,8 @@ int main(int argc,char** argv)try {
         if(nodes!=first.size()*size_t(mode==2?4:3))fail("up graph must include complete image chain");
         std::printf("{\"kind\":\"up_graph_A_B_A\",\"T\":%d,\"mode\":%d,\"nodes\":%zu,\"same_allocations_and_graph\":true,\"exact_retained_dot2_target\":true,\"PASS\":true}\n",t,mode,nodes);
         if(mode==1)continue;
-        DotChain previous(t,mode,first,weights,half,1);previous.eager();(void)previous.verify(&a);packed_image(previous);previous.capture();
-        if(mode==0){Chain baseline(t,0,first,weights);baseline.eager();const auto old=baseline.verify();baseline.capture();complete_pair(baseline,candidate,"original_bf16",repeats);(void)baseline.verify(&old);}
+        DotChain previous(t,mode,first,weights,half,1);allocations_ready();previous.eager();(void)previous.verify(&a);packed_image(previous);previous.capture();
+        if(mode==0){Chain baseline(t,0,first,weights);allocations_ready();baseline.eager();const auto old=baseline.verify();baseline.capture();complete_pair(baseline,candidate,"original_bf16",repeats);(void)baseline.verify(&old);}
         else {OriginalImage baseline(t,first,weights);baseline.eager();baseline.check();baseline.capture();complete_pair(baseline,candidate,"original_bf16_native_image",repeats);baseline.check();}
         complete_pair(previous,candidate,"pack_once_old_up",repeats);
         (void)previous.verify(&a);(void)candidate.verify(&a);packed_image(candidate);
