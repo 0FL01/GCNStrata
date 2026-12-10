@@ -10,7 +10,7 @@ K::cpu::ExpertLayout layout;
 int checks=0;
 void need(bool b,const char* why){++checks;if(!b)throw std::runtime_error(why);}
 struct Cache {
-    int owner=0;uint64_t room=2424832;int copies=0,reads=0;bool corrupt=false;
+    int owner=0;uint64_t room=2424832;int copies=0,reads=0;bool corrupt=false,corrupt_last=false;
     std::vector<uint8_t> image;
     int64_t slots()const{return 2560;}
     int64_t resident()const{return 2560;}
@@ -21,7 +21,7 @@ struct Cache {
         ++copies;image.assign(p,p+n);return true;
     }
     bool verify_slot(int32_t,const uint8_t* p,std::string&,int64_t n){
-        ++reads;if(corrupt)image.at(1900544+29)^=1;
+        ++reads;if(corrupt)image.at(1900544+29)^=1;if(corrupt_last)image.back()^=1;
         return image.size()==size_t(n)&&!std::memcmp(p,image.data(),size_t(n));
     }
 };
@@ -42,10 +42,11 @@ uint64_t fnv1a64(const uint8_t* p,uint64_t n,uint64_t h){for(uint64_t i=0;i<n;++
 }
 int main(int argc,char** argv){
     try{
-        need(argc==2,"mode required");const bool phase_mixed=!std::strcmp(argv[1],"g16-g32pp");
+        need(argc==2,"mode required");const bool modality=!std::strcmp(argv[1],"g16-g32pp-image-original");
+        const bool phase_mixed=modality||!std::strcmp(argv[1],"g16-g32pp");
         const bool g16=phase_mixed||!std::strcmp(argv[1],"g16");
         const bool w4=g16||!std::strcmp(argv[1],"w4a4");
-        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",phase_mixed?"g16-g32pp":g16?"g16":w4?"1":"0",1);fixture();
+        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",modality?"g16-g32pp-image-original":phase_mixed?"g16-g32pp":g16?"g16":w4?"1":"0",1);fixture();
         need(C::profile::parse("dot4","1").error,"overlapping numerical profiles admitted");
         need(C::profile::parse("0","01").error,"noncanonical W4A4 control admitted");
         need(C::profile::parse("dot8","g16").error,"G16/affine overlap admitted");
@@ -56,6 +57,10 @@ int main(int argc,char** argv){
         need(C::profile::parse("0","g16-g32").error,"undeclared mixed profile admitted");
         const auto mixed=C::profile::parse("0","g16-g32pp");
         need(!mixed.error&&mixed.w4a4&&mixed.w4a4_g16&&mixed.w4a4_prefill_g32,"explicit phase profile not resolved");
+        const auto image=C::profile::parse("0","g16-g32pp-image-original");
+        need(!image.error&&image.image_original&&image.w4a4_prefill_g32,"explicit modality profile not resolved");
+        need(C::profile::parse("dot8","g16-g32pp-image-original").error,"modality/affine overlap admitted");
+        need(C::profile::parse("0","g16-g32pp-image").error,"modality alias admitted");
         const bool on=C::profile::requested();std::string err;need(!C::profile::config().error,"invalid profile");
         need(C::profile::w4a4_use_g16(C::profile::W4A4Consumer::Decode)==g16&&
              C::profile::w4a4_use_g16(C::profile::W4A4Consumer::Prefill)==(g16&&!phase_mixed),"consumer arithmetic differs");
@@ -96,7 +101,7 @@ int main(int argc,char** argv){
                 need(C::profile::activation_bytes(8)==(g16?14336:11264)&&
                      C::profile::hidden_bytes(64)==(g16?28672:22528),"W4A4 scratch geometry");
                 need(C::profile::hidden_bytes(64)<=64*(512/32)*36,"native hidden scratch bound");
-                need(!std::strcmp(C::profile::math_identity(),phase_mixed?C::profile::kW4A4PhaseMathIdentity:g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
+                need(!std::strcmp(C::profile::math_identity(),modality?C::profile::kModalityMathIdentity:phase_mixed?C::profile::kW4A4PhaseMathIdentity:g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
                      "W4A4 numerical identity");
             }else{
                 std::vector<uint8_t> packed(K::kQwen4AffineGuBytes);
@@ -121,6 +126,38 @@ int main(int argc,char** argv){
             census.seen[31*256+255]=true;census.bytes[31]-=extra;need(!census.owner(cache,3,30,40,err),"old-prefix byte census accepted");
         }else{
             need(cache.image==source&&cache.reads==0,"default-OFF fill changed");
+        }
+        using Leaf=C::profile::ExpertLeaf;
+        for (Leaf current:{Leaf::Phase,Leaf::Original}) for (bool image_present:{false,true}) for (bool prefix:{false,true}) {
+            const Leaf expected=image_present?Leaf::Original:prefix?current:Leaf::Phase;
+            need(C::profile::request_leaf(current,image_present,prefix)==expected,"modality request boundary differs");
+        }
+        Cache original_cache;C::Fill original_fill(Leaf::Original,1);
+        if(modality){
+            need(C::profile::active_leaf()==Leaf::Phase&&C::profile::active_layer(8),"initial phase leaf differs");
+            need(original_fill.slot(original_cache,8*256,8,0,source.data(),err),"original in-place payload rejected");
+            need(original_cache.image==source&&original_cache.reads==1,"original full payload was transformed or not verified");
+            need(original_fill.bytes[8]==1900544&&original_fill.staging.empty(),"original rebind allocated a packed sidecar");
+            Cache corrupt_original;corrupt_original.corrupt_last=true;C::Fill corrupt_fill(Leaf::Original,1);
+            need(!corrupt_fill.slot(corrupt_original,8*256,8,0,source.data(),err)&&!corrupt_fill.seen[8*256],
+                 "original final-payload-byte corruption was published");
+            need(!original_fill.finish(err),"partial original-bank proof accepted");
+            need(C::profile::publish_leaf(Leaf::Original)&&!C::profile::active_layer(8),"original dispatch remains transformed");
+            need(C::profile::selected_layer(8)&&C::payload_bytes(8)==payload&&C::max_payload_bytes()==payload,
+                 "active leaf changed immutable slot geometry");
+            C::Fill back(Leaf::Phase,2);Cache phase_cache;
+            need(back.slot(phase_cache,8*256,8,0,source.data(),err)&&phase_cache.image.size()==payload,
+                 "phase repack incorrectly used current original execution leaf");
+            need(C::profile::publish_leaf(Leaf::Phase)&&C::profile::active_layer(8),"phase dispatch was not restored");
+            need(!C::profile::publish_leaf(static_cast<Leaf>(2)),"invalid leaf admitted");
+            need(frozen_identity==C::profile::math_identity(),"leaf rebind changed immutable policy identity");
+            Cache too_small;too_small.room=1900544;C::Fill smaller(Leaf::Original,3);
+            need(!smaller.slot(too_small,8*256,8,0,source.data(),err)&&too_small.copies==0,
+                 "original rebind lost the fixed phase-slot capacity requirement");
+        }else{
+            need(!original_fill.slot(original_cache,8*256,8,0,source.data(),err)&&original_cache.copies==0,
+                 "old profile admitted modality bank replacement");
+            need(!C::profile::publish_leaf(Leaf::Original),"old profile admitted mutable execution math");
         }
         std::printf("CPU_AFFINE_CACHE_PASS mode=%s checks=%d mock_transport_only=1\n",argv[1],checks);return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}

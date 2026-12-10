@@ -3,6 +3,7 @@
 #include "strata/kernels/qwen4_affine_gu.hpp"
 #include "strata/kernels/qwen4_w4a4_expert.hpp"
 #include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -11,6 +12,8 @@ namespace strata::core::qwen4_affine_gu {
 
 inline constexpr const char* kMathIdentity = "qwen4-q4k-affine-w4a8-v1";
 inline constexpr const char* kW4A4PhaseMathIdentity = "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3";
+inline constexpr const char* kModalityMathIdentity = "qwen4-expert-phase-image-original-v1";
+inline constexpr const char* kOriginalLeafIdentity = "qwen4-original-native-experts-v1";
 inline constexpr int kLayerBegin = 8;
 inline constexpr int kLayerEnd = 32;
 inline constexpr size_t kExtraBytes = kernels::kQwen4AffineGuBytes - kernels::kQwen4AffineOriginalGuBytes;
@@ -23,6 +26,7 @@ struct Config {
     bool w4a4 = false;
     bool w4a4_g16 = false;
     bool w4a4_prefill_g32 = false;
+    bool image_original = false;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -36,19 +40,21 @@ inline Config parse(const char* value) noexcept {
 inline Config parse(const char* affine, const char* w4a4) noexcept {
     const auto old = parse(affine);
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
-    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp");
+    const bool image_original = !std::strcmp(w4a4, "g16-g32pp-image-original");
+    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original;
     const bool g16 = !std::strcmp(w4a4, "g16") || phase_mixed;
     if (std::strcmp(w4a4, "1") && !g16)
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0, 1, g16 or g16-g32pp", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp or g16-g32pp-image-original", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed};
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original};
 }
 
-// Numerical profile and storage are immutable for the life of this process.
-// Request RESET, cache reuse, STOP and speculative commits do not reread env.
+// The numerical policy and storage geometry are immutable. Only the explicit
+// modality policy may rebind its leaf, at a drained request boundary after a
+// complete verified replacement. No request rereads the environment.
 inline const Config& config() noexcept {
     static const Config value = parse(std::getenv("STRATA_Q4_AFFINE_GU"), std::getenv("STRATA_Q4_W4A4"));
     return value;
@@ -56,8 +62,28 @@ inline const Config& config() noexcept {
 inline bool requested() noexcept { return config().requested; }
 inline bool w4a4() noexcept { return config().w4a4; }
 inline bool w4a4_g16() noexcept { return config().w4a4_g16; }
+enum class ExpertLeaf : unsigned { Phase = 0, Original = 1 };
+inline std::atomic<ExpertLeaf> modality_leaf{ExpertLeaf::Phase};
+inline bool modality_requested() noexcept { return config().image_original; }
+inline ExpertLeaf active_leaf() noexcept {
+    return modality_requested() ? modality_leaf.load(std::memory_order_acquire) : ExpertLeaf::Phase;
+}
+// A compatible retained prefix keeps its leaf, including a checkpoint before
+// the first picture. A cold unrelated text prompt starts a new phase domain.
+inline ExpertLeaf request_leaf(ExpertLeaf current, bool validated_images, bool compatible_prefix) noexcept {
+    return validated_images ? ExpertLeaf::Original : compatible_prefix ? current : ExpertLeaf::Phase;
+}
+inline const char* leaf_identity(ExpertLeaf leaf) noexcept {
+    return leaf == ExpertLeaf::Original ? kOriginalLeafIdentity : kW4A4PhaseMathIdentity;
+}
+inline bool publish_leaf(ExpertLeaf leaf) noexcept {
+    if (!modality_requested() || (leaf != ExpertLeaf::Phase && leaf != ExpertLeaf::Original)) return false;
+    modality_leaf.store(leaf, std::memory_order_release);
+    return true;
+}
 inline const char* math_identity() noexcept {
-    return config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
+    return modality_requested() ? kModalityMathIdentity
+         : config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
          : w4a4_g16() ? kernels::kQwen4W4A4G16Math
          : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
 }
@@ -103,6 +129,12 @@ inline auto w4a4_down_entry(bool bulk = false, W4A4Consumer consumer = W4A4Consu
 }
 inline bool selected_layer(int64_t layer) noexcept {
     return requested() && layer >= kLayerBegin && layer < kLayerEnd;
+}
+// Allocation, source validation and slot offsets always use selected_layer().
+// Only execution dispatch uses this predicate; original payloads occupy the
+// beginning of the same larger slot after a whole-domain rebind.
+inline bool active_layer(int64_t layer) noexcept {
+    return selected_layer(layer) && active_leaf() == ExpertLeaf::Phase;
 }
 
 // Source files and NativeFmt remain original. Resident slots hold the declared

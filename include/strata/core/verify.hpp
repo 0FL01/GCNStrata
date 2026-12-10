@@ -296,6 +296,10 @@ public:
     /// Waits for the last commit graph when commit() did not (an event recorded after it, not the whole device);
     /// false with `err` when it failed.  Free when nothing is pending.
     bool wait_commit(std::string& err);
+    /// Modality policy only. Caller has drained ALL PP4 owners before changing
+    /// any bank. Destroys every local executable graph; recapture is mandatory
+    /// after the new whole-model leaf has been verified and published.
+    bool invalidate_expert_graphs(std::string& err);
 
     // ---- PIPELINED WINDOWS (--pipeline-windows, a layer split on two GPUs).  One conversation's windows with the
     // stages overlapped: stage 0 runs window K+1 while stage 1 still runs window K.  The same window as `run`, driven

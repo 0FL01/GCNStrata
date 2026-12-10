@@ -2285,7 +2285,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
-        if (qwen4_affine_gu::selected_layer(l)) {
+        if (qwen4_affine_gu::active_layer(l)) {
             // W4A4 quantizes the original finite FP32 mixed activation. The
             // shared expert still needs native Q8_1, which remains the input
             // only for the separate W4A8 profile. Each plan slot owns its image.
@@ -2373,7 +2373,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
-            if (qwen4_affine_gu::selected_layer(l)) {
+            if (qwen4_affine_gu::active_layer(l)) {
                 const auto& f = lay.fmt[(size_t)l];
                 NativeExpertLayout runtime;
                 const auto original = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
@@ -4180,6 +4180,32 @@ bool Verifier::wait_commit(std::string& err) {
     return next_ == nullptr || next_->wait_commit(err);
 }
 
+
+bool Verifier::invalidate_expert_graphs(std::string& err) {
+    const OnDevice on_device(device_);
+    if (!qwen4_affine_gu::modality_requested() || !g_ || released_.load() ||
+        fl_active_ || prelaunched_ || loop_steps_ || tree_ || ep_window_ ||
+        ep_helper_.enabled() || dense_peers_.enabled() || hs_n_ != 0) {
+        err = "verify: expert rebind requires an idle admitted ordinary PP4 verifier";
+        return false;
+    }
+    if (!wait_commit(err) || cudaDeviceSynchronize() != cudaSuccess) {
+        if (err.empty()) err = "verify: expert rebind owner drain failed";
+        return false;
+    }
+    auto drop = [&](cudaGraphExec_t& graph) {
+        if (graph && cudaGraphExecDestroy(graph) != cudaSuccess) return false;
+        graph = nullptr; return true;
+    };
+    for (auto& graph : exec_) if (!drop(graph)) { err = "verify: expert graph destroy failed"; return false; }
+    for (auto& graph : exec_nr_) if (!drop(graph)) { err = "verify: nonresident graph destroy failed"; return false; }
+    if (!drop(commit_exec_)) { err = "verify: commit graph destroy failed"; return false; }
+    for (auto& pair : exec_bm_) if (!drop(pair.second)) { err = "verify: batch graph destroy failed"; return false; }
+    for (auto& pair : commit_bm_) if (!drop(pair.second)) { err = "verify: batch commit destroy failed"; return false; }
+    exec_bm_.clear(); commit_bm_.clear();
+    staged_ = false; pl_prestaged_ = false; commit_live_ = false;
+    return true;
+}
 
 // ================================ BATCH WINDOWS (see init_slots) ================================
 
