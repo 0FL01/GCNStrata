@@ -22,6 +22,11 @@ struct Qwen4TokenTree {
     // Three inputs before this node, oldest first.  A nonnegative index names
     // a qkv row. -3/-2/-1 name committed conv history slots 0/1/2.
     int32_t conv_source[kMax][3] = {};
+    // GDN alone may visit the nodes depth-first, while all tensors and target
+    // predictions keep their original row IDs. Only branching parents then
+    // need a saved recurrent state; chains stay in registers until a fork.
+    int32_t gdn_order[kMax] = {};
+    uint32_t gdn_checkpoint_mask = 0;
 };
 
 inline Qwen4TokenTree qwen4_token_tree(const int32_t* parents, const int32_t* tokens,
@@ -51,6 +56,21 @@ inline Qwen4TokenTree qwen4_token_tree(const int32_t* parents, const int32_t* to
             const int d = t.depth[i] - 3 + j;
             t.conv_source[i][j] = d < 0 ? d : t.at_depth[i][d];
         }
+    }
+    int children[Qwen4TokenTree::kMax] = {};
+    for (int i = 1; i < n; ++i) ++children[t.parent[i]];
+    for (int i = 0; i < n; ++i)
+        if (children[i] > 1) t.gdn_checkpoint_mask |= 1u << i;
+    uint32_t visited = 0;
+    int node = 0;
+    for (int i = 0; i < n; ++i) {
+        t.gdn_order[i] = node;
+        visited |= 1u << node;
+        int next = -1;
+        for (int p = node; p >= 0 && next < 0; p = t.parent[p])
+            for (int j = p + 1; j < n; ++j)
+                if (t.parent[j] == p && !(visited & (1u << j))) { next = j; break; }
+        node = next;
     }
     return t;
 }

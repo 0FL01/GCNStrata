@@ -8,7 +8,7 @@ using namespace strata::core;
 static void need(bool x) { if (!x) throw std::runtime_error("tree host proof failed"); }
 
 int main() {
-    uint64_t trees = 0, nodes = 0, acceptances = 0;
+    uint64_t trees = 0, nodes = 0, acceptances = 0, dfs_nodes = 0, checkpoints = 0;
     int32_t parent[8] = {-1}, token[8] = {};
     for (int i = 0; i < 8; ++i) token[i] = 100 + i;
     for (int n = 1; n <= 8; ++n) {
@@ -19,6 +19,36 @@ int main() {
             }
             const auto t = qwen4_token_tree(parent, token, n);
             ++trees;
+            uint32_t visited = 0, retained = 0, expected_mask = 0;
+            int children[8] = {};
+            uint64_t expected[8], saved[8] = {}, recurrent = 88172645463325252ull;
+            auto advance = [&](uint64_t state, int row) { return state * 1099511628211ull ^ uint64_t(token[row]); };
+            for (int row = 1; row < n; ++row) ++children[parent[row]];
+            for (int row = 0; row < n; ++row) {
+                expected[row] = advance(row ? expected[parent[row]] : recurrent, row);
+                if (children[row] > 1) expected_mask |= 1u << row;
+            }
+            need(t.gdn_checkpoint_mask == expected_mask);
+            int count = 0;
+            for (int row = 0; row < n; ++row) count += (expected_mask >> row) & 1;
+            need(count <= (n - 1) / 2);
+            for (int ordinal = 0; ordinal < n; ++ordinal) {
+                const int row = t.gdn_order[ordinal];
+                need(row >= 0 && row < n && !(visited & (1u << row)));
+                const int p = parent[row];
+                need(ordinal ? (p >= 0 && (visited & (1u << p))) : (row == 0 && p == -1));
+                if (ordinal && p != t.gdn_order[ordinal - 1]) {
+                    need(retained & (1u << p));
+                    recurrent = saved[p];
+                }
+                recurrent = advance(recurrent, row);
+                need(recurrent == expected[row]);
+                if (t.gdn_checkpoint_mask & (1u << row)) {
+                    saved[row] = recurrent; retained |= 1u << row; ++checkpoints;
+                }
+                visited |= 1u << row; ++dfs_nodes;
+            }
+            need(visited == (1u << n) - 1);
             for (int row = 0; row < n; ++row) {
                 std::vector<int> path;
                 for (int p = row; p >= 0; p = parent[p]) path.insert(path.begin(), p);
@@ -63,6 +93,7 @@ int main() {
     };
     rejected({0}, {1}); rejected({-1, 1}, {1, 2}); rejected({-1, -1}, {1, 2});
     rejected({-1, 0, 0}, {1, 2, 2}); rejected({-1}, {-1}); rejected({-1}, {248320});
-    std::printf("PASS token-tree plan: %llu trees, %llu node paths/conv/PLE masks, %llu canonical acceptance cases\n",
-                (unsigned long long) trees, (unsigned long long) nodes, (unsigned long long) acceptances);
+    std::printf("PASS token-tree plan: %llu trees, %llu node paths/conv/PLE masks, %llu canonical acceptance cases, %llu DFS nodes, %llu fork checkpoints\n",
+                (unsigned long long) trees, (unsigned long long) nodes, (unsigned long long) acceptances,
+                (unsigned long long) dfs_nodes, (unsigned long long) checkpoints);
 }

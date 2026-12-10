@@ -1023,8 +1023,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
             loop_steps_ || always_publish_ || ext_stream_ || hflag_in_d_ || hflag_out_d_ ||
-            df_branch_ || g_side_mixer() || Qwen4EpWindow::requested() || Qwen4EpHelper::requested()) {
-            err="verify: Qwen4 tree requires one resident serial PP4 sequence without stage/mixer branches";return false;
+            df_branch_ || g_side_mixer() || Qwen4EpWindow::requested() || Qwen4EpHelper::requested() ||
+            Qwen4DensePeers::requested()) {
+            err="verify: Qwen4 tree requires one resident serial PP4 sequence without stage/mixer branches or dense peers";return false;
         }
         for(int64_t qi=ss.qsa_ord0;qi<ss.qsa_ord0+ss.qsa_alloc;++qi) {
             const auto& q=ss.qsa_states[qi];
@@ -1053,7 +1054,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             if(ss.ple.ready()&&ple_stage())planes.push_back({hist_snap_,size_t(HS)});
             tree_=std::make_unique<Qwen4TreeWindow>(device_,max_t_,planes,
                 ss.ple.ready()&&ple_stage()?size_t(HS):0,int(nQ),int(ss.max_cells),cs_);
-            std::fprintf(stderr,"strata verify: Qwen4 parent-state tree GPU%d scratch %.2f MiB\n",device_,double(tree_->scratch_bytes())/1048576.0);
+            std::fprintf(stderr,"strata verify: Qwen4 parent-state tree GPU%d scratch %.2f MiB gdn_dfs=%d\n",device_,double(tree_->scratch_bytes())/1048576.0,gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS")?1:0);
         } catch(const std::exception& e) {err=std::string("verify tree init: ")+e.what();return false;}
     }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
@@ -1102,6 +1103,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (micro_requested)
         std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d min2rows=1\n", device_, T, G);
     const bool tree_mode = tree_ && T>1;
+    const bool tree_gdn_dfs = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS");
     if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
     const bool ep4 = ep_window_ && ep_window_->active(T);
     if (ep4 && (!ep_window_eligible() || G != 1)) {
@@ -1641,7 +1643,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                             (int) HK, (int) HV, t - first, keep_rows ? one_ : nullptr, cs, 0);
                     }
                 } else
-                if(tree_mode)qwen4_tree_gdn_step(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,tree_->device_plan(),n,tree_->gdn_checkpoint(),cs);
+                if(tree_mode)qwen4_tree_gdn_step(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,tree_->device_plan(),n,tree_->gdn_checkpoint(),cs,tree_gdn_dfs);
                 else gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
                 stamp(l, 6, grp);
