@@ -2581,3 +2581,37 @@ The 4.839716 s common process interval documents concurrent disjoint execution,
 not continuous useful-compute overlap. Numerical error arrays themselves were
 not retained; independent review can recompute event statistics and reported
 maxima, but cannot independently recompute every float from this bundle alone.
+
+### 2026-12-10 R9: native Q4 affine GU, first concurrent four-GPU component
+
+The first implemented native arithmetic point is `qwen4-q4k-affine-w4a8-v1`: signed-nibble Q4_K GU with affine metadata and either direct DOT4 or dual-plane DOT8. Only original Q4_K GU layers 8–31 are eligible; Q5 down remains byte-identical. The replacement resident blob adds 524,288 bytes per expert, 3 GiB across all 6,144 eligible experts (256/1,280/1,280/256 MiB by owner). This replaces GU inside the existing resident slot; it does not duplicate the original GU bank. Source CPU packing and finite-half/code coverage passed, but these bytes alone do not prove 350K runtime capacity.
+
+R9/040 ran four concurrent component children, with widths [1,2], [3,4], [8,64], and [768,4096] on separate GPU masks. Source `0d7c5b7`, probe `cb00ae9b…`, matched runtime kernels `937b96d`. Completed widths 1,2,3,4,8,64,768 passed the independent original-code scalar GU oracle, DOT4/DOT8 comparison, same-HQ original-bank down control, layout checks and applicable graph/inactive/guard checks. Other widths repeat one actual layer-10 T2 frame; they are not independent captured narrow or wide prefill trajectories. The four process intervals overlapped by 0.615 seconds; this is process evidence, not a measured compute-overlap claim.
+
+Paired complete-operator times favored DOT4 on completed cases: T2 0.120304 → 0.107224 ms, T3 0.160621 → 0.140461 ms, T4 0.201197 → 0.170429 ms, and T8 0.366253 → 0.301933 ms. Initial DOT8 was slower (0.197197/0.274176/0.349880/0.651056 ms respectively). T768 was 24.347757 → 16.979251 ms with DOT4 and 52.233116 ms with DOT8, against the native grouped control, not the production MMQ prefill path. These are isolated complete-operator measurements under concurrent component load; no full-model speedup is inferred. All completed cases happened to match the old output, but old-target tensor error was not an admission gate.
+
+The job as a whole remains **FAIL**: GPU3 stopped at T4096 with Q81 import representation byte mismatch 8,390,048, in the scale plane. No T4096 completion or model admission is claimed. Probe source inspection found a missing explicit dependency between default-stream allocation poison and a nonblocking consumer; that is a hypothesis, not a proven attribution. Probe-only `ba33bce` adds the initialization join outside events and an original/synchronized diagnostic, without changing kernels, arithmetic or the strict oracle. The original failed packet and raw evidence remain immutable.
+
+Sanitized evidence is `bench/qwen4_decode/receipts/20261210-native-q4-affine-initial-component.json`; raw collection SHA `51b37f95…`, independent collection SHA `fdb63c99…`. The independent scalar oracle covers GU; down uses the same candidate HQ, and SwiGLU/HQ comparisons share the new kernel. The full model's new-target T1/spec/state, capacity, task-quality and TTCR gates remain ahead. Selected production is still e12 MICRO4 plus its separate supported MTP1207 alternate. The ≥200 t/s goal remains open.
+
+
+### 2026-12-10 R9: causal initialization discriminator and complete affine component closure
+
+Probe-only `ba33bce` explicitly joins default-stream allocation initialization before a nonblocking consumer. R9/047 froze sixteen original/synchronized/synchronized/original trials at T4096: the original initializer failed 7/8 times and every first mismatching word was the original poison `a7a7a7a7`; the synchronized initializer failed 0/8. This controlled experiment reproduces the missing dependency without changing GPU kernels or relaxing the byte oracle. R9/040 remains a failed historical job; its raw receipt is not relabeled.
+
+Fresh R9/048 then passed all four concurrent shards and every requested width 1,2,3,4,8,64,768,4096 with source `ba33bce`, probe `c6cd018e…`, and unchanged `937b96d` runtime kernels. Independent original-code GU arithmetic, activation import/fused preparation, DOT4/DOT8 parity, same-HQ original-down control, changing-input/empty-plan checks and guards retained their exact scope. The wider fixtures repeat actual layer-10 T2 rows and routes. Bulk controls still use native grouped kernels, so this is not a production MMQ prefill comparison.
+
+Complete-operator DOT4 times were 0.107389/0.140539/0.170232/0.302274 ms at T2/T3/T4/T8 against 0.120069/0.160448/0.201256/0.366573 ms. T4096 was 94.897390 ms against native grouped 135.206665 ms; DOT8 remained slower at 280.299917 ms. These measurements justify a bounded full-model discriminator, not a model-speed claim. The separate preload source `08d2ed9` keeps the math and six other kernels fixed and tests vector activation loads for DOT8; its packet preserves this completed baseline.
+
+Sanitized evidence is `bench/qwen4_decode/receipts/20261210-native-q4-affine-import-ordering-and-component.json`. Raw collection SHA `b5f006cf…`, R9/047 receipt `ee637b5d…`, R9/048 receipt `8a274520…`. Full-model own-target state, 350K capacity, task-quality, TTCR and clean speed gates remain necessary; selected production and the ≥200 t/s objective are unchanged.
+
+
+### 2026-12-10 R9: vector-loaded DOT8 component closes the load-order hypothesis
+
+R9/064 used source `08d2ed9`, synchronized probe `3dd3ab6e…`, and runtime `cd33149d…`. The only GPU arithmetic entry changed relative to the first affine implementation was DOT8 GU: pure register asm no longer has a volatile scheduling barrier and both four-word activation planes are loaded as vectors. The actual codeobject census retains the other six kernels byte/resource-identical, including DOT4. DOT8 uses 36 allocated VGPRs rather than 32, with no LDS/private spill. The independent all-width numerical/guard/graph checks passed again on four parallel GPU shards; the source-aligned, immutable packet remains distinct from R9/048.
+
+Same-ELF complete DOT8 versus DOT4 costs were T1 0.071589 versus 0.074047 ms, T2 0.103595 versus 0.108005, T3 0.133973 versus 0.140699, T4 0.165355 versus 0.170072, and T8 0.296309 versus 0.297669. The large initial DOT8 cost is gone, but the additional narrow saving over DOT4 is only 1.36–6.73 us for these operators. No model throughput is inferred from this local comparison.
+
+Bulk did not select DOT8: T4096 complete cost was 97.139282 ms versus DOT4 94.874110; native down alone was about 54.8 ms in either arm. T768 was 17.101625 versus 17.032770 ms. Both comparisons still use repeated actual T2 routes and the native grouped control, not the production MMQ prefill baseline. The next material discriminator must expose multiple grouped token rows/activation reuse and measure the complete operator against the actual MMQ path where applicable. Existing GU already reuses each expert's weights in registers across its entry loop, so another proposal must not claim that existing reuse as a new mechanism.
+
+Evidence: `bench/qwen4_decode/receipts/20261210-native-q4-affine-preload-component.json`, raw SHA `c9d54e65…`, actual receipt `c08b8a3e…`, frozen plan `6517a66b…`. All real task-quality, full-context capacity and clean full-model speed gates remain separate. Selected production is unchanged.
