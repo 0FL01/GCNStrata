@@ -115,7 +115,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_hc_ep_candidates_keep_selected_q8_and_exact_named_delta(self):
         base, _, policy, _ = self.configs()
         base['env'].update(k.DELTA)
-        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE, k.TP_PROFILE):
+        for kind in (k.HC_PROFILE, k.EP_PROFILE, k.EP_HC_PROFILE, k.WIDTH_COST_PROFILE, k.EP2_PROFILE, k.KQUANT_PROFILE, k.TP_PROFILE, k.MICRO2_PROFILE, k.MICRO4_PROFILE):
             delta = k.TRANSITIONS[kind]
             declared = {'kind': kind, 'environment_delta': dict(delta)}
             candidate = copy.deepcopy(base); candidate['env'].update(delta)
@@ -140,7 +140,7 @@ class KernelPolicyTest(unittest.TestCase):
     def test_new_http_profiles_cannot_hide_controls_or_drop_selected_controls(self):
         import agentops_http_container as p
         self.assertEqual(p.KERNEL_DELTAS,k.TRANSITIONS)
-        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE,k.TP_PROFILE):
+        for kind in (k.HC_PROFILE,k.EP_PROFILE,k.EP_HC_PROFILE,k.WIDTH_COST_PROFILE,k.EP2_PROFILE,k.KQUANT_PROFILE,k.TP_PROFILE,k.MICRO2_PROFILE,k.MICRO4_PROFILE):
             delta=k.TRANSITIONS[kind]
             reference={'STRATA_Q4_Q8_POLICY':'1','STRATA_DFLASH2_T':'0'}
             candidate=dict(reference,**delta)
@@ -191,6 +191,21 @@ class KernelPolicyTest(unittest.TestCase):
         for key in ('STRATA_Q4_HC_DIRECT','STRATA_Q4_KQUANT_REUSE','STRATA_DFLASH2_COST_BY_WIDTH'):
             after=copy.deepcopy(candidate);after['env'].pop(key)
             with self.assertRaises(RuntimeError):k.config_transition(base,after,policy,declared)
+
+    def test_micro_pipeline_rejects_mixed_schedules_and_wrong_group_count(self):
+        base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)
+        for kind in (k.MICRO2_PROFILE, k.MICRO4_PROFILE):
+            declared = {'kind': kind, 'environment_delta': dict(k.TRANSITIONS[kind])}
+            after = copy.deepcopy(base); after['env'].update(declared['environment_delta'])
+            self.assertEqual(k.config_transition(base, after, policy, declared), declared['environment_delta'])
+            for key in ('STRATA_Q4_RANK_OWNED','STRATA_Q4_TP_SELECTIVE','STRATA_QWEN4_TREE',
+                        'STRATA_SPLIT_OVERLAP','STRATA_Q4_EP_WINDOW','STRATA_GFX906_HEAD_SPLIT'):
+                before = copy.deepcopy(base); before['env'][key] = '1'
+                changed = copy.deepcopy(before); changed['env'].update(declared['environment_delta'])
+                with self.assertRaises(RuntimeError): k.config_transition(before, changed, policy, declared)
+            for groups in ('1','3','0',''):
+                changed = copy.deepcopy(after); changed['env']['STRATA_Q4_MICROPIPE'] = groups
+                with self.assertRaises(RuntimeError): k.config_transition(base, changed, policy, declared)
 
     def test_width_cost_is_explicit_and_removed_only_for_no_drafter_state_oracle(self):
         base, _, policy, _ = self.configs(); base['env'].update(k.DELTA)

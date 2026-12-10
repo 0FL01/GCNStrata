@@ -1004,6 +1004,22 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
+    if (qwen4_micro_pipeline_requested()) {
+        const int groups = qwen4_micro_pipeline_setting();
+        if ((groups != 2 && groups != 4) || !kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 ||
+            max_t_ < 2 || max_t_ > 8 || device_ < 0 || device_ > 3 || lb_ != device_ * 10 ||
+            le_ != lb_ + 10 || !all_resident_ || batch_rec_ || loop_steps_ || always_publish_ ||
+            ext_stream_ || remote_opt_ || adapt_gate_ || df_branch_ || g_side_mixer() ||
+            prof_on_ || trace_m_ || h_bal_ || g_test_stall || Qwen4EpWindow::requested() ||
+            Qwen4EpHelper::requested() || Qwen4DensePeers::requested() || gfx906_opt_in("STRATA_QWEN4_TREE") ||
+            (lb_ > 0 && (!hflag_in_h_ || !hflag_in_d_)) ||
+            (le_ < g.n_layers && (!hflag_out_h_ || !hflag_out_d_ || !hcount_d_))) {
+            err = "verify: micro-pipeline requires resident flagged PP4 owners and capacity2..8; excludes other peer, tree, profiler and CPU paths";
+            return false;
+        }
+        std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
+                     device_, (long long)lb_, (long long)le_, groups);
+    }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
             loop_steps_ || always_publish_ || ext_stream_ || hflag_in_d_ || hflag_out_d_ ||
@@ -1075,7 +1091,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int64_t TS = (s.idx_block - 1) * ID;
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
-    const int G = (split_ && T >= 2 && !batch_rec_) ? 2 : 1;   // a batch window is one group
+    const bool micro = qwen4_micro_pipeline_requested() && T > 1;
+    const int G = micro ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
+                         (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
+    if (micro && (G < 2 || G > 4 || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
+                  prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
+        err = "verify: micro-pipeline lost its ordinary all-resident window contract";
+        return false;
+    }
     const bool tree_mode = tree_ && T>1;
     const bool tree_gdn_dfs = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS");
     if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
@@ -1110,13 +1133,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (prof_on_ && grp == 0) gpu_stamp(prof_, (int) (l * kProfPer + i), cs);
         if (trace_m_ != nullptr) gpu_stamp(trace_m_, (int) ((l * kProfPer + i) * 2 + grp), cs);   // #649
     };
-    const int tb_[2] = {0, (T + 1) / 2}, te_[2] = {G == 2 ? (T + 1) / 2 : T, T};
+    int tb_[4] = {0, (T + 1) / 2}, te_[4] = {G == 2 ? (T + 1) / 2 : T, T};
+    if (micro) for (int group = 0; group < G; ++group) {
+        tb_[group] = qwen4_micro_pipeline_begin(T, G, group);
+        te_[group] = qwen4_micro_pipeline_begin(T, G, group + 1);
+    }
+    // Each microbatch consumes its resident plan before the next layer/group.
+    auto plan_slot = [&](int group) { return micro ? 0 : group; };
     // S26 STRATA_LFUSE=1: where the shared expert's gate / scale fusions apply (the paths they replace are the ones taken)
     auto lfuse_on = [&](int n) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
                shared_expert_native_bf16_enabled();
     };
-    bool sg_gated_[2] = {false, false};   // per group: the combine applies the shared gate
+    bool sg_gated_[4] = {};   // per group: the combine applies the shared gate
     if (!batch_rec_) groups_[T] = G;
     // Programmatic dependent launch (pdl.hpp; sm_90+, opt-in: STRATA_DF_PDL=1): the window's quantizations and dense
     // projections may start while the kernel before them finishes, loading their weights before they wait for its
@@ -1170,7 +1199,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // ---- the embeddings, broadcast to the hc streams - or, in a later stage of a layer split, the previous stage's
     // residual, pending write and inject (see set_stage)
     const int64_t HB = Verifier::handoff_floats(g);
-    if (lb_ > 0) {
+    if (lb_ > 0 && !micro) {
         const float* hin = hand_in_ + (size_t) hrow0 * HB;   // the group's rows: [R][bo][inj] contiguous
         // the overlapped split: this graph was launched before the previous stage finished - wait for its hand-off
         if (hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
@@ -1179,6 +1208,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             copy_from_mapped(bo_, hin + (size_t) T * HC * N, (int64_t) T * N, cs);
             copy_from_mapped(inj2_, hin + (size_t) T * (HC + 1) * N, (int64_t) T * HC, cs);
         }
+    } else if (lb_ > 0) {
+        // A group waits and copies only its own rows just before this stage.
     } else if (const NativeEmbed* ne = native_embed()) {       // plan v0.3 P6: the GGUF-form table
         ne->gather_dev(tok_, T, emb_, cs);
         broadcast_streams(emb_, R_, N, (int) HC, T, cs);
@@ -2109,7 +2140,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         } else if (ar_on()) {
             resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
                           hits_.cache_base, slot_off_d_, (long long) hits_.blob,
-                          plan_ + (size_t) grp * (size_t) (plan_i32_ + 16), (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
+                          plan_ + (size_t) plan_slot(grp) * (size_t) (plan_i32_ + 16), (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
         } else {
             if (device_plan_)   // E-6: every routed expert resident: this group's plan without the host
                 resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
@@ -2225,7 +2256,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
         const uint32_t ring = (uint32_t) ((l - lb_) * G + grp + 1);
         const int64_t cap = (int64_t) n * K, capx = (int64_t) max_t_ * K;
-        int32_t* pl = plan_ + (size_t) grp * (size_t) (plan_i32_ + 16);
+        int32_t* pl = plan_ + (size_t) plan_slot(grp) * (size_t) (plan_i32_ + 16);
         const int32_t* p_counts = pl;
         const int32_t* p_start = pl + 4;
         const int32_t* p_dst = p_start + capx + 1;
@@ -2393,13 +2424,41 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return true;
     };
 
-    for (int grp = 0; grp < G; ++grp)
-        if (!pre(lb_, grp)) return false;
-    for (int64_t l = lb_; l < le_; ++l)
+    if (micro) {
+        // Publish each known group through the entire stage. GDN replays its
+        // retained per-layer [0,te) inputs; QSA/PLE keep canonical row order.
         for (int grp = 0; grp < G; ++grp) {
-            if (!post(l, grp)) return false;
-            if (l + 1 < le_ && !pre(l + 1, grp)) return false;
+            const int tb = tb_[grp], n = te_[grp] - tb;
+            if (lb_ > 0) {
+                const float* hin = hand_in_ + (size_t)hrow0 * HB;
+                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
+                copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
+                copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
+                copy_from_mapped(inj2_ + tb * HC, hin + (size_t)T * (HC + 1) * N + (size_t)tb * HC, (int64_t)n * HC, cs);
+            }
+            if (!pre(lb_, grp)) return false;
+            for (int64_t l = lb_; l < le_; ++l) {
+                if (!post(l, grp)) return false;
+                if (l + 1 < le_ && !pre(l + 1, grp)) return false;
+            }
+            if (le_ < g.n_layers) {
+                float* hout = hand_out_ + (size_t)hrow0 * HB;
+                handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
+                    hout + (size_t)T * HC * N + (size_t)tb * N, bo_ + tb * N, (int64_t)n * N,
+                    hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
+                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
+            }
         }
+        if (le_ < g.n_layers) return true; // do not lower ready back to1
+    } else {
+        for (int grp = 0; grp < G; ++grp)
+            if (!pre(lb_, grp)) return false;
+        for (int64_t l = lb_; l < le_; ++l)
+            for (int grp = 0; grp < G; ++grp) {
+                if (!post(l, grp)) return false;
+                if (l + 1 < le_ && !pre(l + 1, grp)) return false;
+            }
+    }
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
         float* hout = hand_out_ + (size_t) hrow0 * HB;
         if (loop_steps_) {
@@ -3293,7 +3352,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     prelaunched_ = 0;
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
-    if (!pre && lb_ == 0 && (Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
+    if (!pre && lb_ == 0 && (qwen4_micro_pipeline_requested() || Qwen4DensePeers::requested() || Qwen4EpHelper::requested() ||
                              (Qwen4EpWindow::requested() && T >= 2))) {
         // A peer setup allocates on every participant. Prepare the complete
         // PP chain before any graph can spin on a cross-device phase: the
@@ -3302,6 +3361,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         for (Verifier* stage = this; stage != nullptr; stage = stage->next_) {
             const OnDevice on_stage(stage->device_);
             stage->refresh_ar();
+            if (qwen4_micro_pipeline_requested() && (!stage->ar_on() || stage->released_.load() ||
+                stage->primary_commit_live_ || (stage->next_ && !stage->chain_overlap()))) {
+                err = "verify: micro-pipeline owner lost residency, lifecycle or flagged successor";
+                return false;
+            }
             if (ep_window_ && ep_window_->active(T) && !stage->ep_window_eligible()) {
                 err = "verify: EP window owner eligibility changed";
                 return false;
