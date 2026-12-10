@@ -1103,3 +1103,12 @@ also regress. It stays off, with no losing-candidate full/live promotion.
 QSA/tree runtime closure and full MoE channel TP remain active research.
 Evidence: `bench/qwen4_decode/receipts/20261210-r5-parallel-campaign.json` and
 `bench/qwen4_decode/receipts/20261210-selective-tp-native-negative.json`.
+
+### 2026-12-10 — Complete TP2 transport schedule misses its planning allowance
+
+MICRO: exact nine-arm zero-compute graph oracle passes611,578,560 words.
+T3 TP2 permanent-pair schedule5.507507ms versus TP4 control6.861412ms;
+unchanged353 phases exceed the predeclared3.795383ms allowance. Park that
+unchanged model rewrite pending material phase/barrier reduction. This is no
+additive engine decomposition, universal TP2 bound or model/TG qualification.
+Evidence: `bench/qwen4_decode/receipts/20261210-transport-window-floor.json`.

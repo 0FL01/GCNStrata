@@ -1978,3 +1978,25 @@ resident-grid progress and complete barrier-cost evidence, not another claim
 based on fewer launches. Actual transport measurements and runtime selection
 remain pending; the next hardware lease must use the final selected identity
 after the separate production rollout.
+
+### R8 complete transport floor: unchanged TP2 phase schedule parked
+
+The first e12-bound hardware campaign tests complete transport schedules
+before another full-model rewrite. Frozen `dd0cf04`/ELF`bc4f8525` passes all
+nine T2/T3/T4 graph arms and611,578,560 exact source/payload/canary/epoch words.
+TP4→TP2 pair→TP4 controls remain within0.86% max/min. T3 pair time5.507507ms
+versus mean TP4 control6.861412ms saves1.353905ms, but exceeds the predeclared
+3.795383ms planning allowance by1.712124ms. T2/T4 pair times are5.213721 and
+5.644641ms. This is a zero-compute host launch+drain envelope, not an additive
+engine breakdown or model/TG/state/capacity qualification.
+
+Park the unchanged353-phase TP2 runtime rewrite. A new complete-window
+cooperative transport candidate keeps16 parallel copy CTAs and makes actual
+resident-grid admission mandatory; it must pass precise future-epoch and
+late-cancel signatures,18 reset cases and the predeclared absolute T3 budget.
+Its frozen method and limits are in
+[the transport decision](../QWEN4_TRANSPORT_WINDOW_DECISION.md).
+The [hardware receipt](../../bench/qwen4_decode/receipts/20261210-transport-window-floor.json)
+retains exact raw/build identities and an independent17-file review. R8
+recovery remains bound to installede12; this measurement does not close the
+lease or modify selected production.
