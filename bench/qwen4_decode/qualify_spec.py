@@ -17,6 +17,7 @@ import candidate_driver as c
 p, q, HERE = c.p, c.q, Path(__file__).resolve().parent
 policy = c.module('qualification_spec_policy', HERE.parent / 'qwen4_frontier' / 'agentops_spec_policy.py')
 kernel_policy = c.module('qualification_kernel_policy', HERE.parent / 'qwen4_frontier' / 'agentops_kernel_policy.py')
+mtp_weight_policy = c.module('qualification_mtp_weight_policy', HERE.parent / 'qwen4_frontier' / 'agentops_mtp_weight_policy.py')
 MTP_ENV = {'STRATA_QWEN4_MTP_PREFILL_PIPE', 'STRATA_QWEN4_MTP_PREFILL8',
            'STRATA_MTP_STAGE0', 'STRATA_QWEN4_MTP_HIDDEN_BATCH'}
 STATE_ENV = {k: v for k, v in q.STATE_ENV.items() if k != 'STRATA_SNAPSHOT_VERIFY'}
@@ -118,7 +119,8 @@ def run(a):
     plan_path = p.pinned(a.plan, a.plan_sha256, 'Qualification plan')
     plan = json.loads(Path(plan_path).read_text())
     kernel = plan.get('schema') == kernel_policy.NATIVE_SCHEMA
-    q.need(kernel or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
+    mtp_weights = plan.get('schema') == mtp_weight_policy.NATIVE_SCHEMA
+    q.need(kernel or mtp_weights or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
     q.need(kernel or 'kernel_transition' not in plan, 'Kernel transition requires its separate qualification schema')
     q.need(plan['image'] == q.IMAGE, 'Qualified runtime image differs')
     name = os.environ.get('QWEN4_LAB_NAME', '')
@@ -138,7 +140,9 @@ def run(a):
            'Two independent actual tasks and a 64-token base required')
     profiles = {key: checked_profile(plan[key]) for key in ('reference', 'candidate')}
     configs = {key: json.loads(Path(profiles[key]['config']).read_text()) for key in ('reference', 'candidate')}
-    if kernel:
+    if mtp_weights:
+        mtp_weight_policy.native_transition(plan, profiles, configs)
+    elif kernel:
         kernel_policy.native_transition(plan, profiles, configs)
         for artifact in policy.artifact_closure(plan['policy']):
             p.pinned(artifact['path'], artifact['sha256'], 'DFlash2 dependency')
@@ -150,7 +154,8 @@ def run(a):
     q.need(all(Path(x).is_dir() for x in mounts), 'Explicit model mounts required')
     if a.check_only:
         print(json.dumps({'status': 'CPU_ADMISSION_PASS', 'plan_sha256': a.plan_sha256,
-                          'policy': plan['kernel_transition']['kind'] if kernel else policy.PROFILE, 'gpu_execution': False}, sort_keys=True))
+                          'policy': mtp_weight_policy.PROFILE if mtp_weights else plan['kernel_transition']['kind'] if kernel else policy.PROFILE,
+                          'gpu_execution': False}, sort_keys=True))
         return
     inherited_locks(plan['locks'])
     out = Path(a.out).absolute()
@@ -160,11 +165,13 @@ def run(a):
                 'state_fields': q.COMMITTED, 'owner_fields': q.OWNER,
                 'http_replay': False, 'ttcr_measured': False, 'clean_performance_claim': a.mode != 'state',
                 'state_reference': {'verifier_capacity': 2, 'actual_window_width': 1, 'drafter': 'none'}}
+    if mtp_weights:
+        identity['mtp_weight_transition'] = {'kind': mtp_weight_policy.PROFILE, 'forced_reject_fixture': False}
     q.dump(out / 'identity.private.json', identity)
     summary = {'status': 'RUNNING', 'identity': identity, 'arms': []}
     q.dump(out / 'summary.private.json', summary)
     reference = {}
-    arm_names = ['reference', 'candidate'] + (['forced-reject'] if a.mode == 'state' else [])
+    arm_names = ['reference', 'candidate'] + (['forced-reject'] if a.mode == 'state' and not mtp_weights else [])
     try:
         for arm in arm_names:
             profile = profiles['reference' if arm == 'reference' else 'candidate']
@@ -260,8 +267,8 @@ def run(a):
                     if arm == 'candidate':
                         accepted = sum(x['accept'] for x in rows.values())
                         offered = sum(x['offered'] for x in rows.values())
-                        q.need(0 < accepted < offered, 'Real accepted/rejected DFlash coverage missing')
-                        checks['real_draft_coverage'] = {'accepted': accepted, 'offered': offered}
+                        q.need(0 < accepted < offered, 'Real accepted/rejected drafter coverage missing')
+                        checks['real_draft_coverage'] = {'drafter': profile['drafter'], 'accepted': accepted, 'offered': offered}
                 complete = True
             finally:
                 q.dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})
@@ -275,6 +282,9 @@ def run(a):
         summary.update(status='TARGET_STATE_AND_ROLLBACK_PASS' if a.mode == 'state' else 'CLEAN_' + a.mode.upper() + '_PASS',
                        production_selected=False, drafter_hot_taps_restored=False,
                        hot_scope='Target checkpoint/continuation exactness; DFlash context resets and rebuilds only available taps')
+        if mtp_weights:
+            summary.update(forced_reject_tested=False, drafter_hot_taps_restored=None,
+                           hot_scope='Target checkpoint/continuation exactness; raw MTP drafter state is not compared')
     except Exception as e:
         summary.update(status='FAIL', error=repr(e))
         raise

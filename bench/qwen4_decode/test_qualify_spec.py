@@ -1,6 +1,10 @@
 from pathlib import Path
+import copy
+import hashlib
+import json
 import struct
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +91,43 @@ class QualificationTest(unittest.TestCase):
         for args in (['--mtp'], ['--mtp', 'x', '--mtp', 'y']):
             with self.assertRaises(RuntimeError):
                 gate.remove_args(args, ['--mtp'])
+
+
+class MtpWeightQualificationTest(unittest.TestCase):
+    def test_only_runtime_directory_may_change(self):
+        base = {'exe': '/qualified-strata', 'log': '/dev/stderr', 'env': {'STRATA_Q4_Q8_POLICY': '1'},
+                'args': ['--native', '/target/trunk40.gguf', '--spec', '4', '--pipeline-windows', '0',
+                         '--prompt-cache', '0', '--adapt-every', '0', '--mtp-window', '32768', '--mtp', '/old/mtp']}
+        candidate = copy.deepcopy(base)
+        candidate['args'][-1] = '/new/mtp'
+        gate.mtp_weight_policy.config_transition(base, candidate, '/old/mtp', '/new/mtp')
+        mutations = [('target', lambda c: c['args'].__setitem__(1, '/other/trunk.gguf')),
+                     ('kernel', lambda c: c['env'].update(STRATA_Q4_TP_SELECTIVE='1')),
+                     ('policy', lambda c: c['env'].update(STRATA_Q4_MTP_ADAPT='2')),
+                     ('drafter', lambda c: c['env'].update(STRATA_DFLASH2='/drafter.gguf'))]
+        for label, fn in mutations:
+            broken = copy.deepcopy(candidate)
+            fn(broken)
+            with self.subTest(label=label), self.assertRaises(RuntimeError):
+                gate.mtp_weight_policy.config_transition(base, broken, '/old/mtp', '/new/mtp')
+
+    def test_loaded_runtime_files_are_manifest_pinned(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)
+            files = {}
+            for name in gate.mtp_weight_policy.FILES:
+                raw = ('fixture:' + name).encode()
+                (path / name).write_bytes(raw)
+                files[name] = {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+            manifest = path / 'manifest.json'
+            manifest.write_text(json.dumps({'kind': 'qwen4-native-mtp-runtime', 'block': 40,
+                                             'expert_type_ids': [13, 13], 'files': files}))
+            row = {'path': str(path), 'manifest': str(manifest),
+                   'manifest_sha256': hashlib.sha256(manifest.read_bytes()).hexdigest()}
+            self.assertEqual(gate.mtp_weight_policy.runtime(row), files)
+            (path / 'experts.bin').write_bytes(b'changed expert bytes')
+            with self.assertRaisesRegex(RuntimeError, 'Loaded MTP runtime differs'):
+                gate.mtp_weight_policy.runtime(row)
 
 
 if __name__ == '__main__':

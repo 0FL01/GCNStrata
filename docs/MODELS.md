@@ -72,7 +72,7 @@ Historical fingerprints identify inspected recipes. Their list is not a kernel c
 
 Target admission and sidecar admission are distinct:
 
-- Qwen native `--mtp DIR` is a runtime pack containing `dense.txt`, `dense.bin` and `experts.bin`. It is not a GGUF pathname. `tools/mtp_pack.py` and `tools/mtp_rt.py` retain preparation for this path; native MTP GGUF tooling also remains where its runtime consumer requires it.
+- Qwen native `--mtp DIR` is a runtime pack containing `dense.txt`, `dense.bin` and `experts.bin`. It is not a GGUF pathname. `tools/mtp_pack.py` and `tools/mtp_rt.py` retain Qwen3.8 preparation; `tools/qwen4_mtp_rt.py` prepares native Qwen4 blk.40 runtimes. See [Qwen4 weight refresh](QWEN4_WEIGHT_REFRESH.md) for the pinned MTP1207 component, output-head-only Global v3.2 merge and their qualification boundaries.
 - Inkling `--draft-model FILE` admits architecture `dflash` for its retained DSpark/DFlash2 path. It does not make `dflash` an independently served target family.
 - Qwen `--ple-gguf FILE` admits Qwen4Exp or the `strata-ple` table artifact. PLE/N-gram is part of the retained native path.
 - A `vision` block uses a `clip` projector and a target GGUF of the same family as inference. CPU elastic vision is retained for **both Qwen and Inkling**. `setup.py prepare --vision-exe ELF --mmproj FILE` writes this block with configurable `--vision-threads` and `--vision-tokens`. Existing qualified vision settings survive migration.
@@ -83,7 +83,7 @@ Image input through `strata-vision` remains supported. Image generation, its ind
 
 Keep mixed quantization per tensor and role. Observed Qwen UD profiles include Q6_K, Q8_0, F32, IQ4_XS, BF16, Q5_0, IQ2_S, IQ3_XXS, IQ4_NL and the fork's **type 42 Q2_0**, including mixed expert roles. Observed Inkling target files include Q6_K, F32, Q4_0, Q8_0 and Q4_1; DFlash2 includes Q8_0/F16/F32/Q4_0. Projectors use F32/F16. These observations justify retained format consumers; they do not imply that every tensor placement using these types is qualified.
 
-Qwen4Exp uses tokenizer **`pre=qwen35`**. This name survives removal of the distinct `qwen35moe` architecture. Inkling uses `pre=inkling2` and its o200k pretokenizer. Extraction preserves ordered merges, token IDs, special IDs and the model's chat template; it does not regenerate them from a different tokenizer package. Session identity, integer KV format values, state hashes and arithmetic paths are preserved by the engines.
+Preserve the actual Qwen tokenizer pre metadata: earlier compatible Qwen3.8 artifacts use **`pre=qwen35`**, while the inspected Qwen4-35B artifact uses **`pre=qwen4`**. The `qwen35` tokenizer name survives removal of the distinct `qwen35moe` architecture. Inkling uses `pre=inkling2` and its o200k pretokenizer. Extraction preserves ordered merges, token IDs, special IDs and the model's chat template; it does not regenerate them from a different tokenizer package. Session identity, integer KV format values, state hashes and arithmetic paths are preserved by the engines.
 
 ## Agent operations
 
