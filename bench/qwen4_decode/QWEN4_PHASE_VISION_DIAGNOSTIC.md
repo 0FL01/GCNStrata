@@ -65,3 +65,12 @@ requests. A semantic FAIL is recorded and the second arm still runs; transport,
 accounting, ownership or cleanup errors stop the pair. Completed measurement
 can contain a failed color verdict and never authorizes promotion. The complete
 input closure is rehashed before and after the pair.
+
+The first paired driver packet was not hardware-admitted: its runtime registry
+comparison omitted the worker-normalized empty `labels` list. Its source,
+plan and CPU-only attempt remain immutable. The v2 driver requires the exact
+normalized three-field resource descriptor, while the declared job still has
+only `gpus` and `exclusive`. Concrete CPU admission parses that exact draft
+through the current campaign worker before publication. V2 also retains the
+raw private Docker-exec stdout envelope before exit and JSON checks, so a
+malformed transfer cannot silently discard its diagnostic bytes.

@@ -140,6 +140,7 @@ def observe(C, manifest, cid, out):
                          for name, path in names.items()}}
     result = C.run(['docker', 'exec', '-i', cid, 'python3', '-B', '-c', PROBE_RUNNER],
                    input=json.dumps(payload).encode(), timeout=650)
+    (out / 'probe-transport.stdout.private.log').write_bytes(result.stdout)
     (out / 'probe-transport.stderr.private.log').write_bytes(result.stderr)
     need(result.returncode == 0, 'Owned probe transport failed')
     captured = json.loads(result.stdout)
@@ -242,7 +243,7 @@ def run(args):
     lease = resources.validate_lease(base, args.lease_plan, args.lease_plan_sha256)
     registry = resources.read_registry(base)
     need(os.environ.get('ROCR_VISIBLE_DEVICES') == '0,1,2,3' and len(registry['jobs']) == 1
-         and registry['jobs'][0]['resources'] == {'gpus': [0, 1, 2, 3], 'exclusive': True}
+         and registry['jobs'][0]['resources'] == {'gpus': [0, 1, 2, 3], 'exclusive': True, 'labels': []}
          and resources.is_descendant(os.getpid(), registry['jobs'][0]['pid'], registry['jobs'][0]['start_ticks']),
          'Inherited exclusive all-four worker required')
     need(re.fullmatch('[A-Za-z0-9_.-]+', args.name), 'Output name invalid')
