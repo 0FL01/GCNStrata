@@ -62,6 +62,16 @@ def manifest(plan, root, value):
     return selected
 
 
+def live_metadata(run, implementation, tasks):
+    import agentops_http_window as W
+    need(isinstance(tasks, dict) and set(tasks) == set(W.TASKS) and run['tasks'] == tasks and
+         run['status'] == 'PASS' and run['identity'] == IDENTITY and
+         run['sampling'] == W.SAMPLING and run['limits'] == W.LIMITS and
+         run['implementation_sha256'] == implementation and len(run['results']) == 4 and
+         all(x['status'] == 'success' for x in run['results']),
+         'Unchanged active live qualification differs')
+
+
 def admit(plan, root, harness, selected):
     import agentops_http_window as W
     from protocol import canonical_message
@@ -78,14 +88,11 @@ def admit(plan, root, harness, selected):
          receipt['implementation_sha256'] == plan['harness_implementation_sha256'] == harness.implementation_identity(),
          'Existing selected64 eight-task qualification required; no new success may be invented')
     runs = [load(out / name / 'run.json') for name in ('live-r0', 'live-r1')]
+    package = load(root / 'replay-package.json')
     for run in runs:
         W.admit_live_result(run, 0)
-        need(run['status'] == 'PASS' and run['identity'] == IDENTITY and
-             run['sampling'] == W.SAMPLING and run['limits'] == W.LIMITS and run['tasks'] == list(W.TASKS) and
-             run['implementation_sha256'] == plan['harness_implementation_sha256'] and
-             len(run['results']) == 4 and all(x['status'] == 'success' for x in run['results']),
-             'Unchanged active live qualification differs')
-    replay = load(out / 'replay-r0/run.json'); package = load(root / 'replay-package.json')
+        live_metadata(run, plan['harness_implementation_sha256'], package['tasks'])
+    replay = load(out / 'replay-r0/run.json')
     need(replay['identity'] == IDENTITY and len(replay['rows']) == 28 and replay['totals']['engine_generated'] == 12993,
          'Original-head frozen target work required')
     proof = S.replay_compare(load(root / 'baseline/replay-r0/run.json'), replay, package,
