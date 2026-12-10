@@ -74,3 +74,7 @@ modes, including malformed/conflicting controls, full packed payloads,
 scratch bounds, owner inventories and incomplete/corrupt-bank refusals.
 These are source and CPU storage checks; whole-model hardware gates remain
 separate from the component evidence above.
+
+The subsequent [R12 whole-runtime native gates](QWEN4_W4A4_G16_R12.md)
+pass own state/rollback and actual 350K capacity, but fail the declared
+complete 64K prefill cost bound. They do not qualify real AgentOps quality.
