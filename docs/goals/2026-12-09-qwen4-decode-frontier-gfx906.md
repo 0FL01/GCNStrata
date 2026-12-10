@@ -930,3 +930,36 @@ Use disjoint GPUs for independent component oracles; reserve all four only
 for full target runs. Continue toward the measured 10-15 ms verifier budget
 and >=200 t/s actual single-stream AgentOps; small native gains remain
 intermediate candidates until live and production gates close.
+
+
+### R5: concurrent device-set campaigns and selective TP screen
+
+The campaign worker now launches independent native jobs on disjoint physical
+GPU sets and retains exclusive admission for full-model jobs and daemon-owned
+Docker descendants. Immutable launch pins, inherited owner locks, PID/start
+identity, bounded cleanup and shared resource labels remain enforced.
+
+Four actual QSA parent-state component jobs pass concurrently on GPUs0..3.
+Matched serial jobs pass too: the worker-boundary wall span falls from
+110.102146 to 31.676586 seconds
+(3.476x campaign speedup). The observer records
+four GPUs simultaneously busy and a CPU preparation job overlaps them.
+Per-job contention is visible; this is R&D throughput, not model decode TPS.
+[Concurrent hardware receipt](../../bench/qwen4_decode/receipts/20261210-r5-parallel-campaign.json).
+
+Selective TP source a6fe5e1 / ELF0a94579c passes exact output/work/acceptance
+on the two real diagnostic requests, but is slower. FixedT4:3461.0 to5568.2ms,
+73.9671 to45.9754t/s; warm second request1567.6 to1686.6ms. FixedT8:
+4731.7 to5824.6ms,54.1032 to43.9515t/s; warm second2412.5 to2448.4ms.
+The first request includes graph setup, while both warm comparisons still
+regress. Keep this implementation default-off; no full/live qualification or
+promotion follows. New MoE tensor distribution uses channel partitioning,
+canonical local top-k combine and compact final-vector returns, rather than
+repeating the previous EP/large-Q8 exchange.
+[Selective TP negative receipt](../../bench/qwen4_decode/receipts/20261210-selective-tp-native-negative.json).
+
+QSA component success does not close tree runtime integration. Review found
+an initial actual-T1 commit could read tree-only buffers before initialization;
+a captured active gate and inactive/active transition oracle are required.
+ABI-changing tree state requires a coherent full engine build. Selected
+production remains source64/Q8; the R5 maintenance lease is still open here.

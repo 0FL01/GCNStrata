@@ -1092,3 +1092,14 @@ PP64K and349K capacity PASS; live/production pending. GDN tree parent paths
 pass two134234112-word oracles; QSA/runtime pending. R4 drains15 jobs with
 2 preserved packaging/export failures, lease0 and selected64 restored.
 Evidence: `bench/qwen4_decode/receipts/20261210-r4-reconciled.json`.
+
+### 2026-12-10 — R5 parallel hardware campaigns; selective TP parked
+
+Four disjoint-GPU QSA jobs pass concurrently and matched serial jobs pass:
+110.102146→31.676586s worker span,3.476x R&D campaign speedup. Observer
+records four GPU devices busy at once; no inference throughput claim.
+Selective TP exact T4/T8 screens regress37.84%/18.76%; warm second requests
+also regress. It stays off, with no losing-candidate full/live promotion.
+QSA/tree runtime closure and full MoE channel TP remain active research.
+Evidence: `bench/qwen4_decode/receipts/20261210-r5-parallel-campaign.json` and
+`bench/qwen4_decode/receipts/20261210-selective-tp-native-negative.json`.
