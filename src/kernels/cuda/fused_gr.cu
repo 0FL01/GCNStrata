@@ -2,6 +2,7 @@
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
 #include "strata/core/geometry.hpp"
 #include "strata/kernels/fused_gr.hpp"
+#include "strata/kernels/qwen4_hc_rank.hpp"
 #include "strata/kernels/bf16_bits.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 #include "strata/kernels/gfx_arch.hpp"
@@ -2285,6 +2286,7 @@ int g_gr_fast = -1;
 void fused_gr_set_fast(int on) { g_gr_fast = on; }
 
 #include "qwen4_hc_narrow.cuh"
+#include "qwen4_hc_rank.cuh"
 
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
                          int stamp_i0, unsigned* hc_sync) {

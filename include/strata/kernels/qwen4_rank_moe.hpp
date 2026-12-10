@@ -34,8 +34,9 @@ bool qwen4_rank_moe_plan(const int32_t* ids,const unsigned long long* pointers,
     Qwen4EpPlan* plan,int T,uint32_t* error_word,void* stream);
 
 // Routed GU/down use native_qwen4_moe_tp_gu/down from qwen4_moe_tp.hpp.
-// GU hq is [T*8,4] whole Q8_1 blocks in original dst order, 36 bytes/block.
-// Gather rank r's four blocks to full_hq[entry,16] at block 4*r.
+// GU hq is [T*8,4] whole Q8_1 blocks in GROUPED entry order, 36 bytes/block.
+// Gather rank r's four blocks to full_hq[grouped_entry,16] at block 4*r.
+// GU does not scatter by dst: only down restores the original top8 order.
 // Down parts are [T*8,512], original top8 slot order, no expert reduction yet.
 
 // Shared GU input is full [T,2048] Q8_1, scratch gate/up each T*128 floats.

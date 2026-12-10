@@ -19,6 +19,8 @@
 // BF16 path affects only the scalar gate: it reads the original F32 input and uses pinned CUDA MMVF plus
 // an FP32 sigmoid. Native projection overrides independently select CUDA Q8_1 MMVQ and FP32 SwiGLU.
 #include "strata/kernels/shared_expert.hpp"
+#include "strata/kernels/qwen4_rank_moe.hpp"
+#include "strata/kernels/qwen4_q8_policy.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
 #include "strata/kernels/bf16_bits.hpp"
 #include "strata/kernels/f16_bits.hpp"
@@ -210,6 +212,59 @@ bool fused_swiglu_q81_enabled() {
     return on;
 }
 }  // namespace
+
+// Only the explicit full40 rank driver calls these complete-row shard APIs.
+// The ordinary shared_expert dispatch and its scratch remain unchanged.
+namespace {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+bool q4_rank_shared_rows(const void* w,const void* x,float* y,int k,int rows,int full_rows,int T,void* stream) {
+    static const bool policy=[] {const char* e=std::getenv("STRATA_Q4_Q8_POLICY");return e && e[0]=='1' && !e[1];}();
+    static const bool wave_lds=[] {const char* e=std::getenv("STRATA_MMVQ_WAVE_LDS");return e && e[0]=='1' && !e[1];}();
+    const auto p=policy && !wave_lds?qwen4_q8_policy(k,full_rows,T):Qwen4Q8Policy{};
+    if(p.rows_per_wave) return native_qwen4_q8_rows_variant(w,x,y,k,rows,rows,T,p.rows_per_wave,p.activation_lds,stream);
+    return native_qwen4_q8_rows(w,x,y,k,rows,rows,T,stream);
+}
+#endif
+}
+bool qwen4_rank_shared_gu(const Qwen4RankSharedWeights& w,const void* input_q8,
+    float* gate,float* up,void* hq,int T,void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if(T<1 || T>8 || !w.gate || !w.up || !input_q8 || !gate || !up || !hq || !stream ||
+       ((reinterpret_cast<uintptr_t>(input_q8)|reinterpret_cast<uintptr_t>(hq))&15u)) return false;
+    // Select using the ORIGINAL M512 geometry, not the packed M128 bank.
+    if(!q4_rank_shared_rows(w.gate,input_q8,gate,2048,128,512,T,stream)) return false;
+    if(!q4_rank_shared_rows(w.up,input_q8,up,2048,128,512,T,stream))
+        throw std::runtime_error("Qwen4 shared up refused after identical gate admission");
+    if(fused_swiglu_q81_enabled()) native_swiglu_quantize_q8_1(gate,up,hq,128,T,stream);
+    else {
+        native_swiglu_kernel<<<unsigned(T),128,0,static_cast<cudaStream_t>(stream)>>>(gate,up,gate,T*128);
+        native_quantize_q8_1(gate,hq,128,T,stream);
+    }
+    const auto e=cudaGetLastError();if(e!=cudaSuccess) throw std::runtime_error(std::string("Qwen4 shared GU: ")+cudaGetErrorString(e));
+    return true;
+#else
+    (void)w;(void)input_q8;(void)gate;(void)up;(void)hq;(void)T;(void)stream;return false;
+#endif
+}
+bool qwen4_rank_shared_down(const Qwen4RankSharedWeights& w,const float* x,
+    const void* full_hq,float* g,float* out,int T,bool gate_deferred,void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if(T<1 || T>8 || !w.down || !full_hq || !out || !stream ||
+       (reinterpret_cast<uintptr_t>(full_hq)&15u) ||
+       (!gate_deferred && (!native_bf16 || !x || !g || !w.gate_inp))) return false;
+    if(!q4_rank_shared_rows(w.down,full_hq,out,512,512,2048,T,stream)) return false;
+    if(!gate_deferred) {
+        static const bool batch=[] {const char* e=std::getenv("STRATA_DEC_BATCH");return e==nullptr || std::atoi(e)!=0;}();
+        if(batch && T>1) bf16_gemv_fp32_mmvf_multi(x,2048,w.gate_inp,g,1,2048,1,T,stream);
+        else for(int t=0;t<T;++t) bf16_gemv_fp32_mmvf(x+size_t(t)*2048,w.gate_inp,g+t,2048,1,stream);
+        launch_sigmoid_scale_rows(out,g,512,T,static_cast<cudaStream_t>(stream));
+    }
+    const auto e=cudaGetLastError();if(e!=cudaSuccess) throw std::runtime_error(std::string("Qwen4 shared down: ")+cudaGetErrorString(e));
+    return true;
+#else
+    (void)w;(void)x;(void)full_hq;(void)g;(void)out;(void)T;(void)gate_deferred;(void)stream;return false;
+#endif
+}
 
 void shared_expert_multi(int n_tok, const float* x, const uint16_t* x_bf16, const NativeSharedWeights& nw,
                          const uint16_t* gate_inp_bf16, float* gate, float* up, float* g, float* out, int64_t n_embd,

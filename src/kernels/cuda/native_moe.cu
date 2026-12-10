@@ -21,6 +21,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 #include "strata/kernels/native_moe.hpp"
+#include "strata/kernels/qwen4_rank_moe.hpp"
 #include <cuda_runtime.h>
 #include <atomic>
 #include <cstddef>
@@ -138,6 +139,26 @@ __global__ void combine_k10_vec4_hits(const float4* __restrict__ parts4, const f
     sum.w += sh.w;
     output4[c4] = sum;
 }
+// Same k8 combine expression and original expert order; only output stride
+// differs. Complete full-K row dots are already finished on this rank.
+template<bool GATED>
+__global__ void q4_rank_combine_kernel(const float* __restrict__ parts,const float* __restrict__ weights,
+    const float* __restrict__ shared,const float* __restrict__ sg,float* __restrict__ output,
+    int64_t n_embd,int k,int rank) {
+    const int64_t tk=blockIdx.y;
+    parts+=tk*k*n_embd;weights+=tk*k;if(shared) shared+=tk*n_embd;output+=tk*2048+rank*512;
+    const int64_t col=int64_t(blockIdx.x)*blockDim.x+threadIdx.x;
+    if(col>=n_embd) return;
+    float sum=parts[col]*weights[0];
+    for(int expert=1;expert<k;++expert) sum+=parts[int64_t(expert)*n_embd+col]*weights[expert];
+    if constexpr(GATED) {
+#pragma clang fp contract(off)
+        const float g=__fdividef(1.0f,1.0f+__expf(-sg[tk]));
+        const float sh=shared[col]*g;
+        sum+=sh;
+    } else {if(shared) sum+=shared[col];}
+    output[col]=sum;
+}
 bool valid_span(const void* p, size_t bytes) {
     const auto address = reinterpret_cast<uintptr_t>(p);
     return p && address % alignof(float) == 0 && bytes <= UINTPTR_MAX - address;
@@ -147,6 +168,27 @@ bool overlap(const void* a, size_t an, const void* b, size_t bn) {
     return ap < bp + bn && bp < ap + an;
 }
 }
+bool qwen4_rank_moe_combine(const float* parts,const float* weights,const float* shared,
+    const float* raw_shared_gate,float* bo,int T,int rank,void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if(T<1 || T>8 || rank<0 || rank>3 || !stream || (raw_shared_gate && !shared)) return false;
+    const size_t parts_bytes=size_t(T)*8*512*sizeof(float),weight_bytes=size_t(T)*8*sizeof(float);
+    const size_t output_bytes=size_t(T)*2048*sizeof(float),shared_bytes=size_t(T)*512*sizeof(float);
+    if(!valid_span(parts,parts_bytes) || !valid_span(weights,weight_bytes) || !valid_span(bo,output_bytes) ||
+       (shared && !valid_span(shared,shared_bytes)) || (raw_shared_gate && !valid_span(raw_shared_gate,size_t(T)*4)) ||
+       overlap(bo,output_bytes,parts,parts_bytes) || overlap(bo,output_bytes,weights,weight_bytes) ||
+       (shared && overlap(bo,output_bytes,shared,shared_bytes)) ||
+       (raw_shared_gate && overlap(bo,output_bytes,raw_shared_gate,size_t(T)*4))) return false;
+    const dim3 grid(4,unsigned(T));const auto s=static_cast<cudaStream_t>(stream);
+    if(raw_shared_gate) q4_rank_combine_kernel<true><<<grid,128,0,s>>>(parts,weights,shared,raw_shared_gate,bo,512,8,rank);
+    else q4_rank_combine_kernel<false><<<grid,128,0,s>>>(parts,weights,shared,nullptr,bo,512,8,rank);
+    const auto e=cudaGetLastError();if(e!=cudaSuccess) throw std::runtime_error("Qwen4 rank MoE combine launch failed");
+    return true;
+#else
+    (void)parts;(void)weights;(void)shared;(void)raw_shared_gate;(void)bo;(void)T;(void)rank;(void)stream;return false;
+#endif
+}
+
 void native_moe_combine_set_enabled(bool value) { enabled.store(value, std::memory_order_relaxed); }
 bool native_moe_combine_enabled() { return enabled.load(std::memory_order_relaxed); }
 void native_moe_combine(const float* parts, const float* weights, const float* shared,
