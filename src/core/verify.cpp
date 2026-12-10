@@ -746,6 +746,20 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const uint64_t NH = (uint64_t) g.n_head, HD = (uint64_t) g.head_dim, NKV = (uint64_t) g.n_head_kv;
     const uint64_t IQ = (uint64_t) g.idx_q_heads, ID = (uint64_t) g.idx_key_dim;
     const uint64_t nG = (uint64_t) history_layers, nQ = (uint64_t) g.n_qsa_layers();
+    const int carry_policy = qwen4_micro_gdn_carry_setting();
+    if (carry_policy < 0 || (carry_policy && !qwen4_micro_pipeline_requested())) {
+        err = "verify: MICRO_GDN_CARRY requires exact 0/1 and an admitted MICRO pipeline";
+        return false;
+    }
+    uint64_t carry_layers = 0;
+    gdn_micro_carry_ord0_ = 0;
+    if (carry_policy) {
+        for (int64_t l = 0; l < le_; ++l) {
+            if (is_qsa_layer(g, l)) continue;
+            if (l < lb_) ++gdn_micro_carry_ord0_;
+            else ++carry_layers;
+        }
+    }
     const uint64_t HS = (uint64_t) strata::kernels::NG_HIST * strata::kernels::NG_HC_DIM;
     const uint64_t TS = (uint64_t) (s.idx_block - 1) * ID;
     const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD);
@@ -819,6 +833,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         xil_ = b.take<uint8_t>(strata::kernels::native_q8_1_il_bytes(max_in, 4));
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
         gate_L_ = b.take<float>(nG * T * HV); beta_L_ = b.take<float>(nG * T * HV);
+        gdn_micro_carry_ = carry_layers ? b.take<float>(carry_layers * (uint64_t)g.ssm_state_size * HV * (uint64_t)g.ssm_state_size) : nullptr;
         z_ = b.take<float>(T * ZV); y_ = b.take<float>(T * ZV); y_dummy_ = b.take<float>(T * ZV);
         qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
@@ -1019,6 +1034,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
                      device_, (long long)lb_, (long long)le_, groups);
+        if (gdn_micro_carry_)
+            std::fprintf(stderr, "strata micro GDN carry: GPU%d owned_layers%llu checkpoint_mib%.0f; native linear QSA/commit; T1..3 unchanged\n",
+                device_, (unsigned long long)carry_layers, double(carry_layers * 128 * HV * 128 * 4) / 1048576.0);
     }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
@@ -1610,7 +1628,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return false;
                 }
                 }
-                // the recurrence from the untouched state over tokens [0, te); outputs only for this group's
+                // Replay the prefix by default; optional MICRO carry resumes this layer's prior group.
                 static const bool gdn_groups_on = [] {   // STRATA_BATCH_GDN_GROUPS=1, all slots in one launch
                     const char* v = std::getenv("STRATA_BATCH_GDN_GROUPS");
                     return v != nullptr && std::atoi(v) != 0;
@@ -1642,6 +1660,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                 } else
                 if(tree_mode)qwen4_tree_gdn_step(state,hb,(int)C,gate,beta,z_,(const float*)wnm->data,EPS,y_,(int)HK,(int)HV,tree_->device_plan(),n,tree_->gdn_checkpoint(),cs);
+                else if (micro && gdn_micro_carry_)
+                    gdn_step_norm_micro_carry(state, gdn_micro_carry_ + size_t(gi - gdn_micro_carry_ord0_) * 128 * HV * 128,
+                        hb, (int)C, gate, beta, z_, (const float*)wnm->data, EPS, y_, (int)HK, (int)HV,
+                        T, tb, n, cs, g_qfuse() ? (void*)xq_ : nullptr);
                 else gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
                                     (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
                 stamp(l, 6, grp);

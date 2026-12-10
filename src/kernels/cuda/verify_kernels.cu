@@ -297,7 +297,13 @@ __device__ __forceinline__ void gdn_q8_1_store(GdnQ81* __restrict__ xq, size_t i
     if (idx % 32 == 0) xq[idx / 32].ds = q8_1_ds(d, sum);   // #606: clamped (the QFUSE path bypassed the finite helper)
 }
 
-template <bool ALL_OUT, bool Q>
+struct GdnCarry {
+    float* state = nullptr;
+    bool resume = false;
+    bool save = false;
+};
+
+template <bool ALL_OUT, bool Q, bool CARRY = false>
 __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __restrict__ state,
                                                                      const float* __restrict__ hbuf, int C,
                                                                      const float* __restrict__ gate,
@@ -306,7 +312,7 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
                                                                      const float* __restrict__ gamma, float eps,
                                                                      float* __restrict__ y, int h_k, int h_v, int T,
                                                                      const int32_t* __restrict__ n_keep, int t_out_begin,
-                                                                     GdnQ81* __restrict__ xq, GdnGroups grp = {}) {
+                                                                     GdnQ81* __restrict__ xq, GdnGroups grp = {}, GdnCarry carry = {}) {
     if (grp.n > 0) {   // group blockIdx.y - its slot's state and its rows of the window's buffers
         const int gi = blockIdx.y, f = grp.first[gi];
         state = grp.state[gi];
@@ -335,7 +341,13 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
     }
     const float gam = (rg == 0) ? gamma[col] : 0.0f;
     float s[RPG];
-    float* base = state + ((size_t) (rg * RPG) * h_v + head) * S + col;
+    const size_t own = ((size_t) (rg * RPG) * h_v + head) * S + col;
+    float* base = state + own;
+    if constexpr (CARRY) {
+        // Canonical state and checkpoint are distinct allocations. Read/write
+        // checkpoint aliases are both derived from carry.state, never state.
+        if (carry.resume) base = carry.state + own;
+    }
     const size_t row_stride = (size_t) h_v * S;
 #pragma unroll
     for (int r = 0; r < RPG; ++r) s[r] = ALL_OUT ? __ldg(&base[r * row_stride]) : base[r * row_stride];
@@ -393,6 +405,13 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
     if (!ALL_OUT && n_keep != nullptr && n > 0) {
 #pragma unroll
         for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
+    }
+    if constexpr (CARRY) {
+        if (carry.save) {
+            float* dst = carry.state + own;
+#pragma unroll
+            for (int r = 0; r < RPG; ++r) dst[r * row_stride] = s[r];
+        }
     }
 }
 
@@ -1100,6 +1119,31 @@ void gdn_step_norm_groups(const GdnGroups& groups, const float* h, int conv_chan
         gdn_step_norm_multi_kernel<true, false><<<g1, b1, 0, (cudaStream_t) stream>>>(
             nullptr, h, conv_channels, gate, beta, z, gamma, eps, y, h_k, h_v, 0, nullptr, 0, nullptr, groups);
     check("gdn_step_norm_groups");
+}
+
+void gdn_step_norm_micro_carry(const float* state, float* checkpoint,
+                              const float* h, int C, const float* gate, const float* beta,
+                              const float* z, const float* gamma, float eps, float* y, int h_k, int h_v,
+                              int nodes, int first, int count, void* stream, void* xq_out) {
+    if (!state || !checkpoint || state == checkpoint || !h || !gate || !beta || !z || !gamma || !y || !stream ||
+        C != 8192 || h_k != 16 || h_v != 32 || nodes < 2 || nodes > 8 || first < 0 || count < 1 ||
+        first > nodes - count || !(eps > 0))
+        throw std::invalid_argument("gdn_step_norm_micro_carry: invalid Qwen4 group");
+    const GdnCarry carry{checkpoint, first != 0, first + count < nodes};
+    const size_t value_dim = size_t(S) * h_v;
+    const dim3 grid((unsigned)h_v), block(S, RG);
+    if (xq_out)
+        gdn_step_norm_multi_kernel<true, true, true><<<grid, block, 0, (cudaStream_t)stream>>>(
+            const_cast<float*>(state), h + size_t(first) * C, C, gate + size_t(first) * h_v,
+            beta + size_t(first) * h_v, z + size_t(first) * value_dim, gamma, eps,
+            y + size_t(first) * value_dim, h_k, h_v, count, nullptr, 0,
+            static_cast<GdnQ81*>(xq_out), {}, carry);
+    else
+        gdn_step_norm_multi_kernel<true, false, true><<<grid, block, 0, (cudaStream_t)stream>>>(
+            const_cast<float*>(state), h + size_t(first) * C, C, gate + size_t(first) * h_v,
+            beta + size_t(first) * h_v, z + size_t(first) * value_dim, gamma, eps,
+            y + size_t(first) * value_dim, h_k, h_v, count, nullptr, 0, nullptr, {}, carry);
+    check("gdn_step_norm_micro_carry");
 }
 
 void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const float* gate, const float* beta,
