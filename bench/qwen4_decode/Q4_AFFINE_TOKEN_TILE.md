@@ -40,3 +40,37 @@ equality, full downstream output checks, changed-input graph replay, tail and
 inactive-capacity coverage, and unchanged canaries. Historical intermediate
 equality is not the numerical target of this affine format. Task quality,
 state, 350K capacity, and live AgentOps remain separate runtime gates.
+
+## Component comparator
+
+`qwen4_decode_q4_affine_tile_probe` reuses the retained Q4 fixture reader and
+scalar original-code oracle. It compares retained DOT4, preload DOT8, and both
+tiled variants in the same binary. A forward/reverse order times complete
+operators and separately measures the retained diagnostic phases. The full
+phase includes activation preparation, device route-plan refresh for narrow
+rows, GU, SwiGLU/Q8_1, original Q5 down, and ordered combination. CPU route
+construction and weight conversion are outside all timed graphs.
+
+For `T >= 32`, the control calls the actual selected `try_qwen4_bucket` entry
+with the retained `MMQ_KQ`, `QWEN4_RESIDENT`, `QWEN4_BUCKET` and
+`QWEN4_GROUP_SORT` settings. It includes scatter quantization, bucketed GU,
+SwiGLU, hidden quantization, bucketed down and the actual prefill combine. The
+current twelve-expert fixture is a partial group, so production keeps ascending
+expert-ID order. Larger expert sets are rejected rather than silently testing
+a different sorting policy.
+
+The bucket request uses a real sealed `ExpertCache` with 256 distinct fixed
+slots. The twelve selected slots contain captured model bytes; every other
+slot is explicit poison and must have zero routes. This permits the unchanged
+whole-cache address checks without claiming that all model weights were loaded.
+All 256 payloads are read back outside timing. The input fixture's shared output
+was already gated, so the real prefill combine uses a finite neutral logit of
+100 to preserve that supplied value. Shared-expert projections are outside this
+expert-only comparison in every arm.
+
+The additional layout oracle covers `T=1..7` with activation capacity eight,
+partial group tiles, an untouched output suffix, and rejected unaligned input.
+Changed-input captured graphs are checked at actual T2 and repeated T64; the
+MMQ graph is compared with its own eager result. MMQ arithmetic differences are
+reported, not used as a legacy-tensor equality requirement. Bulk fixtures still
+repeat captured narrow inputs and do not establish a real prefill trajectory.
