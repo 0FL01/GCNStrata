@@ -167,9 +167,13 @@ struct Qwen4EpWindow::Impl {
     }
     bool tensor_gu(int d,int l,int T,cudaStream_t stream,std::string& err) {
         auto& r=rank[d];Plan* plan=d==l/10?r.owner_plan:r.peer_plan;
+        // The wire input is uncached for peer visibility. GU reuses the idle
+        // cached down-output allocation, so every dot can hit ordinary cache.
+        if(!check(cudaMemcpyAsync(r.compact,r.input,qbytes(T),cudaMemcpyDeviceToDevice,stream),
+            "tensor cached GU input",err)) return false;
         tp_plan_kernel<<<1,64,0,stream>>>(reinterpret_cast<const int32_t*>(r.input+qbytes(T)),T*Top,
                                          r.ptrs+l*Experts,plan,r.control);
-        if(!K::native_qwen4_moe_tp_gu(layouts[l],d,d!=l/10,plan,T*Top,r.input,r.scratch,r.hq_quarter,stream))
+        if(!K::native_qwen4_moe_tp_gu(layouts[l],d,d!=l/10,plan,T*Top,r.compact,r.scratch,r.hq_quarter,stream))
             return reject("tensor gate/up geometry",err);
         TpDestinations destination{},flags{};
         for(int peer=0;peer<4;++peer) {destination.at[peer]=rank[peer].hq;flags.at[peer]=rank[peer].mid+(l*Ranks+d)*FlagStride;}
@@ -182,7 +186,11 @@ struct Qwen4EpWindow::Impl {
         for(int peer=0;peer<4;++peer) flags.at[peer]=r.mid+(l*Ranks+peer)*FlagStride;
         tp_wait_all_kernel<<<1,64,0,stream>>>(flags,d,r.control,
             r.control+ControlPrefix+(d*2+1)*FailureWords,l/10,l);
-        if(!K::native_qwen4_moe_tp_down(layouts[l],d,d!=l/10,plan,T*Top,r.hq,r.compact,stream))
+        // GU and its allgather have finished before the mid barrier. Its
+        // cached scratch can now hold HQ; down overwrites the former GU input.
+        if(!check(cudaMemcpyAsync(r.scratch,r.hq,size_t(T)*Top*(FF/32)*36,cudaMemcpyDeviceToDevice,stream),
+            "tensor cached HQ",err)) return false;
+        if(!K::native_qwen4_moe_tp_down(layouts[l],d,d!=l/10,plan,T*Top,r.scratch,r.compact,stream))
             return reject("tensor down geometry",err);
         const auto* weights=reinterpret_cast<const float*>(r.input+qbytes(T)+T*Top*sizeof(int32_t));
         K::native_moe_combine_multi(r.compact,weights,nullptr,r.sum,512,Top,T,stream);
