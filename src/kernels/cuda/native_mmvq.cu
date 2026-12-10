@@ -3793,7 +3793,9 @@ bool native_qwen4_q8_rows_variant(const void* weights, const void* x_q8_1, float
                                   int n_in, int rows, int ldy, int ncols,
                                   int rows_per_wave, bool activation_lds, void* stream) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
-    if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 2048 && n_in != 4096) ||
+    // K1024 is an explicit local GDN4 output shape. This only admits the
+    // existing runtime-K variant API; the production shape policy is unchanged.
+    if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 1024 && n_in != 2048 && n_in != 4096) ||
         rows <= 0 || ldy < rows || ncols < 1 || ncols > 8 ||
         (rows_per_wave != 1 && rows_per_wave != 2 && rows_per_wave != 4)) return false;
     int device = -1;
