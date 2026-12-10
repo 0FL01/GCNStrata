@@ -3,6 +3,8 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
 #include "strata/core/remote_expert_opt.hpp"
@@ -1266,6 +1268,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             wu[h] = need(v, (std::string(pfx[h]) + "up.weight").c_str(), err);
             wi[h] = need(v, (std::string(pfx[h]) + "inject.weight").c_str(), err);
             if (!wn[h] || !wd[h] || !wu[h] || !wi[h]) return false;
+            if(qwen4_hc_dot2::requested() && (wn[h]->kind!=WeightKind::F32 ||
+               wd[h]->kind!=WeightKind::Qwen4HcF16 || wu[h]->kind!=WeightKind::Qwen4HcF16 ||
+               wi[h]->kind!=WeightKind::Qwen4HcF16 || !wd[h]->resident || !wu[h]->resident || !wi[h]->resident)) {
+                err="verify: HC DOT2 typed weights are missing";return false;
+            }
         }
         // the previous layer's FFN write, folded into this layer's first read (a control vector after it has
         // already applied it)
@@ -1403,7 +1410,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 hc_capture_ok=false;return false;
             }
             bool q8_written=false;
-            if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
+            if (wd[half]->kind==WeightKind::Qwen4HcF16)
+                q8_written=qwen4_hc_dot2_read_multi(fa,n,cs);
+            else if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
             if (!moe_capture_.hc().after((int)l,half,T,fa,cs,err)) { hc_capture_ok=false;return false; }

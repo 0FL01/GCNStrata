@@ -1,5 +1,7 @@
 // src/core/weights.cpp - the dense-weight loader.  See the header for the engine-vs-pack distinction.
 #include "strata/core/weights.hpp"
+#include "strata/core/geometry.hpp"
+#include "strata/core/qwen4_hc_dot2_policy.hpp"
 #include <vector>
 #include <cmath>
 
@@ -167,6 +169,12 @@ bool WeightTable::read_bf16_host(const std::string& name, std::vector<uint16_t>&
 
 bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t arena_bytes, std::string& err,
                        const std::set<std::string>* skip) {
+    const auto hc_dot2=qwen4_hc_dot2::config();
+    if(hc_dot2.error) {err=hc_dot2.error;return false;}
+#if !defined(STRATA_HIP_GFX906)
+    if(hc_dot2.requested) {err="HC DOT2 requires the gfx906 HIP build";return false;}
+#endif
+    if(hc_dot2.requested&&!kQ4Lite) {err="HC DOT2 requires Qwen4 Lite geometry";return false;}
     const std::string path = pack_dir + "/index.txt";
     std::FILE* idx = std::fopen(path.c_str(), "rb");
     if (!idx) { err = "cannot open " + path + " (run tools/pack_index.py)"; return false; }
@@ -201,6 +209,10 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
             return false;
         }
         r.name = name;
+        if(kind==int(WeightKind::Qwen4HcF16)) {
+            err="index.txt cannot supply the runtime-only HC DOT2 kind";
+            std::fclose(idx);return false;
+        }
         // plan v0.3 P6: a standalone native pack (tools/iq_pack.py) stores 16-bit floats as they are in the GGUF:
         // index kinds 4 (BF16) and 5 (F16) are copied and take the engine forms of kinds 1 and 3
         if (kind == 4 || kind == 5) {
@@ -263,6 +275,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
 
     const double t_read0 = now_ms();
     double upload_ms = 0;
+    uint64_t dot2_matrices=0,dot2_words=0,dot2_changed=0;
     for (size_t row_i = 0; row_i < rows.size(); ++row_i) {
         const IndexRow& r = rows[row_i];
         if (skipped[row_i]) {
@@ -290,6 +303,13 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
             table_[r.name] = wr;
             ++report_.tensors;
             continue;
+        }
+        const int dot2_role=hc_dot2.requested?qwen4_hc_dot2::matrix(r.name):0;
+        if(dot2_role && (r.kind!=WeightKind::Bf16InF32 || r.code_bits ||
+           !qwen4_hc_dot2::shape(dot2_role,r.ne0,r.ne1) ||
+           r.dst_bytes!=uint64_t(r.ne0)*r.ne1*2)) {
+            err="HC DOT2 requires original BF16 main40 matrices: "+r.name;
+            if(cur)std::fclose(cur);cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;
         }
         if (r.code_bits != 0 && r.dst_bytes == 0) {
             // plan v0.3 P6: a native pack's row that carries a shape only - the GGUF form must serve it
@@ -449,6 +469,22 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
                     }
                 }
 
+                if(dot2_role) {
+                    // Convert the ORIGINAL canonical BF16 words after its usual
+                    // pack transform. Same arena extent/lifetime, no extra VRAM.
+                    if(out_bytes%2) {err="HC DOT2 odd matrix extent";if(cur)std::fclose(cur);cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;}
+                    auto* converted=static_cast<uint16_t*>(stage_out);
+                    const auto* original=static_cast<const uint16_t*>(host_src);
+                    for(uint64_t j=0;j<out_bytes/2;++j) {
+                        uint16_t h;bool changed=false;
+                        if(!qwen4_hc_dot2::convert(original[j],h,changed)) {
+                            err="HC DOT2 nonfinite or FP16-overflow weight: "+r.name;
+                            if(cur)std::fclose(cur);cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;
+                        }
+                        converted[j]=h;dot2_changed+=changed;++dot2_words;
+                    }
+                    host_src=stage_out;
+                }
                 const double u0 = now_ms();
                 if (cudaMemcpy(dst_base + r.dst_off + out_at, host_src, out_bytes, cudaMemcpyHostToDevice) !=
                     cudaSuccess) {
@@ -467,7 +503,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
         wr.ne0 = r.ne0;
         wr.ne1 = r.ne1;
         wr.elements = r.ne0 * (r.ne1 > 0 ? r.ne1 : 1);
-        wr.kind = r.kind;
+        wr.kind = dot2_role?WeightKind::Qwen4HcF16:r.kind;
         wr.code_bits = r.code_bits;
         wr.code_bias = r.code_bias;
         wr.group_elems = r.group_elems;
@@ -484,6 +520,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
         table_[r.name] = wr;
 
         ++report_.tensors;
+        dot2_matrices+=dot2_role!=0;
         if ((r.kind == WeightKind::Bf16InF32 || r.kind == WeightKind::F16InF32) && !r.raw16) {
             ++report_.re_rounded;
             report_.bytes_saved += r.src_bytes - r.dst_bytes;
@@ -497,6 +534,8 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
     report_.read_ms = now_ms() - t_read0 - upload_ms;
     report_.upload_ms = upload_ms;
     if (cudaDeviceSynchronize() != cudaSuccess) { err = "cudaDeviceSynchronize after the load failed"; return false; }
+    if(hc_dot2.requested)std::fprintf(stderr,"QWEN4_HC_DOT2_LOAD math=%s matrices=%llu words=%llu rounded_words=%llu extra_vram_bytes=0\n",
+        qwen4_hc_dot2::kMathIdentity,(unsigned long long)dot2_matrices,(unsigned long long)dot2_words,(unsigned long long)dot2_changed);
     return true;
 }
 

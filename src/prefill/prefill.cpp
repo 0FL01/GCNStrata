@@ -10,6 +10,8 @@
 #if defined(STRATA_QWEN4_HC_BUILT)
 #include "hc_qwen4.hpp"
 #endif
+#include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "hc_qwen4_hpa_state.hpp"
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
@@ -3526,6 +3528,27 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     wd = &wd_q8; wu = &wu_q8;
                 }
                 pt.mark(kPfHc, cs);
+                if(wd->kind==core::WeightKind::Qwen4HcF16) {
+                    // This numerical profile owns HC arithmetic in every prompt
+                    // and target decode row. Other prefill operators retain their
+                    // existing representations; no global FP16 prefill switch.
+                    if(!core::qwen4_hc_dot2::requested() || !core::kQ4Lite || g.n_layers!=40 ||
+                       wn->kind!=core::WeightKind::F32 || wu->kind!=core::WeightKind::Qwen4HcF16 ||
+                       wi->kind!=core::WeightKind::Qwen4HcF16 || !wd->resident || !wu->resident || !wi->resident ||
+                       m.f16_io || m.xn_f16 || m.xn16_lo || m.lo16_lo || m.mixed_bf_lo ||
+                       m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ ||
+                       gr_unfused() || hc_upmix() || hcd_exact() || cpu_share_on() || split_help_env()) {
+                        err="prefill: HC DOT2 requires owned ordinary Qwen4 main40 rows";return false;
+                    }
+                    strata::kernels::FusedGrArgs a;
+                    a.R=m.R;a.R_out=m.R;a.apply=false;a.w_norm=(const float*)wn->data;
+                    a.w_down=(const uint16_t*)wd->data;a.w_up=(const uint16_t*)wu->data;
+                    a.w_inject=(const uint16_t*)wi->data;a.eps=EPS;a.lo=m.lo;a.rs=m.grs;
+                    a.inject_out=m.inj;a.mixed=m.mixed;
+                    strata::kernels::qwen4_hc_dot2_read_batch(a,int(T),m.mixed_bf,m.mixed_h,m.cs);
+                    normed=false;
+                } else {
+                if(core::qwen4_hc_dot2::requested()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}
                 // the xn16 token stride of this chunk (the writers of both halves and of the fused write-backs use it)
                 const int64_t ldx = hcd_exact() && T >= std::max<int64_t>(pf_switch_min_t(), 64) && !gr_unfused() &&
                                             !m.xn16_lo ? D + XN_PAD : D;
@@ -3674,6 +3697,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
+                } // explicit HC arithmetic kind
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
                         const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
