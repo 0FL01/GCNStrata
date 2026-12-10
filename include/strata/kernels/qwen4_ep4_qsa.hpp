@@ -20,6 +20,7 @@ struct Qwen4EP4QsaWeights {
 };
 struct alignas(16) Qwen4EP4QsaFrontier {
     uint64_t generation=0;
+    uint64_t serial=0, pending_owner=0; // authoritative across every scratch view of this State
     int32_t position=0;
     uint32_t reserved=0;
 };
@@ -130,7 +131,7 @@ bool qwen4_ep4_qsa_reset(const Qwen4EP4QsaState&,const Qwen4EP4QsaScratch&,void*
 // No allocation or synchronization. T<=8 uses original Q8_0 native MMVQ;
 // T>8 uses the caller's already-warmed MMQ context. The fixed G8 chunk and
 // v2 merge consumer is identical across widths. Output is local partial[T,2048].
-// One pending transaction per scratch. A second produce fails closed; all
+// One pending transaction per State and per scratch. A second produce fails closed; all
 // device status values must be observed before publishing outputs/state.
 // Inputs/weights must be finite and yield representable FP16 indexer/KV scales.
 // Weight bases are16-byte aligned; inputs/output/keep4-byte and tickets16-byte.
@@ -140,7 +141,8 @@ bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights&,const Qwen4EP4QsaState&,
                           prefill::mmq::Context* bulk,void* stream,std::string& error);
 // Applies only the kept prefix, restores canonical indexer tail/spare semantics
 // and consumes the ticket even when keep=0. Stale/duplicate/invalid commits
-// cannot change committed state. An invalid operation cancels any pending work.
+// cannot change committed state. An invalid operation cancels pending work only
+// when this scratch owns the State transaction; another scratch's work is intact.
 bool qwen4_ep4_qsa_commit(const Qwen4EP4QsaWeights&,const Qwen4EP4QsaState&,
                          const Qwen4EP4QsaScratch&,const Qwen4EP4QsaTicket* ticket,
                          int tokens,const int32_t* keep,const RopeScaling&,
