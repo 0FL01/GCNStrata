@@ -1572,3 +1572,32 @@ SHA-256 `b63bbe9148313b4c23fe599c701c29113e9c129b02bfdefb2c073faf257524e4`
 and final summary SHA-256
 `5b99ffb819138a4f2d8e9112578d98622fe685e8f48fc7e0a75d219dc536fd00`
 are bound in the [odd-prefix/EOS receipt](../../bench/qwen4_decode/receipts/20261210-micro-min2-odd-eos-r6.json).
+
+### R6 MTP1207 qualification on the minimum-two-row micro ELF
+
+The supported original-head MTP1207 alternate was qualified afresh on source
+`e12e899feb9d40353267c149f2876946aa184e56`, ELF `ae46a9d6…291d0b2`.
+Its profile retains MTP4, pipeline windows zero and context350000; DFlash2 and
+`STRATA_Q4_MICROPIPE` controls are absent. The active DFlash profile does not
+load these MTP weights.
+
+- Job090 state PASS: same-ELF actual T1 (capacity2, actual width1, no drafter),
+  canonical output/state, live append/detour/remount and STOP/reset coverage.
+  Real MTP coverage was236/348 accepted/offered. DFlash forced-rejection coverage
+  is explicitly not claimed for MTP.
+- Job091 capacity PASS:349000 input tokens plus16 decode, context350000, INT8
+  state,10240 resident expert slots and zero expert streaming. This is the new
+  ELF's own capacity proof, not a transfer from source64.
+- Job092 clean actual28 PASS:12993 generated and90331 read tokens,
+  8655/13062 accepted/offered, TG131853.2ms, PP60686.5ms and pooled
+  **98.5414t/s**. All28 canonical original-head native outputs and work match
+  retained source64 MTP067. This comparison anchors target output IDs only;
+  the old ELF's state and capacity gates are not reused.
+
+The explicit kernel+MTP release annex requires these independent fresh gates
+alongside the ordinary winning DFlash kernel's live HTTP, replay, capacity and
+installed readback gates. It installs versioned runtime files and a supported
+inactive MTP profile. Production selection and a live MTP AgentOps claim remain
+pending; this native alternate is not evidence that the>=200t/s goal is reached.
+[Fresh MTP1207 e12 receipt](../../bench/qwen4_decode/receipts/20261210-mtp1207-e12-native.json)
+pins the state, capacity, INFO, clean requests and canonical28 receipts.
