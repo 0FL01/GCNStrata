@@ -51,3 +51,26 @@ The [machine-readable receipt](receipts/w4a4-g16-r11-component.json) retains
 all paired samples, phase diagnostics, exact original and recomputed hashes,
 negative screens and source-review binding. Private access details and raw
 model/request artifacts are outside Git.
+
+## Explicit runtime opt-in
+
+`STRATA_Q4_W4A4=g16` selects the complete per16 profile. `0` keeps the
+original runtime and `1` keeps the separately identified per32 W4A4 profile.
+The affine W4A8 GU control remains mutually exclusive. Process-immutable
+resolution selects preparation, GU, SwiGLU and Down together, with the same
+per16 arithmetic in ordinary T1, speculative verification and prefill.
+Only prefill slices of at least16 tokens use the per16 bulk4 entry; shorter
+slices and verifier groups use its narrow entry. No call under the G16
+identity uses per32 activation quantization.
+
+Packed resident weights are byte-identical to per32 W4A4, with the same
+2,818,572,288 additional bytes across the four owners and the same complete
+replacement-bank readback. The input scratch grows to 1792 bytes per token
+and hidden scratch to448 bytes per expert entry, each allocation rounded to
+256 bytes. Both remain within the admitted native Q8_1 arenas. The distinct
+math identity participates in native session fingerprints and bank witnesses.
+CPU cache/profile checks cover default, affine Dot4/Dot8, per32 and per16
+modes, including malformed/conflicting controls, full packed payloads,
+scratch bounds, owner inventories and incomplete/corrupt-bank refusals.
+These are source and CPU storage checks; whole-model hardware gates remain
+separate from the component evidence above.

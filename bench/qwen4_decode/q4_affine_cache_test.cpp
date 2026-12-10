@@ -42,10 +42,15 @@ uint64_t fnv1a64(const uint8_t* p,uint64_t n,uint64_t h){for(uint64_t i=0;i<n;++
 }
 int main(int argc,char** argv){
     try{
-        need(argc==2,"mode required");const bool w4=!std::strcmp(argv[1],"w4a4");
-        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",w4?"1":"0",1);fixture();
+        need(argc==2,"mode required");const bool g16=!std::strcmp(argv[1],"g16");
+        const bool w4=g16||!std::strcmp(argv[1],"w4a4");
+        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",g16?"g16":w4?"1":"0",1);fixture();
         need(C::profile::parse("dot4","1").error,"overlapping numerical profiles admitted");
         need(C::profile::parse("0","01").error,"noncanonical W4A4 control admitted");
+        need(C::profile::parse("dot8","g16").error,"G16/affine overlap admitted");
+        need(C::profile::parse("0","G16").error,"noncanonical G16 control admitted");
+        need(!C::profile::parse("0","g16").error&&C::profile::parse("0","g16").w4a4_g16,
+             "explicit G16 profile not resolved");
         const bool on=C::profile::requested();std::string err;need(!C::profile::config().error,"invalid profile");
         const uint64_t extra=w4?458752:524288,payload=1900544+extra;
         need(C::layout_ok(strata::core::kCompiledGeometry,err),err.c_str());
@@ -77,8 +82,11 @@ int main(int argc,char** argv){
                 std::vector<uint8_t> packed(K::kQwen4W4A4ExpertBytes);
                 need(K::qwen4_w4a4_pack_expert_v1(source.data(),source.size(),C::source_layout(8),packed.data(),packed.size(),err),"reference complete pack");
                 need(packed==cache.image,"complete W4A4 image omitted or truncated");
-                need(C::profile::activation_bytes(8)==11264&&C::profile::hidden_bytes(64)==22528,"W4A4 scratch geometry");
-                need(!std::strcmp(C::profile::math_identity(),K::kQwen4W4A4Math),"W4A4 numerical identity");
+                need(C::profile::activation_bytes(8)==(g16?14336:11264)&&
+                     C::profile::hidden_bytes(64)==(g16?28672:22528),"W4A4 scratch geometry");
+                need(C::profile::hidden_bytes(64)<=64*(512/32)*36,"native hidden scratch bound");
+                need(!std::strcmp(C::profile::math_identity(),g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
+                     "W4A4 numerical identity");
             }else{
                 std::vector<uint8_t> packed(K::kQwen4AffineGuBytes);
                 need(K::qwen4_affine_pack_gu_v1(source.data(),source.size(),C::source_layout(8),packed.data(),packed.size(),err),"reference pack");

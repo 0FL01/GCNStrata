@@ -374,6 +374,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/native_moe.cu
                           src/kernels/cuda/qwen4_affine_gu.cu
                           src/kernels/cuda/qwen4_w4a4_expert.cu
+                          src/kernels/cuda/qwen4_w4a4_g16_expert.cu
                           src/kernels/cuda/native_gdn.cu
                           src/kernels/cuda/native_gr_postops.cu
                           src/kernels/cuda/native_router.cu
@@ -1834,6 +1835,11 @@ if(STRATA_NATIVE_EXPERTS)
         target_include_directories(qwen4_decode_w4a4_expert_probe PRIVATE ${_strata_gpu_include_directories})
         target_compile_options(qwen4_decode_w4a4_expert_probe PRIVATE -ffp-contract=off)
         target_link_libraries(qwen4_decode_w4a4_expert_probe PRIVATE strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
+        set_source_files_properties(bench/qwen4_decode/w4a4_g16_expert_probe.cu PROPERTIES LANGUAGE HIP)
+        add_executable(qwen4_decode_w4a4_g16_expert_probe EXCLUDE_FROM_ALL bench/qwen4_decode/w4a4_g16_expert_probe.cu)
+        target_include_directories(qwen4_decode_w4a4_g16_expert_probe PRIVATE ${_strata_gpu_include_directories})
+        target_compile_options(qwen4_decode_w4a4_g16_expert_probe PRIVATE -ffp-contract=off)
+        target_link_libraries(qwen4_decode_w4a4_g16_expert_probe PRIVATE strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
       endif()
     endif()
     add_executable(qwen4_decode_hc_narrow_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_narrow_probe.cpp)

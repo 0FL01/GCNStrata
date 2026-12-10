@@ -2,6 +2,7 @@
 
 #include "strata/kernels/qwen4_affine_gu.hpp"
 #include "strata/kernels/qwen4_w4a4_expert.hpp"
+#include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -19,6 +20,7 @@ struct Config {
     kernels::Qwen4AffineDot dot = kernels::Qwen4AffineDot::Dot8;
     const char* error = nullptr;
     bool w4a4 = false;
+    bool w4a4_g16 = false;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -32,13 +34,14 @@ inline Config parse(const char* value) noexcept {
 inline Config parse(const char* affine, const char* w4a4) noexcept {
     const auto old = parse(affine);
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
-    if (std::strcmp(w4a4, "1"))
+    const bool g16 = !std::strcmp(w4a4, "g16");
+    if (std::strcmp(w4a4, "1") && !g16)
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0 or 1", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1 or g16", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true};
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16};
 }
 
 // Numerical profile and storage are immutable for the life of this process.
@@ -49,8 +52,10 @@ inline const Config& config() noexcept {
 }
 inline bool requested() noexcept { return config().requested; }
 inline bool w4a4() noexcept { return config().w4a4; }
+inline bool w4a4_g16() noexcept { return config().w4a4_g16; }
 inline const char* math_identity() noexcept {
-    return w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
+    return w4a4_g16() ? kernels::kQwen4W4A4G16Math
+         : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
 }
 inline size_t extra_bytes() noexcept {
     return w4a4() ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes : kExtraBytes;
@@ -59,12 +64,34 @@ inline size_t gu_bytes() noexcept {
     return w4a4() ? kernels::kQwen4W4A4GuBytes : kernels::kQwen4AffineGuBytes;
 }
 inline size_t activation_bytes(int capacity) noexcept {
-    return w4a4() ? kernels::qwen4_w4a4_activation_bytes(capacity,2048)
+    return w4a4_g16() ? kernels::qwen4_w4a4_g16_activation_bytes(capacity,2048)
+         : w4a4() ? kernels::qwen4_w4a4_activation_bytes(capacity,2048)
                  : kernels::qwen4_affine_activation_bytes(capacity);
 }
 inline size_t hidden_bytes(int entries) noexcept {
-    return w4a4() ? kernels::qwen4_w4a4_activation_bytes(entries,512)
+    return w4a4_g16() ? kernels::qwen4_w4a4_g16_activation_bytes(entries,512)
+         : w4a4() ? kernels::qwen4_w4a4_activation_bytes(entries,512)
                  : size_t(entries)*(512/32)*36;
+}
+// Every entry for the selected numerical target is resolved together. Bulk
+// changes data movement within that same target; it never chooses per32
+// arithmetic for a per16 prompt or verifier. Process-immutable config also
+// determines all allocation extents and the session math identity above.
+inline auto w4a4_prepare_entry() noexcept {
+    return w4a4_g16() ? kernels::qwen4_w4a4_g16_prepare_f32 : kernels::qwen4_w4a4_prepare_f32;
+}
+inline auto w4a4_gu_entry(bool bulk = false) noexcept {
+    return w4a4_g16()
+        ? (bulk ? kernels::qwen4_w4a4_g16_gu_grouped_bulk4 : kernels::qwen4_w4a4_g16_gu_grouped)
+        : (bulk ? kernels::qwen4_w4a4_gu_grouped_bulk4 : kernels::qwen4_w4a4_gu_grouped);
+}
+inline auto w4a4_swiglu_entry() noexcept {
+    return w4a4_g16() ? kernels::qwen4_w4a4_g16_swiglu_grouped : kernels::qwen4_w4a4_swiglu_grouped;
+}
+inline auto w4a4_down_entry(bool bulk = false) noexcept {
+    return w4a4_g16()
+        ? (bulk ? kernels::qwen4_w4a4_g16_down_grouped_bulk4 : kernels::qwen4_w4a4_g16_down_grouped)
+        : (bulk ? kernels::qwen4_w4a4_down_grouped_bulk4 : kernels::qwen4_w4a4_down_grouped);
 }
 inline bool selected_layer(int64_t layer) noexcept {
     return requested() && layer >= kLayerBegin && layer < kLayerEnd;
