@@ -75,7 +75,8 @@ bool qwen4_affine_prepare_q81(const void* native_q81, int rows, void* prepared,
                             int capacity, Qwen4AffineDot dot, void* stream);
 
 // Separate planes: gate/up base pointers, row_stride512,column_stride1.
-// Existing interleaved prefill GU: gate=GU,up=GU+1,row_stride1024,column_stride2.
+// Native MMQ prefill GU: gate=GU,up=GU+512,row_stride1024,column_stride1.
+// Element-interleaved layout: gate=GU,up=GU+1,row_stride1024,column_stride2.
 // Strides count floats. All written elements must be disjoint; input/bank and
 // output cannot alias. GU output row is the grouped entry index, not ent_dst.
 struct Qwen4AffineGuOutput {

@@ -184,6 +184,12 @@ add_library(strata_artifact INTERFACE)
 target_include_directories(strata_artifact INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(strata_artifact INTERFACE strata_warnings)
 
+if(BUILD_TESTING)
+  add_executable(qwen4_affine_pack_test bench/qwen4_decode/q4_affine_pack_test.cpp src/core/qwen4_affine_pack.cpp)
+  target_link_libraries(qwen4_affine_pack_test PRIVATE strata_artifact)
+  add_test(NAME qwen4_affine_pack_test COMMAND qwen4_affine_pack_test)
+endif()
+
 add_executable(strata-gguf src/artifact/gguf_reader.cpp)
 target_link_libraries(strata-gguf PRIVATE strata_artifact)
 # Structural preflight, separate from runtime admission.
@@ -304,6 +310,7 @@ target_link_libraries(strata-plan PRIVATE strata_plan)
 # Only built when a GPU backend is on, so the Phase 1 targets keep working without a toolkit.
 if(STRATA_HIP_GFX906)
   add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/core/graph.cpp src/core/weights.cpp
+                               src/core/qwen4_affine_pack.cpp
                                src/core/layout.cpp)
   target_include_directories(strata_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
