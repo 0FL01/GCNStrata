@@ -3211,3 +3211,33 @@ cost, QSA integration, full40-layer state/capacity and real AgentOps quality
 remain separate gates; no model-throughput gain is attributed to this result.
 The main-merge CPU fixture repeats all ten cases and its reduction-order/FMA
 discriminators without additional GPU work. The >=200t/s objective remains open.
+
+
+## R13 closes; composition fails quality; phase installation retry
+
+R13 completed twelve jobs with zero worker exits, no timeout, no unresolved
+job and no cleanup error. Normal finish restored exact selected e12 healthy,
+loaded and idle, with its original MTP alternate. The
+[campaign closure](../../bench/qwen4_decode/receipts/20261210-r13-campaign-closure.json)
+keeps operational completion separate from numerical quality.
+
+The joint native-body composition passed own-state, actual350K and the frozen
+64K cost bound, but failed all eight unchanged AgentOps tasks. Six failures
+followed prohibited backup-file creation; two exhausted the4096-token response
+limit before implementation. Both task rounds repeated the same trajectories
+and artifacts. Its own20-request replay was exact for committed responses/work
+under the original adaptive contract, which does not rescue task quality.
+The measured132.460t/s is diagnostic failed work, not a deployable gain.
+[Complete negative result](../receipts/20261210-r13-native-body-composition-agentops-negative.json)
+retains the raw failures and a separately identified original-dense Q8 ablation.
+
+The first phase production attempt loaded the qualified96d runtime and passed
+process/renderer/healthy-idle checks, then failed in the installation adapter:
+it called an API absent from the pinned original numerical-policy helper.
+The unchanged rollback restored e12; installed replay had not started.
+[Failure and exact recovery](../../bench/qwen4_decode/receipts/20261210-w4a4-phase-production-v1-recovered.json)
+are retained. Source7862fc0 uses the already strict frozen bank parser directly;
+CPU checks on the exact packaged helper and actual installed startup log prove
+all40 bank witnesses and reject malformed payloads. This changes the adapter,
+not the measured runtime or prior qualification. A freshv2 rollout is prepared
+with separate destinations and a new installed replay. The>=200t/s goal remains open.

@@ -1,0 +1,45 @@
+{
+  "candidate_identity": {
+    "config_sha256": "cb80b0b3c7beccfcd83fbe02f096ea2abdab24afe7e7bc4738d718f59ea54dfc",
+    "elf_sha256": "53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707",
+    "source_commit": "96d59d2632657e5e281116c37a8bf837dcfd568c"
+  },
+  "date": "2026-12-10",
+  "failed_owner_log_sha256": "6f1db4fc39eb2a5d05e77f7525a02cc6f857bbbd549e703d3670b6a6f789e657",
+  "failure_sha256": "c7c68fae53429610a2704d8eef6b66b2b5c43f2192276eb5c3fcfa0c7b37fe78",
+  "failure_stage": "Installed bank witness adapter after candidate process/renderer/healthy-idle checks, before installed own replay",
+  "fix": {
+    "actual_bank_layers": 40,
+    "actual_frozen_package_regression_sha256": "a29ba1fd9061a1dc1989e5036a59d1625968d6319475be8ac25f316bc4d35c0c",
+    "actual_startup_log_sha256": "65bedc8df5eddac90b6fa64e117db31d290626ca5bb239ef0bb76c2c4aa3e51a",
+    "actual_verified_bytes": 22968008704,
+    "all_five_used_policy_APIs_present": true,
+    "independent_corrupt_logs_rejected": 8,
+    "independent_review_sha256": "43d38a8fd9a0350a4dc4606643c4e8ced74351d3b3bff3d8852aaa844817a14f",
+    "lifecycle_and_rollback_changed": false,
+    "module_sha256": "a2571f8f80c77f63d75867137f1b0517699a0beecdac4a73a1b903f993288fe0",
+    "original_missing_API_reproduced": true,
+    "promotion_tests_passed": 9,
+    "root_corrupt_logs_rejected": 4,
+    "runtime_ELF_changed": false,
+    "source_commit": "7862fc0a72842c300176f97812b8b4ea334eb5e3"
+  },
+  "installed_production_qualified": false,
+  "installed_replay_executed": false,
+  "installed_vision_executed": false,
+  "original_qualification_receipts_changed": false,
+  "owner_returncode": 1,
+  "plan_sha256": "9655068ef82992573a547cbe88163dc1cba42820b32a9b30308622ee4768890e",
+  "raw_inventory_sha256": "9c572efeae56fc33793e4c337fb22769c88e6be5b069786a7b8d5f51286dda71",
+  "reason": "New numerical promotion adapter called require_bank_summary, absent from the frozen qualified policy module.",
+  "recovered_status_sha256": "59c2431d154caa788e9b9bce9283acbda1250e0f437059f35c60b43177438d71",
+  "recovery": "Original e12 source/ELF/config/selection restored healthy loaded idle; original failure retained.",
+  "restored_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "schema": "qwen4.w4a4-phase-installation-recovered.v1",
+  "status": "INSTALLATION_FAILED_RECOVERED_SELECTED_E12",
+  "successor": "Freshv2 packet, config filename, release, audit and rollback destinations required; unchanged96d ELF/cb80 config bytes retain original qualification, installed replay remains a fresh gate."
+}
