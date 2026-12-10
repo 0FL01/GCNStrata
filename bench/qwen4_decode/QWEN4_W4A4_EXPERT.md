@@ -1,10 +1,11 @@
 # Complete native W4A4 expert discriminator
 
 The explicit numerical target is `qwen4-expert-affine-w4a4-midpoint-v1`.
-This component is not selected by the engine. It changes both GU and down
+The component and default-off `STRATA_Q4_W4A4=1` runtime change both GU and down
 execution for original Q4_K GU / Q5_K down layers8..31, N2048/FF512.
-Prompt, actual T1 and speculative consumers must eventually use the same
-target; an old MMQ prefill fallback would be a different target and is excluded.
+Prompt, actual T1 and speculative consumers use the same target; an old MMQ
+prefill fallback would be a different target and is excluded. The runtime has
+not been qualified for deployment by component evidence alone.
 
 The first motivation is absolute complete-operator cost. Retained R10/030
 synthetic T4096 has55.75ms of original native Q5_K down, whereas the complete
@@ -53,3 +54,26 @@ inputs, graph A/B/A and empty/reset handling, tails/capacity and guards,
 paired complete timing and actual ISA/resource counts. Component error and
 speed do not establish model quality, state, context350K or live AgentOps
 TTCR. Any engine integration needs its own numerical-profile qualification.
+
+## Resident runtime
+
+`STRATA_Q4_W4A4=1` selects this complete profile. It is mutually exclusive
+with `STRATA_Q4_AFFINE_GU`; unset or exactly `0` keeps it off. Other nonempty
+values are refused before device work. The original source quantization IDs,
+host bytes and source offsets are retained. The immutable resident-cache
+admission, all10240 identity inventory, full-payload readback and canonical
+PP4 ownership are shared with the earlier affine runtime. Device slots for
+the6144 affected experts contain the complete2359296-byte W4A4 image.
+
+Verifier and prompt paths both prepare A4 directly from their FP32 mixed
+activation. The verifier's shared-expert Q8_1 image is not used as an
+intermediate for W4A4. Hidden A4 is produced by the same fused SwiGLU/image
+kernel and both widths use the same GU/down reduction trees. Prompt bulk
+execution has no old-MMQ fallback. The numeric identity is included in the
+resolved session fingerprint, while generic execution defaults are unchanged.
+
+This first runtime retains the bounded all-resident PP4/MICRO admission of
+the affine integration. Peer, tree, alternate expert distribution, cache
+borrowing and adaptive residency combinations remain unqualified. The CPU
+cache test covers OFF, dot4, dot8 and W4A4; it proves byte accounting and
+complete-image publication, not hardware state or model quality.

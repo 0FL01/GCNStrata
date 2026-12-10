@@ -1381,8 +1381,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             serial_stage_ || m.pp || m.help_pp || helper_ || cpu_share_on() ||
             !cache || !cache->valid() || !host_res || !layout.native || layout.fmt.size() != 40 ||
             !mmq_plan().any || mmq_plan().fallback ||
-            strata::kernels::qwen4_affine_activation_bytes((int)chunk) > moe_bufs((size_t)chunk).xq ||
-            (size_t)chunk * K * (512 / 32) * 36 > moe_bufs((size_t)chunk).hq) {
+            core::qwen4_affine_gu::activation_bytes((int)chunk) > moe_bufs((size_t)chunk).xq ||
+            core::qwen4_affine_gu::hidden_bytes((int)(chunk*K)) > moe_bufs((size_t)chunk).hq) {
             err = "prefill: native Q4 affine GU requires owned main40 resident stages and capacity1..4096";
             return false;
         }
@@ -1402,7 +1402,7 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
             }
         }
         std::fprintf(stderr, "strata prefill: numerical profile %s GPU%d layers%lld..%lld capacity%lld; resident GU replacement\n",
-            core::qwen4_affine_gu::kMathIdentity, m.device, (long long)stage_lb_,
+            core::qwen4_affine_gu::math_identity(), m.device, (long long)stage_lb_,
             (long long)stage_le_, (long long)chunk);
     }
     // the CPU share's staged-chunk limit, before the ring is sized below (a caller that sizes loans first armed it)
@@ -4562,12 +4562,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // each token quantized once and written to its K rows (slot_dev, the inverse of src_dev).
                             // NVFP4 w4a4 activations carry a per-row scale (Xscale): that mode keeps the gather.
                             if (affine_layer) {
-                                // The affine bank reads the original token once;
-                                // src_dev maps each grouped entry back to it.
-                                // The existing Xq arena holds eight MMQ rows per
-                                // token, so the 2432-byte prepared row fits here.
-                                if (!strata::kernels::qwen4_affine_prepare_f32(m.mixed, (int)T,
-                                    m.Xq, (int)m.T_max, core::qwen4_affine_gu::config().dot, m.cs)) {
+                                // Each original FP32 token is prepared once;
+                                // src_dev maps grouped entries back to it. Both
+                                // numerical profiles fit in the admitted arena.
+                                const bool prepared_ok = core::qwen4_affine_gu::w4a4()
+                                    ? strata::kernels::qwen4_w4a4_prepare_f32(m.mixed, (int)T, N,
+                                        m.Xq, (int)m.T_max, m.cs)
+                                    : strata::kernels::qwen4_affine_prepare_f32(m.mixed, (int)T,
+                                        m.Xq, (int)m.T_max, core::qwen4_affine_gu::config().dot, m.cs);
+                                if (!prepared_ok) {
                                     err = "prefill: native Q4 activation preparation failed"; return false;
                                 }
                             } else if (mmq::fp4_activations(mmq_gt))
@@ -5304,18 +5307,30 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // Native MMQ's ordinary GU rows are [gate512|up512].
                             strata::kernels::Qwen4AffineGuOutput gu{m.GU, m.GU + kFF, kFF2, 1};
                             pt.mark(kPfGemmGU, cs);
-                            if (!strata::kernels::qwen4_affine_gu_grouped(device_plan->ptr, m.bounds_dev,
+                            const bool gu_ok = core::qwen4_affine_gu::w4a4()
+                                ? strata::kernels::qwen4_w4a4_gu_grouped(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
-                                    m.Xq, (int)m.T_max, gu, core::qwen4_affine_gu::config().dot, m.cs) ||
-                                !strata::kernels::qwen4_affine_swiglu_q81_grouped(gu, m.bounds_dev,
-                                    device_plan->counts, (int)(T*K), m.Hq, m.cs)) {
+                                    m.Xq, (int)m.T_max, gu, m.cs) &&
+                                  strata::kernels::qwen4_w4a4_swiglu_grouped(gu, m.bounds_dev,
+                                    device_plan->counts, (int)(T*K), m.Hq, m.cs)
+                                : strata::kernels::qwen4_affine_gu_grouped(device_plan->ptr, m.bounds_dev,
+                                    device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
+                                    m.Xq, (int)m.T_max, gu, core::qwen4_affine_gu::config().dot, m.cs) &&
+                                  strata::kernels::qwen4_affine_swiglu_q81_grouped(gu, m.bounds_dev,
+                                    device_plan->counts, (int)(T*K), m.Hq, m.cs);
+                            if (!gu_ok) {
                                 err = "prefill: native Q4 GU/activation execution failed"; return false;
                             }
                             pt.mark(kPfGemmD, cs);
-                            if (!strata::kernels::native_qwen4_down_grouped(runtime, device_plan->ptr,
+                            const bool down_ok = core::qwen4_affine_gu::w4a4()
+                                ? strata::kernels::qwen4_w4a4_down_grouped(device_plan->ptr, m.bounds_dev,
+                                    device_plan->counts, m.ids_identity, (int)order.size(), (int)(T*K),
+                                    m.Hq, m.Dm, N, m.cs)
+                                : strata::kernels::native_qwen4_down_grouped(runtime, device_plan->ptr,
                                     m.bounds_dev, device_plan->counts, m.ids_identity, (int)order.size(),
-                                    m.Hq, m.Dm, m.cs)) {
-                                err = "prefill: native Q4 original-down execution failed"; return false;
+                                    m.Hq, m.Dm, m.cs);
+                            if (!down_ok) {
+                                err = "prefill: native Q4 down execution failed"; return false;
                             }
                             stats_.experts_resident += (int64_t)order.size();
                             stats_.experts_direct += (int64_t)order.size();

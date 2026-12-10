@@ -3415,8 +3415,8 @@ int main(int argc, char** argv) {
             if (enabled(key)) {why=key;break;}
         if (why) {std::fprintf(stderr,"strata generate: affine GU admission refused: %s\n",why);return 2;}
         std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
-            "original_host_layout=1 extra_per_expert=524288 prefill_chunk=%lld\n",
-            affine_gu::kMathIdentity,(unsigned)affine_config.dot,(long long)o.prefill_chunk);
+            "original_host_layout=1 extra_per_expert=%zu prefill_chunk=%lld\n",
+            affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::extra_bytes(),(long long)o.prefill_chunk);
     }
     if (!o.native_head_gguf.empty() && !o.stream_token) {
         std::fprintf(stderr, "--native-head-gguf requires --stream-token\n");
@@ -10589,7 +10589,7 @@ int main(int argc, char** argv) {
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}, {"vision", o.vision}};
                 if (affine_on) {
-                    c.switches.emplace_back(affine_gu::kMathIdentity,1);
+                    c.switches.emplace_back(affine_gu::math_identity(),1);
                     c.switches.emplace_back("qwen4_affine_gu_dot",(int64_t)affine_config.dot);
                 }
                 config_fp = strata::core::session_config_fingerprint(c);

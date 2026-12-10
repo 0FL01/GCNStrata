@@ -42,20 +42,24 @@ uint64_t fnv1a64(const uint8_t* p,uint64_t n,uint64_t h){for(uint64_t i=0;i<n;++
 }
 int main(int argc,char** argv){
     try{
-        need(argc==2,"mode required");setenv("STRATA_Q4_AFFINE_GU",argv[1],1);fixture();
-        const bool on=C::profile::requested();std::string err;
+        need(argc==2,"mode required");const bool w4=!std::strcmp(argv[1],"w4a4");
+        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",w4?"1":"0",1);fixture();
+        need(C::profile::parse("dot4","1").error,"overlapping numerical profiles admitted");
+        need(C::profile::parse("0","01").error,"noncanonical W4A4 control admitted");
+        const bool on=C::profile::requested();std::string err;need(!C::profile::config().error,"invalid profile");
+        const uint64_t extra=w4?458752:524288,payload=1900544+extra;
         need(C::layout_ok(strata::core::kCompiledGeometry,err),err.c_str());
         uint64_t added=0;std::array<uint64_t,4> owner{};
         for(int l=0;l<40;++l){
-            const uint64_t expected=1900544+(on&&l>=8&&l<32?524288:0);
+            const uint64_t expected=1900544+(on&&l>=8&&l<32?extra:0);
             need(C::payload_bytes(l)==expected,"per-layer runtime extent");
             need(layout.blob_offset(l,255)==uint64_t(l*256+255)*1900544,"source offsets changed");
             owner[size_t(l/10)]+=256*(expected-1900544);added+=256*(expected-1900544);
         }
-        need(added==(on?3221225472ull:0ull),"whole target budget");
-        need(owner==(on?std::array<uint64_t,4>{268435456,1342177280,1342177280,268435456}:
+        need(added==(on?(w4?2818572288ull:3221225472ull):0ull),"whole target budget");
+        need(owner==(on?std::array<uint64_t,4>{512*extra,2560*extra,2560*extra,512*extra}:
                          std::array<uint64_t,4>{0,0,0,0}),"PP4 expanded byte distribution");
-        need(C::max_payload_bytes()==(on?2424832ull:1900544ull),"cache max extent");
+        need(C::max_payload_bytes()==(on?payload:1900544ull),"cache max extent");
         if(on){
             layout.fmt[8].d_type=12;need(!C::layout_ok(strata::core::kCompiledGeometry,err),"wrong typed down admitted");layout.fmt[8].d_type=13;
             layout.bytes[8]-=1;need(!C::layout_ok(strata::core::kCompiledGeometry,err),"short source admitted");layout.bytes[8]+=1;
@@ -63,16 +67,25 @@ int main(int argc,char** argv){
         }
         std::vector<uint8_t> source(1900544,0);
         for(size_t i=1179648;i<source.size();++i)source[i]=uint8_t(i*43+17);
+        for(size_t i=1179648;i<source.size();i+=176){source[i]=0;source[i+1]=0x3c;source[i+2]=0;source[i+3]=0x38;}
         const auto untouched=source;Cache cache;C::Fill fill;
         need(fill.slot(cache,8*256,8,0,source.data(),err),"bounded cache fill");
         need(source==untouched,"original source mutated");
-        need(cache.image.size()==(on?2424832u:1900544u),"fill used original prefix size");
+        need(cache.image.size()==(on?payload:1900544u),"fill used original prefix size");
         if(on){
-            std::vector<uint8_t> packed(K::kQwen4AffineGuBytes);
-            need(K::qwen4_affine_pack_gu_v1(source.data(),source.size(),C::source_layout(8),packed.data(),packed.size(),err),"reference pack");
-            need(!std::memcmp(packed.data(),cache.image.data(),packed.size()),"GU planes omitted");
-            need(!std::memcmp(source.data()+1179648,cache.image.data()+1703936,720896),"down not relocated unchanged");
-            need(cache.reads==1&&fill.bytes[8]==2424832&&fill.count[8]==1,"full byte readback count");
+            if(w4){
+                std::vector<uint8_t> packed(K::kQwen4W4A4ExpertBytes);
+                need(K::qwen4_w4a4_pack_expert_v1(source.data(),source.size(),C::source_layout(8),packed.data(),packed.size(),err),"reference complete pack");
+                need(packed==cache.image,"complete W4A4 image omitted or truncated");
+                need(C::profile::activation_bytes(8)==11264&&C::profile::hidden_bytes(64)==22528,"W4A4 scratch geometry");
+                need(!std::strcmp(C::profile::math_identity(),K::kQwen4W4A4Math),"W4A4 numerical identity");
+            }else{
+                std::vector<uint8_t> packed(K::kQwen4AffineGuBytes);
+                need(K::qwen4_affine_pack_gu_v1(source.data(),source.size(),C::source_layout(8),packed.data(),packed.size(),err),"reference pack");
+                need(!std::memcmp(packed.data(),cache.image.data(),packed.size()),"GU planes omitted");
+                need(!std::memcmp(source.data()+1179648,cache.image.data()+1703936,720896),"down not relocated unchanged");
+            }
+            need(cache.reads==1&&fill.bytes[8]==payload&&fill.count[8]==1,"full byte readback count");
             need(!fill.slot(cache,8*256,8,0,source.data(),err),"duplicate identity accepted");
             Cache small;small.room=1900544;C::Fill short_fill;
             need(!short_fill.slot(small,8*256,8,0,source.data(),err)&&small.copies==0,"undersized slot copied");
@@ -86,7 +99,7 @@ int main(int argc,char** argv){
             for(int d=0;d<4;++d){cache.owner=d;need(census.owner(cache,d,d*10,d*10+10,err),"complete structural census rejected");}
             need(census.finish(err),"complete structural footer rejected");
             census.seen[31*256+255]=false;need(!census.finish(err),"missing last identity accepted");
-            census.seen[31*256+255]=true;census.bytes[31]-=524288;need(!census.owner(cache,3,30,40,err),"old-prefix byte census accepted");
+            census.seen[31*256+255]=true;census.bytes[31]-=extra;need(!census.owner(cache,3,30,40,err),"old-prefix byte census accepted");
         }else{
             need(cache.image==source&&cache.reads==0,"default-OFF fill changed");
         }

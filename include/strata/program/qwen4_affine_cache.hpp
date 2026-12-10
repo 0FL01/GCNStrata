@@ -56,8 +56,8 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
             if (source.gu_type!=12 || source.d_type!=13 ||
                 !profile::runtime_layout(l,source,runtime) || runtime.bytes!=payload_bytes(l) ||
                 source.down_off!=kernels::kQwen4AffineOriginalGuBytes ||
-                runtime.down_off!=kernels::kQwen4AffineGuBytes ||
-                runtime.bytes-runtime.down_off!=source.bytes-source.down_off) {
+                runtime.down_off!=profile::gu_bytes() ||
+                runtime.bytes-runtime.down_off!=(profile::w4a4() ? kernels::kQwen4W4A4DownBytes : source.bytes-source.down_off)) {
                 err="affine GU requires exact original Q4_K GU/Q5_K down at layer "+std::to_string(l); return false;
             }
         }
@@ -101,9 +101,14 @@ struct Fill {
                 err="affine GU cache fill layout changed"; return false;
             }
             staging.resize((size_t)payload);
-            if (!kernels::qwen4_affine_pack_gu_v1(original,source.bytes,source,
-                    staging.data(),kernels::kQwen4AffineGuBytes,err)) return false;
-            std::memcpy(staging.data()+runtime.down_off,original+source.down_off,source.bytes-source.down_off);
+            if (profile::w4a4()) {
+                if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
+                        staging.data(),staging.size(),err)) return false;
+            } else {
+                if (!kernels::qwen4_affine_pack_gu_v1(original,source.bytes,source,
+                        staging.data(),kernels::kQwen4AffineGuBytes,err)) return false;
+                std::memcpy(staging.data()+runtime.down_off,original+source.down_off,source.bytes-source.down_off);
+            }
             image=staging.data();
         }
         if (!cache.fill_slot_blocking(at,image,err,(int64_t)payload) ||
@@ -147,8 +152,8 @@ struct Fill {
                 "source_bytes=%zu runtime_bytes=%llu packed_gu_bytes=%zu down_offset=%zu "
                 "verified_bytes=%llu full_payload_fnv=%016llx\n",dev,(long long)l,source.gu_type,source.d_type,
                 source.bytes,(unsigned long long)payload_bytes(l),
-                packed?kernels::kQwen4AffineGuBytes:size_t(0),
-                packed?kernels::kQwen4AffineGuBytes:source.down_off,
+                packed?profile::gu_bytes():size_t(0),
+                packed?profile::gu_bytes():source.down_off,
                 (unsigned long long)bytes[(size_t)l],(unsigned long long)digest[(size_t)l]);
         }
         return true;
@@ -166,8 +171,9 @@ struct Fill {
             err="affine GU missing whole-model expert identity"; return false;
         }
         std::fprintf(stderr,"AFFINE_GU_BANKS_COMPLETE math=%s dot=%u owners=4 layers=40 experts=10240 "
-            "packed_experts=6144 extra_bytes=3221225472 verified_bytes=%llu full_byte_readback=1\n",
-            profile::kMathIdentity,(unsigned)profile::config().dot,(unsigned long long)total);
+            "packed_experts=6144 extra_bytes=%llu verified_bytes=%llu full_byte_readback=1\n",
+            profile::math_identity(),(unsigned)profile::config().dot,
+            (unsigned long long)(6144*profile::extra_bytes()),(unsigned long long)total);
         std::vector<uint8_t>().swap(staging);
         return true;
     }

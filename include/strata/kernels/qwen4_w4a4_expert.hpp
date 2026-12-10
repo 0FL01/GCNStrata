@@ -7,7 +7,7 @@
 
 namespace strata::kernels {
 
-// Component profile qwen4-expert-affine-w4a4-midpoint-v1. The input model
+// Numerical profile qwen4-expert-affine-w4a4-midpoint-v1. The input model
 // remains original Q4_K GU/Q5_K down, N2048/FF512 (layers8..31 of the retained
 // target). Both matrix products consume signed-nibble activations, including
 // prompt execution. No old-arithmetic wide fallback is part of this target.
