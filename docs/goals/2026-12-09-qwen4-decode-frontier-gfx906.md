@@ -2521,3 +2521,63 @@ arithmetic direction. Receipt:
 `bench/qwen4_decode/receipts/20261210-r9-hc-pack-once-negative.json`.
 
 Root independently rehashed all 26 retained files (583478 bytes), recomputed 1152 whole-chain event samples plus 360 prepared-phase samples from 988 JSON rows, and confirmed the T2/T3 regressions and 24 logged graph cases. Review receipt SHA256 `6e26f33edbc1a18c9f973122e07fba68664706293b70d5bab0d60733360f51be`; this is retained-data verification, not a second GPU execution or fresh task-quality result.
+
+
+### R9 HC up_rows8: complete-chain component advancement (2026-12-10)
+
+The serial up-projection diagnosis now has a positive hardware discriminator.
+Source `e876ebde` changes the projection dataflow to eight lanes per output,
+preloads four weight chunks plus epilogue state, and removes the serial output-row
+loop. Source `28e9d675` closes the probe's default-stream initialization handoff
+before nonblocking consumers, outside every event. The measured probe is
+`747f0050`; runtime dispatch and production remain unchanged. Actual linked entry
+descriptors are 44 allocated VGPR/thread, 1280 B LDS, zero private memory for window
+up; the mandatory separate Q8_1 image node uses 16 VGPR and zero LDS/private memory.
+All eight retained DOT2 kernel bodies/resources and the original BF16 control
+object remain exact. These are static resource/dataflow facts, not an occupancy
+or hardware stall measurement.
+
+Owned jobs 060–063 ran on four disjoint physical cards. Their 26 retained files
+contain 1284 native JSON rows, 2304 whole-chain event samples and 864 separately
+prepared phase samples. Independent recomputation of each nine-event median and
+the four-arm ABBA aggregation passes. The source windows are the two original T8
+captures at layers 0/3/20/39, both halves: T1–7 are prefix truncations, not new
+narrow model trajectories. All 24 width/layout A–B–A graph cases, canonical R/RMS,
+new-target outputs, corrected packed images, inactive rows and canaries pass.
+The new target remains the explicitly specified W16A16/DOT2 arithmetic; errors
+against original BF16 are recorded separately and are not a task-quality gate.
+
+For eight HC halves, complete output-chain latency is 333.359495→267.440006µs at T2
+(19.774% saved) and 384.959504→324.400008µs at T3 (15.731%). With the mandatory Q8_1
+image included on both sides, it is 353.040993→291.921005µs at T2 (17.312%) and
+404.559985→347.919509µs at T3 (14.001%). Thus both narrow widths pass the frozen 10%
+complete-chain advancement gate in both measured modes. The same candidate also
+beats the retained pack-once/serial-up control; the prior pack-once negative and
+the corrected single-rounding oracle history remain unchanged.
+
+Prepared up-only cost falls 407.199→109.760µs at T2 and 387.203→150.881µs at T3 per
+eight halves. Including the image node, these phase comparisons are 417.440→134.720
+and396.319→174.400µs. Separate phase timings are cache-sensitive and are not
+additive full-window budgets. The measured full-chain saving relative to BF16 is
+only 57–66µs per eight halves; multiplying by ten suggests 0.57–0.66ms across 80
+halves only if they behave similarly and the saving is on the critical path.
+There is no full-model speed claim from that conditional estimate. T2 ran on GPU0
+and T3 on GPU1; cross-width differences are not within-GPU causal evidence.
+
+Proceed to an isolated opt-in runtime path with all typed HC consumers and
+scratch lifetimes covered, same-new-target T1/spec/state qualification, and an
+early 64K prefill performance gate. The materialized contiguous-layout component
+oracle does not establish wide-prefill reuse or latency. Global 350K capacity,
+complete native AgentOps and live task acceptance/quality plus TTCR remain
+required before promotion. Old-target token/float equality is diagnostic under
+the owner's native-arithmetic direction. No production selection, live quality,
+350K or continuous useful four-GPU overlap claim is made here.
+
+Sanitized evidence:
+`bench/qwen4_decode/receipts/20261210-r9-hc-uprows-component-pass.json`.
+Raw evidence SHA-256 `3380f7d569713390971035c3e64dbc0ee50da58b9ba1504b060bcc70e9faa5e3`;
+independent recomputation `d7ab640c8e2da1cb5eed36bb362c247b55e8577ce3cd37ddceef79e2ade69d14`.
+The 4.839716 s common process interval documents concurrent disjoint execution,
+not continuous useful-compute overlap. Numerical error arrays themselves were
+not retained; independent review can recompute event statistics and reported
+maxima, but cannot independently recompute every float from this bundle alone.
