@@ -1,0 +1,81 @@
+# Qwen4 native W4 dense projections
+
+This component branch follows the R11/031 adaptive phase measurements: full
+mixers consume about 7.08/8.15 ms at T2/T3, while the measured GDN recurrence
+subsets are only 0.47/0.60 ms. It investigates the complete dense front/output
+projection sets of representative GDN and QSA layers. HC, BF16 router/indexer
+work, recurrence/attention and the original target head remain outside this
+component. No runtime entry uses the new functions yet.
+
+The numerical targets are `qwen4-dense-sym-w4a8-v1` and
+`qwen4-dense-sym-w4a4-v1`. The current Q8_0 dense banks are a performance and
+quality baseline, not a mandatory numerical oracle. Neither target is admitted
+for production from tensor error or a component timing alone.
+
+## Weight and activation definitions
+
+Each original Q8_0 block has 32 signed codes and an FP16 scale. The W4 importer
+computes the maximum absolute code, rounds `7 * q / maximum` to nearest even
+using integer division and remainders, and stores signed codes in `[-7,7]`.
+Its FP32 scale is the separately rounded product of the original FP16 scale
+and the FP32 quotient `maximum / 7`. All original scales are checked for
+finiteness before any destination write. Zero blocks, negative original scales
+and the original signed byte value -128 are defined.
+
+The bank has three arrays: sixteen bytes of codes, four bytes of scale and two
+bytes of signed code sum per group. It uses 22 bytes per original 34-byte group.
+Keeping both complete banks would add 838.75 MiB across the forty model layers,
+about 208-212 MiB per PP4 owner, before allocator overhead. This is a source
+inventory, not an observed 350K-capacity qualification.
+
+Activation preparation reads original FP32 values or expands original FP16
+values directly. It clamps finite magnitudes to 65504 and finds a maximum per
+32 values. A4 uses scale `maximum / 7`, nearest-even codes in `[-7,7]`, and
+stores the FP32 scale. A8 uses `maximum / 127`, round-away codes in `[-127,127]`,
+and stores the half-rounded scale expanded to FP32. These rules are the target
+definition; no inherited Q8_1 image is silently substituted.
+
+For A8, `q = 16 * high + low + 8`, where both `high` and `low` fit signed
+nibbles. Two native DOT8 products and `8 * weight_code_sum` reconstruct the
+exact integer product of W4 and A8 codes. A4 needs one DOT8 plane. A block
+contributes `RN(RN(weight_scale * activation_scale) * integer_dot)`.
+
+Each logical 32-lane output row accumulates group indices `lane, lane+32, ...`
+with separately rounded additions, then uses XOR reductions 16,8,4,2,1. The
+narrow and bulk entries have the same order. Their agreement is checked as an
+own-target invariant, independently of numerical agreement with the Q8 bank.
+
+## Dataflow and evidence required
+
+The narrow entry reuses loaded weight groups over T1-T8. The bulk entry tiles
+16 input rows by eight output rows, staging 32 activation groups at a time in
+LDS. All threads, including partial output rows, execute both barriers. The
+LDS allocation is 10 KiB for A4 and 18 KiB for A8. The tile gives each weight
+group sixteen uses without sixteen global reloads; performance and occupancy
+still require hardware measurements.
+
+`qwen4_native_dense_pack_test` checks independent nearest-even codes, scales,
+sums, original-input immutability, canaries and rejected malformed inputs.
+`qwen4_native_dense_probe` accepts retained actual Q8_0 weight files and the
+sixteen-bit activations captured at T4096 for layers 0 and 3. Narrow inputs
+are explicitly slices of that prefill capture, not new decode captures.
+
+The probe checks independent CPU preparation/oracle samples, all-output
+deterministic replay, all-output narrow/bulk equivalence at small widths,
+sampled token rows against independent T1 calls at bulk widths, partial M/T
+tiles, padding/canaries and immutable source images. NRMSE is a diagnostic.
+It times the complete GDN three-matrix and QSA four-matrix projection sets,
+including both shared front and output preparations. Captured front and output
+inputs are retained separately; the component does not compute intervening
+recurrence or attention.
+
+The narrow baseline is selected Q8 shape policy plus Q8_1 input preparation.
+The bulk baseline is the selected dense prefill path: native Q8_0 dequantization
+to FP16 on every call followed by FP16-input, FP32-output hipBLAS. Original
+weight expansion is inside the baseline timing. Both arms use the same actual
+fixtures, output work and ABBA graph event measurements.
+
+A winning component still needs coherent runtime integration, deterministic
+own-target T1/speculation and all thirty GDN states, actual AgentOps task
+quality and TTCR, prefill/decode measurements, resident-expert census and
+350K capacity. These gates have not been completed by this component source.
