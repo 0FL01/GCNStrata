@@ -351,6 +351,8 @@
       "selected-decode-r8/jobs/103-hc-dot2-component-gpu3.log": "a620d4a7fbb39c8f7b9c60851a3d834c48037c706cefe80208c5e95ba5bb4010",
       "selected-decode-r8/jobs/103-hc-dot2-component-gpu3.result.json": "5eef897527c9541ee62e67ada1e2184cfe48c7dd9fdd2937b791141152debb66",
       "selected-decode-r8/jobs/103-hc-dot2-component-gpu3.started.json": "b12623313c2d5f2907563a6f31c45f047e99c7cff8ac1e0701243f538fe86e04"
-    }
+    },
+    "root_hardware_review_sha256": "c693a9db8489015306302ec9d9077ed94317782f99db25806c1564f842b87b9d",
+    "root_hardware_review_scope": "26 hashes,832 native JSON rows,64 retained arm medians and8 width aggregates,logged oracle maxima,4 linked kernel descriptors and both ELF bindings independently checked; individual nine-event series and full output arrays absent from retained capture"
   }
 }
