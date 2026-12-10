@@ -31,8 +31,10 @@ struct Qwen4HeadEp4Result {
     uint64_t generation=0,serial=0;
 };
 
-// One serialized host caller. cancel() may be called concurrently; every other
-// operation, including destruction, waits for that caller and the four streams.
+// One serialized host caller. cancel() may be called concurrently. Destruction
+// first requests cancellation, then waits for an already active caller and the
+// four streams. The owner must prevent new API entries (including cancel)
+// after destruction begins, as required by the object's C++ lifetime.
 // A successful run is a pending transaction. Only commit(0..T) advances canonical
 // state; no next run is admitted until that transaction is consumed, aborted or reset.
 // All forty producer verdicts and the original head must pass before any rank

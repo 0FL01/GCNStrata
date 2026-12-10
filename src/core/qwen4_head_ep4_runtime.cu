@@ -182,7 +182,7 @@ struct Qwen4HeadEp4Runtime::Impl {
     void cancel(){std::lock_guard<std::mutex> lock(cancel_lock);cancel_serial.fetch_add(1,std::memory_order_acq_rel);cancelled=true;if(active)active->cancel();}
     bool drain(){bool good=true;for(int d=0;d<4;++d)if(rank[d]){if(cudaSetDevice(d)!=cudaSuccess){good=false;continue;}if(rank[d]->stream&&cudaStreamSynchronize(rank[d]->stream)!=cudaSuccess)good=false;}return good;}
     void graphs_clear(){set_active(nullptr);pending_frame=nullptr;verifier.clear();prompt.reset();}
-    ~Impl(){cancel();if(!drain()){for(auto& x:verifier)x.second.release();prompt.release();for(auto& r:rank)r.release();std::fprintf(stderr,"head EP4 runtime: common drain failed; all peer consumers/arenas retained until process exit\n");return;}
+    ~Impl(){cancel();std::lock_guard<std::mutex> operation(api);if(!drain()){for(auto& x:verifier)x.second.release();prompt.release();for(auto& r:rank)r.release();std::fprintf(stderr,"head EP4 runtime: common drain failed; all peer consumers/arenas retained until process exit\n");return;}
         graphs_clear();for(auto& r:rank)r.reset();if(host_embedding)(void)cudaFreeHost(host_embedding);}
     void reserve_check(){for(int d=0;d<4;++d){device(d);size_t free=0,total=0;ck(cudaMemGetInfo(&free,&total),"remaining device memory");need(free>=options.reserve_bytes,"actual device reserve exhausted on rank "+std::to_string(d));}}
     void load(const Qwen4HeadEp4Options& o){
