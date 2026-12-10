@@ -2000,3 +2000,23 @@ The [hardware receipt](../../bench/qwen4_decode/receipts/20261210-transport-wind
 retains exact raw/build identities and an independent17-file review. R8
 recovery remains bound to installede12; this measurement does not close the
 lease or modify selected production.
+
+### R8 cooperative full-window transport: correct but slower
+
+Frozen `36bd433`/ELF`48d36e15` preserves16 parallel copy CTAs and passes all
+18 full-schedule arms,18 strict pre-cancel/future-epoch/late-cancel reset cases
+and1,534,505,040 exact words. Actual four-device admission is60CUs,
+7blocks/CU,31registers/thread, zero static LDS/local bytes; no unsafe grid
+fallback runs. The exact T3 TP2 graph/cooperative comparison is5.434740→
+6.872401ms (+1.437661ms,+26.45% latency). TP4 is6.904314→8.449299ms
+(+1.544985ms,+22.38%). All six width/plan comparisons regress with stable
+controls. Fewer launches alone do not satisfy the absolute budget.
+
+Park this unchanged cooperative barrier mechanism. This isolates a complete
+zero-compute transport execution choice; it does not isolate grid-barrier,
+fence or copy latency, nor qualify any model, state,350K capacity or TG.
+A new distributed engine requires a material phase/dataflow reduction.
+See the [negative receipt](../../bench/qwen4_decode/receipts/20261210-persistent-transport-window-negative.json)
+and [method/decision](../QWEN4_TRANSPORT_WINDOW_DECISION.md). R8 remains open
+for independent corrected observer and frozen width-cost policy experiments;
+its operational recovery target remains installede12.

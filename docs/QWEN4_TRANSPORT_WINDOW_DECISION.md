@@ -61,3 +61,28 @@ component never promotes an engine. Cooperative graph capture, external
 QSA/PLE progress, arithmetic, full state,350K capacity and AgentOps remain
 untested by this experiment. The immutable private criteria digest is
 `becc50f395b0a465041df88be8dc335f7d3da45a58a948a238cd36d530425575`.
+
+## R8 cooperative result: correct transport, negative timing
+
+The frozen discriminator passes all18 timing arms,18 precisely classified
+failure/reset cases and1,534,505,040 compared words. Actual admission reports
+60CUs,7 blocks/CU,31 registers/thread and zero static LDS/local bytes for each
+of the four devices in all six persistent worlds. The transport grid is
+within its compiled resource limit. This says nothing about the resources
+of a future fused compute kernel.
+
+At T3, the same TP2 graph controls average5.434740ms while cooperative
+transport takes6.872401ms:1.437661ms slower,26.45% higher latency. TP4 controls
+average6.904314ms while cooperative transport takes8.449299ms:1.544985ms
+slower,22.38% higher latency. Every T2/T3/T4 case regresses by1.406–1.545ms;
+all within-pair control max/min ratios are below1.0055. The predeclared
+absolute T3 allowance also fails. Park this unchanged cooperative barrier
+mechanism. The evidence cannot attribute the regression specifically to grid
+barriers, fences, waiting or another part of the complete execution path.
+
+[The negative receipt](../bench/qwen4_decode/receipts/20261210-persistent-transport-window-negative.json)
+retains all198 timed samples, actual admission resources, all18 fault
+signatures and the frozen criteria. Both graph and cooperative payloads are
+synthetic transport; no model arithmetic, state, capacity or TG is qualified.
+A new ownership prototype must materially reduce cross-rank phase dependence
+or change its compute/communication contract before reusing this schedule.
