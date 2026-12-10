@@ -2875,6 +2875,9 @@ bool Verifier::capture(int T, std::string& err) {
 #endif
     }
 #endif
+    if(ep_window_ && !ep_window_->bind_owner_graph(device_,T,graph,cs_,err)) {
+        cudaGraphDestroy(graph);return false;
+    }
     const bool made = instantiate_evicting(exec_t, graph, {}, "verify: instantiate: ", err);
     cudaGraphDestroy(graph);
     if (!made) return false;
@@ -3228,9 +3231,39 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (dense_peers_.selective() && (pre || chain || !dense_peers_eligible())) {
         err="verify: selective TP requires serial PP4 stage ownership"; return false;
     }
-    if (ep_window_ && ep_window_->active(T) && (pre || chain || !ep_window_eligible())) {
-        err = "verify: EP window excludes prelaunch and split overlap";
+    const bool world_graph=ep_window_ && ep_window_->world_graph() && ep_window_->active(T);
+    if (ep_window_ && ep_window_->active(T) && ((pre && !world_graph) || chain || !ep_window_eligible())) {
+        err = "verify: EP window excludes unsupported prelaunch and split overlap";
         return false;
+    }
+    if(world_graph && lb_==0 && !pre) {
+        // All owners and peer bodies were captured before any launch. Stage
+        // every input once; the usual run completion path remains responsible
+        // for state, taps, sampling and counters after the composite finishes.
+        if(!ep_window_->capture_world(T,err)) return false;
+        for(Verifier* stage=this;stage;stage=stage->next_) {
+            const OnDevice owner(stage->device_);
+            if(stage->prelaunched_ || stage->primary_commit_live_ || stage->released_.load() ||
+               stage->hs_n_ || stage->copy_used_ || !stage->ep_window_eligible()) {
+                err="verify: world graph owner is not idle and fully resident";return false;
+            }
+            if(stage!=this && stage->pre_launch_ && !stage->pre_launch_(stage->cs_,err)) return false;
+            if(!stage->staged_) stage->stage_inputs(T,tokens,pos0);
+            stage->staged_=false;
+            if(stage->trace_h_) std::memset(stage->trace_h_,0,stage->trace_n_*8);
+            if(stage->h_bal_) std::memset(stage->h_bal_,0,stage->bal_p_.size()*4*8);
+            if(stage->h_plan_err_) *(volatile uint32_t*)stage->h_plan_err_=0;
+            if(!(stage->ss_->ple.ready() && stage->ple_stage())) *(volatile uint32_t*)stage->h_flag_=1;
+            stage->trace_ev("WINDOW",-1,-1,pos0*16+T);
+        }
+        std::atomic_thread_fence(std::memory_order_seq_cst);_mm_sfence();
+        ep_round.world=ep_window_.get();
+        if(!ep_window_->launch_world(T,err)) return false;
+        for(Verifier* stage=this;stage;stage=stage->next_) {
+            stage->prelaunched_=T;stage->hs_note_launch(T);
+        }
+        const bool ok=run(T,tokens,pos0,pool,user,out,err);
+        return ok && ep_window_->finish_world(err) && ep_round.finish(err);
     }
     const auto stage_dflash_taps = [&]() {
         // Both split schedules publish this stage's rows. Enqueue behind its graph,
@@ -3486,7 +3519,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
-    if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
+    if (ep_window_ && ep_window_->active(T) && !world_graph && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used

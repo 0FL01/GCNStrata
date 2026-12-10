@@ -5555,6 +5555,13 @@ int main(int argc, char** argv) {
             }
         }
     }
+    if(const char* mode=std::getenv("STRATA_Q4_MOE_WORLDGRAPH")) {
+        const char* tensor=std::getenv("STRATA_Q4_MOE_TP");
+        if((std::strcmp(mode,"0") && std::strcmp(mode,"1")) ||
+           (!std::strcmp(mode,"1") && (!tensor || std::strcmp(tensor,"1")))) {
+            std::fprintf(stderr,"strata generate: WORLDGRAPH=1 requires MoE TP=1; each accepts only0/1\n");return 2;
+        }
+    }
     if(const char* mode=std::getenv("STRATA_Q4_MOE_TP")) {
         if(std::strcmp(mode,"0") && std::strcmp(mode,"1")) {
             std::fprintf(stderr,"strata generate: STRATA_Q4_MOE_TP accepts only 0 or 1\n");return 2;

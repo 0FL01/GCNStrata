@@ -21,10 +21,14 @@ namespace K = strata::kernels;
 
 bool Qwen4EpWindow::requested() {
     const char* s = std::getenv("STRATA_Q4_EP_WINDOW");
-    return (s && s[0] && s[0] != '0') || tensor_requested();
+    return (s && s[0] && s[0] != '0') || tensor_requested() || world_requested();
 }
 bool Qwen4EpWindow::tensor_requested() {
     const char* s=std::getenv("STRATA_Q4_MOE_TP");
+    return s && s[0] && s[0]!='0';
+}
+bool Qwen4EpWindow::world_requested() {
+    const char* s=std::getenv("STRATA_Q4_MOE_WORLDGRAPH");
     return s && s[0] && s[0]!='0';
 }
 
@@ -131,13 +135,18 @@ struct Qwen4EpWindow::Impl {
         Plan *owner_plan = nullptr, *peer_plan = nullptr;
         unsigned long long *ptrs = nullptr, *original = nullptr;
         cudaStream_t stream = nullptr;
-        cudaEvent_t finished = nullptr;
+        cudaEvent_t finished = nullptr, owner_ready = nullptr;
+        cudaStream_t owner_stream = nullptr; // borrowed only while its verifier is alive
+        uint32_t* boundary = nullptr;
+        std::array<cudaGraph_t, 9> owner_raw{};
+        std::array<std::array<cudaGraph_t, 9>, Ranks> peer_raw{};
+        std::array<cudaGraphExec_t, 9> world_exec{};
         std::array<std::array<cudaGraphExec_t, 9>, Ranks> graphs{};
         std::array<size_t, Layers> bank_offset{};
         size_t bank_bytes = 0;
         bool launched = false;
     };
-    bool ready = false, in_flight = false, tensor = false;
+    bool ready = false, in_flight = false, tensor = false, world = false;
     Qwen4EpPlacement placement{};
     int max_t = 0, flight_t = 0, flight_stage = -1, next_stage = 0;
     uint32_t epoch = 0, *host = nullptr;
@@ -155,13 +164,18 @@ struct Qwen4EpWindow::Impl {
             const OnDevice on(d); auto& r = rank[d];
             if (r.stream) (void)cudaStreamSynchronize(r.stream);
             for (const auto& stage : r.graphs) for (auto graph : stage) if (graph) (void)cudaGraphExecDestroy(graph);
+            for (auto graph : r.world_exec) if (graph) (void)cudaGraphExecDestroy(graph);
+            for (auto graph : r.owner_raw) if (graph) (void)cudaGraphDestroy(graph);
+            for (const auto& stage : r.peer_raw) for (auto graph : stage) if (graph) (void)cudaGraphDestroy(graph);
+            if (r.owner_ready) (void)cudaEventDestroy(r.owner_ready);
             if (r.finished) (void)cudaEventDestroy(r.finished);
             if (r.stream) (void)cudaStreamDestroy(r.stream);
             for (void* p : {static_cast<void*>(r.ready), static_cast<void*>(r.done), static_cast<void*>(r.bank),
                  static_cast<void*>(r.input), static_cast<void*>(r.scratch), static_cast<void*>(r.parts),
                  static_cast<void*>(r.compact), static_cast<void*>(r.owner_plan), static_cast<void*>(r.peer_plan),
                  static_cast<void*>(r.ptrs), static_cast<void*>(r.original), static_cast<void*>(r.mid),
-                 static_cast<void*>(r.hq),static_cast<void*>(r.hq_quarter),static_cast<void*>(r.sum)}) if (p) (void)cudaFree(p);
+                 static_cast<void*>(r.hq),static_cast<void*>(r.hq_quarter),static_cast<void*>(r.sum),
+                 static_cast<void*>(r.boundary)}) if (p) (void)cudaFree(p);
         }
         if (host) { const OnDevice on(0); (void)cudaFreeHost(host); }
     }
@@ -220,6 +234,7 @@ Qwen4EpWindow::Qwen4EpWindow() = default;
 Qwen4EpWindow::~Qwen4EpWindow() { signal(); cancel_.store(nullptr, std::memory_order_release); }
 bool Qwen4EpWindow::enabled() const { return p_ && p_->ready; }
 bool Qwen4EpWindow::tensor_parallel() const { return enabled() && p_->tensor; }
+bool Qwen4EpWindow::world_graph() const { return enabled() && p_->world; }
 bool Qwen4EpWindow::active(int T) const { return enabled() && T >= 2 && T <= p_->max_t; }
 bool Qwen4EpWindow::running(int T) const { return active(T) && p_->in_flight && p_->flight_t == T; }
 float* Qwen4EpWindow::parts(int owner) const { return enabled() && owner >= 0 && owner < Ranks ? p_->rank[owner].parts : nullptr; }
@@ -227,7 +242,9 @@ bool Qwen4EpWindow::check_capacity(std::string& err) const { return !enabled() |
 
 bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) {
     if (!requested()) return true;
-    const bool tensor=tensor_requested();
+    const bool tensor=tensor_requested(), world=world_requested();
+    if(world && (!tensor || std::strcmp(std::getenv("STRATA_Q4_MOE_WORLDGRAPH"),"1")))
+        return reject("world graph requires exact MoE TP=1 and WORLDGRAPH=1",err);
     const char* ep=std::getenv("STRATA_Q4_EP_WINDOW");
     if(tensor) {
         if(std::strcmp(std::getenv("STRATA_Q4_MOE_TP"),"1") || (ep && std::strcmp(ep,"0")) || std::getenv("STRATA_Q4_EP_RANKS"))
@@ -271,7 +288,7 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
     if (!layout.native || layout.n_layers != Layers || layout.n_expert != Experts ||
         layout.fmt.size() < Layers || layout.bytes.size() < Layers)
         return reject("complete native expert layout required", err);
-    p_ = std::make_unique<Impl>(); auto& p = *p_; p.max_t = max_t; p.placement = placement; p.tensor=tensor;
+    p_ = std::make_unique<Impl>(); auto& p = *p_; p.max_t = max_t; p.placement = placement; p.tensor=tensor; p.world=world;
     std::array<unsigned long long, Layers * Experts> original{};
     for (int d = 0; d < Ranks; ++d) {
         const auto& h = *stages[d].hits;
@@ -310,8 +327,9 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
         }
         const size_t tensor_buffers=tensor?(cap*(16+4)*36+size_t(max_t)*512*sizeof(float)+
             size_t(Layers)*Ranks*FlagStride*sizeof(uint32_t)):0;
+        const size_t world_buffers=world?size_t(Ranks)*Ranks*FlagStride*sizeof(uint32_t):0;
         const size_t buffers = input_bytes(max_t,tensor) + scratch + 2 * cap * N * sizeof(float) + 2 * sizeof(Plan) +
-            2 * sizeof(original) + size_t(Layers) * (1 + Ranks) * FlagStride * sizeof(uint32_t)+tensor_buffers;
+            2 * sizeof(original) + size_t(Layers) * (1 + Ranks) * FlagStride * sizeof(uint32_t)+tensor_buffers+world_buffers;
         size_t free = 0, total = 0;
         if (!check(cudaMemGetInfo(&free, &total), "initial capacity", err)) return false;
         if (r.bank_bytes + buffers + Reserve + GraphReserve > free)
@@ -326,6 +344,8 @@ bool Qwen4EpWindow::setup(const std::array<Stage, 4>& stages, std::string& err) 
             !alloc(r.ptrs, original.size(), false, err) || !alloc(r.original, original.size(), false, err)) return false;
         if(tensor && (!alloc(r.hq,cap*16*9,true,err) || !alloc(r.hq_quarter,cap*4*9,false,err) ||
             !alloc(r.mid,Layers*Ranks*FlagStride,true,err) || !alloc(r.sum,size_t(max_t)*512,false,err))) return false;
+        if(world && (!alloc(r.boundary,Ranks*Ranks*FlagStride,true,err) ||
+            !check(cudaEventCreateWithFlags(&r.owner_ready,cudaEventDisableTiming),"world owner-ready event",err))) return false;
         std::array<unsigned long long, Layers * Experts> ptrs{};
         if (!check(cudaMemcpy(r.original, original.data(), sizeof(original), cudaMemcpyHostToDevice), "source pointers", err)) return false;
         if(tensor) {
@@ -412,6 +432,7 @@ bool Qwen4EpWindow::capture(int T, std::string& err) {
         const auto kernel_error = cudaGetLastError(), end_error = cudaStreamEndCapture(r.stream, &graph);
         ok = check(kernel_error, "peer capture kernels", err) && check(end_error, "peer capture end", err) && ok;
         if (ok) ok = check(cudaGraphInstantiate(&r.graphs[owner][T], graph, nullptr, nullptr, 0), "peer instantiate", err);
+        if (ok && p.world) { r.peer_raw[owner][T]=graph; graph=nullptr; }
         if (graph) (void)cudaGraphDestroy(graph);
         if (ok) ok = check(cudaGraphUpload(r.graphs[owner][T], r.stream), "peer upload", err) &&
                      check(cudaStreamSynchronize(r.stream), "peer upload completion", err);
@@ -466,6 +487,8 @@ bool Qwen4EpWindow::launch(int T, std::string& err) {
     p.next_stage = 0;
     return true;
 }
+
+#include "qwen4_moe_worldgraph.cuh"
 
 bool Qwen4EpWindow::launch_stage(int owner, int T, std::string& err) {
     if (!active(T)) return true;
@@ -624,6 +647,11 @@ Qwen4EpWindow::Qwen4EpWindow() = default;
 Qwen4EpWindow::~Qwen4EpWindow() = default;
 bool Qwen4EpWindow::enabled() const { return false; }
 bool Qwen4EpWindow::tensor_parallel() const { return false; }
+bool Qwen4EpWindow::world_graph() const { return false; }
+bool Qwen4EpWindow::bind_owner_graph(int,int,void*,void*,std::string&) { return true; }
+bool Qwen4EpWindow::capture_world(int,std::string&) { return false; }
+bool Qwen4EpWindow::launch_world(int,std::string&) { return false; }
+bool Qwen4EpWindow::finish_world(std::string&) { return true; }
 bool Qwen4EpWindow::active(int) const { return false; }
 bool Qwen4EpWindow::running(int) const { return false; }
 float* Qwen4EpWindow::parts(int) const { return nullptr; }

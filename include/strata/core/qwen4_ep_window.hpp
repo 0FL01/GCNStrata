@@ -30,6 +30,12 @@ public:
     Qwen4EpWindow& operator=(const Qwen4EpWindow&) = delete;
     static bool requested();
     static bool tensor_requested();
+    static bool world_requested();
+    bool world_graph() const;
+    bool bind_owner_graph(int owner, int T, void* graph, void* stream, std::string& err);
+    bool capture_world(int T, std::string& err);
+    bool launch_world(int T, std::string& err);
+    bool finish_world(std::string& err);
     bool enabled() const;
     bool tensor_parallel() const;
     bool active(int T) const;
