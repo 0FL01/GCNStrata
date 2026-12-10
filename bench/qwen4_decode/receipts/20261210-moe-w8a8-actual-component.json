@@ -572,6 +572,7 @@
     "probe_build_receipt_sha256": "872a71ff04105ee7cf8d9cb247c41d803b809a9c32d63afbccf02b3bf231a702",
     "probe_log_sha256": "c96467c28fd55081d41d97c55c274383a22af596a1dad1260ed0b387a7bc68ba",
     "raw_collection_sha256": "0f3cd09a700ee4cbfcaf6601d8f529827ff66ea4dd9cbe131a6cf93b53e059a0",
+    "root_independent_review_sha256": "8183f895426e39ecfd8d3f76e352558a177636747ad08e7106ece30e15c53eab",
     "source_review_sha256": "f89f0be5ee3cea3fbcd4183cb06f5f8723d961599ab0831223a98878994db565"
   },
   "execution_status": "PASS_COMPONENT_DIAGNOSTIC",
