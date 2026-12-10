@@ -2766,3 +2766,53 @@ and selection; the measured 2.5 ms GPU3 tail is not a head attribution.
 and [planning evidence](../../bench/qwen4_decode/receipts/20261210-verifier-next-cpu-budget.json)
 record source identities and distinguish measurements from conditional budgets.
 No new candidate, GPU measurement, capacity, quality or production claim is made.
+
+
+### R10 HC native runtime: short own-target state PASS, 64K prefill cost FAIL
+
+The positive narrow HC `up_rows8` component result did not transfer to the
+complete selected prefill path. Candidate runtime source `9483c4c`, ELF
+`b66be33a`, remains **default OFF and parked** after the early cost gate.
+The [source-bound closure receipt](../../bench/qwen4_decode/receipts/20261210-r10-hc-runtime-prefill-park.json)
+retains the actual runtime, profile, jobs and private raw-evidence hashes.
+
+Preserve job020 as FAIL: its HC ON process exited before native READY because
+the actual selected configuration still enabled `STRATA_Q4_HC_HPA_WEIGHTS=1`,
+an explicitly incompatible legacy profile. No HC forward or resident-bank
+witness ran in that failed arm. The runtime and numerical math identity stayed
+frozen. Tools `edfe1c9` introduce a distinct HC qualification schema v2 whose
+only candidate changes are `HC_DOT2=1` and `HC_HPA_WEIGHTS=0`; the selected e12
+control retains HPA1. The actual config860 regression now checks this
+transition. The successful selected-e12 T1 versus candidate-HC-OFF control
+from020 is reused explicitly as retained evidence, not relabeled as an
+overall020 success.
+
+Fresh job040 passed HC T1 versus real speculative execution on one actual
+2046-token input with cap64. All64 emitted IDs, four-owner committed state and
+all30 canonical GDN fingerprints match at frontier L2109. Speculation executed
+with A44/O53; the T1 reference had A0/O0. Each HC startup witnessed all240
+resident matrices across80 halves and four owners: kind6,676331520 bytes fully
+read back against the declared conversion, no extra persistent VRAM buffers.
+This bounded state result does not cover forced rejection, STOP, reset,
+remount,350K or live task quality. Its timings are audit data, not a clean
+speed claim.
+
+Job041 completed both native arms and then failed the frozen **PP <=1.05x
+selected** cost decision. After one256-token warmup per fresh process, two
+cold full65536-token requests with cap32 took21682.3/21649.5ms of selected PP
+and24947.9/24946.5ms of HC PP. Pooled cost is **43331.8 ->49894.4ms**, ratio
+**1.1514499744**, or6562.6ms more for the same131072 input tokens. Inputs,
+reuse0 and actual PP boundaries match. The old/new emitted IDs also happened
+to match on these small outputs; that observation is diagnostic and supplies
+no task-quality approval. The native execution returned0; the owner wrapper
+returned1 because the cost bound failed. Both jobs ended with empty KFD and
+no cleanup error.
+
+The prior component `original_bf16` control was a narrow native fused HC path,
+not selected wide HPA prefill. Limited weight reuse in the Rows2 batch adapter
+is a source-level hypothesis; these full-profile timings do not isolate that
+operator as the cause. Retain the component evidence and this negative
+runtime evidence separately. Do not advance the unchanged HC implementation
+to full28, broad state,350K or HTTP qualification. The primary architecture
+fork proceeds with tree+MICRO and persistent per-layer parent state; no sum of
+earlier component or pure-tree gains is claimed.
