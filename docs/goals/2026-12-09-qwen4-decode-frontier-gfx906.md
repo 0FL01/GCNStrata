@@ -1035,3 +1035,48 @@ with the immutable packet, raw-log, scheduler decision and cleanup evidence.
 The next independent dense TP candidate preserves original cached owner
 histories/logits, using uncached remote mirrors only; its full coherent build
 and independent review are complete, but hardware qualification is pending.
+
+
+### 2026-12-10 R5 — tree runtime exact; parent-state cost defeats the topology gain
+
+Source `6e20b3916231534e0fb57c71cf37461c8fd1d4ed` is now an executable
+PP4 DFlash tree verifier, beyond the earlier GDN/QSA component oracles.
+A fresh coherent CMake build (156 tasks, 146 objects; all actual consumers of
+`layer.hpp` and `verify.hpp` rebuilt) produced ELF
+`0399d7284db6115973553b480c506975b11e0219506ce689dbdf94583b94424e`.
+The exact gfx906 HIP SDK is retained; host Clang23/portable AVX2 GGML differ
+from production GCC15/native. Same-ELF OFF/ON and historical selected64
+AgentOps target IDs/work passed on real indices2/18 at caps64 and128.
+Source-bound evidence: `bench/qwen4_decode/receipts/20261210-tree-runtime-r5.json`.
+
+The full runtime state gate passed against a fresh same-ELF no-drafter
+actual-T1 reference: all four owners' committed GDN, PLE and QSA state,
+hot append, park/remount with all-owner readbacks, disk-session refusal,
+STOP decode/prefill, post-STOP cold reset, and deterministic sampling with
+penalties. Separate hash-bound proposal-only fixtures forced 63 all-reject
+B8 windows (accept0/offered441) and21 nonadjacent paths `[0,2,5]`
+(accept42/offered147). Output IDs and committed state matched the live target
+oracle; the fixture supplies proposed tokens, never target predictions.
+Initial T1 -> tree -> reset T1 is covered at both GPU-component and full-model
+levels. These diagnostic runs do not establish clean performance.
+
+Clean same-ELF screens are negative. At T4, pooled TG on the two128-token
+requests is65.40 versus70.61t/s. Warm index18 saves two verifier windows
+(49 versus51), but each verifier/commit round grows31.107 versus27.058ms:
+~54.1ms saved, ~198.4ms added, matching measured TG+144.5ms.
+At T8, pooled TG is49.44 versus53.08t/s. Warm index18 improves47 ->40 windows,
+but round cost47.138 ->55.599ms consumes ~338.4ms against ~330.0ms saved;
+TG2407.4 versus2416.0ms is effectively a tie. Initial graph capture remains
+inside pooled TG; these are bounded discriminators, not full-corpus results.
+
+Decision: keep tree mode default OFF; do not promote it as a production gain.
+The next concrete dataflow hypothesis is to run GDN nodes depth-first, retaining
+contiguous state in registers and writing checkpoints only for fork parents.
+Current code writes a full2MiB state for every node although canonical commit
+replays retained inputs and never consumes leaf/chain checkpoints. The measured
+extra cost scales from+4.049ms atT4 to+8.461ms atT8; this is consistent with
+that traffic hypothesis but not yet a stage-profile attribution. Preserve
+matrix-row order, proposal topology and target semantics; require native
+per-path output/fork-state oracles and repeat full runtime state/T8 measurements.
+Full engine349K prefill/capacity and a separately forced EOS target case remain
+unqualified for this prototype. The >=200t/s goal remains open.
