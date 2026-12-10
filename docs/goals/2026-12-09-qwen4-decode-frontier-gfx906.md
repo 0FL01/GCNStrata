@@ -2,6 +2,54 @@
 
 Status: active implementation and hardware research. Started 2026-12-09.
 
+## Current execution priority — native arithmetic implementation (owner, 2026-12-10)
+
+Finish the already-running campaign, retain its result, and use the qualified
+e12/MICRO4 production as the old-arithmetic baseline. Do not start another
+optimization campaign whose purpose is to preserve historical MMQ arithmetic.
+**The primary implementation track is now Vega20-native numerical execution,
+for both decode and prefill.** Start implementation immediately; preparation
+and independent component work can overlap the current campaign.
+
+Choose the fastest useful arithmetic first, then make that arithmetic
+deterministic. Treat the legacy reduction order, intermediate FP32 bits,
+quantized representation and old-target token IDs as reference observations,
+not design constraints. The owner explicitly accepts arithmetic divergence:
+numerical differences alone are not a rejection criterion. There is no
+mandatory 0.5% tensor-error ceiling. The decision is measured AgentOps task
+quality and actual completion time, together with useful prefill/decode speed.
+
+Build the new native path around the existing RECON, not another report-only
+cycle: start with affine W4A8 using packed DOT8 planes on the actual Q4_K GU
+layers (8..31), and compare direct native DOT4 with precomputed group sums.
+Develop packed W8A8 for other expert formats and FP16 DOT2/FP32 accumulation
+for HC in parallel. The existing moe-w8a8 and hc-dot2 worktrees are useful
+implementation tracks. Use calibrated W4A4, residual/outlier handling,
+changed reduction trees, local expert sums and reduced-precision exchanges
+where they improve complete execution. Select the most profitable representation
+by real device evidence; DOT8 is a priority candidate, not an already-measured
+winner. Reuse the prepared native roof patch and actual-weight CPU evidence
+in the existing private RECON directory. Measure narrow T1/T2/T3 and bulk
+prefill, not just large synthetic tiles. Delegate independent implementation
+and GPU component jobs across all available ranks.
+
+Integrate each useful native arithmetic slice into the working engine and
+qualify it as a new explicit numerical profile. Its own deterministic target,
+state and speculative semantics must be coherent; it does not have to
+reproduce the old MMQ output. Judge quality on unchanged real AgentOps tasks
+and held-out work, not numerical parity alone. When task quality is retained
+and measured end-to-end execution improves, commit, push and deploy the
+qualified slice; reprofile from that new baseline. No separate owner approval
+is needed for accepted numerical divergence. Do not hold all improvements
+until a complete rewrite is finished. Keep the existing >=200 t/s single-stream
+objective, 350K functionality, supported MTP1207 and independent multilingual
+work. The previous prefill results remain a baseline; native arithmetic
+changes may improve prefill as well as decode.
+
+This direction supersedes older exact-arithmetic restrictions and historical
+optimization priorities below, without rewriting the meaning of retained
+receipts or abandoning already completed functional qualifications.
+
 ## Qualified production checkpoint — 2026-12-10
 
 The selected release is now source `e12e899feb9d40353267c149f2876946aa184e56`,
@@ -50,10 +98,11 @@ selected synthetic prompts do not satisfy this goal. Measure live task TTCR,
 frozen exact request replay and prefill, retaining explicit task failures.
 
 The outcome must include the working binary, actual production deployment,
-implementation and reproducible evidence in `main`, and maintained correctness,
-capacity, residency, tokenizer/quantization and other significant properties of
-the qualified production profile. The previous prefill goal is closed; its
-results and negative findings are context, not a reopened objective.
+implementation and reproducible evidence in `main`, and maintained task quality,
+capacity, residency, tokenizer identity and operational functionality. New
+quantization and arithmetic are explicitly authorized. Retained prefill
+results are the baseline for the native arithmetic path, not a restriction
+against improving prefill.
 
 ## Execution contract
 
@@ -64,9 +113,10 @@ Operate autonomously in long cycles:
 **Profile → hypothesis → executable prototype/benchmark → measure → analyze →
 implement → E2E → commit/push main → production → profile again.**
 
-Start with hardware profiling and the Qwen4 DFlash2 port while independently
-probing a stronger verifier architecture. The plan is a navigation aid and may
-change with measurements. Research includes code and execution, not only reports.
+Continue from qualified DFlash2/Q8/MICRO4 production. After closing the
+already-running experiment, prioritize native arithmetic implementation as
+specified above; architecture and scheduling work should support that path.
+The plan is a navigation aid and may change with measurements. Research includes code and execution, not only reports.
 After failures, establish the mechanism and revise the hypothesis; do not repeat
 rejected variants without new evidence. Reprofile substantial improvements and
 use the deployed result as the new baseline. Use the independent `general` agent
@@ -79,7 +129,9 @@ Keep isolated worktrees and the installed guard/lease/identity/recovery contract
 Do not interfere with an existing owner. Prior authorization covers this goal's
 necessary lifecycle operations; a stale selection binding is not permission to
 bypass its check. CPU models and donor measurements are not hardware evidence on
-this target. A change of arithmetic order needs explicit correctness qualification.
+this target. A declared arithmetic change is qualified against its own
+deterministic numerical contract and real task quality, not old-target bitwise
+equality. Retain the old exact checks only for unchanged arithmetic.
 
 ## Starting identities and evidence
 
@@ -141,12 +193,13 @@ support it. Donor137.6–138.5 t/s uses another checkpoint/quantization/hardware
 
 ### P2/P3: verifier architecture and narrow execution
 
-Prioritize EP2×PP2, EP4 and selective TP according to measured cost. Preserve
-whole expert quant bytes and original top-k contribution slots; canonical FP32
-reduction cannot be replaced by rank-grouped summation. The retained CPU ordered
-gather passed4194304 comparisons, while naive regrouping changed908879 words.
-Offline T4 weight reuse speedups1.767/2.873/2.943 and PCIe payload estimates are
-proxies, to be replaced by actual decode captures and GPU chains.
+Historical exact EP2×PP2, EP4 and selective TP findings remain baseline evidence.
+New native paths may change expert representations and replace the old top-k
+reduction with deterministic rank-local sums or other faster reductions.
+The retained ordered-gather experiment (4194304 exact comparisons; naive
+regrouping changed908879 words) is an arithmetic diagnostic, not a prohibition
+on that mechanism. Measure whole-window latency and task quality. Do not
+resume the unchanged negative exact EP/TP dataflows.
 
 Measure narrow K-quant MMVQ/DP4A, persistent layouts, activation quant reuse,
 grouped experts, fused GDN, QSA, HC and whole-window graph execution. Prior
@@ -2157,6 +2210,178 @@ remain decisive. The paired EP2 replicated-body experiment separately targets
 a material decrease in exchanges; it must retain coherent prefill/T1/spec
 math and real state/capacity gates. The>=200t/s goal remains open.
 Evidence: [native arithmetic receipt](../../bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
+
+
+## Owner direction — quality-constrained arithmetic frontier (2026-12-10)
+
+Owner explicitly authorizes numerical/precision changes, quantization changes
+and reordered arithmetic when they improve real task completion time without
+quality regression. This supersedes the earlier absolute preservation of
+original reduction order, quant bytes and old-target token/state fingerprints
+for declared numerical candidates. Keep the existing exact path as a useful
+reference, not as the only admissible optimization. Do not silently relax the
+meaning of existing exact receipts. A new numerical target gets its own
+reference and an honest specification of its arithmetic; preserve coherent
+prefill/decode/commit semantics and compare actual task outcomes and TTCR,
+not the old target's token count as an artificial quality gate.
+
+Current e12 actual native28:12993 tokens/115218.7ms,4195 noninitial windows.
+Count-weighted verifier+commit sums about99949ms (23.826ms/window), including
+47766ms at T2/T3. With the observed residual overhead and fixed emitted work,
+200t/s needs about11.846ms/window or 50254ms total decode savings. Actual live
+117.227t/s needs41.39% shorter decode at unchanged work. These are budget
+calculations, not measured speedups. Earlier source64 warm T4 diagnostic
+kernel budgets: routed7.515ms, Q8 dense/shared/head5.863ms, HC4.690ms out of
+31.117ms. Refresh stage/operator/ISA/counter attribution on the min2 pipeline;
+do not add serial component savings to overlapped critical path. The Q8 T5
+actual shared-down PMC experiment has virtually identical HBM bytes
+(1118784 vs1119680) yet LDS-wait counts489816 vs19926 and diagnostic kernel
+56.72 vs11.52us. It disproves a blanket bandwidth-only explanation, not a
+model-wide arithmetic-only proof.
+
+Prioritize substantive arithmetic/dataflow hypotheses in parallel:
+
+A. Native DOT2 HC and other BF16/F32 linear projections. Current HC dot8u
+expands BF16 and executes eight scalar FP32 FMAs. Historical HC_Q8 weight-only
+dot8q still performs eight scalar FP32 FMAs; its old negative result does not
+test W8A8 DP4A. Try packed FP16 operands with v_dot2_f32_f16 and FP32 accumulation,
+and true W8A8 HC down/up with fused activation quantization. Relax artificial
+per-lane reduction trees and FMA/reassociation constraints in declared variants.
+Keep sensitive recurrent state, norm/softmax accumulation and residual ranges
+in FP32 initially; selectively lower other precision where measured useful.
+Do not globally enable the previously failed blanket prefill FP16 path.
+
+B. Simpler integer-dot expert formats. K-quant native Q4/Q5 code unpacks
+nibbles/high bits and scale/min fields at runtime, performs both weight dot
+and repeated all-ones activation dot, and combines separate FP32 correction
+sums. Compare resident symmetric W8A8 Q8_0/packed planar, precomputed affine
+block parameters/activation integer sums, fewer scales with calibrated larger
+groups, and direct packed W4A4 via gfx906 v_dot8_i32_i4 where quality permits.
+Native signed int4 requires correct centered/affine representation; IQ4_XS
+and Q5/Q6 require a separate representation decision. Measure actual gfx906
+DOT8 and DOT2 throughput/ISA, not hypothetical headline TOPS. Include outlier
+handling and mixed layers/roles when beneficial; no blanket lower-bit mandate.
+
+Owner CPU recon sampled the first captured T2 frame at layers0/10/32, first
+two routed experts of each token (12 route rows,10 distinct experts across
+layers,20013056 raw native weight bytes). Dequantized original weights with
+approximate Q8_1 activation rounding and FP32 GU/SwiGLU/down proxy; candidate
+weights re-encoded using installed gguf quantizers. Q8_0 weight NRMSE was
+0.329/0.546/0.544%, expert-output NRMSE0.589/1.114/1.021%; Q5_0 output
+4.925/5.993/6.423%, Q4_0 output10.149/12.014/11.960%. This is a small
+CPU hypothesis discriminator, not native kernel parity, speed or model quality.
+Pinned original target and capture hashes remain in the private recon note.
+Whole routed bank replacement by Q8_0 needs 8556380160 bytes per owner,
+increments3825205248/3690987520/3690987520/2868903936 over original raw banks
+(13.109375GiB aggregate). Replacing banks may fit actual device budgets; retaining
+both complete representations does not fit the aggregate budget. Test partial
+placement and conversion lifetime, prefill and real 350K capacity. The added
+HBM traffic must be outweighed by cheaper execution.
+
+C. Reprice TP/EP under numerical freedom. Local rank sums before cross-rank
+return, native reassociated split-K reductions, FP16/quantized exchange and
+larger fused consumer chains no longer need to reconstruct every historical
+top8 slot/lane tree. Price complete windows including collective bytes,
+barriers, critical-path overlap and register/occupancy effects. This is a new
+mechanism, not repetition of the exact full40/EP/TP losers. Combine only
+measured useful changes with min2 micro-pipeline. Also explore cheap full-vocab
+head candidate generation with bounded higher-precision rerank if actual
+head cost justifies it; do not sacrifice multilingual/code capability.
+
+Acceptance for numerical research: screen actual activations/weights and
+instruction/resource counters, then judge new arithmetic by independent
+actual AgentOps task completion, semantic quality, live TTCR and decode rate,
+not bitwise equality to old target. Include held-out diverse real tasks,
+sampled/code/tool behavior and long-context/state stability; retain all task
+failures. A same-target speculative verifier should reproduce the new
+reference, rather than accidentally accepting an inconsistent target across
+widths/rollback. Do not use longer output, lower task budget, or failed work
+as a TG gain. Preserve the existing quality/capacity functionality and qualify
+the faster candidate as a new explicit precision profile. No global
+fast-math blanket; pursue the best measured local or combined mechanism.
+The >=200t/s single-stream actual AgentOps objective remains; 150 is a waypoint.
+Continue the current qualified e12 promotion and independent weight work.
+
+
+## Owner direction — Vega20-native arithmetic first (2026-12-10)
+
+Choose the most profitable arithmetic first, then make that arithmetic
+deterministic. Do not spend the frontier budget preserving historical MMQ
+arithmetic. The owner explicitly extends this direction to BOTH prefill
+and decode. Previous prefill production remains the comparison baseline,
+not an immutable arithmetic restriction. Small measured numerical divergence
+(e.g. ~0.5% under a declared relevant metric) is acceptable for substantial
+speedup when task capability and actual quality do not regress. Do not
+confuse tensor NRMSE, token divergence, perplexity and task success.
+
+Native gfx906 ISA confirmed against AMD Vega7nm ISA (2019), LLVM gfx906
+assembler docs and the installed amude LLVM23 llvm-mc:
+v_dot8_i32_i4 / v_dot8_u32_u4, v_dot4_i32_i8, v_dot2_f32_f16 all assemble.
+No native DOT8 use was found in the current runtime source. Extend the
+existing hardware roof probe to measure DOT8 signed/unsigned and FDOT2
+against SDOT4, ordered HPA and HBM on actual cards. Instruction packing alone
+does not establish 2x throughput. Measure independent-accumulator issue
+rates, dependent chains, register/LDS costs, concurrent four-card clocks and
+real complete operator latency. Use disjoint GPU workers for component tests.
+
+The first native arithmetic candidate is NOT blanket W4A4. Preserve Q4_K
+integer codes in a new contiguous signed-nibble plane, w = a*c+b with
+c=q-8, a=d*s, b=8*a-dmin*m. For the existing A8 signed integer x, let
+h=x>>4 (arithmetic floor), l=(x&15)-8; x=16*h+l+8. Each full group dot is
+16*SDOT8(c,h)+SDOT8(c,l)+8*sum(c), with SDOT8 summed across its 8-value
+chunks. Group result is d_x*(a*dot(c,x)+b*sum(x)). Precompute weight sums
+and affordable affine metadata offline; quantize/pack activation planes
+and integer group sums once, reused by all routed experts. Compare against
+a newly defined direct DP4A W4A8 variant too. Both avoid reconstructing the
+historical per-lane floating corrections. Two DOT8 planes have the same
+nominal main-dot instruction count as DOT4 on A8, so the win must come
+from reduced weight unpack/correction/scale overhead and reuse, not a
+fictional 2x operation count. Keep the FP32 group epilogue deterministic,
+measure metadata bandwidth, and design separate narrow/bulk tiles with
+one numerical specification. Q4_K GU exists in24 of40 layers (8..31);
+IQ4_XS, Q5_K and Q6_K are distinct native formats and need explicit
+codebook/bitplane or requantization decisions. Do not reinterpret them
+as signed INT4.
+
+Owner CPU evidence on actual original T2 routes at layers10/20/23:
+12 routed entries,9 unique expert banks,17104896 raw bytes. Exhaustive
+4096 signed i4*i8 scalar decompositions PASS;786432 actual GU group integer
+dots exact;25165824 reconstructed weight elements NRMSE0; grouped affine
+split-dot vs FP32 dequantized matvec NRMSE0.00007614%. This is a CPU
+numerical proxy, not native device equivalence or measured performance.
+A4 group32 activation-only gives10.833% full expert-output NRMSE vs W/A8
+proxy; group16 gives9.233%; preserving top1/top2 magnitude in each group
+gives8.791/7.637%; two residual A4 planes1.162%. Down stays original W/A8.
+Uncalibrated A4 is NOT a near-lossless candidate on this sample.
+
+For more aggressive one-plane W4A4, use actual held-out activation
+calibration, group-size/scale optimization, SmoothQuant-style channel
+scaling, or foldable local rotations where Qwen4 geometry permits.
+Consider A4 plus a selective residual plane, W4A8 affine, W8A8 packed
+and FP16 DOT2 as competing precision/performance points. Full-model
+rotations cannot be copied blindly across HC, GDN recurrence, PLE or
+SwiGLU. Use original higher-precision weights if requantizing to a new
+low-bit format; distinguish a lossless code repack from double quantization.
+Evaluate end-to-end live task quality, TTCR, prefill and decode, including
+350K state/capacity. Preserve one stable new arithmetic across widths,
+prefill chunks, speculative reject/commit and restore; exactness to old
+MMQ is diagnostic, not admission. Give the highest-throughput qualified
+numerical profile its own reproducible target identity and oracle.
+
+References: AMD Vega 7nm ISA, LLVM gfx906 VOP3P; QServe (arXiv:2405.04532)
+for format/kernel co-design, SmoothQuant (2211.10438), QuaRot (2404.00456)
+and SpinQuant (2405.16406) for outlier mitigation. These papers are
+mechanism donors, not Qwen4 or Vega20 performance evidence. Use actual
+hardware to rank the candidates. The existing200t/s goal remains open.
+
+Owner prepared a standalone extension of the existing roof probe, including
+signed/unsigned DOT8 and FDOT2, updated analyzer work-unit accounting and
+integer/FP32 output oracles. CPU hipcc compile/link on amude succeeded with
+gfx906 offload bundle; GPU execution is pending the current campaign owner.
+The private RECON directory `vega20-native-roof-recon` contains
+`native-roof.patch`, the complete sources and `receipt.private.json` with
+CPU sample hashes. Reuse this rather than starting the roof harness again.
+The patch is a research input, not a production dispatch change.
 
 
 ## R8 HC W16A16/DOT2: numerical closure, complete-chain rejection (2026-12-10)
