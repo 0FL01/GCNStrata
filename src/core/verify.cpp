@@ -1013,8 +1013,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     if (strata::kernels::qwen4_phase_trace_requested() &&
         (!qwen4_micro_pipeline_requested() || qwen4_micro_pipeline_setting() != 4 || max_t_ != 8 ||
          !std::getenv("STRATA_DFLASH2_T") || std::strcmp(std::getenv("STRATA_DFLASH2_T"), "0") ||
-         !std::getenv("STRATA_DFLASH2") || sh_stream_on())) {
-        err = "verify: phase observer requires selected adaptive DFlash2, MICRO4, capacity8 and inline shared expert";
+         !std::getenv("STRATA_DFLASH2"))) {
+        err = "verify: phase observer requires selected adaptive DFlash2, MICRO4 and capacity8";
         return false;
     }
     if (qwen4_micro_pipeline_requested()) {
@@ -1033,7 +1033,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
                      device_, (long long)lb_, (long long)le_, groups);
         if (strata::kernels::qwen4_phase_trace_requested() &&
-            !strata::kernels::qwen4_phase_trace_prepare(device_, err)) return false;
+            !strata::kernels::qwen4_phase_trace_prepare(device_, sh_stream_on(), err)) return false;
     }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
@@ -2208,6 +2208,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         stamp(l, 17, grp);
         phase_stamp(Q4Phase::RouterDone, int(l), ids_ + tb*K);
+        // These two main-stream markers retain the ordered partition. With a
+        // fork they bound only the dispatch gap, never shared arithmetic.
         phase_stamp(Q4Phase::SharedBegin, int(l));
         bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
         {
@@ -2222,6 +2224,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             nsw.up_type = wsu->native_type; nsw.up_data = wsu->native_data;
             nsw.down_type = wsd->native_type; nsw.down_data = wsd->native_data;
             nsw.q8_1 = sh_fork ? sh_xq_ : xq_;
+            if (phase_width)
+                qwen4_phase_trace_mark(Q4Phase::SharedWorkBegin, T, int(l), step_ + kStepPos, sh_stream);
             // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
             // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
             // native_quantize_q8_1 write the same bytes)
@@ -2257,6 +2261,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 err = std::string("verify shared expert: ") + e.what();
                 return false;
             }
+            if (phase_width)
+                qwen4_phase_trace_mark(Q4Phase::SharedWorkDone, T, int(l), step_ + kStepPos, sh_stream);
             if (sh_fork) cudaEventRecord(ev_join_, sh_cs_);
         }
         phase_stamp(Q4Phase::SharedDone, int(l));

@@ -25,12 +25,17 @@ def fixture():
                 for n,(layer,phase) in enumerate(a.expected_sequence(gpu)):
                     d['sample'].append({'tick':window*100000+gpu*20000+n*100,
                         'window':window,'pos':pos,'T':T,'layer':layer,'phase':phase})
+                    if phase==22:
+                        for side_phase,delta in ((50,-150),(51,450)):
+                            d['sample'].append({'tick':window*100000+gpu*20000+n*100+delta,
+                                'window':window,'pos':pos,'T':T,'layer':layer,'phase':side_phase})
                     if phase==21:
                         d['route'].append({'window':window,'pos':pos,'T':T,'layer':layer,
                             **{'c'+str(i):T*2 for i in range(4)},
                             **{'d'+str(i):T*2 for i in range(4)}})
-        d['meta']=[{'version':2,'nominal_khz':100000,'resolution_ns':1,'capacity':32768,
-                    'limit':48,'windows':186,'count':len(d['sample']),'dropped':0}]
+        d['sample'].sort(key=lambda s:s['tick'])
+        d['meta']=[{'version':3,'nominal_khz':100000,'resolution_ns':1,'capacity':32768,
+                    'limit':48,'windows':186,'count':len(d['sample']),'dropped':0,'shared_fork':1}]
         seen=[2,32,32,0,0,0,0,120]
         d['width']=[{'T':t,'seen':seen[t-1],'sampled':32 if t in (2,3) else 0} for t in range(1,9)]
         d['complete']=[{'count':len(d['sample']),'dropped':0}]
@@ -62,7 +67,8 @@ class Tests(unittest.TestCase):
             lambda d,r:d[2]['width'][1].update(seen=31),
             lambda d,r:d[3]['sample'].pop(16),
             lambda d,r:d[0]['sample'][20].update(phase=999),
-            lambda d,r:d[0]['sample'][20].update(tick=d[0]['sample'][19]['tick']),
+            lambda d,r:next(s for s in d[0]['sample'] if s['phase']==25).update(
+                tick=next(s['tick'] for s in d[0]['sample'] if s['phase']==24)),
             lambda d,r:d[1]['sample'][0].update(pos=999),
             lambda d,r:d[0]['route'].pop(),
             lambda d,r:d[0]['route'][0].update(c0=99),
@@ -91,6 +97,24 @@ class Tests(unittest.TestCase):
         out=a.analyze(a.parse(emit(d)),r)
         self.assertEqual(out['widths']['2']['route_count_imbalance_4']['max_max_over_balanced'],4.)
         self.assertEqual(out['widths']['3']['route_count_imbalance_2']['max_max_over_balanced'],2.)
+    def test_shared_stream_is_not_added_to_main_partition(self):
+        d,r=fixture();out=a.analyze(a.parse(emit(d)),r)
+        phases=out['widths']['2']['phase_mean_ms_bounds']
+        self.assertAlmostEqual(sum(phases[k][0] for k in (*a.PARTITION,'layer_other')),
+                               phases['layer_total'][0])
+        self.assertGreater(phases['shared_expert_elapsed_subset'][0],0)
+        self.assertGreater(phases['shared_routed_envelope_intersection_subset'][0],0)
+        self.assertTrue(all(c['shared_fork'] for c in out['cards'].values()))
+    def test_shared_stream_refusals(self):
+        for mutation in ('missing','duplicate','before_input','after_join','mixed_owner_mode'):
+            with self.subTest(mutation=mutation):
+                d,r=fixture();ss=d[0]['sample'];start=next(s for s in ss if s['phase']==50)
+                if mutation=='missing':ss.remove(start)
+                elif mutation=='duplicate':ss.append(dict(start))
+                elif mutation=='before_input':start['tick']-=1000
+                elif mutation=='after_join':start['tick']+=1000
+                else:d[0]['meta'][0]['shared_fork']=0
+                with self.assertRaises((ValueError,KeyError)):a.analyze(a.parse(emit(d)),r)
 
 
 if __name__=='__main__':unittest.main()

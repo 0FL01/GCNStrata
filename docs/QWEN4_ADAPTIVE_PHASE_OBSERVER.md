@@ -3,7 +3,8 @@
 This diagnostic fork starts from selected e12. It measures the current adaptive
 DFlash2/MICRO4 trajectory; it never forces T2/T3 proposals. Build explicitly with
 `STRATA_QWEN4_PHASE_TRACE=ON`, then set `STRATA_Q4_PHASE_TRACE=1`. The selected
-inline shared-expert path is required. The old verifier profiler stays OFF.
+shared-expert scheduling is preserved, including its actual side stream. The
+old verifier profiler stays OFF.
 
 The only device additions are one-thread marker and clock-calibration kernels
 in a new translation unit. Native arithmetic kernel bodies and launch shapes
@@ -27,8 +28,10 @@ the full mixer interval still includes its dense projections and other state
 work. The target head separates HC mix, input quantization, dense dot and pick.
 Payload, wait and publish markers bound the owner critical timeline. These are
 stream envelopes including marker overhead, not continuous compute/occupancy
-evidence. The inline shared path means these phase intervals can be reconciled
-without inventing overlap savings.
+evidence. The ordered main-stream partition retains dispatch and join intervals.
+Separate markers surround actual shared work on its resolved stream. Their
+elapsed and intersection envelopes are subsets, never added to the main
+partition or interpreted as simultaneous-compute evidence.
 
 Clock calibration uses the previously qualified bounded host-bracketed
 `CLOCK_MONOTONIC_RAW`/GPU wall-clock protocol. Rate and offset uncertainty remain
@@ -45,3 +48,20 @@ the observer's cold and warm request cost. Arithmetic is unchanged here, so no
 new numerical-target exception applies. If perturbation is material, report it
 and reduce marker scope before drawing a latency conclusion. No inference or
 performance claim follows from source/build evidence alone.
+
+## R11 forked shared-stream correction
+
+R10/070 ON exited at initialization, before requests: the admission guard
+incorrectly assumed the selected runtime used an inline shared expert. Its
+actual host flags include `STRATA_HIP_GFX906` and `__HIP_PLATFORM_AMD__`, while
+the retained `sh_stream_on()` default checks `STRATA_USE_HIP`. The latter is
+absent from `strata_engine`; therefore the selected default is forked. The
+diagnostic does not change this scheduling or add a device-wide define.
+
+Protocol v3 records the actual shared-fork setting for each owner and requires
+the shared markers to follow the HC input and precede the existing join.
+Cross-stream record interleaving is admitted; ordering within each stream,
+complete phase identity, clock bounds and route census remain mandatory.
+A separate same-original-ELF `STRATA_SH_STREAM=0` control may measure inline
+scheduling against selected e12, with its own output/state and timing checks.
+It is a candidate scheduling change, not observer-overhead evidence.

@@ -16,7 +16,7 @@ import statistics
 from phase_clock import Clock, require
 
 FIELDS = {
-    'meta': {'version','nominal_khz','resolution_ns','capacity','limit','windows','count','dropped'},
+    'meta': {'version','nominal_khz','resolution_ns','capacity','limit','windows','count','dropped','shared_fork'},
     'width': {'T','seen','sampled'},
     'cal': {'side','ordinal','before','tick','after'},
     'sample': {'tick','window','pos','T','phase','layer'},
@@ -25,7 +25,7 @@ FIELDS = {
 }
 SPANS = {
     'hc_attn': (11,12), 'hc_ffn': (19,20), 'mixer_including_state': (13,18),
-    'router_and_resident_plan': (20,21), 'shared_expert': (22,23),
+    'router_and_resident_plan': (20,21), 'shared_dispatch_on_main': (22,23),
     'routed_input_quantize': (23,24), 'routed_gu': (24,25),
     'routed_hidden_quantize': (25,26), 'routed_down': (26,27),
     'shared_join': (27,28), 'combine': (28,29), 'layer_total': (10,30),
@@ -96,7 +96,8 @@ def analyze(data, requests, minimum_per_width=16):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        require(m['version'] == 2 and m['capacity'] == 32768 and m['limit'] == 48,
+        require(m['version'] == 3 and m['capacity'] == 32768 and m['limit'] == 48 and
+                m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
         require(m['dropped'] == footer['dropped'] == 0 and
                 m['count'] == footer['count'] == len(d['sample']) <= m['capacity'],
@@ -120,10 +121,23 @@ def analyze(data, requests, minimum_per_width=16):
         require({t:sum(ss[0]['T']==t for ss in grouped.values()) for t in (2,3)} ==
                 {t:width[t]['sampled'] for t in (2,3)}, 'sampled window count')
         for window, ss in grouped.items():
-            require([(s['layer'],s['phase']) for s in ss] == expected_sequence(gpu),
-                    'complete ordered phase coverage required')
+            main=[s for s in ss if s['phase'] not in (50,51)]
+            side=[s for s in ss if s['phase'] in (50,51)]
+            require([(s['layer'],s['phase']) for s in main] == expected_sequence(gpu) and
+                    len(side)==20 and {(s['layer'],s['phase']) for s in side}==
+                    {(layer,phase) for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
+                    'complete ordered main and unique shared-stream phase coverage required')
             require(len({(s['pos'],s['T']) for s in ss}) == 1 and
-                    all(a['tick'] < b['tick'] for a,b in zip(ss,ss[1:])), 'phase identity/order')
+                    all(a['tick'] < b['tick'] for a,b in zip(main,main[1:])), 'phase identity/main order')
+            phases={(s['layer'],s['phase']):s['tick'] for s in ss}
+            for layer in range(gpu*10,gpu*10+10):
+                # The shared stream reads the completed HC output, then joins
+                # before combine. It may overlap router and routed kernels.
+                require(phases[layer,20] < phases[layer,50] < phases[layer,51] < phases[layer,28],
+                        'shared-stream fork/join dependency order')
+                if not m['shared_fork']:
+                    require(phases[layer,22] < phases[layer,50] < phases[layer,51] < phases[layer,23],
+                            'inline shared-stream order')
         windows[gpu] = grouped
         route_map={}
         for r in d['route']:
@@ -142,10 +156,11 @@ def analyze(data, requests, minimum_per_width=16):
         require(set(route_map)=={(w,l) for w in grouped for l in range(gpu*10,gpu*10+10)},
                 'complete forty-layer actual route census required')
         routes[gpu]=route_map
-        cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],
+        cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],'shared_fork':bool(m['shared_fork']),
                           'stage_entry_to_wait_scope':'embedding plus broadcast' if gpu==0 else 'consumer wait',
                           'stage_done_excludes_commit':True}
     require(all(set(windows[g]) == set(windows[0]) for g in range(1,4)), 'cross-owner window inventory')
+    require(len({cards[str(g)]['shared_fork'] for g in range(4)})==1, 'cross-owner shared scheduling differs')
     by_width = defaultdict(list)
     per_layer = defaultdict(lambda:defaultdict(list))
     all_windows = []
@@ -179,6 +194,11 @@ def analyze(data, requests, minimum_per_width=16):
                 # pairs the same endpoint, rather than subtracting independent bounds.
                 row['layer_other']=[row['layer_total'][i]-covered[i] for i in (0,1)]
                 require(min(row['layer_other']) >= -1e-8, 'overlapping layer partition')
+                row['shared_expert_elapsed_subset']=duration(layer,50,51)
+                # Intersecting stream envelopes do not prove simultaneous
+                # compute, and are not added to the main-stream partition.
+                first=max(phases[layer,50],phases[layer,24]);last=min(phases[layer,51],phases[layer,27])
+                row['shared_routed_envelope_intersection_subset']=clock.duration(first,last) if last>first else [0.,0.]
                 for key,value in row.items():
                     per_layer[layer,T][key].append(value)
                     for i in (0,1):totals[key][i]+=value[i]
@@ -213,13 +233,14 @@ def analyze(data, requests, minimum_per_width=16):
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
                 'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v2','status':'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
+    return {'schema':'qwen4.adaptive-phase-timeline.v3','status':'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
                       for (layer,t),values in sorted(per_layer.items())],
             'scope':{'native_operators_unchanged':True,'adaptive_widths_unchanged':True,
                      'operator_envelopes_include_marker_overhead':True,'subphases_not_additive_with_parent':True,
                      'body_C_and_routed_E_are_instrumented_sums_not_OFF_cost':True,
+                     'shared_elapsed_and_intersection_are_subsets_not_additive':True,
                      'stage_done_excludes_commit':True,'phase_envelopes_are_not_compute_overlap_proof':True,
                      'original_OFF_ON_cost_controls_required':True,'clean_speed_claim':False}}
 

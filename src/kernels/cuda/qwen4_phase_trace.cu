@@ -105,6 +105,7 @@ struct Owner {
     Mailbox* mapped = nullptr;
     cudaStream_t stream = nullptr;
     int nominal_khz = 0;
+    bool shared_fork = false;
     unsigned long long resolution_ns = 0;
     std::vector<Bracket> brackets;
     ~Owner() {
@@ -150,7 +151,7 @@ bool qwen4_phase_trace_requested() noexcept {
     const char* v = std::getenv("STRATA_Q4_PHASE_TRACE");
     return v && std::strcmp(v, "1") == 0;
 }
-bool qwen4_phase_trace_prepare(int device, std::string& error) {
+bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
     using namespace phase_trace_detail;
     int previous = -1;
@@ -160,6 +161,7 @@ bool qwen4_phase_trace_prepare(int device, std::string& error) {
         check(cudaGetDevice(&previous), "get previous device");
         check(cudaSetDevice(device), "set trace device");
         auto o = std::make_unique<Owner>();
+        o->shared_fork = shared_fork;
         check(cudaMalloc(reinterpret_cast<void**>(&o->records), Capacity * sizeof(Record)), "trace records");
         check(cudaMalloc(reinterpret_cast<void**>(&o->control), sizeof(Control)), "trace control");
         Control control{}; control.records = o->records;
@@ -172,6 +174,7 @@ bool qwen4_phase_trace_prepare(int device, std::string& error) {
         o->resolution_ns = static_cast<unsigned long long>(res.tv_sec) * 1000000000ull + res.tv_nsec;
         calibrate(*o, 0);
         owners[device] = std::move(o);
+        std::fprintf(stderr, "strata phase observer: GPU%d shared_stream=%s\n", device, shared_fork ? "forked" : "inline");
         check(cudaSetDevice(previous), "restore trace device");
         return true;
     } catch (const std::exception& e) {
@@ -179,7 +182,7 @@ bool qwen4_phase_trace_prepare(int device, std::string& error) {
         error = std::string("phase trace prepare: ") + e.what(); return false;
     }
 #else
-    (void)device; error = "phase trace is not compiled; configure STRATA_QWEN4_PHASE_TRACE=ON"; return false;
+    (void)device; (void)shared_fork; error = "phase trace is not compiled; configure STRATA_QWEN4_PHASE_TRACE=ON"; return false;
 #endif
 }
 void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer, const int32_t* position, void* stream,
@@ -221,8 +224,8 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=2 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u\n",
-                     device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped);
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=3 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d\n",
+                     device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork));
         for (int t = 1; t <= 8; ++t)
             std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u sampled=%u\n", device, t, c.seen[t], c.sampled[t]);
         for (const auto& b : o.brackets)
