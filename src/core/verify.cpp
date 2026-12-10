@@ -3242,11 +3242,15 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // for state, taps, sampling and counters after the composite finishes.
         if(!ep_window_->capture_world(T,err)) return false;
         for(Verifier* stage=this;stage;stage=stage->next_) {
-            const OnDevice owner(stage->device_);
             if(stage->prelaunched_ || stage->primary_commit_live_ || stage->released_.load() ||
-               stage->hs_n_ || stage->copy_used_ || !stage->ep_window_eligible()) {
+               stage->hs_n_ || stage->copy_used_ || !stage->ep_window_eligible() ||
+               T>stage->max_t_ || pos0<0 ||
+               pos0+T>stage->ss_->qsa_states[stage->ss_->qsa_primary()].max_cells) {
                 err="verify: world graph owner is not idle and fully resident";return false;
             }
+        }
+        for(Verifier* stage=this;stage;stage=stage->next_) {
+            const OnDevice owner(stage->device_);
             if(stage!=this && stage->pre_launch_ && !stage->pre_launch_(stage->cs_,err)) return false;
             if(!stage->staged_) stage->stage_inputs(T,tokens,pos0);
             stage->staged_=false;
