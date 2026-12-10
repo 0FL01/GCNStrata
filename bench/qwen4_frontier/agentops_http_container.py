@@ -27,6 +27,7 @@ OBSERVER_ENV = {'ROCP_TOOL_ATTACH','ROCPROFILER_TOOL_LIBRARIES','HIP_TRACE_API',
                 'ROCBLAS_LAYER','TENSILE_DB','HIP_LAUNCH_BLOCKING','AMD_SERIALIZE_KERNEL','AMD_SERIALIZE_COPY'}
 INFO_FIELDS = ('context','kv','expert_slots','spec','mtp_max','prefill_cap','prefill_stages',
                'prefill_pipe','pipeline_windows')
+MTP_ANNEX_PROFILE = 'qwen4-dflash2-selected-mtp1207-annex-v1'
 # This probe is copied into the owned container without importing host helpers.
 # Tests keep this closed set equal to the separate admission module's contracts.
 KERNEL_DELTAS = {
@@ -147,7 +148,7 @@ def normalize_reference_environment(env,delta,reference,architecture_profile):
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
           head_transition=None,head_candidate=False):
-    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,*KERNEL_DELTAS),'Unsupported architectural profile')
+    need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,*KERNEL_DELTAS),'Unsupported architectural profile')
     speculative=architecture_profile is not None
     head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
     t1=architecture_profile==HEAD_T1_PROFILE
@@ -186,6 +187,10 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
         if head:
             base_environment=normalize_head(argv,relevant(env),base_argv,relevant(ref_profile.environment),
                                             head_transition,t1,head_candidate)
+        elif architecture_profile == MTP_ANNEX_PROFILE:
+            need(delta == {} and argv == base_argv and relevant(env) == relevant(ref_profile.environment),
+                 'MTP-only release changed the active DFlash runtime')
+            base_environment = relevant(env)
         else:
             base_environment=normalize_reference_environment(relevant(env),delta,relevant(ref_profile.environment),architecture_profile)
         if architecture_profile in KERNEL_DELTAS:

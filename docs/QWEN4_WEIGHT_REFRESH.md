@@ -306,3 +306,22 @@ task and semantic grounds.
 MTP1207 remains a separate supported weight delivery. Its original-head
 state, capacity and native performance evidence (060, 062 and 067) does not
 depend on promotion of the rejected multilingual head.
+
+## Independent original-head MTP1207 release annex
+
+`qwen4-mtp1207-original-head-production-v1` is an explicit path through the
+existing production owner. It accepts only the recorded selected64 identity
+and immutable installed qualification. The active configuration, target,
+ELF and all three DFlash packs must remain byte-identical. A fresh versioned
+release also contains the five supported MTP1207 runtime files, their manifest
+and a separate original-head MTP profile. DFlash remains the selected drafter;
+the alternate profile does not claim live AgentOps qualification.
+
+The annex requires the exact original-head state, capacity and clean native
+receipts 060, 062 and 067. In 062, the updated MTP is the **candidate** capacity
+arm; corrected-head 064 is not accepted as a substitute. Its active DFlash
+qualification comes from the unchanged, already successful eight-task window.
+Installation still requires an independent fresh original-target replay,
+container-visible file readback, 350K/full-residency/authentication checks,
+functional vision, both owner locks and the existing recovery path. The annex
+cannot admit the rejected multilingual head or a new active kernel.

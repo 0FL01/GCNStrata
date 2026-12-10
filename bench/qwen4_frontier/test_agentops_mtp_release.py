@@ -73,5 +73,21 @@ class Release(unittest.TestCase):
         df = R.load(self.root / 'candidate.json'); df['args'].extend(['--mtp', '/old/mtp'])
         with self.assertRaises(RuntimeError): R.profile(df, '/new/mtp')
 
+    def test_original_head_annex_requires_its_measured_candidate_capacity_arm(self):
+        plan = copy.deepcopy(self.plan)
+        plan['kind'] = 'qwen4-mtp1207-original-head-production-v1'
+        del plan['head_transition']
+        with self.assertRaises(RuntimeError): R.validate(plan, self.root)
+        with self.assertRaises((RuntimeError, KeyError)): R.validate_original(plan, self.root)
+        cap = R.load(self.root / 'capacity.json')
+        cap['identity']['plan']['candidate'] = cap['identity']['plan'].pop('reference')
+        cap['arms'][1]['rows'] = copy.deepcopy(cap['arms'][0]['rows'])
+        self.write(self.root / 'capacity.json', cap)
+        proof = R.validate_original(plan, self.root)
+        self.assertEqual(proof['capacity_arm'], 'candidate')
+        self.assertFalse(proof['alternate_selected'])
+        plan['head_transition'] = self.plan['head_transition']
+        with self.assertRaises(RuntimeError): R.validate_original(plan, self.root)
+
 
 if __name__ == '__main__': unittest.main()

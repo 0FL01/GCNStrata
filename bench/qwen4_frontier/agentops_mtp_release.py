@@ -28,6 +28,17 @@ def profile(df, directory):
 
 def validate(plan, root):
     need(plan['kind'] == 'qwen4-dflash2-head-production-v1', 'MTP annex requires the explicit head release owner')
+    return _validate(plan, root, plan['head_transition']['candidate_target'], 'reference')
+
+
+def validate_original(plan, root):
+    need(plan['kind'] == 'qwen4-mtp1207-original-head-production-v1', 'Original-head MTP annex owner required')
+    need('head_transition' not in plan and 'kernel_transition' not in plan, 'MTP-only release cannot revise the active head or kernel')
+    target = M.option(load(root / 'candidate.json')['args'], '--native')
+    return _validate(plan, root, target, 'candidate')
+
+
+def _validate(plan, root, target, capacity_arm):
     annex = plan['alternate_mtp1207']
     need(set(annex) == {'kind', 'runtime', 'profile', 'state_receipt'} and annex['kind'] == KIND,
          'Explicit complete MTP1207 alternate annex required')
@@ -38,8 +49,8 @@ def validate(plan, root):
          Path(cfg['path']).resolve() == root / 'mtp1207.json', 'Pinned alternate profile in promotion packet required')
     pin(cfg); actual = load(cfg['path']); df = load(root / 'candidate.json')
     need(actual == profile(df, runtime['path']), 'MTP alternate differs beyond the measured drafter transition')
-    need(M.option(actual['args'], '--native') == plan['head_transition']['candidate_target'] and
-         M.option(actual['args'], '--native-dense-gguf') == plan['head_transition']['candidate_target'] and
+    need(M.option(actual['args'], '--native') == target and
+         M.option(actual['args'], '--native-dense-gguf') == target and
          M.option(actual['args'], '--max-context') == '350000', 'Alternate target/context differs')
     prod = Path(plan['before']['project_directory']); release = Path(plan['destinations']['release'])
     destination = Path(cfg['installed_path'])
@@ -66,10 +77,10 @@ def validate(plan, root):
         need(check['committed_state_equal'] is True and check['output_ids_equal'] is True,
              'MTP alternate target-state/reset control failed: ' + case)
     cap = load(root / plan['native_receipts']['capacity'])
-    need(cap['status'] == 'CLEAN_CAPACITY_PASS' and cap['identity']['plan']['reference'] == p,
-         'Corrected-head MTP alternate requires its own observed capacity arm')
+    need(cap['status'] == 'CLEAN_CAPACITY_PASS' and cap['identity']['plan'][capacity_arm] == p,
+         'MTP alternate requires its own observed capacity arm')
     rows = {a['arm']: a for a in cap['arms']}
-    row = rows['reference']['rows']['capacity/349000']
+    row = rows[capacity_arm]['rows']['capacity/349000']
     need(row['n'] == row['read_n'] == 349000 and row['generated'] == 16 and row['reused'] == 0 and
          row['tail']['experts_streamed'] == '0' and rows['candidate']['checks']['capacity/349000']['output_ids_equal'] is True,
          'MTP alternate 350K/full-residency capacity work differs')
@@ -78,7 +89,7 @@ def validate(plan, root):
             'profile_sha256': cfg['sha256'], 'runtime_manifest_sha256': runtime['manifest_sha256'],
             'files': files, 'state_receipt_sha256': annex['state_receipt']['sha256'],
             'capacity_receipt_sha256': sha(root / plan['native_receipts']['capacity']),
-            'same_head_state_and_capacity_pass': True, 'alternate_live_agentops_claim': False}
+            'capacity_arm': capacity_arm, 'same_head_state_and_capacity_pass': True, 'alternate_live_agentops_claim': False}
 
 
 def destinations(plan):

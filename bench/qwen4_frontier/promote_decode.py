@@ -196,7 +196,8 @@ def p_ratio(plan,key):
 def checked_plan(root, expected, selected=True):
     need(sha(root / 'plan.private.json') == expected, 'Explicit promotion plan hash differs')
     p = load(root / 'plan.private.json')
-    need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1','qwen4-dflash2-head-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
+    need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1','qwen4-dflash2-head-production-v1',
+                      'qwen4-mtp1207-original-head-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
     if p['kind']=='qwen4-dflash2-head-production-v1':
         import agentops_head_policy as HP
         HP.validate_files(p['head_transition'])
@@ -226,6 +227,7 @@ def main():
     import agentops_spec_policy as S
     import harness as H
     from protocol import canonical_message
+    mtp_only = p['kind'] == 'qwen4-mtp1207-original-head-production-v1'
     permission=load(root/'output-permission.private.json')['receipt']
     need(permission['status']=='HOST_OWNED_OUTPUT_ROUNDTRIP_PASS' and permission['gpu_execution'] is False and permission['owned_temporary_cleaned'] is True and
          permission['image']==p['before']['image'] and {'uid':permission['host_uid'],'gid':permission['host_gid']}==p['output_owner'] and
@@ -235,23 +237,30 @@ def main():
     need(hm['recipe']['candidate']['source_commit'] == p['identity']['source_commit'] and
          hm['recipe']['candidate']['binary']['sha256'] == p['identity']['elf_sha256'] and
          hm['recipe']['candidate']['config']['sha256'] == p['identity']['config_sha256'], 'Qualified HTTP identity differs')
-    C.validate_recipe(hm['recipe'])
+    if mtp_only:
+        import agentops_mtp_original_release as MO
+        selected_mtp_parent = MO.manifest(p, root, hm)
+    else:C.validate_recipe(hm['recipe'])
     need(hm['recipe']['candidate'].get('kernel_transition')==p.get('kernel_transition'), 'Promotion/HTTP kernel transition differs')
     need(hm['recipe']['candidate'].get('head_transition')==p.get('head_transition') and
          hm['recipe']['candidate'].get('head_reference_only',False) is False,'Promotion/HTTP head transition or role differs')
-    if p.get('kernel_transition') or p.get('head_transition'):
+    if p.get('kernel_transition') or p.get('head_transition') or mtp_only:
         need(hm['recipe']['production']==p['before'],'Kernel promotion selected profile differs from the qualified HTTP owner')
         closure={item['container_alias']:item['sha256'] for item in p['artifacts']}
         expected={'/qualified-strata':p['identity']['elf_sha256'],
                   **{item['path']:item['sha256'] for item in S.artifact_closure(hm['recipe']['candidate']['speculative_policy'])}}
         need(len(p['artifacts'])==4 and closure==expected,'Complete kernel ELF and unchanged three-pack release closure required')
-    native = compare_native(p, {k: load(root / v) for k, v in p['native_receipts'].items()})
     alternate = None
+    if mtp_only:
+        import agentops_mtp_release as MR
+        native, http, alternate = MO.admit(p, root, H, selected_mtp_parent)
+    else:
+        native = compare_native(p, {k: load(root / v) for k, v in p['native_receipts'].items()})
+        http = compare_http(p, root, H)
     if p.get('head_transition'):
         import agentops_mtp_release as MR
         alternate = MR.validate(p, root)
-    else:need('alternate_mtp1207' not in p, 'MTP release annex requires its explicit head owner')
-    http = compare_http(p, root, H)
+    elif not mtp_only:need('alternate_mtp1207' not in p, 'MTP release annex requires its explicit owner')
     pub = load(root / 'publication.private.json')
     need(pub == p['publication'] and pub['status']=='MAIN_PUBLICATION_PASS' and pub['candidate_source_commit']==p['identity']['source_commit'] and
          pub['candidate_is_ancestor_of_main'] is True and pub['remote_main_verified'] is True, 'Published exact source proof differs')
@@ -302,6 +311,9 @@ def main():
         need(not list(Path('/sys/class/kfd/kfd/proc').iterdir()),'KFD holders remain; recovery/start refused')
     def binding(cid, role, action='probe', record=None):
         payload=C.helper_payload(Path(p['http_packet']),hm,action,'production' if role=='before' else 'candidate',record)
+        if mtp_only:
+            payload.update(architecture_profile=MO.PROFILE, reference_config=load(p['before']['config']['path']),
+                           environment_delta={})
         config=p['before']['config']['container_path'] if role=='before' else p['installed_config_alias']
         r=C.run(['docker','exec','-i',cid,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B','-c',
                  (root/'agentops_http_container.py').read_text(),config],input=encoded(payload),timeout=210)
@@ -372,12 +384,13 @@ def main():
         need(sha(prod/'compose.yaml')==p['installed_compose_sha256'] and sha(cfg)==p['identity']['config_sha256'] and sha(backup)==p['before']['compose']['sha256'],'Installed selection changed')
         for item in p['artifacts']:need(sha(release/item['release_name'])==item['sha256'],'Installed release changed')
         result={'status':'PASS','detail_status':'QUALIFIED_PRODUCTION_PASS',**p['identity'],'identity':p['identity'],'admission':admission,'installed_replay':totals,'container_id':candidate_id,'compose_sha256':p['installed_compose_sha256'],'artifact_closure':p['artifacts'],'plan_sha256':a.plan_sha256,'parent_identity':p['before'],'out':str(out),'audit':str(audit)}
-        if p.get('head_transition'):
-            need(MR.validate(p,root)==alternate,'Alternate MTP admission changed')
-            result.update(head_transition=p['head_transition'],canonical_reference_kind='qwen4-same-head-t1-reference-v1',
-                          alternate_mtp1207={**alternate,'installed_profile':p['alternate_mtp1207']['profile']['installed_path'],
+        if alternate:
+            need((MR.validate_original(p,root) if mtp_only else MR.validate(p,root))==alternate,'Alternate MTP admission changed')
+            result.update(alternate_mtp1207={**alternate,'installed_profile':p['alternate_mtp1207']['profile']['installed_path'],
                                              'installed_runtime':str(release/'mtp1207'),
                                              'installed_files':MR.verify_installed(p,alternate)})
+            if mtp_only:result.update(release_annex_kind=MO.KIND,active_runtime_changed=False,selected_parent_qualification_sha256=MO.SELECTED_SHA)
+            else:result.update(head_transition=p['head_transition'],canonical_reference_kind='qwen4-same-head-t1-reference-v1')
         result.update(image=p['before']['image'],parent_elf_sha256=p['before']['binary']['sha256'],expert_residency=10240,max_context=350000,kv='int8',prefill_pipe=512,
                       receipts={str(q):sha(q) for q in [out/'admission.private.json',out/'candidate-binding.private.json',out/'packs.private.json',out/'replay-comparison.private.json',out/'accepted-status.private.log',audit/'replay/run.json',audit/'vision.private.json',audit/'input-witness.private.json']})
         write(release/'qualification.json',result);write(release/'manifest.json',result);(release/'source.txt').write_text(p['identity']['source_commit']+'\n');write(out/'promotion.private.json',result)
