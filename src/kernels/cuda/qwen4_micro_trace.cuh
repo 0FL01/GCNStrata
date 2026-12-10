@@ -1,5 +1,6 @@
 #pragma once
 #include "strata/kernels/qwen4_micro_trace.hpp"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -46,7 +47,7 @@ __device__ __forceinline__ void end(unsigned long long first, int variant,
                                    int n_in, int n_out, int cols, int rows) {
     if (!first) return;
     asm volatile("" ::: "memory");
-    const auto last = wall_clock64();
+    const unsigned long long last = wall_clock64();
     // Reserve/write AFTER the body: atomic log contention is outside its
     // interval. This is not a continuous-occupancy or instruction-issue claim.
     Control* c = device_control;
@@ -62,7 +63,7 @@ __global__ void phase_kernel(int phase, int group, const int32_t* pos) {
     }
     if (c->window != FocusWindow) return;
     c->group = group;
-    const auto tick = wall_clock64();
+    const unsigned long long tick = wall_clock64();
     append(c, {tick, tick, c->position, group, 0, phase, 0, 0, 0, 8, 0, int(c->window)});
     if (phase == int(MicroTracePhase::PayloadDone)) c->armed = 1;
     if (phase == int(MicroTracePhase::ComputeDone) || phase == int(MicroTracePhase::StageDone)) c->armed = 0;

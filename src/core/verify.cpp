@@ -1010,7 +1010,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     if (micro_trace_env && std::strcmp(micro_trace_env, "0") && std::strcmp(micro_trace_env, "1")) {
         err = "verify: STRATA_Q4_MICRO_TRACE must be exactly 0 or 1"; return false;
     }
-    if (qwen4_micro_trace_requested() && (!qwen4_micro_pipeline_requested() ||
+    if (strata::kernels::qwen4_micro_trace_requested() && (!qwen4_micro_pipeline_requested() ||
         qwen4_micro_pipeline_setting() != 4 || max_t_ != 8 ||
         !std::getenv("STRATA_DFLASH2_T") || std::strcmp(std::getenv("STRATA_DFLASH2_T"), "8"))) {
         err = "verify: diagnostic micro trace requires fixed T8 and four requested groups"; return false;
@@ -1030,7 +1030,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
                      device_, (long long)lb_, (long long)le_, groups);
-        if (qwen4_micro_trace_requested() && !qwen4_micro_trace_prepare(device_, err)) return false;
+        if (strata::kernels::qwen4_micro_trace_requested() && !strata::kernels::qwen4_micro_trace_prepare(device_, err)) return false;
     }
     if (gfx906_opt_in("STRATA_QWEN4_TREE")) {
         if (!kQ4Lite || g.n_layers!=40 || max_t_>8 || !all_resident_ || split_ || batch_rec_ ||
