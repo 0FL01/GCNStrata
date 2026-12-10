@@ -8,7 +8,8 @@ Status: complete coherent runtimes and same-ELF full-target T4/T8 screens passed
 exact token/work/acceptance comparisons, but the original uncached-input path
 and the ordered worldgraph variant are slower. They remain default-off and
 are parked without state/STOP/350K/live promotion gates. The separate cached
-input/HQ follow-up is built and staged, with hardware results still pending.
+input/HQ follow-up also passes exact T4 target/work/acceptance but remains
+slower; it is parked after the bounded full-runtime screen.
 
 The [actual runtime screen receipt](receipts/20261210-moe-tp-worldgraph-screen.json)
 records both pairs, their distinct baselines, absolute noninitial-window costs
@@ -124,3 +125,12 @@ change adds no allocation or ABI field. A coherent dependency rebuild verifies
 the previous source closure, rebuilds the one changed implementation object,
 and retains 142 hash-identical objects. The hypothesis is repeated uncached
 consumer cost; its contribution is not established by the negative screens.
+
+That cached follow-up completes job090 in 68.4 seconds after the tree gates,
+within the unchanged R5 deadline. All 256 canonical IDs and A159/O288 remain
+exact, with empty KFD afterward. The warm second T4 request grows 1566.2 to
+1785.6 ms and its noninitial windows 26.981 to 31.286 ms (+4.305 ms). Pooled
+two-request TG is 73.628807 to 65.553621 t/s. Thus this consumer-cache change
+does not yield a winning runtime; T8 and promotion gates are not pursued.
+Cross-run differences against the previous ELF are not an isolated cache
+effect measurement. Another attempt requires a materially different dataflow.
