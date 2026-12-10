@@ -10,6 +10,7 @@
 namespace {
 size_t w4_gu_words=0,w4_down_words=0,w4_combine_words=0,w4_image_bytes=0;
 bool bulk4=false;
+bool automatic_bulk4=false;
 float divide_rn(float a,float b){volatile float r=a/b;return r;}
 template<class T>void wstore(uint8_t* p,T v){std::memcpy(p,&v,sizeof v);}
 
@@ -219,6 +220,7 @@ void image_edges(int dev){
 
 void w4_case(const Frame& seed,const Weights& weights,const W4Packed& packed,const ReferenceBank& refs,
         const Buffer& old_bank,const Buffer& new_bank,ResidentFixture* resident,int dev,int t,int iterations,bool actual){
+    if(automatic_bulk4)bulk4=t>=16;
     Common c(seed,t,dev);Plan old_plan(c,weights,old_bank,weights.layout),plan(c,weights,new_bank,packed.layout);
     std::unique_ptr<BulkRoutes> routes;std::unique_ptr<BucketControl> mmq;std::unique_ptr<Legacy> legacy;
     if(t>=32){need(resident,"MMQ resident control required");routes=std::make_unique<BulkRoutes>(c,actual);routes->arrange(old_plan);routes->arrange(plan);mmq=std::make_unique<BucketControl>(c,*routes,*resident);}
@@ -272,10 +274,11 @@ void w4_case(const Frame& seed,const Weights& weights,const W4Packed& packed,con
 
 int main(int argc,char** argv)try{
     if(const char* variant=std::getenv("STRATA_PROBE_W4A4_BULK4")){
-        need(std::string(variant)=="0" || std::string(variant)=="1","explicit bulk4 probe mode");
+        need(std::string(variant)=="0" || std::string(variant)=="1" || std::string(variant)=="auto","explicit bulk4 probe mode");
         bulk4=std::string(variant)=="1";
+        automatic_bulk4=std::string(variant)=="auto";
     }
-    std::fprintf(stderr,"W4A4_G16_DATAFLOW=%s\n",bulk4?"bulk4-lds":"original-register-loop");
+    std::fprintf(stderr,"W4A4_G16_DATAFLOW=%s\n",automatic_bulk4?"narrow-plus-bulk4":bulk4?"bulk4-lds":"original-register-loop");
     if(argc!=6&&argc!=7)fail("usage: w4a4_expert_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE; or DEVICE ITERATIONS actual ORIGINAL_BANK RAW_PREFILL LAYER");
     need(std::fesetround(FE_TONEAREST)==0,"CPU nearest-even rounding");const bool actual=argc==7;if(actual)need(std::string(argv[3])=="actual","explicit actual-prefill mode");
     for(const char* name:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_GROUPED_V1","STRATA_EXP_MODE","STRATA_EXPDEC","STRATA_HIP_SWIGLU_FUSED","STRATA_OLD_KERNELS","STRATA_NO_SUB16_GU","STRATA_TSUM","STRATA_Q4_KQUANT_REUSE","STRATA_MMQ_QWEN4_COMPACT","STRATA_MMQ_GROUP","STRATA_QUANT_GATHER"})
