@@ -28,7 +28,7 @@ void route_record(const char* arm,int t,const std::vector<int32_t>& ids){
 void phase_capture(Layer& l,int t,std::array<std::unique_ptr<PhaseMarks>,4>& timers){
     for(auto& r:l.rank)r->graph.reset();l.exchange.reset();l.captured=0;l.reset();l.eager(t);
     std::array<void*,4> streams;for(int d=0;d<4;++d)streams[d]=l.rank[d]->stream;
-    l.exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string error;need(l.exchange->init(streams,t,2,error),error);
+    l.exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string error;need(l.exchange->init(streams,t,2,error,l.bulk_dma),error);
     for(int d=0;d<4;++d){auto& r=*l.rank[d];timers[d]=std::make_unique<PhaseMarks>(d,10);r.graph=std::make_unique<Graph>();r.graph->make(d,r.stream,[&]{
         auto mark=[&](int p){timers[d]->mark(p,r.stream);};mark(0);
         need(K::qwen4_ep4_hc(r.bw,r.bs,0,r.R.as<float>(),nullptr,t,r.gemm.get(),r.stream,error),error);mark(1);
@@ -39,7 +39,7 @@ void phase_capture(Layer& l,int t,std::array<std::unique_ptr<PhaseMarks>,4>& tim
         need(K::qwen4_ep4_shared(r.bw,r.bs,t,r.mmq.get(),r.stream,error),error);mark(6);
         need(K::qwen4_ep4_experts(r.ew,r.es,r.bs.mixed,r.bs.ids,r.bs.probabilities,r.expert_partial.as<float>(),t,r.mmq.get(),r.stream,error),error);mark(7);
         need(l.exchange->record(d,1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),error),error);mark(8);r.tail(t);mark(9);
-    });}
+    },l.bulk_dma&&t>8?8:0);}
     need(l.exchange->seal(error),error);l.captured=t;l.passes=1;l.fault_hook=false;
 }
 void selected_own_gate(SelectedLayer& selected,const std::vector<float>& a,const std::vector<float>& b,int t){
@@ -70,7 +70,7 @@ int main(int argc,char** argv){
         need(P::mmq::qwen4_bucket_requested()&&P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"selected production bucket/resident mode");
         need(P::qwen4_hc::requested_mode()==P::qwen4_hc::Mode::separate,"selected HC separate mode");need(K::native_mmvq_multi_exact(),"selected exact-column MMVQ");
         for(int t:{1,2,3})for(int m:{2048,4096,8192})need(!K::native_mmvq_il_supported(8,t,m),"selected gfx906 IL dispatcher must be unsupported");
-        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights);phase_event_preflight(layer);SelectedLayer selected(weights);
+        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights,true);phase_event_preflight(layer);SelectedLayer selected(weights);
         std::printf("{\"kind\":\"paired_identity\",\"candidate_math\":%s,\"selected_source\":\"e12e899feb9d40353267c149f2876946aa184e56\",\"layer\":0,\"gu_type\":%d,\"down_type\":%d,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"prefix_rule\":\"same actual token embeddings; each arm reconstructs its own declared prefix state in chunks up to512\",\"clean_cost_excludes\":\"reset,input upload,weight loading,numeric checks,diagnostic events\",\"bulk_control_includes\":\"actual mapped route readback,host grouping,shared overlap,production whole-layer bucket,combine,write\",\"different_trajectories_allowed\":true,\"full_model_speed_claim\":false}\n",json_string(C::kQwen4HeadEp4Math).c_str(),weights.experts.layout.gu_type,weights.experts.layout.d_type,(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len);
         for(int t:widths){const int pos=t<=8?prefix_len:0;need(size_t(pos)+2*size_t(t)<=ids.size(),"two actual row payload extents");const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);
             layer.bootstrap(model,ids,pos);selected.bootstrap(model,ids,pos);selected_own_gate(selected,a,b,t);
@@ -84,6 +84,19 @@ int main(int argc,char** argv){
                 std::printf("{\"kind\":\"paired_sample\",\"T\":%d,\"cycle\":%d,\"turn\":%d,\"arm\":%s,\"body_gpu_us\":%.6f,\"body_join_commit_gpu_span_us\":%.6f,\"complete_host_us\":%.6f}\n",t,cycle,turn,arm?"\"ep4\"":"\"selected\"",x[0],x[1],x[2]);}
             selected_exact(selected.snapshot(t),selected_oracle);equivalent(layer.snapshot(t,false),ep_committed,true);
             std::printf("{\"kind\":\"paired_complete_cost\",\"T\":%d,\"samples_per_arm\":%d,\"selected_body_median_us\":%.6f,\"ep4_body_median_us\":%.6f,\"selected_body_join_commit_median_us\":%.6f,\"ep4_body_join_commit_median_us\":%.6f,\"selected_host_median_us\":%.6f,\"ep4_host_median_us\":%.6f,\"body_ratio\":%.9f,\"complete_host_ratio\":%.9f,\"own_gate\":true,\"task_quality_claim\":false}\n",t,cycles*2,median(samples[0][0]),median(samples[1][0]),median(samples[0][1]),median(samples[1][1]),median(samples[0][2]),median(samples[1][2]),median(samples[1][0])/median(samples[0][0]),median(samples[1][2])/median(samples[0][2]));
+            if(t>8){
+                // Same-ELF causal control, after the selected/candidate clean
+                // envelope. Both layers reconstruct the same own-target state.
+                Layer scalar(weights,false,"transport_control_owner");scalar.bootstrap(model,ids,pos);scalar.set_input(a,t);
+                scalar.capture(t);scalar.run(t,t);equivalent(scalar.snapshot(t,false),ep_committed,true);
+                std::array<std::array<std::vector<double>,3>,2> causal;
+                for(int cycle=0;cycle<cycles;++cycle)for(int turn=0;turn<4;++turn){const int arm=(turn==0||turn==3)?0:1;const auto x=arm?layer.run(t,t):scalar.run(t,t);
+                    for(int col=0;col<3;++col)causal[arm][col].push_back(x[col]);
+                    std::printf("{\"kind\":\"transport_abba_sample\",\"T\":%d,\"cycle\":%d,\"turn\":%d,\"arm\":%s,\"body_gpu_us\":%.6f,\"body_join_commit_gpu_span_us\":%.6f,\"complete_host_us\":%.6f}\n",t,cycle,turn,arm?"\"bulk_dma\"":"\"shader\"",x[0],x[1],x[2]);}
+                equivalent(scalar.snapshot(t,false),ep_committed,true);equivalent(layer.snapshot(t,false),ep_committed,true);
+                std::printf("{\"kind\":\"transport_abba_complete\",\"T\":%d,\"samples_per_arm\":%d,\"shader_body_median_us\":%.6f,\"bulk_dma_body_median_us\":%.6f,\"shader_host_median_us\":%.6f,\"bulk_dma_host_median_us\":%.6f,\"same_elf_full_operator\":true,\"own_output_state_exact\":true,\"not_diagnostic_events\":true}\n",t,cycles*2,median(causal[0][0]),median(causal[1][0]),median(causal[0][2]),median(causal[1][2]));
+            }
+            std::printf("{\"kind\":\"transport_graph_inventory\",\"T\":%d,\"bulk_dma\":true,\"memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"child_nodes\":0,\"expected_per_rank\":%d}\n",t,layer.rank[0]->graph->memcpy_nodes,layer.rank[1]->graph->memcpy_nodes,layer.rank[2]->graph->memcpy_nodes,layer.rank[3]->graph->memcpy_nodes,t>8?8:0);
             // Diagnostic graph events never enter the paired samples above.
             std::array<std::unique_ptr<PhaseMarks>,4> ep_marks;phase_capture(layer,t,ep_marks);layer.run(t,t);equivalent(layer.snapshot(t,false),ep_committed,true);
             for(int d=0;d<4;++d){const auto diagnostic=ep_marks[d]->read();std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"ep4\",\"rank\":%d,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"mixer_exchange\",\"hc1\",\"router\",\"shared\",\"routed_complete\",\"expert_exchange\",\"combine_write\"],\"us\":",d,t);print_numbers(diagnostic);std::printf(",\"not_headline_timing\":true,\"do_not_sum_rank_maxima\":true}\n");}

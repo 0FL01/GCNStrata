@@ -113,10 +113,22 @@ struct Buffer {
 struct Graph {
     cudaGraphExec_t exec=nullptr;
     int dev=-1;
+    size_t memcpy_nodes=0,child_nodes=0;
     ~Graph(){if(exec){On on(dev);cudaGraphExecDestroy(exec);}}
-    template<class Fn> void make(int d,cudaStream_t s,Fn&& fn) {
+    template<class Fn> void make(int d,cudaStream_t s,Fn&& fn,int expected_memcpy=-1) {
         dev=d;On on(d);ck(cudaStreamBeginCapture(s,cudaStreamCaptureModeThreadLocal),"begin capture");
         fn();cudaGraph_t graph=nullptr;ck(cudaStreamEndCapture(s,&graph),"end capture");
+        if(expected_memcpy>=0){size_t count=0;ck(cudaGraphGetNodes(graph,nullptr,&count),"graph node count");
+            std::vector<cudaGraphNode_t> nodes(count);ck(cudaGraphGetNodes(graph,nodes.data(),&count),"graph node inventory");
+            for(auto node:nodes){cudaGraphNodeType type;ck(cudaGraphNodeGetType(node,&type),"graph node type");memcpy_nodes+=type==cudaGraphNodeTypeMemcpy;
+#ifdef STRATA_HIP_GFX906
+                child_nodes+=type==hipGraphNodeTypeGraph;
+#else
+                child_nodes+=type==cudaGraphNodeTypeGraph;
+#endif
+            }
+            if(memcpy_nodes!=size_t(expected_memcpy)||child_nodes){cudaGraphDestroy(graph);fail("captured graph memcpy/child inventory differs");}
+        }
         const auto error=cudaGraphInstantiate(&exec,graph,nullptr,nullptr,0);cudaGraphDestroy(graph);ck(error,"instantiate graph");
     }
 };
