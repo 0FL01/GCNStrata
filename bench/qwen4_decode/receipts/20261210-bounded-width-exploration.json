@@ -49,6 +49,15 @@
   },
   "full28_independent_review_sha256": "d20747f25ec19f8626e7dbf6cd6b7c03ef33f407fd895eb89cb84ec59ec0353b",
   "full28_job_sha256": "fd0b80522ade1c8769791e486ad729a7540f1f49aed94c858196a0a84926f224",
+  "full28_root_review": {
+    "files_rehashed": 7,
+    "fresh_tokens_per_arm": 90331,
+    "paired_requests": 28,
+    "paired_token_ids": 12993,
+    "rows_recomputed": 56,
+    "scope": "Same859 OFF/ON identities/work/PP geometry and pooled timings; no new state/capacity/live or production qualification",
+    "sha256": "ec487352a24fa15c1894df68f6852ba67567e9bd0f89658daf585f4f12d2b02a"
+  },
   "runtime": {
     "base_source": "e12e899feb9d40353267c149f2876946aa184e56",
     "build_objects": {

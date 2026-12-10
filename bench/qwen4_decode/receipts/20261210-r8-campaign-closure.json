@@ -21,6 +21,8 @@
     "raw_capture_sha256": "a07149ff9a906a9011786610d8ba8d0147f445f49005e2b1a688851791bfb8d2",
     "raw_file_bytes": 139455,
     "raw_files": 84,
+    "root_independent_review_sha256": "7b669e26d19def0f45d84658402ff4b60cd8bf72f41db637cd24da6f8cac595f",
+    "root_review_scope": "84 retained files rehashed;20 job results/counts and actual selected auth/loaded/idle bindings recomputed;R8 closure only",
     "selected_status_sha256": "59c2431d154caa788e9b9bce9283acbda1250e0f437059f35c60b43177438d71",
     "worker_finished_sha256": "f9e2c370e0dbcc21441e9e49d61beae1aba8f38695129730b21d7ce2c70f2e80"
   },
