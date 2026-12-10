@@ -68,9 +68,12 @@ __global__ void __launch_bounds__(Threads) prepare_kernel(const Input* x,int val
         Bits==8?__half2float(__float2half_rn(d)):d;
 }
 
-template<int Bits,int T>
+template<int Bits,int T,bool RegisterFloor32=false>
 __global__ void __launch_bounds__(Threads) narrow_kernel(const uint8_t* bank,Activation<Bits> x,
         float* output,int k,int m,int ldy){
+    // Controlled resource experiment: the empty physical clobber reserves
+    // a 32-VGPR allocation floor without an instruction or arithmetic change.
+    if constexpr(RegisterFloor32)asm volatile("" ::: "v31");
     const int row=int(blockIdx.x)*RowsPerBlock+(threadIdx.x/32),lane=threadIdx.x&31;
     if(row>=m)return; // complete logical32 row; no CTA barriers in this entry.
     const int groups=k/32;float sum[T]={};
@@ -181,6 +184,12 @@ template<int Bits> void launch(const void* bank,const void* prepared,float* out,
 #undef DENSE_SHARED_CASE
         return;
     }
+    if(tile==5){
+#define DENSE_FLOOR_CASE(T) case T:narrow_kernel<Bits,T,true><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,k,m,ldy);break
+        switch(rows){DENSE_FLOOR_CASE(1);DENSE_FLOOR_CASE(2);DENSE_FLOOR_CASE(3);DENSE_FLOOR_CASE(4);DENSE_FLOOR_CASE(5);DENSE_FLOOR_CASE(6);DENSE_FLOOR_CASE(7);DENSE_FLOOR_CASE(8);}
+#undef DENSE_FLOOR_CASE
+        return;
+    }
 #define DENSE_CASE(T) case T:narrow_kernel<Bits,T><<<unsigned((m+RowsPerBlock-1)/RowsPerBlock),Threads,0,s>>>(weights,x,out,k,m,ldy);break
     switch(rows){DENSE_CASE(1);DENSE_CASE(2);DENSE_CASE(3);DENSE_CASE(4);DENSE_CASE(5);DENSE_CASE(6);DENSE_CASE(7);DENSE_CASE(8);}
 #undef DENSE_CASE
@@ -191,7 +200,7 @@ bool qwen4_dense_prepare_f16(const uint16_t* x,int k,int rows,int bits,void* out
 bool qwen4_dense_w4_mm(const void* bank,const void* prepared,float* out,int k,int m,int rows,int ldy,int bits,int tile,void* stream){
     if(!aligned(bank) || !aligned(prepared) || !out || !qwen4_dense_w4_layout(k,m).bytes ||
        !qwen4_dense_activation_bytes(k,rows,bits) || ldy<m || ldy>1000000 ||
-       (tile!=0 && tile!=4 && tile!=16) || (tile!=16 && rows>8))return false;
+       (tile!=0 && tile!=4 && tile!=5 && tile!=16) || (tile!=16 && rows>8))return false;
     if(bits==8)launch<8>(bank,prepared,out,k,m,rows,ldy,tile,static_cast<cudaStream_t>(stream));
     else launch<4>(bank,prepared,out,k,m,rows,ldy,tile,static_cast<cudaStream_t>(stream));
     return cudaGetLastError()==cudaSuccess;
