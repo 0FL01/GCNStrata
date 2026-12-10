@@ -5619,6 +5619,11 @@ int main(int argc, char** argv) {
     if((tree_gdn_env&&std::strcmp(tree_gdn_env,"0")!=0&&!df2_tree_gdn_dfs)||(df2_tree_gdn_dfs&&!df2_tree)) {
         std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE_GDN_DFS must be 0 or 1 and requires TREE=1 when enabled\n");return 2;
     }
+    const char* tree_qsa_env=std::getenv("STRATA_QWEN4_TREE_QSA_BATCH");
+    const bool df2_tree_qsa_batch=tree_qsa_env&&std::strcmp(tree_qsa_env,"1")==0;
+    if((tree_qsa_env&&std::strcmp(tree_qsa_env,"0")!=0&&!df2_tree_qsa_batch)||(df2_tree_qsa_batch&&!df2_tree)) {
+        std::fprintf(stderr,"strata generate: STRATA_QWEN4_TREE_QSA_BATCH must be 0 or 1 and requires TREE=1 when enabled\n");return 2;
+    }
     const char* tree_record=std::getenv("STRATA_QWEN4_TREE_RECORD");
     const char* tree_replay=std::getenv("STRATA_QWEN4_TREE_REPLAY");
     if((tree_record||tree_replay)&&!df2_tree) {

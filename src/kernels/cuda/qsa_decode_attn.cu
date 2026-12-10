@@ -1012,6 +1012,16 @@ void launch_merge_batch(const int32_t* steps, int64_t cap, const QsaShapes& s, c
     launch_merge(v2, part_acc, part_m, part_l, n_chunks, steps, attn, stride, (unsigned) s.n_head, (unsigned) n_q, st);
 }
 
+// Use the ordinary native decode merge decision for the explicit tree-row batch.
+// Generic batch-rows' older merge default is not the selected decode path.
+int decode_merge_variant(int64_t n_q) {
+    static const bool v2_decode = [] {
+        const char* v = std::getenv("STRATA_GFX906_MERGE_V2_DECODE");
+        return v == nullptr || std::atoi(v) != 0;
+    }();
+    return v2_decode && n_q <= 8 ? 1 : attn_merge_v2();
+}
+
 }  // namespace
 
 static void attn_batch_impl(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
@@ -1029,8 +1039,7 @@ static void attn_batch_impl(const float* q, const QsaAttnPools& pools, const int
     // fmaf's in the same chunk order: qsa_merge_daily_parity), bounded by the width and with batched loads.  MI50,
     // qsa_rows_bench --dense-win 16384 at 20K: the drafter's attention 448 -> 301 us (T1).  Prompt-sized calls keep
     // STRATA_ATTN_MERGE_V2's choice (the Nov 14 screen saw the prompt slower with v2 there).
-    static const bool v2_decode = [] { const char* v = std::getenv("STRATA_GFX906_MERGE_V2_DECODE"); return v == nullptr || std::atoi(v) != 0; }();
-    launch_merge_batch(steps, cap, s, scratch, attn, n_q, (v2_decode && n_q <= 8) ? 1 : attn_merge_v2(), st);
+    launch_merge_batch(steps, cap, s, scratch, attn, n_q, decode_merge_variant(n_q), st);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
         std::fprintf(stderr, "qsa_decode_attn_batch: %s\n", cudaGetErrorString(e));
@@ -1152,6 +1161,57 @@ void qsa_decode_attn_batch_rows(const float* q, const QsaAttnPoolsRows& rows, co
         std::fprintf(stderr, "qsa_decode_attn_batch_rows: %s\n", cudaGetErrorString(e));
         std::exit(1);
     }
+}
+
+bool qwen4_tree_qsa_attn_batch(const float* q, const QsaAttnPoolsRows& rows, const int32_t* ids,
+                               const int32_t* steps, int64_t cap, const QsaShapes& s,
+                               float* scratch, float* attn, int64_t n_q, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (G != 8 || s.n_head != 16 || s.n_head_kv != 2 || s.head_dim != HD || s.page_size != 4 ||
+        n_q < 1 || n_q > kAttnRowsMax || rows.n != n_q || cap <= 0 || cap > INT32_MAX ||
+        !q || !ids || !steps || !scratch || !attn || !stream ||
+        !query_swizzle_gfx906_device() || lane_cell_attn()) return false;
+#if defined(STRATA_ATTN_PRE75_BUILT)
+    if (pre75_attn()) return false;
+#endif
+    const auto& base = rows.p[0];
+    for (int r = 0; r < n_q; ++r) {
+        const auto& p = rows.p[r];
+        if (!p.page_table || !p.k_q || !p.v_q || !p.k_scale || !p.v_scale ||
+            p.k_pool || p.v_pool || p.k_q4 || p.v_q4 || p.k_q != base.k_q ||
+            p.v_q != base.v_q || p.k_scale != base.k_scale || p.v_scale != base.v_scale) return false;
+    }
+    const int n_chunks = int((cap + CHUNK - 1) / CHUNK);
+    const long long stride = (long long) qsa_decode_attn_scratch_floats(cap, s);
+    float* part_acc = scratch;
+    float* part_m = scratch + size_t(n_chunks) * s.n_head * HD;
+    float* part_l = part_m + size_t(n_chunks) * s.n_head;
+    const float scale = 1.0f / sqrtf((float) HD);
+    const auto st = static_cast<cudaStream_t>(stream);
+    const dim3 grid{unsigned(n_chunks), unsigned(s.n_head_kv), unsigned(n_q)};
+    // Same native attn_chunk_body<1,false,false,false>; only the immutable
+    // pool descriptor changes by row. Scratch, reduction and cell order stay.
+    attn_chunk_rows_kernel<1><<<grid, THREADS, 0, st>>>(q, rows, ids, steps, int(s.n_head_kv),
+        int(s.page_size), scale, part_acc, part_m, part_l, n_chunks, int(cap), stride);
+    launch_merge_batch(steps, cap, s, scratch, attn, n_q, decode_merge_variant(n_q), st);
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess) {
+        std::fprintf(stderr, "qwen4_tree_qsa_attn_batch: %s\n", cudaGetErrorString(error));
+        std::exit(1);
+    }
+    int device = -1;
+    static thread_local bool reported[4]{};
+    if (cudaGetDevice(&device) == cudaSuccess && device >= 0 && device < 4 && !reported[device]) {
+        reported[device] = true;
+        std::fprintf(stderr, "strata Qwen4 tree QSA: GPU%d batched INT8 rows active, native decode merge=%d\n",
+                     device, decode_merge_variant(n_q));
+    }
+    return true;
+#else
+    (void)q; (void)rows; (void)ids; (void)steps; (void)cap; (void)s;
+    (void)scratch; (void)attn; (void)n_q; (void)stream;
+    return false;
+#endif
 }
 
 uint64_t qsa_decode_attn_scratch_floats(int64_t cap, const QsaShapes& s) {

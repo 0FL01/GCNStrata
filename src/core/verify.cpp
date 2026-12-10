@@ -1104,6 +1104,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d min2rows=1\n", device_, T, G);
     const bool tree_mode = tree_ && T>1;
     const bool tree_gdn_dfs = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_GDN_DFS");
+    const bool tree_qsa_batch = tree_mode && gfx906_opt_in("STRATA_QWEN4_TREE_QSA_BATCH");
     if(tree_mode && (G!=1||batch_rec_)) {err="verify tree: grouped/batch window refused";return false;}
     const bool ep4 = ep_window_ && ep_window_->active(T);
     if (ep4 && (!ep_window_eligible() || G != 1)) {
@@ -2022,7 +2023,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if(tree_mode) {
                     QsaAttnPoolsRows rows;rows.n=n;
                     for(int t=0;t<n;++t) {rows.p[t]=pools;rows.p[t].page_table=tree_->qsa_tables()+size_t(t)*st.n_pages;}
-                    qsa_decode_attn_batch_rows(qcur_,rows,sel_,step_,cap_,s,attn_scratch_,attn_,n,cs);
+                    if (tree_qsa_batch) {
+                        if (!qwen4_tree_qsa_attn_batch(qcur_,rows,sel_,step_,cap_,s,attn_scratch_,attn_,n,cs)) {
+                            err="verify tree: batched QSA requires native gfx906 Qwen4 INT8 rows without alternate attention controls";
+                            return false;
+                        }
+                    } else qsa_decode_attn_batch_rows(qcur_,rows,sel_,step_,cap_,s,attn_scratch_,attn_,n,cs);
                 } else qsa_decode_attn_batch(qcur_ + tb * NH * HD, pools, sel_ + (size_t) tb * cap_, step_ + tb * kStepCount, cap_,
                                       s, attn_scratch_ + (size_t) tb * attn_scratch_floats_, attn_ + tb * NH * HD, n, cs);
                 }
