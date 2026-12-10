@@ -325,3 +325,21 @@ Installation still requires an independent fresh original-target replay,
 container-visible file readback, 350K/full-residency/authentication checks,
 functional vision, both owner locks and the existing recovery path. The annex
 cannot admit the rejected multilingual head or a new active kernel.
+
+The original-head version-2 packet completed the actual CPU `--admit-only`
+path with `DECODE_PRODUCTION_ADMISSION_PASS`.
+`bench/qwen4_decode/receipts/20261210-mtp1207-release-admission.json` binds
+the owner source, immutable packet, active artifact closure and the five MTP
+file hashes. No GPU execution, service action or selection change occurred
+during this admission. The planned release is
+`gfx906-qwen4-decode-q8-mtp1207-64fd1568-20261210-v2`; the packet hash is
+`d00e632d92140b8b2bc4c5d9785228d01f0e0960c59f13caae84fb8c89801e31`.
+
+Installation remains a separate owned operation after the active research
+lease closes. It must complete the original-target 28-request replay, retain
+at least 95% of the selected qualification's 101.84350 t/s replay, read back
+all active and alternate runtime files through the actual container, and pass
+loaded/idle/authentication, residency and vision gates. The owner restores the
+original selection on an owned failure after stopping it, and refuses a
+foreign selection, container or GPU holder. CPU admission alone is not an
+installed-production result.
