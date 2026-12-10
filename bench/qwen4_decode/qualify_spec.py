@@ -115,14 +115,11 @@ def numerical_bank_startup(native, path, dot, startup_deadline):
     # startup/arm budget still applies and no first request is sent yet.
     until = min(native.end, startup_deadline, q.time.monotonic() + 10)
     log = Path(path).read_text()
-    if not any(line.startswith('AFFINE_GU_BANKS_COMPLETE ') for line in log.splitlines()):
-        while True:
-            _, line = native.take(until)
-            q.need(not line.startswith(('ERR', 'FATAL')), 'Native numerical startup error: ' + line.strip())
-            if line.startswith('AFFINE_GU_BANKS_COMPLETE '):
-                # The pump writes each complete line before putting it on q.
-                log = Path(path).read_text()
-                break
+    while not numerical_policy.bank_log_ready(log, dot):
+        _, line = native.take(until)
+        q.need(not line.startswith(('ERR', 'FATAL')), 'Native numerical startup error: ' + line.strip())
+        # The pump writes each complete line before putting it on q.
+        log = Path(path).read_text()
     return numerical_policy.bank_witness(log, dot)
 
 
@@ -334,6 +331,9 @@ def run(a):
                         offered = sum(x['offered'] for x in rows.values())
                         q.need(0 < accepted < offered, 'Real accepted/rejected drafter coverage missing')
                         checks['real_draft_coverage'] = {'drafter': profile['drafter'], 'accepted': accepted, 'offered': offered}
+                if numerical and profile_key == 'candidate' and numerical_policy.resolved_implementation(env) == 'router-f32':
+                    checks['numerical_runtime_witness'] = numerical_policy.runtime_witness(
+                        (armout / 'native.private.log').read_text(), 'router-f32')
                 complete = True
             finally:
                 q.dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})
