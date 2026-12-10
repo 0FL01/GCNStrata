@@ -1460,7 +1460,7 @@ publishes and output returns rather than composing more helpers. Production
 remains unchanged and the ≥200 t/s goal stays open. Evidence, compiler scope,
 independent reviews and exclusions are recorded in the
 [rank-owned GDN receipt](../../bench/qwen4_decode/receipts/20261210-rank-owned-gdn-screen.json)
-and [architecture note](../QWEN4_RANK_OWNERSHIP.md).
+and [architecture note](https://github.com/0FL01/GCNStrata/blob/c365d49f00403e6ad92461c24e4414f3a55b83b9/docs/QWEN4_RANK_OWNERSHIP.md).
 
 Architecture and executable commands remain on research branch `rd/qwen4-rank-owned-20261210` at `c365d49`; the unchanged GDN-only runtime is not selected for production.
 
@@ -1601,3 +1601,67 @@ inactive MTP profile. Production selection and a live MTP AgentOps claim remain
 pending; this native alternate is not evidence that the>=200t/s goal is reached.
 [Fresh MTP1207 e12 receipt](../../bench/qwen4_decode/receipts/20261210-mtp1207-e12-native.json)
 pins the state, capacity, INFO, clean requests and canonical28 receipts.
+
+
+### R6: minimum-two-row pipeline qualifies112.77 native t/s; dominant T2/T3 remain serial (2026-12-10)
+
+Measured source `e12e899` keeps at least two rows per micro-pipeline group.
+Requested max4 therefore chooses G1 for T1–T3, G2 for T4–T5, G3 for T6–T7,
+and G4 for T8. This follows the unchanged one-row-group T2 timings and the
+T4 regression with four one-row groups. Source publication uses an ordinary
+merge of the measured branch into main; its resulting tree is identical to
+the already integrated tree, and the exact measured source is now an ancestor.
+
+The coherent dependency rebuild changed only verify.cpp.o: **145 other object
+hashes are identical,146 objects total**. Do not confuse total with unchanged
+count. Its ELF is ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2.
+The retained build manifest and prior full-build receipt bind this scope.
+
+R6 job062 fresh same-ELF T4 OFF/G2/G4 matched256 target IDs, actual work and
+A159/O288. Pooled throughput was74.1406/81.8990/81.5520 native t/s; both enabled
+settings now use two groups atT4. Job064 completed all28 native AgentOps replay
+requests:12993 exact historical target IDs,90331 input tokens, A8813/O11958,
+TG115218.7ms and112.7682 pooled t/s. This is +11.68% against the historical
+selected native100.9709, not a fresh same-ELF full28 OFF timing or live HTTP
+qualification. Preserve cold initial windows and full request work.
+
+Job063 independently proves the candidate against same-ELF actualT1:
+21requests,19 full30-row canonical GDN witnesses across four physical owners,
+actual/hot append/detour/restore/reset and63 forced all-reject B8 windows.
+The real drafter accepted195 of265 offered tokens. Decode STOP has9 versus10
+observed tokens, so only common-prefix/reset closure is claimed there, not
+cross-arm equality at different state frontiers. Prefill STOP carries no state
+claim. Separate job070 covers odd widths, every accepted prefix, acceptedEOS,
+reset-after-EOS and full canonical state; its existing receipt remains separate.
+
+Job065 passed349000 input+16decode with context350000 and all10240 experts
+resident: same-ELF reference/candidate prefill144309.6/144115.1ms and
+TG986.2/977.3ms, exact outputs, no streamed experts. Job066 passed paired64K
+prefill; reference21616.6/21617.9ms versus candidate21630.9/21629.2ms, exact
+outputs. These clean capacity/performance runs make no unobserved state-hash
+claim; job063 supplies the explicit state proof.
+
+Actual full28 timing has4195 noninitial verifier+commit windows. Counts T1–T8
+are40/1163/1168/690/330/208/143/453; weighted mean milliseconds are
+14.876/18.566/22.409/23.512/27.532/28.864/32.909/34.369. T2+T3 account for55.57%
+of windows and47.79% of measured noninitial verifier+commit time, while T8 is
+10.80% of windows. The tw0→tw2 interval excludes the next drafter tw2→tw3;
+rounded per-request means are not a complete TG breakdown. Optimization must
+address dominant narrow execution. No measured four-GPU useful-compute overlap
+claim follows from source schedules, capture markers or these timing means.
+
+The existing HTTP/production owner additionally requires native comparisons
+against the actually selected64 ELF. Jobs063/065/066 deliberately used the
+candidate ELF on both arms; keep them intact and run separate cross-ELF gates.
+R6 job083 failed before GPU execution because its private wrapper omitted
+pass_fds=(8,9) when invoking the qualifier. Preserve that failure. R7 retries
+with a fresh wrapper and explicit inherited descriptors, then fresh selected64
+capacity/performance comparisons. Do not rewrite same-ELF receipts into a
+selected-production comparison. Fresh live8, frozen HTTP replay and installed
+qualification remain required before selecting the micro release.
+
+R6 closed with selected64 restored and authenticated healthy/loaded/idle;
+its closure retains the SDK trace failure, reader rejection and wrapper failure.
+The original target head remains selected. The >=200t/s real-AgentOps goal
+remains open. [Native min2 receipt](../../bench/qwen4_decode/receipts/20261210-micro-min2-native-r6.json)
+pins107 retained files and the exact build, jobs, measurements and limits.
