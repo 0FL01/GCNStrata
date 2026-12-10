@@ -3241,3 +3241,29 @@ CPU checks on the exact packaged helper and actual installed startup log prove
 all40 bank witnesses and reject malformed payloads. This changes the adapter,
 not the measured runtime or prior qualification. A freshv2 rollout is prepared
 with separate destinations and a new installed replay. The>=200t/s goal remains open.
+
+
+## Phase v2: installed text replay passes, vision fails, e12 restored
+
+The separately frozen v2 adapter passed the full resident bank readback and
+26-request installed own-target text replay: 11,087 committed/generated tokens
+in 86.8785 seconds, **127.6150 t/s**. Application responses, usage, finish and
+committed work matched its qualified numerical target. The unchanged raw
+harness MISMATCH remains: 24 rows differ only in valid adaptive draft work
+under the prospectively frozen contract.
+
+The following fixed red224 vision request failed the original color predicate.
+The encoder loaded, image readiness passed, and the request generated 32 tokens
+with `finish=length` and no cancellation or expert streaming. The predicate
+already accepts `length`; the cap alone therefore does not identify the failure.
+The original probe checks color before writing its result, and no raw answer
+was logged, so the actual answer and numerical cause remain unknown.
+
+The owner exited 1 and restored exact e12 healthy, loaded and idle, preserving
+the MTP alternate. This phase candidate is **not production-qualified**. The
+[immutable negative receipt](../../bench/qwen4_decode/receipts/20261210-w4a4-phase-production-v2-vision-negative.json)
+binds the installed replay, failed vision window and recovery. The next bounded
+diagnostic will compare e12 and phase under one fresh campaign with the same
+32-token request and unchanged predicate, retaining raw SSE and parsed response
+before semantic checks. This is a new measurement, not a production retry or
+a replacement for the failed v2 receipt. The >=200 t/s goal remains open.
