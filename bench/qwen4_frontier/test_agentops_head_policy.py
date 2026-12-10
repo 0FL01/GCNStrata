@@ -10,6 +10,7 @@ import agentops_head_policy as P
 import agentops_http_candidate as C
 import agentops_http_container as R
 import agentops_http_head_window as W
+import agentops_http_window as Owner
 import agentops_spec_policy as S
 
 
@@ -31,6 +32,18 @@ def fixture():
 
 
 class Admission(unittest.TestCase):
+    def test_build_history_keeps_full_build_gate_and_rejects_unreviewed_incremental(self):
+        identity={'source_commit':'a'*40,'elf_sha256':'b'*64}
+        build={'status':'COMPILE_LINK_PASS','source_commit':'a'*40,'sha256':{'strata':'b'*64},
+               'gpu_execution':False,'source_manifest_sha256':'c'*64,'ggml_tracked_status':'',
+               'flags':{'STRATA_GEOMETRY':'q4_lite','CMAKE_HIP_ARCHITECTURES':'gfx906'}}
+        Owner.admit_decode_build(build,identity,'d'*64)
+        build['flags']['CMAKE_HIP_ARCHITECTURES']='gfx908'
+        with self.assertRaises(RuntimeError):Owner.admit_decode_build(build,identity,'d'*64)
+        # A caller cannot turn a new incremental receipt into the reviewed Q8 build.
+        with self.assertRaises(RuntimeError):
+            Owner.admit_decode_build({'status':'CPU_INCREMENTAL_ENGINE_BUILD_PASS'},identity,'d'*64)
+
     def test_only_explicit_target_addresses_change(self):
         base,candidate,policy,head=fixture();delta=P.transition(head)
         C.config_delta(base,candidate,delta,policy,head_transition=head)

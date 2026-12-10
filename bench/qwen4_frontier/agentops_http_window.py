@@ -60,6 +60,39 @@ def remote_json(plan,argv,*,payload=None,timeout=720):
     return value
 
 
+def admit_decode_build(build,identity,receipt_sha256):
+    """Keep the original full-build contract and one immutable historical build.
+
+    The selected Q8 engine was linked from two overridden HIP objects and a
+    verified immutable base. Its original receipt has a different schema; do
+    not rewrite that receipt or treat an arbitrary incremental link as a build.
+    """
+    if build.get('status')=='CPU_INCREMENTAL_ENGINE_BUILD_PASS':
+        need(receipt_sha256=='176c95bf6b28432f21bf5f979469943ca9cb91c8a7a5cee31ad62d3abcd71c64' and
+             build['source_commit']==identity['source_commit']=='64fd1568a70aad4d1dc1c1f59babbb9eec2f2843' and
+             build['elf_sha256']==identity['elf_sha256']=='a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d' and
+             build['base_source_commit']=='406c6cdebffe9bd3b838e61d9d6b3b9f19e15bb3' and
+             build['base_elf_sha256']=='3e7389c83d8885125671c548492d8d9caefd94798a7db4bf58e3099175f246b2' and
+             build['source_manifest_sha256']=='2569715ba73864ad9d93623d3265814120c3d67f1d962b00aff14f6cd05a078a' and
+             build['gpu_execution'] is False and build['source_files_verified']==1119 and
+             build['changed_runtime_tus']==['src/core/qwen4_dense_peers.cu','src/kernels/cuda/native_mmvq.cu'] and
+             build['header_changes']==['include/strata/kernels/native_mmvq.hpp','include/strata/kernels/qwen4_q8_policy.hpp'] and
+             build['link_map_checks']=={'override_objects_present':True,'old_dense_archive_member_absent':True,
+                                       'old_native_mmvq_archive_member_absent':True} and
+             [(row['step'],row['returncode']) for row in build['steps']]==
+                 [(name,0) for name in build['changed_runtime_tus']]+[('link',0)] and
+             len(build['immutable_link_dependencies_sha256'])==11 and len(build['translation_unit_dependencies_sha256'])==443 and
+             all('--offload-arch=gfx906' in argv and '-DSTRATA_GEOMETRY_Q4_LITE=1' in argv
+                 for argv in build['compile_argv'].values()),
+             'Immutable selected Q8 incremental source/ELF receipt differs')
+        return
+    need(build.get('status')=='COMPILE_LINK_PASS' and build['source_commit']==identity['source_commit'] and
+         build['sha256']['strata']==identity['elf_sha256'] and build['gpu_execution'] is False and
+         re.fullmatch('[0-9a-f]{64}',build['source_manifest_sha256']) and build['ggml_tracked_status']=='' and
+         build['flags']['STRATA_GEOMETRY']=='q4_lite' and build['flags']['CMAKE_HIP_ARCHITECTURES']=='gfx906',
+         'Direct decoded source/ELF build binding missing')
+
+
 def candidate_reference(ref,root):
     """Admit a completed candidate window without relabelling its measured source."""
     receipt=load(root/'receipt.private.json')
@@ -91,11 +124,7 @@ def candidate_reference(ref,root):
         need(ref.get('kind')==kernel_policy.REFERENCE_KIND and
              not {'canonical_build','source_bridge','public_build'}&set(ref),'Ambiguous decode source binding')
         build=load(pin(ref['decode_build']))
-        need(build.get('status')=='COMPILE_LINK_PASS' and build['source_commit']==identity['source_commit'] and
-             build['sha256']['strata']==identity['elf_sha256'] and build['gpu_execution'] is False and
-             re.fullmatch('[0-9a-f]{64}',build['source_manifest_sha256']) and build['ggml_tracked_status']=='' and
-             build['flags']['STRATA_GEOMETRY']=='q4_lite' and build['flags']['CMAKE_HIP_ARCHITECTURES']=='gfx906',
-             'Direct decoded source/ELF build binding missing')
+        admit_decode_build(build,identity,ref['decode_build']['sha256'])
         selected_identity=dict(identity)
     elif 'canonical_build' in ref:
         need('source_bridge' not in ref and 'public_build' not in ref,'Ambiguous canonical source binding')
