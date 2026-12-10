@@ -69,7 +69,7 @@ __global__ void __launch_bounds__(Threads) prepare_kernel(
 }
 
 __device__ __forceinline__ int dot8(uint32_t a,uint32_t b,int acc) {
-    asm volatile("v_dot8_i32_i4 %0, %1, %2, %0"
+    asm("v_dot8_i32_i4 %0, %1, %2, %0"
                  : "+v"(acc) : "v"(a),"v"(b));
     return acc;
 }
@@ -104,9 +104,16 @@ template<bool Dot8>struct WeightGroup {
         const int sx=x.sum[group];
         int dot;
         if constexpr(Dot8){
-            int high=0,low=0;
-#pragma unroll
-            for(int j=0;j<4;++j){high=dot8(words[j],q[j],high);low=dot8(words[j],q[4+j],low);}
+            // The input plane is immutable and 32-byte aligned. Materialize
+            // both halves before arithmetic so the compiler can issue vector
+            // loads without a volatile-asm scheduling barrier per packed word.
+            const uint4 high_words = *reinterpret_cast<const uint4*>(q);
+            const uint4 low_words = *reinterpret_cast<const uint4*>(q + 4);
+            int high=dot8(words[0],high_words.x,0);
+            int low=dot8(words[0],low_words.x,0);
+            high=dot8(words[1],high_words.y,high); low=dot8(words[1],low_words.y,low);
+            high=dot8(words[2],high_words.z,high); low=dot8(words[2],low_words.z,low);
+            high=dot8(words[3],high_words.w,high); low=dot8(words[3],low_words.w,low);
             dot=16*high+low+8*sum;
         }else{
             int total=0;
