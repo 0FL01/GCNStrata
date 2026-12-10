@@ -206,3 +206,25 @@ combines the down map and up kernel under the existing default-off
 no new buffers or state. Native fixed-T8 off/on, actual AgentOps, target-state,
 STOP, prefill, capacity and HTTP qualification remain separate gates; the
 component saving is not an observed production throughput or TTCR gain.
+
+## Narrow two-launch resource split (component variant11)
+
+The next explicit candidate targets T1–4. It launches the retained
+`gr_one_kernel<T, false, T>` norm/down specialization, followed by the
+already checked row-parallel up kernel. The reference remains the ordinary
+single fused norm/down/up launch. This tests whether removing the up branch
+from the first kernel and sharing its weights across tokens in the second
+kernel offsets the added launch. It does not repeat the rejected three-launch
+norm/down/up staging variants.
+
+No arithmetic body or production dispatch changes. The new explicit API
+requires the caller's existing zero-initialized sync words; the original API
+and symbol remain available. The probe retains the same allocation and sync
+words across eager execution, graph capture, changed A-to-B-to-A inputs and
+ABBA timing. It checks all sync words return to zero, exact outputs,
+in-place R updates and canaries. T5–8 select the reference in this variant.
+T1–4 are prefixes of actual T8 captures, not actual narrow trajectories.
+
+Run the prepared component gate with variant CSV `11`. Until its full-chain
+GPU gate passes, this is a resource-organization hypothesis without a speed
+or correctness claim.

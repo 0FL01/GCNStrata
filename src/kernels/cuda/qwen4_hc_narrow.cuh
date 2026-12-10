@@ -284,17 +284,18 @@ void q4_hc_direct_up(const GrMulti& m, cudaStream_t stream) {
 } // namespace
 #endif
 
-bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
-                           int variant, void* stream) {
+bool fused_gr_qwen4_narrow_with_sync(const FusedGrArgs* a, int n_tok, float* xn_scratch,
+                                    int variant, void* stream, unsigned* hc_sync) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
     if (!a || !xn_scratch || !stream || n_tok < 1 || n_tok > 8 ||
-        !((variant >= 1 && variant <= 8) || (variant == 10 && n_tok >= 5))) return false;
+        !((variant >= 1 && variant <= 8) || (variant == 10 && n_tok >= 5) ||
+          (variant == 11 && n_tok <= 4 && hc_sync))) return false;
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) return false;
     cudaDeviceProp prop{};
     if (cudaGetDeviceProperties(&prop, device) != cudaSuccess || prop.warpSize != 64 ||
         !gfx_arch_is(prop.gcnArchName, "gfx906")) return false;
-    GrMulti m{};m.T=n_tok;m.xn=xn_scratch;
+    GrMulti m{};m.T=n_tok;m.xn=xn_scratch;m.sync=hc_sync;
     for (int t=0;t<n_tok;++t) {
         const auto& x=a[t];
         if (!x.R || !x.w_norm || !x.w_down || !x.w_up || !x.lo || !x.rs || !x.mixed ||
@@ -305,6 +306,19 @@ bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
         m.a[t]=x;
     }
     const auto s=static_cast<cudaStream_t>(stream);
+    if (variant == 11) {
+        // Compile the existing one-kernel norm/down body without its up
+        // branch. Its per-token dot8/K/XOR order and recycled counters stay
+        // intact; the next node owns the canonical row-parallel up body.
+        switch (n_tok) {
+            case 1: launch_one_t<1>(m,false,s); break;
+            case 2: launch_one_t<2>(m,false,s); break;
+            case 3: launch_one_t<3>(m,false,s); break;
+            case 4: launch_one_t<4>(m,false,s); break;
+        }
+        q4_hc_up_rows_kernel<<<N/8,256,0,s>>>(m);
+        return true;
+    }
     gr_norm_split_fast_kernel<<<dim3(unsigned(n_tok),HC),THREADS,0,s>>>(m);
     const int down_variant = variant == 10 ? qwen4_hc_direct_variant(n_tok) : variant;
     switch (down_variant) {
@@ -321,6 +335,11 @@ bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
     else gr_up_fast_kernel<<<UPM_BLOCKS,THREADS,0,s>>>(m);
     return true;
 #else
-    (void)a;(void)n_tok;(void)xn_scratch;(void)variant;(void)stream;return false;
+    (void)a;(void)n_tok;(void)xn_scratch;(void)variant;(void)stream;(void)hc_sync;return false;
 #endif
+}
+
+bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
+                           int variant, void* stream) {
+    return fused_gr_qwen4_narrow_with_sync(a,n_tok,xn_scratch,variant,stream,nullptr);
 }

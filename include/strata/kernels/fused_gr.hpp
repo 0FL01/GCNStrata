@@ -86,6 +86,11 @@ void fused_gr_set_fast(int on);
 /// BF16 only, T1..8, no QFUSE; returns false without launch outside this scope.
 bool fused_gr_qwen4_narrow(const FusedGrArgs* a, int n_tok, float* xn_scratch,
                            int variant, void* stream);
+/// variant11: existing fused norm/down plus row-parallel up, T1..4 only.
+/// Caller retains zero-initialized kFusedGrSyncWords across captured replays.
+/// The original explicit candidate API and ordinary dispatch remain unchanged.
+bool fused_gr_qwen4_narrow_with_sync(const FusedGrArgs* a, int n_tok, float* xn_scratch,
+                                    int variant, void* stream, unsigned* hc_sync);
 /// The multi read's variants (#315; not main's opt-in STRATA_GR_V3 read, which sums in another order), all computing
 /// every output with the plain read's operations in its order, so bitwise the plain read's and the single-token
 /// read's: plain (0.1.31's default: the norm one block per token, the down projection on 41 blocks), split (the norm
