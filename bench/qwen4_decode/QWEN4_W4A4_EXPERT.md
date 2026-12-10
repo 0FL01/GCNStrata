@@ -53,3 +53,19 @@ inputs, graph A/B/A and empty/reset handling, tails/capacity and guards,
 paired complete timing and actual ISA/resource counts. Component error and
 speed do not establish model quality, state, context350K or live AgentOps
 TTCR. Any engine integration needs its own numerical-profile qualification.
+
+## R11 first hardware result
+
+The [R11/010 receipt](receipts/native-w4a4-r11-component.json) closes all four
+component shards against this profile's independent image/GU/down/combine
+oracles. Complete T2 is120.400→64.464µs, T3 is160.504→76.824µs; actual
+T512/198 is4.47765→4.23840ms against production bucket MMQ. T1 is77.605→
+78.891µs. These are paired component measurements, not generated tokens/s.
+
+The frozen all-width screen is **false**: repeated-capture T64 is0.60110→
+0.68411ms and T4096 is18.4043→39.9237ms. The hot-expert synthetic bulk
+regression remains a concrete dataflow limitation. It does not erase the
+actual bulk result or close the arithmetic candidate. The next discriminator
+is a coherent own-target runtime with measured full prefill, state/lifecycle
+and real AgentOps quality/TTCR. Numerical differences from original MMQ
+remain diagnostic. Production and350K qualification are unchanged.
