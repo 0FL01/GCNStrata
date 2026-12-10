@@ -16,6 +16,8 @@ import signal
 import subprocess
 import time
 
+from campaign_resources import campaign_kfd
+
 
 def need(ok, message):
     if not ok:
@@ -190,7 +192,7 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupted)
     try:
-        receipt['kfd_before'] = require_kfd_empty()
+        receipt['kfd_before'] = campaign_kfd([args.device]) or require_kfd_empty()
         need(locks(args.lease_plan, args.lease_plan_sha256) == (name, held, binding_sha), 'Lease changed before launch')
         read_target_pin(args.target_pin, target, name, args.lease_plan_sha256, binding_sha)
         argv = [str(binary), str(target), '0', str(args.iterations)] + [x['path'] for x in fixtures]
@@ -214,7 +216,7 @@ def main():
             signal.signal(sig, signal.SIG_IGN)
         try:
             stop_owned(process)
-            receipt['kfd_after'] = wait_kfd_empty()
+            receipt['kfd_after'] = campaign_kfd([args.device], timeout=45) or wait_kfd_empty()
             need(locks(args.lease_plan, args.lease_plan_sha256) == (name, held, binding_sha), 'Lease changed during component')
             read_target_pin(args.target_pin, target, name, args.lease_plan_sha256, binding_sha)
         except BaseException as exc:
