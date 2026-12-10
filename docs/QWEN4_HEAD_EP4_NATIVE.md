@@ -99,3 +99,17 @@ refusal with an existing live prefix, and verify actual 350K fill. Real AgentOps
 quality, TTCR and decode/prefill speed remain separate requirements. The initial
 full40 functional path has no demonstrated speed advantage; broad qualification
 of that unchanged slow path is not authorized by the functional pass alone.
+
+## Initial CPU checkpoint
+
+Source `32b4f3a` built coherently from the frozen full40 `a35dcd4` dependency
+cache with both trace controls off. The native executable linked successfully;
+the existing EP4 component library remained byte-identical. Only the runtime
+object changed and the native loop object was added. The final source passed
+1516 policy/parser cases and a 67,128,548-byte, twenty-QSA-owner session round
+trip with ten invalid-image refusals, compiled with `-Wall -Wextra -Werror`.
+Independent reviews found no blocker in the native STOP/commit/tap/counter
+contract or the session ownership/import contract. The exact source, executable,
+build, CPU fixtures and reviews are pinned in
+`bench/qwen4_decode/receipts/20261210-head-ep4-native-cpu.json`. This remains a
+CPU and source checkpoint; no native/HTTP hardware qualification is implied.
