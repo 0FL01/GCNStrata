@@ -28,10 +28,12 @@ The process resolves this arithmetic choice once, before loading weights.
 Process-local cache/checkpoint images therefore cannot change arithmetic kind
 within an engine lifetime. Native SAVE/RESTORE additionally appends the
 versioned switch `qwen4-hc-w16a16-dot2-f32-v1` to its configuration fingerprint
-when enabled. Existing files are checked against that fingerprint before their
-payload is imported. OFF adds no switch and preserves the old fingerprint.
-The CPU test verifies fingerprint separation; actual cross-profile native
-SAVE/RESTORE still requires the separate model gate below.
+when enabled. The existing session reader checks that fingerprint before payload
+import in modes that support disk sessions. This profile currently requires PP4,
+where native SAVE/RESTORE is refused before any import. That refusal remains a
+required negative admission; it is not a successful cross-profile SAVE proof.
+OFF adds no switch and preserves the old fingerprint. The CPU test verifies
+fingerprint separation independently of the unsupported PP4 disk-file path.
 
 ## Kernel dataflow
 
@@ -105,10 +107,12 @@ the width list over four owner-queued GPU component jobs if resources permit.
    acceptance, rejection, odd widths, pending EOS, STOP/reset/remount, sampled
    and penalty paths, all30 GDN states and QSA/PLE/four owner banks. Check prompt
    boundary and batching consistency within the admitted geometry.
-4. Native SAVE made under each arithmetic kind must be rejected under the other
-   before state import; same-kind round trips and hot checkpoint/cache reuse
-   must retain the new target. Actual350K capacity and64K performance remain
-   separate gates, even though the permanent weight extent is unchanged.
+4. Preserve explicit native SAVE/RESTORE rejection under the required PP4 mode,
+   without state mutation; hot checkpoint/cache reuse must retain the new
+   target. If a future admitted mode supports disk sessions, require cross-kind
+   rejection before import and same-kind round trips before admitting it.
+   Actual350K capacity and64K performance remain separate gates, even though
+   the permanent weight extent is unchanged.
 5. Advance to full28 and held-out live AgentOps only with a real whole-window
    gain and preserved new-target correctness. Compare task/semantic quality to
    the original model independently. No component tolerance grants a promotion
