@@ -268,7 +268,7 @@ def local_binding(plan,manifest,baseline):
          for run in baseline['live']),'matched sampling/tasks/sandbox image required')
     for name in ('render.py','common.py'):
         need(sha(harness/name)==manifest['files'][name],'frozen current renderer helper differs')
-    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py','agentops_numerical_policy.py'):
+    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py','agentops_numerical_policy.py','agentops_hc_bank_witness.py'):
         need(sha(Path(__file__).with_name(name))==manifest['files'][name],'remote worker source differs')
     return H,compare,qualification['image_sha256']
 
@@ -456,7 +456,7 @@ def validate_plan(plan):
     need(all(run['model']==p['model'] for run in baseline['live']),'baseline model differs')
     need(re.fullmatch('[0-9a-f]{40}',plan['wrapper_source_commit']),'explicit supervisor source commit required')
     source_names=['agentops_http_window.py','agentops_http_candidate.py','agentops_http_container.py',
-                  'agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py','agentops_numerical_policy.py']
+                  'agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py','agentops_numerical_policy.py','agentops_hc_bank_witness.py']
     if any(manifest['recipe']['candidate'].get(k) for k in ('kernel_transition','head_transition','numerical_transition')):
         need(plan['reference'].get('kind')==kernel_policy.REFERENCE_KIND,'Explicit kernel reference kind required')
         source_names.append('agentops_kernel_reference.py')
@@ -629,6 +629,8 @@ def window(plan_path,out):
                     receipt['candidate_closed']=output.message(b'AGENTOPS_CANDIDATE_CLOSED ',1)
                     need(receipt['lease_exit']==0 and receipt['candidate_closed']['status']=='COMPLETE' and
                          receipt['candidate_closed']['owned_cleanup'] and output.error is None,'candidate cleanup or outer recovery failed')
+                    if numerical and numerical['kind'] == numerical_policy.COMPOSITION_PROFILE:
+                        numerical_policy.require_http_closed(receipt['candidate_closed'], numerical['kind'])
                 except BaseException as error:errors.append(error)
             if before is not None:
                 try:

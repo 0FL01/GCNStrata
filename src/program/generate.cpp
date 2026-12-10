@@ -1,6 +1,7 @@
 #include "strata/core/runtime_config.hpp"
 #include "strata/core/qwen4_hc_dot2_policy.hpp"
 #include "strata/core/qwen4_router_policy.hpp"
+#include "strata/core/qwen4_native_composition.hpp"
 #include "strata/core/logit_bias.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
@@ -150,6 +151,7 @@ namespace {
 namespace gdn_state_witness = strata::program::gdn_state_witness;
 namespace affine_gu = strata::core::qwen4_affine_gu;
 namespace dense_w4 = strata::core::qwen4_dense_w4;
+namespace native_body = strata::core::qwen4_native_composition;
 namespace affine_cache = strata::program::qwen4_affine_cache;
 // "native" records descriptor provenance, not the outer arena byte geometry. The hybrid
 // pack's native_experts.txt describes uniform Q2_0 blobs too. Admit only that exact
@@ -2305,6 +2307,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata: %s\n", runtime_config_error.c_str());
         return 2;
     }
+    const auto& composition_config = native_body::config();
+    const bool composition_on = composition_config.requested;
+    if (composition_config.error) {
+        std::fprintf(stderr, "strata generate: %s\n", composition_config.error); return 2;
+    }
     const int router_f32_mode = strata::core::qwen4_router::mode();
     const bool router_f32_on = router_f32_mode == 1;
     if (router_f32_mode < 0) {
@@ -2320,6 +2327,12 @@ int main(int argc, char** argv) {
     const bool affine_on=affine_config.requested;
     if (affine_config.error) {
         std::fprintf(stderr,"strata generate: %s\n",affine_config.error); return 2;
+    }
+    const auto& composition_hc = strata::core::qwen4_hc_dot2::config();
+    if (!native_body::resolved_ok(composition_config, {affine_on, affine_config.w4a4_prefill_g32,
+            composition_hc.requested, composition_hc.narrow_only, dense_on, router_f32_on})) {
+        std::fprintf(stderr, "strata generate: multiple native arithmetic components require the exact declared native composition\n");
+        return 2;
     }
 #if !defined(STRATA_HIP_GFX906)
     if (affine_on) {std::fprintf(stderr,"strata generate: affine GU requires gfx906\n");return 2;}
@@ -3397,6 +3410,11 @@ int main(int argc, char** argv) {
     }
 
     std::string err;
+    if (composition_on) {
+        std::fprintf(stderr, "NATIVE_COMPOSITION_PROFILE math=%s layout=%s experts=phase-g16-g32 hc=bf16-dot2 dense=w4a8-w4f16 router=fp32 extra_bytes=%llu original_head=1\n",
+            native_body::kMathIdentity, native_body::kLayoutIdentity,
+            (unsigned long long)native_body::kExtraBytes);
+    }
     if (router_f32_on) {
         const char* why = !strata::core::kQ4Lite ? "requires Qwen4 N2048/FF512 geometry"
             : !o.serve || o.batch || o.batch_mtp || o.pipeline_windows != 0 ? "requires single-stream serve with PW0"
@@ -3414,7 +3432,7 @@ int main(int argc, char** argv) {
         const auto enabled=[](const char* key){const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
         const char* all=std::getenv("STRATA_VERIFY_ALL_RESIDENT");
         const char* why=!strata::core::kQ4Lite?"requires Qwen4 main40 N2048 geometry"
-            : affine_on?"requires a standalone dense profile"
+            : affine_on && !composition_on?"requires standalone dense or the declared native composition"
             : !o.serve || o.batch || o.batch_mtp || !o.mtp.empty() || enabled("STRATA_BATCH_MTP") || o.pipeline_windows!=0?
                 "requires single-stream serve, PW0 and the original target head"
             : o.spec<2 || o.spec>8 || o.spec_split?"requires verifier capacity2..8; actual T1 uses that verifier"
@@ -3448,7 +3466,7 @@ int main(int argc, char** argv) {
                 "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN",
                 "STRATA_Q4_HC_DOT2","STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_Q8_PACKED",
                 "STRATA_DENSE_MMQ","STRATA_HIP_PROMPT_F16","STRATA_PF_PAD"})
-            if(enabled(key)){why=key;break;}
+            if(enabled(key) && !(composition_on && !std::strcmp(key,"STRATA_Q4_HC_DOT2"))){why=key;break;}
         if(why){std::fprintf(stderr,"strata generate: dense W4 admission refused: %s\n",why);return 2;}
         std::fprintf(stderr,"DENSE_W4_PROFILE math=%s layout=%s layers=40 banks=130 payload_bytes=879493120 originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32\n",
                      dense_w4::kMathIdentity,dense_w4::kLayoutIdentity);
@@ -10720,6 +10738,10 @@ int main(int argc, char** argv) {
                 if(dense_on){
                     c.switches.emplace_back(dense_w4::kMathIdentity,1);
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
+                }
+                if(composition_on){
+                    c.switches.emplace_back(native_body::kMathIdentity,1);
+                    c.switches.emplace_back(native_body::kLayoutIdentity,1);
                 }
                 config_fp = strata::core::session_config_fingerprint(c);
             }

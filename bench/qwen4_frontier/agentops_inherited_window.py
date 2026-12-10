@@ -70,7 +70,7 @@ def inputs(path):
     commit = plan['wrapper_source_commit']; C.need(re.fullmatch('[0-9a-f]{40}', commit), 'Exact source commit required')
     for name in ('agentops_inherited_window.py', 'agentops_inherited_http.py', 'agentops_http_candidate.py',
                  'agentops_http_container.py', 'agentops_http_window.py', 'agentops_http_selected.py',
-                 'agentops_numerical_policy.py', 'agentops_spec_policy.py', 'agentops_kernel_policy.py', 'agentops_head_policy.py'):
+                 'agentops_numerical_policy.py', 'agentops_spec_policy.py', 'agentops_kernel_policy.py', 'agentops_head_policy.py', 'agentops_hc_bank_witness.py'):
         source = Path(__file__).with_name(name)
         raw = subprocess.check_output(['git', '-C', str(source.parents[2]), 'show', commit + ':bench/qwen4_frontier/' + name], timeout=10)
         C.need(C.digest(raw) == C.sha(source), 'Window committed source differs: ' + name)
@@ -223,6 +223,7 @@ def window(a):
                 C.need(result['returncode'] == 0 and not result['timed_out'] and result['cleanup_error'] is None and
                        closed['status'] == 'COMPLETE' and closed['kfd_after'] == 'EMPTY' and closed['ready'] == ready['candidate'] and
                        closed['owner'] == ready['owner'], 'Inherited worker closure differs')
+                N.require_http_closed(closed['candidate_closed'], candidate['numerical_transition']['kind'])
                 receipt['worker_closed'] = closed
             except BaseException as error: errors.append(error)
         try:

@@ -65,7 +65,7 @@ def inputs(path, expected):
            type(plan['hold_timeout']) is int and 1 <= plan['hold_timeout'] <= 3600,
            'Bounded inherited HTTP timeouts required')
     for name in ('agentops_http_candidate.py', 'agentops_http_container.py', 'agentops_spec_policy.py',
-                 'agentops_kernel_policy.py', 'agentops_head_policy.py', 'agentops_numerical_policy.py'):
+                 'agentops_kernel_policy.py', 'agentops_head_policy.py', 'agentops_numerical_policy.py', 'agentops_hc_bank_witness.py'):
         C.need(C.sha(Path(__file__).with_name(name)) == manifest['files'][name], 'Worker/helper bytes differ: ' + name)
     return plan, root, manifest, base
 
@@ -117,8 +117,8 @@ def run(a):
             child.stdin.write(b'finish\n'); child.stdin.flush(); child.stdin.close()
             closed = output.message(b'AGENTOPS_CANDIDATE_CLOSED ', 120)
             code = child.wait(timeout=30)
-            C.need(code == 0 and closed == {'status': 'COMPLETE', 'owned_cleanup': True, 'production_selected': False},
-                   'Inherited candidate cleanup incomplete')
+            C.need(code == 0, 'Inherited candidate cleanup failed')
+            C.numerical_policy.require_http_closed(closed, manifest['recipe']['candidate']['numerical_transition']['kind'])
             receipt.update(status='COMPLETE', candidate_closed=closed, candidate_exit=code)
     except BaseException as error:
         receipt.update(status='FAIL', error_type=type(error).__name__, detail=str(error)[:600]); raise
