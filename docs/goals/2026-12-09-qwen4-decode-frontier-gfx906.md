@@ -2873,3 +2873,50 @@ and a repaired adaptive phase observer are independent implementation tracks.
 The owner native-first directive, own-target numerical qualification, 350K
 capacity and real AgentOps quality/TTCR requirements remain in force. The
 >=200 t/s goal is open.
+
+
+### R11 measured implementation checkpoint — 2026-12-10
+
+Complete native W4A4 passed all four component shards and the independent
+affine GU/down/activation/combine oracles. The complete operator is
+120.400→64.464 us at actual T2 and160.504→76.824 us at T3. Actual
+T512/198-expert prefill is4.478→4.238 ms against selected MMQ. Hot repeated
+routes remain a separate failure: synthetic T4096 is18.404→39.924 ms.
+The frozen all-shape cost verdict remains negative; narrow/actual-bulk gains
+admit runtime investigation, not production qualification. A four-row LDS
+weight-reuse implementation now addresses the hot bulk dataflow.
+[Native component receipt](../../bench/qwen4_decode/receipts/native-w4a4-r11-component.json).
+
+The observer initialization failure was the diagnostic's wrong shared-stream
+admission assumption. The selected gfx906 runtime actually forks shared work;
+the repaired observer follows that fork/join without changing production
+scheduling. Explicitly forcing shared work inline slowed this short matched
+screen and is parked. Moving the quadratic route census from the GPU marker
+to a raw-ID snapshot plus host analysis substantially reduced observer overhead.
+The corrected measured routed budgets are4.595/6.390 ms for T2/T3, while
+GDN/QSA mixer totals are7.077/8.153 ms. These are instrumented costs: residual
+width overhead is10.61%/7.75%, so no exact diagnostic-OFF operator cost is
+claimed. Route-count rank imbalance is1.626/1.570 and is not weighted compute
+cost. Global EP4 alone cannot account for the full speed gap under its ideal
+budget; the next native body implementation targets dense front/output weight
+traffic in parallel with complete expert arithmetic.
+[Measured route-snapshot budgets](../../bench/qwen4_decode/receipts/20261210-r11-adaptive-phase-route-snapshot.json).
+
+Tree+MICRO grouped GDN and ranged QSA component gates passed including
+parent/state ancestry, future poisoning, full Q8_1 images and350K geometry.
+The six-arm closed-loop screen retained equal256-token work in every arm.
+Tree B4 is5.62% slower than linear B4; tree B8 gains3.08% throughput through
+acceptance while its warm verifier+commit cost rises4.85%. It does not show
+a convincing operator improvement and is not promoted. Extracting only the
+linear MICRO per-layer GDN carry avoids the tree QSA/commit bookkeeping and
+is the next bounded runtime experiment.
+[Tree/MICRO retained receipt](../../bench/qwen4_decode/receipts/20261210-tree-micro-r11.json).
+
+Source integration preserves both trace families, affine dispatch and the
+new tree dataflow. A coherent dependency rebuild at `d112e56` with both trace
+options enabled passes; the merged CPU tests reproduce11828 tree plans and
+455136 parent reads, plus six phase-reader tests. This is compilation and CPU
+integration evidence only; each hardware receipt remains attached to its own
+source/ELF. Selected production remains `e12e899` and the >=200 t/s live
+AgentOps goal remains open.
+[Integration checkpoint](../../bench/qwen4_decode/receipts/20261210-r11-integration-checkpoint.json).
