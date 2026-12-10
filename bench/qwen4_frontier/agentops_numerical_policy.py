@@ -1,7 +1,7 @@
 """Declared native arithmetic: own-target state and separate task quality.
 
 Historical exact kernel/weight transitions retain their meaning. This schema
-admits only the affine Q4_K GU replacement with unchanged original model files,
+admits the affine W4A8 GU or complete W4A4 expert with unchanged model files,
 sampling, context, placement and DFlash policy. Numerical quality is a later
 live task gate; neither a token mismatch nor this module grants that gate.
 """
@@ -19,14 +19,28 @@ need = S.need
 NATIVE_SCHEMA = 'qwen4.decode.numerical-qualification.v1'
 PROFILE = 'qwen4-q4k-affine-w4a8-v1'
 CONTROL = 'STRATA_Q4_AFFINE_GU'
+W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
+W4A4_CONTROL = 'STRATA_Q4_W4A4'
+
+
+def resolved_implementation(env):
+    if W4A4_CONTROL in env:
+        need(env[W4A4_CONTROL] == '1' and CONTROL not in env,
+             'Standalone W4A4 numerical implementation required')
+        return 'w4a4'
+    need(env.get(CONTROL) in ('dot4', 'dot8'), 'Declared affine dot implementation required')
+    return env[CONTROL]
 
 
 def config_transition(base, candidate, policy, declared):
     need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
-         declared.get('kind') == PROFILE, 'Explicit supported numerical target required')
+         declared.get('kind') in (PROFILE, W4A4_PROFILE), 'Explicit supported numerical target required')
     delta = declared['environment_delta']
-    need(isinstance(delta, dict) and set(delta) == {CONTROL} and
-         delta[CONTROL] in ('dot4', 'dot8'), 'Numerical target must name its native dot implementation')
+    if declared['kind'] == W4A4_PROFILE:
+        need(delta == {W4A4_CONTROL: '1'}, 'W4A4 target must name its standalone complete implementation')
+    else:
+        need(isinstance(delta, dict) and set(delta) == {CONTROL} and
+             delta[CONTROL] in ('dot4', 'dot8'), 'Numerical target must name its native dot implementation')
     artifact = S.artifact_closure(policy)[0]
     need(base.get('exe') == '/qualified-strata' and base.get('log') == '/dev/stderr',
          'Selected executable/log differs')
@@ -42,7 +56,7 @@ def config_transition(base, candidate, policy, declared):
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
-         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and CONTROL not in env,
+         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not {CONTROL,W4A4_CONTROL} & set(env),
          'Numerical v1 requires the resident e12 micro4 comparison profile')
     expected = copy.deepcopy(base)
     expected['env'].update(delta)
@@ -68,7 +82,10 @@ def execution_profile_key(arm, mode):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
-    need(dot in ('dot4', 'dot8'), 'Unknown numerical bank dot implementation')
+    need(dot in ('dot4', 'dot8', 'w4a4'), 'Unknown numerical bank implementation')
+    w4a4 = dot == 'w4a4'
+    profile = W4A4_PROFILE if w4a4 else PROFILE
+    expected_extra = 2818572288 if w4a4 else 3221225472
     pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
                r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '
                r'verified_bytes=(\d+) full_payload_fnv=([0-9a-f]{16})$')
@@ -83,8 +100,9 @@ def bank_witness(log, dot):
         need(0 < offset < runtime and source > 0 and verified == 256 * runtime,
              'Native bank byte extents/readback differ')
         if 8 <= layer < 32:
-            need((gu, down, source, runtime, packed, offset) == (12, 13, 1900544, 2424832, 1703936, 1703936),
-                 'Affine Q4_K GU/Q5_K down replacement layout differs')
+            expected = (12, 13, 1900544, 2359296, 1572864, 1572864) if w4a4 else (12, 13, 1900544, 2424832, 1703936, 1703936)
+            need((gu, down, source, runtime, packed, offset) == expected,
+                 'Declared Q4_K GU/Q5_K down replacement layout differs')
         else:
             need(packed == 0 and runtime == source, 'Unselected native bank was transformed')
         rows[layer] = {'owner': dev, 'source_bytes': source, 'runtime_bytes': runtime,
@@ -98,11 +116,11 @@ def bank_witness(log, dot):
     summary = final[0]
     verified = sum(r['verified_bytes'] for r in rows.values())
     extra = sum(256 * (r['runtime_bytes'] - r['source_bytes']) for r in rows.values())
-    need(summary[0] == PROFILE and tuple(map(int, summary[1:])) ==
-         (int(dot[-1]), 4, 40, 10240, 6144, 3221225472, verified, 1) and extra == 3221225472,
+    need(summary[0] == profile and tuple(map(int, summary[1:])) ==
+         (8 if w4a4 else int(dot[-1]), 4, 40, 10240, 6144, expected_extra, verified, 1) and extra == expected_extra,
          'Numerical bank summary does not match all owner payloads')
     return {'layers': rows, 'resident_experts': 10240, 'packed_experts': 6144,
-            'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True,
+            'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True, 'math_identity': profile,
             'hash_scope': 'Loader identity and full runtime payload; not an original GGUF prefix hash'}
 
 
