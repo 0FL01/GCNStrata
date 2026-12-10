@@ -2359,7 +2359,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // only for the separate W4A8 profile. Each plan slot owns its image.
             auto* prepared = affine_xq_ + (size_t)plan_slot(grp) * qwen4_affine_gu::activation_bytes(max_t_);
             const bool prepared_ok = qwen4_affine_gu::w4a4()
-                ? qwen4_w4a4_prepare_f32(xm, n, N, prepared, max_t_, cs)
+                ? qwen4_affine_gu::w4a4_prepare_entry()(xm, n, N, prepared, max_t_, cs)
                 : qwen4_affine_prepare_q81(nat_xq_ + (size_t)tb * (N / 32) * 36,
                     n, prepared, max_t_, qwen4_affine_gu::config().dot, cs);
             if (!prepared_ok) {
@@ -2457,10 +2457,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     err = "verify: native Q4 expert runtime layout failed"; return false;
                 }
                 const bool expert_ok = qwen4_affine_gu::w4a4()
-                    ? qwen4_w4a4_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
+                    ? qwen4_affine_gu::w4a4_gu_entry()(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
                         prepared, max_t_, gu, cs) &&
-                      qwen4_w4a4_swiglu_grouped(gu, p_start, p_counts, (int)cap, hidden, cs) &&
-                      qwen4_w4a4_down_grouped(p_ptr, p_start, p_counts, p_dst, (int)cap, (int)cap,
+                      qwen4_affine_gu::w4a4_swiglu_entry()(gu, p_start, p_counts, (int)cap, hidden, cs) &&
+                      qwen4_affine_gu::w4a4_down_entry()(p_ptr, p_start, p_counts, p_dst, (int)cap, (int)cap,
                         hidden, parts_out, N, cs)
                     : qwen4_affine_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
                         prepared, max_t_, gu, qwen4_affine_gu::config().dot, cs) &&
