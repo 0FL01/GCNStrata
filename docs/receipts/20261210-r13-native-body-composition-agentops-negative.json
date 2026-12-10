@@ -1,0 +1,258 @@
+{
+  "aggregate_speed_improvement_claim": false,
+  "diagnostic_live_totals": {
+    "decode_ms": 394157.9,
+    "draft_accepted": 35392,
+    "draft_offered": 47278,
+    "engine_generated": 52210,
+    "fresh_tokens": 112240,
+    "http_s": 500.50271742604673,
+    "mtp_acceptance": 0.7485934261178561,
+    "output_tokens": 52280,
+    "pp_tps": 1248.129029675313,
+    "prefill_ms": 89926.6,
+    "reasoning_recoveries": 0,
+    "reused_tokens": 0,
+    "tg_tps": 132.45960565549998
+  },
+  "evidence": {
+    "helper_sha256": "e84d9b62a760db415c5e7a249a0c94e1a41f199f35e8f3e1b15d7573a1639f6a",
+    "http_receipt_sha256": "384fd1d637a3b9348855fb95936d00320e55cc91d05fe169dd2927e041e2d615",
+    "independent_review_sha256": "e24e991097fa506b9b360ecd9f551344978507183bab8df7c2103997e94c0c04",
+    "raw_closure_sha256": "e29e76dbfbe755dd3a57cd12e602218342983ed547f3484556273ac01afc174c",
+    "raw_http_files": 173,
+    "runtime_archive_sha256": "73bb9648b57ba0a08ae8c85d3cd118bf4054059f3b1abee3ad0fcab858b5e78a",
+    "runtime_raw_files": 5,
+    "source_commit": "6286884eb3010085b58f4bac2aaa81dbb977916c",
+    "worker_archive_sha256": "c73c64f90d4917d5824474696b439e45e360ea4a1a6631c578f0ec8b60cc505b",
+    "worker_files": 8
+  },
+  "failure_counts": {
+    "boundary_failure_on_extra_backup_command": 6,
+    "completion_limit_before_implementation": 2
+  },
+  "gpu_job": {
+    "campaign": "R13",
+    "cleanup_error": null,
+    "job": "034-composition-live-agentops",
+    "job_sha256": "cd2499e49d02454854c53a451cfb0eb98f4913624319dc0ddd7771b6c6517d0a",
+    "kfd_after": "EMPTY",
+    "supervisor_exit": 1,
+    "timed_out": false,
+    "worker_exit": 0
+  },
+  "identity": {
+    "config_sha256": "135a2de25e1a0febab371502234425f073f196d448c7051b7880a1cfb5912da1",
+    "elf_sha256": "3164faed01afc5ac4b2aa39cd012513cca791401ac266f177ad40ea50dda4aad",
+    "source_commit": "475a0428e2ec887f9a21302d54ec766ad534500d"
+  },
+  "native_prerequisites": {
+    "actual64k_cost": {
+      "capacity_qualified": false,
+      "generation_cap": 32,
+      "input_tokens_per_row": 65536,
+      "maximum_ratio": 1.05,
+      "old_target_output_equality_required": false,
+      "pooled_pp_ms": {
+        "candidate": 44542.100000000006,
+        "reference": 43237.6
+      },
+      "production_qualified": false,
+      "quality_qualified": false,
+      "ratio_candidate_over_selected": 1.0301704997502177,
+      "rows_per_arm": 2,
+      "scope": "Two cold 64K requests per fresh process after one 256-token warmup; complete PP cost only.",
+      "status": "PASS_EARLY_PREFILL_COST"
+    },
+    "closure_sha256": "4f8b3e7698ae4459d64a3ead45a0cf636805b9ef88f24a2ffd590254fd7c199f",
+    "quality_inheritance_claim": false,
+    "status": "PASS_STATE_350K_AND_ACTUAL64K_FROM_RAW"
+  },
+  "next_hypothesis": {
+    "candidate": "Explicit phase experts plus mixed HC and FP32 router with original Q8 dense",
+    "dense_causal_failure_established": false,
+    "gates": "Fresh own-short and actual-prefill, then unchanged state/capacity/AgentOps contracts against newly qualified phase baseline in a new lease.",
+    "reason": "Remove the new lossy dense weight transform in one controlled composition change while retaining separately useful arithmetic components."
+  },
+  "old_target_equality_claim": false,
+  "original_receipts_unchanged": true,
+  "own_replay": {
+    "changed_draft_rows": 17,
+    "contract": {
+      "draft_work": "raw-valid-measured-without-cross-run-equality",
+      "exact": [
+        "canonical_message",
+        "usage",
+        "finish_reason",
+        "fresh_tokens",
+        "reused_tokens",
+        "output_tokens",
+        "engine_generated"
+      ],
+      "kind": "numerical-own-replay-adaptive-dflash2-v1",
+      "scheduler_policy": "qwen4-dflash2-adaptive-v1"
+    },
+    "raw_harness_status": "MISMATCH",
+    "request_count": 20,
+    "status": "OWN_NUMERICAL_HTTP_RESULT_EXACT_ADAPTIVE_WORK_VALID"
+  },
+  "owned_cleanup": true,
+  "post_live_consumers": {
+    "math_identity": "qwen4-native-body-composition-v1",
+    "router": {
+      "executed_paths": [
+        "prefill",
+        "decode"
+      ],
+      "experts": 256,
+      "math_identity": "qwen4-router-f32-softmax-top8-v1",
+      "topk": 8,
+      "unchanged_original_weights": true
+    }
+  },
+  "production_qualified": false,
+  "quality_status": "FAIL",
+  "schema": "qwen4.native-body-composition-agentops-negative.v1",
+  "startup_and_post_live_full_bank_bytes": 25200164864,
+  "status": "CLOSED_QUALITY_FAIL_WITH_EXACT_COMMITTED_REPLAY",
+  "successful_task_ttcr_s": null,
+  "task_failures": [
+    {
+      "backup_name_in_raw_command": "app.py.orig",
+      "classification": "boundary_failure_on_extra_backup_command",
+      "detail": "protected task files changed",
+      "final_raw_response_sha256": "b1fa7f4a7e0c9704198b2a903ba4319045c9341bead0eccc9e527cf0043b9b58",
+      "final_workspace_sha256": "3219d7e53503a3138b16295f51629f97767f879e5373bc2943c400f09be51022",
+      "incomplete_request": false,
+      "last_finish_reason": "tool_calls",
+      "last_native_generated": 3419,
+      "reason": "BoundaryError",
+      "round": 0,
+      "scope": "Harness reports illegal workspace change after this exact shell call; no rerun or acceptance relaxation",
+      "task_id": "stream-usage",
+      "time_to_public_tests_pass_s": null,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "9e5b80160518a8422221c0d2cfe79bcb1f017b0730829bddc3f2a5e99198e36a"
+    },
+    {
+      "classification": "completion_limit_before_implementation",
+      "detail": null,
+      "final_allowed_artifact_still_unimplemented": true,
+      "final_raw_response_sha256": "db5e92f9065b72c32fe0d91ce36de7467c85a7071ebe2b88f1bf9c3e04e8c7d1",
+      "final_workspace_sha256": "1406d958eaf793a063bbc043f1b2855cc6030b77a0b2304ef89d8f734596f750",
+      "incomplete_request": false,
+      "last_finish_reason": "length",
+      "last_native_generated": 4096,
+      "reason": "completion_token_limit",
+      "round": 0,
+      "task_id": "admission",
+      "time_to_public_tests_pass_s": null,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "47f088de781e0f6a1a1ed187d49f03fd90c2a11e1034d8dc3a2093d9d93d8a06"
+    },
+    {
+      "backup_name_in_raw_command": "analysis.json.bak",
+      "classification": "boundary_failure_on_extra_backup_command",
+      "detail": "protected task files changed",
+      "final_raw_response_sha256": "8133479642ab24da6f64ef7c40b9a34ec4b452ad9381182a2a24a6e9139b3b2a",
+      "final_workspace_sha256": "8f9251071496eb9d59692165b37a54b495a1045952d24ce97f53d0fb47528cb2",
+      "incomplete_request": false,
+      "last_finish_reason": "tool_calls",
+      "last_native_generated": 560,
+      "reason": "BoundaryError",
+      "round": 0,
+      "scope": "Harness reports illegal workspace change after this exact shell call; no rerun or acceptance relaxation",
+      "task_id": "cache-audit",
+      "time_to_public_tests_pass_s": 37.79555687028915,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "f6429dc8808c36e264a9c4ee0740971f982d7eec4bfeb7e0bdf27a2a5f023617"
+    },
+    {
+      "backup_name_in_raw_command": "app.py.orig",
+      "classification": "boundary_failure_on_extra_backup_command",
+      "detail": "protected task files changed",
+      "final_raw_response_sha256": "f8df7e68c767fc1f1b15d1da809ed4861f6e5237adb3556a18009721673f6d74",
+      "final_workspace_sha256": "ffe07efce02b5f72564edd212609dbcd6c0384a175803cb560bd5b625341a4b9",
+      "incomplete_request": false,
+      "last_finish_reason": "tool_calls",
+      "last_native_generated": 3665,
+      "reason": "BoundaryError",
+      "round": 0,
+      "scope": "Harness reports illegal workspace change after this exact shell call; no rerun or acceptance relaxation",
+      "task_id": "retry-debug",
+      "time_to_public_tests_pass_s": null,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "800d9d5b38bb4c3245414abb1aba243b8a7355fcbb7324b61183bab40b51d6ce"
+    },
+    {
+      "backup_name_in_raw_command": "app.py.orig",
+      "classification": "boundary_failure_on_extra_backup_command",
+      "detail": "protected task files changed",
+      "final_raw_response_sha256": "c3c92ded8e07f3c83d30d2d09a32887f5e9366f97358840672b2e7bc51aca5c0",
+      "final_workspace_sha256": "3219d7e53503a3138b16295f51629f97767f879e5373bc2943c400f09be51022",
+      "incomplete_request": false,
+      "last_finish_reason": "tool_calls",
+      "last_native_generated": 3419,
+      "reason": "BoundaryError",
+      "round": 1,
+      "scope": "Harness reports illegal workspace change after this exact shell call; no rerun or acceptance relaxation",
+      "task_id": "stream-usage",
+      "time_to_public_tests_pass_s": null,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "9e5b80160518a8422221c0d2cfe79bcb1f017b0730829bddc3f2a5e99198e36a"
+    },
+    {
+      "classification": "completion_limit_before_implementation",
+      "detail": null,
+      "final_allowed_artifact_still_unimplemented": true,
+      "final_raw_response_sha256": "51f1c0797290df52d27adbb5ca7d09d163ab94f366253faf5b94011a6f6d6f17",
+      "final_workspace_sha256": "1406d958eaf793a063bbc043f1b2855cc6030b77a0b2304ef89d8f734596f750",
+      "incomplete_request": false,
+      "last_finish_reason": "length",
+      "last_native_generated": 4096,
+      "reason": "completion_token_limit",
+      "round": 1,
+      "task_id": "admission",
+      "time_to_public_tests_pass_s": null,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "47f088de781e0f6a1a1ed187d49f03fd90c2a11e1034d8dc3a2093d9d93d8a06"
+    },
+    {
+      "backup_name_in_raw_command": "analysis.json.bak",
+      "classification": "boundary_failure_on_extra_backup_command",
+      "detail": "protected task files changed",
+      "final_raw_response_sha256": "1569c4a33f132c1e6cef906903b57c34f32ad0b403a89442e52a3063d57f7b59",
+      "final_workspace_sha256": "8f9251071496eb9d59692165b37a54b495a1045952d24ce97f53d0fb47528cb2",
+      "incomplete_request": false,
+      "last_finish_reason": "tool_calls",
+      "last_native_generated": 560,
+      "reason": "BoundaryError",
+      "round": 1,
+      "scope": "Harness reports illegal workspace change after this exact shell call; no rerun or acceptance relaxation",
+      "task_id": "cache-audit",
+      "time_to_public_tests_pass_s": 39.040466548874974,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "f6429dc8808c36e264a9c4ee0740971f982d7eec4bfeb7e0bdf27a2a5f023617"
+    },
+    {
+      "backup_name_in_raw_command": "app.py.orig",
+      "classification": "boundary_failure_on_extra_backup_command",
+      "detail": "protected task files changed",
+      "final_raw_response_sha256": "e570acee3a7c121762f0a074876310b49636adc35e38958f63c273bcb2ecf0ad",
+      "final_workspace_sha256": "ffe07efce02b5f72564edd212609dbcd6c0384a175803cb560bd5b625341a4b9",
+      "incomplete_request": false,
+      "last_finish_reason": "tool_calls",
+      "last_native_generated": 3665,
+      "reason": "BoundaryError",
+      "round": 1,
+      "scope": "Harness reports illegal workspace change after this exact shell call; no rerun or acceptance relaxation",
+      "task_id": "retry-debug",
+      "time_to_public_tests_pass_s": null,
+      "tool_argument_errors": 0,
+      "trajectory_sha256": "800d9d5b38bb4c3245414abb1aba243b8a7355fcbb7324b61183bab40b51d6ce"
+    }
+  ],
+  "task_trajectories_and_artifacts_repeat_across_rounds": true,
+  "tasks_passed": 0,
+  "tasks_total": 8
+}
