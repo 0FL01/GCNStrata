@@ -298,3 +298,10 @@ The selected Q8 converter already uses eight values per thread and packed
 16-bit stores. A bounded equivalent vectorized converter is the next
 dataflow experiment. This source difference and measured timing do not
 alone establish a particular occupancy or cache mechanism.
+
+The vectorized successor retains the scalar converter in the same ELF. Four
+threads decode each per32 group; each thread reads one packed32-bit word and
+writes eight FP16 results with an aligned16-byte store. Every expanded weight
+must match both the host oracle and scalar control before timing. Isolated
+scalar/vector ABBA timing and complete projection costs remain separate; the
+profile arithmetic and per-call expansion contract are unchanged.
