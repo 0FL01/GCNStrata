@@ -17,7 +17,7 @@
 // signatures, launch shapes, arithmetic and dispatch selection. One lane in
 // every sixteenth CTA timestamps the actual dot/reduce/write body.
 namespace strata::kernels::micro_trace_detail {
-#if defined(__HIP_PLATFORM_AMD__)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_MICRO_TRACE_BUILD) && STRATA_Q4_MICRO_TRACE_BUILD
 constexpr unsigned Capacity = 65536, Stride = 16, FocusWindow = 3;
 constexpr unsigned CalibrationSamples = 32;
 struct Record {
@@ -155,7 +155,7 @@ bool qwen4_micro_trace_requested() noexcept {
     return v && std::strcmp(v, "1") == 0;
 }
 bool qwen4_micro_trace_prepare(int device, std::string& error) {
-#if defined(__HIP_PLATFORM_AMD__)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_MICRO_TRACE_BUILD) && STRATA_Q4_MICRO_TRACE_BUILD
     using namespace micro_trace_detail;
     int previous = -1;
     try {
@@ -184,18 +184,18 @@ bool qwen4_micro_trace_prepare(int device, std::string& error) {
         error = std::string("micro trace prepare: ") + e.what(); return false;
     }
 #else
-    (void)device; error = "micro trace requires gfx906 HIP"; return false;
+    (void)device; error = "micro trace is not compiled; configure STRATA_QWEN4_MICRO_TRACE=ON for a diagnostic build"; return false;
 #endif
 }
 void qwen4_micro_trace_phase(MicroTracePhase phase, int group, const int32_t* position, void* stream) {
-#if defined(__HIP_PLATFORM_AMD__)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_MICRO_TRACE_BUILD) && STRATA_Q4_MICRO_TRACE_BUILD
     micro_trace_detail::phase_kernel<<<1, 1, 0, static_cast<cudaStream_t>(stream)>>>(int(phase), group, position);
 #else
     (void)phase; (void)group; (void)position; (void)stream;
 #endif
 }
 void qwen4_micro_trace_finish(int device) noexcept {
-#if defined(__HIP_PLATFORM_AMD__)
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_MICRO_TRACE_BUILD) && STRATA_Q4_MICRO_TRACE_BUILD
     using namespace micro_trace_detail;
     int previous = -1;
     try {

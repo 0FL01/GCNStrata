@@ -1,5 +1,8 @@
 // Standalone graph/mailbox/clock ABI oracle. Its integer body is synthetic:
 // this executable never establishes Q8 model compute or multi-GPU overlap.
+#if !defined(STRATA_Q4_MICRO_TRACE_BUILD) || !STRATA_Q4_MICRO_TRACE_BUILD
+#error "Standalone trace probe requires explicit STRATA_Q4_MICRO_TRACE_BUILD=1"
+#endif
 #include <cuda_runtime.h>
 #include "../../src/kernels/cuda/qwen4_micro_trace.cuh"
 #include <cstdint>

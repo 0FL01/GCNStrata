@@ -1,6 +1,15 @@
 # Qwen4 micro pipeline compute observer
 
-This diagnostic is default off (`STRATA_Q4_MICRO_TRACE=0`). Enabling it requires
+This diagnostic is omitted at build time by default. Configure
+`-DSTRATA_QWEN4_MICRO_TRACE=ON` to include the device observer; this adds the
+private compile definition only to `native_mmvq.cu`. Ordinary builds retain
+empty, force-inlined device hooks with no device-control loads, clock reads,
+record buffers or phase/calibration kernels. Requesting the runtime observer
+on such a build is an explicit admission error. A standalone probe likewise
+requires `-DSTRATA_Q4_MICRO_TRACE_BUILD=1`.
+
+Even in diagnostic builds it is runtime default off
+(`STRATA_Q4_MICRO_TRACE=0`). Enabling it requires
 the existing strict resident PP4 micro contract, requested cap4, capacity8 and
 fixed `STRATA_DFLASH2_T=8`. It observes the third executed T8 window on every
 owner. T1 and other widths do not increment that counter. All four window

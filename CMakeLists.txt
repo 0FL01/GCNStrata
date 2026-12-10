@@ -78,6 +78,10 @@ if(STRATA_GFX906_HC_BF16_CLONE AND NOT STRATA_HIP_GFX906)
 endif()
 option(STRATA_GFX906_HC_F16_EXACT "Experimental exact-guarded HC down/up (default OFF)" OFF)
 option(STRATA_GFX906_QWEN4_HC "Build opt-in Qwen4 HC down/injection kernels" OFF)
+option(STRATA_QWEN4_MICRO_TRACE "Build diagnostic Qwen4 Q8 compute sampling (never production)" OFF)
+if(STRATA_QWEN4_MICRO_TRACE AND NOT STRATA_HIP_GFX906)
+  message(FATAL_ERROR "Qwen4 micro trace requires STRATA_HIP_GFX906=ON")
+endif()
 if(STRATA_GFX906_QWEN4_HC AND NOT STRATA_HIP_GFX906)
   message(FATAL_ERROR "Qwen4 HC kernels require the gfx906 compatibility backend")
 endif()
@@ -386,6 +390,12 @@ if(STRATA_HIP_GFX906)
                           src/ngram/ple_reader.cpp
                           src/platform/direct_file.cpp)
   target_link_libraries(strata_kernels PUBLIC strata_core strata_artifact)
+  if(STRATA_QWEN4_MICRO_TRACE)
+    # Only this TU contains the private observer implementation. Default builds
+    # compile its begin/end hooks to empty stubs, retaining ordinary Q8 codegen.
+    set_property(SOURCE src/kernels/cuda/native_mmvq.cu APPEND PROPERTY
+                 COMPILE_DEFINITIONS STRATA_Q4_MICRO_TRACE_BUILD=1)
+  endif()
   # #512: the top-k's active-block bound (Turing's dispatch, forced on any card by STRATA_TOPK_ACTIVE_ANY) against
   # the capacity rule, selected ids bitwise
   if(STRATA_BUILD_TESTS AND STRATA_HIP_GFX906)
