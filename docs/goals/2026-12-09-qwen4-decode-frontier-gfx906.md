@@ -2642,3 +2642,51 @@ and 350K: its fixed-input prefill regresses 24.93%, while changed output work
 Do not repeat unchanged 937 long gates. Continue the changed HC dataflow and
 complete-operator token/activation tiling with the actual production MMQ bucket
 control; no single component rate establishes the 200 t/s goal.
+
+
+## R9 closure — native arithmetic whole-model discriminator (2026-12-10)
+
+The campaign is closed and the selected `e12e899` MICRO4 runtime is restored.
+All 25 submitted jobs are terminal: 20 returned zero and five retained failures
+are four original HC host-oracle refusals plus the original affine import
+initialization race. No job timed out or left a cleanup error. The guard exited
+zero; old owner/worker processes are gone. All 17 selected pins, installed
+qualification/compose, healthy loaded idle status, authenticated access and
+unauthenticated rejection were checked after recovery. No R9 candidate was
+promoted. See `bench/qwen4_decode/receipts/20261210-r9-campaign-closure.json`.
+
+Whole-model affine DOT4 source `937b96d` / ELF `853ca460…` passed the short
+actual-T1/speculative target gate: all 64 generated IDs, four canonical owner
+witnesses and all 30 full GDN-state fingerprints agree between the two new-target
+arms. Both affine arms performed full runtime-bank byte readback of
+23,370,661,888 bytes: 10,240 resident experts, including 6,144 transformed Q4_K GU
+banks and 3,221,225,472 additional resident bytes. This establishes startup and
+short target consistency; forced rollback/STOP, long context and task quality
+are separate gates. The source, artifacts and scope are pinned in
+`bench/qwen4_decode/receipts/20261210-q4-affine-short-own-target.json`.
+
+The clean 28-request discriminator used selected e12 MICRO4 as its control,
+with identical 90,331 input tokens and fixed original observed generation
+budgets totalling 12,993. Reference decode was 112.92948 t/s with 12,993 generated
+tokens; the numerical candidate was 115.57810 t/s with 10,727 generated tokens.
+Generated work agrees on 17/28 requests, finish on 19/28, and output IDs on 7/28.
+The pooled +2.345% token-rate difference and PP+TG ratio 0.957843 are descriptive;
+the 17.44% reduction in generated work prevents a matched-work speed/TTCR claim.
+Equal input work independently shows prefill latency increasing from 59,675.7
+to 74,552.0 ms (+24.929%). The unchanged `937b96d` implementation is parked as a
+performance candidate, and its capacity/live gates were not run. Numerical
+differences remain permitted by the declared schema and are not classified as
+quality failures. Full raw accounting and all 56 rows are preserved by
+`bench/qwen4_decode/receipts/20261210-q4-affine-native-full28.json`; the public
+driver is `bench/qwen4_decode/qualify_numerical_full28.py` on research commit
+`1986761` and uses the separately pinned numerical tools `13637e2`.
+
+The next native arithmetic work targets activation/token reuse and comparison
+against the actual production MMQ prefill path. The changed HC up-row dataflow
+has separately passed its T2/T3 complete-chain component threshold (including
+the Q8 output image); its runtime, own-target state, prefill and task-quality
+qualification remain ahead. The selected production identity and the ≥200 t/s
+real-AgentOps objective remain unchanged. No new GPU lease is held while these
+CPU implementations and immutable packets are prepared.
+
+Root retained-data reconciliation rehashed all 114 closure files and independently reconciled all 25 job hashes/results (20 zero, five retained nonzero, no timeout or cleanup error). Review SHA256 `1fc30ccae9c27ab8c4469b323842946de09b9a57f4af2c1548f7c279cc953155`; it binds captured selected recovery evidence, without claiming a second fresh HTTP request.
