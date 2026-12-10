@@ -25,6 +25,7 @@ from agentops_http_candidate import MAX_JSON, data, digest, encoded, load, need,
 import agentops_spec_policy as spec_policy
 import agentops_kernel_policy as kernel_policy
 import agentops_head_policy as head_policy
+import agentops_numerical_policy as numerical_policy
 
 REFERENCE_FILES = ('receipt.json','run_window.py','live-r0/run.json','live-r1/run.json',
                    'live-r0/private/replay.json','replay-r0/run.json')
@@ -67,6 +68,19 @@ def admit_decode_build(build,identity,receipt_sha256):
     verified immutable base. Its original receipt has a different schema; do
     not rewrite that receipt or treat an arbitrary incremental link as a build.
     """
+    if build.get('status')=='COHERENT_DEPENDENCY_REBUILD_PASS':
+        before,after=build['object_before'],build['object_after']
+        changed=[name for name in before if before[name]!=after.get(name)]
+        need(receipt_sha256=='728dfd1b5f71bf57193e23f78f5f3ae41fbfa54a51de10d0984a542fd12279ea' and
+             build['source_commit']==identity['source_commit']=='e12e899feb9d40353267c149f2876946aa184e56' and
+             build['elf_sha256']==identity['elf_sha256']=='ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2' and
+             build['source_base']=='8ad93315b0eff6604fc39d5f5a4377a8ce3422e9' and
+             build['source_manifest_sha256']=='422297360cd0def034fbd79697e788d24faae29c32784fd90ad4e0c23bdb9364' and
+             build['gpu_execution'] is False and build['returncode']==0 and
+             len(before)==len(after)==146 and set(before)==set(after) and
+             changed==build['objects_changed']==['CMakeFiles/strata_engine.dir/src/core/verify.cpp.o'],
+             'Immutable selected e12 dependency rebuild receipt differs')
+        return
     if build.get('status')=='CPU_INCREMENTAL_ENGINE_BUILD_PASS':
         need(receipt_sha256=='176c95bf6b28432f21bf5f979469943ca9cb91c8a7a5cee31ad62d3abcd71c64' and
              build['source_commit']==identity['source_commit']=='64fd1568a70aad4d1dc1c1f59babbb9eec2f2843' and
@@ -254,7 +268,7 @@ def local_binding(plan,manifest,baseline):
          for run in baseline['live']),'matched sampling/tasks/sandbox image required')
     for name in ('render.py','common.py'):
         need(sha(harness/name)==manifest['files'][name],'frozen current renderer helper differs')
-    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py'):
+    for name in ('agentops_http_candidate.py','agentops_http_container.py','agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py','agentops_numerical_policy.py'):
         need(sha(Path(__file__).with_name(name))==manifest['files'][name],'remote worker source differs')
     return H,compare,qualification['image_sha256']
 
@@ -377,7 +391,22 @@ def admit_live_result(record,code):
          'live protocol/accounting failure; further inference refused')
 
 
-def compare_runs(compare,baseline,out,policy=None,harness=None,kernel_transition=None):
+def compare_runs(compare,baseline,out,policy=None,harness=None,kernel_transition=None,numerical_transition=None):
+    if numerical_transition:
+        need(numerical_transition.get('kind')==numerical_policy.PROFILE and
+             kernel_transition is None and policy is not None and harness is not None,
+             'Explicit numerical comparison required')
+        live=[compare(baseline['live'][i],load(out/('live-r'+str(i)+'/run.json'))) for i in range(2)]
+        from protocol import canonical_message
+        replay=numerical_policy.http_replay_compare(baseline['replay'],load(out/'replay-r0/run.json'),
+            baseline['package'],out/'replay-r0/private',canonical_message,harness.aggregate)
+        for i,result in enumerate(live):write(out/('compare-live-r'+str(i)+'.json'),result,fresh=True)
+        write(out/'compare-replay-r0.json',replay,fresh=True)
+        return {'comparison_scope':'declared-native-arithmetic-with-live-task-acceptance',
+                'numerical_transition':numerical_transition,'live':live,'replay':replay,
+                'all_tasks_successful_both_arms':all(r['all_tasks_successful_both_arms'] for r in live),
+                'fixed_input_accounting_pass':replay['all_rows_input_and_accounting_valid'],
+                'old_target_equality_claim':False,'promotion_qualified':False}
     if kernel_transition:
         kernel_policy.transition(kernel_transition)
         need(baseline['scope']['kind']==kernel_policy.REFERENCE_KIND,'Kernel transition needs selected DFlash live reference')
@@ -409,7 +438,7 @@ def executed_package(replay,package):
 
 
 def validate_plan(plan):
-    need(plan.get('schema')==1 and plan.get('kind')=='agentops-candidate-window-plan','plan schema')
+    need(plan.get('schema')==1 and plan.get('kind') in ('agentops-candidate-window-plan',numerical_policy.HTTP_PLAN_KIND),'plan schema')
     need(isinstance(plan['ssh']['argv'],list) and plan['ssh']['argv'][0]=='ssh' and
          all(isinstance(arg,str) and '\x00' not in arg and '\n' not in arg for arg in plan['ssh']['argv']),
          'owner-supplied SSH argument vector required')
@@ -417,6 +446,9 @@ def validate_plan(plan):
     need(Path(plan['remote_packet']).is_absolute() and '..' not in Path(plan['remote_packet']).parts,'absolute remote packet')
     manifest=load(pin(plan['manifest']))
     need(manifest.get('kind')=='agentops-owned-http-packet' and manifest.get('schema')==1,'frozen remote manifest required')
+    numerical=manifest['recipe']['candidate'].get('numerical_transition')
+    need((plan['kind']==numerical_policy.HTTP_PLAN_KIND)==bool(numerical),
+         'Numerical HTTP requires its distinct plan kind')
     baseline=reference(plan);p=manifest['recipe']['production']
     expected={key:p[name]['sha256'] for key,name in (('elf_sha256','binary'),('config_sha256','config'))}
     expected['source_commit']=p['source_commit']
@@ -424,8 +456,8 @@ def validate_plan(plan):
     need(all(run['model']==p['model'] for run in baseline['live']),'baseline model differs')
     need(re.fullmatch('[0-9a-f]{40}',plan['wrapper_source_commit']),'explicit supervisor source commit required')
     source_names=['agentops_http_window.py','agentops_http_candidate.py','agentops_http_container.py',
-                  'agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py']
-    if manifest['recipe']['candidate'].get('kernel_transition') or manifest['recipe']['candidate'].get('head_transition'):
+                  'agentops_spec_policy.py','agentops_kernel_policy.py','agentops_head_policy.py','agentops_numerical_policy.py']
+    if any(manifest['recipe']['candidate'].get(k) for k in ('kernel_transition','head_transition','numerical_transition')):
         need(plan['reference'].get('kind')==kernel_policy.REFERENCE_KIND,'Explicit kernel reference kind required')
         source_names.append('agentops_kernel_reference.py')
     else:
@@ -455,6 +487,7 @@ def window(plan_path,out):
     plan=load(plan_path);manifest,baseline=validate_plan(plan)
     H,compare,image=local_binding(plan,manifest,baseline)
     c=manifest['recipe']['candidate'];head=c.get('head_transition');t1=c.get('head_reference_only',False)
+    numerical=c.get('numerical_transition')
     if head:
         import agentops_http_head_window as HW
         if not t1:baseline=HW.bind_reference(plan,baseline,c,H)
@@ -471,6 +504,8 @@ def window(plan_path,out):
     if head:
         receipt.update(head_transition=head,head_reference_only=t1)
         if t1:receipt['kind']='agentops-owned-head-reference-window'
+    if numerical:
+        receipt.update(kind=numerical_policy.HTTP_KIND,numerical_transition=numerical,promotion_qualified=False)
     write(out/'receipt.private.json',receipt,fresh=True)
     lease=tunnel=output=None;env=None;before=None;errors=[]
     def interrupted(signum,_frame):raise KeyboardInterrupt('supervisor signal '+str(signum))
@@ -502,6 +537,16 @@ def window(plan_path,out):
                 head_policy.runtime_transition(before['binding'],ready['binding'],t1)
                 receipt['comparison_scope']='same-head-T1-canonical-reference' if t1 else 'head-only-model-revision'
                 receipt['speculative_policy']=c['speculative_policy']
+            elif numerical:
+                numerical_policy.http_runtime_transition(before['binding'],ready['binding'])
+                need(ready['numerical_resident_banks']['resident_experts']==10240 and
+                     ready['numerical_resident_banks']['packed_experts']==6144 and
+                     ready['numerical_resident_banks']['full_byte_readback'] is True and
+                     re.fullmatch('[0-9a-f]{64}',ready['numerical_bank_log_sha256']),
+                     'Actual numerical HTTP bank witness incomplete')
+                receipt.update(comparison_scope='declared-native-arithmetic',speculative_policy=c['speculative_policy'],
+                    numerical_resident_banks=ready['numerical_resident_banks'],
+                    numerical_bank_log_sha256=ready['numerical_bank_log_sha256'])
             elif c.get('kernel_transition'):
                 kernel_policy.runtime_transition(before['binding'],ready['binding'])
                 receipt['comparison_scope']='same-DFlash8-kernel-runtime'
@@ -552,6 +597,11 @@ def window(plan_path,out):
                     receipt['comparison']['exact_frozen_replay'] and \
                     receipt['comparison']['quality']['status']=='MECHANICAL_NONREGRESSION_PASS' else 'FAIL'
                 receipt['same_head_reference']=plan['same_head_reference']
+            elif numerical:
+                receipt['comparison']=compare_runs(compare,baseline,out,c['speculative_policy'],H,numerical_transition=numerical)
+                receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and \
+                    receipt['comparison']['fixed_input_accounting_pass'] else 'FAIL'
+                receipt['qualified_scope']='Matched live task acceptance and fixed-input accounting; capacity and performance promotion are separate.'
             else:
                 receipt['comparison']=compare_runs(compare,baseline,out,c.get('speculative_policy'),H,c.get('kernel_transition'))
                 receipt['qualification']='PASS' if receipt['comparison']['all_tasks_successful_both_arms'] and receipt['comparison']['exact_frozen_replay'] else 'FAIL'
