@@ -14,6 +14,7 @@
 #include "strata/kernels/bf16_gemv.hpp"
 #include "strata/kernels/router_top10.hpp"
 #include "strata/kernels/verify_kernels.hpp"
+#include "../kernels/cuda/qwen4_rank_collective.cuh"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
@@ -29,7 +30,8 @@ namespace K = strata::kernels;
 using P = K::Qwen4GdnPartition;
 bool Qwen4RankOwned::requested() {
     const char* e = std::getenv("STRATA_Q4_RANK_OWNED");
-    return (e && std::strcmp(e, "0") != 0) || full_requested();
+    const char* fused = std::getenv("STRATA_Q4_FULL_COLLECTIVE_FUSED");
+    return (e && std::strcmp(e, "0") != 0) || full_requested() || (fused && std::strcmp(fused, "0") != 0);
 }
 bool Qwen4RankOwned::full_requested() {
     const char* e = std::getenv("STRATA_Q4_FULL_OWNED");
@@ -39,6 +41,7 @@ bool Qwen4RankOwned::full_requested() {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
 namespace {
 constexpr int Ranks = 4, Gdn = 30, FlagStride = 16, MaxT = 8;
+namespace RC = strata::kernels::qwen4_rank_collective;
 constexpr size_t Reserve = size_t(768) << 20;
 constexpr unsigned long long WaitNs = 5000000000ull;
 constexpr int FullPhases = 322;
@@ -77,7 +80,7 @@ int ordinal(int layer) { return layer - layer / 4; }
 __device__ void fail(uint32_t* control, uint32_t reason) {
     *(volatile uint32_t*)(control + 2) = reason; __threadfence_system();
 }
-struct Flags { uint32_t* at[4]{}; };
+using Flags = RC::Pointers;
 __global__ void signal_kernel(Flags flags, const uint32_t* control) {
     if (threadIdx.x) return;
     const uint32_t epoch = *(const volatile uint32_t*)control;
@@ -104,7 +107,7 @@ __global__ void wait_kernel(Flags flags, uint32_t* control) {
     }
     __threadfence_system();
 }
-struct Destinations { uint32_t* at[4]{}; };
+using Destinations = RC::Pointers;
 __global__ void publish_kernel(const uint32_t* input, Destinations target, int words) {
     for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < words; i += gridDim.x * blockDim.x) {
         const uint32_t x = input[i];
@@ -256,6 +259,7 @@ struct Qwen4RankOwned::Impl {
     std::array<Rank, 4> rank{};
     uint32_t* host = nullptr;
     bool ready = false, active = false, flight = false, dirty = false, qfuse = false, full = false, ple = false;
+    bool fused_collective = false;
     int max_t = 0, width = 0;
     uint64_t generation = 0;
     size_t bank_bytes = 0, full_bank_bytes = 0;
@@ -310,6 +314,15 @@ struct Qwen4RankOwned::Impl {
             dst.at[peer] = reinterpret_cast<uint32_t*>(full_plane(peer, area, index, true));
             sent.at[peer] = rank[peer].full.flags + (phase * 4 + d) * FlagStride;
             seen.at[peer] = r.full.flags + (phase * 4 + peer) * FlagStride;
+        }
+        if (fused_collective) {
+            if (first != d * (columns / 4) || count != columns / 4 ||
+                !RC::publish(reinterpret_cast<uint32_t*>(full_plane(d, area, index, false)), dst, sent, r.control,
+                             {RC::Kind::Columns, T, columns, d}, cs) ||
+                !RC::receive(reinterpret_cast<uint32_t*>(full_plane(d, area, index, false)),
+                             reinterpret_cast<const volatile uint32_t*>(full_plane(d, area, index, true)),
+                             seen, r.control, T * columns, cs)) return reject("fused full40 column collective admission", err);
+            return true;
         }
         gather_columns_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(full_plane(d, area, index, false)),
                                                   dst, T, columns, first, count);
@@ -391,12 +404,19 @@ struct Qwen4RankOwned::Impl {
             signal.at[peer] = rank[peer].mid + (gi * 4 + d) * FlagStride;
             observed.at[peer] = r.mid + (gi * 4 + peer) * FlagStride;
         }
-        gather_q8_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(r.hq), outputs, d, T);
-        signal_kernel<<<1, 64, 0, cs>>>(signal, r.control);
-        wait_kernel<<<1, 64, 0, cs>>>(observed, r.control);
-        cached_copy_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(r.fullq),
-            reinterpret_cast<const volatile uint32_t*>(r.gather +
-                (full ? size_t(gi) * max_t * (4096 / 32) * 36 : 0)), T * (4096 / 32) * 9);
+        const auto* local_gather = reinterpret_cast<const volatile uint32_t*>(r.gather +
+            (full ? size_t(gi) * max_t * (4096 / 32) * 36 : 0));
+        if (fused_collective) {
+            if (!RC::publish(reinterpret_cast<uint32_t*>(r.hq), outputs, signal, r.control,
+                             {RC::Kind::GdnQ81, T, 4096, d}, cs) ||
+                !RC::receive(reinterpret_cast<uint32_t*>(r.fullq), local_gather, observed, r.control,
+                             T * (4096 / 32) * 9, cs)) return reject("fused full40 GDN whole-Q8 collective admission", err);
+        } else {
+            gather_q8_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(r.hq), outputs, d, T);
+            signal_kernel<<<1, 64, 0, cs>>>(signal, r.control);
+            wait_kernel<<<1, 64, 0, cs>>>(observed, r.control);
+            cached_copy_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(r.fullq), local_gather, T * (4096 / 32) * 9);
+        }
         if (full) {
             float* output = full_plane(d, FullArea::MixerOut, layer, false);
             if (!mm(w.out, r.fullq, output + d * 512, 4096, 512, 2048, 2048))
@@ -448,7 +468,7 @@ bool Qwen4RankOwned::Impl::record_full_moe(int d, int layer, int T, cudaStream_t
                                       r.xq, f.gu, f.routed_hq, cs) ||
             !K::qwen4_rank_shared_gu(w.shared, r.xq, f.shared_gate, f.shared_up, f.shared_hq, T, cs))
             return reject("full40 routed/shared GU admission", err);
-        auto gather = [&](bool shared) {
+        auto gather = [&](bool shared) -> bool {
             const int entries = T * (shared ? 1 : 8), capacity = max_t * (shared ? 1 : 8);
             const int phase = moe_gu_phase(layer, shared ? 1 : 0);
             auto* input_q8 = shared ? f.shared_hq : f.routed_hq;
@@ -462,13 +482,21 @@ bool Qwen4RankOwned::Impl::record_full_moe(int d, int layer, int T, cudaStream_t
                 sent.at[peer] = foreign.flags + (phase * 4 + d) * FlagStride;
                 seen.at[peer] = f.flags + (phase * 4 + peer) * FlagStride;
             }
+            if (fused_collective) {
+                return RC::publish(reinterpret_cast<uint32_t*>(input_q8), dst, sent, r.control,
+                                   {RC::Kind::LinearQ81, entries, 512, d}, cs) &&
+                       RC::receive(reinterpret_cast<uint32_t*>(full_q8),
+                                   reinterpret_cast<const volatile uint32_t*>(local_wire), seen,
+                                   r.control, entries * 16 * 9, cs);
+            }
             gather_linear_q8_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(input_q8), dst, d, entries);
             signal_kernel<<<1, 64, 0, cs>>>(sent, r.control);
             wait_kernel<<<1, 64, 0, cs>>>(seen, r.control);
             cached_copy_kernel<<<16, 256, 0, cs>>>(reinterpret_cast<uint32_t*>(full_q8),
                 reinterpret_cast<const volatile uint32_t*>(local_wire), entries * 16 * 9);
+            return true;
         };
-        gather(false); gather(true);
+        if (!gather(false) || !gather(true)) return reject("fused full40 routed/shared whole-Q8 collective admission", err);
         if (!K::native_qwen4_moe_tp_down(expert_layout[layer], d, d != layer / 10, f.plan, T * 8,
                                         f.routed_fullq, f.parts, cs) ||
             !K::qwen4_rank_shared_down(w.shared, input, f.shared_fullq, f.shared_scalar, f.shared_out, T, false, cs) ||
@@ -488,6 +516,11 @@ bool Qwen4RankOwned::check_capacity(std::string& err) const { return !enabled() 
 
 bool Qwen4RankOwned::setup(const std::array<Stage, 4>& stages, std::string& err) {
     if (!requested()) return true;
+    const char* fused = std::getenv("STRATA_Q4_FULL_COLLECTIVE_FUSED");
+    if (fused && std::strcmp(fused, "0") && std::strcmp(fused, "1"))
+        return reject("FULL_COLLECTIVE_FUSED must be exactly0 or1", err);
+    if (fused && !std::strcmp(fused, "1") && !full_requested())
+        return reject("fused collectives require FULL_OWNED=1", err);
     const char* rank_control = std::getenv("STRATA_Q4_RANK_OWNED");
     if (!rank_control || std::strcmp(rank_control, "1") ||
         (full_requested() && std::strcmp(std::getenv("STRATA_Q4_FULL_OWNED"), "1")))
@@ -523,6 +556,8 @@ bool Qwen4RankOwned::setup(const std::array<Stage, 4>& stages, std::string& err)
     }
     p_ = std::make_unique<Impl>(); auto& p = *p_; p.stage = stages; p.max_t = mt;
     p.full = full_requested(); p.ple = stages[0].session->ple.ready();
+    p.fused_collective = fused && !std::strcmp(fused, "1");
+    if (p.fused_collective) std::fprintf(stderr, "strata Qwen4 full ownership: fused bounded collectives=1, one-CTA system-fence publish and guarded cached receive, large/island broadcasts unchanged\n");
     const char* qfuse = std::getenv("STRATA_QFUSE");
     p.qfuse = qfuse && std::atoi(qfuse) != 0; // the existing verifier selector, including its default
     if (p.full) {
