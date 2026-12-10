@@ -1,0 +1,1129 @@
+{
+  "candidate_elf_sha256": "e1edbf3f03c929df44e47135fc682e21bfc588062afa615e6ab5919dd4d208c7",
+  "candidate_source_commit": "104353ec6c9f486202a29c50e67f1851e6ca61e8",
+  "decision": {
+    "all_four_clean_body_ratios_above_one": true,
+    "candidate_promoted": false,
+    "capacity_qualified": false,
+    "full_model_speed_claim": false,
+    "next_bounded_discriminator": "Bulk-only captured D2D publish with exact memcpy-node census and retained full causal/own-state gates; narrow unchanged. Separate narrow GDN4 diagnosis.",
+    "production_qualified": false,
+    "quality_qualified": false
+  },
+  "evidence": {
+    "coherent_build_sha256": "711120674027a77b44bd4f76f72d81de6f8c87e36c7e0ac6635d31658602b007",
+    "cpu_stage_sha256": "74fe8934c7866b6cf384cd54bff98325754f7c4430ea8a10ef192116a81bc2bf",
+    "driver_review_sha256": "029574cf95a53df22b475534f551c0dadeca2de66a6779275ee1dc13383fe41b",
+    "header_api_evidence_sha256": "325aaf06eca51257726798439e486122403987d3f765b56bfb664aa5ec87f9a2",
+    "packet_plan_sha256": "adf9c199c8e5506a3cf5ad129a5a0832521805141369a68749d6bee13a9d8672",
+    "selected13_device_code_binding_sha256": "24f79c6e38b30cf2ec8f6f360b38c3abb69079566c5ddf89fc195a7e81ee3cbf",
+    "source_review_sha256": "66302b0239038133e63f7b3cd6a6f7db889ddbb72b699bd9bac45d2dbaa8bca6"
+  },
+  "failed061": {
+    "T1": {
+      "body_ratio": 1.3758605119300784,
+      "complete_host_ratio": 1.8812771371732115,
+      "ep4_body_join_commit_median_us": 747.359991,
+      "ep4_body_median_us": 479.680002,
+      "ep4_host_median_us": 802.867,
+      "selected_body_join_commit_median_us": 418.559998,
+      "selected_body_median_us": 348.639995,
+      "selected_host_median_us": 426.767
+    },
+    "cause": "Default event recording inside graph capture did not materialize externally readable timestamp events; first diagnostic elapsed-time call failed after complete T1 ABBA. Original immutable failure retained.",
+    "cleanup_error": null,
+    "completed_widths": [
+      1
+    ],
+    "elf_sha256": "89393456080485738e2d6dc48a2593a141a5dcbd3cb25ac5aa510450fe92c8af",
+    "original_status": "FAIL",
+    "raw_closure_sha256": "6ae376d27e57c4cc6102368e0579b9e62580cc77a09166c3826bc25bb75de412",
+    "raw_files_sha256": {
+      "061-head-ep4-selected-paired-cost/native.private.log": "6bd6ba0078874a6e370f9221f0846f5735da7dcd81c3c0c1db7b7dc198e8d1d0",
+      "061-head-ep4-selected-paired-cost/receipt.private.json": "7d8a8d5c65d555b1235b82abbaf18233a48b2bb4d8810dc5d0f9cb1a8662c4fa",
+      "jobs/061-head-ep4-selected-paired-cost.json": "c0a03bb59a6c9923bb6d9dde487a806f73e437f96a43cc54fd3b6000c40419e6",
+      "jobs/061-head-ep4-selected-paired-cost.result.json": "7f5d737da20bcf27823f993368cdcc800cf6c4221c078551516b26514286ea18",
+      "jobs/061-head-ep4-selected-paired-cost.started.json": "4da358ec89038162e0fc16506ee978445e7ceae48732a2fb9cb5d8043efadccd"
+    },
+    "returncode": 1,
+    "source_commit": "85121a2f46979a6837251db035549f8877ee611a",
+    "status": "FAILED_DIAGNOSTIC_WITH_RETAINED_T1_COMPLETE_ABBA",
+    "unmeasured_widths": [
+      2,
+      3,
+      512
+    ]
+  },
+  "interpretation": [
+    "T2/T3 clean GPU body is 32.8%/23.5% slower than selected original layer0; one-layer host commit overhead must not be multiplied by40.",
+    "T512 clean GPU body is52.6% slower. Each of two diagnostic exchanges occupies approximately4.0\u20134.4ms perrank; these event-instrumented times are not exact clean subtraction budgets.",
+    "Narrow diagnostics have material event/launch-skew overhead. Do not sum per-rank maxima.",
+    "The model-level full40 functional result is separate; this component does not qualify AgentOps quality or350K."
+  ],
+  "numerical_target": "qwen4-head-ep4-gdn4-qsa2-f32rank-v1",
+  "schema": "qwen4.r14.head-ep4-paired-cost-receipt.v1",
+  "scope": {
+    "abba_cycles": 8,
+    "actual_input_tokens": 2046,
+    "bulk_prefix": 0,
+    "clean_samples": 128,
+    "diagnostic_intervals_are_separate": true,
+    "different_numeric_trajectories_allowed": true,
+    "input_ids_sha256": "510eee261d65f406dc1fd2e25a19ddfe3c85ae10eed3fe8bbf6b59e7d948cb47",
+    "layer": 0,
+    "narrow_own_prefix": 2040,
+    "original_down_type": 13,
+    "original_experts": 256,
+    "original_gu_type": 23,
+    "same_actual_inputs": true,
+    "same_original_weights": true,
+    "samples_per_arm_per_width": 16,
+    "units": "microseconds"
+  },
+  "selected_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "status": "OWN_TARGET_PASS_COMPLETE_COST_NEGATIVE",
+  "successful062": {
+    "cases": [
+      {
+        "T": 1,
+        "body_ratio": 1.3735658411766556,
+        "candidate_prefix": 2040,
+        "complete_host_ratio": 1.9008070566197746,
+        "ep4_body_join_commit_median_us": 770.560026,
+        "ep4_body_median_us": 478.879988,
+        "ep4_host_median_us": 815.853,
+        "samples_per_arm": 16,
+        "selected_body_join_commit_median_us": 420.639992,
+        "selected_body_median_us": 348.639995,
+        "selected_host_median_us": 429.214,
+        "selected_prefix": 2040
+      },
+      {
+        "T": 2,
+        "body_ratio": 1.328072928433398,
+        "candidate_prefix": 2040,
+        "complete_host_ratio": 1.7808771635019323,
+        "ep4_body_join_commit_median_us": 842.559993,
+        "ep4_body_median_us": 565.438986,
+        "ep4_host_median_us": 890.232,
+        "samples_per_arm": 16,
+        "selected_body_join_commit_median_us": 490.240008,
+        "selected_body_median_us": 425.758988,
+        "selected_host_median_us": 499.884,
+        "selected_prefix": 2040
+      },
+      {
+        "T": 3,
+        "body_ratio": 1.2350414832986432,
+        "candidate_prefix": 2040,
+        "complete_host_ratio": 1.6157194213530557,
+        "ep4_body_join_commit_median_us": 929.440022,
+        "ep4_body_median_us": 643.999994,
+        "ep4_host_median_us": 972.592,
+        "samples_per_arm": 16,
+        "selected_body_join_commit_median_us": 592.320025,
+        "selected_body_median_us": 521.43997,
+        "selected_host_median_us": 601.956,
+        "selected_prefix": 2040
+      },
+      {
+        "T": 512,
+        "body_ratio": 1.5263759998216226,
+        "candidate_prefix": 0,
+        "complete_host_ratio": 1.6324120593431726,
+        "ep4_body_join_commit_median_us": 31618.560791,
+        "ep4_body_median_us": 29563.819885,
+        "ep4_host_median_us": 31670.952,
+        "samples_per_arm": 16,
+        "selected_body_join_commit_median_us": 19381.755829,
+        "selected_body_median_us": 19368.635178,
+        "selected_host_median_us": 19401.322,
+        "selected_prefix": 0
+      }
+    ],
+    "cleanup_error": null,
+    "diagnostic_event_preflight": {
+      "capture_replay_elapsed": true,
+      "devices": 4,
+      "external_record_nodes": true,
+      "kind": "diagnostic_event_preflight",
+      "uncaptured_elapsed": true
+    },
+    "diagnostic_phases": [
+      {
+        "T": 1,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          56.480002,
+          170.080006,
+          188.319996,
+          58.24,
+          33.28,
+          87.04,
+          91.679998,
+          29.12,
+          12.32
+        ]
+      },
+      {
+        "T": 1,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 1,
+        "us": [
+          53.920001,
+          175.2,
+          117.279999,
+          54.880001,
+          35.519999,
+          87.200001,
+          80.320001,
+          43.359999,
+          11.04
+        ]
+      },
+      {
+        "T": 1,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 2,
+        "us": [
+          55.840001,
+          168.479994,
+          83.2,
+          55.519998,
+          33.599999,
+          86.879998,
+          96.639998,
+          28.64,
+          12.0
+        ]
+      },
+      {
+        "T": 1,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 3,
+        "us": [
+          55.679999,
+          169.119999,
+          33.119999,
+          56.480002,
+          33.440001,
+          86.400002,
+          57.28,
+          60.959999,
+          11.84
+        ]
+      },
+      {
+        "T": 1,
+        "arm": "selected",
+        "host_group_cpu_us": 0.0,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "hc1",
+          "router",
+          "resident_plan_or_bulk_hostgroup_shared_overlap",
+          "shared_or_empty_bulk_boundary",
+          "routed_complete",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          60.64,
+          94.080001,
+          57.599999,
+          46.239,
+          12.64,
+          35.68,
+          76.799996,
+          14.88
+        ]
+      },
+      {
+        "T": 2,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          67.840002,
+          173.920006,
+          156.800002,
+          67.359999,
+          34.72,
+          40.959999,
+          117.44,
+          42.720001,
+          12.64
+        ]
+      },
+      {
+        "T": 2,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 1,
+        "us": [
+          67.680001,
+          172.16,
+          116.319999,
+          68.159997,
+          33.119999,
+          40.16,
+          100.8,
+          59.999999,
+          11.36
+        ]
+      },
+      {
+        "T": 2,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 2,
+        "us": [
+          67.52,
+          173.120007,
+          79.520002,
+          67.840002,
+          33.920001,
+          39.039999,
+          124.799997,
+          37.439998,
+          12.16
+        ]
+      },
+      {
+        "T": 2,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 3,
+        "us": [
+          67.680001,
+          173.120007,
+          38.720001,
+          68.959996,
+          35.2,
+          39.999999,
+          93.280002,
+          58.559999,
+          12.32
+        ]
+      },
+      {
+        "T": 2,
+        "arm": "selected",
+        "host_group_cpu_us": 0.0,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "hc1",
+          "router",
+          "resident_plan_or_bulk_hostgroup_shared_overlap",
+          "shared_or_empty_bulk_boundary",
+          "routed_complete",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          64.479999,
+          113.279998,
+          68.319999,
+          47.359999,
+          12.96,
+          38.240001,
+          107.519999,
+          15.36
+        ]
+      },
+      {
+        "T": 3,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          75.039998,
+          178.719997,
+          188.159004,
+          78.720003,
+          36.64,
+          45.279998,
+          148.000002,
+          47.52,
+          12.64
+        ]
+      },
+      {
+        "T": 3,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 1,
+        "us": [
+          77.600002,
+          181.920007,
+          119.839996,
+          77.28,
+          36.16,
+          45.279998,
+          122.720003,
+          70.720002,
+          12.48
+        ]
+      },
+      {
+        "T": 3,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 2,
+        "us": [
+          76.959997,
+          176.479995,
+          92.479996,
+          78.079998,
+          35.840001,
+          44.640001,
+          140.159994,
+          53.440001,
+          12.64
+        ]
+      },
+      {
+        "T": 3,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 3,
+        "us": [
+          76.640002,
+          178.240001,
+          52.480001,
+          79.039998,
+          37.280001,
+          45.600001,
+          121.919997,
+          71.520001,
+          12.16
+        ]
+      },
+      {
+        "T": 3,
+        "arm": "selected",
+        "host_group_cpu_us": 0.0,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "hc1",
+          "router",
+          "resident_plan_or_bulk_hostgroup_shared_overlap",
+          "shared_or_empty_bulk_boundary",
+          "routed_complete",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          73.919997,
+          137.439996,
+          77.919997,
+          48.96,
+          13.76,
+          43.839999,
+          155.839995,
+          15.36
+        ]
+      },
+      {
+        "T": 512,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          3439.19611,
+          3113.598108,
+          4334.076881,
+          3575.037956,
+          1817.43896,
+          2422.238111,
+          6517.115116,
+          4378.558159,
+          91.039002
+        ]
+      },
+      {
+        "T": 512,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 1,
+        "us": [
+          3471.837997,
+          3115.359068,
+          4238.079071,
+          3587.198973,
+          1821.759939,
+          2424.958944,
+          6539.039135,
+          4347.039223,
+          92.160001
+        ]
+      },
+      {
+        "T": 512,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 2,
+        "us": [
+          3435.518026,
+          3092.798948,
+          4260.960102,
+          3693.439007,
+          1807.520032,
+          2411.040068,
+          6919.838905,
+          3890.398979,
+          91.360003
+        ]
+      },
+      {
+        "T": 512,
+        "arm": "ep4",
+        "do_not_sum_rank_maxima": true,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "mixer_exchange",
+          "hc1",
+          "router",
+          "shared",
+          "routed_complete",
+          "expert_exchange",
+          "combine_write"
+        ],
+        "rank": 3,
+        "us": [
+          3592.158079,
+          3113.759995,
+          4051.680088,
+          3649.280071,
+          1815.039992,
+          2414.56008,
+          6784.639835,
+          4053.599834,
+          91.04
+        ]
+      },
+      {
+        "T": 512,
+        "arm": "selected",
+        "host_group_cpu_us": 97.569,
+        "kind": "diagnostic_phases",
+        "not_headline_timing": true,
+        "phases": [
+          "hc0",
+          "gdn_complete",
+          "hc1",
+          "router",
+          "resident_plan_or_bulk_hostgroup_shared_overlap",
+          "shared_or_empty_bulk_boundary",
+          "routed_complete",
+          "combine_write"
+        ],
+        "rank": 0,
+        "us": [
+          3232.477903,
+          5772.796154,
+          3168.637991,
+          571.199,
+          1243.039012,
+          4.48,
+          5320.957184,
+          128.959998
+        ]
+      }
+    ],
+    "raw_closure_sha256": "fa63a9f4ba6fae3381737d0a70567bdc3f2f8b54badf93b698b88e599f304bfc",
+    "raw_receipt_sha256": "30621ef241b7222610a5edaf086edd4dc6afe503dc9d5fca35e9557b018f9da0",
+    "recompute_helper_sha256": "a99e2d63c7d27dbc54c75e638df224de24252f4c7f3b87e47d6a91b42bc45c6f",
+    "record_inventory": {
+      "closure": 1,
+      "diagnostic_event_preflight": 1,
+      "diagnostic_phases": 20,
+      "embedding_preparation": 1,
+      "native_weight": 16,
+      "owner": 4,
+      "paired_complete_cost": 4,
+      "paired_identity": 1,
+      "paired_sample": 128,
+      "route_census": 8,
+      "selected_bucket_launch": 14,
+      "selected_own_gate": 4,
+      "selected_owner": 1
+    },
+    "rehashed_files": 27,
+    "route_ownership": [
+      {
+        "T": 1,
+        "active_experts_by_owner": [
+          3,
+          1,
+          4,
+          0
+        ],
+        "arm": "selected",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "rows_by_ep4_owner": [
+          3,
+          1,
+          4,
+          0
+        ]
+      },
+      {
+        "T": 1,
+        "active_experts_by_owner": [
+          3,
+          1,
+          4,
+          0
+        ],
+        "arm": "ep4",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "rows_by_ep4_owner": [
+          3,
+          1,
+          4,
+          0
+        ]
+      },
+      {
+        "T": 2,
+        "active_experts_by_owner": [
+          4,
+          2,
+          7,
+          1
+        ],
+        "arm": "selected",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          2,
+          1,
+          1,
+          1
+        ],
+        "rows_by_ep4_owner": [
+          6,
+          2,
+          7,
+          1
+        ]
+      },
+      {
+        "T": 2,
+        "active_experts_by_owner": [
+          4,
+          2,
+          7,
+          1
+        ],
+        "arm": "ep4",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          2,
+          1,
+          1,
+          1
+        ],
+        "rows_by_ep4_owner": [
+          6,
+          2,
+          7,
+          1
+        ]
+      },
+      {
+        "T": 3,
+        "active_experts_by_owner": [
+          6,
+          3,
+          8,
+          2
+        ],
+        "arm": "selected",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          3,
+          1,
+          1,
+          2
+        ],
+        "rows_by_ep4_owner": [
+          10,
+          3,
+          8,
+          3
+        ]
+      },
+      {
+        "T": 3,
+        "active_experts_by_owner": [
+          6,
+          3,
+          8,
+          2
+        ],
+        "arm": "ep4",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          3,
+          1,
+          1,
+          2
+        ],
+        "rows_by_ep4_owner": [
+          10,
+          3,
+          8,
+          3
+        ]
+      },
+      {
+        "T": 512,
+        "active_experts_by_owner": [
+          56,
+          53,
+          56,
+          56
+        ],
+        "arm": "selected",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          46,
+          86,
+          53,
+          127
+        ],
+        "rows_by_ep4_owner": [
+          1033,
+          877,
+          1090,
+          1096
+        ]
+      },
+      {
+        "T": 512,
+        "active_experts_by_owner": [
+          56,
+          53,
+          56,
+          56
+        ],
+        "arm": "ep4",
+        "kind": "route_census",
+        "max_actual_rows_by_owner": [
+          46,
+          86,
+          53,
+          127
+        ],
+        "rows_by_ep4_owner": [
+          1029,
+          878,
+          1089,
+          1100
+        ]
+      }
+    ],
+    "selected_bucket_launches": [
+      {
+        "CTAs": 1024,
+        "T": 512,
+        "experts": 64,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 64,
+        "tile_J": 8,
+        "type": 23,
+        "uncompacted_CTAs": 1024
+      },
+      {
+        "CTAs": 256,
+        "T": 512,
+        "experts": 32,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 128,
+        "tile_J": 16,
+        "type": 23,
+        "uncompacted_CTAs": 256
+      },
+      {
+        "CTAs": 768,
+        "T": 512,
+        "experts": 48,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 64,
+        "tile_J": 24,
+        "type": 23,
+        "uncompacted_CTAs": 768
+      },
+      {
+        "CTAs": 128,
+        "T": 512,
+        "experts": 16,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 128,
+        "tile_J": 32,
+        "type": 23,
+        "uncompacted_CTAs": 128
+      },
+      {
+        "CTAs": 256,
+        "T": 512,
+        "experts": 16,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 64,
+        "tile_J": 40,
+        "type": 23,
+        "uncompacted_CTAs": 256
+      },
+      {
+        "CTAs": 256,
+        "T": 512,
+        "experts": 16,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 64,
+        "tile_J": 48,
+        "type": 23,
+        "uncompacted_CTAs": 256
+      },
+      {
+        "CTAs": 256,
+        "T": 512,
+        "experts": 29,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "gate_up",
+        "tile_I": 128,
+        "tile_J": 64,
+        "type": 23,
+        "uncompacted_CTAs": 360
+      },
+      {
+        "CTAs": 2048,
+        "T": 512,
+        "experts": 64,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 64,
+        "tile_J": 8,
+        "type": 13,
+        "uncompacted_CTAs": 2048
+      },
+      {
+        "CTAs": 1024,
+        "T": 512,
+        "experts": 32,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 64,
+        "tile_J": 16,
+        "type": 13,
+        "uncompacted_CTAs": 1024
+      },
+      {
+        "CTAs": 1536,
+        "T": 512,
+        "experts": 48,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 64,
+        "tile_J": 24,
+        "type": 13,
+        "uncompacted_CTAs": 1536
+      },
+      {
+        "CTAs": 512,
+        "T": 512,
+        "experts": 16,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 64,
+        "tile_J": 32,
+        "type": 13,
+        "uncompacted_CTAs": 512
+      },
+      {
+        "CTAs": 256,
+        "T": 512,
+        "experts": 16,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 128,
+        "tile_J": 40,
+        "type": 13,
+        "uncompacted_CTAs": 256
+      },
+      {
+        "CTAs": 512,
+        "T": 512,
+        "experts": 16,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 64,
+        "tile_J": 48,
+        "type": 13,
+        "uncompacted_CTAs": 512
+      },
+      {
+        "CTAs": 512,
+        "T": 512,
+        "experts": 29,
+        "kind": "selected_bucket_launch",
+        "launches": 1,
+        "projection": "down",
+        "tile_I": 128,
+        "tile_J": 64,
+        "type": 13,
+        "uncompacted_CTAs": 720
+      }
+    ],
+    "status": "PASS_EXACT_RAW_PAIRED_COST_RECOMPUTE",
+    "worker_result_sha256": "64b9f712379c1f96b71d14c9769ab6e15a42ddd796f83de776bf4e9c40bd7f4a",
+    "worker_returncode": 0
+  }
+}

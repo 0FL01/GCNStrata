@@ -3352,3 +3352,31 @@ a research direction, with no successor speed or quality claim.
 
 Evidence: [paired fixed32 receipt](../../bench/qwen4_decode/receipts/20261210-r14-fixed32-phase-vision-paired.json).
 Selected production remains e12; the >=200 t/s AgentOps goal remains open.
+
+
+## R14: complete layer cost rejects the unchanged EP4 implementation
+
+The paired layer0 discriminator compares the full original IQ4_XS/Q5_K
+operator against the actual e12 dispatch, using identical2046 input IDs,
+own narrow prefix2040 and reset bulk512. Eight ABBA cycles produce128 clean
+samples. Own arithmetic/state gates pass, but EP4 is slower at every width:
+T1 478.880 versus348.640us, T2 565.439 versus425.759us, T3 644.000 versus
+521.440us, and T512 29.564 versus19.369ms. These are complete GPU body
+medians; host/commit measurements are retained separately.
+
+The earlier061 run completed only its T1 ABBA before diagnostic event readback
+failed. It remains a failed original execution. Successor062 materializes
+external timestamp nodes and preflights captured and uncaptured event reads
+on all four GPUs. Independent raw reparse is byte-exact over27 pinned files
+and all128 samples. Neither execution changes selected production.
+
+Separate instrumented intervals identify a bounded next bulk experiment:
+each of two exchanges costs about4.0-4.4ms per rank. Narrow GDN4 also
+underperforms the selected full GDN producer. Instrumented rank intervals
+must not be summed or subtracted directly from clean timing, and a layer0
+result must not be multiplied into a full-model speed claim. The next
+implementation replaces only bulk publication with captured D2D transfers;
+narrow GDN dispatch/fusion is investigated independently.
+
+Evidence: [complete paired cost receipt](../../bench/qwen4_decode/receipts/20261210-r14-head-ep4-paired-cost.json).
+The functional full40 path remains experimental; the >=200 t/s goal is open.
