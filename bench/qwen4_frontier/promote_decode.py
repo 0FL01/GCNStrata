@@ -57,6 +57,12 @@ def compare_native(plan, receipts):
              'Native qualification mode/verdict differs')
         p = value['identity']['plan']['candidate']
         need(all(p[k] == identity[k] for k in identity), 'Native qualification identity differs')
+        if plan.get('kind')=='qwen4-dflash2-head-production-v1':
+            native_plan=value['identity']['plan']
+            need(native_plan==state['identity']['plan'] and native_plan['schema']=='qwen4.decode.spec-qualification.v1' and
+                 'kernel_transition' not in native_plan and native_plan['reference']['source_commit']==identity['source_commit'] and
+                 native_plan['reference']['elf_sha256']==identity['elf_sha256'],
+                 'Head native gates must share the same corrected-target source/ELF state plan')
         if plan.get('kind')=='qwen4-dflash2-kernel-production-v1':
             import agentops_kernel_policy as K
             K.transition(plan['kernel_transition'])
@@ -71,7 +77,8 @@ def compare_native(plan, receipts):
     need(clean['status'] == 'PASS_NATIVE_DIAGNOSTIC' and ci['mode'] == 'clean' and ci['screen_cap'] is None and
          ci['source_commit'] == identity['source_commit'] and ci['elf_sha256'] == identity['elf_sha256'] and
          ci['runtime_config_sha256'] == identity['config_sha256'] and ci['indices'] == list(range(28)) and
-         cm['requests'] == 28 and cm['generated'] == 12993, 'Full clean actual28 identity/work differs')
+         cm['requests'] == 28 and (cm['generated'] > 0 if plan.get('kind')=='qwen4-dflash2-head-production-v1' else cm['generated'] == 12993),
+         'Full clean actual28 identity/work differs')
     paired = {}
     for label, value, cases in [('pp64k', perf, ['pp64k/0', 'pp64k/1']), ('capacity', capacity, ['capacity/349000'])]:
         arms = {a['arm']: a for a in value['arms']}
@@ -90,6 +97,9 @@ def compare_native(plan, receipts):
 
 
 def compare_http(plan, root, harness):
+    if plan['kind']=='qwen4-dflash2-head-production-v1':
+        from agentops_head_promotion import compare_http as head_compare
+        return head_compare(plan,root,harness)
     out = root / 'http'; receipt = load(out / 'receipt.private.json')
     kernel=plan['kind']=='qwen4-dflash2-kernel-production-v1'
     before_identity={'source_commit':plan['before']['source_commit'],'elf_sha256':plan['before']['binary']['sha256'],
@@ -186,7 +196,11 @@ def p_ratio(plan,key):
 def checked_plan(root, expected, selected=True):
     need(sha(root / 'plan.private.json') == expected, 'Explicit promotion plan hash differs')
     p = load(root / 'plan.private.json')
-    need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
+    need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1','qwen4-dflash2-head-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
+    if p['kind']=='qwen4-dflash2-head-production-v1':
+        import agentops_head_policy as HP
+        HP.validate_files(p['head_transition'])
+    else:need('head_transition' not in p,'Head promotion requires its distinct owner kind')
     if p['kind']=='qwen4-dflash2-kernel-production-v1':
         import agentops_kernel_policy as K
         K.transition(p['kernel_transition'])
@@ -223,7 +237,9 @@ def main():
          hm['recipe']['candidate']['config']['sha256'] == p['identity']['config_sha256'], 'Qualified HTTP identity differs')
     C.validate_recipe(hm['recipe'])
     need(hm['recipe']['candidate'].get('kernel_transition')==p.get('kernel_transition'), 'Promotion/HTTP kernel transition differs')
-    if p.get('kernel_transition'):
+    need(hm['recipe']['candidate'].get('head_transition')==p.get('head_transition') and
+         hm['recipe']['candidate'].get('head_reference_only',False) is False,'Promotion/HTTP head transition or role differs')
+    if p.get('kernel_transition') or p.get('head_transition'):
         need(hm['recipe']['production']==p['before'],'Kernel promotion selected profile differs from the qualified HTTP owner')
         closure={item['container_alias']:item['sha256'] for item in p['artifacts']}
         expected={'/qualified-strata':p['identity']['elf_sha256'],
@@ -322,8 +338,13 @@ def main():
         inside=Path('/src')/audit.relative_to(prod)
         run(['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B',inside/'harness/harness.py','replay','--record',inside/'replay-package.json','--input-witness',inside/'input-witness.private.json','--identity',inside/'identity.json','--request-timeout','180','--out',inside/'replay'], 'replay.private.log',1800,ok=(0,1))
         actual=load(audit/'replay/run.json');expected_run=load(root/'http/replay-r0/run.json')
-        target_proof=S.replay_compare(load(root/'baseline/replay-r0/run.json'),actual,package,audit/'replay/private',canonical_message,H.aggregate)
-        need(target_proof['status']=='EXACT_TARGET_WORK_PASS','Installed canonical work/usage/finish differs')
+        if p.get('head_transition'):
+            from agentops_head_promotion import installed_proof
+            target_proof=installed_proof(root,actual,package,audit/'replay/private',canonical_message,H.aggregate)
+            need(target_proof['status']=='EXACT_SAME_HEAD_T1_TARGET_PASS','Installed corrected-head canonical work/usage/finish differs')
+        else:
+            target_proof=S.replay_compare(load(root/'baseline/replay-r0/run.json'),actual,package,audit/'replay/private',canonical_message,H.aggregate)
+            need(target_proof['status']=='EXACT_TARGET_WORK_PASS','Installed canonical work/usage/finish differs')
         need(actual['status'] in ('PASS','MISMATCH') and actual['identity']==p['identity'] and actual['runtime_policy']==expected_run['runtime_policy'] and len(actual['rows'])==28,'Installed replay incomplete')
         fields=('task_id','index','request_sha256','input_ids_sha256','fresh_tokens','reused_tokens','output_tokens','engine_generated')
         for old,new in zip(expected_run['rows'],actual['rows']):
@@ -338,6 +359,7 @@ def main():
         need(sha(prod/'compose.yaml')==p['installed_compose_sha256'] and sha(cfg)==p['identity']['config_sha256'] and sha(backup)==p['before']['compose']['sha256'],'Installed selection changed')
         for item in p['artifacts']:need(sha(release/item['release_name'])==item['sha256'],'Installed release changed')
         result={'status':'PASS','detail_status':'QUALIFIED_PRODUCTION_PASS',**p['identity'],'identity':p['identity'],'admission':admission,'installed_replay':totals,'container_id':candidate_id,'compose_sha256':p['installed_compose_sha256'],'artifact_closure':p['artifacts'],'plan_sha256':a.plan_sha256,'parent_identity':p['before'],'out':str(out),'audit':str(audit)}
+        if p.get('head_transition'):result.update(head_transition=p['head_transition'],canonical_reference_kind='qwen4-same-head-t1-reference-v1')
         result.update(image=p['before']['image'],parent_elf_sha256=p['before']['binary']['sha256'],expert_residency=10240,max_context=350000,kv='int8',prefill_pipe=512,
                       receipts={str(q):sha(q) for q in [out/'admission.private.json',out/'candidate-binding.private.json',out/'packs.private.json',out/'replay-comparison.private.json',out/'accepted-status.private.log',audit/'replay/run.json',audit/'vision.private.json',audit/'input-witness.private.json']})
         write(release/'qualification.json',result);write(release/'manifest.json',result);(release/'source.txt').write_text(p['identity']['source_commit']+'\n');write(out/'promotion.private.json',result)

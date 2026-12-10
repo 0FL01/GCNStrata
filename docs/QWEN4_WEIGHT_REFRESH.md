@@ -188,3 +188,14 @@ performance/TTCR baseline. No old-head output equality is asserted.
 Both phases retain the installed locks, owner labels, actual mounted renderer,
 full resident 350K policy, cleanup and selected-service recovery checks. A
 mechanical quality screen still requires review of all text before promotion.
+
+`promote_decode.py` admits `qwen4-dflash2-head-production-v1` separately from
+kernel speedup promotions. Its admission recomputes the new T1 exact replay,
+all eight task results and matched quality checks, and requires a pinned review
+of all20 old/new outputs. The head-specific performance budget is explicit:
+at most10% aggregate live TTCR growth and at most5% pooled live TG regression;
+an operator can require stricter values. These thresholds do not assert equal
+old/new token work or a quality improvement when the baseline already passed.
+Installed replay still requires exact same-head work and at least95% of the
+qualified corrected-head replay speed. Selection, owned rollback, installed
+renderer/readback, residency and vision gates stay with the existing owner.

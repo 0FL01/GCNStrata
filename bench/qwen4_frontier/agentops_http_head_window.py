@@ -136,14 +136,15 @@ def finish_reference(baseline, replay, out, harness):
     return proof
 
 
-def compare_runs(compare, baseline, out, harness):
+def compare_runs(compare, baseline, out, harness, persist=True):
     from protocol import canonical_message
     live = [compare(baseline['live'][i], load(out / ('live-r' + str(i) + '/run.json'))) for i in range(2)]
     replay = P.replay_compare(baseline['head_reference']['measurement'], load(out / 'replay-r0/run.json'),
                               baseline['package'], out / 'replay-r0/private', canonical_message, harness.aggregate)
     quality = compare_qol(load(out / 'qol-baseline.private.json'), load(out / 'qol-candidate.private.json'))
-    for i, result in enumerate(live): write(out / ('compare-live-r' + str(i) + '.json'), result, fresh=True)
-    write(out / 'compare-replay-r0.json', replay, fresh=True); write(out / 'compare-qol.json', quality, fresh=True)
+    if persist:
+        for i, result in enumerate(live): write(out / ('compare-live-r' + str(i) + '.json'), result, fresh=True)
+        write(out / 'compare-replay-r0.json', replay, fresh=True); write(out / 'compare-qol.json', quality, fresh=True)
     return {'live': live, 'replay': replay, 'quality': quality, 'comparison_scope': 'head-only-model-revision',
             'all_tasks_successful_both_arms': all(x['all_tasks_successful_both_arms'] for x in live),
             'exact_frozen_replay': True, 'canonical_reference_kind': P.REFERENCE_KIND,
