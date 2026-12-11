@@ -1140,3 +1140,20 @@ all 17 selected pins, healthy loaded idle e12 and installed authenticated CPU
 probe pass. Final width-policy full28 remains native-only evidence; no new
 production selection. Subsequent execution follows the owner native-arithmetic
 decode and prefill priority.
+
+### H-qwen4-phase-router-f32 — isolate routing off qualified Phase
+
+- **Verdict:** partial — R12 complete-operator cost and oracle pass; this
+  same-ELF Phase ablation is CPU-admitted only.
+- **Conditions:** gfx906, 256 experts/top-8 on layers 0/3/20/39, BF16 projection
+  and resident planning unchanged; narrow timing uses actual T8 prefixes.
+- **Result:** raw R12/050 independently reproduces mean T2 37.929→22.153 µs
+  and T3 39.834→24.114 µs. Phase + FP32 routing introduces no new weight bank.
+  The combined original-dense 7/8 task result cannot isolate HC from routing;
+  it neither qualifies nor rules out this one-operator change.
+- **Revisit:** fresh own full state, same-ELF full28 decode and actual 64K/350K
+  gates, then unchanged live tasks, own replay and vision before promotion.
+  Do not combine with the pending immutable modality admission.
+- **Evidence:** [scope, private pins and runnable gates](../../bench/qwen4_decode/QWEN4_PHASE_ROUTER_ABLATION.md),
+  [R12 measured router](../../bench/qwen4_decode/receipts/20261210-r12-router-f32-component.json),
+  [qualified Phase](../../bench/qwen4_decode/receipts/w4a4-phase-r13-qualification.json).

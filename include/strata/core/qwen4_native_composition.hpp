@@ -5,6 +5,7 @@
 #include <cstring>
 
 namespace strata::core::qwen4_native_composition {
+inline constexpr const char* kPhaseRouterMathIdentity = "qwen4-phase-router-f32-ablation-v1";
 inline constexpr const char* kMathIdentity = "qwen4-native-body-composition-v1";
 inline constexpr const char* kLayoutIdentity = "qwen4-native-body-pp4-resident-v1";
 inline constexpr const char* kOriginalDenseMathIdentity = "qwen4-native-body-original-dense-v1";
@@ -76,10 +77,17 @@ struct Resolved {
     bool hc = false, hc_mixed = false;
     bool dense = false, router = false;
 };
+// Only the immutable text/legacy-image Phase expert policy can add FP32
+// routing without selecting a full body composition. The caller passes
+// experts_phase=false for the modality-rebinding variant.
+inline bool phase_router(const Config& c, const Resolved& r) noexcept {
+    return !c.error && !c.requested && r.experts && r.experts_phase &&
+           r.router && !r.hc && !r.dense;
+}
 inline bool resolved_ok(const Config& c, const Resolved& r) noexcept {
     if (c.error) return false;
     const int count = int(r.experts) + int(r.hc) + int(r.dense) + int(r.router);
-    if (!c.requested) return count <= 1;
+    if (!c.requested) return count <= 1 || phase_router(c, r);
     return r.experts && r.experts_phase && r.hc && r.hc_mixed && r.router &&
            r.dense == !c.original_dense;
 }

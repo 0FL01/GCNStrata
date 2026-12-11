@@ -3628,3 +3628,14 @@ The combined strata ELF is a new, unqualified executable. The
 keeps these identities separate. Subsequent runtime qualification uses a new
 frozen immutable-host-image rebind source with strict host/cgroup memory admission.
 Selected production remains the recovered e12 release.
+
+## Phase FP32-router ablation: CPU-prepared
+
+[H-qwen4-phase-router-f32](ledger.md#h-qwen4-phase-router-f32--isolate-routing-off-qualified-phase)
+selects one operator from measured complete router costs, not from either
+multi-operator profile's task failures. The
+[pinned native gate](../../bench/qwen4_decode/QWEN4_PHASE_ROUTER_ABLATION.md)
+compares the unchanged qualified Phase config against that config plus FP32
+routing on the same new ELF. Only CPU admission has been exercised; no HIP
+build, GPU, live task, vision or production verdict. This is separate from
+`ec76ae28` and its pending modality qualification.

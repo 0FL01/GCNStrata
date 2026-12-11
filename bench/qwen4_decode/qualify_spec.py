@@ -157,6 +157,10 @@ def run(a):
     kernel = plan.get('schema') == kernel_policy.NATIVE_SCHEMA
     mtp_weights = plan.get('schema') == mtp_weight_policy.NATIVE_SCHEMA
     numerical = plan.get('schema') == numerical_policy.NATIVE_SCHEMA
+    phase_router = numerical and plan['numerical_transition']['kind'] == numerical_policy.PHASE_ROUTER_PROFILE
+    q.need(a.mode != 'decode' or phase_router, 'Clean full28 decode mode is scoped to the Phase/router ablation')
+    if phase_router:
+        q.need(a.mode != 'state' or a.gdn_full, 'Phase/router state requires the full canonical GDN observer')
     q.need(kernel or mtp_weights or numerical or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
     q.need(kernel or 'kernel_transition' not in plan, 'Kernel transition requires its separate qualification schema')
     q.need(numerical or 'numerical_transition' not in plan, 'Numerical transition requires its separate qualification schema')
@@ -174,6 +178,10 @@ def run(a):
     base_index, other_index = plan['base_index'], plan['other_index']
     selected = {x['corpus_index']: x for x in p.corpus_rows(corpus, 64, [base_index, other_index])}
     base, other = selected[base_index], selected[other_index]
+    if a.mode == 'decode':
+        decode_rows = p.corpus_rows(corpus, 0, [])
+        q.need(len(decode_rows) == 28 and sum(row['effective_cap'] for row in decode_rows) == 12993,
+               'Clean decode requires all 28 actual inputs and their frozen observed budgets')
     q.need(base_index != other_index and base['task_id'] != other['task_id'] and base['effective_cap'] == 64,
            'Two independent actual tasks and a 64-token base required')
     profiles = {key: checked_profile(plan[key]) for key in ('reference', 'candidate')}
@@ -223,6 +231,7 @@ def run(a):
     summary = {'status': 'RUNNING', 'identity': identity, 'arms': []}
     q.dump(out / 'summary.private.json', summary)
     reference = {}
+    phase_expert_banks = None
     arm_names = ['reference', 'candidate'] + (['forced-reject'] if a.mode == 'state' and not mtp_weights else [])
     try:
         for arm in arm_names:
@@ -267,9 +276,15 @@ def run(a):
                 native.ready(a.startup_timeout)
                 expected_spec = 2 if state and arm == 'reference' else profile['spec']
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
-                if numerical and profile_key == 'candidate':
-                    checks['numerical_resident_banks'] = numerical_bank_startup(native,
-                        armout / 'native.private.log', numerical_policy.resolved_implementation(env), startup_deadline)
+                if numerical and (profile_key == 'candidate' or phase_router):
+                    implementation = numerical_policy.resolved_implementation(env)
+                    banks = numerical_bank_startup(native, armout / 'native.private.log', implementation, startup_deadline)
+                    checks['numerical_resident_banks'] = banks
+                    if phase_router:
+                        expert_banks = banks['experts'] if profile_key == 'candidate' else banks
+                        if phase_expert_banks is None:
+                            phase_expert_banks = expert_banks
+                        q.need(expert_banks == phase_expert_banks, 'Phase expert payloads changed across arms')
                 q.dump(armout / 'info.private.json', native.info)
                 def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
                     if case in reference:
@@ -293,7 +308,13 @@ def run(a):
                     for repeat in range(2):
                         gen('pp64k/' + str(repeat), fixtures['65536']['ids'], cap=32, cold=True)
                 elif a.mode == 'capacity':
-                    gen('capacity/349000', fixtures['349000']['ids'], cap=16, cold=True)
+                    row = gen('capacity/349000', fixtures['349000']['ids'], cap=16, cold=True)
+                    if phase_router:
+                        q.need(row['prompt'] == row['read_n'] == 349000 and row['generated'] == 16,
+                               'Phase/router capacity requires actual fresh 349000+16 work')
+                elif a.mode == 'decode':
+                    for row in decode_rows:
+                        gen(row['case'], row['ids'], cap=row['effective_cap'], cold=True)
                 elif arm == 'forced-reject':
                     forced = gen('actual/base', base['ids'], cap=64, ckpt=BASE_CHECKPOINT, cold=True)
                     q.need(forced['accept'] == 0 and forced['offered'] == 7 * (forced['generated'] - 1), 'Forced all-reject B8 coverage missing')
@@ -331,9 +352,23 @@ def run(a):
                         offered = sum(x['offered'] for x in rows.values())
                         q.need(0 < accepted < offered, 'Real accepted/rejected drafter coverage missing')
                         checks['real_draft_coverage'] = {'drafter': profile['drafter'], 'accepted': accepted, 'offered': offered}
-                if numerical and profile_key == 'candidate' and numerical_policy.resolved_implementation(env) in ('router-f32', *numerical_policy.BODY_IMPLEMENTATIONS.values()):
+                if phase_router:
+                    log = (armout / 'native.private.log').read_text()
+                    if not state:
+                        owners = [gpu for gpu in range(4) if
+                                  f'strata micro-pipeline: GPU{gpu} layers{gpu * 10}..{gpu * 10 + 10}, up to4 groups/window' in log]
+                        q.need(owners == list(range(4)), 'Clean Phase pair must execute all four MICRO4 owners')
+                        checks['micro4_owners'] = owners
+                    if profile_key == 'reference':
+                        q.need(not re.search(r'^QWEN4_(?:PHASE_ROUTER|ROUTER)_(?:PROFILE|ACTIVE) ', log, re.M),
+                               'FP32 routing was active in the plain Phase control')
+                    else:
+                        checks['numerical_runtime_witness'] = numerical_policy.runtime_witness(
+                            log, numerical_policy.PHASE_ROUTER_IMPL)
+                elif numerical and profile_key == 'candidate' and implementation in (
+                        'router-f32', *numerical_policy.BODY_IMPLEMENTATIONS.values()):
                     checks['numerical_runtime_witness'] = numerical_policy.runtime_witness(
-                        (armout / 'native.private.log').read_text(), numerical_policy.resolved_implementation(env))
+                        (armout / 'native.private.log').read_text(), implementation)
                 complete = True
             finally:
                 q.dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})
@@ -342,6 +377,8 @@ def run(a):
             if arm == 'reference':
                 reference = rows
             q.need(q.sha(profile['binary']) == profile['elf_sha256'], 'Native ELF changed during gate')
+            if phase_router:
+                q.need(q.sha(profile['config']) == profile['config_sha256'], 'Phase/router config changed during gate')
             summary['arms'].append({'arm': arm, 'rows': rows, 'checks': checks})
             q.dump(out / 'summary.private.json', summary)
         summary.update(status='TARGET_STATE_AND_ROLLBACK_PASS' if a.mode == 'state' else 'CLEAN_' + a.mode.upper() + '_PASS',
@@ -350,6 +387,12 @@ def run(a):
         if mtp_weights:
             summary.update(forced_reject_tested=False, drafter_hot_taps_restored=None,
                            hot_scope='Target checkpoint/continuation exactness; raw MTP drafter state is not compared')
+        if a.mode == 'decode':
+            summary['phase_router_decode_screen'] = numerical_policy.phase_router_decode_screen(summary['arms'])
+        if phase_router and a.mode == 'performance':
+            screen = numerical_policy.phase_router_prefill_screen(summary['arms'])
+            summary['phase_router_prefill_screen'] = screen
+            q.need(screen['within_bound'], 'Phase/router actual 64K prefill exceeded the prospective +5% bound')
         if numerical:
             summary.update(status='NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' if a.mode == 'state' else
                            'NUMERICAL_' + a.mode.upper() + '_EXECUTED',
@@ -368,7 +411,7 @@ def main():
     parser.add_argument('--plan', required=True)
     parser.add_argument('--plan-sha256', required=True)
     parser.add_argument('--out', required=True)
-    parser.add_argument('--mode', choices=('state', 'performance', 'capacity'), required=True)
+    parser.add_argument('--mode', choices=('state', 'decode', 'performance', 'capacity'), required=True)
     parser.add_argument('--check-only', action='store_true', help='Pin/validate inputs only; no Docker or GPU execution')
     parser.add_argument('--gdn-full', action='store_true', help='Require all 30 full canonical recurrent/conv state witnesses; state mode only')
     parser.add_argument('--startup-timeout', type=float, default=300)

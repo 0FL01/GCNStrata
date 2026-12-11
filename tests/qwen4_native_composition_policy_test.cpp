@@ -38,7 +38,13 @@ int main() {
         const body::Resolved r{bool(mask & 1), true, bool(mask & 2), true,
                                bool(mask & 4), bool(mask & 8)};
         const int n = int(r.experts) + int(r.hc) + int(r.dense) + int(r.router);
-        assert(body::resolved_ok(off, r) == (n <= 1));
+        assert(body::resolved_ok(off, r) == (n <= 1 || mask == 9));
+        assert(body::phase_router(off, r) == (mask == 9));
+        auto not_plain_phase = r;
+        not_plain_phase.experts_phase = false;
+        assert(!body::phase_router(off, not_plain_phase));
+        assert(body::resolved_ok(off, not_plain_phase) == (n <= 1));
+        assert(!body::phase_router(on, r) && !body::phase_router(original, r));
         assert(body::resolved_ok(on, r) == (n == 4));
         assert(body::resolved_ok(original, r) == (mask == 11));
     }
@@ -81,5 +87,5 @@ int main() {
     }
     assert(total == body::kExtraBytes);
     assert(original_total == body::kOriginalDenseExtraBytes);
-    std::puts("PASS_NATIVE_COMPOSITION_POLICY: both exact profiles, partial-profile rejection, separate identity and four owner extents");
+    std::puts("PASS_NATIVE_COMPOSITION_POLICY: exact body profiles and Phase/router exception, partial-profile rejection and four-owner extents");
 }
