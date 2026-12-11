@@ -33,6 +33,47 @@ def module(name, path):
     return value
 
 
+def raw_observation(directory, root, row, observed, protocol):
+    transport = load(directory / 'probe-transport.stdout.private.log')
+    transport_receipt = load(directory / 'probe-transport.private.json')
+    need(transport['exit_code'] in (0, 1)
+         and transport['exit_code'] == transport_receipt['exit_code'], 'Probe infrastructure failed')
+    need(set(transport['files']) == set(transport_receipt['files_sha256']), 'Transport inventory differs')
+    for filename, item in transport['files'].items():
+        need(Path(filename).name == filename, 'Invalid transport filename')
+        raw = base64.b64decode(item['base64'], validate=True)
+        need(hashlib.sha256(raw).hexdigest() == item['sha256'] ==
+             transport_receipt['files_sha256'][filename] == sha(directory / filename),
+             'Transport/raw mismatch: ' + filename)
+    response = load(directory / 'response.private.json')
+    parsed = protocol.parse_sse(io.BytesIO((directory / 'response.sse').read_bytes()), lambda: 0.0)
+    for key in ('message', 'finish_reason', 'usage', 'timings', 'model'):
+        need(parsed[key] == response[key], 'Raw SSE/parsed response differs: ' + key)
+    wire = (directory / 'request-body.json').read_bytes()
+    expected_wire = protocol.encoded(observed.fixed_request(response['model'], (root / 'red224.png').read_bytes()))
+    need(wire == expected_wire and response['request_sha256'] == hashlib.sha256(wire).hexdigest(),
+         'Original request bytes differ')
+    health = load(directory / 'health.private.json')
+    need(all(health.get(k) is True for k in ('loaded', 'api_key', 'images')), 'Vision health differs')
+    before, after = (load(directory / ('metrics-' + suffix + '.private.json')) for suffix in ('before', 'after'))
+    need(before['totals']['requests'] == 0, 'Fresh-process history differs')
+    observation = protocol.observe_turn(response, before, after)
+    need(observation == load(directory / 'observation.private.json')
+         and observation['reused_tokens'] == 0, 'Raw accounting differs')
+    color = bool(observed.color_predicate(response))
+    streaming = all((observation['history'].get(k) or 0) == 0 for k in ('ram_blobs', 'file_blobs', 'file_mb'))
+    verdict = load(directory / 'result.private.json')
+    status = 'PASS' if color and streaming else 'FAIL'
+    need(verdict == row['verdict'] and verdict['max_tokens'] == 32
+         and verdict['status'] == status and transport['exit_code'] == (0 if status == 'PASS' else 1)
+         and verdict['original_color_predicate_passed'] == color and verdict['no_expert_streaming'] == streaming
+         and verdict['observation'] == observation and verdict['finish_reason'] == response['finish_reason']
+         and verdict['response_sha256'] == sha(directory / 'response.private.json')
+         and verdict['raw_sse_sha256'] == sha(directory / 'response.sse')
+         and verdict['request_wire_sha256'] == sha(directory / 'request-body.json'), 'Recomputed verdict differs')
+    return wire, observation, verdict, status, response
+
+
 def recompute(plan_path, plan_sha, run, job_path, job_sha):
     plan_path, run, job_path = map(lambda p: Path(p).resolve(), (plan_path, run, job_path))
     need(sha(plan_path) == plan_sha and sha(job_path) == job_sha, 'Plan/job pin differs')
@@ -106,44 +147,8 @@ def recompute(plan_path, plan_sha, run, job_path, job_sha):
         need(row['identity'] == expected_identity, 'Arm identity differs')
         need(load(directory / 'binding-before.private.json') == load(directory / 'binding-after.private.json'),
              'Process/config binding changed during request')
-        transport = load(directory / 'probe-transport.stdout.private.log')
-        transport_receipt = load(directory / 'probe-transport.private.json')
-        need(transport['exit_code'] in (0, 1)
-             and transport['exit_code'] == transport_receipt['exit_code'], 'Probe infrastructure failed')
-        need(set(transport['files']) == set(transport_receipt['files_sha256']), 'Transport inventory differs')
-        for filename, item in transport['files'].items():
-            need(Path(filename).name == filename, 'Invalid transport filename')
-            raw = base64.b64decode(item['base64'], validate=True)
-            need(hashlib.sha256(raw).hexdigest() == item['sha256'] ==
-                 transport_receipt['files_sha256'][filename] == sha(directory / filename),
-                 'Transport/raw mismatch: ' + filename)
-        response = load(directory / 'response.private.json')
-        parsed = protocol.parse_sse(io.BytesIO((directory / 'response.sse').read_bytes()), lambda: 0.0)
-        for key in ('message', 'finish_reason', 'usage', 'timings', 'model'):
-            need(parsed[key] == response[key], 'Raw SSE/parsed response differs: ' + key)
-        wire = (directory / 'request-body.json').read_bytes()
-        expected_wire = protocol.encoded(observed.fixed_request(response['model'], (root / 'red224.png').read_bytes()))
-        need(wire == expected_wire and response['request_sha256'] == hashlib.sha256(wire).hexdigest(),
-             'Original request bytes differ')
+        wire, observation, verdict, status, response = raw_observation(directory, root, row, observed, protocol)
         wires.append(wire)
-        health = load(directory / 'health.private.json')
-        need(all(health.get(k) is True for k in ('loaded', 'api_key', 'images')), 'Vision health differs')
-        before, after = (load(directory / ('metrics-' + suffix + '.private.json')) for suffix in ('before', 'after'))
-        need(before['totals']['requests'] == 0, 'Fresh-process history differs')
-        observation = protocol.observe_turn(response, before, after)
-        need(observation == load(directory / 'observation.private.json')
-             and observation['reused_tokens'] == 0, 'Raw accounting differs')
-        color = bool(observed.color_predicate(response))
-        streaming = all((observation['history'].get(k) or 0) == 0 for k in ('ram_blobs', 'file_blobs', 'file_mb'))
-        verdict = load(directory / 'result.private.json')
-        status = 'PASS' if color and streaming else 'FAIL'
-        need(verdict == row['verdict'] and verdict['max_tokens'] == 32
-             and verdict['status'] == status and transport['exit_code'] == (0 if status == 'PASS' else 1)
-             and verdict['original_color_predicate_passed'] == color and verdict['no_expert_streaming'] == streaming
-             and verdict['observation'] == observation and verdict['finish_reason'] == response['finish_reason']
-             and verdict['response_sha256'] == sha(directory / 'response.private.json')
-             and verdict['raw_sse_sha256'] == sha(directory / 'response.sse')
-             and verdict['request_wire_sha256'] == sha(directory / 'request-body.json'), 'Recomputed verdict differs')
         transition_cost = None
         if name == 'modality':
             for label, after_request in [('startup', False), ('after', True)]:

@@ -777,7 +777,7 @@ def http_replay_compare(a, b, package, response_root, canonical_message, aggrega
     Semantic success and TTCR belong to the independently accepted live tasks.
     This receipt never upgrades a raw exact replay or qualifies a speed gain.
     """
-    need(profile in SUPPORTED_PROFILES, 'Supported replay numerical target required')
+    need(profile in (*SUPPORTED_PROFILES, PHASE_ROUTER_PROFILE), 'Supported replay numerical target required')
     for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits', 'package_sha256', 'runtime_policy'):
         need(a[key] == b[key], 'Unmatched numerical replay field: ' + key)
     need(a['kind'] == 'agentops-replay' and all(x['status'] in ('PASS', 'MISMATCH') for x in (a, b)),

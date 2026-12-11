@@ -209,7 +209,8 @@ def checked_plan(root, expected, selected=True):
     need(sha(root / 'plan.private.json') == expected, 'Explicit promotion plan hash differs')
     p = load(root / 'plan.private.json')
     need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1','qwen4-dflash2-head-production-v1',
-                      'qwen4-mtp1207-original-head-production-v1','qwen4-dflash2-numerical-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
+                      'qwen4-mtp1207-original-head-production-v1','qwen4-dflash2-numerical-production-v1',
+                      'qwen4-dflash2-phase-router-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
     if p['kind']=='qwen4-dflash2-head-production-v1':
         import agentops_head_policy as HP
         HP.validate_files(p['head_transition'])
@@ -222,6 +223,9 @@ def checked_plan(root, expected, selected=True):
     if p['kind']=='qwen4-dflash2-numerical-production-v1':
         import agentops_numerical_promotion as NP
         NP.transition(p)
+    elif p['kind']=='qwen4-dflash2-phase-router-production-v1':
+        import agentops_phase_router_promotion as RP
+        RP.transition(p)
     else:need('numerical_transition' not in p,'Numerical promotion requires its distinct owner kind')
     for name, digest in p['files'].items():
         q = Path(name); need(not q.is_absolute() and '..' not in q.parts, 'Unsafe packet path')
@@ -244,8 +248,10 @@ def main():
     import harness as H
     from protocol import canonical_message
     mtp_only = p['kind'] == 'qwen4-mtp1207-original-head-production-v1'
-    numerical = p['kind'] == 'qwen4-dflash2-numerical-production-v1'
-    if numerical:import agentops_numerical_promotion as NP
+    router = p['kind'] == 'qwen4-dflash2-phase-router-production-v1'
+    numerical = router or p['kind'] == 'qwen4-dflash2-numerical-production-v1'
+    if router:import agentops_phase_router_promotion as NP
+    elif numerical:import agentops_numerical_promotion as NP
     permission=load(root/'output-permission.private.json')['receipt']
     need(permission['status']=='HOST_OWNED_OUTPUT_ROUNDTRIP_PASS' and permission['gpu_execution'] is False and permission['owned_temporary_cleaned'] is True and
          permission['image']==p['before']['image'] and {'uid':permission['host_uid'],'gid':permission['host_gid']}==p['output_owner'] and
@@ -258,6 +264,7 @@ def main():
     if mtp_only:
         import agentops_mtp_original_release as MO
         selected_mtp_parent = MO.manifest(p, root, hm)
+    elif router:NP.frontend(p,root,hm)
     else:C.validate_recipe(hm['recipe'])
     need(hm['recipe']['candidate'].get('kernel_transition')==p.get('kernel_transition'), 'Promotion/HTTP kernel transition differs')
     need(hm['recipe']['candidate'].get('head_transition')==p.get('head_transition') and
@@ -318,7 +325,7 @@ def main():
         with (out/name).open('xb') as log:
             r = subprocess.run([str(x) for x in argv], input=payload, cwd=prod, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, close_fds=True)
         need(r.returncode in ok, 'Command failed: '+name); return r.returncode
-    def inspect(): return C.inspect('container', p['before']['container'])
+    def inspect(): return NP.inspect_container(p['before']['container']) if router else C.inspect('container', p['before']['container'])
     def owned(state, role, exact_id=None):
         if not state or state['Image'] != p['before']['image'] or exact_id is not None and state['Id'] != exact_id: return False
         argv = state['Config']['Cmd']; expected = p['before']['config']['container_path'] if role == 'before' else p['installed_config_alias']
@@ -386,6 +393,7 @@ def main():
             need(logs.returncode==0,'Installed numerical bank log unavailable')
             raw=logs.stdout+logs.stderr
             numerical_banks=NP.installed_bank_witness(raw.decode('utf-8'))
+            if router:need(json.loads(json.dumps(numerical_banks))==http['expected_installed_banks'],'Installed banks differ from 041 readback')
             (out/'numerical-banks.private.log').write_bytes(raw)
             write(out/'numerical-bank-readback.private.json',numerical_banks)
 
@@ -418,6 +426,10 @@ def main():
         write(out/'replay-comparison.private.json',{'status':'PASS','expected':http['frozen_replay'],'installed':totals,'requests':len(actual['rows']),'target_work_proof':target_proof})
         run(['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B',inside/'vision_probe.py','--root',inside,'--model',p['before']['model'],'--out',inside/'vision.private.json'], 'vision.private.log',660)
         need(load(audit/'vision.private.json')['status']=='PASS','Functional vision gate failed')
+        if router:
+            logs=C.run(['docker','logs',candidate_id],timeout=30);need(logs.returncode==0,'Installed runtime log unavailable')
+            execution=NP.N.runtime_witness((logs.stdout+logs.stderr).decode(),NP.N.PHASE_ROUTER_IMPL)
+            write(out/'router-consumers.private.json',execution)
         need(owned(inspect(),'candidate',candidate_id),'Installed container replaced');no_foreign(inspect());binding(candidate_id,'candidate');status('accepted-status.private.log',p['identity']['elf_sha256'])
         checked_plan(root,a.plan_sha256,selected=False)
         need(sha(prod/'compose.yaml')==p['installed_compose_sha256'] and sha(cfg)==p['identity']['config_sha256'] and sha(backup)==p['before']['compose']['sha256'],'Installed selection changed')
