@@ -3785,3 +3785,22 @@ window, not to the 478.499 s historical TTCR from the different sandbox.
 **R16/055, Phase + FP32 router rejected.** [The two complete task rounds](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-live-negative.json) achieved 4/8 against the matched e12's 8/8. `cache-audit` missed twice (turn budget, then timeout); `retry-debug` ended in `BoundaryError` twice. Pooled successful `stream-usage` TTCR fell from 60.419 to 35.562 s, but `admission` rose from 70.921 to 76.295 s. There is no comparable total candidate time-to-correct-result. The 125.096 generated t/s includes failed attempts; it is not qualified AgentOps throughput. Do not install this target. Return to isolated changes on the original-router Phase path; the single-op ablation rules out this particular composition, not every FP32 router.
 
 R16 closed with lease exit 0: 13/14 jobs returned zero, none unresolved. Both 055 task rounds had terminal outcomes before the worker received signal 15; no successful own replay is claimed. Selected e12 was restored and passed authenticated text inference (anonymous request rejected). Closure SHA `73fe9eaca79e1f51327bdfb7ae7b84ef2c7caff1bd9adcaea4aa9ac202e7ccf1`.
+
+
+### R17 QSA output source integration — 2026-12-11
+
+The default-off Phase + ten QSA output projection implementation from
+`b7f7b435` is integrated beside the new Coeff16 runtime. Conflict resolution
+preserves the prior Phase/router qualification and its separate full28 scope.
+QSA requires ordinary Phase and original HC/router; Coeff16, modality rebinding
+and full native-body combinations remain rejected until explicitly implemented
+and independently qualified. The candidate's ready source/ELF, cold packets
+and ongoing R17 receipts are unchanged; this import does not rebuild them.
+
+All 79 relevant Python policy/qualification tests pass, as do the C++ dense
+profile inventory and independent pack oracle (496,320 groups and 15,882,240
+values). Independent source review found no material merge issue. This is CPU
+integration evidence; it does not inherit a new main build, model quality or
+production eligibility. The frozen QSA hardware and separate warm-cache gates
+continue against their exact candidate.
+[Source integration receipt](../../bench/qwen4_decode/receipts/20261211-qsa-output-main-integration.json).

@@ -2335,10 +2335,19 @@ int main(int argc, char** argv) {
     }
     const auto& composition_hc = strata::core::qwen4_hc_dot2::config();
     const native_body::Resolved body_leaves{affine_on,
-        affine_config.w4a4_prefill_g32 && !affine_config.image_original,
+        affine_config.w4a4_prefill_g32 && !affine_config.image_original && !affine_config.coeff16,
         composition_hc.requested, composition_hc.narrow_only, dense_on, router_f32_on};
     const bool phase_router_on = native_body::phase_router(composition_config, body_leaves);
-    if (!native_body::resolved_ok(composition_config, body_leaves)) {
+    const bool native_arithmetic_ok=dense_config.qsa_output_only
+        ? dense_w4::qsa_output_admitted(dense_config,
+              affine_config.w4a4_prefill_g32 && !affine_config.coeff16, affine_config.image_original,
+              composition_on,composition_hc.requested || composition_hc.error,router_f32_on)
+        : native_body::resolved_ok(composition_config, body_leaves);
+    if (!native_arithmetic_ok) {
+        if(dense_config.qsa_output_only){
+            std::fprintf(stderr,"strata generate: dense qsa-output requires explicit W4A4=g16-g32pp and original HC/router; no composition, modality or Coeff16\n");
+            return 2;
+        }
         std::fprintf(stderr, "strata generate: multiple native arithmetic components require the exact declared native composition\n");
         return 2;
     }
@@ -3441,7 +3450,7 @@ int main(int argc, char** argv) {
         const auto enabled=[](const char* key){const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
         const char* all=std::getenv("STRATA_VERIFY_ALL_RESIDENT");
         const char* why=!strata::core::kQ4Lite?"requires Qwen4 main40 N2048 geometry"
-            : affine_on && !composition_on?"requires standalone dense or the declared native composition"
+            : affine_on && !composition_on && !dense_config.qsa_output_only?"requires standalone dense or the declared native composition"
             : !o.serve || o.batch || o.batch_mtp || !o.mtp.empty() || enabled("STRATA_BATCH_MTP") || o.pipeline_windows!=0?
                 "requires single-stream serve, PW0 and the original target head"
             : o.spec<2 || o.spec>8 || o.spec_split?"requires verifier capacity2..8; actual T1 uses that verifier"
@@ -3451,8 +3460,8 @@ int main(int argc, char** argv) {
             // --native enables BF16 SSM/router/indexer and PLE/shared scalar gates.
             // Those unselected projections are preserved; the loader separately
             // requires original Q8_0 storage for every selected dense W4 matrix.
-            : o.native_preset.empty() || !o.stream_token?
-                "requires the original native streamed target"
+            : o.native_preset.empty() || o.native_dense_gguf.empty() || !o.stream_token?
+                "requires the original native streamed target and GGUF dense matrices"
             : !o.no_prefill_borrow || o.prefill_head_alias || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096?
                 "requires owned prefill buffers and fixed chunk1..4096"
             : o.expert_profile.empty() || o.expert_cache==0 || o.expert_cache_per_layer ||
@@ -3477,8 +3486,10 @@ int main(int argc, char** argv) {
                 "STRATA_DENSE_MMQ","STRATA_HIP_PROMPT_F16","STRATA_PF_PAD"})
             if(enabled(key) && !(composition_on && !std::strcmp(key,"STRATA_Q4_HC_DOT2"))){why=key;break;}
         if(why){std::fprintf(stderr,"strata generate: dense W4 admission refused: %s\n",why);return 2;}
-        std::fprintf(stderr,"DENSE_W4_PROFILE math=%s layout=%s layers=40 banks=130 payload_bytes=879493120 originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32\n",
-                     dense_w4::kMathIdentity,dense_w4::kLayoutIdentity);
+        std::fprintf(stderr,"DENSE_W4_PROFILE math=%s layout=%s layers=%d banks=%llu payload_bytes=%llu originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32\n",
+                     dense_w4::math_identity(dense_config),dense_w4::kLayoutIdentity,dense_config.qsa_output_only?10:40,
+                     (unsigned long long)(dense_config.qsa_output_only?dense_w4::kQsaOutputBanks:130),
+                     (unsigned long long)(dense_config.qsa_output_only?dense_w4::kQsaOutputBytes:879493120));
     }
     if (affine_on) {
         const auto enabled=[](const char* key) {const char* v=std::getenv(key);return v && *v && std::strcmp(v,"0");};
@@ -10811,7 +10822,7 @@ int main(int argc, char** argv) {
                 if(strata::core::qwen4_hc_dot2::requested())
                     c.switches.emplace_back(strata::core::qwen4_hc_dot2::math_identity(),1);
                 if(dense_on){
-                    c.switches.emplace_back(dense_w4::kMathIdentity,1);
+                    c.switches.emplace_back(dense_w4::math_identity(dense_config),1);
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
                 }
                 if (phase_router_on) c.switches.emplace_back(native_body::kPhaseRouterMathIdentity, 1);

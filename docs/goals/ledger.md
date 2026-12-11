@@ -1242,3 +1242,16 @@ cover the new profile and unchanged controls; they are not GPU or task quality
 evidence. [Runtime contract and remaining gates](../../bench/qwen4_decode/QWEN4_COEFF16_RUNTIME.md).
 Build/hardware advancement remains conditional on the actual R17/071–072
 complete-operator result. Existing component ELFs and receipts are unchanged.
+### H-QWEN4-PHASE-QSA-OUTPUT — isolate the QSA output projection
+
+- **Verdict:** implemented as a default-off diagnostic; device result open.
+- R11/031's T2/T3 mixer budgets price GDN and QSA, not the output matrices
+  alone. R12 vector W4F16 QSA output is slightly faster on the representative
+  T512/T4096 input; GDN output is slightly slower. Prefer the ten QSA output
+  matrices before touching all thirty direct GDN outputs or either family's
+  inputs. The 130-matrix composition and R15 original-dense task negatives
+  establish risk, not an isolated cause or an inherited quality verdict.
+- Keep Phase experts and original HC/router. The 55 MiB derived sidecar,
+  explicit consumers and same-ELF recipe are CPU checked. Do not promote
+  without the new target's device state, capacity, clean costs and task gates.
+- Evidence and handoff: [Phase QSA output-only](../QWEN4_PHASE_QSA_OUTPUT.md).

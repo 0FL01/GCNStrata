@@ -33,6 +33,10 @@ W4A4_CONTROL = 'STRATA_Q4_W4A4'
 DENSE_PROFILE = 'qwen4-dense-w4a8-decode-w4f16-prefill-v1'
 DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
 DENSE_LAYOUT = 'qwen4-dense-sym-w4-per32-f32scale-s16sum-v1'
+QSA_OUTPUT_PROFILE = 'qwen4-phase-dense-qsa-output-w4a8-w4f16-v1'
+QSA_OUTPUT_IMPL = 'phase-dense-qsa-output'
+QSA_OUTPUT_DELTA = {DENSE_CONTROL: 'qsa-output'}
+QSA_OUTPUT_LAYERS = tuple(range(3, 40, 4))
 ROUTER_PROFILE = 'qwen4-router-f32-softmax-top8-v1'
 ROUTER_CONTROL = 'STRATA_Q4_ROUTER_F32'
 PHASE_ROUTER_PROFILE = 'qwen4-phase-router-f32-ablation-v1'
@@ -99,6 +103,11 @@ def resolved_implementation(env):
         need(env[ROUTER_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, DENSE_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
              'Standalone FP32 router implementation required')
         return 'router-f32'
+    if env.get(DENSE_CONTROL) == QSA_OUTPUT_DELTA[DENSE_CONTROL]:
+        need(env.get(W4A4_CONTROL) == 'g16-g32pp' and
+             not {CONTROL, ROUTER_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
+             'QSA output-only needs exact Phase and original HC/router')
+        return QSA_OUTPUT_IMPL
     if DENSE_CONTROL in env:
         need(env[DENSE_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
              'Standalone dense W4 implementation required')
@@ -191,6 +200,24 @@ def config_transition(base, candidate, policy, declared):
     return dict(delta)
 
 
+def qsa_output_config_transition(base, candidate, policy, declared):
+    # Native qualification only; do not make a new HTTP/promotion profile by
+    # adding the selective identity to SUPPORTED_PROFILES.
+    need(declared == {'kind': QSA_OUTPUT_PROFILE, 'environment_delta': QSA_OUTPUT_DELTA} and
+         base['env'].get(W4A4_CONTROL) == 'g16-g32pp' and
+         not {DENSE_CONTROL, ROUTER_CONTROL, COMPOSITION_CONTROL, CONTROL, 'STRATA_Q4_HC_DOT2',
+              'STRATA_HC_Q8', 'STRATA_HC_REQ8', 'STRATA_Q8_PACKED'} & set(base['env']),
+         'Selective dense reference must be the exact original-HC/router Phase profile')
+    original = copy.deepcopy(base)
+    del original['env'][W4A4_CONTROL]
+    config_transition(original, base, policy, {'kind': W4A4_PHASE_PROFILE,
+                                               'environment_delta': {W4A4_CONTROL: 'g16-g32pp'}})
+    expected = copy.deepcopy(base)
+    expected['env'].update(QSA_OUTPUT_DELTA)
+    need(candidate == expected, 'QSA output-only is the sole allowed runtime change')
+    return dict(QSA_OUTPUT_DELTA)
+
+
 def native_transition(plan, profiles, configs):
     need(plan.get('schema') == NATIVE_SCHEMA and 'kernel_transition' not in plan,
          'Numerical and historical kernel schemas are distinct')
@@ -206,6 +233,12 @@ def native_transition(plan, profiles, configs):
              'Ablation needs the exact qualified Phase config and both arms on one new ELF')
     else:
         need('phase_anchor' not in plan, 'Phase anchor is specific to the router ablation')
+    if plan['numerical_transition'].get('kind') == QSA_OUTPUT_PROFILE:
+        left, right = profiles['reference'], profiles['candidate']
+        need(all(left[k] == right[k] for k in ('binary', 'elf_sha256', 'source_commit')),
+             'Selective dense must compare the exact same source/ELF')
+        return qsa_output_config_transition(configs['reference'], configs['candidate'], plan['policy'],
+                                            plan['numerical_transition'])
     context = reference_context(plan['numerical_transition'])
     if context is not None:
         require_reference_identity(profiles['reference'], context)
@@ -235,6 +268,8 @@ def bank_log_ready(log, implementation):
     if implementation == PHASE_ROUTER_IMPL:
         return (bool(re.search(r'^QWEN4_PHASE_ROUTER_PROFILE ', log, re.M)) and
                 bank_log_ready(log, 'w4a4-phase') and bank_log_ready(log, 'router-f32'))
+    if implementation == QSA_OUTPUT_IMPL:
+        return bank_log_ready(log, 'w4a4-phase') and bank_log_ready(log, 'dense-w4a8-f16')
     if implementation == 'native-original-dense':
         return (bool(re.search(r'^NATIVE_COMPOSITION_PROFILE ', log, re.M)) and
                 bank_log_ready(log, 'w4a4-phase') and
@@ -273,6 +308,16 @@ def runtime_witness(log, implementation):
     if implementation == PHASE_ROUTER_IMPL:
         phase_router_startup_witness(log)
         return {'math_identity': PHASE_ROUTER_PROFILE, 'router': runtime_witness(log, 'router-f32')}
+    if implementation == QSA_OUTPUT_IMPL:
+        prefix = 'DENSE_W4_QSA_OUTPUT '
+        rows = [line for line in log.splitlines() if line.startswith(prefix)]
+        required = {f'{prefix}path={path} layer={layer}' for path in ('prefill','verifier-record')
+                    for layer in QSA_OUTPUT_LAYERS}
+        allowed = required | {f'{prefix}path=scalar layer={layer}' for layer in QSA_OUTPUT_LAYERS}
+        need(len(rows) == len(set(rows)) and required <= set(rows) <= allowed,
+             'Each QSA output needs a W4F16 launch and W4A8 verifier graph record')
+        return {'math_identity': QSA_OUTPUT_PROFILE, 'required_layers': list(QSA_OUTPUT_LAYERS),
+                'prefill_launch_and_verifier_record': True, 'graph_records_are_not_execution_counts': True}
     if implementation in BODY_IMPLEMENTATIONS.values():
         profile = next(p for p, i in BODY_IMPLEMENTATIONS.items() if i == implementation)
         composition_startup_witness(log, profile)
@@ -288,17 +333,22 @@ def runtime_witness(log, implementation):
             'experts': 256, 'topk': 8, 'unchanged_original_weights': True}
 
 
-def dense_bank_witness(log):
-    profile = (f'DENSE_W4_PROFILE math={DENSE_PROFILE} layout={DENSE_LAYOUT} layers=40 banks=130 '
-               'payload_bytes=879493120 originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32')
+def dense_bank_witness(log, qsa_output=False):
+    expected = dense_shapes()
+    if qsa_output:
+        expected = {f'blk.{layer}.attn_output.weight': (layer, 4096, 2048) for layer in QSA_OUTPUT_LAYERS}
+    expected_layers = {v[0] for v in expected.values()}
+    math_identity = QSA_OUTPUT_PROFILE if qsa_output else DENSE_PROFILE
+    total = sum(k*m//32*22 for _, k, m in expected.values())
+    profile = (f'DENSE_W4_PROFILE math={math_identity} layout={DENSE_LAYOUT} layers={len(expected_layers)} banks={len(expected)} '
+               f'payload_bytes={total} originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32')
     need(log.splitlines().count(profile) == len(re.findall(r'^DENSE_W4_PROFILE ', log, re.M)) == 1,
          'One exact dense arithmetic/layout startup declaration required')
-    expected = dense_shapes()
     pattern = (r'^DENSE_W4_BANK dev=(\d+) layer=(\d+) name=(\S+) K=(\d+) M=(\d+) source_bytes=(\d+) '
                r'packed_bytes=(\d+) verified_bytes=(\d+) full_payload_fnv=([0-9a-f]{16})$')
     matches = re.findall(pattern, log, re.M)
-    need(len(matches) == len(re.findall(r'^DENSE_W4_BANK ', log, re.M)) == 130,
-         'Exactly130 complete dense sidecar witnesses required')
+    need(len(matches) == len(re.findall(r'^DENSE_W4_BANK ', log, re.M)) == len(expected),
+         'Exactly the declared complete dense sidecar witnesses required')
     banks, layers = {}, {}
     for dev, layer, name, k, m, source, packed, verified, payload_hash in matches:
         dev, layer, k, m, source, packed, verified = map(int, (dev, layer, k, m, source, packed, verified))
@@ -309,7 +359,7 @@ def dense_bank_witness(log):
         banks[name] = {'owner': dev, 'layer': layer, 'K': k, 'M': m, 'source_bytes': source,
                        'runtime_bytes': packed, 'verified_bytes': verified, 'full_payload_fnv': payload_hash}
         layers.setdefault(layer, {'owner': dev, 'banks': []})['banks'].append(name)
-    need(set(banks) == set(expected) and set(layers) == set(range(40)), 'Dense bank coverage differs')
+    need(set(banks) == set(expected) and set(layers) == expected_layers, 'Dense bank coverage differs')
     pattern = (r'^DENSE_W4_OWNER_COMPLETE math=(\S+) layout=(\S+) dev=(\d+) first=(\d+) last=(\d+) '
                r'banks=(\d+) payload_bytes=(\d+) verified_bytes=(\d+) full_byte_readback=1 fp16_finite=1 originals_retained=1$')
     matches = re.findall(pattern, log, re.M)
@@ -319,16 +369,16 @@ def dense_bank_witness(log):
     for math_id, layout, dev, first, last, count, payload, verified in matches:
         dev, first, last, count, payload, verified = map(int, (dev, first, last, count, payload, verified))
         owned = [v for v in banks.values() if v['owner'] == dev]
-        need(math_id == DENSE_PROFILE and layout == DENSE_LAYOUT and dev in range(4) and dev not in owners and
-             (first, last) == (10 * dev, 10 * dev + 10) and count == len(owned) == (32 if dev % 2 == 0 else 33) and
+        need(math_id == math_identity and layout == DENSE_LAYOUT and dev in range(4) and dev not in owners and
+             (first, last) == (10 * dev, 10 * dev + 10) and count == len(owned) == sum(layer//10 == dev for layer, _, _ in expected.values()) and
              payload == verified == sum(v['runtime_bytes'] for v in owned), 'Dense owner summary differs')
         owners[dev] = {'first': first, 'last': last, 'banks': count, 'payload_bytes': payload, 'verified_bytes': verified}
     payload = sum(v['runtime_bytes'] for v in banks.values())
-    need(payload == 879493120 and set(owners) == set(range(4)), 'Dense total payload/owner coverage differs')
-    return {'banks': banks, 'layers': layers, 'owners': owners, 'resident_dense_banks': 130,
+    need(payload == total and set(owners) == set(range(4)), 'Dense total payload/owner coverage differs')
+    return {'banks': banks, 'layers': layers, 'owners': owners, 'resident_dense_banks': len(expected),
             'extra_bytes': payload, 'verified_bytes': payload, 'full_byte_readback': True,
             'finite_prompt_weights': True, 'original_dense_weights_retained': True,
-            'math_identity': DENSE_PROFILE, 'layout_identity': DENSE_LAYOUT,
+            'math_identity': math_identity, 'layout_identity': DENSE_LAYOUT,
             'hash_scope': 'Full derived dense W4 payload; original expert banks are outside this witness'}
 
 
@@ -369,6 +419,12 @@ def bank_witness(log, dot):
                   'router': router_startup_witness(log)}
         require_bank_summary(result, PHASE_ROUTER_PROFILE)
         return result
+    if dot == QSA_OUTPUT_IMPL:
+        need(not any(line.startswith(('NATIVE_COMPOSITION_PROFILE ', 'QWEN4_ROUTER_PROFILE ', 'QWEN4_MODALITY_PROFILE ',
+                                    'QWEN4_HC_DOT2_', 'QWEN4_HC_MIXED_BF16_'))
+                     for line in log.splitlines()), 'Unexpected altered HC/router or modality profile')
+        return {'math_identity': QSA_OUTPUT_PROFILE, 'experts': bank_witness(log, 'w4a4-phase'),
+                'dense': dense_bank_witness(log, qsa_output=True)}
     if dot in BODY_IMPLEMENTATIONS.values():
         profile = next(p for p, i in BODY_IMPLEMENTATIONS.items() if i == dot)
         composition_startup_witness(log, profile)

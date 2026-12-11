@@ -380,8 +380,8 @@ const WeightRef* need(const LayerView& v, const char* suffix, std::string& err) 
 
 bool native_of(const WeightRef* w, const std::string& name, std::string& err) {
     if (w == nullptr) return false;
-    const auto dense_shape=qwen4_dense_w4::shape(name);
-    if(qwen4_dense_w4::requested() && dense_shape.selected && !qwen4_dense_w4::weight_valid(*w,dense_shape)){
+    const auto dense_shape=qwen4_dense_w4::selected_shape(name);
+    if(dense_shape.selected && !qwen4_dense_w4::weight_valid(*w,dense_shape)){
         err="verify: missing or invalid explicit W4 bank: "+name;return false;
     }
     if (w->native_data == nullptr) {
@@ -1224,8 +1224,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int side_mixer_mode = loop_steps_ ? 0 : g_side_mixer();
     const bool side_mixer = side_mixer_mode >= 1;
     const bool side_proj = side_mixer_mode >= 2 && !batch_rec_;   // fork b063c13: the GDN gate projection, the QSA queries
-    const bool dense_w4_on=qwen4_dense_w4::requested();
-    if(dense_w4_on && (qwen4_dense_w4::config().error || !kQ4Lite || g.n_layers!=40 ||
+    const auto& dense_config=qwen4_dense_w4::config();
+    const bool dense_w4_on=qwen4_dense_w4::verifier_w4(dense_config,false);
+    if(dense_config.requested && (dense_config.error || !kQ4Lite || g.n_layers!=40 ||
        T<1 || T>8 || side_mixer_mode || df_branch_ || dense_peers_.enabled() || tree_ || batch_rec_ || loop_steps_)){
         err="verify: explicit dense W4 requires admitted Qwen4 linear PP4 without alternate dense branches";return false;
     }
@@ -1569,8 +1570,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // a projection input's q8_1 blocks and their interleaved copy in one launch (native_quantize_q8_1_il, the same
         // bytes): Turing default (+0.5..+1 % decode, two launches fewer per GDN layer and per QSA layer); STRATA_QIL=0 / 1
         // forces it off / on
-        auto quant_in = [&](const float* x, int n_in) {
-            if(dense_w4_on){
+        auto quant_in = [&](const float* x, int n_in, bool qsa_output=false) {
+            if(qwen4_dense_w4::verifier_w4(dense_config,qsa_output)){
 #if defined(STRATA_HIP_GFX906)
                 if(!strata::kernels::qwen4_dense_prepare_f32(x,n_in,n,8,xq_,cs))
                     throw std::runtime_error("dense W4 direct A8 prepare failed");
@@ -1591,13 +1592,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             native_quantize_q8_1(x, xq_, n_in, n, cs);
             il_ready = false;
         };
-        auto mm = [&](const WeightRef* w, float* out, int n_in, int n_out) {
-            if(dense_w4_on){
+        auto mm = [&](const WeightRef* w, float* out, int n_in, int n_out, bool qsa_output=false) {
+            if(qwen4_dense_w4::verifier_w4(dense_config,qsa_output)){
 #if defined(STRATA_HIP_GFX906)
                 const auto layout=strata::kernels::qwen4_dense_w4_layout(n_in,n_out);
                 if(!w || w->ne0!=n_in || w->ne1!=n_out || w->dense_w4_bytes!=layout.bytes ||
                    !strata::kernels::qwen4_dense_w4_mm(w->dense_w4,xq_,out,n_in,n_out,n,n_out,8,6,cs))
                     throw std::runtime_error("dense W4 verifier projection failed");
+                if(qsa_output)qwen4_dense_w4::note_qsa_output(dense_config,qwen4_dense_w4::Consumer::VerifierRecord,int(l));
                 return;
 #else
                 throw std::runtime_error("dense W4 requires gfx906");
@@ -2200,10 +2202,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         qsa_gate_apply_f32(attn_ + t * NH * HD, qfull_ + t * NH * 2 * HD, s, attn32_ + t * NH * HD, cs);
                 }
                 stamp(l, 14, grp);
-                quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
+                quant_in(attn32_ + tb * NH * HD, (int) (NH * HD), true);
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
-                } else mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);
+                } else mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N, true);
                 if (!lora(LoopTarget::QsaOut,attn32_+tb*NH*HD,NH*HD,bo_+tb*N,N)) return false;
             }
         } catch (const std::exception& e) {
