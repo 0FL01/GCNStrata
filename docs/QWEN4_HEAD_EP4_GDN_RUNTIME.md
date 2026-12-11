@@ -82,3 +82,47 @@ without changing that native witness. Block ABBA results are distinguished from
 the interleaved layer pairs. Neither screen is an AgentOps throughput result.
 Fresh own state, live task quality, full prefill cost and filled 350K capacity
 remain required before deployment.
+
+## R15 complete-layer result
+
+The corrected R15/073 packet uses the complete selected e12 configuration
+environment, with the same explicit tuple in every arm. The older queued
+R15/070 packet omitted the HC and Q8 controls. It failed the probe's initial
+admission before model execution, produced no measured cases and remains an
+immutable failed antecedent. Its results are not used as a control.
+
+The 073 original layer0 discriminator passed its own complete output, routes,
+state, all narrow accepted prefixes, captured A/B/A and weight-readback checks.
+It retained 509 JSON records, including 440 clean samples from 11 ABBA cycles
+per pair and width. Layer0 uses its original expert weights; the phase expert
+region in the complete40 runtime requires its separate full-model gate.
+
+Against Legacy EP4, T2 body time fell from 551.039 to 461.439 us and complete
+host time from 883.054 to 781.246 us. T3 body fell from 636.800 to 547.679 us
+and host from 980.172 to 869.805 us. These are about 16.3%/14.0% body and
+11.5%/11.3% complete-host improvements. T8 changed little and the unchanged
+T512 path remained about 29.53 ms. These values use the declared upper-middle
+median of 22 samples; the receipt also gives conventional middle-pair medians.
+
+The separate selected-control pair still favors selected e12. At T2, its body
+was 425.759 us versus 462.080 us for the successor; complete host was 501.147
+versus 781.195 us. At T3, body was 528.800 versus 540.959 us and host 608.762
+versus 870.823 us. T512 selected body was 19.338 ms versus 29.537 ms. The useful
+gain within EP4 admits a bounded fresh complete40 state and verifier-cost
+screen. It establishes no selected-runtime or AgentOps speedup.
+
+The public raw pins and all paired costs are in
+[`head-ep4-gdn-layer-r15.json`](../bench/qwen4_decode/receipts/head-ep4-gdn-layer-r15.json).
+
+### Environment and session scope
+
+The new GDN enum does not remove environment selectors consumed by reused
+operators. In frozen649, the standalone adapter fixes only part of that tuple;
+the session configuration does not yet fingerprint the remaining selectors.
+The adapter's prefill chunk also partitions PromptG32 and is absent from the
+session identity. The R15 successor packets sanitize ambient numerical controls
+and explicitly bind the full selected configuration plus chunk512. Their own
+state evidence applies only to that tuple. Before adapter deployment or broader
+SessionFile reuse, a successor must enforce and identify the admitted numerical
+environment and prompt partition policy. The frozen measured binary remains
+unchanged.
