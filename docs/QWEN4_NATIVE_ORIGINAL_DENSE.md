@@ -79,3 +79,36 @@ must use fresh campaign ownership and its own replay, with no quality
 inherited from the failed full composition or the phase profile.
 
 Evidence: `bench/qwen4_decode/receipts/20261210-r14-original-dense-native.json`.
+
+## R15 live qualification: quality gate failed
+
+The exact `42db832` runtime / `803ec47f` ELF, using the explicit restored-e12
+reference context, completed the unchanged two-round AgentOps window with
+**7/8 tasks passing**: 3/4 in round zero and 4/4 in round one. The round-zero
+cache-audit task issued a shell call that changed to `/work` and wrote
+`analysis.json`; the harness rejected the resulting archive because it contained
+data outside the task root. The raw tool call and original BoundaryError are
+retained. The succeeding round does not erase this failure.
+
+The frozen 24-request own replay preserved canonical responses, usage, finish
+reasons and committed work exactly. Eighteen requests had different adaptive
+draft counters; their raw accounting was valid under the replay contract pinned
+before execution. The original raw harness status remains `MISMATCH`; the
+prospective result/work contract and task-quality decision remain separate.
+
+All 57 live requests, the 24 replay requests, complete joint bank readbacks,
+both router consumers and owned cleanup were independently reparsed. The worker
+finished with exit zero and no timeout/cleanup error; the live supervisor exited
+one because qualification failed. The R14 own-state, actual349K+16 and actual64K
+prerequisites remain passing and unchanged.
+
+Diagnostic live generation was 26044 native tokens in 193774.8 ms, or
+134.40344 t/s. The candidate and reference performed different output work, and
+there is no valid aggregate TTCR for eight successful candidate tasks. This
+profile is **not qualified for deployment**. The evidence does not isolate the
+remaining HC or router arithmetic as the cause of the task failure.
+
+The sanitized [R15 negative receipt](../bench/qwen4_decode/receipts/20261211-r15-original-dense-http-negative.json)
+binds the exact runtime, raw closure, independent reexecution, and unchanged
+prerequisites. `recompute_original_dense_http.py` is the CPU-only raw reader;
+it neither reruns a task nor relaxes its predicate.
