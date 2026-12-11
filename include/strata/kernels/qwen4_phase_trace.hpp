@@ -7,6 +7,7 @@ namespace strata::kernels {
 // dispatch and shared-stream policy are not changed by this observer.
 enum class Q4Phase : int {
     StageEntry = 0, WaitDone, PayloadDone, HandoffBegin, HandoffDone, StageDone,
+    GroupEntry, // width = actual local rows, layer = absolute row offset in parent
     LayerBegin = 10, Hc0Begin, Hc0Done, MixerBegin, GdnRecBegin, GdnRecDone,
     QsaAttnBegin, QsaAttnDone, MixerDone, Hc1Begin, Hc1Done, RouterDone,
     SharedBegin, SharedDone, RoutedBegin, RoutedGuDone, RoutedHqDone,
