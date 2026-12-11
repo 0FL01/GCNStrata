@@ -67,6 +67,27 @@ class HcCaptureTest(unittest.TestCase):
             for raw in (original[:-1],original+b'\0',b'BADMAGIC'+original[8:]):
                 bad.write_bytes(raw)
                 with self.assertRaises(ValueError):read_hc_capture(bad)
+            # The selective dense probe consumes the same writer bytes,
+            # including exact width and half, rather than a T8 prefix.
+            reader = r'''#include "gdn_qkv_capture.hpp"
+#include <iostream>
+int main(int argc,char** argv){try{auto f=strata::bench::gdn_qkv::read(argv[1]);
+ for(int t=1;t<=3;++t)for(int epoch=0;epoch<2;++epoch){const auto& x=f[t-1][epoch];
+  if(x.width()!=t || x.mixed.size()!=size_t(t)*2048 || x.mixed.front()!=float(epoch*1000+3))return 3;}
+ return 0;}catch(const std::exception& e){std::cerr<<e.what();return 2;}}
+'''
+            (d/'reader.cpp').write_text(reader)
+            subprocess.run([shutil.which('g++') or 'c++','-std=c++20','-O2','-I'+str(ROOT/'bench/qwen4_decode'),
+                            str(d/'reader.cpp'),'-o',str(d/'reader')],check=True)
+            selected = sorted((read_hc_capture(p)['meta']['T'],read_hc_capture(p)['meta']['pos'],p)
+                              for p in files if (m:=read_hc_capture(p)['meta'])['instance']==1 and m['half']==0 and m['T']<=3)
+            paths=[str(row[2]) for row in selected];listing=d/'gdn-frames.txt'
+            listing.write_text('\n'.join(paths)+'\n')
+            subprocess.run([str(d/'reader'),str(listing)],check=True,capture_output=True)
+            for invalid in (paths[:-1],paths+[paths[0]], [paths[0],paths[0],*paths[2:]],
+                            [str(files[0]),*paths[1:]]):
+                listing.write_text('\n'.join(invalid)+'\n')
+                self.assertEqual(subprocess.run([str(d/'reader'),str(listing)],capture_output=True).returncode,2)
             env['STRATA_Q4_HC_CAPTURE_LAYERS']='0,0';p=subprocess.run([str(d/'writer')],env=env,capture_output=True)
             self.assertEqual(p.returncode,3);self.assertIn(b'duplicate layer',p.stderr)
 
