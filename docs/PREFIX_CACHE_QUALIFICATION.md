@@ -10,12 +10,20 @@ a lease, reset caches, execute tools, or change historical cold receipts. Run it
 inside the already admitted, isolated serving window, in the process namespace
 where the actual native PID and installed source/tokenizer paths are visible.
 
-For a diagnostic window, enable `STRATA_PP4_SNAPSHOT_TRACE=1` and `STRATA_TRACE=1`
-in the explicitly bound profile and continuously capture the native stderr into
-a file. These observers already exist in e12; no candidate ELF rebuild is needed.
+For a diagnostic window, enable `STRATA_TRACE=1` in the explicitly bound profile
+and continuously capture native stderr into a file. This request/checkpoint
+observer already exists in e12; no candidate ELF rebuild is needed.
 The log must receive each complete native summary promptly, not a later batch
 export. Retain its identity with the serving profile. Clean warm timing should
 use a separately bound window without the diagnostic observers.
+
+The older `STRATA_PP4_SNAPSHOT_TRACE=1` observer is gated on 48 layers and an
+enabled parking budget in e12. It does **not** emit direct prefix-decision traces
+for the 40-layer Qwen4 profile. The gate joins request/completed-summary frames in
+that case and explicitly stores unobserved native live-LCP/source fields as null.
+Where direct prefix tracing is supported, it also joins and verifies that decision.
+Do not enable a host parking budget or rebuild a prepared candidate just to make
+an inapplicable observer print.
 
 First verify the installed process, using its native `--serve` PID:
 
@@ -52,21 +60,21 @@ deployment regression. Each body remains byte-identical to its frozen request.
 
 For every request the gate uses the installed renderer/tokenizer to calculate
 input IDs and LCP, captures the actual HTTP reply and joins its counters to native
-metrics and the prefix-decision/completed-summary log frame. It verifies:
+metrics and the request/completed-summary log frame. It verifies:
 
 - `prompt_tokens = prompt_read + reused` and the installed rendered token count;
 - HTTP `prompt_tokens_details.cached_tokens`, `timings.cache_n`, native metrics
   `reused`, and the native summary all agree;
-- the native selected checkpoint equals completed reuse and log/HTTP durations
-  agree within the log's integer-millisecond rounding;
+- a direct native prefix decision, when available, equals completed reuse;
+  log/HTTP durations agree within the log's integer-millisecond rounding;
 - stable append-only tool turns reuse at least the preceding prompt's last-turn
   checkpoint (including the configured trailing-effort boundary), not merely a
   token or a small shared system prefix;
 - the installed process/ELF/argv identity is unchanged throughout the window.
 
 The receipt also records checkpoint save positions/costs, input LCP and first
-input divergence, native committed-tip LCP, reused/read counters, PP/decode and
-HTTP wall times. No arbitrary LCP is forced into a recurrent state. A live tip
+input divergence, native committed-tip LCP when observable, reused/read counters,
+PP/decode and HTTP wall times. No arbitrary LCP is forced into a recurrent state. A live tip
 may legally reuse more than the preceding *input* LCP because it includes the
 previous generated suffix. Renderer/client rewrites are localized at their
 first token divergence; insufficient stable tool continuations fail the gate.
