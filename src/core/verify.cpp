@@ -1147,7 +1147,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
     };
     const bool phase_trace = qwen4_phase_trace_requested();
-    const bool phase_width = phase_trace && (T == 2 || T == 3);
+    const bool phase_width = phase_trace && (T == 2 || T == 3 || T == 4 || T == 6 || T == 8);
     auto phase_stamp = [&](Q4Phase phase, int layer = -1, const int32_t* route_ids = nullptr) {
         if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
             qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
@@ -1312,8 +1312,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              row_codes, row_groups, emb_, cs);
         broadcast_streams(emb_, R_, N, (int) HC, T, cs);
     }
-    if (lb_ == 0) phase_stamp(Q4Phase::WaitDone);
-    phase_stamp(Q4Phase::PayloadDone);
+    if (!micro) {
+        if (lb_ == 0) phase_stamp(Q4Phase::WaitDone);
+        phase_stamp(Q4Phase::PayloadDone);
+    }
     auto loop_ok = [&](hipError_t rc, const char* phase) {
         if (rc == hipSuccess) return true;
         err=std::string("verify Loop ")+phase+": "+hipGetErrorString(rc);
@@ -2604,6 +2606,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         for (int grp = 0; grp < G; ++grp) {
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
+            if (phase_width)
+                qwen4_phase_trace_mark(Q4Phase::GroupEntry, n, tb, step_ + kStepPos, cs);
             if (lb_ > 0) {
                 const float* hin = hand_in_ + (size_t)hrow0 * HB;
                 wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
@@ -2613,13 +2617,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 copy_from_mapped(inj2_ + tb * HC, hin + (size_t)T * (HC + 1) * N + (size_t)tb * HC, (int64_t)n * HC, cs);
             }
             if (lb_ == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
+            phase_stamp(Q4Phase::WaitDone);
             micro_stamp(MicroTracePhase::PayloadDone, grp);
+            phase_stamp(Q4Phase::PayloadDone);
             if (!pre(lb_, grp)) return false;
             for (int64_t l = lb_; l < le_; ++l) {
                 if (!post(l, grp)) return false;
                 if (l + 1 < le_ && !pre(l + 1, grp)) return false;
             }
             micro_stamp(MicroTracePhase::ComputeDone, grp);
+            phase_stamp(Q4Phase::HandoffBegin);
             if (le_ < g.n_layers) {
                 float* hout = hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
@@ -2628,9 +2635,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
+            phase_stamp(Q4Phase::HandoffDone);
         }
         if (le_ < g.n_layers) {
             micro_stamp(MicroTracePhase::StageDone);
+            phase_stamp(Q4Phase::StageDone);
             return true; // do not lower ready back to1
         }
     } else {
