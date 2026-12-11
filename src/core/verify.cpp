@@ -595,6 +595,10 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
+    if (dot8_bank_) {
+        const OnDevice on(device_);
+        cudaFree(dot8_bank_);
+    }
     if (arena_b_) cudaFree(arena_b_);
     if (h_commitb_) cudaFreeHost(h_commitb_);
     if (qcnt_) cudaFree(qcnt_);
@@ -1214,6 +1218,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return !batch_rec_ && direct512_layers_ && (direct512_layers_ & (uint64_t(1) << l)) &&
                ar_on() && !ep4 && !ep_helper_.enabled() && n >= 1 && n <= 4;
     };
+    // Never mix arithmetic targets on a width change (including T1).
+    if (dot8_bank_) {
+        for (int group=0; group<G; ++group)
+            if (!direct512(dot8_first_,te_[group]-tb_[group])) {
+                err="verify: DOT8 GU lost its direct resident schedule";
+                return false;
+            }
+    }
     // S26 STRATA_LFUSE=1: where the shared expert's gate / scale fusions apply (the paths they replace are the ones taken)
     auto lfuse_on = [&](int n) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
@@ -1454,6 +1466,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             pending = false;
         }
         bool hc_capture_ok = true;
+        const bool adapted = loop && loop->lora;
+        const bool sh_fork = !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
+        // A forked shared branch prepares its own Q8. Otherwise QDEDUP
+        // is the only remaining consumer of FFN-side HC Q8 on DOT8 layers.
+        const bool shared_q8 = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
         auto gr_read_group = [&](int half, bool apply, float* inj_prev, float* inj_out) {
             FusedGrArgs fa[kFusedGrMaxT];
             for (int t = tb; t < te; ++t) {
@@ -1469,7 +1486,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 a.s_down = wd[half]->q8_scale; a.s_up = wu[half]->q8_scale;
                 a.eps = EPS; a.lo = lo_ + t * g.hc_lr; a.rs = rs_ + t * HC;
                 a.inject_out = inj_out + t * HC; a.mixed = mixed_ + t * N;
-                if (qcnt_ != nullptr) {   // S26 STRATA_QFUSE: the consumer's q8_1 image written by the read itself
+                if (qcnt_ != nullptr && (!half || !dot8_layer(l) || shared_q8)) {   // S26 STRATA_QFUSE: the consumer's q8_1 image written by the read itself
                     a.q8_cnt = qcnt_;
                     if (half == 0) a.q8_mixed = xq_ + (size_t) (t - tb) * (N / 32) * 36;
                     else if (strata::kernels::cpu::expert_layout().native) a.q8_mixed = nat_xq_ + (size_t) t * (N / 32) * 36;
@@ -2156,8 +2173,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             const char* e = std::getenv("STRATA_SH_FORK_LATE");
             return !e || e[0] != '0';
         }();
-        const bool adapted = loop && loop->lora;
-        const bool sh_fork = !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
         const bool sh_fork_late = sh_fork && sh_fork_late_env && !ar_on();
         cudaStream_t sh_stream = sh_fork ? sh_cs_ : cs;
         if (sh_fork && !sh_fork_late) {
@@ -2276,7 +2291,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // These two main-stream markers retain the ordered partition. With a
         // fork they bound only the dispatch gap, never shared arithmetic.
         phase_stamp(Q4Phase::SharedBegin, int(l));
-        bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
         {
             const WeightRef *wgi = need(v, "ffn_gate_inp_shexp.weight", err), *wsg = need(v, "ffn_gate_shexp.weight", err),
                             *wsu = need(v, "ffn_up_shexp.weight", err), *wsd = need(v, "ffn_down_shexp.weight", err);
@@ -2294,8 +2308,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
             // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
             // native_quantize_q8_1 write the same bytes)
-            qdedup = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
-            if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
+            if (shared_q8 && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
             if (!shared_expert_native_bf16_enabled()) {
                 if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
                 else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
@@ -2319,7 +2332,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else
                 shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
                                     sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
-                                    qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
+                                    shared_q8 ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
                                     (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
                 sg_gated_[grp] = sg_ready;
             } catch (const std::exception& e) {
@@ -2332,8 +2345,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         phase_stamp(Q4Phase::SharedDone, int(l));
         if (strata::kernels::cpu::expert_layout().native) {
-            if (!qdedup)
-                if (!q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            // QDEDUP's Q8 image, when used, belongs to the unchanged shared
+            // expert. The routed chain consumes only these two signed planes.
+            if (dot8_layer(l))
+                qwen4_dot8_prepare(xm,n,dot8_input_+size_t(tb)*kDot8InputBytes,cs);
+            else
+#endif
+            if (!shared_q8 && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
@@ -2463,9 +2482,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
             } else if (direct512(l, n)) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
-                native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
-                    hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
-                    hit_scratch_, parts_out, m_plan_err_, cs);
+                if (dot8_layer(l)) {
+                    native_qwen4_dot8(ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,slot_off_d_,
+                        dot8_bank_+size_t(l-dot8_first_)*256*kDot8GuBytes,dot8_input_+size_t(tb)*kDot8InputBytes,
+                        hit_scratch_,parts_out,m_plan_err_,cs);
+                } else {
+                    native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
+                        hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
+                        hit_scratch_, parts_out, m_plan_err_, cs);
+                }
 #endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
@@ -3005,6 +3030,78 @@ bool Verifier::ep_window_eligible() const {
            !Qwen4EpHelper::requested() && !Qwen4DensePeers::requested();
 }
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+bool Verifier::prepare_dot8_gu(size_t arena_bytes, size_t reserve, std::string& err) {
+    using namespace strata::kernels;
+    const OnDevice on(device_);
+    const auto reject = [&](const char* reason) {
+        err = "DOT8 GU owner " + std::to_string(device_) + ": " + reason;
+        return false;
+    };
+    int current = -1;
+    if (cudaGetDevice(&current) != cudaSuccess || current != device_ || device_ < 0 || device_ > 3 ||
+        lb_ != 10*device_ || le_ != lb_+10 || max_t_ != 8 || qwen4_micro_pipeline_setting() != 4 ||
+        !ar_on() || dot8_bank_ || !hits_.cache_base || !h_res_ || !hits_.d_res || !hits_.slot_off ||
+        hits_.n_slots != 2560 || !slot_off_d_ || !m_plan_err_ || !cs_ || !hit_scratch_)
+        return reject("requires fresh MICRO4 resident original owner");
+    for (auto exec : exec_) if (exec) return reject("capture already started");
+    for (auto exec : exec_nr_) if (exec) return reject("nonresident capture already started");
+    const auto& layout = strata::kernels::cpu::expert_layout();
+    if (!layout.native || layout.fmt.size()!=40 || layout.bytes.size()!=40 ||
+        hits_.slot_off[0] || hits_.slot_off[2560]!=arena_bytes)
+        return reject("inconsistent native bank extents");
+    std::array<int32_t,2560> slots;
+    if (cudaMemcpy(slots.data(), hits_.d_res + lb_*256, sizeof slots, cudaMemcpyDeviceToHost)!=cudaSuccess ||
+        !std::equal(slots.begin(),slots.end(),h_res_ + lb_*256)) return reject("resident map mismatch");
+    std::array<bool,2560> seen{};
+    for (int l=int(lb_); l<le_; l++) {
+        const auto& f=layout.fmt[l];
+        if (!(direct512_layers_ & (uint64_t(1)<<l)) || !qwen4_direct512_layout(f) ||
+            f.gu_type!=(l<8?23:l<32?12:13) || f.d_type!=(l<32?13:14) || f.bytes!=layout.bytes[l])
+            return reject("requires all three original R6 DIRECT512 layouts");
+        for (int e=0;e<256;e++) {
+            int slot=slots[(l-lb_)*256+e];
+            if (unsigned(slot)>=2560 || seen[slot]) return reject("missing or duplicate slot");
+            seen[slot]=true;
+            const auto begin=hits_.slot_off[slot], end=hits_.slot_off[slot+1];
+            if ((begin&3) || begin>end || end>arena_bytes || end-begin<f.bytes)
+                return reject("invalid resident slot extent");
+        }
+    }
+    dot8_first_=std::max(8,int(lb_));
+    const int limit=std::min(32,int(le_));
+    const size_t bank_bytes=size_t(limit-dot8_first_)*256*kDot8GuBytes;
+    const size_t bytes=bank_bytes+max_t_*kDot8InputBytes;
+    size_t before=0, after=0, total=0;
+    // As with draft head TP4, keep the configured floor plus lazy graph/BLAS
+    // headroom. There is no full-size staging copy during conversion.
+    const size_t floor=reserve+(512ull<<20);
+    if (cudaMemGetInfo(&before,&total)!=cudaSuccess || before<bytes || before-bytes<floor) {
+        std::fprintf(stderr,"DOT8_GU_REJECT dev=%d free=%zu required=%zu floor=%zu\n",device_,before,bytes,floor);
+        return reject("insufficient free VRAM before sidecar allocation");
+    }
+    if (cudaMalloc((void**)&dot8_bank_,bytes)!=cudaSuccess) return reject("allocation failed");
+    dot8_input_=dot8_bank_+bank_bytes;
+    // Reuse the first word of the not-yet-live activation scratch for pack status.
+    auto* status=reinterpret_cast<uint32_t*>(dot8_input_);
+    if (cudaMemsetAsync(status,0,sizeof *status,cs_)!=cudaSuccess) return reject("pack status init");
+    for (int l=dot8_first_;l<limit;l++)
+        if (!qwen4_dot8_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,
+                             dot8_bank_+size_t(l-dot8_first_)*256*kDot8GuBytes,status,cs_))
+            return reject("pack launch");
+    uint32_t failed=1;
+    if (cudaStreamSynchronize(cs_)!=cudaSuccess ||
+        cudaMemcpy(&failed,status,sizeof failed,cudaMemcpyDeviceToHost)!=cudaSuccess || failed)
+        return reject("pack failed or invalid coefficient");
+    if (cudaMemGetInfo(&after,&total)!=cudaSuccess || after<floor) return reject("post-pack reserve");
+    dot8_reserve_=reserve;
+    std::fprintf(stderr,"DOT8_GU_READY dev=%d layers=[%d,%d) gu_bytes=%zu workspace=%zu free_before=%zu "
+                        "free_after=%zu startup_floor=%zu down=original_q5_k schedule=MICRO4-PW0\n",
+                 device_,dot8_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
+    return true;
+}
+#endif
+
 bool Verifier::prepare_qwen4_ep_window(std::string& err) {
     if (!Qwen4EpWindow::requested()) return true;
     if (ep_window_) return ep_window_->enabled();
@@ -3517,6 +3614,18 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         }
         // Include the last owner and commit graphs, which are instantiated
         // after the peer captures. No capacity queries on warmed windows.
+        if (captured && dot8_bank_) {
+            for (Verifier* owner=this;owner;owner=owner->next_) {
+                const OnDevice on(owner->device_);
+                size_t free=0,total=0;
+                int current=-1;
+                if (!owner->dot8_bank_ || cudaGetDevice(&current)!=cudaSuccess || current!=owner->device_ ||
+                    cudaMemGetInfo(&free,&total)!=cudaSuccess || free<owner->dot8_reserve_) {
+                    err="verify: DOT8 GU post-capture owner reserve failed";
+                    return false;
+                }
+            }
+        }
         if (captured && ep_window_ && !ep_window_->check_capacity(err)) return false;
         if (captured && dense_peers_.selective() && !dense_peers_.check_capacity(err)) return false;
     }

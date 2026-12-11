@@ -93,3 +93,23 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 
 - Accepted on four gfx906, original Qwen4 banks, MICRO4 PW0. [R6](2026-12-12-architectural-frontier-r6.json), source `ff97c7db`. Matched warm 1556 tokens: controls 124.69/124.97, index512 127.94, +direct512 133.81, +draft TP4 137.76/137.94. Direct alone 131.51. Pricing uses actual adaptive asks, not additive component deltas.
 - Independent generic index oracle and 20 captured expert cases including invalid slot recovery passed. B2–8 standalone drafter bitwise checks are in R5. Successful on real tasks and deployed. TAP carry only on a live match. TP4 asks require the original packed Q8 head on GPU3 and reserved helper space. Forced rejection replaces the ask, not the target.
+
+### H-GU-DOT8 PP4 — R6 implementation, hardware gate pending
+
+Reported 144-case gfx906 component screen (`a19bd7c9`, two actual windows
+per layer and width): DIRECT512 → signed W4A8 full routed chain T2
+103.64→95.27, T3 134.04→122.91, T8 294.13→287.60 µs. This is **not** a
+model speedup: MICRO4 subdivides wide windows, shared Q8 can still be needed,
+and different target arithmetic may change draft yield.
+
+`research/pp7-gu` from `1784e524`, [default-off option](../../bench/qwen4_decode/README.md#r6-pp4-signed-w4a8-gu-screen-research-only).
+On amude `~/strata-rd/pp7-gu/`, PP6 build script, `build/strata` SHA256
+`be834cc8843901a55eb8e4ed21597838dd3ca5fa3f6f27a489d6341821834fff`;
+`strata-poly` also linked. CPU checks: all 256 signed activation splits,
+48 sampled actual GU matrices across 24 layers against GGUF dequant before
+half rounding, T1..8 partition test and affine phase seam test. PP6 combo
+capacity first-run logs showed 8412/7926/8308/5790 MiB free after loading;
+subtracting the GU banks gives about 7772/4726/5108/5150 MiB before lazy
+allocations. Estimates only. No integrated GPU execution, peak measurement,
+state qualification, TTCR or deployment. Test the GPU pack and own-state
+replay separately from the prior component's host pack.

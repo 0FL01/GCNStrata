@@ -118,3 +118,32 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### R6 PP4 signed W4A8 GU screen (research only)
+
+Use a new private R6 config copy. Set `STRATA_Q4_GU_DOT8=1` in its engine
+`env`; unset or `0` is the control. Keep `--pipeline-windows 0` explicit,
+original native PP4 10/20/30, MICRO4 spec8, DFlash HEAD_TP4 on GPU3, all
+three DIRECT512 switches and immutable resident slots. No adaptive swaps,
+prompt loans, alternate expert layouts, batch or EP. Use the same ELF for
+both arms with [own warm observations](PROFILE_NATIVE.md), not R6 output IDs
+as a candidate oracle. A different session config fingerprint separates disk
+checkpoints. Do not mix in-memory prefixes between arms.
+
+Only routed verifier GU layers 8–31 change, including T1. Each 32-value
+activation group orients its scale so the largest extremum gets the -136
+endpoint; the other endpoint is +119. Two signed nibbles give `q=16*h+l`.
+The wave reduces `d*fma(a,16*dot(c,h)+dot(c,l),b*sum(q))`, with signed
+`c=code-8`, half2 `(a,b)` and fixed DPP order. The shared expert can still
+consume its own Q8. Hidden SiLU/Q8, DIRECT512 Q5_K Down, prefill, route order,
+commit and rollback are unchanged. The sidecar and activation workspace are
+not session state; recompute all active token rows before each GU.
+
+Require four `DOT8_GU_READY` records and `DOT8_GU_ACTIVE` before READY.
+GU-only sidecars are packed directly from resident slots after draft placement:
+640/3200/3200/640 MiB plus 20 KiB per owner. The original weights remain
+resident. Startup checks the slot permutation and extents and requires
+`max(configured reserve,768 MiB)+512 MiB` free after allocation; first graph
+captures recheck the reserve without the lazy allowance. Check actual peaks,
+10,240 slots, prefill cap, 350K, own T1/prefix and rollback/STOP, cache6 warm
+reuse, adaptive yield and AgentOps quality before considering deployment.

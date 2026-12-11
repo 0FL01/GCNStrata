@@ -109,6 +109,9 @@ public:
     bool init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
               const NativeHead* head, int max_t, std::string& err);
 
+    // Late admission after R6 cache, prompt scratch and draft TP4 placement.
+    bool prepare_dot8_gu(size_t arena_bytes, size_t reserve, std::string& err);
+
     /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
     /// Retains prefill banks, copies/proves foreign quarters, before serving requests.
     bool prepare_qwen4_ep_window(std::string& err);
@@ -501,6 +504,11 @@ private:
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none
     std::atomic<bool> released_{false};  ///< #267: release_gpu_waits ran (maybe on the watchdog thread): no more windows
+    uint8_t* dot8_bank_ = nullptr;       ///< Device-local GU only; activation workspace follows it
+    uint8_t* dot8_input_ = nullptr;
+    int dot8_first_ = 0;
+    size_t dot8_reserve_ = 0;
+    bool dot8_layer(int64_t l) const { return dot8_bank_ && l >= 8 && l < 32; }
     uint64_t direct512_layers_ = 0;      ///< Original GGUF layer mask, snapshotted before capture
     bool all_resident_ = false;           ///< 100% of experts in [lb_, le_) resident in VRAM: zero-doorbell graph
     /// #871: the zero-doorbell graph plans from the device residency table alone, so it is only right while every
