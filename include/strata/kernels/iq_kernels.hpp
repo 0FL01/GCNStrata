@@ -76,11 +76,21 @@ template<class Layout> bool qwen4_direct512_layout(const Layout& f) {
            f.down_off == 1024 * gu && f.bytes == f.down_off + 2048 * down;
 }
 
+struct Direct512Shared {
+    const void *gate, *up, *down;
+    const uint16_t* gate_in;
+    const float* x;
+    void* hidden;
+    float *logit, *out;
+    bool check_bits;
+};
+
 /// Qwen4 resident-only, validated GU type above, K=8, T=1..4. Uses
 /// native expert scratch; both hidden blocks and output are in route order.
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
-                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream);
+                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
+                            const Direct512Shared* shared = nullptr);
 
 /// A770 port (STRATA_PF_XMX=2): up to kXmxGroupMax experts' products in one XMX launch, the weights decoded from the
 /// quantized rows into local memory.  Expert i: Y_i[cnt[i]][N] = X_i . W_i^T (X FP16, Y FP32, rows back to back).

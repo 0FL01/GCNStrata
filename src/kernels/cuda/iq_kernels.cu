@@ -5495,16 +5495,84 @@ static_assert(sizeof(block_iq4_xs) == 136 && sizeof(block_q4_K) == 144 && sizeof
 template<int TG> constexpr int direct_gu_bytes = TG == 23 ? 8 * sizeof(block_iq4_xs) :
     TG == 12 ? 8 * sizeof(block_q4_K) : 8 * sizeof(block_q5_K);
 
+// R6 shared is Q8_0, not routed Q4/Q5. Reproduce SmallTraits<Q80Block,8>
+// wave64 lane order (four lanes/block, sixteen blocks/iteration). R and
+// NCOLS in the native policy change reuse but not this reduction.
+template<int Blocks>
+__device__ __forceinline__ float shared512_dot(const void* weights, const block_q8_1* x, int row) {
+    const int lane = threadIdx.x & 63;
+    const auto* w = static_cast<const block_q8_0*>(weights) + row * Blocks;
+    float v = 0;
+#pragma unroll
+    for (int b = lane / 4; b < Blocks; b += 16)
+        v += vec_dot_q8_0_q8_1(w, x + b, b, 2 * (lane & 3));
+#pragma unroll
+    for (int off = 32; off; off >>= 1) v += __shfl_xor(v, off, 64);
+    return v;
+}
+
+// The 256x8 router does not take the 512x10 aux route. Give each token
+// one extra GU CTA with native_bf16's 2048-wide MMVF reduction instead.
+__device__ __forceinline__ void shared512_gate(Direct512Shared sh, int t, float* partials) {
+    const int tid = threadIdx.x;
+    float v = 0;
+#pragma unroll
+    for (int i = 2 * tid; i < 2048; i += 512) {
+        v = __fmaf_rn(__uint_as_float(unsigned(sh.gate_in[i]) << 16), sh.x[t * 2048 + i], v);
+        v = __fmaf_rn(__uint_as_float(unsigned(sh.gate_in[i+1]) << 16), sh.x[t * 2048 + i+1], v);
+    }
+#pragma unroll
+    for (int off = 16; off; off >>= 1) v += __shfl_xor_sync(0xffffffffu, v, off, 32);
+    if (!(tid & 31)) partials[tid / 32] = v;
+    __syncthreads();
+    if (tid < 32) {
+        v = tid < 8 ? partials[tid] : 0.f;
+#pragma unroll
+        for (int off = 16; off; off >>= 1) v += __shfl_xor_sync(0xffffffffu, v, off, 32);
+        if (!tid) sh.logit[t] = v;
+    }
+}
+
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG>
+template<int TG, bool Fold>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
-        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error) {
+        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, Direct512Shared sh) {
     __shared__ uint32_t staged[64 * 9];
     __shared__ float gate[32], up[32];
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    const int entry = blockIdx.y, first = blockIdx.x * 32;
+    int entry = blockIdx.y;
+    const int first = blockIdx.x * 32;
+    if constexpr (Fold) {
+        // Issue the longer shared tiles first rather than creating a tail.
+        const int tokens = (gridDim.y - 1) / 9;
+        if (!entry) {
+            if (int(blockIdx.x) < tokens) shared512_gate(sh, blockIdx.x, gate);
+            return;
+        }
+        if (entry <= tokens) {
+            const int t = entry - 1;
+            const auto* words = reinterpret_cast<const uint32_t*>(x + t * 64);
+            for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
+            __syncthreads();
+            const auto* act = reinterpret_cast<const block_q8_1*>(staged);
+#pragma unroll 1
+            for (int j = tid / 64; j < 32; j += 4) {
+                const float g = shared512_dot<64>(sh.gate, act, first + j);
+                const float u = shared512_dot<64>(sh.up, act, first + j);
+                if (!(tid & 63)) { gate[j] = g; up[j] = u; }
+            }
+            __syncthreads();
+            if (tid < 32) {
+                const float g = gate[tid];
+                const float h = __fmul_rn(__fdividef(g, __fadd_rn(1.f, __expf(-g))), up[tid]);
+                q8_1_store(h, static_cast<block_q8_1*>(sh.hidden), t * 512 + first + tid);
+            }
+            return;
+        }
+        entry -= tokens + 1;
+    }
     const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
     const auto* blob = unsigned(slot) < unsigned(slots) ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
     if (!first && !tid) {
@@ -5532,9 +5600,31 @@ __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const in
     }
 }
 
-template<int TG>
+template<int TG, bool Fold>
 __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* resolved,
-                                                       const block_q8_1* hq, float* parts) {
+                                                       const block_q8_1* hq, float* parts,
+                                                       Direct512Shared sh, volatile uint32_t* error) {
+    if constexpr (Fold) {
+        const int t = int(blockIdx.y) - int(gridDim.y / 9) * 8;
+        if (t >= 0) {
+            const auto* x = static_cast<const block_q8_1*>(sh.hidden) + t * 16;
+            const float scale = __fdividef(1.f, 1.f + __expf(-sh.logit[t]));
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                const int r = blockIdx.x * 8 + (threadIdx.x / 64) * 2 + i;
+                const float v = shared512_dot<16>(sh.down, x, r) * scale;
+                if (!(threadIdx.x & 63)) {
+                    float& dst = sh.out[t * 2048 + r];
+                    if (!sh.check_bits) dst = v;
+                    else if (__float_as_uint(v) != __float_as_uint(dst)) {
+                        *error = 2;
+                        __threadfence_system();
+                    }
+                }
+            }
+            return;
+        }
+    }
     const int entry = blockIdx.y, lane = threadIdx.x & 31;
     const int row = blockIdx.x * 8 + (threadIdx.x >> 5);
     const auto* blob = resolved[entry];
@@ -5549,20 +5639,28 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
-                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
+                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream,
+                            const Direct512Shared* shared) {
     const int entries = tokens * 8;
     auto s = static_cast<cudaStream_t>(stream);
     auto resolved = static_cast<const uint8_t**>(scratch);
     auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
-    auto launch = [&](auto type) {
+    auto dispatch = [&](auto type, auto fold) {
+        constexpr bool Fold = decltype(fold)::value;
+        const Direct512Shared sh = Fold ? *shared : Direct512Shared{};
+        const int rows = entries + (Fold ? tokens : 0);
         constexpr int TG = decltype(type)::value;
-        direct512_gu<TG><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
-            static_cast<const block_q8_1*>(xq), resolved, hq, error);
+        direct512_gu<TG, Fold><<<dim3(16, rows + Fold), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+            static_cast<const block_q8_1*>(xq), resolved, hq, error, sh);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
-        direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
+        direct512_down<TG, Fold><<<dim3(256, rows), 256, 0, s>>>(resolved, hq, parts, sh, error);
         check("direct512/down");
+    };
+    auto launch = [&](auto type) {
+        if (shared) dispatch(type, std::true_type{});
+        else dispatch(type, std::false_type{});
     };
     switch (gu_type) {
         case 23: launch(std::integral_constant<int,23>{}); break;

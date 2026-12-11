@@ -1219,6 +1219,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
                shared_expert_native_bf16_enabled();
     };
+    Direct512Shared folded[4] = {};
+    bool fold_shared = false, check_shared = false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    check_shared = gfx906_opt_in("STRATA_Q4_SHARED512_CHECK");
+    fold_shared = check_shared || gfx906_opt_in("STRATA_Q4_SHARED512");
+    if (fold_shared && !batch_rec_) {
+        const char* wave = std::getenv("STRATA_MMVQ_WAVE");
+        if ((wave && std::strcmp(wave, "0") == 0) || (G > 1 && !micro)) {
+            err = "verify: shared512 requires wave MMVQ and single-group or MICRO4 scheduling";
+            return false;
+        }
+    }
+#endif
     bool sg_gated_[4] = {};   // per group: the combine applies the shared gate
     if (!batch_rec_) groups_[T] = G;
     // Programmatic dependent launch (pdl.hpp; sm_90+, opt-in: STRATA_DF_PDL=1): the window's quantizations and dense
@@ -2157,7 +2170,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return !e || e[0] != '0';
         }();
         const bool adapted = loop && loop->lora;
-        const bool sh_fork = !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
+        const bool fold = fold_shared && n <= 4 && !batch_rec_;
+        if (fold && (!direct512(l, n) || adapted || !dec_batch || !shared_expert_native_bf16_enabled() ||
+                     !native_mmvq_multi_exact() || !sh_xq_ || !m_plan_err_ || g.n_ff != 512)) {
+            err = "verify: shared512 requires R6 direct512, native BF16 and exact MMVQ at layer " + std::to_string(l);
+            return false;
+        }
+        const bool sh_fork = !fold && !adapted && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr;
         const bool sh_fork_late = sh_fork && sh_fork_late_env && !ar_on();
         cudaStream_t sh_stream = sh_fork ? sh_cs_ : cs;
         if (sh_fork && !sh_fork_late) {
@@ -2289,46 +2308,60 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             nsw.up_type = wsu->native_type; nsw.up_data = wsu->native_data;
             nsw.down_type = wsd->native_type; nsw.down_data = wsd->native_data;
             nsw.q8_1 = sh_fork ? sh_xq_ : xq_;
-            if (phase_width)
-                qwen4_phase_trace_mark(Q4Phase::SharedWorkBegin, T, int(l), step_ + kStepPos, sh_stream);
-            // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
-            // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
-            // native_quantize_q8_1 write the same bytes)
-            qdedup = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
-            if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
-            if (!shared_expert_native_bf16_enabled()) {
-                if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
-                else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
+            folded[grp] = {};
+            if (fold) {
+                if (nsw.gate_type != 8 || nsw.up_type != 8 || nsw.down_type != 8 ||
+                    wgi->kind != WeightKind::Bf16InF32 || !wgi->data || !nsw.gate_data || !nsw.up_data || !nsw.down_data) {
+                    err = "verify: shared512 requires Q8_0 GU/Down and BF16 gate at layer " + std::to_string(l);
+                    return false;
+                }
+                folded[grp] = {nsw.gate_data, nsw.up_data, nsw.down_data, (const uint16_t*)wgi->data,
+                               xm, sh_xq_, sh_g_ + tb, shared_ + tb * N, check_shared};
             }
-            try {
-                if (adapted) {
-                    float* sg=sh_gate_+tb*g.n_ff;
-                    float* su=sh_up_+tb*g.n_ff;
-                    float* dst=shared_+tb*N;
-                    const int ff=(int)g.n_ff;
-                    native_quantize_q8_1(xm,nsw.q8_1,N,n,cs);
-                    native_mmvq(nsw.gate_type,nsw.gate_data,nsw.q8_1,sg,N,ff,n,cs);
-                    native_mmvq(nsw.up_type,nsw.up_data,nsw.q8_1,su,N,ff,n,cs);
-                    if (!lora(LoopTarget::SharedGate,xm,N,sg,ff) || !lora(LoopTarget::SharedUp,xm,N,su,ff) ||
-                        !loop_ok(loop_gfx906::swiglu(sg,su,n*ff,cs),"shared SwiGLU")) return false;
-                    native_quantize_q8_1(sg,nsw.q8_1,ff,n,cs);
-                    native_mmvq(nsw.down_type,nsw.down_data,nsw.q8_1,dst,ff,N,n,cs);
-                    if (!lora(LoopTarget::SharedDown,sg,ff,dst,N)) return false;
-                    bf16_gemv_fp32_mmvf_multi(xm,N,(const uint16_t*)wgi->data,sh_g_+tb,1,N,1,n,cs);
-                    if (!loop_ok(loop_gfx906::shared_scale(dst,sh_g_+tb,N,n,cs),"shared scale")) return false;
-                } else
-                shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
-                                    sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
-                                    qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
-                                    (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
-                sg_gated_[grp] = sg_ready;
-            } catch (const std::exception& e) {
-                err = std::string("verify shared expert: ") + e.what();
-                return false;
+            // CHECK runs the original hardware path inline first; its output
+            // remains authoritative. Both modes reuse fork scratch only on cs.
+            if (!fold || check_shared) {
+                if (phase_width)
+                    qwen4_phase_trace_mark(Q4Phase::SharedWorkBegin, T, int(l), step_ + kStepPos, sh_stream);
+                // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
+                // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
+                // native_quantize_q8_1 write the same bytes)
+                qdedup = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
+                if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
+                if (!shared_expert_native_bf16_enabled()) {
+                    if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
+                    else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
+                }
+                try {
+                    if (adapted) {
+                        float* sg=sh_gate_+tb*g.n_ff;
+                        float* su=sh_up_+tb*g.n_ff;
+                        float* dst=shared_+tb*N;
+                        const int ff=(int)g.n_ff;
+                        native_quantize_q8_1(xm,nsw.q8_1,N,n,cs);
+                        native_mmvq(nsw.gate_type,nsw.gate_data,nsw.q8_1,sg,N,ff,n,cs);
+                        native_mmvq(nsw.up_type,nsw.up_data,nsw.q8_1,su,N,ff,n,cs);
+                        if (!lora(LoopTarget::SharedGate,xm,N,sg,ff) || !lora(LoopTarget::SharedUp,xm,N,su,ff) ||
+                            !loop_ok(loop_gfx906::swiglu(sg,su,n*ff,cs),"shared SwiGLU")) return false;
+                        native_quantize_q8_1(sg,nsw.q8_1,ff,n,cs);
+                        native_mmvq(nsw.down_type,nsw.down_data,nsw.q8_1,dst,ff,N,n,cs);
+                        if (!lora(LoopTarget::SharedDown,sg,ff,dst,N)) return false;
+                        bf16_gemv_fp32_mmvf_multi(xm,N,(const uint16_t*)wgi->data,sh_g_+tb,1,N,1,n,cs);
+                        if (!loop_ok(loop_gfx906::shared_scale(dst,sh_g_+tb,N,n,cs),"shared scale")) return false;
+                    } else
+                    shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
+                                        sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
+                                        qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
+                                        (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
+                    sg_gated_[grp] = sg_ready;
+                } catch (const std::exception& e) {
+                    err = std::string("verify shared expert: ") + e.what();
+                    return false;
+                }
+                if (phase_width)
+                    qwen4_phase_trace_mark(Q4Phase::SharedWorkDone, T, int(l), step_ + kStepPos, sh_stream);
+                if (sh_fork) cudaEventRecord(ev_join_, sh_cs_);
             }
-            if (phase_width)
-                qwen4_phase_trace_mark(Q4Phase::SharedWorkDone, T, int(l), step_ + kStepPos, sh_stream);
-            if (sh_fork) cudaEventRecord(ev_join_, sh_cs_);
         }
         phase_stamp(Q4Phase::SharedDone, int(l));
         if (strata::kernels::cpu::expert_layout().native) {
@@ -2465,7 +2498,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
                 native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
                     hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
-                    hit_scratch_, parts_out, m_plan_err_, cs);
+                    hit_scratch_, parts_out, m_plan_err_, cs, folded[grp].gate ? &folded[grp] : nullptr);
+                if (folded[grp].gate) {
+                    static thread_local unsigned reported = 0;
+                    if (!(reported & (1u << n))) {
+                        std::fprintf(stderr, "strata: shared512 dev=%d group=%d Q8_0+BF16 direct GU/Down check=%d\n",
+                                     device_, n, int(check_shared));
+                        reported |= 1u << n;
+                    }
+                }
 #endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
@@ -2537,7 +2578,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         // Same condition as `sh_fork` above, which is per group and out of scope here: wait only when the fork
         // actually ran (a wait on an event never recorded is a no-op, but saying it outright reads better).
-        if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
+        if (!folded[grp].gate && sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
         phase_stamp(Q4Phase::SharedJoinDone, int(l));
@@ -3759,8 +3800,10 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
+            const bool mismatch = *(volatile uint32_t*) h_plan_err_ == 2;
             *(volatile uint32_t*) h_plan_err_ = 0;
-            err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+            err = mismatch ? "verify: shared512 bitwise mismatch against shared_expert_multi" :
+                  "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
             return false;
         }
         commit_pending_ = false;
@@ -3788,8 +3831,10 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
+        const bool mismatch = *(volatile uint32_t*) h_plan_err_ == 2;
         *(volatile uint32_t*) h_plan_err_ = 0;
-        err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+        err = mismatch ? "verify: shared512 bitwise mismatch against shared_expert_multi" :
+                  "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
         return false;
     }
     commit_pending_ = false;
