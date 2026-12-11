@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include "strata/core/geometry.hpp"
+#include "strata/core/dflash_tap_cache.hpp"
 
 namespace strata::kernels::dflash_qwen {
 
@@ -49,6 +50,10 @@ void taps_dump_residual(const float* R, int rows, int hc, int n, int tap, int64_
 constexpr int kSinkRows = 2560;
 bool sink_enabled();
 void sink_begin(int64_t lo);   ///< a new sequence: every row is invalidated, rows < lo are not kept
+/// Only at a quiescent committed boundary. No device work or synchronization is added.
+std::shared_ptr<const strata::core::DflashTapSnapshot> sink_snapshot(int64_t end);
+/// After sink_begin; restore only a snapshot of the actual processed prefix.
+int64_t sink_restore(const strata::core::DflashTapSnapshot& snapshot, int64_t end, int width);
 /// rows [0, rows) of `dev` (row r at position pos0 + r, ld floats apart, n of them): copied, `stream` synchronized
 void sink_rows(const float* dev, int rows, int64_t ld, int n, int tap, int64_t pos0, void* stream);
 void sink_residual(const float* R, int rows, int hc, int n, int tap, int64_t pos0, void* stream);
