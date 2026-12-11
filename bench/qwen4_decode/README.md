@@ -90,3 +90,26 @@ exactly or weighs at most four cells: only the last block can be partial.
 Tests `qsa_topk_gfx906_short_graph` and `qsa_topk_gfx906_short_rows` cover
 capture/restore, boundaries and stable ties against the reference selector.
 The latter reports operator timings, not application throughput.
+
+## Optional four-owner DFlash2 vocabulary head
+
+`STRATA_DFLASH2_QWEN_HEAD_TP4=1` in the engine config's `env` enables the
+synchronous Qwen4 packed FAST1 Q8 draft head only. Unset or `0` is OFF.
+Requires native MICRO4, spec8, resident 10/10/10/10 layers in GPU order
+0..3, GPU3 drafter, PW0, single stream, owned prefill scratch and no replay.
+The ordinary verifier, target head, selector, taps and checkpoints are unchanged.
+The one-window fanout and gather run outside graph capture. The existing
+synchronous ask returns only after all four private streams finish. A failed
+submission poisons this split, drains all streams and exits via the existing
+ask error path; no partial proposal or silent retry on a different head.
+
+Before READY look for `DFlash2 HEAD4 active` on stderr. Slabs are admitted
+**after** cache, verifier and prompt-path allocation. Each helper needs
+135,972,280 bytes in addition to the required free floor on every owner:
+max(configured reserve, 768 MiB) + 512 MiB for lazy allocations. GPU3 retains
+its full packed head. The floor is a safeguard, not evidence of peak usage.
+Use [the native benchmark](PROFILE_NATIVE.md) with separate private config
+copies varying only this switch, matching captures and the same executable.
+Keep cache6/16384/0 and check resident count, prefill cap, observed peaks,
+actual warm reuse and correct task completion. Roll back by removing the flag
+and restarting with the known-good config/ELF pair.
