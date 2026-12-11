@@ -118,3 +118,20 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### Exact Q5_K Down sidecars (PP4 research)
+
+Use the same R7 ELF and matched native settings, toggling only `STRATA_Q5_DOWN_EXACT=0` (original R6/R7 DIRECT512 control, default) vs `1`. Require native single-stream serve, original 10/20/30 split, `STRATA_Q4_MICROPIPE=4`, spec8, HEAD_TP4, explicit `--pipeline-windows 0` and all three DIRECT512 flags above. No loans, adaptation, batch or other sidecars. Keep cache6 and separate prefixes (enabled identity `q5k-down-exact-direct512-v1`). Compare T1, accepted prefixes, rollback/STOP, warm continuation, 350K, task quality, yield and native timings before promotion.
+
+Require four original direct512 masks (`0x3ff << (10*device)` in 64 bits), four `DOWN5_EXACT_READY` lines and `DOWN5_EXACT_ACTIVE`. Original GU, prefill and L32–39 remain intact. Each L0–31 owner expands resident codes to raw bytes after draft placement, retaining one half2 per block and one scale/min word per group pair. Two logical R6 lanes per physical lane keep local Q8 slice sums and both FP accumulators, then add locally for XOR16 before XOR8/4/2/1. This includes T1. Sidecars require 2760/2760/2760/552 MiB plus pointers and status. Startup floor is max(configured reserve,768 MiB)+512 MiB; post-capture floor excludes the 512 MiB. `DOWN5_EXACT_REJECT` reports insufficient preallocation capacity. Never reduce reserves to force admission.
+
+On amude from `~/strata-rd/pp7-downexact`, build `qwen4_head_ep4_cost_probe` with tests and HEAD_EP4_COMPONENTS enabled. Run only the zero-cycle check outside an exclusive GPU reservation:
+
+```bash
+export PROBE=probe/qwen4_head_ep4_cost_probe
+ROCR_VISIBLE_DEVICES='' bash source/bench/qwen4_decode/downexact_fixtures.sh 0 {0..31} >cpu-all.jsonl
+ROCR_VISIBLE_DEVICES=0 bash source/bench/qwen4_decode/downexact_fixtures.sh 2 0 8 31 >smoke.jsonl
+ROCR_VISIBLE_DEVICES=0 bash source/bench/qwen4_decode/downexact_fixtures.sh 32 {0..31} >timing.jsonl
+```
+
+Zero cycles verifies host code and metadata roundtrip and parses captures only. With cycles, require 32 `downexact_pack` GPU-vs-host byte matches and 256 `downexact` rows with `exact` and `slot_guards` true. Tests include invalid pack slots, invalid route IDs, out-of-range and in-range wrong slots, untouched poisoned output and recovery. Each frame compares the actual guarded runtime candidate to original DIRECT512 on hidden Q8, route output and captured combine. `r6_full_us` and `exact_full_us` time quantize through combine in ABBA after three warm cycles, not packing or capture. T8 monolithic is a component stress test, not the MICRO4 schedule.
