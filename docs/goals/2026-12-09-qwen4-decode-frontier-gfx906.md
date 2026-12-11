@@ -3606,3 +3606,25 @@ healthy/loaded/idle service, authenticated smoke, unauthorized rejection and an
 independent installed-process probe. Old campaign owner processes are gone.
 [Campaign closure](../../bench/qwen4_decode/receipts/20261211-r15-campaign-closure.json)
 retains the job/result identities. The ≥200 t/s goal is still open.
+
+
+## R15 fixed32 semantics and coherent main build
+
+R15/032 passed the unchanged fresh-process image request and color predicate
+for both e12 and the c574 modality profile. Both read 91 fresh tokens and emitted
+32 tokens with identical visible text. This does not establish one-word
+instruction adherence or token-ID equality. The full 37.903418-second transition
+is inside the candidate's 38.7885-second prefill and 40.486589-second HTTP wall;
+e12 measured 0.9235-second prefill and 3.533929-second wall. The serial rebind is
+not suitable for deployment. [The exact fixed32 receipt](../../bench/qwen4_decode/receipts/20261211-r15-modality-fixed32.json)
+retains the earlier phase failure, all costs and qualification limits. Independent
+raw recomputation was byte-identical after rehashing 356 retained input files.
+
+Source 7681 was then built coherently with original-dense, modality and GDN
+runtime changes. All eight targets link; the four GDN native/state/layer-cost/
+full40-cost ELF hashes exactly match the hardware-tested source649 products.
+The combined strata ELF is a new, unqualified executable. The
+[build receipt](../../bench/qwen4_decode/receipts/20261211-main-coherent-build-v5.json)
+keeps these identities separate. Subsequent runtime qualification uses a new
+frozen immutable-host-image rebind source with strict host/cgroup memory admission.
+Selected production remains the recovered e12 release.
