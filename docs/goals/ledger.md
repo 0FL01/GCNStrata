@@ -35,4 +35,14 @@ Report task correctness, native generated tokens/time, TTCR, prefill and cache s
 
 Architectural execution continues under the authorized contract. The second hardware cycle closes two incorrect explanations: amortizing remote control polling does not materially accelerate narrow push, and neuron T8 loss recurs inside a K16 graph rather than being only a host-launch tax. Push8 recovers the neuron advantage, but only≈6 µs/step versus best modulo; no model architecture is selected.
 
-Original-bank Full40 passes own-state and context-arena admission yet remains24.910 ms T3 body. Its source omitted per-GPU HC selection, leaving plain HC; measure that correction independently from transport. Norm-once BF16/F32 HC v5 passes alias/numerical gates but loses27.29%, so that unchanged candidate is closed. Packed arithmetic, compact routing and shared-work redistribution are the next measured discriminators. Stage-event traces materially perturb short chains; no clean wire-time decomposition is claimed. [First receipt](2026-12-11-architectural-frontier-recon.json), [second hardware cycle](2026-12-11-architectural-frontier-r2.json).
+### H-full40-push8 — partial
+
+`9d5b0cce`, actual prefix32, original banks. HC init alone T3 25.965→24.011 ms. Push8 at checked HC 24.020→23.424 ms; T8 50.018→46.690 ms, T1 +0.19%. Keep as research baseline, not a release. See active goal for phase medians; raw `head-full40-r2-{hc-independent-summary.json,push8-{cost.jsonl,state.jsonl,phase.stderr}}` under the goal evidence root.
+
+### H-hc-planes — rejected
+
+Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected at actual T3 half1 despite alias/width checks. Require different work decomposition. Evidence `hc-dot2-r1-t3-half1.jsonl`.
+
+### H-qsa-bulk — partial
+
+`qsa-score-r0.jsonl`: GPU0 synthetic keys, 14 samples/arm. Batch8 grid64 wins at 512, 2048 and 16384, loses 21.5% at 350000 despite exact score/guard checks. Captured steps remove empty CTAs, not long-context dot products. Do not select universally from short scores.

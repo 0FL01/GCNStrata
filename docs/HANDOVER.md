@@ -2,11 +2,11 @@
 
 **Next objective:** a substantially more efficient multi-GPU inference architecture capable of ≥200 generated tokens/s, single stream, on correctly completed real AgentOps tasks. Improve TTCR and prefill; retain actual 350K continuation, deterministic own state and working warm prefix reuse.
 
-**PP4 is the production baseline, not an architectural requirement.** Execution architecture, ownership, scheduling, memory layout, speculative verification and arithmetic may be replaced. This task stops after cleanup; further R&D belongs to the next separate task.
+**PP4 is the production baseline, not an architectural requirement.** Execution architecture, ownership, scheduling, memory layout, speculative verification and arithmetic may be replaced. Architectural R&D is active; use the goal for the latest measured decisions.
 
 ## Access and source
 
-- Only working checkout: `/home/opencode/ai/strata-mi50-lain/GCNStrata`, branch `main`, origin `https://github.com/0FL01/GCNStrata.git`.
+- Canonical checkout: `/home/opencode/ai/strata-mi50-lain/GCNStrata`, branch `main`, origin `https://github.com/0FL01/GCNStrata.git`.
 - Private SSH/Git instructions: `/home/opencode/.config/gcnstrata/access.private.md`. Credentials and keys remain in their private stores.
 - nc-lab account `opencode`; amude account `radneon`; installed production `/home/radneon/strata`.
 - Read [AGENTS](../AGENTS.md), [the architecture goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md), and affected source. [EVIDENCE](EVIDENCE.md) indexes exact historical code/results; do not reread the entire campaign.
