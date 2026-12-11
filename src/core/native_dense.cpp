@@ -485,7 +485,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 const size_t n=size_t(b.k)*b.rows, bytes=n/32*34;
                 const auto* src=static_cast<const uint8_t*>(gguf.tensor_data(t));
                 std::vector<uint8_t> image;
-                if (!hc_planes::split_q8(src,n/32,image)) { err="HC planes: nonfinite scale "+t.name; return false; }
+                if (!hc_planes::split_q8(src,b.k,b.rows,image)) { err="HC planes: nonfinite scale "+t.name; return false; }
                 void* ptr=nullptr;
                 if (cudaMalloc(&ptr,bytes)!=cudaSuccess) { err="HC planes: allocation "+t.name; return false; }
                 b.data.reset(ptr);
@@ -606,7 +606,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
             b.ref->hc_planes=b.data.get();
             weights_.push_back(b.data.release());
         }
-        if (!planes.empty()) std::fprintf(stderr,"HC_PLANES_OWNER math=%s dev=%d banks=%zu bytes=%llu\n",
+        if (!planes.empty()) std::fprintf(stderr,"HC_PLANES_OWNER down=stripe math=%s dev=%d banks=%zu bytes=%llu\n",
             hc_planes::identity(),hc_owner,planes.size(),(unsigned long long)hc_q8_bytes);
         uint64_t packed_bytes = 0;
         size_t packed_count = 0;

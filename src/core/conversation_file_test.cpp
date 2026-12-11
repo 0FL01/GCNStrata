@@ -367,11 +367,14 @@ int main() {
         const uint64_t base = session_config_fingerprint(c);
         {
             namespace hc = strata::core::hc_planes;
-            auto wide=c, hybrid=c;
-            wide.switches.emplace_back(hc::identity(hc::A16),1);
-            hybrid.switches.emplace_back(hc::identity(hc::A8Down),1);
-            const auto w=session_config_fingerprint(wide), h=session_config_fingerprint(hybrid);
-            check(w!=base && h!=base && h!=w,"HC planes isolate both modes from each other and R6");
+            auto stripe=c;
+            stripe.switches.emplace_back(hc::identity(),1);
+            const auto fp=session_config_fingerprint(stripe);
+            check(fp!=base,"HC stripe cannot restore R6");
+            for (auto legacy : {"hc_g32_wave64_a16_a16_v1","hc_g32_wave64_a8_a16_v1"}) {
+                auto old=c; old.switches.emplace_back(legacy,1);
+                check(fp!=session_config_fingerprint(old),"HC stripe cannot restore plane v1");
+            }
         }
         check(session_config_fingerprint(c) == base, "config fingerprint is deterministic");
         auto differs = [&](auto edit) { SessionConfig d = c; edit(d); return session_config_fingerprint(d) != base; };

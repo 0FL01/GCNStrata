@@ -3693,7 +3693,7 @@ int main(int argc, char** argv) {
     // so they trim under `auto` too - see the block past it.
     const bool stage_trim = trim_asked && multi_gpu && !split_auto && !split_at.empty();
     if (strata::core::hc_planes::mode()) {
-        const char* why=strata::core::hc_planes::mode()==strata::core::hc_planes::Invalid ? "expected 0, a16 or a8down"
+        const char* why=strata::core::hc_planes::mode()==strata::core::hc_planes::Invalid ? "expected 0 or a16 (plain stripe)"
             : !strata::core::kQ4Lite || g.n_layers!=40 || g.n_embd!=2048 ? "requires Qwen4 main40"
             : !o.serve || o.batch || o.pipeline_windows || o.native_dense_gguf.empty() ? "requires native single serve"
             : !stage_trim || split_same || split_at!=std::vector<int64_t>{10,20,30} || primary_device!=0 ||
@@ -3708,7 +3708,7 @@ int main(int argc, char** argv) {
             if (v && *v && std::strcmp(v,"0")) why=key;
         }
         if (why) { std::fprintf(stderr,"STRATA_Q4_HC_PLANES: %s\n",why); return 2; }
-        std::fprintf(stderr,"HC_PLANES_PROFILE math=%s source=GGUF_Q8_0 prompt=planes decode=planes replaces_bf16_hpa=1\n",
+        std::fprintf(stderr,"HC_PLANES_PROFILE down=stripe hidden=separate math=%s source=GGUF_Q8_0 prompt=planes decode=planes replaces_bf16_hpa=1\n",
                      strata::core::hc_planes::identity());
     }
     if (o.trim_stage_weights && !multi_gpu)
