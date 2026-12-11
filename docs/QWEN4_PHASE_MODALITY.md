@@ -105,3 +105,32 @@ CPU protocol tests are synthetic boundary tests, not hardware evidence. This
 first native gate does not qualify fixed32 HTTP vision quality, AgentOps task
 quality, clean throughput, bulk prefill, or 350K transition capacity. Those remain
 separate gates, with no inheritance from the earlier uninstalled phase profile.
+
+
+## R15 first native gate
+
+Source `c574f6f` / ELF `c7309731` passed the frozen `8b9dafe` own-T1/spec8
+first gate: 26 requests, 720 full GDN layer records and 400 per-layer bank
+records. It covered image append, sticky image-free prefixes, all-owner parked
+restore, embedding-byte cache invalidation, invalid image rejection, observed
+STOP during resident rebind and exact return to the phase domain. The worker
+finished in 612.301295201 seconds with no timeout or cleanup error.
+
+The measured transition cost is material. Phase-to-original transitions took
+36.633–37.453 seconds; original-to-phase transitions took 63.933–64.339 seconds.
+The complete transition remains charged to native request prefill and wall
+time. These are state/snapshot diagnostic measurements, not clean AgentOps
+timing. The functional result does not qualify HTTP image quality, 350K
+capacity or production. The original PP4 disk SAVE/RESTORE refusal remains.
+
+`recompute_modality_native.py` independently reparses the original logs and
+all 251 pinned inputs. A separate agent repeated it with byte-identical output.
+Plain logs do not contain arrival clocks: the reader uses line ordinals only
+for protocol parsing and separately checks the original captured STOP/footer/
+transition/request ordering. It does not claim to rederive wall timestamps.
+
+The sanitized receipt is
+`bench/qwen4_decode/receipts/20261211-r15-modality-native-functional.json`.
+The profile stays default-off. The next separate gates retain the unchanged
+fixed32 image request/predicate and the full transition cost; a new rebind
+dataflow requires a new frozen runtime and new hardware evidence.
