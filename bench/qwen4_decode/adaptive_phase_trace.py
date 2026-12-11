@@ -49,7 +49,9 @@ def parse(text):
             values[key] = int(value)
         require('gpu' in values, 'missing phase owner')
         gpu = values.pop('gpu')
-        require(gpu in range(4) and set(values) == FIELDS[kind], 'phase owner/field schema')
+        optional = {'warm_only'} if kind == 'meta' else {'eligible'} if kind == 'width' else set()
+        require(gpu in range(4) and set(values) in (FIELDS[kind], FIELDS[kind] | optional),
+                'phase owner/field schema')
         data[gpu][kind].append(values)
     require(set(data) == set(range(4)), 'all four phase owners required')
     return data
@@ -103,9 +105,13 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        require(m['version'] == 4 and m['capacity'] == 32768 and m['limit'] == 48 and
+        require(m['version'] in (4,5) and m['capacity'] == 32768 and m['limit'] == 48 and
                 m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
+        require((m['version'] == 4 and 'warm_only' not in m) or
+                (m['version'] == 5 and m.get('warm_only') in (0,1)), 'observer request scope metadata')
+        warm_only = bool(m.get('warm_only',0))
+        require(not warm_only or warm, 'warm-only observer requires warm corpus')
         require(m['dropped'] == footer['dropped'] == 0 and
                 m['count'] == footer['count'] == len(d['sample']) <= m['capacity'],
                 'dropped or incomplete observer records')
@@ -114,8 +120,13 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         width = {r['T']:r for r in d['width']}
         require([width[t]['seen'] for t in range(1,9)] == expected_counts and
                 m['windows'] == sum(expected_counts), 'native counters/actual executions differ')
+        eligible_requests = [r for r in requests if r.get('reused',0)>0] if warm_only else requests
+        eligible_counts = [sum(r['noninitial_counts'][t] for r in eligible_requests) for t in range(8)]
+        eligible_counts[0] += len(eligible_requests)
         for t in range(1,9):
-            require(width[t]['sampled'] == (min(48,width[t]['seen']) if t in (2,3) else 0),
+            require(('eligible' not in width[t]) if m['version'] == 4 else
+                    width[t].get('eligible') == eligible_counts[t-1], 'eligible request width census differs')
+            require(width[t]['sampled'] == (min(48,eligible_counts[t-1]) if t in (2,3) else 0),
                     'sampling census differs')
         clock = Clock(d['cal'],m['nominal_khz'],m['resolution_ns']);clocks[gpu] = clock
         grouped = defaultdict(list)
@@ -183,10 +194,13 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         require(set(route_ids)==set(route_map), 'route-ID and census coverage differs')
         routes[gpu]=route_map
         cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],'shared_fork':bool(m['shared_fork']),
+                          'warm_only':warm_only,'observer_version':m['version'],
                           'stage_entry_to_wait_scope':'embedding plus broadcast' if gpu==0 else 'consumer wait',
                           'stage_done_excludes_commit':True}
     require(all(set(windows[g]) == set(windows[0]) for g in range(1,4)), 'cross-owner window inventory')
     require(len({cards[str(g)]['shared_fork'] for g in range(4)})==1, 'cross-owner shared scheduling differs')
+    require(len({(cards[str(g)]['observer_version'],cards[str(g)]['warm_only']) for g in range(4)})==1,
+            'cross-owner request sampling scope differs')
     by_width = defaultdict(list)
     per_layer = defaultdict(lambda:defaultdict(list))
     all_windows = []
@@ -200,6 +214,8 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                    end[1] <= r['raw_after_ns'] and
                    r['input_tokens'] <= pos < r['input_tokens']+r['generated']]
         require(len(matched)==1, 'sample outside one actual noninitial request')
+        require(not cards['0']['warm_only'] or matched[0].get('reused',0)>0,
+                'cold sample in warm-only observer')
         totals = defaultdict(lambda:[0.,0.]); stages = []; route_load=[]
         for gpu in range(4):
             ss = windows[gpu][window];clock=clocks[gpu]
@@ -263,7 +279,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
                 'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v4',
+    return {'schema':'qwen4.adaptive-phase-timeline.v5',
             'status':'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}

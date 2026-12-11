@@ -76,6 +76,11 @@ only in the middle process, when the executable includes that support. It
 records HC, mixer, routed expert, router, shared and head intervals for complete
 sampled windows. The parser needs actual coverage of T2 and T3; insufficient
 coverage is a refusal, not permission to relabel seed measurements as warm.
+The instrumented build requires `STRATA_QWEN4_PHASE_TRACE=ON`. The phase arm
+sets `STRATA_Q4_PHASE_TRACE_WARM_ONLY=1`: actual request boundaries keep prompt
+work outside the decode census and reserve the bounded 48 samples per width
+for requests with real nonzero prefix reuse. Cold decode windows remain in
+the census. The reader verifies both total and eligible warm width counts.
 
 Native `DONE` durations and emitted token counts determine pooled throughput.
 The request-wide decode timer excludes the final commit drain; native request
