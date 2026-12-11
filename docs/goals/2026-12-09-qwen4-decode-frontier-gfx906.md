@@ -3524,3 +3524,32 @@ R15 continues with the measured GDN complete-layer improvement, fresh exact-e12
 environment full40 gates, and the image/phase bank-transition own-target gate.
 Selected production remains e12; no new production speed or quality claim is
 made here, and the 200 t/s goal remains open.
+
+
+## R15: GDN narrow improvement reaches complete layer and own full40 state
+
+The default-off `rows2-commit64` successor is retained with its explicit GDN
+numerical identity. Fresh073 uses the exact selected e12 environment and
+original layer0 experts. Every narrow arm rebuilds prefix32, and T512 starts
+at zero; this differs from the earlier prefix2040 paired cost. Same-ELF T2
+body improves 551.039 to 461.439 us and complete host 883.054 to 781.246 us;
+T3 improves 636.800 to 547.679 us and 980.172 to 869.805 us. The independent
+selected pair remains faster than this layer successor. These are bounded
+complete-layer measurements, not real-task or long-context speed claims.
+
+Fresh071 passes all18 own full40 accepted-prefix cases, complete original-head
+logits and all40 canonical state, captured A/B/A, cancellation, late rank2
+layer35 failure before any canonical commit, and bulk RESET replay. All10240
+experts remain resident;165 allocations,160 banks and four owners are read
+back. Context350000 is allocated, not filled. Minimum observed free memory is
+3,179,282,432 bytes on rank2 across19 observations per rank. Functional timing
+includes first-use work and is excluded from clean verifier claims.
+
+The earlier queued070 failed initial HC/control admission before model
+execution and remains retained. The corrected073/071 tuple includes the full
+selected environment; no qualification is inherited from the old subset.
+The standalone adapter still needs immutable environment admission and prompt
+partition/session identity before deployment. Clean full40 cost, actual task
+quality and filled350K remain separate gates. Public evidence is in
+`bench/qwen4_decode/receipts/head-ep4-gdn-layer-r15.json` and
+`bench/qwen4_decode/receipts/head-ep4-gdn-state-r15.json`.

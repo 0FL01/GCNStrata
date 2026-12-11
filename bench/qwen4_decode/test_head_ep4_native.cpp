@@ -1,10 +1,23 @@
 #include "strata/core/qwen4_head_ep4_native_policy.hpp"
+#include "strata/core/qwen4_head_ep4_profile.hpp"
 #include <cstdio>
 #include <stdexcept>
 namespace N=strata::core::head_ep4_native;
 void check(bool v,const char* s){if(!v)throw std::runtime_error(s);}
 int main(){try{
     size_t cases=0;std::string e;N::Request request;
+    using G=strata::core::Qwen4HeadEp4GdnProfile;
+    G profile=G::Legacy;
+    check(strata::core::qwen4_head_ep4_gdn_profile_parse("rows2-commit64",profile)&&profile==G::Rows2Commit64,"explicit R2 profile");
+    check(!strata::core::qwen4_head_ep4_gdn_profile_parse("rows2",profile)&&profile==G::Rows2Commit64,"invalid name changed selected profile");
+    check(std::string(strata::core::qwen4_head_ep4_math(profile))!=strata::core::kQwen4HeadEp4PhaseMath,"session math identity alias");
+    for(int t:{0,1,2,3,8,9,512}){
+        check(strata::core::qwen4_head_ep4_gdn_rows2(profile,t)==(t>=1&&t<=8),"R2 narrow/bulk boundary");
+        check(!strata::core::qwen4_head_ep4_gdn_rows2(G::Legacy,t),"legacy dispatch changed");++cases;
+    }
+    check(strata::core::qwen4_head_ep4_gdn_profile_parse("legacy",profile)&&profile==G::Legacy&&
+          strata::core::qwen4_head_ep4_math(profile)==strata::core::kQwen4HeadEp4PhaseMath,"legacy identity changed");
+    check(!strata::core::qwen4_head_ep4_gdn_profile_valid(G(2))&&strata::core::qwen4_head_ep4_math(G(2))==nullptr,"unknown profile admitted");
     check(N::request("GEN 8 temperature=0 top_k=40 top_p=0.9 min_p=0.1 seed=2 turn_at=0 ckpt=0 cvec=1 1,2,3",16,request,e),"greedy neutral options");
     check(request.max_new==8&&request.ids==std::vector<int32_t>({1,2,3}),"parsed request");
     for(const auto* line:{"GEN 0 1","GEN 16 1","GEN 1 248320","GEN 1 1,","GEN 1 1,,2","GEN 1 -1","GEN 1 1 2",

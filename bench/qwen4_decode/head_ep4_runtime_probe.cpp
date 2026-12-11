@@ -21,12 +21,13 @@ C::Qwen4HeadEp4Result run(Runtime& r,const std::vector<int32_t>& tokens,Mode mod
 void reset_prefix(Runtime& r,const std::vector<int32_t>& x){std::string e;need(r.reset(e),e);run(r,slice(x,0,32),Mode::PromptG32,32);}
 int main(int argc,char** argv){
     try{
-        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe --plan|--check PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
-        const std::string mode=argv[1];need(mode=="--plan"||mode=="--check","unknown mode");
+        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe --plan|--check|--plan-r2|--check-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
+        const std::string mode=argv[1];need(mode=="--plan"||mode=="--check"||mode=="--plan-r2"||mode=="--check-r2","unknown mode");
         C::Qwen4HeadEp4Options options;options.pack=argv[2];options.ple_shard=argv[3];options.max_context=std::stoi(argv[4]);options.bulk_rows=std::stoi(argv[5]);for(int i=7;i<argc;++i)options.shards.push_back(argv[i]);
+        if(mode=="--plan-r2"||mode=="--check-r2")options.gdn_profile=C::Qwen4HeadEp4GdnProfile::Rows2Commit64;
         C::Qwen4HeadEp4Memory memory;std::string e;need(Runtime::memory_plan(options,memory,e),e);
         for(int d=0;d<4;++d)std::printf("{\"kind\":\"memory\",\"rank\":%d,\"weights\":%zu,\"canonical\":%zu,\"pending\":%zu,\"workspace\":%zu,\"transport_limit\":%zu,\"known_total\":%zu,\"reserve\":%zu}\n",d,memory.weights[d],memory.canonical[d],memory.pending[d],memory.workspace[d],memory.transport[d],memory.total[d],options.reserve_bytes);
-        if(mode=="--plan"){std::printf("{\"kind\":\"plan\",\"gpu_execution\":false,\"context\":%d,\"bulk_rows\":%d,\"mapped_embedding\":%zu,\"math\":\"%s\"}\n",options.max_context,options.bulk_rows,memory.mapped_embedding,C::kQwen4HeadEp4PhaseMath);return 0;}
+        if(mode=="--plan"||mode=="--plan-r2"){std::printf("{\"kind\":\"plan\",\"gpu_execution\":false,\"context\":%d,\"bulk_rows\":%d,\"mapped_embedding\":%zu,\"math\":\"%s\"}\n",options.max_context,options.bulk_rows,memory.mapped_embedding,C::qwen4_head_ep4_math(options.gdn_profile));return 0;}
         std::ifstream input(argv[6]);need(bool(input),"input token fixture");std::vector<int32_t> ids;int32_t v=0;while(input>>v)ids.push_back(v);need(input.eof()&&ids.size()>=size_t(std::max(48,options.bulk_rows)),"fixture requires whitespace token IDs through the bulk width");
         options.allow_diagnostic_verdict_fault=true;
         Runtime r;need(r.init(options,e),e);reset_prefix(r,ids);std::array<Digest,9> reference_state{};reference_state[0]=state(r);std::array<std::vector<float>,8> reference_logits{};
