@@ -35,7 +35,11 @@ float payload(int seed,int phase,int rank,int word){return float((seed*47+phase*
 // publication(p+1), which follows completion of that producer's entire kernel(p).
 // Thus every reader of slot(p) has completed. This does not claim safety for a
 // persistent multi-phase kernel with only these per-chunk barriers.
-template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
+// Destination order is a scheduling ablation only. Mailbox ownership, release,
+// readiness acquisition, rank-sum arithmetic, and two-slot lifetime are unchanged.
+// Each offset visits every destination exactly once; the rank+chunk variant also
+// staggers simultaneous CTAs. No claim is made that PCIe serializes this order.
+template<bool Pull,int DestinationOrder=0> __global__ __launch_bounds__(Threads) void chunk_exchange(
     const float* input,float* output,Peers<float> storage,Peers<unsigned> flags,
     Peers<unsigned> errors,const unsigned* control,int words,int chunks,int rank,
     int phase,unsigned mask,int omit_rank,int omit_phase,int error_poll_stride) {
@@ -51,8 +55,10 @@ template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
         for(int i=begin+int(threadIdx.x);i<end;i+=Threads) {
             const float value=input[i];
             if constexpr(Pull)reinterpret_cast<volatile float*>(storage.p[rank])[size_t(slot)*words+i]=value;
-            else for(int d=0;d<Ranks;++d)
+            else for(int offset=0;offset<Ranks;++offset) {
+                const int d=DestinationOrder==0?offset:(rank+(DestinationOrder==2?chunk:0)+offset)&3;
                 reinterpret_cast<volatile float*>(storage.p[d])[(size_t(slot)*Ranks+rank)*words+i]=value;
+            }
         }
     }
     // Every writing lane releases its stores; the leader publishes only after
@@ -61,7 +67,10 @@ template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
     if(threadIdx.x==0) {
         if(!(rank==omit_rank&&phase==omit_phase)) {
             const size_t at=(size_t(slot)*Ranks*chunks+rank*chunks+chunk)*Stride;
-            for(int d=0;d<Ranks;++d)reinterpret_cast<volatile unsigned*>(flags.p[d])[at]=epoch;
+            for(int offset=0;offset<Ranks;++offset) {
+                const int d=DestinationOrder==0?offset:(rank+(DestinationOrder==2?chunk:0)+offset)&3;
+                reinterpret_cast<volatile unsigned*>(flags.p[d])[at]=epoch;
+            }
             __threadfence_system();
         }
         const auto started=wall_clock64();unsigned polls=0;
@@ -212,7 +221,9 @@ struct Probe {
             ck(hipSetDevice(d),"select");hipDeviceProp_t prop{};ck(hipGetDeviceProperties(&prop,d),"properties");
             need(std::string(prop.gcnArchName).find("gfx906")==0&&prop.multiProcessorCount>=chunks,"gfx906 resident CTA budget");
             int active=0;
-            if(mode==1)ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&active,chunk_exchange<false>,Threads,0),"push residency");
+            if(mode==1)ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&active,chunk_exchange<false,0>,Threads,0),"push residency");
+            if(mode==4)ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&active,chunk_exchange<false,1>,Threads,0),"push cyclic residency");
+            if(mode==5)ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&active,chunk_exchange<false,2>,Threads,0),"push rank-chunk residency");
             if(mode==2)ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&active,chunk_exchange<true>,Threads,0),"pull residency");
             if(mode==3)ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&active,chunk_scatter,Threads,0),"scatter residency");
             if(mode)need(active>=1&&active*prop.multiProcessorCount>=chunks,"all transport CTAs resident");
@@ -227,7 +238,7 @@ struct Probe {
             ck(hipMalloc(reinterpret_cast<void**>(&input[d]),size_t(Phases)*words*4),"input");
             ck(hipMalloc(reinterpret_cast<void**>(&output[d]),size_t(Phases)*words*4),"output");
             if(mode) {
-                const size_t data_words=size_t(2)*words*(mode==3?Ranks+1:mode==1?Ranks:1);
+                const size_t data_words=size_t(2)*words*(mode==3?Ranks+1:mode==2?1:Ranks);
                 ck(hipExtMallocWithFlags(reinterpret_cast<void**>(&storage.p[d]),data_words*4,hipDeviceMallocUncached),"uncached data");
                 const size_t flag_words=size_t(2)*(Ranks+(mode==3?1:0))*chunks*Stride;
                 ck(hipExtMallocWithFlags(reinterpret_cast<void**>(&flags.p[d]),(flag_words+chunks)*4,hipDeviceMallocUncached),"uncached flags and errors");
@@ -248,6 +259,8 @@ struct Probe {
                 auto* x=input[d]+size_t(p)*words;auto* y=output[d]+size_t(p)*words;
                 if(!mode){std::string e;need(baseline->record(d,p,words/2048,mask_at(p),x,y,e),e.c_str());}
                 else if(mode==1)chunk_exchange<false><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
+                else if(mode==4)chunk_exchange<false,1><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
+                else if(mode==5)chunk_exchange<false,2><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
                 else if(mode==2)chunk_exchange<true><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
                 else chunk_scatter<<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
             }
@@ -322,7 +335,7 @@ struct Probe {
         }
     }
 };
-const char* name(int m){return m==0?"current-four-node":m==1?"chunk-push":m==2?"chunk-pull":"chunk-reduce-scatter";}
+const char* name(int m){return m==0?"current-four-node":m==1?"chunk-push":m==2?"chunk-pull":m==3?"chunk-reduce-scatter":m==4?"chunk-push-cyclic-rank":"chunk-push-cyclic-rank-chunk";}
 double percentile(std::vector<double> a,double q){std::sort(a.begin(),a.end());return a[std::min(a.size()-1,size_t(q*double(a.size()-1)))];}
 }
 int main(int argc,char** argv) {
@@ -336,22 +349,25 @@ int main(int argc,char** argv) {
         std::printf("{\"kind\":\"identity\",\"phases\":80,\"row_width\":%d,\"chunks\":%d,\"threads\":256,\"all4_barrier\":true,\"qsa_mask6_phases\":10,\"two_slots\":true,\"separate_kernel_each_phase\":true,\"full_model_claim\":false,\"production_dispatch_changed\":false}\n",width,chunks);
         for(int d=0;d<Ranks;++d) {
             ck(hipSetDevice(d),"inventory device");hipDeviceProp_t prop{};ck(hipGetDeviceProperties(&prop,d),"inventory properties");
-            int push=0,pull=0,scatter=0;ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&push,chunk_exchange<false>,Threads,0),"inventory push occupancy");
+            int push=0,pull=0,scatter=0,cyclic=0,rank_chunk=0;ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&push,chunk_exchange<false>,Threads,0),"inventory push occupancy");
             ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&pull,chunk_exchange<true>,Threads,0),"inventory pull occupancy");
             ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&scatter,chunk_scatter,Threads,0),"inventory scatter occupancy");
+            ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&cyclic,chunk_exchange<false,1>,Threads,0),"inventory cyclic occupancy");
+            ck(hipOccupancyMaxActiveBlocksPerMultiprocessor(&rank_chunk,chunk_exchange<false,2>,Threads,0),"inventory rank-chunk occupancy");
+            std::printf("{\"kind\":\"cyclic_occupancy\",\"rank\":%d,\"cyclic_blocks_per_CU\":%d,\"rank_chunk_blocks_per_CU\":%d}\n",d,cyclic,rank_chunk);
             std::printf("{\"kind\":\"gpu\",\"rank\":%d,\"name\":\"%s\",\"arch\":\"%s\",\"CU\":%d,\"HBM_bytes\":%zu,\"push_max_resident_blocks_per_CU\":%d,\"pull_max_resident_blocks_per_CU\":%d,\"scatter_max_resident_blocks_per_CU\":%d}\n",d,prop.name,prop.gcnArchName,prop.multiProcessorCount,prop.totalGlobalMem,push,pull,scatter);
         }
         for(int t:{2,3,8}) {
-            std::array<std::unique_ptr<Probe>,4> p;for(int m=0;m<4;++m)p[m]=std::make_unique<Probe>(m,t,width,chunks,error_poll_stride);
-            for(int m=0;m<4;++m){for(int seed:{19,71,19}){p[m]->bind(seed);Sample s;need(p[m]->run(s),"own complete window");p[m]->verify(seed);}std::printf("{\"kind\":\"own_payload_gate\",\"mode\":\"%s\",\"T\":%d,\"AB_A_rebind\":true,\"all80_phases_all4_ranks_all_words\":true,\"monotonic_epoch\":true}\n",name(m),t);}
-            std::array<std::vector<double>,4> body,host;
-            for(int cycle=0;cycle<cycles;++cycle)for(int m:{0,1,2,3,3,2,1,0}) {
+            std::array<std::unique_ptr<Probe>,6> p;for(int m=0;m<6;++m)p[m]=std::make_unique<Probe>(m,t,width,chunks,error_poll_stride);
+            for(int m=0;m<6;++m){for(int seed:{19,71,19}){p[m]->bind(seed);Sample s;need(p[m]->run(s),"own complete window");p[m]->verify(seed);}std::printf("{\"kind\":\"own_payload_gate\",\"mode\":\"%s\",\"T\":%d,\"AB_A_rebind\":true,\"all80_phases_all4_ranks_all_words\":true,\"monotonic_epoch\":true}\n",name(m),t);}
+            std::array<std::vector<double>,6> body,host;
+            for(int cycle=0;cycle<cycles;++cycle)for(int m:{0,1,4,5,2,3,3,2,5,4,1,0}) {
                 Sample s;need(p[m]->run(s),"timed complete window");body[m].push_back(s.body_us);host[m].push_back(s.host_us);
                 std::printf("{\"kind\":\"sample\",\"T\":%d,\"cycle\":%d,\"mode\":\"%s\",\"body_us\":%.6f,\"complete_host_us\":%.6f}\n",t,cycle,name(m),s.body_us,s.host_us);
             }
-            for(int m=0;m<4;++m){p[m]->verify(19);std::printf("{\"kind\":\"cost\",\"mode\":\"%s\",\"T\":%d,\"samples\":%zu,\"body_p50_us\":%.6f,\"body_p95_us\":%.6f,\"host_p50_us\":%.6f,\"host_p95_us\":%.6f}\n",name(m),t,body[m].size(),percentile(body[m],.5),percentile(body[m],.95),percentile(host[m],.5),percentile(host[m],.95));}
+            for(int m=0;m<6;++m){p[m]->verify(19);std::printf("{\"kind\":\"cost\",\"mode\":\"%s\",\"T\":%d,\"samples\":%zu,\"body_p50_us\":%.6f,\"body_p95_us\":%.6f,\"host_p50_us\":%.6f,\"host_p95_us\":%.6f}\n",name(m),t,body[m].size(),percentile(body[m],.5),percentile(body[m],.95),percentile(host[m],.5),percentile(host[m],.95));}
         }
-        for(int m:{1,2,3}) {
+        for(int m:{1,2,3,4,5}) {
             for(bool cancel:{false,true}) {
                 Probe broken(m,3,width,chunks,error_poll_stride,3,20);broken.bind(23);Sample s;
                 need(!broken.run(s,cancel),"omitted-rank publication must reject");need(s.host_us<1500000.,"fault drain bounded to1.5s");
