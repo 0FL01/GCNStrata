@@ -5209,6 +5209,11 @@ int main(int argc, char** argv) {
     if (head4_env && !df2_head4 && std::strcmp(head4_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
     }
+    const int early = strata::core::qwen4_early_setting();
+    if (early < 0 || (early && (!df2_head4 || o.no_ple || g.qsa_interval != strata::core::kEarlyLayers + 1))) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_EARLY requires 0 or serial/overlap with HEAD4, PLE and QSA interval 4\n");
+        return 2;
+    }
     if (df2_head4) {
         // MICRO4 above also enforces single-stream PW0, immutable banks, no
         // prefill loans and no alternate verifier/peer/branch experiments.
@@ -13007,6 +13012,18 @@ int main(int argc, char** argv) {
             int64_t df2_initial_ctx_rows = -1;
             double df2_initial_ctx_ms = 0;
             int64_t df2_asks = 0, df2_ctx_rows = 0;
+            // Launch and drain share the same call site and graphs in both
+            // treatments. Never carry a ready prefix across a request boundary.
+            struct EarlyGuard {
+                strata::core::Verifier* owner;
+                ~EarlyGuard() {
+                    std::string e;
+                    if (owner && !owner->discard_early(e))
+                        std::fprintf(stderr, "FAIL early prefix cleanup: %s\n", e.c_str());
+                }
+            } early_guard{early ? &ver : nullptr};
+            const int64_t early_before = ver.early_resumes();
+            double early_submit_ms = 0, early_wait_ms = 0;
             std::array<int64_t, 9> df2_widths{};
             std::array<double, 9> df2_width_ms{};
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
@@ -13281,6 +13298,20 @@ int main(int argc, char** argv) {
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
                     if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
                     if (B >= 2 && df2_hi == np) {
+                        const int32_t anchor = outv[(size_t) kept_rows - 1];
+                        auto drain_prefix = [&]() {
+                            const auto start = Clock::now();
+                            const bool ok = ver.drain_early(err);
+                            early_wait_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                            if (!ok) std::printf("ERR %s\n", err.c_str());
+                            return ok;
+                        };
+                        if (early) {
+                            const auto start = Clock::now();
+                            if (!ver.launch_early(anchor, np, err)) { std::printf("ERR %s\n", err.c_str()); return 1; }
+                            early_submit_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                            if (early == 1 && !drain_prefix()) return 1;
+                        }
                         const Clock::time_point k0 = Clock::now();
                         try {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
@@ -13288,7 +13319,6 @@ int main(int argc, char** argv) {
                             // match: the same trajectory), so verifier variants run the same speculative work
                             static std::FILE* rec = [] { const char* f = std::getenv("STRATA_DFLASH2_RECORD"); return f ? std::fopen(f, "ab") : nullptr; }();
                             static std::FILE* rep = [] { const char* f = std::getenv("STRATA_DFLASH2_REPLAY"); return f ? std::fopen(f, "rb") : nullptr; }();
-                            const int32_t anchor = outv[(size_t) kept_rows - 1];
                             if (rep != nullptr) {
                                 int64_t key[3];
                                 int32_t tok[7];
@@ -13326,6 +13356,9 @@ int main(int argc, char** argv) {
                             return 1;
                         }
                         df2_ask_last = std::chrono::duration<double, std::milli>(Clock::now() - k0).count();
+                        // Keep the policy's ask timer free of prefix submit/drain.
+                        // TP4 contention remains visible in actual ask latency.
+                        if (early == 2 && !drain_prefix()) return 1;
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
@@ -13365,6 +13398,7 @@ int main(int argc, char** argv) {
                 x = outv[(size_t) kept_rows - 1];
                 p += kept_rows;
             }
+            if (early && !ver.discard_early(err)) { std::printf("ERR %s\n", err.c_str()); return 1; }
             if (df2_tap_cache) {
                 // Every owner's accepted-row copies/tags must land before the
                 // ring can belong to the completed live target. Keep this drain
@@ -13404,6 +13438,14 @@ int main(int argc, char** argv) {
                              (long long) dec_windows, (long long) produced_n, df2_T, (long long) df2_asks,
                              df2_asks ? df2_ask_ms / (double) df2_asks : 0.0, (long long) df2_ctx_rows, df2_ctx_ms,
                              df2_ctx_ms / (double) dec_windows, (long long) draft_accepted, (long long) draft_offered, depth.c_str());
+            }
+            if (early) {
+                const int64_t early_resumed = ver.early_resumes() - early_before;
+                const double count = double(std::max<int64_t>(1, df2_asks));
+                std::fprintf(stderr, "STRATA_Q4_EARLY mode=%s GPU0=0:3 MICRO4 HEAD4 asks=%lld resumed=%lld discarded=%lld "
+                                     "submit_ms=%.4f ask_ms=%.4f wait_ms=%.4f drained=1\n",
+                             early == 1 ? "serial" : "overlap", (long long)df2_asks, (long long)early_resumed,
+                             (long long)(df2_asks - early_resumed), early_submit_ms/count, df2_ask_ms/count, early_wait_ms/count);
             }
             if (dec_timing && dec_windows > 0) {
                 const DecSnap d1 = dec_snap();

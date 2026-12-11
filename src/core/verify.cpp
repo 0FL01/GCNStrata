@@ -588,6 +588,8 @@ Verifier::~Verifier() {
     strata::kernels::qwen4_phase_trace_finish(device_);
     for (auto& e : exec_)
         if (e) cudaGraphExecDestroy(e);
+    for (auto& e : early_exec_)
+        if (e) cudaGraphExecDestroy(e);
     for (auto& e : exec_nr_)
         if (e) cudaGraphExecDestroy(e);
     if (commit_exec_) cudaGraphExecDestroy(commit_exec_);
@@ -859,6 +861,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         arg_scratch_ = b.take<uint8_t>(strata::kernels::argmax_rows_scratch_bytes((int) T));
         one_ = b.take<int32_t>(4);
         hist_snap_ = b.take<float>(T * HS);
+        if (device_ == 0 && qwen4_early_setting() > 0) early_hist_ = b.take<float>(HS);
         ple_key_ = b.take<float>(T * (uint64_t) strata::kernels::NG_HC_DIM); ple_val_ = b.take<float>(T * N);
     };
     Bump count;
@@ -1084,6 +1087,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: phase observer requires selected adaptive DFlash2, MICRO4 and capacity8";
         return false;
     }
+    if (qwen4_early_setting() > 0 && (strata::kernels::qwen4_micro_trace_requested() ||
+            strata::kernels::qwen4_phase_trace_requested() || std::getenv("STRATA_Q4_VERIFY_CAPTURE_DIR") ||
+            std::getenv("STRATA_Q4_HC_CAPTURE_DIR"))) {
+        err = "verify: early prefix excludes whole-window observers"; return false;
+    }
     if (qwen4_micro_pipeline_requested()) {
         const int groups = qwen4_micro_pipeline_setting();
         if ((groups != 2 && groups != 4) || !kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 ||
@@ -1122,7 +1130,8 @@ const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) 
 // so the CPU computes A's experts of layer l while the GPU runs B's mixer and router of layer l, and B's experts
 // while the GPU combines A and runs A's layer l+1.  B's mixer only needs A's mixer of the same layer (K/V, GDN
 // state), never A's experts, so nothing waits that did not wait before.  Every token's arithmetic is unchanged.
-bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
+bool Verifier::record_window(int T, cudaStream_t cs, std::string& err, Segment segment) {
+    const bool prefix = segment == Segment::Prefix, resume = segment == Segment::Resume;
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     const WeightTable& wt = *wt_;
@@ -1178,7 +1187,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return false;
     }
     // Pipelined windows must wait for the host verdict/snapshot fence before mutating state.
-    const bool self_commit = T == 1 && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit();   // see Verifier::commit
+    const bool self_commit = !prefix && T == 1 && !always_publish_ && !batch_rec_ && !g_qfuse() && one_token_self_commit();   // see Verifier::commit
     static const bool dec_batch = [] { const char* v = std::getenv("STRATA_DEC_BATCH"); return v == nullptr || std::atoi(v) != 0; }();
     // fork 34a35db: the GDN gates and the QSA indexer beside the projections (STRATA_SIDE_MIXER=1; 0 / unset = in line)
     const int side_mixer_mode = loop_steps_ ? 0 : g_side_mixer();
@@ -1220,7 +1229,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                shared_expert_native_bf16_enabled();
     };
     bool sg_gated_[4] = {};   // per group: the combine applies the shared gate
-    if (!batch_rec_) groups_[T] = G;
+    if (!batch_rec_ && !prefix) groups_[T] = G;
     // Programmatic dependent launch (pdl.hpp; sm_90+, opt-in: STRATA_DF_PDL=1): the window's quantizations and dense
     // projections may start while the kernel before them finishes, loading their weights before they wait for its
     // output.  Only a launch whose predecessors in the graph are all kernels gets programmatic edges; every value is
@@ -1284,8 +1293,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     } else if (lb_ > 0) {
         // A group waits and copies only its own rows just before this stage.
     } else if (const NativeEmbed* ne = native_embed()) {       // plan v0.3 P6: the GGUF-form table
-        ne->gather_dev(tok_, T, emb_, cs);
-        broadcast_streams(emb_, R_, N, (int) HC, T, cs);
+        const int start = resume ? 1 : 0;
+        ne->gather_dev(tok_ + start, T - start, emb_ + start * N, cs);
+        broadcast_streams(emb_ + start * N, Rt(start), N, (int) HC, T - start, cs);
     } else {
         const WeightRef* w = wt.find("token_embd.weight");
         if (w == nullptr || w->codebook_iq4nl || (w->code_bits != 2 && w->code_bits != 4 && w->code_bits != 8)) {
@@ -1357,9 +1367,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         };
         if (l == 1 && ple_on) {
             if (grp == 0) {
-                if (ar_on()) wait_flag_ge(m_flag_, 1, cs);
-                copy_from_mapped(ple_, m_ple_, (int64_t) T * N, cs);
+                // Both split graphs have their rows before launch. The prefix
+                // never waits on the host or mutates the committed PLE history.
+                if (ar_on() && segment == Segment::Full) wait_flag_ge(m_flag_, 1, cs);
+                if (prefix) copy_from_mapped(early_hist_, ss.ple.hist, HS, cs);
+                copy_from_mapped(ple_ + tb * N, m_ple_ + tb * N, (T - tb) * N, cs);
             }
+            float* window_hist = segment == Segment::Full ? ss.ple.hist : early_hist_;
             float* normalized = (float*) ((uint8_t*) ss.ple.scratch + ple_block_scratch_bytes());
             static const bool ple_batch_env = [] {
                 const char* e = std::getenv("STRATA_PLE_BATCH");
@@ -1423,7 +1437,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                              N, HC, cs);
                     else
                         for (int t = tb; t < te; ++t) gr_write(Rt(t), bo_ + t * N, inj2_ + t * HC, gs, Rt(t), cs);
-                    native_ple_postops_batch_snap(xn_ + (size_t) tb * HC * N, Rt(tb), z_ + (size_t) tb * N, ss.ple.hist,
+                    native_ple_postops_batch_snap(xn_ + (size_t) tb * HC * N, Rt(tb), z_ + (size_t) tb * N, window_hist,
                                                   ss.ple.w, qn, gated, pgate, n, hist_snap_ + (size_t) tb * HS, cs);
                 } catch (const std::exception& e) {
                     err = std::string("verify PLE (window): ") + e.what();
@@ -1436,7 +1450,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 PleOut po;
                 po.normalized = normalized;
                 po.result = Rt(t);
-                float* hist = batch_rec_ ? slot_ss(t).ple_hist : ss.ple.hist;   // the row's own history
+                float* hist = batch_rec_ ? slot_ss(t).ple_hist : window_hist;   // the row's own history
                 try {
                     if (ple_batch_kv) {
                         ple_block_projected(xn_ + (size_t) t * HC * N, z_ + (size_t) t * N, Rt(t), hist,
@@ -2584,6 +2598,23 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return true;
     };
 
+    if (prefix) {
+        // Keep R[0], bo[0], inj2[0] pending, plus the per-layer GDN
+        // histories and hist_snap_[0]. No QSA, handoff, tap or commit.
+        for (int l = 0; l < kEarlyLayers; ++l)
+            if (!pre(l, 0) || !post(l, 0)) return false;
+        return true;
+    }
+    auto group_layers = [&](int grp) {
+        const int begin = tb_[grp];
+        for (int64_t l = lb_; l < le_; ++l) {
+            // te stays absolute: GDN consumes the saved row-zero prefix,
+            // then layer 3 folds the pending tuple for the full group.
+            if (resume) tb_[grp] = qwen4_early_begin(grp, int(l), begin);
+            if (!pre(l, grp) || !post(l, grp)) return false;
+        }
+        return true;
+    };
     if (micro) {
         // Publish each known group through the stage in canonical row order.
         for (int grp = 0; grp < G; ++grp) {
@@ -2599,11 +2630,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             if (lb_ == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
             micro_stamp(MicroTracePhase::PayloadDone, grp);
-            if (!pre(lb_, grp)) return false;
-            for (int64_t l = lb_; l < le_; ++l) {
-                if (!post(l, grp)) return false;
-                if (l + 1 < le_ && !pre(l + 1, grp)) return false;
-            }
+            if (!group_layers(grp)) return false;
             micro_stamp(MicroTracePhase::ComputeDone, grp);
             if (le_ < g.n_layers) {
                 float* hout = hand_out_ + (size_t)hrow0 * HB;
@@ -2618,6 +2645,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             micro_stamp(MicroTracePhase::StageDone);
             return true; // do not lower ready back to1
         }
+    } else if (resume) {
+        if (!group_layers(0)) return false; // T2/T3: ordinary single group
     } else {
         for (int grp = 0; grp < G; ++grp)
             if (!pre(lb_, grp)) return false;
@@ -3031,12 +3060,12 @@ bool Verifier::prepare_qwen4_ep_window(std::string& err) {
     return true;
 }
 
-bool Verifier::capture(int T, std::string& err) {
+bool Verifier::capture(int T, std::string& err, Segment segment) {
     if (Qwen4EpWindow::requested() && !ep_window_) {
         err = "verify: EP window must be prepared during serve startup";
         return false;
     }
-    cudaGraphExec_t& exec_t = ar_off_ ? exec_nr_[T] : exec_[T];
+    cudaGraphExec_t& exec_t = segment != Segment::Full ? early_exec_[T] : ar_off_ ? exec_nr_[T] : exec_[T];
     if (exec_t != nullptr) return true;
     if (ep_window_ && !ep_window_->capture(T, err)) return false;
     if (!ep_helper_.setup(device_, (int)lb_, (int)le_, max_t_, hits_, ep_helper_eligible(), err) ||
@@ -3058,7 +3087,7 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     std::string rerr;
-    const bool ok = record_window(T, cs_, rerr);
+    const bool ok = record_window(T, cs_, rerr, segment);
     cudaGraph_t graph = nullptr;
     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
     if (!ok) {
@@ -3171,6 +3200,10 @@ bool Verifier::capture(int T, std::string& err) {
     if (!made) return false;
     const cudaError_t ue = cudaGraphUpload(exec_t, cs_);
     const cudaError_t us = cudaStreamSynchronize(cs_);
+    if (segment != Segment::Full && (ue != cudaSuccess || us != cudaSuccess)) {
+        cudaGraphExecDestroy(exec_t); exec_t = nullptr;
+        err = "verify: early graph upload failed"; return false;
+    }
     // Bind direct-return peer graphs only after owner capture has closed.
     if (dense_peers_.selective() && (ue != cudaSuccess || us != cudaSuccess || !dense_peers_.capture(T,err))) {
         if (err.empty()) err="verify: selective owner graph upload failed";
@@ -3319,7 +3352,7 @@ bool Verifier::capture_commit(std::string& err) {
     return true;
 }
 
-void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
+void Verifier::fill_rows(int T, const int32_t* tokens, int64_t pos0) {
     using namespace strata::kernels;
     const ModelGeometry& g = *g_;
     const QsaShapes s = shapes_of(g);
@@ -3333,6 +3366,10 @@ void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
         for (int64_t h = 0; h < g.n_head_kv; ++h) pk[t * g.n_head_kv + h] = pos_t;
         for (int64_t h = 0; h < g.idx_q_heads; ++h) pi[t * g.idx_q_heads + h] = pos_t;
     }
+}
+
+void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
+    fill_rows(T, tokens, pos0);
     *(volatile uint32_t*) h_seq_ = 0;
     *(volatile uint32_t*) h_flag_ = 0;
     *(volatile uint32_t*) h_flagA_ = 0;
@@ -3459,6 +3496,60 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     return true;
 }
 
+bool Verifier::launch_early(int32_t anchor, int64_t pos, std::string& err) {
+    using namespace strata::kernels;
+    const OnDevice on(device_);
+    if (!early_.idle() || staged_ || prelaunched_ || released_.load() ||
+        device_ != 0 || lb_ != 0 || le_ != 10 || max_t_ != 8 || !chain_overlap() ||
+        !early_hist_ || !native_embed() || !ss_->ple.ready() || g_->qsa_interval != kEarlyLayers + 1 ||
+        qwen4_micro_pipeline_setting() != 4 || qwen4_phase_trace_requested() || qwen4_micro_trace_requested() ||
+        anchor < 0 || anchor >= g_->n_vocab || pos < 0 || pos >= ss_->qsa_states[ss_->qsa_primary()].max_cells) {
+        err = "verify: invalid early GPU0 prefix ownership or inputs"; return false;
+    }
+    if (!wait_commit(err) || (pre_launch_ && !pre_launch_(cs_, err))) return false;
+    refresh_ar();
+    if (!ar_on()) { err = "verify: early prefix lost residency"; return false; }
+    if (!capture(1, err, Segment::Prefix)) return false;
+    // The preceding window and commit have drained. Reuse its mapped staging
+    // without resetting handoffs or changing last_* / the committed cursor.
+    fill_rows(1, &anchor, pos);
+    uint32_t rows[PLE_N_HEADS];
+    int32_t prev[2] = {ss_->ple_prev[0], ss_->ple_prev[1]};
+    ngram_rows(&anchor, prev, 1, ss_->ple.consts, rows);
+    if (!ss_->ple.table->gather_batch(rows, 1, h_ple_, err)) return false;
+    *(volatile uint32_t*) h_plan_err_ = 0;
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    _mm_sfence();
+    early_.submitted(anchor, pos);
+    const cudaError_t rc = cudaGraphLaunch(early_exec_[1], cs_);
+    if (rc != cudaSuccess) {
+        if (!discard_early(err)) return false;
+        err = std::string("verify: early launch: ") + cudaGetErrorString(rc); return false;
+    }
+    return true;
+}
+
+bool Verifier::drain_early(std::string& err) {
+    if (!early_.live()) return true;
+    const OnDevice on(device_);
+    const cudaError_t rc = cudaStreamSynchronize(cs_);
+    if (rc != cudaSuccess) {
+        err = std::string("verify: early drain: ") + cudaGetErrorString(rc); return false;
+    }
+    const bool valid = !released_.load() && *(volatile uint32_t*) h_plan_err_ == 0;
+    early_.drained(valid);
+    if (!valid) {
+        err = "verify: early prefix cancelled or resident route failed"; return false;
+    }
+    return true;
+}
+
+bool Verifier::discard_early(std::string& err) {
+    const bool ok = drain_early(err);
+    if (ok) early_.drained(false);
+    return ok;
+}
+
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
     using namespace strata::kernels;
@@ -3483,6 +3574,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     if (primary_commit_live_) { err = "verify: primary commit must drain before the next run"; return false; }
     last_batch_ = false;
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
+    bool resume = false;
+    if (!early_.idle() && (!early_.consume(tokens[0], pos0, T, resume) || staged_ || prelaunched_)) {
+        err = "verify: live or stale early prefix"; return false;
+    }
+    const Segment segment = resume ? Segment::Resume : Segment::Full;
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
     const ModelGeometry& g = *g_;
     SessionState& ss = *ss_;
@@ -3513,14 +3609,14 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             }
             captured = captured || (stage->ar_off_ ? stage->exec_nr_[T] : stage->exec_[T]) == nullptr ||
                        stage->commit_exec_ == nullptr;
-            if (!stage->capture(T, err) || !stage->capture_commit(err)) return false;
+            if (!stage->capture(T, err, stage == this ? segment : Segment::Full) || !stage->capture_commit(err)) return false;
         }
         // Include the last owner and commit graphs, which are instantiated
         // after the peer captures. No capacity queries on warmed windows.
         if (captured && ep_window_ && !ep_window_->check_capacity(err)) return false;
         if (captured && dense_peers_.selective() && !dense_peers_.check_capacity(err)) return false;
     }
-    if (!capture(T, err) || !capture_commit(err)) return false;
+    if (!capture(T, err, segment) || !capture_commit(err)) return false;
     const bool chain = chain_overlap();
     if (dense_peers_.selective() && (pre || chain || !dense_peers_eligible())) {
         err="verify: selective TP requires serial PP4 stage ownership"; return false;
@@ -3570,6 +3666,9 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             prev[1] = tokens[t];
             ss.ple.table->prefetch_rows(ple_rows + t * PLE_N_HEADS);
         }
+        // No post-launch host wait in a split graph. Advance the n-gram
+        // context through row zero, but gather only the new suffix rows.
+        if (resume && !ss.ple.table->gather_batch(ple_rows + PLE_N_HEADS, T - 1, h_ple_ + g.n_embd, err)) return false;
     }
     if (!pre) {
         if (trace_h_ != nullptr) std::memset(trace_h_, 0, trace_n_ * 8);   // #649: this window's breadcrumbs only
@@ -3595,7 +3694,8 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         if (dense_peers_.selective() && dense_peers_.active(T)) dense_round.peers=&dense_peers_;
         if (!ep_helper_.launch(T, hits_, ep_helper_eligible(), err) ||
             !dense_peers_.launch(T, dense_peers_eligible(), err)) return false;
-        const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
+        const cudaError_t le = cudaGraphLaunch(resume ? early_exec_[T] : ar_off_ ? exec_nr_[T] : exec_[T], cs_);
+        if (resume && le == cudaSuccess) ++early_resumes_;
         trace_ev("LAUNCHED", -1, -1, (int64_t) le);
         if (le != cudaSuccess) { ep_helper_.signal(); dense_peers_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
         hs_note_launch(T);
@@ -3633,7 +3733,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     const int64_t steps = (le_ - lb_) * G;
     const bool test_stall = g_test_stall > 0 && windows + 1 == g_test_stall;   // #267 test hook (off: false)
     if (ar_on() && !test_stall) {
-        if (do_ple) {
+        if (do_ple && !resume) {
             const Clock::time_point tp = Clock::now();
             if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
             std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -4046,6 +4146,7 @@ bool Verifier::can_defer_primary_commit(const PrimaryCommitContext& context) con
 
 bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* context) {
     const OnDevice on_device(device_);
+    if (!early_.idle()) { err = "verify: cannot commit a provisional prefix"; return false; }
     const bool defer_this = context != nullptr && can_defer_primary_commit(*context);
     if (primary_commit_live_ || (defer_this && commit_pending_)) {
         err = "verify: deferred primary commit was not drained before parameter reuse";

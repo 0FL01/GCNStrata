@@ -116,6 +116,12 @@ public:
     /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` = argmax after token t.
     /// The PLE rows are gathered here from `ss.ple_prev` and the tokens.  Captures the T-token graph on first use.
     bool run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
+    // A speculative GPU0 prefix is never a window. Drain before touching
+    // mapped inputs again; the next matching run consumes it exactly once.
+    bool launch_early(int32_t anchor, int64_t pos, std::string& err);
+    bool drain_early(std::string& err);
+    bool discard_early(std::string& err);
+    int64_t early_resumes() const { return early_resumes_; }
     /// Diagnostics: row `t` of the last window's head logits (n_vocab floats) to the host. Valid after run().
     bool copy_logits(int t, float* host) const;
     int64_t vocab() const { return next_ ? next_->vocab() : n_vocab_; }
@@ -410,7 +416,12 @@ private:
     Qwen4DensePeers dense_peers_;
     bool dense_peers_eligible() const;
     RemoteExpertOpt* remote_opt_ = nullptr;
-    bool capture(int T, std::string& err);
+    enum class Segment { Full, Prefix, Resume };
+    bool capture(int T, std::string& err, Segment segment = Segment::Full);
+    cudaGraphExec_t early_exec_[9] = {}; // 1: prefix only; 2..8: continuations
+    float* early_hist_ = nullptr;
+    Qwen4EarlyPrefix early_;
+    int64_t early_resumes_ = 0;
     // batch windows (see init_slots)
     std::vector<SessionState*> slots_;
     bool batch_rec_ = false;               ///< record_window is capturing a batch window
@@ -542,12 +553,13 @@ private:
     Verifier* next_ = nullptr;
     void* next_user_ = nullptr;
     bool ple_stage() const { return lb_ <= 1 && 1 < le_; }   ///< holds layer 1, where the PLE block runs
+    void fill_rows(int T, const int32_t* tokens, int64_t pos0);
     void stage_inputs(int T, const int32_t* tokens, int64_t pos0);
     bool staged_ = false;
     bool copy_used_ = false;
     bool capture_commit(std::string& err);
     bool prepare_pipeline_common(std::string& err);
-    bool record_window(int T, cudaStream_t cs, std::string& err);
+    bool record_window(int T, cudaStream_t cs, std::string& err, Segment segment = Segment::Full);
     // #649: STRATA_VERIFY_TRACE=1 - a host event ring (trace_ev) and GPU breadcrumbs: the profiler's stamp points,
     // per layer and token group, written to mapped memory (null when the trace is off)
     void trace_ev(const char* what, int64_t step, int64_t layer, int64_t aux) const;
