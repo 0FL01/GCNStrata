@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict reader for current adaptive T2/T3 phase envelopes, never occupancy.
+"""Strict reader for adaptive MICRO4 phase envelopes, never occupancy.
 
 Every timed window has all 40 layers and all four owners. Native width counters
 and real request intervals bind the samples to actual adaptive execution. Clock
@@ -66,7 +66,8 @@ def parse(text):
             values[key] = int(value)
         require('gpu' in values, 'missing phase owner')
         gpu = values.pop('gpu')
-        optional = {'warm_only'} if kind == 'meta' else {'eligible'} if kind == 'width' else set()
+        optional = {'warm_only'} if kind == 'meta' else {'eligible'} if kind == 'width' else (
+            {'row','n'} if kind in ('sample','ids','route') else set())
         require(gpu in range(4) and set(values) in (FIELDS[kind], FIELDS[kind] | optional),
                 'phase owner/field schema')
         data[gpu][kind].append(values)
@@ -85,6 +86,59 @@ def expected_sequence(gpu, qsa_detail=False):
     else:
         seq.extend((-1,p) for p in (3,4,5))
     return seq
+
+
+V7_WIDTHS = (2,3,4,6,8)
+
+
+def groups(t):
+    return [(0,t)] if t < 4 else [(row,2) for row in range(0,t,2)]
+
+
+def sequence(gpu, t, detail):
+    base = expected_sequence(gpu, detail)
+    if t < 4:
+        return [(0,t,l,p) for l,p in base]
+    result = [(0,t,-1,0)]
+    for row,n in groups(t):
+        result.append((row,n,row,6))
+        result.extend((row,n,l,p) for l,p in base if p in (1,2) or 0 <= l < 40)
+        result.extend((row,n,-1,p) for p in (3,4))
+    result.extend((0,t,l,p) for l,p in base if l == 40 or p == 5)
+    return result
+
+
+def gap(end, start):
+    return [float((end[i]-start[1-i])/1000000) for i in (0,1)]
+
+
+def pipeline(stages):
+    # Compare brackets, not raw ticks across cards. Publish can signal before
+    # its trailing marker, so the signed trailing-marker gap can be negative.
+    links = []
+    for prev,cur in zip(stages,stages[1:]):
+        for a,b in zip(prev['groups'],cur['groups']):
+            ready = [max(x,y) for x,y in zip(a['publish_end'],b['entry'])]
+            require(b['wait_end'][1] >= a['publish_begin'][0], 'consumer before publication')
+            links.append(dict(gpu=cur['gpu'],row=b['row'],
+                publish_to_wait_end_ms_bounds=gap(b['wait_end'],a['publish_end']),
+                critical_gap_ms_bounds=gap(b['wait_end'],ready)))
+    overlaps = []
+    for i,stage in enumerate(stages):
+        for other in stages[i+1:]:
+            for a in stage['groups']:
+                for b in other['groups']:
+                    end = [min(x,y) for x,y in zip(a['compute_end'],b['compute_end'])]
+                    start = [max(x,y) for x,y in zip(a['compute_begin'],b['compute_begin'])]
+                    span = [max(0.,x) for x in gap(end,start)]
+                    if span[1]:
+                        overlaps.append(dict(gpus=[i,other['gpu']],rows=[a['row'],b['row']],ms_bounds=span))
+    for stage in stages:
+        for group in stage['groups']:
+            for key in ('entry','wait_end','compute_begin','compute_end','publish_begin','publish_end'):
+                if key in group:
+                    group[key+'_ns_bounds'] = list(map(float,group.pop(key)))
+    return dict(links=links,pairwise_layer_envelope_intersections=overlaps)
 
 
 def mean_bounds(rows):
@@ -122,7 +176,9 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        require(m['version'] in (4,5,6) and m['capacity'] == 32768 and m['limit'] == 48 and
+        v7 = m['version'] == 7
+        selected = V7_WIDTHS if v7 else (2,3)
+        require(m['version'] in (4,5,6,7) and (m['capacity'],m['limit']) == ((65536,20) if v7 else (32768,48)) and
                 m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
         require((m['version'] == 4 and 'warm_only' not in m) or
@@ -143,53 +199,60 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         for t in range(1,9):
             require(('eligible' not in width[t]) if m['version'] == 4 else
                     width[t].get('eligible') == eligible_counts[t-1], 'eligible request width census differs')
-            require(width[t]['sampled'] == (min(48,eligible_counts[t-1]) if t in (2,3) else 0),
+            require(width[t]['sampled'] == (min(m['limit'],eligible_counts[t-1]) if t in selected else 0),
                     'sampling census differs')
         clock = Clock(d['cal'],m['nominal_khz'],m['resolution_ns']);clocks[gpu] = clock
         grouped = defaultdict(list)
+        for kind in ('sample','route','ids'):
+            for r in d[kind]:
+                require(('row' in r) == ('n' in r) == v7 and r['T'] in selected and
+                        (not v7 or (r['row'],r['n']) in groups(r['T']) or
+                         (kind == 'sample' and (r['row'],r['n']) == (0,r['T']))), 'local group geometry')
         for sample in d['sample']:
-            require(1 <= sample['window'] <= m['windows'] and sample['T'] in (2,3) and
+            require(1 <= sample['window'] <= m['windows'] and sample['T'] in selected and
                     sample['pos'] >= 0, 'sample window/width/position')
             clock.bounds(sample['tick'])
             grouped[sample['window']].append(sample)
         require(list(grouped) == sorted(grouped), 'nonmonotonic sampled window order')
-        require({t:sum(ss[0]['T']==t for ss in grouped.values()) for t in (2,3)} ==
-                {t:width[t]['sampled'] for t in (2,3)}, 'sampled window count')
+        require({t:sum(ss[0]['T']==t for ss in grouped.values()) for t in selected} ==
+                {t:width[t]['sampled'] for t in selected}, 'sampled window count')
         for window, ss in grouped.items():
             main=[s for s in ss if s['phase'] not in (50,51)]
             side=[s for s in ss if s['phase'] in (50,51)]
-            require([(s['layer'],s['phase']) for s in main] == expected_sequence(gpu, m['version'] >= 6) and
-                    len(side)==20 and {(s['layer'],s['phase']) for s in side}==
-                    {(layer,phase) for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
+            t = ss[0]['T']
+            def identity_key(s):
+                return (s.get('row',0),s.get('n',t),s['layer'],s['phase'])
+            require(list(map(identity_key,main)) == sequence(gpu,t,m['version'] >= 6) and
+                    len(side)==20*len(groups(t)) and set(map(identity_key,side))==
+                    {(row,n,layer,phase) for row,n in groups(t)
+                     for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
                     'complete ordered main and unique shared-stream phase coverage required')
             require(len({(s['pos'],s['T']) for s in ss}) == 1 and
                     all(a['tick'] < b['tick'] for a,b in zip(main,main[1:])), 'phase identity/main order')
-            phases={(s['layer'],s['phase']):s['tick'] for s in ss}
-            for layer in range(gpu*10,gpu*10+10):
-                # The shared stream reads the completed HC output, then joins
-                # before combine. It may overlap router and routed kernels.
-                require(phases[layer,20] < phases[layer,50] < phases[layer,51] < phases[layer,28],
-                        'shared-stream fork/join dependency order')
-                if not m['shared_fork']:
-                    require(phases[layer,22] < phases[layer,50] < phases[layer,51] < phases[layer,23],
-                            'inline shared-stream order')
+            phases = {identity_key(s):s['tick'] for s in ss}
+            for row,n in groups(t):
+                for layer in range(gpu*10,gpu*10+10):
+                    ticks = [phases[row,n,layer,p] for p in ((20,50,51,28) if m['shared_fork'] else (22,50,51,23))]
+                    require(all(a < b for a,b in zip(ticks,ticks[1:])), 'shared-stream fork/join dependency order')
         windows[gpu] = grouped
         route_ids={}
         for r in d['ids']:
-            key=r['window'],r['layer']
+            key=r['window'],r.get('row',0),r['layer']
+            n=r.get('n',r['T'])
             require(key not in route_ids and r['window'] in grouped and
                     gpu*10<=r['layer']<gpu*10+10, 'duplicate/foreign route-ID snapshot')
             first=grouped[r['window']][0]
             ids=[r['i'+str(i)] for i in range(24)]
             require((r['pos'],r['T'])==(first['pos'],first['T']) and
-                    all(0<=i<256 for i in ids[:r['T']*8]) and
-                    all(i==-1 for i in ids[r['T']*8:]) and
-                    all(len(set(ids[t*8:t*8+8]))==8 for t in range(r['T'])),
+                    all(0<=i<256 for i in ids[:n*8]) and
+                    all(i==-1 for i in ids[n*8:]) and
+                    all(len(set(ids[t*8:t*8+8]))==8 for t in range(n)),
                     'invalid actual route-ID snapshot')
-            route_ids[key]=ids[:r['T']*8]
+            route_ids[key]=ids[:n*8]
         route_map={}
         for r in d['route']:
-            key=r['window'],r['layer']
+            key=r['window'],r.get('row',0),r['layer']
+            n=r.get('n',r['T'])
             require(key not in route_map and r['window'] in grouped and
                     gpu*10<=r['layer']<gpu*10+10, 'duplicate/foreign route record')
             first=grouped[r['window']][0]
@@ -201,18 +264,18 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                     distinct==[len({e for e in ids if e%4==i}) for i in range(4)],
                     'host census differs from captured native route IDs')
             require((r['pos'],r['T'])==(first['pos'],first['T']) and
-                    sum(counts)==r['T']*8 and all(c>=0 and 0<=d<=min(c,64) and
+                    sum(counts)==n*8 and all(c>=0 and 0<=d<=min(c,64) and
                     (c==0)==(d==0) for c,d in zip(counts,distinct)), 'invalid actual route census')
             route_map[key]={'counts4':counts,'distinct4':distinct,
                 'counts2':[counts[0]+counts[2],counts[1]+counts[3]],
                 'distinct2':[distinct[0]+distinct[2],distinct[1]+distinct[3]]}
-        require(set(route_map)=={(w,l) for w in grouped for l in range(gpu*10,gpu*10+10)},
+        require(set(route_map)=={(w,row,l) for w,ss in grouped.items() for row,n in groups(ss[0]['T']) for l in range(gpu*10,gpu*10+10)},
                 'complete forty-layer actual route census required')
         require(set(route_ids)==set(route_map), 'route-ID and census coverage differs')
         routes[gpu]=route_map
         cards[str(gpu)] = {'clock':clock.report,'records':m['count'],'widths':d['width'],'shared_fork':bool(m['shared_fork']),
                           'warm_only':warm_only,'observer_version':m['version'],
-                          'stage_entry_to_wait_scope':'embedding plus broadcast' if gpu==0 else 'consumer wait',
+                          'stage_entry_to_wait_scope':'see group waits and separate wide setup' if v7 else 'embedding plus broadcast' if gpu==0 else 'consumer wait',
                           'stage_done_excludes_commit':True}
     require(all(set(windows[g]) == set(windows[0]) for g in range(1,4)), 'cross-owner window inventory')
     require(len({cards[str(g)]['shared_fork'] for g in range(4)})==1, 'cross-owner shared scheduling differs')
@@ -221,6 +284,16 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
     by_width = defaultdict(list)
     per_layer = defaultdict(lambda:defaultdict(list))
     all_windows = []
+    previous_pick = None
+    remaining = {}
+    if v7:
+        budget = dict.fromkeys(selected, m['limit'])
+        for req in requests:
+            if not warm_only or req['reused']:
+                for t in selected:
+                    take = min(budget[t],req['noninitial_counts'][t-1])
+                    remaining[req['corpus_index'],t] = take
+                    budget[t] -= take
     for window in windows[0]:
         identity = {(windows[g][window][0]['pos'],windows[g][window][0]['T']) for g in range(4)}
         require(len(identity)==1, 'cross-owner position/width differs')
@@ -233,44 +306,70 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         require(len(matched)==1, 'sample outside one actual noninitial request')
         require(not cards['0']['warm_only'] or matched[0].get('reused',0)>0,
                 'cold sample in warm-only observer')
+        if v7:
+            req = matched[0]
+            key = req['corpus_index'],T
+            remaining[key] -= 1
+            base = 1+sum(1+sum(r['noninitial_counts']) for r in requests if r['corpus_index'] < key[0])
+            require(remaining[key] >= 0 and base < window <= base+sum(req['noninitial_counts']),
+                    'sample outside request width budget or ordinal range')
         totals = defaultdict(lambda:[0.,0.]); stages = []; route_load=[]
         for gpu in range(4):
             ss = windows[gpu][window];clock=clocks[gpu]
-            phases = {(s['layer'],s['phase']):s['tick'] for s in ss}
-            duration = lambda layer,a,b:clock.duration(phases[layer,a],phases[layer,b])
-            stage = {'gpu':gpu,'entry_to_wait_ms_bounds':duration(-1,0,1),
-                     'payload_ms_bounds':duration(-1,1,2),'stage_ms_bounds':duration(-1,0,5),
-                     'host_entry_ns_bounds':list(map(float,clock.bounds(phases[-1,0]))),
-                     'host_done_ns_bounds':list(map(float,clock.bounds(phases[-1,5])))}
-            if gpu < 3:stage['handoff_ms_bounds']=duration(-1,3,4)
-            for layer in range(gpu*10,gpu*10+10):
-                route_load.append({'layer':layer,**routes[gpu][window,layer]})
-                row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
-                a,b=(16,17) if layer%4==3 else (14,15)
-                row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
-                if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
-                    row.update({name:duration(layer,a,b) for name,(a,b) in QSA_SPANS.items()})
-                    qsa_covered=add_bounds(row[k] for k in QSA_SPANS)
-                    require(all(abs(qsa_covered[i]-row['mixer_including_state'][i]) < 1e-8 for i in (0,1)),
-                            'QSA detail must partition its parent mixer')
-                covered=add_bounds(row[k] for k in PARTITION)
-                # All partition spans share this card's affine rate; subtraction
-                # pairs the same endpoint, rather than subtracting independent bounds.
-                row['layer_other']=[row['layer_total'][i]-covered[i] for i in (0,1)]
-                require(min(row['layer_other']) >= -1e-8, 'overlapping layer partition')
-                row['shared_expert_elapsed_subset']=duration(layer,50,51)
-                # Intersecting stream envelopes do not prove simultaneous
-                # compute, and are not added to the main-stream partition.
-                first=max(phases[layer,50],phases[layer,24]);last=min(phases[layer,51],phases[layer,27])
-                row['shared_routed_envelope_intersection_subset']=clock.duration(first,last) if last>first else [0.,0.]
-                for key,value in row.items():
-                    if not warm or matched[0]['reused'] > 0:
-                        per_layer[layer,T][key].append(value)
-                    for i in (0,1):totals[key][i]+=value[i]
+            first,last = ss[0]['tick'],ss[-1]['tick']
+            stage = {'gpu':gpu,'stage_ms_bounds':clock.duration(first,last), 'groups':[],
+                     'host_entry_ns_bounds':list(map(float,clock.bounds(first))),
+                     'host_done_ns_bounds':list(map(float,clock.bounds(last)))}
+            for offset,n in groups(T):
+                phases = {(s['layer'],s['phase']):s['tick'] for s in ss if s.get('row',0)==offset}
+                duration = lambda layer,a,b:clock.duration(phases[layer,a],phases[layer,b])
+                entry = phases[offset,6] if T>=4 else first
+                local = defaultdict(lambda:[0.,0.])
+                group = dict(row=offset,n=n,T=T,entry=clock.bounds(entry),wait_end=clock.bounds(phases[-1,1]),
+                             entry_to_wait_ms_bounds=clock.duration(entry,phases[-1,1]),payload_ms_bounds=duration(-1,1,2),
+                             compute_begin=clock.bounds(phases[gpu*10,10]),compute_end=clock.bounds(phases[gpu*10+9,30]),
+                             phase_ms_bounds=local)
+                if gpu < 3:
+                    group.update(publish_begin=clock.bounds(phases[-1,3]),publish_end=clock.bounds(phases[-1,4]),
+                                 handoff_ms_bounds=duration(-1,3,4))
+                if T<4:
+                    stage.update({k:v for k,v in group.items() if k.endswith('_ms_bounds')})
+                elif not offset:
+                    stage['setup_ms_bounds']=clock.duration(first,entry)
+                stage['groups'].append(group)
+                for layer in range(gpu*10,gpu*10+10):
+                    route_load.append({'layer':layer,'row':offset,'n':n,**routes[gpu][window,offset,layer]})
+                    row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
+                    a,b=(16,17) if layer%4==3 else (14,15)
+                    row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
+                    if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
+                        row.update({name:duration(layer,a,b) for name,(a,b) in QSA_SPANS.items()})
+                        qsa_covered=add_bounds(row[k] for k in QSA_SPANS)
+                        require(all(abs(qsa_covered[i]-row['mixer_including_state'][i]) < 1e-8 for i in (0,1)),
+                                'QSA detail must partition its parent mixer')
+                    covered=add_bounds(row[k] for k in PARTITION)
+                    # All partition spans share this card's affine rate; subtraction
+                    # pairs the same endpoint, rather than subtracting independent bounds.
+                    row['layer_other']=[row['layer_total'][i]-covered[i] for i in (0,1)]
+                    require(min(row['layer_other']) >= -1e-8, 'overlapping layer partition')
+                    row['shared_expert_elapsed_subset']=duration(layer,50,51)
+                    # Intersecting stream envelopes do not prove simultaneous
+                    # compute, and are not added to the main-stream partition.
+                    first=max(phases[layer,50],phases[layer,24]);last=min(phases[layer,51],phases[layer,27])
+                    row['shared_routed_envelope_intersection_subset']=clock.duration(first,last) if last>first else [0.,0.]
+                    for key,value in row.items():
+                        if not warm or matched[0]['reused'] > 0:
+                            per_layer[layer,T,offset,n][key].append(value)
+                        for i in (0,1):
+                            totals[key][i]+=value[i]
+                            local[key][i]+=value[i]
             if gpu==3:
+                head = {s['phase']:s['tick'] for s in ss if s['layer']==40}
                 for name,a,b in [('head_hc',40,41),('head_input_quantize',41,42),
                                  ('head_matrix',42,43),('head_pick',43,44)]:
-                    totals[name]=duration(40,a,b)
+                    totals[name]=clock.duration(head[a],head[b])
+            if not v7:
+                stage.pop('groups')
             stages.append(stage)
         route=add_bounds(totals[k] for k in ('routed_gu','routed_hidden_quantize','routed_down'))
         body=totals['layer_total']
@@ -282,11 +381,22 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                 'actual_route_load':route_load,
                 'body_C_without_routed_E_ms_bounds':other,'owners':stages,
                 'first_entry_to_final_pick_ms_bounds':[float((end[0]-start[1])/1000000),float((end[1]-start[0])/1000000)]}
+        if v7:
+            result.update(pipeline(stages))
+            pick = next(s for s in windows[3][window] if s['phase']==44)
+            pick_bounds = clocks[3].bounds(pick['tick'])
+            result['first_entry_to_final_pick_ms_bounds'] = gap(pick_bounds,start)
+            if previous_pick and previous_pick[:2] == (window-1,req['corpus_index']):
+                result['previous_pick_to_entry_ms_bounds'] = gap(start,previous_pick[2])
+            previous_pick = window,req['corpus_index'],pick_bounds
         require(result['first_entry_to_final_pick_ms_bounds'][0]>0,'cross-owner clock order')
         if not warm or matched[0]['reused'] > 0:
             by_width[T].append(result)
         all_windows.append(result)
-    require(set(by_width)=={2,3} and all(len(by_width[t])>=minimum_per_width for t in (2,3)),
+    if v7:
+        require(bool(by_width) and not any(remaining.values()), 'missing actual MICRO4 samples')
+    else:
+        require(set(by_width)=={2,3} and all(len(by_width[t])>=minimum_per_width for t in (2,3)),
             'insufficient actual warm adaptive T2/T3 coverage' if warm else 'insufficient actual adaptive T2/T3 coverage')
     width_report={}
     for t,rows in sorted(by_width.items()):
@@ -295,17 +405,24 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             'routed_E_mean_ms_bounds':mean_bounds([r['routed_E_ms_bounds'] for r in rows]),
             'body_C_without_routed_E_mean_ms_bounds':mean_bounds([r['body_C_without_routed_E_ms_bounds'] for r in rows]),
             'entry_to_final_pick_mean_ms_bounds':mean_bounds([r['first_entry_to_final_pick_ms_bounds'] for r in rows])}
+        if v7:
+            width_report[str(t)]['below_minimum'] = len(rows)<minimum_per_width
+            width_report[str(t)]['groups'] = [dict(gpu=gpu,row=offset,n=n,
+                phase_mean_ms_bounds={k:mean_bounds([r['owners'][gpu]['groups'][i]['phase_ms_bounds'][k]
+                                                     for r in rows])
+                                      for k in rows[0]['owners'][gpu]['groups'][i]['phase_ms_bounds']})
+                for gpu in range(4) for i,(offset,n) in enumerate(groups(t))]
         for ranks in (2,4):
-            loads=[max(layer['counts'+str(ranks)])/(t*8/ranks)
+            loads=[max(layer['counts'+str(ranks)])/(layer['n']*8/ranks)
                    for r in rows for layer in r['actual_route_load']]
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
-                'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
-            'status':'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
+                'scope':'Counts per actual layer/group, not weighted kernel cost or achieved EP speedup'}
+    return {'schema':'qwen4.adaptive-phase-timeline.v7' if v7 else 'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
+            'status':'MICRO4_OBSERVER_DIAGNOSTIC' if v7 else 'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
-            'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
-                      for (layer,t),values in sorted(per_layer.items())],
+            'layers':[{'layer':layer,'T':t,'row':offset,'n':n,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
+                      for (layer,t,offset,n),values in sorted(per_layer.items())],
             'scope':{'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
                      'cache_semantics':'warm_continuations_only' if warm else 'historical_cold_fixture',
                      'cold_seed_samples_excluded_from_aggregates':warm,

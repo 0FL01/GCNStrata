@@ -74,13 +74,28 @@ MMQ output identity is not a quality requirement.
 `--mode clean --mode phase --mode clean` enables the existing phase observer
 only in the middle process, when the executable includes that support. It
 records HC, mixer, routed expert, router, shared and head intervals for complete
-sampled windows. The parser needs actual coverage of T2 and T3; insufficient
-coverage is a refusal, not permission to relabel seed measurements as warm.
-The instrumented build requires `STRATA_QWEN4_PHASE_TRACE=ON`. The phase arm
-sets `STRATA_Q4_PHASE_TRACE_WARM_ONLY=1`: actual request boundaries keep prompt
-work outside the decode census and reserve the bounded 48 samples per width
-for requests with real nonzero prefix reuse. Cold decode windows remain in
-the census. The reader verifies both total and eligible warm width counts.
+sampled windows. The instrumented build requires `STRATA_QWEN4_PHASE_TRACE=ON`.
+The phase arm sets `STRATA_Q4_PHASE_TRACE_WARM_ONLY=1`: actual request boundaries
+keep prompt work outside the decode census. Cold decode remains counted.
+
+Research observer V7 retains the first 20 eligible parents each at T2, T3,
+T4, T6 and T8 (65,536 records per PP owner). T1/5/7 are census only. It
+checks actual per-request coverage up to the cap, reports absent widths only
+in the census and marks sparse populations `below_minimum` rather than
+requiring 16 T3 samples. V4–6 retain their T2/T3 coverage gates.
+`T` and `pos` describe the parent. `row` is the zero-based start within it;
+`n` is the local width (2 for wide groups). Group-entry marker 6 carries
+`row` in its layer field. Head and stage boundaries are parent-wide. Each
+owner/group covers ten layers, with 8*n route IDs per layer. Phase sums
+across groups or owners are work envelopes, **not** elapsed critical time.
+
+`links` uses calibrated host-clock bounds. Critical gap is consumer wait-end
+minus max(consumer group entry, upstream publish-end); the raw publish gap
+also includes a busy consumer. Both are signed: the flag may precede the
+producer's trailing marker. Layer envelope intersections are pairwise, not
+additive or proof of simultaneous computation. Pick-to-next-entry gaps are
+reported only for contiguous sampled parents of the same request. The
+observer can change timing and adaptive choices; do not infer model gains.
 
 Observer V6 partitions each QSA mixer into input quantization, key/value
 projection and normalization, state append, query projection and norm/RoPE,
