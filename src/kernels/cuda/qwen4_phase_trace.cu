@@ -26,21 +26,30 @@ struct Control {
     Record* records;
     unsigned count, dropped, window, active;
     int position, width;
-    unsigned seen[9], sampled[9];
+    unsigned decode, warm, warm_only;
+    unsigned seen[9], eligible[9], sampled[9];
 };
+__global__ void request_scope_kernel(Control* c, bool decode, bool warm) {
+    if (threadIdx.x || blockIdx.x) return;
+    c->decode = decode; c->warm = warm; c->active = 0;
+}
 __global__ void marker_kernel(Control* c, int phase, int width, int layer, const int32_t* pos,
                               const int32_t* route_ids) {
     if (threadIdx.x || blockIdx.x) return;
     if (phase == int(Q4Phase::StageEntry)) {
+        c->active = 0;
+        if (!c->decode) return;
         ++c->window;
         c->width = width;
         c->position = *pos;
-        c->active = 0;
         if (width >= 1 && width <= 8) {
             ++c->seen[width];
-            if ((width == 2 || width == 3) && c->sampled[width] < SamplesPerWidth) {
-                ++c->sampled[width];
-                c->active = 1;
+            if (!c->warm_only || c->warm) {
+                ++c->eligible[width];
+                if ((width == 2 || width == 3) && c->sampled[width] < SamplesPerWidth) {
+                    ++c->sampled[width];
+                    c->active = 1;
+                }
             }
         }
     }
@@ -97,7 +106,7 @@ struct Owner {
     Mailbox* mapped = nullptr;
     cudaStream_t stream = nullptr;
     int nominal_khz = 0;
-    bool shared_fork = false;
+    bool shared_fork = false, warm_only = false;
     unsigned long long resolution_ns = 0;
     std::vector<Bracket> brackets;
     ~Owner() {
@@ -154,9 +163,13 @@ bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error)
         check(cudaSetDevice(device), "set trace device");
         auto o = std::make_unique<Owner>();
         o->shared_fork = shared_fork;
+        const char* warm = std::getenv("STRATA_Q4_PHASE_TRACE_WARM_ONLY");
+        if (warm && std::strcmp(warm,"0") && std::strcmp(warm,"1"))
+            throw std::runtime_error("STRATA_Q4_PHASE_TRACE_WARM_ONLY must be exactly 0 or 1");
+        o->warm_only = warm && !std::strcmp(warm,"1");
         check(cudaMalloc(reinterpret_cast<void**>(&o->records), Capacity * sizeof(Record)), "trace records");
         check(cudaMalloc(reinterpret_cast<void**>(&o->control), sizeof(Control)), "trace control");
-        Control control{}; control.records = o->records;
+        Control control{}; control.records = o->records; control.warm_only = o->warm_only;
         check(cudaMemcpy(o->control, &control, sizeof(control), cudaMemcpyHostToDevice), "trace control init");
         check(cudaHostAlloc(reinterpret_cast<void**>(&o->host), sizeof(Mailbox), cudaHostAllocMapped), "clock mailbox");
         check(cudaHostGetDevicePointer(reinterpret_cast<void**>(&o->mapped), o->host, 0), "clock mailbox map");
@@ -175,6 +188,25 @@ bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error)
     }
 #else
     (void)device; (void)shared_fork; error = "phase trace is not compiled; configure STRATA_QWEN4_PHASE_TRACE=ON"; return false;
+#endif
+}
+bool qwen4_phase_trace_request(bool decode, bool warm, void* stream, std::string& error) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_Q4_PHASE_TRACE_BUILD) && STRATA_Q4_PHASE_TRACE_BUILD
+    using namespace phase_trace_detail;
+    try {
+        int device = -1;
+        check(cudaGetDevice(&device), "get phase request owner");
+        if (device < 0 || device > 3 || !owners[device])
+            throw std::runtime_error("phase request has no prepared owner");
+        request_scope_kernel<<<1, 1, 0, static_cast<cudaStream_t>(stream)>>>(owners[device]->control, decode, warm);
+        check(cudaGetLastError(), "phase request scope launch");
+        return true;
+    } catch (const std::exception& e) {
+        error = std::string("phase request: ") + e.what(); return false;
+    }
+#else
+    (void)decode; (void)warm; (void)stream;
+    error = "phase trace is not compiled"; return false;
 #endif
 }
 void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer, const int32_t* position, void* stream,
@@ -216,10 +248,10 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=4 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d\n",
-                     device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork));
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=5 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
+                     device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork), int(o.warm_only));
         for (int t = 1; t <= 8; ++t)
-            std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u sampled=%u\n", device, t, c.seen[t], c.sampled[t]);
+            std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u eligible=%u sampled=%u\n", device, t, c.seen[t], c.eligible[t], c.sampled[t]);
         for (const auto& b : o.brackets)
             std::fprintf(stderr, "Q4PHASE cal gpu=%d side=%d ordinal=%d before=%llu tick=%llu after=%llu\n",
                          device, b.side, b.ordinal, b.before, b.tick, b.after);

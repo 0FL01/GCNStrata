@@ -26,7 +26,8 @@ MODE_ENV = {
     'verify': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1',
                'STRATA_SPEC_DEPTH': '1', 'STRATA_VERIFY_PROFILE': '1'},
     'phase': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1',
-              'STRATA_SPEC_DEPTH': '1', 'STRATA_Q4_PHASE_TRACE': '1'},
+              'STRATA_SPEC_DEPTH': '1', 'STRATA_Q4_PHASE_TRACE': '1',
+              'STRATA_Q4_PHASE_TRACE_WARM_ONLY': '1'},
 }
 TIMING_PREFIX = 'strata decode timing: '
 DEPTH_PREFIX = 'strata serve: spec depth: accepted/tested '
