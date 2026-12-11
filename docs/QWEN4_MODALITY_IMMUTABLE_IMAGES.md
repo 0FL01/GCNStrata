@@ -95,3 +95,21 @@ transition wall time, per-owner joined-fill times, effective RAM admission,
 RSS/peak/swap and the fixed32 image request. Existing text quality, 350K capacity
 and production gates remain necessary before promotion; this document claims
 no hardware improvement or inherited qualification for the successor.
+
+## R16 clean native cost
+
+On four MI50s the [clean switch receipt](../bench/qwen4_decode/receipts/20261211-r16-immutable-clean-switch.json)
+measures the recovered source `ec76ae28`, not the unavailable historical ELF.
+The paired build's [device identity](../bench/qwen4_decode/receipts/20261211-r16-modality-build-witness.json)
+is byte exact; the hardware test used the new `e35a81d0` ELF. With all 10,240
+experts resident, cold text/image/text/image/text produced the same 32 tokens
+on each revisit of its own leaf. Fresh Phase→Original transitions took 11.826
+and 10.090 s; Original→Phase took 12.383 and 11.106 s. These are native totals,
+not HTTP wall time. Individual owner fill/readback times account for most of
+the wall; adding those overlapping times would overstate the cost.
+
+The immutable arena was 32.266 GiB. READY took 118.750 s, peak process RSS
+through the last sampled transition reached 67,113 MiB, and all sampled swap
+readings were zero. There was no additional device weight allocation. The
+partial-prompt timing test establishes neither actual 350K fill nor 8/8 task
+quality. Replacing the whole bank is still a ten-second request-path cost.

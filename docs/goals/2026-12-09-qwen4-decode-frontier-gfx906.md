@@ -3628,3 +3628,20 @@ The combined strata ELF is a new, unqualified executable. The
 keeps these identities separate. Subsequent runtime qualification uses a new
 frozen immutable-host-image rebind source with strict host/cgroup memory admission.
 Selected production remains the recovered e12 release.
+
+## R16: immutable bank identity and actual switch cost
+
+Only the two expected host translation units changed in the matched rebuild;
+77 gfx906 objects and all 24,981,960 bytes of the linked offload image match.
+This comparison does not equate the recovered build to the original R16 ELF.
+[Static witness](../../bench/qwen4_decode/receipts/20261211-r16-modality-build-witness.json).
+
+[Clean native cost](../../bench/qwen4_decode/receipts/20261211-r16-immutable-clean-switch.json):
+four MI50s, all 10,240 resident, unchanged cold requests. Two Phase→Original
+switches took 11.826/10.090 s, Original→Phase 12.383/11.106 s. The previous
+serial implementation took ~37/~64 s. The new host arena costs 32.266 GiB;
+READY 118.750 s, observed peak RSS 67,113 MiB. No fixed-output model speedup or
+HTTP/task qualification follows. Keep default-off. Avoid another whole-bank
+host-copy iteration: check direct resident views only if per-owner 350K
+capacity and immutable original/Phase references can be retained. The ≥200 t/s
+single-stream AgentOps goal remains open.

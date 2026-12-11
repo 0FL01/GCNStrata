@@ -1140,3 +1140,12 @@ all 17 selected pins, healthy loaded idle e12 and installed authenticated CPU
 probe pass. Final width-policy full28 remains native-only evidence; no new
 production selection. Subsequent execution follows the owner native-arithmetic
 decode and prefill priority.
+
+### 2026-12-11 — Matched device image, parallel immutable host bank rebind
+
+[Static identity](../../bench/qwen4_decode/receipts/20261211-r16-modality-build-witness.json)
+and [R16 native timing](../../bench/qwen4_decode/receipts/20261211-r16-immutable-clean-switch.json):
+full readback and repeat leaf outputs hold on the five cold native requests.
+Four-way fill removes serial repacking but still costs 10.09–12.38 s/transition
+and 32.27 GiB of host arena. Retain the cost negative alongside the gain over
+c574; no real task, fixed32 or deployment claim from this screen.

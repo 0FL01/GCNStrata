@@ -1,0 +1,175 @@
+{
+  "hardware": "four MI50 / gfx906, single process, adaptive DFlash2",
+  "host_admission": {
+    "available_bytes": 112885915648,
+    "baseline_peak_rss_mib": 13069,
+    "baseline_rss_mib": 12128,
+    "bytes": 34644951040,
+    "cgroup_strict": 1,
+    "charged_bytes": 17507528704,
+    "extra_phase_bytes": 14495514624,
+    "floor_bytes": 3134193664,
+    "gpu_extra_bytes": 0,
+    "limit_bytes": 130393444352,
+    "memory_source": "meminfo",
+    "original_bytes": 20149436416,
+    "peak_reserve_mib": 941,
+    "reclaimable_bytes": 0
+  },
+  "host_seal": {
+    "bytes": 34644951040,
+    "experts": 10240,
+    "extra_phase_bytes": 14495514624,
+    "fixed_slot_map": 1,
+    "gpu_extra_bytes": 0,
+    "layers": 40,
+    "original_bytes": 20149436416,
+    "original_source_equal": 1,
+    "owners": 4,
+    "peak_rss_mib": 64952,
+    "phase_full_readback": 1,
+    "readonly": 1,
+    "rss_mib": 64951,
+    "startup_ms": 109614.225481,
+    "swap_mib": 0
+  },
+  "identity": {
+    "config": "71cd4cde6712954e5164fa44a2d8265795def5cfd893df67b13fc9abe302bc6d",
+    "elf": "e35a81d0bd6619517e6cdbf6725cf1d68fa58208d894bd38a15698b3bf74a804",
+    "source": "ec76ae28a1c4bde2ba3110a75cc3fc6e7798358e"
+  },
+  "info": {
+    "context": "350000",
+    "expert_slots": "10240",
+    "kv": "int8",
+    "prefill_pipe": "512",
+    "prefill_stages": "4",
+    "spec": "8"
+  },
+  "job": "020-clean-bank-switch",
+  "maximum_observed_swap_mib": 0,
+  "peak_rss_mib": 67113,
+  "raw_sha256": {
+    "020-clean-bank-switch.json": "de34bdd8760f041d1932cedcfa56c6ec5ee110714b287b8c4cdfb8dfffbec172",
+    "020-clean-bank-switch.result.json": "013d45919b0cda2630beccd82a492d8bb8743eadfc41cc51f427a7df966d71e0",
+    "native.log": "b3233fca5578de9f73ef0c03e8ee15a97e5f2db64f1a337bfac66f63af3876be",
+    "receipt.json": "bd497b5f17357cb1737c561aa9e22b93cef7fa25c5cfca403115122dcf26f5c0",
+    "resolved.json": "e80ef1d2b1aee18d7fea6296998c1c17c67328aea2daadbdc4b971b9dcb99a93"
+  },
+  "ready_wall_ms": 118749.868473,
+  "requests": [
+    {
+      "finish": "length",
+      "generated": 32,
+      "output_sha256": "2525dac271e597321c34b7db16b92a27497062fc5ffe7f9e05fad0a5e381d63f",
+      "pp_ms": 2218.9,
+      "read_n": 2046,
+      "tg_ms": 985.0,
+      "wall_ms": 3218.614912
+    },
+    {
+      "finish": "length",
+      "generated": 32,
+      "output_sha256": "d843f503425d2bf925d9c91b9caf5663d56a1a9998c4a514216fb2ea593bd882",
+      "pp_ms": 12264.9,
+      "read_n": 91,
+      "tg_ms": 339.1,
+      "wall_ms": 12609.135358
+    },
+    {
+      "finish": "length",
+      "generated": 32,
+      "output_sha256": "2525dac271e597321c34b7db16b92a27497062fc5ffe7f9e05fad0a5e381d63f",
+      "pp_ms": 13897.5,
+      "read_n": 2046,
+      "tg_ms": 394.3,
+      "wall_ms": 14296.897788
+    },
+    {
+      "finish": "length",
+      "generated": 32,
+      "output_sha256": "d843f503425d2bf925d9c91b9caf5663d56a1a9998c4a514216fb2ea593bd882",
+      "pp_ms": 10532.3,
+      "read_n": 91,
+      "tg_ms": 324.9,
+      "wall_ms": 10861.989508
+    },
+    {
+      "finish": "length",
+      "generated": 32,
+      "output_sha256": "2525dac271e597321c34b7db16b92a27497062fc5ffe7f9e05fad0a5e381d63f",
+      "pp_ms": 12635.7,
+      "read_n": 2046,
+      "tg_ms": 354.4,
+      "wall_ms": 12995.065252
+    }
+  ],
+  "scope": "Cold text/image/text/image/text, real native image embeddings, without GDN trace. Request wall/READY are host observations. 350000 is configured, not actual token fill. Not HTTP vision, task quality, general image quality, MTP alternate, or a release.",
+  "status": "PASS_CLEAN_SWITCH_COST_ONLY",
+  "transitions": [
+    {
+      "generation": 1,
+      "ms": 11825.574127,
+      "owner_ms": [
+        10790.909492,
+        11126.589267,
+        11168.188576,
+        11533.072362
+      ],
+      "to": "qwen4-original-native-experts-v1"
+    },
+    {
+      "generation": 2,
+      "ms": 12382.660501,
+      "owner_ms": [
+        10046.385121,
+        12073.388311,
+        12058.73897,
+        11109.832588
+      ],
+      "to": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3"
+    },
+    {
+      "generation": 3,
+      "ms": 10090.198783,
+      "owner_ms": [
+        9286.570711,
+        9467.832375,
+        9584.788009,
+        9776.648796
+      ],
+      "to": "qwen4-original-native-experts-v1"
+    },
+    {
+      "generation": 4,
+      "ms": 11105.511128,
+      "owner_ms": [
+        9591.516734,
+        10789.090111,
+        10799.897815,
+        10579.054849
+      ],
+      "to": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3"
+    }
+  ],
+  "worker": {
+    "cleanup_error": null,
+    "end_ns": 1796970913309923645,
+    "job": "020-clean-bank-switch",
+    "job_sha256": "de34bdd8760f041d1932cedcfa56c6ec5ee110714b287b8c4cdfb8dfffbec172",
+    "resources": {
+      "exclusive": true,
+      "gpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "labels": []
+    },
+    "returncode": 0,
+    "start_ns": 1796970729791429593,
+    "stop_reason": null,
+    "timed_out": false
+  }
+}
