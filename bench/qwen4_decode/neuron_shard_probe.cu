@@ -69,15 +69,34 @@ __global__ void make_plan(const int32_t* ids,int entries,int mode,int rank,const
     }
     p->start[groups]=rows;p->counts[0]=groups;p->counts[1]=rows;p->counts[3]=0;
 }
+// One physical wave cooperates on the original first-occurrence order. The
+// r1 thread0 planner repeatedly read global ids and wrote global metadata in
+// quadratic serial loops; this keeps the route census in LDS and assigns one
+// expert's row list to each first-occurrence lane. No atomics or host readback.
+__global__ void make_plan64(const int32_t* ids,int entries,int mode,int rank,const uint8_t* bank,uint64_t blob,EpPlan* p) {
+    __shared__ int route[64],first[64],count[64];
+    const int lane=threadIdx.x;route[lane]=lane<entries?ids[lane]:-1;first[lane]=0;count[lane]=0;__syncthreads();
+    const int e=route[lane];bool take=lane<entries&&e>=0&&e<256&&(mode!=1||e%4==rank);
+    if(take)for(int j=0;j<lane;++j)if(route[j]==e)take=false;
+    if(take){first[lane]=1;int n=0;for(int j=lane;j<entries;++j)n+=route[j]==e;count[lane]=n;}
+    __syncthreads();
+    if(take){int group=0,start=0;for(int j=0;j<lane;++j){group+=first[j];start+=count[j];}
+        const int slot=mode==1?e/4:e;p->ptr[group]=(unsigned long long)(bank+uint64_t(slot)*blob);p->start[group]=start;
+        for(int j=lane;j<entries;++j)if(route[j]==e){p->dst[start]=j;p->row[start]=j;p->tok[start]=j/TOP;++start;}}
+    if(lane==0){int groups=0,rows=0,error=0;for(int j=0;j<entries;++j){groups+=first[j];rows+=count[j];error|=route[j]<0||route[j]>=256;}
+        p->start[groups]=rows;p->counts[0]=groups;p->counts[1]=rows;p->counts[2]=error;p->counts[3]=0;}
+}
 __device__ float half_value(uint16_t h){return __half2float(__ushort_as_half(h));}
 __device__ int q5_code(const Down128& b,int i) {
     return ((b.low[(i/64)*32+i%32]>>(4*((i/32)&1)))&15)|(((b.high[i%16]>>((i%32/16)*4+i/32))&1)<<4);
 }
 // Eight lanes/output, four Q8_1 groups, exactly 128 original down symbols.
 // Weights live in registers across all token entries selecting this expert.
+template<bool Stride=false>
 __global__ void neuron_down(const EpPlan* p,const uint8_t* hq,size_t down_offset,float* out) {
-    const int group=blockIdx.y;if(group>=p->counts[0])return;
+    const int ng=p->counts[0];if(blockIdx.y>=ng)return;
     const int lane=threadIdx.x&7,row=blockIdx.x*32+threadIdx.x/8;
+    for(int group=blockIdx.y;group<ng;group+=gridDim.y){
     const auto* b=reinterpret_cast<const Down128*>(reinterpret_cast<const uint8_t*>(p->ptr[group])+down_offset)+row;
     int qw[4];float ds[4],ms[4];
     for(int g=0;g<4;++g){int q=0;for(int j=0;j<4;++j)q|=q5_code(*b,g*32+lane*4+j)<<(j*8);qw[g]=q;
@@ -91,6 +110,8 @@ __global__ void neuron_down(const EpPlan* p,const uint8_t* hq,size_t down_offset
         for(int d=4;d;d>>=1)sum=__fadd_rn(sum,__shfl_xor_sync(0xffffffffu,sum,d,8));
         if(lane==0)out[size_t(p->dst[e])*N+row]=sum;
     }
+    if constexpr(!Stride)break;
+    }
 }
 __global__ void weighted_partial(const float* parts,const float* w,const int32_t* ids,int t,int mode,int rank,float* out) {
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=t*N)return;const int token=i/N,col=i%N;float sum=0;bool first=true;
@@ -101,10 +122,17 @@ __global__ void weighted_partial(const float* parts,const float* w,const int32_t
 __global__ void add_shared(const float* partial,const float* shared,int n,float* out) {
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i<n)out[i]=__fadd_rn(partial[i],shared[i]);
 }
+struct PhaseEvents {
+    int dev=-1;std::array<cudaEvent_t,8> event{};
+    ~PhaseEvents(){if(dev>=0){On on(dev);for(auto e:event)if(e)(void)cudaEventDestroy(e);}}
+    void init(int d){dev=d;On on(d);for(auto& e:event)ck(cudaEventCreate(&e),"phase event");}
+};
+constexpr const char* phase_names[7]={"input_quant","route_plan","gate_up","silu","hidden_quant","down","weighted_combine"};
+constexpr const char* variant_names[3]={"base","plan64","plan64_grid8"};
 struct DeviceArm {
-    Shared input;int mode,rank,entries;K::NativeExpertLayout layout;std::vector<uint8_t> bank_bytes;
-    Buffer bank,plan,scratch,parts,partial,sum,out;Graph local,complete;
-    DeviceArm(const Frame& f,int m,int r,const Weights& weights):input(f,r),mode(m),rank(r),entries(f.t*TOP),layout(weights.layout) {
+    Shared input;int mode,rank,entries,variant;K::NativeExpertLayout layout;std::vector<uint8_t> bank_bytes;
+    Buffer bank,plan,scratch,parts,partial,sum,out;PhaseEvents marks;Graph local,complete,phases;
+    DeviceArm(const Frame& f,int m,int r,const Weights& weights,int v):input(f,r),mode(m),rank(r),entries(f.t*TOP),variant(v),layout(weights.layout) {
         if(mode==2){Sliced sliced(weights,rank);layout=sliced.layout;bank_bytes=std::move(sliced.bytes);
             std::printf("{\"kind\":\"lossless_slice\",\"rank\":%d,\"symbols_checked\":%llu,\"bytes\":%zu,\"hash\":\"%016llx\"}\n",rank,
                         (unsigned long long)sliced.checked,bank_bytes.size(),(unsigned long long)hash_bytes(bank_bytes.data(),bank_bytes.size()));}
@@ -114,16 +142,43 @@ struct DeviceArm {
         for(Buffer* b:{&partial,&sum,&out})b->init(rank,size_t(f.t)*N*4);
     }
     void compute() {
-        input.quantize();make_plan<<<1,32,0,input.stream>>>(input.ids.as<int32_t>(),entries,mode,rank,bank.data,layout.bytes,plan.as<EpPlan>());
+        input.quantize();
+        if(variant)make_plan64<<<1,64,0,input.stream>>>(input.ids.as<int32_t>(),entries,mode,rank,bank.data,layout.bytes,plan.as<EpPlan>());
+        else make_plan<<<1,32,0,input.stream>>>(input.ids.as<int32_t>(),entries,mode,rank,bank.data,layout.bytes,plan.as<EpPlan>());
+        const int grid=variant==2?std::min(entries,8):entries;
         auto* p=plan.as<EpPlan>();K::native_expert_set_mode(7,mode==2?1:0);
         K::native_expert_grouped(layout,p->ptr,p->start,p->counts,p->dst,p->tok,entries,entries,
-                                 input.q.data,scratch.data,parts.as<float>(),input.stream,entries);
+                                 input.q.data,scratch.data,parts.as<float>(),input.stream,grid);
         K::native_expert_set_mode(7,0);
         if(mode==2){const size_t plane=(size_t(entries)*SH*4+255)&~size_t(255);
-            neuron_down<<<dim3(N/32,entries),256,0,input.stream>>>(p,scratch.data+3*plane,layout.down_off,parts.as<float>());}
+            if(variant==2)neuron_down<true><<<dim3(N/32,grid),256,0,input.stream>>>(p,scratch.data+3*plane,layout.down_off,parts.as<float>());
+            else neuron_down<false><<<dim3(N/32,grid),256,0,input.stream>>>(p,scratch.data+3*plane,layout.down_off,parts.as<float>());}
         if(mode==0)input.combine(parts,out);
         else weighted_partial<<<(input.f.t*N+255)/256,256,0,input.stream>>>(parts.as<float>(),input.w.as<float>(),input.ids.as<int32_t>(),input.f.t,mode,rank,partial.as<float>());
         ck(cudaGetLastError(),"local kernels");
+    }
+    void make_phases(const char* arm) {
+        // Inspect the existing captured linear chain, then insert timestamps
+        // around its seven unchanged kernels. Clean graphs stay untouched.
+        On on(rank);marks.init(rank);ck(cudaStreamBeginCapture(input.stream,cudaStreamCaptureModeThreadLocal),"phase capture begin");
+        compute();cudaGraph_t graph=nullptr;ck(cudaStreamEndCapture(input.stream,&graph),"phase capture end");
+        size_t count=0;ck(hipGraphGetNodes(graph,nullptr,&count),"phase node count");if(count!=7)fail("expected seven native local kernel nodes");
+        size_t roots=0;ck(hipGraphGetRootNodes(graph,nullptr,&roots),"phase roots");if(roots!=1)fail("expected linear local graph");
+        std::array<hipGraphNode_t,7> node{};ck(hipGraphGetRootNodes(graph,node.data(),&roots),"phase root");
+        for(int i=0;i<7;++i){hipGraphNodeType type;ck(hipGraphNodeGetType(node[i],&type),"phase node type");if(type!=hipGraphNodeTypeKernel)fail("phase chain contains nonkernel");
+            hipKernelNodeParams params{};ck(hipGraphKernelNodeGetParams(node[i],&params),"phase kernel params");
+            hipFuncAttributes attributes{};ck(hipFuncGetAttributes(&attributes,params.func),"phase kernel attributes");
+            const char* kernel=hipKernelNameRefByPtr(params.func,input.stream);
+            std::printf("{\"kind\":\"phase_dispatch\",\"arm\":\"%s\",\"rank\":%d,\"phase\":\"%s\",\"kernel\":%s,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"registers\":%d,\"static_lds_bytes\":%zu,\"dynamic_lds_bytes\":%u,\"private_bytes\":%zu}\n",
+                arm,rank,phase_names[i],json_string(kernel?kernel:"unavailable").c_str(),params.gridDim.x,params.gridDim.y,params.gridDim.z,
+                params.blockDim.x,params.blockDim.y,params.blockDim.z,attributes.numRegs,attributes.sharedSizeBytes,params.sharedMemBytes,attributes.localSizeBytes);
+            size_t children=0;ck(hipGraphNodeGetDependentNodes(node[i],nullptr,&children),"phase children");
+            if(children!=size_t(i==6?0:1))fail("phase graph is not a single chain");
+            if(i<6)ck(hipGraphNodeGetDependentNodes(node[i],&node[i+1],&children),"phase child");
+        }
+        for(int i=0;i<8;++i){hipGraphNode_t stamp=nullptr;ck(hipGraphAddEventRecordNode(&stamp,graph,i?&node[i-1]:nullptr,i?1:0,marks.event[i]),"phase timestamp node");
+            if(i<7)ck(hipGraphAddDependencies(graph,&stamp,&node[i],1),"phase timestamp edge");}
+        phases.dev=rank;ck(cudaGraphInstantiate(&phases.exec,graph,nullptr,nullptr,0),"instantiate phase graph");ck(cudaGraphDestroy(graph),"destroy phase definition");
     }
     void check_inputs(){input.integrity();bank.equal(bank_bytes.data(),bank_bytes.size(),"native bank");
         for(Buffer* b:{&bank,&plan,&scratch,&parts,&partial,&sum,&out})b->check();}
@@ -135,8 +190,8 @@ struct Arm {
     // The destructor clears graphs explicitly; exchange then dies before the
     // DeviceArm streams which its destructor drains.
     strata::core::Qwen4EP4Exchange exchange;
-    Arm(const Frame& f,int m,const Weights& weights):frame(f),mode(m),ranks(m==0?1:4),name(m==0?"original_owner":m==1?"modulo_ep4":"neuron128_tp4") {
-        for(int r=0;r<ranks;++r)d[r]=std::make_unique<DeviceArm>(f,m,r,weights);
+    Arm(const Frame& f,int m,const Weights& weights,int variant,bool profile):frame(f),mode(m),ranks(m==0?1:4),name(m==0?"original_owner":m==1?"modulo_ep4":"neuron128_tp4") {
+        for(int r=0;r<ranks;++r)d[r]=std::make_unique<DeviceArm>(f,m,r,weights,variant);
         std::string error;
         if(mode){std::array<void*,4> streams;for(int r=0;r<4;++r)streams[r]=d[r]->input.stream;
             if(!exchange.init(streams,f.t,1,error))fail("exchange init: "+error);}
@@ -146,6 +201,7 @@ struct Arm {
                 add_shared<<<(f.t*N+255)/256,256,0,a.input.stream>>>(a.sum.as<float>(),a.input.sh.as<float>(),f.t*N,a.out.as<float>());
                 ck(cudaGetLastError(),"shared add");}},0);}
         if(mode&&!exchange.seal(error))fail("exchange seal: "+error);
+        if(profile)for(int r=0;r<ranks;++r)d[r]->make_phases(name);
     }
     ~Arm() {
         if(mode&&std::uncaught_exceptions())exchange.cancel();
@@ -161,14 +217,14 @@ struct Arm {
             std::fprintf(stderr,"neuron_shard_probe: failed join; quarantined device arms until process teardown\n");
             return;
         }
-        for(int r=0;r<ranks;++r){On on(r);for(Graph* g:{&d[r]->local,&d[r]->complete})if(g->exec){
+        for(int r=0;r<ranks;++r){On on(r);for(Graph* g:{&d[r]->local,&d[r]->complete,&d[r]->phases})if(g->exec){
             (void)cudaGraphExecDestroy(g->exec);g->exec=nullptr;}}
     }
-    Measurement run(bool full) {
+    Measurement run(bool full,bool profile=false) {
         Measurement result;std::string error;const auto start=std::chrono::steady_clock::now();
         if(mode&&full&&!exchange.begin(error))fail("exchange begin: "+error);
         for(int r=0;r<ranks;++r){On on(r);auto& a=*d[r];ck(cudaEventRecord(a.input.begin,a.input.stream),"timer begin");
-            ck(cudaGraphLaunch(full?a.complete.exec:a.local.exec,a.input.stream),"graph launch");ck(cudaEventRecord(a.input.end,a.input.stream),"timer end");}
+            ck(cudaGraphLaunch(profile?a.phases.exec:(full?a.complete.exec:a.local.exec),a.input.stream),"graph launch");ck(cudaEventRecord(a.input.end,a.input.stream),"timer end");}
         if(mode&&full){if(!exchange.finish(error))fail("exchange finish: "+error);}
         else for(int r=0;r<ranks;++r){On on(r);ck(cudaStreamSynchronize(d[r]->input.stream),"drain");}
         result.host_us=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
@@ -176,9 +232,23 @@ struct Arm {
             result.ranks[r]=1000.0*ms;result.gpu_us=std::max(result.gpu_us,result.ranks[r]);}
         return result;
     }
+    void profile(int sample) {
+        const auto whole=run(false,true);
+        for(int r=0;r<ranks;++r){On on(r);for(int phase=0;phase<7;++phase){float ms=0;
+            ck(cudaEventElapsedTime(&ms,d[r]->marks.event[phase],d[r]->marks.event[phase+1]),"phase elapsed");
+            std::printf("{\"kind\":\"phase_timing\",\"sample\":%d,\"actual_tokens\":%d,\"arm\":\"%s\",\"variant\":\"%s\",\"rank\":%d,\"phase\":\"%s\",\"gpu_us\":%.3f,\"instrumented_graph_gpu_us\":%.3f}\n",
+                sample,frame.t,name,variant_names[d[r]->variant],r,phase_names[phase],1000.0*ms,whole.ranks[r]);}}
+    }
     void print_routes() {
         for(int r=0;r<ranks;++r){const auto bytes=d[r]->plan.get();auto p=load<EpPlan>(bytes.data());
             if(p.counts[2]||p.counts[0]<0||p.counts[1]<0)fail("route plan invalid");
+            int groups=0,rows=0;std::array<bool,256> seen{};
+            for(int i=0;i<frame.t*TOP;++i){const int e=frame.ids[i];if((mode==1&&e%4!=r)||seen[e])continue;seen[e]=true;
+                const int slot=mode==1?e/4:e;
+                if(p.start[groups]!=rows||p.ptr[groups]!=(unsigned long long)(d[r]->bank.data+size_t(slot)*d[r]->layout.bytes))fail("plan pointer/start oracle");
+                for(int j=i;j<frame.t*TOP;++j)if(frame.ids[j]==e){if(p.dst[rows]!=j||p.row[rows]!=j||p.tok[rows]!=j/TOP)fail("plan row oracle");++rows;}
+                ++groups;}
+            if(p.counts[0]!=groups||p.counts[1]!=rows||p.start[groups]!=rows)fail("plan count oracle");
             std::printf("{\"kind\":\"route_plan\",\"arm\":\"%s\",\"rank\":%d,\"groups\":%d,\"entries\":%d,\"local_neurons\":%lld}\n",name,r,p.counts[0],p.counts[1],(long long)d[r]->layout.n_ff);}
     }
     void deterministic() {
@@ -239,8 +309,8 @@ void verify_neuron(const Weights& w,Arm& owner,Arm& neuron) {
 }
 void sample(const char* pair,int cycle,int order,Arm& arm,bool full) {
     const auto m=arm.run(full);
-    std::printf("{\"kind\":\"timing\",\"pair\":\"%s\",\"cycle\":%d,\"order\":%d,\"arm\":\"%s\",\"scope\":\"%s\",\"host_us\":%.3f,\"max_gpu_us\":%.3f,\"rank_gpu_us\":[%.3f,%.3f,%.3f,%.3f]}\n",
-        pair,cycle,order,arm.name,full?"full_one_output_reduce":"local_compute",m.host_us,m.gpu_us,m.ranks[0],m.ranks[1],m.ranks[2],m.ranks[3]);
+    std::printf("{\"kind\":\"timing\",\"pair\":\"%s\",\"cycle\":%d,\"order\":%d,\"arm\":\"%s\",\"variant\":\"%s\",\"scope\":\"%s\",\"host_us\":%.3f,\"max_gpu_us\":%.3f,\"rank_gpu_us\":[%.3f,%.3f,%.3f,%.3f]}\n",
+        pair,cycle,order,arm.name,variant_names[arm.d[0]->variant],full?"full_one_output_reduce":"local_compute",m.host_us,m.gpu_us,m.ranks[0],m.ranks[1],m.ranks[2],m.ranks[3]);
 }
 void paired(Arm& baseline,Arm& candidate,int cycles,bool full) {
     for(int warm=0;warm<3;++warm){baseline.run(full);candidate.run(full);}
@@ -250,8 +320,12 @@ void paired(Arm& baseline,Arm& candidate,int cycles,bool full) {
 } // namespace
 int main(int argc,char** argv) {
     try {
-        if(argc!=4)fail("usage: neuron_shard_probe GGUF_CSV ACTUAL_CAPTURE_CSV ABBA_CYCLES");
+        if(argc!=6)fail("usage: neuron_shard_probe GGUF_CSV ACTUAL_CAPTURE_CSV CYCLES base|plan64|plan64_grid8 clean|phases");
         const int cycles=number(argv[3],1,1000);
+        int variant=-1;for(int v=0;v<3;++v)if(std::string(argv[4])==variant_names[v])variant=v;
+        if(variant<0)fail("unknown kernel variant");const bool profile=std::string(argv[5])=="phases";
+        if(!profile&&std::string(argv[5])!="clean")fail("unknown timing mode");
+        std::printf("{\"kind\":\"configuration\",\"variant\":\"%s\",\"timing_mode\":\"%s\",\"phase_graph_instrumented\":%s}\n",variant_names[variant],argv[5],profile?"true":"false");
         // These dispatch overrides could invalidate the GU-only view or the
         // parity oracle. The benchmark supplies its own mode7 phase explicitly.
         for(const char* key:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_EXP_MODE","STRATA_GROUPED_V1","STRATA_EXPDEC","STRATA_TSUM",
@@ -271,12 +345,14 @@ int main(int argc,char** argv) {
             std::printf("{\"kind\":\"fixture\",\"path\":%s,\"actual_tokens\":%d,\"x_hash\":\"%016llx\",\"route_hash\":\"%016llx\",\"original_gu_row_bytes\":%zu,\"original_down_row_bytes\":%zu,\"input_placement\":\"already_replicated\",\"timed\":\"quantize_plan_gu_silu_q8_down_weighted_ranktree_shared\",\"not_included\":\"upstream_input_replication_shared_expert_matmul\"}\n",
                 json_string(path).c_str(),frame.t,(unsigned long long)hash_bytes(frame.x.data(),frame.x.size()*4),
                 (unsigned long long)hash_bytes(frame.ids.data(),frame.ids.size()*4),weights.layout.gu_row,weights.layout.d_row);
-            Arm owner(frame,0,weights),ep(frame,1,weights),neuron(frame,2,weights);
+            Arm owner(frame,0,weights,variant,profile),ep(frame,1,weights,variant,profile),neuron(frame,2,weights,variant,profile);
             for(Arm* arm:{&owner,&ep,&neuron}){arm->deterministic();arm->print_routes();}
             require_exact(owner.d[0]->out,frame.output,"original_owner_vs_capture");
             compare_numerical(ep.d[0]->out,frame.output,"modulo_ep4_vs_capture");
             verify_neuron(weights,owner,neuron);
-            for(bool full:{true,false}){paired(owner,neuron,cycles,full);paired(ep,neuron,cycles,full);}
+            if(profile){for(int warm=0;warm<3;++warm)for(Arm* arm:{&owner,&ep,&neuron})arm->run(false,true);
+                for(int sample=0;sample<cycles;++sample)for(Arm* arm:{&owner,&ep,&neuron})arm->profile(sample);}
+            else for(bool full:{true,false}){paired(owner,neuron,cycles,full);paired(ep,neuron,cycles,full);}
             // Timing must not corrupt data, change its trajectory, or reuse a
             // stale mailbox. Repeat the numerical gate after all graph replays.
             owner.run(true);ep.run(true);neuron.run(true);verify_neuron(weights,owner,neuron);

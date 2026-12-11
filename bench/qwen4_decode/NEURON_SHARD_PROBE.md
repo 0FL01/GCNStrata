@@ -42,7 +42,7 @@ object. Product exchange admission and dispatch stay unchanged.
 The hardware owner invokes:
 
 ```sh
-qwen4_neuron_shard_probe SHARDS_CSV ACTUAL_CAPTURES_CSV ABBA_CYCLES
+qwen4_neuron_shard_probe SHARDS_CSV ACTUAL_CAPTURES_CSV CYCLES VARIANT TIMING_MODE
 ```
 
 Captures must be actual layer10 frames with top8, embedding2048,
@@ -61,6 +61,31 @@ and input hashes, all numerical gates and individual clean ABBA samples.
 transport and the single shared add. `local_compute` separately excludes the
 transport; it is not subtracted from full time. Host time includes exchange
 begin/finish and its witness checks; GPU events include actual stream waits.
+
+`VARIANT` is `base`, `plan64` or `plan64_grid8`. `base` retains the r1 serial
+planner and group-grid capacity. `plan64` changes only route planning to one
+cooperative physical wave: coalesced route read into LDS, deterministic
+first-occurrence groups, parallel group-list writes, and no atomics. Every
+actual plan is checked against an independent CPU route oracle.
+`plan64_grid8` additionally caps the GU/down group grid at eight and strides
+over the remaining groups. This discriminator addresses empty CTAs separately
+from the cooperative-plan change. Native Q4_K GU and Q5_K down honor this
+group stride; mode7 does not replace these formats with the IQ-only LDS path.
+
+`TIMING_MODE=clean` emits ordinary paired ABBA timings from uninstrumented
+graphs. `TIMING_MODE=phases` instead inspects the captured local linear graph,
+requires exactly seven kernel nodes, records each selected kernel's name,
+grid, block, registers and memory attributes, and inserts event nodes around
+input quantization, route plan, GU, SiLU, hidden Q8 quantization, down and
+weighted combine. Those event graphs are separate from clean graphs. Phase
+times diagnose a bottleneck and must not be reported as clean total latency.
+The seven kernels remain unchanged. `CYCLES` means ABBA cycles in clean mode
+and samples per arm in phase mode.
+
+The matched owner uses the resident decode dispatch (`native_expert_grouped`
+for types12/13), not prefill's optional MMQ bucket path. Product expert-phase
+traces exclude the route planner and quantization preceding `RoutedBegin`,
+whereas this complete component includes them; compare like scopes.
 
 Inputs and routing are already replicated on four ranks, and the shared
 expert output is supplied by the actual capture. Upstream input replication,
