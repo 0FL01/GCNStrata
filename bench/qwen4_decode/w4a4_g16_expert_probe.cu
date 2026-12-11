@@ -31,34 +31,34 @@ struct W4Packed {
 // CPU image uses scalar nearest-even conversion and explicit FP32 division.
 // It retains poison in every inactive row/plane and final alignment byte.
 struct A4Reference {
-    int rows,columns,capacity,groups;
+    int rows,columns,capacity,groups,width;
     std::vector<uint8_t> image;
     std::vector<int8_t> values;
     std::vector<float> scales;
     std::vector<int16_t> sums;
-    A4Reference(const float* x,int r,int n,int cap):rows(r),columns(n),capacity(cap),groups(n/16),
-        image(K::qwen4_w4a4_g16_activation_bytes(cap,n),0xa7),values(size_t(r)*n),
+    A4Reference(const float* x,int r,int n,int cap,int span=16):rows(r),columns(n),capacity(cap),groups(n/span),width(span),
+        image(span==16?K::qwen4_w4a4_g16_activation_bytes(cap,n):K::qwen4_w4a4_activation_bytes(cap,n),0xa7),values(size_t(r)*n),
         scales(size_t(r)*groups),sums(size_t(r)*groups) {
-        need(r>0&&r<=cap&&!image.empty(),"CPU A4 extent");
-        const size_t count=size_t(cap)*groups;
+        need(r>0&&r<=cap&&(width==16||width==32)&&!image.empty(),"CPU A4 extent");
+        const size_t count=size_t(cap)*groups, code_bytes=count*(width/2);
         for(size_t g=0;g<size_t(r)*groups;++g){
             float maximum=0;
-            for(int k=0;k<16;++k){const float v=x[g*16+k];need(std::isfinite(v),"finite A4 input");maximum=std::max(maximum,std::fabs(v));}
+            for(int k=0;k<width;++k){const float v=x[g*width+k];need(std::isfinite(v),"finite A4 input");maximum=std::max(maximum,std::fabs(v));}
             const float d=divide_rn(maximum,7.0f);scales[g]=d;
             int total=0;
-            for(int word=0;word<2;++word){uint32_t codes=0;
-                for(int k=0;k<8;++k){const int i=word*8+k;int q=d==0?0:int(std::nearbyint(divide_rn(x[g*16+i],d)));
-                    q=std::clamp(q,-7,7);values[g*16+i]=int8_t(q);total+=q;codes|=uint32_t(q&15)<<(k*4);}
-                wstore(image.data()+g*8+word*4,codes);
+            for(int word=0;word<width/8;++word){uint32_t codes=0;
+                for(int k=0;k<8;++k){const int i=word*8+k;int q=d==0?0:int(std::nearbyint(divide_rn(x[g*width+i],d)));
+                    q=std::clamp(q,-7,7);values[g*width+i]=int8_t(q);total+=q;codes|=uint32_t(q&15)<<(k*4);}
+                wstore(image.data()+g*(width/2)+word*4,codes);
             }
-            sums[g]=int16_t(total);wstore(image.data()+count*8+g*4,d);wstore(image.data()+count*12+g*2,int16_t(total));
+            sums[g]=int16_t(total);wstore(image.data()+code_bytes+g*4,d);wstore(image.data()+code_bytes+count*4+g*2,int16_t(total));
         }
     }
 };
 
 struct RefMatrix {
     int rows,columns,groups;std::vector<int8_t> codes;std::vector<float> a,b;
-    RefMatrix(const uint8_t* original,bool down):rows(down?2048:1024),columns(down?512:2048),groups(columns/32),
+    RefMatrix(const uint8_t* original,bool down,bool coeff_half):rows(down?2048:1024),columns(down?512:2048),groups(columns/32),
         codes(size_t(rows)*columns),a(size_t(rows)*groups),b(a.size()) {
         for(int row=0;row<rows;++row)for(int g=0;g<groups;++g){
             const auto* block=original+size_t(row)*(down?352:1152)+size_t(g/8)*(down?176:144);
@@ -67,24 +67,36 @@ struct RefMatrix {
             const float mm=mul(strata::fp16_to_fp32(strata::read_u16(block+2)),float(minimum));
             const size_t index=size_t(row)*groups+g;
             a[index]=down?mul(2.0f,aa):aa;b[index]=sub(mul(down?16.5f:8.0f,aa),mm);
+#if defined(STRATA_W4A4_COEFF16_PROBE)
+            if(coeff_half){
+                // Independent native host _Float16 conversion — never read the
+                // packed bank or use the integer packer's rounding algorithm.
+                a[index]=float(static_cast<_Float16>(a[index]));
+                b[index]=float(static_cast<_Float16>(b[index]));
+                need(std::isfinite(a[index])&&std::isfinite(b[index]),"CPU reference coefficient overflow");
+            }
+#else
+            (void)coeff_half;
+#endif
             for(int k=0;k<32;++k){const uint8_t pair=block[(down?48:16)+(j/2)*32+k];int q=(pair>>(4*(j&1)))&15;
                 if(down){q|=((block[16+k]>>j)&1)<<4;q/=2;}
                 codes[size_t(row)*columns+g*32+k]=int8_t(q-8);
             }
         }
     }
-    float row(const A4Reference& x,int token,int output)const {
+    template<int Width> float row(const A4Reference& x,int token,int output)const {
         std::array<float,64> terms{};
         for(int g=0;g<groups;++g){
             const auto* q=x.values.data()+size_t(token)*columns+g*32;
             const auto* w=codes.data()+size_t(output)*columns+g*32;
-            const size_t index=size_t(output)*groups+g,xindex=size_t(token)*groups*2+g*2;
+            constexpr int per_group=32/Width;
+            const size_t index=size_t(output)*groups+g,xindex=(size_t(token)*groups+g)*per_group;
             float partial[2];
-            for(int half=0;half<2;++half){int dot=0;
-                for(int k=0;k<16;++k)dot+=int(q[half*16+k])*int(w[half*16+k]);
-                partial[half]=mul(x.scales[xindex+half],std::fma(a[index],float(dot),mul(b[index],float(x.sums[xindex+half]))));
+            for(int chunk=0;chunk<per_group;++chunk){int dot=0;
+                for(int k=0;k<Width;++k)dot+=int(q[chunk*Width+k])*int(w[chunk*Width+k]);
+                partial[chunk]=mul(x.scales[xindex+chunk],std::fma(a[index],float(dot),mul(b[index],float(x.sums[xindex+chunk]))));
             }
-            terms[g]=add(partial[0],partial[1]);
+            terms[g]=per_group==1?partial[0]:add(partial[0],partial[1]);
         }
         std::array<float,32> lane{};const int lanes=groups==64?32:16;
         for(int k=0;k<lanes;++k)lane[k]=groups==64?add(terms[k],terms[k+32]):terms[k];
@@ -94,12 +106,12 @@ struct RefMatrix {
 };
 struct RefExpert {
     RefMatrix gu,down;
-    explicit RefExpert(const uint8_t* original):gu(original,false),down(original+1179648,true){}
+    explicit RefExpert(const uint8_t* original,bool coeff_half):gu(original,false,coeff_half),down(original+1179648,true,coeff_half){}
 };
 struct ReferenceBank {
     const Weights& w;std::vector<std::unique_ptr<RefExpert>> experts;
-    explicit ReferenceBank(const Weights& source):w(source){
-        for(size_t e=0;e<w.ids.size();++e)experts.push_back(std::make_unique<RefExpert>(w.blobs.data()+e*w.layout.bytes));
+    explicit ReferenceBank(const Weights& source,bool coeff_half=false):w(source){
+        for(size_t e=0;e<w.ids.size();++e)experts.push_back(std::make_unique<RefExpert>(w.blobs.data()+e*w.layout.bytes,coeff_half));
     }
     const RefExpert& at(int id)const{need(id>=0&&id<256&&w.slots[id]>=0,"CPU expert route");return *experts[w.slots[id]];}
 };
@@ -153,9 +165,9 @@ template<class Fn>void parallel_jobs(int count,Fn&& fn){
     for(auto& worker:workers)worker.join();for(auto& error:errors)if(error)std::rethrow_exception(error);
 }
 
-void own_reference(const ReferenceBank& refs,W4Arm& arm){
+template<class Arm>void own_reference(const ReferenceBank& refs,Arm& arm,int group_width=16){
     auto& c=arm.c;auto& p=arm.plan;
-    A4Reference x(c.f.x.data(),c.f.t,2048,arm.input_capacity);
+    A4Reference x(c.f.x.data(),c.f.t,2048,arm.input_capacity,group_width);
     exact(arm.prepared,x.image,"independent input A4 image");w4_image_bytes+=x.image.size();
     const auto got_gu=arm.canonical_gu();
     struct Job{int expert,token,entry;std::vector<float> gu,down;};
@@ -165,7 +177,7 @@ void own_reference(const ReferenceBank& refs,W4Arm& arm){
         if(inserted)jobs.push_back({expert,token,entry,{},{}});job_for[entry]=it->second;
     }
     parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.gu.resize(1024);const auto& matrix=refs.at(job.expert).gu;
-        for(int row=0;row<1024;++row)job.gu[row]=matrix.row(x,job.token,row);});
+        for(int row=0;row<1024;++row)job.gu[row]=group_width==16?matrix.row<16>(x,job.token,row):matrix.row<32>(x,job.token,row);});
     std::vector<uint8_t> expected_gu(arm.gu.bytes,0xa7);
     for(int entry=0;entry<p.cap;++entry){const auto& expected=jobs[job_for[entry]].gu;
         for(int row=0;row<1024;++row){const float actual=load<float>(got_gu.data()+(size_t(entry)*1024+row)*4);
@@ -178,15 +190,15 @@ void own_reference(const ReferenceBank& refs,W4Arm& arm){
     w4_reference_swiglu<<<unsigned(p.cap)*2,256,0,c.stream>>>(arm.view(),hidden.as<float>(),p.cap);
     ck(cudaGetLastError(),"unfused reference SwiGLU launch");ck(cudaStreamSynchronize(c.stream),"unfused reference join");
     const auto raw_hidden=hidden.get();std::vector<float> hf(size_t(p.cap)*512);std::memcpy(hf.data(),raw_hidden.data(),raw_hidden.size());
-    A4Reference h(hf.data(),p.cap,512,arm.entries);exact(arm.h,h.image,"independent hidden A4 image");w4_image_bytes+=h.image.size();hidden.check();
+    A4Reference h(hf.data(),p.cap,512,arm.entries,group_width);exact(arm.h,h.image,"independent hidden A4 image");w4_image_bytes+=h.image.size();hidden.check();
     // Repeated narrow rows use a cache only after proving the whole hidden
     // A4 row equals the first occurrence; actual T512 has distinct route jobs.
     for(int entry=0;entry<p.cap;++entry){const int first=jobs[job_for[entry]].entry;
         need(!std::memcmp(h.values.data()+size_t(entry)*512,h.values.data()+size_t(first)*512,512)&&
-             !std::memcmp(h.scales.data()+size_t(entry)*32,h.scales.data()+size_t(first)*32,128)&&
-             !std::memcmp(h.sums.data()+size_t(entry)*32,h.sums.data()+size_t(first)*32,64),"cached hidden reference identity");}
+             !std::memcmp(h.scales.data()+size_t(entry)*h.groups,h.scales.data()+size_t(first)*h.groups,size_t(h.groups)*4)&&
+             !std::memcmp(h.sums.data()+size_t(entry)*h.groups,h.sums.data()+size_t(first)*h.groups,size_t(h.groups)*2),"cached hidden reference identity");}
     parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.down.resize(2048);const auto& matrix=refs.at(job.expert).down;
-        for(int row=0;row<2048;++row)job.down[row]=matrix.row(h,job.entry,row);});
+        for(int row=0;row<2048;++row)job.down[row]=group_width==16?matrix.row<16>(h,job.entry,row):matrix.row<32>(h,job.entry,row);});
     std::vector<uint8_t> expected_parts(arm.parts.bytes,0xa7);
     for(int entry=0;entry<p.cap;++entry){const int dst=p.host[4+p.cap+1+entry];const auto& values=jobs[job_for[entry]].down;
         std::memcpy(expected_parts.data()+size_t(dst)*2048*4,values.data(),2048*4);w4_down_words+=2048;}

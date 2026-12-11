@@ -1158,3 +1158,12 @@ predicate pass. Paired HTTP 3.969→16.668 s; 13.596 s just for the transition.
 The whole-bank path is functional, not a deployment choice on these costs.
 Changing numerical trajectories is allowed; do not extend the fixed32 budget
 or substitute the historical R13 AgentOps tasks for fresh qualification.
+
+### 2026-12-11 — Phase coefficient-plane compression, component only
+
+[FP16 coefficient pair](../../bench/qwen4_decode/QWEN4_W4A4_COEFF16.md) isolates
+weight metadata rounding and traffic from A4/DOT8/dataflow changes. Calculated
+payload is 393,216 B smaller per transformed expert; native speed and quality
+are unmeasured. Use same-ELF native FP32 Phase controls for narrow T2/T3 and
+actual-routing G32 bulk4 T512 before considering runtime integration. Do not
+select the result by original MMQ error or infer capacity from byte counts.
