@@ -78,20 +78,26 @@ def add_bounds(rows):
     return [sum(x[i] for x in rows) for i in (0,1)]
 
 
-def analyze(data, requests, minimum_per_width=16):
-    require(len(requests) == 2, 'two actual adaptive requests required')
-    require([x['corpus_index'] for x in requests] == [2,18], 'frozen actual requests')
+def analyze(data, requests, minimum_per_width=16, warm=False):
+    require(type(minimum_per_width) is int and minimum_per_width > 0, 'positive sample coverage required')
+    require(len(requests) >= 2 if warm else len(requests) == 2, 'actual adaptive request sequence required')
+    if warm:
+        require([x['corpus_index'] for x in requests] == list(range(len(requests))), 'complete ordered warm sequence')
+        require(all(type(x.get('reused')) is int and 0 <= x['reused'] < x['input_tokens'] and
+                    (x['reused'] == 0) == (i == 0) for i,x in enumerate(requests)), 'cold seed then actual warm reuse required')
+    else:
+        require([x['corpus_index'] for x in requests] == [2,18], 'frozen actual requests')
     require(all(x['first_width'] == 1 and x['raw_before_ns'] < x['raw_after_ns'] and
-                x['input_tokens'] > 0 and x['generated'] == 512 and
+                x['input_tokens'] > 0 and (x['generated'] > 0 if warm else x['generated'] == 512) and
                 len(x['noninitial_counts']) == 8 and
                 all(type(n) is int and n >= 0 for n in x['noninitial_counts']) for x in requests),
             'actual request geometry/native counters')
     require(all(sum(r['noninitial_counts']) <= r['generated']-1 <=
                 sum((i+1)*n for i,n in enumerate(r['noninitial_counts'])) for r in requests),
             'native window census cannot cover generated work')
-    require(requests[0]['raw_after_ns'] < requests[1]['raw_before_ns'], 'request intervals overlap')
+    require(all(a['raw_after_ns'] < b['raw_before_ns'] for a,b in zip(requests,requests[1:])), 'request intervals overlap')
     expected_counts = [sum(x['noninitial_counts'][t] for x in requests) for t in range(8)]
-    expected_counts[0] += 2
+    expected_counts[0] += len(requests)
     clocks, cards, windows, routes = {}, {}, {}, {}
     for gpu in range(4):
         d = data[gpu]
@@ -220,7 +226,8 @@ def analyze(data, requests, minimum_per_width=16):
                 first=max(phases[layer,50],phases[layer,24]);last=min(phases[layer,51],phases[layer,27])
                 row['shared_routed_envelope_intersection_subset']=clock.duration(first,last) if last>first else [0.,0.]
                 for key,value in row.items():
-                    per_layer[layer,T][key].append(value)
+                    if not warm or matched[0]['reused'] > 0:
+                        per_layer[layer,T][key].append(value)
                     for i in (0,1):totals[key][i]+=value[i]
             if gpu==3:
                 for name,a,b in [('head_hc',40,41),('head_input_quantize',41,42),
@@ -232,14 +239,17 @@ def analyze(data, requests, minimum_per_width=16):
         # C is only the observed serial sum minus routed E, not an EP forecast.
         other=[body[i]-route[i] for i in (0,1)]
         result={'window':window,'position':pos,'T':T,'corpus_index':matched[0]['corpus_index'],
+                'cache_scope':'warm' if matched[0].get('reused',0)>0 else 'cold',
                 'phase_ms_bounds':dict(totals),'routed_E_ms_bounds':route,
                 'actual_route_load':route_load,
                 'body_C_without_routed_E_ms_bounds':other,'owners':stages,
                 'first_entry_to_final_pick_ms_bounds':[float((end[0]-start[1])/1000000),float((end[1]-start[0])/1000000)]}
         require(result['first_entry_to_final_pick_ms_bounds'][0]>0,'cross-owner clock order')
-        by_width[T].append(result);all_windows.append(result)
+        if not warm or matched[0]['reused'] > 0:
+            by_width[T].append(result)
+        all_windows.append(result)
     require(set(by_width)=={2,3} and all(len(by_width[t])>=minimum_per_width for t in (2,3)),
-            'insufficient actual adaptive T2/T3 coverage')
+            'insufficient actual warm adaptive T2/T3 coverage' if warm else 'insufficient actual adaptive T2/T3 coverage')
     width_report={}
     for t,rows in sorted(by_width.items()):
         width_report[str(t)]={'windows':len(rows),
@@ -253,11 +263,14 @@ def analyze(data, requests, minimum_per_width=16):
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
                 'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v4','status':'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
+    return {'schema':'qwen4.adaptive-phase-timeline.v4',
+            'status':'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
                       for (layer,t),values in sorted(per_layer.items())],
             'scope':{'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
+                     'cache_semantics':'warm_continuations_only' if warm else 'historical_cold_fixture',
+                     'cold_seed_samples_excluded_from_aggregates':warm,
                      'route_census_verified_from_native_ID_snapshots':True,
                      'operator_envelopes_include_marker_overhead':True,'subphases_not_additive_with_parent':True,
                      'body_C_and_routed_E_are_instrumented_sums_not_OFF_cost':True,
