@@ -118,6 +118,28 @@ screen. It establishes no selected-runtime or AgentOps speedup.
 The public raw pins and all paired costs are in
 [`head-ep4-gdn-layer-r15.json`](../bench/qwen4_decode/receipts/head-ep4-gdn-layer-r15.json).
 
+## R15 complete40 state result
+
+The fresh same-environment R15/071 gate passed all 18 accepted-prefix cases
+for widths 1, 2, 3 and 8, including keep0. Full original-head logits and all40
+canonical state matched the profile's own sequential execution. Captured
+A/B/A, submitted-graph cancellation, the late rank2/layer35 producer fault
+before any canonical commit, abort and two T512 RESET replays also passed.
+The frozen source and functional ELF were unchanged by the evidence closure.
+
+The gate read back all 165 resident allocations, 160 whole-expert banks and
+four complete owners. All 10240 experts were resident, with original dense
+weights and original head. Capacity350000 and bulk512 arenas were allocated.
+Across 19 observations per rank, the smallest observed free memory was
+3,179,282,432 bytes on rank2, above the 805,306,368-byte reserve. This is a
+sampled allocation/state result; the gate did not fill a 350K conversation.
+
+[`head-ep4-gdn-state-r15.json`](../bench/qwen4_decode/receipts/head-ep4-gdn-state-r15.json)
+retains the exact source, executable, environment, raw pins, accepted-prefix
+inventory and observed memory. Functional host intervals include first-use
+preparation and are not used as clean verifier measurements. AgentOps quality,
+native-adapter/session qualification and full-runtime speed remain separate.
+
 ### Environment and session scope
 
 The new GDN enum does not remove environment selectors consumed by reused
