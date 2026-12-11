@@ -30,10 +30,6 @@ MODE_ENV = {
 }
 TIMING_PREFIX = 'strata decode timing: '
 DEPTH_PREFIX = 'strata serve: spec depth: accepted/tested '
-# This retained arithmetic selector is named PROFILE but does not enable an
-# observer. Its exact artifact path is part of the immutable config/owner pins;
-# this narrow exception does not authorize another drafter or rehash its weights.
-MIXED_DRAFTER = '/home/radneon/strata-rd/qwen4-decode-frontier-20261209/dflash2-artifacts/qwen4-dflash2-Q4_0.gguf'
 WIDTH_PREFIX = 'strata dflash2: widths '
 WIDTH_RE = re.compile(r'^strata dflash2: widths cost_mode=(affine|width-median) '
                       r'noninitial_counts(.*?) noninitial_mean_ms(.*?) cost_samples(.*?)$')
@@ -256,8 +252,11 @@ def corpus_rows(corpus, screen_cap, indices, warm=False):
 def clean_profile_environment(env):
     selector = 'STRATA_DFLASH2_QWEN_PROFILE'
     if selector in env:
-        q.need(env[selector] == 'mixed' and env.get('STRATA_DFLASH2') == MIXED_DRAFTER,
-               'Only the pinned mixed DFlash2 arithmetic selector is admitted')
+        # This is an arithmetic selector, not an observer. The exact weights
+        # location belongs to the pinned config, not to an old campaign path.
+        drafter = env.get('STRATA_DFLASH2')
+        q.need(env[selector] == 'mixed' and isinstance(drafter, str) and Path(drafter).is_absolute(),
+               'Selected mixed DFlash2 requires an absolute configured weights path')
     q.clean_environment({key: value for key, value in env.items() if key != selector})
     q.need('STRATA_SPEC_DEPTH' not in env, 'Base config contains a depth observer')
     q.need(not any(re.search(r'RECORD|REPLAY', key) for key in env if key.startswith('STRATA_')),

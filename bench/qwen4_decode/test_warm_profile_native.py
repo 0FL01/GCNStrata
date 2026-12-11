@@ -85,14 +85,15 @@ class WarmProfileTest(unittest.TestCase):
         for modes in (['timing'], ['clean', 'verify', 'clean'], ['clean', 'timing']):
             with self.assertRaises(RuntimeError): p.profile_modes(True, modes)
 
-    def test_arithmetic_profile_exception_is_exact_and_environment_is_immutable(self):
-        env = {'STRATA_DFLASH2_QWEN_PROFILE': 'mixed', 'STRATA_DFLASH2': p.MIXED_DRAFTER,
+    def test_arithmetic_profile_allows_configured_path_and_keeps_observers_out(self):
+        env = {'STRATA_DFLASH2_QWEN_PROFILE': 'mixed', 'STRATA_DFLASH2': '/models/qwen4-dflash2-Q4_0.gguf',
                'STRATA_DFLASH2_T': '0', 'STRATA_Q4_MICROPIPE': '4'}
         original = dict(env)
         with self.assertRaises(RuntimeError): p.q.clean_environment(env)
         p.clean_profile_environment(env)
         self.assertEqual(env, original)
-        for key, value in (('STRATA_DFLASH2_QWEN_PROFILE', 'native'), ('STRATA_DFLASH2', '/other.gguf'),
+        p.clean_profile_environment(dict(env, STRATA_DFLASH2='/another-mount/qwen4-dflash2-Q4_0.gguf'))
+        for key, value in (('STRATA_DFLASH2_QWEN_PROFILE', 'native'), ('STRATA_DFLASH2', 'relative.gguf'),
                            ('STRATA_TRACE', '0'), ('STRATA_STATE_HASH', '0'), ('STRATA_DECODE_TIMING', '0'),
                            ('STRATA_VERIFY_PROFILE', '0'), ('STRATA_SPEC_DEPTH', '0'),
                            ('STRATA_DFLASH2_REPLAY', '/forced.bin'), ('STRATA_DFLASH2_RECORD', '/record.bin')):
@@ -194,7 +195,7 @@ class WarmProfileTest(unittest.TestCase):
             binary.write_bytes(b'cpu-only synthetic fixture, never executed')
             config.write_text(json.dumps({'args': ['--adapt-every', '0', '--pipeline-windows', '0',
                  '--prompt-cache', '6', '--prompt-cache-every', '16384', '--conversation-cache-mib', '0'],
-                 'env': {'STRATA_DFLASH2': p.MIXED_DRAFTER, 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
+                 'env': {'STRATA_DFLASH2': '/models/qwen4-dflash2-Q4_0.gguf', 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
                          'STRATA_DFLASH2_T': '0', 'STRATA_Q4_MICROPIPE': '4'}}))
             value = corpus(); value.update(source_commit='a'*40, elf_sha256=p.q.sha(binary), config_sha256=p.q.sha(config))
             # Official HTTP captures retain input IDs and native counters but

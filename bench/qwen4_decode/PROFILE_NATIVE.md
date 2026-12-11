@@ -16,17 +16,28 @@ python3 bench/qwen4_decode/profile_native.py \
   --binary "$ELF" --elf-sha256 "$ELF_SHA256" --source-commit "$SOURCE_COMMIT" \
   --config "$CONFIG" --config-sha256 "$CONFIG_SHA256" \
   --corpus "$CORPUS" --corpus-sha256 "$CORPUS_SHA256" \
-  --image "$GPU_IMAGE_DIGEST" --mount "$MODEL_DIRECTORY" \
+  --image "$GPU_IMAGE_DIGEST" \
+  --mount "$DERIVED_MODEL_DIRECTORY" --mount "$ORIGINAL_MODEL_DIRECTORY" \
+  --mount "$DFLASH_DIRECTORY" \
   --cache-semantics warm --out "$FRESH_OUTPUT_DIRECTORY"
 ```
 
-Repeat `--mount` for distinct model directories. The caller owns stop/recovery and the existing shared GPU lock. The profiler
+Config paths are used unchanged. Each `--mount` binds the same absolute host
+path read-only inside the container; include every directory needed by the
+pack, trunk, original PLE GGUF and mixed DFlash weight siblings. The checked
+amude e12 and Phase configurations use absolute host paths, so they need no
+path rewriting. The caller owns stop/recovery and the existing shared GPU lock. The profiler
 creates a unique container name; an installed wrapper may set `QWEN4_LAB_NAME`
 to choose its own name. That optional name is not a lease. Container cleanup
 checks an independent owner token; all
 model/executable binds are read-only. Source commit, ELF, config, corpus and
 image identity are recorded with every output. Inputs and native logs are
 private; publish only reviewed summaries.
+
+The preserved e12 and Phase configs include `--vision` for their historical
+executables. Keep those exact pairs for their existing references. A new text-only executable
+from cleanup main needs a separate config without the retired option and a
+matching own-runtime corpus; do not edit the deployed reference in place.
 
 ## Warm input contract
 
