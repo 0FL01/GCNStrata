@@ -198,8 +198,9 @@ def protocol():
             'runtime_or_transport_measured': False}
 
 
-def latency_budget():
-    receipt = REPO / 'bench/qwen4_decode/receipts/20261210-micro-min2-native-r6.json'
+def latency_budget(receipt):
+    # Historical timing is an explicit input, restored through docs/EVIDENCE.md.
+    receipt = Path(receipt)
     raw = receipt.read_bytes()
     native = json.loads(raw)
     means = native['observed_noninitial_widths']['weighted_verify_commit_ms']
@@ -222,6 +223,8 @@ def main():
     a.add_argument('--header', type=Path, required=True)
     a.add_argument('--native-index-catalog', type=Path, required=True)
     a.add_argument('--actual-prefill-capture', type=Path)
+    a.add_argument('--native-reference', type=Path, required=True,
+                   help='Restored e12 native reference receipt from the evidence catalog')
     a.add_argument('--full', action='store_true')
     args = a.parse_args()
     weights = inventory(args.header, args.native_index_catalog)
@@ -230,7 +233,7 @@ def main():
     result = {'schema': 'qwen4.global-ep4-replacement.cpu-plan.v1',
               'implementation_sha256': sha(Path(__file__).read_bytes()),
               'status': 'CPU_PAYLOAD_AND_OWNERSHIP_ONLY', 'weights': weights, 'protocol': protocol(),
-              'latency_budget': latency_budget(),
+              'latency_budget': latency_budget(args.native_reference),
               'actual_routing': routing_census(args.actual_prefill_capture) if args.actual_prefill_capture else None,
               'gpu_executed': False, 'model_quality_qualified': False, 'capacity_qualified': False,
               'runtime_advance': False,
