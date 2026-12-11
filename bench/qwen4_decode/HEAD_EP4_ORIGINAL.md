@@ -242,3 +242,39 @@ Final ELF hashes (`elf-sha256-r0.txt` beside the binaries):
 | State/plan/observe | `f38e5c8325bd5aeb54c6a5a539220e026136db1a2ba8774c842691c8c11aba90` |
 | Cost | `e3cf73d5794ca94c84e1f54da5b9358d2f66505524bcba60943a39cdf4c8eaac` |
 | Native adapter | `c0eea6fe5b14286e4bdbb71214d12d814e2784ff597ef997b6f4d17a83df6ea4` |
+
+### Split32 frozen routed differential (R1)
+
+Build `qwen4_head_ep4_split_compare` with the existing Head EP4 runtime option.
+`--fixture-check` is host-only. In an owned GPU window, using the paths above:
+
+```sh
+cmp="$rd/split-comparator-r1/qwen4_head_ep4_split_compare_r1"
+"$cmp" "$pack" 8 - "$gguf"
+```
+
+Run once per eligible layer (8–31 for this trunk). `-` freezes 512 distinct
+synthetic rows with expert 0 hot, rotating slots, all 256 experts and nonuniform
+weights. Alternatively pass a private binary file instead of `-`: concatenate
+row-major little-endian `mixed` f32[512,2048], `ids` i32[512,8], `probabilities`
+f32[512,8] from the same layer and request, no header or padding. No recapture
+or rerouting between arms. Keep private captures out of Git.
+
+One visible gfx906 device suffices: the probe serializes four logical owners,
+reusing a bank allocation and scratch. It calls the runtime's actual `Model::layer`
+for each profile and `qwen4_split32::produce` versus original modulo EP4
+`qwen4_ep4_experts` in 64 T8 windows (native Q8_1, deliberately **not** MMQ).
+The native hidden diagnostic reads `native_expert_grouped`'s scratch after three
+aligned FP32 arrays and scatters grouped rows by `plan.dst`; recheck this offset
+if native scratch changes. Compare hidden Q8 symbols and half scales, all 4096
+unweighted Down rows and 512 weighted outputs. Host FP32 pair-tree addition
+models the rank reduction; this does not exercise transport, commit or abort.
+
+Require byte-exact Split32 T512 vs every T8 slice plus first/last T1/T2/T3/T9
+for hidden, parts and local weighted outputs. Rank 2 tests 18 actual bad routes
+(-1, 256, duplicate at either endpoint, T8/T9/T512) for producer status and
+finite affected output with poisoned parts. Native differential screening bounds
+are provisional, not calibrated quality claims: ≤0.01% differing symbols and
+scales separately, relative L2 ≤0.001 overall and ≤0.02 per row for Down and
+weighted outputs. Inspect all reported errors even on success. A nonzero exit
+or missing `complete` is not a pass. Still require full40 state and quality checks.
