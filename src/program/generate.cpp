@@ -3693,12 +3693,15 @@ int main(int argc, char** argv) {
     // so they trim under `auto` too - see the block past it.
     const bool stage_trim = trim_asked && multi_gpu && !split_auto && !split_at.empty();
     if (strata::core::hc_planes::mode()) {
-        const char* why=strata::core::hc_planes::mode()==strata::core::hc_planes::Invalid ? "expected 0 or a16 (plain stripe)"
+        const char* why=strata::core::hc_planes::mode()==strata::core::hc_planes::Invalid ? "expected 0 or decode-a16"
             : !strata::core::kQ4Lite || g.n_layers!=40 || g.n_embd!=2048 ? "requires Qwen4 main40"
             : !o.serve || o.batch || o.pipeline_windows || o.native_dense_gguf.empty() ? "requires native single serve"
             : !stage_trim || split_same || split_at!=std::vector<int64_t>{10,20,30} || primary_device!=0 ||
               split_devs!=std::vector<int>{1,2,3} ? "requires canonical trimmed PP4"
-            : !o.no_prefill_borrow || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096 ? "requires owned fixed prompt"
+            : !o.no_prefill_borrow || o.prefill_auto || !strata::core::hc_planes::prompt_profile(
+                  std::getenv("STRATA_Q4_HC"),std::getenv("STRATA_Q4_HC_HPA_WEIGHTS"),o.prefill_chunk)
+              ? "requires owned fixed 2560/4096 prompt, STRATA_Q4_HC=1 and STRATA_Q4_HC_HPA_WEIGHTS=1"
+            : strata::core::qwen4_micro_pipeline_setting()!=4 ? "requires R6 STRATA_Q4_MICROPIPE=4"
             : o.spec<2 || o.spec>8 || o.spec_split || o.no_fused_gr || !o.gr_native_mmvf ? "requires fused verifier capacity2..8"
             : nullptr;
         for (auto key : {"STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_HC_PERSIST","STRATA_HC_BF16_CLONE",
@@ -3708,7 +3711,7 @@ int main(int argc, char** argv) {
             if (v && *v && std::strcmp(v,"0")) why=key;
         }
         if (why) { std::fprintf(stderr,"STRATA_Q4_HC_PLANES: %s\n",why); return 2; }
-        std::fprintf(stderr,"HC_PLANES_PROFILE down=stripe hidden=separate math=%s source=GGUF_Q8_0 prompt=planes decode=planes replaces_bf16_hpa=1\n",
+        std::fprintf(stderr,"HC_PLANES_PROFILE down=stripe hidden=separate math=%s source=GGUF_Q8_0 prompt=bf16_hpa decode=planes replaces_bf16_hpa=0\n",
                      strata::core::hc_planes::identity());
     }
     if (o.trim_stage_weights && !multi_gpu)
@@ -8355,7 +8358,11 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
                 }
 
-                if (strata::core::hc_planes::mode()) c.switches.emplace_back(strata::core::hc_planes::identity(),1);
+                if (strata::core::hc_planes::mode()) {
+                    // A short prompt segment routed through verify uses decode arithmetic.
+                    c.switches.emplace_back(strata::core::hc_planes::identity(),o.prefill_chunk);
+                    c.switches.emplace_back("hc_verify_short_read",std::getenv("STRATA_CKPT_REREAD") ? 0 : o.short_read);
+                }
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;

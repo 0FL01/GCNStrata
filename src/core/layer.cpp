@@ -1392,7 +1392,7 @@ st_begin(layer, 0, stream);
         fa.eps = RMS_EPS; fa.lo = bb.gr.lo; fa.rs = bb.gr_rs; fa.inject_out = bb.inject; fa.mixed = bb.mixed;
         if (hc_planes::mode()) {
             if (!hc_planes::read(fa,*w_down[0],*w_inject[0],*w_up[0],bb.gr.xn,1,
-                                 hc_planes::Site::Scalar,nullptr,nullptr,stream,err)) return false;
+                                 hc_planes::Site::Scalar,stream,err)) return false;
         } else strata::kernels::fused_gr_read(fa, stream);
     } else {
     if (w_down[0]->q8_scale || w_up[0]->q8_scale) { err = "STRATA_HC_REQ8 needs the fused hyper-connection read"; return false; }    gr_read(R, (const float*) w_norm[0]->data, NativeDense::hc_bf16_view(*w_down[0], stream, 0, 1),            NativeDense::hc_bf16_view(*w_up[0], stream, 1, 1), (const uint16_t*) w_inject[0]->data, RMS_EPS, gs, bb.gr, bb.mixed,            bb.inject, stream);
@@ -1418,7 +1418,7 @@ st_begin(layer, 3, stream);
         fa.eps = RMS_EPS; fa.lo = bb.gr.lo; fa.rs = bb.gr_rs; fa.inject_out = bb.inject2; fa.mixed = bb.mixed;
         if (hc_planes::mode()) {
             if (!hc_planes::read(fa,*w_down[1],*w_inject[1],*w_up[1],bb.gr.xn,1,
-                                 hc_planes::Site::Scalar,nullptr,nullptr,stream,err)) return false;
+                                 hc_planes::Site::Scalar,stream,err)) return false;
         } else strata::kernels::fused_gr_read(fa, stream);
     } else {
     if (w_down[1]->q8_scale || w_up[1]->q8_scale) { err = "STRATA_HC_REQ8 needs the fused hyper-connection read"; return false; }    gr_read(R, (const float*) w_norm[1]->data, NativeDense::hc_bf16_view(*w_down[1], stream, 0, 1),            NativeDense::hc_bf16_view(*w_up[1], stream, 1, 1), (const uint16_t*) w_inject[1]->data, RMS_EPS, gs, bb.gr, bb.mixed,            bb.inject, stream);

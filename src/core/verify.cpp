@@ -1483,7 +1483,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             bool q8_written=false;
             if (hc_planes::mode()) {
                 if (!hc_planes::read(fa[0],*wd[half],*wi[half],*wu[half],xn_+(size_t)tb*HC*N,n,
-                                     hc_planes::Site::Verify,nullptr,nullptr,cs,err)) {
+                                     hc_planes::Site::Verify,cs,err)) {
                     hc_capture_ok=false; return false;
                 }
             } else if (!strata::kernels::fused_gr_read_persist(fa,n,cs))

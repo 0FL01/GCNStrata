@@ -1,6 +1,5 @@
 #include "strata/core/hc_planes.hpp"
 #include <hip/hip_runtime.h>
-#include "strata/kernels/q8_1_finite.hpp"
 #include <atomic>
 #include <cstdio>
 
@@ -23,8 +22,6 @@ struct Native {
   Act x, hidden;
   const float *r, *bo, *ip, *norm;
   float *out, *rs, *lo, *inject, *mixed;
-  uint16_t *bf;
-  _Float16 *fp16;
   bool apply;
   float eps;
 };
@@ -198,11 +195,6 @@ template <int T> __global__ void hc_up(Native a) {
     float x =
         .25f * ((mix[t][0][k] + mix[t][1][k]) + (mix[t][2][k] + mix[t][3][k]));
     a.mixed[i]=x;
-    if (a.bf) {
-      unsigned u=__float_as_uint(x);
-      a.bf[i]=(u+0x7fffu+((u>>16)&1u))>>16;
-    }
-    if (a.fp16) a.fp16[i]=_Float16(kernels::q8_1_finite(x));
   }
 }
 
@@ -232,11 +224,11 @@ Bank bank(const WeightRef& w) {
 } // namespace
 
 bool read(const kernels::FusedGrArgs& a, const WeightRef& down, const WeightRef& inject,
-          const WeightRef& up, float* scratch, int rows, Site site, uint16_t* bf,
-          uint16_t* fp16, void* stream, std::string& err) {
-  if (mode()!=A16 || rows<1 || rows>(site==Site::Prompt ? 4096 : 8) ||
+          const WeightRef& up, float* scratch, int rows, Site site,
+          void* stream, std::string& err) {
+  if (mode()!=DecodeA16 || !valid_rows(site,rows) ||
       !a.R || a.R_out!=a.R || !a.w_norm || !a.rs || !a.lo || !a.inject_out || !a.mixed ||
-      !scratch || (a.apply && (!a.bo_prev || !a.inj_prev)) || (site==Site::Prompt && !bf) ||
+      !scratch || (a.apply && (!a.bo_prev || !a.inj_prev)) ||
       !down.hc_planes || !inject.hc_planes || !up.hc_planes ||
       down.ne0!=D || down.ne1!=LR || inject.ne0!=D || inject.ne1!=HC || up.ne0!=LR || up.ne1!=D) {
     err="HC planes: missing bank or invalid contiguous read"; return false;
@@ -253,7 +245,7 @@ bool read(const kernels::FusedGrArgs& a, const WeightRef& down, const WeightRef&
       {p,p+count*D,scales}, {p+count*2*D,p+count*(2*D+LR),scales+count*HC},
       a.R+first*D,a.apply?a.bo_prev+first*N:nullptr,a.apply?a.inj_prev+first*HC:nullptr,a.w_norm,
       a.R_out+first*D,a.rs+first*HC,a.lo+first*LR,a.inject_out+first*HC,a.mixed+first*N,
-      bf?bf+first*N:nullptr,reinterpret_cast<_Float16*>(fp16?fp16+first*N:nullptr),a.apply,a.eps};
+      a.apply,a.eps};
     bool ok=width==4 ? run<4>(b,groups,cs,err) : width==3 ? run<3>(b,groups,cs,err) :
             width==2 ? run<2>(b,groups,cs,err) : run<1>(b,groups,cs,err);
     if (!ok) return false;
@@ -261,7 +253,7 @@ bool read(const kernels::FusedGrArgs& a, const WeightRef& down, const WeightRef&
     unsigned bit=1u<<(4*int(site)+width-1);
     if (!(seen.load()&bit) && !(seen.fetch_or(bit)&bit))
       std::fprintf(stderr,"HC_PLANES_LAUNCH down=stripe hidden=separate math=%s site=%s rows=%d T=%d groups=%d\n",identity(),
-                   site==Site::Prompt?"prompt":site==Site::Verify?"verify":"scalar",rows,width,groups);
+                   site==Site::Verify?"verify":"scalar",rows,width,groups);
     first+=count;
   }
   return true;

@@ -368,12 +368,17 @@ int main() {
         {
             namespace hc = strata::core::hc_planes;
             auto stripe=c;
-            stripe.switches.emplace_back(hc::identity(),1);
+            stripe.switches.emplace_back(hc::identity(),4096);
+            stripe.switches.emplace_back("hc_verify_short_read",64);
             const auto fp=session_config_fingerprint(stripe);
             check(fp!=base,"HC stripe cannot restore R6");
-            for (auto legacy : {"hc_g32_wave64_a16_a16_v1","hc_g32_wave64_a8_a16_v1"}) {
+            stripe.switches.back().second=0;
+            check(fp!=session_config_fingerprint(stripe),"HC prompt/verify boundary enters the config");
+            for (auto legacy : {"hc_g32_wave64_a16_a16_v1","hc_g32_wave64_a8_a16_v1",
+                                "hc_g32_wave64_a16_a16_stripe_v2"}) {
                 auto old=c; old.switches.emplace_back(legacy,1);
-                check(fp!=session_config_fingerprint(old),"HC stripe cannot restore plane v1");
+                check(std::strcmp(legacy,hc::identity())!=0,"decode HC has a distinct math identity");
+                check(fp!=session_config_fingerprint(old),"decode HC cannot restore all-plane sessions");
             }
         }
         check(session_config_fingerprint(c) == base, "config fingerprint is deterministic");

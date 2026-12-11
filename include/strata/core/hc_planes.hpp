@@ -6,16 +6,16 @@
 #include <cstring>
 
 namespace strata::core::hc_planes {
-enum Mode { Off, A16, Invalid };
+enum Mode { Off, DecodeA16, Invalid };
 inline Mode parse(const char* v) {
     if (!v || !std::strcmp(v,"0")) return Off;
-    return !std::strcmp(v,"a16") ? A16 : Invalid;
+    return !std::strcmp(v,"decode-a16") ? DecodeA16 : Invalid;
 }
 inline Mode mode() {
     static const Mode m=parse(std::getenv("STRATA_Q4_HC_PLANES"));
     return m;
 }
-inline const char* identity() { return "hc_g32_wave64_a16_a16_stripe_v2"; }
+inline const char* identity() { return "hc_prompt_r6_hpa_decode_g32_wave64_a16_stripe_v3"; }
 
 // Both activation planes and each Down/Inject row: [half][group][byte].
 // Scales and Up keep their original group order.
@@ -47,8 +47,14 @@ inline bool split_q8(const uint8_t* src, int k, int rows, std::vector<uint8_t>& 
 }
 // All rows contiguous, R_out == R. Scratch is rows * 8192 floats, private to
 // the current stream/group. No fused Q8_1 claim: use the normal consumer.
-enum class Site { Scalar, Verify, Prompt };
+enum class Site { Scalar, Verify };
+constexpr bool valid_rows(Site site, int rows) {
+    return site == Site::Scalar ? rows == 1 : site == Site::Verify && rows >= 1 && rows <= 8;
+}
+inline bool prompt_profile(const char* hc, const char* hpa, int64_t chunk) {
+    return hc && !std::strcmp(hc,"1") && hpa && !std::strcmp(hpa,"1") && (chunk==2560 || chunk==4096);
+}
 bool read(const kernels::FusedGrArgs& a, const WeightRef& down, const WeightRef& inject,
-          const WeightRef& up, float* scratch, int rows, Site site, uint16_t* bf,
-          uint16_t* fp16, void* stream, std::string& err);
+          const WeightRef& up, float* scratch, int rows, Site site,
+          void* stream, std::string& err);
 } // namespace strata::core::hc_planes

@@ -1617,7 +1617,6 @@ struct HpaOwner {
 bool Prefill::prepare_qwen4_hpa_weights(std::string& err) {
     const auto cfg = qwen4_hpa::config();
     if (cfg.error) { err = cfg.error; return false; }
-    if (core::hc_planes::mode()) return true; // Replaces R6 BF16 Down, including its HPA metadata.
     if (!cfg.requested) return true; // no device query, copy, scan or allocation when disabled
 #if !defined(STRATA_QWEN4_HC_BUILT)
     err = "STRATA_Q4_HC_HPA_WEIGHTS requires the gfx906 Qwen4 HC build"; return false;
@@ -1665,6 +1664,10 @@ bool Prefill::prepare_qwen4_hpa_weights(std::string& err) {
                  size_t(m.hc_hpa.count) * sizeof(qwen4_hpa::Metadata),
                  (unsigned long long)m.hc_hpa.readback_bytes,
                  m.hc_hpa.readback_bytes ? qwen4_hpa::kMatrixBytes : size_t(0), ms_since(started));
+    if (core::hc_planes::mode() && !m.hc_hpa.active) {
+        err = std::string("decode HC requires active R6 prompt HPA: ") + m.hc_hpa.reason;
+        return false;
+    }
     // Called once after all mandatory serving allocations and before READY.
     // Every next stage reads only its own immutable BF16 down matrices.
     return !next_ || next_->prepare_qwen4_hpa_weights(err);
@@ -2900,7 +2903,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     Impl& m = *impl_;
     const core::OnDevice on_device(m.device);
 #if defined(STRATA_QWEN4_HC_BUILT)
-    const auto q4_hc_mode = core::kQ4Lite && !core::hc_planes::mode() ? qwen4_hc::requested_mode() : qwen4_hc::Mode::off;
+    const auto q4_hc_mode = core::kQ4Lite ? qwen4_hc::requested_mode() : qwen4_hc::Mode::off;
     uint64_t q4_hc_counts[4] = {}; // separate down, separate injection, fused, declined
     uint64_t q4_hpa_launches = 0, q4_hpa_w_slabs = 0;
     struct Q4HcReceipt {
@@ -3565,19 +3568,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                             !m.xn16_lo ? D + XN_PAD : D;
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
 
-                if (core::hc_planes::mode()) {
-                    if (m.f16_io || m.mixed_bf_lo || m.xn16_lo || m.lo16_lo || m.borrowed ||
-                        m.borrow_spill || m.pp || m.help_pp || helper_ || cpu_share_on() || split_help_env() ||
-                        T<1 || T>4096 || wn->kind!=core::WeightKind::F32) {
-                        err="HC planes: require ordinary owned BF16 prompt buffers"; return false;
-                    }
-                    strata::kernels::FusedGrArgs a;
-                    a.R=a.R_out=m.R; a.w_norm=(const float*)wn->data; a.eps=EPS;
-                    a.lo=m.lo; a.rs=m.grs; a.inject_out=m.inj; a.mixed=m.mixed;
-                    if (!core::hc_planes::read(a,*wd,*wi,*wu,m.gated,int(T),core::hc_planes::Site::Prompt,
-                                               m.mixed_bf,m.mixed_h,m.cs,err)) return false;
-                    normed=false;
-                } else {
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
@@ -3605,6 +3595,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             q4_hc_route = 1;
                             ++q4_hpa_launches;
                             q4_hpa_w_slabs += qwen4_hpa::admitted_slabs(*metadata);
+                        }
+                        // Short tails and matrices without admitted slabs stay on R6 BF16.
+                        if (core::hc_planes::mode() && metadata && !q4_hc_route) {
+                            err = "decode HC: eligible prompt HPA launch declined"; return false;
                         }
                     }
                     if (!q4_hc_route) q4_hc_route = qwen4_hc::down(m.xn16, (const uint16_t*)wd->data,
@@ -3721,7 +3715,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h,
                              m.mixed_bf_lo);
                 }
-                } // ordinary BF16 HC
 
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
@@ -5545,10 +5538,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const bool steered = half == 1 && strata::kernels::cvec().covers(l);
                 const float *cv_dir = nullptr, *cv_s = nullptr;
                 const int* cv_on = nullptr;
-                const bool cv_fused = !core::hc_planes::mode() && steered && !loop_boundary && cvec_fuse() && !gr_unfused() && nl < LE && !(nl == 1 && ple_on) &&
+                const bool cv_fused = steered && !loop_boundary && cvec_fuse() && !gr_unfused() && nl < LE && !(nl == 1 && ple_on) &&
                                       strata::kernels::cvec().n_embd == N && strata::kernels::cvec().hc == HC &&
                                       strata::kernels::cvec_tables(&cv_dir, &cv_s, &cv_on);
-                const bool fuse = !core::hc_planes::mode() && !loop_boundary && !gr_unfused() && nl < LE && !(half == 1 && nl == 1 && ple_on) && (!steered || cv_fused);
+                const bool fuse = !loop_boundary && !gr_unfused() && nl < LE && !(half == 1 && nl == 1 && ple_on) && (!steered || cv_fused);
                 const core::WeightRef* wnn = nullptr;
                 if (fuse) {
                     const core::LayerView vn(*m.wt, nl);

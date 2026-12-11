@@ -311,7 +311,8 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     const int k=!std::strcmp(part,"up") ? 256 : 8192;
                     const int rows=k==256 ? 8192 : !std::strcmp(part,"inject") ? 4 : 256;
                     if (it==table.table_.end() || it->second.ne0!=k || it->second.ne1!=rows ||
-                        !it->second.data || it->second.hc_planes || outside(name)) {
+                        !it->second.data || !it->second.resident || it->second.kind!=WeightKind::Bf16InF32 ||
+                        it->second.bytes<size_t(k)*rows*2 || it->second.hc_planes || outside(name)) {
                         err="HC planes: missing owner matrix "+name; return false;
                     }
                     planes.emplace(name,Plane{&it->second,k,rows,{}});

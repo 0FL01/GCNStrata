@@ -33,9 +33,21 @@ static void bank(int k, int rows) {
 
 int main() {
     assert(hc::parse(nullptr)==hc::Off && hc::parse("0")==hc::Off);
-    assert(hc::parse("a16")==hc::A16 && hc::parse("a8down")==hc::Invalid);
+    assert(hc::parse("decode-a16")==hc::DecodeA16);
+    for (auto bad : {"", "1", "a16", "a8down", "decode-a8"}) assert(hc::parse(bad)==hc::Invalid);
+    for (auto chunk : {2560,4096}) {
+        assert(hc::prompt_profile("1","1",chunk));
+        assert(!hc::prompt_profile("2","1",chunk) && !hc::prompt_profile("1",nullptr,chunk));
+        assert(!hc::prompt_profile(nullptr,"1",chunk) && !hc::prompt_profile("1","0",chunk));
+    }
+    assert(!hc::prompt_profile("1","1",2048));
+    for (int n=0;n<=9;++n) {
+        assert(hc::valid_rows(hc::Site::Scalar,n)==(n==1));
+        assert(hc::valid_rows(hc::Site::Verify,n)==(n>=1 && n<=8));
+    }
+    static_assert(20*(8192*256*2+8192*4)/32*34==89825280);
     bank(8192,256); bank(8192,4); bank(256,8192);
-    for (int n=1;n<=4096;++n) {
+    for (int n=1;n<=8;++n) {
         int first=0;
         while (first<n) {
             auto [t,groups,count]=hc::next_group(n-first);
@@ -45,7 +57,7 @@ int main() {
         }
         assert(first==n);
     }
-    for (int t=1;t<=4;++t) for (int y : {0,1,4096/t-1}) for (int r=0;r<t;++r)
+    for (int t=1;t<=4;++t) for (int y=0;y<8/t;++y) for (int r=0;r<t;++r)
         for (int g=0;g<256;++g) for (int b=0;b<32;++b) {
             int row=y*t+r;
             assert(hc::stripe(row*8192+32*g+b)==(row*2048+(b/16)*1024+g*4)*4+b%16);
