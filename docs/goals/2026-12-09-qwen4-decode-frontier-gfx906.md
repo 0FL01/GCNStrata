@@ -2,6 +2,20 @@
 
 Status: active implementation and hardware research. Started 2026-12-09.
 
+## Owner directive — clean-slate text-first production (2026-12-11, supersedes compatibility constraints)
+
+**The owner explicitly withdraws backward compatibility as a design or promotion requirement. Build a new, lean AgentOps production runtime, not another compatibility layer around the historical engine. The primary goal remains at least 200 generated t/s single-stream on correctly completed real AgentOps tasks; improve actual TTCR and prefill as well.**
+
+Stop spending research cycles rescuing obsolete MMQ numerical semantics, old profiles, fixed32 vision compatibility, modality bank rebinds, and Resident Dual/host-one work whose only purpose is maintaining that compatibility. Vision and the legacy MTP1207 alternate are not required in the new text-first production; keep a drafter only if it earns its place by measured performance and quality. Old CLI/config/state formats, historical release recipes and compatibility-specific tests need not survive. Remove superseded paths, knobs, adapters and redundant qualification wrappers from the maintained new runtime rather than adding more flags around them. Do not preserve old arithmetic as an oracle or an obligatory fallback. Retain meaningful historical measurements and source history; an independently archived old release need not be supported by the new runtime.
+
+Finish the useful already-running R17 measurements and reuse their results. Prioritize a real full-model text-only release from the proven W4A4 Phase/G16 arithmetic and profitable Coeff16, QSA-output and Front32 results. Select on measured complete-model and real task outcomes, not on preservation of legacy behavior. Do not block a useful text release on an image smoke test or an obsolete compatibility matrix. A cold-prefill regression is a tradeoff to evaluate against actual warm AgentOps TTCR and prefill cost, not by itself a veto inherited from an old profile.
+
+Keep only the functional requirements of the new product: real task correctness, its own deterministic numerical/state semantics, coherent speculative commit/rollback, working long-context (350K) continuation, and the repaired production prefix reuse. Cold benchmark measurements remain separate from warm production measurements. The owner permits necessary downtime, architectural rewrites, removal of obsolete features, and direct integration/deployment of qualified gains. No extra compatibility approval or report-only milestone is needed.
+
+After selecting the first improved text release, reprofile complete decode windows immediately. Attack the largest remaining dense/mixer, routed-expert, verifier and drafter costs using native Vega20 arithmetic and more efficient dataflow; parallelize independent experiments. Host RAM up to 80 GiB may be used where it demonstrably reduces actual AgentOps work, but RAM parking is not a substitute for the single-stream decode goal. Keep the worktree and experiment set focused; retire negative branches and redundant infrastructure when their useful evidence is retained. Do not delete active experiment inputs or irreplaceable evidence during cleanup.
+
+This directive takes precedence over all earlier requirements to preserve vision, old drafter alternates, legacy compatibility, or historical arithmetic and their associated promotion gates. The implementation strategy belongs to the executing agent. Deliver measured improvements in production, then continue toward 200 t/s.
+
 ## P0 production prefix-cache repair and R17 continuation — 2026-12-11
 
 The production e12 arithmetic source and ELF are unchanged. Serving has been
