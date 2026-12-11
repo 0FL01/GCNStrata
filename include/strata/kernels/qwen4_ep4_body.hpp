@@ -15,6 +15,7 @@ struct Qwen4EP4BodyWeights {
     Qwen4EP4HcWeights hc[2];
     const uint16_t *router=nullptr,*shared_gate_scalar=nullptr;
     const void *shared_gate=nullptr,*shared_up=nullptr,*shared_down=nullptr; // native Q8_0
+    const void* shared_down128=nullptr; // rank-local [2048][4 Q8_0 blocks]
 };
 struct Qwen4EP4BodyScratch {
     float *xn=nullptr,*lo=nullptr,*gated=nullptr,*rs=nullptr,*inject[2]={},*mixed=nullptr;
@@ -43,8 +44,11 @@ bool qwen4_ep4_router(const Qwen4EP4BodyWeights&,const Qwen4EP4BodyScratch&,
 // T<=8 MMVQ; bulk uses warmed MMQ and its own explicit activation semantics.
 bool qwen4_ep4_shared(const Qwen4EP4BodyWeights&,const Qwen4EP4BodyScratch&,
                      int tokens,prefill::mmq::Context* bulk,void* stream,std::string& error);
-// Adds shared once to routed_sum, then the final HC write into R. This consumer
+// Narrow only. Leaves mixed Q8_1 in xq for routed GU; shared is ungated.
+bool qwen4_ep4_shared128(const Qwen4EP4BodyWeights&,const Qwen4EP4BodyScratch&,
+                        int tokens,int rank,void* stream,std::string& error);
+// Unless already folded before exchange, adds shared once to routed_sum, then the final HC write into R. This consumer
 // is part of layer timing and executes before any accepted-state commit.
 bool qwen4_ep4_finish_body(const Qwen4EP4BodyScratch&,const float* routed_sum,float* R,
-                          int tokens,void* stream,std::string& error);
+                          int tokens,void* stream,std::string& error,bool folded=false);
 }

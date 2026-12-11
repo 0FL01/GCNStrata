@@ -25,7 +25,7 @@ SessionFileIdentity Qwen4HeadEp4Runtime::Impl::session_identity(const Qwen4HeadE
     c.rope={int64_t(rope.type),rope.freq_base,rope.factor,rope.freq_scale(),rope.orig_ctx,
             rope.ext_factor,rope.attn_factor,rope.beta_fast,rope.beta_slow};
     const bool original=options.expert_profile==Qwen4HeadEp4ExpertProfile::Original;
-    c.switches={{qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),1},{head_ep4_session::kLayout,1},
+    c.switches={{qwen4_head_ep4_math(options),1},{head_ep4_session::kLayout,1},
         {"original_dense_q8_head",1},{"rank_tree_01_23",1},{"qsa_fixed_g8",1},
         {original?"original_expert_bulk_mmq":"prompt_a4_per32",1},
         {original?"original_expert_native_q8_1":"verifier_a4_per16",1},{"deferred_all40_commit",1}};

@@ -1,5 +1,6 @@
 #include "strata/kernels/qwen4_ep4_experts.hpp"
 #include "strata/kernels/qwen4_ep4_reduce.hpp"
+#include "strata/kernels/qwen4_ep4_body.hpp"
 #include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
 #include "strata/prefill/moe_mmq.hpp"
 #include <cuda_runtime.h>
@@ -63,7 +64,8 @@ bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int t,Qwen4EP4ExpertScratch&
 }
 bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratch& s,const float* input,
                       const int32_t* ids,const float* probabilities,float* partial,int t,
-                      prefill::mmq::Context* bulk,void* stream,std::string& error) {
+                      prefill::mmq::Context* bulk,void* stream,std::string& error,
+                      const Qwen4EP4BodyScratch* shared128) {
     const auto& l=bank.layout;
     const bool phase=bank.math!=Qwen4EP4ExpertMath::Original;
     const bool g16=bank.math==Qwen4EP4ExpertMath::PhaseVerifierG16;
@@ -71,6 +73,8 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
     if(!stream||!input||!ids||!probabilities||!partial||t<1||t>512||t>s.capacity||bank.rank<0||bank.rank>3||!bank.data||
        !l.bytes||l.n_embd!=N||l.n_ff!=FF||l.tail_off||bank.bytes!=Local*blob||!native_expert_supported(l.gu_type,l.d_type,N,FF)||
        !s.plan||!s.parts||!s.xq||!s.hq||!s.native||!s.gu||!s.hidden||!s.identity)return reject("shape/ownership admission",error);
+    if(shared128&&(phase||t>8||shared128->capacity<t||shared128->mixed!=input||!shared128->xq||
+       !shared128->shared||!shared128->shared_scalar))return reject("shared128 handoff",error);
     const auto expected=native_expert_layout(l.gu_type,l.d_type,N,FF);
     if(l.bytes!=expected.bytes||l.gu_row!=expected.gu_row||l.d_row!=expected.d_row||
        l.up_off!=expected.up_off||l.down_off!=expected.down_off)return reject("native blob layout differs",error);
@@ -99,9 +103,9 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
                      qwen4_w4a4_down_grouped(s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,Local,entries,s.hq,s.parts,N,stream);
             if(!down_ok)return reject("phase Down rejected",error);
         } else if(t<=8) {
-            quantize_q8_1_rows(input,t,N,s.xq,stream);
+            if(!shared128)quantize_q8_1_rows(input,t,N,s.xq,stream);
             native_expert_grouped(l,s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,s.plan->token,
-                                  Local,t*Top,s.xq,s.native,s.parts,stream,std::min(Local,t*Top));
+                                  Local,t*Top,shared128?shared128->xq:s.xq,s.native,s.parts,stream,std::min(Local,t*Top));
         } else {
             // Bounds expose only live rows. Initialize inactive GU rows because
             // the next batched SwiGLU/quantizer visits the fixed-capacity image.
@@ -113,7 +117,8 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
             prefill::mmq::quantize(s.hidden,nullptr,s.hq,l.d_type,FF,FF,t*Top,stream);
             product(*bulk,bank,s,t,true,stream);
         }
-        if(!qwen4_ep4_accumulate_top8(s.parts,probabilities,ids,partial,t,bank.rank,{},stream))return reject("rank local reduction rejected",error);
+        if(!qwen4_ep4_accumulate_top8(s.parts,probabilities,ids,partial,t,bank.rank,{},stream,
+             shared128?shared128->shared:nullptr,shared128?shared128->shared_scalar:nullptr))return reject("rank local reduction rejected",error);
         return checked(cudaGetLastError(),error);
     }catch(const std::exception& e){error=std::string("EP4 experts: ")+e.what();return false;}
 }

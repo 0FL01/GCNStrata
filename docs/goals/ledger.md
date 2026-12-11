@@ -34,3 +34,9 @@ e12 cache6 remains selected: direct warm 8/8, 115.587 t/s, 275.712 s. No newer c
 Report task correctness, native generated tokens/time, TTCR, prefill and cache state separately. Bind claims to actual source/ELF/config. Component, synthetic transport and failed-run rates do not establish production gain. Own replay preserves committed results and stable prefix counters; arbitrary adaptive draft-counter equality is not a state oracle.
 
 Cleanup is complete. No new experiments until the next architectural task.
+
+## Research only — Full40 shared128 R0 (2026-12-11)
+
+Base `9d5b0cce`, original R2 only, `--shared128` before the runtime probe mode or alongside `--original-one-block` on the cost probe. Narrow T1–8 share the mixed Q8_1 image, process 128 shared neurons/rank (paired GU, fused SwiGLU quantization, packed Down), then FMA the gated partial into local weighted top8 even on empty ranks. The same 80 exchanges carry the result; direct GR write replaces replicated post-tree add. Bulk remains replicated. New session math; no claim of old-target equality.
+
+CPU only, amude `~/strata-rd/shared-r0`: gfx906 probes linked, 350000/512 plans off/on differ by exactly 11,141,120 weight bytes/rank; host materialization checked 16,384 Down slices against original trunk40 GGUF (layers 0 and 3). No GPU evidence or deployment. Gate both arms via `--check-original-r2` (T1–8, all 44 keep cases, logits/state, abort/recovery and bulk replay), then same-ELF off/on/on/off prefix32 cost blocks, fixed HC/transport and input, observer disabled. Compare complete host and GPU body by width, notably T2/T3. Trace separately to distinguish shared/routed/combine savings from exchange waits.

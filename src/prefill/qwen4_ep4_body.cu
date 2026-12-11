@@ -104,8 +104,29 @@ bool qwen4_ep4_shared(const Qwen4EP4BodyWeights& w,const Qwen4EP4BodyScratch& s,
         bf16_gemv_fp32_mmvf_cols(s.mixed,w.shared_gate_scalar,s.shared_scalar,N,1,t,stream);return checked(error);
     }catch(const std::exception& e){error=std::string("EP4 body: ")+e.what();return false;}
 }
-bool qwen4_ep4_finish_body(const Qwen4EP4BodyScratch& s,const float* routed,float* R,int t,void* stream,std::string& error){
+bool qwen4_ep4_shared128(const Qwen4EP4BodyWeights& w,const Qwen4EP4BodyScratch& s,int t,int rank,
+                        void* stream,std::string& error){
+    if(!valid(s,t,stream)||t>8||rank<0||rank>=4||!w.shared_gate||!w.shared_up||!w.shared_down128||
+       !w.shared_gate_scalar||!native_mmvq_multi_exact())return fail("shared128 admission",error);
+    try{
+        constexpr int width=F/4;
+        const size_t offset=size_t(rank)*width*(N/32)*34;
+        native_quantize_q8_1(s.mixed,s.xq,N,t,stream);
+        // Segment kernels use one fixed 32-lane dot order for T1 through T8.
+        MmvqSegments gu{};gu.count=2;
+        gu.w[0]=static_cast<const uint8_t*>(w.shared_gate)+offset;
+        gu.w[1]=static_cast<const uint8_t*>(w.shared_up)+offset;
+        gu.x[0]=gu.x[1]=s.xq;gu.rows[0]=gu.rows[1]=width;
+        gu.y[0]=s.shared_g;gu.y[1]=s.shared_u;
+        if(!native_q8_0_segments_cols_grouped(gu,N,t,stream))return fail("shared128 GU",error);
+        native_swiglu_quantize_q8_1(s.shared_g,s.shared_u,s.hq,width,t,stream);
+        if(!native_q8_0_segments_cols(w.shared_down128,s.hq,s.shared,width,N,t,stream))return fail("shared128 Down",error);
+        bf16_gemv_fp32_mmvf_cols(s.mixed,w.shared_gate_scalar,s.shared_scalar,N,1,t,stream);return checked(error);
+    }catch(const std::exception& e){error=std::string("EP4 shared128: ")+e.what();return false;}
+}
+bool qwen4_ep4_finish_body(const Qwen4EP4BodyScratch& s,const float* routed,float* R,int t,void* stream,std::string& error,bool folded){
     if(!valid(s,t,stream)||!routed||!R||routed==s.block_output)return fail("consumer admission",error);
+    if(folded){prefill::gr_write(R,routed,s.inject[1],4,t,stream);return checked(error);}
     add_shared<<<(size_t(t)*N+255)/256,256,0,reinterpret_cast<cudaStream_t>(stream)>>>(routed,s.shared,s.shared_scalar,s.block_output,size_t(t)*N);
     prefill::gr_write(R,s.block_output,s.inject[1],4,t,stream);return checked(error);
 }

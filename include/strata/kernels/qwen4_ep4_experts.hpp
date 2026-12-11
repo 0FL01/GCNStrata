@@ -5,6 +5,7 @@
 #include <string>
 namespace strata::prefill::mmq { class Context; }
 namespace strata::kernels {
+struct Qwen4EP4BodyScratch;
 enum class Qwen4EP4ExpertMath { Original, PhaseVerifierG16, PhasePromptG32 };
 // Whole immutable experts only: local slot=e/4, owner=e%4. No original PP bank
 // duplicate and no exchange of GU rows, hidden activations, or expert slots.
@@ -40,5 +41,6 @@ bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int max_tokens,Qwen4EP4Exper
 // Caller checks plan.counts[2]==0 after completion and never commits on error.
 bool qwen4_ep4_experts(const Qwen4EP4ExpertBank&,const Qwen4EP4ExpertScratch&,
                       const float* input,const int32_t* ids,const float* probabilities,
-                      float* partial,int tokens,prefill::mmq::Context* bulk,void* stream,std::string& error);
+                      float* partial,int tokens,prefill::mmq::Context* bulk,void* stream,std::string& error,
+                      const Qwen4EP4BodyScratch* shared128=nullptr);
 }

@@ -45,28 +45,30 @@ Sample measured(Runtime& runtime,const std::vector<int32_t>& input,std::vector<i
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
-        bool expert_pair=false,transport_pair=false,one_block=false,check_hc=false,push8=false;
+        bool expert_pair=false,transport_pair=false,one_block=false,check_hc=false,push8=false,shared128=false;
         while(argc>1){const std::string flag=argv[1];
             if(flag=="--expert-banks"){need(!expert_pair,"duplicate expert pair flag");expert_pair=true;}
             else if(flag=="--transport"){need(!transport_pair,"duplicate transport pair flag");transport_pair=true;}
             else if(flag=="--original-one-block"){need(!one_block,"duplicate single block flag");one_block=true;}
             else if(flag=="--hc-check"){need(!check_hc,"duplicate HC check flag");check_hc=true;}
+            else if(flag=="--shared128"){need(!shared128,"duplicate shared128 flag");shared128=true;}
             else if(flag=="--push8"){need(!push8,"duplicate push8 flag");push8=true;}
             else break;
             --argc;++argv;
         }
         need(int(expert_pair)+int(transport_pair)+int(one_block)<=1,"choose one cost comparison");
+        need(!shared128||one_block,"--shared128 requires --original-one-block");
         need(!push8||one_block,"--push8 selects a single-block arm; --transport defines its own ABBA");
         need(!check_hc||one_block||transport_pair,"HC selection must be fixed within a process");
-        need(argc>=8,"usage: qwen4_head_ep4_runtime_cost_probe [--expert-banks|--transport|--original-one-block] [--hc-check] [--push8] PACK PLE CONTEXT BULK IDS_TEXT SAMPLES_PER_BLOCK GGUF...");
+        need(argc>=8,"usage: qwen4_head_ep4_runtime_cost_probe [--expert-banks|--transport|--original-one-block] [--hc-check] [--push8] [--shared128] PACK PLE CONTEXT BULK IDS_TEXT SAMPLES_PER_BLOCK GGUF...");
         C::Qwen4HeadEp4Options options;options.pack=argv[1];options.ple_shard=argv[2];options.max_context=std::stoi(argv[3]);options.bulk_rows=std::stoi(argv[4]);
-        options.check_hc=check_hc;
+        options.shared128=shared128;options.check_hc=check_hc;
         const int cycles=std::stoi(argv[6]);need(cycles>=3&&cycles<=16,"bounded samples per ABBA block");for(int i=7;i<argc;++i)options.shards.push_back(argv[i]);
         std::ifstream in(argv[5]);need(bool(in),"actual input fixture");std::vector<int32_t> ids;int64_t id=0;while(in>>id){need(id>=0&&id<248320,"token vocabulary");ids.push_back(int32_t(id));}need(in.eof()&&ids.size()>=40,"fixture through prefix32 plus eight verifier rows");
-        const char* baseline=one_block?"original-rows2":transport_pair?"original-rows2-baseline":expert_pair?"phase8-31-rows2":"legacy";
+        const char* baseline=shared128?"original-rows2-shared128":one_block?"original-rows2":transport_pair?"original-rows2-baseline":expert_pair?"phase8-31-rows2":"legacy";
         const char* candidate_name=transport_pair?"original-rows2-push8":expert_pair||one_block?"original-rows2":"rows2-commit64";
-        const char* baseline_math=one_block||transport_pair?C::kQwen4HeadEp4Rows2OriginalMath:expert_pair?C::kQwen4HeadEp4Rows2PhaseMath:C::kQwen4HeadEp4PhaseMath;
-        const char* candidate_math=expert_pair||transport_pair||one_block?C::kQwen4HeadEp4Rows2OriginalMath:C::kQwen4HeadEp4Rows2PhaseMath;
+        const char* baseline_math=shared128?C::kQwen4HeadEp4Shared128Math:one_block||transport_pair?C::kQwen4HeadEp4Rows2OriginalMath:expert_pair?C::kQwen4HeadEp4Rows2PhaseMath:C::kQwen4HeadEp4PhaseMath;
+        const char* candidate_math=shared128?C::kQwen4HeadEp4Shared128Math:expert_pair||transport_pair||one_block?C::kQwen4HeadEp4Rows2OriginalMath:C::kQwen4HeadEp4Rows2PhaseMath;
         std::printf("{\"kind\":\"runtime_cost_identity\",\"baseline_math\":\"%s\",\"candidate_math\":\"%s\",\"block_order\":[\"%s\"",baseline_math,candidate_math,baseline);
         if(!one_block)std::printf(",\"%s\",\"%s\",\"%s\"",candidate_name,candidate_name,baseline);
         std::printf("],\"context\":%d,\"bulk_rows\":%d,\"prefix\":32,\"samples_per_block\":%d,\"full40_weights_coexist\":false,\"bulk_dma\":false,\"hc_check\":%s,\"single_block_transport\":\"%s\",\"capture_and_prefix_reset_excluded\":true,\"keeps_all_input_rows\":true,\"full_state_prerequisite_required\":true,\"phase_observer_enabled\":%s}\n",

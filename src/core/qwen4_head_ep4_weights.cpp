@@ -60,7 +60,7 @@ Blob Model::packed(const std::string& name,int k,int m,int kind,bool data)const{
         if(kind==4&&n.kind==1){b.data.resize(bytes);for(size_t j=0;j<words;++j){uint32_t x;std::memcpy(&x,v.data()+4*j,4);need((x&65535)==0,"primary BF16 lossless promotion");const uint16_t y=x>>16;std::memcpy(b.data.data()+2*j,&y,2);}}else b.data=std::move(v);
     }return b;
 }
-HostLayer Model::layer(int l,int rank,bool data)const{
+HostLayer Model::layer(int l,int rank,bool data,bool shared128)const{
     need(l>=0&&l<40&&rank>=0&&rank<4,"layer/rank");const std::string p="blk."+std::to_string(l)+".";HostLayer o;o.qsa=l%4==3;
     auto add=[&](Blob b,const std::string& name){o.blobs.push_back(rename(std::move(b),name));};
     for(int h=0;h<2;++h){const std::string q=p+(h?"hc_ffn_":"hc_attn_"),tag="hc"+std::to_string(h)+"_";
@@ -68,6 +68,18 @@ HostLayer Model::layer(int l,int rank,bool data)const{
         add(packed(q+"inject.weight",8192,4,4,data),tag+"inject");add(packed(q+"norm.weight",8192,1,2,data),tag+"norm");}
     add(packed(p+"ffn_gate_inp.weight",2048,256,4,data),"router");add(packed(p+"ffn_gate_inp_shexp.weight",2048,1,4,data),"shared_scalar");
     add(original(p+"ffn_gate_shexp.weight",2048,512,data,8),"shared_gate");add(original(p+"ffn_up_shexp.weight",2048,512,data,8),"shared_up");add(original(p+"ffn_down_shexp.weight",512,2048,data,8),"shared_down");
+    // Bulk MMQ retains the full matrix. Narrow MMVQ needs contiguous K=128
+    // rows, not a byte offset into K=512. Copy whole original Q8_0 blocks.
+    if(shared128){
+        constexpr size_t stride=512/32*34,local=stride/4;
+        const auto& down=o.blobs.back();need(down.bytes==2048*stride,"shared down extent");
+        Blob shard{"shared_down128",2048*local,{}};
+        if(data){
+            shard.data.resize(shard.bytes);
+            for(int i=0;i<2048;++i)std::memcpy(shard.data.data()+i*local,down.data.data()+i*stride+rank*local,local);
+        }
+        o.blobs.push_back(std::move(shard));
+    }
     if(!o.qsa){
         add(rows(original(p+"attn_qkv.weight",2048,8192,data,8),2048/32*34,Qwen4HeadEp4Rows::GdnQkv,rank,data),"qkv");
         add(rows(original(p+"attn_gate.weight",2048,4096,data,8),2048/32*34,Qwen4HeadEp4Rows::GdnValue,rank,data),"z");

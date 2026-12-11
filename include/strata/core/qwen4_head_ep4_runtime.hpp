@@ -37,7 +37,14 @@ struct Qwen4HeadEp4Options {
     // Its process-global result cannot be undone: unchecked/checked cost arms
     // must use separate processes. False retains the historical init omission.
     bool check_hc=false;
+    // Original R2 only: narrow shared neurons partitioned before rank reduction.
+    bool shared128=false;
 };
+inline constexpr const char* kQwen4HeadEp4Shared128Math =
+    "qwen4-head-ep4-gdn4-r2-commit64-qsa2-original-shared128-narrow-v1";
+inline const char* qwen4_head_ep4_math(const Qwen4HeadEp4Options& o){
+    return o.shared128?kQwen4HeadEp4Shared128Math:qwen4_head_ep4_math(o.gdn_profile,o.expert_profile);
+}
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
     size_t mapped_embedding=0;

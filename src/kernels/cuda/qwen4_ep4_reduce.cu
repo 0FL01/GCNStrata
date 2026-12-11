@@ -20,8 +20,9 @@ bool overlap(const void* a,size_t an,const void* b,size_t bn){
  const auto ap=reinterpret_cast<uintptr_t>(a),bp=reinterpret_cast<uintptr_t>(b);
  return ap<bp+bn&&bp<ap+an;
 }
+template<bool Fold>
 __global__ void local_top8(const float* parts,const float* probabilities,
- const int32_t* ids,float* output,int rank,Qwen4EP4Top8Strides s){
+ const int32_t* ids,float* output,int rank,Qwen4EP4Top8Strides s,const float* shared,const float* scalar){
  const int token=blockIdx.y,col=int(blockIdx.x)*int(blockDim.x)+int(threadIdx.x);
  if(col>=N)return;
  const size_t pb=size_t(token)*size_t(s.part_token),wb=size_t(token)*size_t(s.probability_token),ib=size_t(token)*size_t(s.id_token);
@@ -32,6 +33,7 @@ __global__ void local_top8(const float* parts,const float* probabilities,
   const float part=parts[pb+size_t(slot)*size_t(s.part_slot)+col],weight=probabilities[wb+slot];
   if(first){sum=__fmul_rn(part,weight);first=false;}else sum=fmaf(part,weight,sum);
  }
+ if constexpr(Fold)sum=fmaf(shared[token*N+col],1.f/(1.f+__expf(-scalar[token])),sum);
  output[size_t(token)*size_t(s.output_token)+col]=sum;
 }
 __global__ void pairtree(const float* p0,const float* p1,const float* p2,
@@ -45,14 +47,19 @@ __global__ void pairtree(const float* p0,const float* p1,const float* p2,
 }
 }
 bool qwen4_ep4_accumulate_top8(const float* parts,const float* probabilities,
- const int32_t* ids,float* output,int tokens,int rank,Qwen4EP4Top8Strides s,void* stream){
+ const int32_t* ids,float* output,int tokens,int rank,Qwen4EP4Top8Strides s,void* stream,const float* shared,const float* scalar){
  if(!stream||rank<0||rank>=4||s.part_slot<N||s.part_slot>std::numeric_limits<int64_t>::max()/K)return false;
  size_t pn=0,wn=0,in=0,on=0;
  if(!span(tokens,s.part_token,K*s.part_slot,pn)||!span(tokens,s.probability_token,K,wn)||
     !span(tokens,s.id_token,K,in)||!span(tokens,s.output_token,N,on)||
     !valid(parts,pn)||!valid(probabilities,wn)||!valid(ids,in)||!valid(output,on)||
     overlap(output,on,parts,pn)||overlap(output,on,probabilities,wn)||overlap(output,on,ids,in))return false;
- local_top8<<<dim3(N/256,tokens),256,0,reinterpret_cast<cudaStream_t>(stream)>>>(parts,probabilities,ids,output,rank,s);
+ const auto st=reinterpret_cast<cudaStream_t>(stream);
+ if(shared||scalar){
+  const size_t sn=size_t(tokens)*sizeof(float);
+  if(tokens>8||!valid(shared,N*sn)||!valid(scalar,sn)||overlap(output,on,shared,N*sn)||overlap(output,on,scalar,sn))return false;
+  local_top8<true><<<dim3(N/256,tokens),256,0,st>>>(parts,probabilities,ids,output,rank,s,shared,scalar);
+ }else local_top8<false><<<dim3(N/256,tokens),256,0,st>>>(parts,probabilities,ids,output,rank,s,nullptr,nullptr);
  return cudaGetLastError()==cudaSuccess;
 }
 bool qwen4_ep4_reduce4(const float* p0,const float* p1,const float* p2,const float* p3,

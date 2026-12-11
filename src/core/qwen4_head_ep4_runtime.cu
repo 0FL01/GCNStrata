@@ -82,6 +82,7 @@ void validate(const Qwen4HeadEp4Options& o){
     need(kQ4Lite&&kCompiledGeometry.n_layers==40,"q4_lite40 build required");
     need(qwen4_head_ep4_gdn_profile_valid(o.gdn_profile),"explicit GDN numerical profile required");
     need(qwen4_head_ep4_expert_profile_valid(o.expert_profile),"explicit expert numerical profile required");
+    need(!o.shared128||(o.expert_profile==Qwen4HeadEp4ExpertProfile::Original&&o.gdn_profile==Qwen4HeadEp4GdnProfile::Rows2Commit64),"shared128 requires original R2");
     need(qwen4_head_ep4_transport_valid(o.transport),"explicit exchange transport required");
     need(!o.pack.empty()&&!o.shards.empty()&&!o.ple_shard.empty(),"explicit native pack, original GGUF and PLE shard required");
     need(K::qwen4_ep4_qsa_layout::cells(o.max_context)&&o.bulk_rows>=8&&o.bulk_rows<=512,"350K capacity/bulk extent admission");
@@ -91,7 +92,7 @@ Qwen4HeadEp4Memory plan(const Qwen4HeadEp4Options& o,const head_ep4::Model& mode
     m.mapped_embedding=model.tensor("token_embd.weight").bytes;
     const auto ple=model.ple(false),head=model.head(false);
     for(int d=0;d<4;++d){
-        for(int l=0;l<Layers;++l)m.weights[d]+=model.layer(l,d,false).bytes();
+        for(int l=0;l<Layers;++l)m.weights[d]+=model.layer(l,d,false,o.shared128).bytes();
         m.weights[d]+=blobs_bytes(ple);if(d==3)m.weights[d]+=blobs_bytes(head);
         m.canonical[d]=30*align256(L::state_words*4)+align256(size_t(Hist)*D*4);
         m.pending[d]=30*align256(K::qwen4_ep4_gdn_scratch_bytes(o.bulk_rows));
@@ -209,16 +210,17 @@ struct Qwen4HeadEp4Runtime::Impl {
             std::fprintf(stderr,"HEAD_EP4_HC_SELECTION dev=%d check_requested=%d selected_variant=%d transport=%s\n",d,int(o.check_hc),K::fused_gr_variant(),qwen4_head_ep4_transport_name(o.transport));}
         tracing=K::qwen4_phase_trace_requested();
         if(tracing)for(int d=0;d<4;++d){std::string e;need(K::qwen4_phase_trace_prepare(d,false,e),e);
-            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc));}
+            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d\n",d,qwen4_head_ep4_math(options),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc));}
         const auto emb=model.tensor("token_embd.weight");embedding_type=emb.tensor->type;embedding_row_bytes=model.embedding_row_bytes();
         need(emb.bytes==embedding_row_bytes*Vocab,"embedding byte census");
         ck(hipHostMalloc(&host_embedding,emb.bytes,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"single mapped original embedding");std::memcpy(host_embedding,emb.file->tensor_data(*emb.tensor),emb.bytes);
         for(int d=0;d<4;++d){device(d);void* alias=nullptr;ck(hipHostGetDevicePointer(&alias,host_embedding,0),"embedding owner alias");rank[d]->embedding=alias;}
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];
-            for(int l=0;l<Layers;++l){auto host=model.layer(l,d,true);auto p=r.upload(host.blobs,l);auto& a=r.layer[l];a.is_qsa=host.qsa;a.phase=host.phase;
+            for(int l=0;l<Layers;++l){auto host=model.layer(l,d,true,o.shared128);auto p=r.upload(host.blobs,l);auto& a=r.layer[l];a.is_qsa=host.qsa;a.phase=host.phase;
                 auto f=[&](const std::string& s){return static_cast<float*>(p.at(s));};auto h=[&](const std::string& s){return static_cast<uint16_t*>(p.at(s));};
                 for(int k=0;k<2;++k){const auto tag="hc"+std::to_string(k)+"_";a.body.hc[k]={h(tag+"down"),h(tag+"up"),h(tag+"inject"),f(tag+"norm")};}
                 a.body.router=h("router");a.body.shared_gate_scalar=h("shared_scalar");a.body.shared_gate=p.at("shared_gate");a.body.shared_up=p.at("shared_up");a.body.shared_down=p.at("shared_down");
+                if(o.shared128)a.body.shared_down128=p.at("shared_down128");
                 const auto& bank=host.blobs.back();a.expert={static_cast<uint8_t*>(p.at("experts")),bank.bytes,host.original,d,K::Qwen4EP4ExpertMath::Original};
                 if(!a.is_qsa){a.gdn={p.at("qkv"),p.at("z"),p.at("mixer_out"),h("alpha"),h("beta"),f("conv"),f("gamma"),f("dt"),f("a")};
                     a.state_arena=r.allocate(align256(L::state_words*4));a.gdn_state={static_cast<float*>(a.state_arena),static_cast<float*>(a.state_arena)+L::recurrent_words};
@@ -237,7 +239,7 @@ struct Qwen4HeadEp4Runtime::Impl {
             if(d==3){p=r.upload(model.head(true),-2);r.head_hc={static_cast<uint16_t*>(p.at("head_down")),static_cast<uint16_t*>(p.at("head_up")),nullptr,static_cast<float*>(p.at("head_norm"))};r.head=p.at("head");r.head_type=model.tensor("output.weight").tensor->type;r.head_row_bytes=K::native_mmvq_weight_bytes(r.head_type,N,1);}
             std::string e;r.gemm=std::make_unique<P::Gemm>();need(r.gemm->init_external(r.stream,nullptr,0,r.ws.blas,BlasWorkspace,e),e);r.mmq=std::make_unique<P::mmq::Context>();
             ck(cudaStreamSynchronize(r.stream),"initialized owner join");need(r.explicit_bytes==census.weights[d]+census.canonical[d]+census.pending[d]+census.workspace[d],"explicit allocation census differs");
-            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
+            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",qwen4_head_ep4_math(options),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
         }
         K::PleIoOptions io;io.mode=K::PleIo::Mmap;io.lock=true;io.head_dim=128;std::string e;need(table.open(o.ple_shard,e,io),e);need(table.head_dim()==128&&table.rows()==160003584ull,"original Qwen4 PLE table extent");ple_consts=K::ple_artifact_consts();
         initialized=true;reset();reserve_check();
@@ -301,14 +303,18 @@ struct Qwen4HeadEp4Runtime::Impl {
             mark(K::Q4Phase::HandoffDone,l);mark(K::Q4Phase::MixerDone,l);
             mark(K::Q4Phase::Hc1Begin,l);need(K::qwen4_ep4_hc(a.body,s.body,1,s.R,s.mixer_sum,t,r.gemm.get(),r.stream,e),e);mark(K::Q4Phase::Hc1Done,l);
             need(K::qwen4_ep4_router(a.body,s.body,t,r.stream,e),e);mark(K::Q4Phase::RouterDone,l,s.body.ids);
-            mark(K::Q4Phase::SharedBegin,l);need(K::qwen4_ep4_shared(a.body,s.body,t,r.mmq.get(),r.stream,e),e);mark(K::Q4Phase::SharedDone,l);auto bank=a.expert;
+            const bool folded=options.shared128&&t<=8;
+            mark(K::Q4Phase::SharedBegin,l);
+            if(folded)need(K::qwen4_ep4_shared128(a.body,s.body,t,r.dev,r.stream,e),e);
+            else need(K::qwen4_ep4_shared(a.body,s.body,t,r.mmq.get(),r.stream,e),e);
+            mark(K::Q4Phase::SharedDone,l);auto bank=a.expert;
             if(a.phase)bank.math=mode==Qwen4HeadEp4Mode::VerifierG16?K::Qwen4EP4ExpertMath::PhaseVerifierG16:K::Qwen4EP4ExpertMath::PhasePromptG32;
             mark(K::Q4Phase::RoutedBegin,l);
             {K::Q4PhaseExpertScope scope(observe,t,l,s.expected_pos,r.stream);
-                need(K::qwen4_ep4_experts(bank,s.expert,s.body.mixed,s.body.ids,s.body.probabilities,s.expert_partial,t,r.mmq.get(),r.stream,e),e);}
+                need(K::qwen4_ep4_experts(bank,s.expert,s.body.mixed,s.body.ids,s.body.probabilities,s.expert_partial,t,r.mmq.get(),r.stream,e,folded?&s.body:nullptr),e);}
             mark(K::Q4Phase::RoutedDownDone,l);
             if(exchange)need(exchange->record(r.dev,2*l+1,t,15,s.expert_partial,s.routed_sum,e),e);else ck(cudaMemcpyAsync(s.routed_sum,s.expert_partial,size_t(t)*N*4,cudaMemcpyDeviceToDevice,r.stream),"warm local expert consumer");
-            mark(K::Q4Phase::SharedJoinDone,l);need(K::qwen4_ep4_finish_body(s.body,s.routed_sum,s.R,t,r.stream,e),e);mark(K::Q4Phase::CombineDone,l);
+            mark(K::Q4Phase::SharedJoinDone,l);need(K::qwen4_ep4_finish_body(s.body,s.routed_sum,s.R,t,r.stream,e,folded),e);mark(K::Q4Phase::CombineDone,l);
             status_after_layer<<<1,256,0,r.stream>>>(s.R,size_t(t)*D,a.is_qsa?nullptr:a.gs.status,a.is_qsa?a.qsa_state.frontier:nullptr,a.is_qsa?a.qs.control:nullptr,a.ticket,s.expert.plan->counts+2,t,s.status+l);
             if(!warming&&options.allow_diagnostic_verdict_fault&&r.dev==fault_rank&&l==fault_layer)
                 inject_retained_verdict<<<1,1,0,r.stream>>>(s.status+l);
