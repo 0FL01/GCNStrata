@@ -10,7 +10,9 @@
 #include <vector>
 
 namespace strata::core::qwen4_hc_w8a8 {
-inline constexpr const char* kMathIdentity="qwen4-hc-w8a8-dot4-g32-f32-v1";
+// v2 delegates the following Q8_1 image to its original native quantizer.
+// Do not accept snapshots from the archived standalone epilogue arithmetic.
+inline constexpr const char* kMathIdentity="qwen4-hc-w8a8-dot4-g32-f32-v2";
 inline constexpr const char* kLayoutIdentity="qwen4-hc-i8-planar-f32scale-g32-v1";
 struct Config { bool requested=false; const char* error=nullptr; };
 inline Config parse(const char* value) {
