@@ -20,7 +20,7 @@ Old MMQ bit identity, reduction order, vision, modality rebind, Resident Dual/ho
 
 Measured per-card roofs: **76.94–76.98 TOP/s INT4, 37.46–37.87 TOP/s INT8, 18.81–19.04 TFLOP/s FDOT2**, and 9.39–9.52 TFLOP/s FP16-input/FP32-accumulator. Logical-copy throughput 752.0–762.4 GB/s counts read+write; it is not model bandwidth or physical DRAM transactions. [Native roof](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
 
-Read-only cleanup sysfs reports **16.0 GT/s ×16** on all cards, NUMA node0 (BDF 05:00.0, 08:00.0, 0b:00.0, 0e:00.0). This is negotiated link state, not measured P2P bandwidth or a fabric guarantee. Peer-access and complete transport measurements exist; do not infer a bandwidth-only bottleneck.
+Fresh full PCIe-chain inspection found **16 GT/s ×16 endpoints/local bridges, but 8 GT/s ×8 upstream bridges/root ports per card** (separate root ports 00:02.0/02.2/03.0/03.2, NUMA0). Endpoint reporting alone concealed this limit. These are negotiated links, not measured physical bandwidth; the 80-phase experiments below measure complete transport. [Topology and raw hashes](2026-12-11-architectural-frontier-recon.json).
 
 ## Measured warm critical path
 
@@ -60,13 +60,22 @@ The owner authorizes end-to-end hardware R&D, implementation, matched validation
 
 Success remains correct real AgentOps tasks at ≥200 generated tokens/s, improved TTCR/prefill, actual 350K continuation, effective warm prefix reuse and deterministic own commit/rollback/STOP/recovery. Old token trajectories are not a gate. Component wins and synthetic transport are not model wins. Every accepted release becomes the next baseline; otherwise restore qualified e12. Keep this goal and the ledger compact, preserving essential evidence and useful code in Git while removing owned temporary artifacts.
 
-Current investigation, before selecting P1:
+### Current measurements and decisions
 
-1. Re-establish live source/ELF/config, GPU ownership and a matched native warm reference. At 20:54 UTC+3 e12 was healthy, loaded, idle and retained the documented ELF/cache policy; only its engine held KFD.
-2. Measure the complete window and launch/dependency cost on hardware. Reuse the native profiler and actual rendered inputs; distinguish instrumented intervals, complete host wall time and clean throughput. Investigate available gfx906 counters and ISA/resource metadata without assuming profiler support.
-3. Compare 80-phase current EP4 exchange with bounded-residency, chunk-owned push/pull dataflows. Check payload, epochs, failure/reset and complete-window latency. In parallel inspect original-format FFN-intermediate sharding, which could remove whole-expert imbalance without GU allgather, and speculative acceptance/overlap. These are candidates, not selected winners.
-4. Select P1 only after measured cost/quality feasibility. Implement the strongest discriminator in the existing runtime/components; repeat measurements when the bottleneck moves. Reject a hypothesis by its measured complete-path result and explain the discrepancy before changing direction.
-5. Promote only after matching real task/oracle/TTCR and affected state/cache/context evidence. Commit and publish verified work; do not promote an unqualified arithmetic composition.
+[Recon receipt](2026-12-11-architectural-frontier-recon.json) binds raw hashes, fixtures and scopes; private raw evidence is under `strata-rd/architectural-frontier-20261211/evidence` on amude.
+
+- **Fresh native baseline:** complete stream-usage corpus, clean/timing/clean own output and warm-prefix PASS. Warm clean rates 115.442/113.786 t/s; timing 518 windows/1556 tokens, **3.004 tokens/window, verifier 22.635 ms, draft 3.105 ms, commit/emit 0.842 ms**. CPU compilation overlapped this diagnostic; it is not a new task/release qualification.
+- **P0 transport:** original 4-node exchange versus bounded chunk-owned push/pull, 80 actual-width payload phases, two slots, all4 epoch participation, exact A/B/A and fault/reset gates PASS. T3/2048/chunks8 body **4.993→3.648 ms** for push. One chunk serialized payload and lost (10.329 ms); c4/c16 did not beat c8 at T2/T3 in their brackets. Cross-run current-path drift prevents attributing every difference to chunk count. A half-payload reduce-scatter/broadcast passed but T3 **3.790 ms versus push3.636 ms**: its extra handshake erased the byte saving; T8 improved to6.294 ms. These are zero-compute bodies, not model speedups or physical PCIe roofs.
+- **P1 original-format neuron128:** lossless Q4_K GU/Q5_K down slicing and deterministic FP32 down/rank tree passed actual layer10 T2/T3/T8 numeric, all-rank and A/B/A gates. R1 lost modulo EP at T3/T8. R2 isolated its serial O(entries²) planner: neuron T3 instrumented route cost fell≈97→19 µs with cooperative plan64. Clean plan64 T3 modulo→neuron local **101.44→67.76 µs**, full-output **160.16→132.64 µs**. Against improved modulo grid8, T3 full **140.24→134.24 µs**, while T8 **270.80→314.64 µs** loses despite neuron local compute winning. Arrival/one-time host launch effects remain unresolved; do not multiply this per-layer host tax by40 or declare ownership a winner.
+- **HC v2 negative:** original BF16/F32 fused norm/down plus transposed up/gate/mix passed separate-buffer component checks, but actual T3 **44.650→95.225 µs**, T2 **38.280→66.005 µs**, T8 **108.840→350.815 µs**. Three isolated ROCProfiler PMC passes succeeded. Investigate repeated normalization/LDS and redesign before integration. Actual T2/T3 captures passed full warm output/prefix checks; no wider-prefix substitution. Runtime R==R_out alias was separately identified and requires its own corrected gate.
+- **Observation limit:** both ROCProfiler runtime-trace and kernel/memory-only tracing broke PP4 handoff after30 s. Partial init/warmup records are not a complete decode trace. Use existing native phase markers and isolated component counters. Clean runs remain functional; e12 was restored and authenticated health checked after every completed window.
+
+### Next discriminators
+
+1. Separate neuron local compute gains from host launch/arrival effects in a whole captured graph; best modulo grid8 is the comparator. Keep the existing original-format model and actual routes. P1 is not closed solely by a one-layer boundary result.
+2. Redesign HC from the measured negative result and hardware counters; verify actual R==R_out semantics and closed-path outputs. Keep original BF16/F32 arithmetic unless a separately measured numerical profile merits task qualification.
+3. Evaluate full40 head-sharded state/ownership with **original expert banks**, Rows2Commit64 and then measured push8 transport as a distinct ablation. Original banks free672 MiB/rank versus historical Phase banks. Require new numerical/session identity, actual memory admission and own-state gates. At fresh A=3.003861 tokens/window, unchanged draft/commit/staging leave **≈10.956 ms verifier budget**; old Rows2 T3 body24.586 ms is far above it. Measure the complete composition and remaining phases before spending full AgentOps qualification on it.
+4. Recalibrate speculative widths only against resulting verifier costs. Validate real tasks/TTCR, prefill, actual350K continuation, cache6/16384/parking0 and own state/STOP/recovery before any production change. Preserve useful prototypes in Git and publish verified work; production remains qualified e12 until a candidate passes.
 
 ## Reset boundary retained for reference
 

@@ -4,7 +4,7 @@ Architectural reset, 2026-12-11. [Active goal](2026-12-09-qwen4-decode-frontier-
 
 ## Current decision
 
-PP4 is the working production baseline, not a requirement. The next separate task seeks a substantially better multi-GPU architecture for ≥200 generated t/s single-stream with correct AgentOps results, useful TTCR, 350K and warm reuse. Ownership, scheduling, memory layout, verification and arithmetic may change. Keep the existing profiler, harness and stratactl.
+PP4 is the working production baseline, not a requirement. The active architectural task seeks a substantially better multi-GPU architecture for ≥200 generated t/s single-stream with correct AgentOps results, useful TTCR, 350K and warm reuse. Ownership, scheduling, memory layout, verification and arithmetic may change. Keep the existing profiler, harness and stratactl.
 
 e12 cache6 remains selected: direct warm 8/8, 115.587 t/s, 275.712 s. No newer candidate completed release qualification.
 
@@ -33,4 +33,4 @@ e12 cache6 remains selected: direct warm 8/8, 115.587 t/s, 275.712 s. No newer c
 
 Report task correctness, native generated tokens/time, TTCR, prefill and cache state separately. Bind claims to actual source/ELF/config. Component, synthetic transport and failed-run rates do not establish production gain. Own replay preserves committed results and stable prefix counters; arbitrary adaptive draft-counter equality is not a state oracle.
 
-Cleanup is complete. No new experiments until the next architectural task.
+Architectural execution resumed under the new authorized contract. Current measured decisions: chunk-push is the narrow80-phase transport candidate; half-payload two-handshake transport wins only the widerT8 screen; neuron128 R2 removes the serial-planner bias and wins local compute, but best modulo grid8 narrows the full T3 advantage and wins full T8; whole-graph arrival effects remain open. Original BF16/F32 HC v2 fusion lost2.13× at actualT3 and is being redesigned from hardware counters. Original-bank whole-body composition is the next major discriminator. Both coupled PP4 ROCProfiler modes failed handoff; no complete timeline is claimed. [Fresh recon receipt](2026-12-11-architectural-frontier-recon.json).
