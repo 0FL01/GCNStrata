@@ -6,7 +6,7 @@ are per-owner elapsed intervals; transport spans include dependency waiting.
 Nested expert seams and maximum-owner service spans are diagnostics only.
 """
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -51,6 +51,8 @@ def analyze(text, minimum):
     require(len({o.get('transport', 'baseline') for o in owners.values()}) == 1 and
             len({o.get('hc_check', '0') for o in owners.values()}) == 1,
             'matching transport and HC selector scope')
+    compact_flags = {o.get('compact_routed', '0') for o in owners.values()}
+    require(compact_flags in ({'0'}, {'1'}), 'matching compact routed schedule')
     data = parse(text)
     windows, clocks, route_ids, widths = {}, {}, {}, {}
     for gpu, d in data.items():
@@ -114,6 +116,7 @@ def analyze(text, minimum):
     result = {'schema': 'head_ep4_component_phase_v1', 'math': owners[0]['math'],
               'transport': owners[0].get('transport', 'baseline'),
               'hc_check': owners[0].get('hc_check', '0') == '1',
+              'compact_routed': compact_flags == {'1'},
               'source_log_sha256': hashlib.sha256(text.encode()).hexdigest(),
               'instrumented': True, 'clean_speed_qualified': False,
               'scopes': {'partition': 'per-owner exclusive elapsed intervals',
@@ -164,6 +167,17 @@ def analyze(text, minimum):
                 'owner_ms': {name: mean_bounds(rows) for name, rows in layer_service[l].items()},
                 'local_unique_mean': [statistics.fmean(len({x for x in ids if x % 4 == g}) for ids in routes) for g in range(4)],
                 'local_entries_mean': [statistics.fmean(sum(x % 4 == g for x in ids) for ids in routes) for g in range(4)]})
+        # Across layer × window × owner, not a population of distinct
+        # prompts. A striding row covers any group above the grid size.
+        grid_rows = {2: 8, 3: 12}[t]
+        count = [len({x for x in route_ids[0][w, l] if x % 4 == g})
+                 for w in selected for l in range(40) for g in range(4)]
+        report['compact_grid_model'] = {
+            'baseline_rows': t*8, 'compact_rows': grid_rows,
+            'owner_layer_windows': len(count), 'groups_histogram': dict(sorted(Counter(count).items())),
+            'mean_groups': statistics.fmean(count), 'max_groups': max(count),
+            'owner_layer_windows_above_compact_grid': sum(x > grid_rows for x in count),
+        }
         result['widths'][t] = report
     return result
 

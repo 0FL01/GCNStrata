@@ -19,7 +19,7 @@ struct Qwen4EP4ExpertBank {
 };
 struct Qwen4EP4ExpertPlan {
     unsigned long long pointer[64];
-    int32_t start[65],counts[4]; // 64 groups, owned entries, invalid route, reserved
+    int32_t start[65],counts[4]; // groups (up to 64), owned entries, invalid route, reserved
     int32_t dst[4096],token[4096]; // ascending original top8 slots within each expert
 };
 struct Qwen4EP4ExpertScratch {
@@ -32,7 +32,8 @@ struct Qwen4EP4ExpertScratch {
 size_t qwen4_ep4_expert_scratch_bytes(int max_tokens);
 bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int max_tokens,Qwen4EP4ExpertScratch&);
 // Capturable complete routed operator, excluding router/shared and exchange.
-// T<=8 native grouped, T>8 original resident MMQ tables in four fixed groups of
+// Original T<=8 native grouped. The opt-in compact plan/grid covers T2/T3/T8.
+// T>8 original resident MMQ tables in four fixed groups of
 // 16 local experts. The latter admits dynamic device routes without host sync;
 // rectangular MMQ launch envelopes are explicit and measured, not assumed free.
 // Bulk requires STRATA_MMQ_QWEN4_RESIDENT=1 and compact=0 (no host bounds).
@@ -40,5 +41,6 @@ bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int max_tokens,Qwen4EP4Exper
 // Caller checks plan.counts[2]==0 after completion and never commits on error.
 bool qwen4_ep4_experts(const Qwen4EP4ExpertBank&,const Qwen4EP4ExpertScratch&,
                       const float* input,const int32_t* ids,const float* probabilities,
-                      float* partial,int tokens,prefill::mmq::Context* bulk,void* stream,std::string& error);
+                      float* partial,int tokens,prefill::mmq::Context* bulk,void* stream,std::string& error,
+                      bool compact_routed=false);
 }

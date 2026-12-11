@@ -130,3 +130,6 @@ The flags are also available on the observed probe; the native adapter accepts
 `--hc-check --transport push8`. Neither option changes the math/session identity.
 R1 ELF/source pins stay immutable. Subsequent viable compositions still need
 rendered AgentOps prefixes, task/quality, filled350K and warm-reuse qualification.
+
+The independent [R0 compact routed plan/grid](HEAD_EP4_COMPACT.md) has a
+CPU-built same-ELF ABBA arm and is pending hardware execution.

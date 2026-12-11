@@ -37,6 +37,8 @@ struct Qwen4HeadEp4Options {
     // Its process-global result cannot be undone: unchecked/checked cost arms
     // must use separate processes. False retains the historical init omission.
     bool check_hc=false;
+    // Research only: compact Original narrow T2/T3/T8 plans and launch grids.
+    bool compact_routed=false;
 };
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};

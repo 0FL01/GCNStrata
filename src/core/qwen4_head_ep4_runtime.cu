@@ -83,6 +83,7 @@ void validate(const Qwen4HeadEp4Options& o){
     need(qwen4_head_ep4_gdn_profile_valid(o.gdn_profile),"explicit GDN numerical profile required");
     need(qwen4_head_ep4_expert_profile_valid(o.expert_profile),"explicit expert numerical profile required");
     need(qwen4_head_ep4_transport_valid(o.transport),"explicit exchange transport required");
+    need(!o.compact_routed||o.expert_profile==Qwen4HeadEp4ExpertProfile::Original,"compact routed schedule requires Original experts");
     need(!o.pack.empty()&&!o.shards.empty()&&!o.ple_shard.empty(),"explicit native pack, original GGUF and PLE shard required");
     need(K::qwen4_ep4_qsa_layout::cells(o.max_context)&&o.bulk_rows>=8&&o.bulk_rows<=512,"350K capacity/bulk extent admission");
 }
@@ -209,7 +210,7 @@ struct Qwen4HeadEp4Runtime::Impl {
             std::fprintf(stderr,"HEAD_EP4_HC_SELECTION dev=%d check_requested=%d selected_variant=%d transport=%s\n",d,int(o.check_hc),K::fused_gr_variant(),qwen4_head_ep4_transport_name(o.transport));}
         tracing=K::qwen4_phase_trace_requested();
         if(tracing)for(int d=0;d<4;++d){std::string e;need(K::qwen4_phase_trace_prepare(d,false,e),e);
-            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc));}
+            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d compact_routed=%d\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc),int(options.compact_routed));}
         const auto emb=model.tensor("token_embd.weight");embedding_type=emb.tensor->type;embedding_row_bytes=model.embedding_row_bytes();
         need(emb.bytes==embedding_row_bytes*Vocab,"embedding byte census");
         ck(hipHostMalloc(&host_embedding,emb.bytes,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"single mapped original embedding");std::memcpy(host_embedding,emb.file->tensor_data(*emb.tensor),emb.bytes);
@@ -305,7 +306,7 @@ struct Qwen4HeadEp4Runtime::Impl {
             if(a.phase)bank.math=mode==Qwen4HeadEp4Mode::VerifierG16?K::Qwen4EP4ExpertMath::PhaseVerifierG16:K::Qwen4EP4ExpertMath::PhasePromptG32;
             mark(K::Q4Phase::RoutedBegin,l);
             {K::Q4PhaseExpertScope scope(observe,t,l,s.expected_pos,r.stream);
-                need(K::qwen4_ep4_experts(bank,s.expert,s.body.mixed,s.body.ids,s.body.probabilities,s.expert_partial,t,r.mmq.get(),r.stream,e),e);}
+                need(K::qwen4_ep4_experts(bank,s.expert,s.body.mixed,s.body.ids,s.body.probabilities,s.expert_partial,t,r.mmq.get(),r.stream,e,options.compact_routed),e);}
             mark(K::Q4Phase::RoutedDownDone,l);
             if(exchange)need(exchange->record(r.dev,2*l+1,t,15,s.expert_partial,s.routed_sum,e),e);else ck(cudaMemcpyAsync(s.routed_sum,s.expert_partial,size_t(t)*N*4,cudaMemcpyDeviceToDevice,r.stream),"warm local expert consumer");
             mark(K::Q4Phase::SharedJoinDone,l);need(K::qwen4_ep4_finish_body(s.body,s.routed_sum,s.R,t,r.stream,e),e);mark(K::Q4Phase::CombineDone,l);

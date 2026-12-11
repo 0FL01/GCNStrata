@@ -22,25 +22,26 @@ C::Qwen4HeadEp4Result run(Runtime& r,const std::vector<int32_t>& tokens,Mode mod
 void reset_prefix(Runtime& r,const std::vector<int32_t>& x){std::string e;need(r.reset(e),e);run(r,slice(x,0,32),Mode::PromptG32,32);}
 int main(int argc,char** argv){
     try{
-        bool check_hc=false,push8=false;
+        bool check_hc=false,push8=false,compact_routed=false;
         while(argc>1){const std::string flag=argv[1];
             if(flag=="--hc-check"){need(!check_hc,"duplicate HC check flag");check_hc=true;}
             else if(flag=="--push8"){need(!push8,"duplicate push8 flag");push8=true;}
+            else if(flag=="--compact-routed"){need(!compact_routed,"duplicate compact routed flag");compact_routed=true;}
             else break;
             --argc;++argv;
         }
-        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe [--hc-check] [--push8] --plan|--check|--plan-r2|--check-r2|--plan-original-r2|--check-original-r2|--observe-original-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
+        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe [--hc-check] [--push8] [--compact-routed] --plan|--check|--plan-r2|--check-r2|--plan-original-r2|--check-original-r2|--observe-original-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
         const std::string mode=argv[1];const bool observe=mode=="--observe-original-r2";
         const bool original=mode=="--plan-original-r2"||mode=="--check-original-r2"||observe;
         const bool planning=mode=="--plan"||mode=="--plan-r2"||mode=="--plan-original-r2";
         need(planning||mode=="--check"||mode=="--check-r2"||mode=="--check-original-r2"||observe,"unknown mode");
         C::Qwen4HeadEp4Options options;options.pack=argv[2];options.ple_shard=argv[3];options.max_context=std::stoi(argv[4]);options.bulk_rows=std::stoi(argv[5]);for(int i=7;i<argc;++i)options.shards.push_back(argv[i]);
-        options.check_hc=check_hc;options.transport=push8?C::Qwen4HeadEp4Transport::ChunkPush8:C::Qwen4HeadEp4Transport::Baseline;
+        options.check_hc=check_hc;options.compact_routed=compact_routed;options.transport=push8?C::Qwen4HeadEp4Transport::ChunkPush8:C::Qwen4HeadEp4Transport::Baseline;
         if(mode=="--plan-r2"||mode=="--check-r2"||original)options.gdn_profile=C::Qwen4HeadEp4GdnProfile::Rows2Commit64;
         if(original)options.expert_profile=C::Qwen4HeadEp4ExpertProfile::Original;
         C::Qwen4HeadEp4Memory memory;std::string e;need(Runtime::memory_plan(options,memory,e),e);
         for(int d=0;d<4;++d)std::printf("{\"kind\":\"memory\",\"rank\":%d,\"weights\":%zu,\"canonical\":%zu,\"pending\":%zu,\"workspace\":%zu,\"transport_limit\":%zu,\"known_total\":%zu,\"reserve\":%zu}\n",d,memory.weights[d],memory.canonical[d],memory.pending[d],memory.workspace[d],memory.transport[d],memory.total[d],options.reserve_bytes);
-        std::printf("{\"kind\":\"identity\",\"math\":\"%s\",\"expert_bank\":\"%s\",\"gdn\":\"%s\",\"transport\":\"%s\",\"hc_check\":%s}\n",C::qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),C::qwen4_head_ep4_expert_profile_name(options.expert_profile),C::qwen4_head_ep4_gdn_profile_name(options.gdn_profile),C::qwen4_head_ep4_transport_name(options.transport),check_hc?"true":"false");
+        std::printf("{\"kind\":\"identity\",\"math\":\"%s\",\"expert_bank\":\"%s\",\"gdn\":\"%s\",\"transport\":\"%s\",\"hc_check\":%s,\"compact_routed\":%s}\n",C::qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),C::qwen4_head_ep4_expert_profile_name(options.expert_profile),C::qwen4_head_ep4_gdn_profile_name(options.gdn_profile),C::qwen4_head_ep4_transport_name(options.transport),check_hc?"true":"false",compact_routed?"true":"false");
         if(planning){std::printf("{\"kind\":\"plan\",\"gpu_execution\":false,\"context\":%d,\"bulk_rows\":%d,\"mapped_embedding\":%zu,\"math\":\"%s\"}\n",options.max_context,options.bulk_rows,memory.mapped_embedding,C::qwen4_head_ep4_math(options.gdn_profile,options.expert_profile));return 0;}
         std::ifstream input(argv[6]);need(bool(input),"input token fixture");std::vector<int32_t> ids;int32_t v=0;while(input>>v)ids.push_back(v);need(input.eof()&&ids.size()>=size_t(std::max(48,options.bulk_rows)),"fixture requires whitespace token IDs through the bulk width");
         options.allow_diagnostic_verdict_fault=true;

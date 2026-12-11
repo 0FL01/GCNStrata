@@ -45,6 +45,49 @@ __global__ void plan_routes(const int32_t* ids,int tokens,int rank,const uint8_t
     int at=prefix[slot];
     for(int i=0;i<entries;++i)if(ids[i]==expert){p->dst[at]=i;p->token[at]=i/Top;++at;}
 }
+// Only the original narrow Q4_K/Q5_K grouped kernels use this schedule.
+// A grid row strides over all remaining groups; these are not route bounds.
+constexpr int compact_grid(int tokens){return tokens==2?8:tokens==3?12:tokens==8?24:0;}
+#if defined(STRATA_HIP_GFX906) && STRATA_HIP_GFX906
+__global__ void __launch_bounds__(64) compact_routes(const int32_t* ids,int tokens,int rank,const uint8_t* bank,
+                                                     size_t blob,Qwen4EP4ExpertPlan* p) {
+    // One gfx906 wave: lane i is both route i (ballot input) and local
+    // expert i (ballot consumer). Pad the inactive routes, not the plan.
+    using Mask=unsigned long long;
+    const int lane=int(threadIdx.x),entries=tokens*Top;
+    const int e=lane<entries?ids[lane]:-1;
+    const bool valid=unsigned(e)<256u;
+    bool bad=lane<entries&&!valid;
+#pragma unroll
+    for(int j=0;j<Top-1;++j) {
+        const int earlier=__shfl(e,(lane&~(Top-1))+j,Local);
+        bad|=lane<entries&&j<(lane&(Top-1))&&e==earlier;
+    }
+    const Mask invalid=__ballot(bad);
+    Mask matches=__ballot(valid&&(e&3)==rank);
+#pragma unroll
+    for(int bit=0;bit<6;++bit){
+        const Mask ones=__ballot(e&(1<<(bit+2)));
+        matches&=(lane&(1<<bit))?ones:~ones;
+    }
+    const Mask active=__ballot(matches!=0);
+    const int count=__popcll(matches),ng=__popcll(active);
+    int end=count;
+#pragma unroll
+    for(int stride=1;stride<Local;stride*=2){
+        const int left=__shfl_up(end,stride,Local);
+        if(lane>=stride)end+=left;
+    }
+    if(lane==Local-1){p->counts[0]=ng;p->counts[1]=end;p->counts[2]=invalid!=0;p->counts[3]=0;p->start[ng]=end;}
+    if(matches){
+        const int group=__popcll(active&((1ull<<lane)-1));
+        int at=end-count;
+        p->pointer[group]=reinterpret_cast<unsigned long long>(bank+size_t(lane)*blob);p->start[group]=at;
+        // Match bits enumerate original top8 slots in ascending order.
+        while(matches){const int i=__ffsll(matches)-1;p->dst[at]=i;p->token[at++]=i/Top;matches&=matches-1;}
+    }
+}
+#endif
 void product(prefill::mmq::Context& ctx,const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratch& s,int t,bool down,void* stream) {
     for(int first=0;first<Local;first+=16) {
         prefill::mmq::WeightTab tab;
@@ -63,7 +106,7 @@ bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int t,Qwen4EP4ExpertScratch&
 }
 bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratch& s,const float* input,
                       const int32_t* ids,const float* probabilities,float* partial,int t,
-                      prefill::mmq::Context* bulk,void* stream,std::string& error) {
+                      prefill::mmq::Context* bulk,void* stream,std::string& error,bool compact_routed) {
     const auto& l=bank.layout;
     const bool phase=bank.math!=Qwen4EP4ExpertMath::Original;
     const bool g16=bank.math==Qwen4EP4ExpertMath::PhaseVerifierG16;
@@ -79,8 +122,16 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
        (g16&&t>8)))return reject("phase numerical bank or verifier width differs",error);
     if(!phase&&t>8&&(!bulk||!prefill::mmq::qwen4_resident_requested()||prefill::mmq::qwen4_compact_requested()||
        !prefill::mmq::qwen4_tab_fits(l.gu_type,2*FF,N)||!prefill::mmq::qwen4_tab_fits(l.d_type,N,FF)))return reject("bulk resident table admission",error);
+    const int grid=compact_routed&&!phase?compact_grid(t):0;
+    if(grid&&((l.gu_type!=12&&l.gu_type!=13)||l.d_type!=13))return reject("compact grid requires original K-quant bank",error);
     try {
         auto st=reinterpret_cast<cudaStream_t>(stream);
+#if defined(STRATA_HIP_GFX906) && STRATA_HIP_GFX906
+        if(grid)compact_routes<<<1,Local,0,st>>>(ids,t,bank.rank,bank.data,blob,s.plan);
+        else
+#else
+        if(grid)return reject("compact route planner requires gfx906 wave64",error);
+#endif
         plan_routes<<<1,Local,0,st>>>(ids,t,bank.rank,bank.data,blob,s.plan);
         if(phase) {
             const int entries=t*Top;const bool wide=t>=16;
@@ -101,7 +152,7 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
         } else if(t<=8) {
             quantize_q8_1_rows(input,t,N,s.xq,stream);
             native_expert_grouped(l,s.plan->pointer,s.plan->start,s.plan->counts,s.plan->dst,s.plan->token,
-                                  Local,t*Top,s.xq,s.native,s.parts,stream,std::min(Local,t*Top));
+                                  Local,t*Top,s.xq,s.native,s.parts,stream,grid?grid:std::min(Local,t*Top));
         } else {
             // Bounds expose only live rows. Initialize inactive GU rows because
             // the next batched SwiGLU/quantizer visits the fixed-capacity image.
