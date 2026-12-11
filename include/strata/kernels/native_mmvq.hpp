@@ -253,6 +253,12 @@ bool inkling_gu_window(int ggml_type, const MmvqIds& gu, int n, std::int32_t* gr
 bool inkling_down_window(int ggml_type, const MmvqIds& down, int n, const float* weights, float* fo, float* part,
                          const std::int32_t* group, void* stream);
 
+// Qwen4 native Q8_0 only. Front: 2048 -> 8192 + 4096 (separate weights
+// and destinations); output: 4096 -> 2048 (both Z pointers null). Q8_1 x.
+// Returns false without launching outside gfx906 wave64 or T=1..4.
+bool native_gdn_short(const void* weights, const void* z_weights, const void* x,
+                      float* y, float* z, int cols, void* stream);
+
 struct MmvqSegments {
     static constexpr int kMost = 8;
     int count = 0;

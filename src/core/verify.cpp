@@ -1596,6 +1596,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!gdn_seg(wg, z, (int) N, (int) ZV, df_side_[1]))
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
+                // Same-stream native verifier only. Z is independent of the conv;
+                // publish it with QKV, before xq_ is reused for the output.
+                static const bool short_gdn = [] {
+                    const char* e = std::getenv("STRATA_GDN_SHORT");
+                    return e && e[0] == '1' && !e[1];
+                }();
+                const bool paired = short_gdn && !side_proj && !br && !loop && !batch_rec_ &&
+                    !dense_peers_.active(n) && !dense_config.gdn_qkv_only &&
+                    N == 2048 && C == 8192 && ZV == 4096 &&
+                    wqkv->native_type == 8 && wg->native_type == 8 && wout->native_type == 8 &&
+                    wqkv->ne0 == N && wqkv->ne1 == C && wg->ne0 == N && wg->ne1 == ZV &&
+                    wout->ne0 == ZV && wout->ne1 == N &&
+                    native_gdn_short(wqkv->native_data, wg->native_data, xq_, qkv + tb * C, z, n, cs);
                 const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
                 if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
@@ -1614,7 +1627,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #else
                     err="verify: selective GDN QKV requires gfx906";return false;
 #endif
-                } else if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
+                } else if (!paired && !side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
                 if (adapted_gdn) {
                     if (!loop_ok(loop_rows_->gdn_attention_qkv(adapted_gdn),"GDN prepared QKV B")) return false;
                 } else if (!lora(LoopTarget::GdnQkv,xm,N,qkv+tb*C,C)) return false;
@@ -1660,7 +1673,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N, (int) HV,
                              n, cs);
                 stamp(l, 4, grp);
-                if (!side_proj && !dense_peers_.active(n)) gdn_mm(wg, z, (int) N, (int) ZV);
+                if (!paired && !side_proj && !dense_peers_.active(n)) gdn_mm(wg, z, (int) N, (int) ZV);
                 stamp(l, 5, grp);
                 phase_stamp(Q4Phase::GdnRecBegin, int(l));
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
@@ -1716,7 +1729,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 else il_ready = false;
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
-                } else gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
+                } else if (!paired || !native_gdn_short(wout->native_data, nullptr, xq_, bo_ + tb * N, nullptr, n, cs)) {
+                    gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
+                }
                 if (!lora(LoopTarget::GdnOut,y_+tb*ZV,ZV,bo_+tb*N,N)) return false;
             } else {
                 // ======================= QSA =======================

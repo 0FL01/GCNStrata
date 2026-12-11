@@ -16,6 +16,12 @@ e12 cache6 remains selected: direct warm 8/8, 115.587 t/s, 275.712 s. No newer c
 - G16 bulk source c4c6a142: actual T512 component −25.0%, with scope restrictions; runtime/full-model pending.
 - Arithmetic-preserving router/parallel commit: measured local gains, incomplete release gates. Preserve error-drain fix and failing-before/passing-after proof.
 
+## Open component screen: native GDN short projections
+
+V6 `pp-screen-r1/phase-r1/1-phase`, T3 (48 windows): summing the 30 layers with nonzero recurrence gives 4.251 ms mixer including state, 0.595 ms recurrence. The 3.656 ms difference **includes** conv, gates and other work, not just projections. All 30 GGUF fronts are Q8_0 2048→12288, split into 8192 QKV and 4096 Z; outputs are Q8_0 4096→2048. Test whether one wave sharing Q8_1 across two QKV rows and one Z row, plus fixed-K output, reduces launch and input traffic without changing the wave64 sum.
+
+`q8_gemv_bench --gdn-short --iters 50` compares native A and candidate B at T1..4 (bitwise replay, then ABBA, four rotating synthetic matrices per graph). Require zero mismatches before timing claims. `STRATA_GDN_SHORT=1` opts the same-stream verifier in; default off. No GPU result, task qualification or deployment yet.
+
 ## Closed unchanged selections
 
 - Phase warm 3/4: cache-audit turn budget and stream-usage TTCR 132.629 versus 22.164 s.

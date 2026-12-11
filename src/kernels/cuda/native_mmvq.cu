@@ -3819,6 +3819,95 @@ bool native_qwen4_q8_rows_variant(const void* weights, const void* x_q8_1, float
 #endif
 }
 
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+namespace {
+// One wave owns two QKV rows plus one Z row, or one output row. The
+// 16-block stride and butterfly are SmallTraits Q8 wave R1's, not a
+// contiguous per-lane K split. Shape constants remove all tails.
+template<int C, bool Front>
+__global__ __launch_bounds__(256) void gdn_short_wave(
+        const Q80Block* __restrict__ w, const Q80Block* __restrict__ wz,
+        const Q81Block* __restrict__ x, float* __restrict__ y, float* __restrict__ z) {
+    using F = SmallTraits<Q80Block, 8>;
+    constexpr int NB = Front ? 64 : 128, R = Front ? 3 : 1;
+    const int lane = threadIdx.x & 63, row = blockIdx.x * 4 + (threadIdx.x >> 6);
+    const int q = F::kqs(lane);
+    float acc[R][C] = {};
+#pragma unroll
+    for (int step = 0; step < NB / 16; ++step) {
+        const int b = step * 16 + lane / 4;
+        F::W a[R];
+        if constexpr (Front) {
+            a[0] = F::load(w + (2 * row) * NB + b, q);
+            a[1] = F::load(w + (2 * row + 1) * NB + b, q);
+            a[2] = F::load(wz + row * NB + b, q);
+        } else a[0] = F::load(w + row * NB + b, q);
+#pragma unroll
+        for (int t = 0; t < C; ++t) {
+            const Q81Block* xb = x + t * NB + b;
+#pragma unroll
+            for (int r = 0; r < R; ++r) acc[r][t] += F::apply(a[r], xb, q);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < R; ++r) {
+#pragma unroll
+        for (int t = 0; t < C; ++t) {
+            float v = acc[r][t];
+#pragma unroll
+            for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
+            if (lane == 0) {
+                if constexpr (!Front) y[t * 2048 + row] = v;
+                else if (r == 2) z[t * 4096 + row] = v;
+                else y[t * 8192 + 2 * row + r] = v;
+            }
+        }
+    }
+}
+
+template<int C>
+void gdn_short_launch(const Q80Block* w, const Q80Block* wz, const Q81Block* x,
+                      float* y, float* z, cudaStream_t s) {
+    if (wz) gdn_short_wave<C, true><<<1024, 256, 0, s>>>(w, wz, x, y, z);
+    else gdn_short_wave<C, false><<<512, 256, 0, s>>>(w, nullptr, x, y, nullptr);
+}
+} // namespace
+#endif
+
+bool native_gdn_short(const void* weights, const void* z_weights, const void* x,
+                      float* y, float* z, int cols, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+    if (g_wave_off || g_wave_lds || !g_multi_exact || cols < 1 || cols > 4 ||
+        bool(z_weights) != bool(z)) return false;
+    static thread_local int cached = -1;
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess) return false;
+    if (device != cached) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, device) != cudaSuccess || p.warpSize != 64 ||
+            !gfx_arch_is(p.gcnArchName, "gfx906")) return false;
+        cached = device;
+    }
+    validate_pointer(weights); validate_pointer(x); validate_pointer(y); validate_stream(stream);
+    if (z) { validate_pointer(z_weights); validate_pointer(z); }
+    const auto* w = static_cast<const Q80Block*>(weights);
+    const auto* wz = static_cast<const Q80Block*>(z_weights);
+    const auto* q = static_cast<const Q81Block*>(x);
+    auto s = static_cast<cudaStream_t>(stream);
+    switch (cols) {
+    case 1: gdn_short_launch<1>(w, wz, q, y, z, s); break;
+    case 2: gdn_short_launch<2>(w, wz, q, y, z, s); break;
+    case 3: gdn_short_launch<3>(w, wz, q, y, z, s); break;
+    case 4: gdn_short_launch<4>(w, wz, q, y, z, s); break;
+    }
+    launch_check();
+    return true;
+#else
+    (void)weights; (void)z_weights; (void)x; (void)y; (void)z; (void)cols; (void)stream;
+    return false;
+#endif
+}
+
 bool native_gdn_segments(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                          int n_in, int n_out, int ncols, void* stream) {
     static const bool on = [] {
