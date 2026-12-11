@@ -4,11 +4,14 @@ Current decisions at the 2026-12-11 execution reset. This is a decision index, n
 
 ## Continue
 
-- **Selective GDN QKV W4A8:** 30 matrices, integrated as `f35834a9`; CPU proof exists, hardware evidence pending.
-- **HC W8A8 and EP4 GDN/QSA:** preserve useful code in archive refs; no supported-runtime or speed claim before completion and measurement.
-- **Dense/mixer, verifier and speculation:** current e12 warm native budget is verifier 22.523 ms, draft 3.112 ms and commit/emit 0.881 ms per window at 3.100 tokens/window. Prioritize verifier arithmetic and useful acceptance; exact-target DFlash tap restoration is an independent opt-in implementation awaiting hardware.
+- **Live-only DFlash tap carry:** replace snapshot copies with the existing live ring; snapshot mode passed tasks but saved 3.74 GiB at a cost of 2.386 s and did not improve TTCR. Minimal implementation excludes failed HC/GDN targets.
+- **Arithmetic-preserving dataflow:** router fast passed 4/4 at 117.507 t/s / 135.395 s; parallel commit improved matched native warm rate to 118.714 t/s versus 115.658/114.968 controls, pending own-state/STOP review. MMVF rows tiling was not useful.
+- **QSA and routed experts:** new warm T2/T3 phase means are mixer 6.984/8.043 ms, routed experts 4.595/6.381 ms and HC 3.487/4.052 ms. Ten QSA mixers cost roughly as much as thirty GDN mixers. Extend only the retained observer to identify useful dataflow work.
+- **Pure G16 bulk prefill:** prior cold task quality passed; release was blocked by +8.10%/+6.90% 64K/350K prefill. Evaluate a changed bulk tile, not an unchanged repeat. EP4 GDN/QSA code remains available without a performance claim.
 
 ## Closed; do not repeat unchanged
+
+- **Original-expert HC W8A8 and GDN QKV W4A8:** source 7a8 passed only 2/4 warm tasks for each. Both exhausted cache-audit turns and failed the retry-debug boundary. Component speed does not override actual task quality. [Current evidence](2026-12-11-native-frontier-evidence.json).
 
 - **Ready Phase cache6:** current direct warm screen failed `cache-audit` at 12 turns (3/4 tasks), 110.524 t/s over the failed run; `stream-usage` TTCR 132.629 s versus e12 22.164 s. Not promoted. Existing cold, native state and long-context gates do not establish warm task quality. [Current evidence](2026-12-11-native-frontier-evidence.json).
 - **Cleanup Front32+Coeff16 and Coeff16:** each passed 3/4 warm tasks; `retry-debug` changed protected task files. **Separate Front32:** 4/4 at 118.512 t/s, but TTCR 203.163 s versus e12 137.668 s for the same round. None promoted; unchanged repeats and redundant state/350K gates are unnecessary. [Current evidence](2026-12-11-native-frontier-evidence.json).
