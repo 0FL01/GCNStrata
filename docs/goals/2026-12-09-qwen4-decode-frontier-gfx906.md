@@ -12,8 +12,8 @@ Old MMQ bit identity, reduction order, vision, modality rebind, Resident Dual/ho
 
 ## Production and hardware budget
 
-- **Promoted 2026-12-12:** text PP4 `980e7b6d`, ELF `a8950a39…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and e12 rollback](../OPERATIONS.md). Exact short topk, routerfast, parallel commit and live-only DFlash carry.
-- **Direct AgentOps** [R5](2026-12-12-architectural-frontier-r5.json): **8/8 PASS, 125.956 t/s, TTCR 260.258 s**, versus e12 115.587 / 275.712. 21,026 generated; same trajectories and final workspaces. No-carry 4/4 122.848 t/s, 132.569 s. Own HTTP replay: raw harness `MISMATCH` on adaptive draft work (11/28 all counters exact); **28/28** app, finish, usage, generated and prefix counts matched. Full GDN/STOP, forced rejection, 349000+16 twice and continuation reused 349015/read1. Smoke on installed service 1222/1238 reuse.
+- **Promoted 2026-12-12:** PP4 `ff97c7db`, ELF `504010bd…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
+- **Direct AgentOps** [R6](2026-12-12-architectural-frontier-r6.json) **8/8, 137.647 t/s, TTCR 244.546 s**, vs R5 125.956/260.258 and e12 115.587/275.712. 21,026 generated; unchanged trajectories and workspaces. Own replay 28/28 exact app, finish, usage, generated and prefix counts; adaptive proposal work varies (7/28 all counters exact, raw `MISMATCH`). Full GDN/STOP, forced rejection and two 349000+16 fills with 349015 reuse/read1 passed.
 - **Cards:** four AMD Radeon Pro VII / Vega20 gfx906, wave64, 60 CU and 16 GiB HBM each. 64 GiB is aggregate capacity, not a shared allocation. Host usable RAM≈121 GiB; up to 80 GiB may be used when useful.
 
 Measured per-card roofs: **76.94–76.98 TOP/s INT4, 37.46–37.87 TOP/s INT8, 18.81–19.04 TFLOP/s FDOT2**, and 9.39–9.52 TFLOP/s FP16-input/FP32-accumulator. Logical-copy throughput 752.0–762.4 GB/s counts read+write; it is not model bandwidth or physical DRAM transactions. [Native roof](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
@@ -22,9 +22,7 @@ Fresh full PCIe-chain inspection found **16 GT/s ×16 endpoints/local bridges, b
 
 ## Measured warm critical path
 
-[V6 observer](2026-12-12-architectural-frontier-r5.json) on matched stream-usage: clean/phase/clean **123.744/120.938/124.632** t/s; 1556 tokens in 484 instrumented warm windows. Per window **22.889 ms verifier, 3.400 draft, 0.297 commit/emit, 0.098 staging**. At this observed yield, 200 requires ≈16.07 ms total, ≈12.28 ms verifier at unchanged overhead. Not a fixed acceptance assumption.
-
-48 T2 and 48 T3 windows, four owners, instrumented T2/T3 ms: mixer 6.823/7.863 (GDN recurrence only 0.474/0.595), routed GU+HQ+Down 4.585/6.376, HC 3.488/4.052, router+plan 1.518/1.674. T3 QSA index projection 0.573, scores+topk 0.228, attention 1.106; head matrix 0.848. Do not sum overlapping subsets or treat instrumentation as clean cost. T2/T3 still use one serial PP4 group.
+[V6 observer](2026-12-12-architectural-frontier-r6.json): matched stream-usage clean/phase/clean **137.830/133.340/136.904** t/s; 1556 tokens in 474 instrumented warm windows. **21.301 ms verifier, 3.014 draft, 0.298 commit/emit, 0.089 staging**. At that yield 200 requires ≈16.41 ms total or ≈13 ms verifier with unchanged overhead. Instrumented T2/T3 ms: mixer 6.404/7.522, routed GU+HQ+Down 3.882/5.167, HC 3.496/4.067, router+plan 1.314/1.383. Subsets overlap. T2/T3 still use one serial group.
 
 ## Previous architectural experiments
 
@@ -74,5 +72,5 @@ Success remains correct real AgentOps tasks at ≥200 generated tokens/s, improv
 1. **QSA:** tile64×512 cuts captured synthetic scores at 350K from 36.96→11.01 ms; QSA2 Full40 6×512 body after RESET 10.623→9.388 s, all fingerprints exact through sparse 3072, keep0/2 PASS. Not decode. G4 r0 invalid beyond 64 cells: wrong merge stride, fixed in `d011b938`; independent G8 oracle fails r0 at 65, fixed PASS through 2051.
 2. **P1:** fused tile lost from limited waves/serial Down. `46995064` Split32 keeps fused GU/quant but launches output-parallel Down. Actual layer10 T2/3/8 clean Push8 µs per step modulo → neuron128 → Split32: **90.93→85.47→75.71 / 111.65→105.93→90.20 / 215.79→210.54→182.87**. Test on compatible Full40 layers. Other independent comparisons: compact r1 with IQ4_XS fallback and shared128 folded into existing exchange.
 3. **Speculation:** [R4](2026-12-11-architectural-frontier-r4.json) perfect-tape B8 226.81 t/s vs live 100.52; adaptive 116.76/116.01. Omitted anchor hits only 143/447 eligible; suffix overlap alone is insufficient. Shared128 T3 −0.19 ms, T8 +0.09 ms; no independent release case.
-4. **PP4:** `75826ad3` direct GU/quant and original-slot Down across three formats passes actual T1–4 component parity at L0/3/10/32/39; `d0e617bb` draft TP4 Q8 head follows bitwise B2–8 standalone B8 ask 3.010→2.583 ms. Both need matched runtime. HC down grid reordering lost. See [R5](2026-12-12-architectural-frontier-r5.json).
+4. **PP4:** direct slots, specialized BF16 index512 and distributed Q8 drafter head are deployed. Test serial anchor-first partitions before building concurrent ask and price GDN against the enabled Q8 policy, not generic dispatch.
 5. **Whole-runtime gate:** use resulting verifier costs to recalibrate speculative widths and draft overlap. Require real AgentOps correctness/TTCR, prefill, actual350K continuation, warm cache6/16384/parking0 and deterministic commit/rollback/STOP/recovery before production. Preserve useful code/evidence in Git and continue until the target or genuinely exhausted measurable hypotheses.

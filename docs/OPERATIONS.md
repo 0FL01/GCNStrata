@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+Promoted **2026-12-12 01:10 UTC+3**. Build from `ff97c7dbb9d40d76e02676a8b91ac30abf4b94c9` with the same HC/glibc switches as R5. Verify the host before use.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-ff97c7db-20261212-v1/strata`, SHA256 `504010bd82bd720656a3fe31d9dc39edf48bc908fbb23de1282b739498e71a87`.
+- `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-ff97c7db-cache6-20261212-v1.json`, SHA256 `993575db1ee2994d726ef47a22e382c29c8ffff4869d35cb88453318e0c2e7dd`. Compose `d9441f45227824a631a95c3b512f6d29d9c1e502e3d5377fc8dbcf9ed02c0213`. R5 plus the five [R6 switches](goals/2026-12-12-architectural-frontier-r6.json), literal 1. Same pinned frontend, image, model, cache, e12 drafter and mount dependencies below.
+- 8/8 direct AgentOps, 137.647 generated t/s, 244.546 s TTCR. Installed health, auth/rejection, live ELF and two-turn smoke passed (1222/1238 cached).
+
+## Rollback to R5
+
+After idle and GPU ownership checks use `./stratactl rollback compose.yaml.before-pp6-ff97c7db-20261212` in `~/strata`. Verify the following SHA, model health and authenticated inference.
+
 Promoted **2026-12-12 00:25 UTC+3**. Always verify the actual host, especially during a lab lease.
 
 - Config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-980e7b6d-cache6-20261212-v1.json` (`c50a08d88f69c1e7d0a34fe43cbc2c1c71b92facd0fbe729fcd643ab170aeb6c`).
