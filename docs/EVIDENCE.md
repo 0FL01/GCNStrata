@@ -41,13 +41,44 @@ Another 109 source directories had lost their original Git worktree metadata. Th
 
 All 113 non-main remote branch tips were also preserved under `archive/reset-20261211/origin/<original-branch>` before branch cleanup. Additional amude worktree tips and its dirty HIP implementation are published as tags `archive/reset-20261211/amude/{strata-pr-qualification,iq4nl-deliverable,strata-rnd-sgemm}` and retained in the original `refs/archive/cleanup-20261211/amude/` refs. These are historical source snapshots, not active development branches.
 
-The final cleanup runtime build source is tagged `archive/reset-20261211/validated-cleanup-runtime`; its changes are integrated into main. The exact build flags, source manifest, executable hashes and runtime regression outcomes remain in `/home/radneon/strata-rd/cleanup-runtime-20261211/validation.json`. nc-lab host regression logs are consolidated in `~/.local/share/gcnstrata/evidence/reset-20261211-validation.log.gz`. These records qualify the cleanup's build and host checks only, not a new performance release.
+The final cleanup runtime build source is tagged `archive/reset-20261211/validated-cleanup-runtime`; its changes are integrated into main. Its exact build flags, source manifest, executable hashes and runtime regression outcomes were subsequently preserved in the architectural-reset private packet below; the temporary build/source directory was removed. nc-lab host regression logs are consolidated in `~/.local/share/gcnstrata/evidence/reset-20261211-validation.log.gz`. These records qualify the cleanup's build and host checks only, not a new performance release.
+
+## Architectural reset after native frontier
+
+Cleanup on 2026-12-11 removed nine completed worktrees and the bounded current-session source/build/candidate-profile directories. It did not repeat the preceding global cleanup. All exact tips below were checked against origin before worktree deletion. These archive refs include both tags and branches; the full ref namespace is recorded to avoid ambiguity.
+
+- Build/host evidence and unqualified hardware boundary: `refs/heads/archive/architecture-reset-20261211/dflash-handoff` → [8a5d017cccad19acbc343a0848f4294cddb44b42](https://github.com/0FL01/GCNStrata/commit/8a5d017cccad19acbc343a0848f4294cddb44b42).
+- Live-only in-place tap carry implementation: `refs/heads/archive/architecture-reset-20261211/dflash-live-carry` → [efa514af0de3f907c33a7b4c22abd5b2f7ed921d](https://github.com/0FL01/GCNStrata/commit/efa514af0de3f907c33a7b4c22abd5b2f7ed921d).
+- Snapshot tap cache, task PASS but no TTCR gain: `refs/heads/archive/architecture-reset-20261211/dflash-snapshot` → [aa451255bcde584d95acf13f8426e6e4c5df33d3](https://github.com/0FL01/GCNStrata/commit/aa451255bcde584d95acf13f8426e6e4c5df33d3).
+- G16 tile source and strict actual T512 component evidence: `refs/heads/archive/architecture-reset-20261211/g16-prefill` → [fa1ce13f9f9ae960f3014edc94a0d269613b5279](https://github.com/0FL01/GCNStrata/commit/fa1ce13f9f9ae960f3014edc94a0d269613b5279).
+- Minimal runtime source: carry, QSA V6 and commit drain fix: `refs/heads/archive/architecture-reset-20261211/live-carry-final` → [0efd89bcd7305bd4dec4629f20f772c3f06ae4de](https://github.com/0FL01/GCNStrata/commit/0efd89bcd7305bd4dec4629f20f772c3f06ae4de).
+- Pre-reset main and complete native-frontier evidence: `refs/tags/archive/architecture-reset-20261211/baseline-main` → [905e7a5c59bc505d6ce695790237ceef068c75ee](https://github.com/0FL01/GCNStrata/commit/905e7a5c59bc505d6ce695790237ceef068c75ee).
+- Independent original-expert GDN QKV W4A8: `refs/tags/archive/architecture-reset-20261211/gdn-original-experts` → [9363fedb15af65ac71b076844ef911db76b5ccbf](https://github.com/0FL01/GCNStrata/commit/9363fedb15af65ac71b076844ef911db76b5ccbf).
+- Preserved unbuilt HC Rows4 variant: `refs/tags/archive/architecture-reset-20261211/hc-w8a8-rows4-unbuilt` → [b80933bfd0b965217d72aefed52403b330a29326](https://github.com/0FL01/GCNStrata/commit/b80933bfd0b965217d72aefed52403b330a29326).
+- Completed HC W8A8, failed full-model task quality: `refs/tags/archive/architecture-reset-20261211/hc-w8a8-v2-quality-negative` → [7a8eb55b25817d397936899101c7e4895ae1b968](https://github.com/0FL01/GCNStrata/commit/7a8eb55b25817d397936899101c7e4895ae1b968).
+- Full40 head-sharded EP4 GDN successor and ownership protocol: `refs/tags/archive/architecture-reset-20261211/head-ep4-gdn-full40` → [6499676cafb67f623af6055ba5d880273fd66278](https://github.com/0FL01/GCNStrata/commit/6499676cafb67f623af6055ba5d880273fd66278).
+- Architectural EP4 QSA output rows2 WIP: `refs/tags/archive/architecture-reset-20261211/head-ep4-qsa-rows2` → [9469558cf0c4943084eb71b45f22efaff2c01625](https://github.com/0FL01/GCNStrata/commit/9469558cf0c4943084eb71b45f22efaff2c01625).
+- Commit drain fix plus failing-before/passing-after host proof: `refs/tags/archive/architecture-reset-20261211/parallel-commit-drain-proof` → [8b078533c23ed8352961e8d1b944ebab3ac6c4a4](https://github.com/0FL01/GCNStrata/commit/8b078533c23ed8352961e8d1b944ebab3ac6c4a4).
+- Retained profiler QSA dataflow detail: `refs/tags/archive/architecture-reset-20261211/qsa-v6-observer` → [27a8706ecb9ec38387f27d8288ee210442f9b2e6](https://github.com/0FL01/GCNStrata/commit/27a8706ecb9ec38387f27d8288ee210442f9b2e6).
+- Warm-only phase sample coverage, already integrated in main: `refs/tags/archive/architecture-reset-20261211/warm-phase-sampling` → [10d8d3bbbc07f2c1c6f9536758f3148dc52ba49d](https://github.com/0FL01/GCNStrata/commit/10d8d3bbbc07f2c1c6f9536758f3148dc52ba49d).
+
+Runtime source 0efd89bc compiled to ELF 8f4ca04d76b3b3fb31f3bce7472b1bd79e83dd535322e22913010d000619432b; host/compile checks passed, but no final hardware/live/state/350K qualification ran. Its handoff is docs/goals/2026-12-11-dflash-live-carry-archive.md in 8a5d017c. G16 evidence is docs/goals/2026-12-11-g16-prefill-component.json in fa1ce13f; runtime/probe source remains c4c6a142. Parallel-commit host proof is bench/qwen4_decode/receipts/20261211-parallel-commit-host-proof.json in 8b078533.
+
+Current-session raw evidence was consolidated on amude:
+- Packet: `/home/radneon/.local/share/gcnstrata/evidence/architecture-reset-20261211-private.tar.gz`.
+- SHA-256: `5245f128540df65034e8a8835bb32868df86dc5a31cb9436e8b94191830763ab`; 1,385 files, 468,780,049 uncompressed bytes, 129,300,971 compressed bytes.
+- Every archived entry was reread and matched before deletion. The adjacent architecture-reset-20261211-private-index.json records original relative paths, hashes and sizes.
+- The packet retains actual live/replay captures, native profiles, old configs, build validations/manifests, ready ELFs and component success/failure logs. It contains private payloads and remains outside Git.
+- Former paths under native-frontier-20261211, hc-w8a8-clean-20261211, live-carry-runtime-20261211, g16-prefill-20261211 and cleanup-runtime-20261211 are archive member names, not active launch instructions. The rejected Phase executable/config was also archived before removal.
+- Recovery/prefix, network restoration, negotiated PCIe link snapshot and exact removal scope are recorded in architecture-reset-20261211-closure.json beside the packet; public reviewed fields are in docs/goals/2026-12-11-native-frontier-evidence.json.
+
+Production e12 release/model/drafter/frontend dependencies and architectural input fixtures remain in their original paths. The original source catalogs and their immutable bases are unchanged. Restore source from the exact published refs; use the existing catalog/restore tool for the older historical files.
 
 ## Current decision evidence
 
-The [compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) links exact e12 warm baseline, prefix cache/state, ready Phase cold/native/long-context qualification, Front32/Coeff16, hardware roof and measured budget. The [ledger](goals/ledger.md) links negative directions. [Inkling](INKLING.md) keeps its separate historical entry point.
+The [compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) records current production, the warm critical path, hardware constraints and architectural outcomes. [Reviewed native-frontier evidence](goals/2026-12-11-native-frontier-evidence.json) preserves current task/dataflow results and cleanup closure. Older exact state/capacity and numerical receipts remain available through the catalogs and pinned historical ledger. The [ledger](goals/ledger.md) links negative directions. [Inkling](INKLING.md) keeps its separate historical entry point.
 
-Raw hardware evidence and ready candidate ELFs remain on amude. Recovery and the actual target/drafter/PLE tensor census are in `$ROOT/cleanup-reset-20261211.json`; see [HANDOVER](HANDOVER.md) for access and paths.
+Historical hardware evidence remains on amude; the bounded native-frontier session's raw captures and ready ELFs are now in the verified packet above. Recovery and the actual target/drafter/PLE tensor census are in `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`; see [HANDOVER](HANDOVER.md) for access and paths.
 
 Completed private packets were consolidated outside the active source tree:
 - nc-lab: `~/.local/share/gcnstrata/evidence/reset-20261211-private.tar.gz`, SHA-256 `edebd34d18244c19a52ddf5e8f67391f35cb819d16b2359a548dec801dd49504`, 1,759 files verified before deleting 29 packet/output directories.

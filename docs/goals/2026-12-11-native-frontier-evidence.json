@@ -961,5 +961,193 @@
       "instrumented_warm_tps": 111.43,
       "note": "Instrumented windows and clean arms have different adaptive work; these are component envelopes, not clean OFF costs or a speed forecast."
     }
+  },
+  "architecture_reset": {
+    "date": "2026-12-11",
+    "scope": "cleanup only; no new performance experiments",
+    "architecture_requirement": "PP4 is production baseline only; full execution/ownership/scheduling/layout/verification/arithmetic replacement allowed",
+    "published_archive_refs": {
+      "refs/heads/archive/architecture-reset-20261211/dflash-handoff": "8a5d017cccad19acbc343a0848f4294cddb44b42",
+      "refs/heads/archive/architecture-reset-20261211/dflash-live-carry": "efa514af0de3f907c33a7b4c22abd5b2f7ed921d",
+      "refs/heads/archive/architecture-reset-20261211/dflash-snapshot": "aa451255bcde584d95acf13f8426e6e4c5df33d3",
+      "refs/heads/archive/architecture-reset-20261211/g16-prefill": "fa1ce13f9f9ae960f3014edc94a0d269613b5279",
+      "refs/heads/archive/architecture-reset-20261211/live-carry-final": "0efd89bcd7305bd4dec4629f20f772c3f06ae4de",
+      "refs/tags/archive/architecture-reset-20261211/baseline-main": "905e7a5c59bc505d6ce695790237ceef068c75ee",
+      "refs/tags/archive/architecture-reset-20261211/gdn-original-experts": "9363fedb15af65ac71b076844ef911db76b5ccbf",
+      "refs/tags/archive/architecture-reset-20261211/hc-w8a8-rows4-unbuilt": "b80933bfd0b965217d72aefed52403b330a29326",
+      "refs/tags/archive/architecture-reset-20261211/hc-w8a8-v2-quality-negative": "7a8eb55b25817d397936899101c7e4895ae1b968",
+      "refs/tags/archive/architecture-reset-20261211/head-ep4-gdn-full40": "6499676cafb67f623af6055ba5d880273fd66278",
+      "refs/tags/archive/architecture-reset-20261211/head-ep4-qsa-rows2": "9469558cf0c4943084eb71b45f22efaff2c01625",
+      "refs/tags/archive/architecture-reset-20261211/parallel-commit-drain-proof": "8b078533c23ed8352961e8d1b944ebab3ac6c4a4",
+      "refs/tags/archive/architecture-reset-20261211/qsa-v6-observer": "27a8706ecb9ec38387f27d8288ee210442f9b2e6",
+      "refs/tags/archive/architecture-reset-20261211/warm-phase-sampling": "10d8d3bbbc07f2c1c6f9536758f3148dc52ba49d"
+    },
+    "removed_worktrees": [
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-commit-parallel-drain",
+        "head": "8b078533c23ed8352961e8d1b944ebab3ac6c4a4"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-dflash2-live-carry",
+        "head": "efa514af0de3f907c33a7b4c22abd5b2f7ed921d"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-dflash2-tap-cache",
+        "head": "aa451255bcde584d95acf13f8426e6e4c5df33d3"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-g16-prefill-20261211",
+        "head": "fa1ce13f9f9ae960f3014edc94a0d269613b5279"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-gdn-independent-20261211",
+        "head": "9363fedb15af65ac71b076844ef911db76b5ccbf"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-hc-w8a8",
+        "head": "b80933bfd0b965217d72aefed52403b330a29326"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-live-carry-candidate",
+        "head": "8a5d017cccad19acbc343a0848f4294cddb44b42"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/GCNStrata-qsa-dataflow",
+        "head": "27a8706ecb9ec38387f27d8288ee210442f9b2e6"
+      },
+      {
+        "path": "/home/opencode/ai/strata-mi50-lain/gcn-warm-phase-20261211",
+        "head": "10d8d3bbbc07f2c1c6f9536758f3148dc52ba49d"
+      }
+    ],
+    "removed_runtime_paths": [
+      "/home/radneon/strata-rd/native-frontier-20261211",
+      "/home/radneon/strata-rd/hc-w8a8-clean-20261211",
+      "/home/radneon/strata-rd/live-carry-runtime-20261211",
+      "/home/radneon/strata-rd/g16-prefill-20261211",
+      "/home/radneon/strata-rd/cleanup-runtime-20261211",
+      "/home/radneon/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1",
+      "/home/radneon/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json"
+    ],
+    "raw_archive": {
+      "created_utc": "2026-12-11T17:25:10.750146+00:00",
+      "archive": "/home/radneon/.local/share/gcnstrata/evidence/architecture-reset-20261211-private.tar.gz",
+      "sha256": "5245f128540df65034e8a8835bb32868df86dc5a31cb9436e8b94191830763ab",
+      "files": 1385,
+      "uncompressed_bytes": 468780049,
+      "compressed_bytes": 129300971,
+      "verification": "all archived entries re-read and matched before deletion"
+    },
+    "historical_raw_path_status": "original path labels retained for provenance; restore these members from raw_archive",
+    "production": {
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "loaded": true,
+      "in_flight": 0,
+      "cache_policy": {
+        "prompt_cache": 6,
+        "every": 16384,
+        "conversation_cache_mib": 0
+      },
+      "short_prefix_smoke": [
+        {
+          "turn": 0,
+          "prompt_tokens": 1572,
+          "reused_tokens": 0,
+          "fresh_tokens": 1572,
+          "completion_tokens": 2,
+          "finish": "stop",
+          "reuse_fraction": 0.0
+        },
+        {
+          "turn": 1,
+          "prompt_tokens": 1596,
+          "reused_tokens": 1573,
+          "fresh_tokens": 23,
+          "completion_tokens": 27,
+          "finish": "stop",
+          "reuse_fraction": 0.9855889724310777
+        }
+      ],
+      "observed_at": "2026-12-11T20:21:10.063391+03:00",
+      "network": {
+        "observed_at": "2026-12-11T20:25:35.850550+03:00",
+        "removed_maintenance_rules": 3,
+        "comment": "gcn-r17-p0-cache6-20261211",
+        "unrelated_rules_unchanged": true,
+        "host_authenticated_status": 200,
+        "unauthenticated_models_status": 401,
+        "loaded": true,
+        "in_flight": 0
+      }
+    },
+    "hardware_link_snapshot": {
+      "scope": "read-only negotiated link state; not a P2P bandwidth measurement",
+      "cards": [
+        {
+          "bdf": "0000:05:00.0",
+          "device": "0x66a1",
+          "subsystem_device": "0x081e",
+          "current_link_speed": "16.0 GT/s PCIe",
+          "current_link_width": "16",
+          "max_link_speed": "16.0 GT/s PCIe",
+          "max_link_width": "16",
+          "numa_node": "0"
+        },
+        {
+          "bdf": "0000:08:00.0",
+          "device": "0x66a1",
+          "subsystem_device": "0x081e",
+          "current_link_speed": "16.0 GT/s PCIe",
+          "current_link_width": "16",
+          "max_link_speed": "16.0 GT/s PCIe",
+          "max_link_width": "16",
+          "numa_node": "0"
+        },
+        {
+          "bdf": "0000:0b:00.0",
+          "device": "0x66a1",
+          "subsystem_device": "0x081e",
+          "current_link_speed": "16.0 GT/s PCIe",
+          "current_link_width": "16",
+          "max_link_speed": "16.0 GT/s PCIe",
+          "max_link_width": "16",
+          "numa_node": "0"
+        },
+        {
+          "bdf": "0000:0e:00.0",
+          "device": "0x66a1",
+          "subsystem_device": "0x081e",
+          "current_link_speed": "16.0 GT/s PCIe",
+          "current_link_width": "16",
+          "max_link_speed": "16.0 GT/s PCIe",
+          "max_link_width": "16",
+          "numa_node": "0"
+        }
+      ]
+    },
+    "unqualified_final_runtime": {
+      "source_commit": "0efd89bcd7305bd4dec4629f20f772c3f06ae4de",
+      "elf_sha256": "8f4ca04d76b3b3fb31f3bce7472b1bd79e83dd535322e22913010d000619432b",
+      "compile_link": "PASS",
+      "host_checks": "PASS",
+      "hardware_executed": false
+    },
+    "g16_component": {
+      "archive_commit": "fa1ce13f9f9ae960f3014edc94a0d269613b5279",
+      "runtime_source": "c4c6a1426ddfd33016d6819db3754b8456b3ac49",
+      "T": 512,
+      "layer": 10,
+      "experts": 198,
+      "old_ms": 4.68606,
+      "new_ms": 3.514533,
+      "strict_checks": "PASS",
+      "limitations": [
+        "synthetic route weights 0.125",
+        "GU layout1 and Down stride2048 only in final bounded window",
+        "runtime dispatch unchanged; no full-model qualification"
+      ]
+    },
+    "status": "cleanup complete; stop until separate architectural task"
   }
 }

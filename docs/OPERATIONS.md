@@ -1,53 +1,41 @@
 # Deployment and recovery
 
-The installed control plane on amude is `/home/radneon/strata/stratactl`. Source HEAD, the running e12 executable and the ready Phase executable are separate identities. [The compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) records their measured qualifications.
+Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main and deployed e12 are separate identities. PP4 is the current baseline, not a requirement for the next architecture.
 
-## Verified recovery, 2026-12-11
+## Current production
 
-The abandoned `$ROOT/native-text-direct-2aaa5be0-v1/window-02` worker was terminated through its existing shutdown path. Its restore trap restored e12 cache6; `worker.finished.json` has no unresolved/pending jobs or error and `lease.exit` is zero. No new recovery controller was created.
+- Config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`.
+- Executable: `~/strata/releases/gfx906-qwen4-decode-micro-min2-mtp1207-e12e899-20261210-v1/strata`.
+- Source: `e12e899feb9d40353267c149f2876946aa184e56`; ELF SHA `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
+- Image: `sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646`.
+- Required e12 serving/rollback cache arguments: `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`.
 
-Recovery evidence on amude is `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`. Recovery checks (warm smoke at 17:18:41 UTC+3; final independent service observation at 17:46:47) found:
-- `strata-api` healthy and model loaded, no in-flight request.
-- e12 ELF SHA-256 `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
-- Actual cache6 / period16384 / conversation-cache0 process arguments.
-- A normal append-only HTTP continuation reused **1574 of 1593 prompt tokens (98.8073%)** and both requests completed successfully.
-- The lab worker/lease was gone and GPU locks were free; only production held KFD.
+Production frontend remains bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Model, drafter and historical e12 release mounts remain live dependencies. The old release name/config options do not impose MTP1207 or vision compatibility on a replacement text runtime.
 
-This short recovery smoke establishes functioning continuation, not a new AgentOps throughput result. The historical actual OpenCode 98.3% result and warm 8/8 baseline retain their separate identities.
+## Verified architectural-reset closure, 2026-12-11
 
-## Current artifacts
+All owned GPU and build jobs ended before cleanup. No candidate was promoted. The last component window returned component/recovery/status/compose exit zero. Independent status confirmed healthy/loaded e12, actual ELF/cache arguments and no queued work.
 
-Production config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`.
+At **20:21 UTC+3**, two authenticated text requests completed with normal stop. Their prompts contained 1572 and 1596 tokens; the continuation reused **1573 (98.56%)** and read 23. This is a short recovery/prefix check, not a performance benchmark or a repeat of prior actual 350K/OpenCode gates.
 
-Production executable: `~/strata/releases/gfx906-qwen4-decode-micro-min2-mtp1207-e12e899-20261210-v1/strata`. The old directory name does not make MTP1207 an obligation of the new text runtime.
+At **20:25 UTC+3**, exactly three stale maintenance rules with comment `gcn-r17-p0-cache6-20261211` were removed from INPUT, OUTPUT and DOCKER-USER. Other firewall rules were unchanged. Host authenticated status returned 200; unauthenticated models returned 401. Ordinary production access is restored.
 
-Phase candidate: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`. Its direct warm screen passed only 3/4 tasks on 2026-12-11; it was not promoted. e12 cache6 recovery returned zero and passed the installed authenticated smoke. [Reviewed result](goals/2026-12-11-native-frontier-evidence.json).
+Nine noncanonical worktrees and current-session temporary builds/source trees/candidate profiles were removed after source/evidence preservation. The rejected Phase executable/config is archived, not an available selection. Exact ready ELFs, configs, host validations, component success/failure logs and raw captures are in the verified private packet indexed by [EVIDENCE](EVIDENCE.md).
 
-Installed production frontend is bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Preserve these live consumers when cleaning old source directories. Current repository source is not silently substituted into that release.
+Public closure fields and archive/source identities: [reviewed evidence](goals/2026-12-11-native-frontier-evidence.json). Private closure: `~/.local/share/gcnstrata/evidence/architecture-reset-20261211-closure.json` on amude. Earlier recovery and unchanged e12 state/capacity evidence remain valid.
 
-Cleanup expert screens used unchanged ELF `b92dd7ea4a53f4a63f34c700c3d1c53046074fe86812c235d900b5f6a7a9741d`, separate text-only configs and compatible runtime image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398`. Front32+Coeff16 and Coeff16 failed task boundaries; Front32 passed 4/4 but regressed TTCR. No selection changed. The installed e12 start/recovery checks passed after both windows. New image provenance is `~/strata-rd/native-frontier-20261211/runtime-image/provenance.json`; it supplies GLIBC 2.43 required by the host-built ELF, retaining the original GPU image base. The original production image/config/ELF remain paired.
+## Installed lifecycle
 
-Original-expert source `7a8eb55b` / ELF `de1d2e62d282e0f118f925358ef5f3735c70ead78015de470ab4c7c19bd170a2` was evaluated using isolated localhost:18122 candidate endpoints. Original, snapshot tap and arithmetic-preserving router modes each passed 4/4; HC W8A8 and GDN QKV W4A8 each failed 2/4. No production selection changed. All completed windows, including native dataflow controls, restored e12 through the installed lifecycle with recovery exit zero. The active minimal candidate is a different source/ELF and must keep its own identity.
+Use `~/strata/stratactl status`, `start`, `stop`, `restart`, `logs`, or `rollback /absolute/path/to/compose.backup.yaml`. There is no `--config` selection command.
 
-## One installed lifecycle route
+Selection is explicit in the existing compose.yaml. Before a qualified replacement, preserve a known cache-enabled Compose rollback; bind the qualified executable/config and matching frontend; use the installed lifecycle. Start checks loaded/healthy service and authenticated inference. Source HEAD is never silently substituted into a frozen release.
 
-```sh
-cd /home/radneon/strata
-./stratactl status
-./stratactl start
-./stratactl logs
-```
+The current e12 rollback must retain cache6/16384/parking0. A new architecture must preserve effective warm reuse and actual 350K continuation with its own coherent state; its internal placement and checkpoint layout may change.
 
-`logs -f` follows logs. For a bounded read, use `docker logs --tail 100 strata-api`. `stratactl` also provides `stop`, `restart` and `rollback /absolute/path/to/compose.backup.yaml`. It has no `--config` selection command.
+Observe active requests and actual GPU/process ownership before any stop. A zero-queue snapshot is not a drain. Use existing GPU locks and close only owned work; do not interrupt unrelated requests or kill unknown holders. The permanent AgentOps harness does not acquire a lease or launch the server.
 
-Selection is explicit in the existing `compose.yaml`: the API command names `/src/configs/<config>.json` and the executable bind maps the qualified release ELF to `/qualified-strata`. Preserve a known cache-enabled Compose rollback, bind the qualified candidate config/ELF, then use `stratactl start` or the existing restart route. Start verifies loaded/healthy service and authenticated inference. The unchanged Phase cache6 candidate failed warm task quality and is not an eligible selection.
+Keep repository `deploy/healthcheck.py` and `logs.sh`: they have installed consumers. Credentials remain private; see [HANDOVER](HANDOVER.md).
 
-A normal serving or rollback config must retain `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`. The installed cache preflight rejects historical cache0 production configs. Verify actual process arguments and [warm prefix behavior](PREFIX_CACHE_QUALIFICATION.md) after changing or recovering a selection.
+Compatible image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398` remains available for host-built GLIBC 2.43 ELFs; its provenance is archived. e12 remains paired with its original image.
 
-## Qualifications and shared hardware
-
-Use `tools/agentops/harness.py` against an already owned candidate endpoint. It does not launch a server or acquire a GPU lease. Do not route a host request through a Docker proxy that the maintenance OUTPUT rules reject; the historical reset is an infrastructure failure, not model quality. A permitted container-local endpoint or owned SSH/raw TCP route must pass a real HTTP readiness check before task execution.
-
-Observe active requests and process ownership before a stop. A zero-queue snapshot is not a drain. Close owned jobs, release their resources and restore the cache-enabled selection; do not kill foreign GPU holders.
-
-The retained repository `deploy/healthcheck.py` and `logs.sh` have installed external consumers. Keep these paths or migrate those consumers explicitly. Credentials remain private; the current access-note reference is in [HANDOVER](HANDOVER.md).
+Cleanup stops here. No new experiments until the separate architectural task.
