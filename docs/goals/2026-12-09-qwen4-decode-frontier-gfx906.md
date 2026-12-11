@@ -2,6 +2,10 @@
 
 Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. The ≥200 t/s goal remains open.
 
+## Owner window — 2026-12-12 01:49–09:45 UTC+3 only
+
+The owner designates amude a personal lab with no production clients during this eight-hour overnight window. Work autonomously without questions; GPU experiments, service downtime and hardware changes for the goal are authorized. Do not treat this as permanent permission or evidence of current device ownership. Keep exclusive leases, safety checks, model files, reversible changes and rollback. Before the window ends restore the fastest qualified release, verify authenticated warm inference and record actual results. The 200 t/s criterion is unchanged.
+
 ## Objective and freedom
 
 Deliver **≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks**, with useful TTCR, prefill, actual 350K continuation and warm prefix reuse. Target budget: **5 ms per generated token**.
