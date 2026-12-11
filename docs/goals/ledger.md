@@ -10,6 +10,7 @@ R6 cache6 selected. See [operations](../OPERATIONS.md) for active identity and r
 
 ## Preserve under a changed architecture
 
+- [Native HC W8A16 screen](../../bench/qwen4_decode/HC_W8A16.md): original Q8_0, G2048/G256 planes vs HC5, CPU-built on research/hc-w8a16-r0 only. T3 wide Down 38 VGPR vs 20 A8, no spills; actual graph cost and candidate errors pending.
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.
 - Permanent ownership, helper EP/TP, MICRO, tree speculation and GDN carry: retain code and measured limits. Failure of an implementation is not a permanent ban on EP, TP or a new combination.
 - Live-only DFlash/QSA observer/commit drain from 0efd89bc: hardware follow-up in H-live-pp4-r5.
