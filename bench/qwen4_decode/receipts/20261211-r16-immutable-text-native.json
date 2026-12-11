@@ -1,0 +1,307 @@
+{
+  "candidate_identity": {
+    "config_sha256": "71cd4cde6712954e5164fa44a2d8265795def5cfd893df67b13fc9abe302bc6d",
+    "elf_sha256": "e35a81d0bd6619517e6cdbf6725cf1d68fa58208d894bd38a15698b3bf74a804",
+    "source_commit": "ec76ae28a1c4bde2ba3110a75cc3fc6e7798358e"
+  },
+  "hardware": {
+    "capacity": {
+      "actual": {
+        "candidate": {
+          "generated": 16,
+          "pp_ms": 146597.5,
+          "read_n": 349000,
+          "reused": 0,
+          "tg_ms": 892.6
+        },
+        "reference": {
+          "generated": 16,
+          "pp_ms": 144120.6,
+          "read_n": 349000,
+          "reused": 0,
+          "tg_ms": 1020.4
+        }
+      },
+      "full_gdn_witnesses": 0,
+      "receipt_sha256": "bca62e0d9ce34567d9007f3971bbdccbdba8b8e9357d1b6542b5944d1a426415",
+      "requests": 2,
+      "summary_sha256": "bf9028a914f115c75aba29bee18d3ce631e148f52496321be721114bf088a39f",
+      "terminal_sha256": "4b9d836c74f779060217893cbe7d4303078ceb1bd55d0884f432407a84ac195a"
+    },
+    "performance": {
+      "full_gdn_witnesses": 0,
+      "pooled_pp_ms": {
+        "candidate": 44382.7,
+        "reference": 43196.2
+      },
+      "ratio": 1.0274676939175205,
+      "receipt_sha256": "66fd8c2a783f72c4a6b698799c4326cb2c6f828f221e02108c888fd9febce9ee",
+      "requests": 6,
+      "summary_sha256": "9614148676bb58669a1877eddc9b59df9c1dc0227e48283ce0f3a0a7632b23a9",
+      "terminal_sha256": "7ff99e7fd92ea158996304604f9ec1665d23dd63e6d80f022b72952b6dadc623"
+    },
+    "state": {
+      "checks": {
+        "actual/base": {
+          "case": "actual/base",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              34,
+              42
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "candidate/reset-after-decode": {
+          "case": "reset/control",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              18,
+              24
+            ],
+            "reference": [
+              14,
+              17
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "candidate/reset-after-prefill": {
+          "case": "reset/control",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              18,
+              24
+            ],
+            "reference": [
+              14,
+              17
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "draft_coverage": {
+          "accepted": 175,
+          "forced_reject_windows": 63,
+          "offered": 219
+        },
+        "forced-reject": {
+          "case": "actual/base",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              0,
+              441
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "hot/detour": {
+          "case": "hot/detour",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              8,
+              8
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "hot/live-append": {
+          "case": "hot/live-append",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              27,
+              35
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "hot/remount": {
+          "case": "hot/remount",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              11,
+              18
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "reference/reset-after-decode": {
+          "case": "reset/control",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              0,
+              0
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "reference/reset-after-prefill": {
+          "case": "reset/control",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              0,
+              0
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "reset/after-decode": {
+          "case": "reset/after-decode",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              18,
+              24
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "reset/after-prefill": {
+          "case": "reset/after-prefill",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              18,
+              24
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "reset/control": {
+          "case": "reset/control",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              14,
+              17
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "stop/decode": {
+          "committed_state_equal": false,
+          "common_tokens": 8,
+          "equal_frontier": false,
+          "full_gdn_state_equal": false
+        },
+        "stop/decode-control": {
+          "case": "stop/decode-control",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              42,
+              46
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "stop/prefill": {
+          "committed_state_equal": false,
+          "common_tokens": 0,
+          "equal_frontier": true,
+          "full_gdn_state_equal": false
+        }
+      },
+      "full_gdn_witnesses": 570,
+      "receipt_sha256": "b117da23ddaa9f2125cc18563e5e5bd5418c4d79c27eb43742928343d112e1c1",
+      "requests": 21,
+      "summary_sha256": "e41dda1d7e152e5dd5db24afd853bb0bbb908c78d067c5eaf28654f3958fe8b1",
+      "terminal_sha256": "c6c0b92f1963fa87bfa6bda96d47797ff0e852d611fca1eb6a1127b089e318e5"
+    }
+  },
+  "input_files": 289,
+  "live_agentops_qualified": false,
+  "native_plan_sha256": "c842f2c2f189dbe983cc5f41282c8abf5eac2858f50f3467c812386a41cb43d6",
+  "production_qualified": false,
+  "qualification_sha256": "3cda9d6df21527b5b768df4d48aa2579739c092d5fa68ed0593a541fd52925d0",
+  "raw_reparse_sha256": "bb766e382bcf559c65579930ee60d6ce5da65f60ec03085785095a4f70e395e6",
+  "reader_sha256": "fdc9e3b6d25266d814b93f9c035c248b9485915fac535e6709c1718aeaf5af55",
+  "reference_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "schema": "qwen4.r16-immutable-native-text-closure.v1",
+  "scope": "State uses own actual T1 oracle, not e12 arithmetic. Performance and capacity use selected e12 vs immutable; zero reused tokens, all experts resident. Prefill regresses on both measured prompt lengths. No task quality, decode-rate or production claim.",
+  "shared_parser_sha256": "3756ee422016f4b716f30678a1907672a9fe9bc8cb55b6f9605be56fdb797bb1",
+  "status": "PASS_IMMUTABLE_TEXT_NATIVE_FROM_RAW"
+}

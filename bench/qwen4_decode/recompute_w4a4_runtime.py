@@ -91,6 +91,27 @@ def parse_arm(gate, arm_dir, stored, ids_for_case, state, files, profile=W4A4_PR
     return parsed, raw_gdn_rows
 
 
+def check_state(gate, parsed, root, base, files):
+    checks = {}
+    for case, row in parsed['candidate'].items(): checks[case] = gate.compare_target(parsed['reference'][case], row, case in ('stop/decode','stop/prefill'))
+    forced = parsed['forced-reject']['actual/base']; checks['forced-reject'] = gate.compare_target(parsed['reference']['actual/base'], forced)
+    need(forced['accept'] == 0 and forced['offered'] == 7 * (forced['generated'] - 1), 'Forced rejection coverage differs')
+    payload = root / 'native/forced-reject.bin'; files[str(payload)] = sha(payload)
+    need(payload.read_bytes() == gate.rejection_payload(base, parsed['reference']['actual/base']['tokens']), 'Forced rejection replay payload differs')
+    for label in ('reference','candidate'):
+        r = parsed[label]
+        for kind in ('decode','prefill'): checks[label + '/reset-after-' + kind] = gate.compare_target(r['reset/control'], r['reset/after-' + kind])
+        for case in ('hot/live-append','hot/remount'): need(r[case]['read_n'] == 1 and r[case]['reused'] == r[case]['prompt'] - 1, 'Hot prefix reuse missing')
+        need(any('conversation cache: parked ' in x for x in r['hot/detour']['events']) and
+             any('conversation cache: restored ' in x for x in r['hot/remount']['events']), 'Park/restore missing')
+        readbacks = [gate.q.fields(x) for x in r['hot/remount']['events'] if 'PP4_SNAPSHOT_VERIFY ' in x]
+        need({x.get('layers') for x in readbacks if x.get('readback') == 'ok'} == {'0:10','10:20','20:30','30:40'}, 'All owner snapshot readbacks required')
+    accepted = sum(row['accept'] for row in parsed['candidate'].values()); offered = sum(row['offered'] for row in parsed['candidate'].values())
+    need(0 < accepted < offered, 'Real accepted/rejected coverage missing')
+    checks['draft_coverage'] = {'accepted': accepted, 'offered': offered, 'forced_reject_windows': forced['generated'] - 1}
+    return checks
+
+
 def phase_prerequisite(wrapper, terminal, terminal_path, files):
     result_path = Path(terminal_path)
     need(result_path.name.endswith('.result.json'), 'Original terminal result path required')
@@ -187,22 +208,7 @@ def run(a):
                 if arm['arm'] == 'reference': need(all(row['accept'] == row['offered'] == 0 for row in found.values()), 'Actual T1 reference offered drafts')
         checks = {}
         if state:
-            for case, row in parsed['candidate'].items(): checks[case] = gate.compare_target(parsed['reference'][case], row, case in ('stop/decode','stop/prefill'))
-            forced = parsed['forced-reject']['actual/base']; checks['forced-reject'] = gate.compare_target(parsed['reference']['actual/base'], forced)
-            need(forced['accept'] == 0 and forced['offered'] == 7 * (forced['generated'] - 1), 'Forced rejection coverage differs')
-            payload = root / 'native/forced-reject.bin'; files[str(payload)] = sha(payload)
-            need(payload.read_bytes() == gate.rejection_payload(base, parsed['reference']['actual/base']['tokens']), 'Forced rejection replay payload differs')
-            for label in ('reference','candidate'):
-                r = parsed[label]
-                for kind in ('decode','prefill'): checks[label + '/reset-after-' + kind] = gate.compare_target(r['reset/control'], r['reset/after-' + kind])
-                for case in ('hot/live-append','hot/remount'): need(r[case]['read_n'] == 1 and r[case]['reused'] == r[case]['prompt'] - 1, 'Hot prefix reuse missing')
-                need(any('conversation cache: parked ' in x for x in r['hot/detour']['events']) and
-                     any('conversation cache: restored ' in x for x in r['hot/remount']['events']), 'Park/restore missing')
-                readbacks = [gate.q.fields(x) for x in r['hot/remount']['events'] if 'PP4_SNAPSHOT_VERIFY ' in x]
-                need({x.get('layers') for x in readbacks if x.get('readback') == 'ok'} == {'0:10','10:20','20:30','30:40'}, 'All owner snapshot readbacks required')
-            accepted = sum(row['accept'] for row in parsed['candidate'].values()); offered = sum(row['offered'] for row in parsed['candidate'].values())
-            need(0 < accepted < offered, 'Real accepted/rejected coverage missing')
-            checks['draft_coverage'] = {'accepted': accepted, 'offered': offered, 'forced_reject_windows': forced['generated'] - 1}
+            checks = check_state(gate, parsed, root, base, files)
         else:
             for label in expected_arms:
                 row = parsed[label]['capacity/349000']; need(row['prompt'] == row['read_n'] == 349000 and row['reused'] == 0 and row['cap'] == 16, 'Actual 350K capacity work missing')

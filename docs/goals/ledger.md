@@ -1158,3 +1158,8 @@ predicate pass. Paired HTTP 3.969→16.668 s; 13.596 s just for the transition.
 The whole-bank path is functional, not a deployment choice on these costs.
 Changing numerical trajectories is allowed; do not extend the fixed32 budget
 or substitute the historical R13 AgentOps tasks for fresh qualification.
+
+R16 immutable text-only follow-up: actual 349K+16 capacity and own rollback
+are not the deployment blockers. 64K prefill +2.75% vs selected e12, actual
+349K prefill +1.72%, neither an improvement. The separate 4.20× fixed32 wall
+regression remains. [Native text receipt](../../bench/qwen4_decode/receipts/20261211-r16-immutable-text-native.json).

@@ -3660,3 +3660,12 @@ is not an acceptable low-cost vision path or evidence of live text throughput.
 Do not promote whole-bank host refill on this screen. The text-qualified R13
 rate (127.661 t/s) is not inherited; neither is its task TTCR, including the
 admission slowdown. No changes to the supported MTP1207 alternate.
+
+**R16/033–035, text-only native.** The immutable candidate passes real
+349000 fresh tokens + 16 generated on each arm with all experts resident.
+Prefill took 146.598 s vs e12 144.121 s. Two cold 65536-token requests took
+44.383 s pooled vs 43.196 s (+2.75%, within the +5% limit). Own T1, spec8,
+forced rejection, STOP, reset, park/remount and all 570 GDN witnesses passed.
+[Raw-reparsed closure](../../bench/qwen4_decode/receipts/20261211-r16-immutable-text-native.json)
+rebuilds 29 requests from logs; this is not live AgentOps qualification or a
+prefill speedup. The fixed32 wall-cost rejection above still stands.
