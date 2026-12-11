@@ -95,6 +95,28 @@ excluded. The two clean arms retain drift evidence. Matched profiling arms
 check their own outputs, finish and prefix accounting without imposing a
 historical kernel reduction order on future arithmetic.
 
+## GPU runtime timeline
+
+`--mode clean --mode hc-capture --mode clean --hc-capture-width 2` collects the existing bounded HC
+frames for layers 0/3/20/39 in the middle process, after four observed windows
+at the selected width. Repeat separately with width 3. Capturing all widths is
+invalid with split MICRO windows. It verifies the frame format and selected actual-width coverage, hashes the
+private captures, and retains the same output/prefix checks. These are actual
+verifier widths, not prefixes of a wider fixture. Copies and exports perturb
+timing; this arm supplies inputs for component experiments, not speed claims.
+
+Experimental `--mode clean --mode rocprof --mode clean` requests the available ROCProfiler v3
+dispatch and memory-copy timeline in the middle process. The pinned
+image must provide `/opt/rocm/bin/rocprofv3`; the profiler makes no installation
+or driver changes. Only that arm receives a writable private trace directory.
+It requires actual kernel records and hashes the raw CSV files. The same full
+warm sequence, output/prefix checks and clean bracketing apply. Tracing overhead
+and changed adaptive widths make these timelines diagnostic; do not report
+their intervals as clean throughput or claim uncollected hardware counters.
+Both runtime-trace and kernel/memory-only trials on the current four-GPU PP4
+baseline timed out in handoff. No complete decode timeline was obtained; this
+mode is not a supported observer for that runtime.
+
 ## Explicit cold diagnostics
 
 `--cache-semantics cold` requires explicit cache0, adapt-every0 and PW0 and
