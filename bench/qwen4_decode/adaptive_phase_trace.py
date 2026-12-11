@@ -32,6 +32,23 @@ SPANS = {
     'shared_join': (27,28), 'combine': (28,29), 'layer_total': (10,30),
 }
 PARTITION = tuple(k for k in SPANS if k != 'layer_total')
+# V6 refines only the existing QSA mixer envelope. These spans form its own
+# partition, never additional work beside mixer_including_state/layer_total.
+QSA_SPANS = {
+    'qsa_input_quantize_subset': (13,60),
+    'qsa_key_value_projection_norm_subset': (60,61),
+    'qsa_state_append_subset': (61,62),
+    'qsa_query_projection_subset': (62,63),
+    'qsa_query_norm_rope_subset': (63,64),
+    'qsa_index_query_projection_subset': (64,65),
+    'qsa_index_query_norm_rope_subset': (65,66),
+    'qsa_scores_topk_subset': (66,67),
+    'qsa_kv_resolve_subset': (67,16),
+    'qsa_attention_subset': (16,17),
+    'qsa_output_gate_subset': (17,68),
+    'qsa_output_quantize_subset': (68,69),
+    'qsa_output_projection_subset': (69,18),
+}
 
 
 def parse(text):
@@ -57,10 +74,10 @@ def parse(text):
     return data
 
 
-def expected_sequence(gpu):
+def expected_sequence(gpu, qsa_detail=False):
     seq = [(-1,p) for p in (0,1,2)]
     for layer in range(gpu*10, gpu*10+10):
-        inner = (16,17) if layer % 4 == 3 else (14,15)
+        inner = ((60,61,62,63,64,65,66,67,16,17,68,69) if qsa_detail else (16,17)) if layer % 4 == 3 else (14,15)
         seq.extend((layer,p) for p in (10,11,12,13,*inner,18,19,20,21,22,23,24,25,26,27,28,29,30))
     if gpu == 3:
         seq.extend((40,p) for p in (40,41,42,43,44))
@@ -105,11 +122,11 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        require(m['version'] in (4,5) and m['capacity'] == 32768 and m['limit'] == 48 and
+        require(m['version'] in (4,5,6) and m['capacity'] == 32768 and m['limit'] == 48 and
                 m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
         require((m['version'] == 4 and 'warm_only' not in m) or
-                (m['version'] == 5 and m.get('warm_only') in (0,1)), 'observer request scope metadata')
+                (m['version'] >= 5 and m.get('warm_only') in (0,1)), 'observer request scope metadata')
         warm_only = bool(m.get('warm_only',0))
         require(not warm_only or warm, 'warm-only observer requires warm corpus')
         require(m['dropped'] == footer['dropped'] == 0 and
@@ -141,7 +158,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         for window, ss in grouped.items():
             main=[s for s in ss if s['phase'] not in (50,51)]
             side=[s for s in ss if s['phase'] in (50,51)]
-            require([(s['layer'],s['phase']) for s in main] == expected_sequence(gpu) and
+            require([(s['layer'],s['phase']) for s in main] == expected_sequence(gpu, m['version'] >= 6) and
                     len(side)==20 and {(s['layer'],s['phase']) for s in side}==
                     {(layer,phase) for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
                     'complete ordered main and unique shared-stream phase coverage required')
@@ -231,6 +248,11 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                 row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
                 a,b=(16,17) if layer%4==3 else (14,15)
                 row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
+                if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
+                    row.update({name:duration(layer,a,b) for name,(a,b) in QSA_SPANS.items()})
+                    qsa_covered=add_bounds(row[k] for k in QSA_SPANS)
+                    require(all(abs(qsa_covered[i]-row['mixer_including_state'][i]) < 1e-8 for i in (0,1)),
+                            'QSA detail must partition its parent mixer')
                 covered=add_bounds(row[k] for k in PARTITION)
                 # All partition spans share this card's affine rate; subtraction
                 # pairs the same endpoint, rather than subtracting independent bounds.
@@ -279,7 +301,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
                 'scope':'Counts per actual layer/window, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v5',
+    return {'schema':'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
             'status':'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
@@ -289,6 +311,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                      'cold_seed_samples_excluded_from_aggregates':warm,
                      'route_census_verified_from_native_ID_snapshots':True,
                      'operator_envelopes_include_marker_overhead':True,'subphases_not_additive_with_parent':True,
+                     'qsa_detail_partitions_mixer':cards['0']['observer_version'] >= 6,
                      'body_C_and_routed_E_are_instrumented_sums_not_OFF_cost':True,
                      'shared_elapsed_and_intersection_are_subsets_not_additive':True,
                      'stage_done_excludes_commit':True,'phase_envelopes_are_not_compute_overlap_proof':True,

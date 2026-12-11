@@ -4,8 +4,8 @@ import adaptive_phase_trace as a
 from test_adaptive_phase_trace import fixture, emit
 
 
-def warm_fixture():
-    data, requests = fixture()
+def warm_fixture(version=4):
+    data, requests = fixture(version)
     for i, row in enumerate(requests):
         row.update(corpus_index=i, reused=0 if i == 0 else 1900, generated=256+i)
     return data, requests
