@@ -114,8 +114,9 @@ struct HeadSplit {
         check(cudaStreamSynchronize(st), "publish split activation");
         const auto launch = [](Packed w, Quant x, Candidate* tmp, DeviceResult* out, cudaStream_t s) {
             packed_launch<M, 8, 2, true>(w, x, {}, s, 1, tmp);
+            check(cudaGetLastError(), "launch head projection");
             fast_top_merge<kShardLists><<<M, kMergeCta, 0, s>>>(tmp, out);
-            check(cudaGetLastError(), "launch head shard");
+            check(cudaGetLastError(), "launch local top16");
         };
         for (int i = 0; i < 3; ++i) {
             OnDevice on(i);
@@ -137,5 +138,6 @@ struct HeadSplit {
         check(cudaMemcpyAsync(gathered, mailbox + input, 3 * sizeof(DeviceResult), cudaMemcpyHostToDevice, st),
               "gather local top16");
         join_heads<<<M, 64, 0, st>>>(gathered, result);
+        check(cudaGetLastError(), "merge split head results");
     }
 };

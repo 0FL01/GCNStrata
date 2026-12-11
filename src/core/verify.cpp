@@ -1027,7 +1027,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         if (device_ok && gfx906_wave64_device(device_) && g.n_layers == 40 && g.n_expert == 256 &&
             g.n_embd == 2048 && g.n_ff == 512 && ss.k == 8 && hits.n_slots > 0 && hits.n_slots <= INT32_MAX &&
             layout.native && layout.fmt.size() == 40 && layout.bytes.size() == 40 &&
-            (!hits.slot_off || slot_off_d_) && !qwen4_affine_gu::requested() && !std::getenv("STRATA_Q4_KQUANT_REUSE")) {
+            (!hits.slot_off || slot_off_d_) && !qwen4_affine_gu::requested() && !gfx906_opt_in("STRATA_Q4_KQUANT_REUSE")) {
             for (int l = int(lb_); l < le_; ++l) {
                 const auto& f = layout.fmt[l];
                 const bool selected = l < 8 ? iq4 && f.gu_type == 23 :
@@ -1210,7 +1210,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // One predicate for both plan suppression and consumption. MICRO uses
     // the local group width, not the enclosing verification window.
     auto direct512 = [&](int64_t l, int n) {
-        return direct512_layers_ && (direct512_layers_ & (uint64_t(1) << l)) &&
+        // Only ordinary run() drains and validates the mapped route error.
+        return !batch_rec_ && direct512_layers_ && (direct512_layers_ & (uint64_t(1) << l)) &&
                ar_on() && !ep4 && !ep_helper_.enabled() && n >= 1 && n <= 4;
     };
     // S26 STRATA_LFUSE=1: where the shared expert's gate / scale fusions apply (the paths they replace are the ones taken)
@@ -4990,6 +4991,7 @@ bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_
 
 bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
     const OnDevice on_device(device_);
+    if (direct512_layers_) { err = "verify: direct512 requires pipeline-windows 0"; return false; }
     if (Qwen4EpHelper::requested() || Qwen4EpWindow::requested()) { err = "verify: Qwen4 EP requires pipeline-windows 0"; return false; }
     if (fl_active_) { err = "verify: a window is already in flight on this verifier"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
