@@ -48,6 +48,10 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
 bool qsa_block_scores_batch8(const float* pooled, const float* dead, const float* q_idx,
     const int32_t* steps, int64_t nq, int64_t max_blocks, const QsaShapes& s,
     float* scores, void* stream, int ctas_per_group = 256);
+// Captured bulk: device-bounded complete tiles and independent causal tail.
+bool qsa_block_scores_tile64(const float* pooled, const float* dead, const float* q_idx,
+    const int32_t* steps, int64_t nq, int64_t max_blocks, const QsaShapes& s,
+    float* scores, void* stream, int keys_per_cta);
 
 /// qsa_block_scores for `nq` queries of different slots, query i scoring its own slot's keys (pooled[i], dead[i]; host
 /// arrays of device pointers): one launch whose blocks each compute exactly what the single-query call computes.

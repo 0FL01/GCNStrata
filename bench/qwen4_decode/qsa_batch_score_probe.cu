@@ -65,7 +65,8 @@ struct Arm {
   if(stream)(void)cudaStreamDestroy(stream);}
  void launch() {
   auto s=K::qsa_real_shapes();
-  if(grid)need(K::qsa_block_scores_batch8(in.pooled.p,in.dead.p,in.query.p,in.steps.p,in.nq,Blocks,s,out.p+Guard,stream,grid),"batch8 admission");
+  if(grid<0)need(K::qsa_block_scores_tile64(in.pooled.p,in.dead.p,in.query.p,in.steps.p,in.nq,Blocks,s,out.p+Guard,stream,-grid),"tile64 admission");
+  else if(grid)need(K::qsa_block_scores_batch8(in.pooled.p,in.dead.p,in.query.p,in.steps.p,in.nq,Blocks,s,out.p+Guard,stream,grid),"batch8 admission");
   else K::qsa_block_scores(in.pooled.p,in.dead.p,in.query.p,in.steps.p,in.nq,Blocks,s,out.p+Guard,stream);
  }
  void poison(){ck(cudaMemsetAsync(out.p,0xcd,out.n*sizeof(float),stream),"poison all output/guards");}
@@ -83,28 +84,28 @@ struct Arm {
   ck(cudaMemcpy(b.data(),out.p+out.n-Guard,sizeof(b),cudaMemcpyDeviceToHost),"right guard");
   for(int i=0;i<Guard;++i)need(a[i]==0xcdcdcdcdu&&b[i]==0xcdcdcdcdu,"canary changed");
  }
- const char* name()const{return grid==0?"capacity-grid":grid==64?"batch8-grid64":"batch8-grid256";}
+ const char* name()const{return grid==0?"capacity-grid":grid==64?"batch8-grid64":grid==-32?"tile64-k32":"tile64-k512";}
 };
 void exercise(int nq,int cycles,bool timing) {
  Input in(nq);in.bind(std::max(512,nq),17);
- std::array<std::unique_ptr<Arm>,3> a={std::make_unique<Arm>(in,0),std::make_unique<Arm>(in,256),std::make_unique<Arm>(in,64)};
+ std::array<std::unique_ptr<Arm>,4> a={std::make_unique<Arm>(in,0),std::make_unique<Arm>(in,-512),std::make_unique<Arm>(in,-32),std::make_unique<Arm>(in,64)};
  // Same graphs survive growth and restoration; each bind also changes query/dead/key values.
  for(auto c:std::array<std::array<int,2>,3>{{{std::max(512,nq),17},{2048,71},{std::max(512,nq),17}}}) {
-  in.bind(c[0],c[1]);for(auto& op:a){op->poison();op->run();}a[1]->equal(*a[0]);a[2]->equal(*a[0]);
+  in.bind(c[0],c[1]);for(auto& op:a){op->poison();op->run();}for(int k=1;k<4;++k)a[k]->equal(*a[0]);
  }
  // A last partial query group, causal tail, and full350K score extent are separate gates.
- in.bind(Capacity,31);for(auto& op:a){op->poison();op->run();}a[1]->equal(*a[0]);a[2]->equal(*a[0]);
+ in.bind(Capacity,31);for(auto& op:a){op->poison();op->run();}for(int k=1;k<4;++k)a[k]->equal(*a[0]);
  std::printf("{\"kind\":\"score_gate\",\"nq\":%d,\"same_graph_ABA\":true,\"full_capacity_live_extent\":true,\"all_output_and_guard_bytes_exact\":true,\"synthetic_keys\":true}\n",nq);
  if(!timing)return;
- for(int context:{512,2048,16384,350000}) {
+ for(int context:{512,2048,16384,131072,350000}) {
   in.bind(context,17);for(auto& op:a){op->poison();op->run();}
-  a[1]->equal(*a[0]);a[2]->equal(*a[0]);std::array<std::vector<double>,3> samples;
-  for(int c=0;c<cycles;++c)for(int m:{0,1,2,2,1,0}) {
+  for(int k=1;k<4;++k)a[k]->equal(*a[0]);std::array<std::vector<double>,4> samples;
+  for(int c=0;c<cycles;++c)for(int m:{0,1,2,3,3,2,1,0}) {
    double us=a[m]->run();samples[m].push_back(us);
    std::printf("{\"kind\":\"sample\",\"nq\":%d,\"context\":%d,\"cycle\":%d,\"arm\":\"%s\",\"gpu_us\":%.6f}\n",nq,context,c,a[m]->name(),us);
   }
-  a[1]->equal(*a[0]);a[2]->equal(*a[0]);
-  for(int m=0;m<3;++m)std::printf("{\"kind\":\"cost\",\"nq\":%d,\"context\":%d,\"arm\":\"%s\",\"samples\":%zu,\"gpu_p50_us\":%.6f,\"median\":\"upper_middle\"}\n",
+  for(int k=1;k<4;++k)a[k]->equal(*a[0]);
+  for(int m=0;m<4;++m)std::printf("{\"kind\":\"cost\",\"nq\":%d,\"context\":%d,\"arm\":\"%s\",\"samples\":%zu,\"gpu_p50_us\":%.6f,\"median\":\"upper_middle\"}\n",
    nq,context,a[m]->name(),samples[m].size(),median(samples[m]));
  }
 }
@@ -118,8 +119,8 @@ int main(int argc,char** argv) {
   auto s=K::qsa_real_shapes();need(s.idx_dim==128&&s.idx_n_head==4&&s.idx_block==4,"actual Qwen4 indexer geometry");
   std::printf("{\"kind\":\"identity\",\"GPU\":\"%s\",\"CU\":%d,\"capacity\":350000,\"bulk_rows\":512,\"capacity_grid_CTAs\":%u,\"batch8_grid256_CTAs\":16384,\"batch8_grid64_CTAs\":4096,\"synthetic_keys\":true,\"weights_or_AgentOps_claim\":false}\n",
    p.gcnArchName,p.multiProcessorCount,unsigned((Blocks+7)/8)*512);
-  exercise(9,cycles,false);exercise(17,cycles,false);exercise(512,cycles,true);
-  std::puts("{\"kind\":\"closure\",\"status\":\"PASS_QSA_BATCH8_SCHEDULING_PROBE\",\"actual_model_state_qualified\":false}");
+  exercise(9,cycles,false);exercise(17,cycles,false);exercise(65,cycles,false);exercise(512,cycles,true);
+  std::puts("{\"kind\":\"closure\",\"status\":\"PASS_QSA_TILE64_SCHEDULING_PROBE\",\"actual_model_state_qualified\":false}");
   return 0;
  }catch(const std::exception& e){std::fprintf(stderr,"qsa_batch_score_probe: %s\n",e.what());return 1;}
 }

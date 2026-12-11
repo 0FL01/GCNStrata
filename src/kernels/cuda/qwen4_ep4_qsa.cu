@@ -219,7 +219,15 @@ bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s
         const char* value=std::getenv("STRATA_Q4_EP4_QSA_BATCH8");
         return value && std::strcmp(value,"1")==0;
     }();
-    if(t>8 && bulk_batch8) {
+    static const bool bulk_tile64 = [] {
+        const char* value=std::getenv("STRATA_Q4_EP4_QSA_TILE64");
+        return value && std::strcmp(value,"1")==0;
+    }();
+    if(t>8 && bulk_tile64) {
+        if(bulk_batch8 || !qsa_block_scores_tile64(s.pooled,w.working_dead,w.index_q,w.steps,t,blocks,g,w.scores,stream,512)) {
+            error="EP4 QSA tile64 bulk scorer admission/launch or conflicting batch8";return false;
+        }
+    } else if(t>8 && bulk_batch8) {
         if(!qsa_block_scores_batch8(s.pooled,w.working_dead,w.index_q,w.steps,t,blocks,g,w.scores,stream)) {
             error="EP4 QSA batch8 bulk scorer admission";return false;
         }

@@ -1452,6 +1452,7 @@ __device__ __forceinline__ float ts_part(const float4 k4, const float4 q4) {
     return k4.x * q4.x + k4.y * q4.y + k4.z * q4.z + k4.w * q4.w;   // block_scores_kernel's per-lane expression
 }
 
+template<int KeysPerCta = TS_BR>
 __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float* __restrict__ pooled,
                                                                     const float* __restrict__ q_idx,
                                                                     const int32_t* __restrict__ steps, int64_t nq,
@@ -1480,8 +1481,8 @@ __global__ void __launch_bounds__(256, 1) block_scores_thread_kernel(const float
     __syncthreads();
     int64_t top = -1;   // the largest n_bid of the CTA's queries: blocks at or past it are never written here
     for (int i = 0; i < TS_Q; ++i) top = s_nbid[i] > top ? s_nbid[i] : top;
-    const int64_t b_lo = (int64_t) blockIdx.x * TS_BR;
-    int64_t b_hi = b_lo + TS_BR;
+    const int64_t b_lo = (int64_t) blockIdx.x * KeysPerCta;
+    int64_t b_hi = b_lo + KeysPerCta;
     if (b_hi > reach) b_hi = reach;
     if (b_hi > top) b_hi = top;
     if (b_hi > max_blocks) b_hi = max_blocks;
@@ -1701,6 +1702,24 @@ bool qsa_block_scores_batch8(const float* pooled, const float* dead, const float
     return true;
 }
 
+bool qsa_block_scores_tile64(const float* pooled, const float* dead, const float* q_idx,
+    const int32_t* steps, int64_t nq, int64_t max_blocks, const QsaShapes& s,
+    float* scores, void* stream, int keys_per_cta) {
+    if (!pooled || !dead || !q_idx || !steps || !scores || nq < 1 || nq > 512 ||
+        max_blocks < 1 || max_blocks > INT32_MAX ||
+        s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R ||
+        (keys_per_cta != TS_KB && keys_per_cta != TS_BR)) return false;
+    const dim3 grid(unsigned((max_blocks + keys_per_cta - 1) / keys_per_cta), unsigned((nq + TS_Q - 1) / TS_Q));
+    const auto st = (cudaStream_t)stream;
+    if (keys_per_cta == TS_KB)
+        block_scores_thread_kernel<TS_KB><<<grid, 256, 0, st>>>(pooled, q_idx, steps, nq, max_blocks, max_blocks, scores);
+    else
+        block_scores_thread_kernel<TS_BR><<<grid, 256, 0, st>>>(pooled, q_idx, steps, nq, max_blocks, max_blocks, scores);
+    if (cudaGetLastError() != cudaSuccess) return false;
+    block_scores_tail_kernel<<<unsigned(nq), 32, 0, st>>>(dead, q_idx, steps, max_blocks, scores);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,
                       int64_t max_blocks, const QsaShapes& s, float* scores, void* stream, int64_t active_blocks) {
     if (nq <= 0) return;
@@ -1765,7 +1784,7 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
             logged = true;
         }
         const dim3 tgrid((unsigned)((reach + TS_BR - 1) / TS_BR), (unsigned)((nq + TS_Q - 1) / TS_Q));
-        block_scores_thread_kernel<<<tgrid, 256, 0, (cudaStream_t)stream>>>(pooled, q_idx, steps, nq,
+        block_scores_thread_kernel<><<<tgrid, 256, 0, (cudaStream_t)stream>>>(pooled, q_idx, steps, nq,
                                                                          max_blocks, reach, scores);
         block_scores_tail_kernel<<<(unsigned)nq, 32, 0, (cudaStream_t)stream>>>(dead, q_idx, steps,
                                                                             max_blocks, scores);

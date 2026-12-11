@@ -26,15 +26,16 @@ C::Qwen4HeadEp4Result run(Runtime& r,const std::vector<int32_t>& tokens,Mode mod
 void reset_prefix(Runtime& r,const std::vector<int32_t>& x){std::string e;need(r.reset(e),e);run(r,slice(x,0,32),Mode::PromptG32,32);}
 int main(int argc,char** argv){
     try{
-        bool check_hc=false,push8=false,qsa4=false;
+        bool check_hc=false,push8=false,qsa4=false,sparse=false;
         while(argc>1){const std::string flag=argv[1];
             if(flag=="--hc-check"){need(!check_hc,"duplicate HC check flag");check_hc=true;}
             else if(flag=="--push8"){need(!push8,"duplicate push8 flag");push8=true;}
             else if(flag=="--qsa4"){need(!qsa4,"duplicate QSA4 flag");qsa4=true;}
+            else if(flag=="--sparse-prefix"){need(!sparse,"duplicate sparse prefix flag");sparse=true;}
             else break;
             --argc;++argv;
         }
-        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe [--hc-check] [--push8] [--qsa4] --plan|--check|--plan-r2|--check-r2|--plan-original-r2|--check-original-r2|--observe-original-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
+        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe [--hc-check] [--push8] [--qsa4] [--sparse-prefix] --plan|--check|--plan-r2|--check-r2|--plan-original-r2|--check-original-r2|--observe-original-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
         const std::string mode=argv[1];const bool observe=mode=="--observe-original-r2";
         const bool original=mode=="--plan-original-r2"||mode=="--check-original-r2"||observe;
         const bool planning=mode=="--plan"||mode=="--plan-r2"||mode=="--plan-original-r2";
@@ -49,6 +50,8 @@ int main(int argc,char** argv){
         std::printf("{\"kind\":\"identity\",\"math\":\"%s\",\"expert_bank\":\"%s\",\"gdn\":\"%s\",\"transport\":\"%s\",\"hc_check\":%s}\n",math,C::qwen4_head_ep4_expert_profile_name(options.expert_profile),C::qwen4_head_ep4_gdn_profile_name(options.gdn_profile),C::qwen4_head_ep4_transport_name(options.transport),check_hc?"true":"false");
         if(planning){std::printf("{\"kind\":\"plan\",\"gpu_execution\":false,\"context\":%d,\"bulk_rows\":%d,\"mapped_embedding\":%zu,\"math\":\"%s\"}\n",options.max_context,options.bulk_rows,memory.mapped_embedding,math);return 0;}
         std::ifstream input(argv[6]);need(bool(input),"input token fixture");std::vector<int32_t> ids;int32_t v=0;while(input>>v)ids.push_back(v);need(input.eof()&&ids.size()>=size_t(std::max(48,options.bulk_rows)),"fixture requires whitespace token IDs through the bulk width");
+        if(sparse)need(mode=="--check-original-r2" && options.bulk_rows==512 && options.max_context>=3080,
+            "sparse prefix needs original-r2, bulk512 and >=3080 context");
         options.allow_diagnostic_verdict_fault=true;
         if(observe)need(strata::kernels::qwen4_phase_trace_requested(),"--observe-original-r2 requires existing STRATA_Q4_PHASE_TRACE=1 observer");
         Runtime r;need(r.init(options,e),e);
@@ -57,6 +60,48 @@ int main(int argc,char** argv){
                     need(state(r)==before,"observed keep0 changed canonical state");
                     std::printf("{\"kind\":\"observed_full40\",\"T\":%d,\"sample\":%d,\"instrumented\":true,\"body_us\":%.9f,\"keep0_state_exact\":true,\"phase_widths\":[2,3]}\n",t,sample,q.body_us);}}
             std::puts("{\"kind\":\"observed_complete\",\"status\":\"PASS\",\"clean_speed_qualified\":false}");return 0;}
+        if(sparse){
+            // Exercise the same T512 capture before and after the selection limit.
+            // Cycle retained IDs, not generated text. No digest cost in body_us.
+            std::array<Digest,6> states{};
+            std::array<std::vector<float>,6> heads{};
+            std::array<std::vector<float>,3> verified{};
+            Digest accepted{};
+            for(int replay=0;replay<2;++replay){
+                need(r.reset(e),e);
+                for(int batch=0;batch<6;++batch){
+                    std::vector<int32_t> x(512);
+                    for(int i=0;i<512;++i)x[i]=ids[(batch*512+i)%ids.size()];
+                    const auto q=run(r,x,Mode::PromptG32,-1);
+                    std::vector<float> logits;need(r.copy_logits(511,logits,e),e);
+                    need(r.commit(512,e),e);const auto digest=state(r);
+                    if(!replay){states[batch]=digest;heads[batch]=logits;}
+                    else need(digest==states[batch] && logits.size()==heads[batch].size() &&
+                        !std::memcmp(logits.data(),heads[batch].data(),logits.size()*sizeof(float)),"sparse bulk RESET mismatch");
+                    std::printf("{\"kind\":\"sparse_prefix\",\"replay\":%d,\"cells\":%d,\"body_us\":%.6f,\"last_logits_fnv\":\"%016llx\",\"state_fnv\":\"%016llx\"}\n",
+                        replay,(batch+1)*512,q.body_us,(unsigned long long)hash_bytes(logits.data(),logits.size()*sizeof(float)),
+                        (unsigned long long)hash_bytes(digest.data(),sizeof(digest)));
+                    std::fflush(stdout);
+                }
+                if(!replay){
+                    for(int i=0;i<3;++i){
+                        run(r,slice(ids,i,1),Mode::VerifierG16,-1);need(r.copy_logits(0,verified[i],e),e);
+                        need(r.commit(1,e),e);if(i==1)accepted=state(r);
+                    }
+                }else{
+                    for(int keep:{0,2}){
+                        run(r,slice(ids,0,3),Mode::VerifierG16,-1);
+                        for(int i=0;i<3;++i){
+                            std::vector<float> logits;need(r.copy_logits(i,logits,e),e);
+                            need(logits.size()==verified[i].size() && !std::memcmp(logits.data(),verified[i].data(),logits.size()*sizeof(float)),"sparse T3/T1 mismatch");
+                        }
+                        need(r.commit(keep,e),e);need(state(r)==(keep?accepted:states.back()),"sparse accepted-prefix mismatch");
+                    }
+                }
+            }
+            std::puts("{\"kind\":\"sparse_complete\",\"cycled_ids\":true,\"T3_keep0_keep2\":true,\"filled_cells\":3072,\"AgentOps\":false}");
+            return 0;
+        }
         reset_prefix(r,ids);std::array<Digest,9> reference_state{};reference_state[0]=state(r);std::array<std::vector<float>,8> reference_logits{};
         for(int i=0;i<8;++i){run(r,slice(ids,32+i,1),Mode::VerifierG16,-1);need(r.copy_logits(0,reference_logits[i],e),e);need(r.commit(1,e),e);reference_state[i+1]=state(r);}
         uint64_t reference_hash=1469598103934665603ull;
