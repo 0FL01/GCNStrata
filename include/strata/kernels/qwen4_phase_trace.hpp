@@ -16,6 +16,10 @@ enum class Q4Phase : int {
 };
 bool qwen4_phase_trace_requested() noexcept;
 bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error);
+// Request boundaries are enqueued on the owner's verifier stream, outside
+// captured windows. Prompt work is not decode; warm-only sampling keeps the
+// cold seed in the width census without spending its bounded sample slots.
+bool qwen4_phase_trace_request(bool decode, bool warm, void* stream, std::string& error);
 void qwen4_phase_trace_mark(Q4Phase phase, int width, int layer,
                            const int32_t* position, void* stream,
                            const int32_t* route_ids = nullptr);

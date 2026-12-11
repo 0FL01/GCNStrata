@@ -1,7 +1,7 @@
 """Warm request binding and cold-seed exclusion on complete synthetic timelines."""
 import unittest
 import adaptive_phase_trace as a
-from test_adaptive_phase_trace import fixture
+from test_adaptive_phase_trace import fixture, emit
 
 
 def warm_fixture():
@@ -12,6 +12,31 @@ def warm_fixture():
 
 
 class WarmPhaseTest(unittest.TestCase):
+    def test_warm_sample_budget_survives_long_cold_seed(self):
+        data, requests = warm_fixture()
+        # A long cold seed exhausts the old observer's 48-slot T2 allowance.
+        # V5 counts it but reserves all sample slots for actual warm requests.
+        requests[0]['generated'] = 700
+        requests[0]['noninitial_counts'][1] += 128
+        eligible = [1,16,16,0,0,0,0,60]
+        for d in data.values():
+            for kind in ('sample','route','ids'):
+                d[kind] = [row for row in d[kind] if row['window'] > 93]
+                for row in d[kind]: row['window'] += 128
+            m = d['meta'][0]
+            m.update(version=5,warm_only=1,windows=m['windows']+128,count=len(d['sample']))
+            d['complete'][0]['count'] = len(d['sample'])
+            for row in d['width']:
+                t = row['T']
+                row.update(eligible=eligible[t-1],sampled=16 if t in (2,3) else 0)
+                if t == 2: row['seen'] += 128
+        out = a.analyze(a.parse(emit(data)), requests, warm=True)
+        self.assertEqual([out['widths'][str(t)]['windows'] for t in (2,3)], [16,16])
+        self.assertTrue(all(w['cache_scope']=='warm' for w in out['windows']))
+        data[0]['width'][1]['eligible'] = data[0]['width'][1]['seen']
+        with self.assertRaisesRegex(ValueError,'eligible request width'):
+            a.analyze(a.parse(emit(data)), requests, warm=True)
+
     def test_only_warm_windows_enter_cost_aggregates(self):
         data, requests = warm_fixture()
         out = a.analyze(data, requests, warm=True)

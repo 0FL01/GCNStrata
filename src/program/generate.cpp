@@ -19,6 +19,7 @@
 
 #include "strata/platform/memory.hpp"
 #include "strata/kernels/gfx_arch.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/dma_batch.hpp"
 #include "strata/core/device.hpp"
 #include "strata/core/remote_expert_opt.hpp"
@@ -8084,6 +8085,15 @@ int main(int argc, char** argv) {
         };
         auto pcie_num_of = [](double f) { return std::max(0, std::min(256, (int) (f * 256.0 + 0.5))); };
         const int n_stages = split_devs.empty() ? 1 : (int) split_at.size() + 1;
+        auto phase_request = [&](bool decode, bool warm) -> bool {
+            if (!strata::kernels::qwen4_phase_trace_requested()) return true;
+            for (int st = 0; st < n_stages; ++st) {
+                const strata::core::OnDevice on(st == 0 || split_same ? 0 : stages[(size_t)st-1]->dev);
+                if (!strata::kernels::qwen4_phase_trace_request(decode, warm, stage_ver(st).stream(), err))
+                    return false;
+            }
+            return true;
+        };
         if (n_stages > 1) {
             // pipelined slot groups write their rows at hbase = group * rows-per-group, so with more than
             // kVerifyMaxT slots in groups the hand-off holds one row per slot (otherwise kVerifyMaxT, as before)
@@ -11781,6 +11791,9 @@ int main(int argc, char** argv) {
                 part_at.clear();
                 std::fill(part_next.begin(), part_next.end(), pp_next_check);
             }
+            if (!phase_request(false, false)) {
+                std::printf("ERR %s\n", err.c_str()); return 1;
+            }
             std::printf("RESUME %lld\n", (long long) resume);   // before reading: this many prompt tokens are reused
             strata::core::progress_at("reading the prompt, from token", read_from);
             std::fflush(stdout);
@@ -12932,6 +12945,9 @@ int main(int argc, char** argv) {
             consumed.reserve(consumed_reserve);
             for (int64_t i = 0; i < p; ++i) consumed.push_back((int32_t) ids[(size_t) i]);
             const char* finish = "length";
+            if (!phase_request(true, resume > 0)) {
+                std::printf("ERR %s\n", err.c_str()); return 1;
+            }
             const Clock::time_point d0 = Clock::now();
             // STRATA_DFLASH2 state of this request: the drafter's context reaches df2_hi (-1: empty); df2_k proposals for
             // the next window are in drafts[0..df2_k)
