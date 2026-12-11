@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cold native diagnostics on rendered AgentOps IDs; run only inside the admitted lease.
+"""Explicit cold or warm native diagnostics; run only inside the admitted lease.
 
 This does not acquire a lease, select a profile, render requests or qualify HTTP/TTCR.
 It reuses the established whole-line stdout/stderr reader and DONE accounting.
@@ -25,9 +25,21 @@ MODE_ENV = {
     'timing': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1', 'STRATA_SPEC_DEPTH': '1'},
     'verify': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1',
                'STRATA_SPEC_DEPTH': '1', 'STRATA_VERIFY_PROFILE': '1'},
+    'phase': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1',
+              'STRATA_SPEC_DEPTH': '1', 'STRATA_Q4_PHASE_TRACE': '1'},
 }
 TIMING_PREFIX = 'strata decode timing: '
 DEPTH_PREFIX = 'strata serve: spec depth: accepted/tested '
+# This retained arithmetic selector is named PROFILE but does not enable an
+# observer. Its exact artifact path is part of the immutable config/owner pins;
+# this narrow exception does not authorize another drafter or rehash its weights.
+MIXED_DRAFTER = '/home/radneon/strata-rd/qwen4-decode-frontier-20261209/dflash2-artifacts/qwen4-dflash2-Q4_0.gguf'
+WIDTH_PREFIX = 'strata dflash2: widths '
+WIDTH_RE = re.compile(r'^strata dflash2: widths cost_mode=(affine|width-median) '
+                      r'noninitial_counts(.*?) noninitial_mean_ms(.*?) cost_samples(.*?)$')
+DFLASH_RE = re.compile(r'^strata dflash2: (\d+) windows, (\d+) tokens, T (\d+), '
+                       r'(\d+) asks ([0-9.]+) ms, context (\d+) rows ([0-9.]+) ms '
+                       r'\(per window ([0-9.]+) ms\), accepted (\d+)/(\d+), by depth(.*)$')
 TIMING_RE = re.compile(
     r'^strata decode timing: (\d+) windows, avg T ([0-9.]+), ([0-9.]+) tokens/window, '
     r'([0-9.]+) ms/window = verify ([0-9.]+) \(GPU-reach wait ([0-9.]+) \+ '
@@ -71,13 +83,29 @@ def operators(text):
 class Diagnostics:
     def __init__(self):
         self.raw, self.timing, self.depth, self.split, self.gpu = [], None, None, {}, {}
+        self.widths, self.dflash = None, None
 
     def observe(self, line):
         line = line.rstrip('\r\n')
         q.need(not line.startswith(('ERR', 'FATAL', 'SERR')), line)
         if line.startswith(('strata decode ', 'strata dflash2:', DEPTH_PREFIX, 'strata serve: stage ')):
             self.raw.append(line)
-        if line.startswith(TIMING_PREFIX):
+        if line.startswith(WIDTH_PREFIX):
+            match = WIDTH_RE.fullmatch(line)
+            q.need(match is not None and self.widths is None, 'Malformed/repeated DFlash width census')
+            counts, means, samples = (match[i].split() for i in (2, 3, 4))
+            q.need(len(counts) == len(means) == len(samples) == 8 and
+                   all(re.fullmatch(r'\d+', x) for x in counts + samples), 'Invalid eight-width census')
+            self.widths = {'cost_mode': match[1], 'noninitial_counts': list(map(int, counts)),
+                           'verify_commit_mean_ms': list(map(finite, means)), 'cost_samples': list(map(int, samples))}
+        elif DFLASH_RE.fullmatch(line):
+            match = DFLASH_RE.fullmatch(line)
+            q.need(self.dflash is None, 'Repeated DFlash request census')
+            self.dflash = dict(zip(('windows', 'generated', 'capacity', 'asks'), map(int, match.groups()[:4])),
+                               ask_mean_ms=finite(match[5]), context_rows=int(match[6]),
+                               context_ms=finite(match[7]), context_ms_per_window=finite(match[8]),
+                               accepted=int(match[9]), offered=int(match[10]))
+        elif line.startswith(TIMING_PREFIX):
             match = TIMING_RE.match(line)
             q.need(match is not None and self.timing is None, 'Malformed/repeated decode timing')
             self.timing = dict(zip(TIMING_KEYS, map(finite, match.groups()[1:])), windows=int(match[1]))
@@ -106,6 +134,16 @@ class Diagnostics:
                                'reported_total_ms_per_window': finite(match[4]), 'windows': int(match[5])}
 
     def finish(self, row, mode, stages):
+        if self.widths is not None or self.dflash is not None:
+            q.need(self.widths is not None and self.dflash is not None, 'Incomplete DFlash census')
+            d = self.dflash
+            counts = self.widths['noninitial_counts']
+            q.need(d['windows'] > 0 and d['generated'] == row['generated'] and
+                   (d['accepted'], d['offered']) == (row['accept'], row['offered']) and
+                   sum(counts) == d['windows'] - 1 and
+                   sum(counts) <= row['generated'] - 1 <= sum(t*n for t, n in enumerate(counts, 1)),
+                   'DFlash/DONE/window census differs')
+            q.need(self.timing is None or self.timing['windows'] == d['windows'], 'Timing/DFlash windows differ')
         if mode == 'clean':
             q.need(self.timing is None and self.depth is None and not self.split and not self.gpu,
                    'Unexpected observer output in clean arm')
@@ -116,15 +154,24 @@ class Diagnostics:
             if self.timing is not None:
                 self.timing['tokens_per_window_actual'] = row['generated'] / self.timing['windows']
                 self.timing['ms_per_window_from_DONE'] = row['tg_ms'] / self.timing['windows']
+                windows = self.timing['windows']
+                budget = {key: [max(0., self.timing[key] - .005) * windows,
+                                (self.timing[key] + .005) * windows]
+                          for key in ('verify_ms', 'commit_emit_ms', 'draft_ms')}
+                decoded = [max(0., row['tg_ms'] - .05), row['tg_ms'] + .05]
+                budget['unattributed_ms'] = [decoded[0] - sum(x[1] for x in budget.values()),
+                                             decoded[1] - sum(x[0] for x in budget.values())]
+                self.timing['host_component_total_ms_bounds'] = budget
             if mode == 'verify' and self.timing is not None:
                 q.need(set(self.gpu) == set(range(stages)), 'Missing/extra verifier GPU stage')
             elif mode != 'verify':
                 q.need(not self.gpu, 'Verifier observer appeared outside verify arm')
         return {'raw': self.raw, 'timing': self.timing, 'conditional_depth_first_five': self.depth,
-                'split_cumulative': self.split, 'gpu_stages': self.gpu}
+                'split_cumulative': self.split, 'gpu_stages': self.gpu,
+                'dflash': self.dflash, 'widths': self.widths}
 
 
-def receive_profile(take, send, source, cap, mode, stages=4, started=None):
+def receive_profile(take, send, source, cap, mode, stages=4, started=None, warm=False):
     """Drain DONE+summary and then the *later* ordered stderr depth marker.
 
     That marker can also arrive before DONE because stdout/stderr are independent.
@@ -142,18 +189,33 @@ def receive_profile(take, send, source, cap, mode, stages=4, started=None):
             q.need(not line.startswith(('T ', 'DONE ', 'INFO ', 'READY ', 'PP ', 'RESUME ')),
                    'Protocol frame after request completion while waiting for depth')
     q.need(0 <= row['generated'] <= cap, 'Actual generated count exceeds request cap')
-    q.need(row['reused'] == 0, 'Cold native diagnostic unexpectedly reused a prompt')
+    if not warm:
+        q.need(row['reused'] == 0, 'Cold native diagnostic unexpectedly reused a prompt')
     q.need(row['finish'] != 'length' or row['generated'] == cap, 'Length finish before cap')
     finite(row['pp_ms'])
     finite(row['tg_ms'])
     row.update(diagnostics=diag.finish(row, mode, stages), request_sha256=source['request_sha256'],
                corpus_index=source['corpus_index'], frozen_generated_cap=source['frozen_generated_cap'],
                original_request_cap=source['cap'])
+    if warm:
+        expected = source['expected_observation']
+        q.need('resume' in row, 'Warm request lacks native RESUME checkpoint position')
+        for native_key, frozen_key in (('generated', 'engine_generated'), ('reused', 'reused_tokens'),
+                                       ('read_n', 'fresh_tokens'), ('finish', 'finish'),
+                                       ('output_sha256', 'output_ids_sha256')):
+            q.need(row[native_key] == expected[frozen_key], 'Warm own capture mismatch: ' + native_key)
+        q.need(row['diagnostics']['dflash'] is not None, 'Warm diagnostic requires actual DFlash census')
     return row
 
 
-def corpus_rows(corpus, screen_cap, indices):
+def corpus_rows(corpus, screen_cap, indices, warm=False):
     q.need(isinstance(corpus, dict) and isinstance(corpus.get('rows'), list) and corpus['rows'], 'Expected nonempty corpus rows')
+    if warm:
+        q.need(corpus.get('schema') == 'qwen4-warm-decode-profile-corpus-v1' and
+               corpus.get('initial_cache_state') == 'empty' and len(corpus['rows']) >= 2,
+               'Warm corpus must record a complete ordered sequence from empty cache')
+        q.need(screen_cap is None and not indices, 'Warm history cannot be truncated or skip seed turns')
+        q.need(re.fullmatch(r'[0-9a-f]{64}', corpus.get('capture_sha256', '')), 'Warm capture provenance required')
     selected = set(indices) if indices else set(range(len(corpus['rows'])))
     q.need(selected <= set(range(len(corpus['rows']))), 'Corpus index out of range')
     out = []
@@ -169,16 +231,102 @@ def corpus_rows(corpus, screen_cap, indices):
         observed = value.get('expected_observation', {}).get('engine_generated', value['cap'])
         q.need(isinstance(observed, int) and not isinstance(observed, bool) and 0 < observed <= value['cap'],
                'Invalid frozen actual generated count')
-        cap = min(observed, screen_cap) if screen_cap else observed
+        cap = value['cap'] if warm else min(observed, screen_cap) if screen_cap else observed
         q.need(len(value['ids']) + cap <= 350000, 'Request exceeds qualified context')
+        if warm:
+            expected = value.get('expected_observation', {})
+            q.need('engine_generated' in expected, 'Warm actual generated count required')
+            q.need(value.get('token_ids_sha256') == token_sha, 'Warm input token hash required')
+            q.need(type(expected.get('reused_tokens')) is int and type(expected.get('fresh_tokens')) is int and
+                   0 <= expected['reused_tokens'] < len(value['ids']) and
+                   expected['fresh_tokens'] + expected['reused_tokens'] == len(value['ids']), 'Invalid warm prefix accounting')
+            q.need((expected['reused_tokens'] == 0) == (index == 0), 'Expected cold seed then actual warm continuations')
+            q.need(expected.get('finish') in ('length', 'stop') and
+                   (expected['finish'] != 'length' or observed == cap), 'Warm finish/cap mismatch')
+            q.need(re.fullmatch(r'[0-9a-f]{64}', expected.get('output_ids_sha256', '')), 'Own captured output hash required')
         out.append(dict(value, corpus_index=index, case='agentops/' + str(index),
                         frozen_generated_cap=observed, effective_cap=cap))
     return out
 
 
+def clean_profile_environment(env):
+    selector = 'STRATA_DFLASH2_QWEN_PROFILE'
+    if selector in env:
+        q.need(env[selector] == 'mixed' and env.get('STRATA_DFLASH2') == MIXED_DRAFTER,
+               'Only the pinned mixed DFlash2 arithmetic selector is admitted')
+    q.clean_environment({key: value for key, value in env.items() if key != selector})
+    q.need('STRATA_SPEC_DEPTH' not in env, 'Base config contains a depth observer')
+    q.need(not any(re.search(r'RECORD|REPLAY', key) for key in env if key.startswith('STRATA_')),
+           'Profiling cannot replay or record a forced drafter trajectory')
+
+
+def validate_cache_policy(args, warm):
+    expected = {'--adapt-every': '0', '--pipeline-windows': '0', '--prompt-cache': '6' if warm else '0'}
+    if warm:
+        expected.update({'--prompt-cache-every': '16384', '--conversation-cache-mib': '0'})
+        if '--prompt-cache-root' in args:
+            expected['--prompt-cache-root'] = '2048'
+    for key, value in expected.items():
+        q.need(args.count(key) == 1 and args.index(key) + 1 < len(args) and args[args.index(key) + 1] == value,
+               'This diagnostic requires explicit ' + key + ' ' + value)
+
+
+def profile_modes(warm, requested):
+    modes = requested or (['clean', 'timing', 'clean'] if warm else ['clean', 'timing', 'verify'])
+    if warm:
+        q.need(modes in (['clean', 'timing', 'clean'], ['clean', 'phase', 'clean']),
+               'Warm requires clean/(timing or phase)/clean; VERIFY_PROFILE excludes MICRO4')
+    else:
+        q.need('phase' not in modes, 'Phase mode requires the explicit warm corpus contract')
+        q.need(len(modes) == len(set(modes)), 'Repeated profiling mode')
+    return modes
+
+
+def split_deltas(previous, current):
+    """Difference rounded cumulative totals; scopes include all verifier activity.
+
+    Each printed mean has ±0.0005 ms uncertainty, multiplied by its cumulative
+    population before subtraction. These host counters are not GPU timings.
+    """
+    q.need(not previous or set(previous) == set(current), 'Split owner set changed')
+    result = {}
+    for stage, now in current.items():
+        before = previous.get(stage, {})
+        n, old_n = now['cumulative_windows'], before.get('cumulative_windows', 0)
+        q.need(n > old_n, 'Nonincreasing cumulative verifier window count')
+        intervals = {}
+        for key in ('gpu_wait_ms', 'pool_plan_ms', 'staging_ms', 'commit_ms'):
+            lo = max(0., now[key] - .0005) * n - (before.get(key, 0.) + .0005) * old_n
+            hi = (now[key] + .0005) * n - max(0., before.get(key, 0.) - .0005) * old_n
+            q.need(hi >= -1e-9, 'Cumulative verifier timer moved backwards beyond rounding')
+            intervals[key] = [max(0., lo), max(0., hi)]
+        result[stage] = {'verifier_windows': n - old_n, 'host_total_ms_bounds': intervals,
+                         'scope': 'All verifier activity between request boundaries; not exclusive GPU decode cost'}
+    return result
+
+
+def clean_bracket(before, observed, after):
+    """Empirical drift/rounding bracket, never a statistical or pure observer bound."""
+    result = {}
+    for scope, select in (('all', lambda r: True), ('warm', lambda r: r['reused'] > 0)):
+        arms = [[r for r in rows if select(r)] for rows in (before, observed, after)]
+        q.need(all(len(rows) == len(arms[0]) and rows for rows in arms), 'Empty/unmatched clean bracket')
+        intervals = []
+        for rows in arms:
+            total = sum(r['tg_ms'] for r in rows)
+            intervals.append([max(0., total - .05 * len(rows)), total + .05 * len(rows)])
+        low_clean, high_clean = min(intervals[0][0], intervals[2][0]), max(intervals[0][1], intervals[2][1])
+        q.need(low_clean > 0, 'Clean decode denominator is unresolved by native rounding')
+        result[scope] = {'decode_ms_bounds': dict(zip(('clean_before', 'observed', 'clean_after'), intervals)),
+                         'observed_ratio_to_clean_range': [intervals[1][0] / high_clean, intervals[1][1] / low_clean]}
+    return {'scopes': result, 'confidence_interval': False, 'pure_observer_overhead_claim': False,
+            'reason': 'Two clean controls bound observed drift, not all system variability; adaptive work may differ'}
+
+
 def summarize(rows):
     out = {'requests': len(rows), 'generated': sum(r['generated'] for r in rows),
-           'read_n': sum(r['read_n'] for r in rows), 'accepted': sum(r['accept'] for r in rows),
+           'read_n': sum(r['read_n'] for r in rows), 'reused': sum(r['reused'] for r in rows),
+           'accepted': sum(r['accept'] for r in rows),
            'offered': sum(r['offered'] for r in rows), 'tg_ms': sum(r['tg_ms'] for r in rows),
            'pp_ms': sum(r['pp_ms'] for r in rows), 'wall_ms': sum(r['wall_ms'] for r in rows)}
     out['pooled_tg_tps'] = 1000 * out['generated'] / out['tg_ms'] if out['tg_ms'] else None
@@ -191,18 +339,40 @@ def summarize(rows):
         out['weighted_ms_per_window'] = {key: sum(r[key] * r['windows'] for r in timings) / windows
                                          for key in TIMING_KEYS if key.endswith('_ms')}
         out['tokens_per_instrumented_window'] = sum(r['generated'] for r in rows if r['diagnostics']['timing']) / windows
+    widths = [r['diagnostics']['widths'] for r in rows if r['diagnostics'].get('widths')]
+    if widths:
+        out['dflash_noninitial_widths'] = {}
+        for t in range(1, 9):
+            count = sum(r['noninitial_counts'][t-1] for r in widths)
+            total = sum(r['noninitial_counts'][t-1] * r['verify_commit_mean_ms'][t-1] for r in widths)
+            out['dflash_noninitial_widths'][str(t)] = {'windows': count,
+                'verify_commit_total_ms_bounds': [max(0., total - .0005 * count), total + .0005 * count],
+                'verify_commit_mean_ms': total / count if count else None,
+                'scope': 'Actual tw0 to tw2 verifier/commit/emit interval; excludes drafter and initial window'}
     return out
 
 
-def compare(reference, candidate):
+def compare(reference, candidate, warm=False):
     q.need(len(reference) == len(candidate), 'Unmatched profiling arms')
     keys = ('case', 'input_sha256', 'request_sha256', 'cap', 'tokens', 'finish', 'prompt',
-            'reused', 'read_n', 'accept', 'offered')
+            'reused', 'read_n') + (() if warm else ('accept', 'offered'))
+    raw_differences = []
     for a, b in zip(reference, candidate):
         for key in keys:
             q.need(a[key] == b[key], a['case'] + ': profiling trajectory mismatch in ' + key)
-    return {'matched_requests': len(reference), 'output_ids_and_spec_counters_equal': True,
-            'committed_state_compared': False}
+        differences = {key: [a[key], b[key]] for key in ('accept', 'offered') if a[key] != b[key]}
+        for key, fields in (('widths', ('noninitial_counts',)),
+                            ('dflash', ('windows', 'asks', 'context_rows'))):
+            values = [{f: r['diagnostics'].get(key, {}).get(f) for f in fields}
+                      if r['diagnostics'].get(key) else None for r in (a, b)]
+            if values[0] != values[1]:
+                differences[key] = values
+        if differences:
+            raw_differences.append({'case': a['case'], 'differences': differences})
+    return {'matched_requests': len(reference), 'output_ids_and_prefix_counters_equal': True,
+            'output_ids_and_spec_counters_equal': all((a['accept'], a['offered']) == (b['accept'], b['offered'])
+                                                       for a, b in zip(reference, candidate)),
+            'raw_adaptive_differences': raw_differences, 'committed_state_compared': False}
 
 
 def pinned(path, expected, label):
@@ -211,6 +381,7 @@ def pinned(path, expected, label):
 
 
 def run(a):
+    warm = a.cache_semantics == 'warm'
     q.clean_environment(os.environ)
     q.need('STRATA_SPEC_DEPTH' not in os.environ, 'Remove inherited STRATA_SPEC_DEPTH')
     name = os.environ.get('QWEN4_LAB_NAME', '')
@@ -223,16 +394,17 @@ def run(a):
     corpus = pinned(a.corpus, a.corpus_sha256, 'Corpus')
     cfg = json.loads(Path(config).read_text())
     q.need(isinstance(cfg.get('args'), list) and all(isinstance(x, str) for x in cfg['args']), 'Invalid native args')
-    for key in ('--prompt-cache', '--adapt-every', '--pipeline-windows'):
-        q.need(cfg['args'].count(key) == 1 and cfg['args'].index(key) + 1 < len(cfg['args']) and
-               cfg['args'][cfg['args'].index(key) + 1] == '0', 'This diagnostic requires explicit ' + key + ' 0')
+    validate_cache_policy(cfg['args'], warm)
     q.need(isinstance(cfg.get('env', {}), dict), 'Invalid profile environment')
     env = dict(cfg.get('env', {}))
-    q.clean_environment(env)
-    q.need('STRATA_SPEC_DEPTH' not in env, 'Base config contains a depth observer')
+    clean_profile_environment(env)
     q.need(all(re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', k) and '\x00' not in str(v) for k, v in env.items()), 'Invalid environment entry')
     q.need(env.get('ROCR_VISIBLE_DEVICES', '0,1,2,3') == '0,1,2,3', 'Unexpected GPU visibility')
     env['ROCR_VISIBLE_DEVICES'] = '0,1,2,3'
+    if warm:
+        q.need(env.get('STRATA_DFLASH2') not in (None, '', '0') and str(env.get('STRATA_DFLASH2_T')) == '0' and
+               str(env.get('STRATA_Q4_MICROPIPE')) == '4' and str(env.get('STRATA_QWEN4_TREE', '0')) == '0',
+               'Warm profile requires selected adaptive serial DFlash2/MICRO4, no tree')
     mounts = []
     for value in a.mount:
         path = Path(value).absolute()
@@ -242,14 +414,18 @@ def run(a):
     corpus_data = json.loads(Path(corpus).read_text())
     q.need(corpus_data.get('config_sha256', a.config_sha256) == a.config_sha256,
            'Rendered corpus/config binding differs')
+    if warm:
+        for key in ('source_commit', 'elf_sha256', 'config_sha256'):
+            q.need(corpus_data.get(key) == getattr(a, key), 'Warm own baseline binding differs: ' + key)
     sampling = corpus_data.get('sampling', {})
     for key, value in {'temperature': 0, 'top_k': 1, 'top_p': 1, 'seed': 1234,
                        'min_p': 0, 'repetition_penalty': 1, 'frequency_penalty': 0,
                        'presence_penalty': 0}.items():
         q.need(sampling.get(key, value) == value, 'Unsupported corpus sampling: ' + key)
-    rows = corpus_rows(corpus_data, a.screen_cap, a.index)
-    modes = a.mode or ['clean', 'timing', 'verify']
-    q.need(len(modes) == len(set(modes)), 'Repeated profiling mode')
+    rows = corpus_rows(corpus_data, a.screen_cap, a.index, warm)
+    modes = profile_modes(warm, a.mode)
+    q.need('verify' not in modes or str(env.get('STRATA_Q4_MICROPIPE', '0')) == '0',
+           'VERIFY_PROFILE is incompatible with MICRO; do not change production dispatch to make profiling run')
     out = Path(a.out).absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     identity = {'schema': 'qwen4-native-decode-profile-v1', 'scope': 'NATIVE_DIAGNOSTIC',
@@ -260,15 +436,23 @@ def run(a):
                 'modes': modes, 'corpus_indices': [r['corpus_index'] for r in rows], 'screen_cap': a.screen_cap,
                 'sampling': {'temperature': 0, 'top_k': 1, 'top_p': 1, 'seed': 1234,
                              'min_p': 0, 'penalty_repeat': 1, 'penalty_freq': 0, 'penalty_present': 0},
-                'ckpt': 0, 'per_request_pipe': None, 'state_hashes': False, 'ttcr_measured': False,
+                'cache_semantics': a.cache_semantics, 'capture_sha256': corpus_data.get('capture_sha256'),
+                'ckpt': int(warm), 'per_request_pipe': None, 'state_hashes': False, 'ttcr_measured': False,
                 'verify_profile_disables_fast_paths': True, 'split_timing_is_process_cumulative': True,
+                'decode_timer_scope': 'Native loop duration; final wait_commit is after decode_ms, within request wall time',
+                'width_timer_scope': 'Actual noninitial verify+commit/emit; drafter is separate request aggregate',
+                'gpu_phase_costs_requested': 'phase' in modes,
+                'phase_reader_sha256': q.sha(Path(__file__).with_name('adaptive_phase_trace.py')) if 'phase' in modes else None,
+                'phase_clock_sha256': q.sha(Path(__file__).with_name('phase_clock.py')) if 'phase' in modes else None,
                 'commit_timing_disabled': 'Static cross-device event-pair observer needs repair before use'}
     q.dump(out / 'identity.private.json', identity)
     summary, reference = {'status': 'RUNNING', 'identity': identity, 'arms': []}, None
+    all_results = []
     q.dump(out / 'summary.private.json', summary)
     try:
-        for mode in modes:
-            arm = out / mode
+        for ordinal, mode in enumerate(modes):
+            arm_name = f'{ordinal:02d}-{mode}' if warm else mode
+            arm = out / arm_name
             arm.mkdir(mode=0o700)
             owner = uuid.uuid4().hex
             arm_env = dict(env, **MODE_ENV[mode])
@@ -285,35 +469,69 @@ def run(a):
             q.dump(arm / 'resolved.private.json', {'cmd': cmd, 'owner': owner, 'env': arm_env})
             native = q.Native(cmd, name, owner, arm / 'native.private.log', a.arm_timeout)
             results, complete = [], False
+            previous_split = {}
             try:
                 native.ready(a.startup_timeout)
                 q.dump(arm / 'info.private.json', native.info)
                 with (arm / 'requests.private.jsonl').open('w', buffering=1) as stream:
                     for source in rows:
                         cap = source['effective_cap']
+                        raw_begin = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) if warm else None
                         begin = time.monotonic_ns()
-                        native.send(q.native_request_line(source['ids'], cap, 0, None))
+                        native.send(q.native_request_line(source['ids'], cap, int(warm), None))
                         until = time.monotonic() + a.request_timeout
                         row = receive_profile(lambda: native.take(until), native.send, source, cap,
-                                              mode, int(native.info['prefill_stages']), begin)
+                                              mode, int(native.info['prefill_stages']), begin, warm=warm)
+                        if warm:
+                            row.update(raw_before_ns=raw_begin, raw_after_ns=time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW))
+                        if warm and mode != 'clean':
+                            current = row['diagnostics']['split_cumulative']
+                            row['diagnostics']['split_request_delta'] = split_deltas(previous_split, current)
+                            previous_split = current
+                        if warm and results:
+                            previous_ids = rows[len(results)-1]['ids'] + results[-1]['tokens'][:-1]
+                            row['previous_committed_token_lcp'] = next((i for i, pair in enumerate(zip(previous_ids, source['ids']))
+                                                                       if pair[0] != pair[1]), min(len(previous_ids), len(source['ids'])))
+                            row['checkpoint_source_classified'] = False
                         results.append(row)
                         stream.write(json.dumps(row, sort_keys=True) + '\n')
-                        print(json.dumps({'mode': mode, 'corpus_index': source['corpus_index'],
+                        print(json.dumps({'mode': mode, 'arm': arm_name, 'corpus_index': source['corpus_index'],
                                           'generated': row['generated'], 'tg_ms': row['tg_ms'],
-                                          'pp_ms': row['pp_ms'], 'finish': row['finish']}), flush=True)
+                                          'pp_ms': row['pp_ms'], 'reused': row['reused'],
+                                          'read_n': row['read_n'], 'finish': row['finish']}), flush=True)
                 complete = True
             finally:
                 native.close(complete)
                 if native.p.stdin:
                     native.p.stdin.close()
-            arm_summary = dict(summarize(results), mode=mode)
+            if mode == 'phase':
+                import adaptive_phase_trace as phase
+                requests = [{'corpus_index': row['corpus_index'], 'input_tokens': row['n'],
+                             'generated': row['generated'], 'reused': row['reused'], 'first_width': 1,
+                             'raw_before_ns': row['raw_before_ns'], 'raw_after_ns': row['raw_after_ns'],
+                             'noninitial_counts': row['diagnostics']['widths']['noninitial_counts']}
+                            for row in results]
+                q.dump(arm / 'phase-requests.private.json', requests)
+                trace = phase.analyze(phase.parse((arm / 'native.private.log').read_text()), requests, warm=True)
+                trace['input_sha256'] = q.sha(arm / 'native.private.log')
+                q.dump(arm / 'phase-analysis.private.json', trace)
+            arm_summary = dict(summarize(results), mode=mode, arm=arm_name)
+            if mode == 'phase':
+                arm_summary['warm_phase_analysis'] = {'status': trace['status'], 'widths': trace['widths'],
+                                                      'sha256': q.sha(arm / 'phase-analysis.private.json')}
+            if warm:
+                arm_summary['cold_seed'] = summarize(results[:1])
+                arm_summary['warm_continuations'] = summarize(results[1:])
             if reference is not None:
-                arm_summary['parity'] = compare(reference, results)
+                arm_summary['parity'] = compare(reference, results, warm)
             else:
                 reference = results
             q.dump(arm / 'summary.private.json', arm_summary)
             summary['arms'].append(arm_summary)
+            all_results.append(results)
             q.dump(out / 'summary.private.json', summary)
+        if warm:
+            summary['clean_bracket'] = clean_bracket(*all_results)
         summary['status'] = 'PASS_NATIVE_DIAGNOSTIC'
     except Exception as exc:
         summary.update(status='FAIL', error=str(exc))
@@ -330,6 +548,7 @@ def main():
     parser.add_argument('--image', default=q.IMAGE)
     parser.add_argument('--mount', action='append', required=True)
     parser.add_argument('--mode', action='append', choices=sorted(MODE_ENV))
+    parser.add_argument('--cache-semantics', choices=('cold', 'warm'), default='cold')
     parser.add_argument('--screen-cap', type=int)
     parser.add_argument('--index', type=int, action='append')
     parser.add_argument('--startup-timeout', type=int, default=300)
