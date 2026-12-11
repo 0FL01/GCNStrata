@@ -5,7 +5,6 @@
 // MIT license, third_party/ggml/LICENSE).  The block structs and codebook grids come from its ggml-common.h,
 // included unchanged.
 #include "strata/kernels/iq_kernels.hpp"
-#include "strata/kernels/qwen4_affine_gu.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/kernels/gfx_arch.hpp"
@@ -2651,7 +2650,6 @@ void launch_mmvq(const uint8_t* W, size_t rb, const block_q8_1* X, float* y, int
     }
 }
 
-
 // ---------------------------------------------------------------- S26 STRATA_EXPERT_V2=1 (opt-in): IQ3_S gate/up + IQ4_NL down
 // Bitwise equal to native_gu_multi_kernel / native_down_multi_kernel (S26 harness, real UD-IQ4_XS expert blobs, T 1-3,
 // memcmp of every output): each row's lane sums and warp_sum are the same; a warp interleaves RPW rows (more loads in
@@ -2951,7 +2949,6 @@ __global__ void __launch_bounds__(256) s26_down_l_kernel(const unsigned long lon
                 if (c < n && lane == c) out[(size_t) ent_dst[e + c] * L.n_embd + r0 + 8 * q] = s[q][c];
     }
 }
-
 
 // S26: swiglu_entries_kernel + quantize_q8_1_kernel in one launch (the same h expression, then the same block quantizer,
 // contraction off so the product cannot fuse into the first sum); h is still written (it is the scratch the old pair used)
@@ -4382,7 +4379,6 @@ size_t native_expert_scratch_bytes(int64_t cap, int64_t n_ff) {
     return 3 * ((f + 255) & ~(size_t) 255) + (((size_t) cap * (size_t) (n_ff / 32) * sizeof(block_q8_1) + 255) & ~(size_t) 255);
 }
 
-
 // The AMD layouts below (STRATA_EXP_MODE) also build for CUDA: Volta takes mode 8 by default (exp_mode), every
 // other CUDA card keeps mode 0, the CUDA layout above.
 #define STRATA_EXP_LAYOUTS 1
@@ -5487,23 +5483,6 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
         default: std::fprintf(stderr, "native_expert_grouped: down type %d\n", L.d_type); std::exit(1);
     }
     check("native_expert_grouped/down");
-}
-
-bool native_qwen4_down_grouped(const NativeExpertLayout& L,
-                              const unsigned long long* gp,const int32_t* starts,
-                              const int32_t* ng,const int32_t* dst,int cap_groups,
-                              const void* hidden,float* parts,void* stream) {
-    if(!gp || !starts || !ng || !dst || !hidden || !parts || cap_groups<1 || cap_groups>256 ||
-       L.gu_type!=12 || L.d_type!=13 || L.n_embd!=2048 || L.n_ff!=512 ||
-       L.gu_row!=1152 || L.d_row!=352 || L.up_off!=589824 || L.tail_off!=0 ||
-       (L.down_off!=kQwen4AffineOriginalGuBytes && L.down_off!=kQwen4AffineGuBytes) ||
-       L.bytes!=L.down_off+720896)return false;
-    // Q5_K is the original whole-K native down path. Entry count is device
-    // resident and unbounded by decode width: prefill can supply 32768 entries.
-    const dim3 grid(2048/8,unsigned(cap_groups));
-    launch_down<13>(grid,static_cast<cudaStream_t>(stream),gp,starts,ng,dst,
-                    static_cast<const block_q8_1*>(hidden),L,parts);
-    return cudaGetLastError()==cudaSuccess;
 }
 
 #include "qwen4_kquant_grouped.cuh"

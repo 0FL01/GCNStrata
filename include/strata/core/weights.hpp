@@ -43,7 +43,6 @@ enum class WeightKind : int {
     Bf16InF32 = 1,  ///< the pack holds the bf16 value promoted to f32: take the HIGH 16 BITS (exact)
     F32 = 2,        ///< copy 4 bytes per element
     F16InF32 = 3,   ///< an f16 value promoted to f32: a real f32->f16 conversion, not a truncation
-    Qwen4HcF16 = 6, ///< runtime-only opt-in HC DOT2 v1; never an index.txt source format
 };
 
 struct WeightRef {
@@ -100,12 +99,6 @@ struct WeightRef {
     /// STRATA_HC_Q8 (experiment): non-null when `data` holds int8 codes [ne1][ne0] of a BF16 hyper-connection
     /// projection quantized Q8_0-style (one fp32 scale per 32 contiguous values, `q8_scale[ne1][ne0 / 32]`).
     const float* q8_scale = nullptr;
-    /// Mixed HC profile: immutable FP16 decode image in the same owner arena.
-    /// `data` and `kind` remain the canonical BF16 form consumed by prefill.
-    /// No separate allocation or per-call conversion owns this image.
-    const uint16_t* hc_dot2 = nullptr;
-    uint64_t hc_dot2_bytes = 0;
-
     // Borrowed immutable sidecar from the same NativeDense owner as native_data.
     // This explicit profile consumes the same bank in decode and prefill.
     const void* dense_w4 = nullptr;

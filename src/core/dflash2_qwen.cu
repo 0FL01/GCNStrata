@@ -1089,25 +1089,6 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     return r;
 }
 
-
-Result Drafter::ask_lattice(int32_t anchor, int64_t p, int n, SelectorLattice& lattice, Timing* timing) {
-    lattice = SelectorLattice{};
-    const Result result = ask(anchor, p, n, timing);
-    auto& d = *impl_;
-    const OnDevice on(d.device);
-    // At depth zero edges_kernel writes only the anchor's sixteen choices.
-    // Do not export its intentionally unwritten fifteen predecessor rows.
-    check(cudaMemcpyAsync(lattice.edges.data(), d.edges, kTop * sizeof(float),
-                          cudaMemcpyDeviceToHost, d.st), "read anchor selector edges");
-    if (result.steps > 1)
-        check(cudaMemcpyAsync(lattice.edges.data() + kTop * kTop, d.edges + kTop * kTop,
-                              size_t(result.steps - 1) * kTop * kTop * sizeof(float),
-                              cudaMemcpyDeviceToHost, d.st), "read conditional selector edges");
-    check(cudaStreamSynchronize(d.st), "complete selector lattice readback");
-    lattice.steps = result.steps;
-    return result;
-}
-
 #ifdef STRATA_DFLASH2_INSPECT
 Result Drafter::ask_refined(int32_t anchor, int64_t p, int n, int frozen,
                             Result* first, Timing* timing, float* host_hidden) {

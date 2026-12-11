@@ -106,6 +106,10 @@ def environment(values: list[str]) -> dict[str, str]:
 
 
 def prepare(a) -> dict:
+    if a.mtp:
+        raise ValueError("--mtp is retired; Qwen4 uses DFlash2")
+    if a.family == "qwen4exp" and (a.vision_exe or a.mmproj):
+        raise ValueError("Qwen4 is text-only; vision belongs to the separate Inkling engine")
     extra = list(a.engine_arg)
     if a.engine_args_file:
         loaded = json.loads(a.engine_args_file.read_text(encoding="utf-8-sig"))
@@ -126,7 +130,7 @@ def prepare(a) -> dict:
     if a.family == "qwen4exp" and not a.pack:
         raise ValueError("Qwen4Exp preparation requires --pack (tools/iq_pack.py or tools/strata_pack.py output)")
     args = ["--native" if a.family == "qwen4exp" else "--model", str(a.model.absolute()), "--max-context", str(a.context)]
-    for flag, value in (("--pack", a.pack), ("--mtp", a.mtp), ("--draft-model", a.draft_model), ("--ple-gguf", a.ple_gguf)):
+    for flag, value in (("--pack", a.pack), ("--draft-model", a.draft_model), ("--ple-gguf", a.ple_gguf)):
         if value:
             args += [flag, str(value.absolute())]
     cfg = {"schema": SCHEMA_VERSION, "backend": "hip", "family": a.family,

@@ -38,14 +38,13 @@ need('-march=x86-64 -mtune=generic -mno-avx -mno-avx2 -mno-fma -mno-f16c' in blo
 with tempfile.TemporaryDirectory(prefix='q2-test-isa-') as name:
     work = Path(name)
     gate_cases = 0
-    for enabled, msvc, floor in itertools.product((False, True), (False, True), ('', 'avx', 'none')):
+    for enabled, floor in itertools.product((False, True), ('', 'avx', 'none')):
         script = work / 'gate.cmake'
         script.write_text(f'set(STRATA_BUILD_TESTS {"ON" if enabled else "OFF"})\n'
-                          f'set(MSVC {"ON" if msvc else "OFF"})\n'
                           f'set(STRATA_ISA_FLOOR "{floor}")\n{condition}\n'
                           'message("ADMITTED")\nelse()\nmessage("EXCLUDED")\nendif()\n')
         result = run(['cmake', '-P', str(script)])
-        want = 'ADMITTED' if enabled and not msvc and floor == '' else 'EXCLUDED'
+        want = 'ADMITTED' if enabled and floor == '' else 'EXCLUDED'
         need(result.returncode == 0 and result.stderr.strip() == want, 'CMake gate truth table')
         gate_cases += 1
     flags = [*shlex.split(os.environ.get('CXX', 'c++')), '-std=c++17', '-O2',

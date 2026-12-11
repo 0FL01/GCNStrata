@@ -93,6 +93,15 @@ static void check_serial(bool merged, int chain_n) {
     std::string err;
     const bool defer_primary_commit = false, from_sfx = false, sfx_on = false;
     const bool timed_round = !merged;
+    // Optional draft-depth observers do not change this stop-budget fixture.
+    const bool df2 = false, first_window = false, mtp_adapt_on = false;
+    struct DraftObserver {
+        void observe_accept(float, int, int) { std::abort(); }
+        void observe_accept(const float*, int, int) { std::abort(); }
+    } df2_pol, mtp_depth_policy;
+    const float df2_margin = 0;
+    const std::vector<float> dprob(T, 0);
+    int mtp_adapt_widths[4] = {};
     const int sfx_match = 0, cm = 0, primary_context = 0;
     int draft_offered = 0, draft_accepted = 0;
     const auto round0 = Clock::now();

@@ -88,7 +88,7 @@ int main(int argc,char** argv)try{
     setenv("STRATA_Q4_AFFINE_GU","0",1);setenv("STRATA_Q4_W4A4",mode,1);fixture();
     const uint64_t payload=compact?1966080:2359296;
     std::string err;
-    need(P::front32()&&P::coeff16()==compact&&P::front32_coeff16()==compact&&!P::modality_requested(),
+    need(P::front32()&&P::coeff16()==compact&&P::front32_coeff16()==compact,
          "Front32 did not resolve its explicit immutable profile");
     need(C::layout_ok(strata::core::kCompiledGeometry,err),err.c_str());
     uint64_t added=0,source_offset=0;std::array<uint64_t,4> owners{};
@@ -178,7 +178,6 @@ int main(int argc,char** argv)try{
     for(int d=0;d<4;++d){Cache c;c.owner=d;need(census.owner(c,d,10*d,10*d+10,err),"complete CPU census rejected");}
     need(census.finish(err),"complete CPU footer rejected");
     census.seen[7*256+255]=false;need(!census.finish(err),"missing last front identity admitted");
-    need(!P::publish_leaf(P::ExpertLeaf::Original),"Front32 allowed undeclared modality transition");
     std::printf("PASS_FRONT32_CACHE mode=%s checks=%d mock_transport_only=1 actual_weight_inventory=0 independent_half_reference=%d\n",
                 mode,checks,int(compact));
     return 0;

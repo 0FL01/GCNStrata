@@ -29,13 +29,6 @@ struct Timing {
     float total_ms = 0;     // GPU events, from embeddings through walk
 };
 
-// Proposal-only native selector graph. Depth zero uses just predecessor slot
-// zero; later depths contain all16x16 edges. No target future token enters it.
-struct SelectorLattice {
-    int steps = 0;
-    std::array<float, (kBlock - 1) * kTop * kTop> edges{};
-};
-
 #ifdef STRATA_DFLASH2_INSPECT
 // Benchmark-only observation. The engine target does not define this macro.
 inline constexpr int kInspectTop = 64, kInspectRank = 256;
@@ -81,11 +74,6 @@ public:
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr);
-
-    // Same ask plus a bounded readback of its already-computed selector edges.
-    // Ordinary ask and the engine's linear dispatch are unchanged.
-    Result ask_lattice(int32_t anchor_id, int64_t p, int B, SelectorLattice& lattice,
-                       Timing* timing = nullptr);
 
 #ifdef STRATA_DFLASH2_INSPECT
     // Observe the immediately preceding ask; context/reset invalidate it.

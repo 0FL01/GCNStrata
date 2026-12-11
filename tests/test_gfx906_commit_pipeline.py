@@ -4,7 +4,7 @@
 Run from the repository root: python3 tests/test_gfx906_commit_pipeline.py
 Requires Linux x86-64, Python 3, and a C++17 compiler (CXX, default c++).
 Compiles actual extracted production methods against a deterministic fake runtime
-under both HIP and non-HIP guards. No GPU, HIP SDK, or model is required.
+for the gfx906 HIP path. No GPU, HIP SDK, or model is required.
 Expected negative publication tests abort child processes; core dumps are disabled.
 These tests do not establish GPU ordering, token parity, or performance.
 """
@@ -61,6 +61,13 @@ int cudaEventElapsedTime(float* p,void*,void*){*p=0;return 0;}
 double ms_since(Clock::time_point){return 0;}
 namespace strata { namespace kernels {
 bool gfx_arch_is(const char* s,const char* expected){size_t n=std::strlen(expected);return std::strncmp(s,expected,n)==0&&(s[n]==0||s[n]==':');}
+// Tap capture is independent of commit ownership and disabled in this fixture.
+namespace dflash_qwen {
+constexpr int kTaps=3, kTapLayers[kTaps]={1,2,3};
+bool taps_dump_enabled(){return false;} bool sink_enabled(){return false;}
+void taps_dump_rows(float*,int,int64_t,int,int,int,void*){std::abort();}
+void sink_tag_rows(int,int,int){std::abort();}
+}
 }}
 static bool g_commit_async=false;
 struct Verifier {
@@ -72,6 +79,8 @@ CONTEXT
  Verifier* next_=nullptr; int device_=0; bool last_batch_=false,batch_rec_=false,always_publish_=false;
  void* ext_stream_=nullptr; std::atomic<bool> released_{false};
  bool primary_commit_live_=false,commit_pending_=false; int last_t_=2,max_t_=2,last_pos0_=0;
+ struct Geometry{int n_layers=0,n_embd=0;}; Geometry* g_=nullptr;
+ float* taps_=nullptr; void* sink_ev_=nullptr; int64_t lb_=0,le_=-1;
  int params[4]={}; int* h_commit_=params; void *cs_=(void*)1,*commit_exec_=(void*)1,*commit_done_=(void*)1;
  int last_tokens_[2]={}; struct Session{int ple_prev[2]={};} session; Session* ss_=&session;
  double ms_commit=0; bool self_commit=false;
@@ -94,7 +103,6 @@ int main(){
  reset(); Verifier a,b; a.next_=&b;b.device_=1;auto ctx=eligible();std::string err;
  for(const char* value:{"","0","true","10","01"}){setenv("STRATA_PRIMARY_COMMIT_OVERLAP",value,1);CHECK(!a.can_defer_primary_commit(ctx));setenv("STRATA_NO_PCIE_GROUP",value,1);CHECK(!no_pcie_group_device(0));}
  setenv("STRATA_PRIMARY_COMMIT_OVERLAP","1",1);setenv("STRATA_NO_PCIE_GROUP","1",1);
-#ifdef STRATA_USE_HIP
  CHECK(a.can_defer_primary_commit(ctx));CHECK(no_pcie_group_device(0));
  props[1].warpSize=32;CHECK(!a.can_defer_primary_commit(ctx));CHECK(!no_pcie_group_device(1));props[1].warpSize=64;
  std::strcpy(props[1].gcnArchName,"gfx1100");CHECK(!a.can_defer_primary_commit(ctx));CHECK(!no_pcie_group_device(1));props[1]=cudaDeviceProp{};
@@ -116,9 +124,6 @@ int main(){
  try { CHECK(a.commit(2,err,&ctx));PrimaryCommitScope scope{a,true,&worker};throw std::runtime_error("draft"); }catch(const std::runtime_error&){}
  CHECK(!a.primary_commit_live_&&!worker.joinable()&&joined);
  CHECK(a.commit(2,err,&ctx));{PrimaryCommitScope scope{a,true,nullptr};}CHECK(!a.primary_commit_live_);
-#else
- CHECK(!a.can_defer_primary_commit(ctx));CHECK(!no_pcie_group_device(0));
-#endif
  // With no context, the existing primary sync and final-stage async behavior remain unchanged.
  reset();CHECK(a.commit(2,err));CHECK(syncs[0]==1&&syncs[1]==1);g_commit_async=true;CHECK(a.commit(2,err));CHECK(syncs[0]==2&&b.commit_pending_);CHECK(a.wait_commit(err));
  // Shared publish_plan covers run/service/batch; reject null or nonzero count before publishing A.
@@ -136,7 +141,6 @@ assert 'const bool defer_primary_commit = primary_commit_eligible && !merged;' i
 assert gen.index('// Includes skipped drafts') < gen.index('pcie_auto_step(req_pcie_frac);',gen.index('// Includes skipped drafts'))
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp); (p/'test.cpp').write_text(preamble+'\n'+methods+'\n'+tests)
- for backend,flags in [('hip',['-DSTRATA_USE_HIP']),('fallback',[])]:
-  subprocess.run([*shlex.split(os.environ.get('CXX', 'c++')),'-std=c++17','-O2','-pthread',*flags,str(p/'test.cpp'),'-o',str(p/backend)],check=True)
-  subprocess.run([str(p/backend)],check=True)
-print('PASS: source binding and both host backend builds')
+ subprocess.run([*shlex.split(os.environ.get('CXX', 'c++')),'-std=c++17','-O2','-pthread','-DSTRATA_USE_HIP',str(p/'test.cpp'),'-o',str(p/'hip')],check=True)
+ subprocess.run([str(p/'hip')],check=True)
+print('PASS: source binding and gfx906 host fixture')

@@ -11,8 +11,6 @@
 #if defined(STRATA_QWEN4_HC_BUILT)
 #include "hc_qwen4.hpp"
 #endif
-#include "strata/core/qwen4_hc_dot2_policy.hpp"
-#include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "hc_qwen4_hpa_state.hpp"
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
@@ -59,7 +57,6 @@
 #include "q4_dense_capture.hpp"
 #include "q4_qsa_capture.hpp"
 #include "q4_qsa_wide.hpp"
-#include "strata/program/mtp_prefill_schedule.hpp"
 #include "strata/prefill/gemm.hpp"
 #include "strata/prefill/moe_mmq.hpp"
 #include "strata/prefill/moe_mmq_bucket.hpp"
@@ -1891,19 +1888,6 @@ bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::
 
 int64_t Prefill::chunk() const { return impl_->T; }
 
-bool Prefill::snapshot_source(const float*& rows,int64_t& capacity,int& device) const {
-    rows=nullptr;capacity=0;device=-1;
-    const Impl& m=*impl_;
-    if(!core::kQ4Lite || !m.g || m.g->n_layers!=40 || m.g->n_embd!=2048 || m.g->hc!=4 ||
-       m.device!=3 || stage_lb_!=30 || stage_le_!=40 || next_ || serial_stage_ || m.loop_plan ||
-       m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || !m.region || !m.R ||
-       m.T!=4096 || m.T_max!=4096 || !m.cs || m.f16_io || cpu_share_on() || split_help_env() ||
-       std::find(m.owned.begin(),m.owned.end(),m.R)==m.owned.end() ||
-       (reinterpret_cast<uintptr_t>(m.R)&255)) return false;
-    rows=m.R;capacity=m.T_max;device=m.device;
-    return true;
-}
-
 bool Prefill::attach_loop(const core::LoopPlan& plan, int owner, const core::LoopDeviceWeights* w, std::string& err,
                           int credits) {
     Impl& m = *impl_;
@@ -3578,36 +3562,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const int64_t ldx = hcd_exact() && T >= std::max<int64_t>(pf_switch_min_t(), 64) && !gr_unfused() &&
                                             !m.xn16_lo ? D + XN_PAD : D;
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
-                if(wd->kind==core::WeightKind::Qwen4HcF16) {
-                    // This numerical profile owns HC arithmetic in every prompt
-                    // and target decode row. Other prefill operators retain their
-                    // existing representations; no global FP16 prefill switch.
-                    if(!core::qwen4_hc_dot2::requested() || !core::kQ4Lite || g.n_layers!=40 ||
-                       wn->kind!=core::WeightKind::F32 || wu->kind!=core::WeightKind::Qwen4HcF16 ||
-                       wi->kind!=core::WeightKind::Qwen4HcF16 || !wd->resident || !wu->resident || !wi->resident ||
-                       m.f16_io || m.xn_f16 || m.xn16_lo || m.lo16_lo || m.mixed_bf_lo ||
-                       m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ ||
-                       gr_unfused() || hc_upmix() || hcd_exact() || cpu_share_on() || split_help_env()) {
-                        err="prefill: HC DOT2 requires owned ordinary Qwen4 main40 rows";return false;
-                    }
-                    strata::kernels::FusedGrArgs a;
-                    a.R=m.R;a.R_out=m.R;a.apply=false;a.w_norm=(const float*)wn->data;
-                    a.w_down=(const uint16_t*)wd->data;a.w_up=(const uint16_t*)wu->data;
-                    a.w_inject=(const uint16_t*)wi->data;a.eps=EPS;a.lo=m.lo;a.rs=m.grs;
-                    a.inject_out=m.inj;a.mixed=m.mixed;
-                    // This ordinary HC image carve has no consumer on another
-                    // stream. Typed HC owns its FP16 contents through this read;
-                    // the later residual/norm tail may overwrite it in order.
-                    strata::kernels::qwen4_hc_dot2_read_packed_batch(a,int(T),m.mixed_bf,m.mixed_h,
-                        m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
-                    normed=false;
-                } else {
-                if(core::qwen4_hc_dot2::requested() && !core::qwen4_hc_dot2::narrow_only()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}
-                if(core::qwen4_hc_dot2::narrow_only() && (wn->kind!=core::WeightKind::F32 ||
-                    !core::qwen4_hc_dot2::decode_weight_valid(*wd) || !core::qwen4_hc_dot2::decode_weight_valid(*wu) ||
-                    !core::qwen4_hc_dot2::decode_weight_valid(*wi))) {err="prefill: mixed HC requires original BF16 and its owned FP16 decode copy";return false;}
-                // Mixed profile deliberately retains this entire BF16/HPA prefill
-                // path. Only core T1 and verifier consumers use the FP16 sidecar.
+
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
@@ -3752,7 +3707,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                              m.mixed_bf_lo);
                 }
 
-                } // explicit HC arithmetic kind
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {
                         const int tk = strata::kernels::dflash_qwen::tap_of_layer(l - 1);
@@ -4609,11 +4563,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 // Each original FP32 token is prepared once;
                                 // src_dev maps grouped entries back to it. Both
                                 // numerical profiles fit in the admitted arena.
-                                const bool prepared_ok = core::qwen4_affine_gu::w4a4()
-                                    ? core::qwen4_affine_gu::w4a4_prepare_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(m.mixed, (int)T, N,
-                                        m.Xq, (int)m.T_max, m.cs)
-                                    : strata::kernels::qwen4_affine_prepare_f32(m.mixed, (int)T,
-                                        m.Xq, (int)m.T_max, core::qwen4_affine_gu::config().dot, m.cs);
+                                const bool prepared_ok = core::qwen4_affine_gu::w4a4_prepare_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(
+                                    m.mixed, (int)T, N, m.Xq, (int)m.T_max, m.cs);
                                 if (!prepared_ok) {
                                     err = "prefill: native Q4 activation preparation failed"; return false;
                                 }
@@ -5356,28 +5307,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             const auto w4a4_gu = core::qwen4_affine_gu::w4a4_gu_entry(T >= 16, core::qwen4_affine_gu::W4A4Consumer::Prefill);
                             const auto w4a4_down = core::qwen4_affine_gu::w4a4_down_entry(T >= 16, core::qwen4_affine_gu::W4A4Consumer::Prefill);
                             pt.mark(kPfGemmGU, cs);
-                            const bool gu_ok = core::qwen4_affine_gu::w4a4()
-                                ? w4a4_gu(device_plan->ptr, m.bounds_dev,
+                            const bool gu_ok = w4a4_gu(device_plan->ptr, m.bounds_dev,
                                     device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
                                     m.Xq, (int)m.T_max, gu, m.cs) &&
                                   core::qwen4_affine_gu::w4a4_swiglu_entry(core::qwen4_affine_gu::W4A4Consumer::Prefill)(gu, m.bounds_dev,
-                                    device_plan->counts, (int)(T*K), m.Hq, m.cs)
-                                : strata::kernels::qwen4_affine_gu_grouped(device_plan->ptr, m.bounds_dev,
-                                    device_plan->counts, m.src_dev, (int)order.size(), (int)(T*K),
-                                    m.Xq, (int)m.T_max, gu, core::qwen4_affine_gu::config().dot, m.cs) &&
-                                  strata::kernels::qwen4_affine_swiglu_q81_grouped(gu, m.bounds_dev,
                                     device_plan->counts, (int)(T*K), m.Hq, m.cs);
                             if (!gu_ok) {
                                 err = "prefill: native Q4 GU/activation execution failed"; return false;
                             }
                             pt.mark(kPfGemmD, cs);
-                            const bool down_ok = core::qwen4_affine_gu::w4a4()
-                                ? w4a4_down(device_plan->ptr, m.bounds_dev,
-                                    device_plan->counts, m.ids_identity, (int)order.size(), (int)(T*K),
-                                    m.Hq, m.Dm, N, m.cs)
-                                : strata::kernels::native_qwen4_down_grouped(runtime, device_plan->ptr,
-                                    m.bounds_dev, device_plan->counts, m.ids_identity, (int)order.size(),
-                                    m.Hq, m.Dm, m.cs);
+                            const bool down_ok = w4a4_down(device_plan->ptr, m.bounds_dev,
+                                device_plan->counts, m.ids_identity, (int)order.size(), (int)(T*K),
+                                m.Hq, m.Dm, N, m.cs);
                             if (!down_ok) {
                                 err = "prefill: native Q4 down execution failed"; return false;
                             }
@@ -5875,25 +5816,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 }
 
 bool Prefill::drain_pipeline(std::string& err) {
-    if(on_run_drained) {
-        return program::mtp_schedule::join_chain(this,
-            [](Prefill* p){return p->next_;},
-            [](Prefill* p,std::string& e) {
-                if(p->next_run_.valid() && !p->next_run_.get()) {if(e.empty()) e=p->next_err_;return false;}
-                return true;
-            },
-            [](Prefill* p,std::string&) {
-                Impl& m=*p->impl_;const core::OnDevice on(m.device);
-                for(cudaStream_t stream : {m.cs,m.copy,m.kv_copy}) if(stream) {
-                    const cudaError_t rc=cudaStreamSynchronize(stream);
-                    if(rc!=cudaSuccess) {
-                        std::fprintf(stderr,"MTP prefill pipe: owner%d stream drain failed: %s\n",m.device,cudaGetErrorString(rc));
-                        std::fflush(stderr);std::_Exit(1);
-                    }
-                }
-                return true;
-            },err);
-    }
+
 #if defined(STRATA_HC_BF16_N4_BUILT)
     bool t1_short_chain = false;
     for (Prefill* p=this; p; p=p->next_) t1_short_chain = t1_short_chain || p->impl_->hc_n4_t1_short;
@@ -6000,21 +5923,8 @@ bool Prefill::run(const int64_t* tokens, int64_t n, int64_t pos0, std::string& e
     detail::PpTrace request_trace(impl_->trace_request_id,impl_->device,stage_lb_,stage_le_,pos0,n,false);
     bool body_ok=false,drain_ok=false;
     std::string drain_err;
-    if(bool(on_run_begin)!=bool(on_run_drained)) {err="prefill: incomplete completion-hook pair";return false;}
-    if(on_run_drained) {
-        const bool complete_ok=program::mtp_schedule::complete_run(
-            [&] {body_ok=on_run_begin(impl_->trace_request_id,pos0,n,err) && run_impl(tokens,n,pos0,err);return body_ok;},
-            [&] {
-                drain_ok=drain_pipeline(drain_err);
-                if(!drain_ok && err.empty()) err=drain_err;
-                return drain_ok;
-            },
-            [&](std::string& e){return on_run_drained(e);},err);
-        body_ok=body_ok && complete_ok;
-    } else {
-        body_ok=run_impl(tokens,n,pos0,err);
-        drain_ok=drain_pipeline(drain_err);
-    }
+    body_ok=run_impl(tokens,n,pos0,err);
+    drain_ok=drain_pipeline(drain_err);
     request_trace.span("request",request_trace.begin);
 
 #if defined(STRATA_HC_F16_EXACT_BUILT)

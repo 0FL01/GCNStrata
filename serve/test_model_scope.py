@@ -77,8 +77,8 @@ class Admission(unittest.TestCase):
         cfg["family"] = "unsloth"
         self.assertEqual(validate_model_config(cfg)["backend"], "qwen4exp")
 
-    def test_both_families_keep_cpu_elastic_vision(self):
-        for ink in (False, True):
+    def test_inkling_keeps_cpu_elastic_vision(self):
+        for ink in (True,):
             cfg = self.cfg(ink)
             cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink if ink else self.native), "mmproj": str(self.clip), "gpu": False, "elastic": True}
             before = copy.deepcopy(cfg)
@@ -87,11 +87,11 @@ class Admission(unittest.TestCase):
             self.assertEqual(cfg, before)
 
     def test_vision_role_and_target_family_are_checked(self):
-        cfg = self.cfg()
-        cfg["vision"] = {"exe": "vision", "model": str(self.ink), "mmproj": str(self.clip)}
+        cfg = self.cfg(True)
+        cfg["vision"] = {"exe": "vision", "model": str(self.native), "mmproj": str(self.clip)}
         with self.assertRaisesRegex(ValueError, "different families"):
             validate_model_config(cfg)
-        cfg["vision"]["model"] = str(self.native)
+        cfg["vision"]["model"] = str(self.ink)
         cfg["vision"]["mmproj"] = str(self.draft)
         with self.assertRaisesRegex(ValueError, "vision projector"):
             validate_model_config(cfg)
@@ -108,17 +108,20 @@ class Admission(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "belongs to Inkling"):
             validate_model_config(cfg)
 
-    def test_native_mtp_is_a_runtime_pack_directory(self):
-        pack = self.root / "mtp"
-        pack.mkdir()
-        for name in ("dense.txt", "dense.bin", "experts.bin"):
-            (pack / name).write_bytes(b"fixture")
-        cfg = self.cfg()
-        cfg["args"] += ["--mtp", str(pack)]
-        self.assertEqual(validate_model_config(cfg)["sidecars"][0]["format"], "runtime-pack")
-        (pack / "experts.bin").unlink()
-        with self.assertRaisesRegex(ValueError, "experts.bin"):
-            validate_model_config(cfg)
+    def test_native_rejects_retired_modality_and_mtp_selectors(self):
+        for flag in ("--mtp", "--mtp-window", "--batch-mtp", "--loop-adapter"):
+            cfg = self.cfg()
+            cfg["args"] += [flag, "unused"]
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "retired"):
+                validate_model_config(cfg)
+        for configured in (False, True):
+            cfg = self.cfg()
+            if configured:
+                cfg["vision"] = {"exe": "vision", "model": str(self.native), "mmproj": str(self.clip)}
+            else:
+                cfg["args"].append("--vision")
+            with self.assertRaisesRegex(ValueError, "text-only"):
+                validate_model_config(cfg)
 
     def test_ple_role_keeps_native_and_strata_ple(self):
         for arch in ("qwen4exp", "strata-ple"):
@@ -223,17 +226,22 @@ class LaunchAdmission(unittest.TestCase):
         from serve.server import ByteTokenizer, start_model
         for ink in (False, True):
             cfg = self.cfg(ink)
-            cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink if ink else self.native),
-                             "mmproj": str(self.clip), "gpu": False, "elastic": True}
+            if ink:
+                cfg["vision"] = {"exe": "qualified-vision", "model": str(self.ink),
+                                 "mmproj": str(self.clip), "gpu": False, "elastic": True}
             with self.subTest(ink=ink), mock.patch("serve.server.subprocess.Popen", side_effect=AssertionError("lazy start spawned a process")):
                 engine, vision, _, _, groups = start_model(cfg, ByteTokenizer(), lazy=True)
                 try:
                     self.assertEqual(groups, [])
                     self.assertEqual(engine.disk_sessions, not ink)
                     self.assertEqual(engine.whole_vocab, ink)
-                    self.assertTrue(vision.elastic)
+                    if ink:
+                        self.assertTrue(vision.elastic)
+                    else:
+                        self.assertIsNone(vision)
                 finally:
-                    vision.shutdown()
+                    if vision:
+                        vision.shutdown()
                     engine.close()
 
     def test_excluded_target_and_wrong_sidecar_fail_before_any_allocation(self):
