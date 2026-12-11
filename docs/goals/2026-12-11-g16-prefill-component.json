@@ -1,0 +1,253 @@
+{
+  "status": "ACTUAL_COMPONENT_PASS_RUNTIME_NOT_QUALIFIED",
+  "source_commit": "c4c6a1426ddfd33016d6819db3754b8456b3ac49",
+  "base_commit": "aae7be005c27bd5d2906ec344224ff392a236ee1",
+  "implementation_commit": "0406572b75f621fb40a3caf2a393dcc91cbac76a",
+  "math": "qwen4-expert-affine-w4a4-g16-midpoint-v2",
+  "mechanism": "Two output rows per logical warp reuse the same four-token A4 tile and converted integer-sum metadata; compact shared output coalesces final stores. Original quantization, formats, rounded operations and XOR row reductions are retained.",
+  "runtime_dispatch_changed": false,
+  "hardware": {
+    "architecture": "gfx906",
+    "device": 0,
+    "image": "sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398",
+    "elf_path": "/home/radneon/strata-rd/g16-prefill-20261211/ready-c4c6a142/w4a4_g16_expert_probe",
+    "elf_sha256": "6102d01b41d54fe377d823fa7bf9c799d2caab516542e0c6822c06156a3c118f",
+    "window_start_utc": "2026-12-11T17:17:27Z",
+    "window_end_utc": "2026-12-11T17:17:37Z",
+    "job_id": "1797009440001-86030"
+  },
+  "fixture": {
+    "layer": 10,
+    "T": 512,
+    "N": 2048,
+    "top_k": 8,
+    "experts": 198,
+    "entries": 4096,
+    "source": "retained native-q4-actual-prefill-r10-v1/data",
+    "original_bank_sha256": "28a080a63a0cc884175d69ede78e270214f8f1bb3c64008f79c4082ee9c77f28",
+    "activation_routes_sha256": "8b7bdfb7a28474a3deffc3a63ebd48cd8d5daef068853bd428fd3a5f9707490e",
+    "packed_bytes": 467140608
+  },
+  "measurement_scope": {
+    "iterations": 30,
+    "order": "old,new,new,old",
+    "same_ELF_old_bulk4_control": true,
+    "plan": "host expert-ascending groups from actual token routes",
+    "plan_upload_timed": false,
+    "complete_operator": "prepare+GU+SwiGLU/A4+Down+canonical_scatter+native_combine",
+    "routing_weights": {
+      "actual": false,
+      "value": 0.125
+    },
+    "shared_output": null,
+    "GU_layout": 1,
+    "Down_stride": 2048
+  },
+  "checks": {
+    "all_output_and_padding_bytes_old_new": true,
+    "CPU_input_and_hidden_A4_images": true,
+    "CPU_sampled_GU_Down_from_original_weight_bytes": true,
+    "finite_all_live_GU_Down_combined": true,
+    "eager_vs_graph": true,
+    "graph_A_B_A_input_restore": true,
+    "invalid_token_and_destination_maps": true,
+    "nonidentity_destination_map": true,
+    "zero_plan_and_restore": true,
+    "canaries_and_input_bank_immutability": true,
+    "full_CPU_GU_Down_matrix_oracle": false
+  },
+  "measurements": {
+    "17": {
+      "case": {
+        "kind": "g16_bulk_case_pass",
+        "T": 17,
+        "captured_T": 512,
+        "actual_activation_routes": false,
+        "prefix_of_actual": true,
+        "repeated_input": false,
+        "layout": 1,
+        "down_stride": 2048,
+        "same_target_full_bytes": true,
+        "independent_sampled_GU_Down_words": 1120,
+        "independent_image_bytes": 99072,
+        "synthetic_routing_weights_and_combine_scaffold": true
+      },
+      "timing": {
+        "complete_operator": {
+          "old_ms": [
+            0.270101102,
+            0.269674428
+          ],
+          "rows2_ms": [
+            0.214474503,
+            0.214842494
+          ],
+          "old_mean_ms": 0.269887765,
+          "rows2_mean_ms": 0.21465849850000002,
+          "speedup": 1.2572889817357964,
+          "latency_reduction_fraction": 0.20463790383383995
+        },
+        "GU": {
+          "old_ms": [
+            0.167877197,
+            0.167887863
+          ],
+          "rows2_ms": [
+            0.128074567,
+            0.127717233
+          ],
+          "old_mean_ms": 0.16788253,
+          "rows2_mean_ms": 0.1278959,
+          "speedup": 1.3126498191106986,
+          "latency_reduction_fraction": 0.23818219799284657
+        },
+        "SwiGLU_A4": {
+          "old_ms": [
+            0.0104586671,
+            0.00975466669
+          ],
+          "rows2_ms": [
+            0.0105013331,
+            0.0100479662
+          ],
+          "old_mean_ms": 0.010106666895,
+          "rows2_mean_ms": 0.010274649649999999,
+          "speedup": 0.9836507559165291,
+          "latency_reduction_fraction": -0.016620984617896406
+        },
+        "Down": {
+          "old_ms": [
+            0.0894292355,
+            0.0890132666
+          ],
+          "rows2_ms": [
+            0.0735785961,
+            0.0738559326
+          ],
+          "old_mean_ms": 0.08922125105,
+          "rows2_mean_ms": 0.07371726435,
+          "speedup": 1.2103169025153875,
+          "latency_reduction_fraction": 0.17377011101661743
+        }
+      }
+    },
+    "512": {
+      "case": {
+        "kind": "g16_bulk_case_pass",
+        "T": 512,
+        "captured_T": 512,
+        "actual_activation_routes": true,
+        "prefix_of_actual": false,
+        "repeated_input": false,
+        "layout": 1,
+        "down_stride": 2048,
+        "same_target_full_bytes": true,
+        "independent_sampled_GU_Down_words": 6336,
+        "independent_image_bytes": 2760192,
+        "synthetic_routing_weights_and_combine_scaffold": true
+      },
+      "timing": {
+        "complete_operator": {
+          "old_ms": [
+            4.68626811,
+            4.68585205
+          ],
+          "rows2_ms": [
+            3.51414108,
+            3.51492513
+          ],
+          "old_mean_ms": 4.686060080000001,
+          "rows2_mean_ms": 3.514533105,
+          "speedup": 1.3333378687864148,
+          "latency_reduction_fraction": 0.2500025511836802
+        },
+        "GU": {
+          "old_ms": [
+            2.92789637,
+            2.9283549
+          ],
+          "rows2_ms": [
+            2.04967295,
+            2.05032908
+          ],
+          "old_mean_ms": 2.928125635,
+          "rows2_mean_ms": 2.0500010150000003,
+          "speedup": 1.428353261083629,
+          "latency_reduction_fraction": 0.29989308160269545
+        },
+        "SwiGLU_A4": {
+          "old_ms": [
+            0.0702826023,
+            0.0703839699
+          ],
+          "rows2_ms": [
+            0.0703092655,
+            0.0702932676
+          ],
+          "old_mean_ms": 0.0703332861,
+          "rows2_mean_ms": 0.07030126654999999,
+          "speedup": 1.0004554619222576,
+          "latency_reduction_fraction": 0.0004552545711355993
+        },
+        "Down": {
+          "old_ms": [
+            1.44995079,
+            1.44965744
+          ],
+          "rows2_ms": [
+            1.15830307,
+            1.1581857
+          ],
+          "old_mean_ms": 1.449804115,
+          "rows2_mean_ms": 1.1582443850000002,
+          "speedup": 1.2517255717151607,
+          "latency_reduction_fraction": 0.2011028434693054
+        }
+      }
+    }
+  },
+  "initial_attempt": {
+    "source_commit": "6c7138cb9aed9fe9b5b5db3d14bb618c138169aa",
+    "status": "STOPPED_AT_T17_CPU_HIDDEN_A4_BYTE_0",
+    "actual_T512_executed": false,
+    "old_new_full_bytes_agreed_before_oracle": true,
+    "probe_change": "Explicitly join default-stream initialization/poison before nonblocking work; raw oracle buffer uses nonfinite poison; retain strict comparison and exact mismatch diagnostics. Target kernels did not change.",
+    "limitation": "The original failing raw bytes were not retained, so the stream-ordering cause was not isolated independently.",
+    "component_exit": 1,
+    "recovery_exit": 0
+  },
+  "recovery": {
+    "component_exit": 0,
+    "recovery_exit": 0,
+    "status_exit": 0,
+    "compose_exit": 0,
+    "e12_ELF_SHA256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "cache": "6 / every16384 / conversation0MiB",
+    "authenticated_smoke": "PASS"
+  },
+  "limits": [
+    "No new full-model AgentOps, own-state/rollback/STOP,64K or350K qualification.",
+    "No runtime dispatch integration or production promotion.",
+    "GU layouts0/2 and strided Down were not reached in the interrupted first attempt and were not run in the bounded repeat.",
+    "T17 is a prefix of actualT512; actualT512 was not cyclically repeated.",
+    "Component gain is not a full-model prefill or decode gain."
+  ],
+  "closure": "User stopped R&D after the already-running component session completed; source and evidence retained only.",
+  "evidence_root": "/home/radneon/strata-rd/g16-prefill-20261211",
+  "evidence_sha256": {
+    "host-check.json": "f9f1bef4f25bf207c7849f7b8fe0ffb1e2c6f8a93baeadf24e0af905d1a1e2d8",
+    "component-output.jsonl": "48255f547fd5ffbf12f4180919453ecef3be35c333dc272e425567a1df4d99e5",
+    "component-stderr.log": "e5e14a3157bd268e1795c70ac83ea7f15c864d2c063273dcb7201646aa97d958",
+    "component-exit.txt": "89cb06904036eb73a93a1fea2995f86ed2d0f6d88cf6edbc39d086452ea93f38",
+    "component-r1-T17.jsonl": "92dcdf4068681795b7e126c6769f684e79ee06420d2aeab727f74d5be27c8833",
+    "component-r1-T17.stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "component-r1-T512.jsonl": "c06cdf329bfa9b7268ede67991e04fbd6d94a9a68b15618c05d441c40fa42346",
+    "component-r1-T512.stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "component-r1-exit.txt": "38091dec3d16e6941a6c594f469dc3530c3752bff82fa2af1fc33e7e3e305985",
+    "component-r1-recovery.log": "23cce256922b5203c92d0dfeffd02338e8477c07b19d298604629f05937d1078",
+    "component-r1-status-after.log": "fa9ee82635249d2a91a4295e5a49b7ee4ed1ae15cece6c201a293cf09c4f45c3",
+    "source-manifest-r1.sha256": "1ce029b83609795560c3e8bf67e51eb57d2ca6bb643da5ccdc597e2dd4918626",
+    "kernel-metadata.txt": "47d3a2ea888d69764a2de3e3b4a41ea762e2ae8142199c67c1658774617e627e"
+  },
+  "source_files_verified": 1087
+}
