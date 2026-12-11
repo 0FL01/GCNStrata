@@ -42,53 +42,50 @@ __device__ float sum64(float x){
 __device__ float sum4(float a,float b,float c,float d){return __fadd_rn(__fadd_rn(a,b),__fadd_rn(c,d));}
 __device__ float silu(float x){return x/(1.f+__expf(-x));}
 
+// One CTA owns exactly one token/channel. It is the only reader/writer of
+// those residual elements, so R_after==R is safe even with pending injection.
+// Eight weighted values/thread remain live until the same fixed RMS tree is
+// complete; no2048-element LDS buffer or repeated norm in the65 row groups.
+__global__ __launch_bounds__(DownThreads) void hc_norm_once(Args a) {
+    const int c=blockIdx.x,token=blockIdx.y,tid=threadIdx.x,lane=tid%64,wave=tid/64;
+    __shared__ float red[4],inv;
+    float weighted[N/DownThreads],sq=0.f;
+    const bool apply=(a.apply_mask>>token)&1u;
+    const float gate=apply?2.f/(1.f+__expf(-a.inj_prev[token*HC+c]*.25f)):0.f;
+#pragma unroll
+    for(int i=0;i<N/DownThreads;++i) {
+        const int k=tid+i*DownThreads;const size_t at=size_t(token)*D+c*N+k;
+        const float r=apply?__fmaf_rn(a.bo[size_t(token)*N+k],gate,a.R[at]):a.R[at];
+        sq=__fmaf_rn(r,r,sq);weighted[i]=__fmul_rn(r,a.norm[c*N+k]);a.R_after[at]=r;
+    }
+    const float s=sum64(sq);if(lane==0)red[wave]=s;
+    __syncthreads();
+    if(tid==0){inv=rsqrtf(__fadd_rn(sum4(red[0],red[1],red[2],red[3])*(1.f/N),a.eps));a.rs[token*HC+c]=inv;}
+    __syncthreads();
+#pragma unroll
+    for(int i=0;i<N/DownThreads;++i)a.xn[size_t(token)*D+c*N+tid+i*DownThreads]=__fmul_rn(weighted[i],inv);
+}
 // K is split on the four independent HC channels. A CTA owns four down/inject
-// output rows and one complete2048-element norm channel. No inter-CTA barrier.
+// output rows; small materialized XN is cache-reused across row groups. No LDS.
 // The fixed wave64 tree defines this candidate's own FP32 arithmetic.
-template<int TK>__global__ __launch_bounds__(DownThreads) void hc_w64_norm_down(Args a,int first) {
-    const int c=blockIdx.y,row=int(blockIdx.x)*DownRows+int(threadIdx.x)/64;
-    const int tid=threadIdx.x,lane=tid%64,wave=tid/64;
-    __shared__ __align__(16) float x[TK][N];
-    __shared__ float red[TK][4],inv[TK];
-    float sq[TK]={};
-#pragma unroll
-    for(int t=0;t<TK;++t) {
-        const int token=first+t;const bool apply=(a.apply_mask>>token)&1u;
-        const float gate=apply?2.f/(1.f+__expf(-a.inj_prev[token*HC+c]*.25f)):0.f;
-        for(int k=tid;k<N;k+=DownThreads) {
-            const size_t at=size_t(token)*D+c*N+k;
-            const float r=apply?__fmaf_rn(a.bo[size_t(token)*N+k],gate,a.R[at]):a.R[at];
-            sq[t]=__fmaf_rn(r,r,sq[t]);x[t][k]=__fmul_rn(r,a.norm[c*N+k]);
-            if(blockIdx.x==0)a.R_after[at]=r;
-        }
-        const float s=sum64(sq[t]);if(lane==0)red[t][wave]=s;
-    }
-    __syncthreads();
-    if(tid==0)for(int t=0;t<TK;++t) {
-        inv[t]=rsqrtf(__fadd_rn(sum4(red[t][0],red[t][1],red[t][2],red[t][3])*(1.f/N),a.eps));
-        if(blockIdx.x==0)a.rs[(first+t)*HC+c]=inv[t];
-    }
-    __syncthreads();
-#pragma unroll
-    for(int t=0;t<TK;++t)for(int k=tid;k<N;k+=DownThreads) {
-        const float v=__fmul_rn(x[t][k],inv[t]);x[t][k]=v;
-        if(blockIdx.x==0)a.xn[size_t(first+t)*D+c*N+k]=v;
-    }
-    __syncthreads();
+template<int TK>__global__ __launch_bounds__(DownThreads) void hc_w64_down(Args a,int first) {
+    const int c=blockIdx.y,row=int(blockIdx.x)*DownRows+int(threadIdx.x)/64,lane=threadIdx.x%64;
     const uint16_t* w=row<LR?a.down+size_t(row)*D+c*N:
                            (a.inject?a.inject+size_t(row-LR)*D+c*N:nullptr);
     float acc[TK]={};
-    if(w)for(int k=lane*4;k<N;k+=64*4) {
+    if(w){
+#pragma unroll 1
+    for(int k=lane*4;k<N;k+=64*4) {
         const uint2 b=*reinterpret_cast<const uint2*>(w+k);
         const float w0=__uint_as_float(b.x<<16),w1=__uint_as_float(b.x&0xffff0000u);
         const float w2=__uint_as_float(b.y<<16),w3=__uint_as_float(b.y&0xffff0000u);
 #pragma unroll
         for(int t=0;t<TK;++t) {
-            const float4 v=*reinterpret_cast<const float4*>(x[t]+k);
+            const float4 v=*reinterpret_cast<const float4*>(a.xn+size_t(first+t)*D+c*N+k);
             acc[t]=__fmaf_rn(w0,v.x,acc[t]);acc[t]=__fmaf_rn(w1,v.y,acc[t]);
             acc[t]=__fmaf_rn(w2,v.z,acc[t]);acc[t]=__fmaf_rn(w3,v.w,acc[t]);
         }
-    }
+    }}
 #pragma unroll
     for(int t=0;t<TK;++t){const float v=sum64(acc[t]);if(lane==0)a.partial[(size_t(first+t)*HC+c)*PR+row]=v;}
 }
@@ -130,10 +127,11 @@ template<int TK>__global__ __launch_bounds__(UpThreads) void hc_w64_up_mix(Args 
     }
 }
 template<int TK>void launch_chunk(const Args& a,int first,hipStream_t stream) {
-    hc_w64_norm_down<TK><<<dim3(PR/DownRows,HC),DownThreads,0,stream>>>(a,first);
+    hc_w64_down<TK><<<dim3(PR/DownRows,HC),DownThreads,0,stream>>>(a,first);
     hc_w64_up_mix<TK><<<N/UpRows,UpThreads,0,stream>>>(a,first);
 }
 void candidate(const Args& a,hipStream_t stream) {
+    hc_norm_once<<<dim3(HC,a.tokens),DownThreads,0,stream>>>(a);
     for(int first=0;first<a.tokens;first+=4)switch(std::min(4,a.tokens-first)) {
         case 1:launch_chunk<1>(a,first,stream);break;case 2:launch_chunk<2>(a,first,stream);break;
         case 3:launch_chunk<3>(a,first,stream);break;case 4:launch_chunk<4>(a,first,stream);break;
@@ -198,6 +196,22 @@ struct Op {
         (void)strata::kernels::fused_gr_read_multi(q.data(),T,xn.p,stream,nullptr,0,sync.p);}
     double run(){ck(hipEventRecord(begin,stream),"HC mark begin");ck(hipGraphLaunch(exec,stream),"HC graph replay");ck(hipEventRecord(end,stream),"HC mark end");ck(hipStreamSynchronize(stream),"HC complete drain");float ms=0;ck(hipEventElapsedTime(&ms,begin,end),"HC elapsed");return double(ms)*1000./repeats;}
     Snapshot snapshot()const{Snapshot s;s.f={R_after.get(T*D),lo.get(T*LR),rs.get(T*HC),inject_out.get(T*HC),mixed.get(T*N)};for(const auto& a:s.f)for(float x:a)need(std::isfinite(x),"finite full HC output");return s;}
+    void alias_check(const Frame& first,const Frame& second,const Snapshot& expected_a,const Snapshot& expected_b) {
+        need(mode==1,"candidate alias check");Args alias=a;alias.R_after=R.p;
+        hipGraph_t alias_graph=nullptr;hipGraphExec_t alias_exec=nullptr;
+        ck(hipStreamBeginCapture(stream,hipStreamCaptureModeThreadLocal),"in-place capture begin");candidate(alias,stream);
+        ck(hipStreamEndCapture(stream,&alias_graph),"in-place capture end");
+        ck(hipGraphInstantiate(&alias_exec,alias_graph,nullptr,nullptr,0),"in-place graph instantiate");
+        for(int i=0;i<3;++i) {
+            bind(i==1?second:first);ck(hipGraphLaunch(alias_exec,stream),"in-place graph replay");
+            ck(hipStreamSynchronize(stream),"in-place HC drain");
+            auto got=snapshot();got.f[0]=R.get(T*D);exact(got,i==1?expected_b:expected_a,"own in-place A/B/A differs");
+        }
+        bind(first);candidate(alias,stream);ck(hipStreamSynchronize(stream),"in-place eager drain");
+        auto got=snapshot();got.f[0]=R.get(T*D);exact(got,expected_a,"own in-place eager/graph differs");
+        ck(hipGraphExecDestroy(alias_exec),"in-place graph exec destroy");ck(hipGraphDestroy(alias_graph),"in-place graph destroy");bind(first);
+        std::printf("{\"kind\":\"in_place_gate\",\"T\":%d,\"half\":%lld,\"apply_mask\":%u,\"pending_injection_exercised\":%s,\"same_graph_ABA_rebind\":true,\"eager_graph_exact\":true,\"all5_visible_arrays_exact\":true}\n",T,(long long)first.h[5],a.apply_mask,(a.apply_mask&((1u<<T)-1u))?"true":"false");
+    }
 };
 double percentile(std::vector<double> x,double q){std::sort(x.begin(),x.end());return x[std::min(x.size()-1,size_t(q*double(x.size()-1)))];}
 void errors(const Snapshot& candidate,const Snapshot& selected,int t){constexpr const char* names[]={"R_after","lo","rs","inject","mixed"};
@@ -217,7 +231,7 @@ int main(int argc,char** argv) {
         need(cycles>=3&&cycles<=64&&dev>=0&&dev<4&&repeats>=1&&repeats<=80,"bounded HC run");ck(hipSetDevice(dev),"HC device");
         Frame a(argv[2]),b(argv[3]);for(int i:{4,5,6,7,8,9,14,15,16})need(a.h[i]==b.h[i],"matching actual A/B frames");need(a.f[8]==b.f[8]&&a.f[0]!=b.f[0],"matching norm and distinct actual residual");
         Pack pack(argv[1]);Weights weights(pack,a);strata::kernels::fused_gr_check();
-        std::printf("{\"kind\":\"identity\",\"selected_hc_variant\":%d,\"new_math\":\"bf16-f32-wave64-channel-down-split4-transposed-up-v1\",\"source_weights_bits_unchanged\":true,\"FP16_or_INT8_conversion\":false,\"graph_repeats\":%d,\"full_norm_down_inject_up_gate_materialization\":true,\"independent_same_input_HC_repeats\":true,\"model_speed_claim\":false}\n",strata::kernels::fused_gr_variant(),repeats);
+        std::printf("{\"kind\":\"identity\",\"selected_hc_variant\":%d,\"new_math\":\"bf16-f32-wave64-norm-once-channel-down-split4-transposed-up-v2\",\"source_weights_bits_unchanged\":true,\"FP16_or_INT8_conversion\":false,\"graph_repeats\":%d,\"full_norm_down_inject_up_gate_materialization\":true,\"independent_same_input_HC_repeats\":true,\"model_speed_claim\":false}\n",strata::kernels::fused_gr_variant(),repeats);
         std::vector<int> widths=a.h[6]==8?std::vector<int>{2,3,8}:std::vector<int>{int(a.h[6])};
         Snapshot single;{Op one(1,1,1,weights,a);one.run();single=one.snapshot();}
         for(int t:widths) {
@@ -229,6 +243,7 @@ int main(int argc,char** argv) {
             std::printf("{\"kind\":\"selected_capture_check\",\"T\":%d,\"capture_exact_all_visible_arrays\":%s,\"scope\":\"%s\"}\n",t,selected_capture_exact?"true":"false",t==a.h[6]?"actual captured width":"prefix of actual T8 frame; not actual-width trajectory");
             need(selected_capture_exact,"selected baseline must reproduce original captured HC arrays");
             native.bind(b);native.run();const auto own_b=native.snapshot();need(own_b.f[4]!=own.f[4],"changed actual B must change output");native.bind(a);native.run();exact(native.snapshot(),own,"own A/B/A differs");
+            native.alias_check(a,b,own,own_b);
             native.execute();ck(hipStreamSynchronize(native.stream),"own eager drain");exact(native.snapshot(),own,"own eager/graph differs");
             std::array<std::vector<double>,2> samples;
             for(int c=0;c<cycles;++c)for(int arm:{0,1,1,0}){const double us=arm?native.run():selected.run();samples[arm].push_back(us);std::printf("{\"kind\":\"sample\",\"T\":%d,\"cycle\":%d,\"arm\":\"%s\",\"complete_HC_us\":%.6f}\n",t,c,arm?"native-wave64":"selected",us);}
