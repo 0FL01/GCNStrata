@@ -1192,3 +1192,5 @@ experiment: 54 live turns, 8/8 task successes, 117.208 t/s, 428.018 s total TTCR
 This does not qualify a candidate or change the installed release.
 
 R16/041–045: [Phase/router native qualification](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-native.json) passed actual 350K, rollback and the fixed32 predicate without switching expert banks. Equal-length decode gain over same-ELF Phase was 1.40% on 18 rows; do not extrapolate the component router gain to the full decoder. The remaining discriminator for this ELF is a fresh paired task run and its own installed replay.
+
+R16/055 rejects the unchanged Phase + FP32 router combination: [4/8 tasks](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-live-negative.json), versus matched e12 8/8. Both `cache-audit` and `retry-debug` failed in both rounds. Passing state, actual capacity and fixed32 did not predict AgentOps quality. Do not promote or retry unchanged.
