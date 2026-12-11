@@ -87,6 +87,15 @@ the batch tile and tail, but its timing has no ordinary-prefill comparison.
 These are component results; task quality, full-model prefill and generated
 tokens/s require the maintained execution routes above.
 
+Append `--rows4` to compare the normal W8A8 Rows2 kernel with an explicit
+component candidate that uses Rows4 only for n3/n4. It tests all widths1..8
+against the normal Rows2 T8 and scalar outputs, including changed-input replay,
+consumers and guards, then reports paired ABBA timings as `rows4_summary`.
+Unchanged bulk timings are skipped. The candidate shares the same quantization,
+per-row reductions, scratch and consumer code; only down/up weight reuse changes.
+Production dispatch and the public runtime API remain Rows2. This candidate
+still requires hardware evidence; the flag does not enable it in serving.
+
 ## Selective GDN QKV candidate
 
 `STRATA_Q4_DENSE_W4=gdn-qkv` with `STRATA_Q4_W4A4=0` evaluates the 30 GDN QKV

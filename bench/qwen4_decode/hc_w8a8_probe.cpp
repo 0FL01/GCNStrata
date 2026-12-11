@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 
+// Component-only entry point: production callers retain the ordinary Rows2 API.
+namespace strata::kernels {
+bool qwen4_hc_w8a8_read_multi_rows4_probe(const FusedGrArgs*,int,void*,std::size_t,void*);
+}
 namespace K=strata::kernels;
 namespace W8=strata::core::qwen4_hc_w8a8;
 namespace {
@@ -135,7 +139,7 @@ struct Weights {
         a.w_down=bank[0]->as<uint16_t>();a.w_up=bank[1]->as<uint16_t>();a.w_inject=bank[2]->as<uint16_t>();}
     void check()const{norm.equals(host.norm.data(),norm.bytes,"norm");for(int i=0;i<3;++i){original[i]->equals(host.bf[i].data(),original[i]->bytes,"original HC");quantized[i]->equals(host.q[i].data(),quantized[i]->bytes,"W8 HC");}}
 };
-enum Mode {Baseline,Multi,Scalar,Batch};
+enum Mode {Baseline,Multi,Rows4,Scalar,Batch};
 constexpr int OutCount=5,OutWidth[OutCount]={D,L,H,H,N};
 using Snapshot=std::array<std::vector<uint32_t>,OutCount>;
 using Snapshots=std::vector<Snapshot>;
@@ -183,6 +187,7 @@ struct State {
             if(q8mode){x.q8_mixed=q8.data+size_t(row)*(q8mode==2?QStride:QBytes);x.q8_cnt=qcnt.as<unsigned>();}}
         if(mode==Baseline)(void)K::fused_gr_read_multi(a.data(),rows,scratch.as<float>(),stream,nullptr,0,sync.as<unsigned>());
         else if(mode==Multi)(void)K::qwen4_hc_w8a8_read_multi(a.data(),rows,scratch.data,scratch.bytes,stream);
+        else if(mode==Rows4)(void)K::qwen4_hc_w8a8_read_multi_rows4_probe(a.data(),rows,scratch.data,scratch.bytes,stream);
         else if(mode==Scalar)for(int row=0;row<rows;++row)(void)K::qwen4_hc_w8a8_read_multi(&a[row],1,
             scratch.data+size_t(row)*K::hc_w8a8::ScratchRow,K::hc_w8a8::ScratchRow,stream);
         else K::qwen4_hc_w8a8_read_batch(a[0],rows,bf.as<uint16_t>(),fp.as<uint16_t>(),scratch.data,scratch.bytes,stream);
@@ -235,7 +240,8 @@ void own_replay(Chain& chain,const Frames& a,const Frames& b,const Snapshots& ca
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
-        if(argc!=4&&argc!=6&&argc!=7){std::fprintf(stderr,"usage: hc_w8a8_probe PACK FIRST_LIST SECOND_LIST [DEVICE REPEATS [BULK_ROWS=512]]\nWithout DEVICE/REPEATS: CPU input inspection only. GPU execution requires an owned window.\n");return 2;}
+        const bool rows4=argc>1&&!std::strcmp(argv[argc-1],"--rows4");if(rows4)--argc;
+        if(argc!=4&&argc!=6&&argc!=7){std::fprintf(stderr,"usage: hc_w8a8_probe PACK FIRST_LIST SECOND_LIST [DEVICE REPEATS [BULK_ROWS=512]] [--rows4]\nWithout DEVICE/REPEATS: CPU input inspection only. --rows4 compares Rows2 with component-only Rows4 at n3/4 and skips unchanged bulk timings. GPU execution requires an owned window.\n");return 2;}
         const auto a=load_list(argv[2]),b=load_list(argv[3]);if(a.size()!=b.size()||a[0]->t()!=TM||b[0]->t()!=TM||a[0]->h[10]==b[0]->h[10]||a[0]->h[11]==b[0]->h[11])fail("two distinct actual T8 windows required");
         bool changed=false;for(size_t i=0;i<a.size();++i){const auto& x=*a[i];const auto& y=*b[i];
             if(x.layer()!=y.layer()||x.half()!=y.half()||x.h[14]!=y.h[14]||x.h[15]!=1||y.h[15]!=1||x.h[16]!=y.h[16]||x.values[NORM]!=y.values[NORM])fail("changed graph-bound HC metadata");
@@ -243,29 +249,36 @@ int main(int argc,char** argv){
         if(!changed)fail("first-row actual inputs must change");
         Pack pack(argv[1]);std::vector<HostWeights> host;host.reserve(a.size());for(const auto& f:a)host.emplace_back(pack,*f);
         std::printf("{\"kind\":\"scope\",\"math\":\"%s\",\"actual_reads\":%zu,\"actual_captured_T\":8,\"narrow_widths_are_prefixes\":true,\"bulk_is_cyclic_actual_row_replay\":true,\"historical_output_bitwise_oracle\":false,\"TG_claim\":false}\n",W8::kMathIdentity,a.size());
+        if(rows4)std::printf("{\"kind\":\"rows4_component\",\"runtime_default_rows\":2,\"candidate_widths\":[3,4],\"other_widths_dispatch_unchanged\":true,\"prefill_dispatch_unchanged\":true,\"bulk_timings_skipped\":true}\n");
         if(argc==4){std::printf("{\"kind\":\"closure\",\"status\":\"PASS_CPU_INPUTS\",\"gpu_execution\":false}\n");return 0;}
         const int device=number(argv[4],0,3),repeats=number(argv[5],1,100),bulk=argc==7?number(argv[6],8,4096):512;
         ck(cudaSetDevice(device),"select owned component device");cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,device),"component device");if(std::string(prop.gcnArchName).rfind("gfx906",0)||prop.warpSize!=64)fail("gfx906 wave64 required");
-        K::fused_gr_check();K::fused_gr_set_fast(1);
+        if(!rows4){K::fused_gr_check();K::fused_gr_set_fast(1);}
         std::vector<std::unique_ptr<Weights>> weights;for(const auto& h:host)weights.push_back(std::make_unique<Weights>(h));
         Chain canonical(TM,Multi,a,weights);const auto ca=canonical.eager();canonical.capture();(void)canonical.replay();compare(canonical.check(),ca,TM);
         canonical.upload(b);const auto cb=canonical.eager();(void)canonical.replay();compare(canonical.check(),cb,TM);bool changed_mixed=false;
         for(size_t i=0;i<ca.size();++i)changed_mixed|=!std::equal(ca[i][4].begin(),ca[i][4].begin()+N,cb[i][4].begin());if(!changed_mixed)fail("new HC mixed output did not respond to changed actual inputs");
-        for(int t:{1,2,3,7,8}){
-            Chain candidate(t,Multi,a,weights);own_replay(candidate,a,b,ca,cb);
+        const Mode candidate_mode=rows4?Rows4:Multi;
+        const char* baseline_name=rows4?"W8A8-Rows2":"ordinary";
+        const char* candidate_name=rows4?"W8A8-Rows4-n3n4":"W8A8";
+        const std::vector<int> widths=rows4?std::vector<int>{1,2,3,4,5,6,7,8}:std::vector<int>{1,2,3,7,8};
+        for(int t:widths){
+            Chain candidate(t,candidate_mode,a,weights);own_replay(candidate,a,b,ca,cb);
             Chain scalar(t,Scalar,a,weights);own_replay(scalar,a,b,ca,cb);
-            for(int q8mode:{1,2}){Chain consumer(t,Multi,a,weights,nullptr,q8mode);own_replay(consumer,a,b,ca,cb);}
+            for(int q8mode:{1,2}){Chain consumer(t,candidate_mode,a,weights,nullptr,q8mode);own_replay(consumer,a,b,ca,cb);}
             Chain batch(t,Batch,a,weights,&ca);own_replay(batch,a,b,ca,cb,true);
-            Chain baseline(t,Baseline,a,weights);const auto baseline_a=baseline.eager();baseline.capture();(void)baseline.replay();if(baseline.check()!=baseline_a)fail("ordinary HC own replay");
+            Chain baseline(t,rows4?Multi:Baseline,a,weights);const auto baseline_a=baseline.eager();if(rows4)compare(baseline_a,ca,t);
+            baseline.capture();(void)baseline.replay();if(baseline.check()!=baseline_a)fail("baseline HC own replay");
             for(int warm=0;warm<3;++warm){(void)baseline.replay();(void)candidate.replay();}
             std::array<std::vector<double>,2> rounds;
             for(int round=0;round<4;++round)for(int slot=0;slot<2;++slot){const bool w8=(slot==0)==(round==1||round==2);auto& chain=w8?candidate:baseline;std::vector<double> times;
                 for(int rep=0;rep<repeats;++rep)times.push_back(chain.replay());const double us=median(times);rounds[w8].push_back(us);
-                std::printf("{\"kind\":\"timing\",\"T\":%d,\"arm\":\"%s\",\"round\":%d,\"complete_chain_us\":%.6f,\"per_HC_read_us\":%.6f,\"q8_consumer_in_timing\":false,\"reset_outside_events\":true}\n",t,w8?"W8A8":"ordinary",round,us,us/a.size());}
-            compare(candidate.check(),ca,t);if(baseline.check()!=baseline_a)fail("ordinary HC timing changed output");
-            std::printf("{\"kind\":\"summary\",\"T\":%d,\"ordinary_us\":%.6f,\"w8a8_us\":%.6f,\"ratio\":%.6f,\"own_scalar_multi_prefill_and_consumers\":\"PASS\"}\n",t,median(rounds[0]),median(rounds[1]),median(rounds[0])/median(rounds[1]));
+                std::printf("{\"kind\":\"timing\",\"T\":%d,\"arm\":\"%s\",\"round\":%d,\"complete_chain_us\":%.6f,\"per_HC_read_us\":%.6f,\"q8_consumer_in_timing\":false,\"reset_outside_events\":true}\n",t,w8?candidate_name:baseline_name,round,us,us/a.size());}
+            compare(candidate.check(),ca,t);if(baseline.check()!=baseline_a)fail("baseline HC timing changed output");
+            if(rows4)std::printf("{\"kind\":\"rows4_summary\",\"T\":%d,\"rows2_us\":%.6f,\"rows4_candidate_us\":%.6f,\"ratio\":%.6f,\"selective_rows4\":%s,\"own_scalar_multi_prefill_and_consumers\":\"PASS\"}\n",t,median(rounds[0]),median(rounds[1]),median(rounds[0])/median(rounds[1]),(t==3||t==4)?"true":"false");
+            else std::printf("{\"kind\":\"summary\",\"T\":%d,\"ordinary_us\":%.6f,\"w8a8_us\":%.6f,\"ratio\":%.6f,\"own_scalar_multi_prefill_and_consumers\":\"PASS\"}\n",t,median(rounds[0]),median(rounds[1]),median(rounds[0])/median(rounds[1]));
         }
-        std::vector<int> bulk_rows={17};if(bulk!=17)bulk_rows.push_back(bulk);
+        std::vector<int> bulk_rows;if(!rows4){bulk_rows={17};if(bulk!=17)bulk_rows.push_back(bulk);}
         for(int t:bulk_rows){Chain batch(t,Batch,a,weights,&ca);own_replay(batch,a,b,ca,cb,true);std::vector<double> times;for(int warm=0;warm<3;++warm)(void)batch.replay();for(int rep=0;rep<repeats;++rep)times.push_back(batch.replay());compare(batch.check(),ca,t);
             std::printf("{\"kind\":\"prefill_component\",\"T\":%d,\"w8a8_complete_chain_us\":%.6f,\"cyclic_actual_rows\":true,\"ordinary_prefill_comparison\":false,\"own_row_invariance\":\"PASS\"}\n",t,median(times));}
         for(const auto& w:weights)w->check();

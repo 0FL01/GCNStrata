@@ -193,7 +193,8 @@ void validate(const FusedGrArgs& a,int n,void* scratch,std::size_t cap) {
         throw std::invalid_argument("HC W8A8: typed planar weights, disjoint pending injection and owned scratch required");
 }
 } // namespace
-bool qwen4_hc_w8a8_read_multi(const FusedGrArgs* a,int n,void* scratch,std::size_t cap,void* stream) {
+template<int Rows>
+static bool read_multi_rows(const FusedGrArgs* a,int n,void* scratch,std::size_t cap,void* stream) {
 #if defined(STRATA_HIP_GFX906)
     if(!a||n<1||n>kFusedGrMaxT)throw std::invalid_argument("HC W8A8: window rows1..8 required");
     Window w{};w.n=n;
@@ -202,7 +203,7 @@ bool qwen4_hc_w8a8_read_multi(const FusedGrArgs* a,int n,void* scratch,std::size
            a[r].w_inject!=a[0].w_inject||bool(a[r].q8_mixed)!=bool(a[0].q8_mixed))
             throw std::invalid_argument("HC W8A8: shared bank/image contract mismatch");}
     const auto cs=static_cast<cudaStream_t>(stream);
-    launch<Window,2>(w,static_cast<uint8_t*>(scratch),cs);
+    launch<Window,Rows>(w,static_cast<uint8_t*>(scratch),cs);
     if(a[0].q8_mixed) {
         // Reuse the consumer's quantizer and its compilation arithmetic. Normal
         // verifier rows are contiguous; the public component API also accepts
@@ -217,6 +218,16 @@ bool qwen4_hc_w8a8_read_multi(const FusedGrArgs* a,int n,void* scratch,std::size
 #else
     (void)a;(void)n;(void)scratch;(void)cap;(void)stream;throw std::runtime_error("HC W8A8 requires gfx906 HIP");
 #endif
+}
+bool qwen4_hc_w8a8_read_multi(const FusedGrArgs* a,int n,void* scratch,std::size_t cap,void* stream) {
+    return read_multi_rows<2>(a,n,scratch,cap,stream);
+}
+// Explicit component entry point, intentionally absent from the runtime API.
+// Three/four rows share one down/up weight tile; all other widths keep Rows2.
+// Per-row arithmetic, scratch, consumers and ordinary runtime dispatch remain unchanged.
+bool qwen4_hc_w8a8_read_multi_rows4_probe(const FusedGrArgs* a,int n,void* scratch,std::size_t cap,void* stream) {
+    if(n==3 || n==4)return read_multi_rows<4>(a,n,scratch,cap,stream);
+    return read_multi_rows<2>(a,n,scratch,cap,stream);
 }
 void qwen4_hc_w8a8_read_batch(const FusedGrArgs& a,int n,uint16_t* bf,uint16_t* fp,void* scratch,std::size_t cap,void* stream) {
 #if defined(STRATA_HIP_GFX906)
