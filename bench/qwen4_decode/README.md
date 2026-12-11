@@ -118,3 +118,26 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### R6 PP4 W5A8 Down screen (research only)
+
+Use the same candidate ELF with an isolated R6 config per arm; change only
+`STRATA_Q5_DOWN_W5=1` in the engine environment (control: unset or `0`).
+Use original native 10/20/30 PP4, all three DIRECT512 flags set to `1`,
+MICRO4 spec8, draft HEAD_TP4, explicit `--pipeline-windows 0`, no loans,
+adaptation or batch. No GU sidecar. Retain the original prefill bank and
+cache6 policy. Check each arm's own T1/prefix, rollback/STOP, warm reuse,
+350K, task quality, yield and timing; do not share prefixes across arms.
+Disk session identity includes `q5k-down-w5a8-g32-half2-qsum16-v1` only
+when enabled.
+
+Require four exact DIRECT512 masks (`0x3ffULL << (10*device)`), four
+`DOWN5_READY` lines and `DOWN5_ACTIVE`. After draft placement, each owner
+packs directly from resident Q5_K slots. Banks cost 1920/1920/1920/384 MiB
+plus one pointer per expert and a status word. CUDA free memory must cover
+this and `max(configured reserve,768 MiB)+512 MiB` at startup. Check actual
+free-after and first-capture reserve; no fallback. Host slot permutations
+are checked before graph replay and device GU pointers against pack sources
+on each route. Only verifier routed Down layers 0–31 including T1 change.
+Each G32 has 20 B signed codes plus half2 `(a,b)`; 16 lanes reduce one row
+using `d*(a*dot(code-16,q)+b*sum(q))`, with the actual quantized Q8 sum.
