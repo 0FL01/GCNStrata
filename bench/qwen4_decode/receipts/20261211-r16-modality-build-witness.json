@@ -1,0 +1,95 @@
+{
+  "baseline": {
+    "bytes": 38258096,
+    "hip_fatbin_bytes": 24981960,
+    "hip_fatbin_sha256": "e3fd1aadf9ad09a7a6ec560ea3df0a1f54c2b59a3db56e8c9051459451bb58ca",
+    "inventory_entries": 156,
+    "inventory_entries_rehashed": 156,
+    "inventory_sha256": "aceb4181cf75dcc83d2b2dc416455fc4945caf8e6f1e5a1b1d21e80845b7fe26",
+    "marker_class": "serial-repack",
+    "sha256": "ca7aab989c1bf8fbfd1cb3eb2a4cd3313bd5091e98eba9c876563b05b597eaea",
+    "source_commit": "b4c8452159ac6691c5bf421563b423e93a15ddfe"
+  },
+  "candidate": {
+    "bytes": 38278696,
+    "hip_fatbin_bytes": 24981960,
+    "hip_fatbin_sha256": "e3fd1aadf9ad09a7a6ec560ea3df0a1f54c2b59a3db56e8c9051459451bb58ca",
+    "inventory_entries": 156,
+    "inventory_entries_rehashed": 156,
+    "inventory_sha256": "292c70bc155644fd7cce67c82ea7b2343c46ec1fb73e240aaa4737afc9822605",
+    "marker_class": "immutable-host-images",
+    "sha256": "e35a81d0bd6619517e6cdbf6725cf1d68fa58208d894bd38a15698b3bf74a804",
+    "source_commit": "ec76ae28a1c4bde2ba3110a75cc3fc6e7798358e"
+  },
+  "checks": {
+    "distinct_builds": true,
+    "dynamic_linkage_strings_equal": true,
+    "exact_object_delta": true,
+    "expected_host_markers": true,
+    "hip_fatbin_byte_equal": true,
+    "hip_registration_order_equal": true
+  },
+  "cpu_namespace_probe_not_runtime": {
+    "arena_allocated": false,
+    "elf_sha256": "84c5c17a1dfdcb8caed28fd3910ce19cfa80141f956fdc41cde48a644d046484",
+    "host_and_container_fit_reported": true,
+    "hypothetical_floor_bytes": 2147483648,
+    "hypothetical_image_bytes": 34644951040,
+    "model_loaded": false,
+    "receipt_sha256": "efb20fa57d7cb42560f3794b288efdd3180449b2c02b6407b5cecebaa881ae18"
+  },
+  "gpu_execution": false,
+  "historical_not_paired": {
+    "c574_r15": {
+      "gfx906_code_objects": 75,
+      "hip_fatbin_sha256": "9c90bc22cb833b737235cf03f3b75b2e8e9434ca0b424b35a75437be9966c43b",
+      "marker_class": "serial-repack",
+      "sha256": "c73097319321bf675578ddde01c1134a722553e389db7ebba1cb7e24a831836d"
+    },
+    "e12_selected_release_copy": {
+      "gfx906_code_objects": 72,
+      "hip_fatbin_sha256": "11459955cb45959d481164bf6dce134c43ff09447a2d0f4ff68a0431a575554f",
+      "marker_class": "unmarked",
+      "sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2"
+    }
+  },
+  "independent_readelf_section_bytes_equal": true,
+  "inventory": {
+    "added": [],
+    "changed": [
+      "CMakeFiles/strata.dir/src/program/generate.cpp.o",
+      "CMakeFiles/strata_engine.dir/src/core/conversation_memory.cpp.o"
+    ],
+    "expected_changed": [
+      "CMakeFiles/strata.dir/src/program/generate.cpp.o",
+      "CMakeFiles/strata_engine.dir/src/core/conversation_memory.cpp.o"
+    ],
+    "expected_missing": [],
+    "removed": [],
+    "unexpected_changed": []
+  },
+  "paired_gfx906_code_objects": 77,
+  "plan_sha256": "8f995cba7b40e6baba87b88327874240e3bbcb9ea8a6e37c726e8a8f6c9ee263",
+  "production_qualified": false,
+  "provenance": {
+    "base_archive_sha256": "6bc65302cb9c93efd0953b1d7df9c61edb8c6ddf500a153220e8713b98d23c6d",
+    "baseline_log_sha256": "c36846a1caa66ded1bca431e796213cd6ec8997e221545f4f7a8049e8a640dc7",
+    "build_image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+    "candidate_delta_archive_sha256": "20fe75f7c67d56066e94219b02b177035bed83356319dc5a5112783d4cac9039",
+    "candidate_log_sha256": "39ec273973ec28518983235319501b4e4b87a90e1c2792e730a05bb8a9091e3e",
+    "canonical_source_file_map_sha256": {
+      "baseline": "51c50c513de97f2111a55f85063ace0a875a36472397d9e433288d9e60dd9d17",
+      "candidate": "d322499f0ea8375a8d65fd90b91c7765d4a0cb0dde48528f448f731824901f84"
+    },
+    "full_result_sha256": "6e4b02435d62435326c1f7fc999be3110f395fb2609365770db66be1bcbaacaf",
+    "git_packet_path_file_counts": {
+      "baseline": 2401,
+      "candidate": 2405
+    },
+    "source_tree_manifest_sha256": "244d54da3bc70cafe54e613842dafdae187d580ee3afe1fd7adc87d9d3974a59",
+    "witness_sha256": "1193af613431f1180d2c2ddce2dbc4bfa4f554ccc8570de71b696f463bc91f6c"
+  },
+  "runtime_qualified": false,
+  "schema": "qwen4.modality-build-witness-public-receipt.v1",
+  "status": "PASS_STATIC_HOST_REBIND_CLASSIFICATION"
+}
