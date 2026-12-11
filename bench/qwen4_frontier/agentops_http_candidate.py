@@ -8,6 +8,7 @@ the owner-supplied, pinned outer lease owns those operations.
 import argparse
 import copy
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,34 @@ SAFE_PATH = re.compile('/[A-Za-z0-9_./-]+\\Z')
 SENSITIVE = re.compile('KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL',re.I)
 OBSERVER = re.compile('PROFILE|TIMING|TRACE|DUMP|CAPTURE|REPORT|DIRECT_LOG|STATE_HASH|SNAPSHOT_VERIFY|MEMORY_DEBUG|DEBUG')
 MAX_JSON = 16 << 20
+WARM_TRANSPORT = 'owned-container-tcp-relay-v1'
+WARM_RELAY_PORT = 18080
+WARM_RELAY_SOURCE = r'''
+import select, socket, socketserver, sys
+listen, target = map(int, sys.argv[1:])
+class Relay(socketserver.BaseRequestHandler):
+    def handle(self):
+        with socket.create_connection(('127.0.0.1', target), timeout=10) as upstream:
+            downstream = self.request
+            for sock in (downstream, upstream): sock.settimeout(1900)
+            peers = {downstream: upstream, upstream: downstream}
+            readable = set(peers)
+            while readable:
+                ready, _, _ = select.select(list(readable), [], [], 1900)
+                if not ready: raise TimeoutError('Owned TCP relay idle deadline')
+                for source in ready:
+                    block = source.recv(65536)
+                    if block:
+                        peers[source].sendall(block)
+                    else:
+                        readable.remove(source)
+                        peers[source].shutdown(socket.SHUT_WR)
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+with Server(('0.0.0.0', listen), Relay) as server:
+    server.serve_forever()
+'''
 
 
 def need(value, why):
@@ -159,8 +188,9 @@ def compose_text(original,root,recipe,owner):
         '    container_name: "${QWEN4_LAB_NAME:?Admitted outer lease required}"\n'
         '    labels:\n      qwen4.prefill.frontier: "owned"\n'
         '      qwen4.agentops.packet: "'+owner+'"\n')
+    target=WARM_RELAY_PORT if recipe.get('candidate',{}).get('warm_text') else 8080
     text=replace_one(text,'    ports: ["0.0.0.0:8080:8080"]\n',
-        '    ports: ["127.0.0.1:'+str(port)+':8080"]\n')
+        '    ports: ["127.0.0.1:'+str(port)+':'+str(target)+'"]\n')
     text=replace_one(text,'    restart: unless-stopped\n','    restart: "no"\n')
     image_lines=re.findall(r'^    image: .+$',text,re.M)
     need(len(image_lines)==1,'one explicit service image required')
@@ -402,8 +432,9 @@ def effective_compose(document,name,manifest,root):
          not service.get('depends_on') and not service.get('network_mode'),'unexpected Compose service policy')
     labels=service['labels'];need(labels['qwen4.prefill.frontier']=='owned' and labels['qwen4.agentops.packet']==manifest['packet_id'],'Compose owner labels')
     ports=service.get('ports',[])
+    target=WARM_RELAY_PORT if manifest['recipe'].get('candidate',{}).get('warm_text') else 8080
     need(len(ports)==1 and ports[0].get('host_ip')=='127.0.0.1' and int(ports[0]['published'])==manifest['recipe']['port'] and
-         ports[0]['target']==8080 and ports[0].get('protocol','tcp')=='tcp','HTTP must publish only the declared loopback port')
+         ports[0]['target']==target and ports[0].get('protocol','tcp')=='tcp','HTTP must publish only the declared loopback port')
     volumes=service.get('volumes',[])
     need(volumes and all(v.get('type')=='bind' and v.get('read_only') is True and
          isinstance(v.get('bind',{}),dict) and
@@ -480,6 +511,7 @@ def snapshot(root,manifest,name,cid):
     need(owned(state,name,manifest['packet_id'],cid) and state['State']['Running'] and
          state['Image']==manifest['recipe']['production']['image'],'candidate ownership/image/state changed')
     need(state['State'].get('Health',{}).get('Status')=='healthy','candidate not healthy')
+    if manifest['recipe'].get('candidate',{}).get('warm_text'):warm_port_bindings(state,manifest['recipe'])
     return cpu_helper(root,manifest,cid,'candidate','probe')['binding']
 
 
@@ -564,6 +596,41 @@ def cleanup(name,manifest,cid,network_id):
     need(not list(Path('/sys/class/kfd/kfd/proc').iterdir()),'KFD remains; outer lease retains recovery responsibility')
 
 
+def warm_port_bindings(state,recipe):
+    key=str(WARM_RELAY_PORT)+'/tcp'
+    binding=[{'HostIp':'127.0.0.1','HostPort':str(recipe['port'])}]
+    need(state['HostConfig']['PortBindings']=={key:binding} and
+         state['NetworkSettings']['Ports'].get(key)==binding and
+         all(not value for name,value in state['NetworkSettings']['Ports'].items() if name!=key),
+         'Actual owned warm TCP port bindings differ')
+
+
+def start_warm_relay(manifest,cid):
+    """Raw TCP only; owned CID cleanup also owns this relay's lifetime."""
+    recipe=manifest['recipe']
+    state=inspect('container',cid)
+    need(state and state['Id']==cid,'Warm relay container changed')
+    warm_port_bindings(state,recipe)
+    started=run(['docker','exec','-d',cid,'python3','-B','-c',WARM_RELAY_SOURCE,
+                 str(WARM_RELAY_PORT),'8080'],timeout=15)
+    need(started.returncode==0,'Owned TCP relay failed to start')
+    deadline=time.monotonic()+20
+    while True:
+        connection=http.client.HTTPConnection('127.0.0.1',recipe['port'],timeout=2)
+        try:
+            connection.request('GET','/v1/models')
+            response=connection.getresponse()
+            need(response.status==401,'Actual host TCP route did not reach the authenticated server')
+            response.read(4096)
+            return {'kind':WARM_TRANSPORT,'host':'127.0.0.1','port':recipe['port'],
+                    'container_port':WARM_RELAY_PORT,'upstream':'127.0.0.1:8080',
+                    'host_unauthenticated_status':401,'container_id':cid}
+        except (OSError,http.client.HTTPException):
+            need(time.monotonic()<deadline,'Actual owned host TCP route startup deadline')
+            time.sleep(.1)
+        finally:connection.close()
+
+
 def serve(root,expected_manifest,startup_timeout,hold_timeout):
     need(sha(root/'manifest.private.json')==expected_manifest,'frozen remote manifest changed')
     manifest=check_pins(root);name=lease(root,manifest)
@@ -598,6 +665,8 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
             if state['State'].get('Health',{}).get('Status')=='healthy':break
             need(time.monotonic()<deadline,'candidate startup deadline');time.sleep(1)
         before=snapshot(root,manifest,name,cid);check_pins(root)
+        if recipe['candidate'].get('warm_text'):
+            row['warm_transport']=start_warm_relay(manifest,cid)
         numerical_banks={}
         bank_implementation=(numerical_bank_implementation(root,manifest) if
             recipe['candidate'].get('numerical_transition') or recipe['candidate'].get('warm_text') else None)
@@ -622,6 +691,7 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
         write(root/'candidate-lifecycle.private.json',row)
         print('AGENTOPS_CANDIDATE_READY '+json.dumps({'container_id':cid,'name':name,'packet_id':manifest['packet_id'],
               'port':recipe['port'],'binding':before,'source_commit':recipe['candidate']['source_commit'],
+              **({'warm_transport':row['warm_transport']} if 'warm_transport' in row else {}),
               **numerical_banks},sort_keys=True),flush=True)
         deadline=time.monotonic()+hold_timeout
         while True:

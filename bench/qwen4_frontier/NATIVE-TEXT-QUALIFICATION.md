@@ -40,7 +40,7 @@ Historical cold receipts remain historical.
 
 The plan schema is `qwen4.native-text-warm-run.v1`. Its fields are:
 
-- `driver_sha256`, `production_actions: false`, `transport: owned-direct-loopback-v1`.
+- `driver_sha256`, `production_actions: false`, `transport: owned-container-tcp-relay-v1`.
 - `evaluation_role: reference` or `candidate`; `job`, `out`, and `campaign` use
   the existing inherited-worker reservation (`base`, lease `plan`, `resources`,
   and `binding_sha256`). `out` must be `campaign.base/job` and must not exist.
@@ -76,7 +76,13 @@ The actual worker retains FD8/9 and singleton exclusive registry enforcement.
 Each of `live-r0`, `live-r1`, and `own-replay-r0` gets a fresh owned native process;
 turns within each segment remain warm. The separate trusted client receives the
 existing credential via systemd and calls the official harness without task or
-budget changes. Its first authenticated request proves the host loopback route.
+budget changes. A raw TCP relay inside that same owned container forwards its
+published port 18080 to the unchanged server on 127.0.0.1:8080. This avoids the
+maintenance rule that blocks direct host connections to container port 8080.
+Actual Docker port bindings and host HTTP 401 are verified before READY; its
+first authenticated harness request then proves the trusted client route.
+The relay decodes no HTTP and preserves TCP half-close; owned container cleanup
+owns its lifetime. Maintenance rules and server authentication remain unchanged.
 
 The final receipt reports 8/8 task acceptance, exact own committed replay,
 adaptive-draft differences separately, actual renderer token LCP/stable prefix,

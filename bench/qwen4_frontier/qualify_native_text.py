@@ -92,7 +92,7 @@ def harness(plan):
 def inputs(path, digest):
     plan = read({'path': str(path), 'sha256': digest})
     C.need(plan['schema'] == SCHEMA and plan['driver_sha256'] == C.sha(__file__) and
-           plan['production_actions'] is False and plan['transport'] == 'owned-direct-loopback-v1',
+           plan['production_actions'] is False and plan['transport'] == C.WARM_TRANSPORT,
            'Direct warm qualification source and serving contract required')
     for name, expected in plan['pins'].items(): C.pin({'path': name, 'sha256': expected})
     for name in SOURCES:
@@ -253,6 +253,10 @@ def run(args):
                     ready = output.message(b'AGENTOPS_CANDIDATE_READY ', 450)
                     C.need(ready['name'] == owner['owner'] and ready['binding']['warm_text_identity'] == target,
                            'Fresh owned process belongs to another target')
+                    C.need(ready['warm_transport']['kind']==plan['transport'] and
+                           ready['warm_transport']['container_id']==ready['container_id'] and
+                           ready['warm_transport']['host_unauthenticated_status']==401,
+                           'Actual owned host transport is not ready')
                     if stage == 'own-replay-r0':
                         package = C.load(out/'own-package.private.json')
                         witness = C.cpu_helper(packet, manifest, ready['container_id'], 'candidate', 'render', package)['witness']
