@@ -182,3 +182,27 @@ the combined target's full qualification. Each advanced profile needs its own:
 
 No new full-model speedup, task quality, VRAM fit, vision/MTP compatibility
 or production eligibility is claimed by this source/CPU integration.
+
+
+## Optional complete-window phase observer
+
+The verifier's affine branch now marks the same post-GU and post-hidden-quantization
+seams as the original native expert branch. This covers transformed layers 0–31
+and the unchanged coda 32–39 without changing the strict full-layer trace reader.
+The marker wrapper preserves kernel calls, arguments and short-circuit failure
+order, including partial-chain failure. The arithmetic and session identities do
+not change.
+
+`STRATA_QWEN4_PHASE_TRACE=ON` compiles only the observer implementation; runtime
+activation still requires `STRATA_Q4_PHASE_TRACE=1`. With that environment entry
+absent, no observer owner is prepared and no marker kernel, device allocation or
+GPU event is created. Teardown checks the empty registry before calling a device
+API. This is source-reachability evidence, not a measured zero-overhead claim.
+Qualification and clean performance arms must leave runtime tracing disabled.
+
+CPU evidence: `test_affine_phase_seams.py` compiles the actual source chain against
+independent launch/marker spies and checks 80 profile/width/activation/failure
+cases. Six existing strict phase-reader tests pass. The receipt is
+`receipts/20261211-affine-phase-seams-cpu.json`. No HIP build or GPU run is implied;
+the first traced warm run must still prove complete records, own output parity,
+actual width census, clock bounds and measured observer overhead.

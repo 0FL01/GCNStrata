@@ -2507,15 +2507,24 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!qwen4_affine_gu::runtime_layout(l, original, runtime)) {
                     err = "verify: native Q4 expert runtime layout failed"; return false;
                 }
+                // Same launches and short-circuit failure order. The opt-in
+                // observer also needs these seams on transformed expert banks;
+                // phase_stamp is inactive when runtime tracing is disabled.
+                const auto affine_phase = [&](bool ok, Q4Phase phase) {
+                    if (ok) phase_stamp(phase, int(l));
+                    return ok;
+                };
                 const bool expert_ok = qwen4_affine_gu::w4a4()
-                    ? qwen4_affine_gu::w4a4_gu_entry()(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
-                        prepared, max_t_, gu, cs) &&
-                      qwen4_affine_gu::w4a4_swiglu_entry()(gu, p_start, p_counts, (int)cap, hidden, cs) &&
+                    ? affine_phase(qwen4_affine_gu::w4a4_gu_entry()(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
+                        prepared, max_t_, gu, cs), Q4Phase::RoutedGuDone) &&
+                      affine_phase(qwen4_affine_gu::w4a4_swiglu_entry()(gu, p_start, p_counts, (int)cap, hidden, cs),
+                        Q4Phase::RoutedHqDone) &&
                       qwen4_affine_gu::w4a4_down_entry()(p_ptr, p_start, p_counts, p_dst, (int)cap, (int)cap,
                         hidden, parts_out, N, cs)
-                    : qwen4_affine_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
-                        prepared, max_t_, gu, qwen4_affine_gu::config().dot, cs) &&
-                      qwen4_affine_swiglu_q81_grouped(gu, p_start, p_counts, (int)cap, hidden, cs) &&
+                    : affine_phase(qwen4_affine_gu_grouped(p_ptr, p_start, p_counts, p_tok, (int)cap, (int)cap,
+                        prepared, max_t_, gu, qwen4_affine_gu::config().dot, cs), Q4Phase::RoutedGuDone) &&
+                      affine_phase(qwen4_affine_swiglu_q81_grouped(gu, p_start, p_counts, (int)cap, hidden, cs),
+                        Q4Phase::RoutedHqDone) &&
                       native_qwen4_down_grouped(runtime, p_ptr, p_start, p_counts, p_dst,
                         (int)cap, hidden, parts_out, cs);
                 if (!expert_ok) {
