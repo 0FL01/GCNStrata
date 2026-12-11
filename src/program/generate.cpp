@@ -12997,8 +12997,11 @@ int main(int argc, char** argv) {
                 const char* e = std::getenv("STRATA_DFLASH2_T");
                 return std::clamp(e != nullptr ? std::atoi(e) : 0, 0, 8);
             }();
+            const bool micro4_price = strata::core::qwen4_micro_pipeline_setting() == 4 &&
+                o.spec == 8 && std::getenv("STRATA_DFLASH2_R6_PRIOR") &&
+                !std::strcmp(std::getenv("STRATA_DFLASH2_R6_PRIOR"), "1");
             static strata::spec::Dflash2Policy df2_pols[2] = {
-                strata::spec::Dflash2Policy(df2_cost_by_width), strata::spec::Dflash2Policy(df2_cost_by_width)};
+                strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
