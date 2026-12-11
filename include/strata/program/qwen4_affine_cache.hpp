@@ -58,7 +58,7 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
                 !profile::runtime_layout(l,source,runtime) || runtime.bytes!=payload_bytes(l) ||
                 source.down_off!=kernels::kQwen4AffineOriginalGuBytes ||
                 runtime.down_off!=profile::gu_bytes() ||
-                runtime.bytes-runtime.down_off!=(profile::w4a4() ? kernels::kQwen4W4A4DownBytes : source.bytes-source.down_off)) {
+                runtime.bytes-runtime.down_off!=(profile::w4a4() ? profile::w4a4_down_bytes() : source.bytes-source.down_off)) {
                 err="affine GU requires exact original Q4_K GU/Q5_K down at layer "+std::to_string(l); return false;
             }
         }
@@ -86,6 +86,9 @@ struct Fill {
         return original_leaf() ? kernels::cpu::expert_layout().blob_bytes(layer) : payload_bytes(layer);
     }
     std::vector<uint8_t> staging;
+    // One expert's original Phase planes precede the transactional Coeff16
+    // conversion. Never publish a partially rounded/overflowing bank.
+    std::vector<uint8_t> phase_staging;
     std::array<uint16_t,40> count{};
     std::array<uint64_t,40> bytes{},digest{};
     std::array<bool,40*256> seen{};
@@ -128,11 +131,20 @@ struct Fill {
             if (!profile::runtime_layout(layer,source,runtime) || runtime.bytes!=payload) {
                 err="affine GU cache fill layout changed"; return false;
             }
-            staging.resize((size_t)payload);
-            if (profile::w4a4()) {
+            if (profile::coeff16()) {
+                phase_staging.resize(kernels::kQwen4W4A4ExpertBytes);
+                if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
+                        phase_staging.data(),phase_staging.size(),err)) return false;
+                if (!kernels::coeff16::pack(phase_staging.data(),phase_staging.size(),staging)) {
+                    err="Coeff16 affine coefficient is nonfinite or overflows finite binary16 after RNE";
+                    return false;
+                }
+            } else if (profile::w4a4()) {
+                staging.resize((size_t)payload);
                 if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
                         staging.data(),staging.size(),err)) return false;
             } else {
+                staging.resize((size_t)payload);
                 if (!kernels::qwen4_affine_pack_gu_v1(original,source.bytes,source,
                         staging.data(),kernels::kQwen4AffineGuBytes,err)) return false;
                 std::memcpy(staging.data()+runtime.down_off,original+source.down_off,source.bytes-source.down_off);

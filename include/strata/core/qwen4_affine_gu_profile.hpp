@@ -3,6 +3,7 @@
 #include "strata/kernels/qwen4_affine_gu.hpp"
 #include "strata/kernels/qwen4_w4a4_expert.hpp"
 #include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
+#include "strata/kernels/qwen4_w4a4_coeff16.hpp"
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +28,7 @@ struct Config {
     bool w4a4_g16 = false;
     bool w4a4_prefill_g32 = false;
     bool image_original = false;
+    bool coeff16 = false;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -41,15 +43,16 @@ inline Config parse(const char* affine, const char* w4a4) noexcept {
     const auto old = parse(affine);
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
     const bool image_original = !std::strcmp(w4a4, "g16-g32pp-image-original");
-    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original;
+    const bool coeff16 = !std::strcmp(w4a4, "g16-g32pp-coeff16");
+    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original || coeff16;
     const bool g16 = !std::strcmp(w4a4, "g16") || phase_mixed;
     if (std::strcmp(w4a4, "1") && !g16)
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp or g16-g32pp-image-original", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original or g16-g32pp-coeff16", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original};
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, coeff16};
 }
 
 // The numerical policy and storage geometry are immutable. Only the explicit
@@ -62,6 +65,7 @@ inline const Config& config() noexcept {
 inline bool requested() noexcept { return config().requested; }
 inline bool w4a4() noexcept { return config().w4a4; }
 inline bool w4a4_g16() noexcept { return config().w4a4_g16; }
+inline bool coeff16() noexcept { return config().coeff16; }
 enum class ExpertLeaf : unsigned { Phase = 0, Original = 1 };
 inline std::atomic<ExpertLeaf> modality_leaf{ExpertLeaf::Phase};
 inline bool modality_requested() noexcept { return config().image_original; }
@@ -74,7 +78,8 @@ inline ExpertLeaf request_leaf(ExpertLeaf current, bool validated_images, bool c
     return validated_images ? ExpertLeaf::Original : compatible_prefix ? current : ExpertLeaf::Phase;
 }
 inline const char* leaf_identity(ExpertLeaf leaf) noexcept {
-    return leaf == ExpertLeaf::Original ? kOriginalLeafIdentity : kW4A4PhaseMathIdentity;
+    return leaf == ExpertLeaf::Original ? kOriginalLeafIdentity
+         : coeff16() ? kernels::coeff16::kMath : kW4A4PhaseMathIdentity;
 }
 inline bool publish_leaf(ExpertLeaf leaf) noexcept {
     if (!modality_requested() || (leaf != ExpertLeaf::Phase && leaf != ExpertLeaf::Original)) return false;
@@ -83,15 +88,21 @@ inline bool publish_leaf(ExpertLeaf leaf) noexcept {
 }
 inline const char* math_identity() noexcept {
     return modality_requested() ? kModalityMathIdentity
+         : coeff16() ? kernels::coeff16::kMath
          : config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
          : w4a4_g16() ? kernels::kQwen4W4A4G16Math
          : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
 }
 inline size_t extra_bytes() noexcept {
-    return w4a4() ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes : kExtraBytes;
+    return coeff16() ? kernels::coeff16::kExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes
+         : w4a4() ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes : kExtraBytes;
 }
 inline size_t gu_bytes() noexcept {
-    return w4a4() ? kernels::kQwen4W4A4GuBytes : kernels::kQwen4AffineGuBytes;
+    return coeff16() ? kernels::coeff16::kGuBytes
+         : w4a4() ? kernels::kQwen4W4A4GuBytes : kernels::kQwen4AffineGuBytes;
+}
+inline size_t w4a4_down_bytes() noexcept {
+    return coeff16() ? kernels::coeff16::kDownBytes : kernels::kQwen4W4A4DownBytes;
 }
 inline size_t activation_bytes(int capacity) noexcept {
     return w4a4_g16() ? kernels::qwen4_w4a4_g16_activation_bytes(capacity,2048)
@@ -115,6 +126,9 @@ inline auto w4a4_prepare_entry(W4A4Consumer consumer = W4A4Consumer::Decode) noe
     return w4a4_use_g16(consumer) ? kernels::qwen4_w4a4_g16_prepare_f32 : kernels::qwen4_w4a4_prepare_f32;
 }
 inline auto w4a4_gu_entry(bool bulk = false, W4A4Consumer consumer = W4A4Consumer::Decode) noexcept {
+    if (coeff16()) return w4a4_use_g16(consumer)
+        ? (bulk ? kernels::coeff16::gu_g16_bulk4 : kernels::coeff16::gu_g16)
+        : (bulk ? kernels::coeff16::gu_g32_bulk4 : kernels::coeff16::gu_g32);
     return w4a4_use_g16(consumer)
         ? (bulk ? kernels::qwen4_w4a4_g16_gu_grouped_bulk4 : kernels::qwen4_w4a4_g16_gu_grouped)
         : (bulk ? kernels::qwen4_w4a4_gu_grouped_bulk4 : kernels::qwen4_w4a4_gu_grouped);
@@ -123,6 +137,9 @@ inline auto w4a4_swiglu_entry(W4A4Consumer consumer = W4A4Consumer::Decode) noex
     return w4a4_use_g16(consumer) ? kernels::qwen4_w4a4_g16_swiglu_grouped : kernels::qwen4_w4a4_swiglu_grouped;
 }
 inline auto w4a4_down_entry(bool bulk = false, W4A4Consumer consumer = W4A4Consumer::Decode) noexcept {
+    if (coeff16()) return w4a4_use_g16(consumer)
+        ? (bulk ? kernels::coeff16::down_g16_bulk4 : kernels::coeff16::down_g16)
+        : (bulk ? kernels::coeff16::down_g32_bulk4 : kernels::coeff16::down_g32);
     return w4a4_use_g16(consumer)
         ? (bulk ? kernels::qwen4_w4a4_g16_down_grouped_bulk4 : kernels::qwen4_w4a4_g16_down_grouped)
         : (bulk ? kernels::qwen4_w4a4_down_grouped_bulk4 : kernels::qwen4_w4a4_down_grouped);
@@ -157,8 +174,8 @@ inline bool runtime_layout(int64_t layer, const kernels::NativeExpertLayout& sou
     if (!selected_layer(layer)) { runtime = source; return true; }
     if (!kernels::qwen4_affine_runtime_layout(source, runtime)) return false;
     if (w4a4()) {
-        runtime.down_off = kernels::kQwen4W4A4GuBytes;
-        runtime.bytes = kernels::kQwen4W4A4ExpertBytes;
+        runtime.down_off = gu_bytes();
+        runtime.bytes = runtime.down_off + w4a4_down_bytes();
     }
     return true;
 }

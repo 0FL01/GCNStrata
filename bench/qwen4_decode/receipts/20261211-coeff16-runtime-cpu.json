@@ -1,0 +1,190 @@
+{
+  "arithmetic_source_commit": "d9d05982",
+  "base_commit": "6e6e9b44b154cf7d3607897a161d7691967e4921",
+  "compiler": {
+    "coefficient_oracle": "independent _Float16, explicit -frounding-math; finite-half/copy code never used as oracle",
+    "language": "c++20",
+    "name": "g++",
+    "new_tests_warnings": "-Wall -Wextra -Werror",
+    "version": "14.2.0"
+  },
+  "date": "2026-12-11",
+  "existing_component_rebuilt": false,
+  "generic_default_changed": false,
+  "gpu_execution": false,
+  "hip_build_performed": false,
+  "math_identity": "qwen4-expert-affine-w4a4-phase-coeff16-rne-v1",
+  "model_weights_swept": false,
+  "original_host_layout_changed": false,
+  "payload": {
+    "changed_experts": 6144,
+    "down_bytes": 655360,
+    "expert_bytes": 1966080,
+    "extra_vs_original_bytes": 65536,
+    "gu_bytes": 1310720,
+    "saved_bytes_total": 2415919104,
+    "saved_mib_per_pp4_owner": [
+      192,
+      960,
+      960,
+      192
+    ],
+    "saved_vs_fp32_phase_bytes_per_expert": 393216,
+    "storage_calculation_not_measured_vram": true
+  },
+  "performance_claim": null,
+  "preserved_component_build_source": "62e5ed4afa0b674c194310afbaf91ad86133984f",
+  "preserved_component_elf_sha256": "361363cbdc38da0fec04090a5b451fd4f312943505355af7a8531ba7cab539c8",
+  "production_selected": false,
+  "profile": "STRATA_Q4_W4A4=g16-g32pp-coeff16",
+  "remaining_gates": [
+    "Useful actual R17/071-072 complete-operator measurements before HIP build admission",
+    "Actual all-expert finite packing and VRAM admission",
+    "Own target GPU arithmetic and narrow/bulk widths/tails",
+    "Exact-policy warm state/checkpoint/rollback and STOP/reset",
+    "Actual349000+16 and compatible warm append within350000",
+    "Unchanged task quality in two AgentOps rounds and own exact request replay",
+    "Fixed32 vision and independent MTP1207 alternate",
+    "Separate cold PP, warm PP, decode and TTCR measurements"
+  ],
+  "schema": "qwen4.coeff16-runtime-cpu.v1",
+  "source_files_sha256": {
+    "CMakeLists.txt": "e02fc1727f0d1a878c20874ee7f561f8a353180bba8ad7c4208932e17d0667e8",
+    "bench/qwen4_decode/q4_affine_cache_test.cpp": "4b901598142c7c34a34bc5acd00b4c24ccc68fe28e55c5a4c6082b371b46a13c",
+    "bench/qwen4_decode/w4a4_coeff16_pack_test.cpp": "eda7468240d3c5d9d769a3fbee539b43d68a5f07b99406c285e37b3ca7392bd1",
+    "bench/qwen4_decode/w4a4_coeff16_profile_test.cpp": "a9ec2381b57662d1b1b2f22ae6f296b18d03203e42adb0e0656688eae7644bd8",
+    "include/strata/core/qwen4_affine_gu_profile.hpp": "bf4d7b141ed0d21cdbfd5db6d04d1b0e2f2bc5619ec658f59de5e86f50fed860",
+    "include/strata/kernels/qwen4_w4a4_coeff16.hpp": "64df5813e4da6dd0fcac8d477acaceb1ad9b2f94497f9070d5c7c70892c5fb17",
+    "include/strata/program/qwen4_affine_cache.hpp": "6c4edb9d7233fd77a4f148ff9f5e079f7230ecaef8a69d2aac0ceaeb602c0140",
+    "src/core/qwen4_affine_pack.cpp": "5e27cb50791ee1b243c3017ec18e02156344b2f29e9c3a4b199d9cd4e1a336e4",
+    "src/core/qwen4_w4a4_pack.cpp": "61bf74252f1762908bbfe8249652305fa496f6dfdae69abd1653c6ed76be5634",
+    "src/kernels/cuda/qwen4_w4a4_expert.cu": "a1dbbff4e808625ac5f1087881c4a1ce5491d97aab26a5fa8c11abbee2e5fe94",
+    "src/kernels/cuda/qwen4_w4a4_g16_expert.cu": "41aaf61f9256f6e6074da1847135adda6c7862ae40327dd140b05d05f90b3fb0"
+  },
+  "status": "PASS_CPU_RUNTIME_CONTRACT_HARDWARE_PENDING",
+  "tests": {
+    "cache_modes": [
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=0 checks=113 mock_transport_only=1",
+        "log_sha256": "27db8c8caca7c631530b8dc14e4657b3a4f026af8be6d3a70d50e3ed28452706",
+        "mode": "0",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=dot4 checks=131 mock_transport_only=1",
+        "log_sha256": "9f4e63486bd2c2e430f315362d9888f7d4cf724e99927b7905e9681291f42532",
+        "mode": "dot4",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=dot8 checks=131 mock_transport_only=1",
+        "log_sha256": "1549c624c7fe988cb1750ce3f713f8d2c7d83acf577a2e93e769d7f6c98c90db",
+        "mode": "dot8",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=w4a4 checks=133 mock_transport_only=1",
+        "log_sha256": "7bf42f37d446d5ebb7186cc5a399360ec562c593f88cbaea3c169bbcf192e728",
+        "mode": "w4a4",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16 checks=133 mock_transport_only=1",
+        "log_sha256": "af5d68811c14d51a39dd5ea5452f08db078eb301e7935ebef137886d02026dc0",
+        "mode": "g16",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16-g32pp checks=133 mock_transport_only=1",
+        "log_sha256": "28ee2b0c880f96fe67ddb8b07fa88aebc3fc7551755b28f888835944d3ec06f6",
+        "mode": "g16-g32pp",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16-g32pp-image-original checks=144 mock_transport_only=1",
+        "log_sha256": "b1a412608931c4bb40ea77bae61749a20ebeec1309267d6080c42bc9cdc0249b",
+        "mode": "g16-g32pp-image-original",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_cache_test",
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16-g32pp-coeff16 checks=139 mock_transport_only=1",
+        "log_sha256": "6f3d53ba8a5fa4e708868f61abff0ac19b207e8ef4727d7b7906bb6fe5dca477",
+        "mode": "g16-g32pp-coeff16",
+        "returncode": 0
+      }
+    ],
+    "cmake_registration": "Added 15 host-only CTest cases; CMake command unavailable on nc-lab (exit127). Equivalent direct g++ builds/tests passed.",
+    "coefficient_scalar_and_planes": {
+      "log_sha256": "c3e9b2c68b0269793f7645fc41916bf9dfeb52faf8df698b6a74e194bb2f3126",
+      "release_ndebug_assertions_verified": true,
+      "scope": "All finite binary16 neighbor intervals/ties, both signs and FP32 neighbors; zeros/subnormals/carry/nonfinite/overflow; all 98304 affine pairs; all four host rounding modes; immutable source; atomic final-group failure",
+      "status": "PASS"
+    },
+    "dispatch_modes": [
+      {
+        "binary": "coeff16_profile_test",
+        "last_line": "PASS_COEFF16_PROFILE mode=0 checks=27 cpu_dispatch_markers_only=1",
+        "log_sha256": "86d0f4d4a784396282aa51a734660da0a39b32320765de7dfc1ddf7cfa73a794",
+        "mode": "0",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_profile_test",
+        "last_line": "PASS_COEFF16_PROFILE mode=1 checks=27 cpu_dispatch_markers_only=1",
+        "log_sha256": "f7c5517ecf52fcddda53937e187a4e34a054d39e2cad5a0d1f37d07720268caa",
+        "mode": "1",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_profile_test",
+        "last_line": "PASS_COEFF16_PROFILE mode=g16 checks=27 cpu_dispatch_markers_only=1",
+        "log_sha256": "6a6779af9c6696ac5f4d62f8f0234fcd8ecb8a98ba7742775e442f2aefe085e5",
+        "mode": "g16",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_profile_test",
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp checks=27 cpu_dispatch_markers_only=1",
+        "log_sha256": "149e666665a6f147278ae21538397fb7308427341963ab74d3e546ed91278d73",
+        "mode": "g16-g32pp",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_profile_test",
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp-image-original checks=27 cpu_dispatch_markers_only=1",
+        "log_sha256": "2218c4442062af2a066e5d0c07248dda983a8ac0280cda4233b76f435c4b1a5f",
+        "mode": "g16-g32pp-image-original",
+        "returncode": 0
+      },
+      {
+        "binary": "coeff16_profile_test",
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp-coeff16 checks=31 cpu_dispatch_markers_only=1",
+        "log_sha256": "1f2954355c55f45ee40e4ef6f84a9995ec6f4b9c115b8b74729e6778287be513",
+        "mode": "g16-g32pp-coeff16",
+        "returncode": 0
+      }
+    ],
+    "original_phase_independent_oracle": {
+      "GU_bytes_equal_affine": 1572864,
+      "Q5_code_coverage": 32,
+      "Q5_midpoint_codes": 1048576,
+      "down_weight_max_abs": 0.984375,
+      "down_weight_nrmse": 0.0277703162402,
+      "experts": 1,
+      "gpu_or_quality_qualified": false,
+      "groups": 32768,
+      "old_tensor_error_gate": false,
+      "rejections": 13,
+      "status": "PASS_CPU_W4A4_PACK"
+    },
+    "original_phase_oracle_warning_exception": "Existing unmodified test formatting triggers -Wmisleading-indentation; final host build retains -Werror with -Wno-misleading-indentation only. No arithmetic/test assertion changed."
+  }
+}
