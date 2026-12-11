@@ -3489,3 +3489,38 @@ replay under fresh ownership. R15 also admits complete-layer/full40 GDN
 measurements and GPU count-bucket expert work separately. Neither an
 isolated kernel gain nor a failed task's token rate satisfies the open
 200 native generated t/s objective.
+
+
+## R15: original-dense live failure and count-bucket cost closure
+
+The original-dense ablation completed the unchanged eight-task live window
+with seven passes (3/4 then 4/4). The first cache-audit trajectory wrote outside
+the task root and retained its original BoundaryError. The 24-request own
+replay reproduced canonical responses and committed work exactly; 18 adaptive
+draft-counter rows changed within the contract fixed before execution. The
+raw replay MISMATCH is retained separately from that committed-work verdict.
+There is no aggregate TTCR for eight successful candidate tasks. The observed
+26,044 native tokens / 193,774.8 ms (134.40344 t/s) are diagnostic only. Do not
+deploy this unchanged numerical profile or attribute its failure to an isolated
+HC/router component. The independent 246-file raw reexecution is byte-exact.
+See `bench/qwen4_decode/receipts/20261211-r15-original-dense-http-negative.json`.
+
+Count-bucket source `e84fbf6b72e2bce8877be8644c4f39ea966f3928` passed complete
+own-state, causal/rejection/cancel, GPU-plan and serial-expert operator gates.
+Same-ELF T512 body improved 29.57678 to 28.97694 ms and complete host improved
+31.74218 to 31.13778 ms. The independent selected/candidate comparison still
+loses: body 19.33326 versus 28.96734 ms, complete host 19.37342 versus
+31.08034 ms. The unchanged narrow paths remain negative. Preserve the small
+internal gain and reject full40/production adoption from this evidence.
+Root and peer independently reproduced the raw closure byte for byte.
+Only docs, receipts and a CPU reader are integrated; the experimental runtime
+remains on its separate research source branch and cannot overwrite phase banks.
+See `bench/qwen4_decode/receipts/20261210-r15-head-ep4-count-buckets.json`.
+
+The annotation-only PP4 commit64 port is also closed without another GPU run:
+selected e12 already declares its actual 128-thread bound and has zero VGPR
+spills/private bytes. A 64-thread retile would require a different hypothesis.
+R15 continues with the measured GDN complete-layer improvement, fresh exact-e12
+environment full40 gates, and the image/phase bank-transition own-target gate.
+Selected production remains e12; no new production speed or quality claim is
+made here, and the 200 t/s goal remains open.
