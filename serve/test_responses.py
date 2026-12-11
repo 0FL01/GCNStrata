@@ -272,23 +272,26 @@ class CodexCompaction(unittest.TestCase):
 
 
 class NoLeakedSampler(unittest.TestCase):
-    """Test isolation: a stopped server stops its hardware sampler.  Every Service these tests started used to leave one
-    running (21 after this file), polling NVML and psutil every second, which skewed serve/test_parallel's timings."""
+    """A stopped server ends its own sampler, independently of other services' threads."""
 
     def test_server_close_ends_the_sampler(self):
         import threading
-        import time
         tok = ByteTokenizer()
-        before = sum(1 for t in threading.enumerate() if t.name.endswith("(_loop)"))
-        httpd = serve(Service(MockEngine(tok, ANSWER, max_context=16384), tok, TEMPLATE), port=0)
-        self.assertEqual(sum(1 for t in threading.enumerate() if t.name.endswith("(_loop)")), before + 1)
-        httpd.shutdown()
-        httpd.server_close()
-        for _ in range(50):
-            if sum(1 for t in threading.enumerate() if t.name.endswith("(_loop)")) == before:
-                break
-            time.sleep(0.1)
-        self.assertEqual(sum(1 for t in threading.enumerate() if t.name.endswith("(_loop)")), before)
+        svc = Service(MockEngine(tok, ANSWER, max_context=16384), tok, TEMPLATE)
+        httpd = serve(svc, port=0)
+        try:
+            # Other tests' samplers can finish while this server starts. Follow
+            # this service's bound target rather than a global thread count.
+            samplers = [thread for thread in threading.enumerate()
+                        if getattr(getattr(thread, "_target", None), "__self__", None) is svc.telemetry]
+            self.assertEqual(len(samplers), 1)
+            sampler = samplers[0]
+            self.assertTrue(sampler.is_alive())
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        sampler.join(timeout=5)
+        self.assertFalse(sampler.is_alive(), "server_close left its telemetry sampler running")
 
 
 # ------------------------------------------------------------------------------------------------ over HTTP
