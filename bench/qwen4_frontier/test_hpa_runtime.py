@@ -202,9 +202,9 @@ class RuntimeHpa(unittest.TestCase):
         self.assertEqual(generate.count(marker),1)
         position=generate.index(marker)
         self.assertLess(generate.index('sp.prepare_hc_f16_exact(err)'),position)
-        boundary=generate.index('// Preserve every startup free-memory decision, including both optional HC workspaces.')
-        self.assertLess(position,boundary)
-        self.assertLess(boundary,generate.index('mtp.release_head_borrow_reservation(err)',boundary))
+        # Weight proof must finish before the native service accepts requests;
+        # the retired MTP head-borrow reservation is no longer a startup owner.
+        self.assertLess(position,generate.index('std::printf("READY %lld stop'))
 
     def test_new_kernel_has_mode_guard_and_no_input_scan_or_rescale(self):
         source=SOURCE.read_text()

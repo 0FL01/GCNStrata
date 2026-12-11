@@ -13,7 +13,6 @@ import os, resource, shlex, subprocess, tempfile
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 ROOT = Path(__file__).resolve().parents[1]
 src=(ROOT/'src/core/verify.cpp').read_text()
-gen=(ROOT/'src/program/generate.cpp').read_text()
 hdr=(ROOT/'include/strata/core/verify.hpp').read_text()
 def extract(s, marker):
     start=s.index(marker); op=s.index('{',start); depth=1; pos=op+1
@@ -22,7 +21,6 @@ def extract(s, marker):
     return s[start:pos]
 methods='\n'.join(extract(src,m) for m in ['bool gfx906_opt_in(', 'bool no_pcie_group_device(', 'bool Verifier::can_defer_primary_commit(', 'bool Verifier::commit(', 'bool Verifier::wait_commit(', 'void Verifier::publish_plan('])
 context=extract(hdr,'struct PrimaryCommitContext')+';'
-scope=extract(gen,'struct PrimaryCommitScope')+';'
 preamble=r'''
 #include <atomic>
 #include <chrono>
@@ -31,8 +29,6 @@ preamble=r'''
 #include <cstring>
 #include <string>
 #include <vector>
-#include <thread>
-#include <stdexcept>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -98,47 +94,37 @@ static void reset() {
  prop_error=launch_error=record_error=0;g_commit_async=false;device=0;order.clear();
  for(int i=0;i<2;++i){stream_error[i]=event_error[i]=syncs[i]=events[i]=0;}
 }
-static Verifier::PrimaryCommitContext eligible(){return {true,1,0,0,false,false};}
 int main(){
- reset(); Verifier a,b; a.next_=&b;b.device_=1;auto ctx=eligible();std::string err;
- for(const char* value:{"","0","true","10","01"}){setenv("STRATA_PRIMARY_COMMIT_OVERLAP",value,1);CHECK(!a.can_defer_primary_commit(ctx));setenv("STRATA_NO_PCIE_GROUP",value,1);CHECK(!no_pcie_group_device(0));}
- setenv("STRATA_PRIMARY_COMMIT_OVERLAP","1",1);setenv("STRATA_NO_PCIE_GROUP","1",1);
- CHECK(a.can_defer_primary_commit(ctx));CHECK(no_pcie_group_device(0));
- props[1].warpSize=32;CHECK(!a.can_defer_primary_commit(ctx));CHECK(!no_pcie_group_device(1));props[1].warpSize=64;
- std::strcpy(props[1].gcnArchName,"gfx1100");CHECK(!a.can_defer_primary_commit(ctx));CHECK(!no_pcie_group_device(1));props[1]=cudaDeviceProp{};
- prop_error=1;CHECK(!a.can_defer_primary_commit(ctx));CHECK(!no_pcie_group_device(0));prop_error=0;
- for(const char* n:{"STRATA_COMMIT_SYNC","STRATA_COMMIT_TIMING","STRATA_SPLIT_OVERLAP"}){setenv(n,"1",1);CHECK(!a.can_defer_primary_commit(ctx));unsetenv(n);}
- for(int k=0;k<6;++k){auto c=ctx;if(k==0)c.mtp=false;if(k==1)c.draft_device=0;if(k==2)c.batch=1;if(k==3)c.pipeline_windows=1;if(k==4)c.pipeline_active=true;if(k==5)c.pipeline_ran=true;CHECK(!a.can_defer_primary_commit(c));}
- for(int k=0;k<2;++k){Verifier& v=k?b:a;v.last_batch_=true;CHECK(!a.can_defer_primary_commit(ctx));v.last_batch_=false;v.batch_rec_=true;CHECK(!a.can_defer_primary_commit(ctx));v.batch_rec_=false;v.always_publish_=true;CHECK(!a.can_defer_primary_commit(ctx));v.always_publish_=false;v.ext_stream_=(void*)1;CHECK(!a.can_defer_primary_commit(ctx));v.ext_stream_=nullptr;v.released_=true;CHECK(!a.can_defer_primary_commit(ctx));v.released_=false;}
- CHECK(a.commit(2,err,&ctx));CHECK(a.primary_commit_live_&&a.commit_pending_);CHECK(syncs[0]==0&&syncs[1]==1);CHECK(device==0);
- CHECK(!a.commit(1,err,&ctx));CHECK(a.h_commit_[0]==2);CHECK(a.wait_commit(err));CHECK(!a.primary_commit_live_&&!a.commit_pending_);CHECK(events[0]==1);
- // A globally async last stage must still finish before the draft starts.
- g_commit_async=true;CHECK(a.commit(2,err,&ctx));CHECK(!b.commit_pending_);CHECK(events[1]==1);CHECK(a.wait_commit(err));g_commit_async=false;
- // Event record failure owns the graph until a direct stream drain succeeds.
- record_error=3;stream_error[0]=4;CHECK(!a.commit(2,err,&ctx));CHECK(a.primary_commit_live_);stream_error[0]=0;CHECK(a.wait_commit(err));CHECK(!a.primary_commit_live_);record_error=0;
- // Preserve the first event error while draining both stages and clearing ownership on successful fallback.
- CHECK(a.commit(2,err,&ctx));b.commit_pending_=true;event_error[0]=5;int before=events[1];CHECK(!a.wait_commit(err));CHECK(!a.primary_commit_live_);CHECK(events[1]==before+1);CHECK(err.find("primary commit")!=std::string::npos);event_error[0]=0;
- // Exception and skipped/EOS draft paths both drain before a following window can reuse parameters.
- SCOPE
- bool joined=false;std::thread worker([&]{joined=true;});
- try { CHECK(a.commit(2,err,&ctx));PrimaryCommitScope scope{a,true,&worker};throw std::runtime_error("draft"); }catch(const std::runtime_error&){}
- CHECK(!a.primary_commit_live_&&!worker.joinable()&&joined);
- CHECK(a.commit(2,err,&ctx));{PrimaryCommitScope scope{a,true,nullptr};}CHECK(!a.primary_commit_live_);
- // With no context, the existing primary sync and final-stage async behavior remain unchanged.
- reset();CHECK(a.commit(2,err));CHECK(syncs[0]==1&&syncs[1]==1);g_commit_async=true;CHECK(a.commit(2,err));CHECK(syncs[0]==2&&b.commit_pending_);CHECK(a.wait_commit(err));
+ reset(); Verifier a,b; a.next_=&b;b.device_=1;std::string err;
+ for(const char* value:{"","0","true","10","01"}){setenv("STRATA_NO_PCIE_GROUP",value,1);CHECK(!no_pcie_group_device(0));}
+ setenv("STRATA_NO_PCIE_GROUP","1",1);CHECK(no_pcie_group_device(0));
+ props[1].warpSize=32;CHECK(!no_pcie_group_device(1));props[1].warpSize=64;
+ std::strcpy(props[1].gcnArchName,"gfx1100");CHECK(!no_pcie_group_device(1));props[1]=cudaDeviceProp{};
+ prop_error=1;CHECK(!no_pcie_group_device(0));prop_error=0;
+ // Serial DFlash uses the no-context commit API. Every stage must finish,
+ // and a pending final-stage event is drained before request completion.
+ reset();CHECK(a.commit(2,err));CHECK(syncs[0]==1&&syncs[1]==1);CHECK(device==0);
+ CHECK(a.h_commit_[0]==2&&b.h_commit_[0]==2);
+ g_commit_async=true;CHECK(a.commit(2,err));CHECK(syncs[0]==2&&b.commit_pending_);
+ CHECK(a.wait_commit(err));CHECK(!b.commit_pending_&&events[1]==1);CHECK(device==0);
+ // Error propagation must retain the owning stage's failure.
+ CHECK(a.commit(2,err));event_error[1]=5;CHECK(!a.wait_commit(err));
+ CHECK(err.find("verify: commit:")!=std::string::npos);CHECK(device==0);event_error[1]=0;
+ CHECK(!a.commit(0,err));CHECK(!a.commit(3,err));CHECK(a.h_commit_[0]==2);
+ reset();launch_error=3;CHECK(!a.commit(2,err));CHECK(err.find("commit launch")!=std::string::npos);
+ reset();stream_error[0]=4;CHECK(!a.commit(2,err));CHECK(err.find("verify: commit:")!=std::string::npos);
+ reset();
  // Shared publish_plan covers run/service/batch; reject null or nonzero count before publishing A.
  int counts[3]={0,0,0};a.no_pcie_group_=true;a.sink_.counts=counts;a.publish_plan(&a);CHECK(a.flag==4);
  auto* shared=(uint32_t*)mmap(nullptr,4096,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);CHECK(shared!=MAP_FAILED);
  for(int mode=0;mode<2;++mode){shared[0]=17;shared[1]=0;pid_t child=fork();CHECK(child>=0);if(child==0){a.h_flagA_=shared;a.released_count=(int*)(shared+1);counts[2]=1;a.sink_.counts=mode?nullptr:counts;a.publish_plan(&a);_exit(99);}int status=0;CHECK(waitpid(child,&status,0)==child);CHECK(WIFSIGNALED(status)&&WTERMSIG(status)==SIGABRT);CHECK(shared[0]==17&&shared[1]==1);}
  munmap(shared,4096);a.no_pcie_group_=false;counts[2]=5;a.sink_.counts=counts;a.publish_plan(&a);CHECK(a.flag==4);
- std::puts("PASS: real extracted eligibility, ownership, drain, RAII, fallback, and publication methods");
+ std::puts("PASS: real extracted serial commit, drain, error propagation, and publication methods");
 }
-'''.replace('SCOPE',scope)
+'''
 # Also bind insertion sites which the reduced host class cannot exercise.
 assert 'if (primary_commit_live_) { err = "verify: primary commit must drain before the next run";' in src
 assert 'no_pcie_group_ = device_ok && bal_ == nullptr && no_pcie_group_device(device_);' in src
-assert 'const bool defer_primary_commit = primary_commit_eligible && !merged;' in gen
-assert gen.index('// Includes skipped drafts') < gen.index('pcie_auto_step(req_pcie_frac);',gen.index('// Includes skipped drafts'))
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp); (p/'test.cpp').write_text(preamble+'\n'+methods+'\n'+tests)
  subprocess.run([*shlex.split(os.environ.get('CXX', 'c++')),'-std=c++17','-O2','-pthread','-DSTRATA_USE_HIP',str(p/'test.cpp'),'-o',str(p/'hip')],check=True)

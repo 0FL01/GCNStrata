@@ -2,14 +2,10 @@
 """Host-only stop-bound consumer regression; no GPU, SDK, or model required.
 
 Run: python3 tests/test_serve_stop_bound.py (CXX, default c++, must support C++17).
-Compiles narrow expressions/loops from the actual serial serve path against a
-recording verifier/policy. Also binds pipeline commits and rollback replay.
-This checks host accounting, not GPU ordering or continuation equivalence.
-
-Negative control: copy this test and include/strata/core/serve_stop_bound.hpp
-into a temporary source tree; populate src/program/generate.cpp with
-`git show c723df72:src/program/generate.cpp`, then run the copied test. The old
-callsite compiles but fails the committed-input-rows vs emitted-outputs check.
+Compiles narrow expressions/loops from the actual serial DFlash serve path
+against a recording verifier/policy. Binds DFlash context advancement and final
+commit drain before cache publication, state hashes and DONE. This checks host
+accounting, not GPU ordering or continuation equivalence.
 """
 from pathlib import Path
 import os
@@ -65,7 +61,7 @@ using Clock = std::chrono::steady_clock;
 namespace strata { namespace core { void progress_beat() {} }}
 struct Verifier {
     int rows = -1;
-    bool commit(int n, std::string&, const void*) { rows = n; return true; }
+    bool commit(int n, std::string&) { rows = n; return true; }
 };
 struct Policy {
     int accepted = -1, calls = 0, chain_calls = 0;
@@ -75,7 +71,7 @@ struct Policy {
 struct Suffix { void append(int32_t) {} };
 void extra_sources_append(const int32_t*, int) {}
 static void check_serial(bool merged, int chain_n) {
-    const int T = merged ? 3 : 2, T_mtp = T - chain_n;
+    const int T = merged ? 3 : 2, proposal_width = T - chain_n;
     // Two accepted input rows / one accepted DRAFT, with only one output left.
     // In merged mode, an EOS in an unexposed prompt row must not cut the commit.
     const std::vector<int32_t> window = merged ? std::vector<int32_t>{10, 20, 30}
@@ -91,18 +87,15 @@ static void check_serial(bool merged, int chain_n) {
     Policy policy;
     Suffix sfx;
     std::string err;
-    const bool defer_primary_commit = false, from_sfx = false, sfx_on = false;
+    const bool from_sfx = false, sfx_on = false;
     const bool timed_round = !merged;
-    // Optional draft-depth observers do not change this stop-budget fixture.
-    const bool df2 = false, first_window = false, mtp_adapt_on = false;
+    const bool df2 = true, first_window = merged;
     struct DraftObserver {
-        void observe_accept(float, int, int) { std::abort(); }
-        void observe_accept(const float*, int, int) { std::abort(); }
-    } df2_pol, mtp_depth_policy;
+        int accepted = -1, calls = 0;
+        void observe_accept(float, int, int a) { accepted = a; ++calls; }
+    } df2_pol;
     const float df2_margin = 0;
-    const std::vector<float> dprob(T, 0);
-    int mtp_adapt_widths[4] = {};
-    const int sfx_match = 0, cm = 0, primary_context = 0;
+    const int sfx_match = 0, cm = 0;
     int draft_offered = 0, draft_accepted = 0;
     const auto round0 = Clock::now();
 '''
@@ -117,6 +110,8 @@ checks = r'''
     CHECK(p == 100 + ver.rows, "next position must advance by committed input rows");
     CHECK(draft_accepted == (merged ? 0 : 1), "acceptance statistics must keep the raw draft verdict");
     CHECK(policy.accepted == (merged ? -1 : 1), "policy must receive one accepted draft despite a one-row budget cut");
+    CHECK(df2_pol.accepted == (merged ? -1 : T - 1), "DFlash receives the raw verdict before the output-budget cut");
+    CHECK(df2_pol.calls == !merged, "DFlash acceptance excludes the merged prompt window");
     CHECK(policy.calls == (!merged && chain_n == 0), "ordinary verdict must reach policy.observe");
     CHECK(policy.chain_calls == (!merged && chain_n != 0), "chained verdict must reach policy.observe_chain");
 }
@@ -136,19 +131,14 @@ with tempfile.TemporaryDirectory(prefix="strata-stop-bound-") as tmp:
                     "-I", str(ROOT / "include"), str(p / "test.cpp"), "-o", str(p / "test")], check=True)
     subprocess.run([str(p / "test")], check=True)
 
-# Source bindings for pipeline stages the small host fixture does not execute.
-pipeline = between(gen, "// ---- A's verdict", "// --adapt-async: the verdict's tick")
-assert "const int kept_rows = strata::core::serve_stop_bound(a + 1, max_new - produced_n, outp.data()," in pipeline, \
-    "pipeline must bound its raw accepted input rows by the remaining output budget"
-assert "V1(A).pl_commit_async(kept_rows, err)" in pipeline, "last stage must commit kept_rows"
-assert "VF(st, A).pl_commit_async(kept_rows, err)" in pipeline, "front-stage final commit must use kept_rows"
-assert "undo_keep = kept_rows;" in pipeline, "rollback replay must retain the same kept_rows"
-assert "i < kept_rows" in line(pipeline, "consumed.push_back(A.tok[i]);"), "pipeline consumed prefix must be bounded"
-assert "i < kept_rows" in line(pipeline, "!nf && i"), "pipeline output loop must use kept_rows"
-assert "x = outp[(size_t) kept_rows - 1];" in pipeline, "pipeline must leave its last output pending"
-assert "p = A.p + kept_rows;" in pipeline, "pipeline position must advance by kept_rows"
-assert "draft_accepted += a;" in pipeline, "pipeline acceptance statistics must retain raw drafts"
-assert "policy.observe(A.sfx, A.T, a," in pipeline, "pipeline policy must retain raw drafts"
-assert "const bool would = a == A.T - 1" in pipeline, "gate calibration must use the raw full-acceptance verdict"
-assert "VF(st, undo_w).pl_commit_async(undo_keep, err)" in gen, "restored front stages must replay undo_keep"
-print("PASS: host pipeline commit/consumed/output/replay and raw-verdict source bindings")
+# Retained DFlash context and completion boundaries use the same kept prefix.
+assert "const int64_t np = p + kept_rows;" in serial, "DFlash context must advance by committed input rows"
+assert "if (df2 && !eos && produced_n < max_new && !stop_req.load())" in serial, \
+    "DFlash must stop asking when output, EOS or cancellation ends the request"
+assert serial.index("ver.commit(") < serial.index("df2_feed(np)"), \
+    "commit must finish before the kept-row taps feed the next DFlash context"
+completion = gen[gen.index("const double decode_ms =", gen.index("while (!cancelled && produced_n < max_new)")):]
+drain = completion.index("if (!ver.wait_commit(err))")
+for marker in ("live_ok = o.prompt_cache > 0 && req_ckpt", "static const bool state_hash", 'std::printf("DONE'):
+    assert drain < completion.index(marker), "the final commit must drain before " + marker
+print("PASS: host DFlash kept-prefix context and final commit drain source bindings")
