@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+MODALITY_KIND = 'qwen4-dflash2-immutable-modality-production-v1'
+
 
 def need(ok, why):
     if not ok: raise RuntimeError(why)
@@ -209,7 +211,7 @@ def checked_plan(root, expected, selected=True):
     need(sha(root / 'plan.private.json') == expected, 'Explicit promotion plan hash differs')
     p = load(root / 'plan.private.json')
     need(p['kind'] in ('qwen4-dflash2-production-v1','qwen4-dflash2-kernel-production-v1','qwen4-dflash2-head-production-v1',
-                      'qwen4-mtp1207-original-head-production-v1','qwen4-dflash2-numerical-production-v1') and p['host'] == 'amude', 'Promotion kind/host differs')
+                      'qwen4-mtp1207-original-head-production-v1','qwen4-dflash2-numerical-production-v1',MODALITY_KIND) and p['host'] == 'amude', 'Promotion kind/host differs')
     if p['kind']=='qwen4-dflash2-head-production-v1':
         import agentops_head_policy as HP
         HP.validate_files(p['head_transition'])
@@ -222,7 +224,11 @@ def checked_plan(root, expected, selected=True):
     if p['kind']=='qwen4-dflash2-numerical-production-v1':
         import agentops_numerical_promotion as NP
         NP.transition(p)
+    elif p['kind']==MODALITY_KIND:
+        import agentops_modality_promotion as MP
+        MP.transition(p)
     else:need('numerical_transition' not in p,'Numerical promotion requires its distinct owner kind')
+    need(p['kind']==MODALITY_KIND or 'modality_implementation' not in p, 'Modality requires its distinct owner kind')
     for name, digest in p['files'].items():
         q = Path(name); need(not q.is_absolute() and '..' not in q.parts, 'Unsafe packet path')
         need(sha(root / q) == digest, 'Packet file changed: ' + name)
@@ -245,7 +251,12 @@ def main():
     from protocol import canonical_message
     mtp_only = p['kind'] == 'qwen4-mtp1207-original-head-production-v1'
     numerical = p['kind'] == 'qwen4-dflash2-numerical-production-v1'
+    modality = p['kind'] == MODALITY_KIND
+    own = numerical or modality
     if numerical:import agentops_numerical_promotion as NP
+    if modality:
+        import agentops_modality_promotion as MP
+        MP.packet_helpers(p,root,C)
     permission=load(root/'output-permission.private.json')['receipt']
     need(permission['status']=='HOST_OWNED_OUTPUT_ROUNDTRIP_PASS' and permission['gpu_execution'] is False and permission['owned_temporary_cleaned'] is True and
          permission['image']==p['before']['image'] and {'uid':permission['host_uid'],'gid':permission['host_gid']}==p['output_owner'] and
@@ -263,7 +274,7 @@ def main():
     need(hm['recipe']['candidate'].get('head_transition')==p.get('head_transition') and
          hm['recipe']['candidate'].get('head_reference_only',False) is False,'Promotion/HTTP head transition or role differs')
     need(hm['recipe']['candidate'].get('numerical_transition')==p.get('numerical_transition'), 'Promotion/HTTP numerical transition differs')
-    if p.get('kernel_transition') or p.get('head_transition') or mtp_only or numerical:
+    if p.get('kernel_transition') or p.get('head_transition') or mtp_only or own:
         need(hm['recipe']['production']==p['before'],'Kernel promotion selected profile differs from the qualified HTTP owner')
         closure={item['container_alias']:item['sha256'] for item in p['artifacts']}
         expected={'/qualified-strata':p['identity']['elf_sha256'],
@@ -272,6 +283,11 @@ def main():
     alternate = preserved = None
     if numerical:
         native, http, preserved = NP.admit(p, root, H, hm)
+    elif modality:
+        MP.qualified_tools(p,hm)
+        bank_reader, vision_reader = MP.readers(root)
+        native, http = MP.release_evidence(p, root, bank_reader, vision_reader, H, hm)
+        preserved = MP.preserved_alternate(p, root)
     elif mtp_only:
         import agentops_mtp_release as MR
         native, http, alternate = MO.admit(p, root, H, selected_mtp_parent)
@@ -291,7 +307,8 @@ def main():
     admission = {'status': 'DECODE_PRODUCTION_ADMISSION_PASS', 'identity': p['identity'], 'native': native, 'http': http,
                  'publication': pub, 'artifact_closure': p['artifacts'], 'plan_sha256': a.plan_sha256}
     if alternate:admission['alternate_mtp1207'] = alternate
-    if numerical:admission.update(numerical_transition=p['numerical_transition'], own_replay_contract=p['own_replay_contract'], preserved_alternate_mtp1207=preserved)
+    if own:admission.update(numerical_transition=p['numerical_transition'], own_replay_contract=p['own_replay_contract'], preserved_alternate_mtp1207=preserved)
+    if modality:admission['modality_implementation'] = p['modality_implementation']
     if a.admit_only:
         print(json.dumps(admission, sort_keys=True)); return
     need(socket.gethostname().split('.')[0] == p['host'] and str(root) == p['packet'], 'Wrong host/packet')
@@ -356,11 +373,12 @@ def main():
         need(sha(dest)==item['sha256'],'Installed artifact differs')
     shutil.copyfile(root/'candidate.json',cfg);cfg.chmod(0o444);need(sha(cfg)==p['identity']['config_sha256'],'Installed config differs')
     if alternate:MR.install(p)
-    if numerical:
+    if own:
         shutil.copyfile(root/'mtp1207-alternate.compose.yaml',release/'mtp1207-alternate.compose.yaml')
         (release/'mtp1207-alternate.compose.yaml').chmod(0o444)
     shutil.copyfile(prod/'compose.yaml',backup);backup.chmod(0o444)
-    for name in ('harness','replay-package.json','identity.json','vision_probe.py','red224.png'):
+    vision_script = 'vision_observed_probe.py' if modality else 'vision_probe.py'
+    for name in ('harness','replay-package.json','identity.json',vision_script,'red224.png'):
         q=root/name
         if q.is_dir():shutil.copytree(q,audit/name)
         else:shutil.copyfile(q,audit/name)
@@ -379,7 +397,7 @@ def main():
         run([prod/'stratactl','start'],'start.private.log',1100)
         state=inspect();need(owned(state,'candidate') and state['State']['Running'],'Installed candidate ownership differs');candidate_id=state['Id'];no_foreign(state)
         status('candidate-status.private.log',p['identity']['elf_sha256']);probe=binding(candidate_id,'candidate');write(out/'candidate-binding.private.json',probe)
-        witness_name='http/own-input-witness.private.json' if numerical else 'http/candidate-input-witness.private.json'
+        witness_name='http/own-input-witness.private.json' if own else 'http/candidate-input-witness.private.json'
         need(probe['binding']['renderer']==load(root/witness_name)['renderer'],'Installed renderer differs')
         if numerical:
             logs=C.run(['docker','logs',candidate_id],timeout=30)
@@ -388,6 +406,24 @@ def main():
             numerical_banks=NP.installed_bank_witness(raw.decode('utf-8'))
             (out/'numerical-banks.private.log').write_bytes(raw)
             write(out/'numerical-bank-readback.private.json',numerical_banks)
+
+        modality_raw, modality_evidence = None, {}
+        def modality_snapshot(stage):
+            nonlocal modality_raw
+            need(owned(inspect(), 'candidate', candidate_id) and binding(candidate_id, 'candidate') == probe,
+                 'Installed modality backend process, renderer or selection changed')
+            name = 'modality-' + stage + '-bank.private.log'
+            run(['docker', 'logs', candidate_id], name, 30)
+            raw_path = out/name
+            need(raw_path.stat().st_size <= 64 << 20, 'Installed modality log exceeds bound')
+            raw = raw_path.read_bytes()
+            value = MP.bank_scope(bank_reader, raw, stage, http['replay_requests'], native['native_payloads'], modality_raw)
+            modality_raw = raw
+            result_path = out/('modality-' + stage + '-bank.private.json')
+            write(result_path, value)
+            modality_evidence[stage] = {'raw_log_sha256': sha(raw_path), 'bank_witness_sha256': sha(result_path)}
+            return value
+        if modality:modality_snapshot('startup')
 
         # Verify container-visible pack bytes, not only host release files.
         expected_packs={x['container_alias']:x['sha256'] for x in p['artifacts'] if x['release_name']!='strata'}
@@ -398,10 +434,16 @@ def main():
         package=load(root/'replay-package.json');w=binding(candidate_id,'candidate','render',package)['witness']
         expected=load(root/witness_name);need(w==expected,'Installed input witness differs');write(audit/'input-witness.private.json',w)
         inside=Path('/src')/audit.relative_to(prod)
-        run(['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B',inside/'harness/harness.py','replay','--record',inside/'replay-package.json','--input-witness',inside/'input-witness.private.json','--identity',inside/'identity.json','--request-timeout','180','--out',inside/'replay'], 'replay.private.log',1800,ok=(0,1))
-        actual=load(audit/'replay/run.json');expected_run=load(root/('http/own-replay-r0/run.json' if numerical else 'http/replay-r0/run.json'))
-        if numerical:
-            target_proof=NP.installed_proof(p,actual,package,audit/'replay/private',canonical_message,H.aggregate)
+        exec_audit = ['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B']
+        def replay(package_name, witness_file, name, timeout):
+            run(exec_audit+[inside/'harness/harness.py','replay','--record',inside/package_name,
+                '--input-witness',inside/witness_file,'--identity',inside/'identity.json','--request-timeout','180',
+                '--out',inside/name], name+'.private.log',timeout,ok=(0,1))
+            return load(audit/name/'run.json')
+        actual=replay('replay-package.json','input-witness.private.json','replay',1800)
+        expected_run=load(root/('http/own-replay-r0/run.json' if own else 'http/replay-r0/run.json'))
+        if own:
+            target_proof=(MP if modality else NP).installed_proof(p,actual,package,audit/'replay/private',canonical_message,H.aggregate)
         elif p.get('head_transition'):
             from agentops_head_promotion import installed_proof
             target_proof=installed_proof(root,actual,package,audit/'replay/private',canonical_message,H.aggregate)
@@ -409,15 +451,42 @@ def main():
         else:
             target_proof=S.replay_compare(load(root/'baseline/replay-r0/run.json'),actual,package,audit/'replay/private',canonical_message,H.aggregate)
             need(target_proof['status']=='EXACT_TARGET_WORK_PASS','Installed canonical work/usage/finish differs')
-        need(actual['status'] in ('PASS','MISMATCH') and actual['identity']==p['identity'] and actual['runtime_policy']==expected_run['runtime_policy'] and len(actual['rows'])==(http['replay_requests'] if numerical else 28),'Installed replay incomplete')
+        need(actual['status'] in ('PASS','MISMATCH') and actual['identity']==p['identity'] and actual['runtime_policy']==expected_run['runtime_policy'] and len(actual['rows'])==(http['replay_requests'] if own else 28),'Installed replay incomplete')
         fields=('task_id','index','request_sha256','input_ids_sha256','fresh_tokens','reused_tokens','output_tokens','engine_generated')
         for old,new in zip(expected_run['rows'],actual['rows']):
             need(all(old[k]==new[k] for k in fields) and new['application_exact'] and new['usage_exact'],'Installed exact target work differs')
             need(all((new['history'].get(k) or 0)==0 for k in ('ram_blobs','file_blobs','file_mb')),'Production streamed expert data')
         totals=H.aggregate(actual['rows']);need(totals==actual['totals'] and totals['tg_tps'] >= p_ratio(p,'min_installed_tg_ratio')*http['frozen_replay']['tg_tps'],'Installed pooled TG regression')
         write(out/'replay-comparison.private.json',{'status':'PASS','expected':http['frozen_replay'],'installed':totals,'requests':len(actual['rows']),'target_work_proof':target_proof})
-        run(['docker','exec','--user',output_user,candidate_id,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B',inside/'vision_probe.py','--root',inside,'--model',p['before']['model'],'--out',inside/'vision.private.json'], 'vision.private.log',660)
-        need(load(audit/'vision.private.json')['status']=='PASS','Functional vision gate failed')
+        if modality:
+            modality_snapshot('text')
+            run(exec_audit+[inside/vision_script,'--root',inside,'--model',p['before']['model'],
+                '--out',inside/'vision-raw','--base-url','http://127.0.0.1:8080'], 'vision.private.log',660,ok=(0,1))
+            switched=modality_snapshot('vision')
+            import protocol
+            vision=MP.fixed32(vision_reader,protocol,audit,audit/'vision-raw',p['before']['model'],
+                              len(actual['rows']),switched['transitions'][-1])
+            write(audit/'vision.private.json',vision)
+            back=MP.return_package(package)
+            back_witness=binding(candidate_id,'candidate','render',back)['witness']
+            rows=[row for row in w['rows'] if row['request_sha256']==back['rows'][0]['request_sha256']]
+            need(len(rows)==1 and back_witness=={**w,'package_sha256':S.digest(back),'rows':rows},
+                 'Return text rendered input differs from qualified own replay')
+            write(audit/'return-package.json',back)
+            write(audit/'return-witness.private.json',back_witness)
+            returned=replay('return-package.json','return-witness.private.json','return-replay',240)
+            need(returned['runtime_policy']==actual['runtime_policy'] and len(returned['rows'])==1 and
+                 returned['input_witness_sha256']==S.digest(back_witness) and
+                 returned['rows'][0]['input_ids_sha256']==actual['rows'][0]['input_ids_sha256'],
+                 'Return text runtime or rendered input differs')
+            back_proof=MP.installed_proof(p,returned,back,audit/'return-replay/private',canonical_message,H.aggregate)
+            restored_bank=modality_snapshot('return')
+            write(out/'modality-return-proof.private.json',{'status':'PASS','own_replay':back_proof,
+                'charged_transition':MP.charged(restored_bank['transitions'][-1], returned['rows'][0])})
+        else:
+            run(exec_audit+[inside/vision_script,'--root',inside,'--model',p['before']['model'],
+                            '--out',inside/'vision.private.json'], 'vision.private.log',660)
+            need(load(audit/'vision.private.json')['status']=='PASS','Functional vision gate failed')
         need(owned(inspect(),'candidate',candidate_id),'Installed container replaced');no_foreign(inspect());binding(candidate_id,'candidate');status('accepted-status.private.log',p['identity']['elf_sha256'])
         checked_plan(root,a.plan_sha256,selected=False)
         need(sha(prod/'compose.yaml')==p['installed_compose_sha256'] and sha(cfg)==p['identity']['config_sha256'] and sha(backup)==p['before']['compose']['sha256'],'Installed selection changed')
@@ -430,19 +499,27 @@ def main():
                                              'installed_runtime':str(release/'mtp1207'),
                                              'installed_files':MR.verify_installed(p,alternate)})
             result.update(alternate_release_metadata(p))
-        if numerical:
-            need(NP.preserved_alternate(p,root)==preserved,'Original alternate changed during installation')
+        if own:
+            need((MP if modality else NP).preserved_alternate(p,root)==preserved,'Original alternate changed during installation')
             need(sha(release/'mtp1207-alternate.compose.yaml')==preserved['selectable_compose_sha256'],'Installed alternate descriptor changed')
             result.update(numerical_transition=p['numerical_transition'],own_replay_contract=p['own_replay_contract'],
-                          preserved_alternate_mtp1207=preserved,numerical_resident_banks=numerical_banks,
+                          preserved_alternate_mtp1207=preserved)
+        if numerical:
+            result.update(numerical_resident_banks=numerical_banks,
                           numerical_bank_log_sha256=sha(out/'numerical-banks.private.log'),
                           numerical_bank_readback_sha256=sha(out/'numerical-bank-readback.private.json'))
         result.update(image=p['before']['image'],parent_elf_sha256=p['before']['binary']['sha256'],expert_residency=10240,max_context=350000,kv='int8',prefill_pipe=512,
                       receipts={str(q):sha(q) for q in [out/'admission.private.json',out/'candidate-binding.private.json',out/'packs.private.json',out/'replay-comparison.private.json',out/'accepted-status.private.log',audit/'replay/run.json',audit/'vision.private.json',audit/'input-witness.private.json']})
+        if modality:
+            result.update(modality_implementation=p['modality_implementation'], installed_modality_banks=modality_evidence)
+            files = [out/'modality-return-proof.private.json', audit/'return-package.json', audit/'return-witness.private.json']
+            for directory in (audit/'vision-raw', audit/'return-replay'):
+                files.extend(path for path in directory.rglob('*') if path.is_file())
+            result['receipts'].update({str(path):sha(path) for path in files})
         write(release/'qualification.json',result);write(release/'manifest.json',result);(release/'source.txt').write_text(p['identity']['source_commit']+'\n');write(out/'promotion.private.json',result)
         paths=[release/x['release_name'] for x in p['artifacts']]+[release/'qualification.json',release/'manifest.json',release/'source.txt',cfg,prod/'compose.yaml',backup,root/'plan.private.json']
         if alternate:paths.extend(MR.destinations(p))
-        if numerical:paths.append(release/'mtp1207-alternate.compose.yaml')
+        if own:paths.append(release/'mtp1207-alternate.compose.yaml')
         with (release/'SHA256SUMS').open('x') as f:
             for q in sorted(set(paths)):f.write(sha(q)+'  '+str(q)+'\n')
         for q in release.rglob('*'):

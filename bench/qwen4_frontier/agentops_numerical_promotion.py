@@ -44,7 +44,11 @@ def reviewed_closure(root, name, expected_status, review_status):
 
 
 def campaign_closed(plan):
-    item = plan['campaign_closure']; C.pin(item); closed = load(item['path'])
+    item = plan['campaign_closure']; C.pin(item)
+    check_campaign_recovery(plan, load(item['path']), 'R13')
+
+
+def check_campaign_recovery(plan, closed, campaign):
     before = plan['before']
     identity = {'source_commit': before['source_commit'], 'elf_sha256': before['binary']['sha256'],
                 'config_sha256': before['config']['sha256']}
@@ -53,7 +57,7 @@ def campaign_closed(plan):
          closed['worker']['stop_reason'] is None and not closed['worker']['pending_jobs'] and
          not closed['worker']['unresolved_jobs'] and
          closed['counts']['submitted'] == closed['worker']['jobs_completed'] == len(closed['results']) and
-         closed['campaign'] == 'R13' and closed['lease_exit'] == 0 and
+         closed['campaign'] == campaign and closed['lease_exit'] == 0 and
          closed['counts']['unresolved'] == closed['counts']['timed_out'] == 0 and
          closed['production']['identity'] == identity and
          closed['production']['healthy_loaded_idle'] is True and

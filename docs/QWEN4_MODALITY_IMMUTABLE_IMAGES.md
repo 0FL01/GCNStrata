@@ -113,3 +113,30 @@ through the last sampled transition reached 67,113 MiB, and all sampled swap
 readings were zero. There was no additional device weight allocation. The
 partial-prompt timing test establishes neither actual 350K fill nor 8/8 task
 quality. Replacing the whole bank is still a ten-second request-path cost.
+
+## Installed qualification (R16 only)
+
+The `qwen4-dflash2-immutable-modality-production-v1` owner in
+`bench/qwen4_frontier/promote_decode.py` is distinct from the R13 phase and
+R15 repacking paths. It requires the exact R16 runtime and restored e12
+reference, the R16 text policy/validators from the qualified HTTP packet,
+unchanged R15 red224 transport and wire bytes, and exact independent raw
+review. The reviewed `modality-release-closure.json` and its `-root-review`
+file bind the completed campaign and recovered e12, both native modality arms,
+the separate fixed32 pair, actual text state/rollback, matched 64K and
+349000+16 work, eight successful unchanged AgentOps tasks and own replay. The
+closure's relative `files_sha256` map is also pinned by the installation plan;
+see `agentops_modality_promotion.release_evidence` for the expected packet
+paths. CPU staging receipts, R15 history and failed task windows cannot
+substitute for any of these results.
+
+For an admitted installation the same process must show only Phase generation
+zero during own text replay, then Original generation one for the unchanged
+fixed32 request, then Phase generation two for the first qualified cold text
+request rerendered and replayed byte-for-byte. The owner retains each bank-log
+snapshot, compares all active payloads to its own native hardware receipt,
+reparses fixed32 SSE, and charges both switches to prefill and wall time.
+Each stage must extend the previous log, with no unexpected native requests.
+The original e12 ELF and MTP1207 profile stay paired in the retained alternate
+Compose descriptor. Any failed installed gate follows the existing guarded
+rollback. None of these source changes is an installation or hardware result.
