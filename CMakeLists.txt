@@ -1109,6 +1109,10 @@ if(STRATA_HIP_GFX906)
   target_link_libraries(qsa_topk_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
   add_test(NAME qsa_topk_parity COMMAND qsa_topk_parity --selftest)
   if(STRATA_HIP_GFX906)
+    add_test(NAME qsa_topk_gfx906_short_graph COMMAND qsa_topk_parity --gfx906-guarded)
+    add_test(NAME qsa_topk_gfx906_short_rows COMMAND qsa_topk_parity --short-rows)
+    set_tests_properties(qsa_topk_gfx906_short_graph qsa_topk_gfx906_short_rows PROPERTIES
+      ENVIRONMENT "STRATA_Q4_TOPK_SHORT=1;STRATA_GFX906_TOPK_FIT17=0" TIMEOUT 600)
     add_test(NAME qsa_topk_gfx906_guarded COMMAND qsa_topk_parity --gfx906-guarded)
     set_tests_properties(qsa_topk_gfx906_guarded PROPERTIES
       ENVIRONMENT "STRATA_GFX906_TOPK_REG=2;STRATA_GFX906_TOPK_FIT17=0" TIMEOUT 600)

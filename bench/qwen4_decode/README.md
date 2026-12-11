@@ -77,3 +77,16 @@ AgentOps TTCR before enabling it in production. The host
 `dflash_tap_cache_test` checks the actual ownership/tag helpers against append,
 edits, checkpoint fallback, STOP, missing taps, wrap and the 2048-row bound; it
 does not establish hardware quality or performance.
+
+## Exact short QSA selection (gfx906)
+
+`STRATA_Q4_TOPK_SHORT=1` opts in for uncounted windows of up to eight
+queries above the normal register capacity. The original, counted and FIT17
+selectors keep their precedence. Inside the captured graph each live row of
+2052–4096 cells uses one key per lane, up to 16384 uses four; smaller dense
+rows emit all IDs and longer rows use the ordinary wide path. No host length
+estimate is baked into the graph. The radix scan can stop when a bucket fits
+exactly or weighs at most four cells: only the last block can be partial.
+Tests `qsa_topk_gfx906_short_graph` and `qsa_topk_gfx906_short_rows` cover
+capture/restore, boundaries and stable ties against the reference selector.
+The latter reports operator timings, not application throughput.
