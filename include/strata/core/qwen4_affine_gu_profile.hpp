@@ -14,6 +14,8 @@ inline constexpr const char* kMathIdentity = "qwen4-q4k-affine-w4a8-v1";
 inline constexpr const char* kW4A4PhaseMathIdentity = "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3";
 inline constexpr const char* kModalityMathIdentity = "qwen4-expert-phase-image-original-v1";
 inline constexpr const char* kResidentDualMathIdentity = "qwen4-expert-phase-image-original-resident-dual-v1";
+inline constexpr const char* kResidentDualHostOneIdentity = "qwen4-expert-phase-image-original-resident-dual-host-one-v1";
+inline constexpr const char* kResidentDualHostOneControl = "g16-g32pp-image-original-resident-dual-host-one";
 inline constexpr size_t kResidentOriginalOffset = kernels::kQwen4W4A4ExpertBytes;
 inline constexpr size_t kResidentOriginalBytes = kernels::kQwen4W4A4OriginalExpertBytes;
 inline constexpr size_t kResidentOriginalGuard = 256;
@@ -23,6 +25,11 @@ static_assert(kResidentOriginalOffset == 2359296 && kResidentOriginalBytes == 19
 inline constexpr const char* kOriginalLeafIdentity = "qwen4-original-native-experts-v1";
 inline constexpr int kLayerBegin = 8;
 inline constexpr int kLayerEnd = 32;
+// Fixed canonical PP4: CUDA1 owns [10,20). No runtime-placement override.
+inline constexpr int kHostRebindLayer = 10;
+inline constexpr int kHostRebindOwner = kHostRebindLayer / 10;
+inline constexpr uint64_t kHostRebindImageBytes = 256ull*(kResidentOriginalBytes+kResidentOriginalOffset);
+static_assert(kHostRebindLayer >= kLayerBegin && kHostRebindLayer < kLayerEnd && kHostRebindOwner == 1);
 inline constexpr size_t kExtraBytes = kernels::kQwen4AffineGuBytes - kernels::kQwen4AffineOriginalGuBytes;
 static_assert(kExtraBytes == 524288);
 
@@ -35,6 +42,7 @@ struct Config {
     bool w4a4_prefill_g32 = false;
     bool image_original = false;
     bool resident_dual = false;
+    bool host_one = false;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -48,17 +56,19 @@ inline Config parse(const char* value) noexcept {
 inline Config parse(const char* affine, const char* w4a4) noexcept {
     const auto old = parse(affine);
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
-    const bool resident_dual = !std::strcmp(w4a4, "g16-g32pp-image-original-resident-dual");
+    const bool host_one = !std::strcmp(w4a4, kResidentDualHostOneControl);
+    const bool resident_dual = !std::strcmp(w4a4, "g16-g32pp-image-original-resident-dual") || host_one;
     const bool image_original = !std::strcmp(w4a4, "g16-g32pp-image-original") || resident_dual;
     const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original;
     const bool g16 = !std::strcmp(w4a4, "g16") || phase_mixed;
     if (std::strcmp(w4a4, "1") && !g16)
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original or g16-g32pp-image-original-resident-dual", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original, "
+                "g16-g32pp-image-original-resident-dual or g16-g32pp-image-original-resident-dual-host-one", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, resident_dual};
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, resident_dual, host_one};
 }
 
 // The numerical policy and storage geometry are immutable. Only the explicit
@@ -75,6 +85,8 @@ enum class ExpertLeaf : unsigned { Phase = 0, Original = 1 };
 inline std::atomic<ExpertLeaf> modality_leaf{ExpertLeaf::Phase};
 inline bool modality_requested() noexcept { return config().image_original; }
 inline bool resident_dual_requested() noexcept { return config().resident_dual; }
+inline bool host_one_requested() noexcept { return config().host_one; }
+inline bool host_rebind_layer(int64_t layer) noexcept { return host_one_requested() && layer == kHostRebindLayer; }
 inline ExpertLeaf active_leaf() noexcept {
     return modality_requested() ? modality_leaf.load(std::memory_order_acquire) : ExpertLeaf::Phase;
 }
@@ -92,11 +104,16 @@ inline bool publish_leaf(ExpertLeaf leaf) noexcept {
     return true;
 }
 inline const char* math_identity() noexcept {
-    return resident_dual_requested() ? kResidentDualMathIdentity
+    return host_one_requested() ? kResidentDualHostOneIdentity
+         : resident_dual_requested() ? kResidentDualMathIdentity
          : modality_requested() ? kModalityMathIdentity
          : config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
          : w4a4_g16() ? kernels::kQwen4W4A4G16Math
          : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
+}
+inline const char* modality_storage() noexcept {
+    return host_one_requested() ? "resident_dual_host_one"
+         : resident_dual_requested() ? "resident_dual" : "resident_rebind";
 }
 inline size_t extra_bytes() noexcept {
     return w4a4() ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes : kExtraBytes;
@@ -148,7 +165,13 @@ inline bool active_layer(int64_t layer) noexcept {
 }
 
 inline bool resident_dual_layer(int64_t layer) noexcept {
-    return resident_dual_requested() && selected_layer(layer);
+    return resident_dual_requested() && selected_layer(layer) && !host_rebind_layer(layer);
+}
+inline uint64_t resident_dual_extra(int owner) noexcept {
+    uint64_t extra=0;
+    for (int l=owner*10;l<(owner+1)*10;++l)
+        if (resident_dual_layer(l)) extra+=256ull*(kResidentOriginalBytes+kResidentOriginalGuard);
+    return extra;
 }
 inline size_t payload_offset(int64_t layer, ExpertLeaf leaf) noexcept {
     return resident_dual_layer(layer) && leaf == ExpertLeaf::Original ? kResidentOriginalOffset : 0;
@@ -158,6 +181,7 @@ inline size_t payload_offset(int64_t layer, ExpertLeaf leaf) noexcept {
 // storage, not the extent of either expert image consumed by the kernels.
 inline uint64_t cache_blob_bytes(int64_t layer, uint64_t original_bytes) noexcept {
     if (resident_dual_layer(layer)) return original_bytes == kResidentOriginalBytes ? kResidentDualSlotBytes : 0;
+    if (host_rebind_layer(layer)) return original_bytes == kResidentOriginalBytes ? kResidentOriginalOffset : 0;
     if (!selected_layer(layer)) return original_bytes;
     return original_bytes <= std::numeric_limits<uint64_t>::max() - extra_bytes()
         ? original_bytes + extra_bytes() : 0;

@@ -106,7 +106,10 @@ struct Fill {
     template<class Cache>
     bool slot(Cache& cache,int32_t at,int64_t layer,int64_t expert,
               const uint8_t* original,std::string& err) {
-        if (profile::resident_dual_requested() && (original_leaf() || generation || capture_images || immutable_images || resident_dual_sealed)) {
+        if (profile::resident_dual_requested() && (original_leaf() || generation || immutable_images || resident_dual_sealed ||
+            (profile::host_one_requested() ? !capture_images || capture_images->sealed() ||
+                 capture_images->only_layer()!=profile::kHostRebindLayer || !capture_images->covers(profile::kHostRebindLayer)
+                                           : capture_images!=nullptr))) {
             err="resident dual only permits the initial combined upload"; return false;
         }
         if ((original_leaf() && !profile::modality_requested()) ||
@@ -162,12 +165,17 @@ struct Fill {
             }
             image=staging.data();
         }
+        const bool rebound=profile::host_rebind_layer(layer);
+        // Prove Original on the actual rebound slot before restoring the
+        // startup Phase image. Neither byte comparison can be skipped.
+        if (rebound && (!cache.fill_slot_blocking(at,original,err,int64_t(source.bytes)) ||
+                        !cache.verify_slot(at,original,err,int64_t(source.bytes)))) return false;
         // Combined memcmp covers both images, including the zero guard, at
         // the actual slot address. Never retain the conversion/source bytes.
         if (!cache.fill_slot_blocking(at,image,err,(int64_t)written) ||
             !cache.verify_slot(at,image,err,(int64_t)written)) return false;
         auto& h=digest[(size_t)layer];
-        if (capture_images) {
+        if (capture_images && (!profile::resident_dual_requested() || rebound)) {
             if (!capture_images->capture(layer,expert,at,original,source.bytes,image,payload,err)) return false;
             h=capture_images->captured_phase_digest((size_t)layer);
         } else if (immutable_images) {
@@ -184,6 +192,8 @@ struct Fill {
             auto& oh=original_digest[(size_t)layer];
             if (dual) oh=hash_image(count[(size_t)layer]?oh:core::fnv1a64(nullptr,0),layer,expert,at,
                                     image+payload,source.bytes);
+            else if (rebound) oh=hash_image(count[(size_t)layer]?oh:core::fnv1a64(nullptr,0),layer,expert,at,
+                                           original,source.bytes);
             else oh=h; // identical address and bytes for both leaves
         }
         ++count[(size_t)layer]; bytes[(size_t)layer]+=payload; seen[(size_t)(layer*256+expert)]=true;
@@ -216,7 +226,8 @@ struct Fill {
                 } else if (at>=0 && at<2560 && !slots[(size_t)at] && seen[(size_t)(l*256+e)]) {
                     const auto address=reinterpret_cast<uintptr_t>(cache.device_slot(at));
                     const auto room=cache.slot_room(at);
-                    const auto tail=profile::resident_dual_layer(l) && view ? profile::kResidentOriginalGuard : 0;
+                    const auto tail=wanted==profile::ExpertLeaf::Original && (view || profile::host_rebind_layer(l))
+                        ? profile::kResidentOriginalGuard : 0;
                     if (address && address%256==0 && address==verified_addresses[(size_t)(l*256+e)] &&
                         room==uint64_t(core::ExpertCache::slot_stride((int64_t)payload_bytes(l),cache.slot_guard())) &&
                         extent && view+extent+tail<=room) {
@@ -226,6 +237,31 @@ struct Fill {
                 err="resident dual address/extent/identity changed at layer "+std::to_string(l)+
                     " expert "+std::to_string(e); return false;
             }
+        }
+        return true;
+    }
+
+    // Caller has drained all owners and invalidated every old graph. This
+    // operation cannot touch dual/shared banks or publish an active leaf. A
+    // partial copy/readback failure poisons the process; the caller must exit.
+    template<class Cache,class Progress>
+    bool rebind_host_one(Cache& cache,int dev,profile::ExpertLeaf wanted,Progress&& progress,std::string& err) const {
+        constexpr int l=profile::kHostRebindLayer;
+        if (!profile::host_one_requested() || dev!=profile::kHostRebindOwner ||
+            !resident_dual_sealed || !capture_images || !capture_images->sealed()) {
+            err="host-one rebind has no sealed scoped startup proof or wrong owner";return false;
+        }
+        if (!dual_owner_view(cache,dev,dev*10,(dev+1)*10,wanted,err)) return false;
+        const bool original=wanted==profile::ExpertLeaf::Original;
+        const uint64_t extent=original?profile::kResidentOriginalBytes:profile::kResidentOriginalOffset;
+        for (int e=0;e<256;++e) {
+            const int32_t at=cache.slot_of(l,e);
+            uint64_t bytes=0;
+            const uint8_t* image=capture_images->image(original,l,e,at,bytes);
+            if (!image || bytes!=extent) {err="sealed host-one image or slot mismatch";return false;}
+            if (!cache.fill_slot_blocking(at,image,err,int64_t(bytes)) ||
+                !cache.verify_slot(at,image,err,int64_t(bytes))) return false;
+            if ((e&15)==15) progress();
         }
         return true;
     }
@@ -258,6 +294,17 @@ struct Fill {
             const bool is_packed=packed(l);
             if (profile::resident_dual_requested()) {
                 const auto offset=profile::payload_offset(l,profile::ExpertLeaf::Original);
+                const bool rebound=profile::host_rebind_layer(l);
+                if (profile::host_one_requested()) {
+                    std::fprintf(stderr,"QWEN4_MODALITY_HOST_ONE_BANK dev=%d layer=%lld experts=256 mode=%s "
+                        "slot_payload_bytes=%llu phase_bytes=%llu original_offset=%zu original_bytes=%zu guard_bytes=%zu "
+                        "phase_fnv=%016llx original_fnv=%016llx startup_verified_bytes=%llu full_byte_readback=1\n",
+                        dev,(long long)l,rebound?"rebind":offset?"dual":"shared",(unsigned long long)payload_bytes(l),
+                        (unsigned long long)image_bytes(l),offset,source.bytes,offset?profile::kResidentOriginalGuard:0,
+                        (unsigned long long)digest[(size_t)l],(unsigned long long)original_digest[(size_t)l],
+                        (unsigned long long)(256*(payload_bytes(l)+(rebound?source.bytes:0))));
+                    continue;
+                }
                 std::fprintf(stderr,"QWEN4_MODALITY_DUAL_BANK dev=%d layer=%lld experts=256 "
                     "slot_payload_bytes=%llu phase_bytes=%llu original_offset=%zu original_bytes=%zu guard_bytes=%zu "
                     "phase_fnv=%016llx original_fnv=%016llx unique_verified_bytes=%llu full_byte_readback=1\n",
@@ -326,8 +373,24 @@ struct Fill {
         if (!std::all_of(seen.begin(),seen.end(),[](bool v){return v;})) {
             err="affine GU missing whole-model expert identity"; return false;
         }
+        constexpr int l=profile::kHostRebindLayer;
+        if (profile::host_one_requested() &&
+            (!capture_images || capture_images->only_layer()!=l || capture_images->bytes()!=profile::kHostRebindImageBytes ||
+             capture_images->captured_original_digest(l)!=original_digest[l])) {
+            err="host-one original bytes lack the exact scoped startup witness";return false;
+        }
         if (capture_images && !capture_images->seal(digest,err)) return false;
-        if (profile::resident_dual_requested()) {
+        if (profile::host_one_requested()) {
+            resident_dual_sealed=true;
+            const auto extra=profile::resident_dual_extra(0)+profile::resident_dual_extra(1)+
+                             profile::resident_dual_extra(2)+profile::resident_dual_extra(3);
+            std::fprintf(stderr,"QWEN4_MODALITY_HOST_ONE_COMPLETE policy=%s owners=4 layers=40 experts=10240 "
+                "dual_experts=5888 shared_experts=4096 rebound_experts=256 rebind_layer=%d rebind_dev=%d "
+                "extra_gpu_bytes=%llu startup_verified_bytes=%llu full_byte_readback=1 "
+                "host_image_bytes=%llu readonly=1\n",profile::math_identity(),l,profile::kHostRebindOwner,
+                (unsigned long long)extra,(unsigned long long)(total+extra+capture_images->original_bytes()),
+                (unsigned long long)capture_images->mapped_bytes());
+        } else if (profile::resident_dual_requested()) {
             resident_dual_sealed=true;
             constexpr uint64_t extra=6144*(profile::kResidentOriginalBytes+profile::kResidentOriginalGuard);
             std::fprintf(stderr,"QWEN4_MODALITY_DUAL_COMPLETE policy=%s owners=4 layers=40 experts=10240 "

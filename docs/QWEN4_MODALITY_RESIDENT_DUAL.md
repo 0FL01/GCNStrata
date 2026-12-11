@@ -5,6 +5,8 @@ The profile has a distinct runtime/session identity
 `qwen4-expert-phase-image-original-resident-dual-v1`. Existing modes retain
 their storage and selection policy. This is a source/CPU checkpoint, not a
 measured runtime or a device admission result.
+For the exact READY-or-refusal command and the CPU-only conditional fallback,
+see [resident-dual with one host-rebound layer](QWEN4_MODALITY_RESIDENT_DUAL_HOST_ONE.md).
 
 R16/020 measured the immutable-host switch timing: 10–12 s and a 32.27 GiB
 extra host arena (about 65 GiB process peak). The separate R16/031 run is the

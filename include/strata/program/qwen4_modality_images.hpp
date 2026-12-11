@@ -55,7 +55,8 @@ bool parallel_modality_owners(Work&& work,Consume&& consume,std::string& err) {
 
 // Own both CPU representations. A GGUF ExpertSource may assemble an expert in
 // reusable storage; no pointer obtained from it is retained here. Only changed
-// phase layers have a second copy. All bytes become OS read-only before READY.
+// phase layers have a second copy. A scoped arena retains exactly one layer.
+// All bytes become OS read-only before READY.
 // No CUDA allocation or stream operation is performed by this class.
 class ModalityImages {
 public:
@@ -71,8 +72,10 @@ public:
     }
 
     bool open(const Extents& original,const Extents& phase,uint64_t available,
-              uint64_t floor,std::string& err) {
+              uint64_t floor,std::string& err,int64_t only_layer=-1) {
         if (data_ || sealed_) {err="modality CPU images already opened";return false;}
+        if (only_layer < -1 || only_layer >= int64_t(layers)) {err="invalid modality CPU image scope";return false;}
+        only_layer_=only_layer;
         uint64_t total=0;
         auto append=[&](uint64_t bytes,uint64_t& offset) {
             if (!bytes || bytes>uint64_t(INT64_MAX) || bytes>UINT64_MAX/experts ||
@@ -80,12 +83,14 @@ public:
             offset=total;total+=bytes*experts;return true;
         };
         for (size_t l=0;l<layers;++l) {
+            if (only_layer_>=0 && int64_t(l)!=only_layer_) continue;
             if (phase[l]<original[l] || !append(original[l],original_offset_[l])) {
                 err="modality original CPU extent overflow";return false;
             }
         }
         original_total_=total;
         for (size_t l=0;l<layers;++l) {
+            if (only_layer_>=0 && int64_t(l)!=only_layer_) continue;
             if (phase[l]==original[l]) phase_offset_[l]=original_offset_[l];
             else if (!append(phase[l],phase_offset_[l])) {
                 err="modality phase CPU extent overflow";return false;
@@ -121,7 +126,7 @@ public:
     bool capture(int64_t layer,int64_t expert,int32_t slot,const uint8_t* original,
                  uint64_t original_bytes,const uint8_t* phase,uint64_t phase_bytes,
                  std::string& err) {
-        if (!data_ || sealed_ || !original || !phase || layer<0 || layer>=int64_t(layers) ||
+        if (!data_ || sealed_ || !original || !phase || !covers(layer) ||
             expert<0 || expert>=int64_t(experts) || slot<0 || slot>=int32_t(10*experts)) {
             err="invalid modality CPU image capture identity";return false;
         }
@@ -157,13 +162,16 @@ public:
     bool seal(const Extents& verified_phase_digest,std::string& err) {
         if (!data_ || sealed_) {err="modality CPU images cannot be sealed in this state";return false;}
         for (size_t l=0;l<layers;++l) {
+            if (only_layer_>=0 && int64_t(l)!=only_layer_) continue;
             if (count_[l]!=experts || phase_digest_[l]!=verified_phase_digest[l]) {
                 err="modality immutable CPU images lack a complete verified phase witness";return false;
             }
         }
-        for (bool v:seen_) if (!v) {err="modality CPU image identity missing";return false;}
-        for (const auto& owner:owner_slot_seen_) for (bool v:owner)
-            if (!v) {err="modality CPU image owner slot missing";return false;}
+        if (only_layer_<0) {
+            for (bool v:seen_) if (!v) {err="modality CPU image identity missing";return false;}
+            for (const auto& owner:owner_slot_seen_) for (bool v:owner)
+                if (!v) {err="modality CPU image owner slot missing";return false;}
+        }
 #if defined(__linux__)
         if (::mprotect(data_,mapped_bytes_,PROT_READ)!=0) {
             err="modality CPU image read-only protection failed";return false;
@@ -176,13 +184,18 @@ public:
 
     const uint8_t* image(bool original,int64_t layer,int64_t expert,int32_t slot,uint64_t& bytes) const {
         bytes=0;
-        if (!sealed_ || layer<0 || layer>=int64_t(layers) || expert<0 || expert>=int64_t(experts)) return nullptr;
+        if (!sealed_ || !covers(layer) || expert<0 || expert>=int64_t(experts)) return nullptr;
         const size_t l=size_t(layer),e=size_t(expert);
         if (slots_[l*experts+e]!=slot) return nullptr;
         bytes=original?original_bytes_[l]:phase_bytes_[l];
         return data_+(original?original_offset_[l]:phase_offset_[l])+e*bytes;
     }
     uint64_t captured_phase_digest(size_t layer) const {return phase_digest_.at(layer);}
+    uint64_t captured_original_digest(size_t layer) const {return original_digest_.at(layer);}
+    bool covers(int64_t layer) const {
+        return data_ && layer>=0 && layer<int64_t(layers) && (only_layer_<0 || layer==only_layer_);
+    }
+    int64_t only_layer() const {return only_layer_;}
     uint64_t sealed_digest(bool original,size_t layer) const {
         return sealed_?(original?original_digest_.at(layer):phase_digest_.at(layer)):0;
     }
@@ -197,6 +210,7 @@ private:
     size_t mapped_bytes_=0;
     uint64_t payload_bytes_=0,original_total_=0;
     bool sealed_=false;
+    int64_t only_layer_=-1;
     Extents original_offset_{},phase_offset_{},original_bytes_{},phase_bytes_{};
     Extents original_digest_{},phase_digest_{};
     std::array<uint16_t,layers> count_{};

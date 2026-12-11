@@ -1051,8 +1051,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                 std::memcmp(offsets.data(),hits.slot_off,sizeof(offsets))) {
                 err = "verify: resident dual device address tables differ from admission"; return false;
             }
-            std::fprintf(stderr,"QWEN4_MODALITY_DUAL_DEVICE_TABLE dev=%d layers=%lld:%lld residents=2560 "
-                "offsets=2560 init_readback=1\n",device_,(long long)lb_,(long long)le_);
+            std::fprintf(stderr,"QWEN4_MODALITY_%s_DEVICE_TABLE dev=%d layers=%lld:%lld residents=2560 "
+                "offsets=2560 init_readback=1\n",qwen4_affine_gu::host_one_requested()?"HOST_ONE":"DUAL",
+                device_,(long long)lb_,(long long)le_);
         }
         const auto& layout = strata::kernels::cpu::expert_layout();
         if (!layout.native || layout.fmt.size() != 40) {

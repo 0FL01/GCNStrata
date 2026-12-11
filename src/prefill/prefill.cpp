@@ -4581,7 +4581,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             const auto* base = m.cache->device_slot(slot);
                             return base ? base + view_offset : nullptr;
                         };
-                        if ((affine_layer || view_offset) && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
+                        const bool original_view = view_offset ||
+                            (expert_leaf == expert_profile::ExpertLeaf::Original && expert_profile::host_rebind_layer(l));
+                        if ((affine_layer || original_view) && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
                             m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || helped ||
                             serial_stage_ || loop || visit >= 0 || m.f16_io || rows_cpu || rows_peer ||
                             !on_peer.empty() || !order_peer.empty() || order.empty() || order.size() > 256 ||
@@ -4590,7 +4592,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             err = "prefill: native Q4 expert view lost its local immutable route contract";
                             return false;
                         }
-                        if (view_offset) {
+                        if (original_view) {
                             // Also prove the entire local original view before
                             // either pointer-table or ordinary gathered MMQ.
                             for (int e = 0; e < 256; ++e) {

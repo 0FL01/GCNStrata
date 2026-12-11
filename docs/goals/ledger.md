@@ -1153,3 +1153,18 @@ decode and prefill priority.
 - **Revisit:** pinned build, actual memory under unchanged floors, then the
   unchanged native state/STOP and cost matrix before any promotion attempt.
 - **Evidence:** [resident-dual profile and incremental build](../QWEN4_MODALITY_RESIDENT_DUAL.md).
+
+### H-qwen4-modality-resident-dual-host-one — relieve the one tight owner
+
+- **Verdict:** conditional fallback; CPU storage/rebind checks pass, no new ELF,
+  GPU admission, runtime parity, latency, or live quality evidence. Full dual
+  was interrupted at build, not rejected by hardware.
+- **Result:** sized-slot and reserve audit found no usable padding or unaffected
+  donor on owner1. Layer10-only immutable rebind keeps Original Phase arithmetic,
+  saves 486,604,800 device bytes on that owner, and maps 1,090,519,040 host
+  bytes. Other experts remain dual/shared; reserves and weights are unchanged.
+- **Revisit:** use the exact full-dual READY-or-refusal probe first. Try the
+  fallback only if measured admission identifies a deficit this owner/size can
+  fix. Qualify state, capacity and real task TTCR/quality independently; 055's
+  two live failures are not grounds for promotion.
+- **Evidence:** [budget audit, CPU proof and operator command](../QWEN4_MODALITY_RESIDENT_DUAL_HOST_ONE.md).
