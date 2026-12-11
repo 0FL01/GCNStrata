@@ -176,7 +176,7 @@ template<class Arm>void own_reference(const ReferenceBank& refs,Arm& arm,int gro
         auto [it,inserted]=index.emplace(std::pair{expert,token%c.seed_rows},int(jobs.size()));
         if(inserted)jobs.push_back({expert,token,entry,{},{}});job_for[entry]=it->second;
     }
-    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.gu.resize(1024);const auto& matrix=refs.at(job.expert).gu;
+    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.gu.resize(1024);const RefMatrix& matrix=refs.at(job.expert).gu;
         for(int row=0;row<1024;++row)job.gu[row]=group_width==16?matrix.row<16>(x,job.token,row):matrix.row<32>(x,job.token,row);});
     std::vector<uint8_t> expected_gu(arm.gu.bytes,0xa7);
     for(int entry=0;entry<p.cap;++entry){const auto& expected=jobs[job_for[entry]].gu;
@@ -197,7 +197,7 @@ template<class Arm>void own_reference(const ReferenceBank& refs,Arm& arm,int gro
         need(!std::memcmp(h.values.data()+size_t(entry)*512,h.values.data()+size_t(first)*512,512)&&
              !std::memcmp(h.scales.data()+size_t(entry)*h.groups,h.scales.data()+size_t(first)*h.groups,size_t(h.groups)*4)&&
              !std::memcmp(h.sums.data()+size_t(entry)*h.groups,h.sums.data()+size_t(first)*h.groups,size_t(h.groups)*2),"cached hidden reference identity");}
-    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.down.resize(2048);const auto& matrix=refs.at(job.expert).down;
+    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.down.resize(2048);const RefMatrix& matrix=refs.at(job.expert).down;
         for(int row=0;row<2048;++row)job.down[row]=group_width==16?matrix.row<16>(h,job.entry,row):matrix.row<32>(h,job.entry,row);});
     std::vector<uint8_t> expected_parts(arm.parts.bytes,0xa7);
     for(int entry=0;entry<p.cap;++entry){const int dst=p.host[4+p.cap+1+entry];const auto& values=jobs[job_for[entry]].down;
@@ -284,6 +284,7 @@ void w4_case(const Frame& seed,const Weights& weights,const W4Packed& packed,con
 }
 } // namespace
 
+#if !defined(STRATA_W4A4_G16_PROBE_NO_MAIN)
 int main(int argc,char** argv)try{
     if(const char* variant=std::getenv("STRATA_PROBE_W4A4_BULK4")){
         need(std::string(variant)=="0" || std::string(variant)=="1" || std::string(variant)=="auto","explicit bulk4 probe mode");
@@ -310,3 +311,4 @@ int main(int argc,char** argv)try{
     if(resident)resident->verify(true);old_bank.equal(weights.blobs.data(),weights.blobs.size(),"original weights");new_bank.equal(packed.blobs.data(),packed.blobs.size(),"W4 packed weights");old_bank.check();new_bank.check();
     std::printf("{\"status\":\"PASS_W4A4_COMPLETE_COMPONENT\",\"profile\":\"%s\",\"cases\":%zu,\"independent_GU_words\":%zu,\"independent_down_words\":%zu,\"independent_combine_words\":%zu,\"independent_A4_image_bytes\":%zu,\"checked_bytes\":%zu,\"expert_bytes\":%zu,\"model_quality_qualified\":false,\"model_capacity_qualified\":false,\"runtime_changed\":false}\n",K::kQwen4W4A4G16Math,widths.size(),w4_gu_words,w4_down_words,w4_combine_words,w4_image_bytes,checked_bytes,K::kQwen4W4A4ExpertBytes);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
+#endif

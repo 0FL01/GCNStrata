@@ -1,8 +1,7 @@
 // Same-ELF, complete Phase vs coefficient-only ablation. The retained probe
 // supplies the original GGUF oracle, captured routing, graph/events and guards.
-#define main retained_w4a4_g16_probe_main
+#define STRATA_W4A4_G16_PROBE_NO_MAIN 1
 #include "w4a4_g16_expert_probe.cu"
-#undef main
 #include "strata/kernels/qwen4_w4a4_coeff16.hpp"
 
 namespace {
