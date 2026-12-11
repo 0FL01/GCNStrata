@@ -327,6 +327,65 @@ void launch_rows(const float* x, int64_t ldx, const uint16_t* w, float* y, int64
     else bf16_f32_mmvf_rows_kernel<B, 8, RPB><<<nb, B, 0, st>>>(x, ldx, w, y, ldy, n_in, n_out, n_tok);
 }
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// Qwen4 index queries: 2048 BF16 coefficients per row, 512 rows. Keep
+// the existing 256 accumulators and both XOR32 reduction orders. Instead
+// of clearing 32 LDS words and reading 24 zeros per token, each group of
+// eight lanes finishes a different token in the first wave.
+template<int NT>
+__global__ void __launch_bounds__(256) mmvf_index512(const float* __restrict__ x,
+        const uint16_t* __restrict__ weights, float* __restrict__ y) {
+    const int t = threadIdx.x;
+    const auto* w = reinterpret_cast<const uint32_t*>(weights) + blockIdx.x * 1024;
+    const auto* a = reinterpret_cast<const float2*>(x);
+    float acc[NT] = {};
+#pragma unroll
+    for (int q = 0; q < 4; ++q) {
+        const int j = t + 256 * q;
+        const uint32_t v = w[j];
+        const float lo = f32_from_bf16(uint16_t(v)), hi = f32_from_bf16(uint16_t(v >> 16));
+#pragma unroll
+        for (int k = 0; k < NT; ++k) {
+            const float2 pair = a[j + 1024 * k];
+            acc[k] = __fmaf_rn(hi, pair.y, __fmaf_rn(lo, pair.x, acc[k]));
+        }
+    }
+    __shared__ float part[NT][8];
+#pragma unroll
+    for (int k = 0; k < NT; ++k) {
+        const float v = mmvf_warp_sum(acc[k]);
+        if (!(t & 31)) part[k][t / 32] = v;
+    }
+    __syncthreads();
+    if (t < 8 * NT) {
+        const int token = t >> 3;
+        // XOR offsets 16 and 8 in the reference add +0.0f (signed zero).
+        float z = (part[token][t & 7] + 0.f) + 0.f;
+#pragma unroll
+        for (int d = 4; d; d >>= 1) z += __shfl_xor(z, d, 8);
+        if (!(t & 7)) y[token * 512 + blockIdx.x] = z;
+    }
+}
+
+static bool index512(const float* x, const uint16_t* w, float* y, int nt, cudaStream_t st) {
+    static const bool enabled = [] {
+        const auto* v = std::getenv("STRATA_Q4_INDEX512");
+        return v && v[0] == '1' && !v[1];
+    }();
+    if (!enabled) return false;
+    switch (nt) {
+        case 1: mmvf_index512<1><<<512, 256, 0, st>>>(x, w, y); break;
+        case 2: mmvf_index512<2><<<512, 256, 0, st>>>(x, w, y); break;
+        case 3: mmvf_index512<3><<<512, 256, 0, st>>>(x, w, y); break;
+        case 4: mmvf_index512<4><<<512, 256, 0, st>>>(x, w, y); break;
+        default: return false;
+    }
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) throw std::runtime_error(std::string("MMVF index512 launch: ") + cudaGetErrorString(e));
+    return true;
+}
+#endif
+
 int mmvf_block_size(int64_t n_in) {
     int best = 32;
     int64_t best_iterations = (n_in + 63) / 64;
@@ -404,6 +463,10 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         w == nullptr || y == nullptr || (reinterpret_cast<uintptr_t>(x) & 7u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi: 1..8 rows, even n_in/ldx, aligned pointers");
     const cudaStream_t st = (cudaStream_t) stream;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (n_in == 2048 && n_out == 512 &&
+        ldx == n_in && ldy == n_out && index512(x, w, y, n_tok, st)) return;
+#endif
     if (bf16_dense_w2_selected(n_in, n_out, n_tok, ldx, ldy)) {
         bf16_f32_mmvf_rows_kernel<256, 2, 4><<<128, 256, 0, st>>>(x, ldx, w, y, ldy, 2560, 512, 2);
         const cudaError_t result = cudaGetLastError();
@@ -473,6 +536,10 @@ void bf16_gemv_fp32_mmvf(const float* x, const uint16_t* w, float* y,
         (reinterpret_cast<uintptr_t>(y) & 3u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf: null or misaligned pointer");
     const cudaStream_t st = (cudaStream_t) stream;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (n_in == 2048 && n_out == 512 &&
+        index512(x, w, y, 1, st)) return;
+#endif
     // Opt-in exact router T1 shape. Reuse the existing four-output-row kernel:
     // each output keeps the same pair sequence, two ordered FMAs, and XOR32 reductions.
     // Respect disabling row reuse or selecting the alternate TSUM arithmetic path.
