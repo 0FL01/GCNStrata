@@ -1,0 +1,40 @@
+{
+  "GPU_executed": false,
+  "base_commit": "79f837b824f4d257ff3315a8a1d2d07ae85a2add",
+  "cases": [
+    "serial existing regression",
+    "PP4 launch0-3/wait3-0 success",
+    "descendant validation failure drains ancestors",
+    "descendant launch failure drains ancestors",
+    "multiple sync failures preserve first child error",
+    "async final-stage event drain",
+    "T1 self-commit no graph"
+  ],
+  "compiler": "c++ (Debian 14.2.0-19) 14.2.0",
+  "fixture_commit": "0efd89bcd7305bd4dec4629f20f772c3f06ae4de",
+  "fixture_sha256": "2ef3b81aa5807509418244df6133c5b504fb65df35e001c783b04cd525e0a3a0",
+  "implementation_commit": "0efd89bcd7305bd4dec4629f20f772c3f06ae4de",
+  "runs": [
+    {
+      "expected_success": false,
+      "production_source_commit": "79f837b824f4d257ff3315a8a1d2d07ae85a2add",
+      "result_lines": [
+        "PASS: real extracted serial commit, drain, error propagation, and publication methods",
+        "FAIL line 256: inflight[i]==0"
+      ],
+      "returncode": 1
+    },
+    {
+      "expected_success": true,
+      "production_source_commit": "0efd89bcd7305bd4dec4629f20f772c3f06ae4de",
+      "result_lines": [
+        "PASS: real extracted serial commit, drain, error propagation, and publication methods",
+        "PASS: real extracted PP4 parallel commit success, failure drains, first error, async final stage and T1",
+        "PASS: source binding and gfx906 host fixture"
+      ],
+      "returncode": 0
+    }
+  ],
+  "schema": "gcnstrata.parallel-commit-host-proof.v1",
+  "scope": "Actual extracted production methods with deterministic host GPU doubles; no hardware ordering or task-quality claim"
+}
