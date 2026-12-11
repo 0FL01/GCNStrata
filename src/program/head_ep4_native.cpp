@@ -53,6 +53,7 @@ Options options(int argc,char** argv){
         else if(a=="--max-context")o.runtime.max_context=integer(value(),4,350000,"max context");
         else if(a=="--prefill-chunk")o.runtime.bulk_rows=integer(value(),8,512,"prefill chunk");
         else if(a=="--gdn-profile")need(C::qwen4_head_ep4_gdn_profile_parse(value(),o.runtime.gdn_profile),"unknown GDN profile");
+        else if(a=="--expert-bank")need(C::qwen4_head_ep4_expert_profile_parse(value(),o.runtime.expert_profile),"unknown expert bank profile");
         else if(a=="--spec")o.spec=integer(value(),1,8,"spec capacity");
         else if(a=="--drafter")o.drafter=value();
         else if(a=="--drafter-target")o.target=value();
@@ -62,7 +63,7 @@ Options options(int argc,char** argv){
         else throw std::runtime_error("unsupported head EP4 option: "+a);
     }
     need(o.serve&&!o.runtime.pack.empty()&&!o.runtime.ple_shard.empty()&&!o.runtime.shards.empty(),
-        "usage: qwen4_head_ep4_native --serve --native-pack PACK --native-gguf ORIGINAL --ple-shard PLE [--drafter DFLASH2] [--max-context 350000] [--spec 8] [--gdn-profile legacy|rows2-commit64]");
+        "usage: qwen4_head_ep4_native --serve --native-pack PACK --native-gguf ORIGINAL --ple-shard PLE [--drafter DFLASH2] [--max-context 350000] [--spec 8] [--gdn-profile legacy|rows2-commit64] [--expert-bank phase8-31|original]");
     need(o.runtime.max_context%4==0,"context must be divisible by four");
     if(o.target.empty())o.target=o.runtime.shards.front();
     need(o.forced_width==0||o.forced_width<=o.spec,"forced draft width exceeds spec capacity");
@@ -211,7 +212,7 @@ struct Engine {
             generated,(long long)read_prompt,pp_ms,tg_ms,cancelled?"cancel":eos?"stop":"length",accepted,offered,reused,(long long)read_prompt,o.runtime.bulk_rows);
         std::fflush(stdout);
         std::fprintf(stderr,"HEAD_EP4_NATIVE_DONE math=%s generated=%d windows=%lld accepted=%d offered=%d asks=%lld ask_ms=%.3f feed_ms=%.3f verifier_commit_ms=%.3f widths=",
-            C::qwen4_head_ep4_math(o.runtime.gdn_profile),generated,(long long)windows,accepted,offered,(long long)asks,ask_ms,feed_ms,verify_ms);
+            C::qwen4_head_ep4_math(o.runtime.gdn_profile,o.runtime.expert_profile),generated,(long long)windows,accepted,offered,(long long)asks,ask_ms,feed_ms,verify_ms);
         for(int t=1;t<=8;++t)std::fprintf(stderr,"%s%d:%lld",t==1?"":",",t,(long long)widths[size_t(t)]);std::fprintf(stderr,"\n");
     }
 };
@@ -221,7 +222,7 @@ int main(int argc,char** argv){
     try{
         const auto o=options(argc,argv);Runtime runtime;std::string e;need(runtime.init(o.runtime,e),e);Engine engine(o,runtime);
         std::printf("INFO context=%d kv=int8 kv_resident=%d expert_slots=10240 expert_slots_primary=2560 spec=%d mtp_max=0 lookup=0 logit_bias=0 cvec=0 prefill_cap=%d ranks=4 engine=%s head_ep4=1 math=%s text_only=1 session_format=1 historical_checkpoints=0\n",
-            o.runtime.max_context,o.runtime.max_context,o.spec,o.runtime.bulk_rows,STRATA_VERSION,C::qwen4_head_ep4_math(o.runtime.gdn_profile));
+            o.runtime.max_context,o.runtime.max_context,o.spec,o.runtime.bulk_rows,STRATA_VERSION,C::qwen4_head_ep4_math(o.runtime.gdn_profile,o.runtime.expert_profile));
         std::printf("READY %d stop\n",o.runtime.max_context);std::fflush(stdout);Input input(runtime);std::string line;
         while(input.next(line)){
             if(line.rfind("GEN ",0)==0){N::Request req;need(N::request(line,o.runtime.max_context,req,e),e);engine.generate(req,input);}

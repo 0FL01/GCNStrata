@@ -18,6 +18,13 @@ int main(){try{
     check(strata::core::qwen4_head_ep4_gdn_profile_parse("legacy",profile)&&profile==G::Legacy&&
           strata::core::qwen4_head_ep4_math(profile)==strata::core::kQwen4HeadEp4PhaseMath,"legacy identity changed");
     check(!strata::core::qwen4_head_ep4_gdn_profile_valid(G(2))&&strata::core::qwen4_head_ep4_math(G(2))==nullptr,"unknown profile admitted");
+    using E=strata::core::Qwen4HeadEp4ExpertProfile;E expert=E::Phase8To31;
+    check(strata::core::qwen4_head_ep4_expert_profile_parse("original",expert)&&expert==E::Original,"explicit original bank profile");
+    check(!strata::core::qwen4_head_ep4_expert_profile_parse("original-ish",expert)&&expert==E::Original,"unknown bank changed profile");
+    for(G g:{G::Legacy,G::Rows2Commit64}){
+        check(std::string(strata::core::qwen4_head_ep4_math(g,E::Original))!=strata::core::qwen4_head_ep4_math(g,E::Phase8To31),"original/Phase session math alias");
+        check(strata::core::qwen4_head_ep4_math(g,E(2))==nullptr,"unknown expert bank math admitted");++cases;}
+    check(std::string(strata::core::qwen4_head_ep4_math(G::Legacy,E::Original))!=strata::core::qwen4_head_ep4_math(G::Rows2Commit64,E::Original),"original GDN numerical profiles alias");
     check(N::request("GEN 8 temperature=0 top_k=40 top_p=0.9 min_p=0.1 seed=2 turn_at=0 ckpt=0 cvec=1 1,2,3",16,request,e),"greedy neutral options");
     check(request.max_new==8&&request.ids==std::vector<int32_t>({1,2,3}),"parsed request");
     for(const auto* line:{"GEN 0 1","GEN 16 1","GEN 1 248320","GEN 1 1,","GEN 1 1,,2","GEN 1 -1","GEN 1 1 2",

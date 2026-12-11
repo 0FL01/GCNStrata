@@ -1,4 +1,5 @@
 #include "strata/core/qwen4_head_ep4_runtime.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -21,16 +22,28 @@ C::Qwen4HeadEp4Result run(Runtime& r,const std::vector<int32_t>& tokens,Mode mod
 void reset_prefix(Runtime& r,const std::vector<int32_t>& x){std::string e;need(r.reset(e),e);run(r,slice(x,0,32),Mode::PromptG32,32);}
 int main(int argc,char** argv){
     try{
-        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe --plan|--check|--plan-r2|--check-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
-        const std::string mode=argv[1];need(mode=="--plan"||mode=="--check"||mode=="--plan-r2"||mode=="--check-r2","unknown mode");
+        need(argc>=8,"usage: qwen4_head_ep4_runtime_probe --plan|--check|--plan-r2|--check-r2|--plan-original-r2|--check-original-r2|--observe-original-r2 PACK PLE CONTEXT BULK IDS_OR_DASH GGUF...");
+        const std::string mode=argv[1];const bool observe=mode=="--observe-original-r2";
+        const bool original=mode=="--plan-original-r2"||mode=="--check-original-r2"||observe;
+        const bool planning=mode=="--plan"||mode=="--plan-r2"||mode=="--plan-original-r2";
+        need(planning||mode=="--check"||mode=="--check-r2"||mode=="--check-original-r2"||observe,"unknown mode");
         C::Qwen4HeadEp4Options options;options.pack=argv[2];options.ple_shard=argv[3];options.max_context=std::stoi(argv[4]);options.bulk_rows=std::stoi(argv[5]);for(int i=7;i<argc;++i)options.shards.push_back(argv[i]);
-        if(mode=="--plan-r2"||mode=="--check-r2")options.gdn_profile=C::Qwen4HeadEp4GdnProfile::Rows2Commit64;
+        if(mode=="--plan-r2"||mode=="--check-r2"||original)options.gdn_profile=C::Qwen4HeadEp4GdnProfile::Rows2Commit64;
+        if(original)options.expert_profile=C::Qwen4HeadEp4ExpertProfile::Original;
         C::Qwen4HeadEp4Memory memory;std::string e;need(Runtime::memory_plan(options,memory,e),e);
         for(int d=0;d<4;++d)std::printf("{\"kind\":\"memory\",\"rank\":%d,\"weights\":%zu,\"canonical\":%zu,\"pending\":%zu,\"workspace\":%zu,\"transport_limit\":%zu,\"known_total\":%zu,\"reserve\":%zu}\n",d,memory.weights[d],memory.canonical[d],memory.pending[d],memory.workspace[d],memory.transport[d],memory.total[d],options.reserve_bytes);
-        if(mode=="--plan"||mode=="--plan-r2"){std::printf("{\"kind\":\"plan\",\"gpu_execution\":false,\"context\":%d,\"bulk_rows\":%d,\"mapped_embedding\":%zu,\"math\":\"%s\"}\n",options.max_context,options.bulk_rows,memory.mapped_embedding,C::qwen4_head_ep4_math(options.gdn_profile));return 0;}
+        std::printf("{\"kind\":\"identity\",\"math\":\"%s\",\"expert_bank\":\"%s\",\"gdn\":\"%s\"}\n",C::qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),C::qwen4_head_ep4_expert_profile_name(options.expert_profile),C::qwen4_head_ep4_gdn_profile_name(options.gdn_profile));
+        if(planning){std::printf("{\"kind\":\"plan\",\"gpu_execution\":false,\"context\":%d,\"bulk_rows\":%d,\"mapped_embedding\":%zu,\"math\":\"%s\"}\n",options.max_context,options.bulk_rows,memory.mapped_embedding,C::qwen4_head_ep4_math(options.gdn_profile,options.expert_profile));return 0;}
         std::ifstream input(argv[6]);need(bool(input),"input token fixture");std::vector<int32_t> ids;int32_t v=0;while(input>>v)ids.push_back(v);need(input.eof()&&ids.size()>=size_t(std::max(48,options.bulk_rows)),"fixture requires whitespace token IDs through the bulk width");
         options.allow_diagnostic_verdict_fault=true;
-        Runtime r;need(r.init(options,e),e);reset_prefix(r,ids);std::array<Digest,9> reference_state{};reference_state[0]=state(r);std::array<std::vector<float>,8> reference_logits{};
+        if(observe)need(strata::kernels::qwen4_phase_trace_requested(),"--observe-original-r2 requires existing STRATA_Q4_PHASE_TRACE=1 observer");
+        Runtime r;need(r.init(options,e),e);
+        if(observe){for(int t:{2,3,8}){reset_prefix(r,ids);const auto before=state(r);
+                for(int sample=0;sample<4;++sample){const auto q=run(r,slice(ids,32,t),Mode::VerifierG16,0);
+                    need(state(r)==before,"observed keep0 changed canonical state");
+                    std::printf("{\"kind\":\"observed_full40\",\"T\":%d,\"sample\":%d,\"instrumented\":true,\"body_us\":%.9f,\"keep0_state_exact\":true,\"phase_widths\":[2,3]}\n",t,sample,q.body_us);}}
+            std::puts("{\"kind\":\"observed_complete\",\"status\":\"PASS\",\"clean_speed_qualified\":false}");return 0;}
+        reset_prefix(r,ids);std::array<Digest,9> reference_state{};reference_state[0]=state(r);std::array<std::vector<float>,8> reference_logits{};
         for(int i=0;i<8;++i){run(r,slice(ids,32+i,1),Mode::VerifierG16,-1);need(r.copy_logits(0,reference_logits[i],e),e);need(r.commit(1,e),e);reference_state[i+1]=state(r);}
         int cases=0;
         for(int t:{1,2,3,8})for(int keep=0;keep<=t;++keep){reset_prefix(r,ids);const auto q=run(r,slice(ids,32,t),Mode::VerifierG16,-1);

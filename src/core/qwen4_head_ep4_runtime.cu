@@ -15,6 +15,7 @@
 #include "strata/kernels/native_ple_postops.hpp"
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/verify_kernels.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/prefill/gemm.hpp"
 #include "strata/prefill/kernels.hpp"
 #include "strata/prefill/moe_mmq.hpp"
@@ -80,6 +81,7 @@ size_t blobs_bytes(const std::vector<head_ep4::Blob>& b){size_t n=0;for(const au
 void validate(const Qwen4HeadEp4Options& o){
     need(kQ4Lite&&kCompiledGeometry.n_layers==40,"q4_lite40 build required");
     need(qwen4_head_ep4_gdn_profile_valid(o.gdn_profile),"explicit GDN numerical profile required");
+    need(qwen4_head_ep4_expert_profile_valid(o.expert_profile),"explicit expert numerical profile required");
     need(!o.pack.empty()&&!o.shards.empty()&&!o.ple_shard.empty(),"explicit native pack, original GGUF and PLE shard required");
     need(K::qwen4_ep4_qsa_layout::cells(o.max_context)&&o.bulk_rows>=8&&o.bulk_rows<=512,"350K capacity/bulk extent admission");
 }
@@ -178,7 +180,7 @@ struct Qwen4HeadEp4Runtime::Impl {
     K::PleTable table;K::PleConsts ple_consts{};K::RopeScaling rope{};
     void* host_embedding=nullptr;int embedding_type=-1;size_t embedding_row_bytes=0;
     std::vector<int32_t> tokens,pending_tokens;int64_t pos=0;int accepted=0;
-    uint64_t generation=0,serial=0;bool initialized=false,pending=false,failed=false,commit_started=false;
+    uint64_t generation=0,serial=0;bool initialized=false,pending=false,failed=false,commit_started=false,tracing=false;
     int pending_t=0,head_rows=0,first_head_row=0;
     int fault_rank=-1,fault_layer=-1;
     Frame* pending_frame=nullptr;
@@ -189,16 +191,20 @@ struct Qwen4HeadEp4Runtime::Impl {
     bool drain(){bool good=true;for(int d=0;d<4;++d)if(rank[d]){if(cudaSetDevice(d)!=cudaSuccess){good=false;continue;}if(rank[d]->stream&&cudaStreamSynchronize(rank[d]->stream)!=cudaSuccess)good=false;}return good;}
     void graphs_clear(){set_active(nullptr);pending_frame=nullptr;verifier.clear();prompt.reset();}
     ~Impl(){cancel();std::lock_guard<std::mutex> operation(api);if(!drain()){for(auto& x:verifier)x.second.release();prompt.release();for(auto& r:rank)r.release();std::fprintf(stderr,"head EP4 runtime: common drain failed; all peer consumers/arenas retained until process exit\n");return;}
-        graphs_clear();for(auto& r:rank)r.reset();if(host_embedding)(void)cudaFreeHost(host_embedding);}
+        graphs_clear();if(tracing)for(int d=0;d<4;++d)K::qwen4_phase_trace_finish(d);
+        for(auto& r:rank)r.reset();if(host_embedding)(void)cudaFreeHost(host_embedding);}
     void reserve_check(){for(int d=0;d<4;++d){device(d);size_t free=0,total=0;ck(cudaMemGetInfo(&free,&total),"remaining device memory");
         std::fprintf(stderr,"HEAD_EP4_MEMORY dev=%d free_bytes=%zu total_bytes=%zu reserve_bytes=%zu context=%d bulk_rows=%d\n",d,free,total,options.reserve_bytes,options.max_context,options.bulk_rows);
         need(free>=options.reserve_bytes,"actual device reserve exhausted on rank "+std::to_string(d));}}
     void load(const Qwen4HeadEp4Options& o){
-        validate(o);options=o;head_ep4::Model model(o.pack,o.shards);census=plan(o,model);int count=0;ck(cudaGetDeviceCount(&count),"visible devices");need(count==4,"exactly four devices required");
+        validate(o);options=o;head_ep4::Model model(o.pack,o.shards,o.expert_profile);census=plan(o,model);int count=0;ck(cudaGetDeviceCount(&count),"visible devices");need(count==4,"exactly four devices required");
         K::native_mmvq_set_multi_exact(true);K::fused_gr_set_fast(1);K::ple_set_native_bf16(true);K::ple_set_native_postops(true);P::set_act_f16(false);
         for(int d=0;d<4;++d){device(d);cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,d),"device properties");need(std::strncmp(prop.gcnArchName,"gfx906",6)==0&&prop.warpSize==64,"gfx906 wave64 owners required");
             size_t free=0,total=0;ck(cudaMemGetInfo(&free,&total),"device memory admission");need(census.total[d]<=free&&o.reserve_bytes<=free-census.total[d],"explicit 350K arenas plus reserve do not fit rank "+std::to_string(d));
             rank[d]=std::make_unique<Rank>();auto& r=*rank[d];r.dev=d;ck(cudaStreamCreateWithFlags(&r.stream,cudaStreamNonBlocking),"ordered rank stream");ck(cudaEventCreate(&r.started),"start event");ck(cudaEventCreate(&r.ended),"end event");}
+        tracing=K::qwen4_phase_trace_requested();
+        if(tracing)for(int d=0;d<4;++d){std::string e;need(K::qwen4_phase_trace_prepare(d,false,e),e);
+            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile));}
         const auto emb=model.tensor("token_embd.weight");embedding_type=emb.tensor->type;embedding_row_bytes=model.embedding_row_bytes();
         need(emb.bytes==embedding_row_bytes*Vocab,"embedding byte census");
         ck(hipHostMalloc(&host_embedding,emb.bytes,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"single mapped original embedding");std::memcpy(host_embedding,emb.file->tensor_data(*emb.tensor),emb.bytes);
@@ -226,7 +232,7 @@ struct Qwen4HeadEp4Runtime::Impl {
             if(d==3){p=r.upload(model.head(true),-2);r.head_hc={static_cast<uint16_t*>(p.at("head_down")),static_cast<uint16_t*>(p.at("head_up")),nullptr,static_cast<float*>(p.at("head_norm"))};r.head=p.at("head");r.head_type=model.tensor("output.weight").tensor->type;r.head_row_bytes=K::native_mmvq_weight_bytes(r.head_type,N,1);}
             std::string e;r.gemm=std::make_unique<P::Gemm>();need(r.gemm->init_external(r.stream,nullptr,0,r.ws.blas,BlasWorkspace,e),e);r.mmq=std::make_unique<P::mmq::Context>();
             ck(cudaStreamSynchronize(r.stream),"initialized owner join");need(r.explicit_bytes==census.weights[d]+census.canonical[d]+census.pending[d]+census.workspace[d],"explicit allocation census differs");
-            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",qwen4_head_ep4_math(options.gdn_profile),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
+            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
         }
         K::PleIoOptions io;io.mode=K::PleIo::Mmap;io.lock=true;io.head_dim=128;std::string e;need(table.open(o.ple_shard,e,io),e);need(table.head_dim()==128&&table.rows()==160003584ull,"original Qwen4 PLE table extent");ple_consts=K::ple_artifact_consts();
         initialized=true;reset();reserve_check();
@@ -269,32 +275,43 @@ struct Qwen4HeadEp4Runtime::Impl {
         K::logits_nonfinite_rows(s.head_logits,n,Vocab,s.nonfinite,r.stream);
     }
     void enqueue(Rank& r,int t,Qwen4HeadEp4Mode mode,Qwen4EP4Exchange* exchange,bool warming){
-        auto& s=r.ws;K::iq_embed_rows(embedding_type,r.embedding,embedding_row_bytes,s.tokens,t,N,s.embedding,r.stream);P::gr_broadcast(s.embedding,s.R,t,r.stream);
+        auto& s=r.ws;const bool observe=tracing&&!warming;
+        auto mark=[&](K::Q4Phase phase,int layer=-1,const int32_t* ids=nullptr){if(observe)K::qwen4_phase_trace_mark(phase,t,layer,s.expected_pos,r.stream,ids);};
+        mark(K::Q4Phase::StageEntry);K::iq_embed_rows(embedding_type,r.embedding,embedding_row_bytes,s.tokens,t,N,s.embedding,r.stream);P::gr_broadcast(s.embedding,s.R,t,r.stream);
         std::string e;
-        for(int l=0;l<Layers;++l){if(warming)P::gr_broadcast(s.embedding,s.R,t,r.stream);if(l==1)ple(r,t);auto& a=r.layer[l];need(K::qwen4_ep4_hc(a.body,s.body,0,s.R,nullptr,t,r.gemm.get(),r.stream,e),e);
+        for(int l=0;l<Layers;++l){mark(K::Q4Phase::LayerBegin,l);if(warming)P::gr_broadcast(s.embedding,s.R,t,r.stream);if(l==1)ple(r,t);auto& a=r.layer[l];
+            mark(K::Q4Phase::Hc0Begin,l);need(K::qwen4_ep4_hc(a.body,s.body,0,s.R,nullptr,t,r.gemm.get(),r.stream,e),e);mark(K::Q4Phase::Hc0Done,l);
             const int tap=K::dflash_qwen::tap_of_layer(l-1);if(r.dev==3&&tap>=0)copy_tap<<<(size_t(t)*N+255)/256,256,0,r.stream>>>(s.body.mixed,s.taps,t,tap);
+            mark(K::Q4Phase::MixerBegin,l);
             if(!a.is_qsa){
                 if(qwen4_head_ep4_gdn_rows2(options.gdn_profile,t))
                     need(K::qwen4_ep4_gdn_produce_narrow(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,r.stream,e),e);
                 else need(K::qwen4_ep4_gdn_produce(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,r.mmq.get(),r.stream,e),e);
             }
             else if(L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_produce(a.qsa,a.qsa_state,a.qs,s.body.mixed,s.mixer_partial,a.ticket,t,rope,r.mmq.get(),r.stream,e),e);
-            const unsigned mask=a.is_qsa?L::qsa_producers:15u;
+            mark(K::Q4Phase::HandoffBegin,l);const unsigned mask=a.is_qsa?L::qsa_producers:15u;
             if(exchange)need(exchange->record(r.dev,2*l,t,mask,s.mixer_partial,s.mixer_sum,e),e);
             else if(mask&(1u<<r.dev))ck(cudaMemcpyAsync(s.mixer_sum,s.mixer_partial,size_t(t)*N*4,cudaMemcpyDeviceToDevice,r.stream),"warm local mixer consumer");
             else ck(cudaMemsetAsync(s.mixer_sum,0,size_t(t)*N*4,r.stream),"warm inactive mixer consumer");
-            need(K::qwen4_ep4_hc(a.body,s.body,1,s.R,s.mixer_sum,t,r.gemm.get(),r.stream,e),e);need(K::qwen4_ep4_router(a.body,s.body,t,r.stream,e),e);
-            need(K::qwen4_ep4_shared(a.body,s.body,t,r.mmq.get(),r.stream,e),e);auto bank=a.expert;
+            mark(K::Q4Phase::HandoffDone,l);mark(K::Q4Phase::MixerDone,l);
+            mark(K::Q4Phase::Hc1Begin,l);need(K::qwen4_ep4_hc(a.body,s.body,1,s.R,s.mixer_sum,t,r.gemm.get(),r.stream,e),e);mark(K::Q4Phase::Hc1Done,l);
+            need(K::qwen4_ep4_router(a.body,s.body,t,r.stream,e),e);mark(K::Q4Phase::RouterDone,l,s.body.ids);
+            mark(K::Q4Phase::SharedBegin,l);need(K::qwen4_ep4_shared(a.body,s.body,t,r.mmq.get(),r.stream,e),e);mark(K::Q4Phase::SharedDone,l);auto bank=a.expert;
             if(a.phase)bank.math=mode==Qwen4HeadEp4Mode::VerifierG16?K::Qwen4EP4ExpertMath::PhaseVerifierG16:K::Qwen4EP4ExpertMath::PhasePromptG32;
-            need(K::qwen4_ep4_experts(bank,s.expert,s.body.mixed,s.body.ids,s.body.probabilities,s.expert_partial,t,r.mmq.get(),r.stream,e),e);
+            mark(K::Q4Phase::RoutedBegin,l);
+            {K::Q4PhaseExpertScope scope(observe,t,l,s.expected_pos,r.stream);
+                need(K::qwen4_ep4_experts(bank,s.expert,s.body.mixed,s.body.ids,s.body.probabilities,s.expert_partial,t,r.mmq.get(),r.stream,e),e);}
+            mark(K::Q4Phase::RoutedDownDone,l);
             if(exchange)need(exchange->record(r.dev,2*l+1,t,15,s.expert_partial,s.routed_sum,e),e);else ck(cudaMemcpyAsync(s.routed_sum,s.expert_partial,size_t(t)*N*4,cudaMemcpyDeviceToDevice,r.stream),"warm local expert consumer");
-            need(K::qwen4_ep4_finish_body(s.body,s.routed_sum,s.R,t,r.stream,e),e);
+            mark(K::Q4Phase::SharedJoinDone,l);need(K::qwen4_ep4_finish_body(s.body,s.routed_sum,s.R,t,r.stream,e),e);mark(K::Q4Phase::CombineDone,l);
             status_after_layer<<<1,256,0,r.stream>>>(s.R,size_t(t)*D,a.is_qsa?nullptr:a.gs.status,a.is_qsa?a.qsa_state.frontier:nullptr,a.is_qsa?a.qs.control:nullptr,a.ticket,s.expert.plan->counts+2,t,s.status+l);
             if(!warming&&options.allow_diagnostic_verdict_fault&&r.dev==fault_rank&&l==fault_layer)
                 inject_retained_verdict<<<1,1,0,r.stream>>>(s.status+l);
             if(warming&&a.is_qsa&&L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,s.keep,rope,r.stream,e),e);
+            mark(K::Q4Phase::LayerDone,l);
         }
-        if(r.dev==3)head(r,t,mode);ck(cudaGetLastError(),"complete40 enqueue");
+        if(r.dev==3){mark(K::Q4Phase::HeadBegin);head(r,t,mode);mark(K::Q4Phase::HeadPickDone);}
+        mark(K::Q4Phase::StageDone);ck(cudaGetLastError(),"complete40 enqueue");
     }
     void enqueue_commit(Rank& r,int t){
         std::string e;for(auto& a:r.layer){
@@ -334,7 +351,9 @@ struct Qwen4HeadEp4Runtime::Impl {
         need(initialized&&!failed&&!cancelled.load()&&!pending,"run requires healthy consumed transaction");need(input.size()<=size_t(options.bulk_rows),"input width overflow");const int t=int(input.size());
         need((mode==Qwen4HeadEp4Mode::VerifierG16||mode==Qwen4HeadEp4Mode::PromptG32)&&t>=1&&t<=options.bulk_rows&&(mode!=Qwen4HeadEp4Mode::VerifierG16||t<=8),"run phase/width admission");
         need(pos>=0&&pos+t<=options.max_context,"context capacity");for(int x:input)need(x>=0&&x<Vocab,"token ID outside original vocabulary");need(serial<std::numeric_limits<uint64_t>::max(),"transaction serial exhausted");
-        accepted=0;head_rows=0;result={};const auto before=std::chrono::steady_clock::now();inputs(input);auto& f=frame(t,mode);set_active(f.exchange.get());std::string e;need(f.exchange->begin(e),e);
+        accepted=0;head_rows=0;result={};const auto before=std::chrono::steady_clock::now();inputs(input);
+        if(tracing)for(int d=0;d<4;++d){device(d);std::string e;need(K::qwen4_phase_trace_request(mode==Qwen4HeadEp4Mode::VerifierG16,pos>0,rank[d]->stream,e),e);}
+        auto& f=frame(t,mode);set_active(f.exchange.get());std::string e;need(f.exchange->begin(e),e);
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaEventRecord(r.started,r.stream),"whole40 start");ck(cudaGraphLaunch(f.exec[d],r.stream),"whole40 launch");ck(cudaEventRecord(r.ended,r.stream),"whole40 finish marker");}
         flight=true;const bool completed=f.exchange->finish(e);flight=false;need(completed,e);set_active(nullptr);need(!cancelled.load(),"cancelled before global producer admission");
         for(int d=0;d<4;++d){device(d);std::array<LayerStatus,Layers> verdict{};auto& r=*rank[d];ck(cudaMemcpy(verdict.data(),r.ws.status,sizeof verdict,cudaMemcpyDeviceToHost),"all layer producer verdicts");
@@ -382,7 +401,7 @@ struct Qwen4HeadEp4Runtime::Impl {
 
 Qwen4HeadEp4Runtime::Qwen4HeadEp4Runtime():p_(std::make_unique<Impl>()){}
 Qwen4HeadEp4Runtime::~Qwen4HeadEp4Runtime()=default;
-bool Qwen4HeadEp4Runtime::memory_plan(const Qwen4HeadEp4Options& o,Qwen4HeadEp4Memory& m,std::string& e){try{head_ep4::Model model(o.pack,o.shards);m=plan(o,model);e.clear();return true;}catch(const std::exception& x){e=x.what();return false;}}
+bool Qwen4HeadEp4Runtime::memory_plan(const Qwen4HeadEp4Options& o,Qwen4HeadEp4Memory& m,std::string& e){try{validate(o);head_ep4::Model model(o.pack,o.shards,o.expert_profile);m=plan(o,model);e.clear();return true;}catch(const std::exception& x){e=x.what();return false;}}
 bool Qwen4HeadEp4Runtime::init(const Qwen4HeadEp4Options& o,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{need(!p_->initialized&&!p_->failed,"initialization may be attempted only once");p_->load(o);e.clear();return true;}catch(const std::exception& x){p_->failed=true;p_->cancel();e=x.what();return false;}}
 bool Qwen4HeadEp4Runtime::reset(std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->reset();e.clear();return true;}catch(const std::exception& x){p_->failed=true;p_->cancel();e=x.what();return false;}}
 bool Qwen4HeadEp4Runtime::run(const std::vector<int32_t>& x,Qwen4HeadEp4Mode m,Qwen4HeadEp4Result& r,std::string& e){std::lock_guard<std::mutex> lock(p_->api);try{p_->run(x,m,r);e.clear();return true;}catch(const std::exception& z){p_->failed=true;p_->cancel();(void)p_->drain();p_->flight=false;p_->set_active(nullptr);e=z.what();return false;}}

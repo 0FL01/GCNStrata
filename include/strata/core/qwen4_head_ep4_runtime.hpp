@@ -28,6 +28,8 @@ struct Qwen4HeadEp4Options {
     // Wider prompt windows retain the original bulk path. This is a distinct
     // numerical/session identity, including any narrow final prompt chunk.
     Qwen4HeadEp4GdnProfile gdn_profile=Qwen4HeadEp4GdnProfile::Legacy;
+    // Immutable choice changes the bank census and the session math identity.
+    Qwen4HeadEp4ExpertProfile expert_profile=Qwen4HeadEp4ExpertProfile::Phase8To31;
 };
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};

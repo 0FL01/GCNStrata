@@ -1,4 +1,5 @@
 #include "strata/core/qwen4_head_ep4_runtime.hpp"
+#include "strata/kernels/qwen4_phase_trace.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -37,14 +38,22 @@ Sample measured(Runtime& runtime,const std::vector<int32_t>& input,std::vector<i
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
-        need(argc>=8,"usage: qwen4_head_ep4_runtime_cost_probe PACK PLE CONTEXT BULK IDS_TEXT SAMPLES_PER_BLOCK GGUF...");
+        const bool expert_pair=argc>1&&std::string(argv[1])=="--expert-banks";
+        if(expert_pair){--argc;++argv;}
+        need(argc>=8,"usage: qwen4_head_ep4_runtime_cost_probe [--expert-banks] PACK PLE CONTEXT BULK IDS_TEXT SAMPLES_PER_BLOCK GGUF...");
         C::Qwen4HeadEp4Options options;options.pack=argv[1];options.ple_shard=argv[2];options.max_context=std::stoi(argv[3]);options.bulk_rows=std::stoi(argv[4]);
         const int cycles=std::stoi(argv[6]);need(cycles>=3&&cycles<=16,"bounded samples per ABBA block");for(int i=7;i<argc;++i)options.shards.push_back(argv[i]);
         std::ifstream in(argv[5]);need(bool(in),"actual input fixture");std::vector<int32_t> ids;int64_t id=0;while(in>>id){need(id>=0&&id<248320,"token vocabulary");ids.push_back(int32_t(id));}need(in.eof()&&ids.size()>=40,"fixture through prefix32 plus eight verifier rows");
-        std::printf("{\"kind\":\"runtime_cost_identity\",\"baseline_math\":\"%s\",\"candidate_math\":\"%s\",\"block_order\":[\"legacy\",\"rows2-commit64\",\"rows2-commit64\",\"legacy\"],\"context\":%d,\"bulk_rows\":%d,\"prefix\":32,\"samples_per_block\":%d,\"full40_weights_coexist\":false,\"bulk_dma\":false,\"capture_and_prefix_reset_excluded\":true,\"keeps_all_input_rows\":true,\"full_state_prerequisite_required\":true}\n",
-            C::kQwen4HeadEp4PhaseMath,C::kQwen4HeadEp4Rows2PhaseMath,options.max_context,options.bulk_rows,cycles);
+        const char* baseline=expert_pair?"phase8-31-rows2":"legacy";
+        const char* candidate_name=expert_pair?"original-rows2":"rows2-commit64";
+        std::printf("{\"kind\":\"runtime_cost_identity\",\"baseline_math\":\"%s\",\"candidate_math\":\"%s\",\"block_order\":[\"%s\",\"%s\",\"%s\",\"%s\"],\"context\":%d,\"bulk_rows\":%d,\"prefix\":32,\"samples_per_block\":%d,\"full40_weights_coexist\":false,\"bulk_dma\":false,\"capture_and_prefix_reset_excluded\":true,\"keeps_all_input_rows\":true,\"full_state_prerequisite_required\":true,\"phase_observer_enabled\":%s}\n",
+            expert_pair?C::kQwen4HeadEp4Rows2PhaseMath:C::kQwen4HeadEp4PhaseMath,
+            expert_pair?C::kQwen4HeadEp4Rows2OriginalMath:C::kQwen4HeadEp4Rows2PhaseMath,
+            baseline,candidate_name,candidate_name,baseline,options.max_context,options.bulk_rows,cycles,strata::kernels::qwen4_phase_trace_requested()?"true":"false");
         std::map<int,std::array<std::array<std::vector<double>,3>,2>> samples;
-        for(int block=0;block<4;++block){const bool candidate=block==1||block==2;options.gdn_profile=candidate?Profile::Rows2Commit64:Profile::Legacy;
+        for(int block=0;block<4;++block){const bool candidate=block==1||block==2;
+            options.gdn_profile=expert_pair||candidate?Profile::Rows2Commit64:Profile::Legacy;
+            options.expert_profile=expert_pair&&candidate?C::Qwen4HeadEp4ExpertProfile::Original:C::Qwen4HeadEp4ExpertProfile::Phase8To31;
             Runtime runtime;std::string e;need(runtime.init(options,e),e);
             for(int t:{1,2,3,8}){const auto input=span(ids,32,t);std::vector<int32_t> reference_picks;
                 prefix(runtime,ids);measured(runtime,input,reference_picks);std::array<uint64_t,4> reference_state{};need(runtime.state_digest(reference_state,e),e);
@@ -52,7 +61,7 @@ int main(int argc,char** argv){
                 for(int warm=0;warm<2;++warm){prefix(runtime,ids);std::vector<int32_t> picks;measured(runtime,input,picks);need(picks==reference_picks,"warm own trajectory differs");}
                 for(int cycle=0;cycle<cycles;++cycle){prefix(runtime,ids);std::vector<int32_t> picks;const auto s=measured(runtime,input,picks);need(picks==reference_picks,"timed own trajectory differs");
                     samples[t][candidate][0].push_back(s.body);samples[t][candidate][1].push_back(s.verifier_host);samples[t][candidate][2].push_back(s.complete_host);
-                    std::printf("{\"kind\":\"runtime_sample\",\"block\":%d,\"profile\":\"%s\",\"T\":%d,\"cycle\":%d,\"body_gpu_us\":%.6f,\"verifier_host_us\":%.6f,\"complete_host_us\":%.6f}\n",block,C::qwen4_head_ep4_gdn_profile_name(options.gdn_profile),t,cycle,s.body,s.verifier_host,s.complete_host);}
+                    std::printf("{\"kind\":\"runtime_sample\",\"block\":%d,\"profile\":\"%s\",\"T\":%d,\"cycle\":%d,\"body_gpu_us\":%.6f,\"verifier_host_us\":%.6f,\"complete_host_us\":%.6f}\n",block,candidate?candidate_name:baseline,t,cycle,s.body,s.verifier_host,s.complete_host);}
                 std::array<uint64_t,4> state{};need(runtime.state_digest(state,e),e);std::vector<float> logits;need(runtime.copy_logits(t-1,logits,e),e);
                 need(state==reference_state&&logits.size()==reference_logits.size()&&std::memcmp(logits.data(),reference_logits.data(),logits.size()*4)==0,"clean full40 state/head replay differs");
                 need(runtime.position()==32+t&&runtime.accepted_tokens()==span(ids,0,32+t),"clean complete commit frontier");
@@ -65,6 +74,7 @@ int main(int argc,char** argv){
         for(const auto& [t,x]:samples){need(x[0][0].size()==size_t(2*cycles)&&x[1][0].size()==size_t(2*cycles),"complete ABBA block inventory");
             std::printf("{\"kind\":\"runtime_cost\",\"T\":%d,\"samples_per_arm\":%d,\"median\":\"upper_middle\",\"legacy_body_us\":%.6f,\"candidate_body_us\":%.6f,\"legacy_verifier_host_us\":%.6f,\"candidate_verifier_host_us\":%.6f,\"legacy_complete_host_us\":%.6f,\"candidate_complete_host_us\":%.6f,\"body_ratio\":%.9f,\"complete_host_ratio\":%.9f}\n",
                 t,cycles*2,median(x[0][0]),median(x[1][0]),median(x[0][1]),median(x[1][1]),median(x[0][2]),median(x[1][2]),median(x[1][0])/median(x[0][0]),median(x[1][2])/median(x[0][2]));}
-        std::puts("{\"kind\":\"closure\",\"status\":\"PASS_FULL40_GDN_COST_SCREEN\",\"own_replay\":true,\"clean_abba_blocks\":true,\"AgentOps_speed_qualified\":false,\"quality_qualified\":false,\"capacity_filled\":false}");return 0;
+        std::printf("{\"kind\":\"closure\",\"status\":\"%s\",\"own_replay\":true,\"clean_abba_blocks\":%s,\"AgentOps_speed_qualified\":false,\"quality_qualified\":false,\"capacity_filled\":false}\n",
+            expert_pair?"PASS_FULL40_EXPERT_BANK_COST_SCREEN":"PASS_FULL40_GDN_COST_SCREEN",strata::kernels::qwen4_phase_trace_requested()?"false":"true");return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_runtime_cost_probe: %s\n",e.what());return 1;}
 }

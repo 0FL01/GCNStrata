@@ -1,4 +1,5 @@
 #include "strata/core/qwen4_head_ep4_session.hpp"
+#include "strata/core/qwen4_head_ep4_profile.hpp"
 #include <filesystem>
 #include <cstdio>
 #include <stdexcept>
@@ -30,10 +31,14 @@ int main(int argc,char** argv){try{
     image.kv[3].k_scale.visit(0,2,[](uint8_t* p,size_t,size_t){p[1]=0x7c;return true;});bad();
     image.kv[3].k_scale.visit(0,2,[](uint8_t* p,size_t,size_t){p[1]=0;return true;});
     check(S::validate(image,350000,e),e);
-    const C::SessionFileIdentity id{0x1234,0x5678};size_t bytes=0;C::SessionStatus status;
+    C::SessionConfig original,phase;original.switches={{C::qwen4_head_ep4_math(C::Qwen4HeadEp4GdnProfile::Rows2Commit64,C::Qwen4HeadEp4ExpertProfile::Original),1}};
+    phase=original;phase.switches[0].first=C::qwen4_head_ep4_math(C::Qwen4HeadEp4GdnProfile::Rows2Commit64,C::Qwen4HeadEp4ExpertProfile::Phase8To31);
+    const uint64_t original_config=C::session_config_fingerprint(original),phase_config=C::session_config_fingerprint(phase);
+    check(original_config!=phase_config,"original and Phase configurations alias");
+    const C::SessionFileIdentity id{0x1234,original_config};size_t bytes=0;C::SessionStatus status;
     check(C::session_file_write(path,image,id,bytes,e,{},&status),e);check(status.published,"session not published");
     auto limits=S::limits(350000);C::SavedConversation restored;size_t read=0;
-    check(!C::session_file_read(path,{id.model,id.config+1},restored,read,e,limits,&status)&&status.error==C::SessionError::invalid&&restored.kv.empty(),"foreign identity not refused before payload");
+    check(!C::session_file_read(path,{id.model,phase_config},restored,read,e,limits,&status)&&status.error==C::SessionError::invalid&&restored.kv.empty(),"Phase identity not refused before original payload");
     check(C::session_file_read(path,id,restored,read,e,limits,&status),e);check(read==bytes&&S::validate(restored,350000,e),e);
     check(restored.live.ids==image.live.ids&&restored.live.gdn==image.live.gdn&&restored.live.ple==image.live.ple,"canonical round-trip mismatch");
     for(int i=0;i<20;++i)check(restored.kv[size_t(i)].k==image.kv[size_t(i)].k&&restored.kv[size_t(i)].pooled==image.kv[size_t(i)].pooled,"owned KV round-trip mismatch");

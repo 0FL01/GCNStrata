@@ -28,7 +28,8 @@ Blob half(Blob b,size_t row_bytes,int first,int count,bool data){
     if(data)b.data=std::vector<uint8_t>(b.data.begin()+offset,b.data.begin()+offset+bytes);b.bytes=bytes;return b;
 }
 }
-Model::Model(const std::string& pack,const std::vector<std::string>& shards):pack_(pack){
+Model::Model(const std::string& pack,const std::vector<std::string>& shards,Qwen4HeadEp4ExpertProfile profile):pack_(pack),expert_profile_(profile){
+    need(qwen4_head_ep4_expert_profile_valid(profile),"explicit expert bank profile required");
     need(!shards.empty(),"missing GGUF shards");
     for(const auto& path:shards)files_.push_back(std::make_unique<GgufFile>(path));
     for(const auto& f:files_)for(const auto& t:f->tensors()){
@@ -89,7 +90,8 @@ HostLayer Model::layer(int l,int rank,bool data)const{
     const auto gate=tensor(p+"ffn_gate_exps.weight"),up=tensor(p+"ffn_up_exps.weight"),down=tensor(p+"ffn_down_exps.weight");
     need(gate.tensor->shape==std::vector<uint64_t>{2048,512,256}&&up.tensor->shape==gate.tensor->shape&&down.tensor->shape==std::vector<uint64_t>{512,2048,256}&&up.tensor->type==gate.tensor->type,"whole expert geometry");
     o.original=kernels::native_expert_layout(gate.tensor->type,down.tensor->type,2048,512);need(o.original.bytes&&!o.original.tail_off&&kernels::native_expert_supported(gate.tensor->type,down.tensor->type,2048,512),"native expert format");
-    o.phase=l>=8&&l<=31;need(!o.phase||(gate.tensor->type==12&&down.tensor->type==13),"phase eligibility exact layer/type census");
+    o.phase=expert_profile_==Qwen4HeadEp4ExpertProfile::Phase8To31&&l>=8&&l<=31;
+    need(!o.phase||(gate.tensor->type==12&&down.tensor->type==13),"phase eligibility exact layer/type census");
     const size_t blob=o.phase?kernels::kQwen4W4A4ExpertBytes:o.original.bytes;Blob bank{"experts",64*blob,{}};
     need(gate.bytes==256*o.original.up_off&&up.bytes==gate.bytes&&down.bytes==256*(o.original.bytes-o.original.down_off),"original expert byte census");
     if(data){bank.data.resize(bank.bytes);std::vector<uint8_t> original(o.original.bytes);for(int slot=0;slot<64;++slot){const int e=4*slot+rank;

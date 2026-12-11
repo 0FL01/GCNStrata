@@ -1,5 +1,6 @@
 #pragma once
 #include "strata/artifact/gguf_reader.hpp"
+#include "strata/core/qwen4_head_ep4_profile.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -19,7 +20,7 @@ struct HostLayer {
 class Model {
 public:
     struct Ref {const GgufFile* file=nullptr;const TensorInfo* tensor=nullptr;size_t bytes=0;};
-    Model(const std::string& pack,const std::vector<std::string>& shards);
+    Model(const std::string& pack,const std::vector<std::string>& shards,Qwen4HeadEp4ExpertProfile);
     Ref tensor(const std::string&) const;
     HostLayer layer(int layer,int rank,bool materialize) const;
     std::vector<Blob> ple(bool materialize) const;
@@ -28,6 +29,7 @@ public:
 private:
     struct Native {int file,kind;uint64_t offset,bytes,k,m;};
     std::filesystem::path pack_;
+    Qwen4HeadEp4ExpertProfile expert_profile_;
     std::vector<std::unique_ptr<GgufFile>> files_;
     std::map<std::string,Ref> tensors_;
     std::map<std::string,Native> native_;
