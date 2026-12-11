@@ -61,6 +61,7 @@ class WarmProfileTest(unittest.TestCase):
                 lambda x: x['rows'][1]['expected_observation'].pop('engine_generated'),
                 lambda x: x['rows'][1].pop('token_ids_sha256'),
                 lambda x: x['rows'][1]['expected_observation'].update(output_ids_sha256='bad'),
+                lambda x: x['rows'][1]['expected_observation'].update(output_ids_sha256=None),
                 lambda x: x['rows'][1]['expected_observation'].update(finish='length')):
             value = corpus(); change(value)
             with self.assertRaises(RuntimeError):
@@ -160,8 +161,10 @@ class WarmProfileTest(unittest.TestCase):
 
     def test_complete_driver_uses_three_fresh_processes_with_ckpt_one(self):
         instances = []
+        changed_arm = None
         class NativeSpy:
             def __init__(self, cmd, name, owner, log, timeout):
+                self.ordinal = len(instances)
                 self.timed = 'STRATA_DECODE_TIMING=1' in cmd
                 self.env = dict(cmd[i+1].split('=', 1) for i, item in enumerate(cmd) if item == '-e')
                 self.sent, self.frames = [], []
@@ -175,6 +178,8 @@ class WarmProfileTest(unittest.TestCase):
                 done = DONE if index else DONE.replace('3 6 10.0', '3 2 10.0').replace('1 2 4 0', '1 2 0 0')
                 summary = 'strata serve: prompt 6 tokens = 4 reused + 2 read' if index else cold.SUMMARY
                 self.frames = [f'RESUME {4 if index else 0}', 'T 20', 'T 21', 'T 22', WIDTH, DFLASH]
+                if self.ordinal == changed_arm:
+                    self.frames[3] = 'T 23'
                 if self.timed: self.frames.append(cold.TIMING)
                 self.frames += [done, summary]
                 if self.timed:
@@ -192,6 +197,10 @@ class WarmProfileTest(unittest.TestCase):
                  'env': {'STRATA_DFLASH2': p.MIXED_DRAFTER, 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
                          'STRATA_DFLASH2_T': '0', 'STRATA_Q4_MICROPIPE': '4'}}))
             value = corpus(); value.update(source_commit='a'*40, elf_sha256=p.q.sha(binary), config_sha256=p.q.sha(config))
+            # Official HTTP captures retain input IDs and native counters but
+            # cannot supply native output IDs by retokenizing canonical text.
+            for row in value['rows']:
+                row['expected_observation'].pop('output_ids_sha256')
             inputs.write_text(json.dumps(value))
             args = types.SimpleNamespace(cache_semantics='warm', binary=str(binary), elf_sha256=p.q.sha(binary),
                 source_commit='a'*40, config=str(config), config_sha256=p.q.sha(config), corpus=str(inputs),
@@ -206,12 +215,31 @@ class WarmProfileTest(unittest.TestCase):
             self.assertEqual(result['status'], 'PASS_NATIVE_DIAGNOSTIC')
             self.assertEqual([arm['arm'] for arm in result['arms']], ['00-clean', '01-timing', '02-clean'])
             self.assertTrue(all(arm['warm_continuations']['reused'] == 4 for arm in result['arms']))
-        self.assertEqual(len(instances), 3)
-        for instance in instances:
-            self.assertEqual(instance.env, dict(expected_env, **(p.MODE_ENV['timing'] if instance.timed else {})))
-        self.assertEqual([len(x.sent) for x in instances], [2, 2, 2])
-        self.assertTrue(all(command.startswith('GEN 64000 ') and 'ckpt=1' in command
-                            for instance in instances for command in instance.sent))
+            reference = result['output_id_reference']
+            self.assertEqual(reference['arm'], '00-clean')
+            self.assertEqual(reference['requests_sha256'], p.q.sha(root/'out/00-clean/requests.private.jsonl'))
+            self.assertEqual(reference['provided_capture_hash_rows'], [])
+            self.assertEqual(reference['first_clean_only_rows'], [0, 1])
+            self.assertIn('Measured native token IDs', reference['provenance'])
+            self.assertTrue(all(arm['parity']['output_ids_and_prefix_counters_equal'] for arm in result['arms'][1:]))
+            self.assertEqual(json.loads(inputs.read_text()), value)
+            self.assertEqual(len(instances), 3)
+            for instance in instances:
+                self.assertEqual(instance.env, dict(expected_env, **(p.MODE_ENV['timing'] if instance.timed else {})))
+            self.assertEqual([len(x.sent) for x in instances], [2, 2, 2])
+            self.assertTrue(all(command.startswith('GEN 64000 ') and 'ckpt=1' in command
+                                for instance in instances for command in instance.sent))
+            for changed_arm in (1, 2):
+                instances.clear()
+                args.out = str(root/('changed-arm-'+str(changed_arm)))
+                with patch.object(p.q, 'Native', NativeSpy), patch.dict(p.os.environ,
+                        {'QWEN4_LAB_NAME': 'qwen4-prefill-frontier-cpu-test'}, clear=True), patch('builtins.print'):
+                    with self.assertRaisesRegex(RuntimeError, 'trajectory mismatch in tokens'):
+                        p.run(args)
+                failed = json.loads((Path(args.out)/'summary.private.json').read_bytes())
+                self.assertEqual(failed['status'], 'FAIL')
+                self.assertEqual(failed['output_id_reference']['arm'], '00-clean')
+                self.assertEqual(len(instances), changed_arm+1)
 
 
 if __name__ == '__main__': unittest.main()

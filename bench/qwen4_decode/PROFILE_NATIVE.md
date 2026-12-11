@@ -25,8 +25,9 @@ The corpus is a frozen JSON object with:
   the supported fixed sampler is unchanged.
 - At least two ordered rows. Each has `ids`, `cap`, `request_sha256`, mandatory
   little-endian `token_ids_sha256`, and `expected_observation` containing
-  `engine_generated`, `finish`, `reused_tokens`, `fresh_tokens` and
-  `output_ids_sha256`.
+  `engine_generated`, `finish`, `reused_tokens` and `fresh_tokens`. Include
+  `output_ids_sha256` only when the capture contains that native output hash;
+  canonical HTTP response text cannot reconstruct native output token IDs.
 
 The corpus describes one uninterrupted recorded sequence. It does not grant
 permission to access hardware, replace the selected baseline or claim that a
@@ -57,8 +58,13 @@ new ELF's qualification.
 ### Measurements and limits
 
 Every request preserves actual `DONE`/`RESUME` counters, emitted IDs, original
-budget, cold or warm PP time, decode and native request wall time. Captured own
-output hash, finish and exact fresh/reused counts must match. The previous
+budget, cold or warm PP time, decode and native request wall time. Captured
+generated count, finish and exact fresh/reused counts must match; a supplied
+native output hash must also match. The first clean arm supplies the measured
+own token-ID reference for both subsequent arms. The summary records its raw
+request-file hash and distinguishes rows with supplied output hashes from rows
+whose only output-ID reference is that first native run. No HTTP output IDs are
+invented or obtained by retokenizing text. The previous
 committed token LCP is recorded, but the driver does not classify the selected
 checkpoint as live/periodic/turn from `RESUME` alone. State/checkpoint/tap/STOP
 correctness remains the separate own-state qualification.
@@ -109,8 +115,9 @@ forced record/replay controls still fail admission.
 ### CPU evidence
 
 The profiler tests include the actual three-process orchestration through a
-NativeSpy, unchanged child environments, full original caps/ckpt1, exact output
-and prefix accounting, stream ordering, eight-width census, cumulative rounding
+NativeSpy with an inputs-only HTTP capture, unchanged child environments, full
+original caps/ckpt1, rejection of changed timing or final-clean token IDs, exact
+output and prefix accounting, stream ordering, eight-width census, cumulative rounding
 and clean bracketing. Phase-reader tests retain the historical cold fixture and
 add variable-length warm sequences, seed exclusion, minimum warm coverage and
 refusal of missing transformed-layer GU/HQ seams. A separate CPU preflight uses
