@@ -101,3 +101,11 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-gdn-pair-short — front-only opportunity
 
 `d6ad19f6` generic comparison misleading: with Q4_Q8_POLICY=1 T1 out 16.66→58.42 µs, T3 QKV+Z 58.63→67.81. Reject full substitution. `42d62a61` only T1/2 front on R6: matched ABBA T2 15.735→15.52 ms, warm 136.06/136.50 vs 137.13/137.31 t/s. Unqualified alone. [Evidence](2026-12-12-after-r6.json).
+
+### H-native-hc-planes — partial, protect Up and rework Down
+
+`27edb3f1` [actual component results](2026-12-12-native-planes.json), 16 T2/T3 pairs across both halves of L0/3/20/39, average of graph medians. Residual update through Q8 image, repeated weights. A8/A8 G2048/256 fastest (31.26/34.90 µs) but 1.837% median mixed error vs FP32 original GGUF, not the pack's finer G32 A8 result. A8/A16 reduces this to 0.365% but Inject max 1.844%. A16/A16 mixed and Inject maxima 0.01987/0.0074%. Isolated traced T3 A16 increases Up 9.60→12.48 µs, Down 12.0→22.4 µs, Down VGPR 20→38. Static ceilings, not measured occupancy. CPU pre-RMS scale factoring changes 82/655360 G2048 codes with essentially identical median error; suitable for independent own semantics, not an exact reordering.
+
+### H-native-signed-gu — partial, real chain improves over Direct512
+
+`a19bd7c9` [actual captured routed chain](2026-12-12-native-planes.json): 48 frames/width, 32 ABBA cycles. T2/T3/T8 speed improves on 48/47/40 frames. Mean of medians −8.1/−8.3/−2.2% latency. Original capture and own single-row parity pass. 0.961/0.990/1.053% pooled combined delta **vs captured output**, not FP32 error. T8 monolithic is not MICRO4. CPU sensitivity including hidden Q8, 176 token-layer inputs: FP32 BLAS proxy 0.96561% for R6-like vs 0.95271% signed oriented half2 (better 108/176 inputs, 18/24 layers), 0.94474% refitting activation scale to fixed codes; even unquantized GU inputs with half coefficients give 0.79142% with hidden Q8. No guarantee of acceptance or quality. Price real verifier, yield and memory before deployment.
