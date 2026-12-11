@@ -12,12 +12,15 @@ int main(){
         need(D::parse(v).requested && D::parse(v).error);
     const auto gdn=D::parse("gdn-qkv"),disabled=D::parse("0");
     need(gdn.requested && gdn.gdn_qkv_only && !gdn.error);
-    need(std::string(D::math_identity(gdn))=="qwen4-phase-dense-gdn-qkv-w4a8-w4f16-v1");
-    need(D::selective_admitted(gdn,true) && !D::selective_admitted(gdn,false));
+    need(std::string(D::math_identity(gdn))=="qwen4-dense-gdn-qkv-w4a8-w4f16-v2");
+    namespace E=strata::core::qwen4_affine_gu;
+    for(const char* expert:{static_cast<const char*>(nullptr),"","0"})
+        need(D::selective_admitted(gdn,E::parse(nullptr,expert)));
+    need(!D::selective_admitted(disabled,E::parse(nullptr,"0")));
+    need(!D::selective_admitted(gdn,E::parse("dot8","0")));
+    need(!D::selective_admitted(gdn,E::parse(nullptr,"unknown")));
     for(const char* expert:{"g16-g32pp","g16-g32pp-coeff16","g16-g32pp-front32","g16-g32pp-front32-coeff16","g16","1"}){
-        const auto phase=strata::core::qwen4_affine_gu::parse(nullptr,expert);
-        need(D::selective_admitted(gdn,strata::core::qwen4_affine_gu::ordinary_phase(phase))==
-             (std::string_view(expert)=="g16-g32pp"));
+        need(D::selective_admitted(gdn,E::parse(nullptr,expert))==(std::string_view(expert)=="g16-g32pp"));
     }
     uint64_t payload=0;size_t banks=0,owners[4]={};
     for(int layer=0;layer<40;++layer){
