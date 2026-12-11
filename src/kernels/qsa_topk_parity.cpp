@@ -144,7 +144,7 @@ bool guarded_graph_case(int64_t nq) {
     bool ok = true;
     // Short/long boundary, exact 17-key capacity (n_bid+1=17408), overflow,
     // long route, and restores crossing both boundaries in the same graph.
-    for (int64_t ctx : {4096,24575,24576,24577,69627,69628,69631,69632,69633,200000,262144,69628,24576,4096,24577}) {
+    for (int64_t ctx : {2051,2052,2053,2055,2056,3072,4095,4096,4097,16383,16384,16385,24575,24576,24577,69627,69628,69631,69632,69633,200000,262144,69628,24576,4096,24577}) {
         for (bool reverse : {false,true}) {
             update(ctx,reverse);
             ck(cudaMemsetAsync(dr,0xff,ref.size()*sizeof(int32_t),stream), "clear reference");
@@ -166,6 +166,12 @@ bool guarded_graph_case(int64_t nq) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--short-rows") == 0) {
+        bool ok=true;
+        for(int n : {2,3,8}) for(int ctx : {2051,2052,2056,2667,3500,4096,4097,8192,16384,16385,32768,350000})
+            ok=run_case(ctx,n,64,350000,false) && ok;
+        return ok ? 0 : 1;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--gfx906-guarded") == 0) {
         bool ok = true;
         for (int nq : {1,2,6,8}) ok = guarded_graph_case(nq) && ok;
