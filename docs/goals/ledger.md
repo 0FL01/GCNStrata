@@ -4,7 +4,6 @@ Current decisions at the 2026-12-11 execution reset. This is a decision index, n
 
 ## Continue
 
-- **Ready Phase cache6 release:** complete matched warm AgentOps qualification, then deploy only if task quality and actual TTCR support it. Its cache6 state/rollback, filled350K and actual long OpenCode checks are complete; reuse them while the runtime is unchanged.
 - **Coeff16, Front32 and their explicit combination:** implementations are in main, component evidence is promising, full-model qualification is pending. Do not sum component percentage gains.
 - **Selective GDN QKV W4A8:** 30 matrices, integrated as `f35834a9`; CPU proof exists, hardware evidence pending.
 - **HC W8A8 and EP4 GDN/QSA:** preserve useful code in archive refs; no supported-runtime or speed claim before completion and measurement.
@@ -12,6 +11,7 @@ Current decisions at the 2026-12-11 execution reset. This is a decision index, n
 
 ## Closed; do not repeat unchanged
 
+- **Ready Phase cache6:** current direct warm screen failed `cache-audit` at 12 turns (3/4 tasks), 110.524 t/s over the failed run; `stream-usage` TTCR 132.629 s versus e12 22.164 s. Not promoted. Existing cold, native state and long-context gates do not establish warm task quality. [Current evidence](2026-12-11-native-frontier-evidence.json).
 - **Phase + QSA output:** whole corpus 117.35 → 115.14 t/s; equal-length +0.29% is insufficient. [Closure](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-r17-qsa-capacity-decode-closed.json).
 - **Phase + FP32 router:** 4/8 tasks. [Negative live evidence](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-r16-phase-router-live-negative.json).
 - **Full dense/HC/router composition:** 0/8 tasks. [Composition decision](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/docs/QWEN4_NATIVE_COMPOSITION.md).

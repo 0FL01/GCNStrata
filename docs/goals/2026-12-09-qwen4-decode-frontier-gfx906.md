@@ -16,12 +16,13 @@ Use existing tools. Do not restart hardware discovery, invent controllers or add
 - ELF SHA-256: `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
 - Config on amude: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`.
 - Required cache policy: `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`.
-- Historical fresh warm AgentOps reference: **8/8 PASS, 115.612 t/s, TTCR 420.781 s**, own replay **28/28 PASS** for committed application results and stable work counters. Adaptive draft counters can differ; the original raw replay mismatch is retained.
+- Current direct warm AgentOps reference: **8/8 PASS, 115.587 t/s, TTCR 275.712 s** (two reset rounds; 21,026 generated tokens). Natural warm continuations measured 116.266 t/s; pooled prefill 479.971 fresh tokens/s. [Reviewed evidence](2026-12-11-native-frontier-evidence.json).
+- Historical reference: **115.612 t/s, TTCR 420.781 s**, own replay **28/28 PASS** for committed application results and stable work counters. The old relay added substantial non-native overhead; its TTCR is not comparable to the new direct endpoint. Adaptive draft counters can differ; the original raw replay mismatch is retained.
 - Actual long OpenCode continuation demonstrated **98.3% warm prefix reuse**. Ordinary cache0 configs are inadmissible for serving or rollback.
 
 See [warm baseline](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-production-warm-agentops-baseline.json), [actual OpenCode evidence](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-production-prefix-cache-opencode-independent.json), and [cache6 state/capacity](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-production-prefix-cache-native.json). Recovery observations are in [OPERATIONS](../OPERATIONS.md); the warm smoke after recovery is not a new task-performance baseline.
 
-## Nearest release: ready W4A4 Phase
+## Phase warm qualification: rejected
 
 - Source: `96d59d2632657e5e281116c37a8bf837dcfd568c`.
 - ELF SHA-256: `53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707`.
@@ -30,7 +31,9 @@ See [warm baseline](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764
 - Cache6 own-state/rollback and actual 349,000-token input plus 16-token generation passed jobs **101/102**. Its own append reused 349,015 tokens and read one.
 - A separate actual OpenCode loop from **43.5K to 61.6K** passed all 28 external oracle cases and all 12 warm-prefix boundaries.
 
-Remaining release work is **full matched warm AgentOps qualification and deployment**. Do not rebuild this unchanged ready ELF or repeat its completed native gates. Use the permanent harness and direct installed lifecycle tools. The old window-02 job103 failed with `remote lease exited before handshake`; its first e12 four-task round passed in 137.186 s, but the second round and Phase qualification did not complete.
+The unchanged ready ELF now completed a matched direct warm screen: **3/4 PASS**, `cache-audit` failed the 12-turn budget. Its 25,713 generated tokens measured **110.524 t/s**, but this failed run has no aggregate TTCR or accepted speed claim. `stream-usage` needed 132.629 s versus 22.164 s for e12. Phase was **not promoted**; a second round and own replay were not run after the quality failure. Existing state/350K/OpenCode gates remain valid but do not override the failed live task. Do not retry this unchanged selection.
+
+Raw current runs are on amude at `/home/radneon/strata-rd/native-frontier-20261211`; [reviewed evidence](2026-12-11-native-frontier-evidence.json) pins each actual runtime and run. e12 cache6 recovery completed successfully. Next hardware target is the already built cleanup ELF with its separate text-only Front32+Coeff16 configuration.
 
 Evidence: [cold Phase release](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/w4a4-phase-r13-qualification.json), [Phase cache6 native](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-phase-cache6-native.json), [long OpenCode loop](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-phase-cache6-long-opencode.json).
 
@@ -65,4 +68,4 @@ The [ledger](ledger.md) links the negative evidence. History remains in Git and 
 
 ## Start here
 
-Use the current `main` checkout and [handover](../HANDOVER.md), verify the selected e12 cache6 service, then qualify the ready Phase release with the permanent harness. Advance arithmetic work from measured full-model costs after a qualified release. Keep a compact current decision record and preserve raw evidence without recreating a historical campaign journal.
+Use the current `main` checkout and [handover](../HANDOVER.md). Keep e12 cache6 as the qualified selection; ready Phase failed warm quality. Test the existing cleanup ELF with Front32+Coeff16, separate useful components if composition fails, and use current warm profiler costs to prioritize arithmetic and useful speculation. Commit and deploy qualified intermediate improvements; preserve compact evidence without rebuilding campaign infrastructure.

@@ -21,7 +21,7 @@ Production config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e1
 
 Production executable: `~/strata/releases/gfx906-qwen4-decode-micro-min2-mtp1207-e12e899-20261210-v1/strata`. The old directory name does not make MTP1207 an obligation of the new text runtime.
 
-Ready Phase release: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`. It still needs full warm AgentOps qualification before deployment.
+Phase candidate: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`. Its direct warm screen passed only 3/4 tasks on 2026-12-11; it was not promoted. e12 cache6 recovery returned zero and passed the installed authenticated smoke. [Reviewed result](goals/2026-12-11-native-frontier-evidence.json).
 
 Installed production frontend is bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Preserve these live consumers when cleaning old source directories. Current repository source is not silently substituted into that release.
 
@@ -36,7 +36,7 @@ cd /home/radneon/strata
 
 `logs -f` follows logs. For a bounded read, use `docker logs --tail 100 strata-api`. `stratactl` also provides `stop`, `restart` and `rollback /absolute/path/to/compose.backup.yaml`. It has no `--config` selection command.
 
-Selection is explicit in the existing `compose.yaml`: the API command names `/src/configs/<config>.json` and the executable bind maps the qualified release ELF to `/qualified-strata`. Preserve a known cache-enabled Compose rollback, bind the qualified candidate config/ELF, then use `stratactl start` or the existing restart route. Start verifies loaded/healthy service and authenticated inference. Do not select the ready Phase candidate until its remaining warm tasks pass.
+Selection is explicit in the existing `compose.yaml`: the API command names `/src/configs/<config>.json` and the executable bind maps the qualified release ELF to `/qualified-strata`. Preserve a known cache-enabled Compose rollback, bind the qualified candidate config/ELF, then use `stratactl start` or the existing restart route. Start verifies loaded/healthy service and authenticated inference. The unchanged Phase cache6 candidate failed warm task quality and is not an eligible selection.
 
 A normal serving or rollback config must retain `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`. The installed cache preflight rejects historical cache0 production configs. Verify actual process arguments and [warm prefix behavior](PREFIX_CACHE_QUALIFICATION.md) after changing or recovering a selection.
 

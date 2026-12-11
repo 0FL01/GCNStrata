@@ -16,9 +16,11 @@ Start from current `main` and read [AGENTS](../AGENTS.md) plus [the 68-line exec
 
 e12 source `e12e899feb9d40353267c149f2876946aa184e56`, ELF `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`, is restored with config `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`. Cache policy is **6 / 16384 / zero conversation parking**. The old window-02 worker closed with exit zero. Recovery verified healthy/loaded service and 98.81% reuse on an append-only smoke; it is not a new speed measurement. Independent read-only recheck at 17:46:47 UTC+3 confirmed the same running ELF/argv and production as the only KFD holder.
 
-Historical warm reference: **115.612 t/s, 8/8 PASS, TTCR 420.781 s, own replay 28/28**. Actual OpenCode warm prefix reuse was 98.3%.
+Current matched direct warm reference: **115.587 t/s, 8/8 PASS, TTCR 275.712 s**. The historical relay's 420.781 s TTCR includes different transport overhead; its native speed 115.612 t/s and own replay 28/28 remain separate evidence. Actual OpenCode warm prefix reuse was 98.3%.
 
-**First remaining release task:** full matched warm AgentOps qualification of ready Phase source `96d59d2632657e5e281116c37a8bf837dcfd568c`, then deployment if qualified. Release: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`.
+**Phase warm screen completed; release rejected:** unchanged source `96d59d2632657e5e281116c37a8bf837dcfd568c` passed 3/4 tasks; `cache-audit` exhausted 12 turns. Failed-run native rate was 110.524 t/s, and `stream-usage` regressed from 22.164 to 132.629 s. No promotion or unnecessary second round/replay. [Reviewed results](goals/2026-12-11-native-frontier-evidence.json); raw runs on amude: `~/strata-rd/native-frontier-20261211`. e12 cache6 was restored successfully. Next hardware work uses the existing cleanup ELF and a separate text-only Front32+Coeff16 config.
+
+The rejected Phase artifacts remain available: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`. Do not repeat this unchanged selection.
 
 The frozen e12 and Phase configs still contain `--vision` for their original executables. A new cleanup-main ELF needs its own text-only config without that option and its own capture identity; keep the ready reference pairs intact.
 

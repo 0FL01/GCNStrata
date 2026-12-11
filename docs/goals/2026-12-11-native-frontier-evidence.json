@@ -1,0 +1,153 @@
+{
+  "date": "2026-12-11",
+  "scope": "matched-direct-warm-agentops",
+  "selection": "retain-e12",
+  "phase_promoted": false,
+  "reason": "cache-audit turn budget; stream-usage TTCR regression",
+  "rounds": [
+    {
+      "arm": "e12-live-r0",
+      "status": "PASS",
+      "identity": {
+        "config_sha256": "126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761",
+        "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+        "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+      },
+      "implementation_sha256": "e150e1061d784b864427d60529e98bd36e8b856857bf331d3708186bec3665d4",
+      "run_sha256": "4e04612b02f21d0710d6d77c4ecd9a5c5c92a3c659a288032df92acbe8c93dce",
+      "generated": 10513,
+      "decode_ms": 90999.5,
+      "tg_tps": 115.52810729729285,
+      "fresh": 9640,
+      "reused": 71199,
+      "prefill_ms": 20059.6,
+      "total_ttcr_s": 137.6678320521023,
+      "tasks": [
+        {
+          "task": "stream-usage",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 22.1642740520183,
+          "generated": 1607
+        },
+        {
+          "task": "admission",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 27.645092750084586,
+          "generated": 1856
+        },
+        {
+          "task": "cache-audit",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 39.8382249569986,
+          "generated": 2510
+        },
+        {
+          "task": "retry-debug",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 48.020240293000825,
+          "generated": 4540
+        }
+      ]
+    },
+    {
+      "arm": "e12-live-r1",
+      "status": "PASS",
+      "identity": {
+        "config_sha256": "126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761",
+        "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+        "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+      },
+      "implementation_sha256": "e150e1061d784b864427d60529e98bd36e8b856857bf331d3708186bec3665d4",
+      "run_sha256": "68f41df87eb483dbb696313975a543cecb828f0c9d1808549333045f02c3a837",
+      "generated": 10513,
+      "decode_ms": 90906.2,
+      "tg_tps": 115.64667756434655,
+      "fresh": 9640,
+      "reused": 71199,
+      "prefill_ms": 20109.5,
+      "total_ttcr_s": 138.0442977269413,
+      "tasks": [
+        {
+          "task": "stream-usage",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 22.534485453972593,
+          "generated": 1607
+        },
+        {
+          "task": "admission",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 27.868810371030122,
+          "generated": 1856
+        },
+        {
+          "task": "cache-audit",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 39.52040642499924,
+          "generated": 2510
+        },
+        {
+          "task": "retry-debug",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 48.12059547693934,
+          "generated": 4540
+        }
+      ]
+    },
+    {
+      "arm": "phase-live-r0",
+      "status": "FAIL",
+      "identity": {
+        "config_sha256": "4277441ea780beefc2d6d55479bcd0482f517f20798cdd3b7758346e02fda515",
+        "elf_sha256": "53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707",
+        "source_commit": "96d59d2632657e5e281116c37a8bf837dcfd568c"
+      },
+      "implementation_sha256": "e150e1061d784b864427d60529e98bd36e8b856857bf331d3708186bec3665d4",
+      "run_sha256": "8274577bdf3c07e53dd31bc424db55b1cdee29f5573b6a55f3dab643ccf1e0f2",
+      "generated": 25713,
+      "decode_ms": 232647.3,
+      "tg_tps": 110.52352638521917,
+      "fresh": 15325,
+      "reused": 144298,
+      "prefill_ms": 28913.4,
+      "total_ttcr_s": null,
+      "tasks": [
+        {
+          "task": "stream-usage",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 132.62926873599645,
+          "generated": 12229
+        },
+        {
+          "task": "admission",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 31.810649742023088,
+          "generated": 2348
+        },
+        {
+          "task": "cache-audit",
+          "status": "failure",
+          "reason": "turn_budget",
+          "ttcr_s": null,
+          "generated": 6287
+        },
+        {
+          "task": "retry-debug",
+          "status": "success",
+          "reason": null,
+          "ttcr_s": 55.801396189955994,
+          "generated": 4849
+        }
+      ]
+    }
+  ]
+}
