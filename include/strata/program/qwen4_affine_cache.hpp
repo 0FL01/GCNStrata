@@ -5,6 +5,7 @@
 #include "strata/core/pinned.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
+#include "strata/program/qwen4_modality_images.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -74,8 +75,11 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
 struct Fill {
     profile::ExpertLeaf leaf;
     uint64_t generation;
-    explicit Fill(profile::ExpertLeaf target = profile::ExpertLeaf::Phase, uint64_t epoch = 0)
-        : leaf(target), generation(epoch) {}
+    ModalityImages* capture_images = nullptr;
+    const ModalityImages* immutable_images = nullptr;
+    explicit Fill(profile::ExpertLeaf target = profile::ExpertLeaf::Phase, uint64_t epoch = 0,
+                  ModalityImages* capture = nullptr, const ModalityImages* immutable = nullptr)
+        : leaf(target), generation(epoch), capture_images(capture), immutable_images(immutable) {}
     bool original_leaf() const { return leaf == profile::ExpertLeaf::Original; }
     bool packed(int64_t layer) const { return !original_leaf() && profile::selected_layer(layer); }
     uint64_t image_bytes(int64_t layer) const {
@@ -90,7 +94,10 @@ struct Fill {
     bool slot(Cache& cache,int32_t at,int64_t layer,int64_t expert,
               const uint8_t* original,std::string& err) {
         if ((original_leaf() && !profile::modality_requested()) ||
-            (leaf != profile::ExpertLeaf::Phase && leaf != profile::ExpertLeaf::Original)) {
+            (leaf != profile::ExpertLeaf::Phase && leaf != profile::ExpertLeaf::Original) ||
+            (capture_images && immutable_images) ||
+            ((capture_images || immutable_images) && !profile::modality_requested()) ||
+            (capture_images && original_leaf())) {
             err="original expert rebind requires the explicit modality policy"; return false;
         }
         if (!profile::requested())
@@ -108,7 +115,15 @@ struct Fill {
             err="affine GU cache slot does not cover the full runtime payload"; return false;
         }
         const uint8_t* image=original;
-        if (packed(layer)) {
+        if (immutable_images) {
+            uint64_t bytes=0,source_bytes=0;
+            const uint8_t* source_image=immutable_images->image(true,layer,expert,at,source_bytes);
+            image=immutable_images->image(original_leaf(),layer,expert,at,bytes);
+            if (count[(size_t)layer]!=expert || !image || bytes!=payload ||
+                original!=source_image || source_bytes!=source.bytes) {
+                err="modality immutable image, source or fixed slot identity differs";return false;
+            }
+        } else if (packed(layer)) {
             kernels::NativeExpertLayout runtime;
             if (!profile::runtime_layout(layer,source,runtime) || runtime.bytes!=payload) {
                 err="affine GU cache fill layout changed"; return false;
@@ -127,10 +142,20 @@ struct Fill {
         if (!cache.fill_slot_blocking(at,image,err,(int64_t)payload) ||
             !cache.verify_slot(at,image,err,(int64_t)payload)) return false;
         auto& h=digest[(size_t)layer];
-        if (!count[(size_t)layer]) h=core::fnv1a64(nullptr,0);
-        const int64_t identity[]={layer,expert,at,(int64_t)payload};
-        h=core::fnv1a64(reinterpret_cast<const uint8_t*>(identity),sizeof(identity),h);
-        h=core::fnv1a64(image,payload,h);
+        if (capture_images) {
+            if (!capture_images->capture(layer,expert,at,original,source.bytes,image,payload,err)) return false;
+            h=capture_images->captured_phase_digest((size_t)layer);
+        } else if (immutable_images) {
+            // Every destination byte has just been read back and compared with
+            // the sealed canonical image. That equality proves the cached
+            // identity+payload digest; no hash-only replacement of readback.
+            if (count[(size_t)layer]==255) h=immutable_images->sealed_digest(original_leaf(),(size_t)layer);
+        } else {
+            if (!count[(size_t)layer]) h=core::fnv1a64(nullptr,0);
+            const int64_t identity[]={layer,expert,at,(int64_t)payload};
+            h=core::fnv1a64(reinterpret_cast<const uint8_t*>(identity),sizeof(identity),h);
+            h=core::fnv1a64(image,payload,h);
+        }
         ++count[(size_t)layer]; bytes[(size_t)layer]+=payload; seen[(size_t)(layer*256+expert)]=true;
         return true;
 #else
@@ -181,6 +206,33 @@ struct Fill {
         }
         return true;
     }
+    // Called only after the corresponding owner thread has joined and its
+    // complete cache map passed owner(). No worker mutates this aggregate.
+    bool absorb_owner(const Fill& part,int dev,int64_t lb,int64_t le,std::string& err) {
+        if (!immutable_images || part.immutable_images!=immutable_images || capture_images || part.capture_images ||
+            part.leaf!=leaf || part.generation!=generation || lb<0 || le>40 || le-lb!=10 || dev!=lb/10) {
+            err="modality owner proof has a different immutable image or generation";return false;
+        }
+        for (int64_t l=0;l<40;++l) {
+            const bool owned=l>=lb && l<le;
+            if (part.count[(size_t)l]!=(owned?256:0) || (!owned && part.bytes[(size_t)l]) ||
+                (owned && count[(size_t)l])) {
+                err="modality owner proof count overlaps or is incomplete";return false;
+            }
+            for (int64_t e=0;e<256;++e) {
+                const size_t i=(size_t)(l*256+e);
+                if (part.seen[i]!=owned || (owned && seen[i])) {
+                    err="modality owner proof identity overlaps or is incomplete";return false;
+                }
+            }
+        }
+        for (int64_t l=lb;l<le;++l) {
+            count[(size_t)l]=part.count[(size_t)l];bytes[(size_t)l]=part.bytes[(size_t)l];
+            digest[(size_t)l]=part.digest[(size_t)l];
+            for (int64_t e=0;e<256;++e) seen[(size_t)(l*256+e)]=true;
+        }
+        return true;
+    }
     bool finish(std::string& err) {
         if (!profile::requested()) return true;
         uint64_t total=0;
@@ -193,6 +245,7 @@ struct Fill {
         if (!std::all_of(seen.begin(),seen.end(),[](bool v){return v;})) {
             err="affine GU missing whole-model expert identity"; return false;
         }
+        if (capture_images && !capture_images->seal(digest,err)) return false;
         if (profile::modality_requested()) {
             std::fprintf(stderr,"QWEN4_MODALITY_BANKS_COMPLETE policy=%s generation=%llu leaf=%s owners=4 "
                 "layers=40 experts=10240 packed_experts=%u storage_extra_bytes=%llu active_extra_bytes=%llu "

@@ -62,6 +62,13 @@ std::optional<HostMemoryReading> sample_host_memory(const MemoryProbePaths& path
 /// The real files (Windows: GlobalMemoryStatusEx) and the cap set by set_memory_limit_bytes().
 std::optional<HostMemoryReading> sample_host_memory();
 
+/// Large retained allocations: require readable cgroup membership and every
+/// named ancestor, complete limit/current sets, and no malformed control files.
+/// Unlike the general sampler, unknown cgroup state never falls back to host
+/// MemAvailable. An unresolved mount namespace is refused, not guessed.
+std::optional<HostMemoryReading> sample_host_memory_strict(const MemoryProbePaths& paths, uint64_t explicit_limit);
+std::optional<HostMemoryReading> sample_host_memory_strict();
+
 std::optional<uint64_t> available_host_bytes();
 
 inline int64_t auto_conversation_cache_mib(std::optional<uint64_t> available, int64_t min_free_mib) {

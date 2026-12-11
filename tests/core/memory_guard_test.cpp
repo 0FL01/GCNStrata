@@ -52,6 +52,7 @@ struct Fixture {
     void self(const std::string& text) { put("self_cgroup", text + "\n"); }
     MemoryProbePaths paths() const { return {(dir / "meminfo").string(), (dir / "self_cgroup").string(), (dir / "cgroup").string()}; }
     std::optional<HostMemoryReading> sample(uint64_t explicit_limit = 0) const { return sample_host_memory(paths(), explicit_limit); }
+    std::optional<HostMemoryReading> strict(uint64_t explicit_limit = 0) const { return sample_host_memory_strict(paths(), explicit_limit); }
 };
 
 }  // namespace
@@ -168,6 +169,7 @@ int main() {
                           "malformed cgroup file without a cap: MemAvailable alone");
                 }
                 check(!f.sample(100 * GiB), "malformed cgroup file is unknown with the cap too");
+                check(!f.strict(), "strict retained allocation never falls back on malformed cgroup files");
             }
         }
         Fixture f;
@@ -330,6 +332,57 @@ int main() {
         g.put("cgroup/memory/m/memory.stat", "inactive_file " + std::to_string(3 * GiB) + "\n");
         r = g.sample();
         check(r && r->available == 2 * GiB && r->credit == 0, "v1 ignores the non-total inactive_file");
+    }
+    // Strict retained allocation mode preserves the general fallback contract,
+    // but refuses incomplete membership, directories and limit/current sets.
+    {
+        Fixture f;f.meminfo(120*GiB,80*GiB);f.self("0::/a/b");
+        f.put("cgroup/a/memory.max",64*GiB);f.put("cgroup/a/memory.high",63*GiB);
+        f.put("cgroup/a/memory.current",60*GiB);
+        f.put("cgroup/a/b/memory.max","max\n");f.put("cgroup/a/b/memory.high","max\n");
+        f.put("cgroup/a/b/memory.current",20*GiB);
+        auto r=f.strict();check(r&&r->available==3*GiB&&r->source==MemorySource::cgroup,
+                              "strict mode retains the tightest complete ancestor/high bound");
+        f.put("cgroup/a/memory.stat","inactive_file 1073741824\nfile_dirty 0\nfile_writeback 0\n");
+        r=f.strict();check(r&&r->available==4*GiB&&r->credit==GiB,"strict mode retains only proven clean-file credit");
+        f.put("cgroup/a/memory.stat","inactive_file invalid\n");
+        r=f.strict();check(r&&r->available==3*GiB&&r->credit==0,"unknown reclaimable cache gives strict mode no credit");
+        fs::remove(f.dir/"cgroup/a/b/memory.high");
+        check(!f.strict(),"strict mode refuses a partial current/limit set");
+        check(f.sample().has_value(),"strict mode did not change the general sampler's partial-file policy");
+        f.put("cgroup/a/b/memory.high","max\n");
+        fs::remove(f.dir/"cgroup/a/b/memory.current");
+        check(!f.strict(),"strict mode refuses max limits without their usage");
+        f.put("cgroup/a/b/memory.current",20*GiB);
+        for(const char* text:{"garbage", "", "0::relative", "0::/a/b\n0::/a/b", "x::/a/b", "0::/a/../b", "0::/missing"}) {
+            f.self(text);check(!f.strict(),"strict mode refuses malformed or unresolved membership");
+        }
+        f.self("0::/a/b");fs::remove(f.dir/"self_cgroup");
+        check(!f.strict(),"strict mode refuses missing membership rather than choosing the mount root");
+        f.self("0::/a/b");fs::remove_all(f.dir/"cgroup/a/b");
+        check(!f.strict(),"strict mode refuses an unresolved namespace suffix");
+        fs::remove_all(f.dir/"cgroup");
+        check(!f.strict(),"strict mode refuses a missing cgroup mount");
+    }
+    {
+        Fixture f;f.meminfo(120*GiB,80*GiB);f.self("0::/");
+        f.put("cgroup/memory.max",100*GiB);f.put("cgroup/memory.high","max\n");
+        f.put("cgroup/memory.current",90*GiB);
+        auto r=f.strict(95*GiB);check(r&&r->available==5*GiB&&r->source==MemorySource::flag,
+                                   "strict mode retains an explicit cap on the actual namespace root");
+        fs::remove(f.dir/"cgroup/memory.max");fs::create_directory(f.dir/"cgroup/memory.max");
+        check(!f.strict(),"strict mode refuses an unreadable control file");
+    }
+    {
+        Fixture f;f.meminfo(120*GiB,80*GiB);f.self("4:memory:/g");
+        f.put("cgroup/memory/memory.limit_in_bytes",9223372036854771712ull);
+        f.put("cgroup/memory/memory.usage_in_bytes",90*GiB);
+        f.put("cgroup/memory/g/memory.limit_in_bytes",64*GiB);
+        f.put("cgroup/memory/g/memory.usage_in_bytes",60*GiB);
+        auto r=f.strict();check(r&&r->available==4*GiB&&r->source==MemorySource::cgroup,
+                              "strict v1 mode retains unlimited root and finite child");
+        f.put("cgroup/memory/g/memory.limit_in_bytes","invalid\n");
+        check(!f.strict(),"strict v1 mode refuses malformed limits without a cap");
     }
     // the process-wide setting and the real files
     {
