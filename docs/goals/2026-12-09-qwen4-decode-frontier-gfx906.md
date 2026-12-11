@@ -2,6 +2,18 @@
 
 Status: active implementation and hardware research. Started 2026-12-09.
 
+## Owner execution reset — ship native decode, stop infrastructure churn (2026-12-11 15:19 UTC+3)
+
+**Solve the 200+ t/s single-stream decode goal. Stop turning qualification and compatibility infrastructure into a separate research project. The deliverable is a faster working text-first production engine, not more profiles, campaign owners, bindings, seals, receipts, or reports.**
+
+R17 already established useful Coeff16 and Front32 component gains and QSA-output state, prefill and actual 350K capacity. The latest QSA decode job 094 failed before measurement because a diagnostic environment variable was inherited. Fix the clean launch environment once and execute the missing measurement; do not rebuild unchanged candidates, repeat successful tests, or invent another coordination layer for this. Reuse existing evidence. If a candidate or its harness stalls, use the simpler already successful Phase/G16 text target as the incremental release path rather than letting it block all progress.
+
+Select the fastest currently viable native text runtime using unchanged real AgentOps task outcomes, own-state correctness, actual warm prefix reuse and measured TTCR. Legacy vision, alternate drafter compatibility, old numerical parity and obsolete release matrices are explicitly not release blockers. Evaluate prefill costs in the real workload rather than requiring arbitrary historical profile parity. Use the existing AgentOps harness and a minimal direct installed smoke/continuation check; preserve meaningful evidence without expanding the test framework. Publish and deploy the first qualified improvement now, then continue.
+
+Immediately reprofile complete decode windows from the new baseline. Put engineering effort into the largest measured costs: dense/mixer, routed expert execution, verifier dataflow and useful speculative acceptance. Pursue substantial architectural and native-arithmetic gains, not endless isolated small changes. Run independent useful component work in parallel on separate GPUs where feasible. The agent chooses the implementation and scheduling strategy.
+
+Consolidate the new text-first execution path and remove obsolete compatibility code, duplicate wrappers and inactive experimental infrastructure rather than adding more knobs. Archive significant negative evidence and preserve live inputs. Keep the 80 GiB host-state opportunity secondary to the decode objective. Do not start new report-only or CPU-preparation-only cycles; when hardware is available, obtain hardware results. Each research cycle must advance implementation, measured performance, or actual deployment. Continue until the real 200 t/s objective is achieved.
+
 ## Owner directive — clean-slate text-first production (2026-12-11, supersedes compatibility constraints)
 
 **The owner explicitly withdraws backward compatibility as a design or promotion requirement. Build a new, lean AgentOps production runtime, not another compatibility layer around the historical engine. The primary goal remains at least 200 generated t/s single-stream on correctly completed real AgentOps tasks; improve actual TTCR and prefill as well.**
