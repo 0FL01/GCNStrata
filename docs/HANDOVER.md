@@ -18,7 +18,9 @@ e12 source `e12e899feb9d40353267c149f2876946aa184e56`, ELF `ae46a9d6372bee221386
 
 Current matched direct warm reference: **115.587 t/s, 8/8 PASS, TTCR 275.712 s**. The historical relay's 420.781 s TTCR includes different transport overhead; its native speed 115.612 t/s and own replay 28/28 remain separate evidence. Actual OpenCode warm prefix reuse was 98.3%.
 
-**Phase warm screen completed; release rejected:** unchanged source `96d59d2632657e5e281116c37a8bf837dcfd568c` passed 3/4 tasks; `cache-audit` exhausted 12 turns. Failed-run native rate was 110.524 t/s, and `stream-usage` regressed from 22.164 to 132.629 s. No promotion or unnecessary second round/replay. [Reviewed results](goals/2026-12-11-native-frontier-evidence.json); raw runs on amude: `~/strata-rd/native-frontier-20261211`. e12 cache6 was restored successfully. Next hardware work uses the existing cleanup ELF and a separate text-only Front32+Coeff16 config.
+**Phase warm screen completed; release rejected:** unchanged source `96d59d2632657e5e281116c37a8bf837dcfd568c` passed 3/4 tasks; `cache-audit` exhausted 12 turns. Failed-run native rate was 110.524 t/s, and `stream-usage` regressed from 22.164 to 132.629 s. No promotion or unnecessary second round/replay. [Reviewed results](goals/2026-12-11-native-frontier-evidence.json); raw runs on amude: `~/strata-rd/native-frontier-20261211`. e12 cache6 was restored successfully.
+
+**Cleanup expert screens completed on the unchanged ready ELF:** Front32+Coeff16 and separate Coeff16 each passed 3/4; `retry-debug` changed protected task files. Separate Front32 passed 4/4 at 118.512 t/s, but TTCR was 203.163 s versus e12's 137.668 s for the same round. None was promoted; no redundant state/350K or second-round work followed these quality/performance failures. Next full-model work uses original expert weights with separate HC W8A8, GDN QKV W4A8 and DFlash tap-cache selectors from their implementation branches.
 
 The rejected Phase artifacts remain available: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`. Do not repeat this unchanged selection.
 
@@ -34,9 +36,11 @@ Build source is preserved as `archive/reset-20261211/validated-cleanup-runtime`.
 
 ## Remaining implementation context
 
-Front32 + Coeff16 and selective 30-matrix GDN QKV W4A8 are in main, with full-model hardware qualification pending. HC W8A8 WIP is archived at `071502fb`; GDN capture/test WIP at `e1df1057`; EP4 QSA rows2 WIP at `9469558c`. [The goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) contains exact refs and component results.
+Front32 + Coeff16 and selective 30-matrix GDN QKV W4A8 are in main. The expert screens above are closed unchanged; GDN hardware qualification remains pending. HC W8A8 WIP is archived at `071502fb`; GDN capture/test WIP at `e1df1057`; EP4 QSA rows2 WIP at `9469558c`. [The goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) contains exact refs and component results.
 
-Measured routed T2/T3 budgets are 4.595/6.390 ms; the remaining body is 14.325/16.315 ms. Native roof is already known: ~77 TOPS INT4, 37.6 TOPS INT8, 18.9 TFLOPS FDOT2 per card. Address dense/mixer, verifier and useful speculation as well as experts; do not repeat hardware discovery.
+Current e12 warm native profiling passed own output/prefix parity across clean/timing/clean. The clean warm rates were 116.648/116.625 t/s; 502 timed windows averaged 3.100 generated tokens, verifier 22.523 ms, draft 3.112 ms, commit/emit 0.881 ms and staging 0.088 ms. Raw evidence: `native-frontier-20261211/e12-native-warm-timing`. Historical routed T2/T3 budgets were 4.595/6.390 ms with remaining body 14.325/16.315 ms. Native roof is already known: ~77 TOPS INT4, 37.6 TOPS INT8, 18.9 TFLOPS FDOT2 per card. Prioritize verifier arithmetic and useful acceptance.
+
+The host-built cleanup/new ELFs require GLIBC 2.43; the original GPU image contains 2.39. Compatible image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398` was built from the installed base with recorded host runtime libraries, without changing the cleanup ELF. Provenance is `native-frontier-20261211/runtime-image/provenance.json`. Keep historical e12/Phase pairs on their original image.
 
 Closed unchanged paths: Phase+QSA output, Phase+FP32 router, full dense/HC/router composition, original-dense ablation, Tree+MICRO, linear carry, prior EP/TP and W4A8 GU-only. Vision/modality rebind/Resident Dual/host-one and legacy MTP1207 compatibility are retired requirements.
 

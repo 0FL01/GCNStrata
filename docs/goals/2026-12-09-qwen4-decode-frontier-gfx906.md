@@ -33,11 +33,13 @@ See [warm baseline](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764
 
 The unchanged ready ELF now completed a matched direct warm screen: **3/4 PASS**, `cache-audit` failed the 12-turn budget. Its 25,713 generated tokens measured **110.524 t/s**, but this failed run has no aggregate TTCR or accepted speed claim. `stream-usage` needed 132.629 s versus 22.164 s for e12. Phase was **not promoted**; a second round and own replay were not run after the quality failure. Existing state/350K/OpenCode gates remain valid but do not override the failed live task. Do not retry this unchanged selection.
 
-Raw current runs are on amude at `/home/radneon/strata-rd/native-frontier-20261211`; [reviewed evidence](2026-12-11-native-frontier-evidence.json) pins each actual runtime and run. e12 cache6 recovery completed successfully. Next hardware target is the already built cleanup ELF with its separate text-only Front32+Coeff16 configuration.
+Raw current runs are on amude at `/home/radneon/strata-rd/native-frontier-20261211`; [reviewed evidence](2026-12-11-native-frontier-evidence.json) pins each actual runtime and run. e12 cache6 recovery completed successfully.
 
 Evidence: [cold Phase release](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/w4a4-phase-r13-qualification.json), [Phase cache6 native](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-phase-cache6-native.json), [long OpenCode loop](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-phase-cache6-long-opencode.json).
 
 ## Measured budget
+
+Current matched e12 warm native clean/timing/clean passed output-ID and prefix-counter parity. The two clean warm rates were **116.648 / 116.625 t/s**. Across 502 timed warm windows, average output was 3.100 tokens/window; **verifier 22.523 ms, drafter 3.112 ms, commit/emit 0.881 ms, staging 0.088 ms**. Raw adaptive widths/acceptance can differ while committed outputs agree. Commit overlap alone has only about 3.3% theoretical headroom in this measurement; prioritize verifier arithmetic and useful acceptance. This four-request native diagnostic is separate from task TTCR and full-state qualification.
 
 Actual T2/T3 routed envelopes are **4.595 / 6.390 ms**, while the rest of the body costs **14.325 / 16.315 ms**. Experts alone cannot deliver the target; dense/mixer, verifier dataflow and useful speculative execution are material costs. These are measured window components, not an additive forecast of tokens/s.
 
@@ -47,7 +49,7 @@ The native arithmetic roof is already measured: approximately **77 TOPS INT4, 37
 
 - **Coeff16:** complete expert latency T2 −5.38%, T3 −3.73%, T512 −0.65%; calculated payload saving 2.25 GiB. T3 uses cyclic replay of actual T2 inputs; T512 uses synthetic common combine.
 - **Front32:** T2 −35.87%, T3 −39.78%; T512 proxy −20.54%. The bulk result uses a layer10 routing/activation proxy.
-- **Front32 + Coeff16:** integrated in main; full-model hardware/task qualification pending. Component gains are not additive model gains. [Component evidence](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-r17-first-window.json), [combined CPU closure](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-front32-coeff16-runtime-cpu.json).
+- **Front32 + Coeff16:** integrated in main; full-model warm screen **3/4**, rejected because `retry-debug` changed protected task files. Separate **Coeff16 also 3/4** with the same boundary failure. Separate **Front32 passed 4/4 at 118.512 t/s**, but TTCR **203.163 s versus 137.668 s** for e12 round0; not useful for release. All three used unchanged cleanup ELF `b92dd7ea…` and separate text-only configs. No second rounds/state/350K gates were run after these failures. Component gains are not model gains. [Current results](2026-12-11-native-frontier-evidence.json), [component evidence](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261211-r17-first-window.json).
 - **Selective GDN QKV W4A8:** integrated as `f35834a9`, exactly 30 QKV matrices, CPU PASS, hardware pending. Original gate/output/QSA/router/HC remain selected.
 - **HC W8A8:** unfinished, unqualified implementation preserved at `071502fbb3c9c521297ca4ad5138c35ca5d38803`, archive tag `archive/reset-20261211/feat/qwen4-hc-w8a8-20261211`.
 - **GDN capture/test WIP:** `e1df105709aa48005fcaad79844198613024f980`, archive tag `archive/reset-20261211/feat/qwen4-gdn-input-native-20261211`.
@@ -68,4 +70,4 @@ The [ledger](ledger.md) links the negative evidence. History remains in Git and 
 
 ## Start here
 
-Use the current `main` checkout and [handover](../HANDOVER.md). Keep e12 cache6 as the qualified selection; ready Phase failed warm quality. Test the existing cleanup ELF with Front32+Coeff16, separate useful components if composition fails, and use current warm profiler costs to prioritize arithmetic and useful speculation. Commit and deploy qualified intermediate improvements; preserve compact evidence without rebuilding campaign infrastructure.
+Use the current `main` checkout and [handover](../HANDOVER.md). Keep e12 cache6 as the qualified selection. Phase and all three cleanup expert screens are closed unchanged for release. Next test original experts with separate HC W8A8, selective GDN QKV W4A8 and exact-target DFlash tap restoration; use the current profiler to prioritize verifier costs. The host-built ELFs need compatible image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398` (recorded GLIBC 2.43 runtime; no ELF rebuild). Commit and deploy qualified intermediate improvements; preserve compact evidence without rebuilding campaign infrastructure.

@@ -25,6 +25,8 @@ Phase candidate: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-2026
 
 Installed production frontend is bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Preserve these live consumers when cleaning old source directories. Current repository source is not silently substituted into that release.
 
+Cleanup expert screens used unchanged ELF `b92dd7ea4a53f4a63f34c700c3d1c53046074fe86812c235d900b5f6a7a9741d`, separate text-only configs and compatible runtime image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398`. Front32+Coeff16 and Coeff16 failed task boundaries; Front32 passed 4/4 but regressed TTCR. No selection changed. The installed e12 start/recovery checks passed after both windows. New image provenance is `~/strata-rd/native-frontier-20261211/runtime-image/provenance.json`; it supplies GLIBC 2.43 required by the host-built ELF, retaining the original GPU image base. The original production image/config/ELF remain paired.
+
 ## One installed lifecycle route
 
 ```sh
