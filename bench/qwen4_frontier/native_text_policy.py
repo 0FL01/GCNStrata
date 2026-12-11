@@ -17,6 +17,7 @@ COEFF16 = 'qwen4-expert-affine-w4a4-phase-coeff16-rne-v1'
 FRONT32 = 'qwen4-expert-phase-front32-iq4xs-affine16-v1'
 COMBINED = 'qwen4-expert-phase-front32-coeff16-rne-v1'
 QSA_OUTPUT = 'qwen4-phase-dense-qsa-output-w4a8-w4f16-v1'
+GDN_QKV = 'qwen4-phase-dense-gdn-qkv-w4a8-w4f16-v1'
 PROFILES = {
     ORIGINAL: {'controls': {}, 'implementation': None, 'packed_experts': 0, 'extra_bytes': 0},
     PHASE: {'controls': {'STRATA_Q4_W4A4': 'g16-g32pp'}, 'implementation': 'w4a4-phase',
@@ -29,6 +30,8 @@ PROFILES = {
                'implementation': 'w4a4-phase-front32-coeff16', 'packed_experts': 8192, 'extra_bytes': 671088640},
     QSA_OUTPUT: {'controls': {'STRATA_Q4_W4A4': 'g16-g32pp', 'STRATA_Q4_DENSE_W4': 'qsa-output'},
                  'implementation': 'phase-dense-qsa-output', 'packed_experts': 6144, 'extra_bytes': 2818572288},
+    GDN_QKV: {'controls': {'STRATA_Q4_W4A4': 'g16-g32pp', 'STRATA_Q4_DENSE_W4': 'gdn-qkv'},
+              'implementation': 'phase-dense-gdn-qkv', 'packed_experts': 6144, 'extra_bytes': 2818572288},
 }
 ARITHMETIC_KEYS = {'STRATA_Q4_W4A4', 'STRATA_Q4_AFFINE_GU', 'STRATA_Q4_DENSE_W4', 'STRATA_Q4_ROUTER_F32',
                    'STRATA_Q4_NATIVE_COMPOSITION', 'STRATA_Q4_HC_DOT2'}
@@ -178,6 +181,20 @@ def bank_summary(banks, declared):
         bank_summary(banks['experts'], PHASE)
         need(banks['dense'].get('resident_dense_banks') == 10 and banks['dense'].get('full_byte_readback') is True,
              'All ten own QSA output banks required')
+        return
+    if declared == GDN_QKV:
+        need(isinstance(banks, dict) and banks.get('math_identity') == declared and
+             set(banks) == {'math_identity', 'experts', 'dense'}, 'Complete own GDN QKV bank identity required')
+        bank_summary(banks['experts'], PHASE)
+        dense = banks['dense']
+        expected = {f'blk.{layer}.attn_qkv.weight' for layer in range(40) if layer % 4 != 3}
+        need(dense.get('math_identity') == declared and dense.get('resident_dense_banks') == 30 and
+             dense.get('layout_identity') == 'qwen4-dense-sym-w4-per32-f32scale-s16sum-v1' and
+             set(dense.get('banks', {})) == expected and len(dense.get('layers', {})) == 30 and
+             len(dense.get('owners', {})) == 4 and dense.get('extra_bytes') == dense.get('verified_bytes') == 346030080 and
+             dense.get('full_byte_readback') is True and dense.get('finite_prompt_weights') is True and
+             dense.get('original_dense_weights_retained') is True,
+             'All thirty own GDN QKV banks and full finite payload readback required')
         return
     need(isinstance(banks, dict) and banks.get('math_identity') == declared and
          banks.get('resident_experts') == 10240 and banks.get('packed_experts') == spec['packed_experts'] and

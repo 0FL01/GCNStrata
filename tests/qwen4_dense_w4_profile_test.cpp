@@ -1,4 +1,5 @@
 #include "strata/core/qwen4_dense_w4_profile.hpp"
+#include "strata/core/qwen4_affine_gu_profile.hpp"
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -65,5 +66,38 @@ int main(){
         need(per_owner[owner]==size_t(2+owner%2));
         need(per_owner[owner]==D::qsa_output_count(owner*10,owner*10+10));
     }
-    std::printf("{\"status\":\"PASS_CPU_DENSE_W4_PROFILE\",\"banks\":%zu,\"payload_bytes\":%llu,\"owners\":4,\"qsa_output_banks\":10,\"qsa_output_payload_bytes\":%llu,\"gpu_execution\":false}\n",banks,(unsigned long long)payload,(unsigned long long)selective_bytes);
+    const auto gdn=D::parse("gdn-qkv");
+    need(gdn.requested && gdn.gdn_qkv_only && !gdn.qsa_output_only && !gdn.error);
+    need(D::parse("GDN-qkv").error && D::parse("gdn-qkv ").error && D::parse("gdn-qkv+qsa-output").error);
+    need(std::string(D::math_identity(gdn))=="qwen4-phase-dense-gdn-qkv-w4a8-w4f16-v1");
+    need(std::string(D::math_identity(gdn))!=D::math_identity(selective) &&
+         std::string(D::math_identity(gdn))!=D::math_identity(full));
+    need(!D::verifier_w4(gdn,false) && !D::verifier_w4(gdn,true)); // original gate, output and QSA scratch/dispatch
+    for(int flags=0;flags<32;++flags)
+        need(D::selective_admitted(gdn,flags&1,flags&2,flags&4,flags&8,flags&16)==(flags==1));
+    for(const char* expert:{"g16-g32pp","g16-g32pp-coeff16","g16-g32pp-front32","g16-g32pp-front32-coeff16","g16","1"}){
+        const auto phase=strata::core::qwen4_affine_gu::parse(nullptr,expert);
+        need(D::selective_admitted(gdn,strata::core::qwen4_affine_gu::ordinary_phase(phase),false,false,false,false)==
+             (std::string_view(expert)=="g16-g32pp"));
+    }
+    uint64_t qkv_bytes=0;size_t qkv_owners[4]={};
+    for(int layer=0;layer<40;++layer)for(const auto* suffix:D::kSuffixes){
+        const auto s=D::shape("blk."+std::to_string(layer)+"."+suffix,gdn);
+        if(std::string_view(suffix)!="attn_qkv.weight"){need(!s.selected);continue;}
+        need(s.selected && s.layer==layer);
+        if(layer%4==3){need(!s.k && !s.m);continue;}
+        need(s.k==2048 && s.m==8192);
+        const auto bytes=strata::kernels::qwen4_dense_w4_layout(s.k,s.m).bytes;
+        need(bytes==D::kGdnQkvBankBytes);qkv_bytes+=bytes;++qkv_owners[layer/10];
+    }
+    need(qkv_bytes==346030080 && qkv_bytes==D::kGdnQkvBytes);
+    for(int owner=0;owner<4;++owner)
+        need(qkv_owners[owner]==size_t(8-owner%2) && qkv_owners[owner]==D::selective_count(gdn,owner*10,owner*10+10));
+    for(int first=0;first<=40;++first)for(int last=first;last<=40;++last){
+        uint64_t actual=0;for(int layer=first;layer<last;++layer)actual+=layer%4!=3;
+        need(D::gdn_qkv_count(first,last)==actual);
+    }
+    need(!D::gdn_qkv_count(-1,4) && !D::gdn_qkv_count(5,4) && !D::gdn_qkv_count(0,41));
+    need(strata::kernels::qwen4_dense_activation_bytes(2048,8,8)==18432);
+    std::printf("{\"status\":\"PASS_CPU_DENSE_W4_PROFILE\",\"banks\":%zu,\"payload_bytes\":%llu,\"owners\":4,\"qsa_output_banks\":10,\"qsa_output_payload_bytes\":%llu,\"gdn_qkv_banks\":30,\"gdn_qkv_payload_bytes\":%llu,\"gpu_execution\":false}\n",banks,(unsigned long long)payload,(unsigned long long)selective_bytes,(unsigned long long)qkv_bytes);
 }

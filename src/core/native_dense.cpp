@@ -196,8 +196,8 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
         std::set<std::string> seen;
         uint64_t total = 0, selected_seen = 0;
         const auto& dense_config=qwen4_dense_w4::config();
-        if(dense_config.qsa_output_only && (lb<0 || le<=lb || le>40)){
-            err="dense qsa-output planner: invalid layer range";return false;
+        if(qwen4_dense_w4::selective(dense_config) && (lb<0 || le<=lb || le>40)){
+            err="selective dense W4 planner: invalid layer range";return false;
         }
         for (const auto& path : shards) {
             strata::GgufFile gguf(path);
@@ -209,8 +209,8 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                 }
                 const auto w4_shape=qwen4_dense_w4::shape(tensor.name,dense_config);
                 if (!seen.insert(tensor.name).second) {
-                    if(dense_config.qsa_output_only && w4_shape.selected){
-                        err="dense qsa-output planner: duplicate projection "+tensor.name;return false;
+                    if(qwen4_dense_w4::selective(dense_config) && w4_shape.selected){
+                        err="selective dense W4 planner: duplicate projection "+tensor.name;return false;
                     }
                     continue;
                 }
@@ -241,8 +241,8 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                 }
             }
         }
-        if(dense_config.qsa_output_only && selected_seen!=qwen4_dense_w4::qsa_output_count(lb,le)){
-            err="dense qsa-output planner: missing required projection";return false;
+        if(qwen4_dense_w4::selective(dense_config) && selected_seen!=qwen4_dense_w4::selective_count(dense_config,lb,le)){
+            err="selective dense W4 planner: missing required projection";return false;
         }
         out = total;
         return true;
@@ -560,9 +560,10 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 if(shape.k)expected.insert(name);
             }
             if(dense_names!=expected){err="declared dense owner is missing a required projection bank";return false;}
-            if(dense_config.qsa_output_only && (expected.size()!=qwen4_dense_w4::qsa_output_count(dense_owner*10,dense_owner*10+10) ||
-               dense_payload!=expected.size()*qwen4_dense_w4::kQsaOutputBankBytes)){
-                err="dense qsa-output owner fixed slot census/bytes differ";return false;
+            if(qwen4_dense_w4::selective(dense_config) &&
+               (expected.size()!=qwen4_dense_w4::selective_count(dense_config,dense_owner*10,dense_owner*10+10) ||
+                dense_payload!=expected.size()*qwen4_dense_w4::selective_bank_bytes(dense_config))){
+                err="selective dense W4 owner fixed slot census/bytes differ";return false;
             }
             if(dense_requested && strata::kernels::native_q8_1_bytes(max_in)<strata::kernels::qwen4_dense_activation_bytes(4096,1,8)){
                 err="dense W4 scalar scratch is smaller than its direct A8 image";return false;

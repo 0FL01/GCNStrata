@@ -5,7 +5,51 @@ mixers consume about 7.08/8.15 ms at T2/T3, while the measured GDN recurrence
 subsets are only 0.47/0.60 ms. It investigates the complete dense front/output
 projection sets of representative GDN and QSA layers. HC, BF16 router/indexer
 work, recurrence/attention and the original target head remain outside this
-component. No runtime entry uses the new functions yet.
+component. The later runtime profiles below explicitly select their own
+tensor families; the original component measurements do not qualify them.
+
+## GDN QKV selective runtime, 2026-12-11
+
+`STRATA_Q4_W4A4=g16-g32pp STRATA_Q4_DENSE_W4=gdn-qkv` is a new, default-off
+target with math identity `qwen4-phase-dense-gdn-qkv-w4a8-w4f16-v1`. It selects
+only the thirty `blk.<L>.attn_qkv.weight` matrices at `L % 4 != 3`, each
+K2048 by M8192. Gate, GDN output, all QSA projections, BF16 alpha/beta,
+original HC and original router keep their existing paths. Coeff16,
+Front32, combined expert profiles, modality rebinding and other arithmetic
+compositions are refused for this identity.
+
+The motivation is the actual R11 adaptive-window receipt
+`bench/qwen4_decode/receipts/20261210-r11-adaptive-phase-route-snapshot.json`:
+GDN consumed 3.469/4.239 ms at T2/T3, within 7.077/8.153 ms for the complete
+mixer, versus 4.595/6.390 ms for routed experts. These are instrumented
+whole-family costs, not a measured QKV-only speedup. QKV accounts for half
+the GDN dense weight elements. Its per32 weight payload becomes 22 bytes
+instead of 34, a calculated 35.29% reduction for those matrices.
+
+The existing deterministic W4 packer, W4A8 tile6 narrow kernel and same-bank
+W4-to-FP16 prefill expansion are reused. All original Q8 banks remain resident.
+The additional packed payload is 346,030,080 bytes (330 MiB), split as
+8/7/8/7 banks, or 88/77/88/77 MiB across PP4 owners. These are layout counts,
+before allocator overhead, and do not establish a measured capacity result.
+Loader admission requires exact Q8_0 source shapes, all thirty banks, finite
+FP16 expansion and full byte-equal upload/readback before publishing views.
+
+The verifier allocates a separate native A8 image for QKV: 18,432 bytes per
+owner at T8. Its original Q8_1 input and interleaved view remain available
+to the original gate, including the HC fused-input path. Scalar continuation
+re-prepares original Q8_1 for the gate after QKV used the shared scratch;
+it cannot reuse native A8 as Q8_1. The changed math identity enters the
+conversation fingerprint, so state from Phase, QSA output-only or full-dense
+profiles cannot be silently restored.
+
+Existing CPU profile/pack tests cover the exact 2048-by-8192 bank, all owner
+counts, malformed families, source immutability, independent rounded codes,
+scales/sums, canaries and rejected nonfinite inputs. The existing warm
+state/capacity and AgentOps policy accepts this explicitly declared profile
+and requires its complete own bank and consumer census. No new harness or
+owner is introduced. GPU timing, own state/rollback, filled capacity,
+matched warm AgentOps task quality and TTCR remain pending; this source
+does not inherit qualification from Phase or other dense profiles.
 
 The numerical targets are `qwen4-dense-sym-w4a8-v1` and
 `qwen4-dense-sym-w4a4-v1`. The current Q8_0 dense banks are a performance and

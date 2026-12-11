@@ -830,6 +830,8 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
            strata::kernels::native_q8_1_bytes(max_in,int(T))<strata::kernels::qwen4_dense_activation_bytes(4096,int(T),8))
             throw std::runtime_error("dense W4 verifier A8 image exceeds owner scratch");
         xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
+        dense_qkv_xq_ = qwen4_dense_w4::config().gdn_qkv_only
+            ? b.take<uint8_t>(strata::kernels::qwen4_dense_activation_bytes(2048,int(T),8)) : nullptr;
         sh_xq_ = b.take<uint8_t>(strata::kernels::native_q8_1_bytes(max_in, (int) T));
         xil_ = b.take<uint8_t>(strata::kernels::native_q8_1_il_bytes(max_in, 4));
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
@@ -1599,7 +1601,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if(!w || w->ne0!=n_in || w->ne1!=n_out || w->dense_w4_bytes!=layout.bytes ||
                    !strata::kernels::qwen4_dense_w4_mm(w->dense_w4,xq_,out,n_in,n_out,n,n_out,8,6,cs))
                     throw std::runtime_error("dense W4 verifier projection failed");
-                if(qsa_output)qwen4_dense_w4::note_qsa_output(dense_config,qwen4_dense_w4::Consumer::VerifierRecord,int(l));
+                if(qsa_output)qwen4_dense_w4::note_selected(dense_config,qwen4_dense_w4::Consumer::VerifierRecord,int(l));
                 return;
 #else
                 throw std::runtime_error("dense W4 requires gfx906");
@@ -1700,6 +1702,21 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem && !tree_mode;
                 if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
+                } else if(dense_config.gdn_qkv_only) {
+#if defined(STRATA_HIP_GFX906)
+                    // Keep xq_ (including HC's fused Q8_1 result) and il_ready
+                    // intact. The later original gate must not consume our
+                    // same-sized but numerically different native A8 image.
+                    if(N!=2048 || C!=8192 || !dense_qkv_xq_ ||
+                       !strata::kernels::qwen4_dense_prepare_f32(xm,int(N),n,8,dense_qkv_xq_,cs) ||
+                       !strata::kernels::qwen4_dense_w4_mm(wqkv->dense_w4,dense_qkv_xq_,qkv+(size_t)tb*C,
+                           int(N),int(C),n,int(C),8,6,cs)){
+                        err="verify: selective GDN QKV W4A8 prepare/projection failed";return false;
+                    }
+                    qwen4_dense_w4::note_selected(dense_config,qwen4_dense_w4::Consumer::VerifierRecord,int(l));
+#else
+                    err="verify: selective GDN QKV requires gfx906";return false;
+#endif
                 } else if (!side_proj) gdn_mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C);   // with side_proj: above, first
                 if (adapted_gdn) {
                     if (!loop_ok(loop_rows_->gdn_attention_qkv(adapted_gdn),"GDN prepared QKV B")) return false;

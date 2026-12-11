@@ -121,7 +121,7 @@ def runtime_witness(Q, log, implementation):
     # Expert-bank profiles have no additional dense/router consumer observer.
     # Their full payload readback and own target state remain mandatory.
     N = Q.numerical_policy
-    if implementation in (N.QSA_OUTPUT_IMPL, N.PHASE_ROUTER_IMPL, 'router-f32', *N.BODY_IMPLEMENTATIONS.values()):
+    if implementation in (N.QSA_OUTPUT_IMPL, N.GDN_QKV_IMPL, N.PHASE_ROUTER_IMPL, 'router-f32', *N.BODY_IMPLEMENTATIONS.values()):
         return N.runtime_witness(log, implementation)
     return None
 
