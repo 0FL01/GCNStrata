@@ -7,7 +7,7 @@
 // (depth, confidence bucket); the confidence is the drafter's unary margin of the proposed token (its target-head
 // logit minus the best other candidate's). W(T) defaults to a weighted line in T through measured run + commit
 // windows. Opt-in cost_by_width uses a recent per-width median once that width has three post-first-visit samples,
-// retaining the affine estimate for unobserved widths. Acceptance is the exact-match rule, so the choice changes speed only:
+// retaining the affine estimate (or explicit R6 MICRO4 shape) for unseen widths. Acceptance is the exact-match rule, so the choice changes speed only:
 // what is emitted is the target's own token in either case.
 #pragma once
 
@@ -48,7 +48,7 @@ public:
         return ok_[depth][b] / n_[depth][b];
     }
 
-    /// Per-width price when measured in the opt-in mode; otherwise the original affine fallback.
+    /// A measured price supersedes either startup model.
     double cost(int T) const {
         T = std::clamp(T, 1, kMaxT);
         if (cost_by_width_ && width_[T].size >= kMinWidthSamples) {

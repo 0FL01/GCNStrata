@@ -37,7 +37,7 @@ MODE_ENV = {
 TIMING_PREFIX = 'strata decode timing: '
 DEPTH_PREFIX = 'strata serve: spec depth: accepted/tested '
 WIDTH_PREFIX = 'strata dflash2: widths '
-WIDTH_RE = re.compile(r'^strata dflash2: widths cost_mode=(affine|width-median) '
+WIDTH_RE = re.compile(r'^strata dflash2: widths cost_mode=(affine|width-median|micro4-median) '
                       r'noninitial_counts(.*?) noninitial_mean_ms(.*?) cost_samples(.*?)$')
 DFLASH_RE = re.compile(r'^strata dflash2: (\d+) windows, (\d+) tokens, T (\d+), '
                        r'(\d+) asks ([0-9.]+) ms, context (\d+) rows ([0-9.]+) ms '

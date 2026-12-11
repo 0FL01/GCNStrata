@@ -1,7 +1,7 @@
-// S6: the AMD fast router (router_top10's default on HIP for 64 < n_expert <= 512, k <= 32) against the portable
+// S6: the AMD fast router and gfx906 wave64 selector against the portable
 // kernel, BITWISE: ids and weights of 65,536 rows of 512 logits - normal rows, rows with many exact ties, near-ties,
 // a wide spread (tiny probabilities), all-equal rows and rows with a NaN - plus the fast kernel forced onto its
-// serial-sum path, and a 256-expert / k=8 geometry. Then the time per single-token call of each.
+// serial-sum path, and a 256-expert / k=8 geometry. Then graph ABBA on T1–4.
 #include <hip/hip_runtime.h>
 #include "strata/kernels/router_top10.hpp"
 

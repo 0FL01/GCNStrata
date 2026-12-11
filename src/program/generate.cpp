@@ -5243,6 +5243,15 @@ int main(int argc, char** argv) {
     if (df2_cost_env && std::strcmp(df2_cost_env, "0") != 0 && !df2_cost_by_width) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH must be 0 or 1\n"); return 2;
     }
+    const char* prior_env = std::getenv("STRATA_DFLASH2_R6_PRIOR");
+    const bool micro4_price = prior_env && !std::strcmp(prior_env, "1");
+    if (prior_env && !micro4_price && std::strcmp(prior_env, "0")) {
+        std::fprintf(stderr, "strata generate: STRATA_DFLASH2_R6_PRIOR must be 0 or 1\n"); return 2;
+    }
+    if (micro4_price && (!df2_cost_by_width || !df2_head4)) {
+        std::fprintf(stderr, "strata generate: STRATA_DFLASH2_R6_PRIOR requires COST_BY_WIDTH and PP4 MICRO4 HEAD_TP4\n");
+        return 2;
+    }
     if (df2_cost_by_width) {
         const char* draft = std::getenv("STRATA_DFLASH2");
         const char* width = std::getenv("STRATA_DFLASH2_T");
@@ -12997,9 +13006,6 @@ int main(int argc, char** argv) {
                 const char* e = std::getenv("STRATA_DFLASH2_T");
                 return std::clamp(e != nullptr ? std::atoi(e) : 0, 0, 8);
             }();
-            const bool micro4_price = strata::core::qwen4_micro_pipeline_setting() == 4 &&
-                o.spec == 8 && std::getenv("STRATA_DFLASH2_R6_PRIOR") &&
-                !std::strcmp(std::getenv("STRATA_DFLASH2_R6_PRIOR"), "1");
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
@@ -13397,7 +13403,7 @@ int main(int argc, char** argv) {
                     samples += " " + std::to_string(df2_pol.cost_samples(t));
                 }
                 std::fprintf(stderr, "strata dflash2: widths cost_mode=%s noninitial_counts%s noninitial_mean_ms%s cost_samples%s\n",
-                             df2_cost_by_width ? "width-median" : "affine", widths.c_str(), measured.c_str(), samples.c_str());
+                             micro4_price ? "micro4-median" : df2_cost_by_width ? "width-median" : "affine", widths.c_str(), measured.c_str(), samples.c_str());
                 char ptab[512];
                 df2_pol.table(ptab, sizeof ptab);
                 std::fprintf(stderr, "strata dflash2: policy %s, mean k %.2f, W(T)%s ms; p(depth|margin bucket)%s\n",

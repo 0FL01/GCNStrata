@@ -1189,15 +1189,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
        T<1 || T>8 || side_mixer_mode || df_branch_ || dense_peers_.enabled() || batch_rec_ || loop_steps_)){
         err="verify: explicit dense W4 requires admitted Qwen4 linear PP4 without alternate dense branches";return false;
     }
-    // Price only complete T1/T2 windows. MICRO splits T4+ into short groups
-    // too; selecting by local n alone would change those graphs and overlap.
+    // A wide window can contain several two-row MICRO groups. xq_ is local
+    // to the current group, while QKV history must retain the preceding rows.
     static const bool gdn_front_requested = [] {
         const char* e = std::getenv("STRATA_GDN_FRONT");
         const char* policy = std::getenv("STRATA_Q4_Q8_POLICY");
         return e && e[0] == '1' && !e[1] && policy && policy[0] == '1' && !policy[1];
     }();
     const bool gdn_front = gdn_front_requested && kQ4Lite && g.n_layers == 40 &&
-        (T == 1 || T == 2) && G == 1 && !loop_steps_ && !batch_rec_ && !side_mixer &&
+        (G == 1 || micro) && !loop_steps_ && !batch_rec_ && !side_mixer &&
         !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
         !ep4 && !ep_helper_.enabled() && !prof_on_ && !trace_m_;
     auto branch = [&](cudaEvent_t e, cudaStream_t from, cudaStream_t to, const char* what) {
@@ -1638,10 +1638,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!gdn_seg(wg, z, (int) N, (int) ZV, df_side_[1]))
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
-                const bool paired = gdn_front && tb == 0 && n == T && N == 2048 && C == 8192 && ZV == 4096 &&
+                const bool paired = gdn_front && (n == 1 || n == 2) && N == 2048 && C == 8192 && ZV == 4096 &&
                     wqkv->native_type == 8 && wqkv->ne0 == N && wqkv->ne1 == C &&
                     wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV &&
-                    native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv, z, n, cs);
+                    native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs);
                 const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
                 if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
