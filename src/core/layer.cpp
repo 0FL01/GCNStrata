@@ -1,8 +1,6 @@
 
 // src/core/layer.cpp - the GDN layer, composed.  See the header for the operation order and its traps.
 #include "strata/core/layer.hpp"
-#include "strata/core/qwen4_hc_dot2_policy.hpp"
-#include "strata/kernels/qwen4_hc_dot2.hpp"
 #include "strata/core/native_dense.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/kernels/bf16_bits.hpp"
@@ -665,19 +663,11 @@ int64_t qsa_kv_resident() { return g_kv_resident; }
 int64_t qsa_kv_resident_min() { return 20480; }
 uint64_t qsa_kv_host_bytes() { return g_kv_host_bytes; }
 
-namespace {
-int tree_spare_pages(const ModelGeometry& g, const KvPlan& p, int64_t ring_cells) {
-    const char* e=std::getenv("STRATA_QWEN4_TREE");
-    return e && e[0]=='1' && e[1]==0 && kQ4Lite && g.n_layers==40 &&
-        g_kv_int8 && !g_kv_q4 && !g_kv_hybrid && p.mode==0 && ring_cells==0 ? 24 : 0;
-}
-}
-
 uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_rope, int64_t ring_cells) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
     uint64_t n = 0;
-    n += kv_pool_bytes(s, p.slots + tree_spare_pages(g,p,ring_cells), g_kv_hybrid && ring_cells <= 0,
+    n += kv_pool_bytes(s, p.slots, g_kv_hybrid && ring_cells <= 0,
                            g_kv_int8 || g_kv_hybrid) + 4 * 16;   // K/V pools (the VRAM slots)
     n += (uint64_t) p.pages * 4;                                               // page_table
     if (p.mode == 1) n += strata::kernels::kv_stream_map_bytes(p.slots) + 6 * 16;   // the residency map
@@ -712,8 +702,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.kv_rot = st.kv_q4 || (st.kv_int8 && g_kv_int8_rot);   // K8V4 rotates only V (below)
     st.kv_mode = p.mode;
     st.n_slots = p.slots;
-    st.tree_spare_pages=tree_spare_pages(g,p,ring_cells);
-    const uint64_t rows = (uint64_t) (p.slots+st.tree_spare_pages) * s.n_head_kv * s.page_size;
+    const uint64_t rows = (uint64_t) p.slots * s.n_head_kv * s.page_size;   // VRAM rows: the slots
     const uint64_t q4_row = strata::kernels::kv_q4_bytes_per_head((int) s.head_dim);
     if (st.kv_hybrid) {
         st.k_q = c.take<int8_t>(rows * s.head_dim);
@@ -1334,9 +1323,7 @@ bool block_layer_pre(const WeightTable& tables, const ModelGeometry& g, int64_t 
     // the device half: `ple_block` reading `emb_dev`, and the history shift.
     const bool fused = g_fused_gr && stage_prefix == 0 && half == 0 &&
                        strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr);
-    if(qwen4_hc_dot2::requested() && (!fused || !kQ4Lite || g.n_layers!=40)) {
-        err="HC DOT2: canonical T1 requires the fused main40 Qwen4 layer";return false;
-    }
+
     // layer-1's FFN write has not been applied to R yet - unless a control vector follows it, which needs R
     bool pending_ffn = fused && layer > 0 && !strata::kernels::cvec().covers(layer - 1);
     if (ple != nullptr && ple->ready() && layer == 1 && (half == 0 || half == 1)) {
@@ -1381,10 +1368,8 @@ bool block_layer_pre(const WeightTable& tables, const ModelGeometry& g, int64_t 
 const char* pre[2] = {"hc_attn_", "hc_ffn_"};    const WeightRef* w_norm[2];    const WeightRef* w_down[2];    const WeightRef* w_up[2];    const WeightRef* w_inject[2];    for (int h = 0; h < 2; ++h) {        const std::string a = std::string(pre[h]) + "norm.weight";        const std::string d = std::string(pre[h]) + "down.weight";        const std::string u = std::string(pre[h]) + "up.weight";        const std::string i = std::string(pre[h]) + "inject.weight";        w_norm[h] = v.get(a.c_str());        w_down[h] = v.get(d.c_str());        w_up[h] = v.get(u.c_str());        w_inject[h] = v.get(i.c_str());        if (!w_norm[h] || !w_down[h] || !w_up[h] || !w_inject[h]) {            err = v.name((std::string(pre[h]) + "{norm,down,up,inject}.weight").c_str()) + " is missing";            return false;        }
 // The GR weights are BF16 and the arena holds them re-rounded to 2 B/elem.  `gr_read` wants exactly
 // that; handing it f32 bytes would walk 2x the tensor inside the arena without faulting.
-const bool hc_forms=qwen4_hc_dot2::requested()?
-    qwen4_hc_dot2::decode_weight_valid(*w_down[h]) && qwen4_hc_dot2::decode_weight_valid(*w_up[h]) && qwen4_hc_dot2::decode_weight_valid(*w_inject[h]):
-    w_down[h]->kind==WeightKind::Bf16InF32 && w_up[h]->kind==WeightKind::Bf16InF32 && w_inject[h]->kind==WeightKind::Bf16InF32;
-if (!hc_forms || w_norm[h]->kind != WeightKind::F32) {            err = v.name(pre[h]) + "has the wrong engine forms (norm must be F32, the other three bf16)";            return false;        }    }
+constexpr WeightKind hc_kind=WeightKind::Bf16InF32;
+if (w_down[h]->kind != hc_kind || w_up[h]->kind != hc_kind || w_inject[h]->kind != hc_kind || w_norm[h]->kind != WeightKind::F32) {            err = v.name(pre[h]) + "has the wrong engine forms (norm must be F32, the other three bf16)";            return false;        }    }
 // ---- half 1: the mixer
 float* R = bb.R;
     // R0.11: WHICH STAGES TO RUN.  `stage_prefix == 0` means "as `half` says", so every caller that predates
@@ -1400,12 +1385,10 @@ st_begin(layer, 0, stream);
     if (fused) {
         strata::kernels::FusedGrArgs fa;
         fa.R = R; fa.R_out = R; fa.apply = pending_ffn; fa.bo_prev = bb.block_out; fa.inj_prev = bb.inject2;
-        fa.w_norm = (const float*) w_norm[0]->data; fa.w_down = (qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*w_down[0]):NativeDense::hc_bf16_view(*w_down[0], stream, 0, 1));
-        fa.w_up = (qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*w_up[0]):NativeDense::hc_bf16_view(*w_up[0], stream, 1, 1)); fa.s_down = w_down[0]->q8_scale; fa.s_up = w_up[0]->q8_scale; fa.w_inject = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*w_inject[0]):(const uint16_t*)w_inject[0]->data;
+        fa.w_norm = (const float*) w_norm[0]->data; fa.w_down = NativeDense::hc_bf16_view(*w_down[0], stream, 0, 1);
+        fa.w_up = NativeDense::hc_bf16_view(*w_up[0], stream, 1, 1); fa.s_down = w_down[0]->q8_scale; fa.s_up = w_up[0]->q8_scale; fa.w_inject = (const uint16_t*) w_inject[0]->data;
         fa.eps = RMS_EPS; fa.lo = bb.gr.lo; fa.rs = bb.gr_rs; fa.inject_out = bb.inject; fa.mixed = bb.mixed;
-        if(qwen4_hc_dot2::requested()) strata::kernels::qwen4_hc_dot2_read_packed_multi(&fa,1,
-            bb.gr.xq,(size_t)g.hc*g.n_embd*sizeof(uint16_t),stream);
-        else strata::kernels::fused_gr_read(fa, stream);
+        strata::kernels::fused_gr_read(fa, stream);
     } else {
     if (w_down[0]->q8_scale || w_up[0]->q8_scale) { err = "STRATA_HC_REQ8 needs the fused hyper-connection read"; return false; }    gr_read(R, (const float*) w_norm[0]->data, NativeDense::hc_bf16_view(*w_down[0], stream, 0, 1),            NativeDense::hc_bf16_view(*w_up[0], stream, 1, 1), (const uint16_t*) w_inject[0]->data, RMS_EPS, gs, bb.gr, bb.mixed,            bb.inject, stream);
     }
@@ -1425,12 +1408,10 @@ st_begin(layer, 3, stream);
     if (fused) {
         strata::kernels::FusedGrArgs fa;
         fa.R = R; fa.R_out = R; fa.apply = true; fa.bo_prev = bb.block_out; fa.inj_prev = bb.inject;
-        fa.w_norm = (const float*) w_norm[1]->data; fa.w_down = (qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*w_down[1]):NativeDense::hc_bf16_view(*w_down[1], stream, 0, 1));
-        fa.w_up = (qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*w_up[1]):NativeDense::hc_bf16_view(*w_up[1], stream, 1, 1)); fa.s_down = w_down[1]->q8_scale; fa.s_up = w_up[1]->q8_scale; fa.w_inject = qwen4_hc_dot2::requested()?qwen4_hc_dot2::decode_weight(*w_inject[1]):(const uint16_t*)w_inject[1]->data;
+        fa.w_norm = (const float*) w_norm[1]->data; fa.w_down = NativeDense::hc_bf16_view(*w_down[1], stream, 0, 1);
+        fa.w_up = NativeDense::hc_bf16_view(*w_up[1], stream, 1, 1); fa.s_down = w_down[1]->q8_scale; fa.s_up = w_up[1]->q8_scale; fa.w_inject = (const uint16_t*) w_inject[1]->data;
         fa.eps = RMS_EPS; fa.lo = bb.gr.lo; fa.rs = bb.gr_rs; fa.inject_out = bb.inject2; fa.mixed = bb.mixed;
-        if(qwen4_hc_dot2::requested()) strata::kernels::qwen4_hc_dot2_read_packed_multi(&fa,1,
-            bb.gr.xq,(size_t)g.hc*g.n_embd*sizeof(uint16_t),stream);
-        else strata::kernels::fused_gr_read(fa, stream);
+        strata::kernels::fused_gr_read(fa, stream);
     } else {
     if (w_down[1]->q8_scale || w_up[1]->q8_scale) { err = "STRATA_HC_REQ8 needs the fused hyper-connection read"; return false; }    gr_read(R, (const float*) w_norm[1]->data, NativeDense::hc_bf16_view(*w_down[1], stream, 0, 1),            NativeDense::hc_bf16_view(*w_up[1], stream, 1, 1), (const uint16_t*) w_inject[1]->data, RMS_EPS, gs, bb.gr, bb.mixed,            bb.inject, stream);
     }

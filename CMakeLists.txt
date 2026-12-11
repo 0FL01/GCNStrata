@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(strata VERSION 0.1.45 LANGUAGES CXX)
-# Shape-specific native binaries; the default keeps the Flash-Next ABI.
-set(STRATA_GEOMETRY "flash_next" CACHE STRING "Native Qwen geometry (flash_next or q4_lite)")
+# Qwen4 is the active native target. Inkling has its own strata-poly engine.
+set(STRATA_GEOMETRY "q4_lite" CACHE STRING "Native Qwen geometry (flash_next or q4_lite)")
 set_property(CACHE STRATA_GEOMETRY PROPERTY STRINGS flash_next q4_lite)
 if(STRATA_GEOMETRY STREQUAL "q4_lite")
   add_compile_definitions(STRATA_GEOMETRY_Q4_LITE=1)
@@ -205,7 +205,7 @@ if(BUILD_TESTING)
   add_test(NAME qwen4_w4a4_coeff16_pack_test COMMAND qwen4_w4a4_coeff16_pack_test)
   add_executable(qwen4_w4a4_coeff16_profile_test bench/qwen4_decode/w4a4_coeff16_profile_test.cpp)
   target_link_libraries(qwen4_w4a4_coeff16_profile_test PRIVATE strata_artifact)
-  foreach(mode 0 1 g16 g16-g32pp g16-g32pp-image-original g16-g32pp-coeff16 g16-g32pp-front32 g16-g32pp-front32-coeff16)
+  foreach(mode 0 1 g16 g16-g32pp g16-g32pp-coeff16 g16-g32pp-front32 g16-g32pp-front32-coeff16)
     add_test(NAME qwen4_w4a4_coeff16_profile_${mode} COMMAND qwen4_w4a4_coeff16_profile_test ${mode})
   endforeach()
   # These definitions exercise storage through CPU mock copies. The target
@@ -214,7 +214,7 @@ if(BUILD_TESTING)
                  src/core/qwen4_affine_pack.cpp src/core/qwen4_w4a4_pack.cpp)
   target_compile_definitions(qwen4_w4a4_coeff16_cache_test PRIVATE STRATA_HIP_GFX906=1 STRATA_GEOMETRY_Q4_LITE=1)
   target_link_libraries(qwen4_w4a4_coeff16_cache_test PRIVATE strata_artifact)
-  foreach(mode 0 dot4 dot8 w4a4 g16 g16-g32pp g16-g32pp-image-original g16-g32pp-coeff16)
+  foreach(mode 0 w4a4 g16 g16-g32pp g16-g32pp-coeff16)
     add_test(NAME qwen4_w4a4_coeff16_cache_${mode} COMMAND qwen4_w4a4_coeff16_cache_test ${mode})
   endforeach()
   add_executable(qwen4_w4a4_front32_cache_test bench/qwen4_decode/w4a4_front32_cache_test.cpp
@@ -409,7 +409,6 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/native_bf16.cu
                           src/kernels/cuda/native_gr_norm.cu
                           src/kernels/cuda/native_moe.cu
-                          src/kernels/cuda/qwen4_affine_gu.cu
                           src/kernels/cuda/qwen4_w4a4_expert.cu
                           src/kernels/cuda/qwen4_w4a4_g16_expert.cu
                           src/kernels/cuda/qwen4_native_dense.cu
@@ -430,7 +429,6 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/kv_stream.cu
                           src/kernels/cuda/kv_q4.cu
                           src/kernels/cuda/fused_gr.cu
-                          src/kernels/cuda/qwen4_hc_dot2.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
                           src/kernels/cuda/qsa_pattn.cu
@@ -544,8 +542,6 @@ if(STRATA_HIP_GFX906)
     src/core/expert_cache.cpp src/core/native_head.cpp src/core/native_dense.cpp src/core/verify.cpp src/core/mtp.cpp
     src/core/conversation_snapshot.cpp src/core/conversation_state.cpp src/core/conversation_memory.cpp src/core/peer_experts.cpp
     src/core/conversation_file.cpp)
-  target_sources(strata_engine PRIVATE src/core/qwen4_tree_window.cu
-    src/kernels/cuda/qwen4_tree_gdn.cu src/kernels/cuda/qwen4_qsa_tree.cu)
   target_include_directories(strata_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(strata_engine PUBLIC strata_core strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
   if(STRATA_HIP_GFX906)
@@ -553,8 +549,7 @@ if(STRATA_HIP_GFX906)
     target_sources(strata_engine PRIVATE src/core/dflash2_qwen.cu src/core/loop_math_gfx906.cu
       src/core/loop_checkpoint.cpp src/core/loop_device_gfx906.cpp)
     set_source_files_properties(src/core/dflash2_qwen.cu src/core/loop_math_gfx906.cu
-      src/core/qwen4_tree_window.cu src/kernels/cuda/qwen4_tree_gdn.cu
-      src/kernels/cuda/qwen4_qsa_tree.cu PROPERTIES LANGUAGE HIP)
+      PROPERTIES LANGUAGE HIP)
     target_link_libraries(strata_engine PUBLIC ${_strata_gpu_blas_target})
     # Published-tensor fixture supplied explicitly; this does not download weights in a normal build.
     add_executable(loop_math_gfx906_bench EXCLUDE_FROM_ALL tests/hip/loop_math_gfx906_bench.cpp
@@ -761,8 +756,6 @@ if(STRATA_HIP_GFX906)
   endif()
   target_include_directories(strata PRIVATE ${_strata_gpu_include_directories})
   target_link_libraries(strata PRIVATE strata_engine strata_prefill strata_spec ${_strata_gpu_runtime_target})
-
-
 
   if(STRATA_HIP_GFX906)
     add_executable(qwen4_pattn_probe EXCLUDE_FROM_ALL bench/qwen4_frontier/pattn_probe.cpp)
@@ -981,31 +974,6 @@ if(STRATA_HIP_GFX906)
     add_executable(b6_mmvq_bench src/kernels/b6_mmvq_bench.cpp)
     target_include_directories(b6_mmvq_bench PRIVATE ${_strata_gpu_include_directories})
     target_link_libraries(b6_mmvq_bench PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    # Bench-only exact Qwen4 MTP hidden nc8x4 grouping. Copies of the pinned
-    # quant/wave numerical bodies are generated into the build tree. Runtime
-    # source, validation, kernels, graphs and MTP policies remain unchanged.
-    set(_qwen4_mtp_hidden_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_mtp_hidden_shadow")
-    add_custom_command(
-      OUTPUT "${_qwen4_mtp_hidden_shadow}/mtp_hidden_shadow.cuh"
-        "${_qwen4_mtp_hidden_shadow}/source_manifest.json"
-      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_mtp_hidden_probe.py"
-        --source "${CMAKE_CURRENT_SOURCE_DIR}/src/kernels/cuda/native_mmvq.cu"
-        --output "${_qwen4_mtp_hidden_shadow}"
-      DEPENDS bench/qwen4_frontier/prepare_mtp_hidden_probe.py src/kernels/cuda/native_mmvq.cu
-      VERBATIM)
-    add_custom_target(qwen4_mtp_hidden_headers
-      DEPENDS "${_qwen4_mtp_hidden_shadow}/mtp_hidden_shadow.cuh"
-        "${_qwen4_mtp_hidden_shadow}/source_manifest.json")
-    add_executable(qwen4_mtp_hidden_probe EXCLUDE_FROM_ALL bench/qwen4_frontier/mtp_hidden_probe.cu)
-    add_dependencies(qwen4_mtp_hidden_probe qwen4_mtp_hidden_headers)
-    set_source_files_properties(bench/qwen4_frontier/mtp_hidden_probe.cu PROPERTIES LANGUAGE HIP)
-    set_target_properties(qwen4_mtp_hidden_probe PROPERTIES HIP_STANDARD 17 HIP_STANDARD_REQUIRED ON)
-    target_include_directories(qwen4_mtp_hidden_probe PRIVATE "${_qwen4_mtp_hidden_shadow}" ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mtp_hidden_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    if(STRATA_GLIBC_COMPAT_SQRTF)
-      target_sources(qwen4_mtp_hidden_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mtp_hidden_probe PRIVATE "LINKER:--wrap=sqrtf")
-    endif()
   endif()
   add_executable(gr_parity src/kernels/gr_parity.cpp)
   target_include_directories(gr_parity PRIVATE ${_strata_gpu_include_directories})
@@ -1222,12 +1190,6 @@ if(STRATA_HIP_GFX906)
   add_test(NAME s2_expert_grouped_parity COMMAND s2_expert_grouped_parity --selftest)
 
   # Plan v0.3 P3: native MMVQ for 1..8 tokens (bitwise selftest + --bench timing); synthetic data, no model.
-  if(STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/native_mmvq_multi.cpp")
-    add_executable(native_mmvq_multi bench/micro/native_mmvq_multi.cpp)
-    target_include_directories(native_mmvq_multi PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(native_mmvq_multi PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_test(NAME native_mmvq_multi COMMAND native_mmvq_multi --selftest)
-  endif()
 
   # Plan v0.3 P0.1: working-set lock of a host region (CPU only).
   add_executable(platform_memory_test src/platform/memory_test.cpp)
@@ -1256,24 +1218,12 @@ if(STRATA_HIP_GFX906)
   # ---- P2.S5: the GraphRegistry --------------------------------------------------
   # A .cu because the test needs real kernels to capture; it links `strata_core` and not `strata_kernels`,
   # because what it exercises is the capture machinery and not any kernel in it.
-  if(STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/graph_registry_test.cu")
-    add_executable(graph_registry_test bench/micro/graph_registry_test.cu)
-    target_include_directories(graph_registry_test PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(graph_registry_test PRIVATE strata_core ${_strata_gpu_runtime_target})
-    add_test(NAME graph_registry_test COMMAND graph_registry_test)
-  endif()
 
   # ---- P2.S5's GATE: is a device<->pinned-memory handoff graph-capturable? --------------------
   # The doorbell protocol puts the D2H of `x_f` and the miss list INSIDE G[l] - that is the whole overlap.  The
   # phase doc says to verify this "before building on it", and this project has already lost two rounds to
   # building first (a memory-only spin that DEADLOCKS on Windows, and a `cudaEventRecord` inside a capture that
   # is SILENTLY DROPPED).  It links only cudart: it is about the capture machinery, not about any kernel.
-  if(STRATA_HIP_GFX906 AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/pinned_capture.cu")
-    add_executable(pinned_capture bench/micro/pinned_capture.cu)
-    target_include_directories(pinned_capture PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(pinned_capture PRIVATE ${_strata_gpu_runtime_target})
-    add_test(NAME pinned_capture COMMAND pinned_capture)
-  endif()
 
   # Tells tests/CMakeLists.txt to add the CUDA-dependent Catch2 target.  It cannot be declared there
   # unconditionally: tests/ is added at the end of this file, but the flag has to be known before it runs.
@@ -1310,9 +1260,7 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(qwen4_native_dense_pack_test PRIVATE include)
   target_compile_options(qwen4_native_dense_pack_test PRIVATE -ffp-contract=off)
   add_test(NAME qwen4_native_dense_pack_test COMMAND qwen4_native_dense_pack_test)
-  add_executable(qwen4_native_composition_policy_test tests/qwen4_native_composition_policy_test.cpp)
-  target_include_directories(qwen4_native_composition_policy_test PRIVATE include)
-  add_test(NAME qwen4_native_composition_policy_test COMMAND qwen4_native_composition_policy_test)
+
   add_executable(qwen4_dense_w4_profile_test tests/qwen4_dense_w4_profile_test.cpp)
   target_include_directories(qwen4_dense_w4_profile_test PRIVATE include)
   add_test(NAME qwen4_dense_w4_profile_test COMMAND qwen4_dense_w4_profile_test)
@@ -1337,9 +1285,6 @@ if(STRATA_BUILD_TESTS OR STRATA_BUILD_CONVERSATION_TESTS)
   target_include_directories(conv_cache_test PRIVATE include)
   add_test(NAME conv_cache_test COMMAND conv_cache_test)
   # which path computes the draft layer's prompt K/V, and STRATA_SPLIT_MTP_BATCH's parsing (header-only, CPU)
-  add_executable(draft_kv_plan_test src/program/draft_kv_plan_test.cpp)
-  target_include_directories(draft_kv_plan_test PRIVATE include)
-  add_test(NAME draft_kv_plan_test COMMAND draft_kv_plan_test)
   # coupled draft sampling's counter and penalty-ring arithmetic (header-only, CPU)
   add_executable(coupled_draft_test src/core/coupled_draft_test.cpp)
   target_include_directories(coupled_draft_test PRIVATE include)
@@ -1626,205 +1571,6 @@ if(STRATA_NATIVE_EXPERTS)
     # the routed-expert products (MMQ) timed at the prompt path's shapes (16 experts a launch)
     add_executable(mmq_expert_bench src/prefill/mmq_expert_bench.cpp)
     target_link_libraries(mmq_expert_bench PRIVATE strata_mmq ggml-base CUDA::cudart)
-    # Real Qwen4 native-weight/routing microbenchmark; explicit target only.
-    add_executable(qwen4_mmq_probe EXCLUDE_FROM_ALL bench/qwen4_frontier/mmq_real_probe.cpp)
-    target_include_directories(qwen4_mmq_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    # Isolated bucketed resident prototype: these code objects never link into strata.
-    add_executable(qwen4_mmq_bucket_probe EXCLUDE_FROM_ALL
-      bench/qwen4_frontier/mmq_real_probe.cpp bench/qwen4_frontier/mmq_bucketed_probe.cu)
-    set_source_files_properties(bench/qwen4_frontier/mmq_bucketed_probe.cu PROPERTIES LANGUAGE HIP)
-    target_compile_definitions(qwen4_mmq_bucket_probe PRIVATE STRATA_QWEN4_MMQ_BUCKET_PROBE=1 GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_bucket_probe PRIVATE
-      ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_bucket_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    # Matched bucket-only Q5 down J64 control / I64 four-wave / I64 eight-wave.
-    # Generated TUs preserve the pinned original guarded probe and numeric bodies.
-    # None of these objects is linked into strata or strata_mmq.
-    foreach(_q5_tile IN ITEMS control i64w4 i64w8)
-      set(_q5_target "qwen4_mmq_q5down_${_q5_tile}_probe")
-      set(_q5_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_q5down_${_q5_tile}_shadow")
-      set(_q5_outputs "${_q5_shadow}/q5down_probe.cpp" "${_q5_shadow}/q5down_bucketed.cu"
-        "${_q5_shadow}/mmq.cuh" "${_q5_shadow}/mmq-config-gcn.cuh"
-        "${_q5_shadow}/mmq-load-tiles.cuh" "${_q5_shadow}/mmq-vec-dot.cuh"
-        "${_q5_shadow}/vecdotq.cuh" "${_q5_shadow}/source_manifest.json")
-      add_custom_command(OUTPUT ${_q5_outputs}
-        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_q5down_tile_headers.py"
-          --source "${_strata_mmq}" --bench "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier"
-          --output "${_q5_shadow}" --variant "${_q5_tile}"
-        DEPENDS bench/qwen4_frontier/prepare_q5down_tile_headers.py
-          bench/qwen4_frontier/prepare_wave8_headers.py bench/qwen4_frontier/mmq_real_probe.cpp
-          bench/qwen4_frontier/mmq_bucketed_probe.cu "${_strata_mmq}/mmq.cuh"
-          "${_strata_mmq}/mmq-config-gcn.cuh" "${_strata_mmq}/mmq-load-tiles.cuh"
-          "${_strata_mmq}/mmq-vec-dot.cuh" "${_strata_mmq}/vecdotq.cuh"
-        VERBATIM)
-      add_executable(${_q5_target} EXCLUDE_FROM_ALL "${_q5_shadow}/q5down_probe.cpp" "${_q5_shadow}/q5down_bucketed.cu")
-      set_source_files_properties("${_q5_shadow}/q5down_bucketed.cu" PROPERTIES LANGUAGE HIP GENERATED TRUE)
-      set_source_files_properties("${_q5_shadow}/q5down_probe.cpp" PROPERTIES GENERATED TRUE)
-      target_compile_definitions(${_q5_target} PRIVATE STRATA_QWEN4_MMQ_BUCKET_PROBE=1 GGML_USE_HIP)
-      target_include_directories(${_q5_target} PRIVATE "${_q5_shadow}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier"
-        ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-      target_link_libraries(${_q5_target} PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-      if(STRATA_GLIBC_COMPAT_SQRTF)
-        target_sources(${_q5_target} PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-        target_link_options(${_q5_target} PRIVATE "LINKER:--wrap=sqrtf")
-      endif()
-    endforeach()
-    # One bench-only I64/J64 Q4_K variant. Pinned checked copies of MMQ headers
-    # live in the build tree; neither the GGML sources nor strata_mmq are changed.
-    set(_qwen4_i64_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_i64_shadow")
-    add_custom_command(
-      OUTPUT "${_qwen4_i64_shadow}/qwen4_i64_mmq.cuh"
-        "${_qwen4_i64_shadow}/mmq.cuh" "${_qwen4_i64_shadow}/mmq-config-gcn.cuh"
-        "${_qwen4_i64_shadow}/mmq-load-tiles.cuh" "${_qwen4_i64_shadow}/mmq-vec-dot.cuh"
-        "${_qwen4_i64_shadow}/source_manifest.json"
-      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_i64_headers.py"
-        --source "${_strata_mmq}" --output "${_qwen4_i64_shadow}"
-      DEPENDS bench/qwen4_frontier/prepare_i64_headers.py
-        "${_strata_mmq}/mmq.cuh" "${_strata_mmq}/mmq-config-gcn.cuh"
-        "${_strata_mmq}/mmq-load-tiles.cuh" "${_strata_mmq}/mmq-vec-dot.cuh"
-      VERBATIM)
-    add_custom_target(qwen4_mmq_i64_headers
-      DEPENDS "${_qwen4_i64_shadow}/qwen4_i64_mmq.cuh"
-        "${_qwen4_i64_shadow}/mmq.cuh" "${_qwen4_i64_shadow}/mmq-config-gcn.cuh"
-        "${_qwen4_i64_shadow}/mmq-load-tiles.cuh" "${_qwen4_i64_shadow}/mmq-vec-dot.cuh"
-        "${_qwen4_i64_shadow}/source_manifest.json")
-    add_executable(qwen4_mmq_i64_probe EXCLUDE_FROM_ALL
-      bench/qwen4_frontier/mmq_real_probe.cpp bench/qwen4_frontier/mmq_i64_probe.cu)
-    add_dependencies(qwen4_mmq_i64_probe qwen4_mmq_i64_headers)
-    set_source_files_properties(bench/qwen4_frontier/mmq_i64_probe.cu PROPERTIES LANGUAGE HIP)
-    target_compile_definitions(qwen4_mmq_i64_probe PRIVATE STRATA_QWEN4_MMQ_I64_PROBE=1 GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_i64_probe PRIVATE
-      "${_qwen4_i64_shadow}" ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_i64_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    # One bench-only Q4_K/J64 thread partition. I128/J64/K256 and per-group
-    # selection stay fixed; only this explicit target sees the pinned shadow.
-    set(_qwen4_wave8_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_wave8_shadow")
-    add_custom_command(
-      OUTPUT "${_qwen4_wave8_shadow}/qwen4_wave8_mmq.cuh"
-        "${_qwen4_wave8_shadow}/mmq.cuh" "${_qwen4_wave8_shadow}/mmq-config-gcn.cuh"
-        "${_qwen4_wave8_shadow}/mmq-load-tiles.cuh" "${_qwen4_wave8_shadow}/mmq-vec-dot.cuh"
-        "${_qwen4_wave8_shadow}/vecdotq.cuh" "${_qwen4_wave8_shadow}/source_manifest.json"
-      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_wave8_headers.py"
-        --source "${_strata_mmq}" --output "${_qwen4_wave8_shadow}"
-      DEPENDS bench/qwen4_frontier/prepare_wave8_headers.py
-        "${_strata_mmq}/mmq.cuh" "${_strata_mmq}/mmq-config-gcn.cuh"
-        "${_strata_mmq}/mmq-load-tiles.cuh" "${_strata_mmq}/mmq-vec-dot.cuh" "${_strata_mmq}/vecdotq.cuh"
-      VERBATIM)
-    add_custom_target(qwen4_mmq_wave8_headers
-      DEPENDS "${_qwen4_wave8_shadow}/qwen4_wave8_mmq.cuh"
-        "${_qwen4_wave8_shadow}/mmq.cuh" "${_qwen4_wave8_shadow}/mmq-config-gcn.cuh"
-        "${_qwen4_wave8_shadow}/mmq-load-tiles.cuh" "${_qwen4_wave8_shadow}/mmq-vec-dot.cuh"
-        "${_qwen4_wave8_shadow}/vecdotq.cuh" "${_qwen4_wave8_shadow}/source_manifest.json")
-    add_executable(qwen4_mmq_wave8_probe EXCLUDE_FROM_ALL
-      bench/qwen4_frontier/mmq_real_probe.cpp bench/qwen4_frontier/mmq_wave8_probe.cu)
-    add_dependencies(qwen4_mmq_wave8_probe qwen4_mmq_wave8_headers)
-    set_source_files_properties(bench/qwen4_frontier/mmq_wave8_probe.cu PROPERTIES LANGUAGE HIP)
-    target_compile_definitions(qwen4_mmq_wave8_probe PRIVATE STRATA_QWEN4_MMQ_WAVE8_PROBE=1 GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_wave8_probe PRIVATE
-      "${_qwen4_wave8_shadow}" ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_wave8_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    # Lossless ephemeral Q4_K GU codes. Standalone/default-off; never linked
-    # into strata or strata_mmq. Every candidate sample includes expansion.
-    set(_qwen4_expanded_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_expanded_shadow")
-    set(_qwen4_expanded_outputs
-      "${_qwen4_expanded_shadow}/qwen4_expanded_mmq.cuh"
-      "${_qwen4_expanded_shadow}/mmq.cuh" "${_qwen4_expanded_shadow}/mmq-config-gcn.cuh"
-      "${_qwen4_expanded_shadow}/mmq-load-tiles.cuh" "${_qwen4_expanded_shadow}/mmq-vec-dot.cuh"
-      "${_qwen4_expanded_shadow}/vecdotq.cuh" "${_qwen4_expanded_shadow}/source_manifest.json")
-    add_custom_command(OUTPUT ${_qwen4_expanded_outputs}
-      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_expanded_headers.py"
-        --source "${_strata_mmq}" --output "${_qwen4_expanded_shadow}"
-      DEPENDS bench/qwen4_frontier/prepare_expanded_headers.py bench/qwen4_frontier/prepare_wave8_headers.py
-        "${_strata_mmq}/mmq.cuh" "${_strata_mmq}/mmq-config-gcn.cuh"
-        "${_strata_mmq}/mmq-load-tiles.cuh" "${_strata_mmq}/mmq-vec-dot.cuh" "${_strata_mmq}/vecdotq.cuh"
-      VERBATIM)
-    add_custom_target(qwen4_mmq_expanded_headers DEPENDS ${_qwen4_expanded_outputs})
-    add_executable(qwen4_mmq_expanded_probe EXCLUDE_FROM_ALL
-      bench/qwen4_frontier/mmq_real_probe.cpp bench/qwen4_frontier/mmq_expanded_probe.cu)
-    add_dependencies(qwen4_mmq_expanded_probe qwen4_mmq_expanded_headers)
-    set_source_files_properties(bench/qwen4_frontier/mmq_expanded_probe.cu PROPERTIES LANGUAGE HIP)
-    target_compile_definitions(qwen4_mmq_expanded_probe PRIVATE STRATA_QWEN4_MMQ_EXPANDED_PROBE=1 GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_expanded_probe PRIVATE
-      "${_qwen4_expanded_shadow}" ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_expanded_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    # Persistent compressed Q6 down planes: one isolated loader change. The
-    # stock bucket object must never see the candidate shadow include path.
-    set(_qwen4_planar_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_native_planar_shadow")
-    set(_qwen4_planar_outputs
-      "${_qwen4_planar_shadow}/qwen4_native_planar_mmq.cuh"
-      "${_qwen4_planar_shadow}/mmq.cuh" "${_qwen4_planar_shadow}/mmq-config-gcn.cuh"
-      "${_qwen4_planar_shadow}/mmq-load-tiles.cuh" "${_qwen4_planar_shadow}/mmq-vec-dot.cuh"
-      "${_qwen4_planar_shadow}/vecdotq.cuh" "${_qwen4_planar_shadow}/source_manifest.json")
-    add_custom_command(OUTPUT ${_qwen4_planar_outputs}
-      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_native_planar_headers.py"
-        --source "${_strata_mmq}" --output "${_qwen4_planar_shadow}"
-      DEPENDS bench/qwen4_frontier/prepare_native_planar_headers.py bench/qwen4_frontier/prepare_wave8_headers.py
-        "${_strata_mmq}/mmq.cuh" "${_strata_mmq}/mmq-config-gcn.cuh"
-        "${_strata_mmq}/mmq-load-tiles.cuh" "${_strata_mmq}/mmq-vec-dot.cuh" "${_strata_mmq}/vecdotq.cuh"
-      VERBATIM)
-    add_custom_target(qwen4_mmq_native_planar_headers DEPENDS ${_qwen4_planar_outputs})
-    add_library(qwen4_mmq_native_planar_stock OBJECT bench/qwen4_frontier/mmq_bucketed_probe.cu)
-    set_target_properties(qwen4_mmq_native_planar_stock PROPERTIES EXCLUDE_FROM_ALL TRUE)
-    target_compile_definitions(qwen4_mmq_native_planar_stock PRIVATE GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_native_planar_stock PRIVATE
-      ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_native_planar_stock PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    add_executable(qwen4_mmq_native_planar_probe EXCLUDE_FROM_ALL
-      bench/qwen4_frontier/mmq_native_planar_probe.cpp bench/qwen4_frontier/mmq_native_planar_probe.cu
-      $<TARGET_OBJECTS:qwen4_mmq_native_planar_stock>)
-    add_dependencies(qwen4_mmq_native_planar_probe qwen4_mmq_native_planar_headers)
-    set_source_files_properties(bench/qwen4_frontier/mmq_native_planar_probe.cu PROPERTIES LANGUAGE HIP)
-    target_compile_definitions(qwen4_mmq_native_planar_probe PRIVATE STRATA_QWEN4_MMQ_BUCKET_PROBE=1 GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_native_planar_probe PRIVATE
-      "${_qwen4_planar_shadow}" ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_native_planar_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    # Separate persistent signed-byte Q6 down falsifier. It shares only the
-    # independent stock bucket object with the compressed-plane benchmark.
-    set(_qwen4_bytes_shadow "${CMAKE_CURRENT_BINARY_DIR}/qwen4_native_bytes_shadow")
-    set(_qwen4_bytes_outputs
-      "${_qwen4_bytes_shadow}/qwen4_native_bytes_mmq.cuh"
-      "${_qwen4_bytes_shadow}/q6_native_bytes_probe.cpp" "${_qwen4_bytes_shadow}/q6_native_bytes_probe.cu"
-      "${_qwen4_bytes_shadow}/mmq.cuh" "${_qwen4_bytes_shadow}/mmq-config-gcn.cuh"
-      "${_qwen4_bytes_shadow}/mmq-load-tiles.cuh" "${_qwen4_bytes_shadow}/mmq-vec-dot.cuh"
-      "${_qwen4_bytes_shadow}/vecdotq.cuh" "${_qwen4_bytes_shadow}/source_manifest.json")
-    add_custom_command(OUTPUT ${_qwen4_bytes_outputs}
-      COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier/prepare_native_q6_bytes_headers.py"
-        --source "${_strata_mmq}" --bench "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier"
-        --output "${_qwen4_bytes_shadow}"
-      DEPENDS bench/qwen4_frontier/prepare_native_q6_bytes_headers.py
-        bench/qwen4_frontier/prepare_native_planar_headers.py bench/qwen4_frontier/prepare_wave8_headers.py
-        bench/qwen4_frontier/mmq_native_planar_probe.cpp bench/qwen4_frontier/mmq_native_planar_probe.cu
-        "${_strata_mmq}/mmq.cuh" "${_strata_mmq}/mmq-config-gcn.cuh"
-        "${_strata_mmq}/mmq-load-tiles.cuh" "${_strata_mmq}/mmq-vec-dot.cuh" "${_strata_mmq}/vecdotq.cuh"
-      VERBATIM)
-    add_executable(qwen4_mmq_native_bytes_probe EXCLUDE_FROM_ALL
-      "${_qwen4_bytes_shadow}/q6_native_bytes_probe.cpp" "${_qwen4_bytes_shadow}/q6_native_bytes_probe.cu"
-      $<TARGET_OBJECTS:qwen4_mmq_native_planar_stock>)
-    set_source_files_properties("${_qwen4_bytes_shadow}/q6_native_bytes_probe.cpp" PROPERTIES GENERATED TRUE)
-    set_source_files_properties("${_qwen4_bytes_shadow}/q6_native_bytes_probe.cu" PROPERTIES LANGUAGE HIP GENERATED TRUE)
-    target_compile_definitions(qwen4_mmq_native_bytes_probe PRIVATE STRATA_QWEN4_MMQ_BUCKET_PROBE=1 GGML_USE_HIP)
-    target_include_directories(qwen4_mmq_native_bytes_probe PRIVATE
-      "${_qwen4_bytes_shadow}" "${CMAKE_CURRENT_SOURCE_DIR}/bench/qwen4_frontier"
-      ${_strata_gg}/include ${_strata_gg}/src ${_strata_mmq} ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_mmq_native_bytes_probe PRIVATE strata_mmq ggml-base ${_strata_gpu_runtime_target})
-    if(STRATA_GLIBC_COMPAT_SQRTF)
-      target_sources(qwen4_mmq_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_probe PRIVATE "LINKER:--wrap=sqrtf")
-      target_sources(qwen4_mmq_bucket_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_bucket_probe PRIVATE "LINKER:--wrap=sqrtf")
-      target_sources(qwen4_mmq_i64_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_i64_probe PRIVATE "LINKER:--wrap=sqrtf")
-      target_sources(qwen4_mmq_wave8_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_wave8_probe PRIVATE "LINKER:--wrap=sqrtf")
-      target_sources(qwen4_mmq_expanded_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_expanded_probe PRIVATE "LINKER:--wrap=sqrtf")
-      target_sources(qwen4_mmq_native_planar_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_native_planar_probe PRIVATE "LINKER:--wrap=sqrtf")
-      target_sources(qwen4_mmq_native_bytes_probe PRIVATE src/platform/glibc_sqrtf_compat.cpp)
-      target_link_options(qwen4_mmq_native_bytes_probe PRIVATE "LINKER:--wrap=sqrtf")
-    endif()
   endif()
   # the NVFP4 AVX-512 and AVX2 rows vs ggml-cpu's vec_dot, and their speed (CPU only; optional arg: a pack's experts.bin)
   add_executable(nvfp4_avx512_parity src/kernels/cpu/nvfp4_avx512_parity.cpp)
@@ -1854,80 +1600,11 @@ if(STRATA_NATIVE_EXPERTS)
     add_executable(native_expert_bench src/kernels/native_expert_bench.cpp)
     target_include_directories(native_expert_bench PRIVATE ${_strata_gpu_include_directories})
     target_link_libraries(native_expert_bench PRIVATE strata_kernels strata_kernels_cpu strata_artifact ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_ep_probe EXCLUDE_FROM_ALL bench/qwen4_decode/ep_probe.cu)
-    set_source_files_properties(bench/qwen4_decode/ep_probe.cu PROPERTIES LANGUAGE HIP)
-    target_include_directories(qwen4_decode_ep_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_ep_probe PRIVATE strata_kernels strata_artifact ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_ep_window_graph EXCLUDE_FROM_ALL bench/qwen4_decode/ep_window_graph.cu)
-    set_source_files_properties(bench/qwen4_decode/ep_window_graph.cu PROPERTIES LANGUAGE HIP)
-    target_include_directories(qwen4_decode_ep_window_graph PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_ep_window_graph PRIVATE strata_kernels strata_artifact ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_q8_rows_probe EXCLUDE_FROM_ALL bench/qwen4_decode/q8_rows_probe.cpp)
-    target_include_directories(qwen4_decode_q8_rows_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_q8_rows_probe PRIVATE strata_kernels strata_artifact ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_q8_variant_probe EXCLUDE_FROM_ALL bench/qwen4_decode/q8_variant_probe.cpp)
-    target_include_directories(qwen4_decode_q8_variant_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_q8_variant_probe PRIVATE strata_kernels strata_artifact ${_strata_gpu_runtime_target})
-    add_executable(qwen4_router_f32_probe EXCLUDE_FROM_ALL bench/qwen4_decode/router_f32_probe.cu)
-    set_source_files_properties(bench/qwen4_decode/router_f32_probe.cu PROPERTIES LANGUAGE HIP)
-    target_include_directories(qwen4_router_f32_probe PRIVATE ${_strata_gpu_include_directories})
-    target_compile_options(qwen4_router_f32_probe PRIVATE -ffp-contract=off)
-    target_link_libraries(qwen4_router_f32_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_executable(qwen4_native_dense_probe EXCLUDE_FROM_ALL bench/qwen4_decode/native_dense_probe.cu
-      src/kernels/cuda/qwen4_native_dense.cu src/core/qwen4_native_dense_pack.cpp)
-    set_source_files_properties(bench/qwen4_decode/native_dense_probe.cu PROPERTIES LANGUAGE HIP)
-    target_include_directories(qwen4_native_dense_probe PRIVATE ${_strata_gpu_include_directories})
-    target_compile_options(qwen4_native_dense_probe PRIVATE -ffp-contract=off)
-    target_link_libraries(qwen4_native_dense_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target} ${_strata_gpu_blas_target})
-    add_executable(qwen4_native_dense_w4f16_probe EXCLUDE_FROM_ALL bench/qwen4_decode/native_dense_w4f16_probe.cu
-      src/kernels/cuda/qwen4_native_dense.cu src/core/qwen4_native_dense_pack.cpp)
-    set_source_files_properties(bench/qwen4_decode/native_dense_w4f16_probe.cu PROPERTIES LANGUAGE HIP)
-    target_include_directories(qwen4_native_dense_w4f16_probe PRIVATE ${_strata_gpu_include_directories})
-    target_compile_options(qwen4_native_dense_w4f16_probe PRIVATE -ffp-contract=off)
-    target_link_libraries(qwen4_native_dense_w4f16_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target} ${_strata_gpu_blas_target})
-    add_executable(qwen4_decode_dense_chain_probe EXCLUDE_FROM_ALL bench/qwen4_decode/dense_chain_probe.cpp)
-    target_link_libraries(qwen4_decode_dense_chain_probe PRIVATE strata_engine)
+
     if(STRATA_HIP_GFX906)
-      add_executable(qwen4_decode_kquant_reuse_probe EXCLUDE_FROM_ALL bench/qwen4_decode/kquant_reuse_probe.cpp)
-      target_include_directories(qwen4_decode_kquant_reuse_probe PRIVATE ${_strata_gpu_include_directories})
-      target_link_libraries(qwen4_decode_kquant_reuse_probe PRIVATE strata_kernels strata_artifact ${_strata_gpu_runtime_target})
-      add_executable(qwen4_decode_moe_w8a8_probe EXCLUDE_FROM_ALL bench/qwen4_decode/moe_w8a8_probe.cpp)
-      target_include_directories(qwen4_decode_moe_w8a8_probe PRIVATE ${_strata_gpu_include_directories})
-      target_link_libraries(qwen4_decode_moe_w8a8_probe PRIVATE strata_kernels ggml-base ${_strata_gpu_runtime_target})
-      add_executable(qwen4_decode_q4_affine_probe EXCLUDE_FROM_ALL bench/qwen4_decode/q4_affine_probe.cpp)
-      target_include_directories(qwen4_decode_q4_affine_probe PRIVATE ${_strata_gpu_include_directories})
-      target_link_libraries(qwen4_decode_q4_affine_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-      if(TARGET strata_mmq AND TARGET strata_prefill)
-        add_executable(qwen4_decode_q4_affine_tile_probe EXCLUDE_FROM_ALL bench/qwen4_decode/q4_affine_tile_probe.cpp)
-        target_include_directories(qwen4_decode_q4_affine_tile_probe PRIVATE ${_strata_gpu_include_directories})
-        target_link_libraries(qwen4_decode_q4_affine_tile_probe PRIVATE strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
-        set_source_files_properties(bench/qwen4_decode/w4a4_expert_probe.cu PROPERTIES LANGUAGE HIP)
-        add_executable(qwen4_decode_w4a4_expert_probe EXCLUDE_FROM_ALL bench/qwen4_decode/w4a4_expert_probe.cu)
-        target_include_directories(qwen4_decode_w4a4_expert_probe PRIVATE ${_strata_gpu_include_directories})
-        target_compile_options(qwen4_decode_w4a4_expert_probe PRIVATE -ffp-contract=off)
-        target_link_libraries(qwen4_decode_w4a4_expert_probe PRIVATE strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
-        set_source_files_properties(bench/qwen4_decode/w4a4_g16_expert_probe.cu PROPERTIES LANGUAGE HIP)
-        add_executable(qwen4_decode_w4a4_g16_expert_probe EXCLUDE_FROM_ALL bench/qwen4_decode/w4a4_g16_expert_probe.cu)
-        target_include_directories(qwen4_decode_w4a4_g16_expert_probe PRIVATE ${_strata_gpu_include_directories})
-        target_compile_options(qwen4_decode_w4a4_g16_expert_probe PRIVATE -ffp-contract=off)
-        target_link_libraries(qwen4_decode_w4a4_g16_expert_probe PRIVATE strata_core strata_kernels strata_prefill strata_mmq ${_strata_gpu_runtime_target})
-      endif()
+
     endif()
-    add_executable(qwen4_decode_hc_narrow_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_narrow_probe.cpp)
-    target_include_directories(qwen4_decode_hc_narrow_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_hc_narrow_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_hc_dot2_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_probe.cpp)
-    target_include_directories(qwen4_decode_hc_dot2_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_hc_dot2_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_hc_dot2_pack_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_pack_probe.cpp)
-    target_include_directories(qwen4_decode_hc_dot2_pack_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_hc_dot2_pack_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_hc_dot2_up_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_up_probe.cpp)
-    target_include_directories(qwen4_decode_hc_dot2_up_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_hc_dot2_up_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-    add_executable(qwen4_decode_hc_dot2_bulk_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_dot2_bulk_probe.cpp)
-    target_include_directories(qwen4_decode_hc_dot2_bulk_probe PRIVATE ${_strata_gpu_include_directories})
-    target_link_libraries(qwen4_decode_hc_dot2_bulk_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+
     # MODEL-UPDATE: the dense Q8_0 GEMVs at the engine's shapes against the memory bandwidth (a benchmark, no test)
     add_executable(q8_gemv_bench src/kernels/q8_gemv_bench.cpp)
     target_include_directories(q8_gemv_bench PRIVATE ${_strata_gpu_include_directories})
@@ -1980,10 +1657,6 @@ if(STRATA_NATIVE_EXPERTS)
   endif()
 endif()
 
-if(STRATA_HIP_GFX906 AND STRATA_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/micro/hit_cpu_order_parity.cu")
-  add_executable(hit_cpu_order_parity bench/micro/hit_cpu_order_parity.cu)
-  target_link_libraries(hit_cpu_order_parity PRIVATE strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})
-endif()
 
 if(STRATA_BUILD_TESTS)
   add_executable(pool_affinity_test src/kernels/cpu/pool_affinity_linux_test.cpp)
@@ -1991,7 +1664,7 @@ if(STRATA_BUILD_TESTS)
   add_test(NAME pool_affinity_test COMMAND pool_affinity_test)
   # Plan v0.3 P6: one expert applied to several tokens, bitwise vs the single-token kernel (synthetic, CPU only).
   # plan v0.3 P5: the device dequantizers vs the artifact's CPU dequantizers on the real shards (not a ctest: needs
-  # the 38 GB model; run it by hand or from tools/gpu_session.py)
+  # the model weights; run it explicitly)
   if(STRATA_HIP_GFX906)   # #93: it needs the device dequantizers and a GPU runtime
     add_executable(dequant_bf16_test src/kernels/dequant_bf16_test.cpp)
     target_link_libraries(dequant_bf16_test PRIVATE strata_kernels strata_artifact ${_strata_gpu_runtime_target})
@@ -2142,14 +1815,6 @@ if(STRATA_NATIVE_EXPERTS AND STRATA_HIP_GFX906)
                                                              ${_strata_gpu_include_directories})
   target_link_libraries(poly_inkling_attend_test PRIVATE ${_strata_gpu_runtime_target})
 
-  if(STRATA_HIP_GFX906 AND STRATA_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/poly/inkling_dflash2_test.cu)
-    add_executable(poly_inkling_dflash2_test src/poly/inkling_dflash2_test.cu src/poly/inkling_dflash2.cu)
-    target_compile_definitions(poly_inkling_dflash2_test PRIVATE STRATA_DFLASH2_TEST=1)
-    target_include_directories(poly_inkling_dflash2_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(poly_inkling_dflash2_test PRIVATE ${_strata_gpu_runtime_target})
-    add_test(NAME poly_inkling_dflash2_test COMMAND poly_inkling_dflash2_test)
-    set_tests_properties(poly_inkling_dflash2_test PROPERTIES SKIP_RETURN_CODE 77)
-  endif()
 endif()
 
 # Isolated UD diagnostic, after both backend branches have created their libraries.
@@ -2309,46 +1974,7 @@ if(STRATA_BUILD_TESTS)
                   src/core/qwen4_head_ep4_layout.cpp)
   target_include_directories(qwen4_head_ep4_layout_test PRIVATE include)
   add_test(NAME qwen4_head_ep4_layout_test COMMAND qwen4_head_ep4_layout_test)
-  add_executable(qwen4_token_tree_test bench/qwen4_decode/test_token_tree.cpp)
-  target_include_directories(qwen4_token_tree_test PRIVATE include)
-  add_test(NAME qwen4_token_tree_test COMMAND qwen4_token_tree_test)
-  add_executable(qwen4_dflash_tree_test bench/qwen4_decode/test_dflash_tree.cpp)
-  target_include_directories(qwen4_dflash_tree_test PRIVATE include)
-  add_test(NAME qwen4_dflash_tree_test COMMAND qwen4_dflash_tree_test)
-  add_executable(qwen4_tree_fixture_test bench/qwen4_decode/test_tree_fixture.cpp)
-  target_include_directories(qwen4_tree_fixture_test PRIVATE include)
-  add_test(NAME qwen4_tree_fixture_test COMMAND qwen4_tree_fixture_test)
-  add_executable(qwen4_tree_micro_test bench/qwen4_decode/test_tree_micro.cpp)
-  target_include_directories(qwen4_tree_micro_test PRIVATE include)
-  add_test(NAME qwen4_tree_micro_test COMMAND qwen4_tree_micro_test)
-endif()
-option(STRATA_QWEN4_TREE_GDN_PROBE "Build the Qwen4 tree GDN parent-path oracle" OFF)
-if(STRATA_QWEN4_TREE_GDN_PROBE)
-  if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite")
-    message(FATAL_ERROR "Tree GDN oracle requires gfx906 Qwen4 geometry")
-  endif()
-  set_source_files_properties(src/kernels/cuda/qwen4_tree_gdn.cu PROPERTIES LANGUAGE HIP)
-  add_executable(qwen4_tree_gdn_probe EXCLUDE_FROM_ALL bench/qwen4_decode/tree_gdn_probe.cpp
-                 src/kernels/cuda/qwen4_tree_gdn.cu)
-  target_include_directories(qwen4_tree_gdn_probe PRIVATE include ${_strata_gpu_include_directories})
-  target_link_libraries(qwen4_tree_gdn_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-  add_executable(qwen4_tree_micro_gdn_probe EXCLUDE_FROM_ALL bench/qwen4_decode/tree_micro_gdn_probe.cpp
-                 src/kernels/cuda/qwen4_tree_gdn.cu)
-  target_include_directories(qwen4_tree_micro_gdn_probe PRIVATE include ${_strata_gpu_include_directories})
-  target_link_libraries(qwen4_tree_micro_gdn_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
-endif()
 
-# QSA ancestor overlays retain native top-k/INT8 attention and prefix ownership.
-option(STRATA_QWEN4_TREE_QSA_PROBE "Build the Qwen4 tree QSA parent-path oracle" OFF)
-if(STRATA_QWEN4_TREE_QSA_PROBE)
-  if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite")
-    message(FATAL_ERROR "Tree QSA oracle requires gfx906 Qwen4 geometry")
-  endif()
-  set_source_files_properties(src/kernels/cuda/qwen4_qsa_tree.cu PROPERTIES LANGUAGE HIP)
-  add_executable(qwen4_tree_qsa_probe EXCLUDE_FROM_ALL bench/qwen4_decode/qsa_tree_probe.cpp
-                 src/kernels/cuda/qwen4_qsa_tree.cu)
-  target_include_directories(qwen4_tree_qsa_probe PRIVATE include ${_strata_gpu_include_directories})
-  target_link_libraries(qwen4_tree_qsa_probe PRIVATE strata_kernels ${_strata_gpu_runtime_target})
 endif()
 
 # Default `all` builds the product and preparation executables only.

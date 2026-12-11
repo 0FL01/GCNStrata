@@ -30,7 +30,7 @@ class AffinePhaseSeams(unittest.TestCase):
 #include <vector>
 enum class Q4Phase {StageEntry, RoutedGuDone, RoutedHqDone};
 enum {kStepPos = 0};
-static bool tracing, w4;
+static bool tracing;
 static int failure;
 static std::vector<std::string> calls;
 static bool launch(int stage) { calls.push_back(std::to_string(stage)); return failure != stage; }
@@ -40,29 +40,23 @@ void qwen4_phase_trace_mark(Q4Phase phase, int, int, const int32_t*, void*, cons
 }
 struct Entry { int stage; template<class... A> bool operator()(A...) const { return launch(stage); } };
 namespace qwen4_affine_gu {
-bool w4a4() { return w4; }
 Entry w4a4_gu_entry() { return {1}; }
 Entry w4a4_swiglu_entry() { return {2}; }
 Entry w4a4_down_entry() { return {3}; }
-struct Config { int dot = 0; };
-Config config() { return {}; }
 }
-template<class... A> bool qwen4_affine_gu_grouped(A...) { return launch(1); }
-template<class... A> bool qwen4_affine_swiglu_q81_grouped(A...) { return launch(2); }
-template<class... A> bool native_qwen4_down_grouped(A...) { return launch(3); }
 bool actual(int T) {
     int32_t step_[8]{};
     void* cs = nullptr;
     int p_ptr=0, p_start=0, p_counts=0, p_tok=0, cap=8, prepared=0, max_t_=8, gu=0;
-    int hidden=0, p_dst=0, parts_out=0, N=2048, runtime=0, l=8;
+    int hidden=0, p_dst=0, parts_out=0, N=2048, l=8;
 ''' + marker + chain + r'''
     return expert_ok;
 }
 int main() {
     int cases = 0;
-    for (bool profile : {false, true}) for (bool enabled : {false, true})
+    for (bool enabled : {false, true})
     for (int width : {1, 2, 3, 4, 8}) for (int fail : {0, 1, 2, 3}) {
-        w4=profile; tracing=enabled; failure=fail; calls.clear();
+        tracing=enabled; failure=fail; calls.clear();
         const bool result=actual(width);
         std::vector<std::string> expected;
         for (int stage=1; stage<=3; ++stage) {
@@ -84,7 +78,7 @@ int main() {
                             str(path / 'case.cpp'), '-o', str(path / 'case')], check=True,
                            capture_output=True, text=True)
             result = subprocess.run([str(path / 'case')], check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout, '80 source-derived launch/marker cases PASS\n')
+            self.assertEqual(result.stdout, '40 source-derived launch/marker cases PASS\n')
 
 
 if __name__ == '__main__':

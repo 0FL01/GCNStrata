@@ -190,19 +190,21 @@ def validate_model_config(cfg: dict) -> dict:
         raise ValueError("--native is the Qwen4Exp engine; Inkling uses --model")
     if model and family != "inkling2":
         raise ValueError("--model is the Inkling engine; Qwen4Exp uses --native")
+    if family == "qwen4exp":
+        if cfg.get("vision") or "--vision" in args:
+            raise ValueError("Qwen4 is text-only; vision belongs to the separate Inkling engine")
+        for arg in args:
+            flag = arg.partition("=")[0]
+            if flag in {"--mtp", "--batch-mtp", "--loop-adapter"} or flag.startswith("--mtp-"):
+                raise ValueError(f"{flag} is retired; Qwen4 uses DFlash2")
     if pack:
         if family != "qwen4exp":
             raise ValueError("--pack belongs to the Qwen4Exp engine")
         sidecars.append(_pack(config_path(cfg, pack), ("index.txt", "dense.bin"), "target pack"))
-    mtp = option(args, "--mtp")
-    if mtp:
-        if family != "qwen4exp":
-            raise ValueError("--mtp belongs to Qwen4Exp; Inkling uses --draft-model")
-        sidecars.append(_pack(config_path(cfg, mtp), ("dense.txt", "dense.bin", "experts.bin"), "MTP pack"))
     draft = option(args, "--draft-model")
     if draft:
         if family != "inkling2":
-            raise ValueError("--draft-model belongs to Inkling; Qwen4Exp uses --mtp")
+            raise ValueError("--draft-model belongs to Inkling; Qwen4Exp uses DFlash2")
         sidecars.append(_gguf_role(config_path(cfg, draft), "Inkling drafter", {"dflash"}))
     ple = option(args, "--ple-gguf")
     if ple:

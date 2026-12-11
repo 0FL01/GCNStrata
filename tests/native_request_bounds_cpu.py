@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Extract actual GEN/BGEN/GENI parser blocks and test without a native engine.
-Requires g++ and a local git baseline. Vision/device/session behavior is NOT exercised.
+"""Extract actual text GEN/BGEN parser blocks and test without a native engine.
+Requires g++ and a local git baseline. Device/session behavior is not exercised; retired GENI is rejected.
 Output artifacts are local; optional --retained files are never bundled in this source.
 """
 from pathlib import Path
@@ -23,10 +23,10 @@ def slice_between(txt,start,end):
  return txt[a:z]
 helper=slice_between(s,'bool gen_request_fits_context(', 'bool parse_i64_list(')
 def parser(txt):
- return slice_between(txt,'bool parse_i64_list(', '/// The pool')
+ return slice_between(txt,'bool parse_i64_list(', '\n}\n') + '\n}\n'
 assert parser(s)==parser(b),'token-list parser changed'
 def prefix(txt):
- return slice_between(txt,'            const bool geni = line.rfind("GENI ", 0) == 0;', '            req_imgs.clear();')
+ return slice_between(txt,'            const bool geni = line.rfind("GENI ", 0) == 0;' if 'const bool geni =' in txt else '            if (line.rfind("GEN ", 0) != 0) {', '            req_imgs.clear();')
 old_guard=slice_between(b,'            if (n + max_new + 8 > o.max_context) {','            bool bad = false;')
 pieces={'bounds_helper':helper,'token_parser':parser(s),'candidate_request_prefix':prefix(s),'baseline_request_prefix':prefix(b),'baseline_context_guard':old_guard}
 (T/'extracted-source-sha256.json').write_text(json.dumps({k:hashlib.sha256(v.encode()).hexdigest() for k,v in pieces.items()},indent=2)+'\n')
@@ -76,13 +76,14 @@ tail=r'''
     }
 }
 '''
-batch_prefix=slice_between(s, '            if (line.rfind("BGEN ", 0) == 0 ||', '            // #477:')
+batch_prefix=slice_between(s, '            if (line.rfind("BGEN ", 0) == 0) {', '            // #477:')
 def wrapper(name,txt,extra=''):
  return ('namespace '+name+' {\n'+(helper if name=='candidate' else '')+parser(txt)+
  '''bool parse(std::string line, int64_t context, Result& result, int batch = 0, bool occupied = false) {
         struct { int64_t max_context; int batch = 0; double pcie_frac = 0.3, spec_min_p = 0.5; } o{context};
         o.batch = batch;
         const int S = 8;
+        [[maybe_unused]] const bool t1_view = false;
         int admit_slot = -1; long long admit_max_new = 0;
         struct Slot { bool active = false; }; std::vector<Slot> bs((size_t) batch);
         if (!bs.empty()) bs[0].active = occupied;
@@ -90,7 +91,7 @@ def wrapper(name,txt,extra=''):
         (void) S; (void) admit_slot; (void) admit_max_new; (void) line_drain_ms; (void) adm_drain_ms;
         const int64_t n_vocab = 200000; // Only used by the exact optional logit-bias parser.
         for (int once = 0; once != 1; ++once) {
-'''+(batch_prefix if name=='candidate' else '')+prefix(txt)+extra+tail)
+'''+(batch_prefix if name=='candidate' else '')+prefix(txt)+extra+(tail if name=='baseline' else tail.replace('result.img_keys = req_img_keys; result.emb_path = emb_path;', 'result.img_keys.clear(); result.emb_path.clear();')))
 tests=r'''
 static size_t checks = 0;
 static void expect(bool good, const char* name) {
@@ -158,7 +159,6 @@ int main(int argc, char** argv) {
      "GEN 16 temperature=1 top_p=0.95 top_k=20 seed=12345 aux_cpus=1 ckpt=1 pin=3 1,2,3",
      "GEN 16 temperature=1 top_p=0.95 top_k=20 seed=12345 aux_cpus=1 ckpt=1 pin=9 1,2,3",
      "GEN 1 unknown=retained cvec=0 pipe=0.5 logit_bias=1:2.5 1,2",
-     "GENI +1 temperature=1 img_keys=abc,def /not-opened-by-cpu-test 1,2",
      "GEN 262135 1"}) compare_valid(line);
  compare_valid("GEN 1 0",10);
  for(const std::string line:{
@@ -205,13 +205,13 @@ int main(int argc, char** argv) {
   expect(candidate::parse("BGEN 0 9 1,2",20,r,2),"valid after invalid same process");
   expect(r.max_new==1 && r.ids.size()==2,"batch admission remains one token");
  }
- for(const std::string line : {"BGEN 0 9 1,2,3","BGENI 0 9 /not-opened 1,2,3"}) {
+ for(const std::string line : {"BGEN 0 9 1,2,3"}) {
   Result r; expect(candidate::parse(line,20,r,2),"full batch budget boundary inclusive");
   expect(!candidate::parse(line,19,r,2),"full batch budget not rewritten one");
  }
 
 
- for(const std::string line : {"GEN 9 1,2,3", "GENI 9 /not-opened 1,2,3"}) {
+ for(const std::string line : {"GEN 9 1,2,3"}) {
   Result r;
   expect(candidate::parse(line,20,r),"ordinary full context exact edge");
   expect(!candidate::parse(line,19,r),"ordinary full context one beyond");
@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
   std::string line;
   while(std::getline(in,line)) {
    if(line.empty())continue;
-   expect(line.rfind("GEN ",0)==0 || line.rfind("GENI ",0)==0,"retained protocol packet prefix");
+   expect(line.rfind("GEN ",0)==0,"retained protocol packet prefix");
    compare_valid(line); ++retained;
   }
  }

@@ -6,7 +6,6 @@
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/kernels/router_top10.hpp"
 #include "strata/kernels/native_router.hpp"
-#include "strata/core/qwen4_router_policy.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -1903,18 +1902,7 @@ void gdn_recurrence(float* state, const float* h, const float* gate, const float
     gdn_recurrence_variant(head && !serial ? 1 : 0, state, h, gate, beta, z, gamma, eps, y, y16, T, stream, ld16);
 }
 void route(const float* logits, int32_t* ids, float* weights, int64_t T, int64_t n_expert, void* stream) {
-    if (T > 0 && n_expert == 256 && KU == 8 && core::qwen4_router::enabled()) {
-        // Use exactly the declared decode top-k/normalization, including its
-        // reciprocal-then-multiply final scaling, for every prompt row.
-        static const bool logged = [] {
-            std::fprintf(stderr, "QWEN4_ROUTER_ACTIVE path=prefill math=%s experts=256 topk=8\n",
-                         core::qwen4_router::math_identity);
-            return true;
-        }();
-        (void) logged;
-        strata::kernels::native_router_topk(logits, ids, weights, 256, 8, (int) T, stream);
-        return;
-    }
+
     if (n_expert == 512)
         route_kernel<16><<<(unsigned) ((T + 7) / 8), 256, 0, (cudaStream_t) stream>>>(logits, ids, weights, T);
     else if (n_expert == 256)

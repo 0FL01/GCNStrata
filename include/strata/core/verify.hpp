@@ -32,7 +32,6 @@
 #include "strata/core/qwen4_ep_window.hpp"
 #include "strata/core/qwen4_dense_peers.hpp"
 #include "strata/core/qwen4_micro_pipeline.hpp"
-#include "strata/core/qwen4_tree_window.hpp"
 #include "strata/kernels/sampler.hpp"
 
 #include <cuda_runtime.h>
@@ -117,9 +116,6 @@ public:
     /// One window: `tokens[0..T)` at positions pos0.., the pool served per layer; `out[t]` = argmax after token t.
     /// The PLE rows are gathered here from `ss.ple_prev` and the tokens.  Captures the T-token graph on first use.
     bool run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
-    bool run_tree(const Qwen4TokenTree& tree, int64_t pos0, PoolMultiFn pool, void* user,
-                  int32_t* out, std::string& err);
-    bool commit_tree(const int32_t* accepted_rows, int n_keep, std::string& err);
     /// Diagnostics: row `t` of the last window's head logits (n_vocab floats) to the host. Valid after run().
     bool copy_logits(int t, float* host) const;
     int64_t vocab() const { return next_ ? next_->vocab() : n_vocab_; }
@@ -296,11 +292,6 @@ public:
     /// Waits for the last commit graph when commit() did not (an event recorded after it, not the whole device);
     /// false with `err` when it failed.  Free when nothing is pending.
     bool wait_commit(std::string& err);
-    /// Modality policy only. Caller has drained ALL PP4 owners before changing
-    /// any bank. Destroys every local executable graph; recapture is mandatory
-    /// after the new whole-model leaf has been verified and published.
-    bool invalidate_expert_graphs(std::string& err);
-
     // ---- PIPELINED WINDOWS (--pipeline-windows, a layer split on two GPUs).  One conversation's windows with the
     // stages overlapped: stage 0 runs window K+1 while stage 1 still runs window K.  The same window as `run`, driven
     // without blocking the host, so one host thread keeps a window in flight on each stage (the batch pipeline's
@@ -692,7 +683,6 @@ private:
 
     // device
     void* arena_ = nullptr;
-    std::unique_ptr<Qwen4TreeWindow> tree_;
     int32_t *tok_ = nullptr, *step_ = nullptr, *pos_ = nullptr, *commit_ = nullptr;
     float *ple_ = nullptr, *emb_ = nullptr, *R_ = nullptr, *mixed_ = nullptr, *bo_ = nullptr;
     cudaEvent_t sink_ev_ = nullptr;   ///< STRATA_DFLASH2: the window's taps copy to the host ring has landed

@@ -1,7 +1,6 @@
 // CPU dispatch/identity witness. Markers replace transport only; no GPU claim.
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/core/qwen4_dense_w4_profile.hpp"
-#include "strata/core/qwen4_native_composition.hpp"
 #include <cstdio>
 #include <stdexcept>
 
@@ -47,7 +46,7 @@ int main(int argc,char** argv)try{
     const bool combined=!std::strcmp(mode,"g16-g32pp-front32-coeff16");
     const bool packed=combined||!std::strcmp(mode,"g16-g32pp-coeff16");
     const bool front=combined||!std::strcmp(mode,"g16-g32pp-front32");
-    const bool mixed=packed||front||!std::strcmp(mode,"g16-g32pp")||!std::strcmp(mode,"g16-g32pp-image-original");
+    const bool mixed=packed||front||!std::strcmp(mode,"g16-g32pp");
     const bool g16=mixed||!std::strcmp(mode,"g16");
     setenv("STRATA_Q4_AFFINE_GU","0",1);
     setenv("STRATA_Q4_W4A4",mode,1);
@@ -55,15 +54,13 @@ int main(int argc,char** argv)try{
         need(P::parse("0",invalid).error,"undeclared coefficient profile admitted");
     need(P::parse("dot8","g16-g32pp-coeff16").error,"affine/coefficient overlap admitted");
     const auto declared=P::parse("0","g16-g32pp-coeff16");
-    need(!declared.error&&declared.coeff16&&declared.w4a4&&declared.w4a4_g16&&declared.w4a4_prefill_g32&&
-         !declared.image_original,"coefficient profile geometry changed");
+    need(!declared.error&&declared.coeff16&&declared.w4a4&&declared.w4a4_g16&&declared.w4a4_prefill_g32,"coefficient profile geometry changed");
     const auto front_declared=P::parse("0","g16-g32pp-front32");
     need(!front_declared.error&&front_declared.front32&&!front_declared.coeff16&&
-         front_declared.w4a4&&front_declared.w4a4_g16&&front_declared.w4a4_prefill_g32&&
-         !front_declared.image_original,"Front32 profile geometry changed");
+         front_declared.w4a4&&front_declared.w4a4_g16&&front_declared.w4a4_prefill_g32,"Front32 profile geometry changed");
     const auto joint=P::parse("0","g16-g32pp-front32-coeff16");
     need(!joint.error&&joint.front32&&joint.coeff16&&joint.profile==P::W4A4Profile::Front32Coeff16&&
-         !joint.image_original&&!P::ordinary_phase(joint),"combined target lacks its explicit own identity");
+         !P::ordinary_phase(joint),"combined target lacks its explicit own identity");
     for(const char* invalid:{"front32","g16-front32","g16-g32pp-coeff16-front32","g16-g32pp-front32-coeff16-image-original","g16-g32pp-front32-image-original"})
         need(P::parse("0",invalid).error,"undeclared Front32 composition admitted");
     need(P::parse("dot8","g16-g32pp-front32").error,"affine/Front32 overlap admitted");
@@ -73,19 +70,12 @@ int main(int argc,char** argv)try{
          !P::parse(nullptr,nullptr).front32,"generic default changed");
     need(!P::config().error&&P::coeff16()==packed&&P::front32()==front&&P::front32_coeff16()==combined,
          "wrong immutable profile selection");
-    // Exercise the same resolved native admission functions as generate.cpp,
-    // not only external Python policy/normalizer declarations.
-    namespace Body=strata::core::qwen4_native_composition;
     namespace Dense=strata::core::qwen4_dense_w4;
     const bool phase=!std::strcmp(mode,"g16-g32pp");
-    need(P::ordinary_phase(P::config())==phase,"shared prefill schedule admitted a foreign ordinary Phase target");
-    const Body::Resolved router{P::requested(),P::ordinary_phase(P::config()),false,false,false,true};
-    need(Body::phase_router({},router)==phase&&Body::resolved_ok({},router)==(phase||!P::requested()),
-         "runtime admitted undeclared expert/FP32-router composition");
-    need(Dense::qsa_output_admitted(Dense::parse("qsa-output"),P::ordinary_phase(P::config()),
-         P::modality_requested(),false,false,false)==phase,"runtime admitted undeclared expert/QSA composition");
-    const Body::Resolved full{P::requested(),P::ordinary_phase(P::config()),true,true,true,true};
-    need(Body::resolved_ok({true,nullptr,false},full)==phase,"runtime body composition accepted another numerical target");
+    need(P::ordinary_phase(P::config())==phase,"foreign profile admitted as ordinary Phase");
+    need(Dense::selective_admitted(Dense::parse("gdn-qkv"),P::ordinary_phase(P::config()))==phase,
+         "GDN QKV admitted outside ordinary Phase");
+    need(Dense::parse("1").error && Dense::parse("qsa-output").error,"retired dense profile admitted");
     auto future=P::config();future.profile=static_cast<P::W4A4Profile>(255);future.w4a4_prefill_g32=true;
     need(!P::ordinary_phase(future),"unknown future profile inherited Phase composition admission");
     const auto identity=std::string(P::math_identity());
@@ -94,7 +84,6 @@ int main(int argc,char** argv)try{
         need(P::extra_bytes()==65536&&P::gu_bytes()==1310720&&P::w4a4_down_bytes()==655360,
              "runtime coefficient extents differ");
         need(P::cache_blob_bytes(8,UINT64_MAX)==0,"cache extent overflow admitted");
-        need(!P::modality_requested()&&!P::publish_leaf(P::ExpertLeaf::Original),"implicit modality target admitted");
     }
     if(front){
         need(identity==(combined?K::kQwen4W4A4Front32Coeff16Math:K::kQwen4W4A4Front32Math)&&identity!=P::kW4A4PhaseMathIdentity&&
@@ -105,7 +94,6 @@ int main(int argc,char** argv)try{
              "Front32 runtime extent differs");
         need(P::cache_blob_bytes(0,UINT64_MAX)==0&&P::cache_blob_bytes(31,UINT64_MAX)==0,
              "Front32 cache extent overflow admitted");
-        need(!P::modality_requested()&&!P::publish_leaf(P::ExpertLeaf::Original),"implicit Front32 modality target admitted");
     }
     for(auto consumer:{P::W4A4Consumer::Decode,P::W4A4Consumer::Prefill}){
         const bool sixteen=g16&&!(mixed&&consumer==P::W4A4Consumer::Prefill);

@@ -451,7 +451,6 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_rows_kernel(const float* _
                                                   part_acc, part_m, part_l, n_chunks, cap, scratch_stride);
 }
 
-
 // PR #540 (sskver): the same attention with fewer shuffles and less shared-memory traffic, bit for bit the kernel
 // above (same operands, same order); +7% prompt speed on a V100, where this kernel reads every prompt chunk.  It
 // uses more registers (80 vs 38 on sm_70), so on CUDA it runs on cards below sm_75 only, and exists only in the
@@ -1056,7 +1055,6 @@ void qsa_prompt_fallback_batch(const float* q, const QsaAttnPools& pools, const 
     attn_batch_impl(q, pools, ids, steps, cap, s, scratch, attn, n_q, stream, true);
 }
 
-
 bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const int32_t* ids, const int32_t* steps,
                            int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream) {
     if (n_q <= 0) return true;
@@ -1161,57 +1159,6 @@ void qsa_decode_attn_batch_rows(const float* q, const QsaAttnPoolsRows& rows, co
         std::fprintf(stderr, "qsa_decode_attn_batch_rows: %s\n", cudaGetErrorString(e));
         std::exit(1);
     }
-}
-
-bool qwen4_tree_qsa_attn_batch(const float* q, const QsaAttnPoolsRows& rows, const int32_t* ids,
-                               const int32_t* steps, int64_t cap, const QsaShapes& s,
-                               float* scratch, float* attn, int64_t n_q, void* stream) {
-#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-    if (G != 8 || s.n_head != 16 || s.n_head_kv != 2 || s.head_dim != HD || s.page_size != 4 ||
-        n_q < 1 || n_q > kAttnRowsMax || rows.n != n_q || cap <= 0 || cap > INT32_MAX ||
-        !q || !ids || !steps || !scratch || !attn || !stream ||
-        !query_swizzle_gfx906_device() || lane_cell_attn()) return false;
-#if defined(STRATA_ATTN_PRE75_BUILT)
-    if (pre75_attn()) return false;
-#endif
-    const auto& base = rows.p[0];
-    for (int r = 0; r < n_q; ++r) {
-        const auto& p = rows.p[r];
-        if (!p.page_table || !p.k_q || !p.v_q || !p.k_scale || !p.v_scale ||
-            p.k_pool || p.v_pool || p.k_q4 || p.v_q4 || p.k_q != base.k_q ||
-            p.v_q != base.v_q || p.k_scale != base.k_scale || p.v_scale != base.v_scale) return false;
-    }
-    const int n_chunks = int((cap + CHUNK - 1) / CHUNK);
-    const long long stride = (long long) qsa_decode_attn_scratch_floats(cap, s);
-    float* part_acc = scratch;
-    float* part_m = scratch + size_t(n_chunks) * s.n_head * HD;
-    float* part_l = part_m + size_t(n_chunks) * s.n_head;
-    const float scale = 1.0f / sqrtf((float) HD);
-    const auto st = static_cast<cudaStream_t>(stream);
-    const dim3 grid{unsigned(n_chunks), unsigned(s.n_head_kv), unsigned(n_q)};
-    // Same native attn_chunk_body<1,false,false,false>; only the immutable
-    // pool descriptor changes by row. Scratch, reduction and cell order stay.
-    attn_chunk_rows_kernel<1><<<grid, THREADS, 0, st>>>(q, rows, ids, steps, int(s.n_head_kv),
-        int(s.page_size), scale, part_acc, part_m, part_l, n_chunks, int(cap), stride);
-    launch_merge_batch(steps, cap, s, scratch, attn, n_q, decode_merge_variant(n_q), st);
-    const auto error = cudaGetLastError();
-    if (error != cudaSuccess) {
-        std::fprintf(stderr, "qwen4_tree_qsa_attn_batch: %s\n", cudaGetErrorString(error));
-        std::exit(1);
-    }
-    int device = -1;
-    static thread_local bool reported[4]{};
-    if (cudaGetDevice(&device) == cudaSuccess && device >= 0 && device < 4 && !reported[device]) {
-        reported[device] = true;
-        std::fprintf(stderr, "strata Qwen4 tree QSA: GPU%d batched INT8 rows active, native decode merge=%d\n",
-                     device, decode_merge_variant(n_q));
-    }
-    return true;
-#else
-    (void)q; (void)rows; (void)ids; (void)steps; (void)cap; (void)s;
-    (void)scratch; (void)attn; (void)n_q; (void)stream;
-    return false;
-#endif
 }
 
 uint64_t qsa_decode_attn_scratch_floats(int64_t cap, const QsaShapes& s) {

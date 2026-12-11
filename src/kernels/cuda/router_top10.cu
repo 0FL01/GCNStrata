@@ -53,7 +53,6 @@
 //     version was O(k*n) with a serial `exp` inside.
 #include "strata/kernels/router_top10.hpp"
 #include "strata/kernels/native_router.hpp"
-#include "strata/core/qwen4_router_policy.hpp"
 
 #include <cuda_runtime.h>
 
@@ -187,7 +186,6 @@ __global__ void router_top10_kernel(const float* __restrict__ logits, int n_toke
             weights[(size_t) t * k + i] = (float) ((double) weights[(size_t) t * k + i] / sc);
     }
 }
-
 
 // AMD (wave64): the same routing in ONE wavefront per token.  The block-wide kernel above spends its time in
 // barriers - 10 selection passes with two __syncthreads each over 8 logical warps - not in arithmetic (43 us per
@@ -413,18 +411,7 @@ bool router_top10_variant(const float* logits, int n_tokens, int n_expert, int k
 
 void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights,
                   void* stream) {
-    // Explicit Qwen4 numerical target. The BF16 projection and route planner
-    // remain unchanged; prompt and decode use the same existing FP32 kernel.
-    if (n_tokens > 0 && n_expert == 256 && k == 8 && core::qwen4_router::enabled()) {
-        static const bool logged = [] {
-            std::fprintf(stderr, "QWEN4_ROUTER_ACTIVE path=decode math=%s experts=256 topk=8\n",
-                         core::qwen4_router::math_identity);
-            return true;
-        }();
-        (void) logged;
-        native_router_topk(logits, ids, weights, 256, 8, n_tokens, stream);
-        return;
-    }
+
     {
         // gfx906 (wave64): the one-wavefront kernel below stays the default; the S6 kernel is wave32-shaped and only
         // runs here on request (STRATA_HIP_ROUTER_FAST=1) until it is measured on this card

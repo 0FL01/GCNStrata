@@ -84,13 +84,4 @@ void qsa_decode_attn_merge_only(const int32_t* steps, int64_t cap, const QsaShap
 void qsa_decode_attn_batch_rows(const float* q, const QsaAttnPoolsRows& rows, const int32_t* ids, const int32_t* steps,
                                 int64_t cap, const QsaShapes& s, float* scratch, float* attn, int64_t n_q, void* stream);
 
-/// Explicit Qwen4 tree discriminator: INT8 shared pools with a distinct page table
-/// per node, gfx906 wave64, 16 query / 2 KV heads, page4, widths1..8. One native
-/// chunk grid and one native decode merge grid cover all rows. The per-row math
-/// and decode merge selection match qsa_decode_attn_batch exactly. False means
-/// unsupported admission and launches nothing; generic batch-rows is unchanged.
-bool qwen4_tree_qsa_attn_batch(const float* q, const QsaAttnPoolsRows& rows, const int32_t* ids,
-                               const int32_t* steps, int64_t cap, const QsaShapes& s,
-                               float* scratch, float* attn, int64_t n_q, void* stream);
-
 }  // namespace strata::kernels

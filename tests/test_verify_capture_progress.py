@@ -24,6 +24,7 @@ method = src[start:pos]
 
 preamble = r'''
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <map>
 #include <string>
@@ -58,6 +59,29 @@ int cudaStreamEndCapture(void*, cudaGraph_t* graph) { step("end"); *graph = &gra
 int cudaGraphDestroy(cudaGraph_t) { step("destroy"); return 0; }
 int cudaGraphUpload(cudaGraphExec_t, void*) { step("upload"); return failure == upload || failure == upload_and_sync; }
 int cudaStreamSynchronize(void*) { step("sync"); return failure == sync || failure == upload_and_sync; }
+int cudaGraphExecDestroy(cudaGraphExec_t) { std::abort(); }
+
+// Architecture helpers are inactive in the serial PP capture fixture. Their
+// admission stays in the extracted method; only device work is stubbed here.
+using Clock = std::chrono::steady_clock;
+double ms_since(Clock::time_point) { return 0; }
+struct Qwen4EpWindow {
+    static bool requested() { return false; }
+    bool capture(int, std::string&) { std::abort(); }
+    bool validate_owner_graph(int, int, cudaGraph_t, std::string&) { std::abort(); }
+};
+struct EpHelper {
+    bool setup(int, int, int, int, int, bool eligible, std::string&) { CHECK(!eligible); return true; }
+    bool capture(int, std::string&) { return true; }
+    bool enabled() const { return false; }
+    int parts() const { std::abort(); }
+};
+struct DensePeers {
+    bool setup(int, int, int, int, int&, int&, void*, bool eligible, std::string&) { CHECK(!eligible); return true; }
+    bool capture(int, std::string&) { return true; }
+    bool selective() const { return false; }
+    bool validate_owner_graph(int, cudaGraph_t, std::string&) { return true; }
+};
 
 // Optional graph-node diagnostics compile but are disabled for this test.
 int hipGraphGetNodes(cudaGraph_t, hipGraphNode_t*, size_t*) { std::abort(); }
@@ -69,6 +93,18 @@ struct Verifier {
     bool ar_off_ = false;
     cudaGraphExec_t exec_[4] = {}, exec_nr_[4] = {};
     void* cs_ = nullptr;
+    Qwen4EpWindow* ep_window_ = nullptr;
+    EpHelper ep_helper_;
+    DensePeers dense_peers_;
+    int device_ = 0, lb_ = 0, le_ = 1, max_t_ = 3, hits_ = 0, parts_ = 1;
+    int fixture_geometry = 0, *wt_ = &fixture_geometry, *g_ = &fixture_geometry;
+    void* head_ = nullptr;
+    struct LoopStep { int pass = 0; };
+    LoopStep* loop_steps_ = nullptr;
+    bool always_publish_ = false;
+    bool ep_helper_eligible() const { return false; }
+    bool dense_peers_eligible() const { return false; }
+    bool hs_setup(std::string&) { return true; }
     bool capture(int T, std::string& err);
     bool record_window(int T, void*, std::string& err) {
         step("record"); CHECK(T == expected_t);
