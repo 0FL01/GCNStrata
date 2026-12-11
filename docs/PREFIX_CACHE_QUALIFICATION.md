@@ -113,7 +113,10 @@ cold-only performance. Interleaved parked conversations require their separate
 memory/restore qualification before increasing the host parking budget.
 
 Promotion and recovery automation should run this gate on the newly selected
-production configuration, including MTP1207, before recording deployment success.
+native production configuration before recording deployment success. The
+owner-approved text-first runtime has no vision or legacy MTP1207 release
+requirement; archived alternate measurements do not impose those features on
+the new runtime.
 Keep the cache-enabled rollback identity distinct from old cold-reference pins.
 The gate does not rewrite selection guards or claim that historical receipts
 belong to the newly selected cache-enabled profile.
