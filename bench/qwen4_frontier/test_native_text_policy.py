@@ -81,8 +81,55 @@ class WarmTextContract(unittest.TestCase):
         for name, spec in P.PROFILES.items():
             if name == P.ORIGINAL: continue
             self.assertEqual(N.resolved_implementation(config(name)['env']), spec['implementation'])
-            if name != P.QSA_OUTPUT:
+            if name not in (P.QSA_OUTPUT, P.GDN_QKV):
                 self.assertEqual(N.W4A4_BANK_INVENTORIES[name], (spec['packed_experts'], spec['extra_bytes']))
+
+    def test_gdn_qkv_is_one_explicit_family_on_plain_phase(self):
+        before, after = config(P.PHASE), config(P.GDN_QKV)
+        P.transition(before, after, declaration(P.PHASE, P.GDN_QKV))
+        self.assertEqual(N.resolved_implementation(after['env']), N.GDN_QKV_IMPL)
+        for change in ({'STRATA_Q4_W4A4': 'g16-g32pp-front32-coeff16'},
+                       {'STRATA_Q4_W4A4': 'g16-g32pp-coeff16'}, {'STRATA_Q4_W4A4': 'g16-g32pp-front32'},
+                       {'STRATA_Q4_HC_DOT2': '2'}, {'STRATA_Q4_ROUTER_F32': '1'},
+                       {'STRATA_Q4_NATIVE_COMPOSITION': '1'}, {'STRATA_Q4_HC_HPA_WEIGHTS': '0'}):
+            bad = copy.deepcopy(after); bad['env'].update(change)
+            with self.subTest(change=change), self.assertRaises(RuntimeError): P.serving_config(bad, P.GDN_QKV)
+            with self.subTest(change=change), self.assertRaises(RuntimeError): N.resolved_implementation(bad['env'])
+
+    def test_gdn_qkv_full_bank_readback_and_consumer_census(self):
+        lines = [f'DENSE_W4_PROFILE math={P.GDN_QKV} layout={N.DENSE_LAYOUT} layers=30 banks=30 '
+                 'payload_bytes=346030080 originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32']
+        for layer in N.GDN_QKV_LAYERS:
+            lines.append(f'DENSE_W4_BANK dev={layer//10} layer={layer} name=blk.{layer}.attn_qkv.weight '
+                         'K=2048 M=8192 source_bytes=17825792 packed_bytes=11534336 verified_bytes=11534336 '
+                         'full_payload_fnv=0123456789abcdef')
+        for owner in range(4):
+            count = 8-owner%2; payload = count*11534336
+            lines.append(f'DENSE_W4_OWNER_COMPLETE math={P.GDN_QKV} layout={N.DENSE_LAYOUT} dev={owner} '
+                         f'first={owner*10} last={owner*10+10} banks={count} payload_bytes={payload} verified_bytes={payload} '
+                         'full_byte_readback=1 fp16_finite=1 originals_retained=1')
+        log = '\n'.join(lines)+'\n'
+        dense = N.dense_bank_witness(log, gdn_qkv=True)
+        experts = {'math_identity': P.PHASE, 'resident_experts': 10240, 'packed_experts': 6144,
+                   'extra_bytes': 2818572288, 'full_byte_readback': True, 'layers': {str(i): {} for i in range(40)}}
+        banks = {'math_identity': P.GDN_QKV, 'experts': experts, 'dense': dense}
+        P.bank_summary(banks, P.GDN_QKV)
+        for bad in ('\n'.join(lines[1:]), log+lines[1]+'\n', log.replace('blk.0.attn_qkv', 'blk.0.attn_gate'),
+                    log.replace('packed_bytes=11534336', 'packed_bytes=11534335', 1),
+                    log.replace('dev=0 layer=0', 'dev=1 layer=0'), log.replace('fp16_finite=1', 'fp16_finite=0')):
+            with self.assertRaises(RuntimeError): N.dense_bank_witness(bad, gdn_qkv=True)
+        for key, value in (('math_identity', P.QSA_OUTPUT), ('layout_identity', 'other-layout'),
+                           ('extra_bytes', 57671680), ('resident_dense_banks', 29),
+                           ('finite_prompt_weights', False), ('banks', {})):
+            bad = copy.deepcopy(banks); bad['dense'][key] = value
+            with self.subTest(key=key), self.assertRaises(RuntimeError): P.bank_summary(bad, P.GDN_QKV)
+        consumers = [f'DENSE_W4_GDN_QKV path={path} layer={layer}'
+                     for path in ('prefill', 'verifier-record') for layer in N.GDN_QKV_LAYERS]
+        witness = N.runtime_witness('\n'.join(consumers), N.GDN_QKV_IMPL)
+        self.assertEqual(witness['required_layers'], list(N.GDN_QKV_LAYERS))
+        for bad in (consumers[1:], consumers+[consumers[0]], consumers+['DENSE_W4_GDN_QKV path=scalar layer=3'],
+                    consumers+['DENSE_W4_QSA_OUTPUT path=verifier-record layer=3']):
+            with self.assertRaises(RuntimeError): N.runtime_witness('\n'.join(bad), N.GDN_QKV_IMPL)
 
     def bank(self):
         return {'math_identity': P.COMBINED, 'resident_experts': 10240, 'packed_experts': 8192,
@@ -106,6 +153,10 @@ class WarmTextContract(unittest.TestCase):
         self.assertEqual(W.numerical_implementation(SimpleNamespace(numerical_policy=N), plan, config(P.COMBINED)['env']),
                          'w4a4-phase-front32-coeff16')
         self.assertIsNone(W.runtime_witness(SimpleNamespace(numerical_policy=N), '', 'w4a4-phase-front32-coeff16'))
+        plan['profile']['numerical_profile'] = P.GDN_QKV
+        self.assertEqual(W.numerical_implementation(SimpleNamespace(numerical_policy=N), plan, config(P.GDN_QKV)['env']),
+                         N.GDN_QKV_IMPL)
+        with self.assertRaises(RuntimeError): W.runtime_witness(SimpleNamespace(numerical_policy=N), '', N.GDN_QKV_IMPL)
 
     def test_state_gate_cannot_borrow_other_profile_or_omit_an_arm(self):
         target = declaration()['candidate']

@@ -706,6 +706,7 @@ private:
     float *inj_ = nullptr, *inj2_ = nullptr, *lo_ = nullptr, *rs_ = nullptr, *xn_ = nullptr;
     unsigned* hcs_ = nullptr;   // the HC read's sync words (gfx906 one-kernel read), kFusedGrSyncWords
     uint8_t* xq_ = nullptr;                                   // T columns of q8_1
+    uint8_t* dense_qkv_xq_ = nullptr;                         // selective GDN QKV native A8; never aliases the gate's Q8_1
     uint8_t* xil_ = nullptr;                                  // fork F4: the interleaved copy of xq_'s 2-4 columns
     uint8_t* sh_xq_ = nullptr;                                // T columns of q8_1 for shared expert branch
     float *qkv_L_ = nullptr, *h_L_ = nullptr, *gate_L_ = nullptr, *beta_L_ = nullptr;   // per GDN layer

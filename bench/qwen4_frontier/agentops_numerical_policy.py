@@ -50,6 +50,9 @@ QSA_OUTPUT_PROFILE = 'qwen4-phase-dense-qsa-output-w4a8-w4f16-v1'
 QSA_OUTPUT_IMPL = 'phase-dense-qsa-output'
 QSA_OUTPUT_DELTA = {DENSE_CONTROL: 'qsa-output'}
 QSA_OUTPUT_LAYERS = tuple(range(3, 40, 4))
+GDN_QKV_PROFILE = 'qwen4-phase-dense-gdn-qkv-w4a8-w4f16-v1'
+GDN_QKV_IMPL = 'phase-dense-gdn-qkv'
+GDN_QKV_LAYERS = tuple(layer for layer in range(40) if layer % 4 != 3)
 ROUTER_PROFILE = 'qwen4-router-f32-softmax-top8-v1'
 ROUTER_CONTROL = 'STRATA_Q4_ROUTER_F32'
 PHASE_ROUTER_PROFILE = 'qwen4-phase-router-f32-ablation-v1'
@@ -116,6 +119,11 @@ def resolved_implementation(env):
         need(env[ROUTER_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, DENSE_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
              'Standalone FP32 router implementation required')
         return 'router-f32'
+    if env.get(DENSE_CONTROL) == 'gdn-qkv':
+        need(env.get(W4A4_CONTROL) == 'g16-g32pp' and env.get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
+             not {CONTROL, ROUTER_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
+             'GDN QKV-only needs exact ordinary Phase and original HC/router; expert successors are separate profiles')
+        return GDN_QKV_IMPL
     if env.get(DENSE_CONTROL) == QSA_OUTPUT_DELTA[DENSE_CONTROL]:
         need(env.get(W4A4_CONTROL) == 'g16-g32pp' and
              not {CONTROL, ROUTER_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
@@ -281,7 +289,7 @@ def bank_log_ready(log, implementation):
     if implementation == PHASE_ROUTER_IMPL:
         return (bool(re.search(r'^QWEN4_PHASE_ROUTER_PROFILE ', log, re.M)) and
                 bank_log_ready(log, 'w4a4-phase') and bank_log_ready(log, 'router-f32'))
-    if implementation == QSA_OUTPUT_IMPL:
+    if implementation in (QSA_OUTPUT_IMPL, GDN_QKV_IMPL):
         return bank_log_ready(log, 'w4a4-phase') and bank_log_ready(log, 'dense-w4a8-f16')
     if implementation == 'native-original-dense':
         return (bool(re.search(r'^NATIVE_COMPOSITION_PROFILE ', log, re.M)) and
@@ -321,15 +329,19 @@ def runtime_witness(log, implementation):
     if implementation == PHASE_ROUTER_IMPL:
         phase_router_startup_witness(log)
         return {'math_identity': PHASE_ROUTER_PROFILE, 'router': runtime_witness(log, 'router-f32')}
-    if implementation == QSA_OUTPUT_IMPL:
-        prefix = 'DENSE_W4_QSA_OUTPUT '
+    if implementation in (QSA_OUTPUT_IMPL, GDN_QKV_IMPL):
+        gdn = implementation == GDN_QKV_IMPL
+        prefix = 'DENSE_W4_GDN_QKV ' if gdn else 'DENSE_W4_QSA_OUTPUT '
+        layers = GDN_QKV_LAYERS if gdn else QSA_OUTPUT_LAYERS
         rows = [line for line in log.splitlines() if line.startswith(prefix)]
         required = {f'{prefix}path={path} layer={layer}' for path in ('prefill','verifier-record')
-                    for layer in QSA_OUTPUT_LAYERS}
-        allowed = required | {f'{prefix}path=scalar layer={layer}' for layer in QSA_OUTPUT_LAYERS}
+                    for layer in layers}
+        allowed = required | {f'{prefix}path=scalar layer={layer}' for layer in layers}
         need(len(rows) == len(set(rows)) and required <= set(rows) <= allowed,
-             'Each QSA output needs a W4F16 launch and W4A8 verifier graph record')
-        return {'math_identity': QSA_OUTPUT_PROFILE, 'required_layers': list(QSA_OUTPUT_LAYERS),
+             'Each selected dense projection needs a W4F16 launch and W4A8 verifier graph record')
+        other = 'DENSE_W4_QSA_OUTPUT ' if gdn else 'DENSE_W4_GDN_QKV '
+        need(not any(line.startswith(other) for line in log.splitlines()), 'Undeclared selective dense consumer')
+        return {'math_identity': GDN_QKV_PROFILE if gdn else QSA_OUTPUT_PROFILE, 'required_layers': list(layers),
                 'prefill_launch_and_verifier_record': True, 'graph_records_are_not_execution_counts': True}
     if implementation in BODY_IMPLEMENTATIONS.values():
         profile = next(p for p, i in BODY_IMPLEMENTATIONS.items() if i == implementation)
@@ -346,12 +358,15 @@ def runtime_witness(log, implementation):
             'experts': 256, 'topk': 8, 'unchanged_original_weights': True}
 
 
-def dense_bank_witness(log, qsa_output=False):
+def dense_bank_witness(log, qsa_output=False, gdn_qkv=False):
+    need(not (qsa_output and gdn_qkv), 'Only one selective dense family is declared')
     expected = dense_shapes()
     if qsa_output:
         expected = {f'blk.{layer}.attn_output.weight': (layer, 4096, 2048) for layer in QSA_OUTPUT_LAYERS}
+    if gdn_qkv:
+        expected = {f'blk.{layer}.attn_qkv.weight': (layer, 2048, 8192) for layer in GDN_QKV_LAYERS}
     expected_layers = {v[0] for v in expected.values()}
-    math_identity = QSA_OUTPUT_PROFILE if qsa_output else DENSE_PROFILE
+    math_identity = QSA_OUTPUT_PROFILE if qsa_output else GDN_QKV_PROFILE if gdn_qkv else DENSE_PROFILE
     total = sum(k*m//32*22 for _, k, m in expected.values())
     profile = (f'DENSE_W4_PROFILE math={math_identity} layout={DENSE_LAYOUT} layers={len(expected_layers)} banks={len(expected)} '
                f'payload_bytes={total} originals_retained=1 prefill=fp16-expansion-each-call decode=w4a8-direct-f32')
@@ -433,12 +448,13 @@ def bank_witness(log, dot):
                   'router': router_startup_witness(log)}
         require_bank_summary(result, PHASE_ROUTER_PROFILE)
         return result
-    if dot == QSA_OUTPUT_IMPL:
+    if dot in (QSA_OUTPUT_IMPL, GDN_QKV_IMPL):
         need(not any(line.startswith(('NATIVE_COMPOSITION_PROFILE ', 'QWEN4_ROUTER_PROFILE ', 'QWEN4_MODALITY_PROFILE ',
                                     'QWEN4_HC_DOT2_', 'QWEN4_HC_MIXED_BF16_'))
                      for line in log.splitlines()), 'Unexpected altered HC/router or modality profile')
-        return {'math_identity': QSA_OUTPUT_PROFILE, 'experts': bank_witness(log, 'w4a4-phase'),
-                'dense': dense_bank_witness(log, qsa_output=True)}
+        gdn = dot == GDN_QKV_IMPL
+        return {'math_identity': GDN_QKV_PROFILE if gdn else QSA_OUTPUT_PROFILE, 'experts': bank_witness(log, 'w4a4-phase'),
+                'dense': dense_bank_witness(log, qsa_output=not gdn, gdn_qkv=gdn)}
     if dot in BODY_IMPLEMENTATIONS.values():
         profile = next(p for p, i in BODY_IMPLEMENTATIONS.items() if i == dot)
         composition_startup_witness(log, profile)

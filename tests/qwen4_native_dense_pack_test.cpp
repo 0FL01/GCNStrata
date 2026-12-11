@@ -12,7 +12,8 @@ void need(bool q){if(!q)throw std::runtime_error("dense pack test failure");}
 template<class T>T load(const uint8_t* p){T x;std::memcpy(&x,p,sizeof x);return x;}
 int main(){
     uint64_t groups=0,values=0;
-    for(int k:{2048,4096})for(int m:{1,7,8,9,512,2048}){
+    for(int k:{2048,4096})for(int m:{1,7,8,9,512,2048,8192}){
+        if(m==8192 && k!=2048)continue; // exact selected GDN QKV bank, including its final output row
         const auto l=K::qwen4_dense_w4_layout(k,m);
         std::vector<uint8_t> in(l.groups*34),out(l.bytes+512,0xa7),copy;
         for(size_t b=0;b<l.groups;++b){

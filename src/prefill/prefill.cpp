@@ -2779,7 +2779,7 @@ bool native_proj(Gemm& gm, const core::WeightRef* w, const uint16_t* X, float* Y
            !gm.dense_w4(X,w->dense_w4,Y,T,w->ne1,w->ne0,ldy,ldx)){
             err="prefill: explicit W4F16 admission/launch failed: "+name;return false;
         }
-        core::qwen4_dense_w4::note_qsa_output(core::qwen4_dense_w4::config(),
+        core::qwen4_dense_w4::note_selected(core::qwen4_dense_w4::config(),
             core::qwen4_dense_w4::Consumer::Prefill,dense_shape.layer);
         return true;
     }

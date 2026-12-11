@@ -391,6 +391,9 @@ int main() {
         };
         check(with_dense("qsa-output") != session_config_fingerprint(phase), "QSA output-only cannot restore Phase state");
         check(with_dense("qsa-output") != with_dense("1"), "QSA output-only cannot restore full-dense state");
+        check(with_dense("gdn-qkv") != session_config_fingerprint(phase), "GDN QKV-only cannot restore Phase state");
+        check(with_dense("gdn-qkv") != with_dense("qsa-output") && with_dense("gdn-qkv") != with_dense("1"),
+              "GDN QKV-only owns a distinct dense state identity");
         auto expert_identity = [&](const char* math) {
             auto d=c; d.switches.emplace_back(math,1); return session_config_fingerprint(d);
         };

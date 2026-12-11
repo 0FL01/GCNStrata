@@ -156,7 +156,7 @@ bool gemv_quantized(const WeightRef& w, const Planes& p, const strata::kernels::
            !qwen4_dense_w4_mm(w.dense_w4,w.native_q8_1,y,dense_shape.k,dense_shape.m,1,dense_shape.m,8,6,stream)){
             err=name+": explicit W4A8 scalar projection admission/launch failed";return false;
         }
-        qwen4_dense_w4::note_qsa_output(qwen4_dense_w4::config(),qwen4_dense_w4::Consumer::Scalar,dense_shape.layer);
+        qwen4_dense_w4::note_selected(qwen4_dense_w4::config(),qwen4_dense_w4::Consumer::Scalar,dense_shape.layer);
         return true;
 #else
         err=name+": dense W4 requires gfx906";return false;
@@ -338,9 +338,11 @@ st_begin(layer, 12, stream);
 // ---- 6. the recurrence.  q and k are the (16, 128) views; v is the (48, 128) view.  The stage marks for
 // it live at the end of the alpha/beta/gate line above, because the gate and the step are one sequence.
 // ---- 7. z, then y = rms_norm(o) * ssm_norm * sigmoid(z).  SIGMOID, not SiLU.
-// qkv's native quantize of `mixed` is still in the shared q8_1 scratch: nothing native ran in between.
+// QKV's native image is still in the shared scratch. Selective W4 QKV wrote
+// A8 rather than original Q8_1, so the original gate must quantize mixed again.
 if (!gemv_quantized(*w_gate, p_gate, f_gate, b.x_q8_0, b.x_q8k, b.z, g.n_embd, g.ssm_value_dim, v.name("attn_gate.weight"), stream, err, mixed,
-                    w_qkv->native_data != nullptr && w_gate->native_data != nullptr)) return false;
+                    w_qkv->native_data != nullptr && w_gate->native_data != nullptr &&
+                    !qwen4_dense_w4::config().gdn_qkv_only)) return false;
 try {
     if (fused_gdn) fused_gdn_step_norm(b.state, b.h, b.h + qk, b.h + 2 * qk, b.gate, b.beta, b.z, ssm_norm, RMS_EPS, b.y,
                                        (int) g.ssm_k_heads, (int) g.ssm_v_heads, stream);
