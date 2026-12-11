@@ -35,14 +35,15 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
         if (r % 1000 == 998) x = 1.0f;
         lg[i] = x;
     }
+    const int variants = n_expert == 256 && topk == 8 ? 4 : 3;
     const size_t out = (size_t) rows * topk;
-    float *d_l = nullptr, *d_w[3] = {};
-    int* d_i[3] = {};
+    float *d_l = nullptr, *d_w[4] = {};
+    int* d_i[4] = {};
     CHECK(hipMalloc(&d_l, lg.size() * 4));
     CHECK(hipMemcpy(d_l, lg.data(), lg.size() * 4, hipMemcpyHostToDevice));
-    std::vector<int> ids[3];
-    std::vector<float> w[3];
-    for (int v = 0; v < 3; ++v) {
+    std::vector<int> ids[4];
+    std::vector<float> w[4];
+    for (int v = 0; v < variants; ++v) {
         CHECK(hipMalloc(&d_w[v], out * 4));
         CHECK(hipMalloc(&d_i[v], out * 4));
         CHECK(hipMemset(d_w[v], 0x3c, out * 4));   // what an unwritten rank keeps (NaN rows)
@@ -58,7 +59,7 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
         CHECK(hipMemcpy(w[v].data(), d_w[v], out * 4, hipMemcpyDeviceToHost));
     }
     int fails = 0;
-    for (int v = 1; v < 3; ++v) {
+    for (int v = 1; v < variants; ++v) {
         int bad = 0;
         for (int r = 0; r < rows; ++r)
             if (std::memcmp(&ids[0][(size_t) r * topk], &ids[v][(size_t) r * topk], topk * 4) ||
@@ -69,25 +70,40 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
                 ++bad;
             }
         std::printf("%s %d experts, k %d, %d rows: %s vs the portable kernel: %d rows differ\n", bad ? "FAIL" : "PASS",
-                    n_expert, topk, rows, v == 1 ? "fast kernel" : "fast kernel, serial path", bad);
+                    n_expert, topk, rows, v == 3 ? "four per lane" : v == 1 ? "fast kernel" : "fast kernel, serial path", bad);
         fails += bad != 0;
     }
     // time: single-token calls back to back
     hipEvent_t e0, e1;
     CHECK(hipEventCreate(&e0));
     CHECK(hipEventCreate(&e1));
-    for (int v = 0; v < 2; ++v) {
-        const int reps = 2000;
-        CHECK(hipEventRecord(e0));
-        for (int i = 0; i < reps; ++i)
-            k::router_top10_variant(d_l + (size_t) (i % 64) * n_expert, 1, n_expert, topk, d_i[v], d_w[v], nullptr, v);
-        CHECK(hipEventRecord(e1));
+    hipStream_t stream;
+    CHECK(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking));
+    for (int t = 1; t <= 4; ++t) for (int v : {1, 3, 3, 1}) {
+        if (v >= variants) continue;
+        hipGraph_t graph;
+        hipGraphExec_t exec;
+        CHECK(hipStreamBeginCapture(stream, hipStreamCaptureModeThreadLocal));
+        for (int i = 0; i < 64; ++i)
+            if (!k::router_top10_variant(d_l + size_t(i*t) * n_expert, t, n_expert, topk,
+                                         d_i[v], d_w[v], stream, v)) return 2;
+        CHECK(hipStreamEndCapture(stream, &graph));
+        CHECK(hipGraphInstantiate(&exec, graph, nullptr, nullptr, 0));
+        CHECK(hipGraphLaunch(exec, stream));
+        CHECK(hipEventRecord(e0, stream));
+        for (int i = 0; i < 32; ++i) CHECK(hipGraphLaunch(exec, stream));
+        CHECK(hipEventRecord(e1, stream));
         CHECK(hipEventSynchronize(e1));
-        float ms = 0;
+        float ms;
         CHECK(hipEventElapsedTime(&ms, e0, e1));
-        std::printf("  %s: %.2f us per single-token call\n", v ? "fast" : "portable", 1000.0f * ms / reps);
+        std::printf("  E=%d T=%d v=%d %.3f us\n", n_expert, t, v, ms*1000/(64*32));
+        CHECK(hipGraphExecDestroy(exec));
+        CHECK(hipGraphDestroy(graph));
     }
-    for (int v = 0; v < 3; ++v) { (void) hipFree(d_w[v]); (void) hipFree(d_i[v]); }
+    CHECK(hipStreamDestroy(stream));
+    CHECK(hipEventDestroy(e0));
+    CHECK(hipEventDestroy(e1));
+    for (int v = 0; v < variants; ++v) { (void) hipFree(d_w[v]); (void) hipFree(d_i[v]); }
     (void) hipFree(d_l);
     return fails;
 }
@@ -95,7 +111,7 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
 int main() {
     int fails = 0;
     fails += compare(512, 10, 65536, 17);
-    fails += compare(256, 8, 8192, 5);
+    fails += compare(256, 8, 65536, 5);
     std::printf("FAILURES: %d\n", fails);
     return fails ? 1 : 0;
 }
