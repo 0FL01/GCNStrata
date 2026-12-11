@@ -1,34 +1,9 @@
-# Explicit W4A4 arithmetic by consumer phase
+# Phase expert arithmetic
 
-`STRATA_Q4_W4A4=g16-g32pp` selects
-`qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3`. Target T1 and every
-speculative verifier row use per16 activation quantization. Every prompt
-API row uses per32 quantization; its slices of at least16 tokens use the
-measured per32 bulk4 dataflow, and smaller prompt slices use the equivalent
-per32 narrow dataflow. A final prompt token handled through target T1 uses
-the decode mode. Selection is explicit consumer semantics, not an implicit
-token-width switch between numerical targets.
+`STRATA_Q4_W4A4=g16-g32pp` selects `qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3`. Decode and speculative verifier rows use per16 activation quantization. Prompt rows use per32; bulk slices use the existing bulk4 path and smaller slices its per32 narrow implementation. A final prompt token handled through target T1 uses decode semantics.
 
-Both phases consume the same immutable affine W4 GU and midpoint W4 Down
-bank, including original Q4 GU codes. Both projections retain native DOT8.
-There is no original-MMQ fallback, copied original expert bank or new device
-kernel. The profile keeps the admitted G16 maximum input/hidden scratch
-extents, which also contain the smaller per32 images. Each consumer's
-preparation, GU, SwiGLU and Down entries are selected together.
+Both phases consume immutable affine W4 GU and midpoint W4 Down banks through native DOT8. Preparation, GU, SwiGLU and Down dispatch must agree on the numerical target and storage extent. Selection is by consumer semantics, not an accidental token-width change.
 
-The new identity participates in native session and resident bank witnesses.
-Process control is frozen before capture; RESET or later environment changes
-cannot switch a live session to another arithmetic. Existing OFF, per32 and
-full-G16 controls keep their original behavior and identities.
+The ready source `96d59d26` has historical 8/8 cold AgentOps qualification and completed own cache6 state/rollback, filled350K and actual long OpenCode continuation. Full matched warm AgentOps qualification and deployment remain. See [the current goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) for exact identities and evidence; old R12 pending labels are superseded.
 
-The motivation is the R12 full-G16 result: own state and actual350K capacity
-pass, but complete64K prefill is8.10% slower than the selected runtime.
-The previously measured per32 bulk runtime cost increase was2.95%; it did
-not qualify that runtime's task quality. Neither historical result qualifies
-this new mixed target. The current source requires fresh own T1/speculation,
-all30GDN state/rollback/STOP/reset, actual64K cost,350K capacity and unchanged
-live AgentOps tasks with own replay before any production selection.
-
-## Early R12 hardware evidence
-
-The own-target short gate045 passed exact64-token T1/spec results and all30 GDN final states. Full64K prefill ratio was1.0297826348 versus selected e12, within the frozen1.05 bound. Full state/rollback,350K and real task quality remain open for this distinct target. See [the hardware receipt and scope](../bench/qwen4_decode/QWEN4_W4A4_PHASE_R12.md).
+Coeff16 and Front32 extend the implementation with their own explicit bank/layout semantics. Their promising component results do not establish full-model quality or additive gains. [Coeff16 notes](../bench/qwen4_decode/QWEN4_COEFF16_RUNTIME.md) and [Front32 notes](../bench/qwen4_decode/QWEN4_FRONT32_RUNTIME.md) describe the retained code.

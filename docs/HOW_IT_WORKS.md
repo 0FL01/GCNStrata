@@ -1,23 +1,11 @@
-# How GCNStrata executes a model
+# How Qwen4 executes
 
-GCNStrata specializes two MoE model families for gfx906. Each token uses a small routed subset of the model's experts, together with dense attention/mixing, shared projections and model-specific state. Where those experts live and which device owns each phase determine both latency and memory use.
+The maintained Qwen4 profile keeps all 10,240 experts on four gfx906 GPUs and partitions layers with PP4. Each generated token combines routed expert work with dense/mixer operations, GDN/QSA state and output projection. Prefill handles fresh input in bulk; decode advances a single conversation.
 
-## Qwen4Exp
+DFlash proposes tokens and the target verifies them. Only an accepted prefix becomes committed model state. Rejected proposals must roll back coherently, and STOP must leave a recoverable boundary. The owner permits new arithmetic; correctness is measured against the target's own semantics and unchanged real-task outcomes.
 
-The native engine can keep hot experts in GPU memory and compute required misses on the CPU, using host storage and transfer scheduling appropriate to the profile. Dense and model-specific work includes GDN, QSA, hyper-connections and PLE/N-gram access. Several GPUs can own different layer ranges and overlap verifier windows.
+Long agent conversations benefit from checkpoints. The production policy keeps six prompt checkpoints, adds periodic checkpoints every 16,384 tokens and uses no host conversation parking. A continuation restores a compatible token frontier and processes the remainder. Actual HTTP cached-token accounting and native read/reuse counters must agree.
 
-MTP proposes tokens that the target verifies. The proposal count and accepted state are not interchangeable: the engine must commit only the accepted prefix and restore every affected state correctly. Stock T1 and Loop paths have distinct control and resource behavior. Their measured profiles are explicit rather than selected automatically by a generic hardware wizard.
+Single-stream performance depends on useful speculation, expert and non-expert compute, transfers and checkpoint work. Measure native generated tokens/s together with TTCR and warm prefill. The [current budget and candidate](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) explain where the existing evidence points.
 
-## Inkling-2-Mini
-
-The poly engine retains Inkling's resident expert, TP2 and DualTP execution, native DFlash2 proposals, attention helpers and distributed vocabulary projection. Extra GPU roles trade memory replication, peer transfers and concurrency. The target, drafter and optional CPU vision encoder have separate metadata and numerical contracts.
-
-## Why sessions and memory matter
-
-Long agent conversations repeatedly restore, extend and reuse prefixes. The fastest isolated matrix multiplication is not necessarily the fastest request once cache ownership, CPU work, transfers, restore and speculative verification are included. SAVE/RESTORE and STOP must preserve committed state and free/reuse storage only after outstanding work has drained.
-
-A configuration binds weights, tensor formats, tokenizer, placement, context and execution controls. Changing one can change both arithmetic and memory. [DETAILS](DETAILS.md) maps the source contracts; [OPERATIONS](OPERATIONS.md) distinguishes observed deployment from historical qualification; [RESEARCH_RUNS](RESEARCH_RUNS.md) describes how to test an improvement.
-
-## Previous documentation
-
-The [pre-cleanup guide](https://github.com/0FL01/GCNStrata/blob/3741f9681180e6f0061455b13ca86671a48146e5/docs/HOW_IT_WORKS.md) is retained in Git history. Its platform recipes, defaults and benchmark results describe that source revision and their original measurement conditions.
+[Architecture](DETAILS.md) maps the source; [operations](OPERATIONS.md) identifies deployment. [Inkling / strata-poly](INKLING.md) has its own execution model and is separate from this Qwen4 context.

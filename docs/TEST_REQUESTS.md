@@ -1,15 +1,14 @@
-# Qualification requests
+# Validation scope
 
-The maintained hardware target is gfx906 and the two target families are Qwen4Exp and Inkling-2-Mini. Read the [goal map](goals/README.md) and [ledger](goals/ledger.md) for current hypotheses and their conditions; this page does not create a second status ledger.
+Choose checks that establish the changed behavior.
 
-For cleanup and dependency changes, qualify both engines' real compile/link graph and role-aware model admission. Device gates must bind the actual source/ELF/toolchain, mixed quantization, target/drafter/tokenizer, topology, context, placement and session configuration. The [operations guide](OPERATIONS.md) distinguishes the observed Qwen profile from stored Inkling qualification.
+- **Source/dependency cleanup:** configure, compile and link the retained targets; run relevant host regression tests, model/config admission and import checks. Shared dependencies also need `strata-poly` compile/link.
+- **Arithmetic or state changes:** exercise the target's own deterministic output/state, accepted-prefix commit/rollback, forced rejection where relevant, STOP/reset and compatible continuation on actual hardware.
+- **Production promotion:** unchanged permanent AgentOps tasks/oracles, real TTCR and native decode, own replay where relevant, working warm prefix reuse and the required long-context capacity evidence.
+- **Deployment or recovery:** verify selected source/ELF/config, health/loaded state, real process cache arguments and actual warm continuation. A health endpoint alone does not prove cache reuse.
 
-Changes to arithmetic require exact comparisons where the existing contract is exact. Changes to scheduling, allocation or session behavior require raw IDs and committed state, SAVE/RESTORE, STOP/drain, cold/warm cache reuse, speculation and affected adaptive placement. Count actual route executions and preserve failures/refusals. Long-context admission alone is not a long-context test.
+Old MMQ equality, historical reduction order, vision, MTP1207 alternates and old SAVE-format compatibility are not new Qwen4 gates. Preserve the new target's own correctness. Reuse completed gates for unchanged runtime identities.
 
-Use CPU tests and isolated builds to resolve source/configuration/lifecycle questions before scarce device time. Run device work only through the current guarded slot, without interrupting active requests or bypassing identity drift. Describe blocked gates precisely; never substitute CPU results for GPU parity or performance.
+The [permanent harness](../tools/agentops/README.md) defines task quality. [Prefix-cache qualification](PREFIX_CACHE_QUALIFICATION.md) protects the serving-cache regression. Neither CPU mocks nor a small smoke request qualifies full-model performance.
 
-Report results using [COMMUNITY_BENCHMARKS](COMMUNITY_BENCHMARKS.md). Out-of-scope hardware/model performance is not needed to justify their product removal.
-
-## Previous documentation
-
-The [pre-cleanup guide](https://github.com/0FL01/GCNStrata/blob/3741f9681180e6f0061455b13ca86671a48146e5/docs/TEST_REQUESTS.md) is retained in Git history. Its platform recipes, defaults and benchmark results describe that source revision and their original measurement conditions.
+Historical results remain scoped to their original source, ELF, inputs and cache conditions. See [the goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) for what is already complete and what remains.

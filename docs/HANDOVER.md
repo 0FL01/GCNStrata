@@ -1,0 +1,43 @@
+# Next performance-agent handover
+
+**Objective:** ≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks. Hardware is four Vega20 gfx906 GPUs with 16 GiB each and 121 GiB usable host RAM; PP4, all 10,240 experts resident, 350K context. The cleanup performed no performance R&D or Phase deployment.
+
+## Access and source
+
+- nc-lab account: `opencode`.
+- Canonical checkout after cleanup: `/home/opencode/ai/strata-mi50-lain/GCNStrata`, branch `main`, origin `https://github.com/0FL01/GCNStrata.git`.
+- Private SSH/Git access note: **`/home/opencode/.config/gcnstrata/access.private.md`** (mode 0600). It replaces the old temporary owner-packet path. Existing SSH keys and Git authentication are unchanged.
+- amude account: `radneon`; R&D root: `/home/radneon/strata-rd/qwen4-decode-frontier-20261209`.
+- Deployment directory: `/home/radneon/strata`; existing credentials remain in their private installed locations. Do not copy secret values into Git.
+
+Start from current `main` and read [AGENTS](../AGENTS.md) plus [the 68-line execution context](goals/2026-12-09-qwen4-decode-frontier-gfx906.md). Historical journals are available on demand, not required reading.
+
+## Live baseline and first task
+
+e12 source `e12e899feb9d40353267c149f2876946aa184e56`, ELF `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`, is restored with config `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`. Cache policy is **6 / 16384 / zero conversation parking**. The old window-02 worker closed with exit zero. Recovery verified healthy/loaded service and 98.81% reuse on an append-only smoke; it is not a new speed measurement.
+
+Historical warm reference: **115.612 t/s, 8/8 PASS, TTCR 420.781 s, own replay 28/28**. Actual OpenCode warm prefix reuse was 98.3%.
+
+**First remaining release task:** full matched warm AgentOps qualification of ready Phase source `96d59d2632657e5e281116c37a8bf837dcfd568c`, then deployment if qualified. Release: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`.
+
+Phase's historical **127.661 t/s / 8/8 / 381.099 s** is a cold reference. Cache6 own-state/rollback, actual350K jobs101/102 and the 43.5K–61.6K OpenCode loop are already complete. Do not rebuild its unchanged ELF or repeat those gates.
+
+## Remaining implementation context
+
+Front32 + Coeff16 and selective 30-matrix GDN QKV W4A8 are in main, with full-model hardware qualification pending. HC W8A8 WIP is archived at `071502fb`; GDN capture/test WIP at `e1df1057`; EP4 QSA rows2 WIP at `9469558c`. [The goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) contains exact refs and component results.
+
+Measured routed T2/T3 budgets are 4.595/6.390 ms; the remaining body is 14.325/16.315 ms. Native roof is already known: ~77 TOPS INT4, 37.6 TOPS INT8, 18.9 TFLOPS FDOT2 per card. Address dense/mixer, verifier and useful speculation as well as experts; do not repeat hardware discovery.
+
+Closed unchanged paths: Phase+QSA output, Phase+FP32 router, full dense/HC/router composition, original-dense ablation, Tree+MICRO, linear carry, prior EP/TP and W4A8 GU-only. Vision/modality rebind/Resident Dual/host-one and legacy MTP1207 compatibility are retired requirements.
+
+## Tools and retained evidence
+
+- Native measurement: `bench/qwen4_decode/profile_native.py`; [invocation](../bench/qwen4_decode/PROFILE_NATIVE.md).
+- Live tasks and own replay: unchanged `tools/agentops/harness.py`; [commands](../tools/agentops/README.md).
+- Deployment: existing `~/strata/stratactl` and explicit selected Compose/config/ELF; [operations](OPERATIONS.md).
+- Prefix-cache regression: existing `tools/qualification/prefix_cache.py`.
+- Git historical evidence and WIP refs: [EVIDENCE](EVIDENCE.md). No unfinished kernel was merged merely to preserve it.
+- nc-lab private historical packets: `~/.local/share/gcnstrata/evidence/reset-20261211-private.tar.gz`, with adjacent SHA/index. They are outside the active source tree.
+- amude recovery, tensor census and cleanup record: `$ROOT/cleanup-reset-20261211.json`; raw campaign evidence and required release/model artifacts remain accessible.
+
+Keep the permanent tasks/oracles unchanged. Native arithmetic divergence is allowed; own deterministic semantics, coherent speculation, real task quality, long context and prefix reuse are required. Commit completed work directly through clean, pushed `main`. The current cleanup stops here; performance execution belongs to the next task.

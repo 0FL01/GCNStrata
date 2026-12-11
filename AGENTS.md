@@ -1,33 +1,34 @@
-# AGENTS.md
+# GCNStrata engineering contract
 
-GCNStrata specializes in **gfx906 / Vega 20** and two target model families: **Qwen4Exp** (`qwen4exp`, Qwen3.8-Flash-Next and compatible derivatives) and **Inkling-2-Mini** (`inkling2` / compatible `inkling2_loop`). Native `strata` owns Qwen execution; `strata-poly` owns Inkling execution. CPU expert kernels, preparation tools, vision/drafter sidecars and host tests are retained where those engines need them. Other hardware and target model families are outside scope.
+## Product and objective
 
-## Read before changing execution
+The active product is a **Qwen4 text-first native runtime on four Vega20 / gfx906 GPUs**. The performance objective is **at least 200 generated tokens/s, single stream, on correctly completed real AgentOps tasks**, with useful time to correct result (TTCR), working 350K context and warm prefix continuation.
 
-Read [the goal map](docs/goals/README.md), [the ledger](docs/goals/ledger.md), [operations](docs/OPERATIONS.md) and the affected source. Historical receipts describe their own source, executable, weights, quantization and resolved profile. The observed Qwen Stock T1 R3 deployment and historical Inkling V8 qualification are different baselines; current HEAD is a third identity. Old README benchmarks are not a current deployment contract.
+Start with the [compact execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md), [handover](docs/HANDOVER.md), and the affected source. The [ledger](docs/goals/ledger.md) records decisions; [operations](docs/OPERATIONS.md) records deployed identities. Historical journals and receipts are available through [EVIDENCE](docs/EVIDENCE.md); reading them all is not a prerequisite.
 
-Use isolated worktrees. Inspect `git worktree list` and `git status -sb -uall` before resuming; leave other dirty trees and untracked research intact. Keep durable hypothesis decisions and compact, reproducible evidence in this repository. Large historical blobs are restored through [the evidence catalog](docs/EVIDENCE.md).
+The owner's 2026-12-11 reset supersedes historical compatibility requirements:
+- Native arithmetic first. Different reduction order, quantization and old-target token IDs are acceptable when the new target is internally coherent and real task quality is retained.
+- Vision, modality bank rebinding, Resident Dual/host-one, legacy MTP1207 alternates, old SAVE layouts and old release recipes are not Qwen4 product obligations.
+- Do not build campaign controllers, numerical qualification frameworks or compatibility matrices to replace removed ones. Use the existing benchmark, permanent harness and installed deployment tools.
+- Keep useful unfinished implementations in Git refs until they are ready. Closed negative paths belong in history, not in the active runtime.
 
 ## Architecture invariants
 
-- Build gfx906 with `STRATA_HIP_GFX906=ON` and `CMAKE_HIP_ARCHITECTURES=gfx906`. This enables the CUDA-shaped source graph through `include/strata/platform/hip_compat/`. CUDA names do not prove an NVIDIA-only path.
-- Retain each quantization format required by actual target, drafter, PLE, dense and vision tensors. A model filename is not a tensor inventory; mixed models and metadata-only first shards are real cases.
-- Preserve native SAVE identity, numeric format IDs, tokenizer metadata, exact reduction order and allocation ownership. The native gfx906 session backend label is historically `cuda`, while serving configuration uses `hip`; cosmetic relabeling changes identity. `tokenizer.ggml.pre=qwen35` belongs to retained Qwen4Exp.
-- Preserve current KNOWN PP4, role-view and C2/C3 direct-HIP phase-heap work until its consumers and qualification are understood. PARK/default-off does not establish dead code. Retire a retained-scope experiment only with a concrete reachability, correctness, replacement, performance or maintenance finding.
-- Validate actual dispatch and placement before interpreting a measurement. Cache sizing, ownership, scheduling and session hashes can depend on a control even when a device helper is a no-op.
+- Build the maintained GPU graph with `STRATA_HIP_GFX906=ON` and `CMAKE_HIP_ARCHITECTURES=gfx906`. CUDA-shaped sources and APIs are compiled through `include/strata/platform/hip_compat/`; their names do not identify unsupported NVIDIA code.
+- The selected Qwen4 system uses PP4, all **10,240 experts resident**, four 16 GiB GPUs and about 121 GiB usable host RAM. Respect actual ownership, tensor extents, stream/event dependencies and allocation lifetimes.
+- Inspect actual target and drafter tensor inventories before deleting quantization code. GGUF type numbers describe external inputs; changing new runtime/session representations does not authorize misreading those inputs. A filename is not a tensor census.
+- A new numerical target must have deterministic own semantics, coherent accepted-prefix commit/rollback, compatible checkpoint restoration and correct STOP/recovery. Do not compare uncommitted scratch bytes as canonical state.
+- Keep production prefix caching: `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`. Cache0 is allowed only in an explicitly marked cold benchmark, never ordinary serving or rollback.
+- `strata-poly` is the separate existing Inkling engine. Do not make its historical profiles a Qwen4 release gate or rewrite it during Qwen4 work. Verify shared changes against its compile/link and relevant functional dependencies.
 
-## Validation and operations
+## Execution and validation
 
-Use host tests, synthetic GGUF fixtures, numerical oracles, configuration admission and isolated compile/link to establish the relevant closure. Device changes require real gfx906 parity, state/restore/STOP checks and matched workload measurements; CPU evidence does not substitute for them. For deterministic token checks use greedy sampling and a fixed adaptive-placement policy, recording the resolved settings.
+Use [one native benchmark route](bench/qwen4_decode/README.md), the unchanged [permanent AgentOps harness](tools/agentops/README.md), and the [installed deployment route](docs/OPERATIONS.md).
 
-For significant inference-engine changes after introduction of the permanent
-[AgentOps Harness](tools/agentops/README.md), include live task TTCR qualification
-and exact request replay where needed before the next production promotion,
-alongside kernel, PP/TG and lifecycle evidence. Preserve explicit task failures
-and compare matched source/ELF/configuration, tasks, sampling and budgets. The
-full task suite is a promotion gate, not a requirement for every microbenchmark.
-CPU/mock harness tests do not substitute for a live model baseline.
+Choose checks according to what changed. Source/dependency cleanup needs compile/link and meaningful host regressions. Arithmetic, scheduling or state changes additionally need affected own-state/rollback/STOP and actual hardware execution before promotion. CPU success is not hardware qualification. Actual filled-context evidence is different from allocating a 350K buffer.
 
-Follow the installed control plane's current guard, lease, identity and recovery contract before touching shared hardware. An idle sample is not a lease; a stale selected-config binding must not be bypassed. Do not restart, reselect or interrupt production as part of a source cleanup. Bind a new isolated candidate to the actual profile and preserve its rollback identity.
+A production improvement requires unchanged task/oracle outcomes, measured native decode and actual TTCR, working warm continuation and its own replay where relevant. Keep cold results separate from warm results; component gains do not add up to a measured model gain. Reuse completed gates for an unchanged executable/runtime instead of rerunning them for paperwork.
 
-Build and configuration instructions live in [INSTALL](docs/INSTALL.md), [AMD/HIP](docs/AMD_HIP.md), [MODELS](docs/MODELS.md) and [runtime configuration](docs/RUNTIME_CONFIGURATION.md). Model preparation is explicit; it does not install toolchains or select a production preset. Keep documentation factual, with measured results tied to their exact source and conditions. Explain the behavior change and its evidence in commits and reviews.
+Before hardware work, inspect the real service, source/ELF/config and owned processes. Use the installed lifecycle tools, close owned jobs and restore the cache-enabled selection. Do not interrupt unrelated requests or kill unknown GPU holders. The owner has authorized necessary cleanup and qualified deployment; no additional compatibility approval is required.
+
+Inspect worktree status before edits. Commit completed work, integrate it into `main`, push `origin/main`, and leave the main checkout clean. Preserve unfinished useful code in explicit archive refs. Never commit credentials, private keys, live request payloads or model weights. Access instructions are referenced in the handover.

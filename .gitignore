@@ -65,3 +65,8 @@ build-vision-cuda12.bat
 
 # local Windows HIP packaging output
 dist-hip/
+
+# Generated benchmark evidence belongs outside the maintained source tree.
+/bench/results/
+/bench/qwen4_decode/receipts/
+/bench/qwen4_frontier/receipts/

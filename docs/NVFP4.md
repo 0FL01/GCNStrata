@@ -4,7 +4,7 @@ NVFP4 names a quantization representation, not a target model family or a GPU ve
 
 Inspect actual tensors and global/block scale handling before changing a native or poly loader. A retained model profile may use NVFP4 only in a subset or a fallback path; a runtime selector appearing in a stored configuration does not prove that the loaded tensors exercised it. Keep profile admission, execution traces and numerical results separate.
 
-For a change, compare representation and scale application against the pinned GGML/source contract, then exercise the actual gfx906 route and the integrated retained model. Preserve exact arithmetic where required by speculative verification or session state. [QUANTS](QUANTS.md) and [RESEARCH_RUNS](RESEARCH_RUNS.md) define the broader evidence requirements.
+For a change, compare representation and scale application against the pinned GGML/source contract, then exercise the actual gfx906 route and the integrated retained model. Maintain coherent own-target arithmetic, speculative verification and session state; historical reduction order is not a compatibility requirement. [QUANTS](QUANTS.md) and [RESEARCH_RUNS](RESEARCH_RUNS.md) define the broader evidence requirements.
 
 Historical vendor-specific throughput comparisons and download presets are available in the prior guide below. They are not a current gfx906 performance baseline or a recommended automatic conversion.
 

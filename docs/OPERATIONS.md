@@ -1,60 +1,49 @@
-# Operations and baseline identities
+# Deployment and recovery
 
-Source HEAD, a historical qualification and a running deployment are different identities. This page records the relevant observations for the cleanup and the operational dependencies that remain in the source tree. It is not a portable launch preset.
+The installed control plane on amude is `/home/radneon/strata/stratactl`. Source HEAD, the running e12 executable and the ready Phase executable are separate identities. [The compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) records their measured qualifications.
 
-## Observed Qwen deployment, 2026-12-08
+## Verified recovery, 2026-12-11
 
-The four-gfx906 service was running Qwen3.8-Flash-Next UD-Q3_K_XL Dynamic 3.1 Stock T1, native R3 source `d3d6d78cf139495a93c4ebeeaf8a603375d0d8ae`, with executable SHA-256:
+The abandoned `$ROOT/native-text-direct-2aaa5be0-v1/window-02` worker was terminated through its existing shutdown path. Its restore trap restored e12 cache6; `worker.finished.json` has no unresolved/pending jobs or error and `lease.exit` is zero. No new recovery controller was created.
 
-```text
-322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188
+Recovery evidence on amude is `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`. The 17:18:41 UTC+3 verification found:
+- `strata-api` healthy and model loaded, no in-flight request.
+- e12 ELF SHA-256 `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
+- Actual cache6 / period16384 / conversation-cache0 process arguments.
+- A normal append-only HTTP continuation reused **1574 of 1593 prompt tokens (98.8073%)** and both requests completed successfully.
+- The lab worker/lease was gone and GPU locks were free; only production held KFD.
+
+This short recovery smoke establishes functioning continuation, not a new AgentOps throughput result. The historical actual OpenCode 98.3% result and warm 8/8 baseline retain their separate identities.
+
+## Current artifacts
+
+Production config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`.
+
+Production executable: `~/strata/releases/gfx906-qwen4-decode-micro-min2-mtp1207-e12e899-20261210-v1/strata`. The old directory name does not make MTP1207 an obligation of the new text runtime.
+
+Ready Phase release: `~/strata/releases/gfx906-qwen4-phase-text-96d59d26-cache6-20261211-v1`; config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-phase-dflash2-96d59d26-cache6-20261211-v1.json`. It still needs full warm AgentOps qualification before deployment.
+
+Installed production frontend is bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Preserve these live consumers when cleaning old source directories. Current repository source is not silently substituted into that release.
+
+## One installed lifecycle route
+
+```sh
+cd /home/radneon/strata
+./stratactl status
+./stratactl start
+./stratactl logs
 ```
 
-At 16:08 UTC, the actual inspected container command selected `qwen38-ud31-stock-t1-known-d3d6d78c-vision-20261208.json`, SHA-256:
+`logs -f` follows logs. For a bounded read, use `docker logs --tail 100 strata-api`. `stratactl` also provides `stop`, `restart` and `rollback /absolute/path/to/compose.backup.yaml`. It has no `--config` selection command.
 
-```text
-15523df606dc250c9e17a5eace1300ea324f1ffe33c7555ab097cfcdaf0d19b5
-```
+Selection is explicit in the existing `compose.yaml`: the API command names `/src/configs/<config>.json` and the executable bind maps the qualified release ELF to `/qualified-strata`. Preserve a known cache-enabled Compose rollback, bind the qualified candidate config/ELF, then use `stratactl start` or the existing restart route. Start verifies loaded/healthy service and authenticated inference. Do not select the ready Phase candidate until its remaining warm tasks pass.
 
-That configuration has four layer owners (`10,23,36`), pipeline windows 2, INT8 KV, prompt chunk 4096, MTP speculation 6 with window 16384, mmap PLE/expert storage and a configured maximum context of 393216. The historical qualification established workloads through 262144; the larger configured limit is not evidence that it passed. The old B3 Q4_0 API alias does not identify these weights.
+A normal serving or rollback config must retain `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`. The installed cache preflight rejects historical cache0 production configs. Verify actual process arguments and [warm prefix behavior](PREFIX_CACHE_QUALIFICATION.md) after changing or recovering a selection.
 
-The configuration also includes a CPU vision encoder, 16 threads and a 1024-token image limit. The encoder ELF SHA-256 is `eabb8bfbb49f725cd323905ae7229fefdd796ae4fb64defd3ad5f30c4a2d62cf`. Its projector metadata identifies architecture `clip` and `qwen3vl_merger`; the projector is a sidecar, not an admitted target family.
+## Qualifications and shared hardware
 
-The selected target contains mixed formats across experts, dense tensors and PLE. In particular its Q6_K, Q8_0, F32, IQ4_XS, BF16, Q5_0, IQ2_S, IQ3_XXS, IQ4_NL and fork-specific Q2_0 consumers cannot be replaced by a filename-level “Q3” assumption. Its first shard is metadata-only. Full per-role metadata and resolved configuration are in the [cleanup context pack](EVIDENCE.md), with the newer vision selection identified above.
+Use `tools/agentops/harness.py` against an already owned candidate endpoint. It does not launch a server or acquire a GPU lease. Do not route a host request through a Docker proxy that the maintenance OUTPUT rules reject; the historical reset is an infrastructure failure, not model quality. A permitted container-local endpoint or owned SSH/raw TCP route must pass a real HTTP readiness check before task execution.
 
-The read-only observations saw both an active request and an idle sample. Neither observation acquired a lease or ran a candidate. The older R3 guard binds a different config identity; a new experiment must bind the actual selected configuration instead of weakening that check.
+Observe active requests and process ownership before a stop. A zero-queue snapshot is not a drain. Close owned jobs, release their resources and restore the cache-enabled selection; do not kill foreign GPU holders.
 
-## Historical Inkling qualification
-
-The retained Inkling V8 R3 configuration refers to source `bd13ef75708dfa70cf27561d37ce682583db0870` and executable SHA-256:
-
-```text
-63c079c4b92afa476aadd09cc066abfefcd36e31e2028d57cf2804a26135c8da
-```
-
-It is a stored qualification profile, not the current selected service. Its target metadata is `inkling2_loop` with mixed Q4_0, Q4_1, Q6_K, Q8_0 and F32 tensors. The DFlash2 sidecar is also mixed-precision. The profile uses target TP2, DualTP work on the other GPU pair, resident experts, distributed head with fallbacks, Q8_0 KV, context 262144, prompt batch 2048 and draft maximum 3. The [V8 qualification summary](../bench/results/2026-11-27-gfx906-inkling2-v8/README.md) and its original manifests define the full conditions.
-
-Qualify stored executable → current source → candidate separately when a change affects either engine. Current source may contain research paths absent from the stored executable.
-
-## Operational source consumers
-
-The installed control plane has its own selected configuration, compose file, release directory and recovery tools. See its [runbook](https://github.com/0FL01/strata-mi50-lain/blob/master/docs/RUNBOOK.md). Retiring historical root launch scripts from this repository does not replace those installed files.
-
-Two repository paths have confirmed external consumers and remain protected:
-
-- `deploy/healthcheck.py` is invoked as `/src/deploy/healthcheck.py` by the actual Docker healthcheck.
-- `logs.sh` is called by the external `stratactl logs` operation.
-
-A clean-tree search alone would miss these dependencies. Change their paths only with an explicit consumer migration and verified health/log behavior.
-
-## Safe candidate qualification
-
-Prepare an isolated source/build and record every runtime library and executable identity. Before shared-device work, use the installed lease/guard/recovery contract and verify the actual selected source, ELF, config, model and health. The installed control plane explicitly requires clients to be paused: its zero-queue and zero-connection checks are snapshots, not an atomic drain. The selected server's SIGTERM path stops accepting requests and then closes the engine without waiting for active handlers to finish. A CPU experiment using that exact shutdown function confirmed the ordering. An idle sample alone therefore cannot admit a safe maintenance stop.
-
-An admitted lease may stop an idle service and recover the same selection after owned jobs exit and KFD is empty. It must not change production selection, bypass stale bindings, kill foreign holders or interrupt active requests. During the RECON phase, client quiescence was not established and no GPU experiment or production lifecycle action was performed. Subsequent implementation qualification used the user's confirmed client pause, fresh identity checks and guarded leases. Candidate jobs ran from isolated, hash-bound packets, followed by recovery of the original selection. These execution receipts are separate from the RECON context pack and define the tested source/ELF, completed gates, failures and recovery; this page does not assert that every final gate has passed.
-
-For scheduling, allocation and session changes, gates include deterministic raw IDs, STOP and subsequent reset, cold and reused cache, speculation and affected adaptive placement. Native Qwen emits committed state hashes across physical owners for completed requests and for STOP during decode. STOP during prefill emits no state frame. A raw protocol observer must drain each request through the ordered stderr summary after all STATE records before assigning the next frame; cancellation still needs a subsequent reset/continuation gate. Inkling has no equivalent full-state hash observer in the retained protocol: raw IDs, resume/reuse and speculation counters must not be described as a full-state hash.
-
-SAVE/RESTORE gates must match the admitted profile. Native Qwen refuses disk sessions with `--layer-split`; strata-poly always reports that it keeps no disk sessions. Test these refusals and in-memory park/restore on the actual four-GPU profiles. A native disk round-trip needs its own separately qualified, non-split profile; it cannot be claimed from the four-GPU comparison. A different arithmetic order, quantization, placement or drafter likewise defines a different comparison. CPU-only build success and synthetic host tests do not discharge device gates.
-
-Keep active KNOWN PP4, role-view, memory-tail and C2/C3 direct-HIP phase-heap research bound to its own receipts. The C2/C3 candidates remain external research patches; this cleanup neither integrates nor qualifies them. Retiring the legacy native VMM wrapper does not retire those independent candidates or establish their correctness.
+The retained repository `deploy/healthcheck.py` and `logs.sh` have installed external consumers. Keep these paths or migrate those consumers explicitly. Credentials remain private; the current access-note reference is in [HANDOVER](HANDOVER.md).

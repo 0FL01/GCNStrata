@@ -1,32 +1,58 @@
-# Historical evidence
+# Evidence and archived source
 
-GCNStrata keeps current source, qualification summaries and active research in the working tree. Historical deploy/benchmark artifacts and large raw receipt bundles are available from immutable Git objects. Removing a raw bundle from the working tree does not retire its research hypothesis.
+The active tree contains current implementation, meaningful tests and compact execution context. Historical code, journals, benchmark artifacts and unfinished work are preserved through immutable Git objects and archive refs. They are evidence, not current deployment instructions.
 
-The catalog is [`tools/evidence_archive.json.gz`](../tools/evidence_archive.json.gz): a compressed JSON index containing the original path, Git blob, SHA-256, byte count, executable mode and archive unit. It contains metadata, not copies of the archived files. Its immutable source is [GCNStrata commit 3741f9681180e6f0061455b13ca86671a48146e5](https://github.com/0FL01/GCNStrata/tree/3741f9681180e6f0061455b13ca86671a48146e5). Git history is not rewritten by this cleanup.
+## Reset base and metadata catalogs
 
-The engineering decisions and original inventories are in [GCNStrata_Cleanup_RECON_2026-12-08_3741f9681180.zip](https://drive.google.com/file/d/1kBNBxEJshO4n8utOMi2xN_pnE-KVDUGV/view), 3,461,740 bytes, SHA-256 `84acb9caa86f7c41f045cad0fd51f12921fa26100a5002a948f9ec666cafb22c`. Access follows the archive owner's Drive permissions.
+The 2026-12-11 reset base is [`dbecb5fc255a3366f764f116ef84050ea7556628`](https://github.com/0FL01/GCNStrata/tree/dbecb5fc255a3366f764f116ef84050ea7556628), also tagged `archive/reset-20261211/base`. History was not rewritten.
 
-## Restore exact files
+Two small compressed catalogs use the same existing `tools/restore_evidence.py`:
+- [`evidence_archive.json.gz`](../tools/evidence_archive.json.gz): prior archive, base `3741f9681180e6f0061455b13ca86671a48146e5`; units A01–A04 cover older artifacts, raw bundles and launch/container recipes.
+- [`evidence_reset_20261211.json.gz`](../tools/evidence_reset_20261211.json.gz): reset base `dbecb5fc`; A05 covers retired benchmark artifacts/source, A06 historical documentation and pre-reset instructions, A07 other retired source/data.
 
-Run from the repository root with Python 3.10 or later:
+Each entry records original path, Git blob, SHA-256, byte count, executable mode and unit. Catalogs contain metadata, not copies of archived files. The reset catalog includes the old 4042-line goal and full ledger; they are not required reading for a new agent.
+
+## Restore an exact historical file
 
 ```sh
-python3 tools/restore_evidence.py --list --unit A02
 python3 tools/restore_evidence.py \
-  bench/results/2026-09-24-final/estimates.json \
-  --output /absolute/path/to/research-replay
+  --catalog tools/evidence_reset_20261211.json.gz --list --unit A05
+
+python3 tools/restore_evidence.py \
+  --catalog tools/evidence_reset_20261211.json.gz \
+  bench/qwen4_decode/receipts/20261211-production-warm-agentops-baseline.json \
+  --output /absolute/path/isolated-evidence
 ```
 
-The destination preserves the original relative path. Multiple exact paths or repeated `--unit` selectors are supported. Use an isolated replay directory; a unit can contain large binary receipts. The command checks the base commit, original mode and Git blob, byte count and SHA-256 before writing. It refuses path escapes and differing existing files. It does not fetch from the network, extract tar members, run archived scripts or change a deployment.
+Omit `--catalog` for the older archive. The tool verifies base/path/blob, mode, size and SHA-256, rejects path escapes and differing existing files, and does not execute recovered scripts or change deployment. A shallow clone must fetch the catalog's immutable base first. Preserve those commits before any future history rewrite.
 
-If a shallow clone does not contain the base, fetch that exact commit from the source repository first. Before any future history rewrite, preserve the reachable base in a durable Git mirror; the catalog alone cannot recreate a missing blob.
+Original manifests and raw receipt hashes retain their original meaning. Use the pinned source/ELF/profile for reproduction; current main is not assumed to be the historical experiment.
 
-Historical raw receipt JSON/manifests retain their original paths and hashes. Human navigation links use immutable Git URLs where material has moved. To run an old analyzer, hydrate the paths its receipt names and use its pinned source/ELF/profile contract. Current HEAD is not automatically equivalent to a historical experiment.
+## Unfinished implementations and unique work
 
-## Material kept active
+Before worktree deletion, all 25 original local branch tips were tagged and published under `archive/reset-20261211/<original-branch>`. Useful dirty code received explicit preservation commits:
+- HC W8A8: [`071502fbb3c9c521297ca4ad5138c35ca5d38803`](https://github.com/0FL01/GCNStrata/commit/071502fbb3c9c521297ca4ad5138c35ca5d38803), tag `archive/reset-20261211/feat/qwen4-hc-w8a8-20261211`.
+- GDN QKV capture/test: [`e1df105709aa48005fcaad79844198613024f980`](https://github.com/0FL01/GCNStrata/commit/e1df105709aa48005fcaad79844198613024f980), tag `archive/reset-20261211/feat/qwen4-gdn-input-native-20261211`.
+- EP4 QSA output rows2: [`9469558cf0c4943084eb71b45f22efaff2c01625`](https://github.com/0FL01/GCNStrata/commit/9469558cf0c4943084eb71b45f22efaff2c01625), tag `archive/reset-20261211/rnd/qwen4-ep4-qsa-output-rows2-20261211`.
 
-The five current qualification/research directories beginning `2026-11-22-gfx906-prefill`, `2026-11-27-gfx906-inkling2-v8`, `2026-11-29-gfx906-qsa-long`, `2026-12-02-loop-t2-decode` and `2026-12-05-gfx906-ud-stock-t1` retain summaries, manifests, scripts, patches and small evidence. Their 40 raw `.tar.gz` bundles are catalogued under A02. Goal records and the hypothesis ledger remain active. New local/untracked research is outside this immutable archive selection.
+These snapshots are unfinished and hardware-unqualified. They were not merged into supported runtime for cleanup.
 
-`deploy/healthcheck.py` and root `logs.sh` remain in the source tree because installed external operational tools consume those paths. Removing historical launch recipes does not authorize changing those installed tools or production selection.
+Another 109 source directories had lost their original Git worktree metadata. Their exact files are preserved as named subtrees in [`5c9f33f48c4785aaa1df166820382edbeaff6ae4`](https://github.com/0FL01/GCNStrata/tree/5c9f33f48c4785aaa1df166820382edbeaff6ae4), tag `archive/reset-20261211/loose-worktree-snapshots`. This single archive ref preserved 7,314,365,458 source/evidence bytes before the redundant directories were removed. The active source tree contains no copied archive directory.
 
-The catalog covers A01 historical artifacts, A02 raw bundles retained by current research, A03 obsolete root launch/configuration recipes and A04 the old hardware-specific container recipe. The A03/A04 files must be treated as historical inputs, not executed as a current installation route.
+All 113 non-main remote branch tips were also preserved under `archive/reset-20261211/origin/<original-branch>` before branch cleanup. Additional amude worktree tips and its dirty HIP implementation are published as tags `archive/reset-20261211/amude/{strata-pr-qualification,iq4nl-deliverable,strata-rnd-sgemm}` and retained in the original `refs/archive/cleanup-20261211/amude/` refs. These are historical source snapshots, not active development branches.
+
+## Current decision evidence
+
+The [compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) links exact e12 warm baseline, prefix cache/state, ready Phase cold/native/long-context qualification, Front32/Coeff16, hardware roof and measured budget. The [ledger](goals/ledger.md) links negative directions. [Inkling](INKLING.md) keeps its separate historical entry point.
+
+Raw hardware evidence and ready candidate ELFs remain on amude. Recovery and the actual target/drafter/PLE tensor census are in `$ROOT/cleanup-reset-20261211.json`; see [HANDOVER](HANDOVER.md) for access and paths.
+
+Completed private packets were consolidated outside the active source tree:
+- nc-lab: `~/.local/share/gcnstrata/evidence/reset-20261211-private.tar.gz`, SHA-256 `edebd34d18244c19a52ddf5e8f67391f35cb819d16b2359a548dec801dd49504`, 1,759 files verified before deleting 29 packet/output directories.
+- amude: `~/.local/share/gcnstrata/evidence/reset-20261211-private.tar.gz`, SHA-256 `0d7472f7b3eb4f2bd888953ef0365399f4d8cfe1d39940c7e4436b27aa185962`, 44,147 files verified before removing 78 source/helper/packet directories and 81 loose historical files.
+
+These are private historical inputs, not executable current controllers. Credentials remain separate in their existing private stores; the connection note moved to `/home/opencode/.config/gcnstrata/access.private.md`.
+
+## Earlier context pack
+
+The older engineering inventory remains [GCNStrata_Cleanup_RECON_2026-12-08_3741f9681180.zip](https://drive.google.com/file/d/1kBNBxEJshO4n8utOMi2xN_pnE-KVDUGV/view), 3,461,740 bytes, SHA-256 `84acb9caa86f7c41f045cad0fd51f12921fa26100a5002a948f9ec666cafb22c`. Access follows its owner's permissions. Its historical product/compatibility decisions are superseded by the current owner reset.
