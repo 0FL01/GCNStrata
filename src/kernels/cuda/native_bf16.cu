@@ -327,6 +327,77 @@ void launch_rows(const float* x, int64_t ldx, const uint16_t* w, float* y, int64
     else bf16_f32_mmvf_rows_kernel<B, 8, RPB><<<nb, B, 0, st>>>(x, ldx, w, y, ldy, n_in, n_out, n_tok);
 }
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// Preserve all 256 independent MMVF accumulators. Each wave computes 2, 4
+// or 8 of the original 32-lane sums. Only the cross-wave join uses LDS.
+template<int NT, int Threads>
+__global__ void __launch_bounds__(Threads) mmvf_fold_2048(const float* __restrict__ x,
+        const uint16_t* __restrict__ weights, float* __restrict__ y, int rows) {
+    constexpr int groups = 256 / Threads;
+    const int t = threadIdx.x;
+    const auto* w = reinterpret_cast<const uint32_t*>(weights) + blockIdx.x * 1024;
+    const auto* a = reinterpret_cast<const float2*>(x);
+    float acc[NT][groups] = {};
+#pragma unroll
+    for (int q = 0; q < 4; ++q) {
+#pragma unroll
+        for (int g = 0; g < groups; ++g) {
+            const int j = t + g * Threads + 256 * q;
+            const uint32_t v = w[j];
+            const float lo = f32_from_bf16(uint16_t(v)), hi = f32_from_bf16(uint16_t(v >> 16));
+#pragma unroll
+            for (int k = 0; k < NT; ++k) {
+                const float2 pair = a[j + 1024 * k];
+                acc[k][g] = __fmaf_rn(hi, pair.y, __fmaf_rn(lo, pair.x, acc[k][g]));
+            }
+        }
+    }
+    __shared__ float part[NT][8];
+#pragma unroll
+    for (int k = 0; k < NT; ++k) {
+#pragma unroll
+        for (int g = 0; g < groups; ++g) {
+            const float v = mmvf_warp_sum(acc[k][g]);
+            if (!(t & 31)) part[k][g * (Threads / 32) + t / 32] = v;
+        }
+    }
+    __syncthreads();
+    // The reference second butterfly starts with two adds of +0.0f.
+    if (t < 8 * NT) {
+        const int row = t >> 3;
+        float z = (part[row][t & 7] + 0.f) + 0.f;
+#pragma unroll
+        for (int d = 4; d; d >>= 1) z += __shfl_xor(z, d, 8);
+        if (!(t & 7)) y[row * rows + blockIdx.x] = z;
+    }
+}
+
+static bool fold_2048(const float* x, const uint16_t* w, float* y, int rows, int nt, cudaStream_t st) {
+    static const int size = [] {
+        const char* e = std::getenv("STRATA_Q4_MMVF_FOLD");
+        if (!e) return 0;
+        for (int n : {64, 128, 256}) if (std::to_string(n) == e) return n;
+        return 0;
+    }();
+    if (!size) return false;
+    auto launch = [&]<int N>() {
+        if (size == 64) mmvf_fold_2048<N,64><<<rows,64,0,st>>>(x,w,y,rows);
+        else if (size == 128) mmvf_fold_2048<N,128><<<rows,128,0,st>>>(x,w,y,rows);
+        else mmvf_fold_2048<N,256><<<rows,256,0,st>>>(x,w,y,rows);
+    };
+    switch (nt) {
+        case 1: launch.template operator()<1>(); break;
+        case 2: launch.template operator()<2>(); break;
+        case 3: launch.template operator()<3>(); break;
+        case 4: launch.template operator()<4>(); break;
+        default: return false;
+    }
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) throw std::runtime_error(std::string("MMVF fold launch: ") + cudaGetErrorString(e));
+    return true;
+}
+#endif
+
 int mmvf_block_size(int64_t n_in) {
     int best = 32;
     int64_t best_iterations = (n_in + 63) / 64;
@@ -404,6 +475,10 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         w == nullptr || y == nullptr || (reinterpret_cast<uintptr_t>(x) & 7u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi: 1..8 rows, even n_in/ldx, aligned pointers");
     const cudaStream_t st = (cudaStream_t) stream;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (n_in == 2048 && (n_out == 128 || n_out == 256 || n_out == 512) &&
+        ldx == n_in && ldy == n_out && fold_2048(x, w, y, int(n_out), n_tok, st)) return;
+#endif
     if (bf16_dense_w2_selected(n_in, n_out, n_tok, ldx, ldy)) {
         bf16_f32_mmvf_rows_kernel<256, 2, 4><<<128, 256, 0, st>>>(x, ldx, w, y, ldy, 2560, 512, 2);
         const cudaError_t result = cudaGetLastError();
@@ -473,6 +548,10 @@ void bf16_gemv_fp32_mmvf(const float* x, const uint16_t* w, float* y,
         (reinterpret_cast<uintptr_t>(y) & 3u) != 0)
         throw std::invalid_argument("bf16_gemv_fp32_mmvf: null or misaligned pointer");
     const cudaStream_t st = (cudaStream_t) stream;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (n_in == 2048 && (n_out == 128 || n_out == 256 || n_out == 512) &&
+        fold_2048(x, w, y, int(n_out), 1, st)) return;
+#endif
     // Opt-in exact router T1 shape. Reuse the existing four-output-row kernel:
     // each output keeps the same pair sequence, two ordered FMAs, and XOR32 reductions.
     // Respect disabling row reuse or selecting the alternate TSUM arithmetic path.
