@@ -29,6 +29,6 @@ Choose checks according to what changed. Source/dependency cleanup needs compile
 
 A production improvement requires unchanged task/oracle outcomes, measured native decode and actual TTCR, working warm continuation and its own replay where relevant. Keep cold results separate from warm results; component gains do not add up to a measured model gain. Reuse completed gates for an unchanged executable/runtime instead of rerunning them for paperwork.
 
-Before hardware work, inspect the real service, source/ELF/config and owned processes. Use the installed lifecycle tools, close owned jobs and restore the cache-enabled selection. Do not interrupt unrelated requests or kill unknown GPU holders. The owner has authorized necessary cleanup and qualified deployment; no additional compatibility approval is required.
+Before hardware work, inspect the real service, source/ELF/config and owned processes. Use the installed lifecycle tools, close owned jobs and restore the cache-enabled selection. Do not interrupt unrelated requests or kill unknown GPU holders. The owner reset explicitly retires the legacy compatibility obligations listed above.
 
 Inspect worktree status before edits. Commit completed work, integrate it into `main`, push `origin/main`, and leave the main checkout clean. Preserve unfinished useful code in explicit archive refs. Never commit credentials, private keys, live request payloads or model weights. Access instructions are referenced in the handover.

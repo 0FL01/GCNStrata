@@ -6,7 +6,7 @@ The installed control plane on amude is `/home/radneon/strata/stratactl`. Source
 
 The abandoned `$ROOT/native-text-direct-2aaa5be0-v1/window-02` worker was terminated through its existing shutdown path. Its restore trap restored e12 cache6; `worker.finished.json` has no unresolved/pending jobs or error and `lease.exit` is zero. No new recovery controller was created.
 
-Recovery evidence on amude is `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`. The 17:18:41 UTC+3 verification found:
+Recovery evidence on amude is `/home/radneon/strata-rd/qwen4-decode-frontier-20261209/cleanup-reset-20261211.json`. Recovery checks (warm smoke at 17:18:41 UTC+3; final independent service observation at 17:46:47) found:
 - `strata-api` healthy and model loaded, no in-flight request.
 - e12 ELF SHA-256 `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
 - Actual cache6 / period16384 / conversation-cache0 process arguments.
