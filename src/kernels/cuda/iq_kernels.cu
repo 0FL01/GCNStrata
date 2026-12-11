@@ -5497,16 +5497,19 @@ template<int TG> constexpr int direct_gu_bytes = TG == 23 ? 8 * sizeof(block_iq4
 
 // One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
 // once per tile and publish one pointer per entry for the much wider Down.
-template<int TG>
+template<int TG, bool CheckSource=false>
 __global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
         const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
-        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error) {
+        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error, const uint8_t* const* sources) {
     __shared__ uint32_t staged[64 * 9];
     __shared__ float gate[32], up[32];
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const int entry = blockIdx.y, first = blockIdx.x * 32;
     const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
     const auto* blob = unsigned(slot) < unsigned(slots) ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
+    // A valid but permuted slot can belong to a smaller GU layout. Reject
+    // before dereferencing even the first tile, not just at Down dispatch.
+    if constexpr (CheckSource) if (blob && blob != sources[id]) blob = nullptr;
     if (!first && !tid) {
         resolved[entry] = blob;
         if (!blob) { *error = 1; __threadfence_system(); }
@@ -5547,6 +5550,8 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 }
 } // namespace
 
+#include "qwen4_down5.cuh"
+
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
@@ -5557,7 +5562,7 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
     auto launch = [&](auto type) {
         constexpr int TG = decltype(type)::value;
         direct512_gu<TG><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
-            static_cast<const block_q8_1*>(xq), resolved, hq, error);
+            static_cast<const block_q8_1*>(xq), resolved, hq, error, nullptr);
         check("direct512/gu_hq");
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
         qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
