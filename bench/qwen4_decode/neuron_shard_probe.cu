@@ -149,7 +149,18 @@ struct Arm {
     }
     ~Arm() {
         if(mode&&std::uncaught_exceptions())exchange.cancel();
-        for(int r=0;r<ranks;++r){On on(r);(void)cudaStreamSynchronize(d[r]->input.stream);}
+        bool joined=true;
+        for(int r=0;r<ranks;++r){if(cudaSetDevice(r)!=cudaSuccess)joined=false;
+            else if(cudaStreamSynchronize(d[r]->input.stream)!=cudaSuccess)joined=false;}
+        if(!joined){
+            // A failed join cannot prove peers stopped using these operands.
+            // Keep graph, bank and stream ownership until process teardown;
+            // exchange independently quarantines its arenas on failed join.
+            if(mode)exchange.cancel();
+            for(auto& arm:d)(void)arm.release();
+            std::fprintf(stderr,"neuron_shard_probe: failed join; quarantined device arms until process teardown\n");
+            return;
+        }
         for(int r=0;r<ranks;++r){On on(r);for(Graph* g:{&d[r]->local,&d[r]->complete})if(g->exec){
             (void)cudaGraphExecDestroy(g->exec);g->exec=nullptr;}}
     }
@@ -256,6 +267,7 @@ int main(int argc,char** argv) {
             weights.blobs.size(),(unsigned long long)hash_bytes(weights.blobs.data(),weights.blobs.size()));
         for(const auto& path:split(argv[2])){
             Frame frame(path.c_str());if(frame.layer!=10||frame.h[12]!=65536)fail("actual layer10 all-resident, already-gated shared capture required");
+            std::printf("{\"kind\":\"capacity\",\"capture_capacity_tokens\":%lld,\"probe_capacity_tokens\":%d,\"matched_all_arms\":true}\n",(long long)frame.h[10],frame.t);
             std::printf("{\"kind\":\"fixture\",\"path\":%s,\"actual_tokens\":%d,\"x_hash\":\"%016llx\",\"route_hash\":\"%016llx\",\"original_gu_row_bytes\":%zu,\"original_down_row_bytes\":%zu,\"input_placement\":\"already_replicated\",\"timed\":\"quantize_plan_gu_silu_q8_down_weighted_ranktree_shared\",\"not_included\":\"upstream_input_replication_shared_expert_matmul\"}\n",
                 json_string(path).c_str(),frame.t,(unsigned long long)hash_bytes(frame.x.data(),frame.x.size()*4),
                 (unsigned long long)hash_bytes(frame.ids.data(),frame.ids.size()*4),weights.layout.gu_row,weights.layout.d_row);

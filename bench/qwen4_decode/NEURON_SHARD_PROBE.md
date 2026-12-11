@@ -48,7 +48,10 @@ qwen4_neuron_shard_probe SHARDS_CSV ACTUAL_CAPTURES_CSV ABBA_CYCLES
 Captures must be actual layer10 frames with top8, embedding2048,
 intermediate512, all experts resident and an already gated shared output.
 Each width comes from the capture header; T3/T8 are never created by repeating
-a T2 frame. Set a clean dispatch environment: the executable rejects known
+a T2 frame. All three arms use capacity equal to actual width. Captures can
+have a larger original allocated capacity; this is reported explicitly, and
+the single-owner time then describes a width-specialized component baseline,
+not the original product's exact launch grid. Set a clean dispatch environment: the executable rejects known
 overrides that could bypass the GU-only phase or change the arithmetic oracle.
 
 The existing `Qwen4EP4Exchange` provides an identical single reduction for
