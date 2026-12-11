@@ -2334,8 +2334,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: %s\n",affine_config.error); return 2;
     }
     const auto& composition_hc = strata::core::qwen4_hc_dot2::config();
-    if (!native_body::resolved_ok(composition_config, {affine_on, affine_config.w4a4_prefill_g32,
-            composition_hc.requested, composition_hc.narrow_only, dense_on, router_f32_on})) {
+    const native_body::Resolved body_leaves{affine_on,
+        affine_config.w4a4_prefill_g32 && !affine_config.image_original,
+        composition_hc.requested, composition_hc.narrow_only, dense_on, router_f32_on};
+    const bool phase_router_on = native_body::phase_router(composition_config, body_leaves);
+    if (!native_body::resolved_ok(composition_config, body_leaves)) {
         std::fprintf(stderr, "strata generate: multiple native arithmetic components require the exact declared native composition\n");
         return 2;
     }
@@ -3510,7 +3513,12 @@ int main(int argc, char** argv) {
                 "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN"})
             if (enabled(key)) {why=key;break;}
         if (!why && affine_gu::modality_requested() && !o.vision) why="modality policy requires --vision";
+        if (!why && phase_router_on && (!o.mtp.empty() || !native_body::is(std::getenv("STRATA_Q4_HC_HPA_WEIGHTS"), "1")))
+            why="Phase/router ablation requires original HPA prefill weights and no MTP";
         if (why) {std::fprintf(stderr,"strata generate: affine GU admission refused: %s\n",why);return 2;}
+        if (phase_router_on)
+            std::fprintf(stderr,"QWEN4_PHASE_ROUTER_PROFILE math=%s experts=%s router=%s router_extra_bytes=0\n",
+                native_body::kPhaseRouterMathIdentity, affine_gu::math_identity(), strata::core::qwen4_router::math_identity);
         std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
             "original_host_layout=1 extra_per_expert=%zu prefill_chunk=%lld\n",
             affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::extra_bytes(),(long long)o.prefill_chunk);
@@ -10806,6 +10814,7 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back(dense_w4::kMathIdentity,1);
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
                 }
+                if (phase_router_on) c.switches.emplace_back(native_body::kPhaseRouterMathIdentity, 1);
                 if(composition_on){
                     c.switches.emplace_back(native_body::math_identity(composition_config),1);
                     c.switches.emplace_back(native_body::layout_identity(composition_config),1);

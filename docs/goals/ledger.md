@@ -1163,3 +1163,25 @@ R16 immutable text-only follow-up: actual 349K+16 capacity and own rollback
 are not the deployment blockers. 64K prefill +2.75% vs selected e12, actual
 349K prefill +1.72%, neither an improvement. The separate 4.20× fixed32 wall
 regression remains. [Native text receipt](../../bench/qwen4_decode/receipts/20261211-r16-immutable-text-native.json).
+
+### H-qwen4-phase-router-f32 — isolate routing off qualified Phase
+
+- **Verdict:** partial — R12 complete-operator cost and oracle pass; this
+  same-ELF Phase ablation is CPU-admitted only.
+- **Conditions:** gfx906, 256 experts/top-8 on layers 0/3/20/39, BF16 projection
+  and resident planning unchanged; narrow timing uses actual T8 prefixes.
+- **Result:** raw R12/050 independently reproduces mean T2 37.929→22.153 µs
+  and T3 39.834→24.114 µs. Phase + FP32 routing introduces no new weight bank.
+  The combined original-dense 7/8 task result cannot isolate HC from routing;
+  it neither qualifies nor rules out this one-operator change.
+- **Revisit:** fresh own full state, same-ELF full28 decode and actual 64K/350K
+  gates, then unchanged live tasks, own replay and vision before promotion.
+  Do not combine with the pending immutable modality admission.
+- **Evidence:** [scope, private pins and runnable gates](../../bench/qwen4_decode/QWEN4_PHASE_ROUTER_ABLATION.md),
+  [R12 measured router](../../bench/qwen4_decode/receipts/20261210-r12-router-f32-component.json),
+  [qualified Phase](../../bench/qwen4_decode/receipts/w4a4-phase-r13-qualification.json).
+
+R16/041: Phase/router passes the same original fixed32 predicate without a
+modality switch, 2 vs 32 tokens generated. [Paired evidence](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-fixed32.json).
+This separates the no-rebind option from the R16/032 expensive correct path;
+fixed32 does not establish text task quality or general vision quality.

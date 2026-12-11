@@ -35,6 +35,14 @@ DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
 DENSE_LAYOUT = 'qwen4-dense-sym-w4-per32-f32scale-s16sum-v1'
 ROUTER_PROFILE = 'qwen4-router-f32-softmax-top8-v1'
 ROUTER_CONTROL = 'STRATA_Q4_ROUTER_F32'
+PHASE_ROUTER_PROFILE = 'qwen4-phase-router-f32-ablation-v1'
+PHASE_ROUTER_IMPL = 'w4a4-phase-router-f32'
+PHASE_ROUTER_DELTA = {ROUTER_CONTROL: '1'}
+QUALIFIED_PHASE_ANCHOR = {
+    'source_commit': '96d59d2632657e5e281116c37a8bf837dcfd568c',
+    'elf_sha256': '53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707',
+    'config_sha256': 'cb80b0b3c7beccfcd83fbe02f096ea2abdab24afe7e7bc4738d718f59ea54dfc',
+}
 COMPOSITION_PROFILE = 'qwen4-native-body-composition-v1'
 COMPOSITION_CONTROL = 'STRATA_Q4_NATIVE_COMPOSITION'
 COMPOSITION_LAYOUT = 'qwen4-native-body-pp4-resident-v1'
@@ -61,7 +69,9 @@ ORIGINAL_DENSE_OWNER_EXTRA = (403963904, 1343488000, 1343488000, 403963904)
 ORIGINAL_DENSE_OWNER_BYTES = (343146496, 336461824, 343146496, 336461824)
 BODY_PROFILES = (COMPOSITION_PROFILE, ORIGINAL_DENSE_PROFILE)
 BODY_IMPLEMENTATIONS = {COMPOSITION_PROFILE: 'native-composition', ORIGINAL_DENSE_PROFILE: 'native-original-dense'}
+# The prospective Phase/router native path does not admit HTTP/startup recipes.
 SUPPORTED_PROFILES = (PROFILE, *W4A4_PROFILES, DENSE_PROFILE, ROUTER_PROFILE, *BODY_PROFILES)
+NATIVE_PROFILES = (*SUPPORTED_PROFILES, PHASE_ROUTER_PROFILE)
 ADAPTIVE_REPLAY_CONTRACT = {
     'kind': 'numerical-own-replay-adaptive-dflash2-v1',
     'scheduler_policy': 'qwen4-dflash2-adaptive-v1',
@@ -80,6 +90,12 @@ def resolved_implementation(env):
              'Composition requires its exact immutable controls and retained BF16 primary')
         return 'native-original-dense' if original else 'native-composition'
     if ROUTER_CONTROL in env:
+        if W4A4_CONTROL in env:
+            need(env[ROUTER_CONTROL] == '1' and env[W4A4_CONTROL] == W4A4_CONTROLS[W4A4_PHASE_PROFILE] and
+                 env.get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
+                 not {CONTROL, DENSE_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
+                 'FP32 router ablation requires plain Phase and original HPA/dense')
+            return PHASE_ROUTER_IMPL
         need(env[ROUTER_CONTROL] == '1' and not {CONTROL, W4A4_CONTROL, DENSE_CONTROL, 'STRATA_Q4_HC_DOT2'} & set(env),
              'Standalone FP32 router implementation required')
         return 'router-f32'
@@ -99,7 +115,7 @@ HTTP_PLAN_KIND = 'agentops-numerical-window-plan'
 
 def reference_context(declared):
     """Reference admission is distinct from the candidate's runtime arithmetic."""
-    need(isinstance(declared, dict) and declared.get('kind') in SUPPORTED_PROFILES,
+    need(isinstance(declared, dict) and declared.get('kind') in NATIVE_PROFILES,
          'Explicit supported numerical target required')
     if 'reference_context' in declared:
         need(set(declared) == {'kind', 'environment_delta', 'reference_context'} and
@@ -136,6 +152,10 @@ def config_transition(base, candidate, policy, declared):
         need(base['env'].get('STRATA_Q4_HC_HPA_WEIGHTS') == '1' and
              not {'STRATA_Q4_HC_DOT2', COMPOSITION_CONTROL} & set(base['env']),
              'Composition reference must retain selected BF16 primary and original arithmetic')
+    elif declared['kind'] == PHASE_ROUTER_PROFILE:
+        need(delta == PHASE_ROUTER_DELTA and resolved_implementation(base['env']) == 'w4a4-phase' and
+             resolved_implementation(candidate['env']) == PHASE_ROUTER_IMPL,
+             'Change only FP32 routing off the plain Phase expert profile')
     elif declared['kind'] == ROUTER_PROFILE:
         need(delta == {ROUTER_CONTROL: '1'}, 'Router target must name its standalone FP32 implementation')
     elif declared['kind'] == DENSE_PROFILE:
@@ -160,7 +180,7 @@ def config_transition(base, candidate, policy, declared):
                 'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
     need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
          not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
-    phase_reference = original_dense and context is None
+    phase_reference = (original_dense and context is None) or declared['kind'] == PHASE_ROUTER_PROFILE
     forbidden = {CONTROL,DENSE_CONTROL,ROUTER_CONTROL,COMPOSITION_CONTROL} | (set() if phase_reference else {W4A4_CONTROL})
     need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
          env.get('STRATA_VERIFY_ALL_RESIDENT') == '1' and not forbidden & set(env),
@@ -176,6 +196,16 @@ def native_transition(plan, profiles, configs):
          'Numerical and historical kernel schemas are distinct')
     need(all(profiles[key]['drafter'] == 'dflash2' and profiles[key]['spec'] == 8
              for key in ('reference', 'candidate')), 'Numerical v1 profiles must both be DFlash8')
+    if plan['numerical_transition']['kind'] == PHASE_ROUTER_PROFILE:
+        base, cand = profiles['reference'], profiles['candidate']
+        need(plan.get('phase_anchor') == QUALIFIED_PHASE_ANCHOR and
+             base['config_sha256'] == QUALIFIED_PHASE_ANCHOR['config_sha256'] and
+             base['source_commit'] == cand['source_commit'] != QUALIFIED_PHASE_ANCHOR['source_commit'] and
+             base['elf_sha256'] == cand['elf_sha256'] != QUALIFIED_PHASE_ANCHOR['elf_sha256'] and
+             base['binary'] == cand['binary'],
+             'Ablation needs the exact qualified Phase config and both arms on one new ELF')
+    else:
+        need('phase_anchor' not in plan, 'Phase anchor is specific to the router ablation')
     context = reference_context(plan['numerical_transition'])
     if context is not None:
         require_reference_identity(profiles['reference'], context)
@@ -183,7 +213,7 @@ def native_transition(plan, profiles, configs):
 
 
 def execution_profile_key(arm, mode):
-    need(arm in ('reference', 'candidate', 'forced-reject') and mode in ('state', 'performance', 'capacity'),
+    need(arm in ('reference', 'candidate', 'forced-reject') and mode in ('state', 'decode', 'performance', 'capacity'),
          'Unknown numerical execution arm/mode')
     # All state arms, including the actual-T1 oracle, execute the new target.
     # Clean prefill/capacity comparison keeps the real old baseline identity.
@@ -202,6 +232,9 @@ def dense_shapes():
 
 
 def bank_log_ready(log, implementation):
+    if implementation == PHASE_ROUTER_IMPL:
+        return (bool(re.search(r'^QWEN4_PHASE_ROUTER_PROFILE ', log, re.M)) and
+                bank_log_ready(log, 'w4a4-phase') and bank_log_ready(log, 'router-f32'))
     if implementation == 'native-original-dense':
         return (bool(re.search(r'^NATIVE_COMPOSITION_PROFILE ', log, re.M)) and
                 bank_log_ready(log, 'w4a4-phase') and
@@ -229,7 +262,17 @@ def router_startup_witness(log):
             'witness_scope': 'Runtime arithmetic declaration; no replacement weight payload or readback claimed'}
 
 
+def phase_router_startup_witness(log):
+    declaration = (f'QWEN4_PHASE_ROUTER_PROFILE math={PHASE_ROUTER_PROFILE} experts={W4A4_PHASE_PROFILE} '
+                   f'router={ROUTER_PROFILE} router_extra_bytes=0')
+    need(log.splitlines().count(declaration) == len(re.findall(r'^QWEN4_PHASE_ROUTER_PROFILE ', log, re.M)) == 1,
+         'One exact Phase/FP32 router startup declaration required')
+
+
 def runtime_witness(log, implementation):
+    if implementation == PHASE_ROUTER_IMPL:
+        phase_router_startup_witness(log)
+        return {'math_identity': PHASE_ROUTER_PROFILE, 'router': runtime_witness(log, 'router-f32')}
     if implementation in BODY_IMPLEMENTATIONS.values():
         profile = next(p for p, i in BODY_IMPLEMENTATIONS.items() if i == implementation)
         composition_startup_witness(log, profile)
@@ -290,7 +333,12 @@ def dense_bank_witness(log):
 
 
 def require_bank_summary(banks, profile):
-    if profile in BODY_PROFILES:
+    if profile == PHASE_ROUTER_PROFILE:
+        need(set(banks) == {'math_identity', 'experts', 'router'} and banks['math_identity'] == profile,
+             'Exact Phase/router bank summary required')
+        require_bank_summary(banks['experts'], W4A4_PHASE_PROFILE)
+        require_bank_summary(banks['router'], ROUTER_PROFILE)
+    elif profile in BODY_PROFILES:
         need(banks == composition_summary(banks.get('components', {}), profile),
              'Complete composition summary must match all actual component owner payloads')
     elif profile == ROUTER_PROFILE:
@@ -315,6 +363,12 @@ def require_bank_summary(banks, profile):
 
 def bank_witness(log, dot):
     """Require the loader's full replacement-bank readback, not just its env."""
+    if dot == PHASE_ROUTER_IMPL:
+        phase_router_startup_witness(log)
+        result = {'math_identity': PHASE_ROUTER_PROFILE, 'experts': bank_witness(log, 'w4a4-phase'),
+                  'router': router_startup_witness(log)}
+        require_bank_summary(result, PHASE_ROUTER_PROFILE)
+        return result
     if dot in BODY_IMPLEMENTATIONS.values():
         profile = next(p for p, i in BODY_IMPLEMENTATIONS.items() if i == dot)
         composition_startup_witness(log, profile)
@@ -536,6 +590,42 @@ def composition_summary(components, profile=COMPOSITION_PROFILE):
             'full_byte_readback': True, 'original_head': True,
             'scope': ('All expert banks, original Q8 dense payloads, HC sidecars and separate primary BF16 readbacks; router retains original weights'
                       if original else 'All expert banks, dense sidecars, HC sidecars and separate primary BF16 readbacks; router retains original weights')}
+
+
+def phase_router_decode_screen(arms):
+    """Report pooled actual work, and isolate the equal-generated-count subset."""
+    need([arm['arm'] for arm in arms] == ['reference', 'candidate'], 'Paired Phase decode arms required')
+    keys = [f'agentops/{i}' for i in range(28)]
+    need(all(set(arm['rows']) == set(keys) for arm in arms), 'Full28 decode input inventory differs')
+    left, right = [arm['rows'] for arm in arms]
+    equal_work = [key for key in keys if left[key]['generated'] == right[key]['generated']]
+
+    def pooled(rows, cohort):
+        generated = sum(rows[key]['generated'] for key in cohort)
+        tg_ms = sum(rows[key]['tg_ms'] for key in cohort)
+        return {'generated': generated, 'tg_ms': tg_ms,
+                'pooled_tg_tps': 1000 * generated / tg_ms if tg_ms else None}
+
+    return {'requests': len(keys), 'equal_generated_count_requests': len(equal_work),
+            'equal_output_ids_requests': sum(left[key]['tokens'] == right[key]['tokens'] for key in keys),
+            'all': {'phase': pooled(left, keys), 'phase_router': pooled(right, keys)},
+            'equal_generated_count': {'phase': pooled(left, equal_work), 'phase_router': pooled(right, equal_work)},
+            'live_task_quality_qualified': False}
+
+
+def phase_router_prefill_screen(arms):
+    """A prefill guardrail, not an end-to-end decode or quality verdict."""
+    need([arm['arm'] for arm in arms] == ['reference', 'candidate'], 'Paired Phase prefill arms required')
+    totals = []
+    for arm in arms:
+        rows = [arm['rows'][f'pp64k/{i}'] for i in range(2)]
+        need(all(row['prompt'] == row['read_n'] == 65536 and row['reused'] == 0 and
+                 math.isfinite(row['pp_ms']) and row['pp_ms'] > 0 for row in rows),
+             'Expected two complete fresh 65536-token prefill samples per arm')
+        totals.append(sum(row['pp_ms'] for row in rows))
+    ratio = totals[1] / totals[0]
+    return {'phase_pp_ms': totals[0], 'phase_router_pp_ms': totals[1], 'candidate_over_phase': ratio,
+            'maximum_ratio': 1.05, 'within_bound': ratio <= 1.05}
 
 
 def compare_work(a, b, cap):

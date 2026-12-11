@@ -1,0 +1,68 @@
+{
+  "arms": [
+    {
+      "arm": "e12",
+      "finish": "length",
+      "fixed32": "PASS",
+      "fixture_sha256": "bca744cb09ea50114128c16c1bf819092637a5ad238373c0aab8ff7af1ffb199",
+      "fresh_tokens": 91,
+      "generated": 32,
+      "identity": {
+        "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+        "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+        "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+      },
+      "native_pp_ms": 923.0,
+      "native_tg_ms": 946.2,
+      "response_sha256": "af04e8cb60c7b8ed05e36c98b0fac8f09b8376fb4cfbb98a0c25fcdeb65bec1f",
+      "wall_s": 3.2520032129250467,
+      "wire_sha256": "f37edd2df2baac300e0e79f954470e3490853bcbd9312312e3ddf7cec70015c7"
+    },
+    {
+      "arm": "phase-router",
+      "finish": "stop",
+      "fixed32": "PASS",
+      "fixture_sha256": "bca744cb09ea50114128c16c1bf819092637a5ad238373c0aab8ff7af1ffb199",
+      "fresh_tokens": 91,
+      "generated": 2,
+      "identity": {
+        "config_sha256": "366b2adcbbe09b82e8fad6759ec927df049aaf7f92f1ac3e39b7176ce4dc4cf7",
+        "elf_sha256": "8e4a541dae2ab4f40e3308288af31f1c082fa9c66fa1f59b54afa41a729468ba",
+        "source_commit": "9dce5f9738f20c46859a0eddeeea9a81a9ba9260"
+      },
+      "native_pp_ms": 892.1,
+      "native_tg_ms": 595.8,
+      "response_sha256": "c80375ed159c8af260a9f6e1698977bec8e2c73f957797312e125b7192c34ea9",
+      "wall_s": 2.8705680549610406,
+      "wire_sha256": "f37edd2df2baac300e0e79f954470e3490853bcbd9312312e3ddf7cec70015c7"
+    }
+  ],
+  "build_receipt_sha256": "9952ce4751696f4676e3555c13eb10b45effd858e33feb1b631f5ad4fbdd1227",
+  "hardware": "four MI50 (gfx906), canonical PP4, fresh HTTP process per arm",
+  "identity": {
+    "config_sha256": "366b2adcbbe09b82e8fad6759ec927df049aaf7f92f1ac3e39b7176ce4dc4cf7",
+    "elf_sha256": "8e4a541dae2ab4f40e3308288af31f1c082fa9c66fa1f59b54afa41a729468ba",
+    "source_commit": "9dce5f9738f20c46859a0eddeeea9a81a9ba9260"
+  },
+  "job_sha256": "da605457f1af0f104dc783406e97f1d30d50a26fde46bf4b30c2e5f9adbd362d",
+  "plan_sha256": "93d669eb3315e9e234f899dd983d26ccf24f59ccbf03ff4228a46088b253fa4e",
+  "production_qualified": false,
+  "raw_receipt_sha256": "78c124e97253e146074e0d25d5d694341032f76b7967a8e0d8adbe648a5310e8",
+  "router_runtime": {
+    "math_identity": "qwen4-phase-router-f32-ablation-v1",
+    "router": {
+      "executed_paths": [
+        "prefill",
+        "decode"
+      ],
+      "experts": 256,
+      "math_identity": "qwen4-router-f32-softmax-top8-v1",
+      "topk": 8,
+      "unchanged_original_weights": true
+    }
+  },
+  "schema": "qwen4.phase-router-fixed32-r16.v1",
+  "status": "PASS_FIXED32",
+  "task_quality_qualified": false,
+  "terminal_sha256": "35dba3b1a81720cf8341c1e12f5bbeecdb57c1224e7807141e656a9d1a8c16a6"
+}

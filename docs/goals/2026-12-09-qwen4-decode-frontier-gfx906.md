@@ -3669,3 +3669,21 @@ forced rejection, STOP, reset, park/remount and all 570 GDN witnesses passed.
 [Raw-reparsed closure](../../bench/qwen4_decode/receipts/20261211-r16-immutable-text-native.json)
 rebuilds 29 requests from logs; this is not live AgentOps qualification or a
 prefill speedup. The fixed32 wall-cost rejection above still stands.
+
+## Phase FP32-router ablation: CPU-prepared
+
+[H-qwen4-phase-router-f32](ledger.md#h-qwen4-phase-router-f32--isolate-routing-off-qualified-phase)
+selects one operator from measured complete router costs, not from either
+multi-operator profile's task failures. The
+[pinned native gate](../../bench/qwen4_decode/QWEN4_PHASE_ROUTER_ABLATION.md)
+compares the unchanged qualified Phase config against that config plus FP32
+routing on the same new ELF. Only CPU admission has been exercised; no HIP
+build, GPU, live task, vision or production verdict. This is separate from
+`ec76ae28` and its pending modality qualification.
+
+**R16/041:** on the unchanged fresh red224 request with a 32-token cap,
+Phase + FP32 router and e12 both pass. [Paired receipt](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-fixed32.json).
+Wall 2.871 s (2 generated, stop) vs 3.252 s (32 generated, length). This
+is not an equal-output visual speedup or general recognition claim. Both
+router consumers executed with Phase resident and no image-specific weights.
+Advance this ELF to native and task qualification, not deployment yet.
