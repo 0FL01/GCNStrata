@@ -6,9 +6,9 @@ The profile has a distinct runtime/session identity
 their storage and selection policy. This is a source/CPU checkpoint, not a
 measured runtime or a device admission result.
 
-The reported R16/020 immutable-host run passed its state gate, but still spent
-10–12 s switching and held a 32.27 GiB extra host arena (about 65 GiB process
-peak). The resident successor removes that arena and all transition **expert
+R16/020 measured the immutable-host switch timing: 10–12 s and a 32.27 GiB
+extra host arena (about 65 GiB process peak). The separate R16/031 run is the
+state gate. The resident successor removes that arena and all transition **expert
 payload** transfers. Graph recapture, STOP ordering and application-level
 cost remain to be measured; there is no assertion that recapture is free.
 
@@ -30,14 +30,25 @@ both payloads and the guard at the actual device address before residency.
 | 2 | 4,866,048,000 | 4.5319 | 7.00 | 2.47 |
 | 3 | 973,209,600 | 0.9064 | 5.26 | 4.35 |
 
-These are projections from a READY snapshot, not actual headroom or 350K
-capacity. In particular a separate 2.50 GiB free floor, if required by the
-release gate, is not met by the projections for owners 1 and 2. Never waive a
-floor or lower the existing reserve to get this profile through admission.
-The candidate prices exact full-owner slot extents instead of assuming every
-primary slot is the largest one; it keeps the original reserve and owned
-prefill budgets, refuses partial owner fits, and reports actual free bytes and
-applicable runtime/configured reserve before READY on all four owners.
+READY projections are not health, setup admission, or filled 350K evidence.
+The configured GPU reserve is 768 MiB; the runtime floor is 512 MiB. The
+separate host-memory floor does not apply to GPU memory. The earlier setup
+room is the tight bound:
+
+| Owner | Exact R16/020 cache bytes | Exact dual cache bytes | R16/020 setup room |
+| --- | ---: | ---: | ---: |
+| 0 | 4,966,055,936 | 5,939,265,536 (5.53137 GiB) | 14.26 GiB before the unchanged primary reserves |
+| 1 | 6,039,797,760 | 10,905,845,760 (10.15686 GiB) | 10.04 GiB after reserves |
+| 2 | 6,039,797,760 | 10,905,845,760 (10.15686 GiB) | 10.41 GiB after reserves |
+| 3 | 5,922,357,248 | 6,895,566,848 (6.42200 GiB) | 8.59 GiB after reserves |
+
+The 10.04 GiB rounded receipt projects a CUDA1 shortfall of about 120 MiB
+before allocations, despite adequate projected READY free space. CUDA2 has
+roughly 259 MiB of setup margin; neither is an actual candidate measurement.
+Do not lower an existing reserve or proceed on a partial owner. The exact
+geometry is derived from all 40 generation-0 slot witnesses in the R16/020
+native log (SHA-256 `b3233fca5578de9f73ef0c03e8ee15a97e5f2db64f1a337bfac66f63af3876be`).
+The candidate reports its exact byte demand and available room if it refuses.
 
 ## Address and state proof
 
