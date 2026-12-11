@@ -1190,3 +1190,5 @@ R16/048 established a fresh matched e12 comparator for the isolated Phase/router
 experiment: 54 live turns, 8/8 task successes, 117.208 t/s, 428.018 s total TTCR;
 27 own committed replay requests. [Receipt](../../bench/qwen4_decode/receipts/20261211-r16-fresh-agentops-reference.json).
 This does not qualify a candidate or change the installed release.
+
+R16/041–045: [Phase/router native qualification](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-native.json) passed actual 350K, rollback and the fixed32 predicate without switching expert banks. Equal-length decode gain over same-ELF Phase was 1.40% on 18 rows; do not extrapolate the component router gain to the full decoder. The remaining discriminator for this ELF is a fresh paired task run and its own installed replay.

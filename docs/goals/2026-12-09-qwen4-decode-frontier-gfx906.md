@@ -3695,3 +3695,5 @@ All 54 actual task turns and 27 own replay requests were checked against raw
 responses. Adaptive draft counters differed on 26 replay rows; the committed
 messages, usage, finish and work matched. Compare future candidates to this
 window, not to the 478.499 s historical TTCR from the different sandbox.
+
+**R16/041–045, Phase + FP32 router.** [Combined native receipt](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-native.json): 21 state requests, 570 GDN witnesses and actual 349000 fresh tokens + 16 generated on each arm. Cold 64K prefill took 44.367 s versus 44.378 s for same-ELF Phase, 2.71% slower than the separate e12 control. On 28 decode requests the router produced 11744 tokens at 118.755 t/s versus 11083 at 117.087 t/s. Restricting to the 18 requests with equal output length gives 120.555 versus 118.893 t/s; only five requests matched output IDs. This is a native screen, not AgentOps quality or a production rate.
