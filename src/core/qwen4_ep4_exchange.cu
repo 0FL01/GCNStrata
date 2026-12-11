@@ -154,7 +154,7 @@ bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int 
     for(void* s:streams)if(!s)return reject("all four ordered streams required",error);
     auto p=std::make_unique<Impl>();p->capacity=capacity;p->phases=phases;p->bulk_dma=bulk_dma;p->phase_mask.assign(size_t(phases),~0u);
     p->chunked=transport==Transport::ChunkPush8&&capacity<=8;
-    if(p->chunked)p->ready_words=size_t(2)*Ranks*PushChunks*FlagStride+PushChunks;
+    p->ready_words=ready_bytes(capacity,transport)/sizeof(uint32_t);
     int count=0;if(!check(cudaGetDeviceCount(&count),"device count",error)||count!=4)return reject("exactly four visible devices required",error);
     if(!check(hipHostMalloc(reinterpret_cast<void**>(&p->control),64,
                            hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"coherent control allocation",error))return false;
