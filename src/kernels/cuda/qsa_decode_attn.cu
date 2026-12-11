@@ -696,6 +696,7 @@ __global__ void __launch_bounds__(THREADS) attn_chunk_kernel_pre75(const float* 
 }
 #endif  // STRATA_ATTN_PRE75_BUILT
 
+template <int GROUP>
 __global__ void __launch_bounds__(HD) attn_merge_kernel(const float* __restrict__ part_acc,
                                                         const float* __restrict__ part_m,
                                                         const float* __restrict__ part_l, int n_chunks,
@@ -705,18 +706,18 @@ __global__ void __launch_bounds__(HD) attn_merge_kernel(const float* __restrict_
     part_l += (size_t) blockIdx.y * (size_t) scratch_stride;
     attn += (size_t) blockIdx.y * (size_t) gridDim.x * HD;
     const int h = blockIdx.x;                 // global query head
-    const int kvh = h / G, hl = h % G;
+    const int kvh = h / GROUP, hl = h % GROUP;
     const int d = threadIdx.x;
     float M = -FLT_MAX;
-    for (int c = 0; c < n_chunks; ++c) M = fmaxf(M, part_m[(kvh * n_chunks + c) * G + hl]);
+    for (int c = 0; c < n_chunks; ++c) M = fmaxf(M, part_m[(kvh * n_chunks + c) * GROUP + hl]);
     float L = 0.0f, acc = 0.0f;
     for (int c = 0; c < n_chunks; ++c) {
         const int slot = kvh * n_chunks + c;
-        const float m = part_m[slot * G + hl];
+        const float m = part_m[slot * GROUP + hl];
         if (m == -FLT_MAX) continue;
         const float w = __expf(m - M);
-        L = fmaf(part_l[slot * G + hl], w, L);
-        acc = fmaf(part_acc[((size_t) slot * G + hl) * HD + d], w, acc);
+        L = fmaf(part_l[slot * GROUP + hl], w, L);
+        acc = fmaf(part_acc[((size_t) slot * GROUP + hl) * HD + d], w, acc);
     }
     attn[(size_t) h * HD + d] = L > 0.0f ? acc / L : 0.0f;
 }
@@ -737,17 +738,17 @@ __global__ void __launch_bounds__(HD) attn_merge_kernel(const float* __restrict_
 //     L and acc as they were, as its `continue` does.
 constexpr int kMergeU = 16;
 
-template <int U, bool TAIL>
+template <int GROUP, int U, bool TAIL>
 __device__ __forceinline__ void merge_max_block(const float* __restrict__ pm, int c0, int n_act, float& M) {
     float mm[U];
 #pragma unroll
-    for (int u = 0; u < U; ++u) mm[u] = (!TAIL || c0 + u < n_act) ? pm[(size_t) (c0 + u) * G] : -FLT_MAX;
+    for (int u = 0; u < U; ++u) mm[u] = (!TAIL || c0 + u < n_act) ? pm[(size_t) (c0 + u) * GROUP] : -FLT_MAX;
 #pragma unroll
     for (int u = 0; u < U; ++u)
         if (!TAIL || c0 + u < n_act) M = fmaxf(M, mm[u]);
 }
 
-template <int U, bool TAIL>
+template <int GROUP, int U, bool TAIL>
 __device__ __forceinline__ void merge_sum_block(const float* __restrict__ pm, const float* __restrict__ pl,
                                                 const float* __restrict__ pa, int c0, int n_act, float M, float& L,
                                                 float& acc) {
@@ -755,9 +756,9 @@ __device__ __forceinline__ void merge_sum_block(const float* __restrict__ pm, co
 #pragma unroll
     for (int u = 0; u < U; ++u) {
         const bool in = !TAIL || c0 + u < n_act;
-        mm[u] = in ? pm[(size_t) (c0 + u) * G] : -FLT_MAX;
-        ll[u] = in ? pl[(size_t) (c0 + u) * G] : 0.0f;
-        aa[u] = in ? pa[(size_t) (c0 + u) * G * HD] : 0.0f;
+        mm[u] = in ? pm[(size_t) (c0 + u) * GROUP] : -FLT_MAX;
+        ll[u] = in ? pl[(size_t) (c0 + u) * GROUP] : 0.0f;
+        aa[u] = in ? pa[(size_t) (c0 + u) * GROUP * HD] : 0.0f;
     }
 #pragma unroll
     for (int u = 0; u < U; ++u) {
@@ -770,7 +771,7 @@ __device__ __forceinline__ void merge_sum_block(const float* __restrict__ pm, co
     }
 }
 
-template <int U>
+template <int GROUP, int U>
 __global__ void __launch_bounds__(HD) attn_merge_v2_kernel(const float* __restrict__ part_acc,
                                                            const float* __restrict__ part_m,
                                                            const float* __restrict__ part_l, int n_chunks,
@@ -784,20 +785,20 @@ __global__ void __launch_bounds__(HD) attn_merge_v2_kernel(const float* __restri
     const int width = __ldg(steps + (size_t) blockIdx.y * kStepCount + kStepWidth);
     const int n_act = width > 0 ? min(n_chunks, (width - 1) / CHUNK + 1) : 0;
     const int h = blockIdx.x;                 // global query head
-    const int kvh = h / G, hl = h % G;
+    const int kvh = h / GROUP, hl = h % GROUP;
     const int d = threadIdx.x;
-    // chunk c of this head: part_m / part_l [(kvh * n_chunks + c) * G + hl], part_acc [that * HD + d]
-    const size_t base = (size_t) kvh * (size_t) n_chunks * G + (size_t) hl;
+    // chunk c of this head: part_m / part_l [(kvh * n_chunks + c) * GROUP + hl], part_acc [that * HD + d]
+    const size_t base = (size_t) kvh * (size_t) n_chunks * GROUP + (size_t) hl;
     const float* pm = part_m + base;
     const float* pl = part_l + base;
     const float* pa = part_acc + base * HD + (size_t) d;
     const int n_full = n_act - n_act % U;
     float M = -FLT_MAX;
-    for (int c0 = 0; c0 < n_full; c0 += U) merge_max_block<U, false>(pm, c0, n_act, M);
-    if (n_full < n_act) merge_max_block<U, true>(pm, n_full, n_act, M);
+    for (int c0 = 0; c0 < n_full; c0 += U) merge_max_block<GROUP, U, false>(pm, c0, n_act, M);
+    if (n_full < n_act) merge_max_block<GROUP, U, true>(pm, n_full, n_act, M);
     float L = 0.0f, acc = 0.0f;
-    for (int c0 = 0; c0 < n_full; c0 += U) merge_sum_block<U, false>(pm, pl, pa, c0, n_act, M, L, acc);
-    if (n_full < n_act) merge_sum_block<U, true>(pm, pl, pa, n_full, n_act, M, L, acc);
+    for (int c0 = 0; c0 < n_full; c0 += U) merge_sum_block<GROUP, U, false>(pm, pl, pa, c0, n_act, M, L, acc);
+    if (n_full < n_act) merge_sum_block<GROUP, U, true>(pm, pl, pa, n_full, n_act, M, L, acc);
     attn[(size_t) h * HD + d] = L > 0.0f ? acc / L : 0.0f;
 }
 
@@ -886,14 +887,16 @@ int attn_merge_v2() {
     return on;
 }
 
-// the merge of `n_q` queries' partials: v2 = 0 attn_merge_kernel, 1 attn_merge_v2_kernel (bitwise the same output)
+// The merge must use the same local GROUP as the chunk producer. Nonlocal
+// callers default to the compiled group, including the two-global-KV layout.
+template <int GROUP = G>
 void launch_merge(int v2, const float* part_acc, const float* part_m, const float* part_l, int n_chunks,
                   const int32_t* steps, float* attn, long long stride, unsigned n_head, unsigned n_q, cudaStream_t st) {
     if (v2)
-        attn_merge_v2_kernel<kMergeU><<<dim3(n_head, n_q), HD, 0, st>>>(part_acc, part_m, part_l, n_chunks, steps,
+        attn_merge_v2_kernel<GROUP, kMergeU><<<dim3(n_head, n_q), HD, 0, st>>>(part_acc, part_m, part_l, n_chunks, steps,
                                                                          attn, stride);
     else
-        attn_merge_kernel<<<dim3(n_head, n_q), HD, 0, st>>>(part_acc, part_m, part_l, n_chunks, attn, stride);
+        attn_merge_kernel<GROUP><<<dim3(n_head, n_q), HD, 0, st>>>(part_acc, part_m, part_l, n_chunks, attn, stride);
 }
 
 // qsa_decode_attn_batch's chunk pass: `n_q` queries' partials into `scratch` (one stride each).  `kernel` < 0 is the
@@ -1000,7 +1003,9 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
                                                                 n_chunks, (int) cap, stride);
 }
 
-// qsa_decode_attn_batch's merge pass over the partials launch_chunks_batch wrote; `v2` names the merge kernel
+// Batched partials are [row][kv head][chunk][local query head], with a
+// separate slice per statistic. Positions within each slice use GROUP.
+template <int GROUP = G>
 void launch_merge_batch(const int32_t* steps, int64_t cap, const QsaShapes& s, const float* scratch, float* attn,
                         int64_t n_q, int v2, cudaStream_t st) {
     const int n_chunks = (int) ((cap + CHUNK - 1) / CHUNK);
@@ -1008,7 +1013,7 @@ void launch_merge_batch(const int32_t* steps, int64_t cap, const QsaShapes& s, c
     const float* part_acc = scratch;
     const float* part_m = scratch + (size_t) n_chunks * s.n_head * HD;
     const float* part_l = part_m + (size_t) n_chunks * s.n_head;
-    launch_merge(v2, part_acc, part_m, part_l, n_chunks, steps, attn, stride, (unsigned) s.n_head, (unsigned) n_q, st);
+    launch_merge<GROUP>(v2, part_acc, part_m, part_l, n_chunks, steps, attn, stride, (unsigned) s.n_head, (unsigned) n_q, st);
 }
 
 // Use the ordinary native decode merge decision for the explicit tree-row batch.
@@ -1230,21 +1235,22 @@ void qsa_decode_attn_chunks_only(const float* q, const QsaAttnPools& pools, cons
 bool qsa_decode_attn_local_g4(const float* q, const QsaAttnPools& pools, const int32_t* ids,
                               const int32_t* steps, int64_t cap, const QsaShapes& s,
                               float* scratch, float* attn, int64_t n_q, void* stream) {
-    if (G != 8 || HD != 256 || s.head_dim != HD || s.n_head != 4 || s.n_head_kv != 1 ||
+    constexpr int LocalGroup = 4;
+    if (G != 8 || HD != 256 || s.head_dim != HD || s.n_head != LocalGroup || s.n_head_kv != 1 ||
         s.page_size != 4 || cap < 1 || cap > 2051 || n_q < 1 || n_q > 512 ||
         !q || !ids || !steps || !scratch || !attn || !stream || !pools.page_table ||
         !pools.k_q || !pools.v_q || !pools.k_scale || !pools.v_scale || pools.k_q4 || pools.v_q4)
         return false;
     const int chunks = int((cap + CHUNK - 1) / CHUNK);
     const long long stride = qsa_decode_attn_scratch_floats(cap, s);
-    float* const m = scratch + size_t(chunks) * 4 * HD;
-    float* const l = m + size_t(chunks) * 4;
+    float* const m = scratch + size_t(chunks) * LocalGroup * HD;
+    float* const l = m + size_t(chunks) * LocalGroup;
     const auto st = static_cast<cudaStream_t>(stream);
-    attn_chunk_kernel<1, false, false, false, false, false, 4>
+    attn_chunk_kernel<1, false, false, false, false, false, LocalGroup>
         <<<dim3(unsigned(chunks), 1, unsigned(n_q)), THREADS, 0, st>>>(q, pools, ids, steps, 1, 4,
             1.0f / sqrtf(float(HD)), scratch, m, l, chunks, int(cap), stride);
     if (cudaPeekAtLastError() != cudaSuccess) return false;
-    launch_merge_batch(steps, cap, s, scratch, attn, n_q, 1, st);
+    launch_merge_batch<LocalGroup>(steps, cap, s, scratch, attn, n_q, 1, st);
     return cudaPeekAtLastError() == cudaSuccess;
 }
 

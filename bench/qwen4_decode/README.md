@@ -75,6 +75,14 @@ two, with no extra phase. The new output reduction order means QSA4 is compared
 against its own T1/logits/state, not QSA2 fingerprints. QSA4 session save and
 restore are explicitly unsupported.
 
+Before full40 QSA4, run `qsa_g4_attn_parity [device_ordinal]` on gfx906.
+It compares both local G4 halves with the scalar G8 merge on the same INT8
+KV and also checks G8 v2 against that reference. It checks every output word,
+finite outputs, outer canaries and per-row scratch padding, from the 64/65-cell
+boundary through the 1024-cell merge-block boundary and 2051 selected cells,
+including mixed and masked rows at T512. T512 full40 RESET alone only checks
+repeatability; it cannot detect a consistently wrong attention merge stride.
+
 For an ownership-only timing pair, pin `STRATA_Q4_EP4_QSA_BATCH8=0`, use the
 same HC/transport and input on both arms, then run
 `qwen4_head_ep4_runtime_cost_probe --original-one-block [--hc-check] [--qsa4] ...`
