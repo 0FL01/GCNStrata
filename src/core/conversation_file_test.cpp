@@ -1,6 +1,8 @@
 // CPU-only tests for the on-disk session format (include/strata/core/conversation_file.hpp).
 // Built with -DSTRATA_BUILD_CONVERSATION_TESTS=ON; no CUDA, no model.
 #include "strata/core/conversation_file.hpp"
+#include "strata/core/qwen4_affine_gu_profile.hpp"
+#include "strata/core/qwen4_dense_w4_profile.hpp"
 #include "strata/core/session_save_reclaim.hpp"
 
 #include <array>
@@ -378,6 +380,17 @@ int main() {
         check(differs([](SessionConfig& d) { d.cvec = 7; }), "control vectors enter the config");
         check(differs([](SessionConfig& d) { d.switches[0].second = 1; }), "a switch value enters the config");
         check(differs([](SessionConfig& d) { d.switches.push_back({"X", 0}); }), "the switch list enters the config");
+        // Same Phase expert identity; only the declared dense arithmetic differs.
+        SessionConfig phase = c;
+        phase.switches.emplace_back(qwen4_affine_gu::kW4A4PhaseMathIdentity, 1);
+        auto with_dense = [&](const char* control) {
+            auto d = phase;
+            d.switches.emplace_back(qwen4_dense_w4::math_identity(qwen4_dense_w4::parse(control)), 1);
+            d.switches.emplace_back(qwen4_dense_w4::kLayoutIdentity, 1);
+            return session_config_fingerprint(d);
+        };
+        check(with_dense("qsa-output") != session_config_fingerprint(phase), "QSA output-only cannot restore Phase state");
+        check(with_dense("qsa-output") != with_dense("1"), "QSA output-only cannot restore full-dense state");
         // field boundaries: ("ab","c") and ("a","bc") hash differently
         SessionIdentityBuilder x(1), y(1);
         x.str("ab", "c"); y.str("a", "bc");

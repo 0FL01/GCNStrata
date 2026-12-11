@@ -147,8 +147,8 @@ void project_bf16(const float* x, const uint16_t* x_bf16, const uint16_t* weight
 /// picks.  Producing only the one it thinks it needs is how the assumption gets baked in again.
 bool gemv_quantized(const WeightRef& w, const Planes& p, const strata::kernels::SForm& f, const uint8_t* x80, const uint8_t* xq8k,                    float* y, int64_t n_in, int64_t n_out, const std::string& name, void* stream,                    std::string& err, const float* x_f32 = nullptr, bool x_q8_1_ready = false) {
     using namespace strata::kernels;
-    const auto dense_shape=qwen4_dense_w4::shape(name);
-    if(qwen4_dense_w4::requested() && dense_shape.selected){
+    const auto dense_shape=qwen4_dense_w4::selected_shape(name);
+    if(dense_shape.selected){
 #if defined(STRATA_HIP_GFX906)
         if(!qwen4_dense_w4::weight_valid(w,dense_shape) || !x_f32 || !stream ||
            n_in!=dense_shape.k || n_out!=dense_shape.m ||
@@ -156,6 +156,7 @@ bool gemv_quantized(const WeightRef& w, const Planes& p, const strata::kernels::
            !qwen4_dense_w4_mm(w.dense_w4,w.native_q8_1,y,dense_shape.k,dense_shape.m,1,dense_shape.m,8,6,stream)){
             err=name+": explicit W4A8 scalar projection admission/launch failed";return false;
         }
+        qwen4_dense_w4::note_qsa_output(qwen4_dense_w4::config(),qwen4_dense_w4::Consumer::Scalar,dense_shape.layer);
         return true;
 #else
         err=name+": dense W4 requires gfx906";return false;

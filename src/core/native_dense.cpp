@@ -187,14 +187,18 @@ void NativeDense::set_layer_range(int lb, int le) { g_layer_lb = lb; g_layer_le 
 // The byte walk `load` does for the layers [lb, le), without the allocations: the same filters in the same order,
 // reading the GGUF headers and the canonical table only, so it needs no device.  A later stage's projections are not
 // on the card when the split search prices that stage, and `load` runs one cudaMalloc per matrix (#1238).  The two
-// have to stay in step.  A repeated name is skipped rather than refused (`load` refuses it).
+// have to stay in step. The new selective inventory rejects duplicates here as well as in `load`.
 bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, WeightTable& table, bool include_ple_key,
                                    int64_t lb, int64_t le, uint64_t& out, std::string& err) {
     out = 0;
     if(qwen4_dense_w4::config().error){err=qwen4_dense_w4::config().error;return false;}
     try {
         std::set<std::string> seen;
-        uint64_t total = 0;
+        uint64_t total = 0, selected_seen = 0;
+        const auto& dense_config=qwen4_dense_w4::config();
+        if(dense_config.qsa_output_only && (lb<0 || le<=lb || le>40)){
+            err="dense qsa-output planner: invalid layer range";return false;
+        }
         for (const auto& path : shards) {
             strata::GgufFile gguf(path);
             for (const auto& tensor : gguf.tensors()) {
@@ -203,14 +207,21 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                     const long l = std::strtol(tensor.name.c_str() + 4, nullptr, 10);
                     if (l < lb || l >= le) continue;
                 }
-                if (!seen.insert(tensor.name).second) continue;
+                const auto w4_shape=qwen4_dense_w4::shape(tensor.name,dense_config);
+                if (!seen.insert(tensor.name).second) {
+                    if(dense_config.qsa_output_only && w4_shape.selected){
+                        err="dense qsa-output planner: duplicate projection "+tensor.name;return false;
+                    }
+                    continue;
+                }
                 auto found = table.table_.find(tensor.name);
                 if (found == table.table_.end()) {
                     err = "native dense: tensor absent from canonical table: " + tensor.name;
                     return false;
                 }
                 const auto& ref = found->second;
-                const auto dense_shape=qwen4_dense_w4::shape(tensor.name);
+                const auto dense_shape=qwen4_native_composition::original_dense_requested()
+                    ? qwen4_dense_w4::shape(tensor.name) : w4_shape;
                 if((qwen4_dense_w4::requested() || qwen4_native_composition::original_dense_requested()) && dense_shape.selected &&
                    (tensor.type!=8 || !dense_shape.k || ref.ne0!=dense_shape.k || ref.ne1!=dense_shape.m)){
                     err="declared dense profile planner requires original Q8_0 geometry: "+tensor.name;return false;
@@ -224,9 +235,14 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                     return false;
                 }
                 total += alloc_bytes(strata::kernels::native_mmvq_weight_bytes(tensor.type, (int) ref.ne0, (int) ref.ne1));
-                if(qwen4_dense_w4::requested() && dense_shape.selected)
+                if(dense_config.requested && dense_shape.selected){
                     total+=alloc_bytes(strata::kernels::qwen4_dense_w4_layout(dense_shape.k,dense_shape.m).bytes);
+                    ++selected_seen;
+                }
             }
+        }
+        if(dense_config.qsa_output_only && selected_seen!=qwen4_dense_w4::qsa_output_count(lb,le)){
+            err="dense qsa-output planner: missing required projection";return false;
         }
         out = total;
         return true;
@@ -269,7 +285,8 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         return l < layer_lo || l >= layer_hi;
     };
     if(qwen4_dense_w4::config().error){err=qwen4_dense_w4::config().error;return false;}
-    const bool dense_requested=qwen4_dense_w4::requested();
+    const auto& dense_config=qwen4_dense_w4::config();
+    const bool dense_requested=dense_config.requested;
     const bool original_dense_requested=qwen4_native_composition::original_dense_requested();
     const bool selected_dense=dense_requested || original_dense_requested;int dense_owner=-1;
     if(selected_dense && (cudaGetDevice(&dense_owner)!=cudaSuccess || dense_owner<0 || dense_owner>3)){
@@ -359,7 +376,8 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     err = "native dense: tensor absent from canonical table: " + tensor.name; return false;
                 }
                 auto& ref = found->second;
-                const auto dense_shape=qwen4_dense_w4::shape(tensor.name);
+                const auto dense_shape=original_dense_requested
+                    ? qwen4_dense_w4::shape(tensor.name) : qwen4_dense_w4::shape(tensor.name,dense_config);
                 if(selected_dense && dense_shape.selected &&
                    (tensor.type!=8 || !dense_shape.k || ref.ne0!=dense_shape.k || ref.ne1!=dense_shape.m ||
                     dense_shape.layer/10!=dense_owner)){
@@ -537,10 +555,15 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         if(selected_dense){
             std::set<std::string> expected;
             for(int layer=dense_owner*10;layer<dense_owner*10+10;++layer)for(const char* suffix:qwen4_dense_w4::kSuffixes){
-                const auto name="blk."+std::to_string(layer)+"."+suffix;const auto shape=qwen4_dense_w4::shape(name);
+                const auto name="blk."+std::to_string(layer)+"."+suffix;
+                const auto shape=original_dense_requested?qwen4_dense_w4::shape(name):qwen4_dense_w4::selected_shape(name);
                 if(shape.k)expected.insert(name);
             }
             if(dense_names!=expected){err="declared dense owner is missing a required projection bank";return false;}
+            if(dense_config.qsa_output_only && (expected.size()!=qwen4_dense_w4::qsa_output_count(dense_owner*10,dense_owner*10+10) ||
+               dense_payload!=expected.size()*qwen4_dense_w4::kQsaOutputBankBytes)){
+                err="dense qsa-output owner fixed slot census/bytes differ";return false;
+            }
             if(dense_requested && strata::kernels::native_q8_1_bytes(max_in)<strata::kernels::qwen4_dense_activation_bytes(4096,1,8)){
                 err="dense W4 scalar scratch is smaller than its direct A8 image";return false;
             }
@@ -580,7 +603,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         allocated_ = allocated;
         if(dense_requested)std::fprintf(stderr,
             "DENSE_W4_OWNER_COMPLETE math=%s layout=%s dev=%d first=%d last=%d banks=%zu payload_bytes=%llu verified_bytes=%llu full_byte_readback=1 fp16_finite=1 originals_retained=1\n",
-            qwen4_dense_w4::kMathIdentity,qwen4_dense_w4::kLayoutIdentity,dense_owner,dense_owner*10,dense_owner*10+10,
+            qwen4_dense_w4::math_identity(dense_config),qwen4_dense_w4::kLayoutIdentity,dense_owner,dense_owner*10,dense_owner*10+10,
             dense_w4_count_,(unsigned long long)dense_payload,(unsigned long long)dense_payload);
         if(original_dense_requested)std::fprintf(stderr,
             "DENSE_Q8_ORIGINAL_OWNER_COMPLETE math=%s dev=%d first=%d last=%d banks=%zu source_bytes=%llu verified_bytes=%llu full_byte_readback=1 source_equal=1 extra_bytes=0\n",

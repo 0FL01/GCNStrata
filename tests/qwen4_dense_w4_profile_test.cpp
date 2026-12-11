@@ -31,5 +31,39 @@ int main(){
     for(const char* name:{"blk.40.attn_qkv.weight","blk.-1.attn_qkv.weight","blk.00.attn_qkv.weight",
           "blk.3x.attn_q.weight","output.weight","blk.1.ffn_gate_shexp.weight","blk.1.hc_attn_down.weight"})need(!D::shape(name).selected);
     need(D::shape("blk.3.attn_gate.weight").selected && !D::shape("blk.3.attn_gate.weight").k);
-    std::printf("{\"status\":\"PASS_CPU_DENSE_W4_PROFILE\",\"banks\":%zu,\"payload_bytes\":%llu,\"owners\":4,\"gpu_execution\":false}\n",banks,(unsigned long long)payload);
+    const auto selective=D::parse("qsa-output");
+    const auto full=D::parse("1");
+    const auto disabled=D::parse("0");
+    need(selective.requested && selective.qsa_output_only && !selective.error);
+    need(D::parse("QSA-output").error && D::parse("qsa-output ").error);
+    need(std::string(D::math_identity(selective))=="qwen4-phase-dense-qsa-output-w4a8-w4f16-v1");
+    need(std::string(D::math_identity(selective))!=D::math_identity(full));
+    for(int flags=0;flags<32;++flags){
+        const bool phase=flags&1, modality=flags&2, composition=flags&4, hc=flags&8, router=flags&16;
+        need(D::qsa_output_admitted(selective,phase,modality,composition,hc,router)==(flags==1));
+    }
+    need(!D::qsa_output_admitted(full,true,false,false,false,false));
+    need(!D::verifier_w4(disabled,false) && !D::verifier_w4(disabled,true));
+    need(D::verifier_w4(full,false) && D::verifier_w4(full,true));
+    need(!D::verifier_w4(selective,false) && D::verifier_w4(selective,true));
+    uint64_t selective_bytes=0;
+    size_t per_owner[4]={};
+    for(int layer=0;layer<40;++layer)for(const auto* suffix:D::kSuffixes){
+        const auto name="blk."+std::to_string(layer)+"."+suffix;
+        const auto selected=D::shape(name,selective);
+        need(!D::shape(name,disabled).selected);
+        if(std::string_view(suffix)!="attn_output.weight"){need(!selected.selected);continue;}
+        need(selected.selected && selected.layer==layer);
+        if(layer%4!=3){need(!selected.k && !selected.m);continue;} // malformed family cannot silently fall back
+        need(selected.k==4096 && selected.m==2048);
+        const auto layout=strata::kernels::qwen4_dense_w4_layout(selected.k,selected.m);
+        need(layout.bytes==D::kQsaOutputBankBytes);
+        selective_bytes+=layout.bytes;++per_owner[layer/10];
+    }
+    need(selective_bytes==57671680 && selective_bytes==D::kQsaOutputBytes);
+    for(int owner=0;owner<4;++owner){
+        need(per_owner[owner]==size_t(2+owner%2));
+        need(per_owner[owner]==D::qsa_output_count(owner*10,owner*10+10));
+    }
+    std::printf("{\"status\":\"PASS_CPU_DENSE_W4_PROFILE\",\"banks\":%zu,\"payload_bytes\":%llu,\"owners\":4,\"qsa_output_banks\":10,\"qsa_output_payload_bytes\":%llu,\"gpu_execution\":false}\n",banks,(unsigned long long)payload,(unsigned long long)selective_bytes);
 }

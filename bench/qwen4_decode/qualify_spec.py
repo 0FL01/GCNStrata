@@ -157,6 +157,12 @@ def run(a):
     kernel = plan.get('schema') == kernel_policy.NATIVE_SCHEMA
     mtp_weights = plan.get('schema') == mtp_weight_policy.NATIVE_SCHEMA
     numerical = plan.get('schema') == numerical_policy.NATIVE_SCHEMA
+    qsa_output = numerical and plan.get('numerical_transition', {}).get('kind') == numerical_policy.QSA_OUTPUT_PROFILE
+    if qsa_output:
+        import qsa_output_recipe
+        qsa_output_recipe.verify(plan,a.mode,a.gdn_full)
+    else:
+        q.need('qsa_output_recipe' not in plan, 'Selective dense recipe requires its exact numerical identity')
     q.need(kernel or mtp_weights or numerical or plan.get('schema') == 'qwen4.decode.spec-qualification.v1', 'Qualification plan schema')
     q.need(kernel or 'kernel_transition' not in plan, 'Kernel transition requires its separate qualification schema')
     q.need(numerical or 'numerical_transition' not in plan, 'Numerical transition requires its separate qualification schema')
@@ -267,9 +273,16 @@ def run(a):
                 native.ready(a.startup_timeout)
                 expected_spec = 2 if state and arm == 'reference' else profile['spec']
                 q.need(native.info.get('spec') == str(expected_spec), 'Resolved speculative width differs')
-                if numerical and profile_key == 'candidate':
-                    checks['numerical_resident_banks'] = numerical_bank_startup(native,
-                        armout / 'native.private.log', numerical_policy.resolved_implementation(env), startup_deadline)
+                if numerical and (profile_key == 'candidate' or qsa_output):
+                    banks = numerical_bank_startup(native, armout / 'native.private.log',
+                        numerical_policy.resolved_implementation(env), startup_deadline)
+                    checks['numerical_resident_banks'] = banks
+                    if qsa_output and arm != 'reference':
+                        old = summary['arms'][0]['checks']['numerical_resident_banks']
+                        q.need(banks['experts'] == (old['experts'] if state else old),
+                               'Selective dense changes the original Phase expert payload')
+                        if state:
+                            q.need(banks['dense'] == old['dense'], 'Selective dense changed banks across own-target arms')
                 q.dump(armout / 'info.private.json', native.info)
                 def gen(case, ids, cap=64, ckpt=0, stop=None, cold=False):
                     if case in reference:
@@ -331,9 +344,14 @@ def run(a):
                         offered = sum(x['offered'] for x in rows.values())
                         q.need(0 < accepted < offered, 'Real accepted/rejected drafter coverage missing')
                         checks['real_draft_coverage'] = {'drafter': profile['drafter'], 'accepted': accepted, 'offered': offered}
-                if numerical and profile_key == 'candidate' and numerical_policy.resolved_implementation(env) in ('router-f32', *numerical_policy.BODY_IMPLEMENTATIONS.values()):
+                if numerical and profile_key == 'candidate' and numerical_policy.resolved_implementation(env) in (
+                        'router-f32', numerical_policy.QSA_OUTPUT_IMPL, *numerical_policy.BODY_IMPLEMENTATIONS.values()):
                     checks['numerical_runtime_witness'] = numerical_policy.runtime_witness(
                         (armout / 'native.private.log').read_text(), numerical_policy.resolved_implementation(env))
+                if qsa_output and profile_key == 'reference':
+                    q.need(not any(line.startswith(('DENSE_W4_', 'QWEN4_ROUTER_PROFILE ', 'NATIVE_COMPOSITION_PROFILE '))
+                                   for line in (armout / 'native.private.log').read_text().splitlines()),
+                           'Phase control unexpectedly changed dense/HC/router policy')
                 complete = True
             finally:
                 q.dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})
@@ -344,6 +362,8 @@ def run(a):
             q.need(q.sha(profile['binary']) == profile['elf_sha256'], 'Native ELF changed during gate')
             summary['arms'].append({'arm': arm, 'rows': rows, 'checks': checks})
             q.dump(out / 'summary.private.json', summary)
+        if qsa_output:
+            qsa_output_recipe.verify(plan,a.mode,a.gdn_full)
         summary.update(status='TARGET_STATE_AND_ROLLBACK_PASS' if a.mode == 'state' else 'CLEAN_' + a.mode.upper() + '_PASS',
                        production_selected=False, drafter_hot_taps_restored=False,
                        hot_scope='Target checkpoint/continuation exactness; DFlash context resets and rebuilds only available taps')

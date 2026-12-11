@@ -1163,3 +1163,17 @@ R16 immutable text-only follow-up: actual 349K+16 capacity and own rollback
 are not the deployment blockers. 64K prefill +2.75% vs selected e12, actual
 349K prefill +1.72%, neither an improvement. The separate 4.20× fixed32 wall
 regression remains. [Native text receipt](../../bench/qwen4_decode/receipts/20261211-r16-immutable-text-native.json).
+
+### H-QWEN4-PHASE-QSA-OUTPUT — isolate the QSA output projection
+
+- **Verdict:** implemented as a default-off diagnostic; device result open.
+- R11/031's T2/T3 mixer budgets price GDN and QSA, not the output matrices
+  alone. R12 vector W4F16 QSA output is slightly faster on the representative
+  T512/T4096 input; GDN output is slightly slower. Prefer the ten QSA output
+  matrices before touching all thirty direct GDN outputs or either family's
+  inputs. The 130-matrix composition and R15 original-dense task negatives
+  establish risk, not an isolated cause or an inherited quality verdict.
+- Keep Phase experts and original HC/router. The 55 MiB derived sidecar,
+  explicit consumers and same-ELF recipe are CPU checked. Do not promote
+  without the new target's device state, capacity, clean costs and task gates.
+- Evidence and handoff: [Phase QSA output-only](../QWEN4_PHASE_QSA_OUTPUT.md).
