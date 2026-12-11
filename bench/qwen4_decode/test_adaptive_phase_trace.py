@@ -5,8 +5,9 @@ import unittest
 import adaptive_phase_trace as a
 
 
-def fixture():
+def fixture(version=4):
     origin=10**12
+    owner_stride=24000 if version >= 6 else 20000
     requests=[{'corpus_index':index,'input_tokens':n,'generated':512,'first_width':1,
                'raw_before_ns':origin+before,'raw_after_ns':origin+after,
                'noninitial_counts':[0,16,16,0,0,0,0,60]}
@@ -22,12 +23,12 @@ def fixture():
         for ri,r in enumerate(requests):
             for j in range(32):
                 window=ri*93+j+2;T=2 if j<16 else 3;pos=r['input_tokens']+j
-                for n,(layer,phase) in enumerate(a.expected_sequence(gpu)):
-                    d['sample'].append({'tick':window*100000+gpu*20000+n*100,
+                for n,(layer,phase) in enumerate(a.expected_sequence(gpu, version >= 6)):
+                    d['sample'].append({'tick':window*100000+gpu*owner_stride+n*100,
                         'window':window,'pos':pos,'T':T,'layer':layer,'phase':phase})
                     if phase==22:
                         for side_phase,delta in ((50,-150),(51,450)):
-                            d['sample'].append({'tick':window*100000+gpu*20000+n*100+delta,
+                            d['sample'].append({'tick':window*100000+gpu*owner_stride+n*100+delta,
                                 'window':window,'pos':pos,'T':T,'layer':layer,'phase':side_phase})
                     if phase==21:
                         d['route'].append({'window':window,'pos':pos,'T':T,'layer':layer,
@@ -36,10 +37,13 @@ def fixture():
                         d['ids'].append({'window':window,'pos':pos,'T':T,'layer':layer,
                             **{'i'+str(i):i if i<T*8 else -1 for i in range(24)}})
         d['sample'].sort(key=lambda s:s['tick'])
-        d['meta']=[{'version':4,'nominal_khz':100000,'resolution_ns':1,'capacity':32768,
+        d['meta']=[{'version':version,'nominal_khz':100000,'resolution_ns':1,'capacity':32768,
                     'limit':48,'windows':186,'count':len(d['sample']),'dropped':0,'shared_fork':1}]
         seen=[2,32,32,0,0,0,0,120]
         d['width']=[{'T':t,'seen':seen[t-1],'sampled':32 if t in (2,3) else 0} for t in range(1,9)]
+        if version >= 5:
+            d['meta'][0]['warm_only']=0
+            for row in d['width']:row['eligible']=row['seen']
         d['complete']=[{'count':len(d['sample']),'dropped':0}]
         data[gpu]=d
     return data,requests

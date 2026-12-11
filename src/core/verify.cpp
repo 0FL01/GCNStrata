@@ -1764,7 +1764,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     return e == nullptr || std::atoi(e) != 0;
                 }();
                 const bool qb = dec_batch && n > 1 && native_qsa_enabled() && native_rope_enabled() && (!st.kv_q4 || qb_q4);
+                if (phase_width && !qb) {
+                    err = "verify: QSA phase detail requires the selected batched native norm/RoPE path";
+                    return false;
+                }
                 if (!q8_attn) quant_in(xm, (int) N);
+                phase_stamp(Q4Phase::QsaInputDone, int(l));
                 // STRATA_DF_BRANCH: the query side (q and its norm/RoPE/rotation on side 0, the indexer query on side 1)
                 // beside the K/V side; the indexer query joins before the block scores, the query before attention
                 const bool qbr = br && qb;
@@ -1831,6 +1836,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (qb) {
                         bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID, IQ * ID,
                                                   N, IQ * ID, n, ns);
+                        phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
                         norm_rope_s(qidx_ + tb * IQ * ID, wiqn, (int) (n * IQ), (int) ID, pos_i + tb * IQ, ns);
                     } else
                         for (int t = tb; t < te; ++t) {
@@ -1838,12 +1844,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             bf16_gemv_fp32_mmvf(mixed_ + t * N, (const uint16_t*) wiq->data, qx, (int) N, (int) (IQ * ID), ns);
                             norm_rope_s(qx, wiqn, (int) IQ, (int) ID, pos_ + t * NH, ns);
                         }
+                    phase_stamp(Q4Phase::QsaIndexQueryDone, int(l));
                 };
                 auto idx_select = [&](cudaStream_t ns) {
                     qsa_block_scores(st.idx_pooled, st.idx_dead, qidx_ + tb * IQ * ID, step_ + tb * kStepCount, n, max_blocks_,
                                      s, scores_ + (size_t) tb * max_blocks_, ns);
                     qsa_block_topk(scores_ + (size_t) tb * max_blocks_, step_ + tb * kStepCount, n, max_blocks_, cap_, s,
                                    sel_ + (size_t) tb * cap_, ns);
+                    phase_stamp(Q4Phase::QsaSelectDone, int(l));
                 };
                 // the attention's queries: the projection (mm on cs, which may read F4's interleaved copy; on a branch
                 // F4's kernel too, its copy written on cs before the fork - bitwise the same), the q/gate
@@ -1858,6 +1866,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     else native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
                                      (int) (NH * 2 * HD), n, ns);
                     if (!lora(LoopTarget::QsaQ,xm,N,qfull_+tb*NH*2*HD,NH*2*HD)) return false;
+                    phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
                     if (qb) {
                         if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                             native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
@@ -1885,6 +1894,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             if (st.kv_rot) fwht256_inplace_cuda(qc, NH, ns);   // <Hq, Hk> = <q, k>
                         }
                     }
+                    phase_stamp(Q4Phase::QsaQueryDone, int(l));
                     return true;
                 };
                 if (sidem) {
@@ -1921,6 +1931,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     fwht256_inplace_cuda(vcur_ + tb * NKV * HD, (int64_t) n * NKV, cs);
                 }
                 stamp(l, 8, grp);
+                phase_stamp(Q4Phase::QsaKvDone, int(l));
                 if (!sidem) idx_snap(cs);
                 // #783 PR-d (stuchapin909): the window's K/V cells in one launch per pool instead of one per token (a
                 // batch's rows each have their own K/V, so that case keeps the loop)
@@ -1970,6 +1981,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                        vcur_ + t * NKV * HD, s, cs, &st.host);
                 }
                 if (!sidem) idx_append(cs);
+                phase_stamp(Q4Phase::QsaStateDone, int(l));
                 stamp(l, 9, grp);
                 if (qbr) {
                     join(1);   // the indexer query, for the block scores
@@ -2090,7 +2102,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         qsa_gate_apply_f32(attn_ + t * NH * HD, qfull_ + t * NH * 2 * HD, s, attn32_ + t * NH * HD, cs);
                 }
                 stamp(l, 14, grp);
+                phase_stamp(Q4Phase::QsaGateDone, int(l));
                 quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
+                phase_stamp(Q4Phase::QsaOutputInputDone, int(l));
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
                 } else mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);

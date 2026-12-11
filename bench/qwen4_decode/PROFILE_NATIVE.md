@@ -82,6 +82,18 @@ work outside the decode census and reserve the bounded 48 samples per width
 for requests with real nonzero prefix reuse. Cold decode windows remain in
 the census. The reader verifies both total and eligible warm width counts.
 
+Observer V6 partitions each QSA mixer into input quantization, key/value
+projection and normalization, state append, query projection and norm/RoPE,
+indexer query projection and norm/RoPE, score/top-k selection, KV resolution,
+attention, output gating, output quantization and output projection. These
+intervals sum to the existing mixer envelope and are not extra work to add to
+the layer total. This detail uses the admitted single-stream batched native
+norm/RoPE path; a phase run rejects a per-row fallback rather than assigning
+its interleaved operations to misleading boundaries. Normal runs retain their
+existing dispatch. The reader also accepts complete V4/V5 traces at their
+original detail level. All operator intervals include diagnostic marker cost;
+the clean brackets remain the throughput evidence.
+
 Native `DONE` durations and emitted token counts determine pooled throughput.
 The request-wide decode timer excludes the final commit drain; native request
 wall time includes it. The width census covers verifier plus commit/emit,
