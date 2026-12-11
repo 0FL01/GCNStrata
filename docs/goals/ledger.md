@@ -1242,6 +1242,30 @@ cover the new profile and unchanged controls; they are not GPU or task quality
 evidence. [Runtime contract and remaining gates](../../bench/qwen4_decode/QWEN4_COEFF16_RUNTIME.md).
 Build/hardware advancement remains conditional on the actual R17/071–072
 complete-operator result. Existing component ELFs and receipts are unchanged.
+### 2026-12-11 — Front32 runtime integration after useful R17/081–082
+
+The actual L0 complete-operator screen passed at median ratios 0.641252/T2
+and 0.602212/T3. Bulk T512 passed at 0.794627 using layer-10 routing as a
+proxy, with NRMSE 0.209542; it is not the actual L0 prefill distribution or
+task-quality evidence. The ready source/ELF and packets remain unchanged.
+
+`STRATA_Q4_W4A4=g16-g32pp-front32` now provides an independent default-off
+runtime: IQ4_XS GU layers 0–7, ordinary Phase layers 8–31, original coda 32–39,
+G16 decode and G32 prefill including narrow tails. Exact source-format checks,
+finite preflight, resident/cache budgets, full-byte loader receipts and native
+session identity all cover the expanded layer range. Coeff16 and QSA remain
+separate numerical profiles. Owner0 needs a calculated extra 1 GiB over ordinary
+Phase; actual residency and task quality remain open.
+
+[CPU evidence](../../bench/qwen4_decode/receipts/20261211-front32-runtime-cpu.json)
+records 19 host process cases and 91 qualification regressions. The independent
+IQ4_XS oracle, 252 mixed-format cache checks and separate profile fingerprints
+passed. No HIP build, GPU work or full-model finite scan was performed.
+[Runtime and next gates](../../bench/qwen4_decode/QWEN4_FRONT32_RUNTIME.md)
+include the all-6,144-expert Coeff16 finite-RNE inventory before its separate
+state/capacity/warm-task qualification. A later common ELF may contain both
+opt-ins; neither profile inherits the other's evidence.
+
 ### H-QWEN4-PHASE-QSA-OUTPUT — isolate the QSA output projection
 
 - **Verdict:** implemented as a default-off diagnostic; device result open.

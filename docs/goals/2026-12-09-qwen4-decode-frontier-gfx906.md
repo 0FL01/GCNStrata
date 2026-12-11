@@ -3818,3 +3818,22 @@ integration evidence; it does not inherit a new main build, model quality or
 production eligibility. The frozen QSA hardware and separate warm-cache gates
 continue against their exact candidate.
 [Source integration receipt](../../bench/qwen4_decode/receipts/20261211-qsa-output-main-integration.json).
+
+### R17 Front32 source integration — 2026-12-11
+
+The useful actual L0 T2/T3 screens now have a complete, default-off runtime
+profile, `g16-g32pp-front32`, with its own numerical identity. It extends
+ordinary FP32-coefficient Phase to IQ4_XS layers 0–7 while retaining original
+coda 32–39. Both decode and all prefill widths use the declared G16/G32
+arithmetic through existing kernel entries. Typed loader/cache extents,
+finite preflight, full-bank receipts and state fingerprints cover the complete
+8,192-expert transformed range. Coeff16 and selective QSA stay independent.
+
+[The CPU receipt](../../bench/qwen4_decode/receipts/20261211-front32-runtime-cpu.json)
+contains 19 passing host process cases and 91 passing qualification regressions.
+The calculated owner 0 growth is 1 GiB over ordinary Phase; actual memory fit,
+own recurrent state/capacity and task quality are not established by component
+screens or CPU mocks. No ready ELF was rebuilt. The
+[next qualification plan](../../bench/qwen4_decode/QWEN4_FRONT32_RUNTIME.md#next-qualification-of-the-two-independent-profiles)
+includes the full actual Coeff16 finite-RNE inventory and separate cache-enabled
+state, 350K continuation and unchanged AgentOps evidence for each new profile.

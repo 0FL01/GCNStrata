@@ -43,7 +43,8 @@ int main(int argc,char** argv)try{
     need(argc==2,"explicit process profile required");
     const char* mode=argv[1];
     const bool packed=!std::strcmp(mode,"g16-g32pp-coeff16");
-    const bool mixed=packed||!std::strcmp(mode,"g16-g32pp")||!std::strcmp(mode,"g16-g32pp-image-original");
+    const bool front=!std::strcmp(mode,"g16-g32pp-front32");
+    const bool mixed=packed||front||!std::strcmp(mode,"g16-g32pp")||!std::strcmp(mode,"g16-g32pp-image-original");
     const bool g16=mixed||!std::strcmp(mode,"g16");
     setenv("STRATA_Q4_AFFINE_GU","0",1);
     setenv("STRATA_Q4_W4A4",mode,1);
@@ -53,10 +54,18 @@ int main(int argc,char** argv)try{
     const auto declared=P::parse("0","g16-g32pp-coeff16");
     need(!declared.error&&declared.coeff16&&declared.w4a4&&declared.w4a4_g16&&declared.w4a4_prefill_g32&&
          !declared.image_original,"coefficient profile geometry changed");
+    const auto front_declared=P::parse("0","g16-g32pp-front32");
+    need(!front_declared.error&&front_declared.front32&&!front_declared.coeff16&&
+         front_declared.w4a4&&front_declared.w4a4_g16&&front_declared.w4a4_prefill_g32&&
+         !front_declared.image_original,"Front32 profile geometry changed");
+    for(const char* invalid:{"front32","g16-front32","g16-g32pp-front32-coeff16","g16-g32pp-front32-image-original"})
+        need(P::parse("0",invalid).error,"undeclared Front32 composition admitted");
+    need(P::parse("dot8","g16-g32pp-front32").error,"affine/Front32 overlap admitted");
     for(const char* old:{"0","1","g16","g16-g32pp","g16-g32pp-image-original"})
-        need(!P::parse("0",old).coeff16,"existing control silently enabled half coefficients");
-    need(!P::parse(nullptr,nullptr).requested&&!P::parse(nullptr,nullptr).coeff16,"generic default changed");
-    need(!P::config().error&&P::coeff16()==packed,"wrong immutable coefficient selection");
+        need(!P::parse("0",old).coeff16&&!P::parse("0",old).front32,"existing control changed numerical profile");
+    need(!P::parse(nullptr,nullptr).requested&&!P::parse(nullptr,nullptr).coeff16&&
+         !P::parse(nullptr,nullptr).front32,"generic default changed");
+    need(!P::config().error&&P::coeff16()==packed&&P::front32()==front,"wrong immutable profile selection");
     const auto identity=std::string(P::math_identity());
     if(packed){
         need(identity==K::coeff16::kMath&&identity!=P::kW4A4PhaseMathIdentity,"arithmetic identity alias");
@@ -64,6 +73,16 @@ int main(int argc,char** argv)try{
              "runtime coefficient extents differ");
         need(P::cache_blob_bytes(8,UINT64_MAX)==0,"cache extent overflow admitted");
         need(!P::modality_requested()&&!P::publish_leaf(P::ExpertLeaf::Original),"implicit modality target admitted");
+    }
+    if(front){
+        need(identity==K::kQwen4W4A4Front32Math&&identity!=P::kW4A4PhaseMathIdentity&&
+             identity!=K::coeff16::kMath,"Front32 arithmetic identity alias");
+        need(P::packed_experts()==8192&&P::total_extra_bytes()==3892314112ull&&
+             P::extra_bytes(0)==524288&&P::extra_bytes(8)==458752&&
+             P::gu_bytes()==1572864&&P::w4a4_down_bytes()==786432,"Front32 runtime extent differs");
+        need(P::cache_blob_bytes(0,UINT64_MAX)==0&&P::cache_blob_bytes(31,UINT64_MAX)==0,
+             "Front32 cache extent overflow admitted");
+        need(!P::modality_requested()&&!P::publish_leaf(P::ExpertLeaf::Original),"implicit Front32 modality target admitted");
     }
     for(auto consumer:{P::W4A4Consumer::Decode,P::W4A4Consumer::Prefill}){
         const bool sixteen=g16&&!(mixed&&consumer==P::W4A4Consumer::Prefill);
@@ -80,7 +99,7 @@ int main(int argc,char** argv)try{
         }
     }
     setenv("STRATA_Q4_W4A4",packed?"0":"g16-g32pp-coeff16",1);
-    need(P::coeff16()==packed&&identity==P::math_identity(),"environment changed live numerical state identity");
+    need(P::coeff16()==packed&&P::front32()==front&&identity==P::math_identity(),"environment changed live numerical state identity");
     std::printf("PASS_COEFF16_PROFILE mode=%s checks=%d cpu_dispatch_markers_only=1\n",mode,checks);
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}

@@ -26,9 +26,18 @@ CONTROL = 'STRATA_Q4_AFFINE_GU'
 W4A4_PROFILE = 'qwen4-expert-affine-w4a4-midpoint-v1'
 W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
-W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp'}
-W4A4_IMPLEMENTATIONS = {'1': 'w4a4', 'g16': 'w4a4-g16', 'g16-g32pp': 'w4a4-phase'}
+W4A4_COEFF16_PROFILE = 'qwen4-expert-affine-w4a4-phase-coeff16-rne-v1'
+W4A4_FRONT32_PROFILE = 'qwen4-expert-phase-front32-iq4xs-affine16-v1'
+W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp',
+                 W4A4_COEFF16_PROFILE: 'g16-g32pp-coeff16', W4A4_FRONT32_PROFILE: 'g16-g32pp-front32'}
+W4A4_IMPLEMENTATIONS = {'1': 'w4a4', 'g16': 'w4a4-g16', 'g16-g32pp': 'w4a4-phase',
+                        'g16-g32pp-coeff16': 'w4a4-phase-coeff16', 'g16-g32pp-front32': 'w4a4-phase-front32'}
 W4A4_PROFILES = tuple(W4A4_CONTROLS)
+# Full-target inventories differ. A common ELF never grants a combined profile
+# or another numerical target's task/state evidence.
+W4A4_BANK_INVENTORIES = {profile: (6144, 2818572288) for profile in W4A4_PROFILES}
+W4A4_BANK_INVENTORIES[W4A4_COEFF16_PROFILE] = (6144, 402653184)
+W4A4_BANK_INVENTORIES[W4A4_FRONT32_PROFILE] = (8192, 3892314112)
 W4A4_CONTROL = 'STRATA_Q4_W4A4'
 DENSE_PROFILE = 'qwen4-dense-w4a8-decode-w4f16-prefill-v1'
 DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
@@ -404,8 +413,9 @@ def require_bank_summary(banks, profile):
              'Complete explicit dense W4 owner payload required')
     else:
         need(profile in (PROFILE, *W4A4_PROFILES), 'Unknown bank summary profile')
-        need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
-             banks.get('extra_bytes') == (2818572288 if profile in W4A4_PROFILES else 3221225472) and
+        packed_experts, extra_bytes = W4A4_BANK_INVENTORIES.get(profile, (6144, 3221225472))
+        need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == packed_experts and
+             banks.get('extra_bytes') == extra_bytes and
              (profile not in W4A4_PROFILES or banks.get('math_identity') == profile) and banks.get('full_byte_readback') is True and
              len(banks.get('layers', {})) == 40,
              'Every numerical state arm must execute the complete new resident target')
@@ -439,7 +449,9 @@ def bank_witness(log, dot):
     need(dot in ('dot4', 'dot8', *profiles), 'Unknown numerical bank implementation')
     w4a4 = dot in profiles
     profile = profiles[dot] if w4a4 else PROFILE
-    expected_extra = 2818572288 if w4a4 else 3221225472
+    front32 = profile == W4A4_FRONT32_PROFILE
+    coeff16 = profile == W4A4_COEFF16_PROFILE
+    packed_experts, expected_extra = W4A4_BANK_INVENTORIES.get(profile, (6144, 3221225472))
     pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
                r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '
                r'verified_bytes=(\d+) full_payload_fnv=([0-9a-f]{16})$')
@@ -453,12 +465,21 @@ def bank_witness(log, dot):
              'Native bank owner/layer/expert identity differs')
         need(0 < offset < runtime and source > 0 and verified == 256 * runtime,
              'Native bank byte extents/readback differ')
-        if 8 <= layer < 32:
-            expected = (12, 13, 1900544, 2359296, 1572864, 1572864) if w4a4 else (12, 13, 1900544, 2424832, 1703936, 1703936)
+        if front32 and layer < 8:
+            expected = (23, 13, 1835008, 2359296, 1572864, 1572864)
+            need((gu, down, source, runtime, packed, offset) == expected,
+                 'Declared IQ4_XS GU/Q5_K down Front32 replacement layout differs')
+        elif 8 <= layer < 32:
+            expected = ((12, 13, 1900544, 1966080, 1310720, 1310720) if coeff16 else
+                        (12, 13, 1900544, 2359296, 1572864, 1572864) if w4a4 else
+                        (12, 13, 1900544, 2424832, 1703936, 1703936))
             need((gu, down, source, runtime, packed, offset) == expected,
                  'Declared Q4_K GU/Q5_K down replacement layout differs')
         else:
             need(packed == 0 and runtime == source, 'Unselected native bank was transformed')
+            if coeff16 or front32:
+                expected_original = (23, 13, 1835008, 1114112) if layer < 8 else (13, 14, 2301952, 1441792)
+                need((gu, down, source, offset) == expected_original, 'Original outer-layer format or offset differs')
         rows[layer] = {'owner': dev, 'source_bytes': source, 'runtime_bytes': runtime,
                        'gu_type': gu, 'down_type': down, 'verified_bytes': verified,
                        'full_payload_fnv': fields[-1]}
@@ -471,9 +492,9 @@ def bank_witness(log, dot):
     verified = sum(r['verified_bytes'] for r in rows.values())
     extra = sum(256 * (r['runtime_bytes'] - r['source_bytes']) for r in rows.values())
     need(summary[0] == profile and tuple(map(int, summary[1:])) ==
-         (8 if w4a4 else int(dot[-1]), 4, 40, 10240, 6144, expected_extra, verified, 1) and extra == expected_extra,
+         (8 if w4a4 else int(dot[-1]), 4, 40, 10240, packed_experts, expected_extra, verified, 1) and extra == expected_extra,
          'Numerical bank summary does not match all owner payloads')
-    return {'layers': rows, 'resident_experts': 10240, 'packed_experts': 6144,
+    return {'layers': rows, 'resident_experts': 10240, 'packed_experts': packed_experts,
             'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True, 'math_identity': profile,
             'hash_scope': 'Loader identity and full runtime payload; not an original GGUF prefix hash'}
 
