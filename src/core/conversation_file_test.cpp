@@ -380,16 +380,17 @@ int main() {
         check(differs([](SessionConfig& d) { d.cvec = 7; }), "control vectors enter the config");
         check(differs([](SessionConfig& d) { d.switches[0].second = 1; }), "a switch value enters the config");
         check(differs([](SessionConfig& d) { d.switches.push_back({"X", 0}); }), "the switch list enters the config");
-        // Same Phase expert identity; only the declared dense arithmetic differs.
+        // Dense and expert identities independently bind the combined target.
         SessionConfig phase = c;
         phase.switches.emplace_back(qwen4_affine_gu::kW4A4PhaseMathIdentity, 1);
-        auto with_dense = [&](const char* control) {
-            auto d = phase;
-            d.switches.emplace_back(qwen4_dense_w4::math_identity(qwen4_dense_w4::parse(control)), 1);
+        auto with_dense = [&](SessionConfig d) {
+            d.switches.emplace_back(qwen4_dense_w4::math_identity(qwen4_dense_w4::parse("gdn-qkv")), 1);
             d.switches.emplace_back(qwen4_dense_w4::kLayoutIdentity, 1);
             return session_config_fingerprint(d);
         };
-        check(with_dense("gdn-qkv") != session_config_fingerprint(phase), "GDN QKV-only cannot restore Phase state");
+        check(with_dense(phase) != session_config_fingerprint(phase), "GDN QKV-only cannot restore Phase state");
+        check(with_dense(c) != session_config_fingerprint(c), "original experts with GDN QKV cannot restore original dense state");
+        check(with_dense(c) != with_dense(phase), "GDN QKV with original or Phase experts cannot share state");
         auto expert_identity = [&](const char* math) {
             auto d=c; d.switches.emplace_back(math,1); return session_config_fingerprint(d);
         };

@@ -73,8 +73,8 @@ int main(int argc,char** argv)try{
     namespace Dense=strata::core::qwen4_dense_w4;
     const bool phase=!std::strcmp(mode,"g16-g32pp");
     need(P::ordinary_phase(P::config())==phase,"foreign profile admitted as ordinary Phase");
-    need(Dense::selective_admitted(Dense::parse("gdn-qkv"),P::ordinary_phase(P::config()))==phase,
-         "GDN QKV admitted outside ordinary Phase");
+    need(Dense::selective_admitted(Dense::parse("gdn-qkv"),P::config())==(phase||!P::requested()),
+         "GDN QKV admitted outside original experts or ordinary Phase");
     need(Dense::parse("1").error && Dense::parse("qsa-output").error,"retired dense profile admitted");
     auto future=P::config();future.profile=static_cast<P::W4A4Profile>(255);future.w4a4_prefill_g32=true;
     need(!P::ordinary_phase(future),"unknown future profile inherited Phase composition admission");

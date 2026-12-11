@@ -1019,16 +1019,22 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     }
     const char* micro_trace_env = std::getenv("STRATA_Q4_MICRO_TRACE");
     if (qwen4_affine_gu::config().error) { err = qwen4_affine_gu::config().error; return false; }
-    if (qwen4_affine_gu::requested()) {
+    // Selective GDN also needs these owner/state guarantees when the original
+    // expert kernels are selected; its A8 image is independent of affine_xq_.
+    if (qwen4_affine_gu::requested() || qwen4_dense_w4::requested()) {
         if (!kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 || g.n_expert != 256 ||
-            g.n_ff != 512 || max_t_ < 2 || max_t_ > 8 || !all_resident_ || !affine_xq_ ||
+            g.n_ff != 512 || max_t_ < 2 || max_t_ > 8 || !all_resident_ ||
+            (qwen4_affine_gu::requested() && !affine_xq_) ||
+            (qwen4_dense_w4::requested() && !dense_qkv_xq_) ||
             split_ || batch_rec_ || loop_steps_ || always_publish_ || ext_stream_ || remote_opt_ ||
             adapt_gate_ || df_branch_ || g_side_mixer() || Qwen4EpWindow::requested() ||
             Qwen4EpHelper::requested() || Qwen4DensePeers::requested() ||
             gfx906_opt_in("STRATA_QWEN4_TREE")) {
-            err = "verify: native Q4 affine GU requires immutable resident main40 owners and one capacity2..8 target";
+            err = "verify: native Q4 profiles require immutable resident main40 owners and one capacity2..8 target";
             return false;
         }
+    }
+    if (qwen4_affine_gu::requested()) {
         const auto& layout = strata::kernels::cpu::expert_layout();
         if (!layout.native || layout.fmt.size() != 40) {
             err = "verify: native Q4 affine GU lost the source format inventory"; return false;

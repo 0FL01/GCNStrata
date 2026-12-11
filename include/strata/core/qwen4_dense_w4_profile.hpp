@@ -1,5 +1,6 @@
 #pragma once
 #include "strata/core/weights.hpp"
+#include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/kernels/qwen4_native_dense.hpp"
 #include <atomic>
 #include <charconv>
@@ -10,7 +11,9 @@
 
 namespace strata::core::qwen4_dense_w4 {
 inline constexpr const char* kLayoutIdentity="qwen4-dense-sym-w4-per32-f32scale-s16sum-v1";
-inline constexpr const char* kGdnQkvIdentity="qwen4-phase-dense-gdn-qkv-w4a8-w4f16-v1";
+// This names the selected dense operator. The independent expert profile
+// contributes its own identity to the session fingerprint.
+inline constexpr const char* kGdnQkvIdentity="qwen4-dense-gdn-qkv-w4a8-w4f16-v2";
 inline constexpr const char* kGdnQkvControl="gdn-qkv";
 struct Config { bool requested=false; const char* error=nullptr; bool gdn_qkv_only=false; };
 inline Config parse(const char* value) noexcept {
@@ -23,8 +26,10 @@ inline const Config& config() noexcept {
 }
 inline bool requested() noexcept { return config().requested; }
 inline bool selective(const Config& c) noexcept { return c.gdn_qkv_only; }
-inline bool selective_admitted(const Config& c,bool phase) noexcept {
-    return c.requested && !c.error && c.gdn_qkv_only && phase;
+inline bool selective_admitted(const Config& c,const qwen4_affine_gu::Config& experts) noexcept {
+    const bool original=!experts.requested && experts.profile==qwen4_affine_gu::W4A4Profile::Disabled;
+    return c.requested && !c.error && c.gdn_qkv_only && !experts.error &&
+        (original || qwen4_affine_gu::ordinary_phase(experts));
 }
 inline const char* math_identity(const Config&) noexcept { return kGdnQkvIdentity; }
 struct Shape { bool selected=false; int layer=-1,k=0,m=0; };

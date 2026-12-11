@@ -50,3 +50,15 @@ python3 -m unittest discover -s bench/qwen4_decode -p 'test_*.py'
 
 C++ arithmetic and layout checks are registered in the root CMake build.
 Host tests do not claim hardware qualification.
+
+## Selective GDN QKV candidate
+
+`STRATA_Q4_DENSE_W4=gdn-qkv` with `STRATA_Q4_W4A4=0` evaluates the 30 GDN QKV
+matrices independently of Phase expert arithmetic. The dense identity is
+`qwen4-dense-gdn-qkv-w4a8-w4f16-v2`; any selected expert arithmetic has a
+separate session fingerprint entry. Existing ordinary `g16-g32pp` remains
+admitted, while Front32/Coeff16 and HC W8A8 compositions remain excluded.
+Both targets retain the same PP4/resident/state guards and the independent
+verifier A8 scratch. The unchanged banks add 330 MiB of payload; gate, output,
+QSA, router and HC operators retain their original selection. Hardware task,
+state and performance qualification is still required for this new target.

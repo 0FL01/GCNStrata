@@ -2254,8 +2254,8 @@ int main(int argc, char** argv) {
     if (affine_config.error) {
         std::fprintf(stderr,"strata generate: %s\n",affine_config.error); return 2;
     }
-    if (dense_on && !dense_w4::selective_admitted(dense_config,affine_gu::ordinary_phase(affine_config))) {
-        std::fprintf(stderr,"strata generate: GDN QKV W4A8 requires W4A4=g16-g32pp\n");
+    if (dense_on && !dense_w4::selective_admitted(dense_config,affine_config)) {
+        std::fprintf(stderr,"strata generate: GDN QKV W4A8 requires original experts (W4A4=0) or W4A4=g16-g32pp\n");
         return 2;
     }
 #if !defined(STRATA_HIP_GFX906)
@@ -3267,7 +3267,7 @@ int main(int argc, char** argv) {
                 "STRATA_Q4_RANK_OWNED","STRATA_Q4_FULL_OWNED","STRATA_Q4_PAIR_BODY","STRATA_DF_BRANCH",
                 "STRATA_SIDE_MIXER","STRATA_GFX906_HEAD_SPLIT","STRATA_PREFILL_HELP","STRATA_PREFILL_HELPER_SOURCE",
                 "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN",
-                "STRATA_Q4_HC_DOT2","STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_Q8_PACKED",
+                "STRATA_Q4_HC_DOT2","STRATA_Q4_HC_W8A8","STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_Q8_PACKED",
                 "STRATA_DENSE_MMQ","STRATA_HIP_PROMPT_F16","STRATA_PF_PAD"})
             if(enabled(key)){why=key;break;}
         if(why){std::fprintf(stderr,"strata generate: dense W4 admission refused: %s\n",why);return 2;}
