@@ -101,3 +101,11 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-gdn-pair-short — front-only opportunity
 
 `d6ad19f6` generic comparison misleading: with Q4_Q8_POLICY=1 T1 out 16.66→58.42 µs, T3 QKV+Z 58.63→67.81. Reject full substitution. `42d62a61` only T1/2 front on R6: matched ABBA T2 15.735→15.52 ms, warm 136.06/136.50 vs 137.13/137.31 t/s. Unqualified alone. [Evidence](2026-12-12-after-r6.json).
+
+### PP7 HC planes — research only, R6 `7bc401a9`
+
+Branch `research/pp7-hc` integrates `27edb3f1` signed planes, not the rejected W8A8 target (2/4 warm). Rebuild on amude: `cd ~/strata-rd/pp7-hc && bash ../pp6/build.sh` with source under `source/` and the pp6 llama dependency. CPU build/link only: `build/strata` SHA256 `3a7c9f3a51f1cf0a84ca99bcd42bfbbf0efb69997d0a71372e4ecab9f07f4b0d`, `build/strata-poly` `d7c0eaddd8ee93ea6246c871493d9e66ad8ed60361086852ca9b08c707cf88ea`. Host conversation test 206 checks; separate UBSan host smoke for byte-preserving G32 split, malformed scales and signed-plane decomposition.
+
+For an authorized lab only, use the same R6 native PP4 serve arguments and environment (MICRO4, PW0, fixed owned prompt buffers, cache6); set **engine** `STRATA_Q4_HC_PLANES=0` (control), `a16` (both wide) or `a8down` (Down + Inject narrow, Up wide), one fresh process per arm. R6 BF16 HC/HPA flags are superseded in the two experimental arms. Expect `HC_PLANES_PROFILE`, four `HC_PLANES_OWNER` lines (60 original trunk40 GGUF Q8_0 banks and 89825280 additional bytes per owner, BF16 retained), then `HC_PLANES_LAUNCH` per first site/width; verify markers can be graph recording, not replay evidence. No head change or expert/MMQ substitution. No fused consumer claim. Prompt uses groups of four plus tail, same arithmetic as each verifier group; Up recomputes normalized values from updated R and saved rs rather than storing a second FP32 image. `launch_down` in `src/kernels/cuda/hc_planes.cu` is the kernel substitution point; change session identity too if arithmetic changes.
+
+Not yet exercised in-engine on GPUs. Check fit, warm replay including rollback/STOP and continuation, independent session rejection, unchanged AgentOps quality and matched timing before any promotion. No measured model gains. Immediate launch failures propagate, not a device-side nonfinite monitor. No deployment.

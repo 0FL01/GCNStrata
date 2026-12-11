@@ -1,4 +1,5 @@
 // src/core/verify.cpp - see include/strata/core/verify.hpp.
+#include "strata/core/hc_planes.hpp"
 #include "strata/core/batch_rows.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
@@ -1480,7 +1481,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
-            if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
+            if (hc_planes::mode()) {
+                if (!hc_planes::read(fa[0],*wd[half],*wi[half],*wu[half],xn_+(size_t)tb*HC*N,n,
+                                     hc_planes::Site::Verify,nullptr,nullptr,cs,err)) {
+                    hc_capture_ok=false; return false;
+                }
+            } else if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
             phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));

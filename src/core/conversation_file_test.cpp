@@ -1,6 +1,7 @@
 // CPU-only tests for the on-disk session format (include/strata/core/conversation_file.hpp).
 // Built with -DSTRATA_BUILD_CONVERSATION_TESTS=ON; no CUDA, no model.
 #include "strata/core/conversation_file.hpp"
+#include "strata/core/hc_planes.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/core/qwen4_dense_w4_profile.hpp"
 #include "strata/core/session_save_reclaim.hpp"
@@ -364,6 +365,14 @@ int main() {
         c.rope.orig_ctx = 262144; c.rope.attn_factor = 1.0; c.rope.beta_fast = 32; c.rope.beta_slow = 1;
         c.switches = {{"STRATA_FAST_GDN", 0}};
         const uint64_t base = session_config_fingerprint(c);
+        {
+            namespace hc = strata::core::hc_planes;
+            auto wide=c, hybrid=c;
+            wide.switches.emplace_back(hc::identity(hc::A16),1);
+            hybrid.switches.emplace_back(hc::identity(hc::A8Down),1);
+            const auto w=session_config_fingerprint(wide), h=session_config_fingerprint(hybrid);
+            check(w!=base && h!=base && h!=w,"HC planes isolate both modes from each other and R6");
+        }
         check(session_config_fingerprint(c) == base, "config fingerprint is deterministic");
         auto differs = [&](auto edit) { SessionConfig d = c; edit(d); return session_config_fingerprint(d) != base; };
         check(differs([](SessionConfig& d) { d.engine_version = "0.1.39"; }), "engine version enters the config");

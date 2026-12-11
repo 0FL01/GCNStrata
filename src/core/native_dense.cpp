@@ -1,3 +1,5 @@
+#include <map>
+#include "strata/core/hc_planes.hpp"
 #include "strata/core/native_dense.hpp"
 #include <cstdlib>
 #include "strata/core/weights.hpp"
@@ -293,6 +295,29 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
     if (shards.empty()) { err = "native dense: at least one GGUF shard is required"; return false; }
     try {
         std::vector<Pending> pending;
+        int hc_owner = -1;
+        struct Plane { WeightRef* ref; int k, rows; DevicePtr data; };
+        std::map<std::string, Plane> planes;
+        if (hc_planes::mode()) {
+            if (hc_planes::mode()==hc_planes::Invalid || hc_q8_env() || cudaGetDevice(&hc_owner)!=cudaSuccess ||
+                hc_owner<0 || hc_owner>=4) { err="HC planes: invalid PP4 owner or mode"; return false; }
+            for (int l=10*hc_owner; l<10*hc_owner+10; ++l) for (auto half : {".hc_attn_", ".hc_ffn_"}) {
+                auto norm=table.table_.find("blk."+std::to_string(l)+half+"norm.weight");
+                if (norm==table.table_.end() || !norm->second.data || norm->second.kind!=WeightKind::F32 ||
+                    norm->second.elements!=8192) { err="HC planes: missing F32 owner norm"; return false; }
+                for (auto part : {"down", "inject", "up"}) {
+                    const auto name="blk."+std::to_string(l)+half+part+".weight";
+                    auto it=table.table_.find(name);
+                    const int k=!std::strcmp(part,"up") ? 256 : 8192;
+                    const int rows=k==256 ? 8192 : !std::strcmp(part,"inject") ? 4 : 256;
+                    if (it==table.table_.end() || it->second.ne0!=k || it->second.ne1!=rows ||
+                        !it->second.data || it->second.hc_planes || outside(name)) {
+                        err="HC planes: missing owner matrix "+name; return false;
+                    }
+                    planes.emplace(name,Plane{&it->second,k,rows,{}});
+                }
+            }
+        }
         std::set<std::string> seen;
         int max_in = 0;
         uint64_t total = 0, hc_q8_bytes = 0, allocated = 0, dense_payload = 0;
@@ -450,6 +475,25 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 pending.push_back(Pending{&ref, (int) tensor.type, bytes, std::move(data), std::move(packed),
                                           std::move(dense_bank),dense_bytes,tensor.name});
             }
+            if (!planes.empty()) for (const auto& t : gguf.tensors()) {
+                auto it=planes.find(t.name);
+                if (it==planes.end()) continue;
+                auto& b=it->second;
+                if (b.data || t.type!=8 || t.shape.size()!=2 || t.shape[0]!=uint64_t(b.k) || t.shape[1]!=uint64_t(b.rows)) {
+                    err="HC planes: require unique Q8_0 matrix "+t.name; return false;
+                }
+                const size_t n=size_t(b.k)*b.rows, bytes=n/32*34;
+                const auto* src=static_cast<const uint8_t*>(gguf.tensor_data(t));
+                std::vector<uint8_t> image;
+                if (!hc_planes::split_q8(src,n/32,image)) { err="HC planes: nonfinite scale "+t.name; return false; }
+                void* ptr=nullptr;
+                if (cudaMalloc(&ptr,bytes)!=cudaSuccess) { err="HC planes: allocation "+t.name; return false; }
+                b.data.reset(ptr);
+                if (cudaMemcpy(ptr,image.data(),bytes,cudaMemcpyHostToDevice)!=cudaSuccess) {
+                    err="HC planes: upload "+t.name; return false;
+                }
+                hc_q8_bytes+=bytes; allocated+=alloc_bytes(bytes);
+            }
             if (hc_q8_env())
                 for (const auto& tensor : gguf.tensors()) {
                     // S25: the F32 inject rows hold BF16-exact values: the read takes the pack's BF16 rows unless
@@ -556,7 +600,14 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         DevicePtr scratch(allocation);
         if (status != cudaSuccess) { err = std::string("native dense scratch: ") + cudaGetErrorString(status); return false; }
         // All checks and allocations finish before publishing any reference.
-        weights_.reserve(weights_.size()+pending.size()*3);
+        for (auto& [name,b] : planes) if (!b.data) { err="HC planes: missing Q8_0 "+name; return false; }
+        weights_.reserve(weights_.size()+pending.size()*3+planes.size());
+        for (auto& [name,b] : planes) {
+            b.ref->hc_planes=b.data.get();
+            weights_.push_back(b.data.release());
+        }
+        if (!planes.empty()) std::fprintf(stderr,"HC_PLANES_OWNER math=%s dev=%d banks=%zu bytes=%llu\n",
+            hc_planes::identity(),hc_owner,planes.size(),(unsigned long long)hc_q8_bytes);
         uint64_t packed_bytes = 0;
         size_t packed_count = 0;
         for (auto& item : pending) {

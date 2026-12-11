@@ -1,3 +1,4 @@
+#include "strata/core/hc_planes.hpp"
 #include "strata/core/runtime_config.hpp"
 #include "strata/core/logit_bias.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
@@ -3357,7 +3358,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: %s\n",err.c_str());return 2;
     }
 #if defined(STRATA_HIP_GFX906)
-    if (affine_on || dense_on) for (int d=0;d<4;++d) {
+    if (affine_on || dense_on || strata::core::hc_planes::mode()) for (int d=0;d<4;++d) {
         cudaDeviceProp prop{};
         if (cudaGetDeviceProperties(&prop,d)!=cudaSuccess || prop.warpSize!=64 ||
             std::strncmp(prop.gcnArchName,"gfx906",6) || (prop.gcnArchName[6] && prop.gcnArchName[6]!=':')) {
@@ -3691,6 +3692,25 @@ int main(int argc, char** argv) {
     // is on the later cards (CUDA2 1241 -> 2485, CUDA3 533 -> 1772), and THEIR weights load after the search,
     // so they trim under `auto` too - see the block past it.
     const bool stage_trim = trim_asked && multi_gpu && !split_auto && !split_at.empty();
+    if (strata::core::hc_planes::mode()) {
+        const char* why=strata::core::hc_planes::mode()==strata::core::hc_planes::Invalid ? "expected 0, a16 or a8down"
+            : !strata::core::kQ4Lite || g.n_layers!=40 || g.n_embd!=2048 ? "requires Qwen4 main40"
+            : !o.serve || o.batch || o.pipeline_windows || o.native_dense_gguf.empty() ? "requires native single serve"
+            : !stage_trim || split_same || split_at!=std::vector<int64_t>{10,20,30} || primary_device!=0 ||
+              split_devs!=std::vector<int>{1,2,3} ? "requires canonical trimmed PP4"
+            : !o.no_prefill_borrow || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096 ? "requires owned fixed prompt"
+            : o.spec<2 || o.spec>8 || o.spec_split || o.no_fused_gr || !o.gr_native_mmvf ? "requires fused verifier capacity2..8"
+            : nullptr;
+        for (auto key : {"STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_HC_PERSIST","STRATA_HC_BF16_CLONE",
+                         "STRATA_HC_F16_EXACT","STRATA_HC_BF16_N4","STRATA_HC_CAPTURE_DIR",
+                         "STRATA_Q4_HC_CAPTURE_DIR","STRATA_GR_UNFUSED","STRATA_HIP_PROMPT_F16"}) {
+            const char* v=std::getenv(key);
+            if (v && *v && std::strcmp(v,"0")) why=key;
+        }
+        if (why) { std::fprintf(stderr,"STRATA_Q4_HC_PLANES: %s\n",why); return 2; }
+        std::fprintf(stderr,"HC_PLANES_PROFILE math=%s source=GGUF_Q8_0 prompt=planes decode=planes replaces_bf16_hpa=1\n",
+                     strata::core::hc_planes::identity());
+    }
     if (o.trim_stage_weights && !multi_gpu)
         std::fprintf(stderr, "strata generate: --trim-stage-weights needs a layer split across GPUs (ignored)\n");
     // Only `--layer-split auto` WITH the trim asked loads the later stages' weights after the split search (they can
@@ -8335,6 +8355,7 @@ int main(int argc, char** argv) {
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);
                 }
 
+                if (strata::core::hc_planes::mode()) c.switches.emplace_back(strata::core::hc_planes::identity(),1);
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;
