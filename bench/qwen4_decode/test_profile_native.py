@@ -28,6 +28,19 @@ class ProfileTest(unittest.TestCase):
         result = p.receive_profile(take, lambda x: None, SOURCE, cap, mode, 1, 1)
         return result, [line for _, line in values]
 
+    def test_decode_timer_scope_uses_effective_config_flag(self):
+        off = p.decode_timer_scope({})
+        self.assertIn('after decode_ms', off)
+        for value in ('0', 0):
+            self.assertEqual(p.decode_timer_scope({'STRATA_DFLASH2_TAP_CACHE': value}), off)
+        for value in ('1', 1):
+            env = {'STRATA_DFLASH2_TAP_CACHE': value}
+            p.clean_profile_environment(env)
+            scope = p.decode_timer_scope(env)
+            self.assertIn('inside decode_ms', scope)
+            self.assertIn('before live tap ownership is published', scope)
+            self.assertNotEqual(scope, off)
+
     def test_depth_after_done_and_summary_is_consumed(self):
         row, remaining = self.receive(['T 20', 'T 21', 'T 22', TIMING, DONE, SUMMARY, SPLIT, DEPTH, 'NEXT'])
         self.assertEqual(remaining, ['NEXT'])

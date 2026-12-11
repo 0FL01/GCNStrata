@@ -95,8 +95,11 @@ original detail level. All operator intervals include diagnostic marker cost;
 the clean brackets remain the throughput evidence.
 
 Native `DONE` durations and emitted token counts determine pooled throughput.
-The request-wide decode timer excludes the final commit drain; native request
-wall time includes it. The width census covers verifier plus commit/emit,
+With `STRATA_DFLASH2_TAP_CACHE=1`, the request-wide decode timer includes the
+final accepted-row commit drain before live tap ownership is published. With
+the flag absent or `0`, that drain remains after `decode_ms`. Native request
+wall time includes it in both cases; `decode_timer_scope` records the effective
+config's boundary. The width census covers verifier plus commit/emit,
 excluding the initial window and drafter. Process-cumulative split counters
 are differenced with their printed rounding uncertainty. Neither phase sums
 nor native timings establish HTTP TTCR.

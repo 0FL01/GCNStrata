@@ -59,6 +59,16 @@ OP_RE = re.compile(r'\s+(' + '|'.join(re.escape(x) for x in sorted(OPERATORS, ke
                    + r') ([0-9.]+)')
 
 
+def decode_timer_scope(env):
+    # The native serve loop drains accepted rows before publishing the live
+    # ring owner only when the exact opt-in is enabled. Docker serializes env
+    # values with str(), so the metadata follows that same effective setting.
+    if str(env.get('STRATA_DFLASH2_TAP_CACHE', '0')) == '1':
+        return ('Native loop duration; final accepted-row wait_commit is inside decode_ms '
+                'before live tap ownership is published; trailing completion remains in request wall time')
+    return 'Native loop duration; final wait_commit is after decode_ms, within request wall time'
+
+
 def finite(value):
     out = float(value)
     q.need(math.isfinite(out) and out >= 0, 'Non-finite or negative native measurement')
@@ -443,7 +453,7 @@ def run(a):
                 'cache_semantics': a.cache_semantics, 'capture_sha256': corpus_data.get('capture_sha256'),
                 'ckpt': int(warm), 'per_request_pipe': None, 'state_hashes': False, 'ttcr_measured': False,
                 'verify_profile_disables_fast_paths': True, 'split_timing_is_process_cumulative': True,
-                'decode_timer_scope': 'Native loop duration; final wait_commit is after decode_ms, within request wall time',
+                'decode_timer_scope': decode_timer_scope(env),
                 'width_timer_scope': 'Actual noninitial verify+commit/emit; drafter is separate request aggregate',
                 'gpu_phase_costs_requested': 'phase' in modes,
                 'phase_reader_sha256': q.sha(Path(__file__).with_name('adaptive_phase_trace.py')) if 'phase' in modes else None,
