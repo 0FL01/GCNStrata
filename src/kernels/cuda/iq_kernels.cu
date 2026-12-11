@@ -5547,6 +5547,10 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 }
 } // namespace
 
+#ifdef STRATA_GU_DOT8_PROBE
+#include "../../../bench/qwen4_decode/gu_dot8_kernels.cuh"
+#endif
+
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {

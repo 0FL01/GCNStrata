@@ -176,9 +176,12 @@ void selected_own_gate(SelectedLayer& selected,const std::vector<float>& a,const
 }
 }
 
+#include "gu_dot8_probe.cuh"
+
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
+        if(argc==5 && std::string(argv[1])=="--gu-dot8") return dot8_main(argv[2],argv[3],number(argv[4],0,100));
         if(argc==5 && std::string(argv[1])=="--direct512") {
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);

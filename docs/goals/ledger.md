@@ -93,3 +93,18 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 
 - Accepted on four gfx906, original Qwen4 banks, MICRO4 PW0. [R6](2026-12-12-architectural-frontier-r6.json), source `ff97c7db`. Matched warm 1556 tokens: controls 124.69/124.97, index512 127.94, +direct512 133.81, +draft TP4 137.76/137.94. Direct alone 131.51. Pricing uses actual adaptive asks, not additive component deltas.
 - Independent generic index oracle and 20 captured expert cases including invalid slot recovery passed. B2–8 standalone drafter bitwise checks are in R5. Successful on real tasks and deployed. TAP carry only on a live match. TP4 asks require the original packed Q8 head on GPU3 and reserved helper space. Forced rejection replaces the ask, not the target.
+
+### H-GU-DOT8-r0 — component ready, hardware untested
+
+Research branch `research/gu-dot8-r0` from `1784e524`. Test whether oriented
+G32 activation prep plus signed two-plane DOT8 and a 20 B/G32 offline GU bank
+beat R6 DIRECT512 **including** hidden Q8, unchanged Q5_K Down and combine.
+[Probe and actual fixture commands](../../bench/qwen4_decode/README.md#signed-w4a8-gu-comparator-research-gfx906).
+CPU-only build on amude, `~/strata-rd/gu-dot8-r0/`, ELF SHA256
+`f698e3346f0f2cc25ee95c3aedd3c31ae795eeeee88bd6cda75ec53f51c1af4e`.
+`cpu.jsonl`: packed all 6,144 Q4_K GU experts with original Q5_K Down;
+validated 144 resident captures (two each T2/T3/T8 × layers 8–31, 4,992 routes).
+`iq.s`/`resources.txt`, gfx906 -O3 static VGPR/SGPR/LDS bytes/compiler occupancy:
+Q8 prep 15/13/0/10, oriented prep 20/12/0/10, direct GU 40/28/2560/6,
+DOT8 GU 27/28/128/9 (16 `v_dot8_i32_i4` in the loop), common Down 24/16/0/10;
+zero scratch. No GPU execution, parity, timing, task-quality or deployment claim.

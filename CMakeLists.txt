@@ -1959,6 +1959,8 @@ if(STRATA_QWEN4_HEAD_EP4_COMPONENTS OR STRATA_QWEN4_HEAD_EP4_RUNTIME)
     endif()
   endif()
   set_source_files_properties(bench/qwen4_decode/head_ep4_cost_probe.cu PROPERTIES LANGUAGE HIP)
+  # Only component builds need access to the private Q8 store and DIRECT512 Down.
+  set_property(SOURCE src/kernels/cuda/iq_kernels.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_GU_DOT8_PROBE=1)
   add_executable(qwen4_head_ep4_cost_probe bench/qwen4_decode/head_ep4_cost_probe.cu)
   target_include_directories(qwen4_head_ep4_cost_probe PRIVATE include ${_strata_gpu_include_directories})
   target_link_libraries(qwen4_head_ep4_cost_probe PRIVATE strata_head_ep4 strata_artifact)

@@ -118,3 +118,40 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### Signed W4A8 GU comparator (research, gfx906)
+
+Build `qwen4_head_ep4_cost_probe` with `STRATA_QWEN4_HEAD_EP4_COMPONENTS=ON`,
+`STRATA_GEOMETRY=q4_lite`, `STRATA_HIP_GFX906=ON`, `CMAKE_HIP_ARCHITECTURES=gfx906`.
+The following Bash example selects both actual frames of each width. One layer
+per invocation, `L=8..31`. Zero cycles reads and repacks all 256 experts and
+validates fixture metadata **without launching GPU work**. Use e.g. 32 cycles
+only inside the exclusive GPU lab; logical device 0 is used.
+
+```bash
+F=~/strata-rd/qwen4-decode-frontier-20261209
+G=/mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208/trunk40.gguf
+L=8
+files=("$F"/ep-window-capture-v1/t2/capture/*-l"$L"-w*.bin
+       "$F"/ep-window-dflash-bridge-64fd1568/capture-t3/capture/*-l"$L"-w*.bin
+       "$F"/ep-window-capture-v1/t8/capture/*-l"$L"-w*.bin)
+(IFS=,; build/qwen4_head_ep4_cost_probe --gu-dot8 "$G" "${files[*]}" 0)
+```
+
+Each `direct_us`/`dot8_us` sample times **one full graph**: FP32 input to
+Q8_1 or oriented G32 planes, resident lookup, GU, SiLU × Up, Q8_1 hidden,
+original Q5_K DIRECT512 Down and ordered weighted combine with captured
+shared output. The shared expert itself, router and offline repack are not
+charged. Two warm ABBA cycles precede the reported ABBA cycles. R6 must
+reproduce captured output; candidate prep, hidden, Down parts and output
+must match separate eager T1 slices byte-for-byte. `combined_error_sq` and
+`combined_ref_sq` measure deviation from R6, not an FP32 quality oracle.
+This is not a decode or AgentOps benchmark.
+
+The replacement bank stores signed `c=code-8` plus half2 `(a,8*a-min)`
+per G32, 20 B instead of 18 B (+768 MiB across 6,144 experts). For group
+extrema `p=max(x), m=-min(x)`, use `d=-max(p/136,m/119)` if `p>m`, else
+`max(m/136,p/119)`. Round `x/d` nearest even (zero for zero scale), clamp
+to [-136,119], then `h=floor((q+8)/16), l=q-16*h`. The wave computes
+`d*fma(a,16*dot(c,h)+dot(c,l),b*sum(q))`, with a fixed DPP tree. No weight
+sum. This changes GU arithmetic only; no runtime dispatch is enabled.
