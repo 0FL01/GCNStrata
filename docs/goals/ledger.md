@@ -46,3 +46,31 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 ### H-qsa-bulk — partial
 
 `qsa-score-r0.jsonl`: GPU0 synthetic keys, 14 samples/arm. Batch8 grid64 wins at 512, 2048 and 16384, loses 21.5% at 350000 despite exact score/guard checks. Captured steps remove empty CTAs, not long-context dot products. Do not select universally from short scores.
+
+### PP direct512 — research only, hardware pending
+
+From `980e7b6d`, `STRATA_Q4_DIRECT512=1` tests fully resident local Q4_K/Q5_K
+2048/512, K8, group T1–4 (including MICRO). `verify.cpp` normally issues
+`resident_plan` before shared work. `native_expert_grouped` mode 7 falls
+through to the logical-32 `row_dot` kernels for these types, not IQ LDS:
+per-group entry loops, global Gate/Up, separate SwiGLU and Q8, scattered
+Down. The direct path keeps input quantization and combine unchanged. Two
+launches replace those five: 32-neuron paired GU/SiLU/Q8 tiles publish one
+resolved pointer per route, then direct Q5_K Down reuses native row arithmetic.
+No sharding, weight transformation or extra allocation. Hidden order changes
+from grouped to original slots. The mapped resident error remains sticky.
+
+This removes 12 KiB/entry of FP32 scratch reads+writes vs 1,900,544 weight
+bytes/entry. The hypothesis is launch/parallelism gain, not weight savings;
+repeated experts may lose cache locality and T1 has only 128 GU CTAs. A
+component win including plan cost can overstate verifier gains if planning
+was hidden by shared work. No speed or bitwise result yet.
+
+amude `~/strata-rd/pp-gu512`: gfx906 Release, q4_lite, HC ON, components ON,
+strata + strata-poly + qwen4_head_ep4_cost_probe linked. GU/Down metadata:
+40/24 VGPR, no spills or private segment. Host-only fixture load passed actual
+layer 10 T1/2/3/4 (8/12/16/19 distinct experts), no GPU device opens. After
+exclusive GPU admission, source `./fixtures.sh` there and run
+`build/qwen4_head_ep4_cost_probe --direct512 "$model" "$frames" 32`.
+Zero cycles is host-only. Require exact native Q8 bytes after ungrouping and
+all Down output bits, then compare ABBA graph samples before any model gate.

@@ -1183,6 +1183,24 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     }
     // Each microbatch consumes its resident plan before the next layer/group.
     auto plan_slot = [&](int group) { return micro ? 0 : group; };
+    // One predicate for both plan suppression and consumption. MICRO uses
+    // the local group width, not the enclosing verification window.
+    auto direct512 = [&](int64_t l, int n) {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        static const bool enabled = [] {
+            const char* v = std::getenv("STRATA_Q4_DIRECT512");
+            return v && v[0] == '1' && !v[1] && !std::getenv("STRATA_Q4_KQUANT_REUSE");
+        }();
+        if (enabled && ar_on() && !ep4 && !ep_helper_.enabled() && !qwen4_affine_gu::requested() &&
+            n >= 1 && n <= 4 && N == 2048 && NE == 256 && K == 8 && hits_.n_slots > 0) {
+            const auto& lay = strata::kernels::cpu::expert_layout();
+            if (!lay.native) return false;
+            const auto& f = lay.fmt[(size_t)l];
+            return f.gu_type == 12 && f.d_type == 13 && f.n_embd == 2048 && f.n_ff == 512;
+        }
+#endif
+        return false;
+    };
     // S26 STRATA_LFUSE=1: where the shared expert's gate / scale fusions apply (the paths they replace are the ones taken)
     auto lfuse_on = [&](int n) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
@@ -2207,7 +2225,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // Each rank plans only its expert stripe after the Q8_1 image is
             // ready. All ranks return unweighted contributions in original slots.
         } else if (ar_on()) {
-            resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
+            if (!direct512(l, n)) resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
                           hits_.cache_base, slot_off_d_, (long long) hits_.blob,
                           plan_ + (size_t) plan_slot(grp) * (size_t) (plan_i32_ + 16), (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
         } else {
@@ -2429,6 +2447,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!ep_helper_.owner((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36,
                                       ids_ + tb * K, hit_scratch_, cs, err) ||
                     !ep_helper_.join((int)l, cs, err)) return false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            } else if (direct512(l, n)) {
+                Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
+                native_qwen4_direct512(ids_ + tb * K, n, hits_.d_res + l * NE, hits_.n_slots,
+                    hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
+                    hit_scratch_, parts_out, m_plan_err_, cs);
+#endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
             phase_stamp(Q4Phase::RoutedDownDone, int(l));

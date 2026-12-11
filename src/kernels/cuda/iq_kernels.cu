@@ -5485,6 +5485,72 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     check("native_expert_grouped/down");
 }
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+namespace {
+// One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
+// once per tile and publish one pointer per entry for the much wider Down.
+__global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
+        const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
+        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error) {
+    __shared__ uint32_t staged[64 * 9];
+    __shared__ float gate[32], up[32];
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    const int entry = blockIdx.y, first = blockIdx.x * 32;
+    const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
+    const auto* blob = unsigned(slot) < unsigned(slots) ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
+    if (!first && !tid) {
+        resolved[entry] = blob;
+        if (!blob) { *error = 1; __threadfence_system(); }
+    }
+    if (!blob) return;
+    const auto* words = reinterpret_cast<const uint32_t*>(x + (entry / 8) * 64);
+    for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
+    __syncthreads();
+    const auto* activation = reinterpret_cast<const block_q8_1*>(staged);
+#pragma unroll
+    for (int j = warp; j < warp + 32; j += 8) {
+        const auto* row = blob + (first + j) * 1152;
+        const float g = row_dot<12>(row, activation, 8, lane);
+        const float u = row_dot<12>(row + 512 * 1152, activation, 8, lane);
+        if (!lane) { gate[j] = g; up[j] = u; }
+    }
+    __syncthreads();
+    if (tid < 32) {
+#pragma clang fp contract(off)
+        const float g = gate[tid];
+        const float h = (g / (1.0f + __expf(-g))) * up[tid];
+        q8_1_store(h, hq, entry * 512 + first + tid);
+    }
+}
+
+__global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* resolved,
+                                                       const block_q8_1* hq, float* parts) {
+    const int entry = blockIdx.y, lane = threadIdx.x & 31;
+    const int row = blockIdx.x * 8 + (threadIdx.x >> 5);
+    const auto* blob = resolved[entry];
+    if (!blob) return;
+    const float s = row_dot<13>(blob + 1024 * 1152 + row * 352, hq + entry * 16, 2, lane);
+    if (!lane) parts[entry * 2048 + row] = s;
+}
+} // namespace
+
+void native_qwen4_direct512(const int32_t* ids, int tokens, const int32_t* resident, int slots,
+                            const uint8_t* cache, const unsigned long long* offsets, size_t stride,
+                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
+    const int entries = tokens * 8;
+    auto s = static_cast<cudaStream_t>(stream);
+    auto resolved = static_cast<const uint8_t**>(scratch);
+    auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
+    direct512_gu<<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+        static_cast<const block_q8_1*>(xq), resolved, hq, error);
+    check("direct512/gu_hq");
+    qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
+    qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
+    direct512_down<<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
+    check("direct512/down");
+}
+#endif
+
 #include "qwen4_kquant_grouped.cuh"
 
 }  // namespace strata::kernels

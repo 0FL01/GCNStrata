@@ -7,6 +7,74 @@
 
 namespace {
 void print_numbers(const std::vector<double>& v){std::printf("[");for(size_t i=0;i<v.size();++i)std::printf("%s%.6f",i?",":"",v[i]);std::printf("]");}
+// Single-device PP control, not an EP measurement. Q8 input is common;
+// charge resident_plan only to the native arm. No combine or shared work.
+void direct512_pair(const Weights& w, const Frame& f, Buffer& bank, int cycles) {
+    const int entries = f.t * 8;
+    Buffer x, ids, xq, resident, offsets, error, plan, scratch, parts;
+    x.init(0, f.x.size()*4); x.put(f.x);
+    ids.init(0, entries*4); ids.put(f.ids);
+    xq.init(0, f.t*64*36);
+    std::vector<int32_t> slots(256);
+    std::vector<unsigned long long> off(256);
+    for (int i=0; i<256; ++i) { slots[i]=255-i; off[255-i]=i*w.layout.bytes; }
+    resident.init(0, 256*4); resident.put(slots);
+    offsets.init(0, 256*8); offsets.put(off);
+    error.init(0, 4); ck(cudaMemset(error.data,0,4),"clear plan error");
+    plan.init(0, (16+8*Cap)*4);
+    scratch.init(0, K::native_expert_scratch_bytes(entries,512));
+    parts.init(0, entries*N*4);
+    cudaStream_t stream{}; cudaEvent_t start{}, end{};
+    ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"direct stream");
+    ck(cudaEventCreate(&start),"begin"); ck(cudaEventCreate(&end),"end");
+    ck(cudaDeviceSynchronize(),"fixture upload");
+    K::quantize_q8_1_rows(x.as<float>(),f.t,N,xq.data,stream);
+    auto* pl=plan.as<int32_t>();
+    constexpr int dst=4+Cap+1, po=(dst+2*Cap+1)&~1;
+    auto native=[&] {
+        K::resident_plan(ids.as<int32_t>(),entries,8,resident.as<int32_t>(),256,bank.data,
+            offsets.as<unsigned long long>(),w.layout.bytes,pl,Cap,nullptr,0,stream,error.as<uint32_t>());
+        K::native_expert_grouped(w.layout,reinterpret_cast<unsigned long long*>(pl+po),pl+4,pl,
+            pl+dst,pl+dst+Cap,entries,entries,xq.data,scratch.data,parts.as<float>(),stream);
+    };
+    auto direct=[&] {
+        K::native_qwen4_direct512(ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
+            offsets.as<unsigned long long>(),w.layout.bytes,xq.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),stream);
+    };
+    native(); ck(cudaStreamSynchronize(stream),"native initialization");
+    Graph a,b; a.make(0,stream,native); b.make(0,stream,direct);
+    auto run=[&](Graph& graph) {
+        ck(cudaEventRecord(start,stream),"begin");
+        ck(cudaGraphLaunch(graph.exec,stream),"replay");
+        ck(cudaEventRecord(end,stream),"end"); ck(cudaStreamSynchronize(stream),"join");
+        float ms; ck(cudaEventElapsedTime(&ms,start,end),"elapsed"); return 1000.*ms;
+    };
+    run(a);
+    const auto ref=parts.get(), hidden=scratch.get(), grouped=plan.get();
+    std::vector<int32_t> index(entries);
+    std::memcpy(index.data(),grouped.data()+4*dst,entries*4);
+    need(error.get()==std::vector<uint8_t>(4),"native plan error");
+    need(std::set<int32_t>(index.begin(),index.end()).size()==size_t(entries),"native slot coverage");
+    for(int slot:index) need(unsigned(slot)<unsigned(entries),"slot bounds");
+    ck(cudaMemsetAsync(scratch.data,0xff,scratch.bytes,stream),"scratch poison");
+    ck(cudaMemsetAsync(parts.data,0xff,parts.bytes,stream),"parts poison");
+    run(b); exact(ref,parts.get(),"direct Down original slots");
+    const auto candidate=scratch.get();
+    const size_t hq=3*entries*512*4;
+    for(int i=0;i<entries;++i)
+        need(!std::memcmp(hidden.data()+hq+i*576,candidate.data()+hq+index[i]*576,576),"direct Q8 block mismatch");
+    std::vector<double> base,trial;
+    for(int i=0;i<cycles;++i) {
+        base.push_back(run(a)); trial.push_back(run(b)); trial.push_back(run(b)); base.push_back(run(a));
+    }
+    run(b); exact(ref,parts.get(),"direct repeat");
+    need(error.get()==std::vector<uint8_t>(4),"direct plan error");
+    for(auto* buf:{&bank,&x,&ids,&xq,&resident,&offsets,&error,&plan,&scratch,&parts}) buf->check();
+    ck(cudaEventDestroy(start),"start release"); ck(cudaEventDestroy(end),"end release");
+    ck(cudaStreamDestroy(stream),"stream release");
+    std::printf(R"({"kind":"direct512","T":%d,"hq_exact":true,"parts_exact":true,"native_us":)",f.t);
+    print_numbers(base); std::printf(",\"direct_us\":"); print_numbers(trial); std::puts("}");
+}
 void phase_event_preflight(Layer& l){
     for(int d=0;d<4;++d){auto& r=*l.rank[d];On on(d);PhaseMarks marks(d,2);Graph graph;
         graph.make(d,r.stream,[&]{marks.mark(0,r.stream);marks.mark(1,r.stream);});
@@ -62,6 +130,25 @@ void selected_own_gate(SelectedLayer& selected,const std::vector<float>& a,const
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
+        if(argc==5 && std::string(argv[1])=="--direct512") {
+            const int cycles=number(argv[4],0,100);
+            Weights w(argv[2],10);
+            need(w.layout.gu_type==12 && w.layout.d_type==13 && w.layout.bytes==1900544,"layer10 Q4/Q5");
+            Buffer bank;
+            if(cycles) {
+                ck(cudaSetDevice(0),"direct device"); cudaDeviceProp p{};
+                ck(cudaGetDeviceProperties(&p,0),"direct properties");
+                need(std::string(p.gcnArchName).find("gfx906")==0,"gfx906 only");
+                bank.init(0,w.blobs.size()); bank.put(w.blobs);
+            }
+            for(const auto& path:split(argv[3])) {
+                Frame f(path.c_str()); need(f.layer==10 && f.t<=4,"narrow actual layer10");
+                std::printf(R"({"kind":"actual_fixture","T":%d,"unique":%zu,"cpu_only":%s})" "\n",
+                    f.t,std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
+                if(cycles) direct512_pair(w,f,bank,cycles);
+            }
+            return 0;
+        }
         if(argc!=7){std::fprintf(stderr,"usage: head_ep4_cost_probe PACK GGUF_CSV IDS_TEXT PREFIX WIDTHS_CSV ABBA_CYCLES\n");return 2;}
         const int prefix_len=number(argv[4],0,350000),cycles=number(argv[6],1,40);std::vector<int> widths;
         for(const auto& x:split(argv[5])){const int t=number(x,1,512);need(t==1||t==2||t==3||t==512,"declared paired widths only");widths.push_back(t);}need(std::set<int>(widths.begin(),widths.end()).size()==widths.size(),"unique widths");
