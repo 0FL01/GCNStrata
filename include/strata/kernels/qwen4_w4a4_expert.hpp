@@ -39,6 +39,22 @@ bool qwen4_w4a4_pack_expert_v1(const void* original, size_t original_bytes,
                              void* packed, size_t packed_bytes,
                              std::string& error);
 
+// Experimental extension of Phase to the front-eight original IQ4_XS/Q5_K
+// layers. The middle retains v1 packing; layers 32..39 retain original
+// Q5_K/Q6_K. No product dispatch selects this profile before qualification.
+inline constexpr char kQwen4W4A4Front32Math[] = "qwen4-expert-phase-front32-iq4xs-affine16-v1";
+inline constexpr size_t kQwen4W4A4Iq4XsGuRoleBytes = 557056;
+inline constexpr size_t kQwen4W4A4Iq4XsExpertBytes = 1835008;
+
+// IQ4_XS codebook [-127,113] is mapped once to 16 equally spaced levels
+// -127+16*q using nearest-even on (lut+127)/16. For the signed nibble q-8,
+// a=16*dl and b=dl, with the original signed IQ4_XS group32 scale dl.
+// This is an explicitly lossy new target, not a byte reinterpretation.
+// Reject wrong layer/geometry/nonfinite input without modifying destination.
+bool qwen4_w4a4_pack_front32_expert(int layer, const void* original, size_t original_bytes,
+                                  const NativeExpertLayout& original_layout,
+                                  void* packed, size_t packed_bytes, std::string& error);
+
 // Finite A4 quantization, independently per32 original FP32 values:
 // d=RN(max(abs(x))/7); q=clamp(RNE(x/d),-7,7). If d==0, q=d=0.
 // The FP32 d is stored without conversion to fp16; sum is exact int16 sum(q).

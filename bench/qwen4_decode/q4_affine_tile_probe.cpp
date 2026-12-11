@@ -138,7 +138,7 @@ struct BucketControl {
     cudaEvent_t phase_begin=nullptr,phase_down=nullptr,phase_end=nullptr;
     BucketControl(Common& common,BulkRoutes& r,ResidentFixture& f):c(common),routes(r),resident(f) {
         need(M::built()&&M::qwen4_resident_requested()&&M::qwen4_bucket_requested()&&!M::qwen4_compact_requested(),"selected MMQ resident/bucket policy");
-        need(M::qwen4_tab_fits(12,1024,2048)&&M::qwen4_tab_fits(13,2048,512),"selected MMQ original matrix types");
+        need(M::qwen4_tab_fits(f.source.layout.gu_type,1024,2048)&&M::qwen4_tab_fits(f.source.layout.d_type,2048,512),"selected MMQ original matrix types");
         const size_t entries=size_t(c.f.t)*8;
         sizes[0]=M::q8_bytes(entries,2048);sizes[1]=entries*1024*4;sizes[2]=entries*512*4;
         sizes[3]=M::q8_bytes(entries,512);sizes[4]=entries*2048*4;
@@ -148,7 +148,7 @@ struct BucketControl {
         ck(cudaMemsetAsync(arena.data+positions[0],0,sizes[0],c.stream),"MMQ input read guard");
         ck(cudaMemsetAsync(arena.data+positions[3],0,sizes[3],c.stream),"MMQ hidden read guard");
         request.tokens=request.capacity_tokens=c.f.t;request.n_embd=2048;request.n_ff=512;request.n_expert=256;request.n_used=8;request.n_layers=40;
-        request.gu_type=12;request.down_type=13;request.up_off=f.source.layout.up_off;request.down_off=f.source.layout.down_off;request.blob_bytes=f.source.layout.bytes;
+        request.gu_type=f.source.layout.gu_type;request.down_type=f.source.layout.d_type;request.up_off=f.source.layout.up_off;request.down_off=f.source.layout.down_off;request.blob_bytes=f.source.layout.bytes;
         request.native=true;request.counts=r.counts.data();request.counts_count=r.counts.size();request.offsets=r.offsets.data();request.offsets_count=r.offsets.size();
         request.order=r.order.data();request.order_count=r.order.size();request.host_bounds=r.bounds.data();request.bounds_count=r.bounds.size();
         request.cache_begin=f.cache.device_slot(0);request.cache_bytes=f.cache.bytes();
@@ -168,7 +168,7 @@ struct BucketControl {
     }
     ~BucketControl(){cudaStreamSynchronize(c.stream);cudaEventDestroy(phase_begin);cudaEventDestroy(phase_down);cudaEventDestroy(phase_end);}
     void run(bool diagnostic=false) {
-        M::quantize_scatter(c.x.as<float>(),routes.device_slot.as<int32_t>(),routes.device_src.as<int32_t>(),const_cast<void*>(request.xq),12,2048,2048,c.f.t,8,c.stream);
+        M::quantize_scatter(c.x.as<float>(),routes.device_slot.as<int32_t>(),routes.device_src.as<int32_t>(),const_cast<void*>(request.xq),request.gu_type,2048,2048,c.f.t,8,c.stream);
         M::Qwen4BucketHooks hooks;
         if(diagnostic){hooks.context=this;hooks.phase=[](void* context,M::Qwen4BucketPhase phase,void* stream){
             auto* self=static_cast<BucketControl*>(context);

@@ -1185,3 +1185,20 @@ R16/041: Phase/router passes the same original fixed32 predicate without a
 modality switch, 2 vs 32 tokens generated. [Paired evidence](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-fixed32.json).
 This separates the no-rebind option from the R16/032 expensive correct path;
 fixed32 does not establish text task quality or general vision quality.
+
+### H-qwen4-phase-front32 — bounded native IQ4_XS extension, not measured
+
+- **Verdict:** inconclusive pending hardware. R14 selected L0 event diagnostic
+  routed spans 107.520/155.840 µs (T2/T3), close to R11 selected L10 complete
+  119.608/161.347 µs but not a matched format comparison. R15 reproduces the
+  complete L0 body cost. Only L0–7 IQ4_XS/Q5_K is in scope; L32–39 is a
+  separate Q5_K/Q6_K class. The older W8A8 replacement is not this mechanism.
+- **Conditions:** one original-source affine-lattice pack followed by the
+  existing G16 decode/G32 bulk4 Phase kernels. Distinct Front32 identity,
+  no runtime dispatch. Actual L0 T2/T3 and a separately labeled T512 routing
+  proxy. Owner 0 would require +1 GiB before other budgets. No GPU result.
+- **Revisit:** fresh exclusive owner-0 paired complete narrow probe first;
+  require complete arithmetic/lifecycle and replicated ≤0.85, then bulk
+  proxy ≤1.05; collect true L0 bulk route capture and check actual residency
+  before any runtime or task screen.
+- **Evidence:** [scope, margins and runnable preparation](../../bench/qwen4_decode/QWEN4_W4A4_FRONT32.md).

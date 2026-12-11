@@ -4,6 +4,7 @@
 #define STRATA_Q4_TILE_NO_MAIN 1
 #include "q4_affine_tile_probe.cpp"
 #include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
+#include "w4a4_front_reference.hpp"
 #include <cfenv>
 #include <exception>
 
@@ -31,37 +32,40 @@ struct W4Packed {
 // CPU image uses scalar nearest-even conversion and explicit FP32 division.
 // It retains poison in every inactive row/plane and final alignment byte.
 struct A4Reference {
-    int rows,columns,capacity,groups;
+    int rows,columns,capacity,groups,width;
     std::vector<uint8_t> image;
     std::vector<int8_t> values;
     std::vector<float> scales;
     std::vector<int16_t> sums;
-    A4Reference(const float* x,int r,int n,int cap):rows(r),columns(n),capacity(cap),groups(n/16),
-        image(K::qwen4_w4a4_g16_activation_bytes(cap,n),0xa7),values(size_t(r)*n),
+    A4Reference(const float* x,int r,int n,int cap,int span=16):rows(r),columns(n),capacity(cap),groups(n/span),width(span),
+        image(span==16?K::qwen4_w4a4_g16_activation_bytes(cap,n):K::qwen4_w4a4_activation_bytes(cap,n),0xa7),values(size_t(r)*n),
         scales(size_t(r)*groups),sums(size_t(r)*groups) {
-        need(r>0&&r<=cap&&!image.empty(),"CPU A4 extent");
-        const size_t count=size_t(cap)*groups;
+        need(r>0&&r<=cap&&(width==16||width==32)&&!image.empty(),"CPU A4 extent");
+        const size_t count=size_t(cap)*groups, code_bytes=count*(width/2);
         for(size_t g=0;g<size_t(r)*groups;++g){
             float maximum=0;
-            for(int k=0;k<16;++k){const float v=x[g*16+k];need(std::isfinite(v),"finite A4 input");maximum=std::max(maximum,std::fabs(v));}
+            for(int k=0;k<width;++k){const float v=x[g*width+k];need(std::isfinite(v),"finite A4 input");maximum=std::max(maximum,std::fabs(v));}
             const float d=divide_rn(maximum,7.0f);scales[g]=d;
             int total=0;
-            for(int word=0;word<2;++word){uint32_t codes=0;
-                for(int k=0;k<8;++k){const int i=word*8+k;int q=d==0?0:int(std::nearbyint(divide_rn(x[g*16+i],d)));
-                    q=std::clamp(q,-7,7);values[g*16+i]=int8_t(q);total+=q;codes|=uint32_t(q&15)<<(k*4);}
-                wstore(image.data()+g*8+word*4,codes);
+            for(int word=0;word<width/8;++word){uint32_t codes=0;
+                for(int k=0;k<8;++k){const int i=word*8+k;int q=d==0?0:int(std::nearbyint(divide_rn(x[g*width+i],d)));
+                    q=std::clamp(q,-7,7);values[g*width+i]=int8_t(q);total+=q;codes|=uint32_t(q&15)<<(k*4);}
+                wstore(image.data()+g*(width/2)+word*4,codes);
             }
-            sums[g]=int16_t(total);wstore(image.data()+count*8+g*4,d);wstore(image.data()+count*12+g*2,int16_t(total));
+            sums[g]=int16_t(total);wstore(image.data()+code_bytes+g*4,d);wstore(image.data()+code_bytes+count*4+g*2,int16_t(total));
         }
     }
 };
 
 struct RefMatrix {
     int rows,columns,groups;std::vector<int8_t> codes;std::vector<float> a,b;
-    RefMatrix(const uint8_t* original,bool down):rows(down?2048:1024),columns(down?512:2048),groups(columns/32),
+    RefMatrix(const uint8_t* original,bool down,bool iq4):rows(down?2048:1024),columns(down?512:2048),groups(columns/32),
         codes(size_t(rows)*columns),a(size_t(rows)*groups),b(a.size()) {
         for(int row=0;row<rows;++row)for(int g=0;g<groups;++g){
-            const auto* block=original+size_t(row)*(down?352:1152)+size_t(g/8)*(down?176:144);
+            const bool iq=iq4&&!down;
+            const auto* block=original+size_t(row)*(down?352:iq?1088:1152)+size_t(g/8)*(down?176:iq?136:144);
+            if(iq){const size_t index=size_t(row)*groups+g;
+                w4front_ref::group(block,g&7,codes.data()+index*32,a[index],b[index]);continue;}
             const int j=g&7;uint8_t scale,minimum;strata::get_scale_min_k4(j,block+4,scale,minimum);
             const float aa=mul(strata::fp16_to_fp32(strata::read_u16(block)),float(scale));
             const float mm=mul(strata::fp16_to_fp32(strata::read_u16(block+2)),float(minimum));
@@ -73,18 +77,19 @@ struct RefMatrix {
             }
         }
     }
-    float row(const A4Reference& x,int token,int output)const {
+    template<int Width> float row(const A4Reference& x,int token,int output)const {
         std::array<float,64> terms{};
         for(int g=0;g<groups;++g){
             const auto* q=x.values.data()+size_t(token)*columns+g*32;
             const auto* w=codes.data()+size_t(output)*columns+g*32;
-            const size_t index=size_t(output)*groups+g,xindex=size_t(token)*groups*2+g*2;
+            constexpr int per_group=32/Width;
+            const size_t index=size_t(output)*groups+g,xindex=(size_t(token)*groups+g)*per_group;
             float partial[2];
-            for(int half=0;half<2;++half){int dot=0;
-                for(int k=0;k<16;++k)dot+=int(q[half*16+k])*int(w[half*16+k]);
-                partial[half]=mul(x.scales[xindex+half],std::fma(a[index],float(dot),mul(b[index],float(x.sums[xindex+half]))));
+            for(int chunk=0;chunk<per_group;++chunk){int dot=0;
+                for(int k=0;k<Width;++k)dot+=int(q[chunk*Width+k])*int(w[chunk*Width+k]);
+                partial[chunk]=mul(x.scales[xindex+chunk],std::fma(a[index],float(dot),mul(b[index],float(x.sums[xindex+chunk]))));
             }
-            terms[g]=add(partial[0],partial[1]);
+            terms[g]=per_group==1?partial[0]:add(partial[0],partial[1]);
         }
         std::array<float,32> lane{};const int lanes=groups==64?32:16;
         for(int k=0;k<lanes;++k)lane[k]=groups==64?add(terms[k],terms[k+32]):terms[k];
@@ -94,39 +99,40 @@ struct RefMatrix {
 };
 struct RefExpert {
     RefMatrix gu,down;
-    explicit RefExpert(const uint8_t* original):gu(original,false),down(original+1179648,true){}
+    explicit RefExpert(const uint8_t* original,bool iq4):gu(original,false,iq4),down(original+(iq4?1114112:1179648),true,iq4){}
 };
 struct ReferenceBank {
     const Weights& w;std::vector<std::unique_ptr<RefExpert>> experts;
-    explicit ReferenceBank(const Weights& source):w(source){
-        for(size_t e=0;e<w.ids.size();++e)experts.push_back(std::make_unique<RefExpert>(w.blobs.data()+e*w.layout.bytes));
+    explicit ReferenceBank(const Weights& source,bool iq4=false):w(source){
+        for(size_t e=0;e<w.ids.size();++e)experts.push_back(std::make_unique<RefExpert>(w.blobs.data()+e*w.layout.bytes,iq4));
     }
     const RefExpert& at(int id)const{need(id>=0&&id<256&&w.slots[id]>=0,"CPU expert route");return *experts[w.slots[id]];}
 };
 
 struct W4Arm {
-    Common& c;Plan& plan;int entries,input_capacity,layout;
+    Common& c;Plan& plan;int entries,input_capacity,layout;BulkRoutes* prefill;
     Buffer prepared,gu,h,parts,out;
-    W4Arm(Common& common,Plan& p,int row_layout=1,int cap_entries=0,int cap_input=0):c(common),plan(p),
-        entries(cap_entries?cap_entries:p.cap),input_capacity(cap_input?cap_input:common.f.t),layout(row_layout){
+    W4Arm(Common& common,Plan& p,int row_layout=1,int cap_entries=0,int cap_input=0,BulkRoutes* prefill_routes=nullptr):c(common),plan(p),
+        entries(cap_entries?cap_entries:p.cap),input_capacity(cap_input?cap_input:common.f.t),layout(row_layout),prefill(prefill_routes){
         need(entries>=plan.cap&&input_capacity>=c.f.t,"W4 arm capacity");
-        prepared.init(c.dev,K::qwen4_w4a4_g16_activation_bytes(input_capacity,2048));gu.init(c.dev,size_t(entries)*1024*4);
-        h.init(c.dev,K::qwen4_w4a4_g16_activation_bytes(entries,512));parts.init(c.dev,size_t(entries)*2048*4);out.init(c.dev,size_t(c.f.t)*2048*4);
+        const auto image=prefill?K::qwen4_w4a4_activation_bytes:K::qwen4_w4a4_g16_activation_bytes;
+        prepared.init(c.dev,image(input_capacity,2048));gu.init(c.dev,size_t(entries)*1024*4);
+        h.init(c.dev,image(entries,512));parts.init(c.dev,size_t(entries)*2048*4);out.init(c.dev,size_t(c.f.t)*2048*4);
     }
     K::Qwen4AffineGuOutput view(){
         if(layout==0)return {gu.as<float>(),gu.as<float>()+size_t(entries)*512,512,1};
         if(layout==1)return {gu.as<float>(),gu.as<float>()+512,1024,1};
         return {gu.as<float>(),gu.as<float>()+1,1024,2};
     }
-    void prepare(){need(K::qwen4_w4a4_g16_prepare_f32(c.x.as<float>(),c.f.t,2048,prepared.data,input_capacity,c.stream),"W4 input preparation");}
+    void prepare(){need((prefill?K::qwen4_w4a4_prepare_f32:K::qwen4_w4a4_g16_prepare_f32)(c.x.as<float>(),c.f.t,2048,prepared.data,input_capacity,c.stream),"W4 input preparation");}
     void gu_hidden(){
-        const auto fn=bulk4?K::qwen4_w4a4_g16_gu_grouped_bulk4:K::qwen4_w4a4_g16_gu_grouped;
+        const auto fn=prefill?K::qwen4_w4a4_gu_grouped_bulk4:(bulk4?K::qwen4_w4a4_g16_gu_grouped_bulk4:K::qwen4_w4a4_g16_gu_grouped);
         need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.tok(),plan.cap_groups,entries,prepared.data,input_capacity,view(),c.stream),"W4 GU");
-        need(K::qwen4_w4a4_g16_swiglu_grouped(view(),plan.starts(),plan.p.as<int32_t>(),entries,h.data,c.stream),"W4 SwiGLU/image");
+        need((prefill?K::qwen4_w4a4_swiglu_grouped:K::qwen4_w4a4_g16_swiglu_grouped)(view(),plan.starts(),plan.p.as<int32_t>(),entries,h.data,c.stream),"W4 SwiGLU/image");
     }
-    void down(){const auto fn=bulk4?K::qwen4_w4a4_g16_down_grouped_bulk4:K::qwen4_w4a4_g16_down_grouped;
-        need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.dst(),plan.cap_groups,entries,h.data,parts.as<float>(),2048,c.stream),"W4 down");}
-    void run(int phase){if(phase==0){prepare();plan.refresh();}if(phase!=2)gu_hidden();if(phase!=1)down();if(phase==0)c.combine(parts,out);}
+    void down(){const auto fn=prefill?K::qwen4_w4a4_down_grouped_bulk4:(bulk4?K::qwen4_w4a4_g16_down_grouped_bulk4:K::qwen4_w4a4_g16_down_grouped);
+        need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),prefill?prefill->device_ident.as<int32_t>():plan.dst(),plan.cap_groups,entries,h.data,parts.as<float>(),2048,c.stream),"W4 down");}
+    void run(int phase){if(phase==0){prepare();plan.refresh();}if(phase!=2)gu_hidden();if(phase!=1)down();if(phase==0){if(prefill)prefill->combine(parts.as<float>(),out.as<float>());else c.combine(parts,out);}}
     std::vector<uint8_t> canonical_gu(){
         auto raw=gu.get();std::vector<uint8_t> out(size_t(plan.cap)*1024*4);
         for(int entry=0;entry<plan.cap;++entry)for(int row=0;row<1024;++row){
@@ -153,9 +159,9 @@ template<class Fn>void parallel_jobs(int count,Fn&& fn){
     for(auto& worker:workers)worker.join();for(auto& error:errors)if(error)std::rethrow_exception(error);
 }
 
-void own_reference(const ReferenceBank& refs,W4Arm& arm){
+template<class Arm>void own_reference(const ReferenceBank& refs,Arm& arm,int group_width=16){
     auto& c=arm.c;auto& p=arm.plan;
-    A4Reference x(c.f.x.data(),c.f.t,2048,arm.input_capacity);
+    A4Reference x(c.f.x.data(),c.f.t,2048,arm.input_capacity,group_width);
     exact(arm.prepared,x.image,"independent input A4 image");w4_image_bytes+=x.image.size();
     const auto got_gu=arm.canonical_gu();
     struct Job{int expert,token,entry;std::vector<float> gu,down;};
@@ -164,8 +170,8 @@ void own_reference(const ReferenceBank& refs,W4Arm& arm){
         auto [it,inserted]=index.emplace(std::pair{expert,token%c.seed_rows},int(jobs.size()));
         if(inserted)jobs.push_back({expert,token,entry,{},{}});job_for[entry]=it->second;
     }
-    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.gu.resize(1024);const auto& matrix=refs.at(job.expert).gu;
-        for(int row=0;row<1024;++row)job.gu[row]=matrix.row(x,job.token,row);});
+    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.gu.resize(1024);const RefMatrix& matrix=refs.at(job.expert).gu;
+        for(int row=0;row<1024;++row)job.gu[row]=group_width==16?matrix.row<16>(x,job.token,row):matrix.row<32>(x,job.token,row);});
     std::vector<uint8_t> expected_gu(arm.gu.bytes,0xa7);
     for(int entry=0;entry<p.cap;++entry){const auto& expected=jobs[job_for[entry]].gu;
         for(int row=0;row<1024;++row){const float actual=load<float>(got_gu.data()+(size_t(entry)*1024+row)*4);
@@ -178,24 +184,29 @@ void own_reference(const ReferenceBank& refs,W4Arm& arm){
     w4_reference_swiglu<<<unsigned(p.cap)*2,256,0,c.stream>>>(arm.view(),hidden.as<float>(),p.cap);
     ck(cudaGetLastError(),"unfused reference SwiGLU launch");ck(cudaStreamSynchronize(c.stream),"unfused reference join");
     const auto raw_hidden=hidden.get();std::vector<float> hf(size_t(p.cap)*512);std::memcpy(hf.data(),raw_hidden.data(),raw_hidden.size());
-    A4Reference h(hf.data(),p.cap,512,arm.entries);exact(arm.h,h.image,"independent hidden A4 image");w4_image_bytes+=h.image.size();hidden.check();
+    A4Reference h(hf.data(),p.cap,512,arm.entries,group_width);exact(arm.h,h.image,"independent hidden A4 image");w4_image_bytes+=h.image.size();hidden.check();
     // Repeated narrow rows use a cache only after proving the whole hidden
     // A4 row equals the first occurrence; actual T512 has distinct route jobs.
     for(int entry=0;entry<p.cap;++entry){const int first=jobs[job_for[entry]].entry;
         need(!std::memcmp(h.values.data()+size_t(entry)*512,h.values.data()+size_t(first)*512,512)&&
-             !std::memcmp(h.scales.data()+size_t(entry)*32,h.scales.data()+size_t(first)*32,128)&&
-             !std::memcmp(h.sums.data()+size_t(entry)*32,h.sums.data()+size_t(first)*32,64),"cached hidden reference identity");}
-    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.down.resize(2048);const auto& matrix=refs.at(job.expert).down;
-        for(int row=0;row<2048;++row)job.down[row]=matrix.row(h,job.entry,row);});
+             !std::memcmp(h.scales.data()+size_t(entry)*h.groups,h.scales.data()+size_t(first)*h.groups,size_t(h.groups)*4)&&
+             !std::memcmp(h.sums.data()+size_t(entry)*h.groups,h.sums.data()+size_t(first)*h.groups,size_t(h.groups)*2),"cached hidden reference identity");}
+    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.down.resize(2048);const RefMatrix& matrix=refs.at(job.expert).down;
+        for(int row=0;row<2048;++row)job.down[row]=group_width==16?matrix.row<16>(h,job.entry,row):matrix.row<32>(h,job.entry,row);});
     std::vector<uint8_t> expected_parts(arm.parts.bytes,0xa7);
-    for(int entry=0;entry<p.cap;++entry){const int dst=p.host[4+p.cap+1+entry];const auto& values=jobs[job_for[entry]].down;
+    for(int entry=0;entry<p.cap;++entry){const int dst=arm.prefill?entry:p.host[4+p.cap+1+entry];const auto& values=jobs[job_for[entry]].down;
         std::memcpy(expected_parts.data()+size_t(dst)*2048*4,values.data(),2048*4);w4_down_words+=2048;}
     exact(arm.parts,expected_parts,"independent W4 midpoint down/canonical dst");
     std::vector<float> expected_output(size_t(c.f.t)*2048);
     for(int token=0;token<c.f.t;++token)for(int col=0;col<2048;++col){
-        const auto* parts=expected_parts.data()+size_t(token)*8*2048*4;
-        float sum=mul(load<float>(parts+col*4),c.f.w[token*8]);
-        for(int slot=1;slot<8;++slot)sum=std::fma(load<float>(parts+(size_t(slot)*2048+col)*4),c.f.w[token*8+slot],sum);
+        float sum=0;
+        for(int slot=0;slot<8;++slot){const int k=token*8+slot;
+            const int row=arm.prefill?arm.prefill->slot[k]:k;
+            const auto part=load<float>(expected_parts.data()+(size_t(row)*2048+col)*4);
+            sum=slot==0&&!arm.prefill?mul(part,c.f.w[k]):std::fma(part,c.f.w[k],sum);
+        }
+        // Bulk front proxy has common zero shared output; narrow has the
+        // retained already-gated shared payload.
         expected_output[size_t(token)*2048+col]=add(sum,c.f.shared[size_t(token)*2048+col]);++w4_combine_words;
     }
     exact(arm.out,bytes(expected_output),"independent ordered complete combine");
@@ -272,6 +283,7 @@ void w4_case(const Frame& seed,const Weights& weights,const W4Packed& packed,con
 }
 } // namespace
 
+#if !defined(STRATA_W4A4_G16_PROBE_NO_MAIN)
 int main(int argc,char** argv)try{
     if(const char* variant=std::getenv("STRATA_PROBE_W4A4_BULK4")){
         need(std::string(variant)=="0" || std::string(variant)=="1" || std::string(variant)=="auto","explicit bulk4 probe mode");
@@ -298,3 +310,4 @@ int main(int argc,char** argv)try{
     if(resident)resident->verify(true);old_bank.equal(weights.blobs.data(),weights.blobs.size(),"original weights");new_bank.equal(packed.blobs.data(),packed.blobs.size(),"W4 packed weights");old_bank.check();new_bank.check();
     std::printf("{\"status\":\"PASS_W4A4_COMPLETE_COMPONENT\",\"profile\":\"%s\",\"cases\":%zu,\"independent_GU_words\":%zu,\"independent_down_words\":%zu,\"independent_combine_words\":%zu,\"independent_A4_image_bytes\":%zu,\"checked_bytes\":%zu,\"expert_bytes\":%zu,\"model_quality_qualified\":false,\"model_capacity_qualified\":false,\"runtime_changed\":false}\n",K::kQwen4W4A4G16Math,widths.size(),w4_gu_words,w4_down_words,w4_combine_words,w4_image_bytes,checked_bytes,K::kQwen4W4A4ExpertBytes);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
+#endif
