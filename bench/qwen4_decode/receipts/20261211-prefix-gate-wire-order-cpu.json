@@ -1,0 +1,97 @@
+{
+  "config_sha256": "126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761",
+  "gpu_or_http_requests": 0,
+  "helper_sha256": "df53bbfc44dfcf535a88e36c50fe2d2995df890db0ee3d1d36a964bf8d09c776",
+  "host_tests": {
+    "command": "python3 -m unittest serve.test_cache_policy serve.test_runtime_config tools.qualification.test_prefix_cache -q",
+    "passed": 42
+  },
+  "package_sha256": "6b7b79270bbd3ef9d2650011477d0009f95beb3478b266ebb65dcc0327ae3b83",
+  "prior_canonicalized_gate_scope": "Canonicalized-input variation; does not prove exact original-client request replay. Original input requires independent wire-bound qualification.",
+  "private_receipt_sha256": "c4230522d0b74485f1fb81a2b299b61ac1e8641573fa192b37c54e7caf405988",
+  "rows": [
+    {
+      "canonical_first_differing_token": 4532,
+      "canonical_ids_sha256": "24d3b4e3d3b9f7a20571703d501abc4e6e07149b3c86d9276880b2ff6a810303",
+      "canonical_tokens": 43502,
+      "expected_original_input_verified": true,
+      "first_token_divergence": 60,
+      "index": 0,
+      "individual_order_sensitive_tools": [
+        {
+          "first_token_divergence": 60,
+          "token_count_delta": -2,
+          "tool_index": 0,
+          "tool_name": "question"
+        },
+        {
+          "first_token_divergence": 433,
+          "token_count_delta": -2,
+          "tool_index": 1,
+          "tool_name": "shell"
+        },
+        {
+          "first_token_divergence": 770,
+          "token_count_delta": 0,
+          "tool_index": 2,
+          "tool_name": "skill"
+        },
+        {
+          "first_token_divergence": 888,
+          "token_count_delta": -2,
+          "tool_index": 3,
+          "tool_name": "subagent"
+        },
+        {
+          "first_token_divergence": 1431,
+          "token_count_delta": -2,
+          "tool_index": 4,
+          "tool_name": "webfetch"
+        },
+        {
+          "first_token_divergence": 1645,
+          "token_count_delta": 0,
+          "tool_index": 5,
+          "tool_name": "execute"
+        }
+      ],
+      "input_ids_sha256": "cf4fca707913d18c0b9fddb149808075a31f9739a69e0b09a3e6bb92305adaaa",
+      "original_first_differing_token": 591,
+      "prompt_tokens": 43510,
+      "request_wire_mode": "original-utf8",
+      "request_wire_sha256": "0956005f9312ccb2a56ec7911c909554a1a861a7e69786b5d9bd971b8f0194dd",
+      "sorting_tools_alone_reproduces_full_canonical_ids": true
+    },
+    {
+      "canonical_first_differing_token": 4532,
+      "canonical_ids_sha256": "462682d0f9aa34357b805aecd930e89d30e3f5076c24732b45e64e5947fe1c33",
+      "canonical_tokens": 44112,
+      "expected_original_input_verified": true,
+      "first_token_divergence": 60,
+      "index": 1,
+      "input_ids_sha256": "f7384b89d201e790ff95c7e5ff0080c403f0aaef15fe4ed1a4e9978c174a9d6a",
+      "original_first_differing_token": 591,
+      "prompt_tokens": 44120,
+      "request_wire_mode": "original-utf8",
+      "request_wire_sha256": "d05026b49869689c536fcc3e03d79f9e44c176b9c05c552f526076800803725c",
+      "sorting_tools_alone_reproduces_full_canonical_ids": true
+    },
+    {
+      "canonical_first_differing_token": 4532,
+      "canonical_ids_sha256": "e7bcbff42a9f568a71f54d248b01e6c1c1b0aac8a7cdb05453aa46a9149fc6ee",
+      "canonical_tokens": 44718,
+      "expected_original_input_verified": true,
+      "first_token_divergence": 60,
+      "index": 2,
+      "input_ids_sha256": "e6787b69215db27b3b722ee280424bbc59311a326608dc90adf676b8ec8c08f9",
+      "original_first_differing_token": 591,
+      "prompt_tokens": 44726,
+      "request_wire_mode": "original-utf8",
+      "request_wire_sha256": "7ce1a1384a32566c3ab61feefa0b896c33fb998fa8ffec0c6ecad21bca6b041f",
+      "sorting_tools_alone_reproduces_full_canonical_ids": true
+    }
+  ],
+  "schema": "qwen4.original-wire-cpu-witness.v1",
+  "scope": "CPU-only exact original-client wire/token provenance. No HTTP inference, model execution, new quality verdict or TTCR measurement.",
+  "status": "PASS"
+}
