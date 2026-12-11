@@ -2,7 +2,7 @@
 
 GCNStrata is an inference engine for **AMD Vega20 / gfx906**. Active development targets **Qwen4-35B-A3B text-first inference** on four 16 GiB GPUs, with all 10,240 experts resident, PP4 and 350K context. The objective is **≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks**.
 
-Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). They distinguish the running e12 cache6 release, the ready Phase candidate and unfinished arithmetic work. Current source is not automatically a qualified deployment.
+Start with the [execution context](docs/goals/2026-12-09-qwen4-decode-frontier-gfx906.md) and [handover](docs/HANDOVER.md). The [deployed cache6 release](docs/OPERATIONS.md) reached 125.956 generated t/s across eight correct direct AgentOps tasks. Current source is not automatically a qualified deployment.
 
 ## Build
 

@@ -13,25 +13,17 @@
 
 ## Working production
 
-e12 source `e12e899feb9d40353267c149f2876946aa184e56`, ELF SHA `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
-
-Config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`. Keep its existing image, frontend and release mounts paired. Cache policy **6 / 16384 / conversation parking 0**. Current PP4 has all 10,240 experts resident, 350000 context and INT8 KV.
-
-Direct warm AgentOps baseline: **8/8 PASS, 115.587 t/s, TTCR 275.712 s** across two rounds. Historical relay TTCR 420.781 s includes different transport overhead. Historical own replay and actual long OpenCode continuation remain valid for unchanged e12.
-
-Cleanup verification at **20:21 UTC+3, 2026-12-11** confirmed healthy/loaded e12, actual ELF/cache arguments and successful two-turn prefix smoke: **1573/1596 prompt tokens reused (98.56%)**, 23 fresh. This is a recovery check, not a speed baseline. At 20:25, three old `gcn-r17-p0-cache6-20261211` maintenance rules were removed; unrelated firewall rules stayed unchanged. Authenticated host access returned 200, unauthenticated access 401.
-
-All owned GPU/build jobs ended. No candidate was promoted. Nine noncanonical worktrees were removed after exact published-tip verification.
+[Installed release and rollback](OPERATIONS.md): `980e7b6d` text PP4, ELF `a8950a39…`, e12 frontend and drafter, cache6/16384/parking0. Separate research builds are not deployed. [R5 evidence](goals/2026-12-12-architectural-frontier-r5.json): 8/8, 125.956 generated t/s, 260.258 s TTCR vs e12 115.587 / 275.712. Own warm state/STOP and actual 349000+16 with append and fresh-process replay passed. Own HTTP replay matched all 28 results, finish and prefix/usage; adaptive proposal counters varied (raw harness MISMATCH).
 
 ## Critical path and architectural freedom
 
-Warm e12 averaged **3.100 generated tokens/window**, **22.523 ms verifier**, **3.112 ms draft**, **0.881 ms commit/emit**, **0.088 ms staging**. Actual warm T2/T3 phase traces on original-expert source 7a8 measured mixer **6.984/8.043 ms**, routed experts **4.595/6.381 ms**, HC **3.487/4.052 ms**. Narrow windows run serial PP4; balancing stage lengths alone cannot remove their total critical path.
+V6 stream-usage, 484 instrumented warm windows: 22.889 ms verifier, 3.400 ms draft, 0.297 ms commit/emit, 0.098 ms staging. T3 projections and MoE remain dominant. Test full-path direct expert slots and draft vocabulary sharding, and compare the independent Full40 path. See the [active goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) before choosing work.
 
 Four Radeon Pro VII / Vega20 gfx906 cards provide **16 GiB HBM each**, wave64 and 60 CU/card. Host usable RAM is about 121 GiB; up to 80 GiB is available when useful. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) retains measured arithmetic roofs, observed PCIe links, transport timings and their limits.
 
 Previous helper EP/TP and 352-phase permanent TP variants lost to their comparator. That does not ban EP or TP. Preserve **full40 head-sharded EP4 source 6499676c**, its 80-exchange ownership/state protocol and QSA successor 9469558c. They are useful unfinished architecture, not qualified production.
 
-## Preserved useful work
+## Historical pre-reset work
 
 Exact refs are indexed in [EVIDENCE](EVIDENCE.md) under `archive/architecture-reset-20261211/`:
 

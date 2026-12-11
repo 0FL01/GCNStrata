@@ -1,16 +1,28 @@
 # Deployment and recovery
 
-Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main and deployed e12 are separate identities. PP4 is the current baseline, not a requirement for the next architecture.
+Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main and the deployed ELF are separate identities. PP4 is the current baseline, not a requirement for the next architecture.
 
 ## Current production
+
+Promoted **2026-12-12 00:25 UTC+3**. Always verify the actual host, especially during a lab lease.
+
+- Config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-980e7b6d-cache6-20261212-v1.json` (`c50a08d88f69c1e7d0a34fe43cbc2c1c71b92facd0fbe729fcd643ab170aeb6c`).
+- Executable: `~/strata/releases/gfx906-qwen4-pp4-live-980e7b6d-20261212-v1/strata`. Source `980e7b6d8610c3128ca3a2170f97a17f9effec8b`, merged with test-only changes as `01a182b8`. ELF SHA `a8950a39872d6faa9864e37ccc58b204e2030d8595a0894eb3f656c9b8f360ba`.
+- Compose `d783ae88163d0c6571595189de21d670fa78ac4aa44ec788066060029b9cc3fa`. Only the JSON and executable selection changed. The e12 release remains a **live dependency** for the drafter. Keep the frontend and image pinned.
+- Image: `sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646`.
+- Required serving/rollback cache arguments: `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`.
+
+Production frontend remains bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Model, drafter and historical e12 release mounts remain live dependencies. The old release name/config options do not impose MTP1207 or vision compatibility on a replacement text runtime.
+
+[Direct qualification](goals/2026-12-12-architectural-frontier-r5.json): 8/8 at 125.956 t/s, TTCR 260.258 s. Activation removed `--vision` and top-level `vision` and enabled `STRATA_Q4_TOPK_SHORT`, `STRATA_HIP_ROUTER_FAST`, `STRATA_COMMIT_PARALLEL`, `STRATA_DFLASH2_TAP_CACHE` (literal `1`). Build with `STRATA_GFX906_QWEN4_HC=ON` and `STRATA_GLIBC_COMPAT_SQRTF=ON`. The first no-HC build cannot start the HPA profile. Never promote the phase observer. Installed `stratactl start` passed health, auth text and unauthenticated rejection; live argv 350000, 10/20/30, 6/16384/0. Two-turn stop/stop recovery smoke reused 1222/1238 on turn two (not a speed benchmark).
+
+## Rollback to e12
+
+After idle and GPU ownership checks, from `~/strata` use `./stratactl rollback compose.yaml.before-pp-live-980e7b6d-20261212`. Backup SHA `ab8a7d554d2170cc1610e603fe4f6c1a60314f38951bbc13f7f61900dd7fd85b`. Verify health, live ELF and authenticated inference. The backup changes Compose, not JSON or model files.
 
 - Config: `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-micro-min2-e12e899-cache6-20261211-v1.json`.
 - Executable: `~/strata/releases/gfx906-qwen4-decode-micro-min2-mtp1207-e12e899-20261210-v1/strata`.
 - Source: `e12e899feb9d40353267c149f2876946aa184e56`; ELF SHA `ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2`.
-- Image: `sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646`.
-- Required e12 serving/rollback cache arguments: `--prompt-cache 6 --prompt-cache-every 16384 --conversation-cache-mib 0`.
-
-Production frontend remains bind-mounted from `~/strata-rd/qwen4-baseline-gfx906-20261208/serve` and `tools`. Model, drafter and historical e12 release mounts remain live dependencies. The old release name/config options do not impose MTP1207 or vision compatibility on a replacement text runtime.
 
 ## Verified architectural-reset closure, 2026-12-11
 
@@ -37,5 +49,3 @@ Observe active requests and actual GPU/process ownership before any stop. A zero
 Keep repository `deploy/healthcheck.py` and `logs.sh`: they have installed consumers. Credentials remain private; see [HANDOVER](HANDOVER.md).
 
 Compatible image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398` remains available for host-built GLIBC 2.43 ELFs; its provenance is archived. e12 remains paired with its original image.
-
-Cleanup stops here. No new experiments until the separate architectural task.
