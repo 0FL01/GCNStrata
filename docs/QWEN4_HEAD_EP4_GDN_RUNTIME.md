@@ -96,6 +96,10 @@ state, all narrow accepted prefixes, captured A/B/A and weight-readback checks.
 It retained 509 JSON records, including 440 clean samples from 11 ABBA cycles
 per pair and width. Layer0 uses its original expert weights; the phase expert
 region in the complete40 runtime requires its separate full-model gate.
+Every narrow 073 arm reconstructs exactly 32 prefix tokens; T512 starts at
+position zero. This differs from the earlier paired-cost prefix2040. The planned
+complete40 clean-cost probe also uses prefix32. These screens do not measure
+long-context or live AgentOps speed.
 
 Against Legacy EP4, T2 body time fell from 551.039 to 461.439 us and complete
 host time from 883.054 to 781.246 us. T3 body fell from 636.800 to 547.679 us
