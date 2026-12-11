@@ -2334,18 +2334,18 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: %s\n",affine_config.error); return 2;
     }
     const auto& composition_hc = strata::core::qwen4_hc_dot2::config();
-    const native_body::Resolved body_leaves{affine_on,
-        affine_config.w4a4_prefill_g32 && !affine_config.image_original && !affine_config.coeff16,
+    const bool ordinary_phase=affine_gu::ordinary_phase(affine_config);
+    const native_body::Resolved body_leaves{affine_on,ordinary_phase,
         composition_hc.requested, composition_hc.narrow_only, dense_on, router_f32_on};
     const bool phase_router_on = native_body::phase_router(composition_config, body_leaves);
     const bool native_arithmetic_ok=dense_config.qsa_output_only
         ? dense_w4::qsa_output_admitted(dense_config,
-              affine_config.w4a4_prefill_g32 && !affine_config.coeff16, affine_config.image_original,
+              ordinary_phase, affine_config.image_original,
               composition_on,composition_hc.requested || composition_hc.error,router_f32_on)
         : native_body::resolved_ok(composition_config, body_leaves);
     if (!native_arithmetic_ok) {
         if(dense_config.qsa_output_only){
-            std::fprintf(stderr,"strata generate: dense qsa-output requires explicit W4A4=g16-g32pp and original HC/router; no composition, modality or Coeff16\n");
+            std::fprintf(stderr,"strata generate: dense qsa-output requires exact ordinary W4A4=g16-g32pp and original HC/router; other expert profiles and compositions are refused\n");
             return 2;
         }
         std::fprintf(stderr, "strata generate: multiple native arithmetic components require the exact declared native composition\n");

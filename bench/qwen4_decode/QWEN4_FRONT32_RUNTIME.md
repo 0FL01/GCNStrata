@@ -91,6 +91,20 @@ The new pack/cache targets are registered in `BUILD_TESTING`; the shared
 profile target gains a `g16-g32pp-front32` case. The nc-lab receipt used direct
 compiler invocations because CMake was unavailable there.
 
+### Runtime admission review correction
+
+Independent review found that the initial `820353d1` source still inferred
+ordinary Phase from its shared G32-prefill flag at the program's composition
+admission. That could admit Front32 with QSA output or FP32 routing despite
+the stricter external qualification policy. No build or GPU run used that
+snapshot. The corrected parser records an explicit numerical-profile enum;
+both admission branches use the same exact `ordinary_phase(config)` predicate.
+The CPU profile tests now call the actual native `phase_router`, `resolved_ok`
+and `qsa_output_admitted` functions for all declared controls and reject an
+unknown future enum even when its prefill flag is true. All nineteen host
+cases passed again. The [admission correction receipt](receipts/20261211-front32-runtime-admission-cpu.json)
+pins the corrected source and fresh logs; the initial receipt is retained.
+
 ## Next qualification of the two independent profiles
 
 A later single ELF may contain both profiles, but each needs its own config,

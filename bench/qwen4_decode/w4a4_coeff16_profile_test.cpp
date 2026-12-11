@@ -1,5 +1,7 @@
 // CPU dispatch/identity witness. Markers replace transport only; no GPU claim.
 #include "strata/core/qwen4_affine_gu_profile.hpp"
+#include "strata/core/qwen4_dense_w4_profile.hpp"
+#include "strata/core/qwen4_native_composition.hpp"
 #include <cstdio>
 #include <stdexcept>
 
@@ -66,6 +68,21 @@ int main(int argc,char** argv)try{
     need(!P::parse(nullptr,nullptr).requested&&!P::parse(nullptr,nullptr).coeff16&&
          !P::parse(nullptr,nullptr).front32,"generic default changed");
     need(!P::config().error&&P::coeff16()==packed&&P::front32()==front,"wrong immutable profile selection");
+    // Exercise the same resolved native admission functions as generate.cpp,
+    // not only external Python policy/normalizer declarations.
+    namespace Body=strata::core::qwen4_native_composition;
+    namespace Dense=strata::core::qwen4_dense_w4;
+    const bool phase=!std::strcmp(mode,"g16-g32pp");
+    need(P::ordinary_phase(P::config())==phase,"shared prefill schedule admitted a foreign ordinary Phase target");
+    const Body::Resolved router{P::requested(),P::ordinary_phase(P::config()),false,false,false,true};
+    need(Body::phase_router({},router)==phase&&Body::resolved_ok({},router)==(phase||!P::requested()),
+         "runtime admitted undeclared expert/FP32-router composition");
+    need(Dense::qsa_output_admitted(Dense::parse("qsa-output"),P::ordinary_phase(P::config()),
+         P::modality_requested(),false,false,false)==phase,"runtime admitted undeclared expert/QSA composition");
+    const Body::Resolved full{P::requested(),P::ordinary_phase(P::config()),true,true,true,true};
+    need(Body::resolved_ok({true,nullptr,false},full)==phase,"runtime body composition accepted another numerical target");
+    auto future=P::config();future.profile=static_cast<P::W4A4Profile>(255);future.w4a4_prefill_g32=true;
+    need(!P::ordinary_phase(future),"unknown future profile inherited Phase composition admission");
     const auto identity=std::string(P::math_identity());
     if(packed){
         need(identity==K::coeff16::kMath&&identity!=P::kW4A4PhaseMathIdentity,"arithmetic identity alias");

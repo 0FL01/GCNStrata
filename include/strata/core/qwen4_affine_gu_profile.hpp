@@ -20,6 +20,9 @@ inline constexpr int kLayerEnd = 32;
 inline constexpr size_t kExtraBytes = kernels::kQwen4AffineGuBytes - kernels::kQwen4AffineOriginalGuBytes;
 static_assert(kExtraBytes == 524288);
 
+// A phase consumer schedule is shared by several distinct numerical targets.
+// Compositions must select an exact target, never infer it from that schedule.
+enum class W4A4Profile { Disabled, Group32, Group16, Phase, ImageOriginal, Coeff16, Front32 };
 struct Config {
     bool requested = false;
     kernels::Qwen4AffineDot dot = kernels::Qwen4AffineDot::Dot8;
@@ -30,6 +33,7 @@ struct Config {
     bool image_original = false;
     bool coeff16 = false;
     bool front32 = false;
+    W4A4Profile profile = W4A4Profile::Disabled;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -43,18 +47,29 @@ inline Config parse(const char* value) noexcept {
 inline Config parse(const char* affine, const char* w4a4) noexcept {
     const auto old = parse(affine);
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
-    const bool image_original = !std::strcmp(w4a4, "g16-g32pp-image-original");
-    const bool coeff16 = !std::strcmp(w4a4, "g16-g32pp-coeff16");
-    const bool front32 = !std::strcmp(w4a4, "g16-g32pp-front32");
-    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original || coeff16 || front32;
-    const bool g16 = !std::strcmp(w4a4, "g16") || phase_mixed;
-    if (std::strcmp(w4a4, "1") && !g16)
+    W4A4Profile profile;
+    if (!std::strcmp(w4a4, "1")) profile=W4A4Profile::Group32;
+    else if (!std::strcmp(w4a4, "g16")) profile=W4A4Profile::Group16;
+    else if (!std::strcmp(w4a4, "g16-g32pp")) profile=W4A4Profile::Phase;
+    else if (!std::strcmp(w4a4, "g16-g32pp-image-original")) profile=W4A4Profile::ImageOriginal;
+    else if (!std::strcmp(w4a4, "g16-g32pp-coeff16")) profile=W4A4Profile::Coeff16;
+    else if (!std::strcmp(w4a4, "g16-g32pp-front32")) profile=W4A4Profile::Front32;
+    else
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original, g16-g32pp-coeff16 or g16-g32pp-front32", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, coeff16, front32};
+    const bool image_original=profile==W4A4Profile::ImageOriginal;
+    const bool coeff16=profile==W4A4Profile::Coeff16;
+    const bool front32=profile==W4A4Profile::Front32;
+    const bool phase_mixed=profile==W4A4Profile::Phase || image_original || coeff16 || front32;
+    const bool g16=profile==W4A4Profile::Group16 || phase_mixed;
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, coeff16, front32, profile};
+}
+
+inline bool ordinary_phase(const Config& c) noexcept {
+    return c.requested && !c.error && c.profile==W4A4Profile::Phase;
 }
 
 // The numerical policy and storage geometry are immutable. Only the explicit
