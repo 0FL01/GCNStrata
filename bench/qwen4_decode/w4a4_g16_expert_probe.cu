@@ -75,10 +75,10 @@ struct Weights {
 struct Buffer {
     uint8_t* allocation=nullptr;uint8_t* data=nullptr;size_t n=0;
     ~Buffer(){if(allocation)(void)cudaFree(allocation);}
-    void init(size_t size){need(!allocation&&size,"buffer extent");n=size;ck(cudaMalloc(reinterpret_cast<void**>(&allocation),n+512),"allocate");data=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"initialize guards");}
+    void init(size_t size){need(!allocation&&size,"buffer extent");n=size;ck(cudaMalloc(reinterpret_cast<void**>(&allocation),n+512),"allocate");data=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"initialize guards");ck(cudaStreamSynchronize(nullptr),"join initialized guards before nonblocking work");}
     template<class T>T* as(){return reinterpret_cast<T*>(data);}
     template<class T>void put(const std::vector<T>& v){need(v.size()*sizeof(T)==n,"upload extent");ck(cudaMemcpy(data,v.data(),n,cudaMemcpyHostToDevice),"upload");}
-    void poison(int v=0xa7){ck(cudaMemset(data,v,n),"poison");}
+    void poison(int v=0xa7){ck(cudaMemset(data,v,n),"poison");ck(cudaStreamSynchronize(nullptr),"join poison before nonblocking work");}
     std::vector<uint8_t> get(){std::vector<uint8_t> b(n);ck(cudaMemcpy(b.data(),data,n,cudaMemcpyDeviceToHost),"readback");return b;}
     void guards(){uint8_t g[512];ck(cudaMemcpy(g,allocation,256,cudaMemcpyDeviceToHost),"front guard");ck(cudaMemcpy(g+256,data+n,256,cudaMemcpyDeviceToHost),"tail guard");for(uint8_t v:g)need(v==0xa7,"device guard changed");}
 };
@@ -216,10 +216,27 @@ __global__ void reference_swiglu(K::Qwen4AffineGuOutput gu,float* values,int ent
     values[i]=__fmul_rn(g/__fadd_rn(1.0f,__expf(-g)),gu.up[p]);
 }
 size_t oracle_words=0,image_bytes=0;
-void own_oracle(const Weights& bank,Arm& a){
+void own_oracle(const Weights& bank,Arm& a,Arm& control){
     A4Reference x(a.f.x.data(),a.f.t,2048,a.input_cap);exact(a.prepared,x.image,"CPU input A4");image_bytes+=x.image.size();
-    Buffer raw;raw.init(size_t(a.f.t)*8*512*4);reference_swiglu<<<unsigned(a.f.t)*16,256,0,a.stream>>>(a.view(),raw.as<float>(),a.f.t*8);ck(cudaGetLastError(),"unfused SwiGLU");ck(cudaStreamSynchronize(a.stream),"oracle join");
-    auto hb=raw.get();std::vector<float> hf(hb.size()/4);std::memcpy(hf.data(),hb.data(),hb.size());A4Reference h(hf.data(),a.f.t*8,512,a.plan.cap);exact(a.hidden,h.image,"CPU hidden A4");image_bytes+=h.image.size();raw.guards();
+    Buffer raw;raw.init(size_t(a.f.t)*8*512*4);raw.poison(0xff);
+    reference_swiglu<<<unsigned(a.f.t)*16,256,0,a.stream>>>(a.view(),raw.as<float>(),a.f.t*8);ck(cudaGetLastError(),"unfused SwiGLU");ck(cudaStreamSynchronize(a.stream),"oracle join");
+    auto hb=raw.get();std::vector<float> hf(hb.size()/4);std::memcpy(hf.data(),hb.data(),hb.size());A4Reference h(hf.data(),a.f.t*8,512,a.plan.cap);
+    const auto got=a.hidden.get(),old=control.hidden.get();need(got==old,"old/new hidden image before independent oracle");
+    if(got!=h.image){
+        // Keep exact rejection and expose the first affected A4 group. This
+        // separates raw SwiGLU/code/scale/sum errors from a new-only error.
+        Buffer split;split.init(got.size());
+        need(K::qwen4_w4a4_g16_prepare_f32(raw.as<float>(),a.f.t*8,512,split.data,a.plan.cap,a.stream),"separate hidden quantization");
+        ck(cudaStreamSynchronize(a.stream),"split quantization join");const auto separated=split.get();
+        size_t at=0;while(at<got.size()&&got[at]==h.image[at])++at;
+        const size_t count=size_t(a.plan.cap)*32,code_bytes=count*8,sum_offset=count*12;
+        const char* field=at<code_bytes?"codes":at<sum_offset?"scale":at<count*14?"sum":"padding";
+        const size_t group=at<code_bytes?at/8:at<sum_offset?(at-code_bytes)/4:at<count*14?(at-sum_offset)/2:0;
+        std::printf("{\"kind\":\"g16_hidden_oracle_mismatch\",\"T\":%d,\"byte\":%zu,\"field\":\"%s\",\"group\":%zu,\"old_new_equal\":true,\"CPU_equals_split_quantization\":%s,\"fused_equals_split_quantization\":%s,\"expected_code\":[%u,%u],\"actual_code\":[%u,%u],\"expected_scale_bits\":%u,\"actual_scale_bits\":%u,\"expected_sum\":%d,\"actual_sum\":%d,\"raw_swiglu_bits\":[",a.f.t,at,field,group,separated==h.image?"true":"false",separated==got?"true":"false",load<uint32_t>(h.image.data()+group*8),load<uint32_t>(h.image.data()+group*8+4),load<uint32_t>(got.data()+group*8),load<uint32_t>(got.data()+group*8+4),load<uint32_t>(h.image.data()+code_bytes+group*4),load<uint32_t>(got.data()+code_bytes+group*4),int(load<int16_t>(h.image.data()+sum_offset+group*2)),int(load<int16_t>(got.data()+sum_offset+group*2)));
+        for(int k=0;k<16;++k)std::printf("%s%u",k?",":"",load<uint32_t>(hb.data()+(group*16+k)*4));
+        std::printf("]}\n");std::fflush(stdout);split.guards();
+    }
+    exact(a.hidden,h.image,"CPU hidden A4");image_bytes+=h.image.size();raw.guards();
     const auto gu=a.canonical_gu(),parts=a.parts.get();
     for(size_t i=0;i<gu.size();i+=4)need(std::isfinite(load<float>(gu.data()+i)),"finite every live GU value");
     for(int e=0;e<a.f.t*8;++e)for(int r=0;r<2048;++r)need(std::isfinite(load<float>(parts.data()+(size_t(e)*a.stride+r)*4)),"finite every live Down value");
@@ -283,7 +300,7 @@ void run_case(const Frame& seed,const Weights& bank,Buffer& weights,int rows,int
     {
         Plan plan(f,bank,weights);Arm old(f,plan,s,false,layout,stride),candidate(f,plan,s,true,layout,stride);
         old.run();candidate.run();ck(cudaStreamSynchronize(s),"eager join");paired_exact(old,candidate);
-        if(full_checks){own_oracle(bank,candidate);mapped_guards(old,candidate);}
+        if(full_checks){own_oracle(bank,candidate,old);mapped_guards(old,candidate);}
         const auto original_x=f.x;const auto expected_output=old.output.get();
         Graph graphs[2][4];for(int arm=0;arm<2;++arm)for(int phase=0;phase<4;++phase)graphs[arm][phase].make(s,[&,arm,phase]{(arm?candidate:old).run(phase);});
         for(auto* a:{&old,&candidate})for(auto* b:{&a->prepared,&a->gu,&a->hidden,&a->parts,&a->canonical,&a->output})b->poison();
