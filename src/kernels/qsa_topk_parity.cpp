@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -78,7 +79,14 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
         }
         return n;
     };
-    const int64_t same_tied = same(tied), same_equal = same(equal), same_cont = same(scores);   // d_scores: continuous
+    const int64_t same_tied = same(tied), same_equal = same(equal);
+    // Reuse the equal-score buffer. Exercise both sides of one ULP, signed
+    // zeros, non-finite ordering and ties with a partially weighted last key.
+    const float inf = std::numeric_limits<float>::infinity();
+    const float edges[] = {0.f, -0.f, inf, -inf, std::numeric_limits<float>::quiet_NaN(),
+                           1.f, std::nextafter(1.f, 0.f), std::nextafter(1.f, inf)};
+    for (size_t i = 0; i < equal.size(); ++i) equal[i] = edges[i % 8];
+    const int64_t same_edges = same(equal), same_cont = same(scores);   // d_scores: continuous
     cudaEvent_t e0, e1;
     ck(cudaEventCreate(&e0), "event");
     ck(cudaEventCreate(&e1), "event");
@@ -95,13 +103,13 @@ bool run_case(int64_t ctx, int64_t nq, int reps, int64_t capacity, bool counted)
     const float t_new = timed([&] { k::qsa_block_topk(d_scores, d_steps, nq, max_blocks, cap, s, ids_new, nullptr, active); });
     cudaEventDestroy(e0); cudaEventDestroy(e1);
     cudaFree(d_steps); cudaFree(d_scores); cudaFree(ids_ref); cudaFree(ids_new);
-    const bool ok = same_cont == nq && same_tied == nq && same_equal == nq;
+    const bool ok = same_cont == nq && same_tied == nq && same_equal == nq && same_edges == nq;
     std::printf("%s context %lld under a capacity of %lld (%lld blocks), %lld queries %s: reference %.6f ms, "
                 "dispatched %.6f ms (%.6fx); identical ids: continuous %lld/%lld, 64 levels %lld/%lld, equal scores "
-                "%lld/%lld\n", ok ? "PASS" : "FAIL", (long long) ctx, (long long) capacity, (long long) max_blocks,
+                "%lld/%lld, edges %lld/%lld\n", ok ? "PASS" : "FAIL", (long long) ctx, (long long) capacity, (long long) max_blocks,
                 (long long) nq, counted ? "with their block count" : "without a block count", t_ref, t_new, t_ref / t_new,
                 (long long) same_cont, (long long) nq, (long long) same_tied,
-                (long long) nq, (long long) same_equal, (long long) nq);
+                (long long) nq, (long long) same_equal, (long long) nq, (long long) same_edges, (long long) nq);
     return ok;
 }
 
@@ -144,7 +152,7 @@ bool guarded_graph_case(int64_t nq) {
     bool ok = true;
     // Short/long boundary, exact 17-key capacity (n_bid+1=17408), overflow,
     // long route, and restores crossing both boundaries in the same graph.
-    for (int64_t ctx : {4096,24575,24576,24577,69627,69628,69631,69632,69633,200000,262144,69628,24576,4096,24577}) {
+    for (int64_t ctx : {2051,2052,2053,2055,2056,3072,4095,4096,4097,16383,16384,16385,24575,24576,24577,69627,69628,69631,69632,69633,200000,262144,69628,24576,4096,24577}) {
         for (bool reverse : {false,true}) {
             update(ctx,reverse);
             ck(cudaMemsetAsync(dr,0xff,ref.size()*sizeof(int32_t),stream), "clear reference");
@@ -166,6 +174,12 @@ bool guarded_graph_case(int64_t nq) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--short-rows") == 0) {
+        bool ok=true;
+        for (int n : {1, 2, 3, 8}) for (int ctx : {2051,2052,2056,2667,3500,4096,4097,8192,16384,16385,32768,131072,350000})
+            ok=run_case(ctx,n,64,350000,false) && ok;
+        return ok ? 0 : 1;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--gfx906-guarded") == 0) {
         bool ok = true;
         for (int nq : {1,2,6,8}) ok = guarded_graph_case(nq) && ok;

@@ -12,7 +12,10 @@ enum class Q4Phase : int {
     SharedBegin, SharedDone, RoutedBegin, RoutedGuDone, RoutedHqDone,
     RoutedDownDone, SharedJoinDone, CombineDone, LayerDone,
     HeadBegin = 40, HeadMixDone, HeadInputDone, HeadDotDone, HeadPickDone,
-    SharedWorkBegin = 50, SharedWorkDone
+    SharedWorkBegin = 50, SharedWorkDone,
+    QsaInputDone = 60, QsaKvDone, QsaStateDone, QsaQueryProjectionDone,
+    QsaQueryDone, QsaIndexProjectionDone, QsaIndexQueryDone, QsaSelectDone,
+    QsaGateDone, QsaOutputInputDone
 };
 bool qwen4_phase_trace_requested() noexcept;
 bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error);

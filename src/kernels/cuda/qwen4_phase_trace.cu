@@ -248,7 +248,7 @@ void qwen4_phase_trace_finish(int device) noexcept {
         check(cudaMemcpy(&c, o.control, sizeof(c), cudaMemcpyDeviceToHost), "read phase control");
         std::vector<Record> records(std::min(c.count, Capacity));
         if (!records.empty()) check(cudaMemcpy(records.data(), o.records, records.size() * sizeof(Record), cudaMemcpyDeviceToHost), "read phase records");
-        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=5 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
+        std::fprintf(stderr, "Q4PHASE meta gpu=%d version=6 nominal_khz=%d resolution_ns=%llu capacity=%u limit=%u windows=%u count=%u dropped=%u shared_fork=%d warm_only=%d\n",
                      device, o.nominal_khz, o.resolution_ns, Capacity, SamplesPerWidth, c.window, c.count, c.dropped, int(o.shared_fork), int(o.warm_only));
         for (int t = 1; t <= 8; ++t)
             std::fprintf(stderr, "Q4PHASE width gpu=%d T=%d seen=%u eligible=%u sampled=%u\n", device, t, c.seen[t], c.eligible[t], c.sampled[t]);

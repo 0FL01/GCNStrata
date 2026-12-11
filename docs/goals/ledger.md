@@ -12,7 +12,7 @@ e12 cache6 remains selected: direct warm 8/8, 115.587 t/s, 275.712 s. No newer c
 
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.
 - Permanent ownership, helper EP/TP, MICRO, tree speculation and GDN carry: retain code and measured limits. Failure of an implementation is not a permanent ban on EP, TP or a new combination.
-- Live-only DFlash/QSA observer/commit drain source 0efd89bc: host and compile complete; hardware pending.
+- Live-only DFlash/QSA observer/commit drain from 0efd89bc: hardware follow-up in H-live-pp4-r5.
 - G16 bulk source c4c6a142: actual T512 component −25.0%, with scope restrictions; runtime/full-model pending.
 - Arithmetic-preserving router/parallel commit: measured local gains, incomplete release gates. Preserve error-drain fix and failing-before/passing-after proof.
 
@@ -72,3 +72,19 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-exact-short-rows — positive native, release checks pending
 
 `980e7b6d`, `STRATA_GFX906_QWEN4_HC=ON` mandatory: earlier no-HC ELF `316455b8` rejected HPA, never run it as a control. New `a8950a39` short selector on synthetic 3500-cell T3 66.28→8.87 µs, unchanged at 350K within noise. Exact warm outputs, cumulative baseline→short→router→parallel 116.61→118.70→121.05→123.95 t/s; reverse parallel/base 123.22/116.11. Live carry 123.90/123.75, not enough evidence to choose it from this one scenario. [R4](2026-12-11-architectural-frontier-r4.json).
+
+### H-live-pp4-r5 — qualified text runtime
+
+`980e7b6d` HC-on `a8950a39`, fast router, short topk, parallel commit and exact live tap ownership. Two direct rounds: 8/8, 125.956 t/s vs e12 115.587, 260.258 vs 275.712 s TTCR; all task trajectories/workspaces match. Carry-off 4/4 122.848 t/s, 132.569 s. Own replay 28/28 committed application, finish, usage, generated and prefix counts; unmodified harness `MISMATCH` on adaptive draft work (11/28 exact all counters). Actual 349000+16, append reuse 349015/read1, fresh process replay, STOP and GDN pass. [R5](2026-12-12-architectural-frontier-r5.json).
+
+### H-hc-down-grid — rejected
+
+`0087429e`: down-column order alone loses at both T2/T3. Adding per-token norm readiness is neutral at T2 but loses T3 (half1 47.240→48.185 µs; half0 44.885→46.095). No occupancy regression; reordering existing HC5 work is insufficient. [R5](2026-12-12-architectural-frontier-r5.json).
+
+### H-direct512 — positive component
+
+`75826ad3`: direct route slots with fused GU/quant and separate Down, original IQ4_XS, Q4_K and Q5_K GU formats. Exact hidden, parts and captured combines on 20 actual fixtures covering layers 0/3/10/32/39 T1–4. T3 L10 159.20→126.32 µs; L0 157.92→110.32 µs. Check whole model, not sums of component gains. [R5](2026-12-12-architectural-frontier-r5.json).
+
+### H-draft-head4 — positive component
+
+`045ddf0f` Q8 vocabulary split over four owners, exact B2–8 proposals/probabilities/top16 on retained taps. B8 head 0.908→0.495 ms, ask 3.010→2.583 ms. Check integrated helper VRAM, acceptance and TTCR separately. [R5](2026-12-12-architectural-frontier-r5.json).

@@ -415,8 +415,11 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
     {
         // gfx906 (wave64): the one-wavefront kernel below stays the default; the S6 kernel is wave32-shaped and only
         // runs here on request (STRATA_HIP_ROUTER_FAST=1) until it is measured on this card
-        static const bool old = std::getenv("STRATA_HIP_ROUTER_FAST") == nullptr;
-        if (!old && n_tokens > 0 && n_expert > 64 && n_expert <= 512 && k > 0 && k <= 32) {
+        static const bool fast = [] {
+            const char* v = std::getenv("STRATA_HIP_ROUTER_FAST");
+            return v && v[0] == '1' && v[1] == '\0';
+        }();
+        if (fast && n_tokens > 0 && n_expert > 64 && n_expert <= 512 && k > 0 && k <= 32) {
             launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, 1);
             const cudaError_t e = cudaGetLastError();
             if (e != cudaSuccess) {

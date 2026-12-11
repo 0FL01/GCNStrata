@@ -39,17 +39,17 @@ using Clock=std::chrono::steady_clock;
 using cudaError_t=int; using cudaEvent_t=void*;
 constexpr int cudaSuccess=0;
 struct cudaDeviceProp { int warpSize=64; char gcnArchName[64]="gfx906:sramecc+"; };
-static cudaDeviceProp props[2];
+static cudaDeviceProp props[4];
 static int prop_error=0, launch_error=0, record_error=0;
-static int stream_error[2]={},event_error[2]={},syncs[2]={},events[2]={};
+static int stream_error[4]={},event_error[4]={},syncs[4]={},events[4]={},launch_failure[4]={},inflight[4]={};
 static int device=0; static std::vector<std::string> order;
 struct OnDevice { int prev; OnDevice(int d):prev(device){device=d;} ~OnDevice(){device=prev;} };
-int cudaGetDeviceProperties(cudaDeviceProp* p,int d){if(prop_error || d<0 || d>1)return 9; *p=props[d];return 0;}
+int cudaGetDeviceProperties(cudaDeviceProp* p,int d){if(prop_error || d<0 || d>3)return 9; *p=props[d];return 0;}
 int cudaGetLastError(){return 0;}
-const char* cudaGetErrorString(int){return "fake failure";}
-int cudaStreamSynchronize(void*){++syncs[device];order.push_back("stream"+std::to_string(device));return stream_error[device];}
-int cudaEventSynchronize(void*){++events[device];order.push_back("event"+std::to_string(device));return event_error[device];}
-int cudaGraphLaunch(void*,void*){order.push_back("launch"+std::to_string(device));return launch_error;}
+const char* cudaGetErrorString(int e){static char text[32];std::snprintf(text,sizeof text,"fake failure %d",e);return text;}
+int cudaStreamSynchronize(void*){++syncs[device];order.push_back("stream"+std::to_string(device));if(!stream_error[device])inflight[device]=0;return stream_error[device];}
+int cudaEventSynchronize(void*){++events[device];order.push_back("event"+std::to_string(device));if(!event_error[device])inflight[device]=0;return event_error[device];}
+int cudaGraphLaunch(void*,void*){order.push_back("launch"+std::to_string(device));int e=launch_error?launch_error:launch_failure[device];if(!e)++inflight[device];return e;}
 int cudaEventRecord(void*,void*){return record_error;}
 int cudaStreamQuery(void*){return 0;}
 int cudaEventCreate(void** p){*p=(void*)1;return 0;}
@@ -89,12 +89,57 @@ namespace strata { namespace core { using Verifier=::Verifier; }}
 '''.replace('CONTEXT',context)
 tests=r'''
 static void reset() {
- for(const char* n:{"STRATA_PRIMARY_COMMIT_OVERLAP","STRATA_NO_PCIE_GROUP","STRATA_COMMIT_SYNC","STRATA_COMMIT_TIMING","STRATA_SPLIT_OVERLAP"})unsetenv(n);
- props[0]=cudaDeviceProp{};props[1]=cudaDeviceProp{};
+ for(const char* n:{"STRATA_PRIMARY_COMMIT_OVERLAP","STRATA_NO_PCIE_GROUP","STRATA_COMMIT_SYNC","STRATA_COMMIT_TIMING","STRATA_SPLIT_OVERLAP","STRATA_COMMIT_PARALLEL"})unsetenv(n);
  prop_error=launch_error=record_error=0;g_commit_async=false;device=0;order.clear();
- for(int i=0;i<2;++i){stream_error[i]=event_error[i]=syncs[i]=events[i]=0;}
+ for(int i=0;i<4;++i){props[i]=cudaDeviceProp{};stream_error[i]=event_error[i]=syncs[i]=events[i]=launch_failure[i]=inflight[i]=0;}
 }
-int main(){
+static void parallel_tests(){
+ auto chain=[](Verifier* v){for(int i=0;i<4;++i){v[i].device_=i;v[i].next_=i<3?&v[i+1]:nullptr;}};
+ auto start=[](){reset();setenv("STRATA_COMMIT_PARALLEL","1",1);};
+ auto quiet=[](){for(int i=0;i<4;++i)CHECK(inflight[i]==0);CHECK(device==0);};
+ std::string err;
+ {
+  start();Verifier v[4];chain(v);CHECK(v[0].commit(2,err));quiet();
+  CHECK((order==std::vector<std::string>{"launch0","launch1","launch2","launch3","stream3","stream2","stream1","stream0"}));
+  for(auto& stage:v)CHECK(stage.h_commit_[0]==2&&stage.h_commit_[1]==1);
+ }
+ {
+  // A later-stage validation failure has no GPU fault. Parent graphs still
+  // own their mapped parameters and must complete before recoverable cancel.
+  start();Verifier v[4];chain(v);v[3].last_t_=1;CHECK(!v[0].commit(2,err));
+  CHECK(err=="verify: commit count out of range");quiet();
+  CHECK((order==std::vector<std::string>{"launch0","launch1","launch2","stream2","stream1","stream0"}));
+  CHECK(v[0].wait_commit(err));quiet();
+ }
+ {
+  start();Verifier v[4];chain(v);launch_failure[2]=31;CHECK(!v[0].commit(2,err));quiet();
+  CHECK(err=="verify: commit launch: fake failure 31");
+  CHECK((order==std::vector<std::string>{"launch0","launch1","launch2","stream1","stream0"}));
+ }
+ {
+  // Drain every healthy ancestor even if the child sync and an intermediate
+  // sync both fail. Retain the first downstream failure, not a cleanup error.
+  start();Verifier v[4];chain(v);stream_error[3]=43;stream_error[1]=41;
+  CHECK(!v[0].commit(2,err));CHECK(device==0);
+  CHECK(err=="verify: commit: fake failure 43");
+  CHECK((order==std::vector<std::string>{"launch0","launch1","launch2","launch3","stream3","stream2","stream1","stream0"}));
+  CHECK(inflight[0]==0&&inflight[2]==0);
+ }
+ {
+  // Existing global async mode may leave only the final stage pending; the
+  // ordinary wait_commit event drain still covers it after parallel parents.
+  start();Verifier v[4];chain(v);g_commit_async=true;
+  CHECK(v[0].commit(2,err));CHECK(v[3].commit_pending_&&inflight[3]==1);
+  CHECK(v[0].wait_commit(err));quiet();CHECK(events[3]==1);
+ }
+ {
+  start();Verifier v[4];chain(v);for(auto& stage:v){stage.last_t_=1;stage.self_commit=true;}
+  CHECK(v[0].commit(1,err));quiet();CHECK(order.empty());
+ }
+ std::puts("PASS: real extracted PP4 parallel commit success, failure drains, first error, async final stage and T1");
+}
+int main(int argc,char** argv){
+ if(argc==2&&std::string(argv[1])=="parallel"){parallel_tests();return 0;}
  reset(); Verifier a,b; a.next_=&b;b.device_=1;std::string err;
  for(const char* value:{"","0","true","10","01"}){setenv("STRATA_NO_PCIE_GROUP",value,1);CHECK(!no_pcie_group_device(0));}
  setenv("STRATA_NO_PCIE_GROUP","1",1);CHECK(no_pcie_group_device(0));
@@ -129,4 +174,7 @@ with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp); (p/'test.cpp').write_text(preamble+'\n'+methods+'\n'+tests)
  subprocess.run([*shlex.split(os.environ.get('CXX', 'c++')),'-std=c++17','-O2','-pthread','-DSTRATA_USE_HIP',str(p/'test.cpp'),'-o',str(p/'hip')],check=True)
  subprocess.run([str(p/'hip')],check=True)
+ # Dispatcher environment is captured once; exercise the parallel profile in
+ # a fresh process, just as a serving config selects it before model loading.
+ subprocess.run([str(p/'hip'),'parallel'],check=True)
 print('PASS: source binding and gfx906 host fixture')

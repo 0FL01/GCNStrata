@@ -50,3 +50,43 @@ python3 -m unittest discover -s bench/qwen4_decode -p 'test_*.py'
 
 C++ arithmetic and layout checks are registered in the root CMake build.
 Host tests do not claim hardware qualification.
+
+## Optional DFlash live context carry
+
+`STRATA_DFLASH2_TAP_CACHE=1` carries the complete committed suffix of the
+Qwen4 drafter's five target features in the existing pinned ring. It is off by
+default and requires native DFlash2 single-stream serve, a nonzero prompt cache
+and `--conversation-cache-mib 0`. Target acceptance and prefix matching are
+unchanged. No tap snapshots, additional feature buffers or checkpoint payloads
+are allocated.
+
+The runtime publishes a processed-end stamp only after every owner's accepted
+row copies and tags have completed. A subsequent exact live-prefix continuation
+may retain at most 2048 complete rows, clipped to that request's needed context.
+Every other tag is invalidated, including rejected proposals, the last emitted
+but unprocessed output and stale modulo-ring slots. A checkpoint mount, edited
+branch, LOAD, nonfinite result or cancelled prefill takes the ordinary fresh
+suffix fallback. A decode STOP may retain only its actual committed boundary.
+
+The existing DFlash request log adds `tap_cache` with source, actual resume,
+carried rows, initial complete context, initial encoding time, tag-update time
+and the published live end. The final owner drain remains inside native decode
+time when carry is enabled. More context can improve proposal acceptance but
+adds encoding and per-ask work: qualify matched warm native requests and live
+AgentOps TTCR before enabling it in production. The host
+`dflash_tap_cache_test` checks the actual ownership/tag helpers against append,
+edits, checkpoint fallback, STOP, missing taps, wrap and the 2048-row bound; it
+does not establish hardware quality or performance.
+
+## Exact short QSA selection (gfx906)
+
+`STRATA_Q4_TOPK_SHORT=1` opts in for uncounted windows of up to eight
+queries above the normal register capacity. The original, counted and FIT17
+selectors keep their precedence. Inside the captured graph each live row of
+2052–4096 cells uses one key per lane, up to 16384 uses four; smaller dense
+rows emit all IDs and longer rows use the ordinary wide path. No host length
+estimate is baked into the graph. The radix scan can stop when a bucket fits
+exactly or weighs at most four cells: only the last block can be partial.
+Tests `qsa_topk_gfx906_short_graph` and `qsa_topk_gfx906_short_rows` cover
+capture/restore, boundaries and stable ties against the reference selector.
+The latter reports operator timings, not application throughput.
