@@ -175,6 +175,53 @@ or repeated successful R17 component/native measurement is needed.
 The single-stream **at least 200 t/s** goal remains open; no historical
 cold-only TTCR is presented as warm production performance.
 
+### Phase cache6: actual long OpenCode task and retained window failures
+
+[The installed long-context observation](../../bench/qwen4_decode/receipts/20261211-phase-cache6-long-opencode.json)
+uses the unchanged Phase source `96d59d26`, ELF `53630831`, with production
+config `4277441e`: six checkpoints, interval 16384, native root default 2048
+and no host parking. Actual OpenCode 2.5.1 completes the stream-usage task with
+the canonical initial runner and public tests present. The generated `app.py`
+passes all 28 unchanged external oracle cases in the pinned CPU sandbox;
+the other initial files, client controls and attached context remain unchanged.
+
+The 13 main requests grow from 43,495 to 61,648 rendered tokens. All 12 warm
+continuations preserve the previous input prefix, and native reuse equals the
+entire preceding committed frontier on every turn. Input IDs, HTTP usage,
+`cached_tokens` and native read/reuse counters agree. The main task reads 52,504
+fresh tokens and reuses 652,905. Cold prefill takes **15.8492 s**; the 12 warm
+prefills total **10.7363 s**. Native decode produces 10,595 tokens in
+117.3292 s: **90.3015 t/s**. A separate auxiliary title request reads 39,081
+tokens and generates 73; its different system prompt shares only 11 input
+tokens with the main request, so the subsequent cold main start is correct.
+The checkpoint source is inferred from the exact reused frontier length;
+this clean run does not directly log checkpoint-source or full-state equality.
+
+The actual client takes **178.694 s**, including the title request and local
+tools. This is one completed task with extra source context. The earlier P0
+sample lacked the canonical runner/public-test fixture, and its time is not a
+matched TTCR control. No comparative speed gain, full eight-task promotion,
+own warm-state/capacity gate or own output replay is claimed by this observation.
+Fresh matched warm qualification remains required; the 200 t/s goal is open.
+
+Both helper failures remain explicit. Attempt v1 fails readiness before client
+admission because of the container/host trace-ownership boundary. Attempt v2
+completes the client and external oracle but records `FAIL_WINDOW_CLEANUP`.
+The separate manual closure verifies the original proxy is gone, its port is
+closed, the original native PID/birth is retained, the service is loaded/idle
+and both original locks remain held. The task was not rerun, and neither failed
+helper receipt is relabeled as an automatic clean close.
+
+The independent CPU reproduction also explains R17/096's first-request reset:
+the loopback Docker proxy opens a new host connection to container:8080 that
+matches the maintenance OUTPUT rejection. Container-local HTTP and a relay on
+another container port work; the failed route increments the exact reject
+counter. All five maintenance rules remain in place. Maintained commit
+`4a6991fe` changes only warm qualification transport to an owned raw TCP relay
+on container:18080, verifies actual port bindings and requires host HTTP 401
+before `READY`. The CPU cause proof and source fix do not substitute for its
+next actual native qualification window.
+
 ## Current execution priority — native arithmetic implementation (owner, 2026-12-10)
 
 CPU continuation on 2026-12-11: [Coeff16 runtime integration](../../bench/qwen4_decode/QWEN4_COEFF16_RUNTIME.md)
