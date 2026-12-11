@@ -303,3 +303,7 @@ static __device__ __forceinline__ unsigned int strata_byte_perm(unsigned int x, 
 #define __byte_perm(x, y, s) strata_byte_perm((unsigned int) (x), (unsigned int) (y), (unsigned int) (s))
 
 #endif  // device side
+
+// gfx906: stream-priority APIs used by the 0.1.40 MTP path.
+#define cudaDeviceGetStreamPriorityRange hipDeviceGetStreamPriorityRange
+#define cudaStreamCreateWithPriority hipStreamCreateWithPriority
