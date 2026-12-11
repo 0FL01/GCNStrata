@@ -4,6 +4,8 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
+#include "strata/kernels/qwen4_hc_w8a8.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
@@ -1310,6 +1312,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             wu[h] = need(v, (std::string(pfx[h]) + "up.weight").c_str(), err);
             wi[h] = need(v, (std::string(pfx[h]) + "inject.weight").c_str(), err);
             if (!wn[h] || !wd[h] || !wu[h] || !wi[h]) return false;
+            if(qwen4_hc_w8a8::requested() && (wn[h]->kind!=WeightKind::F32 ||
+               !qwen4_hc_w8a8::weight_valid(*wd[h]) || !qwen4_hc_w8a8::weight_valid(*wu[h]) ||
+               !qwen4_hc_w8a8::weight_valid(*wi[h]))) {
+                err="verify: HC W8A8 typed weights are missing";return false;
+            }
 
         }
         // the previous layer's FFN write, folded into this layer's first read (a control vector after it has
@@ -1449,7 +1456,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
-            if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
+            if(qwen4_hc_w8a8::requested()) {
+                qwen4_hc_w8a8::note(qwen4_hc_w8a8::Consumer::VerifierRecord,int(l),half);
+                q8_written=qwen4_hc_w8a8_read_multi(fa,n,xn_+(size_t)tb*HC*N,
+                    (size_t)n*HC*N*sizeof(float),cs);
+            }
+            else if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
             phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));

@@ -12,6 +12,8 @@
 #include "hc_qwen4.hpp"
 #endif
 #include "hc_qwen4_hpa_state.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
+#include "strata/kernels/qwen4_hc_w8a8.hpp"
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/fused_gr.hpp"
@@ -3563,6 +3565,26 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                             !m.xn16_lo ? D + XN_PAD : D;
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
 
+                if(core::qwen4_hc_w8a8::requested()) {
+                    if(!core::kQ4Lite || g.n_layers!=40 || wn->kind!=core::WeightKind::F32 ||
+                       !core::qwen4_hc_w8a8::weight_valid(*wd) || !core::qwen4_hc_w8a8::weight_valid(*wu) ||
+                       !core::qwen4_hc_w8a8::weight_valid(*wi) ||
+                       m.f16_io || m.xn_f16 || m.xn16_lo || m.lo16_lo || m.mixed_bf_lo ||
+                       m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ ||
+                       gr_unfused() || hc_upmix() || hcd_exact() || cpu_share_on() || split_help_env()) {
+                        err="prefill: HC W8A8 requires typed main40 weights and owned ordinary buffers";return false;
+                    }
+                    strata::kernels::FusedGrArgs a;
+                    a.R=m.R;a.R_out=m.R;a.w_norm=(const float*)wn->data;
+                    a.w_down=(const uint16_t*)wd->data;a.w_up=(const uint16_t*)wu->data;
+                    a.w_inject=(const uint16_t*)wi->data;a.eps=EPS;
+                    a.lo=m.lo;a.rs=m.grs;a.inject_out=m.inj;a.mixed=m.mixed;
+                    // HC owns this existing image carve until its stream advances.
+                    core::qwen4_hc_w8a8::note(core::qwen4_hc_w8a8::Consumer::Prefill,int(l),half);
+                    strata::kernels::qwen4_hc_w8a8_read_batch(a,int(T),m.mixed_bf,m.mixed_h,
+                        m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
+                    normed=false;
+                } else {
                 if (gr_unfused()) gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
                 else if (!normed) gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
                 normed = false;
@@ -3706,6 +3728,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h,
                              m.mixed_bf_lo);
                 }
+
+                } // ordinary BF16 HC
 
                 if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                     if (half == 0) {

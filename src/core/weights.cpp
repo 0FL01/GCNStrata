@@ -1,6 +1,7 @@
 // src/core/weights.cpp - the dense-weight loader.  See the header for the engine-vs-pack distinction.
 #include "strata/core/weights.hpp"
 #include "strata/core/geometry.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
 #include <vector>
 #include <cmath>
 
@@ -175,6 +176,16 @@ bool WeightTable::read_bf16_host(const std::string& name, std::vector<uint16_t>&
 
 bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t arena_bytes, std::string& err,
                        const std::set<std::string>* skip) {
+    const auto hc_w8=qwen4_hc_w8a8::config();
+    if(hc_w8.error) {err=hc_w8.error;return false;}
+#if !defined(STRATA_HIP_GFX906)
+    if(hc_w8.requested) {err="HC W8A8 requires the gfx906 HIP build";return false;}
+#endif
+    if(hc_w8.requested&&!kQ4Lite) {err="HC W8A8 requires Qwen4 Lite geometry";return false;}
+    int w8_device=-1;
+    if(hc_w8.requested&&cudaGetDevice(&w8_device)!=cudaSuccess) {
+        err="HC W8A8: cannot identify the current arena owner";return false;
+    }
     const std::string path = pack_dir + "/index.txt";
     std::FILE* idx = std::fopen(path.c_str(), "rb");
     if (!idx) { err = "cannot open " + path + " (run tools/pack_index.py)"; return false; }
@@ -275,6 +286,7 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
 
     const double t_read0 = now_ms();
     double upload_ms = 0;
+    uint64_t w8_matrices=0,w8_elements=0,w8_bytes=0,w8_reserved=0;
     for (size_t row_i = 0; row_i < rows.size(); ++row_i) {
         const IndexRow& r = rows[row_i];
         if (skipped[row_i]) {
@@ -322,6 +334,51 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
                     strata::platform::advise_willneed(fileno(cur), rows[j].src_off, rows[j].src_bytes);
         }
 
+        const int w8_role=hc_w8.requested?qwen4_hc_w8a8::matrix(r.name):0;
+        if(w8_role) {
+            // Every original source word is validated and the full packed bank
+            // is prepared before its first device write. The index's BF16 arena
+            // extent is retained as padding, never advertised as freed VRAM.
+            const auto fail=[&](const std::string& why) {
+                err=why+": "+r.name;if(cur)std::fclose(cur);
+                cudaFreeHost(stage_in);cudaFreeHost(stage_out);return false;
+            };
+            if(!qwen4_hc_w8a8::shape(w8_role,r.ne0,r.ne1))return fail("HC W8A8 unexpected matrix shape");
+            const uint64_t elements=uint64_t(r.ne0)*uint64_t(r.ne1);
+            if(r.kind!=WeightKind::Bf16InF32||r.code_bits||r.dst_bytes!=elements*2||
+               r.src_bytes!=elements*(r.raw16?2:4)||r.src_bytes>CHUNK)
+                return fail("HC W8A8 requires exact original BF16 main40 matrix extents");
+            if(fseeko(cur,static_cast<off_t>(r.src_off),SEEK_SET)!=0 ||
+               std::fread(stage_in,1,size_t(r.src_bytes),cur)!=r.src_bytes)
+                return fail("HC W8A8 source read failed");
+            std::vector<uint16_t> original(elements);
+            for(size_t j=0;j<elements;++j) {
+                if(r.raw16)std::memcpy(&original[j],static_cast<uint8_t*>(stage_in)+j*2,2);
+                else {uint32_t bits;std::memcpy(&bits,static_cast<uint8_t*>(stage_in)+j*4,4);original[j]=uint16_t(bits>>16);}
+            }
+            std::vector<uint8_t> packed;qwen4_hc_w8a8::PackReport pr;std::string why;
+            if(!qwen4_hc_w8a8::pack(original.data(),original.size(),r.ne0,r.ne1,packed,pr,why))return fail(why);
+            if(packed.size()>r.dst_bytes||packed.size()>CHUNK)return fail("HC W8A8 packed extent exceeds owner reservation");
+            const double u0=now_ms();
+            if(cudaMemcpy(dst_base+r.dst_off,packed.data(),packed.size(),cudaMemcpyHostToDevice)!=cudaSuccess ||
+               cudaMemcpy(stage_out,dst_base+r.dst_off,packed.size(),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+               std::memcmp(stage_out,packed.data(),packed.size()))return fail("HC W8A8 full resident readback failed");
+            uint64_t fnv=14695981039346656037ull;
+            for(uint8_t b:packed){fnv^=b;fnv*=1099511628211ull;}
+            upload_ms+=now_ms()-u0;
+            WeightRef wr;wr.data=dst_base+r.dst_off;wr.bytes=packed.size();wr.ne0=r.ne0;wr.ne1=r.ne1;
+            wr.elements=elements;wr.kind=WeightKind::Qwen4HcW8A8;
+            wr.codes_bytes=elements;wr.scales_bytes=elements/32*sizeof(float);
+            wr.src_off=r.src_off;wr.src_bytes=r.src_bytes;wr.file_id=r.file;
+            if(!qwen4_hc_w8a8::weight_valid(wr))return fail("HC W8A8 typed bank validation failed");
+            table_[r.name]=wr;++report_.tensors;++w8_matrices;w8_elements+=elements;
+            w8_bytes+=packed.size();w8_reserved+=r.dst_bytes;
+            std::fprintf(stderr,"QWEN4_HC_W8A8_MATRIX dev=%d name=%s kind=%d elements=%llu bytes=%llu verified_bytes=%llu reserved_bytes=%llu payload_fnv=%016llx changed=%llu max_abs_error=%.9g\n",
+                w8_device,r.name.c_str(),int(wr.kind),(unsigned long long)elements,
+                (unsigned long long)packed.size(),(unsigned long long)packed.size(),(unsigned long long)r.dst_bytes,
+                (unsigned long long)fnv,(unsigned long long)pr.changed,double(pr.max_abs_error));
+            continue;
+        }
         // ---- the segment list: what this tensor's bytes are, plane by plane, in both forms
         Seg segs[3];
         int n_segs = 0;
@@ -510,6 +567,9 @@ bool WeightTable::load(const std::string& pack_dir, void* arena_base, uint64_t a
     report_.read_ms = now_ms() - t_read0 - upload_ms;
     report_.upload_ms = upload_ms;
     if (cudaDeviceSynchronize() != cudaSuccess) { err = "cudaDeviceSynchronize after the load failed"; return false; }
+    if(hc_w8.requested)std::fprintf(stderr,"QWEN4_HC_W8A8_BANKS_COMPLETE math=%s layout=%s dev=%d matrices=%llu elements=%llu verified_bytes=%llu reserved_bytes=%llu full_byte_readback=1 finite_source=1 extra_vram_bytes=0 reclaimed_vram_bytes=0\n",
+        qwen4_hc_w8a8::kMathIdentity,qwen4_hc_w8a8::kLayoutIdentity,w8_device,
+        (unsigned long long)w8_matrices,(unsigned long long)w8_elements,(unsigned long long)w8_bytes,(unsigned long long)w8_reserved);
     return true;
 }
 

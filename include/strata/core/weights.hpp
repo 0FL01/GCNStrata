@@ -43,6 +43,7 @@ enum class WeightKind : int {
     Bf16InF32 = 1,  ///< the pack holds the bf16 value promoted to f32: take the HIGH 16 BITS (exact)
     F32 = 2,        ///< copy 4 bytes per element
     F16InF32 = 3,   ///< an f16 value promoted to f32: a real f32->f16 conversion, not a truncation
+    Qwen4HcW8A8 = 7, ///< runtime-only HC INT8 DOT4, planar FP32 group scales
 };
 
 struct WeightRef {

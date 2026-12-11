@@ -1,4 +1,5 @@
 #include "strata/core/runtime_config.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
 #include "strata/core/logit_bias.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
@@ -2244,6 +2245,11 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    const auto& hc_w8_cfg=strata::core::qwen4_hc_w8a8::config();
+    if(hc_w8_cfg.error){std::fprintf(stderr,"strata generate: %s\n",hc_w8_cfg.error);return 2;}
+#if !defined(STRATA_HIP_GFX906)
+    if(hc_w8_cfg.requested){std::fprintf(stderr,"strata generate: HC W8A8 requires gfx906 HIP\n");return 2;}
+#endif
     const auto& dense_config=dense_w4::config();const bool dense_on=dense_config.requested;
     if(dense_config.error){std::fprintf(stderr,"strata generate: %s\n",dense_config.error);return 2;}
 #if !defined(STRATA_HIP_GFX906)
@@ -3356,7 +3362,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: %s\n",err.c_str());return 2;
     }
 #if defined(STRATA_HIP_GFX906)
-    if (affine_on || dense_on) for (int d=0;d<4;++d) {
+    if (affine_on || dense_on || hc_w8_cfg.requested) for (int d=0;d<4;++d) {
         cudaDeviceProp prop{};
         if (cudaGetDeviceProperties(&prop,d)!=cudaSuccess || prop.warpSize!=64 ||
             std::strncmp(prop.gcnArchName,"gfx906",6) || (prop.gcnArchName[6] && prop.gcnArchName[6]!=':')) {
@@ -3696,6 +3702,29 @@ int main(int argc, char** argv) {
     // only be trimmed once the split is known).  Every other run keeps the 0.1.39 order: weights first, then the
     // search - so without the trim nothing about a split moves.
     const bool late_weights = trim_asked && multi_gpu && split_auto;
+    if(hc_w8_cfg.requested) {
+        const auto enabled=[](const char* key){const char* v=std::getenv(key);return v&&*v&&std::strcmp(v,"0");};
+        const char* why=!strata::core::kQ4Lite || g.n_layers!=40 || g.n_embd!=2048 ? "requires Qwen4 main40"
+            : !o.serve || o.pipeline_windows || o.batch ? "requires single native target"
+            : o.layer_split!="10,20,30" || !stage_trim ? "requires trimmed PP4 split10/20/30"
+            : o.spec<2 || o.spec>8 || o.spec_split || o.no_fused_gr ? "requires fused target capacity2..8"
+            : !o.no_prefill_borrow || o.prefill_auto || o.prefill_chunk<1 || o.prefill_chunk>4096 ||
+              o.adapt_every || o.adapt_async || o.pcie_frac!=0 ? "requires owned fixed-chunk fully resident stages"
+            : dense_on ? "qualify selective HC separately from selective GDN arithmetic"
+            : o.suffix_draft || o.lookup_chain ? "excludes alternate proposal loops" : nullptr;
+        for(const char* key:{"STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_HC_PERSIST","STRATA_GR_V3","STRATA_GR_SPLIT",
+            "STRATA_HC_BF16_CLONE","STRATA_HC_F16_EXACT","STRATA_HC_BF16_N4","STRATA_Q4_HC_HPA_WEIGHTS",
+            "STRATA_Q4_HC_CHUNK4","STRATA_Q4_HC_DIRECT","STRATA_QWEN4_TREE","STRATA_Q4_EP_WINDOW",
+            "STRATA_Q4_EP_HELPER","STRATA_Q4_TP_SELECTIVE","STRATA_Q4_DENSE_PEERS","STRATA_Q4_MOE_TP",
+            "STRATA_Q4_MOE_WORLDGRAPH","STRATA_Q4_RANK_OWNED","STRATA_DF_BRANCH","STRATA_SIDE_MIXER",
+            "STRATA_GFX906_HEAD_SPLIT","STRATA_HC_CAPTURE_DIR","STRATA_Q4_HC_CAPTURE_DIR","STRATA_Q4_VERIFY_CAPTURE_DIR",
+            "STRATA_HIP_PROMPT_F16","STRATA_PF_PAD","STRATA_PREFILL_CPU_SHARE","STRATA_PREFILL_HELP",
+            "STRATA_HC_UPMIX","STRATA_HCD_EXACT","STRATA_GR_UNFUSED"})
+            if(enabled(key))why=key;
+        if(why){std::fprintf(stderr,"strata generate: HC W8A8 admission refused: %s\n",why);return 2;}
+        std::fprintf(stderr,"QWEN4_HC_W8A8_PROFILE math=%s layout=%s matrices=240 elements=338165760 payload_bytes=380436480 reserved_bytes=676331520 prompt=w8a8 decode=w8a8 original_router=1\n",
+            strata::core::qwen4_hc_w8a8::kMathIdentity,strata::core::qwen4_hc_w8a8::kLayoutIdentity);
+    }
     // keep_routers: CUDA0 with --mmap-experts keeps every layer's router (ffn_gate_inp, ~2.5 MiB a layer) - the file
     // tier's routing-aware prefetch (RouterLookahead, below) copies all of them from CUDA0's arena, and would
     // otherwise turn itself off
@@ -8284,6 +8313,10 @@ int main(int argc, char** argv) {
                     {"no_fast_select", o.no_fast_select}};
                 if (affine_on) {
                     c.switches.emplace_back(affine_gu::math_identity(),1);
+                }
+                if(hc_w8_cfg.requested) {
+                    c.switches.emplace_back(strata::core::qwen4_hc_w8a8::kMathIdentity,1);
+                    c.switches.emplace_back(strata::core::qwen4_hc_w8a8::kLayoutIdentity,1);
                 }
                 if(dense_on){
                     c.switches.emplace_back(dense_w4::math_identity(dense_config),1);
