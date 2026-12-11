@@ -53,6 +53,16 @@ cold-only TTCR is presented as warm production performance.
 
 ## Current execution priority — native arithmetic implementation (owner, 2026-12-10)
 
+CPU continuation on 2026-12-11: [Coeff16 runtime integration](../../bench/qwen4_decode/QWEN4_COEFF16_RUNTIME.md)
+adds an explicit `g16-g32pp-coeff16` profile with compact resident/cache extents,
+transactional finite-RNE coefficient conversion, full reachable GU/Down
+dispatch and a distinct immutable numerical identity. Generic defaults and
+ready R17 candidate artifacts are unchanged. CPU proofs cover rounding,
+overflow-before-publication, layout budgets and old/new dispatch; HIP build,
+hardware and full own-quality qualification wait for a useful measured
+R17/071–072 complete-operator outcome. The 2.25 GiB payload reduction is a
+storage calculation, not a measured memory-admission or throughput claim.
+
 Finish the already-running campaign, retain its result, and use the qualified
 e12/MICRO4 production as the old-arithmetic baseline. Do not start another
 optimization campaign whose purpose is to preserve historical MMQ arithmetic.

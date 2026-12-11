@@ -1208,3 +1208,15 @@ The installed pre-stop controller refuses historical cache0 rollback profiles;
 old cold receipts and ready R17 ELFs are preserved. Fresh warm AgentOps and
 exact-policy native state/capacity gates remain active. This operational repair
 makes no new arithmetic or 200 t/s claim.
+
+### 2026-12-11 — Coeff16 runtime integration, CPU-only admission
+
+The ready coefficient-only component now has a separate default-off runtime
+profile, `STRATA_Q4_W4A4=g16-g32pp-coeff16`, with its own numerical identity.
+Compact payload/layout/cache extents are consistent, finite-RNE conversion
+finishes before publication, and both G16/G32 narrow/bulk GU/Down paths consume
+the compact planes. Focused CPU scalar, dispatch and cache-publication tests
+cover the new profile and unchanged controls; they are not GPU or task quality
+evidence. [Runtime contract and remaining gates](../../bench/qwen4_decode/QWEN4_COEFF16_RUNTIME.md).
+Build/hardware advancement remains conditional on the actual R17/071–072
+complete-operator result. Existing component ELFs and receipts are unchanged.

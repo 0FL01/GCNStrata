@@ -189,12 +189,31 @@ target_include_directories(strata_artifact INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(strata_artifact INTERFACE strata_warnings)
 
 if(BUILD_TESTING)
+  enable_testing()
   add_executable(qwen4_affine_pack_test bench/qwen4_decode/q4_affine_pack_test.cpp src/core/qwen4_affine_pack.cpp)
   target_link_libraries(qwen4_affine_pack_test PRIVATE strata_artifact)
   add_test(NAME qwen4_affine_pack_test COMMAND qwen4_affine_pack_test)
   add_executable(qwen4_w4a4_pack_test bench/qwen4_decode/w4a4_pack_test.cpp src/core/qwen4_w4a4_pack.cpp src/core/qwen4_affine_pack.cpp)
   target_link_libraries(qwen4_w4a4_pack_test PRIVATE strata_artifact)
   add_test(NAME qwen4_w4a4_pack_test COMMAND qwen4_w4a4_pack_test)
+  add_executable(qwen4_w4a4_coeff16_pack_test bench/qwen4_decode/w4a4_coeff16_pack_test.cpp)
+  target_link_libraries(qwen4_w4a4_coeff16_pack_test PRIVATE strata_artifact)
+  target_compile_options(qwen4_w4a4_coeff16_pack_test PRIVATE -frounding-math)
+  add_test(NAME qwen4_w4a4_coeff16_pack_test COMMAND qwen4_w4a4_coeff16_pack_test)
+  add_executable(qwen4_w4a4_coeff16_profile_test bench/qwen4_decode/w4a4_coeff16_profile_test.cpp)
+  target_link_libraries(qwen4_w4a4_coeff16_profile_test PRIVATE strata_artifact)
+  foreach(mode 0 1 g16 g16-g32pp g16-g32pp-image-original g16-g32pp-coeff16)
+    add_test(NAME qwen4_w4a4_coeff16_profile_${mode} COMMAND qwen4_w4a4_coeff16_profile_test ${mode})
+  endforeach()
+  # These definitions exercise storage through CPU mock copies. The target
+  # contains no HIP source/runtime and cannot execute a GPU kernel.
+  add_executable(qwen4_w4a4_coeff16_cache_test bench/qwen4_decode/q4_affine_cache_test.cpp
+                 src/core/qwen4_affine_pack.cpp src/core/qwen4_w4a4_pack.cpp)
+  target_compile_definitions(qwen4_w4a4_coeff16_cache_test PRIVATE STRATA_HIP_GFX906=1 STRATA_GEOMETRY_Q4_LITE=1)
+  target_link_libraries(qwen4_w4a4_coeff16_cache_test PRIVATE strata_artifact)
+  foreach(mode 0 dot4 dot8 w4a4 g16 g16-g32pp g16-g32pp-image-original g16-g32pp-coeff16)
+    add_test(NAME qwen4_w4a4_coeff16_cache_${mode} COMMAND qwen4_w4a4_coeff16_cache_test ${mode})
+  endforeach()
 endif()
 
 add_executable(strata-gguf src/artifact/gguf_reader.cpp)

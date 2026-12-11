@@ -43,10 +43,11 @@ uint64_t fnv1a64(const uint8_t* p,uint64_t n,uint64_t h){for(uint64_t i=0;i<n;++
 int main(int argc,char** argv){
     try{
         need(argc==2,"mode required");const bool modality=!std::strcmp(argv[1],"g16-g32pp-image-original");
-        const bool phase_mixed=modality||!std::strcmp(argv[1],"g16-g32pp");
+        const bool coeff16=!std::strcmp(argv[1],"g16-g32pp-coeff16");
+        const bool phase_mixed=modality||coeff16||!std::strcmp(argv[1],"g16-g32pp");
         const bool g16=phase_mixed||!std::strcmp(argv[1],"g16");
         const bool w4=g16||!std::strcmp(argv[1],"w4a4");
-        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",modality?"g16-g32pp-image-original":phase_mixed?"g16-g32pp":g16?"g16":w4?"1":"0",1);fixture();
+        setenv("STRATA_Q4_AFFINE_GU",w4?"0":argv[1],1);setenv("STRATA_Q4_W4A4",coeff16?"g16-g32pp-coeff16":modality?"g16-g32pp-image-original":phase_mixed?"g16-g32pp":g16?"g16":w4?"1":"0",1);fixture();
         need(C::profile::parse("dot4","1").error,"overlapping numerical profiles admitted");
         need(C::profile::parse("0","01").error,"noncanonical W4A4 control admitted");
         need(C::profile::parse("dot8","g16").error,"G16/affine overlap admitted");
@@ -68,7 +69,7 @@ int main(int argc,char** argv){
         setenv("STRATA_Q4_W4A4",w4?"0":"g16-g32pp",1);
         need(C::profile::requested()==on&&C::profile::w4a4()==w4&&frozen_identity==C::profile::math_identity(),
              "request-time environment changed immutable process arithmetic");
-        const uint64_t extra=w4?458752:524288,payload=1900544+extra;
+        const uint64_t extra=coeff16?65536:w4?458752:524288,payload=1900544+extra;
         need(C::layout_ok(strata::core::kCompiledGeometry,err),err.c_str());
         uint64_t added=0;std::array<uint64_t,4> owner{};
         for(int l=0;l<40;++l){
@@ -77,7 +78,7 @@ int main(int argc,char** argv){
             need(layout.blob_offset(l,255)==uint64_t(l*256+255)*1900544,"source offsets changed");
             owner[size_t(l/10)]+=256*(expected-1900544);added+=256*(expected-1900544);
         }
-        need(added==(on?(w4?2818572288ull:3221225472ull):0ull),"whole target budget");
+        need(added==(on?(coeff16?402653184ull:w4?2818572288ull:3221225472ull):0ull),"whole target budget");
         need(owner==(on?std::array<uint64_t,4>{512*extra,2560*extra,2560*extra,512*extra}:
                          std::array<uint64_t,4>{0,0,0,0}),"PP4 expanded byte distribution");
         need(C::max_payload_bytes()==(on?payload:1900544ull),"cache max extent");
@@ -97,11 +98,34 @@ int main(int argc,char** argv){
             if(w4){
                 std::vector<uint8_t> packed(K::kQwen4W4A4ExpertBytes);
                 need(K::qwen4_w4a4_pack_expert_v1(source.data(),source.size(),C::source_layout(8),packed.data(),packed.size(),err),"reference complete pack");
+                if(coeff16){
+                    std::vector<uint8_t> rounded;
+                    need(K::coeff16::pack(packed.data(),packed.size(),rounded),"reference finite coefficient pack");
+                    packed.swap(rounded);
+                    need(fill.phase_staging.size()==K::kQwen4W4A4ExpertBytes,"bounded original Phase scratch missing");
+                    auto overflow=source;
+                    auto* last=overflow.data()+overflow.size()-176;
+                    std::memset(last,0,176);last[0]=0xff;last[1]=0x7b;
+                    last[4+11]=0x0f;last[4+3]=0xc0; // only the final group has scale63.
+                    const auto bad_source=overflow;
+                    C::Fill rejected;Cache no_copy;no_copy.image={1,2,3};
+                    need(!rejected.slot(no_copy,8*256,8,0,overflow.data(),err)&&
+                         err.find("Coeff16")!=std::string::npos,"finite original late-half overflow admitted");
+                    need(no_copy.copies==0&&no_copy.reads==0&&no_copy.image==std::vector<uint8_t>({1,2,3})&&
+                         !rejected.seen[8*256]&&rejected.count[8]==0&&rejected.bytes[8]==0,
+                         "overflowing expert was copied or published");
+                    need(overflow==bad_source,"overflow refusal mutated original source");
+                    K::NativeExpertLayout compact;
+                    need(C::profile::runtime_layout(8,C::source_layout(8),compact)&&
+                         compact.down_off==1310720&&compact.bytes==1966080&&
+                         compact.gu_type==12&&compact.d_type==13,
+                         "coefficient slot extent or original format identity changed");
+                }
                 need(packed==cache.image,"complete W4A4 image omitted or truncated");
                 need(C::profile::activation_bytes(8)==(g16?14336:11264)&&
                      C::profile::hidden_bytes(64)==(g16?28672:22528),"W4A4 scratch geometry");
                 need(C::profile::hidden_bytes(64)<=64*(512/32)*36,"native hidden scratch bound");
-                need(!std::strcmp(C::profile::math_identity(),modality?C::profile::kModalityMathIdentity:phase_mixed?C::profile::kW4A4PhaseMathIdentity:g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
+                need(!std::strcmp(C::profile::math_identity(),coeff16?K::coeff16::kMath:modality?C::profile::kModalityMathIdentity:phase_mixed?C::profile::kW4A4PhaseMathIdentity:g16?K::kQwen4W4A4G16Math:K::kQwen4W4A4Math),
                      "W4A4 numerical identity");
             }else{
                 std::vector<uint8_t> packed(K::kQwen4AffineGuBytes);
