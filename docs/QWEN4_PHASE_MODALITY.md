@@ -134,3 +134,36 @@ The sanitized receipt is
 The profile stays default-off. The next separate gates retain the unchanged
 fixed32 image request/predicate and the full transition cost; a new rebind
 dataflow requires a new frozen runtime and new hardware evidence.
+
+## R15 unchanged fixed32 HTTP gate
+
+The separate R15/032 fresh-process pair passed the original red-image predicate
+for both selected e12 and source `c574f6f` / ELF `c7309731`. The request, image,
+32-token ceiling and predicate were unchanged. Both requests read 91 fresh
+tokens, reused none, and returned the same visible response text at the length
+limit. The text identifies red inside its unfinished response; this result
+does not claim one-word instruction adherence or token-ID equality. The earlier
+phase-only fixed32 failure remains an immutable negative result.
+
+The modality arm started in phase arithmetic and completed a whole-model
+transition to original expert arithmetic before the image request. All 40
+layers, four owners and 10240 experts matched the original-leaf payload
+fingerprints established by the native gate, with full active-payload readback.
+The transition took **37.903417832 seconds**, included in 38.7885 seconds of
+request prefill and **40.486588761 seconds** of measured HTTP wall time. Selected
+e12 took 0.9235 seconds of prefill and **3.533928688 seconds** of HTTP wall time.
+These costs make the current rebind implementation unsuitable for deployment;
+no transition work is subtracted or reported as uncharged setup.
+
+`recompute_modality_vision.py` reparses the retained SSE, response, native
+accounting, process bindings and bank witnesses. An independent agent repeated
+the reader with byte-identical output after verifying all 356 input/raw files.
+The worker completed in 172.633494609 seconds with both owned containers removed,
+no timeout or cleanup error, and the campaign devices empty. Native timing and
+work are reparsed; HTTP arrival timestamps remain captured measurements.
+
+The sanitized receipt is
+`bench/qwen4_decode/receipts/20261211-r15-modality-fixed32.json`. This is a bounded
+vision result, not real AgentOps, 350K capacity or production qualification. A
+new immutable-host-image/parallel-owner rebind implementation must use its own
+frozen runtime and repeat the complete applicable gates before deployment.
