@@ -1,0 +1,36 @@
+{
+  "archive": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-selected-known-lease-r3-v1/lease-kit.tar.gz",
+  "automatic_I15_fallback": false,
+  "automatic_previous_baseline_fallback": false,
+  "bytes": 13265,
+  "deployed_sha256": "9009795e3803786dc381f7534e7e861135a614b07a3f06e48386827726e0b43d",
+  "directory": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-selected-known-lease-r3-v1",
+  "hardware_launched": false,
+  "integration_requires_new_experiment_version": true,
+  "manifest_sha256": "81dc58bdb48f153f4e4666b1f965c95593866afc7d3b2a206e5d645b94e5ac67",
+  "name": "t1-selected-known-lease-r3-v1",
+  "pins_sha256": "19e0c383b0e511cf64d9b6e3e0c7eabe9374cae11416909042f060b3fadfba81",
+  "production_changed": false,
+  "selected": {
+    "ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+    "KNOWN_PP4": true,
+    "KNOWN_admission_rows": [
+      7,
+      64
+    ],
+    "candidate_compose": "/home/radneon/strata-rd/ud-loopfast-20261203/qualified-compose-stock-t1-known-d3d6d78c.yaml",
+    "commit": "d3d6d78cf139495a93c4ebeeaf8a603375d0d8ae",
+    "compose": "/home/radneon/strata/compose.yaml",
+    "compose_sha256": "ca943b8dc518912c685da50f21cab43f4631d32e0a4e7b99c376370038b593c7",
+    "config": "/home/radneon/strata/configs/qwen38-ud31-stock-t1-known-d3d6d78c-20261206.json",
+    "config_sha256": "79c9bc8183af3bd6f8b53aa00500b3c313edddce5ed1188143fdf399ebf8e69d",
+    "qualification_sha256": "7224c71b0b950fd77a714e96f8270e7214db9773f2c9c636aa73121c78aa6fcf",
+    "qualified_policy": "stock_T1_KNOWN_R3",
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-known-r3-d3d6d78c-20261206",
+    "source_sha256": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953"
+  },
+  "selected_identity_sha256": "c40613567bf474a4425481e15511b0901f481a953ee6cfc272cdff7c051394bc",
+  "selected_recovery_helper_sha256": "6c9a5b4dcb12df29d72a57a168eb090d4d3a3bc619f42761c7d67691f5558604",
+  "sha256": "70ea3fe22b596715b19c6d7b312a4fb4317e9c548fb55a83a5f0549d08f8a59f",
+  "status": "ACTUAL_SELECTED_KNOWN_R3_LEASE_KIT_FROZEN_NOT_LAUNCHED"
+}

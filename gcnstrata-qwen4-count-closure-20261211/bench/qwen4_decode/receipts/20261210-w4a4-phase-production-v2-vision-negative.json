@@ -1,0 +1,96 @@
+{
+  "candidate": {
+    "config_sha256": "cb80b0b3c7beccfcd83fbe02f096ea2abdab24afe7e7bc4738d718f59ea54dfc",
+    "elf_sha256": "53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707",
+    "source_commit": "96d59d2632657e5e281116c37a8bf837dcfd568c"
+  },
+  "evidence": {
+    "failed_window_archive_sha256": "00f3910721fd2676167a7062aac3abe6b80fa45b124e5f6e25b409c69f12102c",
+    "failed_window_inventory_sha256": "ea8870b46b36f120c65466a3b6386060bbddd3016bf1fce0b2abcc4055886b17",
+    "raw_sha256": {
+      "packet/harness/protocol.py": "6d4983a6cb1017cdbf5c1a0b5d8b4473669b2295845894916a8fc8d561b9eb3b",
+      "packet/plan.private.json": "ae3f42b678b13a7813e3caef9dc9a002820c19d35af3baf606b83bfd9bb72324",
+      "packet/red224.png": "bca744cb09ea50114128c16c1bf819092637a5ad238373c0aab8ff7af1ffb199",
+      "packet/vision_probe.py": "86b158424f3226cc652516d5018d3805d105a3b01402865c34a26f1d02e6f2e9",
+      "production-owner-exit.private.json": "e08d5002c10af05add5bddeea851cfd9c6e0ca1310831506b7867ad231485225",
+      "rollout/failed-container.private.log": "5ef575ebe3973f58f3c9e7277801d6dc899b70c7a1b11b6e755d427fb17cc288",
+      "rollout/failure.private.json": "fc11c343942f85f89cb977d7672b8a77de6493ecf1f0ee87bfb62634eaa1204c",
+      "rollout/numerical-bank-readback.private.json": "298885eb14d54cd7f2c6d55e361c132c63fe5dc0383ec8b158bb0c88f43b5775",
+      "rollout/replay-comparison.private.json": "026eaf93ce56bca55475e21434aa37c9d6a14b9ff0af8162b21664a15c8ce3d1",
+      "rollout/vision.private.log": "45773ca02204d2576b2524459aacdd43ab0cc5a41759925707cc1ab7cee130d3",
+      "root-recovered-closure.private.json": "395ff751c997d4f42b19f714e31cc92c32876e7fd5679deb2fbb8ba44994a255"
+    },
+    "retained_files": 31
+  },
+  "installed_bank_gate": {
+    "full_byte_readback": true,
+    "packed_experts": 6144,
+    "resident_experts": 10240,
+    "status": "PASS",
+    "verified_bytes": 22968008704
+  },
+  "installed_own_replay": {
+    "adaptive_draft_rows_changed": 24,
+    "decode_ms": 86878.5,
+    "draft_contract": "raw-valid-measured-without-cross-run-equality",
+    "exact_committed_fields": [
+      "canonical_message",
+      "usage",
+      "finish_reason",
+      "fresh_tokens",
+      "reused_tokens",
+      "output_tokens",
+      "engine_generated"
+    ],
+    "native_decode_tps": 127.6150025610479,
+    "native_generated_tokens": 11087,
+    "quality_scope": "Own-target installed text replay; functional vision remains a distinct failed gate.",
+    "raw_harness_status": "MISMATCH",
+    "requests": 26,
+    "status": "PASS"
+  },
+  "limitations": [
+    "No response text reconstruction or numerical-cause attribution.",
+    "Installed replay pass does not override the vision failure.",
+    "No production retry or gate relaxation performed by this diagnosis."
+  ],
+  "observability": {
+    "client_completion_persistence": "Returned parsed response only in process memory. Probe writes result only after semantic checks.",
+    "next_measurement": "Separate campaign-owned baseline/phase pair using the exact same 32-token red224 request and predicate, with request, raw SSE and parsed response persisted before verdict.",
+    "server_api_monitor_enabled": false,
+    "server_monitor_storage": "Bounded process memory only; failed container has stopped.",
+    "server_raw_text_log_present": false,
+    "server_sha256": "d4798614d72323b60c5f2941b5417f72705dfe835bb7beca0eacd40b74979f4c"
+  },
+  "owner_exit_code": 1,
+  "recovery": {
+    "candidate_production_qualified": false,
+    "exact_selected_e12": true,
+    "failed_owner_gone": true,
+    "healthy_loaded_idle": true
+  },
+  "schema": "qwen4.phase-production-negative.v2",
+  "selected_after": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "status": "FAILED_VISION_RESTORED_E12",
+  "vision": {
+    "actual_response_text": null,
+    "cancelled": false,
+    "cause_scope": "The response failed the fixed color predicate. The available logs do not distinguish missing red, an excluded color, negation, or tool calls; length alone is not the rejection cause.",
+    "encoder_loaded": true,
+    "expert_streaming_this_request": false,
+    "failed_check": "Original red-color predicate",
+    "finish_reason": "length",
+    "fixture_sha256": "bca744cb09ea50114128c16c1bf819092637a5ad238373c0aab8ff7af1ffb199",
+    "image_health_passed": true,
+    "max_tokens": 32,
+    "native_generated_tokens": 32,
+    "prompt_tokens": 91,
+    "response_text_retained": false,
+    "status": "FAIL",
+    "unchanged_predicate_allows_length": true
+  }
+}

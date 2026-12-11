@@ -1,0 +1,18 @@
+{
+  "bytes": 2102829,
+  "candidate_ELF": "64f6440b92b2a819f525705a2edd53e9bf7e6dfe8b25ff3ce0c4e68d958eb05d",
+  "diagnostic_PASS_cannot_override_prior_FAIL": true,
+  "files": 135,
+  "hardware_launched": false,
+  "host_review_sha256": "963dab5f7944cb8ecb93536cf25540fd1459fa33eb0053144a5ae0c4317883e6",
+  "input_tar_has_direct_relative_manifest": true,
+  "manifest_sha256": "f8c976e6a21cff9c5971f945e922320bb148be7a68a50d8a7e62fb15c240a5d3",
+  "name": "t1-qengine-c-phase-heap-repeat-v1",
+  "original_failures_preserved": true,
+  "packet": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-repeat-v1",
+  "path": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-repeat-v1-input.tar.gz",
+  "production_mutated": false,
+  "selected_recovery_commit": "d3d6d78cf139495a93c4ebeeaf8a603375d0d8ae",
+  "sha256": "847698978a2588f8cf4cb97dc62ba1da8e2569b5055630a095323dcb0d747ebb",
+  "status": "C_PHASE_HEAP_REPEAT_V1_FROZEN_HARDWARE_PACKET_REQUIRES_ROOT_REVIEW"
+}

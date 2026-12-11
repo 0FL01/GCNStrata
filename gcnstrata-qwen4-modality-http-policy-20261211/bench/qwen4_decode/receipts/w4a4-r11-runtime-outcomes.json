@@ -1,0 +1,269 @@
+{
+  "bulk045046": {
+    "cold_64k_rows": {
+      "candidate": [
+        {
+          "case": "pp64k/0",
+          "finish": "length",
+          "generated": 32,
+          "pp_ms": 22241.7,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": 530.2
+        },
+        {
+          "case": "pp64k/1",
+          "finish": "length",
+          "generated": 32,
+          "pp_ms": 22336.5,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": 524.2
+        }
+      ],
+      "reference": [
+        {
+          "case": "pp64k/0",
+          "finish": "length",
+          "generated": 32,
+          "pp_ms": 21639.1,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": 558.5
+        },
+        {
+          "case": "pp64k/1",
+          "finish": "length",
+          "generated": 32,
+          "pp_ms": 21659.9,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": 548.6
+        }
+      ]
+    },
+    "cost": {
+      "capacity_qualified": false,
+      "generation_cap": 32,
+      "input_tokens_per_row": 65536,
+      "maximum_ratio": 1.05,
+      "old_target_output_equality_required": false,
+      "pooled_pp_ms": {
+        "candidate": 44578.2,
+        "reference": 43299.0
+      },
+      "production_qualified": false,
+      "quality_qualified": false,
+      "ratio_candidate_over_selected": 1.0295434074689946,
+      "rows_per_arm": 2,
+      "scope": "Two cold 64K requests per fresh process after one 256-token warmup; complete PP cost only.",
+      "status": "PASS_EARLY_PREFILL_COST"
+    },
+    "cost_receipt_sha256": "5c790eccb54409e6bb53a52a2282c76a63ea4883ef3ef7052063fa7e7e3ddace",
+    "cost_summary_sha256": "2d246bf64817f72f5853944332cd12c84258c51bf611408bc6451cea9d26b6bd",
+    "elf_sha256": "00311d0863f8c28193b663d2fa7636a00f5bd5644d9d1c07d87647e12d0c9c0c",
+    "kfd_after": "EMPTY",
+    "own_target_comparison": {
+      "case": "actual/base",
+      "committed_state_equal": true,
+      "draft_counters_observed": {
+        "candidate": [
+          34,
+          47
+        ],
+        "reference": [
+          0,
+          0
+        ]
+      },
+      "full_gdn_state_equal": true,
+      "output_ids_equal": true,
+      "raw_drafter_and_spare_state_equality_claim": false
+    },
+    "production_qualified": false,
+    "short_receipt_sha256": "b6fd5fc1b418d9e9707b786230369aa2cd48069b9f627e4985c3c0ae44b0448f",
+    "short_status": "PASS_SHORT_OWN_TARGET_AND_BANKS",
+    "source_commit": "079a1148cbb9b7b0168e29db29734ec32646a79b",
+    "state_rollback_capacity_quality_transfer_claim": false
+  },
+  "context": 350000,
+  "date": "2026-12-10",
+  "decision": "Do not promote per32 W4A4; preserve bulk dataflow work and test explicit per16 arithmetic on unchanged real tasks. No tensor-error rejection or task/evaluator modifications.",
+  "independent_root_accounting_audit": {
+    "api_output": 31880,
+    "decode_ms": 259082.1,
+    "independent_review_sha256": "a211aa24e01adef495f0ec69584115f568322da64df375f713d5ee22378dfd87",
+    "live_requests_per_round": 25,
+    "native_generated": 31844,
+    "original_raw_replay_status": "MISMATCH",
+    "original_strict_status": "ERROR",
+    "own_replay_requests": 25,
+    "previous_cpu_closure_sha256": "c843563db348cdb8797a9abbebe8161ab85270e6c70041779b96c59ca27f4e61",
+    "promotion_qualified": false,
+    "quality_pass": 6,
+    "quality_total": 8,
+    "raw_closure_sha256": "929d81124a6145b60123b70b57913306e5479a9c888b3c7cbace72cf0c82556f",
+    "raw_files": 214,
+    "source_commit": "32470037d20214379d1fb815c69457f63d41064b",
+    "task_quality_pass": false,
+    "tests": {
+      "inherited_http": 2,
+      "numerical_http": 14,
+      "unchanged_frontend_request_accounting": 10
+    },
+    "unique_turn_inventory_checked": true,
+    "unqualified_tg_tps": 122.91084563541827,
+    "verification_sha256": "8552d7952cf7ce7cf23976e367f07893a335d2ae237aae5d1df25e583af6a4a0"
+  },
+  "live044": {
+    "accounting_semantics": {
+      "engine_generated": "Sum of native DONE generated across request segments; pooled throughput numerator",
+      "length_finish": "May be an early frontend stop, not proof of native budget exhaustion",
+      "output_tokens": "API emitted tokens including inserted wrap-up/tool opening tokens"
+    },
+    "full_successful_task_ttcr_s": null,
+    "identity": {
+      "config_sha256": "94275d466c42e81523dfdddab9030e574b0617cb103684e72423ef900d209091",
+      "elf_sha256": "89178c2c447babd66426b549e1adad50c77d1ae9da7c8f83545f69312916bb50",
+      "source_commit": "3f572333ea2bd9280e69f961b564ad3bf5fea66c"
+    },
+    "independent_policy_source_evidence_sha256": "7ef08d90344534ad523256af262a942d7aeed1162453edbdb5d2eb703e5f575a",
+    "live_raw_accounting_valid": true,
+    "live_request_counts": [
+      25,
+      25
+    ],
+    "measured_live_totals": {
+      "decode_ms": 259082.1,
+      "draft_accepted": 22049,
+      "draft_offered": 30194,
+      "engine_generated": 31844,
+      "fresh_tokens": 187210,
+      "http_s": 397.3820797554217,
+      "mtp_acceptance": 0.730244419421077,
+      "output_tokens": 31880,
+      "pp_tps": 1545.6214684601082,
+      "prefill_ms": 121122.8,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 122.91084563541827
+    },
+    "original_contract_satisfied": false,
+    "original_raw_replay_status": "MISMATCH",
+    "original_receipts_unchanged": true,
+    "original_strict_status": "ERROR",
+    "own_replay_explanation": {
+      "accounting_contract": "api-output-and-native-done-segments-v1",
+      "changed_draft_rows": 22,
+      "contract": {
+        "draft_work": "raw-valid-measured-without-cross-run-equality",
+        "exact": [
+          "canonical_message",
+          "usage",
+          "finish_reason",
+          "fresh_tokens",
+          "reused_tokens",
+          "output_tokens",
+          "engine_generated"
+        ],
+        "kind": "numerical-own-replay-adaptive-dflash2-v1",
+        "scheduler_policy": "qwen4-dflash2-adaptive-v1"
+      },
+      "input_witness_sha256": "308622c6f98d45684dd2353ea96a82e45f5fc689b6c6a8735faa23c564633c34",
+      "old_target_equality_claim": false,
+      "package_sha256": "fdb93d97df6ebec8c05d44d3fffe69f50a4576437d00be90ed60b57e55033249",
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "raw_harness_status": "MISMATCH",
+      "raw_receipts_unchanged": true,
+      "request_count": 25,
+      "scope": "Exact own-target responses/usage/finish and committed work, with actual internally consistent adaptive draft work; live task quality is separate.",
+      "status": "OWN_NUMERICAL_HTTP_RESULT_EXACT_ADAPTIVE_WORK_VALID",
+      "totals": {
+        "decode_ms": 129084.3,
+        "draft_accepted": 11051,
+        "draft_offered": 15184,
+        "engine_generated": 15922,
+        "fresh_tokens": 93605,
+        "http_s": 198.42703527538106,
+        "mtp_acceptance": 0.7278055848261328,
+        "output_tokens": 15940,
+        "pp_tps": 1549.3899602907268,
+        "prefill_ms": 60414.1,
+        "reasoning_recoveries": 0,
+        "reused_tokens": 0,
+        "tg_tps": 123.34575157474612
+      }
+    },
+    "owned_cleanup": true,
+    "pinned_frontend_accounting_sources_sha256": {
+      "serve/server.py": "d4798614d72323b60c5f2941b5417f72705dfe835bb7beca0eacd40b74979f4c",
+      "serve/test_request_accounting.py": "c2a414e3bd9420619c2a3122329a03bb54960ac119f951fa8c1c1243cbd90f53"
+    },
+    "private_cpu_closure_sha256": "c843563db348cdb8797a9abbebe8161ab85270e6c70041779b96c59ca27f4e61",
+    "production_qualified": false,
+    "prospective_contract_used_only_for_explanation": {
+      "draft_work": "raw-valid-measured-without-cross-run-equality",
+      "exact": [
+        "canonical_message",
+        "usage",
+        "finish_reason",
+        "fresh_tokens",
+        "reused_tokens",
+        "output_tokens",
+        "engine_generated"
+      ],
+      "kind": "numerical-own-replay-adaptive-dflash2-v1",
+      "scheduler_policy": "qwen4-dflash2-adaptive-v1"
+    },
+    "quality_status": "FAIL",
+    "raw_file_count": 214,
+    "raw_live_run_sha256": [
+      "e8f8fa88ab0375b9cbd73e7b15d3f0f844a76fa78e29ce6032645e73a20b2dc3",
+      "0f73722fd0b27fb80e76aecf7634bf1e285fbde4c7df00c128807bb068cb72ee"
+    ],
+    "raw_own_replay_sha256": "f4f460f3cc95aa86b164abe0e4bf5732064d0b4c4bc1e2e8b094ed0203aacb2b",
+    "raw_strict_receipt_sha256": "a95c8990afa401d6657bee602e3102438f64a77487f3e951d2720ec76d86dcec",
+    "task_failures": [
+      {
+        "detail": "protected task files changed",
+        "reason": "BoundaryError",
+        "round": 0,
+        "task_id": "retry-debug"
+      },
+      {
+        "detail": "protected task files changed",
+        "reason": "BoundaryError",
+        "round": 1,
+        "task_id": "retry-debug"
+      }
+    ],
+    "tasks_passed": 6,
+    "tasks_total": 8,
+    "worker_evidence_sha256": {
+      "044-w4a4-live-agentops/ready.private.json": "3ecadc5454e56b852c946683e3b805a87216381cfa26f3a1b5a121fdf180440f",
+      "044-w4a4-live-agentops/receipt.private.json": "e16f2a05793d6720f32835b254582dfba38c93781f9c94b92a47a54c5908a7ea",
+      "jobs/044-w4a4-live-agentops.json": "0efcf5671ce2ce46888f5e44a20ff4bf51027b73f28161f2d31e15b0ffa2cea7",
+      "jobs/044-w4a4-live-agentops.result.json": "a2a21b5d19501529f65e9a3e5fca79ae30e788f304633b6067a476cb4813398d"
+    }
+  },
+  "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+  "resident_experts": 10240,
+  "schema": "qwen4.w4a4-r11-runtime-outcomes.v1",
+  "status": "UNQUALIFIED_REAL_TASK_QUALITY_FAIL",
+  "v1_full_state_and_capacity": {
+    "original042_receipt_sha256": "3d50ab47d662c28dcab1d6ef0ccd367297527034f7778df21a0a78fc2f536264",
+    "original043_receipt_sha256": "b769172fbcc63ef938130c83845e42f34b0fefad3f6fdfd1885690abd638f9fc",
+    "original_failures_retained": true,
+    "original_worker_returncodes": [
+      1,
+      1
+    ],
+    "raw_native_checks_passed": true,
+    "separate_cpu_raw_closure_sha256": "446e138bcdb37dd10eb77e9991039e3da55b8108ca15a0b084b7742d31db1acc",
+    "wrapper_failure": "typed observer dictionaries were compared with booleans"
+  }
+}

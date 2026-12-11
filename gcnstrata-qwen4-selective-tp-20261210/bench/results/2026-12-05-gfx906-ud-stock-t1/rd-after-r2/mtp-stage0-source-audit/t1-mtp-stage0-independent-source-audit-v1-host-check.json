@@ -1,0 +1,31 @@
+{
+  "GPU_build_HTTP_MI50": false,
+  "canonical_source_files": 14,
+  "excerpt_ranges": 58,
+  "files": {
+    "review_t1_mtp_stage0_source_v1.py": {
+      "bytes": 19641,
+      "sha256": "f17c0f62a4253acfad091663a3cee53ca8718ebaff6c277d0cf7e02f74ae1279"
+    },
+    "t1-mtp-stage0-independent-source-audit-v1.json": {
+      "bytes": 17293,
+      "sha256": "143fd476c9f09080074a1273bbe22c5570f9f5e1a09ef32f964785ac2540b935"
+    },
+    "t1-mtp-stage0-independent-source-audit-v1.md": {
+      "bytes": 10329,
+      "sha256": "9284de18e88022a89454a0d54c96dbcd80f229c41b2fbec7cfd11ede468c135e"
+    },
+    "t1-mtp-stage0-independent-source-audit-v1.spans.json": {
+      "bytes": 178546,
+      "sha256": "04ecb000124a9f91410bc81437a1ff2969a37cfa495b7ae10bf821bbebaae5d1"
+    }
+  },
+  "fixture_lengths": {
+    "C01": 185,
+    "C04": 241,
+    "I06": 6144
+  },
+  "report_reproduced_byte_exact": true,
+  "spans_reproduced_byte_exact": true,
+  "status": "NC_SOURCE_AUDIT_REPLAY_EXACT"
+}

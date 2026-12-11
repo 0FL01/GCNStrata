@@ -1,8 +1,0 @@
-{
-  "status": "GOAL_LIVE_HEAD_UPDATED_TO_ACTUAL_T1_PRODUCTION_R1",
-  "before_sha256": "7d7f804e9df997a5edfa92f1ff95437d63aad1a950ba4d32dcb9132bebff6435",
-  "after_sha256": "4af56e7881777bc76794448b29a8740347e856fea87b815038c385326fac664b",
-  "deployed_sha256": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
-  "runtime_commit": "9b506394674ac6165c06005c78295221365a50fa",
-  "user_prompt_exact_preserved": true
-}

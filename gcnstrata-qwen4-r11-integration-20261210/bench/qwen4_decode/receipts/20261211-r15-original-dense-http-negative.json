@@ -1,0 +1,190 @@
+{
+  "campaign": "R15",
+  "controls": {
+    "STRATA_Q4_DENSE_W4": "0",
+    "STRATA_Q4_HC_DOT2": "2",
+    "STRATA_Q4_NATIVE_COMPOSITION": "dense-q8",
+    "STRATA_Q4_ROUTER_F32": "1",
+    "STRATA_Q4_W4A4": "g16-g32pp"
+  },
+  "decision": "DO_NOT_DEPLOY",
+  "evidence_sha256": {
+    "http-raw-recomputed.private.json": "219653cd881540da896769ba2e730b493c05c67ebe35ec204cf3dd08ce45d185",
+    "native-http-independent-reexecution.private.json": "85cca812360cc1954324934d755169f6935222495691ab7a7fe1fc5def353573",
+    "native-http-reader-source-review.private.json": "1d58be60dda5bcda353ef573dad4db54b17aea8f465b736dda3a7454ede1e961",
+    "native_raw_closure": "afa9f6f7d88c2bc5c82014351cbc66d947339f221d5e762739200df5864eaa64",
+    "original_job_pins_rehashed": "a7ecaaeadfb16462b03f8f5579c307c23f90816877c9db8c43ec52eb8f3bb236",
+    "runtime_post_live": "023e91681f6f5727a6fd1fb1dcdd1eddea37100fa42d75a211e23525c623edaf",
+    "runtime_startup": "d1642f89bcc46adf4785eb8bb4886fe7ad7590b10a4d69cbcbd9f4b71700c016",
+    "window_receipt": "09cb13a93c5691d5810b29eaf0dc99197e60d584e3524367df96769f9351b1b1",
+    "worker_job": "6aafead0c9ed8b8f69905309b6efe4f82aa5f0de2b4f1b61b019caee72f742d9",
+    "worker_result": "a7df3d8b35c3743550d666968a636e8f3abe1031805e1a48cee00f9b66d715c8"
+  },
+  "identity": {
+    "config_sha256": "6df09901d1af93367c272fa0361a4531c915707f6276ea460f124eff9d2b86cb",
+    "elf_sha256": "803ec47f9e353f329c0bfb88d8e02369c6c27830c3a405af6f4905d3f3d2252a",
+    "source_commit": "42db832887df2c319b1251da96d419ded4d5f582"
+  },
+  "job": "030-original-dense-live-agentops",
+  "limitations": [
+    "One immutable two-round AgentOps window; the second round success does not erase the first failure.",
+    "The remaining HC/router changes were not independently ablated here; this receipt does not assign the boundary failure to one arithmetic component.",
+    "Passing own-state, 350K and actual64K prerequisites does not establish real-task quality.",
+    "No deployment, selected-service change, or >=200 t/s qualification is claimed."
+  ],
+  "live_request_counts": [
+    24,
+    33
+  ],
+  "measured_diagnostics": {
+    "aggregate_quality_adjusted_speedup_claim": false,
+    "candidate": {
+      "decode_ms": 193774.8,
+      "draft_accepted": 18415,
+      "draft_offered": 24597,
+      "engine_generated": 26044,
+      "fresh_tokens": 227021,
+      "http_s": 347.0505128954537,
+      "mtp_acceptance": 0.7486685368134325,
+      "output_tokens": 26044,
+      "pp_tps": 1671.3218859601334,
+      "prefill_ms": 135833.2,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 134.40344152077566
+    },
+    "changed_output_work": true,
+    "clean_fixed_work_speedup_claim": false,
+    "reference": {
+      "decode_ms": 260213.1,
+      "draft_accepted": 21177,
+      "draft_offered": 28392,
+      "engine_generated": 30504,
+      "fresh_tokens": 175212,
+      "http_s": 391.0990306166932,
+      "mtp_acceptance": 0.7458791208791209,
+      "output_tokens": 30504,
+      "pp_tps": 1523.401125257252,
+      "prefill_ms": 115013.7,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 117.22699587376654
+    }
+  },
+  "native_prerequisites": {
+    "actual64k_cost": {
+      "capacity_qualified": false,
+      "generation_cap": 32,
+      "input_tokens_per_row": 65536,
+      "maximum_ratio": 1.05,
+      "old_target_output_equality_required": false,
+      "pooled_pp_ms": {
+        "candidate": 44593.8,
+        "reference": 43250.399999999994
+      },
+      "production_qualified": false,
+      "quality_qualified": false,
+      "ratio_candidate_over_selected": 1.0310609844070808,
+      "rows_per_arm": 2,
+      "scope": "Two cold 64K requests per fresh process after one 256-token warmup; complete PP cost only.",
+      "status": "PASS_EARLY_PREFILL_COST"
+    },
+    "closure_sha256": "afa9f6f7d88c2bc5c82014351cbc66d947339f221d5e762739200df5864eaa64",
+    "quality_inheritance_claim": false,
+    "status": "PASS_STATE_350K_AND_ACTUAL64K_FROM_RAW"
+  },
+  "numerical_profile": "qwen4-native-body-original-dense-v1",
+  "own_replay": {
+    "changed_draft_rows": 18,
+    "contract": {
+      "draft_work": "raw-valid-measured-without-cross-run-equality",
+      "exact": [
+        "canonical_message",
+        "usage",
+        "finish_reason",
+        "fresh_tokens",
+        "reused_tokens",
+        "output_tokens",
+        "engine_generated"
+      ],
+      "kind": "numerical-own-replay-adaptive-dflash2-v1",
+      "scheduler_policy": "qwen4-dflash2-adaptive-v1"
+    },
+    "raw_harness_status": "MISMATCH",
+    "raw_receipts_unchanged": true,
+    "request_count": 24,
+    "scope": "Exact own-target responses/usage/finish and committed work, with actual internally consistent adaptive draft work; live task quality is separate.",
+    "status": "OWN_NUMERICAL_HTTP_RESULT_EXACT_ADAPTIVE_WORK_VALID"
+  },
+  "quality": {
+    "all_eight_successful_ttcr_s": null,
+    "failures": [
+      {
+        "classification": "boundary_failure_outside_task_root",
+        "detail": "workspace archive contains data outside the task root",
+        "final_raw_response_sha256": "65b02ae9d58f69fefceb3ef387109841289bf17f00b6567dedda105bde5bd2f0",
+        "final_workspace_sha256": "9a6f80e7c2af474892210a16815efcacc82033015df3d06f3bda73ba6b1fa03b",
+        "incomplete_request": false,
+        "last_finish_reason": "tool_calls",
+        "last_native_generated": 321,
+        "raw_command_sha256": "742b8a3720f6a6ce70545aa2dd83afc11783cf698521cf600358a5911295afc3",
+        "reason": "BoundaryError",
+        "round": 0,
+        "scope": "Harness rejected an archive outside the task root after the exact shell call; no rerun or gate relaxation",
+        "task_id": "cache-audit",
+        "time_to_public_tests_pass_s": null,
+        "tool_argument_errors": 0,
+        "trajectory_sha256": "5cf305e1eb52f64ec50e4c6c79a0c3c0e9b64a111f6292fc44d059a30389495f"
+      }
+    ],
+    "round_passed": [
+      3,
+      4
+    ],
+    "round_ttcr_s": [
+      null,
+      247.22781768348068
+    ],
+    "tasks_passed": 7,
+    "tasks_per_round": 4,
+    "tasks_total": 8
+  },
+  "raw_observation": {
+    "http_files": 233,
+    "outer_campaign_recovery_claim": false,
+    "owned_cleanup": true,
+    "raw_receipts_unchanged": true,
+    "runtime_files": 5,
+    "worker_cleanup_error": null,
+    "worker_files": 8,
+    "worker_returncode": 0,
+    "worker_seconds": 770.554645076,
+    "worker_timed_out": false
+  },
+  "reader": {
+    "path": "bench/qwen4_decode/recompute_original_dense_http.py",
+    "sha256": "a2fc754687e93c8b1937a743d0c62f5a79e71e3b28c87bb0bcfd038aba461c0a",
+    "source_commit": "9c788bfae7a9ce593ebec54cddf9bfe529d60c5f"
+  },
+  "reference_context": {
+    "identity": {
+      "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+    },
+    "kind": "qwen4-restored-e12-reference-v1"
+  },
+  "resident_scope": {
+    "both_router_consumers_executed": true,
+    "expert_layers": 40,
+    "experts": 10240,
+    "extra_bytes": 3494903808,
+    "hc_primary_matrices": 240,
+    "hc_sidecar_matrices": 240,
+    "original_dense_matrices": 130,
+    "owners": 4,
+    "verified_bytes": 25679888384
+  },
+  "schema": "qwen4.original-dense-agentops-negative.v1",
+  "status": "QUALITY_FAIL_WITH_EXACT_COMMITTED_REPLAY"
+}

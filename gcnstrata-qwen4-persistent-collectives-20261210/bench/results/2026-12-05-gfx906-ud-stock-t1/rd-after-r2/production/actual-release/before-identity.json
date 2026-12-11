@@ -1,0 +1,52 @@
+{
+  "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+  "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "kfd_pid": 2078111,
+  "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+  "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+  "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+  "readonly_mounts": [
+    {
+      "file": "strata",
+      "target": "/qualified-strata",
+      "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "readonly": true
+    },
+    {
+      "file": "server.py",
+      "target": "/src/serve/server.py",
+      "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+      "readonly": true
+    },
+    {
+      "file": "frontend.py",
+      "target": "/src/serve/frontend.py",
+      "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+      "readonly": true
+    }
+  ],
+  "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+  "exact_native_args": true,
+  "exact_control_environment": true,
+  "physical_expert_slots": [
+    4271,
+    4026,
+    4098,
+    3549
+  ],
+  "logical_layers": 48,
+  "owners": 4,
+  "loop_adapter": false,
+  "native_MTP_width": 2,
+  "authenticated_health": {
+    "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+    "loaded": true,
+    "context": 393216,
+    "busy": false,
+    "queued": 0,
+    "authenticated": true,
+    "unauthenticated": 401
+  }
+}

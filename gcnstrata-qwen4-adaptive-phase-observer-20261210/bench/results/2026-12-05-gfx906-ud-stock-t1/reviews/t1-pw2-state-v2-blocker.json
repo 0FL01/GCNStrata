@@ -1,0 +1,6 @@
+{
+  "status": "SOURCE_REVIEW_BLOCKED_BEFORE_GPU",
+  "reason": "forced C04 ckpt=True leaves checkpoint234; immediate same-prompt reset would reuse234. V3 inserts C01 cap1 ckptFalse to cold-reset main/checkpoints before fresh C04. Existing min_tokens4096 prevents parking the496-token C04.",
+  "runtime_changed": false,
+  "goldens_changed": false
+}

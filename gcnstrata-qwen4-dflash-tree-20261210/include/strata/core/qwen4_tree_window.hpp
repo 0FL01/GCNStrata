@@ -1,0 +1,46 @@
+#pragma once
+
+#include "strata/core/qwen4_token_tree.hpp"
+#include <cuda_runtime.h>
+#include <cstddef>
+#include <memory>
+#include <vector>
+
+namespace strata::core {
+
+// Private storage/control of an explicitly enabled token-tree verifier.  Every
+// address captured by an owner graph lives until this object is destroyed.
+// It owns scratch, never the session's authoritative GDN/PLE/QSA prefix.
+class Qwen4TreeWindow {
+public:
+    struct Plane { float* rows; size_t row_words; };
+    Qwen4TreeWindow(int device, int max_t, const std::vector<Plane>& canonical_planes,
+                    size_t ple_words, cudaStream_t stream);
+    ~Qwen4TreeWindow();
+    Qwen4TreeWindow(const Qwen4TreeWindow&) = delete;
+    Qwen4TreeWindow& operator=(const Qwen4TreeWindow&) = delete;
+
+    void stage(const Qwen4TokenTree& tree);
+    const Qwen4TokenTree& host_plan() const;
+    const Qwen4TokenTree* device_plan() const;
+    bool prepared() const;
+    bool canonical() const;
+    void record_plan(cudaStream_t stream);
+    float* gdn_checkpoint() const;
+    float* ple_prefix() const;
+    // Restore the node's parent post-state (or the immutable prefix for root)
+    // before running the existing single-row PLE arithmetic.
+    void restore_ple(int row, float* hist, const float* snapshots, cudaStream_t stream);
+    // One captured gather/copy graph for every retained row plane.  After this
+    // call the existing linear commit consumes rows[0..n_keep) in path order.
+    // The caller drains or orders every owner before reusing its row storage.
+    void canonicalize(const int32_t* accepted_rows, int n_keep, cudaStream_t stream);
+    void finish_commit();
+    size_t scratch_bytes() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+} // namespace strata::core

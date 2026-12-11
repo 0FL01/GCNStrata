@@ -1,0 +1,632 @@
+# Qwen4 gfx906 decode frontier — 200+ tokens/s
+
+Status: active implementation and hardware research. Started 2026-12-09.
+
+## Goal and acceptance
+
+Reach **at least 200 pooled generated tokens/s, single stream, on actual
+AgentOps tasks** with the current Qwen4-35B-A3B UD-Q4_K_M abliterated target on
+four gfx906 cards with 16 GiB each. Parallel-request aggregate throughput and
+selected synthetic prompts do not satisfy this goal. Measure live task TTCR,
+frozen exact request replay and prefill, retaining explicit task failures.
+
+The outcome must include the working binary, actual production deployment,
+implementation and reproducible evidence in `main`, and maintained correctness,
+capacity, residency, tokenizer/quantization and other significant properties of
+the qualified production profile. The previous prefill goal is closed; its
+results and negative findings are context, not a reopened objective.
+
+## Execution contract
+
+The user explicitly authorizes production downtime, architecture changes and
+direct integration of qualified improvements into `main` and production.
+Operate autonomously in long cycles:
+
+**Profile → hypothesis → executable prototype/benchmark → measure → analyze →
+implement → E2E → commit/push main → production → profile again.**
+
+Start with hardware profiling and the Qwen4 DFlash2 port while independently
+probing a stronger verifier architecture. The plan is a navigation aid and may
+change with measurements. Research includes code and execution, not only reports.
+After failures, establish the mechanism and revise the hypothesis; do not repeat
+rejected variants without new evidence. Reprofile substantial improvements and
+use the deployed result as the new baseline. Use the independent `general` agent
+to review important hypotheses, implementation and interpretation, and delegate
+parallel RECON when it shortens the critical path. Continue architectural research
+toward the actual throughput goal. Preserve significant evidence and remove only
+owned, exhausted temporary artifacts.
+
+Keep isolated worktrees and the installed guard/lease/identity/recovery contract.
+Do not interfere with an existing owner. Prior authorization covers this goal's
+necessary lifecycle operations; a stale selection binding is not permission to
+bypass its check. CPU models and donor measurements are not hardware evidence on
+this target. A change of arithmetic order needs explicit correctness qualification.
+
+## Starting identities and evidence
+
+- Main at task start: `fcfd761b1b748d15010076f3e80b7a41cb4f2e66` (newer than
+  supplied `e3d5227fe864721c9f42b04a38cafb75163a3cc9`). The newer main fixes
+  deterministic AgentOps tool feedback and fresh selected references.
+- Qualified HC source: `6a9d326bc2dbf5e52d28d6a436cabd4428495e70`.
+- Production ELF SHA256:
+  `f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d`.
+- Production config SHA256:
+  `24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276`.
+- PP4 split10/20/30; spec4; pipeline-windows0; INT8 KV; context350000;
+  all10240 experts resident; HC SMALL+weights-only HPA. Production PP64K ~2824.
+- Supplied qualified frozen AgentOps replay:28 requests,12993 generated tokens,
+  7888/15315 accepted/offered,184946.9 ms decode, **70.2525968264 t/s**.
+  Context678–6701, acceptance51.51%. Pooled rate is total actual generated
+  tokens divided by total native decode time.
+- Anchor proxy5105 rounds,2.545 output tokens/round,36.229 ms/round is an
+  offline estimate. Replace with counted runtime windows and depth distribution.
+  The200 target requires5 emitted tokens/25ms or4/20ms. Perfect spec4 acceptance
+  at the old estimated latency cannot close the goal.
+- Historical closure and private original replay are retained under the supplied
+  nc-lab paths. New private raw inputs, traces and lifecycle receipts belong in
+  `qwen4-decode-frontier-private-20261209`; publish compact evidence without
+  credentials, private request content or access routing.
+- Harness v4 now has a fresh qualified HC live/replay reference. Preserve the
+  old frozen28 request corpus, but do not relabel old live TTCR as harness v4.
+
+## Current plan and discriminators
+
+### P0: measured round and hardware critical path
+
+Run the actual production ELF on actual AgentOps input IDs and the exact replay.
+First collect low-perturbation `STRATA_DECODE_TIMING`, `STRATA_SPLIT_TIMING` and
+`STRATA_SPEC_DEPTH`, then diagnostic `STRATA_VERIFY_PROFILE` and clean-path GPU
+trace. Attribute draft, verifier by owner/operator, GDN/QSA, HC, routed/shared
+experts, head, commit/rollback, host launches, P2P and waits. Record actual T1/T2/
+T4/T8 routes, accepted depth, unique expert reuse, resources and device timelines.
+Write and execute kernel/chain benchmarks. Keep diagnostic timing separate from
+clean end-to-end performance and quantify their relationship.
+
+Known profiler caveat: `prof_on_` disables several GDN/shared/fused fast paths.
+The existing commit timer's process-static event pair is not an adequate
+per-device PP4 timing oracle; inspect or fix ownership before interpreting it.
+
+### P1: Qwen4 DFlash2 and speculative architecture
+
+Port the donor at `webzone/strata-gfx906@57471502fcea7db6c958c67e86915ee92ab50b7d`
+and the checkpoint `RadixArk/Qwen4-35B-A3B-Dflash2@162f0a55c9d0649a91eaf7d4514df15f6c5c95c8`.
+Actual header:395.16M BF16 parameters, hidden2048,5 layers,Q16/KV2/D128,block8,
+window2048,selector rank256/top16. Required block-input taps20/24/28/32/36
+belong to GPU2/3. These are the donor's HC-mixed inputs, not residual means or
+an additional normalization of those inputs. The existing width2560 Qwen3.8
+implementation cannot be enabled unchanged. Confirm target/drafter tensor and
+tokenizer compatibility, quantized selector/head, tap lifetime/transport and
+commit-only context. Obtain actual AgentOps acceptance/latency early. Explore
+depth/window/placement and a stronger speculative design when measurements
+support it. Donor137.6–138.5 t/s uses another checkpoint/quantization/hardware.
+
+### P2/P3: verifier architecture and narrow execution
+
+Prioritize EP2×PP2, EP4 and selective TP according to measured cost. Preserve
+whole expert quant bytes and original top-k contribution slots; canonical FP32
+reduction cannot be replaced by rank-grouped summation. The retained CPU ordered
+gather passed4194304 comparisons, while naive regrouping changed908879 words.
+Offline T4 weight reuse speedups1.767/2.873/2.943 and PCIe payload estimates are
+proxies, to be replaced by actual decode captures and GPU chains.
+
+Measure narrow K-quant MMVQ/DP4A, persistent layouts, activation quant reuse,
+grouped experts, fused GDN, QSA, HC and whole-window graph execution. Prior
+prefill4096 failures do not reject T1–T8. Adapt distributed head only after
+checking actual Qwen4 geometry/quant format. Do not spend the main budget on
+small kernel gains while a dominant architecture bottleneck remains.
+
+Donor pins: `mxxm-t/mx-llama.cpp@557a6068f4c5c8fb0ba9982d2a912eeeb2dcaa08`,
+`sixvolts/llamacpp-gfx906-furnace@9e48825174260fe90190fbfeb80db46e024bcfe9`,
+and llama.cpp PR33695. Retained native-planar fixtures and compressed layouts
+are reproducible component inputs, not decode-speedup evidence.
+
+### P4: overlap and parallel speculative windows
+
+Revisit retained decode-arch/TP/specv6/wide-verifier/penalty-aware goals and
+amude experiments for mechanism reuse: PW2/MTP, provisional context, zero-lag
+drafter/verifier overlap, early taps and independent drafter placement. Qwen3.8/
+Inkling observations do not establish Qwen4 results. Count wasted speculative
+work and verify STOP/reset, rollback and canonical committed state.
+
+## Journal
+
+### Initial source and operational reconciliation
+
+Created a separate worktree from current main. Independent DFlash2 implementation,
+verifier executable RECON and `general` review are active. Read-only host check
+found the earlier final-combined harness-v4 qualification still holding the GPU
+lease; production selection remained qualified HC, while its service was absent
+during the candidate window. This goal does not interrupt that owner. Prepare
+profiling and implementation, then re-read the actual selection and recovery
+binding before acquiring hardware. No speedup or deployment is claimed here.
+
+### Initial executable implementation checkpoint
+
+The fresh harness-v4 HC replay repeats12993 generated tokens and7888/15315
+accepted/offered in184945.3ms (70.253204596 t/s); prefill reads90331 tokens in
+62310.3ms (1449.6961 t/s), with zero reused tokens. All28 CPU-rendered input ID
+hashes and the installed renderer identity match its qualified witness.
+
+The first DFlash2 port includes actual width2048/Q16:KV2 geometry, HC-mixed
+block-input taps, theta10000000, actual Q5_K embeddings and Q8_0 target head.
+Q4/Q8/BF16 drafter artifacts are separate. A reference follow-up adds per-query
+sliding masks and an FP32 KV ring; the fast arm retains its documented FP16
+approximations. CPU mapping, packing, metadata and6360368 window/head mapping
+comparisons pass; device forward and acceptance remain unmeasured.
+
+Actual verifier MoE capture now has instance-specific filenames for PW parity,
+and retains original slot weights, shared/gate/output and token rows. Its host
+writer/parser tests pass. A native AgentOps driver drains both DONE/summary and
+the later depth-report boundary, avoiding attribution of one request's trailing
+diagnostics to the next. Ten combined host tests pass. Device graph compatibility
+and measured clean/diagnostic deltas remain next gates.
+
+The prior owner completed its own window and recovered HC. This goal's first
+guarded GPU packet is being staged. Source archive transfer timeout was an
+operator transport failure, not a model or runtime failure; no partial archive
+is admitted for execution.
+
+
+Local publication access note: before publishing, read `git-access.private.md` in the existing local private evidence directory referenced above. Operational access details stay outside Git.
+
+## P0 measured checkpoint — selected production changed independently
+
+The initial HC-bound lease refused before stopping production because another
+completed qualification cycle promoted the final combined profile. Readback
+verified source `f7b51137a13adf3c8f0203f83111ac3c10702c7b`, ELF
+`6df697afc1c65b1b0c7571a091406ed54aaed4178d87f750b0dbd7a09b5f8b67`,
+config `15a0bee466c432b5c4f197cea8e90a3a56fc0cb60bd2427170934c55c2a0d364`
+and compose `39d11062723cc402a71d5db90bd3c32999065312d0298236b8b2add8403c0d1b`.
+The installed qualification status is PASS, context is 350000, KV INT8, and
+all 10240 experts remain resident. The changed controls are MTP prefill pipe2
+and cooperative QSA prefill. This goal did not perform that promotion.
+
+A new isolated lease binds the actual selected release, preserving the prior
+lock, idle, owned-process cleanup and same-selection recovery checks. Its SHA
+is `0f8182446e2cba031d8dd6380d694fe06911681edb14ad7e86bebf07d2b7f88e`.
+All 28 requests were rendered again with the actual selected config and have
+identical token IDs and renderer identity to the HC witness. General also
+independently compared the unchanged HC-rendered corpus to the final v4 input
+witness: all request and token-ID hashes match.
+
+The complete native timing replay emitted 12993 tokens, accepted 7888 of 15315
+proposals, and spent 185309.7 ms decoding: **70.115056 t/s**. It read 90331
+prompt tokens in 60662.9 ms (1489.064980 t/s). These are native cold replay
+diagnostics; they do not replace HTTP TTCR or live task qualification.
+
+The actual counter is **5133 windows**, with **2.531268 emitted tokens/window**
+and **36.101636 ms/window**. Weighted components are verifier 31.989256 ms,
+commit/emit 0.849293 ms and draft 3.257643 ms. The original 5105 proxy equals
+the number of noninitial T4 windows here; the counter also includes 28 initial
+T1 windows. Raw accepted counts precede stop/cap truncation, so N minus accepted
+is not a valid general estimator of executed windows. At unchanged latency,
+even four emitted tokens/window would be only about 110.80 t/s.
+
+The short matched corpus (28 requests, caps at 128, 2556 emitted tokens) records
+36817.0 ms clean and 36822.1 ms with timing observers, a 0.014% duration change.
+All output IDs, finish reasons and speculative counters match. The separate
+verifier-event profile is still being collected; its initial rows increase
+verifier time from roughly 32 to 37 ms. Initial operator data places routed
+experts near one fifth of the instrumented verifier, with substantial dense,
+HC, shared-expert and head work. Consequently EP-only expert sharding is not
+assumed to be the main acceleration; clean-path SDK tracing and selective
+dense parallelism now have higher priority.
+
+Private campaign evidence resides in this goal's `selected-final-p0` directory
+on amude; the initial rejected binding is preserved separately. The first
+combined source snapshot `2a745735` is staged with 1075 per-file hashes for
+HIP compilation after the clean/diagnostic comparison. DFlash2 reference and
+fast acceptance screens, actual T1/T2/T4/T8 MoE captures, and the EP hardware
+probe are the next executable gates.
+
+
+## First actual decode frontier checkpoint — adaptive DFlash2
+
+The integrated Qwen4 port compiled as source `2a745735`, ELF `ea30e773`.
+On all 28 frozen actual AgentOps inputs, adaptive `STRATA_DFLASH2_T=0`
+with spec8 capacity emits all 12993 baseline token IDs exactly, including
+every finish reason and generated count. Pooled native decode is **88.4841 t/s**
+(146840.0 ms), compared with **70.1151 t/s** (185309.7 ms) for selected-final
+MTP4. This is a candidate result; target-state, lifecycle, live AgentOps and
+HTTP TTCR qualification remain open. No production promotion is claimed.
+
+Actual windows fall from 5133 to 4437, emitted tokens/window rise from 2.5313
+to 2.9283, and mean verifier time falls from 31.9893 to 28.8477 ms. Draft
+time is 3.3785 ms/window, including context work. Native replay prefill is
+90331/59610.4 ms = 1515.36 t/s, versus 1489.06 t/s in the P0 baseline arm;
+the candidate removes MTP prefill, so this is a profile effect. TTCR is pending.
+
+Fixed T8 is rejected for deployment: despite 3.5012 emitted tokens/window,
+its 49.9426 ms verifier yields only 64.4710 t/s. The mixed drafter's two-input
+screen costs about 2.97 ms/ask, versus about 20.5 ms for BF16 reference, with
+similar accepted depths. BF16 and mixed screen output IDs equal baseline.
+PW2 MTP with incompatible prefill controls explicitly removed yields 53.08
+versus matched MTP4 59.10 t/s on two short actual inputs; this does not justify
+enabling PW2. The first PW2 admission refusal is retained separately.
+
+Actual T1/T2/T4/T8 routing was captured on eight layers. The hardware EP
+prototype passes original-slot and canonical FP32 output comparison for all
+16 tested layer/width/rank cases (layers0/32, four widths, EP2/EP4), but every
+measured complete chain is slower than its single-device reference. For
+example, layer32 T8 is 441 us reference versus 609 us EP2 and 468 us EP4
+(striped). The earlier weight-only placement model is therefore insufficient.
+Next architecture work must eliminate per-layer host scheduling and measure
+the actual communication/compute phases; distributed dense/HC execution is
+more consequential than expert-only speedup at the observed P0 attribution.
+
+An opt-in HC experiment preserves the admitted BF16 row arithmetic while
+splitting T5..T8 into stream-ordered chunks of at most four rows. It retains
+other precision/dispatch paths and remains default off. Its geometry-aware
+benchmark compares all outputs, repeated graph replay and sync reuse; HIP
+build and device gates are queued. This is a dispatch hypothesis, not a gain.
+
+The next cycle qualifies adaptive DFlash2, verifies actual taps against an
+independent mathematical oracle, compares the isolated Dec-7 MTP refresh,
+and implements a verifier with parallel dense/HC/expert execution. The
+**200 t/s goal remains open**. Compact source-bound evidence is in
+[the first checkpoint receipt](../../bench/qwen4_decode/receipts/20261209-p0-dflash2.json).
+
+
+## R1 measured checkpoint: native qualification and verifier discriminators
+
+Source `19975338cd660091da0692dea1958decd026831e`, ELF
+`c9caf6060a7f989694c100561c19214bc50f03a930a7e762dd57f0a6578a884f`,
+adaptive mixed-Q4 DFlash2 config
+`21028ee75b60fce91eeb124e13787288a95076be575335da14555b951daecc0c`
+repeats the full 28-request native AgentOps replay at **88.4471 t/s**:
+12993 actual generated tokens / 146901.3 ms. All emitted IDs, prompt/read/
+reuse counts and finishes match the frozen reference. Prefill is
+90331 / 59628.1 ms = 1514.9066 t/s. This remains below the 200 t/s goal.
+
+The actual four-owner committed-state and rollback gate passes. It includes
+forced rejection (64 emitted tokens, zero accepted of 441 offered), cold/
+append/park-remount paths, decode/prefill STOP and subsequent reset, and the
+profile's explicit disk-session refusals. Two earlier harness attempts are
+retained: prompt-cache disable suppressed the observer; then mismatched
+checkpoint scheduling changed prefill FP32 history. Matching the checkpoint
+geometry resolves that confound without changing engine arithmetic.
+Clean PP64K is 3029.4/3039.6 t/s versus 2987.4/2980.9 for the selected
+reference. The 349000-token capacity gate retains all 10240 resident experts
+and exact output, but its short decode takes1038.3ms versus838.3ms reference.
+Do not extrapolate the short-context AgentOps speed to maximum context.
+
+A completed SDK trace now has an explicit clean-dispatch bridge. Disabling
+the shared-stream fork adds2.36% duration on the matched128-token request;
+SDK instrumentation adds21.31% over that bridge. All128 IDs, work, finish
+and speculative counts match both clean arms. After first emission,
+2141.674ms wall contains2008.625ms union of GPU kernel intervals and
+2008.678ms summed kernels across four GPUs: execution is essentially
+serial. These are diagnostic intervals, not clean adaptive occupancy or
+measured HBM traffic. Q8 MMVQ, routed experts and HC are the main targets.
+
+The captured PeerAsync transport defect is reproduced: owner rows are
+correct, remote quarters stay zero, and the owner graph contains no memcpy
+nodes. Captured ordinary D2D copies and explicit device wordcopy each pass
+23731200 words across all four owners, eight changing epochs andT1/2/4/8.
+The chosen DMA fix is source `00243f77aaf1f45e28e8b8c30ce296186015663b`.
+Full-engine emitted IDs now match. FixedT4 has identical159/288 acceptance
+and98 windows in the two arms; warmed verifier falls31.92 to31.21ms/window,
+but first-request decode grows by1289.8ms. This is not a deployment winner.
+Persistent expert-rank window graphs are a new mechanism to investigate;
+the previous host-scheduled EP single-layer negatives still stand.
+
+The explicit Q8 R1/R2/R4, global/LDS component API passes720 actual-weight
+cases and114130944 fullword comparisons, including graph replay, padding
+and inactive rows. Timed wins depend on full matrix geometry and width.
+The original runtime dispatch remains unchanged at this checkpoint; a
+measured, opt-in policy and full-engine verification are next.
+Grouped routed K-quant work targets repeated decoding of the same expert
+weight across routed tokens while preserving the original reduction.
+
+MTP1207 adaptive-depth full replay is exact at85.3420 t/s, below DFlash2.
+Its PW2 screen improves69.9769 to70.9588 t/s, but total wall grows0.94%
+and prefill grows7.60%; no useful E2E gain is established. Actual-tap DFlash2
+precision and top32/64 candidate studies show no large accepted-prefix
+gain. Untrained own-prefix second passes double ask time (about2.98 to
+5.95ms) with zero or negative net accepted tokens, so they are parked.
+The budget now prioritizes narrow kernels and concurrent target execution.
+
+All33 R1 jobs have closed and the selected f7b5113 production identity was
+restored with healthy/loaded/idle and authenticated/unauthenticated checks.
+Adaptive DFlash2 HTTP/live qualification and promotion are separate gates;
+the first HTTP attempt failed during candidate startup before any task.
+Its failure and successful production recovery are retained. No live TTCR
+or production gain is claimed by this native checkpoint. All53 Python
+decode-harness tests pass after the diagnostic-source integration.
+
+The [R1 receipt](../../bench/qwen4_decode/receipts/20261209-r1-native.json)
+binds metrics, input hashes, gate receipts and the distinct source/ELF
+identities. Raw prompts, tap vectors, traces and ownership logs remain in
+the private evidence directories. The goal remains open.
+
+
+## DFlash199 live qualification: primary AgentOps gain and deployment correction
+
+The actual live workload now has two complete serial repetitions, four tasks
+each. Both arms generate30504 tokens with the same application trajectories
+and final artifacts. DFlash199 produces **90.9666 t/s** (335331.9ms decode)
+versus selected f7 **70.4134 t/s** (433212.8ms), a **29.19%** pooled TG gain.
+Total live TTCR is556.8178s versus685.8234s, **18.81% shorter**. Live prefill
+is1525.7505 versus1499.7715t/s on175212 fresh tokens. The primary metric is
+these actual live generated tokens; it is not concurrent aggregate throughput.
+
+The separate frozen28 replay is exact for all target work, canonical outputs,
+usage and finishes:12993 tokens/146136.0ms = **88.9103t/s**, versus70.1940t/s
+for the fresh f7 reference. Prefill is1524.4015t/s. Raw harness status remains
+MISMATCH because changing MTP to DFlash changes offered/accepted counters;
+the explicit predeclared drafter policy compares every target-work property
+and retains raw observations. The live8+exact-target replay wrapper reports
+PASS and restores the exact selected f7 release, healthy/loaded/idle, lease0.
+
+HTTP startup failures v3/v4 identified a concrete packaging error: mixed
+profile derives both Q8_0 and BF16 companions from its Q4_0 path. Native
+qualification mounted the entire artifact directory; the initial HTTP
+packet bound only Q4_0. All three original generated-file hashes match,
+and an actual CPU native GGUF loader reproduces the old failure and maps
+all243 tensors with the complete three-file closure. The successful v5
+uses the same source199/ELFc9/config21028 and native state qualification.
+
+Production attempt v1 loaded the qualified engine and completed replay,
+then failed when the host reader encountered root-owned private outputs.
+The immutable owner automatically restored f7. The correction runs replay
+and vision writers with the host UID/GID; the unchanged qualified writer's
+atomic0600 replacement and nested0700 outputs pass a CPU roundtrip in the
+actual selected container. Installed target-work/finish comparison is
+also executed against retained real records before retry. This HTTP
+checkpoint does not yet claim successful production promotion.
+
+The [live receipt](../../bench/qwen4_decode/receipts/20261209-dflash199-http.json)
+records both metrics, TTCR, original evidence hashes and all three drafter
+artifact pins. The goal remains open below200t/s. Next hardware work is
+the measured Q8 policy, actual HC whole-chain row tiling, grouped K-quant
+reuse and device-coordinated40-layer EP windows. A fresh research lease
+must bind the actually selected post-promotion release.
+
+
+## DFlash199 installed production: new qualified baseline
+
+Promotion v2b completes with source19975338, ELFc9caf606, unchanged
+config21028ee7 and installed composeabf53644. The release contains the
+original Q4_0, Q8_0 and BF16 drafter files as a read-only closure. The
+selected service retains PP4 split10/20/30, adaptive spec capacity8, PW0,
+350000-token INT8 KV, all 10240 resident experts and prefill pipe512.
+
+The installed frozen 28-request replay emits 12993 tokens in 146063.2ms:
+**88.9546t/s**, or 26.73% above its matched f7 replay. Fresh-token prefill
+is1516.4452t/s on 90331 tokens. All 28 application results and usage records
+match; the explicit drafter policy checks canonical output and finish.
+Raw harness MISMATCH is retained: A8597/O10942 are observations, not equality
+requirements. This is an installed replay confirmation; the preceding live
+AgentOps and TTCR result remains the separately recorded primary measure.
+
+The functional red-image request passes, followed by an exact selected
+ELF/config/compose/artifact readback and the same container healthy, loaded
+and idle. The installed qualification and rollout receipt have identical
+SHA7019a6f6. V1's output-ownership failure and verified rollback remain
+retained; v2b uses the CPU-qualified host UID/GID for private evidence.
+
+The [production receipt](../../bench/qwen4_decode/receipts/20261209-dflash199-production.json)
+binds the full source, ELF, config, compose and owner-plan hashes to actual
+installed replay, vision and final-state evidence. This release is the new
+research baseline. The 200t/s goal remains open; the prior native state,
+PP64K and capacity qualifications keep their original scope and caveats.
+
+### R2: measured Q8 widths and full native AgentOps gain
+
+The selected source199 DFlash production baseline is qualified at90.9666t/s
+actual live and88.9546t/s installed frozen replay. The next candidate retains
+that target/drafter/spec8 profile and changes only `STRATA_Q4_Q8_POLICY=1`.
+
+- Same-ELF fixed-T4 screen:256 identical IDs, A159/O288 and98 actual windows;
+  verifier36.9671→31.2606ms/window and TG63.3930→73.5738t/s.
+- The first20 measured T1/2/4/8 rules gave93.6851t/s on all28 frozen native
+  requests. Actual all-width component timing then admitted24 additional
+  T3/5/6/7 rules, preserving all20 original selections.
+- Published source64fd156 /ELFa87abb1 /configdccea036 gives **100.970853t/s**:
+ 12993 actual emitted tokens in128680.7ms, all IDs/input-work/finishes exact.
+ This is1.14159× source199's88.4471t/s native replay. PP1512.7628t/s versus
+ 1514.9066t/s (about−0.14%). A8472/O10495 remains observed, not relabeled exact.
+
+[Native receipt](../../bench/qwen4_decode/receipts/20261209-r2-q8-native.json)
+pins both full replay stages and the selected native comparator.
+[All-width operator evidence](../../bench/qwen4_decode/receipts/q8-policy-allwidth-component.json)
+retains720 cases/114130944 exact words and all44 timing choices. Neither
+component ratios nor this native result close the200t/s actual-live goal.
+New-source state/STOP/reuse, PP64K/capacity, live TTCR and deployment proceed
+under a separately declared spec8→spec8 kernel transition; the old MTP4→DF8
+admission is retained unchanged.
+
+### R2 closed: Q8 native state, capacity and measured GPU budget
+
+Source64fd156 /ELFa87abb1 passes the explicit DFlash8 kernel-transition
+state suite, including real proposals,63 forced B8 rejection windows, hot
+target checkpoint/continuation, STOP and reset. The asynchronous STOP frontiers
+differ (9 vs10 tokens); common and own-control prefixes are exact, without
+claiming state equality across different frontiers. All15 applicable target
+comparisons were independently recomputed.
+
+- Paired PP64K pooled3035.3107 vs3038.7588t/s (ratio0.998865).
+- Context349000+16: exact IDs/full input work, PP2423.5118 vs2423.0895t/s.
+- Every arm retains context350000, INT8 KV and10240 resident experts.
+- All30 queued R2 jobs finished successfully. The lease exited0 and restored
+  the selected source199 healthy, loaded and idle before the new HTTP window.
+
+Fresh source64 SDK profiling has an exact work bridge across clean, SH0 and
+SH0+SDK:128 identical IDs, A82/O135,46 actual windows (initial T1 +45 T4).
+TG durations1885.6/1924.8/2510.7ms quantify SH0 and SDK perturbations. In the
+45-window interval after first emission, GPU union1418.094ms essentially equals
+kernel sum1418.095ms: the four GPUs remain sequential for decode.
+Diagnostic per-window GPU budgets are routed GU/down7.5142ms, target Q8 dense/
+shared/head5.8705ms, fused HC4.6893ms, named drafter3.0880ms, QSA1.9111ms,
+BF16 projections1.7634ms, GDN1.6361ms and GDN commit0.4417ms. The Q8 target
+head is separated by actual grid/call count:1.0250ms/window.
+
+These are diagnostic durations, not clean latency or HBM/occupancy counters.
+The EP component reference14.578ms differs from the actual routed7.514ms
+budget; its5.77ms saving cannot be directly projected onto the engine. Native
+EP qualification will decide its real effect. Full shapes, raw SDK and clock
+mapping remain private evidence; the public receipt preserves hashes and scope.
+
+[Q8 qualification and profiling receipt](../../bench/qwen4_decode/receipts/20261209-r2-q8-profile-and-qualification.json)
+records the strict work bridge and native gates. HTTP64/live TTCR and installed
+release gates continue; the actual-live200t/s goal remains open.
+
+### Source64:104.02t/s on live AgentOps, exact replay gate passed
+
+The complete owned HTTP window passes the separately declared DFlash8 Q8
+kernel transition. Across8 successful live tasks it emits30504 tokens in
+293246.2ms: **104.021808t/s**, versus90.966592t/s selected199 (+14.3517%).
+Application trajectories, final artifacts and token work match. Aggregate
+live TTCR512.906315s versus556.817800s (ratio0.921139).
+
+All28 frozen requests preserve target outputs/work/usage/finishes. Replay emits
+12993 tokens in127578.1ms:101.843498t/s, versus88.910330t/s selected199.
+Replay PP1526.771876t/s; actual live PP1528.124460t/s. Observed replay A8538/
+O10700 differs from the earlier proposal counts; raw `MISMATCH` is retained
+and is not relabelled. The explicit target-work comparison passes.
+
+The HTTP lease exited0 and restored selected199 healthy/loaded/idle. The first
+source64 production packet was refused at CPU admission, before service
+mutation, because its published-source evidence used an incompatible schema.
+A fresh fetch/remote-main/ancestor proof and a separate V2 packet fix that
+evidence mismatch without changing the deployment owner or performance gates.
+
+[Actual live and replay receipt](../../bench/qwen4_decode/receipts/20261209-q8-64-http.json)
+records counts, timings, task results, raw-status scope and hashes. Installed
+source64 qualification continues; the200t/s goal remains open.
+
+### Source64 installed: qualified production and new R3 baseline
+
+Source64fd156 /ELFa87abb1 /configdccea036 is actually installed and qualified
+in the distinct `gfx906-qwen4-decode-q8-64fd1568-20261209-v2` release. Its
+installed28-request replay generates12993 tokens in128110.4ms:
+**101.420337t/s**, PP1517.905304t/s, exact target work and finishes. The actual
+live qualification remains104.021808t/s with30504 generated tokens and
+512.906315s aggregate TTCR. The raw installed A8483/O10515 and `MISMATCH`
+proposal-counter status remain recorded, with explicit target equality.
+
+The red224 vision probe passes. Final configured/launched/actual ELF and
+config agree; service is healthy, loaded and idle at qualification completion.
+Context350000, INT8 KV and all10240 experts remain. Qualification SHA42814738
+and Compose SHAdd64e982 bind the actual installed release. V1's CPU evidence
+schema failure is retained; V2 passes the unchanged owner193 contract.
+
+[Installed release receipt](../../bench/qwen4_decode/receipts/20261210-q8-64-production.json)
+is the new baseline. R3 uses a fresh guarded lease with these actual pins;
+EP4, combined HC and measured-cost candidates still need hardware/E2E results.
+
+Profiling scope refinement: the earlier45-window interval starts after target
+T1 emission and still includes initial DFlash prefix reconstruction. Excluding
+the first DFlash window leaves44 T4 windows, GPU sum1369.1677ms and observed
+interval1496.2253ms. HtoD copies fall from83.72 decimal MB across
+the45-window interval to5.12 decimal MB. The reported context45.95ms/45 must
+not be interpreted as a recurring1ms append cost. The large verifier budgets
+remain; this refinement avoids overstating a context-overlap opportunity.
+[Warm-round addendum](../../bench/qwen4_decode/receipts/20261210-q8-warm-rounds.json)
+keeps the original diagnostic evidence and timing perturbation caveats.
+
+### R3: measured HC gain and the first EP epoch failure
+
+Combined HC sourcef584c70/ELFb039855 preserves all256 fixedT8 output IDs,
+work and A177/O574. Same-ELF clean pooled TG54.3975→56.3988t/s (+3.679%).
+The full adaptive28 replay preserves12993 target IDs/work/finishes and
+reaches102.614121t/s (126620.0ms), +1.6275% versus the qualified native64
+reference. PP is1514.8964t/s. This is a native result, not a new live baseline.
+State/rollback/hot/STOP/reset gates pass, including63 forcedB8 rejections;
+the9-versus10-token STOP frontiers do not establish state equality. PP64K,
+capacity and actual live/production gates remain separate.
+
+EP sourcec7165ab/ELF247346d passes copied foreign-weight byte proofs and all
+T1/T4 owner captures, with2243MiB still free onGPU3, but fails its firstT4
+epoch with device-wait error1. It drains to emptyKFD; no EP engine speedup
+is established. The old component gain is retained with its distinct scope.
+Source review identifies a possible queue cycle: the current owner's peer
+graph waits for a future stage before that owner's graph is submitted.
+Retained actual gfx906 queue tests support this mechanism; priority/queue-limit
+tuning is not a proven fix. The revised implementation uses three foreign
+peer graphs for each ten-layer owner stage and drains before advancing:
+16launches/window, still zero host scheduling per layer, unchanged timeout
+and canonical top-k contribution order. Hardware proof remains pending.
+
+[R3 checkpoint evidence](../../bench/qwen4_decode/receipts/20261210-r3-hc-native-ep-epoch.json)
+keeps the failure, successful HC data and qualification boundaries. The
+selected104.021808t/s actual-live source64 remains the production baseline;
+the200t/s objective remains open. Default-off measured per-width DFlash cost
+is published with exact default-behavior CPU proof, awaiting device tests.
+
+### Causal prompt lookup: executable CPU discriminator, parked
+
+The new causal lookup probe scores all28 actual inputs and12993 frozen target
+outputs. Proposals use only prompt and already emitted tokens, selecting the
+latest fully known seven-token continuation of the longest suffix among
+4/8/12/16/24/32. Future labels only score proposals. Independent brute-force
+checking passes10000 prefixes. A minimum8-token match covers11.36% of eligible
+positions and emits3.897 tokens per lookup window in the lookup-plus-T1 CPU
+schedule; minimum12 covers5.44% with4.638 tokens/window. Minimum4 covers26.89%
+but yields3.219. These anchors differ from DFlash, so neither a combined
+acceptance rate nor hardware TG follows. The path is parked as a primary
+architecture: limited long-match coverage does not justify diverting GPU work
+from EP and dense dataflow. [Probe and source-bound evidence](../../bench/qwen4_decode/receipts/20261210-causal-prompt-lookup.json).
+
+### HC native qualification complete; actual-live gate remains open
+
+Sourcef584c70/ELFb039855 passes the complete native state/performance/capacity
+suite. PP64K pooled3032.4385→3033.6668t/s (+0.0405%);349K prefill143880.2→
+143901.3ms is unchanged within this comparison. The349K sixteen-token decode
+regresses968.1→1000.8ms and remains explicit. Context350000, INT8 KV and all
+10240 resident experts are preserved. Full actual28 replay stays102.614121t/s
+with12993 exact IDs/work, +1.6275% against the selected64 native reference.
+The matched-frontier state/rollback/hot/STOP checks are distinct from clean
+performance runs, which carry no state-observer claim. [Native qualification](../../bench/qwen4_decode/receipts/20261210-hc-native-qualification.json)
+records actual counts, raw evidence hashes and independent review. Actual
+live TTCR and installed qualification are still required before selecting HC.
+
+### R3: stage-local EP4 is exact but negative on actual decode screens
+
+Source525e28b fixes the first-epoch failure by launching peer graphs only for
+the current ten-layer owner stage. Same-ELF off/on gates preserve all256 output
+IDs and request work. FixedT4 preservesA159/O288, fixedT8A177/O574.
+
+- T4:3450.4→3500.1ms pooled decode,74.1943→73.1408t/s (−1.42%).
+  The warm second request also regresses1568.7→1588.0ms.
+- T8:4710.1→4925.9ms,54.3513→51.9702t/s (−4.38%).
+- Adaptive:3604.0→3663.6ms,71.0322→69.8766t/s (−1.63%).
+  Actual proposal counts change129/154→139/178; target IDs/work stay exact.
+
+All four expert-bank activations and post-process empty-KFD checks pass. These
+are two-prompt diagnostic screens, not the primary full AgentOps metric. No
+EP4 live, state/capacity qualification or production promotion follows a
+negative screen. The earlier component gain used a local scatter baseline
+that differs from the engine and did not transfer to this architecture.
+
+[Exact screen receipt](../../bench/qwen4_decode/receipts/20261210-ep-stage-screens.json)
+retains raw hashes, cold/warm timings and all three scopes. The next EP
+hypothesis is adjacent two-rank participation, reducing three foreign returns
+and joins per layer to one while retaining canonical top-k slot reduction.
+Selected production remains source64/Q8 at104.021808t/s actual AgentOps.
+
+### R3 closure: width-specific cost does not improve full AgentOps
+
+The new cost policy's same-ELF two-prompt screen gains2.727%, but the full
+actual28 replay is neutral:12993 exact IDs/90331 read tokens,128687.4ms decode,
+100.965596t/s versus source64's100.970853t/s (ratio0.99994794). PP1511.46175t/s
+versus1512.76278. Actual noninitial widths T1..8 are
+[7,1162,1630,821,77,265,151,268],4381 windows; A8625/O11300.
+The policy changes allocation without reducing total decode time.
+
+[Full cost evidence](../../bench/qwen4_decode/receipts/20261210-width-cost-full.json)
+retains exact width/sample counts and the positive short screen separately.
+The feature remains default-off; state/capacity/live qualification and
+promotion are not pursued for this unchanged neutral candidate. Repricing
+can be revisited after a materially different verifier cost curve.
+
+R3 submitted33 jobs,31 returned0, two research failures were retained, and
+no job timed out. The guard exited0 and restored source64/Q8 healthy, loaded,
+and idle. [Recovery receipt](../../bench/qwen4_decode/receipts/20261210-r3-closure.json)
+pins the closed job ledger. Selected actual-live remains104.021808t/s.
+HC's1.627% full-native gain still needs live TTCR/installation qualification.
+
+R4 has a fresh selected64 lease. Execute independent EP2 and local Kquant
+screens from coherent source df37199, then full/native gates only for actual
+winners. Selective TP moves from a promising uncached component to the real
+verifier; its cached-output device-consumer failure is preserved.

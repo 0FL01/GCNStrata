@@ -1,0 +1,31 @@
+{
+  "build": {
+    "dependency_rebuild": true,
+    "micro_trace_compiled": true,
+    "object_inventory_closed": true,
+    "phase_trace_compiled": true,
+    "seconds": 83.57834527967498
+  },
+  "build_receipt_sha256": "05e41a3e18a7183b2826aae1139d1c4c6c24ef0099861c6a5f147251a701c4f6",
+  "combined_elf_hardware_tested": false,
+  "cpu": {
+    "phase_trace_reader_tests": 6,
+    "tree_micro_plans": 11828,
+    "tree_parent_reads": 455136
+  },
+  "cpu_receipt_sha256": "6d3c7a8637d6346ce1456b23479606dce5344b1f956f17d3c28b8ad63c36707f",
+  "elf_sha256": "f5064bf4cc3fdcfead91ccce07315a470981986782e1c2b0d2039590661d7eeb",
+  "goal_200_complete": false,
+  "kind": "R11-source-integration-checkpoint",
+  "production_qualified": false,
+  "production_source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+  "retained_hardware_receipts": {
+    "20261210-r11-adaptive-phase-fork.json": "242c2425626f8fd87cb9aab7437b7195bfc6734e79b754095d2f3f5d784e9b4e",
+    "20261210-r11-adaptive-phase-route-snapshot.json": "4e90102498f9cc61e203bf490512200bc09bea1605304903c4247fa856523d92",
+    "20261210-tree-micro-r11.json": "b9b9415a333b9ae138214e66b891f05d262b4e486aef1ff3e506dc08fa31a1a0",
+    "native-w4a4-r11-component.json": "1ccdb9bca93f41436c49dbf12095a630609d0f5b0744033f295c6418f78baa70"
+  },
+  "schema": 1,
+  "source_commit": "d112e56b0b7bcd596ac82f13723607152a58d8d3",
+  "status": "COHERENT_BUILD_AND_CPU_PASS"
+}

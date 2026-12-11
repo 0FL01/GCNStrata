@@ -1,0 +1,273 @@
+{
+  "status": "ACTUAL_COMPONENT_PASS_LOCAL_RUNTIME_QUALIFICATION_PENDING",
+  "probe_source_commit": "b20a6444627193fbb01bf94b48b92d3cc36a594c",
+  "probe_elf_sha256": "bd0fc8e79be954c285db08ffd55291f34fe8af22d997b00b5e8c64a7dadbb9de",
+  "gate_manifest_sha256": "8f278b3ca4f37fc16296f8ca3bca71084dc4af3d88a77f12def0f5e9f420b7c8",
+  "component_receipt_sha256": "6b6de70449b1dad0adca0b69333db92314509a5d1f832deda49742d7117b660a",
+  "raw_log_sha256": "61d0d0375d3dc35a6c6baabb142af5d0bba80bc9dd855b45f4ffa0d119fcc043",
+  "target_sha256": "ddf9620184778d9e286c97176ef8d0954dd29808e16755de722da8078fb12cbc",
+  "physical_device": 0,
+  "closure": {
+    "status": "PASS_KQUANT_COMPONENT",
+    "cases": 12,
+    "skipped_unsupported": 0,
+    "variants": 6,
+    "checked_bytes": 280350720,
+    "scope": "actual native weights/routes; eager and captured full-byte parity; component timing only"
+  },
+  "observed_wall_seconds": 6.385686321998946,
+  "runtime_flag": "STRATA_Q4_KQUANT_REUSE=1",
+  "default_enabled": false,
+  "selected_local_variants": [
+    {
+      "layer": 10,
+      "T": 1,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 1,
+      "activation_lds": false,
+      "selected": false,
+      "abba_ms": [
+        0.0784959495,
+        0.0795039475,
+        0.0791679502,
+        0.0780879498
+      ],
+      "baseline_us": 78.29194964999999,
+      "candidate_us": 79.33594885000001,
+      "speedup": 0.9868407800608285,
+      "saved_us": -1.0439992000000065
+    },
+    {
+      "layer": 10,
+      "T": 2,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 1,
+      "activation_lds": false,
+      "selected": true,
+      "abba_ms": [
+        0.121407902,
+        0.114103949,
+        0.113527954,
+        0.119671905
+      ],
+      "baseline_us": 120.5399035,
+      "candidate_us": 113.8159515,
+      "speedup": 1.059077413239391,
+      "saved_us": 6.723951999999992
+    },
+    {
+      "layer": 10,
+      "T": 4,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 2,
+      "activation_lds": true,
+      "selected": true,
+      "abba_ms": [
+        0.208871841,
+        0.180855846,
+        0.18073585,
+        0.208471847
+      ],
+      "baseline_us": 208.671844,
+      "candidate_us": 180.79584799999998,
+      "speedup": 1.1541849346009319,
+      "saved_us": 27.875996000000015
+    },
+    {
+      "layer": 10,
+      "T": 8,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 2,
+      "activation_lds": true,
+      "selected": true,
+      "abba_ms": [
+        0.387583756,
+        0.321303797,
+        0.321271801,
+        0.387439752
+      ],
+      "baseline_us": 387.51175400000005,
+      "candidate_us": 321.28779900000006,
+      "speedup": 1.2061203544178158,
+      "saved_us": 66.223955
+    },
+    {
+      "layer": 20,
+      "T": 1,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 1,
+      "activation_lds": false,
+      "selected": false,
+      "abba_ms": [
+        0.0783523023,
+        0.0792643011,
+        0.0791203022,
+        0.078136301
+      ],
+      "baseline_us": 78.24430165,
+      "candidate_us": 79.19230165,
+      "speedup": 0.9880291394460309,
+      "saved_us": -0.9480000000000044
+    },
+    {
+      "layer": 20,
+      "T": 2,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 1,
+      "activation_lds": false,
+      "selected": true,
+      "abba_ms": [
+        0.119135904,
+        0.111095953,
+        0.110647905,
+        0.118439949
+      ],
+      "baseline_us": 118.7879265,
+      "candidate_us": 110.87192900000001,
+      "speedup": 1.0713976709109119,
+      "saved_us": 7.915997499999994
+    },
+    {
+      "layer": 20,
+      "T": 4,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 2,
+      "activation_lds": true,
+      "selected": true,
+      "abba_ms": [
+        0.207263851,
+        0.171399844,
+        0.171471894,
+        0.20619185
+      ],
+      "baseline_us": 206.72785050000002,
+      "candidate_us": 171.43586900000003,
+      "speedup": 1.2058611287466334,
+      "saved_us": 35.291981499999984
+    },
+    {
+      "layer": 20,
+      "T": 8,
+      "gu_type": 12,
+      "down_type": 13,
+      "rows": 2,
+      "activation_lds": true,
+      "selected": true,
+      "abba_ms": [
+        0.38465569,
+        0.294983792,
+        0.294919801,
+        0.382855749
+      ],
+      "baseline_us": 383.7557195,
+      "candidate_us": 294.95179650000006,
+      "speedup": 1.3010794443491378,
+      "saved_us": 88.80392299999995
+    },
+    {
+      "layer": 32,
+      "T": 1,
+      "gu_type": 13,
+      "down_type": 14,
+      "rows": 1,
+      "activation_lds": false,
+      "selected": false,
+      "abba_ms": [
+        0.0851201475,
+        0.0865361512,
+        0.0868721485,
+        0.0841281474
+      ],
+      "baseline_us": 84.62414745000001,
+      "candidate_us": 86.70414985,
+      "speedup": 0.9760103477907524,
+      "saved_us": -2.080002399999989
+    },
+    {
+      "layer": 32,
+      "T": 2,
+      "gu_type": 13,
+      "down_type": 14,
+      "rows": 1,
+      "activation_lds": false,
+      "selected": true,
+      "abba_ms": [
+        0.132327902,
+        0.123079956,
+        0.123111904,
+        0.132071948
+      ],
+      "baseline_us": 132.199925,
+      "candidate_us": 123.09593,
+      "speedup": 1.0739585378655492,
+      "saved_us": 9.103995000000003
+    },
+    {
+      "layer": 32,
+      "T": 4,
+      "gu_type": 13,
+      "down_type": 14,
+      "rows": 2,
+      "activation_lds": true,
+      "selected": true,
+      "abba_ms": [
+        0.2275038,
+        0.176903903,
+        0.177063894,
+        0.227423859
+      ],
+      "baseline_us": 227.4638295,
+      "candidate_us": 176.9838985,
+      "speedup": 1.2852232967396182,
+      "saved_us": 50.47993099999998
+    },
+    {
+      "layer": 32,
+      "T": 8,
+      "gu_type": 13,
+      "down_type": 14,
+      "rows": 2,
+      "activation_lds": true,
+      "selected": true,
+      "abba_ms": [
+        0.436279726,
+        0.341423798,
+        0.341607809,
+        0.436303759
+      ],
+      "baseline_us": 436.2917425,
+      "candidate_us": 341.5158035,
+      "speedup": 1.27751552938018,
+      "saved_us": 94.77593900000004
+    }
+  ],
+  "capture_sha256": {
+    "10-T1": "308ebd0c204f742371fa038801c6a7e7e55e832c7de673be689fdd880faabf2a",
+    "20-T1": "7d4c9e8b39fcef00f0dddecede7fde7653938ad48cf5043e484f2f111d4e8504",
+    "32-T1": "fbaaa74c616de62cd2426484a5ae8d3075ff8060674e0b5c70ae4ce89fbcc427",
+    "10-T2": "5886dbb60fbef67863f64729768c116d01428a245a4a14e02b6ae85f5975d5cf",
+    "20-T2": "60185eeb6039898b0d6030db9b22d49d34be248b8f48f3b9821f4cea3512ddce",
+    "32-T2": "e21694ea879e0c17a89d5ae2dd39d0b944d20a0757ce835a485218cd4433e601",
+    "10-T4": "bfe5969897b23c9a2948ffe0e4116dd0a66fef17255dd963feaad0aeb41b0990",
+    "20-T4": "42ceaa70b3a48a631462262c7d4f05f8f5c66cfd81dc97464891ee7f84decc16",
+    "32-T4": "ad3d9fff9af1465b44357a131c4564dee0747b80316b1dda09a4f098bb78df81",
+    "10-T8": "14f93531b4d4ec448003644977a9e66f895967c55f4f7a61f0bf911b133ed966",
+    "20-T8": "857a4c0686ed7d71eb157556f029007af8ff529d3752073aa01f587c008f0b45",
+    "32-T8": "c2e115c842efa69badbd617b3a611b109a79909c449b370250deafca3e387f12"
+  },
+  "scope": [
+    "Actual target weights, actual MoE inputs/routes/output for T1/2/4/8",
+    "Warmed component ABBA includes plan/activation quantization/experts/canonical combine; per-phase diagnostics retained privately",
+    "Full-byte scratch/per-expert/output parity, eager and poisoned graph replay; separate input/weight immutability and allocation guards",
+    "Local full-resident G1 verifier only; global grouped and EP helpers unchanged",
+    "No whole-engine or AgentOps speed claim; no extrapolation from three layers to all40",
+    "T1 regression retained; T3/5/6/7 remain stock pending measurements"
+  ]
+}

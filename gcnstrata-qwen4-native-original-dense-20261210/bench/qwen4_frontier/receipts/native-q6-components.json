@@ -1,0 +1,643 @@
+{
+  "E2E_PP_gain_claim": false,
+  "ELFs": {
+    "current_bucket_control": {
+      "sha256": "d70ec1f6c97666871f8a8b8197c71dbeb989916da6356d109470a257c76d88d4",
+      "source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da"
+    },
+    "planar": {
+      "sha256": "a9fc5e876622b8251ba1f5a5e3416598b50787c60e7770fca2387001c0a54f55",
+      "source_commit": "451b51f3419e9fb98d14cd19079f62d2ad726a9c"
+    },
+    "signed_bytes": {
+      "sha256": "e7e3ed5d73699678a8150daa3e37fb12516f3a9170f5a728a51029a834b76a28",
+      "source_commit": "451b51f3419e9fb98d14cd19079f62d2ad726a9c"
+    }
+  },
+  "GPU_execution_by_independent_replay": false,
+  "GPU_execution_in_recorded_experiment": true,
+  "actual_full_dispatch": {
+    "active_experts": 242,
+    "down_ctas": 21824,
+    "down_hint": 0,
+    "down_launches": 6,
+    "down_rectangular_ctas": 29312,
+    "down_selected_j_groups": {
+      "16": 2,
+      "32": 1,
+      "40": 2,
+      "48": 2,
+      "64": 7,
+      "8": 2
+    },
+    "grid": "bucketed_compact",
+    "gu_ctas": 6736,
+    "gu_hint": 0,
+    "gu_launches": 6,
+    "gu_rectangular_ctas": 8608,
+    "gu_selected_j_groups": {
+      "16": 2,
+      "32": 1,
+      "40": 2,
+      "48": 2,
+      "64": 7,
+      "8": 2
+    },
+    "gu_values": 33554432,
+    "order": "full",
+    "schedule": "bucketed",
+    "tokens": 4096,
+    "values": 67108864
+  },
+  "bucket_bracket": {
+    "after_ms": 24.88784,
+    "after_over_before": 0.9995823399397845,
+    "before_ms": 24.898239,
+    "time_drift_percent": -0.04176600602154856
+  },
+  "comparisons": {
+    "bytes": {
+      "auxiliary_MiB_per_layer": 282.0,
+      "auxiliary_bytes_per_layer": 295698432,
+      "break_even_chunks_vs_old_bucket": 2506,
+      "candidate_initialization_records": [
+        {
+          "conversion_wall_ms": 832.292131,
+          "device_allocation_wall_ms": 0.249539,
+          "scope": "one_layer_host_aux_allocation_conversion_device_allocation_upload",
+          "upload_device_ms": 44.337444,
+          "upload_wall_ms": 44.37398,
+          "wall_ms": 1007.406159
+        },
+        {
+          "conversion_wall_ms": 832.35825,
+          "device_allocation_wall_ms": 0.248505,
+          "scope": "one_layer_host_aux_allocation_conversion_device_allocation_upload",
+          "upload_device_ms": 45.890236,
+          "upload_wall_ms": 45.929539,
+          "wall_ms": 1008.250839
+        }
+      ],
+      "candidate_median_ms": 24.4907195,
+      "candidate_process_max_below_control_and_bucket_process_min": true,
+      "candidate_process_medians_ms": [
+        24.491199,
+        24.49024
+      ],
+      "control_median_ms": 24.8962395,
+      "control_process_medians_ms": [
+        24.89712,
+        24.895359
+      ],
+      "current_bucket_median_ms": 24.8930395,
+      "current_bucket_process_medians_ms": [
+        24.898239,
+        24.88784
+      ],
+      "down_candidate_median_ms": 7.56232,
+      "down_consumer_processes": {
+        "candidate_process_medians_ms": [
+          7.55696,
+          7.56768
+        ],
+        "control_process_medians_ms": [
+          7.97664,
+          7.9776
+        ],
+        "scope": "down-only on fully validated original Hq; separate events, not part of full-chain aggregate",
+        "time_reduction_percent": 5.199871632870002
+      },
+      "down_control_median_ms": 7.977119999999999,
+      "down_speed_ratio": 1.0548508923187592,
+      "down_time_reduction_percent": 5.199871632870003,
+      "first_use_serial_estimates_ms": [
+        1031.897358,
+        1032.741079
+      ],
+      "median_initialization_wall_ms": 1007.828499,
+      "old_bucket_speed_ratio": 1.0164274471397217,
+      "old_bucket_throughput_gain_percent": 1.6427447139721663,
+      "old_bucket_time_reduction_percent": 1.6161947599850133,
+      "same_ELF_time_reduction_percent": 1.6288403716553226,
+      "saved_chain_ms_per_measured_chunk_vs_old_bucket": 0.40231999999999957,
+      "saved_down_ms_per_measured_chunk": 0.4147999999999996
+    },
+    "planar": {
+      "auxiliary_MiB_per_layer": 218.0,
+      "auxiliary_bytes_per_layer": 228589568,
+      "break_even_chunks_vs_old_bucket": null,
+      "candidate_initialization_records": [
+        {
+          "conversion_wall_ms": 48.384722,
+          "device_allocation_wall_ms": 0.273384,
+          "scope": "one_layer_host_aux_allocation_conversion_device_allocation_upload",
+          "upload_device_ms": 34.465591,
+          "upload_wall_ms": 34.505044,
+          "wall_ms": 182.985919
+        },
+        {
+          "conversion_wall_ms": 48.291359,
+          "device_allocation_wall_ms": 0.258923,
+          "scope": "one_layer_host_aux_allocation_conversion_device_allocation_upload",
+          "upload_device_ms": 36.052788,
+          "upload_wall_ms": 36.092341,
+          "wall_ms": 186.915951
+        }
+      ],
+      "candidate_median_ms": 24.9429595,
+      "candidate_process_max_below_control_and_bucket_process_min": false,
+      "candidate_process_medians_ms": [
+        24.93552,
+        24.950399
+      ],
+      "control_median_ms": 24.8975205,
+      "control_process_medians_ms": [
+        24.89296,
+        24.902081
+      ],
+      "current_bucket_median_ms": 24.8930395,
+      "current_bucket_process_medians_ms": [
+        24.898239,
+        24.88784
+      ],
+      "first_use_serial_estimates_ms": [
+        207.921439,
+        211.86635
+      ],
+      "median_initialization_wall_ms": 184.95093500000002,
+      "old_bucket_speed_ratio": 0.9979986336424914,
+      "old_bucket_throughput_gain_percent": -0.20013663575085827,
+      "old_bucket_time_reduction_percent": -0.200537985728903,
+      "same_ELF_time_reduction_percent": -0.18250411722726279,
+      "saved_chain_ms_per_measured_chunk_vs_old_bucket": -0.049920000000000186
+    }
+  },
+  "device_component_parity_qualified": true,
+  "evidence_sha256": {
+    "collected_closure": "297b9e9c6e52bc20eabe52de868aad3e1c9dfe4cdd5dac6287ebdb01f59a1a91",
+    "completed_summary": "c5c877d9ffa09127ef112ef6b472b77875335a46c3b2fccd67c8595d4a50d257",
+    "frozen_v3_driver": "6ab32345848020d217b9fad8db86cb4c48908515a647aef37390bad9f36513c0",
+    "independent_CPU_replay": "b3c0d429b2e7ba852537bfc1761cb57e5c0430c0db65cf4cb63d83ed9fcd3776"
+  },
+  "full_shape_samples": [
+    {
+      "arm": "bucket",
+      "process_upper_median_ms": 24.898239,
+      "role": "bucket",
+      "samples_ms": [
+        24.857599,
+        24.886881,
+        24.896957,
+        24.902719,
+        24.898239,
+        24.888,
+        24.90752,
+        24.908319,
+        24.89296,
+        24.90752,
+        24.88368,
+        24.91568
+      ],
+      "sequence": 1
+    },
+    {
+      "arm": "control",
+      "process_upper_median_ms": 24.89296,
+      "role": "planar",
+      "samples_ms": [
+        24.89296,
+        24.90448,
+        24.90896,
+        24.888479,
+        24.87536,
+        24.890079,
+        24.882401,
+        24.901279,
+        24.853439,
+        24.91328,
+        24.88192,
+        24.907999
+      ],
+      "sequence": 2
+    },
+    {
+      "arm": "planar",
+      "process_upper_median_ms": 24.93552,
+      "role": "planar",
+      "samples_ms": [
+        24.932159,
+        24.889919,
+        24.92528,
+        24.947519,
+        24.93392,
+        24.93552,
+        24.94656,
+        24.93376,
+        24.94768,
+        24.94656,
+        24.92992,
+        24.94512
+      ],
+      "sequence": 3
+    },
+    {
+      "arm": "planar",
+      "process_upper_median_ms": 24.950399,
+      "role": "planar",
+      "samples_ms": [
+        24.931681,
+        24.950399,
+        24.94208,
+        24.958879,
+        24.929279,
+        24.950399,
+        24.96032,
+        24.951361,
+        24.94944,
+        24.94816,
+        24.951839,
+        24.95216
+      ],
+      "sequence": 4
+    },
+    {
+      "arm": "control",
+      "process_upper_median_ms": 24.902081,
+      "role": "planar",
+      "samples_ms": [
+        24.93088,
+        24.90304,
+        24.87888,
+        24.897921,
+        24.902081,
+        24.926081,
+        24.888319,
+        24.91184,
+        24.915039,
+        24.8736,
+        24.86384,
+        24.882401
+      ],
+      "sequence": 5
+    },
+    {
+      "arm": "control",
+      "process_upper_median_ms": 24.89712,
+      "role": "bytes",
+      "samples_ms": [
+        24.896959,
+        24.888161,
+        24.89584,
+        24.89712,
+        24.90592,
+        24.884159,
+        24.92144,
+        24.91168,
+        24.90192,
+        24.9016,
+        24.86624,
+        24.889441
+      ],
+      "separate_down_consumer": {
+        "process_upper_median_ms": 7.97664,
+        "samples_ms": [
+          7.99488,
+          7.97872,
+          7.97664,
+          7.97232,
+          7.97136,
+          7.97632,
+          7.97968,
+          7.98208,
+          7.97664,
+          7.98368,
+          7.97408,
+          7.97504
+        ]
+      },
+      "sequence": 6
+    },
+    {
+      "arm": "bytes",
+      "process_upper_median_ms": 24.491199,
+      "role": "bytes",
+      "samples_ms": [
+        24.500959,
+        24.50112,
+        24.475679,
+        24.48192,
+        24.48032,
+        24.48048,
+        24.491199,
+        24.497919,
+        24.475201,
+        24.5112,
+        24.497761,
+        24.48624
+      ],
+      "separate_down_consumer": {
+        "process_upper_median_ms": 7.55696,
+        "samples_ms": [
+          7.55776,
+          7.55376,
+          7.55056,
+          7.55216,
+          7.5504,
+          7.55696,
+          7.55744,
+          7.55792,
+          7.55888,
+          7.55744,
+          7.54976,
+          7.55296
+        ]
+      },
+      "sequence": 7
+    },
+    {
+      "arm": "bytes",
+      "process_upper_median_ms": 24.49024,
+      "role": "bytes",
+      "samples_ms": [
+        24.50304,
+        24.49024,
+        24.50448,
+        24.48144,
+        24.475201,
+        24.482399,
+        24.50736,
+        24.49696,
+        24.488319,
+        24.47456,
+        24.5072,
+        24.443359
+      ],
+      "separate_down_consumer": {
+        "process_upper_median_ms": 7.56768,
+        "samples_ms": [
+          7.56464,
+          7.56688,
+          7.56304,
+          7.5696,
+          7.56768,
+          7.564,
+          7.56512,
+          7.57152,
+          7.56768,
+          7.57104,
+          7.5704,
+          7.56144
+        ]
+      },
+      "sequence": 8
+    },
+    {
+      "arm": "control",
+      "process_upper_median_ms": 24.895359,
+      "role": "bytes",
+      "samples_ms": [
+        24.87056,
+        24.877439,
+        24.910721,
+        24.91168,
+        24.91296,
+        24.892639,
+        24.905279,
+        24.89296,
+        24.870239,
+        24.895359,
+        24.901279,
+        24.890079
+      ],
+      "separate_down_consumer": {
+        "process_upper_median_ms": 7.9776,
+        "samples_ms": [
+          7.98496,
+          7.97936,
+          7.96832,
+          7.97568,
+          7.9736,
+          7.9776,
+          7.97616,
+          7.98032,
+          7.98656,
+          7.98592,
+          7.9736,
+          7.97056
+        ]
+      },
+      "sequence": 9
+    },
+    {
+      "arm": "bucket",
+      "process_upper_median_ms": 24.88784,
+      "role": "bucket",
+      "samples_ms": [
+        24.87232,
+        24.85088,
+        24.85648,
+        24.89344,
+        24.88784,
+        24.864479,
+        24.887199,
+        24.90048,
+        24.897921,
+        24.854401,
+        24.899361,
+        24.889441
+      ],
+      "sequence": 10
+    }
+  ],
+  "history": {
+    "earlier_timings_reused": false,
+    "earlier_v2_attempt": "Failed in the old bucket stderr validator after 12 successful prefix processes; the whole flag expectation was corrected from 0/0 to source-defined 0/1. It remains a failed incomplete attempt.",
+    "this_v3_is_a_fresh_full_matrix": true
+  },
+  "kind": "QWEN4_NATIVE_Q6_LAYER32_COMPONENTS",
+  "mechanism_and_limits": {
+    "eight_layer_signed_auxiliary_storage_MiB_source_calculation": 2256,
+    "eight_layer_storage_scope": "8 x 282MiB arithmetic only; actual full-model residency, 350K capacity and cache high-water with this auxiliary are not qualified.",
+    "first_use_estimate": "Reported first_use_serial_estimate is auxiliary initialization wall time plus device-event chain time; it is explicitly an estimate, not measured end-to-end latency.",
+    "interpretation": "The signed-byte result supports this lossless DOWN representation on the measured layer and capture. The separate DOWN saving of 0.4148ms is close to the full-chain saving of 0.40552ms against its same-ELF control; separate event measurements do not form an exact additive decomposition. Planar showed no gain.",
+    "memory_traffic_measured": false,
+    "occupancy_measured": false,
+    "planar_disposition": "Rejected for runtime integration: no component speed gain and additional startup/storage cost.",
+    "signed_bytes_disposition": "Research result retained; runtime integration deferred. The small one-layer gain does not establish sufficient model PP benefit or full-memory/lifetime qualification.",
+    "source_proven": "Planar preserves native packed codes and bit unpack while changing source addresses/load alignment. Signed bytes losslessly predecode the original Q6 codes and preserve original scales, integer dot4, LDS mapping and FP32 fold. Canonical original weights remain allocated.",
+    "startup_break_even": "Signed bytes require 2506 repetitions of this measured 4096-token component to cover median initialization at the measured saving against the current bucket. This is conditional on unchanged shape/routing and persistent lifetime, not an E2E workload forecast.",
+    "static_J64_evidence": {
+      "original_bucket": {
+        "FMAC": 64,
+        "SDOT4": 512,
+        "VGPR": 82,
+        "instructions": 2348,
+        "private_segment_fixed_size": 0
+      },
+      "planar": {
+        "FMAC": 64,
+        "SDOT4": 512,
+        "VGPR": 77,
+        "instructions": 2345,
+        "private_segment_fixed_size": 0
+      },
+      "signed_bytes": {
+        "FMAC": 64,
+        "SDOT4": 512,
+        "VGPR": 75,
+        "instructions": 2137,
+        "private_segment_fixed_size": 0
+      },
+      "source_receipt": "bench/qwen4_frontier/receipts/round19-native-down-build.json"
+    },
+    "storage_extents_not_measured_traffic": {
+      "original_native_DOWN_bytes": 220200960,
+      "original_native_row_bytes": 420,
+      "planar_additional_bytes": 228589568,
+      "planar_auxiliary_row_bytes": 436,
+      "signed_auxiliary_row_bytes": 564,
+      "signed_bytes_additional_bytes": 295698432
+    },
+    "whole_model_auxiliary_high_water_qualified": false
+  },
+  "method": {
+    "allocation_control": "Each same-ELF control allocates and uploads the identical auxiliary as its candidate. The current bucket bracket allocates no auxiliary.",
+    "clock": "HIP device events on complete standalone component; numerical/readback checks outside timed intervals",
+    "cold_context_claim": false,
+    "completed_processes": 22,
+    "full_order": [
+      "current_bucket",
+      "planar/control",
+      "planar/planar",
+      "planar/planar",
+      "planar/control",
+      "bytes/control",
+      "bytes/bytes",
+      "bytes/bytes",
+      "bytes/control",
+      "current_bucket"
+    ],
+    "full_shape_processes": 10,
+    "numerical_prefix_processes": 12,
+    "numerical_prefixes": [
+      {
+        "DOWN_CTAs": 256,
+        "DOWN_fullword_values_per_process": 16384,
+        "GU_CTAs": 128,
+        "GU_fullword_values_per_process": 8192,
+        "active_experts": 8,
+        "all_four_arms_exact": true,
+        "processes": 4,
+        "selected_J_groups": {
+          "8": 1
+        },
+        "tokens": 1
+      },
+      {
+        "DOWN_CTAs": 2816,
+        "DOWN_fullword_values_per_process": 540672,
+        "GU_CTAs": 1408,
+        "GU_fullword_values_per_process": 270336,
+        "active_experts": 88,
+        "all_four_arms_exact": true,
+        "processes": 4,
+        "selected_J_groups": {
+          "16": 1,
+          "8": 5
+        },
+        "tokens": 33
+      },
+      {
+        "DOWN_CTAs": 5888,
+        "DOWN_fullword_values_per_process": 4210688,
+        "GU_CTAs": 2824,
+        "GU_fullword_values_per_process": 2105344,
+        "active_experts": 173,
+        "all_four_arms_exact": true,
+        "processes": 4,
+        "selected_J_groups": {
+          "16": 1,
+          "24": 1,
+          "32": 1,
+          "40": 1,
+          "48": 1,
+          "8": 6
+        },
+        "tokens": 257
+      }
+    ],
+    "sample_aggregation": "The native probe reports sorted(samples)[n//2], the upper middle sample when n=12. Two process estimates are combined with statistics.median. Raw full-shape samples are retained below.",
+    "separate_down_consumer_timed_samples": 66,
+    "startup_cost": "One full-layer host allocation/conversion/device allocation/upload is measured separately. No per-chain repack occurs.",
+    "statistical_scope": "Two candidate processes and two matching control processes per representation at one actual layer/capture; no broader confidence or workload extrapolation.",
+    "timed_samples_per_full_process": 12,
+    "timed_samples_per_prefix_process": 3,
+    "total_chain_timed_samples": 156,
+    "warmup_iterations_per_process": 3
+  },
+  "native_runtime_qualified": false,
+  "numerical_and_integrity": {
+    "Hq_differing_bytes": 0,
+    "Q8_guard_bytes_checked_per_integrity_phase": 36864,
+    "all_auxiliary_payloads_match_within_representation": true,
+    "all_original_input_payloads_match_across_matched_prefix_arms": true,
+    "all_processes_passed": 22,
+    "canary_guard_allocations": {
+      "auxiliary_control_and_candidate": 14,
+      "current_bucket": 13
+    },
+    "canary_words_checked_per_integrity_phase": {
+      "auxiliary_control_and_candidate": 1792,
+      "current_bucket": 1664
+    },
+    "canonical_weights_match_across_all_processes": true,
+    "different_words": 0,
+    "full_DOWN_words_per_full_process": 67108864,
+    "full_GU_words_per_full_process": 33554432,
+    "full_shape_Hq_bytes_checked": 18892800,
+    "full_shape_original_input_readback_bytes_per_phase": 623254028,
+    "guard_differences": 0,
+    "nonfinite_values": 0,
+    "oracle": "Independent original gathered MMQ; fullword GU/DOWN comparison, final timed DOWN and separate poisoned replay",
+    "original_payload_readback": "Complete weights, activations, slot map, source rows, bounds and identity map; auxiliary readback covers every byte for both control and candidate. Payload digests remain private.",
+    "original_weight_readback_bytes_including_guarded_buffer_extent": 589303808,
+    "separate_down_consumer": "Signed-byte control and candidate additionally validate every precomputed original Hq byte before/after timed and poisoned DOWN checks. These events are separate and are not summed with chain events.",
+    "unwritten_poison_words": 0
+  },
+  "performance_accepted_for_runtime": false,
+  "production_promoted": false,
+  "recovery": {
+    "ELF_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+    "authenticated_recovery_PASS": true,
+    "healthy_loaded_idle_and_selected_pins_PASS": true,
+    "last_owned_candidate_absent": true,
+    "lease_exit": 0,
+    "owner_exit": 0,
+    "source_commit": "b0af266c2c57eb0e437160dfd5ec2ea390767917"
+  },
+  "schema": 1,
+  "scope": {
+    "FF": 512,
+    "active_experts_at_full_tokens": 242,
+    "actual_model_layer": 32,
+    "actual_quant_pair": [
+      "Q5_K GU",
+      "Q6_K DOWN"
+    ],
+    "chain": "activation quantization -> original GU -> SwiGLU -> hidden quantization -> DOWN",
+    "device": "gfx906 wave64",
+    "experts": 256,
+    "full_model_residency_tested": false,
+    "full_tokens": 4096,
+    "hidden": 2048,
+    "layout": "full resident expert order with bucketed compact CTA grid; original GU and DOWN hints zero",
+    "model_PP_measured": false,
+    "original_weight_payload_retained": true,
+    "other_layers_or_routing_distributions_tested": false,
+    "physical_GPU": 3,
+    "top_k": 8
+  },
+  "source_commit": "451b51f3419e9fb98d14cd19079f62d2ad726a9c",
+  "source_tree": "2c31c946d508c651a809ebef1c00bb7620b0551b",
+  "status": "DEVICE_EXACT_FULL22_COMPONENT_MATRIX_PASS"
+}

@@ -1,0 +1,108 @@
+{
+  "build_receipt_sha256": "006fc8f6817fd1e41c1685109311e9d0ed390dca83c30081be93495ea9d61365",
+  "candidate": "variant11: retained fused norm/down plus canonical row-parallel up for T1..4; T5..8 stock",
+  "closure": {
+    "actual_captured_outputs": true,
+    "changed_actual_graph_inputs": true,
+    "compared_words": 139825152,
+    "inplace_and_guards": true,
+    "kind": "closure",
+    "prefix_widths_are_actual_width_trajectories": false,
+    "status": "PASS",
+    "weights_immutable": true
+  },
+  "decision": "Park variant11. No remaining-device run, runtime integration or E2E throughput claim.",
+  "elf_sha256": "f08b986df1080b42b2bf0d9a6e84f4ec7950e165cd6581959f584cf71ed265d8",
+  "graph_nodes_per_eight_reads": {
+    "narrow_candidate": 16,
+    "narrow_reference": 8
+  },
+  "interpretation": [
+    "The full narrow HC chain slowed for every tested T1..4 despite exact outputs and unchanged arithmetic bodies.",
+    "The norm/down-only specialization uses68 VGPR atT1 and70 atT2..4, compared with73 for the retained fused UPT1 kernel; neither has scratch. This small static resource change does not establish an occupancy gain.",
+    "The candidate adds a launch and a full norm/down-to-up boundary. Their contribution and the loss of overlap are not isolated by this experiment; no HBM or cache attribution is claimed.",
+    "The same retained graphs and sync allocations passed actual A-to-B-to-A payload changes, in-place updates, guards and sync-word recycling.",
+    "T1..7 are prefixes of actual T8 captures. Eight distinct HC reads are measured; this is not an actual narrow verifier trajectory or production TG test."
+  ],
+  "physical_device": 0,
+  "raw_log_sha256": "b7aa5eecc9306c3944ffe8b4d86a8095d4ba1dcef54f4851a3e69e58c73e70bf",
+  "raw_receipt_sha256": "d3e2ce546f730e4572bd4994f0770ea7be333832f417aaa48ba25a5f436468c6",
+  "resource_receipt_sha256": "ef4f5970d77eae16087a19c364307541239137f4af3afa5fef5b82737bb3618a",
+  "schema": "qwen4.decode.hc-narrow-two-launch.v1",
+  "source_commit": "4ea1e9f2c8d37773ce321c4e8b59f0c513c630c6",
+  "status": "EXACT_NEGATIVE_COMPONENT_RESULT",
+  "summaries": [
+    {
+      "T": 1,
+      "candidate_chain_us": 318.759501,
+      "kind": "summary",
+      "ratio": 0.872005,
+      "reference_chain_us": 277.960002,
+      "saved_chain_us": -40.799499,
+      "variant": 11
+    },
+    {
+      "T": 2,
+      "candidate_chain_us": 360.239744,
+      "kind": "summary",
+      "ratio": 0.924606,
+      "reference_chain_us": 333.079748,
+      "saved_chain_us": -27.159996,
+      "variant": 11
+    },
+    {
+      "T": 3,
+      "candidate_chain_us": 411.559746,
+      "kind": "summary",
+      "ratio": 0.934104,
+      "reference_chain_us": 384.439752,
+      "saved_chain_us": -27.119994,
+      "variant": 11
+    },
+    {
+      "T": 4,
+      "candidate_chain_us": 482.599512,
+      "kind": "summary",
+      "ratio": 0.971322,
+      "reference_chain_us": 468.759745,
+      "saved_chain_us": -13.839766,
+      "variant": 11
+    },
+    {
+      "T": 5,
+      "candidate_chain_us": 685.959741,
+      "kind": "summary",
+      "ratio": 1.00064,
+      "reference_chain_us": 686.398998,
+      "saved_chain_us": 0.439256,
+      "variant": 11
+    },
+    {
+      "T": 6,
+      "candidate_chain_us": 716.639265,
+      "kind": "summary",
+      "ratio": 1.000391,
+      "reference_chain_us": 716.919258,
+      "saved_chain_us": 0.279993,
+      "variant": 11
+    },
+    {
+      "T": 7,
+      "candidate_chain_us": 833.639234,
+      "kind": "summary",
+      "ratio": 1.000672,
+      "reference_chain_us": 834.19925,
+      "saved_chain_us": 0.560015,
+      "variant": 11
+    },
+    {
+      "T": 8,
+      "candidate_chain_us": 910.799503,
+      "kind": "summary",
+      "ratio": 0.998682,
+      "reference_chain_us": 909.599006,
+      "saved_chain_us": -1.200497,
+      "variant": 11
+    }
+  ]
+}

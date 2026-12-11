@@ -1,0 +1,46 @@
+{
+  "status": "ROOT_SELECTED_STOCK_T1_ACTUAL_DEPLOYMENT_REPLAY_PASS",
+  "deployed_sha256": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+  "remote_deployment_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-9b506394-v1",
+  "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+  "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+  "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+  "authenticated_http_smoke": {
+    "status": "SELECTED_T1_AUTHENTICATED_HTTP_SMOKE_PASS",
+    "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+    "alias": "orcarouter-Qwen3.8-Flash-Next-B3-Abliterated-Q4_0",
+    "unauthenticated_status": 401,
+    "sampled_completion_tokens": 19,
+    "sampled_finish": "stop",
+    "sampled_content": "A stable sort is an algorithm that preserves the original relative order of elements with equal keys.",
+    "reasoning_budget": 32,
+    "budget_completion_tokens": 128,
+    "budget_finish": "length",
+    "budget_content": "A stable sort preserves the original order of equal keys because it never swaps or reorders elements that compare as equal. When two items have the same key, their relative order from the input is kept in the output.\n\nExample:\n\nInput:\n\n```text\n(2, \"apple\"), (1, \"banana\"), (2, \"cherry\")\n```\n\nSort by the",
+    "count_tokens": 69,
+    "legacy_policy_count": 66,
+    "reasoning_tool_literals_plain": true,
+    "idle": true
+  },
+  "rollback": {
+    "compose": "/home/radneon/strata/compose.yaml.before-stock-t1-9b506394-deploy-stock-t1-9b506394-v1",
+    "compose_sha256": "28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0",
+    "release": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+    "ELF": "de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a"
+  },
+  "schema": "stock-t1-production-r1-checkpoint-v1",
+  "original_scope_and_frozen_failures_preserved": true,
+  "source_archive_not_duplicated_in_git": true,
+  "canonical_source_archive_sha256": "eee70e362560068316bbfc625402335fe18a264d499a6a5de6ce99c993ec4258",
+  "current_performance_measurements_are_predeployment_same_ELF": true,
+  "RnD_active": true,
+  "next_experiments": [
+    "HC short clean ABBA",
+    "T1 placement ABBA",
+    "KNOWN_PP4",
+    "sustained medium/long decode"
+  ]
+}

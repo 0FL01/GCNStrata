@@ -1,0 +1,190 @@
+{
+  "status": "FAILED_CANONICAL_BUILD_V1_PRESERVED_NINE_LIBRARY_INVENTORY_EXACT",
+  "failure_scope": "observer assumed four archives although actual I15 and isolated v4 both produce nine",
+  "inventory": {
+    "ud-t1-roleview-v4-main-9b506394674a-v1-build": {
+      "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "libraries": {
+        "libstrata_core.a": {
+          "sha256": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+          "bytes": 344472
+        },
+        "libstrata_engine.a": {
+          "sha256": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+          "bytes": 4203762
+        },
+        "libstrata_kernels.a": {
+          "sha256": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+          "bytes": 16536852
+        },
+        "libstrata_kernels_cpu.a": {
+          "sha256": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+          "bytes": 1503412
+        },
+        "libstrata_mmq.a": {
+          "sha256": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+          "bytes": 15885286
+        },
+        "libstrata_mmq_w4a4.a": {
+          "sha256": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+          "bytes": 949230
+        },
+        "libstrata_prefill.a": {
+          "sha256": "683dc2baad5fcbc806d339f66613a4250895c80ed5dd5587692775b45d684349",
+          "bytes": 1225706
+        },
+        "libstrata_qwen35.a": {
+          "sha256": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+          "bytes": 1022040
+        },
+        "libstrata_spec.a": {
+          "sha256": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452",
+          "bytes": 34420
+        }
+      }
+    },
+    "ud-t1-roleview-i15-runtime-v4-build": {
+      "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "libraries": {
+        "libstrata_core.a": {
+          "sha256": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+          "bytes": 344472
+        },
+        "libstrata_engine.a": {
+          "sha256": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+          "bytes": 4203762
+        },
+        "libstrata_kernels.a": {
+          "sha256": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+          "bytes": 16536852
+        },
+        "libstrata_kernels_cpu.a": {
+          "sha256": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+          "bytes": 1503412
+        },
+        "libstrata_mmq.a": {
+          "sha256": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+          "bytes": 15885286
+        },
+        "libstrata_mmq_w4a4.a": {
+          "sha256": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+          "bytes": 949230
+        },
+        "libstrata_prefill.a": {
+          "sha256": "683dc2baad5fcbc806d339f66613a4250895c80ed5dd5587692775b45d684349",
+          "bytes": 1225706
+        },
+        "libstrata_qwen35.a": {
+          "sha256": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+          "bytes": 1022040
+        },
+        "libstrata_spec.a": {
+          "sha256": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452",
+          "bytes": 34420
+        }
+      }
+    },
+    "ud-loopfast-i15-build": {
+      "ELF": "de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a",
+      "libraries": {
+        "libstrata_core.a": {
+          "sha256": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+          "bytes": 344472
+        },
+        "libstrata_engine.a": {
+          "sha256": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+          "bytes": 4203762
+        },
+        "libstrata_kernels.a": {
+          "sha256": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+          "bytes": 16536852
+        },
+        "libstrata_kernels_cpu.a": {
+          "sha256": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+          "bytes": 1503412
+        },
+        "libstrata_mmq.a": {
+          "sha256": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+          "bytes": 15885286
+        },
+        "libstrata_mmq_w4a4.a": {
+          "sha256": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+          "bytes": 949230
+        },
+        "libstrata_prefill.a": {
+          "sha256": "683dc2baad5fcbc806d339f66613a4250895c80ed5dd5587692775b45d684349",
+          "bytes": 1225706
+        },
+        "libstrata_qwen35.a": {
+          "sha256": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+          "bytes": 1022040
+        },
+        "libstrata_spec.a": {
+          "sha256": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452",
+          "bytes": 34420
+        }
+      }
+    }
+  },
+  "production_unchanged": true,
+  "original_exit": 1,
+  "ELF_and_all_nine_archives_identical_to_isolated_v4": true,
+  "files": {
+    "build.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "source-receipt.json": {
+      "sha256": "d81c4f4323b37367de282239ef5efd1709ee5df9dd9d6a14fc331b99ff72ecab",
+      "bytes": 16481
+    },
+    "source-tree-parity.json": {
+      "sha256": "661234a84d7c48fe9cf24aaded30e65a253f8f046545fdb8cd212a82d1559426",
+      "bytes": 713
+    },
+    "production-before.json": {
+      "sha256": "a814ec668e826d48cb1dcca54de281707385f32613185d809ca6d05b457fec8a",
+      "bytes": 972
+    },
+    "production-after-failure.json": {
+      "sha256": "a814ec668e826d48cb1dcca54de281707385f32613185d809ca6d05b457fec8a",
+      "bytes": 972
+    },
+    "production-before-container.json": {
+      "sha256": "c773e464855ce63ef70b37fb11bd9ac0a5d48b889c8d72741387e7b2a0f1dde1",
+      "bytes": 1253
+    },
+    "production-after-failure-container.json": {
+      "sha256": "c773e464855ce63ef70b37fb11bd9ac0a5d48b889c8d72741387e7b2a0f1dde1",
+      "bytes": 1253
+    },
+    "failure-production-parity.json": {
+      "sha256": "7e8350cd398ae4782f100ac71db5b71fc9a9bfc1da358a7486c7403b9a27fc11",
+      "bytes": 243
+    },
+    "build-step-1-command.json": {
+      "sha256": "0ce5c6a4f349f5adcfb1a2e535f6acfbeb9452250b511675256d9f145aa026fb",
+      "bytes": 2180
+    },
+    "build-step-2-command.json": {
+      "sha256": "93d2b34d47309b0256bd6bb4a726041445f780e244c6a7eb468eefd7a3fb6c15",
+      "bytes": 1346
+    },
+    "launch-job.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "launch-job.log": {
+      "sha256": "f2f23bdb26135e4a127ebc04677113f16a3b9a3a4611c441756cb8e4aa40ad6e",
+      "bytes": 1864959
+    },
+    "launch-staging.json": {
+      "sha256": "d04f67c2389314dfbf4ef19c1ad2b52ada43b147535a31a5d90713b94d6a558e",
+      "bytes": 1663
+    },
+    "launch-build-command.json": {
+      "sha256": "53e9dab0397f3a04caa636491d3d69fa1dfd45ce9e317f3f6a86c953893462eb",
+      "bytes": 705
+    }
+  }
+}

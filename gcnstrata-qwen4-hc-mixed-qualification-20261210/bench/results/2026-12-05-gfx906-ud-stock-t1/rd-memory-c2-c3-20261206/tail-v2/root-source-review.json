@@ -1,0 +1,48 @@
+{
+  "GPU_executed": false,
+  "MTP_logical_max_cells393216_distinct_from_window_ring16384_verified": true,
+  "Session_arena_subpointers_never_individually_freed": true,
+  "actual_ordinary_late_boundary_after_PFSessions_verifiers_MTP_PlSnap_before_graph_prepare": true,
+  "actual_startup_cache_host_map_hash_not_device_payload_hash": true,
+  "all_four_prefill_GPU_objects_and_N4_exact_gate_required": true,
+  "all_four_prefill_GPU_objects_and_eight_other_libraries_exact_gate_retained": true,
+  "all_owner_QSA_foreign_PLE_and_MTP_consumers_checked_before_release": true,
+  "candidate_source_receipt_sha256": "6555564a70ae53f3a8bdcf260acc13f920db3ceb847a0e7b89e77f64eaa6ea6a",
+  "canonical_generate_locals_and_Prefill_stage_count_scope_verified": true,
+  "correction": "generate.cpp is the strata executable source, not a libstrata_program.a member; CMakeLists.txt add_executable(strata src/program/generate.cpp) and canonical nine-library inventory verified.",
+  "expected_changed_host_objects": [
+    "generate.cpp.o",
+    "prefill.cpp.o"
+  ],
+  "expected_changed_static_libraries": [
+    "libstrata_prefill.a"
+  ],
+  "expected_unchanged_static_libraries": 8,
+  "foreign_PLE_release_uses_existing_ownership_API": true,
+  "full_candidate_patch_read_by_root": true,
+  "generate_object_path": "CMakeFiles/strata.dir/src/program/generate.cpp.o",
+  "limits": [
+    "Actual C++ compilation and ELF identity remain pending.",
+    "Startup admission assertions still need hardware execution.",
+    "No quality, state, AgentOps or speed qualification."
+  ],
+  "manifest_files_rehashed": 13,
+  "namespace_compile_correction": "strata::ModelFamily in both new guards; no other runtime change",
+  "new_selected_R3_recovery_required": true,
+  "old_T2_guards_preserved": true,
+  "original_GEMM_64MiB_scratch_and_bytes_needed_unchanged": true,
+  "patch_sha256": "377180aaab8f71fb5c22a0de77f4163ab18048c28427e3960a902862b8e5fb89",
+  "physical_saving_claim": false,
+  "production_changed": false,
+  "requested_total_bytes": 620430336,
+  "root_exact_two_file_patch_replayed": true,
+  "separate_RoPE_holds_keep_admission_price_until_late_boundary": true,
+  "source_files": {
+    "src/prefill/prefill.cpp": "de56b56959c8dd6e81e338c84715b3f306f0b94d51905a39474c5dd358ef9b62",
+    "src/program/generate.cpp": "46dd26613de2528e47c15db4a08f4b75bc0dcb343419e96346379fc3f480158f"
+  },
+  "source_manifest_sha256": "135b89267204be3f962389d900147fc64e7ab1128ef9a6f03ee5b54c4e792a41",
+  "status": "ROOT_T1_MEMORY_TAIL_SOURCE_REVIEW_PASS_PENDING_ACTUAL_BUILD",
+  "supersedes_review_sha256": "368125322a44185474e1c7df99b58c104438f1917e27fd28a759c59adf7440a1",
+  "v1_source_and_failed_build_preserved": true
+}

@@ -1,0 +1,403 @@
+{
+  "all_copied_provenance_sources_exact": true,
+  "all_four_selected_T1_lease_files_exact": true,
+  "blockers": [
+    {
+      "actual_PP_short_histogram": {
+        "184": 3,
+        "234": 7,
+        "240": 1,
+        "398": 1
+      },
+      "file": "checks.py:85; driver.py:81; README_RU.md:17",
+      "frozen_expected": [
+        184,
+        240,
+        404
+      ],
+      "kind": "actual_HC_dispatch_observer_wrong",
+      "proof": [
+        {
+          "PP_parts": [
+            4096,
+            2047
+          ],
+          "cap": 1,
+          "ckpt": false,
+          "finish": "length",
+          "resume": 0,
+          "tag": "warm-I06"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 256,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "coding-C04-256"
+        },
+        {
+          "PP_parts": [],
+          "cap": 128,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 496,
+          "tag": "short-live-continuation"
+        },
+        {
+          "PP_parts": [
+            184
+          ],
+          "cap": 256,
+          "ckpt": false,
+          "finish": "length",
+          "resume": 0,
+          "tag": "coding-C01-256"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 2,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "ragged-C04-cap2"
+        },
+        {
+          "PP_parts": [],
+          "cap": 1,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 242,
+          "tag": "short-to-L243"
+        },
+        {
+          "PP_parts": [],
+          "cap": 1,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 243,
+          "tag": "short-to-L244"
+        },
+        {
+          "PP_parts": [
+            4096,
+            4096,
+            1642
+          ],
+          "cap": 1,
+          "ckpt": true,
+          "finish": "stop",
+          "resume": 0,
+          "tag": "snapshot-prime"
+        },
+        {
+          "PP_parts": [
+            398,
+            6
+          ],
+          "cap": 128,
+          "ckpt": true,
+          "finish": "stop",
+          "resume": 9835,
+          "tag": "snapshot-append405"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 2,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "snapshot-detour"
+        },
+        {
+          "PP_parts": [],
+          "cap": 1,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 10258,
+          "tag": "snapshot-live-L10259"
+        },
+        {
+          "PP_parts": [],
+          "cap": 1,
+          "ckpt": true,
+          "finish": "stop",
+          "resume": 10259,
+          "tag": "snapshot-live-L10260"
+        },
+        {
+          "PP_parts": [
+            240
+          ],
+          "cap": 512,
+          "ckpt": false,
+          "finish": "cancel",
+          "resume": 0,
+          "tag": "STOP-decode"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 256,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "reset-after-decode-STOP"
+        },
+        {
+          "PP_parts": [
+            4096,
+            4096,
+            4096,
+            4096
+          ],
+          "cap": 128,
+          "ckpt": false,
+          "finish": "cancel",
+          "resume": 0,
+          "tag": "STOP-prefill"
+        },
+        {
+          "PP_parts": [
+            184
+          ],
+          "cap": 256,
+          "ckpt": false,
+          "finish": "length",
+          "resume": 0,
+          "tag": "reset-after-prefill-STOP"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 256,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "forced-C04-256"
+        },
+        {
+          "PP_parts": [
+            184
+          ],
+          "cap": 1,
+          "ckpt": false,
+          "finish": "length",
+          "resume": 0,
+          "tag": "force-reset-detour"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 256,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "reset-after-force"
+        },
+        {
+          "PP_parts": [
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4095
+          ],
+          "cap": 128,
+          "ckpt": false,
+          "finish": "stop",
+          "resume": 0,
+          "tag": "cold-65536"
+        },
+        {
+          "PP_parts": [
+            234,
+            6
+          ],
+          "cap": 256,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 0,
+          "tag": "fresh-after-65536"
+        },
+        {
+          "PP_parts": [],
+          "cap": 128,
+          "ckpt": true,
+          "finish": "length",
+          "resume": 496,
+          "tag": "continuation-after-65536"
+        },
+        {
+          "PP_parts": [
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4096,
+            4095
+          ],
+          "cap": 128,
+          "ckpt": false,
+          "finish": "stop",
+          "resume": 0,
+          "tag": "cold-262144"
+        }
+      ],
+      "reason": "ckpt=True splits C04 into234+6 and append405 into398+6; ShortState receives actual T without padding to240/404.",
+      "resolution": "Versioned observer/schema/metadata only. Keep the23 request schedule, ckpt flags, IDs, budgets and state oracle exact.",
+      "source_and_actual_fixture_expected": [
+        184,
+        234,
+        240,
+        398
+      ]
+    },
+    {
+      "actual_dependency": "/home/radneon/strata-rd/ud-loopfast-20261203/source-r0/tools/strata_tokenizer.py",
+      "actual_remote_difference_demonstrated": false,
+      "checked_dependency": "source-v5/tools/strata_tokenizer.py at v5 source directory",
+      "file": "wire.py:66-68",
+      "kind": "inherited_unpinned_import_closure_gap",
+      "pinned_tokenizer_sha256": "ff86bd9e236ecd70a471af4b2b0ab32d15b481dedba2e870fcaf538520cd97a0",
+      "resolution": "Use the already frozen D/'source-v5/tools' import or explicitly pin the actual R/source-r0 file before importing; no tokenizer bytes or workload changes required."
+    }
+  ],
+  "documentation_note": "README line14 mentions dead spare separately; actual policy.COMMITTED still requires dead equality. Do not waive it.",
+  "hardware_GPU_MI50_HTTP_build_or_model_called": false,
+  "host_checker_reexecuted_exact": true,
+  "host_checker_scope": "B0 current role-ON state raw replay; no actual new HC T coverage",
+  "input_bytes": 886141,
+  "input_sha256": "e0c882fc84d0d2581209a6a71416e48c12c14fe822e072bc05f5e262f54192bf",
+  "manifest_sha256": "44f1480f4bf977aab396a3828e4bc18a00de49b59b2564c3cea75ab5fad265f7",
+  "packet": "t1-hc-short-default-pw2-state-v1",
+  "passed_source_review": {
+    "B0_reference_env_scrubbed_and_C0_N1_same_B0_files": true,
+    "ELF_bridge": {
+      "B0": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "C0": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+      "N1": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188"
+    },
+    "N4_kernel_object": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c",
+    "STOP_decode_PP_reset64K_and256K_preserved": true,
+    "T1_HC_admission_owned_fixed4K_four_owners_BF16_no_loan_peer_helper": true,
+    "actual_four_owner_snapshot_MTP_readbacks_required": true,
+    "all_owner_future_and_compute_copy_KV_stream_drain_includes_error_unwind": true,
+    "canonical_v4_commit": "9b506394674ac6165c06005c78295221365a50fa",
+    "completed_boundaries_L244_L10260_and_snapshot_L10259_preserved": true,
+    "current_B0_inputs_and_outputs_authoritative": true,
+    "force_miss_policy_matched_across_B0_C0_N1": true,
+    "no_IQ1_or_T2_trajectory_oracle": true,
+    "normal_vs_forced_not_an_exact_gate": true,
+    "previous_state_scope_preserved": true,
+    "runtime_frozen_hash_guards_accept_staged_data_filter_modes": true,
+    "same_role_ON_PW2_spec6_W2_default_CPU_static_placement": true,
+    "state_owner_schema_new_fields_fail_closed": true,
+    "unchanged_matched_non_cancel_requests": 21,
+    "unchanged_schedule_requests_per_arm": 23
+  },
+  "performance_state_or_AgentOps_qualification_claim": false,
+  "source_frozen_v1_modified": false,
+  "source_points": {
+    "actual_T": "prefill.cpp:3531-3548; hc_bf16_n4.hpp:243-264",
+    "admission": "generate.cpp:9852-9914,12678-12684",
+    "canonical_runtime_files": {
+      "include/strata/prefill/prefill.hpp": "ba94250cc7a17c76796fa45def11571f8c36728bfc190717a8051b463a538f15",
+      "src/kernels/cpu/native_expert.cpp": "c9e598d0f8c6a44e9c6f2ef329b30dc2ae9b0ec0ae49246d347d92e6a7466e60",
+      "src/prefill/hc_bf16_n4.cu": "3176f95ddeff43c366bd5e3962c17e519d298bde7f939f3639ebd01f44ee91e6",
+      "src/prefill/hc_bf16_n4.hpp": "fd4150d76d1223e693cda5554dfbeb0a1c95b2baeddcaa03295f7817fefc7ff6",
+      "src/prefill/prefill.cpp": "42c92cb0e442fa228469852bed4b81c4f2860a52057efaafd6fc270843d5fc5f",
+      "src/program/generate.cpp": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953",
+      "tools/strata_tokenizer.py": "ff86bd9e236ecd70a471af4b2b0ab32d15b481dedba2e870fcaf538520cd97a0"
+    },
+    "drain": "prefill.cpp:5544-5573,5646-5650",
+    "prepare": "prefill.cpp:1596-1628"
+  },
+  "status": "INDEPENDENT_HC_DEFAULT_PW2_STATE_V1_BLOCKED_BEFORE_GPU",
+  "tar_members": 54,
+  "verified_payloads": 53
+}

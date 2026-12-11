@@ -1,0 +1,102 @@
+{
+  "kind": "clean-E2E-screen",
+  "profile_timers": false,
+  "order": "ABBA",
+  "results": [
+    {
+      "n": 256,
+      "A_pp_tps": 177.5866255072665,
+      "B_pp_tps": 175.43859649122808,
+      "gain_percent": -1.2095668859649078,
+      "exact": true,
+      "A_pp_ms": [
+        1452.3,
+        1430.8
+      ],
+      "B_pp_ms": [
+        1482.1,
+        1436.3
+      ]
+    },
+    {
+      "n": 2048,
+      "A_pp_tps": 718.2562645764286,
+      "B_pp_tps": 707.426597582038,
+      "gain_percent": -1.507772020725373,
+      "exact": true,
+      "A_pp_ms": [
+        2852.3,
+        2850.4
+      ],
+      "B_pp_ms": [
+        3028.1,
+        2761.9
+      ]
+    },
+    {
+      "n": 8192,
+      "A_pp_tps": 1134.2175947719657,
+      "B_pp_tps": 1205.1932766927803,
+      "gain_percent": 6.257677737320244,
+      "exact": true,
+      "A_pp_ms": [
+        7346.9,
+        7098.3
+      ],
+      "B_pp_ms": [
+        6786.6,
+        6807.9
+      ]
+    },
+    {
+      "n": 16384,
+      "A_pp_tps": 1743.4331288474125,
+      "B_pp_tps": 1815.6128967913162,
+      "gain_percent": 4.1400938613356475,
+      "exact": true,
+      "A_pp_ms": [
+        9398.7,
+        9396.4
+      ],
+      "B_pp_ms": [
+        9033.6,
+        9014.3
+      ]
+    },
+    {
+      "n": 32768,
+      "A_pp_tps": 1952.149461443142,
+      "B_pp_tps": 2037.6842236179343,
+      "gain_percent": 4.381568310428441,
+      "exact": true,
+      "A_pp_ms": [
+        16816.9,
+        16754.3
+      ],
+      "B_pp_ms": [
+        16027.2,
+        16134.8
+      ]
+    },
+    {
+      "n": 65536,
+      "A_pp_tps": 2211.7003864131075,
+      "B_pp_tps": 2332.453656826509,
+      "gain_percent": 5.459748126609343,
+      "exact": true,
+      "A_pp_ms": [
+        29655.8,
+        29607.2
+      ],
+      "B_pp_ms": [
+        28160.0,
+        28034.9
+      ]
+    }
+  ],
+  "limitations": [
+    "two observations per arm; no confidence interval",
+    "32 output tokens; not sustained decode qualification",
+    "A1 startup overlapped brief HC standalone compilation; later arms had no compiler activity"
+  ]
+}

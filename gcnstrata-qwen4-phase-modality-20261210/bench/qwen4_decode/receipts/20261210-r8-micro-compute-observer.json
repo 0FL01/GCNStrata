@@ -1,0 +1,824 @@
+{
+  "arms": {
+    "diagnostic_off": {
+      "checks": {
+        "041_same_geometry_t1": {
+          "case": "actual/cold",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              86,
+              294
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "actual/cold": {
+          "case": "actual/cold",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              86,
+              294
+            ],
+            "reference": [
+              86,
+              294
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "hot/repeat": {
+          "case": "hot/repeat",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              78,
+              350
+            ],
+            "reference": [
+              78,
+              350
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        }
+      },
+      "elf_sha256": "f2faee8b627c94eef3c74c6314d6e189f7409f8bc640d7df454dd7001add687f",
+      "native_log_sha256": "0789127cb9e220dd65d78eff727dfc1905dd3d4ec440cf9ace1578e59ff3d7ef",
+      "request_work": {
+        "actual/cold": {
+          "accept": 86,
+          "finish": "length",
+          "generated": 128,
+          "offered": 294,
+          "read_n": 3751,
+          "reused": 0
+        },
+        "hot/repeat": {
+          "accept": 78,
+          "finish": "length",
+          "generated": 128,
+          "offered": 350,
+          "read_n": 4,
+          "reused": 3747
+        }
+      },
+      "result_sha256": "fecb58a46f9400bab4877927de5719fb980e8e281434570f61ac7a2724693b39",
+      "tg_ms": {
+        "actual/cold": 1680.1,
+        "hot/repeat": 1863.1
+      }
+    },
+    "diagnostic_on": {
+      "checks": {
+        "041_same_geometry_t1": {
+          "case": "actual/cold",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              86,
+              294
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "actual/cold": {
+          "case": "actual/cold",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              86,
+              294
+            ],
+            "reference": [
+              86,
+              294
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        },
+        "hot/repeat": {
+          "case": "hot/repeat",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              78,
+              350
+            ],
+            "reference": [
+              78,
+              350
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        }
+      },
+      "elf_sha256": "f2faee8b627c94eef3c74c6314d6e189f7409f8bc640d7df454dd7001add687f",
+      "native_log_sha256": "452d56b06d30e7df6747abeaaee9d20c04c9073d7998170a5fe307a7f0670d5b",
+      "request_work": {
+        "actual/cold": {
+          "accept": 86,
+          "finish": "length",
+          "generated": 128,
+          "offered": 294,
+          "read_n": 3751,
+          "reused": 0
+        },
+        "hot/repeat": {
+          "accept": 78,
+          "finish": "length",
+          "generated": 128,
+          "offered": 350,
+          "read_n": 4,
+          "reused": 3747
+        }
+      },
+      "result_sha256": "cd168ed52102cbb1d35abd1505eeded10c48175fb452345012c25fca19b2e423",
+      "tg_ms": {
+        "actual/cold": 1683.4,
+        "hot/repeat": 1867.0
+      }
+    },
+    "original": {
+      "checks": {
+        "041_same_geometry_t1": {
+          "case": "actual/cold",
+          "committed_state_equal": true,
+          "draft_counters_observed": {
+            "candidate": [
+              86,
+              294
+            ],
+            "reference": [
+              0,
+              0
+            ]
+          },
+          "full_gdn_state_equal": true,
+          "output_ids_equal": true,
+          "raw_drafter_and_spare_state_equality_claim": false
+        }
+      },
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "native_log_sha256": "b653f606bddc17917ef18f44571627edab0d3a54a3b0d5f46c4bf565dfd6fbc1",
+      "request_work": {
+        "actual/cold": {
+          "accept": 86,
+          "finish": "length",
+          "generated": 128,
+          "offered": 294,
+          "read_n": 3751,
+          "reused": 0
+        },
+        "hot/repeat": {
+          "accept": 78,
+          "finish": "length",
+          "generated": 128,
+          "offered": 350,
+          "read_n": 4,
+          "reused": 3747
+        }
+      },
+      "result_sha256": "8d456685825d3f5d448de1784020dc8d65c04bbd56ff9597016d61f04ee18342",
+      "tg_ms": {
+        "actual/cold": 1675.0,
+        "hot/repeat": 1856.1
+      }
+    }
+  },
+  "conservative_compute_overlap_ms_at_least": {
+    "1": 8.065434,
+    "2": 0.986589,
+    "3": 0.063272,
+    "4": 0.0
+  },
+  "evidence": {
+    "binding_sha256": "272e3b5dd8882cf3eafb965731830699a518e7d04e305542cbe75b81e266fe7b",
+    "lease_plan_sha256": "74a46dbea3ac04532a28e2f739f3bb8e581cd98f2a80cb60efa0c57e5b987e2c",
+    "native_on_bytes": 3393178,
+    "native_on_sha256": "452d56b06d30e7df6747abeaaee9d20c04c9073d7998170a5fe307a7f0670d5b",
+    "offline_actual_rows_and_negative_mutations_sha256": "bb2d72ace3656faf837c4410b91964c3d8f87658521d9c44e99170b6593473c7",
+    "plan_sha256": "1a2acbc60164fa51c424f72e9b97537a324ddd46a012d29c53f29389f8becd8f",
+    "reader_replay_exact": true,
+    "root_independent_review_sha256": "61aa757d0b7787ce4cdebf3ba6195d860b7edef3e950c4795716f9e03e73ca90",
+    "same_geometry_041_e12_t1_row_sha256": "349855c10b98b3d79685a433044dea36a4c0ce1c44eedb88b6b8fa33d1635633",
+    "same_geometry_041_selected64_t1_row_sha256": "30c358526f152aa059a7a95386189cd62dcaf237fe1954dcae9b626e16798f63",
+    "same_geometry_041_summary_sha256": "d1f15d459b1bfffe15611e9dae38a98732b4a176e081b2ee6b6d9d5bd034cb7c",
+    "small_hardware_bundle_sha256": "abc982003a9e0ad726861457b0cc19dbddb039d60480532a36ed3a03ce6b02b9",
+    "summary_sha256": "5fa174239cd656aa8eda0e136d4a9240fde9ca67d883a8714a878d7d2b8ef366",
+    "timeline_sha256": "cb399444c8ce6fa8d8abf62b2bf98273473643f5cbb6927fddde7ea25805ab8d"
+  },
+  "four_gpu_overlap_proven": false,
+  "kfd_after": "EMPTY",
+  "limits": [
+    "Single matched trials, fixedT8 corpus request23; no full adaptive distribution or clean speed claim.",
+    "Cold ON/OFF bounds the whole cold/graph-mixed recorded request, not the isolated focus window.",
+    "Hot diagnosticOFF/original bounds codegen; hot ON/OFF has no focused sample recording.",
+    "Clock evidence assumes affine constant-frequency wall clocks and interpolation inside all64 brackets per GPU.",
+    "Only conservative interiors of sampled Q8 thread0 wave dot/reduce/write bodies prove overlap; LDS preload is excluded.",
+    "Phase compute envelopes include other kernels and gaps; they do not prove continuous issue, occupancy, or Q8-only cost.",
+    "No four-GPU sampled overlap was proved; absence in this sparse sample does not prove that none exists.",
+    "Diagnostic ELF is excluded from production selection; default build omits observer code."
+  ],
+  "perturbation": {
+    "cold_on_over_off_including_focused_recording": 1.0019641687994763,
+    "hot_off_over_original_codegen": 1.0037713485264803,
+    "hot_on_over_off_markers_without_focused_recording": 1.002093285384574,
+    "hot_second_request_has_no_focused_recording": true,
+    "recording_cost_scope": "native TG of the cold first request containing focused samples; cold/graph mixed, not isolated-window overhead",
+    "recording_request": "actual/cold",
+    "repeat_semantics": "hot/repeat without RESET",
+    "single_matched_trials": true
+  },
+  "phase_budgets": {
+    "0": {
+      "clock": {
+        "bracket_span_ns": 9872138699,
+        "feasible_vertices": 4,
+        "model": "affine constant-frequency wall clock, interpolation only",
+        "nominal_deviation_ppm_bounds": [
+          -4.692024919618346,
+          -4.234813823704997
+        ],
+        "nominal_khz": 25000,
+        "ns_per_tick_bounds": [
+          39.99981231900321,
+          39.99983060744705
+        ],
+        "post_samples": 32,
+        "pre_samples": 32,
+        "quantization_and_host_resolution_margin_ns": 81.0,
+        "round_trip_ns_max": 38443,
+        "round_trip_ns_min": 2150
+      },
+      "compute_samples": 5632,
+      "dropped": 0,
+      "groups": [
+        {
+          "compute_envelope_ms_bounds": [
+            4.134700599790724,
+            4.134702490230587
+          ],
+          "payload_ms_bounds": [
+            0.002399988739140193,
+            0.002399989836446823
+          ],
+          "publish_ms_bounds": [
+            0.019199909913121545,
+            0.019199918691574586
+          ],
+          "wait_ms_bounds": [
+            0.002399988739140193,
+            0.002399989836446823
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.215340221425834,
+            4.2153421487352
+          ],
+          "payload_ms_bounds": [
+            0.00223998948986418,
+            0.002239990514017035
+          ],
+          "publish_ms_bounds": [
+            0.01903991066384553,
+            0.019039919369144797
+          ],
+          "wait_ms_bounds": [
+            0.002399988739140193,
+            0.002399989836446823
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.286859885852213,
+            4.286861845861315
+          ],
+          "payload_ms_bounds": [
+            0.00223998948986418,
+            0.002239990514017035
+          ],
+          "publish_ms_bounds": [
+            0.018559912916017492,
+            0.01855992140185543
+          ],
+          "wait_ms_bounds": [
+            0.00223998948986418,
+            0.002239990514017035
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.319819731203071,
+            4.319821706281852
+          ],
+          "payload_ms_bounds": [
+            0.002399988739140193,
+            0.002399989836446823
+          ],
+          "publish_ms_bounds": [
+            0.018719912165293506,
+            0.01871992072428522
+          ],
+          "wait_ms_bounds": [
+            0.002399988739140193,
+            0.002399989836446823
+          ]
+        }
+      ],
+      "maximum_endpoint_uncertainty_ns": 2272.6820196423314,
+      "sampled_q8_conservative_union_ms": 2.28818,
+      "totals": {
+        "between_groups_ms_bounds": [
+          0.007359965466696592,
+          0.007359968831770258
+        ],
+        "compute_envelope_ms_bounds": [
+          16.956720438271844,
+          16.956728191108954
+        ],
+        "entry_ms_bounds": [
+          0.015999924927601286,
+          0.01599993224297882
+        ],
+        "payload_ms_bounds": [
+          0.009279956458008746,
+          0.009279960700927715
+        ],
+        "publish_ms_bounds": [
+          0.07551964565827807,
+          0.07551968018686003
+        ],
+        "stage_ms_bounds": [
+          17.076879874478127,
+          17.076887682253727
+        ],
+        "tail_ms_bounds": [
+          0.0025599879884162058,
+          0.0025599891588766114
+        ],
+        "wait_ms_bounds": [
+          0.009439955707284758,
+          0.009439960023357504
+        ]
+      }
+    },
+    "1": {
+      "clock": {
+        "bracket_span_ns": 11667369898,
+        "feasible_vertices": 4,
+        "model": "affine constant-frequency wall clock, interpolation only",
+        "nominal_deviation_ppm_bounds": [
+          -4.210766080676165,
+          -3.8092914986768203
+        ],
+        "nominal_khz": 25000,
+        "ns_per_tick_bounds": [
+          39.99983156935677,
+          39.999847628340056
+        ],
+        "post_samples": 32,
+        "pre_samples": 32,
+        "quantization_and_host_resolution_margin_ns": 81.0,
+        "round_trip_ns_max": 16768,
+        "round_trip_ns_min": 2170
+      },
+      "compute_samples": 5568,
+      "dropped": 0,
+      "groups": [
+        {
+          "compute_envelope_ms_bounds": [
+            4.243022133551089,
+            4.2430238370238
+          ],
+          "payload_ms_bounds": [
+            0.025599892204388335,
+            0.025599902482137633
+          ],
+          "publish_ms_bounds": [
+            0.01871992117445897,
+            0.018719928690063146
+          ],
+          "wait_ms_bounds": [
+            3.898383584749511,
+            3.8983851498580218
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.294861915264976,
+            4.294863639550128
+          ],
+          "payload_ms_bounds": [
+            0.03871983695913735,
+            0.03871985250423317
+          ],
+          "publish_ms_bounds": [
+            0.019519917805846106,
+            0.019519925642629946
+          ],
+          "wait_ms_bounds": [
+            0.005599976419709948,
+            0.005599978667967608
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.356781654534339,
+            4.356783403678799
+          ],
+          "payload_ms_bounds": [
+            0.025119894225556053,
+            0.025119904310597553
+          ],
+          "publish_ms_bounds": [
+            0.018559921848181542,
+            0.018559929299549784
+          ],
+          "wait_ms_bounds": [
+            0.005599976419709948,
+            0.005599978667967608
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.384621537306612,
+            4.384623297628123
+          ],
+          "payload_ms_bounds": [
+            0.025599892204388335,
+            0.025599902482137633
+          ],
+          "publish_ms_bounds": [
+            0.01871992117445897,
+            0.018719928690063146
+          ],
+          "wait_ms_bounds": [
+            0.005599976419709948,
+            0.005599978667967608
+          ]
+        }
+      ],
+      "maximum_endpoint_uncertainty_ns": 2351.775498298261,
+      "sampled_q8_conservative_union_ms": 2.215221,
+      "totals": {
+        "between_groups_ms_bounds": [
+          0.007359969008761646,
+          0.00735997196361457
+        ],
+        "compute_envelope_ms_bounds": [
+          17.279287240657016,
+          17.27929417788085
+        ],
+        "entry_ms_bounds": [
+          0.003039987199271115,
+          0.003039988419753844
+        ],
+        "payload_ms_bounds": [
+          0.11503951559347007,
+          0.11503956177910599
+        ],
+        "publish_ms_bounds": [
+          0.07551968200294559,
+          0.07551971232230602
+        ],
+        "stage_ms_bounds": [
+          21.397829898364268,
+          21.397838489085256
+        ],
+        "tail_ms_bounds": [
+          0.0023999898941614063,
+          0.002399990857700403
+        ],
+        "wait_ms_bounds": [
+          3.915183514008641,
+          3.9151850858619244
+        ]
+      }
+    },
+    "2": {
+      "clock": {
+        "bracket_span_ns": 11432088654,
+        "feasible_vertices": 4,
+        "model": "affine constant-frequency wall clock, interpolation only",
+        "nominal_deviation_ppm_bounds": [
+          -4.102042902589563,
+          -3.7390777546803657
+        ],
+        "nominal_khz": 25000,
+        "ns_per_tick_bounds": [
+          39.9998359182839,
+          39.999850436889815
+        ],
+        "post_samples": 32,
+        "pre_samples": 32,
+        "quantization_and_host_resolution_margin_ns": 81.0,
+        "round_trip_ns_max": 31059,
+        "round_trip_ns_min": 1997
+      },
+      "compute_samples": 5632,
+      "dropped": 0,
+      "groups": [
+        {
+          "compute_envelope_ms_bounds": [
+            3.998063599704312,
+            3.9980650508680107
+          ],
+          "payload_ms_bounds": [
+            0.0260798930187211,
+            0.026079902484852157
+          ],
+          "publish_ms_bounds": [
+            0.018719923209756864,
+            0.01871993000446443
+          ],
+          "wait_ms_bounds": [
+            8.049246981508105,
+            8.04924990311621
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.027503478940169,
+            4.027504940789561
+          ],
+          "payload_ms_bounds": [
+            0.02575989433137483,
+            0.02575990368135704
+          ],
+          "publish_ms_bounds": [
+            0.01887992255343,
+            0.01887992940621199
+          ],
+          "wait_ms_bounds": [
+            0.31631870244178906,
+            0.31631881725492467
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.110863136993872,
+            4.11086462910004
+          ],
+          "payload_ms_bounds": [
+            0.025439895644028557,
+            0.02543990487786192
+          ],
+          "publish_ms_bounds": [
+            0.018559923866083728,
+            0.01855993060271687
+          ],
+          "wait_ms_bounds": [
+            0.33391863024583396,
+            0.33391875144715616
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.138383024105652,
+            4.13838452620062
+          ],
+          "payload_ms_bounds": [
+            0.025599894987701693,
+            0.02559990427960948
+          ],
+          "publish_ms_bounds": [
+            0.019039921897103136,
+            0.01903992880795955
+          ],
+          "wait_ms_bounds": [
+            0.27903885536594847,
+            0.2790389566477433
+          ]
+        }
+      ],
+      "maximum_endpoint_uncertainty_ns": 2071.524758892308,
+      "sampled_q8_conservative_union_ms": 2.320567,
+      "totals": {
+        "between_groups_ms_bounds": [
+          0.007199970465291101,
+          0.0071999730786401666
+        ],
+        "compute_envelope_ms_bounds": [
+          16.274813239744006,
+          16.274819146958233
+        ],
+        "entry_ms_bounds": [
+          0.0028799881861164404,
+          0.0028799892314560665
+        ],
+        "payload_ms_bounds": [
+          0.10287957798182618,
+          0.1028796153236806
+        ],
+        "publish_ms_bounds": [
+          0.07519969152637374,
+          0.07519971882135285
+        ],
+        "stage_ms_bounds": [
+          25.443895627620385,
+          25.443904862905608
+        ],
+        "tail_ms_bounds": [
+          0.0023999901550970336,
+          0.002399991026213389
+        ],
+        "wait_ms_bounds": [
+          8.978523169561676,
+          8.978526428466035
+        ]
+      }
+    },
+    "3": {
+      "clock": {
+        "bracket_span_ns": 11148912530,
+        "feasible_vertices": 4,
+        "model": "affine constant-frequency wall clock, interpolation only",
+        "nominal_deviation_ppm_bounds": [
+          -3.973771081184735,
+          -3.5871950803360715
+        ],
+        "nominal_khz": 25000,
+        "ns_per_tick_bounds": [
+          39.99984104915675,
+          39.999856512196786
+        ],
+        "post_samples": 32,
+        "pre_samples": 32,
+        "quantization_and_host_resolution_margin_ns": 81.0,
+        "round_trip_ns_max": 30400,
+        "round_trip_ns_min": 2050
+      },
+      "compute_samples": 5568,
+      "dropped": 0,
+      "groups": [
+        {
+          "compute_envelope_ms_bounds": [
+            4.412142467086187,
+            4.412144172721354
+          ],
+          "payload_ms_bounds": [
+            0.025439898907263694,
+            0.025439908741757156
+          ],
+          "publish_ms_bounds": [
+            0.002559989827146032,
+            0.0025599908167805944
+          ],
+          "wait_ms_bounds": [
+            12.060592073777547,
+            12.060596736131526
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.418862440382445,
+            4.418864148615404
+          ],
+          "payload_ms_bounds": [
+            0.024959900814673815,
+            0.024959910463610794
+          ],
+          "publish_ms_bounds": [
+            0.002559989827146032,
+            0.0025599908167805944
+          ],
+          "wait_ms_bounds": [
+            0.005759977111078572,
+            0.005759979337756337
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.475022217215461,
+            4.475023947158528
+          ],
+          "payload_ms_bounds": [
+            0.025919896999853576,
+            0.02591990701990352
+          ],
+          "publish_ms_bounds": [
+            0.002559989827146032,
+            0.0025599908167805944
+          ],
+          "wait_ms_bounds": [
+            0.005759977111078572,
+            0.005759979337756337
+          ]
+        },
+        {
+          "compute_envelope_ms_bounds": [
+            4.537581968616342,
+            4.537583722743603
+          ],
+          "payload_ms_bounds": [
+            0.025439898907263694,
+            0.025439908741757156
+          ],
+          "publish_ms_bounds": [
+            0.002559989827146032,
+            0.0025599908167805944
+          ],
+          "wait_ms_bounds": [
+            0.005439978382685318,
+            0.005439980485658763
+          ]
+        }
+      ],
+      "maximum_endpoint_uncertainty_ns": 2140.7661673128687,
+      "sampled_q8_conservative_union_ms": 2.291327,
+      "totals": {
+        "between_groups_ms_bounds": [
+          0.007519970117241469,
+          0.007519973024292996
+        ],
+        "compute_envelope_ms_bounds": [
+          17.843609093300437,
+          17.843615991238888
+        ],
+        "entry_ms_bounds": [
+          0.002879988555539286,
+          0.0028799896688781685
+        ],
+        "payload_ms_bounds": [
+          0.10175959562905477,
+          0.10175963496702863
+        ],
+        "publish_ms_bounds": [
+          0.010239959308584129,
+          0.010239963267122378
+        ],
+        "stage_ms_bounds": [
+          32.54355067886554,
+          32.543563259471206
+        ],
+        "tail_ms_bounds": [
+          2.499990065572297,
+          2.499991032012299
+        ],
+        "wait_ms_bounds": [
+          12.07755200638239,
+          12.077556675292698
+        ]
+      }
+    }
+  },
+  "request_scope": {
+    "cold_equality": [
+      "all128 output IDs",
+      "work",
+      "finish",
+      "prefill geometry",
+      "four canonical owner banks",
+      "all30 GDN states"
+    ],
+    "cold_target": "same geometry actual e12 T1 from immutable R7 job041",
+    "corpus_sha256": "b12a0ff66f569ed67d4fd3a68e814cd5e0a832e37308eed8161264c3e24ae9d8",
+    "failed042_missing_diagnostics_field_preserved": true,
+    "fixed_width": 8,
+    "focus_T8_window": 3,
+    "focus_position": 3754,
+    "historical040_cache0_failure_preserved": true,
+    "hot_target": "paired original e12 hot repeat, without RESET",
+    "index": 23,
+    "input_tokens": 3751,
+    "micro_groups": 4,
+    "not_all30_cross_selected64": true,
+    "output_tokens": 128
+  },
+  "runtime": {
+    "diagnostic_elf_sha256": "f2faee8b627c94eef3c74c6314d6e189f7409f8bc640d7df454dd7001add687f",
+    "diagnostic_source": "12f7dafb73aa63dc7ee49481f8420ac8881bc570",
+    "ordinary_build_opt_in_commit": "0e56325",
+    "original_elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "original_source": "e12e899feb9d40353267c149f2876946aa184e56",
+    "production_diagnostic_selected": false,
+    "qualifier_sha256": "510d8411daf38791d1b49abb784576ec451b76fd8d5e2d029edd98ecde1bcbb8",
+    "qualifier_source": "a2850ae6dce7db03e1eaf9d33254f20944d04ddb",
+    "reader_sha256": "38f08d6bacf350ec192c76e2fd5b14dd2b5614ce5c2f701186f237b018186a0d"
+  },
+  "schema": "qwen4.micro-compute-observer-r8.public.v1",
+  "status": "PASS_MATCHED_TARGET_CLOCK_AND_BOUNDED_PERTURBATION"
+}

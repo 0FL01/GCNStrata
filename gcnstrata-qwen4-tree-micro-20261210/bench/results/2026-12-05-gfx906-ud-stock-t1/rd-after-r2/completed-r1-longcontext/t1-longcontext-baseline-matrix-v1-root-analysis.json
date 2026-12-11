@@ -1,0 +1,4616 @@
+{
+  "status": "ROOT_T1_LONGCONTEXT_BASELINE_RAW_REPLAY_PASS",
+  "packet": "t1-longcontext-baseline-matrix-v1",
+  "archive_sha256": "a9abf007886fb42fdbc5e45f0fa4c0dd20642af3aa2d7a055c5f9f952fa56dba",
+  "archive_bytes": 4784674,
+  "raw_files_verified": 300,
+  "raw_files": {
+    "harness/lease-selection.json": "5a91b30ce13df622a3fd86aedab4fbd0f3d8228c148e193b32a07313dc916e23",
+    "harness/lease.sh": "c10f1cec3923b5d7b5148154ce399a36ee325245e35db125053eabe57173401e",
+    "harness/outer.sh": "38e967a1ff66e38859208f555ed0aaf16bb9593a372833ff937779511c42ae39",
+    "harness/lease-recovery.json": "fe53711a38fec3489fd58f6a6f28e8193b0b409132eb2a9fe6abb7fa04fac38c",
+    "harness/manifest.json": "d4399671f011a35f188188373ada2e57a1fa414e716963af5e7f4fc8ae5f40ba",
+    "harness/host_check.py": "fafda300ca8bf6e34e42a8c75f195d97d334a3d1ca8c33cef2a7e280bb71064d",
+    "harness/prompt-ids.json": "240a8f47daa7aabb6b6584497a57b45eb12b95f1993c6d3452c5072a26d966cb",
+    "harness/run-lease.sh": "65cdb3c28eb48c0b61745ebe49b51ca55572579b97adc43d7b9abacdd6d8b53d",
+    "harness/run-job.sh": "f7bc9597162306077a58d17e10eb4dfcc51f25f90c2ca1804735b356dacc1af2",
+    "harness/lease-restored-identity-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "harness/root-admission.json": "e247c775ff798f95fc5c2254f19ff4cf6996503aed4cf55ce65f4afb50e88afc",
+    "harness/lease.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "harness/inner.sh": "218bbcf3481546cd43b8f01fa4fb9225298efa0cf1b37e4be534ed49d7a9947b",
+    "harness/wire.py": "e089d6bf214ca2be462889a5e6e4547eb731aed144127d03888d536b7fa0b36f",
+    "harness/job.pid": "5c9cba790a3a644c8ff2e1801d4946d14fb7c264ea691a2779887ef110d4bbcd",
+    "harness/lease-restored-identity.json": "bbdd7d66b080fc5feb4508a61ff899bcb2133572adba623aa834ef247e1fb1b3",
+    "harness/lease-before-identity.json": "778ce55c7e7c603b3e50c1dd9cd36a666667752cdb3c12d3ada989740788d666",
+    "harness/t1_lease_runtime.py": "b0a3056e4faa8d024601221236b896858dcc663194a3577bc8b2d26d2f02987f",
+    "harness/source-pins.json": "88ce15e6bfffbd5254ee8ef16072c18a458040b2ca034f3aebb6d37f7898f7bc",
+    "harness/DRAFT_PENDING.json": "373662a74c6d50a89757c7ef5caa43cf8e7fbc525057d81c37fb303476970f79",
+    "harness/launcher.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "harness/lease-template.sha256": "55f4a3b271c1c55540578ea979526d222d1de9adbf24c14994f09cced4ceda66",
+    "harness/job.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "harness/provenance.json": "72d7ff146fdae5b94a2a70d64bb7077480b598d04a316df3ac89cb7303d42ef9",
+    "harness/driver.py": "7a4c06ef3c2be0cec0804a5f8efe2a38c10c54df9f6e1652902b7f1633408701",
+    "harness/env.json": "0cec9a8959f8fe29a9927b5db8a6740eacb665ebff3d29746b6e6221cff232ca",
+    "harness/job.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "harness/native-args.json": "a07e38032c6eead2e908af2ec7fad7b4498a8a98065ba37a6cbccd61f1d80fb2",
+    "harness/lease-generated-scripts.json": "1c269b9551f0c4f7c865afced29e92ff2b850513f92347ea0c2a76f9f1309551",
+    "harness/lease-before-identity-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "harness/lease-locked-run.json": "5d66016846f149f857e74de027e3cffdd42337e14b6333ab14b41fa925ca8d80",
+    "harness/lease.log": "2ee78247ad4323f77a0ef9ac9b357712d5b0d3739d9dd4d1f7af31c00b4f9f3f",
+    "harness/helpers.py": "8927559986e01695a853a0e74d7a09c8f033eaa01a03e92a3950b6a06e51584f",
+    "harness/checks.py": "7fdf2c5e039309cbd3ec9cfbf2495e4a385e94fcaf3a2c9fc904301164e51438",
+    "harness/baseline_control.py": "308c58789ac443bb672ab7115bef03537ce320a5c7df3386afc1b18a62668f0c",
+    "harness/protocol.py": "c0b72d710794af9e85c4bb67fe5596abb2dd2e326032d7a7af5f16a53077fcd8",
+    "harness/t1-lease-pins.json": "76db772102686997e984d12235c9a66bf9b02fc659a0ebc5c060ed9260fe09c5",
+    "harness/README_RU.md": "54f07f9e71b4b8a0fef1d044340f7af48b1d4c9ea6d27122a4a56a9429871543",
+    "harness/host-review.json": "70306ce96efc20f3ac2a1c0b6f43ab97e7c41afc61f17e290bac1fe7f338faac",
+    "harness/owned_container.py": "a2cb2e5c2ac94056b8d5a41b0e635d4ff14e3c4152bddbc3a797d380c4a0e5d4",
+    "harness/strata_tokenizer.py": "ff86bd9e236ecd70a471af4b2b0ab32d15b481dedba2e870fcaf538520cd97a0",
+    "harness/wave.preflight": "a6c882dba4444105154777e64c3b434d44199c5a6e1f48a725041776599c8823",
+    "harness/runtime.py": "9f44d14d66ffb6b1047e2b21cfeff96640eb34c4425ac8a02b7f17594a7b4fed",
+    "harness/last-run": "84c7a1e84332a28d65a4ed4a20479c68e63f5e32b5bad2d53d14d41767166478",
+    "harness/reproduce_prompts.py": "4d75d68cc817aab685ed479701319d8535cdaf801317b6b80c68e03bbb305d64",
+    "run/restored": "a6c882dba4444105154777e64c3b434d44199c5a6e1f48a725041776599c8823",
+    "run/preflight": "a6c882dba4444105154777e64c3b434d44199c5a6e1f48a725041776599c8823",
+    "run/driver.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "run/lease-before-under-lock.json": "778ce55c7e7c603b3e50c1dd9cd36a666667752cdb3c12d3ada989740788d666",
+    "run/profile.sha256": "dfad2e6936d181615c2a71e9d9aab625bdf2e096080a490ba82f00104403dd19",
+    "run/lease-before-under-lock-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "run/restore.log": "257f2f870188bd666054d733f4a85bcc919ea2f5e4c6e776c2f0436463c1be7b",
+    "run/lease-restored-under-lock.json": "bbdd7d66b080fc5feb4508a61ff899bcb2133572adba623aa834ef247e1fb1b3",
+    "run/progress.json": "2a67ae5aea97be91d93dd37fcd579d9a9d750064194744eba856e4ae5f78b1b3",
+    "run/prerequisites.json": "47557d4e1df6c8fd2bfbcafe8cb6465768628e9e574f95fa8f9aaff904550000",
+    "run/lease-owned-cleanup.json": "7ddf2ccb97ad4af1b2c51928fae67d2c83772691a0d2aa5758e58d525f86de20",
+    "run/summary.json": "8b4c0fe690ae986842b64d2d62eab41260d8d6e6a97823b4b7a46a61524bfcd7",
+    "run/lease-restored-under-lock-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "run/before.sha256": "00dc40b93a2d00dbc7eba81b018aaa01c1c5d9456e868ff777e75a044f9476ca",
+    "run/lease-restore-selection.json": "05a9aaae96114ac5e4f43d0f035b9400e7372a88b535d7cf5acfbec2e75919a8",
+    "run/00-R1/resources.jsonl": "82c46f5aa16f7e319a318c47c251b7cf314add583d885ee7658c81ae0769405e",
+    "run/00-R1/container.cid": "f0ef0c7db081a46bce561e0b5c7c7e8a0021db7f0b16676ecdb52e536d21d3d1",
+    "run/00-R1/configuration.json": "0b112b34c1409e7bff83fe845202d04191bf8cc26ffd631cd701a86e2633e0ce",
+    "run/00-R1/inputs.jsonl": "b63f5421ec597dab013c6ca3d70869e406da5974b774c54218ba4ff7d23fc43e",
+    "run/00-R1/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/00-R1/engine.log": "7afcad99c1b4609f7785103166275ff15701fb5d660c2d628bbb5057012ad042",
+    "run/00-R1/protocol-pass.json": "517f3e8f81e649a6f0ab22063a3d25be882c7ff33a8776a365e04242ca22e271",
+    "run/00-R1/identity.json": "0ac349e3ff988cfe3f7892928c6722fe406b806366a64648f61e97781068171b",
+    "run/00-R1/command.json": "601842589b706e93c67980e0b32bfac8ec4182d0dba6891448234b39e5d465ed",
+    "run/00-R1/requests.jsonl": "c7fb9a2e07b6d5a4b93772710f01d42c711190fa5a19ff5389af62e7197b229e",
+    "run/00-R1/runtime-evidence.json": "ec64577b30ef427087b7a15cd8610b7b5b7abc56a2afc5ada4b22f1cb5447335",
+    "run/00-R1/runtime-environment.json": "380799b94af8d99719d177a97c97e8675262b488b8e1123ff7ff65c4c21bdd69",
+    "run/00-R1/protocol.jsonl": "114b38824e982faf9bdc157f30f41d017e6dab79af985a23270635f253df04ea",
+    "run/00-R1/progress.json": "a9fdf2e6a31b9ec2f65a7010ab9ca96d8f029a34d19739a697befd48fbb4622f",
+    "run/00-R1/container-owner.json": "9a821e22e764d65a80d3a3ed5c02b54e7506b30401cffef1b584d70c87f657dd",
+    "harness/host-fixtures/base-command.json": "196c8ff197b1791db60dc7e08b9d27b6ee827108647f423df0bd8e8d82981319",
+    "harness/build/build-receipt.json": "83dd10f849f6ea79dcd7100e2626a81876660163a92f042b09d299620efcfd29",
+    "harness/build/source-receipt.json": "fc509d73dec93aa8384c822ddc4af90b3a5f212eabd0a7cceffc87a8ad1944b8",
+    "harness/build/canonical-manifest.json": "b9ee3fd8b7b75badc272818714a858db9e0a9608a376451b1f9863d99a4a344e",
+    "harness/inputs/prepare-matrix.py": "c1b1e455525af85bad81faaadd71b12747e22fcc5d615c7e9dc8573275708696",
+    "harness/selected/qualification.json": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "harness/selected/deployed.json": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+    "harness/lease-binding/kit-manifest.json": "8f55612f3fdd3b1215e92cb9863344ef7023e9620c6ecffcc4128708aca423b0",
+    "harness/cache-ledger/native_experts.txt": "e1f1dc0cc984b2a7469b27a8095bfa38d7908c71bf8f77e3cfc931c7aa73fd50",
+    "harness/cache-ledger/expert-profile.bin": "7f2f9d765097d6e9f031f4ae013386515e073e21db7e10313c73c29857b7daf7",
+    "harness/cache-ledger/allocation-source-proof.json": "f83475f28e03314c4362f89c1216c3f812455a8e9c3a1cb3201f6a548bb88221",
+    "harness/donor/manifest.json": "887adf05d12fedcd44ab479a17a7d9f0016c06ebd98300c24e541ce1e68bf681",
+    "harness/donor/wire.py": "881de6f49c6f2edd076558a87f6040b3268afa50893d485f96bab3623f200a71",
+    "harness/donor/longpp-manifest.json": "5b12e16b9ed39dbe06d1ac7da3d9f696ced200356d614b1ccf11206b35600480",
+    "harness/donor/driver.py": "ece1298baa62b0441edfc64398a2b3cef3523008aaecb2f4608a7406bd7cbaa5",
+    "harness/donor/checks.py": "59e31d1c8b4a6a28f8adcb7421f8f04cf27d405bc7d1c584cef3ac4da7940c26",
+    "harness/donor/protocol.py": "c0b72d710794af9e85c4bb67fe5596abb2dd2e326032d7a7af5f16a53077fcd8",
+    "harness/donor/runtime.py": "b178a863c9fe57f48a1397ff586430a9fee3a844f942c0a50b9234533ae52df7",
+    "harness/fixture/fixture-provenance.json": "4f10301e9506659684368d61a4cf98572b5f74511b8c3b19345915892978caba",
+    "harness/fixture/manifest.json": "7901d823dc44cef3be316d0480059e28a847603282f188b86f3c5a4b7974eb3b",
+    "harness/fixture/tokenizer-pins.json": "5bf725030d45b16b5105eec97aff7d6f1e9614294c90b591eddc761810554729",
+    "harness/fixture/original-request.json": "67639194545f5f982d920f1540fb059c41a07c85d0abda0b6894c94965866520",
+    "harness/fixture/prepare-fixture.py": "8a417c9dcef2565bcd40a526fe26b5c3efbe792fe074c1fbf74c23ac57c9d363",
+    "harness/fixture/corpus-index.json": "74c78c9c3d62d231af554d704a636be6afc96fd4762dbd366aacdb788b203109",
+    "harness/fixture/source-provenance.json": "c898d284412b934ccf4a7c1c24ec96a91fb3b52f415432092871e33fd118d69c",
+    "harness/fixture/prompts.json": "91324792700159b77c2186a3cfd0d6b89fc485309501fc8544576fc270bfee46",
+    "harness/fixture/repository-corpus.txt": "ca1128ce7bfd11a221b9e4bea2cd4fc90d1c98ba233ef13754f477d178614b1c",
+    "harness/fixture/corpus_render.py": "1f84dfb54df276dd471f8665f436e115706910214b549bd4673d88ce1a29d0c5",
+    "harness/fixture/requests/repository-65536.json": "0f1e780fda3e4bb415fd864737ffe870eaa6b23dbe22d4125c37d17e4acab714",
+    "harness/fixture/requests/repository-262144.json": "dc8d29189ab1b2b39db6940a9b0bbc374d2d47d2c570e064d1fc586c66144b68",
+    "harness/fixture/requests/repository-4096.json": "f98dfcb8f1d39442af92243302ec657a5edad5f0026e1635172e21bff594f941",
+    "harness/fixture/requests/repository-131072.json": "2fd13e8e57728dfd02a2d3f3996760c57621dc8eb57bc2da6e16e150d8e232a4",
+    "harness/fixture/requests/repository-16384.json": "4be7656992503c1133e1a5001e89e04734c5227aa5f1d7c924537c55d8aa7a00",
+    "harness/fixture/canonical/serve/server.py": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+    "harness/fixture/canonical/serve/mcp_fake_server.py": "ecc6afa3b44461e120d6901822a1b0db96bddf59324fefe8faa8f2cad48b7157",
+    "harness/fixture/canonical/serve/mcp.py": "71bdc0db614e07d04f0fe7db5c6bd5068f1cce3cbf154b9eb47b5cc16acc1ec6",
+    "harness/fixture/canonical/serve/models.py": "74c8408b856b0ec6f64c3ed5f11553be452ea48fe89e7825eec15c4de3cb3a3f",
+    "harness/fixture/canonical/serve/images.py": "6b842cdfdbf61ae6143cbf285a9f811c126a18afc1dc9e7c8a82fea75b7f0be4",
+    "harness/fixture/canonical/serve/frontend.py": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+    "harness/fixture/canonical/serve/keepawake.py": "874d33da4aff553c12da2ded297a6856dce48e09877167f9c387b667cd7b060f",
+    "harness/fixture/canonical/serve/telemetry.py": "a272687c1d6f2953b09777ebd4159472ca4cbfe548ffbfcb49bc43a365ad42e0",
+    "harness/fixture/canonical/serve/cache_drop.py": "49dbc6e301f5f4005d7a30ebc8a0ea16a5df42a40e969aa93fc8c8df8711d618",
+    "harness/fixture/canonical/serve/responses.py": "ea95464b373913d325e790c30faa184fd5224e09fda5e3668629a941b5b891e0",
+    "harness/fixture/canonical/serve/runconfig.py": "a9681c0b87c1bf94753032d86fcec7b5d418c36beb15e867d2a5a62da9f9a1a2",
+    "harness/fixture/canonical/serve/cpu_affinity.py": "2f0394b97d94404fafbfc59bf637fdfb32f2fa71010b9b994aa771286348e51c",
+    "harness/fixture/canonical/serve/replicas.py": "db3f2b363dd9344311e2df2ef2f68a4421e9e306e9ddd84808a957b91069509d",
+    "harness/fixture/canonical/serve/winjob.py": "8fff65cf850e108b84ab06c3fb44a68b947b0f4834ce5880139ada5dfb11a749",
+    "harness/fixture/canonical/serve/structured.py": "cd92893b672c89c9126839729c4f0d5a787dfe81ea020005f7494c6f9fe904d3",
+    "harness/fixture/canonical/serve/session_save_retry.py": "a474a0ae50fd22a24308298d5edfe9a47200bc7bdd0bae4f08957ed063a45977",
+    "harness/fixture/canonical/serve/prometheus.py": "e9d58c5af5c97d8841a769bc3f77c4f9ba6a13e0e3ba9b777d389bee3f738b03",
+    "harness/fixture/canonical/serve/model_gate.py": "467edc6931d0a738829d7e590aeaefa81af78cb8f374838d958d81e6ec4aa62d",
+    "harness/fixture/canonical/serve/__init__.py": "7195d862b09ee0c290b6c28d5c1b6e7c5819212328ecbea7cd1422b4a5d4a3d6",
+    "harness/fixture/canonical/serve/logit_bias.py": "1cff46f6ac1c58790adb76572670aecc35e4846eda561e995a6561aed0bc1292",
+    "harness/fixture/canonical/tools/strata_tokenizer.py": "ff86bd9e236ecd70a471af4b2b0ab32d15b481dedba2e870fcaf538520cd97a0",
+    "harness/fixture/canonical/include/strata/kernels/dequant_bf16.hpp": "f5f191d8b1c66b576529f7774158025de9b463b5c09fee3f51b65136045b7298",
+    "harness/fixture/canonical/include/strata/kernels/dp4a.hpp": "b4ca42cf7b4d99dcaf69ff7d8153112f1e1ce6dc32e486fd8b152ddf915366ab",
+    "harness/fixture/canonical/include/strata/kernels/rope.hpp": "bd9094c0f0f761971a6760fde2b84a5660c934ce9a654dc287c686acd284a65a",
+    "harness/fixture/canonical/include/strata/kernels/ud_q6_dense_probe.hpp": "72fc004c4e777b14e732832b6d1781b674a84787f1a89fdf9fa44eb16f99ebc4",
+    "harness/fixture/canonical/include/strata/kernels/gfx_arch.hpp": "e8c6e4d0a06c8a14b22fa7d15ddf9bcd0f907873a4697d2c5b389904990bb8a6",
+    "harness/fixture/canonical/include/strata/kernels/qsa_select.hpp": "dc1781acbe811d87b18e17302200acfaad06cd4e5336442ba58fefb8516061ad",
+    "harness/fixture/canonical/include/strata/kernels/native_qsa_score.hpp": "d57ba2509e97093ed2bfa3cbe73886407211a5d476a0b629ed925dd992369354",
+    "harness/fixture/canonical/include/strata/kernels/kv_q4.hpp": "f6e35e2764934c0c4949f2651513dc9a90c5b4cf764c92916de4b0ea9a80a22d",
+    "harness/fixture/canonical/include/strata/kernels/cvec.hpp": "9f8effb3704845cb294983af4a9737f3066f730adcf15a2894a7597b52d2b3de",
+    "harness/fixture/canonical/include/strata/kernels/native_router.hpp": "d3b31aa52ec6b0cef859857c2679013280673bc98e9ef300750256c292b82d59",
+    "harness/fixture/canonical/include/strata/kernels/native_mmvq.hpp": "86e4f3dcf9fa743ab0a02f41769215139e7ed3b5f7f61da5183490738fe1058a",
+    "harness/fixture/canonical/include/strata/kernels/bf16_gemv.hpp": "539adab3fde0d2eaefb1c3cd97882930b36887847704b2ec22a7a7b59a6a1ed8",
+    "harness/fixture/canonical/include/strata/kernels/q8_1_finite.hpp": "6789c75d692ef1cf21a07d8d602e5cf35ad40657b715f8d510cf7ddad1162598",
+    "harness/fixture/canonical/include/strata/kernels/rope_scaling.hpp": "05a8dcf57c9b12a23128f22e4bef01445c3a37991df5e1ffacd01d077c46595d",
+    "harness/fixture/canonical/include/strata/kernels/native_gr_norm.hpp": "12c20abec1952f23f825eefc9e2f676e812417d46922005ce42416212caab535",
+    "harness/fixture/canonical/include/strata/kernels/router_top10.hpp": "cd0d8e91e702bfa2cfd681d4ccf4f6c4c62af2cd612d2d109e5369845ddf362d",
+    "harness/fixture/canonical/include/strata/kernels/native_gdn_preprocess.hpp": "7533d8464b6ae8e2800e43ee3036d23f21181c2472c069d19bacf115beeafc69",
+    "harness/fixture/canonical/include/strata/kernels/ple.hpp": "d044c70b3cc5044ee379d1d817c41c6fce7b0c0db18a1ce6274af3e62629255f",
+    "harness/fixture/canonical/include/strata/kernels/dequant_s2.hpp": "d8f3aa8d610887451f177f05ada1135d52daf21b95a8c2c58686c07403c8013d",
+    "harness/fixture/canonical/include/strata/kernels/qsa.hpp": "87c02222284f842fcecb46a422b119af769c72c3914edc8da5b2ee782456dc74",
+    "harness/fixture/canonical/include/strata/kernels/bf16_bits.hpp": "813b51f17c5c264d642f4d77b3d6e5f35e7ea7310ba87b18b3a2a5bc9185198f",
+    "harness/fixture/canonical/include/strata/kernels/kv_q8.hpp": "7c70db0cbc1726e244b7085a319e1f0be5c8a3a415a6b0de7db7d0cdbe70e26e",
+    "harness/fixture/canonical/include/strata/kernels/s2_gemv_q8.hpp": "5c2ccbdc5b3f3a66b9afef5bc799ae2a83bcb2103b258bb84e8d82aad06b4eb1",
+    "harness/fixture/canonical/include/strata/kernels/pdl.hpp": "fd3e1d2122aa3c8dbd2abd45089139e8f22852664c75b694acf7f96903d07c08",
+    "harness/fixture/canonical/include/strata/kernels/route_prior.hpp": "03bdf4d6c3d6f78f8d21955445c7ee4d0d1454292f1b209a684e8e0953c5b1e6",
+    "harness/fixture/canonical/include/strata/kernels/mrope.hpp": "f7add5611f54af2434daa1ad711fe441e214693bd33524a12c56058807fd381c",
+    "harness/fixture/canonical/include/strata/kernels/native_rope.hpp": "06e3fbbc046fe4a3dda4788943285e586d08fe0885cd97cc9c21d132d750c413",
+    "harness/fixture/canonical/include/strata/kernels/s_gemv.hpp": "369ab6cc010b49ac1d82bb680246e93b4c10f4f7081f56a325f6c7138ab1c3fb",
+    "harness/fixture/canonical/include/strata/kernels/verify_kernels.hpp": "846f12d1d7494e6293a295d20494ade723ca0b913ac2862c97e6cc382460e025",
+    "harness/fixture/canonical/include/strata/kernels/f16_bits.hpp": "0f74e6dd832da427b681c9971265a0af1a91198694fdef3654d860b98863fc8c",
+    "harness/fixture/canonical/include/strata/kernels/s2_expert_grouped.hpp": "74802f312c20daa90b7fbacba4a3357c8e94c7ecdab75f402be507dd303a8193",
+    "harness/fixture/canonical/include/strata/kernels/gr.hpp": "00710717cbe8640aff0f9b69f8f8dfe60a3f2cf6486339dfe8fa7fb8ae2f4bcf",
+    "harness/fixture/canonical/include/strata/kernels/qsa_prompt_attn.hpp": "b087bf3aaebd1aa15e3ee86dbd5c2f0e27abc167bd07754af94fcad3e1ba6881",
+    "harness/fixture/canonical/include/strata/kernels/sampler.hpp": "75fa38a5ca9d93656dea5d83dd2f7b03e7938d160a1f340c353af6150ccd1108",
+    "harness/fixture/canonical/include/strata/kernels/kv_stream.hpp": "24a47cb5eca790fa35b13bbeb12cf3407389c41219899789880d965cf86d8abe",
+    "harness/fixture/canonical/include/strata/kernels/shared_expert.hpp": "1aab416f17dd889456f43286d1d4ed40b9a5af2df68543fb3e3026306fab8cad",
+    "harness/fixture/canonical/include/strata/kernels/fused_gdn.hpp": "d000a57332724f795dcac13d78e73658e335d60d5a9df5271cfcdedb9344522a",
+    "harness/fixture/canonical/include/strata/kernels/quantize_act.hpp": "baad6fe6c691f8f5aee2d6dbbb3513eead12c754b485ee41af4618d5035772f7",
+    "harness/fixture/canonical/include/strata/kernels/native_gr_postops.hpp": "c773be294343919d0d13ea2408b2072c0ed8e54b8cb447f897f8630cb1a96e7e",
+    "harness/fixture/canonical/include/strata/kernels/elementwise.hpp": "5d21dddee56505b0918f2b1a57e82777d973b4413781454fd66d2e5a1d4ceeef",
+    "harness/fixture/canonical/include/strata/kernels/native_qsa_indexer.hpp": "3628d2cbedb29d296d959b88e45a8023eae37be725ecad904643eb4729933dc3",
+    "harness/fixture/canonical/include/strata/kernels/dflash_qwen.hpp": "486502b0863199d74dadb7b276c39d9846f0051dbbb02a2c79e7b185c72c33e5",
+    "harness/fixture/canonical/include/strata/kernels/qsa_decode_attn.hpp": "ca48a0602a1686bd6f004b60229b51dc655e5824547b9c087056ec97777b12ac",
+    "harness/fixture/canonical/include/strata/kernels/ngram.hpp": "497424dda7b923f7ec38243497052ba227a5069abee89ba03aeb2508abd06c0f",
+    "harness/fixture/canonical/include/strata/kernels/native_flash_attn.hpp": "6cc7bb288fc263ee800f5b5329bcc8d139ddde7e31a022364850cf80b1e5f7ff",
+    "harness/fixture/canonical/include/strata/kernels/fused_gr.hpp": "8500c2b3cb9ec60365dd0fb5ea190ff0a6a055dd897b5c5e3443afd6cc658dcd",
+    "harness/fixture/canonical/include/strata/kernels/gdn.hpp": "f44626e3f52813b9be289aee72f708e9ad61aa9b3a0e43037ba5ff8b358fc638",
+    "harness/fixture/canonical/include/strata/kernels/native_gdn.hpp": "2b65e1b5b689c06d099bc061d746d606dcc5b974a7bffe0820ce01e7295d1971",
+    "harness/fixture/canonical/include/strata/kernels/s2_gemv.hpp": "cc146b9c652f1ee0c89be65ce179ea4cb31d4b4d32366c07f06b45644bbb8eb0",
+    "harness/fixture/canonical/include/strata/kernels/native_ple_postops.hpp": "7f80b056a71995c3dddd881dca1da009696b74b9a9a86c9e5e2c3ef816429496",
+    "harness/fixture/canonical/include/strata/kernels/iq_kernels.hpp": "2f380a4a7fa19e83294ca827879f56a1dc1c9f677a65a1b44534e7345d0d5751",
+    "harness/fixture/canonical/include/strata/kernels/native_qsa.hpp": "119fd52ad31c7151c1061af997e41e0db43c7312fc644c5d156a732b8f441ea9",
+    "harness/fixture/canonical/include/strata/kernels/native_moe.hpp": "4224a4cdc885f91dbea879895ef66cd34b13e3f8d1fcfa90a24b0320b3e61d47",
+    "harness/fixture/canonical/include/strata/core/conversation_file.hpp": "2c6ddbb2bb1f44331297a2cf970504da67ce501180fe1513aeb59f71cef8f942",
+    "harness/fixture/canonical/include/strata/core/native_head.hpp": "62909bd7fdec839b05c2544a48551e93b912b349b6e38c911cf63ab979b04db9",
+    "harness/fixture/canonical/include/strata/core/on_device.hpp": "f9317a4c19eb32924462b8aa9829a97528064f6a8fcdb64a746bb13a60c773a2",
+    "harness/fixture/canonical/include/strata/core/peer_experts.hpp": "02ef10cd0b6a9c0ee8b6de3a4489e5fdabb108f0182539fd4ab49705428e7f59",
+    "harness/fixture/canonical/include/strata/core/batch_rows.hpp": "cb5189ea66bfc217e8e0f0ec586e147d89893c6f44230a611a4386dcc92a9952",
+    "harness/fixture/canonical/include/strata/core/exchange_storage.hpp": "77e2dc7cab6353d700b5e492d9302d467cd48aa19240e388dc0579b5ac86eb2b",
+    "harness/fixture/canonical/include/strata/core/arch_defaults.hpp": "a867fca72e9d1d839c6f6bb48bac4340d13a59ea8818d5e6857149cad3c7faf9",
+    "harness/fixture/canonical/include/strata/core/spec_prob.hpp": "29b4c20d0132403177043d27b15d7368c879184871f5689e5bf77bcc2d67274f",
+    "harness/fixture/canonical/include/strata/core/verify.hpp": "d005d9a9571108add959db119f14b54640255abce8e6156f83b71a3cf08efd7b",
+    "harness/fixture/canonical/include/strata/core/tc_sm75.hpp": "5f29ee7c100a21aa208a75a1d6f16dee74138cb7d284a9eef1b2faa70211e601",
+    "harness/fixture/canonical/include/strata/core/foresight_swap.hpp": "346bea410ca0be23b588fee24fecf30b4e7aa1f74832474e58b3cdfbdffd3743",
+    "harness/fixture/canonical/include/strata/core/layout.hpp": "f0cb5d231b376f01eef62b28b33a7d8c073eb24667f18355f79b6998741d6524",
+    "harness/fixture/canonical/include/strata/core/mtp.hpp": "8a54c37998cf0f109c7619651e4ad8eb296be1f3cc8dbb55d4bcfece3f92828f",
+    "harness/fixture/canonical/include/strata/core/conversation_buffer.hpp": "f5114119263033b2bbd9c2a5c59b969b04a17943ed4274f9774ec6d3756faf59",
+    "harness/fixture/canonical/include/strata/core/sm75_series.hpp": "dcfaaf9e22a15990ad7a8b69b286d8e40e64b80a8170b36e4e0d52120e640cd0",
+    "harness/fixture/canonical/include/strata/core/geometry.hpp": "e9869988fbdc9e18ef3d144dd91e9266c18a190e9ec1a7351ce5c7b858bbd838",
+    "harness/fixture/canonical/include/strata/core/vmm.hpp": "d361386fc8d86716dea83045eb9b85d9ae7fa7decc7469d7facbbe3254bd47cd",
+    "harness/fixture/canonical/include/strata/core/host_graph_launch.hpp": "1474ae8535d46984f73ad90d199c7e3acc97779ade8d688025383614bfc621a5",
+    "harness/fixture/canonical/include/strata/core/remote_experts.hpp": "97d24717a0512d304bb12687fa77063ed5355dbea040298d05cfff2b4ef99a81",
+    "harness/fixture/canonical/include/strata/core/serve_stop_bound.hpp": "eb3813d921101eb7159faa2be8ffd644499ff49da2579a2a125788d5183d122c",
+    "harness/fixture/canonical/include/strata/core/native_dense.hpp": "bd3a4f0a313927e6427d2c026b70b2b851615312fcdc7f33febb116cd67e7f75",
+    "harness/fixture/canonical/include/strata/core/weights.hpp": "908c8d583d85c63fabdbf4023f551a824a6e15f538a25c64eb00ef3ba427005e",
+    "harness/fixture/canonical/include/strata/core/dma_batch.hpp": "9b485734a866bee6ef0c927b838905ab7770cfdc1f7a7b19b97c4dea4fbbb07a",
+    "harness/fixture/canonical/include/strata/core/session.hpp": "d874c0034810fbcb561571aa3f8b2f4bc857cba28fb677a75165921e6a38bb2f",
+    "harness/fixture/canonical/include/strata/core/coupled_draft.hpp": "0a79e0e114e3436af1d44548fab777bdea0f00641606a854910264bf3f98aa3d",
+    "harness/fixture/canonical/include/strata/core/expert_source.hpp": "e3122176cadc217f5a3641cb8e6a59b3cf297584d6d8c5ec6e7e7e060a44c9c2",
+    "harness/fixture/canonical/include/strata/core/conversation_cache.hpp": "18e30b55fa5efe4e7f151319787476717e14960a7d91a9d19b2ed90785546a94",
+    "harness/fixture/canonical/include/strata/core/family_layout.hpp": "9906dc7f9dcd7946d8f24e2674ce0c22ea0dd9662eb2fc3b9d96c7d015e700ce",
+    "harness/fixture/canonical/include/strata/core/expert_cache.hpp": "d92afe126b2956c311ac173d078d86da6d01b9b12b6922a5eec7ef8e3f21d95d",
+    "harness/fixture/canonical/include/strata/core/conversation_snapshot.hpp": "46f4116f49248b0997ab0724548b0b86057543448be22c92fb058d8c87ed45e2",
+    "harness/fixture/canonical/include/strata/core/progress.hpp": "cf0376eb23e2fd43a062c1fb40d3ac7885ef8283975051af51034f3f7182d622",
+    "harness/fixture/canonical/include/strata/core/conversation_memory.hpp": "bb80ad3d81a6389ebc42ced9211c2312526da7311856395cd151369569465eef",
+    "harness/fixture/canonical/include/strata/core/hit_hook.hpp": "4c006f473d71a79cf03d9ce07cb246dc8b5ec10269fd335960a27733d51bc033",
+    "harness/fixture/canonical/include/strata/core/session_save_reclaim.hpp": "dc465b9112002ef75296db069d2bdfd4b65c42c99e398f1fd52976baeee00aa8",
+    "harness/fixture/canonical/include/strata/core/remote_expert_opt.hpp": "76e7d8de1ab76f1130609bc84edeefcf9ca77952d4448dbd625d8a5c3b36c4df",
+    "harness/fixture/canonical/include/strata/core/emulate.hpp": "eb3df4efe89642f069420e0f68ec526b33d4cc66f9a6b26de0583492b5758a77",
+    "harness/fixture/canonical/include/strata/core/logit_bias.hpp": "a9f2d2bdcbc300622972eabf754cb460cd25794e7b6a72065c50f89a0bc135c4",
+    "harness/fixture/canonical/include/strata/core/device.hpp": "db3a5cd26fc51a1fb35f4351110d7674897ae54f6beeaba71447ecc65e084081",
+    "harness/fixture/canonical/include/strata/core/pinned.hpp": "317b9519883bcd85ebfbc287d31814c5e8915a45a9c0ea2d03cc290ac2d76d1a",
+    "harness/fixture/canonical/include/strata/core/pinned_ring.hpp": "47f9cabedf4b4b01ee8f5424695c911b7bfc8e8e17d8fcb33c81bf998de3652d",
+    "harness/fixture/canonical/include/strata/core/graph.hpp": "21fb807b9c3cbd8665b14145ca19d4d9a93fa897d378042254f4e4cb1f9060a4",
+    "harness/fixture/canonical/include/strata/core/layer.hpp": "56c1c81ee13bee2b3275df6c8b1558bb8047447449bce24133f2d37f39bff18c",
+    "harness/fixture/canonical/include/strata/artifact/model_family.hpp": "c9d887c922ef86e26dee155e1e61a7fec3fe43417a0b46a44bd2f98d1cca3186",
+    "harness/fixture/canonical/include/strata/artifact/gguf_reader.hpp": "b9113c9ed2dd4c984eb2db8641a6af028e5d18afd62ec78175e7f6c74f1a3c0a",
+    "harness/fixture/canonical/include/strata/artifact/dequant.hpp": "084ee6d3cb5056cca5dce6a6c40b9047d01f2560b033afb35eb56c64985a69f1",
+    "harness/fixture/canonical/include/strata/artifact/gguf_split.hpp": "6280aabf7e4b77447caa5d046d7b7389c82af08b2d02c004897d0d4826a09760",
+    "harness/fixture/canonical/include/strata/program/split26_fixed.hpp": "d86ae8afb57feec391ebd7e2d6d0f3ad383c798ce4c30f0808adfe93f77bd7c9",
+    "harness/fixture/canonical/include/strata/program/batch_read.hpp": "f4174d0f636a8292ae3b28d43acff6ef6a9985e01d50ca89b412536208762b94",
+    "harness/fixture/canonical/include/strata/program/draft_kv_plan.hpp": "901fecf9dd79429188babc420cdf92658c995ee241743556c8b3bc8266f37d1a",
+    "harness/fixture/canonical/include/strata/program/conv_cache.hpp": "b98e3ce0086a009bd0eb7454e849b9bf3f6736a4f35f6b330627f8f6497b082a",
+    "harness/fixture/canonical/include/strata/program/logits_selection.hpp": "f023d183fecb0c236dd0941988c672f6096fa92963393d4d879767838313e006",
+    "harness/fixture/canonical/include/strata/program/split_ring.hpp": "8fc9ad04bbbaf36242078b5e36974daf2094fab6173a77ec2828415957b32d60",
+    "harness/fixture/canonical/include/strata/program/pipeline_shape_plan.hpp": "6226d7ac8b56bb7bd1cd97c4811b27d7d0f400cdcb80172adf083b1d0813b458",
+    "harness/fixture/canonical/include/strata/program/batch_groups.hpp": "2a041e9889fd15024cd432e812b3ec276eecc3e977a7c919def903b6eb29eb46",
+    "harness/fixture/canonical/include/strata/program/message_boundary.hpp": "0d4a3a535adda8bc91ece894c8edafa1b20ff35f9cf30e546a5474d9fbde18d7",
+    "harness/fixture/canonical/include/strata/program/split_rules.hpp": "650a1d45dc9d7a5108beac6a79d0fe09d9b7a2923d269eb53ef34f341c7f0d51",
+    "harness/fixture/canonical/include/strata/hip_compat/cublas_v2.h": "9278a0b8675a4661bcf95e3e3a8e43207a5cd9cba54311d7802f235655bd359d",
+    "harness/fixture/canonical/include/strata/hip_compat/math_constants.h": "b72ba65e9a31def2f69a582f159f276dc4fdb1a984433cb2cd299a46a27f522f",
+    "harness/fixture/canonical/include/strata/hip_compat/intrinsics.hpp": "0a0967f42c3f0ce188ea007e1754502872a46eab39aade3648742c869ef26fb4",
+    "harness/fixture/canonical/include/strata/hip_compat/cuda.h": "253d8738c52ae32f9577ad63ade14fcc03d0f28f7ff12708201fba389587d265",
+    "harness/fixture/canonical/include/strata/hip_compat/cuda_runtime.h": "cf7e0932796cb028065b3bee15f432fef28a6abd5861c44a02c478f784a8c758",
+    "harness/fixture/canonical/include/strata/plan/plan.hpp": "d6eca56c9d00ba3ad13e8a39ef4cb78f8a2c23fd3037e2e951167155a5b3dda5",
+    "harness/fixture/canonical/include/strata/ngram/ple_reader.hpp": "d19b99a681a533f47144293bb170913c1496b5e0c344aed097ad1418375f7498",
+    "harness/fixture/canonical/include/strata/prefill/moe_fused_iq.hpp": "e829a32d8000f77bc96b352f99b91efc453dd6ee7fbb728b1641a5efb375f366",
+    "harness/fixture/canonical/include/strata/prefill/moe_mmq.hpp": "0e541dcbd3ab5291d019880da065c74b928495f14d4a19745ddc7ecccb78a988",
+    "harness/fixture/canonical/include/strata/prefill/kernels.hpp": "64310de0abb0d6a432642178936b78359492f9e8e7bd66b08989b549cb4c1797",
+    "harness/fixture/canonical/include/strata/prefill/prefill.hpp": "c5794fe2cb1512aa040254275dd0acaefbae0df057c65ea2eb519171a42474c7",
+    "harness/fixture/canonical/include/strata/prefill/mmq_kq_abi.hpp": "6c25a2f40883310b73fd88f07685d32452f245b316505ad77cafa1a20990da3a",
+    "harness/fixture/canonical/include/strata/prefill/moe_fused.hpp": "c0cbb9b032cf8467563f257f4840ee2bdf2eb98be84869a20f9c717c5e9dc5a9",
+    "harness/fixture/canonical/include/strata/prefill/xmx_moe.hpp": "667eb0ecde4ea959c5d6406e4035c46a9a5eb379344e232a5a7bd752c1c9126b",
+    "harness/fixture/canonical/include/strata/prefill/gemm.hpp": "b21285853a74b0c3605331218ae3acbcbf6e62766ca22318f2cd080d1039fa8b",
+    "harness/fixture/canonical/include/strata/prefill/share_rules.hpp": "a5443dcddca118b2f039550d837bbe5c24e1fe9769e882a2e2cbfa773309b85b",
+    "harness/fixture/canonical/include/strata/poly/kernels.hpp": "845b70b1f9a21d31149f00e9b21090a00f998508dcff6225ee6580d5d9bfbcc7",
+    "harness/fixture/canonical/include/strata/qwen35/engine.hpp": "9192851996153792c07515d3ccacb7792acbf5611cf1beb4dbf3f0b4c9317c24",
+    "harness/fixture/canonical/include/strata/spec/suffix_drafter.hpp": "ab154719dd72b23b9e4e540bc2f923be2bbbbad343b21fcf40116966720f963f",
+    "harness/fixture/canonical/include/strata/spec/draft_policy.hpp": "f6f1c972a9b80bc6c82c1b24c87335d40852bfd7555b10d8288030b24477ccb9",
+    "harness/fixture/canonical/include/strata/spec/dflash2_policy.hpp": "0e2fb8b9c2db0a83bce8783bfc2782c20d77827468b38c374596b917f8d91a0f",
+    "harness/fixture/canonical/include/strata/spec/controller.hpp": "e1c8400792ec87882646c96b22d768e2f62a5cfebf4b415798ef177ea6e60cce",
+    "harness/fixture/canonical/include/strata/spec/draft_source.hpp": "6955d5301aeda3a769f919a6b80d95d141f8c3656e821756bdbaf5eaebe80629",
+    "harness/fixture/canonical/include/strata/platform/aux_cpus.hpp": "6fcadfe24c1a6005b1f0df31fee810ff6ef0bf89f6ca8383116981a35b7d2369",
+    "harness/fixture/canonical/include/strata/platform/host_limits.hpp": "52022eabd233ea1def3bb847325b7bd7c2398408670bc75ba78ba9c0d3547eb3",
+    "harness/fixture/canonical/include/strata/platform/memory.hpp": "5d45637c0f37f24a6931acb93aaa2ec7cbc72af33b33fe74bfd24e23bdfceb68",
+    "harness/fixture/canonical/include/strata/platform/direct_file.hpp": "ae9a8999aef1769d729e5d6e4058888a14b758cbce3804b291809b1a521a4253",
+    "harness/fixture/canonical/include/strata/platform/hip_compat/cublas_v2.h": "03ff218bee80516eef2b4230499afaf4fb3bf61d8014787b694b7169320a0fe1",
+    "harness/fixture/canonical/include/strata/platform/hip_compat/math_constants.h": "bb6b8ab8e4de9c5f7b0f6c5d5a828107dda6785dd7730212c06cb3e6e4d8ec31",
+    "harness/fixture/canonical/include/strata/platform/hip_compat/strata_hip.h": "2703481f3837c96649631569c4e34b8da8dfb405354e7483f418cce200bc9679",
+    "harness/fixture/canonical/include/strata/platform/hip_compat/cuda.h": "253d8738c52ae32f9577ad63ade14fcc03d0f28f7ff12708201fba389587d265",
+    "harness/fixture/canonical/include/strata/kernels/cpu/iq_avx512.hpp": "ac466ee6d391d2335ad0455151d14f7fdf4e3c38317f012e0ca73dca09aa9f3a",
+    "harness/fixture/canonical/include/strata/kernels/cpu/iq_avx1.hpp": "b6adb95ff22a2e858136ccf4eb591aff14ab6c93f36eb5a3e5852ad951655fb7",
+    "harness/fixture/canonical/include/strata/kernels/cpu/kq_avx2.hpp": "c4cd342ba0f2ffd34f6b5ac9c254c59d0a521370de0d7650f0c28e7a390b55dd",
+    "harness/fixture/canonical/include/strata/kernels/cpu/kq_avx1.hpp": "af289c2fec6ec8e4946352dbbbcc25df41bb57468953589e4b5b7cfe1d0ddbda",
+    "harness/fixture/canonical/include/strata/kernels/cpu/expert_layout.hpp": "d8fae0136edaa3d5e6af31e0ae65b5c502a78cced208441576b810a8b120fba9",
+    "harness/fixture/canonical/include/strata/kernels/cpu/nvfp4_avx512.hpp": "927872a719ecc13e5438563e5da092eb31992c93acf3fd0582e15625e61d6d62",
+    "harness/fixture/canonical/include/strata/kernels/cpu/native_expert.hpp": "f0de1ebfcf35ea7a8cd2f1d0e46c5915c178584853b953c91f8811f9a597dde4",
+    "harness/fixture/canonical/include/strata/kernels/cpu/nvfp4_avx2.hpp": "d11a3f774ff31cc5b722e5eff8d6b4c708c88051040938efaf12a1a54a8ff9b9",
+    "harness/fixture/canonical/include/strata/kernels/cpu/expert.hpp": "170f278a86e5c9890553bb011b40b7e5d94b6064c8ffb7dea93f8f7fd6d98e49",
+    "harness/fixture/canonical/include/strata/kernels/cpu/iq_avx2.hpp": "b0e5d68958b3ef4ecb0cc6e3f15af58f5890a0d760fc2759bdc611cd371342e1",
+    "harness/fixture/canonical/include/strata/kernels/cpu/pool.hpp": "811e5f868207828f2a9e9e91e1648bbc6b20f8216ddf3a6cff38384154f005b3",
+    "harness/fixture/canonical/src/kernels/cpu/pool.cpp": "39810fa776d862dabcfff7ba00531a17687c6463da3fca42b1e0e095a760143d",
+    "harness/fixture/canonical/src/kernels/cpu/native_expert.cpp": "c9e598d0f8c6a44e9c6f2ef329b30dc2ae9b0ec0ae49246d347d92e6a7466e60",
+    "harness/inputs/templates/host_check.py": "fafda300ca8bf6e34e42a8c75f195d97d334a3d1ca8c33cef2a7e280bb71064d",
+    "harness/inputs/templates/wire.py": "e089d6bf214ca2be462889a5e6e4547eb731aed144127d03888d536b7fa0b36f",
+    "harness/inputs/templates/driver.py": "7a4c06ef3c2be0cec0804a5f8efe2a38c10c54df9f6e1652902b7f1633408701",
+    "harness/inputs/templates/checks.py": "7fdf2c5e039309cbd3ec9cfbf2495e4a385e94fcaf3a2c9fc904301164e51438",
+    "harness/inputs/templates/README_RU.md": "66112a79189c5ab4e1067a7b7198c735dc4e7c82d7d56bb953f3d7eaa2565319",
+    "harness/inputs/templates/corpus_render.py": "1f84dfb54df276dd471f8665f436e115706910214b549bd4673d88ce1a29d0c5",
+    "harness/inputs/templates/reproduce_prompts.py": "4d75d68cc817aab685ed479701319d8535cdaf801317b6b80c68e03bbb305d64",
+    "harness/source/docs/MULTI_GPU.md": "38c41908ac55c1bcfaa68dd718872d85c7662bf9262ffb1fcdb29b4b10554730",
+    "harness/source/include/strata/core/verify.hpp": "d005d9a9571108add959db119f14b54640255abce8e6156f83b71a3cf08efd7b",
+    "harness/source/include/strata/program/pipeline_shape_plan.hpp": "6226d7ac8b56bb7bd1cd97c4811b27d7d0f400cdcb80172adf083b1d0813b458",
+    "harness/source/include/strata/kernels/cpu/expert.hpp": "170f278a86e5c9890553bb011b40b7e5d94b6064c8ffb7dea93f8f7fd6d98e49",
+    "harness/source/include/strata/kernels/cpu/pool.hpp": "811e5f868207828f2a9e9e91e1648bbc6b20f8216ddf3a6cff38384154f005b3",
+    "harness/source/src/core/verify.cpp": "9b397a7064848283db8f82b97119320bcdf488dd27d98247de6418df4b68353c",
+    "harness/source/src/core/expert_source.cpp": "2f46fd0ab6f7644aa2f1007ae94fe727b807eba5150eade9d41e121319f66643",
+    "harness/source/src/core/mtp.cpp": "3fa1eab45430a5d6c046b55b8e06fd7dcbbec1d0a8db403c3b2412c0ac41f6ea",
+    "harness/source/src/program/generate.cpp": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "harness/source/src/kernels/cpu/pool.cpp": "39810fa776d862dabcfff7ba00531a17687c6463da3fca42b1e0e095a760143d",
+    "harness/source/src/kernels/cpu/native_expert.cpp": "c9e598d0f8c6a44e9c6f2ef329b30dc2ae9b0ec0ae49246d347d92e6a7466e60"
+  },
+  "input_manifest_sha256": "d4399671f011a35f188188373ada2e57a1fa414e716963af5e7f4fc8ae5f40ba",
+  "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "metadata": {
+    "status": "CANONICAL_SELECTED_V4_SOURCE_METADATA_PASS",
+    "commit": "9b506394674ac6165c06005c78295221365a50fa",
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "source_sha256": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "canonical_source_manifest_sha256": "b9ee3fd8b7b75badc272818714a858db9e0a9608a376451b1f9863d99a4a344e",
+    "source_files": 11,
+    "selected_deployment_sha256": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+    "known_PP4_qualified": false
+  },
+  "fixture": {
+    "status": "CANONICAL_CONSTRUCTED_REPOSITORY_FIXTURE_METADATA_PASS",
+    "manifest_sha256": "7901d823dc44cef3be316d0480059e28a847603282f188b86f3c5a4b7974eb3b",
+    "lengths": [
+      4096,
+      16384,
+      65536,
+      131072,
+      262144
+    ],
+    "original_final_task_intact": true,
+    "source_files": 174,
+    "corpus_unique_files": 160,
+    "constructed_context": true,
+    "recorded_AgentOps_request_not_full_task_execution": true,
+    "original_HTTP_sampler_not_claimed": true
+  },
+  "renderer_replay": {
+    "status": "READONLY_CPU_FULL_LONGCONTEXT_PROMPTS_EXACT",
+    "cases": [
+      {
+        "n": 4096,
+        "ids_sha256": "63a26c95b92ab4631b7ea55fd2bdb7efd64dc6107f578e3e5ee89a38ead322c1",
+        "request_sha256": "f98dfcb8f1d39442af92243302ec657a5edad5f0026e1635172e21bff594f941",
+        "final_task_intact": true,
+        "literal_markers_protected": true
+      },
+      {
+        "n": 16384,
+        "ids_sha256": "4a932dfb671d7d81f492cdb27d52788cfab2b9e54ec781609489852ce68f68f0",
+        "request_sha256": "4be7656992503c1133e1a5001e89e04734c5227aa5f1d7c924537c55d8aa7a00",
+        "final_task_intact": true,
+        "literal_markers_protected": true
+      },
+      {
+        "n": 65536,
+        "ids_sha256": "8605f70c470e3af67c74f5ca2e8747c33d2f318b4a42aed030a49a0210fd4ae2",
+        "request_sha256": "0f1e780fda3e4bb415fd864737ffe870eaa6b23dbe22d4125c37d17e4acab714",
+        "final_task_intact": true,
+        "literal_markers_protected": true
+      },
+      {
+        "n": 131072,
+        "ids_sha256": "e6be0a4d0c1e46ac15903feab6149cf76deb95adb6e31dd771ca755c9357021b",
+        "request_sha256": "2fd13e8e57728dfd02a2d3f3996760c57621dc8eb57bc2da6e16e150d8e232a4",
+        "final_task_intact": true,
+        "literal_markers_protected": true
+      },
+      {
+        "n": 262144,
+        "ids_sha256": "f6674554cfb34b082fa304fabe7473a19a0ee42493774fed7b9d4c3bf76f72db",
+        "request_sha256": "dc8d29189ab1b2b39db6940a9b0bbc374d2d47d2c570e064d1fc586c66144b68",
+        "final_task_intact": true,
+        "literal_markers_protected": true
+      }
+    ],
+    "renderer_versions": {
+      "jinja2": "3.1.6",
+      "regex": "2026.5.9",
+      "python": "3.13.5"
+    },
+    "GPU_HTTP_Docker_engine_or_tools_started": false,
+    "fixture_modified": false
+  },
+  "runtime_identity": {
+    "host_pid": 2071428,
+    "namespace_pid": 7,
+    "uid": 1000,
+    "gid": 1000,
+    "elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "container_id": "a3b7ce46ad0dcd62a61715b2282f1a661059997a78658669999b305dbf9cb999",
+    "pid_namespace": "pid:[4026532827]"
+  },
+  "environment": {
+    "controlled": {
+      "STRATA_STAGER_BATCH": "4",
+      "STRATA_GFX906_Q6_DENSE": "1",
+      "STRATA_HTTP_BUDGET_NATURAL_DONE": "1",
+      "STRATA_ROUTE_TAIL_SKIP": "0",
+      "STRATA_DEQUANT_WIDE": "1",
+      "STRATA_MMQ_DIRECT_LOG": "0",
+      "STRATA_GFX906_Q5_DOWN_LDS": "1",
+      "STRATA_UD_T1_CPU_ROLE_VIEW": "1",
+      "STRATA_GFX906_BF16_DENSE_W2": "1",
+      "STRATA_STAGER_RING": "16",
+      "STRATA_LOOP_CPU_ROLE_VIEW_IQ": "1",
+      "STRATA_VERIFY_ALL_RESIDENT": "0",
+      "STRATA_VERIFY_NO_PCIE_STAGING": "1",
+      "HIP_VISIBLE_DEVICES": "0,1,2,3",
+      "STRATA_DECODE_TIMING": "1",
+      "STRATA_Q4_0_MMQ": "1",
+      "STRATA_GFX906_SCORES_LONG": "1",
+      "STRATA_DISABLE_TELEMETRY": "1",
+      "STRATA_MMQ_DIRECT": "1",
+      "STRATA_GDN_SEG": "1",
+      "STRATA_Q5_0_MMQ": "1",
+      "STRATA_PENALTY_PW2": "1",
+      "STRATA_PIPELINE_COUPLED": "0",
+      "STRATA_MTP_STAGE0": "0",
+      "STRATA_MMQ_RING_DIRECT": "0",
+      "STRATA_NO_PCIE_GROUP": "1",
+      "STRATA_MMQ_DIRECT_UD": "1",
+      "STRATA_KNOWN_PP4": "0",
+      "STRATA_STAGER_THREADS": "4"
+    },
+    "IQ_MT_MIN": "absent/default2",
+    "IQ3S_MT1": "absent",
+    "KNOWN_PP4": false,
+    "HC_short": false,
+    "profiler": false,
+    "state_hash": false
+  },
+  "INFO": {
+    "logit_bias": "1",
+    "context": "393216",
+    "kv": "int8",
+    "kv_resident": "32768",
+    "expert_slots": "15944",
+    "expert_cache_mib": "34561",
+    "expert_slots_primary": "4271",
+    "expert_cache_primary_mib": "9021",
+    "spec": "6",
+    "mtp_max": "2",
+    "lookup": "0",
+    "vram_free_mib": "3346",
+    "cvec": "0",
+    "arena_mib": "0",
+    "pool_workers": "15",
+    "pcie_frac": "0.00",
+    "spec_min_p": "0.00",
+    "conversation_cache_mib": "2048",
+    "conversation_cache_slots": "6",
+    "conversation_cache_min_free_mib": "2560",
+    "conversation_cache_min_tokens": "4096",
+    "tail_role_token": "-1",
+    "vram_elastic": "0",
+    "prefill_cap": "4096",
+    "prefill_stages": "4",
+    "stream_all_min": "1024",
+    "prefill_pipe": "0",
+    "engine": "0.1.45"
+  },
+  "native_requests": 12,
+  "measured_requests": 10,
+  "full_input_IDs_output_DONE_MTP_PP_timestamps_replayed": true,
+  "results": [
+    {
+      "request_uid": "00-warm-I06-cb2318fbd14fb6d5",
+      "tag": "warm-I06",
+      "input_case": "I06",
+      "n": 6144,
+      "cap": 1,
+      "ckpt": false,
+      "input_ids_sha256": "cb2318fbd14fb6d545faa1384ddec6f5f99eec97de1733827c14db58fe4e2cb3",
+      "finish": "length",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 6144,
+      "accepted": 0,
+      "offered": 0,
+      "pp_ms": 12753.5,
+      "tg_ms": 740.9,
+      "cache_hits": 469,
+      "cache_lookups": 480,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 26.1,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 17264,
+      "output_ids_sha256": "426957134107e5ae1a6319c9d339cc6f450bef36e860257653555322b5fcf3fa",
+      "ttft_ms": 13496.930678986246,
+      "wall_ms": 13497.196512005758,
+      "decode_emission_ms": 0.0,
+      "drain_tail_ms": 0.2658330195117742,
+      "times_ns": {
+        "gen_sent": 146200056753287,
+        "first_T": 146213553683884,
+        "last_T": 146213553683884,
+        "DONE": 146213553948568
+      },
+      "warmup": true,
+      "pp_native_tps": 481.7501078135414,
+      "batched_PP_tps": 481.67169796526446,
+      "tg_native_tps": 1.3497098123903362,
+      "tg_wire_postfirst_tps": null,
+      "output_tokens": 1,
+      "actual_MTP_acceptance": null,
+      "pp_chunks": 2,
+      "PP_chunk_interval_median_ms": 6376.5
+    },
+    {
+      "request_uid": "01-warm-PW2-C04-5feee84519a05d89",
+      "tag": "warm-PW2-C04",
+      "input_case": "C04",
+      "n": 241,
+      "cap": 32,
+      "ckpt": false,
+      "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+      "finish": "length",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 241,
+      "accepted": 14,
+      "offered": 18,
+      "pp_ms": 1961.0,
+      "tg_ms": 416.9,
+      "cache_hits": 18054,
+      "cache_lookups": 18940,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 1827.9,
+      "offloaded": 0,
+      "chunk": 240,
+      "experts_streamed": 1659,
+      "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+      "ttft_ms": 1988.6983330070507,
+      "wall_ms": 2378.3735100005288,
+      "decode_emission_ms": 389.2998869996518,
+      "drain_tail_ms": 0.3752899938262999,
+      "times_ns": {
+        "gen_sent": 146213556956245,
+        "first_T": 146215545655480,
+        "last_T": 146215934955016,
+        "DONE": 146215935329100
+      },
+      "warmup": true,
+      "pp_native_tps": 122.89648138704743,
+      "batched_PP_tps": 122.38653748087711,
+      "tg_native_tps": 76.75701607100025,
+      "tg_wire_postfirst_tps": 79.63012843111287,
+      "output_tokens": 32,
+      "actual_MTP_acceptance": 0.7777777777777778,
+      "pp_chunks": 1,
+      "PP_chunk_interval_median_ms": 1961.0
+    },
+    {
+      "request_uid": "02-cold-4096-cap256-63a26c95b92ab463",
+      "tag": "cold-4096-cap256",
+      "input_case": "4096",
+      "n": 4096,
+      "cap": 256,
+      "ckpt": false,
+      "input_ids_sha256": "63a26c95b92ab4631b7ea55fd2bdb7efd64dc6107f578e3e5ee89a38ead322c1",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 4096,
+      "accepted": 45,
+      "offered": 58,
+      "pp_ms": 10862.6,
+      "tg_ms": 1459.8,
+      "cache_hits": 66543,
+      "cache_lookups": 69800,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 6856.9,
+      "offloaded": 0,
+      "chunk": 4095,
+      "experts_streamed": 8632,
+      "output_ids_sha256": "83163a999d2be4782168bf41f40d108a40de52ad35a866c9cd5616acf0357528",
+      "ttft_ms": 10896.623561013257,
+      "wall_ms": 12324.215089989593,
+      "decode_emission_ms": 1425.6389559886884,
+      "drain_tail_ms": 1.9525729876477271,
+      "times_ns": {
+        "gen_sent": 146215941818365,
+        "first_T": 146226838443118,
+        "last_T": 146228264081839,
+        "DONE": 146228266033146
+      },
+      "warmup": false,
+      "pp_native_tps": 377.07362878132307,
+      "batched_PP_tps": 376.98156978992137,
+      "tg_native_tps": 70.55761063159338,
+      "tg_wire_postfirst_tps": 71.54686645698627,
+      "output_tokens": 103,
+      "actual_MTP_acceptance": 0.7758620689655172,
+      "pp_chunks": 1,
+      "PP_chunk_interval_median_ms": 10862.0
+    },
+    {
+      "request_uid": "03-cold-4096-cap512-63a26c95b92ab463",
+      "tag": "cold-4096-cap512",
+      "input_case": "4096",
+      "n": 4096,
+      "cap": 512,
+      "ckpt": false,
+      "input_ids_sha256": "63a26c95b92ab4631b7ea55fd2bdb7efd64dc6107f578e3e5ee89a38ead322c1",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 4096,
+      "accepted": 45,
+      "offered": 58,
+      "pp_ms": 10824.0,
+      "tg_ms": 1448.6,
+      "cache_hits": 66542,
+      "cache_lookups": 69800,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 6860.7,
+      "offloaded": 0,
+      "chunk": 4095,
+      "experts_streamed": 8632,
+      "output_ids_sha256": "83163a999d2be4782168bf41f40d108a40de52ad35a866c9cd5616acf0357528",
+      "ttft_ms": 10858.006118010962,
+      "wall_ms": 12274.284367013024,
+      "decode_emission_ms": 1414.6950149734039,
+      "drain_tail_ms": 1.5832340286578983,
+      "times_ns": {
+        "gen_sent": 146228272760191,
+        "first_T": 146239130767265,
+        "last_T": 146240545462279,
+        "DONE": 146240547044005
+      },
+      "warmup": false,
+      "pp_native_tps": 378.41832963784185,
+      "batched_PP_tps": 378.3259423503326,
+      "tg_native_tps": 71.10313406047219,
+      "tg_wire_postfirst_tps": 72.10034595471986,
+      "output_tokens": 103,
+      "actual_MTP_acceptance": 0.7758620689655172,
+      "pp_chunks": 1,
+      "PP_chunk_interval_median_ms": 10824.0
+    },
+    {
+      "request_uid": "04-cold-16384-cap256-4a932dfb671d7d81",
+      "tag": "cold-16384-cap256",
+      "input_case": "16384",
+      "n": 16384,
+      "cap": 256,
+      "ckpt": false,
+      "input_ids_sha256": "4a932dfb671d7d81f492cdb27d52788cfab2b9e54ec781609489852ce68f68f0",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 16384,
+      "accepted": 38,
+      "offered": 47,
+      "pp_ms": 19945.0,
+      "tg_ms": 1149.1,
+      "cache_hits": 48546,
+      "cache_lookups": 51400,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 6016.3,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 34528,
+      "output_ids_sha256": "4b1a67371ff486fa87f07d1a656dfcafa261f68bf3dc389e40b4555db7cb6fed",
+      "ttft_ms": 19983.327658002963,
+      "wall_ms": 21099.932387005538,
+      "decode_emission_ms": 1112.3766880191397,
+      "drain_tail_ms": 4.2280409834347665,
+      "times_ns": {
+        "gen_sent": 146240557248585,
+        "first_T": 146260540577096,
+        "last_T": 146261652952319,
+        "DONE": 146261657180382
+      },
+      "warmup": false,
+      "pp_native_tps": 821.4590122837805,
+      "batched_PP_tps": 821.4088744046127,
+      "tg_native_tps": 74.84118005395527,
+      "tg_wire_postfirst_tps": 76.41296416537047,
+      "output_tokens": 86,
+      "actual_MTP_acceptance": 0.8085106382978723,
+      "pp_chunks": 4,
+      "PP_chunk_interval_median_ms": 3191.0
+    },
+    {
+      "request_uid": "05-cold-16384-cap512-4a932dfb671d7d81",
+      "tag": "cold-16384-cap512",
+      "input_case": "16384",
+      "n": 16384,
+      "cap": 512,
+      "ckpt": false,
+      "input_ids_sha256": "4a932dfb671d7d81f492cdb27d52788cfab2b9e54ec781609489852ce68f68f0",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 16384,
+      "accepted": 38,
+      "offered": 47,
+      "pp_ms": 19953.3,
+      "tg_ms": 1129.9,
+      "cache_hits": 48637,
+      "cache_lookups": 51500,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 6036.8,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 34528,
+      "output_ids_sha256": "4b1a67371ff486fa87f07d1a656dfcafa261f68bf3dc389e40b4555db7cb6fed",
+      "ttft_ms": 19990.874591021566,
+      "wall_ms": 21088.549000996863,
+      "decode_emission_ms": 1093.86911499314,
+      "drain_tail_ms": 3.8052949821576476,
+      "times_ns": {
+        "gen_sent": 146261667437886,
+        "first_T": 146281658313314,
+        "last_T": 146282752180969,
+        "DONE": 146282755986298
+      },
+      "warmup": false,
+      "pp_native_tps": 821.1173089163196,
+      "batched_PP_tps": 821.0671918930703,
+      "tg_native_tps": 76.11293034781839,
+      "tg_wire_postfirst_tps": 77.70582315100198,
+      "output_tokens": 86,
+      "actual_MTP_acceptance": 0.8085106382978723,
+      "pp_chunks": 4,
+      "PP_chunk_interval_median_ms": 3196.0
+    },
+    {
+      "request_uid": "06-cold-65536-cap256-8605f70c470e3af6",
+      "tag": "cold-65536-cap256",
+      "input_case": "65536",
+      "n": 65536,
+      "cap": 256,
+      "ckpt": false,
+      "input_ids_sha256": "8605f70c470e3af67c74f5ca2e8747c33d2f318b4a42aed030a49a0210fd4ae2",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 65536,
+      "accepted": 33,
+      "offered": 37,
+      "pp_ms": 57301.1,
+      "tg_ms": 918.5,
+      "cache_hits": 36222,
+      "cache_lookups": 38820,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 5434.8,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 138112,
+      "output_ids_sha256": "48e9961f4dd62f7b1f38be0b87dba282968ba12455de25cfc83946afbd640824",
+      "ttft_ms": 57347.236462985165,
+      "wall_ms": 58232.41705997498,
+      "decode_emission_ms": 882.7171020093374,
+      "drain_tail_ms": 2.463494980474934,
+      "times_ns": {
+        "gen_sent": 146282775207798,
+        "first_T": 146340122445675,
+        "last_T": 146341005162785,
+        "DONE": 146341007624941
+      },
+      "warmup": false,
+      "pp_native_tps": 1143.7127734022558,
+      "batched_PP_tps": 1143.6953217302985,
+      "tg_native_tps": 76.21121393576483,
+      "tg_wire_postfirst_tps": 78.1677389538898,
+      "output_tokens": 70,
+      "actual_MTP_acceptance": 0.8918918918918919,
+      "pp_chunks": 16,
+      "PP_chunk_interval_median_ms": 3101.0
+    },
+    {
+      "request_uid": "07-cold-65536-cap512-8605f70c470e3af6",
+      "tag": "cold-65536-cap512",
+      "input_case": "65536",
+      "n": 65536,
+      "cap": 512,
+      "ckpt": false,
+      "input_ids_sha256": "8605f70c470e3af67c74f5ca2e8747c33d2f318b4a42aed030a49a0210fd4ae2",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 65536,
+      "accepted": 33,
+      "offered": 37,
+      "pp_ms": 57335.7,
+      "tg_ms": 903.0,
+      "cache_hits": 36272,
+      "cache_lookups": 38880,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 5455.2,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 138112,
+      "output_ids_sha256": "48e9961f4dd62f7b1f38be0b87dba282968ba12455de25cfc83946afbd640824",
+      "ttft_ms": 57380.464291985845,
+      "wall_ms": 58250.27533000684,
+      "decode_emission_ms": 867.3480840225238,
+      "drain_tail_ms": 2.462953998474404,
+      "times_ns": {
+        "gen_sent": 146341027687765,
+        "first_T": 146398408153878,
+        "last_T": 146399275501343,
+        "DONE": 146399277963169
+      },
+      "warmup": false,
+      "pp_native_tps": 1143.0225845328478,
+      "batched_PP_tps": 1143.0051433923368,
+      "tg_native_tps": 77.51937984496124,
+      "tg_wire_postfirst_tps": 79.55283613471171,
+      "output_tokens": 70,
+      "actual_MTP_acceptance": 0.8918918918918919,
+      "pp_chunks": 16,
+      "PP_chunk_interval_median_ms": 3104.0
+    },
+    {
+      "request_uid": "08-cold-131072-cap256-e6be0a4d0c1e46ac",
+      "tag": "cold-131072-cap256",
+      "input_case": "131072",
+      "n": 131072,
+      "cap": 256,
+      "ckpt": false,
+      "input_ids_sha256": "e6be0a4d0c1e46ac15903feab6149cf76deb95adb6e31dd771ca755c9357021b",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 131072,
+      "accepted": 32,
+      "offered": 37,
+      "pp_ms": 109266.1,
+      "tg_ms": 949.6,
+      "cache_hits": 35817,
+      "cache_lookups": 38340,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 5283.4,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 276224,
+      "output_ids_sha256": "74831066f4acd5e810641d7ba2b52f3a2ff4efe8969dc96b9459d8980b79ea33",
+      "ttft_ms": 109324.12086101249,
+      "wall_ms": 110239.2340520164,
+      "decode_emission_ms": 911.8157060001977,
+      "drain_tail_ms": 3.2974850037135184,
+      "times_ns": {
+        "gen_sent": 146399305352470,
+        "first_T": 146508629474685,
+        "last_T": 146509541289979,
+        "DONE": 146509544586428
+      },
+      "warmup": false,
+      "pp_native_tps": 1199.5669288095758,
+      "batched_PP_tps": 1199.5577768402093,
+      "tg_native_tps": 72.66217354675653,
+      "tg_wire_postfirst_tps": 74.57647368051067,
+      "output_tokens": 69,
+      "actual_MTP_acceptance": 0.8648648648648649,
+      "pp_chunks": 32,
+      "PP_chunk_interval_median_ms": 3208.5
+    },
+    {
+      "request_uid": "09-cold-131072-cap512-e6be0a4d0c1e46ac",
+      "tag": "cold-131072-cap512",
+      "input_case": "131072",
+      "n": 131072,
+      "cap": 512,
+      "ckpt": false,
+      "input_ids_sha256": "e6be0a4d0c1e46ac15903feab6149cf76deb95adb6e31dd771ca755c9357021b",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 131072,
+      "accepted": 32,
+      "offered": 37,
+      "pp_ms": 109313.8,
+      "tg_ms": 932.9,
+      "cache_hits": 35892,
+      "cache_lookups": 38420,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 5293.0,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 276224,
+      "output_ids_sha256": "74831066f4acd5e810641d7ba2b52f3a2ff4efe8969dc96b9459d8980b79ea33",
+      "ttft_ms": 109371.98751201504,
+      "wall_ms": 110269.97160899919,
+      "decode_emission_ms": 894.6815649978817,
+      "drain_tail_ms": 3.302531986264512,
+      "times_ns": {
+        "gen_sent": 146509571983038,
+        "first_T": 146618943971813,
+        "last_T": 146619838653027,
+        "DONE": 146619841954453
+      },
+      "warmup": false,
+      "pp_native_tps": 1199.0434876474883,
+      "batched_PP_tps": 1199.0343396716607,
+      "tg_native_tps": 73.962911351699,
+      "tg_wire_postfirst_tps": 76.00469559262798,
+      "output_tokens": 69,
+      "actual_MTP_acceptance": 0.8648648648648649,
+      "pp_chunks": 32,
+      "PP_chunk_interval_median_ms": 3203.5
+    },
+    {
+      "request_uid": "10-cold-262144-cap256-f6674554cfb34b08",
+      "tag": "cold-262144-cap256",
+      "input_case": "262144",
+      "n": 262144,
+      "cap": 256,
+      "ckpt": false,
+      "input_ids_sha256": "f6674554cfb34b082fa304fabe7473a19a0ee42493774fed7b9d4c3bf76f72db",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 262144,
+      "accepted": 34,
+      "offered": 39,
+      "pp_ms": 219578.1,
+      "tg_ms": 1111.9,
+      "cache_hits": 40896,
+      "cache_lookups": 43620,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 5710.9,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 552448,
+      "output_ids_sha256": "b14bf5066b7a6cc1257b188111e70550c34f24e0f55e5f5441663f65cbe31fb2",
+      "ttft_ms": 219674.5254099951,
+      "wall_ms": 220749.01078999392,
+      "decode_emission_ms": 1070.463900017785,
+      "drain_tail_ms": 4.021479981020093,
+      "times_ns": {
+        "gen_sent": 146619883467496,
+        "first_T": 146839557993853,
+        "last_T": 146840628457633,
+        "DONE": 146840632477957
+      },
+      "warmup": false,
+      "pp_native_tps": 1193.8531210535111,
+      "batched_PP_tps": 1193.8485668652747,
+      "tg_native_tps": 65.65338609587192,
+      "tg_wire_postfirst_tps": 67.26055871552865,
+      "output_tokens": 73,
+      "actual_MTP_acceptance": 0.8717948717948718,
+      "pp_chunks": 64,
+      "PP_chunk_interval_median_ms": 3322.0
+    },
+    {
+      "request_uid": "11-cold-262144-cap512-f6674554cfb34b08",
+      "tag": "cold-262144-cap512",
+      "input_case": "262144",
+      "n": 262144,
+      "cap": 512,
+      "ckpt": false,
+      "input_ids_sha256": "f6674554cfb34b082fa304fabe7473a19a0ee42493774fed7b9d4c3bf76f72db",
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 262144,
+      "accepted": 34,
+      "offered": 39,
+      "pp_ms": 233678.9,
+      "tg_ms": 1097.8,
+      "cache_hits": 40932,
+      "cache_lookups": 43660,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 5717.6,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 552448,
+      "output_ids_sha256": "b14bf5066b7a6cc1257b188111e70550c34f24e0f55e5f5441663f65cbe31fb2",
+      "ttft_ms": 233768.67021399084,
+      "wall_ms": 234828.88806797564,
+      "decode_emission_ms": 1057.1114659833256,
+      "drain_tail_ms": 3.1063880014698952,
+      "times_ns": {
+        "gen_sent": 146840673584961,
+        "first_T": 147074442256379,
+        "last_T": 147075499367900,
+        "DONE": 147075502472770
+      },
+      "warmup": false,
+      "pp_native_tps": 1121.812880837765,
+      "batched_PP_tps": 1121.8086014612359,
+      "tg_native_tps": 66.49662962288212,
+      "tg_wire_postfirst_tps": 68.11013059349003,
+      "output_tokens": 73,
+      "actual_MTP_acceptance": 0.8717948717948718,
+      "pp_chunks": 64,
+      "PP_chunk_interval_median_ms": 3311.0
+    }
+  ],
+  "per_length_observations": {
+    "4096": {
+      "PP_tps": [
+        377.07362878132307,
+        378.41832963784185
+      ],
+      "actual_output_tokens": [
+        103,
+        103
+      ],
+      "TG_tps": [
+        70.55761063159338,
+        71.10313406047219
+      ],
+      "PP_time_difference_percent": -0.3553477068105271,
+      "same_output_IDs_observed": true,
+      "output_equality_was_not_a_gate": true,
+      "PP_quarters": [
+        {
+          "chunk_range": [
+            0,
+            0
+          ],
+          "cap256_ms": 0,
+          "cap512_ms": 0
+        },
+        {
+          "chunk_range": [
+            0,
+            0
+          ],
+          "cap256_ms": 0,
+          "cap512_ms": 0
+        },
+        {
+          "chunk_range": [
+            0,
+            0
+          ],
+          "cap256_ms": 0,
+          "cap512_ms": 0
+        },
+        {
+          "chunk_range": [
+            0,
+            1
+          ],
+          "cap256_ms": 10862.0,
+          "cap512_ms": 10824.0
+        }
+      ]
+    },
+    "16384": {
+      "PP_tps": [
+        821.4590122837805,
+        821.1173089163196
+      ],
+      "actual_output_tokens": [
+        86,
+        86
+      ],
+      "TG_tps": [
+        74.84118005395527,
+        76.11293034781839
+      ],
+      "PP_time_difference_percent": 0.04161443970920331,
+      "same_output_IDs_observed": true,
+      "output_equality_was_not_a_gate": true,
+      "PP_quarters": [
+        {
+          "chunk_range": [
+            0,
+            1
+          ],
+          "cap256_ms": 10534.0,
+          "cap512_ms": 10525.0
+        },
+        {
+          "chunk_range": [
+            1,
+            2
+          ],
+          "cap256_ms": 3164.0,
+          "cap512_ms": 3169.0
+        },
+        {
+          "chunk_range": [
+            2,
+            3
+          ],
+          "cap256_ms": 3029.0,
+          "cap512_ms": 3036.0
+        },
+        {
+          "chunk_range": [
+            3,
+            4
+          ],
+          "cap256_ms": 3218.0,
+          "cap512_ms": 3223.0
+        }
+      ]
+    },
+    "65536": {
+      "PP_tps": [
+        1143.7127734022558,
+        1143.0225845328478
+      ],
+      "actual_output_tokens": [
+        70,
+        70
+      ],
+      "TG_tps": [
+        76.21121393576483,
+        77.51937984496124
+      ],
+      "PP_time_difference_percent": 0.06038278497271232,
+      "same_output_IDs_observed": true,
+      "output_equality_was_not_a_gate": true,
+      "PP_quarters": [
+        {
+          "chunk_range": [
+            0,
+            4
+          ],
+          "cap256_ms": 19538.0,
+          "cap512_ms": 19583.0
+        },
+        {
+          "chunk_range": [
+            4,
+            8
+          ],
+          "cap256_ms": 12299.0,
+          "cap512_ms": 12291.0
+        },
+        {
+          "chunk_range": [
+            8,
+            12
+          ],
+          "cap256_ms": 12451.0,
+          "cap512_ms": 12463.0
+        },
+        {
+          "chunk_range": [
+            12,
+            16
+          ],
+          "cap256_ms": 13013.0,
+          "cap512_ms": 12998.0
+        }
+      ]
+    },
+    "131072": {
+      "PP_tps": [
+        1199.5669288095758,
+        1199.0434876474883
+      ],
+      "actual_output_tokens": [
+        69,
+        69
+      ],
+      "TG_tps": [
+        72.66217354675653,
+        73.962911351699
+      ],
+      "PP_time_difference_percent": 0.043654893878342094,
+      "same_output_IDs_observed": true,
+      "output_equality_was_not_a_gate": true,
+      "PP_quarters": [
+        {
+          "chunk_range": [
+            0,
+            8
+          ],
+          "cap256_ms": 31865.0,
+          "cap512_ms": 31888.0
+        },
+        {
+          "chunk_range": [
+            8,
+            16
+          ],
+          "cap256_ms": 25098.0,
+          "cap512_ms": 25082.0
+        },
+        {
+          "chunk_range": [
+            16,
+            24
+          ],
+          "cap256_ms": 25753.0,
+          "cap512_ms": 25761.0
+        },
+        {
+          "chunk_range": [
+            24,
+            32
+          ],
+          "cap256_ms": 26550.0,
+          "cap512_ms": 26583.0
+        }
+      ]
+    },
+    "262144": {
+      "PP_tps": [
+        1193.8531210535111,
+        1121.812880837765
+      ],
+      "actual_output_tokens": [
+        73,
+        73
+      ],
+      "TG_tps": [
+        65.65338609587192,
+        66.49662962288212
+      ],
+      "PP_time_difference_percent": 6.421769748440309,
+      "same_output_IDs_observed": true,
+      "output_equality_was_not_a_gate": true,
+      "PP_quarters": [
+        {
+          "chunk_range": [
+            0,
+            16
+          ],
+          "cap256_ms": 56912.0,
+          "cap512_ms": 56945.0
+        },
+        {
+          "chunk_range": [
+            16,
+            32
+          ],
+          "cap256_ms": 51884.0,
+          "cap512_ms": 53126.0
+        },
+        {
+          "chunk_range": [
+            32,
+            48
+          ],
+          "cap256_ms": 54030.0,
+          "cap512_ms": 60764.0
+        },
+        {
+          "chunk_range": [
+            48,
+            64
+          ],
+          "cap256_ms": 56752.0,
+          "cap512_ms": 62844.0
+        }
+      ]
+    }
+  },
+  "PP_chunk_intervals": {
+    "warm-I06": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 11044.0,
+        "interval_reported_ms": 11044.0,
+        "interval_tps": 370.88011590003623,
+        "received_monotonic": 146211.103953981
+      },
+      {
+        "completed_tokens": 6143,
+        "chunk_tokens": 2047,
+        "cumulative_reported_ms": 12753.0,
+        "interval_reported_ms": 1709.0,
+        "interval_tps": 1197.776477472206,
+        "received_monotonic": 146212.813089372
+      }
+    ],
+    "warm-PW2-C04": [
+      {
+        "completed_tokens": 240,
+        "chunk_tokens": 240,
+        "cumulative_reported_ms": 1961.0,
+        "interval_reported_ms": 1961.0,
+        "interval_tps": 122.38653748087711,
+        "received_monotonic": 146215.518428539
+      }
+    ],
+    "cold-4096-cap256": [
+      {
+        "completed_tokens": 4095,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 10862.0,
+        "interval_reported_ms": 10862.0,
+        "interval_tps": 377.0023936659915,
+        "received_monotonic": 146226.80627883
+      }
+    ],
+    "cold-4096-cap512": [
+      {
+        "completed_tokens": 4095,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 10824.0,
+        "interval_reported_ms": 10824.0,
+        "interval_tps": 378.3259423503326,
+        "received_monotonic": 146239.09857459
+      }
+    ],
+    "cold-16384-cap256": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10534.0,
+        "interval_reported_ms": 10534.0,
+        "interval_tps": 388.8361496107841,
+        "received_monotonic": 146251.09769917
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13698.0,
+        "interval_reported_ms": 3164.0,
+        "interval_tps": 1294.5638432364096,
+        "received_monotonic": 146254.261549516
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16727.0,
+        "interval_reported_ms": 3029.0,
+        "interval_tps": 1352.2614724331463,
+        "received_monotonic": 146257.290454928
+      },
+      {
+        "completed_tokens": 16383,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 19945.0,
+        "interval_reported_ms": 3218.0,
+        "interval_tps": 1272.5295214418893,
+        "received_monotonic": 146260.507923971
+      }
+    ],
+    "cold-16384-cap512": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10525.0,
+        "interval_reported_ms": 10525.0,
+        "interval_tps": 389.1686460807601,
+        "received_monotonic": 146272.197987031
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13694.0,
+        "interval_reported_ms": 3169.0,
+        "interval_tps": 1292.5213000946671,
+        "received_monotonic": 146275.366595075
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16730.0,
+        "interval_reported_ms": 3036.0,
+        "interval_tps": 1349.1436100131752,
+        "received_monotonic": 146278.402628901
+      },
+      {
+        "completed_tokens": 16383,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 19953.0,
+        "interval_reported_ms": 3223.0,
+        "interval_tps": 1270.5553831833695,
+        "received_monotonic": 146281.625977324
+      }
+    ],
+    "cold-65536-cap256": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10235.0,
+        "interval_reported_ms": 10235.0,
+        "interval_tps": 400.1954079140205,
+        "received_monotonic": 146293.02220842
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13434.0,
+        "interval_reported_ms": 3199.0,
+        "interval_tps": 1280.4001250390747,
+        "received_monotonic": 146296.221293627
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16463.0,
+        "interval_reported_ms": 3029.0,
+        "interval_tps": 1352.2614724331463,
+        "received_monotonic": 146299.2504454
+      },
+      {
+        "completed_tokens": 16384,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 19538.0,
+        "interval_reported_ms": 3075.0,
+        "interval_tps": 1332.0325203252032,
+        "received_monotonic": 146302.325547005
+      },
+      {
+        "completed_tokens": 20480,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 22611.0,
+        "interval_reported_ms": 3073.0,
+        "interval_tps": 1332.8994467946632,
+        "received_monotonic": 146305.398135601
+      },
+      {
+        "completed_tokens": 24576,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 25685.0,
+        "interval_reported_ms": 3074.0,
+        "interval_tps": 1332.4658425504228,
+        "received_monotonic": 146308.472097875
+      },
+      {
+        "completed_tokens": 28672,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 28775.0,
+        "interval_reported_ms": 3090.0,
+        "interval_tps": 1325.5663430420711,
+        "received_monotonic": 146311.562735025
+      },
+      {
+        "completed_tokens": 32768,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 31837.0,
+        "interval_reported_ms": 3062.0,
+        "interval_tps": 1337.6877857609406,
+        "received_monotonic": 146314.623779171
+      },
+      {
+        "completed_tokens": 36864,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 34935.0,
+        "interval_reported_ms": 3098.0,
+        "interval_tps": 1322.1433182698515,
+        "received_monotonic": 146317.72196355
+      },
+      {
+        "completed_tokens": 40960,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 38049.0,
+        "interval_reported_ms": 3114.0,
+        "interval_tps": 1315.350032113038,
+        "received_monotonic": 146320.836222766
+      },
+      {
+        "completed_tokens": 45056,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 41153.0,
+        "interval_reported_ms": 3104.0,
+        "interval_tps": 1319.5876288659795,
+        "received_monotonic": 146323.940294277
+      },
+      {
+        "completed_tokens": 49152,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 44288.0,
+        "interval_reported_ms": 3135.0,
+        "interval_tps": 1306.5390749601277,
+        "received_monotonic": 146327.075651453
+      },
+      {
+        "completed_tokens": 53248,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 47699.0,
+        "interval_reported_ms": 3411.0,
+        "interval_tps": 1200.8208736440927,
+        "received_monotonic": 146330.486676111
+      },
+      {
+        "completed_tokens": 57344,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 50793.0,
+        "interval_reported_ms": 3094.0,
+        "interval_tps": 1323.852617970265,
+        "received_monotonic": 146333.579900244
+      },
+      {
+        "completed_tokens": 61440,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 53943.0,
+        "interval_reported_ms": 3150.0,
+        "interval_tps": 1300.3174603174602,
+        "received_monotonic": 146336.729888022
+      },
+      {
+        "completed_tokens": 65535,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 57301.0,
+        "interval_reported_ms": 3358.0,
+        "interval_tps": 1219.4758784991066,
+        "received_monotonic": 146340.088143645
+      }
+    ],
+    "cold-65536-cap512": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10254.0,
+        "interval_reported_ms": 10254.0,
+        "interval_tps": 399.45387165984005,
+        "received_monotonic": 146351.292396967
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13448.0,
+        "interval_reported_ms": 3194.0,
+        "interval_tps": 1282.40450845335,
+        "received_monotonic": 146354.486313071
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16510.0,
+        "interval_reported_ms": 3062.0,
+        "interval_tps": 1337.6877857609406,
+        "received_monotonic": 146357.548267059
+      },
+      {
+        "completed_tokens": 16384,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 19583.0,
+        "interval_reported_ms": 3073.0,
+        "interval_tps": 1332.8994467946632,
+        "received_monotonic": 146360.621887498
+      },
+      {
+        "completed_tokens": 20480,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 22630.0,
+        "interval_reported_ms": 3047.0,
+        "interval_tps": 1344.2730554643913,
+        "received_monotonic": 146363.668624977
+      },
+      {
+        "completed_tokens": 24576,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 25707.0,
+        "interval_reported_ms": 3077.0,
+        "interval_tps": 1331.166720831979,
+        "received_monotonic": 146366.746242893
+      },
+      {
+        "completed_tokens": 28672,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 28806.0,
+        "interval_reported_ms": 3099.0,
+        "interval_tps": 1321.7166828009035,
+        "received_monotonic": 146369.844439604
+      },
+      {
+        "completed_tokens": 32768,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 31874.0,
+        "interval_reported_ms": 3068.0,
+        "interval_tps": 1335.0717079530639,
+        "received_monotonic": 146372.91269794
+      },
+      {
+        "completed_tokens": 36864,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 34974.0,
+        "interval_reported_ms": 3100.0,
+        "interval_tps": 1321.2903225806451,
+        "received_monotonic": 146376.013065408
+      },
+      {
+        "completed_tokens": 40960,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 38082.0,
+        "interval_reported_ms": 3108.0,
+        "interval_tps": 1317.889317889318,
+        "received_monotonic": 146379.120583169
+      },
+      {
+        "completed_tokens": 45056,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 41196.0,
+        "interval_reported_ms": 3114.0,
+        "interval_tps": 1315.350032113038,
+        "received_monotonic": 146382.235094278
+      },
+      {
+        "completed_tokens": 49152,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 44337.0,
+        "interval_reported_ms": 3141.0,
+        "interval_tps": 1304.0432983126393,
+        "received_monotonic": 146385.375279834
+      },
+      {
+        "completed_tokens": 53248,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 47756.0,
+        "interval_reported_ms": 3419.0,
+        "interval_tps": 1198.0111143609242,
+        "received_monotonic": 146388.795094558
+      },
+      {
+        "completed_tokens": 57344,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 50835.0,
+        "interval_reported_ms": 3079.0,
+        "interval_tps": 1330.3020461188698,
+        "received_monotonic": 146391.874154173
+      },
+      {
+        "completed_tokens": 61440,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 53977.0,
+        "interval_reported_ms": 3142.0,
+        "interval_tps": 1303.6282622533417,
+        "received_monotonic": 146395.015407838
+      },
+      {
+        "completed_tokens": 65535,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 57335.0,
+        "interval_reported_ms": 3358.0,
+        "interval_tps": 1219.4758784991066,
+        "received_monotonic": 146398.374307233
+      }
+    ],
+    "cold-131072-cap256": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10235.0,
+        "interval_reported_ms": 10235.0,
+        "interval_tps": 400.1954079140205,
+        "received_monotonic": 146409.562956985
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13437.0,
+        "interval_reported_ms": 3202.0,
+        "interval_tps": 1279.2004996876951,
+        "received_monotonic": 146412.764665599
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16499.0,
+        "interval_reported_ms": 3062.0,
+        "interval_tps": 1337.6877857609406,
+        "received_monotonic": 146415.825958811
+      },
+      {
+        "completed_tokens": 16384,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 19566.0,
+        "interval_reported_ms": 3067.0,
+        "interval_tps": 1335.507010107597,
+        "received_monotonic": 146418.893636587
+      },
+      {
+        "completed_tokens": 20480,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 22630.0,
+        "interval_reported_ms": 3064.0,
+        "interval_tps": 1336.8146214099218,
+        "received_monotonic": 146421.957565554
+      },
+      {
+        "completed_tokens": 24576,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 25705.0,
+        "interval_reported_ms": 3075.0,
+        "interval_tps": 1332.0325203252032,
+        "received_monotonic": 146425.03229476
+      },
+      {
+        "completed_tokens": 28672,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 28796.0,
+        "interval_reported_ms": 3091.0,
+        "interval_tps": 1325.1374959560012,
+        "received_monotonic": 146428.123883734
+      },
+      {
+        "completed_tokens": 32768,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 31865.0,
+        "interval_reported_ms": 3069.0,
+        "interval_tps": 1334.6366894753992,
+        "received_monotonic": 146431.19239627
+      },
+      {
+        "completed_tokens": 36864,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 34977.0,
+        "interval_reported_ms": 3112.0,
+        "interval_tps": 1316.1953727506427,
+        "received_monotonic": 146434.304431685
+      },
+      {
+        "completed_tokens": 40960,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 38099.0,
+        "interval_reported_ms": 3122.0,
+        "interval_tps": 1311.9795003203076,
+        "received_monotonic": 146437.4268003
+      },
+      {
+        "completed_tokens": 45056,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 41228.0,
+        "interval_reported_ms": 3129.0,
+        "interval_tps": 1309.0444231383829,
+        "received_monotonic": 146440.55550294
+      },
+      {
+        "completed_tokens": 49152,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 44338.0,
+        "interval_reported_ms": 3110.0,
+        "interval_tps": 1317.0418006430868,
+        "received_monotonic": 146443.665106233
+      },
+      {
+        "completed_tokens": 53248,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 47456.0,
+        "interval_reported_ms": 3118.0,
+        "interval_tps": 1313.662604233483,
+        "received_monotonic": 146446.78325967
+      },
+      {
+        "completed_tokens": 57344,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 50584.0,
+        "interval_reported_ms": 3128.0,
+        "interval_tps": 1309.462915601023,
+        "received_monotonic": 146449.911812878
+      },
+      {
+        "completed_tokens": 61440,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 53791.0,
+        "interval_reported_ms": 3207.0,
+        "interval_tps": 1277.2061116308075,
+        "received_monotonic": 146453.118450507
+      },
+      {
+        "completed_tokens": 65536,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 56963.0,
+        "interval_reported_ms": 3172.0,
+        "interval_tps": 1291.298865069357,
+        "received_monotonic": 146456.290654571
+      },
+      {
+        "completed_tokens": 69632,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 60174.0,
+        "interval_reported_ms": 3211.0,
+        "interval_tps": 1275.6150731859234,
+        "received_monotonic": 146459.501100989
+      },
+      {
+        "completed_tokens": 73728,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 63386.0,
+        "interval_reported_ms": 3212.0,
+        "interval_tps": 1275.2179327521794,
+        "received_monotonic": 146462.713634222
+      },
+      {
+        "completed_tokens": 77824,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 66582.0,
+        "interval_reported_ms": 3196.0,
+        "interval_tps": 1281.602002503129,
+        "received_monotonic": 146465.909561806
+      },
+      {
+        "completed_tokens": 81920,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 69792.0,
+        "interval_reported_ms": 3210.0,
+        "interval_tps": 1276.01246105919,
+        "received_monotonic": 146469.119569305
+      },
+      {
+        "completed_tokens": 86016,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 73035.0,
+        "interval_reported_ms": 3243.0,
+        "interval_tps": 1263.028060437866,
+        "received_monotonic": 146472.362437912
+      },
+      {
+        "completed_tokens": 90112,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 76277.0,
+        "interval_reported_ms": 3242.0,
+        "interval_tps": 1263.4176434299816,
+        "received_monotonic": 146475.604420174
+      },
+      {
+        "completed_tokens": 94208,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 79497.0,
+        "interval_reported_ms": 3220.0,
+        "interval_tps": 1272.0496894409937,
+        "received_monotonic": 146478.824439338
+      },
+      {
+        "completed_tokens": 98304,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 82716.0,
+        "interval_reported_ms": 3219.0,
+        "interval_tps": 1272.444858651755,
+        "received_monotonic": 146482.043684026
+      },
+      {
+        "completed_tokens": 102400,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 85972.0,
+        "interval_reported_ms": 3256.0,
+        "interval_tps": 1257.985257985258,
+        "received_monotonic": 146485.299610296
+      },
+      {
+        "completed_tokens": 106496,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 89206.0,
+        "interval_reported_ms": 3234.0,
+        "interval_tps": 1266.5429808286951,
+        "received_monotonic": 146488.53348656
+      },
+      {
+        "completed_tokens": 110592,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 92451.0,
+        "interval_reported_ms": 3245.0,
+        "interval_tps": 1262.2496147919876,
+        "received_monotonic": 146491.778858239
+      },
+      {
+        "completed_tokens": 114688,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 95739.0,
+        "interval_reported_ms": 3288.0,
+        "interval_tps": 1245.742092457421,
+        "received_monotonic": 146495.066216175
+      },
+      {
+        "completed_tokens": 118784,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 99240.0,
+        "interval_reported_ms": 3501.0,
+        "interval_tps": 1169.9514424450158,
+        "received_monotonic": 146498.567604257
+      },
+      {
+        "completed_tokens": 122880,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 102502.0,
+        "interval_reported_ms": 3262.0,
+        "interval_tps": 1255.67136725935,
+        "received_monotonic": 146501.829899335
+      },
+      {
+        "completed_tokens": 126976,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 105792.0,
+        "interval_reported_ms": 3290.0,
+        "interval_tps": 1244.984802431611,
+        "received_monotonic": 146505.119407413
+      },
+      {
+        "completed_tokens": 131071,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 109266.0,
+        "interval_reported_ms": 3474.0,
+        "interval_tps": 1178.7564766839378,
+        "received_monotonic": 146508.593331677
+      }
+    ],
+    "cold-131072-cap512": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10244.0,
+        "interval_reported_ms": 10244.0,
+        "interval_tps": 399.8438110113237,
+        "received_monotonic": 146519.838966637
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13444.0,
+        "interval_reported_ms": 3200.0,
+        "interval_tps": 1280.0,
+        "received_monotonic": 146523.038926689
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16496.0,
+        "interval_reported_ms": 3052.0,
+        "interval_tps": 1342.070773263434,
+        "received_monotonic": 146526.090331857
+      },
+      {
+        "completed_tokens": 16384,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 19572.0,
+        "interval_reported_ms": 3076.0,
+        "interval_tps": 1331.599479843953,
+        "received_monotonic": 146529.166116413
+      },
+      {
+        "completed_tokens": 20480,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 22635.0,
+        "interval_reported_ms": 3063.0,
+        "interval_tps": 1337.251061051257,
+        "received_monotonic": 146532.22992042
+      },
+      {
+        "completed_tokens": 24576,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 25743.0,
+        "interval_reported_ms": 3108.0,
+        "interval_tps": 1317.889317889318,
+        "received_monotonic": 146535.337420881
+      },
+      {
+        "completed_tokens": 28672,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 28828.0,
+        "interval_reported_ms": 3085.0,
+        "interval_tps": 1327.7147487844409,
+        "received_monotonic": 146538.42232561
+      },
+      {
+        "completed_tokens": 32768,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 31888.0,
+        "interval_reported_ms": 3060.0,
+        "interval_tps": 1338.562091503268,
+        "received_monotonic": 146541.482406165
+      },
+      {
+        "completed_tokens": 36864,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 35009.0,
+        "interval_reported_ms": 3121.0,
+        "interval_tps": 1312.39987183595,
+        "received_monotonic": 146544.603617126
+      },
+      {
+        "completed_tokens": 40960,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 38117.0,
+        "interval_reported_ms": 3108.0,
+        "interval_tps": 1317.889317889318,
+        "received_monotonic": 146547.711566492
+      },
+      {
+        "completed_tokens": 45056,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 41235.0,
+        "interval_reported_ms": 3118.0,
+        "interval_tps": 1313.662604233483,
+        "received_monotonic": 146550.829284608
+      },
+      {
+        "completed_tokens": 49152,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 44364.0,
+        "interval_reported_ms": 3129.0,
+        "interval_tps": 1309.0444231383829,
+        "received_monotonic": 146553.958186305
+      },
+      {
+        "completed_tokens": 53248,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 47488.0,
+        "interval_reported_ms": 3124.0,
+        "interval_tps": 1311.1395646606913,
+        "received_monotonic": 146557.082159682
+      },
+      {
+        "completed_tokens": 57344,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 50606.0,
+        "interval_reported_ms": 3118.0,
+        "interval_tps": 1313.662604233483,
+        "received_monotonic": 146560.20082226
+      },
+      {
+        "completed_tokens": 61440,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 53789.0,
+        "interval_reported_ms": 3183.0,
+        "interval_tps": 1286.8363179390512,
+        "received_monotonic": 146563.383889667
+      },
+      {
+        "completed_tokens": 65536,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 56970.0,
+        "interval_reported_ms": 3181.0,
+        "interval_tps": 1287.645394530022,
+        "received_monotonic": 146566.564074335
+      },
+      {
+        "completed_tokens": 69632,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 60186.0,
+        "interval_reported_ms": 3216.0,
+        "interval_tps": 1273.6318407960198,
+        "received_monotonic": 146569.780291269
+      },
+      {
+        "completed_tokens": 73728,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 63390.0,
+        "interval_reported_ms": 3204.0,
+        "interval_tps": 1278.401997503121,
+        "received_monotonic": 146572.984216142
+      },
+      {
+        "completed_tokens": 77824,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 66593.0,
+        "interval_reported_ms": 3203.0,
+        "interval_tps": 1278.8011239463003,
+        "received_monotonic": 146576.187336525
+      },
+      {
+        "completed_tokens": 81920,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 69812.0,
+        "interval_reported_ms": 3219.0,
+        "interval_tps": 1272.444858651755,
+        "received_monotonic": 146579.406571344
+      },
+      {
+        "completed_tokens": 86016,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 73048.0,
+        "interval_reported_ms": 3236.0,
+        "interval_tps": 1265.760197775031,
+        "received_monotonic": 146582.642390447
+      },
+      {
+        "completed_tokens": 90112,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 76292.0,
+        "interval_reported_ms": 3244.0,
+        "interval_tps": 1262.6387176325525,
+        "received_monotonic": 146585.886458211
+      },
+      {
+        "completed_tokens": 94208,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 79497.0,
+        "interval_reported_ms": 3205.0,
+        "interval_tps": 1278.003120124805,
+        "received_monotonic": 146589.091285874
+      },
+      {
+        "completed_tokens": 98304,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 82731.0,
+        "interval_reported_ms": 3234.0,
+        "interval_tps": 1266.5429808286951,
+        "received_monotonic": 146592.325850917
+      },
+      {
+        "completed_tokens": 102400,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 85966.0,
+        "interval_reported_ms": 3235.0,
+        "interval_tps": 1266.1514683153014,
+        "received_monotonic": 146595.559947122
+      },
+      {
+        "completed_tokens": 106496,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 89221.0,
+        "interval_reported_ms": 3255.0,
+        "interval_tps": 1258.3717357910907,
+        "received_monotonic": 146598.815847952
+      },
+      {
+        "completed_tokens": 110592,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 92464.0,
+        "interval_reported_ms": 3243.0,
+        "interval_tps": 1263.028060437866,
+        "received_monotonic": 146602.05846297
+      },
+      {
+        "completed_tokens": 114688,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 95761.0,
+        "interval_reported_ms": 3297.0,
+        "interval_tps": 1242.3415225962997,
+        "received_monotonic": 146605.35563356
+      },
+      {
+        "completed_tokens": 118784,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 99307.0,
+        "interval_reported_ms": 3546.0,
+        "interval_tps": 1155.1043429216018,
+        "received_monotonic": 146608.901261773
+      },
+      {
+        "completed_tokens": 122880,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 102560.0,
+        "interval_reported_ms": 3253.0,
+        "interval_tps": 1259.1454042422379,
+        "received_monotonic": 146612.154509408
+      },
+      {
+        "completed_tokens": 126976,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 105845.0,
+        "interval_reported_ms": 3285.0,
+        "interval_tps": 1246.8797564687975,
+        "received_monotonic": 146615.439440305
+      },
+      {
+        "completed_tokens": 131071,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 109314.0,
+        "interval_reported_ms": 3469.0,
+        "interval_tps": 1180.455462669357,
+        "received_monotonic": 146618.908059478
+      }
+    ],
+    "cold-262144-cap256": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10248.0,
+        "interval_reported_ms": 10248.0,
+        "interval_tps": 399.687743950039,
+        "received_monotonic": 146630.188350516
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13453.0,
+        "interval_reported_ms": 3205.0,
+        "interval_tps": 1278.003120124805,
+        "received_monotonic": 146633.392955794
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16506.0,
+        "interval_reported_ms": 3053.0,
+        "interval_tps": 1341.6311824434981,
+        "received_monotonic": 146636.446124293
+      },
+      {
+        "completed_tokens": 16384,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 19571.0,
+        "interval_reported_ms": 3065.0,
+        "interval_tps": 1336.378466557912,
+        "received_monotonic": 146639.511839467
+      },
+      {
+        "completed_tokens": 20480,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 22638.0,
+        "interval_reported_ms": 3067.0,
+        "interval_tps": 1335.507010107597,
+        "received_monotonic": 146642.578622463
+      },
+      {
+        "completed_tokens": 24576,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 25712.0,
+        "interval_reported_ms": 3074.0,
+        "interval_tps": 1332.4658425504228,
+        "received_monotonic": 146645.652087779
+      },
+      {
+        "completed_tokens": 28672,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 28798.0,
+        "interval_reported_ms": 3086.0,
+        "interval_tps": 1327.2845106934544,
+        "received_monotonic": 146648.73815354
+      },
+      {
+        "completed_tokens": 32768,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 31878.0,
+        "interval_reported_ms": 3080.0,
+        "interval_tps": 1329.8701298701299,
+        "received_monotonic": 146651.818205176
+      },
+      {
+        "completed_tokens": 36864,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 34978.0,
+        "interval_reported_ms": 3100.0,
+        "interval_tps": 1321.2903225806451,
+        "received_monotonic": 146654.9186365
+      },
+      {
+        "completed_tokens": 40960,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 38091.0,
+        "interval_reported_ms": 3113.0,
+        "interval_tps": 1315.7725666559588,
+        "received_monotonic": 146658.031181368
+      },
+      {
+        "completed_tokens": 45056,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 41217.0,
+        "interval_reported_ms": 3126.0,
+        "interval_tps": 1310.300703774792,
+        "received_monotonic": 146661.157352127
+      },
+      {
+        "completed_tokens": 49152,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 44327.0,
+        "interval_reported_ms": 3110.0,
+        "interval_tps": 1317.0418006430868,
+        "received_monotonic": 146664.26730314
+      },
+      {
+        "completed_tokens": 53248,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 47449.0,
+        "interval_reported_ms": 3122.0,
+        "interval_tps": 1311.9795003203076,
+        "received_monotonic": 146667.389601527
+      },
+      {
+        "completed_tokens": 57344,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 50566.0,
+        "interval_reported_ms": 3117.0,
+        "interval_tps": 1314.0840551812641,
+        "received_monotonic": 146670.506398834
+      },
+      {
+        "completed_tokens": 61440,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 53733.0,
+        "interval_reported_ms": 3167.0,
+        "interval_tps": 1293.3375434164825,
+        "received_monotonic": 146673.673568387
+      },
+      {
+        "completed_tokens": 65536,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 56912.0,
+        "interval_reported_ms": 3179.0,
+        "interval_tps": 1288.4554891475307,
+        "received_monotonic": 146676.852539691
+      },
+      {
+        "completed_tokens": 69632,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 60124.0,
+        "interval_reported_ms": 3212.0,
+        "interval_tps": 1275.2179327521794,
+        "received_monotonic": 146680.064387588
+      },
+      {
+        "completed_tokens": 73728,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 63311.0,
+        "interval_reported_ms": 3187.0,
+        "interval_tps": 1285.2212111703798,
+        "received_monotonic": 146683.251889444
+      },
+      {
+        "completed_tokens": 77824,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 66515.0,
+        "interval_reported_ms": 3204.0,
+        "interval_tps": 1278.401997503121,
+        "received_monotonic": 146686.455657786
+      },
+      {
+        "completed_tokens": 81920,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 69720.0,
+        "interval_reported_ms": 3205.0,
+        "interval_tps": 1278.003120124805,
+        "received_monotonic": 146689.659923054
+      },
+      {
+        "completed_tokens": 86016,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 72967.0,
+        "interval_reported_ms": 3247.0,
+        "interval_tps": 1261.472128118263,
+        "received_monotonic": 146692.907729118
+      },
+      {
+        "completed_tokens": 90112,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 76210.0,
+        "interval_reported_ms": 3243.0,
+        "interval_tps": 1263.028060437866,
+        "received_monotonic": 146696.150092229
+      },
+      {
+        "completed_tokens": 94208,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 79402.0,
+        "interval_reported_ms": 3192.0,
+        "interval_tps": 1283.2080200501252,
+        "received_monotonic": 146699.341982377
+      },
+      {
+        "completed_tokens": 98304,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 82672.0,
+        "interval_reported_ms": 3270.0,
+        "interval_tps": 1252.5993883792048,
+        "received_monotonic": 146702.612488385
+      },
+      {
+        "completed_tokens": 102400,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 85908.0,
+        "interval_reported_ms": 3236.0,
+        "interval_tps": 1265.760197775031,
+        "received_monotonic": 146705.848873249
+      },
+      {
+        "completed_tokens": 106496,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 89147.0,
+        "interval_reported_ms": 3239.0,
+        "interval_tps": 1264.5878357517752,
+        "received_monotonic": 146709.087262605
+      },
+      {
+        "completed_tokens": 110592,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 92406.0,
+        "interval_reported_ms": 3259.0,
+        "interval_tps": 1256.82724762197,
+        "received_monotonic": 146712.346644729
+      },
+      {
+        "completed_tokens": 114688,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 95679.0,
+        "interval_reported_ms": 3273.0,
+        "interval_tps": 1251.451267949893,
+        "received_monotonic": 146715.619553577
+      },
+      {
+        "completed_tokens": 118784,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 98909.0,
+        "interval_reported_ms": 3230.0,
+        "interval_tps": 1268.1114551083592,
+        "received_monotonic": 146718.849361805
+      },
+      {
+        "completed_tokens": 122880,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 102174.0,
+        "interval_reported_ms": 3265.0,
+        "interval_tps": 1254.5176110260336,
+        "received_monotonic": 146722.114314253
+      },
+      {
+        "completed_tokens": 126976,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 105492.0,
+        "interval_reported_ms": 3318.0,
+        "interval_tps": 1234.4786015672091,
+        "received_monotonic": 146725.432204484
+      },
+      {
+        "completed_tokens": 131072,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 108796.0,
+        "interval_reported_ms": 3304.0,
+        "interval_tps": 1239.7094430992736,
+        "received_monotonic": 146728.736030725
+      },
+      {
+        "completed_tokens": 135168,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 112125.0,
+        "interval_reported_ms": 3329.0,
+        "interval_tps": 1230.3995193751878,
+        "received_monotonic": 146732.065370168
+      },
+      {
+        "completed_tokens": 139264,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 115448.0,
+        "interval_reported_ms": 3323.0,
+        "interval_tps": 1232.6211254890159,
+        "received_monotonic": 146735.38849556
+      },
+      {
+        "completed_tokens": 143360,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 118774.0,
+        "interval_reported_ms": 3326.0,
+        "interval_tps": 1231.5093205051112,
+        "received_monotonic": 146738.714457592
+      },
+      {
+        "completed_tokens": 147456,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 122122.0,
+        "interval_reported_ms": 3348.0,
+        "interval_tps": 1223.4169653524493,
+        "received_monotonic": 146742.062595601
+      },
+      {
+        "completed_tokens": 151552,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 125443.0,
+        "interval_reported_ms": 3321.0,
+        "interval_tps": 1233.3634447455586,
+        "received_monotonic": 146745.383470645
+      },
+      {
+        "completed_tokens": 155648,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 128795.0,
+        "interval_reported_ms": 3352.0,
+        "interval_tps": 1221.9570405727923,
+        "received_monotonic": 146748.735794679
+      },
+      {
+        "completed_tokens": 159744,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 132173.0,
+        "interval_reported_ms": 3378.0,
+        "interval_tps": 1212.5518058022499,
+        "received_monotonic": 146752.113057251
+      },
+      {
+        "completed_tokens": 163840,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 135538.0,
+        "interval_reported_ms": 3365.0,
+        "interval_tps": 1217.2362555720654,
+        "received_monotonic": 146755.478157372
+      },
+      {
+        "completed_tokens": 167936,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 138938.0,
+        "interval_reported_ms": 3400.0,
+        "interval_tps": 1204.7058823529412,
+        "received_monotonic": 146758.878202703
+      },
+      {
+        "completed_tokens": 172032,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 142330.0,
+        "interval_reported_ms": 3392.0,
+        "interval_tps": 1207.5471698113208,
+        "received_monotonic": 146762.27032136
+      },
+      {
+        "completed_tokens": 176128,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 145725.0,
+        "interval_reported_ms": 3395.0,
+        "interval_tps": 1206.480117820324,
+        "received_monotonic": 146765.665270954
+      },
+      {
+        "completed_tokens": 180224,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 149101.0,
+        "interval_reported_ms": 3376.0,
+        "interval_tps": 1213.2701421800948,
+        "received_monotonic": 146769.041704842
+      },
+      {
+        "completed_tokens": 184320,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 152534.0,
+        "interval_reported_ms": 3433.0,
+        "interval_tps": 1193.125546169531,
+        "received_monotonic": 146772.474036113
+      },
+      {
+        "completed_tokens": 188416,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 155977.0,
+        "interval_reported_ms": 3443.0,
+        "interval_tps": 1189.6601800755154,
+        "received_monotonic": 146775.917072154
+      },
+      {
+        "completed_tokens": 192512,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 159393.0,
+        "interval_reported_ms": 3416.0,
+        "interval_tps": 1199.063231850117,
+        "received_monotonic": 146779.333288698
+      },
+      {
+        "completed_tokens": 196608,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 162826.0,
+        "interval_reported_ms": 3433.0,
+        "interval_tps": 1193.125546169531,
+        "received_monotonic": 146782.766572025
+      },
+      {
+        "completed_tokens": 200704,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 166282.0,
+        "interval_reported_ms": 3456.0,
+        "interval_tps": 1185.1851851851852,
+        "received_monotonic": 146786.222008706
+      },
+      {
+        "completed_tokens": 204800,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 169743.0,
+        "interval_reported_ms": 3461.0,
+        "interval_tps": 1183.4729846865068,
+        "received_monotonic": 146789.683168232
+      },
+      {
+        "completed_tokens": 208896,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 173215.0,
+        "interval_reported_ms": 3472.0,
+        "interval_tps": 1179.7235023041474,
+        "received_monotonic": 146793.155378749
+      },
+      {
+        "completed_tokens": 212992,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 176692.0,
+        "interval_reported_ms": 3477.0,
+        "interval_tps": 1178.027034800115,
+        "received_monotonic": 146796.632624887
+      },
+      {
+        "completed_tokens": 217088,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 180177.0,
+        "interval_reported_ms": 3485.0,
+        "interval_tps": 1175.3228120516499,
+        "received_monotonic": 146800.117870585
+      },
+      {
+        "completed_tokens": 221184,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 183696.0,
+        "interval_reported_ms": 3519.0,
+        "interval_tps": 1163.9670360897983,
+        "received_monotonic": 146803.636538775
+      },
+      {
+        "completed_tokens": 225280,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 187229.0,
+        "interval_reported_ms": 3533.0,
+        "interval_tps": 1159.354656099632,
+        "received_monotonic": 146807.169870161
+      },
+      {
+        "completed_tokens": 229376,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 190742.0,
+        "interval_reported_ms": 3513.0,
+        "interval_tps": 1165.955024195844,
+        "received_monotonic": 146810.682817073
+      },
+      {
+        "completed_tokens": 233472,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 194263.0,
+        "interval_reported_ms": 3521.0,
+        "interval_tps": 1163.3058790116445,
+        "received_monotonic": 146814.203782961
+      },
+      {
+        "completed_tokens": 237568,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 197829.0,
+        "interval_reported_ms": 3566.0,
+        "interval_tps": 1148.6259113853057,
+        "received_monotonic": 146817.769705019
+      },
+      {
+        "completed_tokens": 241664,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 201354.0,
+        "interval_reported_ms": 3525.0,
+        "interval_tps": 1161.985815602837,
+        "received_monotonic": 146821.294136852
+      },
+      {
+        "completed_tokens": 245760,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 204893.0,
+        "interval_reported_ms": 3539.0,
+        "interval_tps": 1157.389092964114,
+        "received_monotonic": 146824.832988157
+      },
+      {
+        "completed_tokens": 249856,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 208748.0,
+        "interval_reported_ms": 3855.0,
+        "interval_tps": 1062.5162127107653,
+        "received_monotonic": 146828.688296932
+      },
+      {
+        "completed_tokens": 253952,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 212274.0,
+        "interval_reported_ms": 3526.0,
+        "interval_tps": 1161.6562677254678,
+        "received_monotonic": 146832.214887788
+      },
+      {
+        "completed_tokens": 258048,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 215811.0,
+        "interval_reported_ms": 3537.0,
+        "interval_tps": 1158.043539722929,
+        "received_monotonic": 146835.751085412
+      },
+      {
+        "completed_tokens": 262143,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 219578.0,
+        "interval_reported_ms": 3767.0,
+        "interval_tps": 1087.0719405362358,
+        "received_monotonic": 146839.518222315
+      }
+    ],
+    "cold-262144-cap512": [
+      {
+        "completed_tokens": 4096,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 10251.0,
+        "interval_reported_ms": 10251.0,
+        "interval_tps": 399.5707735830651,
+        "received_monotonic": 146850.975806584
+      },
+      {
+        "completed_tokens": 8192,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 13464.0,
+        "interval_reported_ms": 3213.0,
+        "interval_tps": 1274.8210395269218,
+        "received_monotonic": 146854.18895589
+      },
+      {
+        "completed_tokens": 12288,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 16503.0,
+        "interval_reported_ms": 3039.0,
+        "interval_tps": 1347.8117801908522,
+        "received_monotonic": 146857.227981987
+      },
+      {
+        "completed_tokens": 16384,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 19568.0,
+        "interval_reported_ms": 3065.0,
+        "interval_tps": 1336.378466557912,
+        "received_monotonic": 146860.292364417
+      },
+      {
+        "completed_tokens": 20480,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 22642.0,
+        "interval_reported_ms": 3074.0,
+        "interval_tps": 1332.4658425504228,
+        "received_monotonic": 146863.366371139
+      },
+      {
+        "completed_tokens": 24576,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 25708.0,
+        "interval_reported_ms": 3066.0,
+        "interval_tps": 1335.9425962165687,
+        "received_monotonic": 146866.432348014
+      },
+      {
+        "completed_tokens": 28672,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 28790.0,
+        "interval_reported_ms": 3082.0,
+        "interval_tps": 1329.0071382219337,
+        "received_monotonic": 146869.514768291
+      },
+      {
+        "completed_tokens": 32768,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 31875.0,
+        "interval_reported_ms": 3085.0,
+        "interval_tps": 1327.7147487844409,
+        "received_monotonic": 146872.59961336
+      },
+      {
+        "completed_tokens": 36864,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 34980.0,
+        "interval_reported_ms": 3105.0,
+        "interval_tps": 1319.1626409017713,
+        "received_monotonic": 146875.704322392
+      },
+      {
+        "completed_tokens": 40960,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 38069.0,
+        "interval_reported_ms": 3089.0,
+        "interval_tps": 1325.9954677889284,
+        "received_monotonic": 146878.79373607
+      },
+      {
+        "completed_tokens": 45056,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 41238.0,
+        "interval_reported_ms": 3169.0,
+        "interval_tps": 1292.5213000946671,
+        "received_monotonic": 146881.962686314
+      },
+      {
+        "completed_tokens": 49152,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 44368.0,
+        "interval_reported_ms": 3130.0,
+        "interval_tps": 1308.626198083067,
+        "received_monotonic": 146885.092919126
+      },
+      {
+        "completed_tokens": 53248,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 47482.0,
+        "interval_reported_ms": 3114.0,
+        "interval_tps": 1315.350032113038,
+        "received_monotonic": 146888.206501524
+      },
+      {
+        "completed_tokens": 57344,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 50595.0,
+        "interval_reported_ms": 3113.0,
+        "interval_tps": 1315.7725666559588,
+        "received_monotonic": 146891.319470873
+      },
+      {
+        "completed_tokens": 61440,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 53759.0,
+        "interval_reported_ms": 3164.0,
+        "interval_tps": 1294.5638432364096,
+        "received_monotonic": 146894.483032143
+      },
+      {
+        "completed_tokens": 65536,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 56945.0,
+        "interval_reported_ms": 3186.0,
+        "interval_tps": 1285.624607658506,
+        "received_monotonic": 146897.669896178
+      },
+      {
+        "completed_tokens": 69632,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 60147.0,
+        "interval_reported_ms": 3202.0,
+        "interval_tps": 1279.2004996876951,
+        "received_monotonic": 146900.871705424
+      },
+      {
+        "completed_tokens": 73728,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 63328.0,
+        "interval_reported_ms": 3181.0,
+        "interval_tps": 1287.645394530022,
+        "received_monotonic": 146904.052261183
+      },
+      {
+        "completed_tokens": 77824,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 66552.0,
+        "interval_reported_ms": 3224.0,
+        "interval_tps": 1270.471464019851,
+        "received_monotonic": 146907.276262906
+      },
+      {
+        "completed_tokens": 81920,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 69772.0,
+        "interval_reported_ms": 3220.0,
+        "interval_tps": 1272.0496894409937,
+        "received_monotonic": 146910.496739433
+      },
+      {
+        "completed_tokens": 86016,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 73007.0,
+        "interval_reported_ms": 3235.0,
+        "interval_tps": 1266.1514683153014,
+        "received_monotonic": 146913.731988944
+      },
+      {
+        "completed_tokens": 90112,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 76225.0,
+        "interval_reported_ms": 3218.0,
+        "interval_tps": 1272.8402734617775,
+        "received_monotonic": 146916.950089971
+      },
+      {
+        "completed_tokens": 94208,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 79420.0,
+        "interval_reported_ms": 3195.0,
+        "interval_tps": 1282.003129890454,
+        "received_monotonic": 146920.144459492
+      },
+      {
+        "completed_tokens": 98304,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 82650.0,
+        "interval_reported_ms": 3230.0,
+        "interval_tps": 1268.1114551083592,
+        "received_monotonic": 146923.374939376
+      },
+      {
+        "completed_tokens": 102400,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 85915.0,
+        "interval_reported_ms": 3265.0,
+        "interval_tps": 1254.5176110260336,
+        "received_monotonic": 146926.639794845
+      },
+      {
+        "completed_tokens": 106496,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 89162.0,
+        "interval_reported_ms": 3247.0,
+        "interval_tps": 1261.472128118263,
+        "received_monotonic": 146929.886733822
+      },
+      {
+        "completed_tokens": 110592,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 92399.0,
+        "interval_reported_ms": 3237.0,
+        "interval_tps": 1265.3691689836269,
+        "received_monotonic": 146933.124092319
+      },
+      {
+        "completed_tokens": 114688,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 96268.0,
+        "interval_reported_ms": 3869.0,
+        "interval_tps": 1058.6714913414319,
+        "received_monotonic": 146936.993135323
+      },
+      {
+        "completed_tokens": 118784,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 99506.0,
+        "interval_reported_ms": 3238.0,
+        "interval_tps": 1264.9783817171094,
+        "received_monotonic": 146940.230673018
+      },
+      {
+        "completed_tokens": 122880,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 102771.0,
+        "interval_reported_ms": 3265.0,
+        "interval_tps": 1254.5176110260336,
+        "received_monotonic": 146943.495976219
+      },
+      {
+        "completed_tokens": 126976,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 106074.0,
+        "interval_reported_ms": 3303.0,
+        "interval_tps": 1240.0847714199213,
+        "received_monotonic": 146946.798115764
+      },
+      {
+        "completed_tokens": 131072,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 110071.0,
+        "interval_reported_ms": 3997.0,
+        "interval_tps": 1024.7685764323242,
+        "received_monotonic": 146950.795954978
+      },
+      {
+        "completed_tokens": 135168,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 113270.0,
+        "interval_reported_ms": 3199.0,
+        "interval_tps": 1280.4001250390747,
+        "received_monotonic": 146953.994192734
+      },
+      {
+        "completed_tokens": 139264,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 116589.0,
+        "interval_reported_ms": 3319.0,
+        "interval_tps": 1234.106658632118,
+        "received_monotonic": 146957.313333991
+      },
+      {
+        "completed_tokens": 143360,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 120527.0,
+        "interval_reported_ms": 3938.0,
+        "interval_tps": 1040.1218892839004,
+        "received_monotonic": 146961.251489172
+      },
+      {
+        "completed_tokens": 147456,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 123783.0,
+        "interval_reported_ms": 3256.0,
+        "interval_tps": 1257.985257985258,
+        "received_monotonic": 146964.508042728
+      },
+      {
+        "completed_tokens": 151552,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 128410.0,
+        "interval_reported_ms": 4627.0,
+        "interval_tps": 885.2388156472877,
+        "received_monotonic": 146969.134938379
+      },
+      {
+        "completed_tokens": 155648,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 131799.0,
+        "interval_reported_ms": 3389.0,
+        "interval_tps": 1208.616110947182,
+        "received_monotonic": 146972.523466731
+      },
+      {
+        "completed_tokens": 159744,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 135510.0,
+        "interval_reported_ms": 3711.0,
+        "interval_tps": 1103.7456211263811,
+        "received_monotonic": 146976.236227599
+      },
+      {
+        "completed_tokens": 163840,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 140926.0,
+        "interval_reported_ms": 5416.0,
+        "interval_tps": 756.2776957163959,
+        "received_monotonic": 146981.650040183
+      },
+      {
+        "completed_tokens": 167936,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 144405.0,
+        "interval_reported_ms": 3479.0,
+        "interval_tps": 1177.3498131647025,
+        "received_monotonic": 146985.129374687
+      },
+      {
+        "completed_tokens": 172032,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 147801.0,
+        "interval_reported_ms": 3396.0,
+        "interval_tps": 1206.1248527679622,
+        "received_monotonic": 146988.525551754
+      },
+      {
+        "completed_tokens": 176128,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 151174.0,
+        "interval_reported_ms": 3373.0,
+        "interval_tps": 1214.3492439964423,
+        "received_monotonic": 146991.898205025
+      },
+      {
+        "completed_tokens": 180224,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 156728.0,
+        "interval_reported_ms": 5554.0,
+        "interval_tps": 737.4864962189413,
+        "received_monotonic": 146997.452235493
+      },
+      {
+        "completed_tokens": 184320,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 159985.0,
+        "interval_reported_ms": 3257.0,
+        "interval_tps": 1257.5990175007676,
+        "received_monotonic": 147000.709123385
+      },
+      {
+        "completed_tokens": 188416,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 163436.0,
+        "interval_reported_ms": 3451.0,
+        "interval_tps": 1186.902347145755,
+        "received_monotonic": 147004.160255812
+      },
+      {
+        "completed_tokens": 192512,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 166875.0,
+        "interval_reported_ms": 3439.0,
+        "interval_tps": 1191.0439081128236,
+        "received_monotonic": 147007.599080088
+      },
+      {
+        "completed_tokens": 196608,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 170835.0,
+        "interval_reported_ms": 3960.0,
+        "interval_tps": 1034.3434343434344,
+        "received_monotonic": 147011.560251004
+      },
+      {
+        "completed_tokens": 200704,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 175694.0,
+        "interval_reported_ms": 4859.0,
+        "interval_tps": 842.9718048981272,
+        "received_monotonic": 147016.419104755
+      },
+      {
+        "completed_tokens": 204800,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 179232.0,
+        "interval_reported_ms": 3538.0,
+        "interval_tps": 1157.7162238552855,
+        "received_monotonic": 147019.956144492
+      },
+      {
+        "completed_tokens": 208896,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 182706.0,
+        "interval_reported_ms": 3474.0,
+        "interval_tps": 1179.0443293033966,
+        "received_monotonic": 147023.430243652
+      },
+      {
+        "completed_tokens": 212992,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 186177.0,
+        "interval_reported_ms": 3471.0,
+        "interval_tps": 1180.0633823105734,
+        "received_monotonic": 147026.901346863
+      },
+      {
+        "completed_tokens": 217088,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 190892.0,
+        "interval_reported_ms": 4715.0,
+        "interval_tps": 868.7168610816543,
+        "received_monotonic": 147031.616287132
+      },
+      {
+        "completed_tokens": 221184,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 194946.0,
+        "interval_reported_ms": 4054.0,
+        "interval_tps": 1010.3601381351751,
+        "received_monotonic": 147035.670128107
+      },
+      {
+        "completed_tokens": 225280,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 198526.0,
+        "interval_reported_ms": 3580.0,
+        "interval_tps": 1144.1340782122904,
+        "received_monotonic": 147039.251251233
+      },
+      {
+        "completed_tokens": 229376,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 202292.0,
+        "interval_reported_ms": 3766.0,
+        "interval_tps": 1087.6261285183218,
+        "received_monotonic": 147043.017103195
+      },
+      {
+        "completed_tokens": 233472,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 205940.0,
+        "interval_reported_ms": 3648.0,
+        "interval_tps": 1122.8070175438597,
+        "received_monotonic": 147046.664104115
+      },
+      {
+        "completed_tokens": 237568,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 210646.0,
+        "interval_reported_ms": 4706.0,
+        "interval_tps": 870.3782405439864,
+        "received_monotonic": 147051.370576885
+      },
+      {
+        "completed_tokens": 241664,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 214308.0,
+        "interval_reported_ms": 3662.0,
+        "interval_tps": 1118.5144729655926,
+        "received_monotonic": 147055.032982637
+      },
+      {
+        "completed_tokens": 245760,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 217838.0,
+        "interval_reported_ms": 3530.0,
+        "interval_tps": 1160.3399433427762,
+        "received_monotonic": 147058.562875711
+      },
+      {
+        "completed_tokens": 249856,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 221687.0,
+        "interval_reported_ms": 3849.0,
+        "interval_tps": 1064.1725123408678,
+        "received_monotonic": 147062.41207291
+      },
+      {
+        "completed_tokens": 253952,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 226334.0,
+        "interval_reported_ms": 4647.0,
+        "interval_tps": 881.4288788465677,
+        "received_monotonic": 147067.058297838
+      },
+      {
+        "completed_tokens": 258048,
+        "chunk_tokens": 4096,
+        "cumulative_reported_ms": 229717.0,
+        "interval_reported_ms": 3383.0,
+        "interval_tps": 1210.7596807567247,
+        "received_monotonic": 147070.441613365
+      },
+      {
+        "completed_tokens": 262143,
+        "chunk_tokens": 4095,
+        "cumulative_reported_ms": 233679.0,
+        "interval_reported_ms": 3962.0,
+        "interval_tps": 1033.5689045936397,
+        "received_monotonic": 147074.403338058
+      }
+    ]
+  },
+  "cache_payload_layout": {
+    "profile_sha256": "7f2f9d765097d6e9f031f4ae013386515e073e21db7e10313c73c29857b7daf7",
+    "native_metadata_sha256": "e1f1dc0cc984b2a7469b27a8095bfa38d7908c71bf8f77e3cfc931c7aa73fd50",
+    "owners": [
+      {
+        "owner": 0,
+        "layer_range": [
+          0,
+          10
+        ],
+        "resident_slots": 4271,
+        "native_slot_payload_bytes_guard0": 9459891200,
+        "resident_pairs_sha256": "c78f917fb38389e73b68bd809430d22fd67c3f274fa470d877d38726d9bbc5b7",
+        "configured_reserve_mib": 1600
+      },
+      {
+        "owner": 1,
+        "layer_range": [
+          10,
+          23
+        ],
+        "resident_slots": 4026,
+        "native_slot_payload_bytes_guard0": 9384524800,
+        "resident_pairs_sha256": "2454c6241bb1ce041556b5e682cacc627ea6cb739ca3bcb106a66e054a412e15",
+        "configured_reserve_mib": 2300
+      },
+      {
+        "owner": 2,
+        "layer_range": [
+          23,
+          36
+        ],
+        "resident_slots": 4098,
+        "native_slot_payload_bytes_guard0": 9300428800,
+        "resident_pairs_sha256": "e99158a295b42b2d4d4799544522d3039b69004c8a8d8a6b7afd30bc990026c5",
+        "configured_reserve_mib": 2300
+      },
+      {
+        "owner": 3,
+        "layer_range": [
+          36,
+          48
+        ],
+        "resident_slots": 3549,
+        "native_slot_payload_bytes_guard0": 8098073600,
+        "resident_pairs_sha256": "fa59996e02056da4a8e6779d4bed24e50f0edbd2b2a008f4098b88366853cb6e",
+        "configured_reserve_mib": 2300
+      }
+    ],
+    "payload_bytes_are_not_total_device_allocations": true,
+    "unchanged_static_profile": true,
+    "adapt_every": 0
+  },
+  "VRAM_boundary_ledger": [
+    {
+      "tag": "READY",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13733363712,
+          "free_bytes": 3429728256,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 21364736,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13920022528,
+          "free_bytes": 3243069440,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13915770880,
+          "free_bytes": 3247321088,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 13988503552,
+          "free_bytes": 3174588416,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "46033280 kB",
+        "VmHWM": "46033280 kB",
+        "VmSize": "169510360 kB",
+        "VmLck": "7493956 kB"
+      }
+    },
+    {
+      "tag": "WARM_COMPLETE",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763014656,
+          "free_bytes": 3400077312,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950967808,
+          "free_bytes": 3212124160,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938438144,
+          "free_bytes": 3224653824,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14016086016,
+          "free_bytes": 3147005952,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "65689640 kB",
+        "VmHWM": "65689640 kB",
+        "VmSize": "170559940 kB",
+        "VmLck": "8090528 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-4096-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763014656,
+          "free_bytes": 3400077312,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950967808,
+          "free_bytes": 3212124160,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938438144,
+          "free_bytes": 3224653824,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14016086016,
+          "free_bytes": 3147005952,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "65689640 kB",
+        "VmHWM": "65689640 kB",
+        "VmSize": "170559940 kB",
+        "VmLck": "8090528 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-4096-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763018752,
+          "free_bytes": 3400073216,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950971904,
+          "free_bytes": 3212120064,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938442240,
+          "free_bytes": 3224649728,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14021992448,
+          "free_bytes": 3141099520,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "66727976 kB",
+        "VmHWM": "66727976 kB",
+        "VmSize": "170560828 kB",
+        "VmLck": "8090992 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-4096-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763018752,
+          "free_bytes": 3400073216,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950971904,
+          "free_bytes": 3212120064,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938442240,
+          "free_bytes": 3224649728,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14021992448,
+          "free_bytes": 3141099520,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "66727976 kB",
+        "VmHWM": "66727976 kB",
+        "VmSize": "170560828 kB",
+        "VmLck": "8090992 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-4096-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763018752,
+          "free_bytes": 3400073216,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950971904,
+          "free_bytes": 3212120064,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938442240,
+          "free_bytes": 3224649728,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14021992448,
+          "free_bytes": 3141099520,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "66729528 kB",
+        "VmHWM": "66729528 kB",
+        "VmSize": "170560960 kB",
+        "VmLck": "8090992 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-16384-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763018752,
+          "free_bytes": 3400073216,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950971904,
+          "free_bytes": 3212120064,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938442240,
+          "free_bytes": 3224649728,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14021992448,
+          "free_bytes": 3141099520,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "66729528 kB",
+        "VmHWM": "66729528 kB",
+        "VmSize": "170560960 kB",
+        "VmLck": "8090992 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-16384-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763641344,
+          "free_bytes": 3399450624,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950984192,
+          "free_bytes": 3212107776,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938454528,
+          "free_bytes": 3224637440,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14022619136,
+          "free_bytes": 3140472832,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "68890772 kB",
+        "VmHWM": "68890772 kB",
+        "VmSize": "170763424 kB",
+        "VmLck": "8092816 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-16384-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763641344,
+          "free_bytes": 3399450624,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950984192,
+          "free_bytes": 3212107776,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938454528,
+          "free_bytes": 3224637440,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14022619136,
+          "free_bytes": 3140472832,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "68890772 kB",
+        "VmHWM": "68890772 kB",
+        "VmSize": "170763424 kB",
+        "VmLck": "8092816 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-16384-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763641344,
+          "free_bytes": 3399450624,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950984192,
+          "free_bytes": 3212107776,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938454528,
+          "free_bytes": 3224637440,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14022619136,
+          "free_bytes": 3140472832,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "68891860 kB",
+        "VmHWM": "68891860 kB",
+        "VmSize": "170763424 kB",
+        "VmLck": "8092816 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-65536-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13763641344,
+          "free_bytes": 3399450624,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 13950984192,
+          "free_bytes": 3212107776,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13938454528,
+          "free_bytes": 3224637440,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14022619136,
+          "free_bytes": 3140472832,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "68891860 kB",
+        "VmHWM": "68891860 kB",
+        "VmSize": "170763424 kB",
+        "VmLck": "8092816 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-65536-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "72931524 kB",
+        "VmHWM": "72931524 kB",
+        "VmSize": "170833536 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-65536-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "72931524 kB",
+        "VmHWM": "72931524 kB",
+        "VmSize": "170833536 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-65536-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "72932404 kB",
+        "VmHWM": "72932404 kB",
+        "VmSize": "170834048 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-131072-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "72932404 kB",
+        "VmHWM": "72932404 kB",
+        "VmSize": "170834048 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-131072-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "75530400 kB",
+        "VmHWM": "75530400 kB",
+        "VmSize": "170835416 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-131072-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "75530400 kB",
+        "VmHWM": "75530400 kB",
+        "VmSize": "170835416 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-131072-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "75531456 kB",
+        "VmHWM": "75531456 kB",
+        "VmSize": "170836440 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-262144-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "75531456 kB",
+        "VmHWM": "75531456 kB",
+        "VmSize": "170836440 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-262144-cap256",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "77831712 kB",
+        "VmHWM": "77831712 kB",
+        "VmSize": "170839344 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "BEFORE_cold-262144-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "77831712 kB",
+        "VmHWM": "77831712 kB",
+        "VmSize": "170839344 kB",
+        "VmLck": "8094560 kB"
+      }
+    },
+    {
+      "tag": "AFTER_cold-262144-cap512",
+      "owners": [
+        {
+          "owner": 0,
+          "card": "card1",
+          "pci": "0000:05:00.0",
+          "used_bytes": 13816750080,
+          "free_bytes": 3346341888,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 25559040,
+          "configured_reserve_mib": 1600
+        },
+        {
+          "owner": 1,
+          "card": "card2",
+          "pci": "0000:08:00.0",
+          "used_bytes": 14004092928,
+          "free_bytes": 3158999040,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 2,
+          "card": "card3",
+          "pci": "0000:0b:00.0",
+          "used_bytes": 13992783872,
+          "free_bytes": 3170308096,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        },
+        {
+          "owner": 3,
+          "card": "card4",
+          "pci": "0000:0e:00.0",
+          "used_bytes": 14076309504,
+          "free_bytes": 3086782464,
+          "total_bytes": 17163091968,
+          "GTT_used_bytes": 15048704,
+          "configured_reserve_mib": 2300
+        }
+      ],
+      "host_memory": {
+        "VmRSS": "77833880 kB",
+        "VmHWM": "77833880 kB",
+        "VmSize": "170841304 kB",
+        "VmLck": "8094560 kB"
+      }
+    }
+  ],
+  "minimum_observed_boundary_free_bytes": {
+    "card1": 3346341888,
+    "card2": 3158999040,
+    "card3": 3170308096,
+    "card4": 3086782464
+  },
+  "actual_selected_T1_recovery": true,
+  "recovery": {
+    "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "automatic_I15_fallback": false,
+    "experiment_success": true,
+    "inner_exit": 0,
+    "selected_compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "status": "SELECTED_T1_VERIFIED_AFTER_EXPERIMENT"
+  },
+  "recovery_identities": {
+    "harness/lease-before-identity.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2068656,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    },
+    "run/lease-before-under-lock.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2068656,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    },
+    "run/lease-restored-under-lock.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2078111,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    },
+    "harness/lease-restored-identity.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2078111,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    }
+  },
+  "sustained_requested_caps_observed": {
+    "cold-4096-cap256": false,
+    "cold-4096-cap512": false,
+    "cold-16384-cap256": false,
+    "cold-16384-cap512": false,
+    "cold-65536-cap256": false,
+    "cold-65536-cap512": false,
+    "cold-131072-cap256": false,
+    "cold-131072-cap512": false,
+    "cold-262144-cap256": false,
+    "cold-262144-cap512": false
+  },
+  "no_natural_EOS_suppression": true,
+  "AgentOps_task_quality_or_tests_pass_claim": false,
+  "causal_performance_gain_claim": false,
+  "production_promoted": false,
+  "limitations": [
+    "One fresh process and one sample per length/cap; fixed order, no confidence interval.",
+    "KV-cold ckpt0/resume0; physical file-cache coldness is not claimed.",
+    "All ten measured requests naturally ended before requested 256/512 output caps; TG is short output, not sustained.",
+    "Constructed unique canonical-source context retains a real AgentOps task, but no tools or golden tests execute here.",
+    "DECODE_TIMING is enabled; heavy state/profiler observers are absent.",
+    "Observed PP variation is retained; PP chunk receipts alone do not identify its cause.",
+    "VRAM/GTT/RSS values are boundary samples, not peaks. Native expert payload bytes exclude other allocations.",
+    "CPU waits and GPU timings overlap; window cost and cache counters are not additive removable latency."
+  ]
+}

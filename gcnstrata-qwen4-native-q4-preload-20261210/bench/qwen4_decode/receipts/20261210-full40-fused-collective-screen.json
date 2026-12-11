@@ -1,0 +1,244 @@
+{
+  "architecture_delta": {
+    "broadcasts_unchanged": 12,
+    "exchanges_changed": 340,
+    "nodes_per_exchange_after": 2,
+    "nodes_per_exchange_before": 4,
+    "nodes_removed_per_rank_per_window": 680,
+    "payload_bytes_unchanged": true,
+    "producer_CTA_threads": 256,
+    "receiver_CTA_threads": 256,
+    "source_phase_buffers_unchanged": true
+  },
+  "build": {
+    "build_receipt_sha256": "1315afd4eecfe262b8a943c5c079f1e0d55f012d209869e03eda5d1164243eb9",
+    "changed_object_count": 1,
+    "coherent_dependency_rebuild": true,
+    "elf_sha256": "ecb2b40b048aa002720f39afd57ba0eb3e6efeefeac54c6d062c2906a7f7bcc5",
+    "existing_object_count": 148,
+    "identical_object_count": 147,
+    "new_probe_object_count": 1,
+    "source_commit": "5b98259f9252ad9ccd92d4eb69ff693ca43c0051",
+    "source_manifest_sha256": "2385de88accb633cfa2fc5ad6379a60a170888005efd4c9020760e082e5a1f88"
+  },
+  "comparison": {
+    "both_arms_full_owned": true,
+    "both_arms_rank_owned": true,
+    "candidate_environment_delta": {
+      "STRATA_Q4_FULL_COLLECTIVE_FUSED": "1"
+    },
+    "same_elf": true,
+    "same_native_formats_and_arithmetic": true
+  },
+  "component": {
+    "closure": {
+      "TG_claim": false,
+      "cancel_future_stale_and_reset": true,
+      "cases": 166,
+      "compared_words": 65868800,
+      "gpus": 4,
+      "status": "PASS",
+      "transport_only": true
+    },
+    "log_sha256": "40cd0e0852f96b4dc51f3c51b02ca24f82d5828f52d0d9b4b4eb6760c6fc1421",
+    "manifest_sha256": "ffc1bc5166ef0b8b542410ed7bf36e9da72345db1a77c5ce62c83de32411cb31",
+    "probe_elf_sha256": "7798521a42d05e681f5e7d28d3275de82d807cdbac57314d8759db792eb74916",
+    "receipt_sha256": "08c33b17587cb0d4b9de24e8440ad400f403043c9a670f8d9d57a82a18f7c0ef",
+    "runtime_elf_sha256": "ecb2b40b048aa002720f39afd57ba0eb3e6efeefeac54c6d062c2906a7f7bcc5",
+    "scope": "Four-GPU integer word transport, epoch/order/phase lifetime and failed-wait verdict only; no model/state/TG/capacity claim",
+    "status": "PASS_FOUR_GPU_BOUNDED_COLLECTIVE"
+  },
+  "date": "2026-12-10",
+  "evidence": {
+    "closed_private_capture_sha256": "6fc396ea15c7653ad8f9bd1b0ecf07b836e9826e4c1fe35e8701287db1feefd1"
+  },
+  "fixed_t4": {
+    "all4_weight_and_generation_proofs": true,
+    "arms": {
+      "off": {
+        "boundary_costs": [
+          {
+            "corpus_index": 2,
+            "export_ms": 16.974,
+            "generation": 1,
+            "import_ms": 11.08,
+            "included_in_tg": true,
+            "total_ms": 28.054000000000002
+          },
+          {
+            "corpus_index": 18,
+            "export_ms": 16.944,
+            "generation": 2,
+            "import_ms": 10.922,
+            "included_in_tg": true,
+            "total_ms": 27.866
+          }
+        ],
+        "canonical_output_work_equal": true,
+        "metrics": {
+          "accepted": 159,
+          "generated": 256,
+          "offered": 288,
+          "pooled_pp_tps": 1341.2285769304833,
+          "pooled_tg_tps": 55.118957907202066,
+          "pp_ms": 5193.0,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 4644.5,
+          "wall_ms": 9855.207346
+        },
+        "native_log_sha256": "0c16f99c80377d3a9ddd65c232c8abf54c5b0696732f14b8058168944257ba3c",
+        "per_request": [
+          {
+            "accept": 82,
+            "corpus_index": 2,
+            "generated": 128,
+            "noninitial_mean_ms": 39.229,
+            "noninitial_window_count": 45,
+            "offered": 135,
+            "pp_ms": 2324.4,
+            "tg_ms": 2494.9
+          },
+          {
+            "accept": 77,
+            "corpus_index": 18,
+            "generated": 128,
+            "noninitial_mean_ms": 37.685,
+            "noninitial_window_count": 51,
+            "offered": 153,
+            "pp_ms": 2868.6,
+            "tg_ms": 2149.6
+          }
+        ],
+        "requests": 2,
+        "requests_sha256": "294adb63c8f47f3ca112592bdb7648f60184f1a00fb5f9d995550950ae537298",
+        "startup_free_mib_by_physical_gpu": {
+          "0": 4296,
+          "1": 3842,
+          "2": 4224,
+          "3": 1772
+        },
+        "startup_free_scope": "after weights/setup, before graph capture; not a 350K capacity gate",
+        "summary_sha256": "07111cb706b29d18f2e23e8c71c8ce23d4958945c3845e29cea1951e30fc644c"
+      },
+      "on": {
+        "boundary_costs": [
+          {
+            "corpus_index": 2,
+            "export_ms": 17.032,
+            "generation": 1,
+            "import_ms": 11.124,
+            "included_in_tg": true,
+            "total_ms": 28.156
+          },
+          {
+            "corpus_index": 18,
+            "export_ms": 16.934,
+            "generation": 2,
+            "import_ms": 11.182,
+            "included_in_tg": true,
+            "total_ms": 28.116
+          }
+        ],
+        "canonical_output_work_equal": true,
+        "metrics": {
+          "accepted": 159,
+          "generated": 256,
+          "offered": 288,
+          "pooled_pp_tps": 1352.0071434117556,
+          "pooled_tg_tps": 48.93901739629134,
+          "pp_ms": 5151.6,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 5231.0,
+          "wall_ms": 10400.624647
+        },
+        "native_log_sha256": "5360f34fa69ec51de321f34fe01f93ecb3330ff84432460b37d28348eefd0dd2",
+        "per_request": [
+          {
+            "accept": 82,
+            "corpus_index": 2,
+            "generated": 128,
+            "noninitial_mean_ms": 45.404,
+            "noninitial_window_count": 45,
+            "offered": 135,
+            "pp_ms": 2294.7,
+            "tg_ms": 2745.5
+          },
+          {
+            "accept": 77,
+            "corpus_index": 18,
+            "generated": 128,
+            "noninitial_mean_ms": 44.252,
+            "noninitial_window_count": 51,
+            "offered": 153,
+            "pp_ms": 2856.9,
+            "tg_ms": 2485.5
+          }
+        ],
+        "requests": 2,
+        "requests_sha256": "14191befa610c6f0538f972e726b3690a9120609f97d375d9342711d719abbbb",
+        "startup_free_mib_by_physical_gpu": {
+          "0": 4296,
+          "1": 3842,
+          "2": 4224,
+          "3": 1772
+        },
+        "startup_free_scope": "after weights/setup, before graph capture; not a 350K capacity gate",
+        "summary_sha256": "5b082898000b619b56e5172a06368cb83c0d43377527f59da0f89c16aa1c138e"
+      }
+    },
+    "caps": [
+      128,
+      128
+    ],
+    "elf_sha256": "ecb2b40b048aa002720f39afd57ba0eb3e6efeefeac54c6d062c2906a7f7bcc5",
+    "fixed_width": 4,
+    "historical256_output_ids_exact": true,
+    "plan_sha256": "ced6af30d62662b410fc1b79490856dbecb98754e8ab42f7b5b50a3253d0ec2f",
+    "pooled_tg_ratio": 0.8878799464729498,
+    "raw_receipt_sha256": "c5991a7cda3b47808b7d4773823c56217e726c742975455e471365c23768c1ab",
+    "requests": 2,
+    "same_elf": true,
+    "source_commit": "5b98259f9252ad9ccd92d4eb69ff693ca43c0051",
+    "target_work_and_counters_equal": true,
+    "warm_boundary_ms": 28.116,
+    "warm_noninitial_delta_ms": 6.567,
+    "warm_second_tg_latency_ratio": 1.156261630070711,
+    "warm_tg_delta_ms": 335.9000000000001,
+    "warm_tg_minus_measured_boundary_ms": 2457.384
+  },
+  "goal_status": "OPEN",
+  "goal_tps": 200,
+  "interpretation": [
+    "Removing680 graph nodes did not improve the complete verifier. The combined one-CTA copy/fence path increased warm noninitial latency by6.567ms/window.",
+    "This experiment does not isolate system-fence cost from lower copy parallelism, or prove that graph launch overhead is irrelevant.",
+    "The unchanged fused path is parked. Further work needs a materially different dataflow and a quantified complete-window falsifier."
+  ],
+  "late_cancel_scope": "Existing finish checks the device error word, not the cancel word. Cancellation after the final successful wait has no independent lifecycle proof; docs-only bbae3df narrows the claim without changing frozen source5b.",
+  "not_qualified": [
+    "full canonical state for this full40 dataflow",
+    "STOP/reset/park and late cancellation",
+    "350K capacity",
+    "full adaptive28",
+    "live AgentOps"
+  ],
+  "production_changed": false,
+  "scheduling": {
+    "campaign": "R7",
+    "cleanup_error": null,
+    "exclusive_gpus": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "job": "051-fused-full-owned-fixed-t4",
+    "job_sha256": "c8ef667261dde59d7d85cae57caba03fec39b7c8d8ff93d966b0e620a462b09d",
+    "result_sha256": "7ab9e221d14e1e429aff7e1febe9f101cbd34f0a0051aa28ae83c15d1a12c94e",
+    "returncode": 0,
+    "timed_out": false
+  },
+  "schema": "qwen4.decode.full40-fused-collective-screen.v1",
+  "status": "EXACT_TRANSPORT_AND_TARGET_PERFORMANCE_NEGATIVE"
+}

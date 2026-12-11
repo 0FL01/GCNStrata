@@ -1,0 +1,4483 @@
+{
+  "status": "ROOT_T1_KNOWN_PP4_NATIVE_ABBA_LOGICAL_EXACT_AND_SHORT_PP_GAIN",
+  "packet": "t1-known-pp4-native-abba-v3",
+  "archive_sha256": "58ba714ce687cc133fcbcb059971659a511f344963d123689933378286db151d",
+  "archive_bytes": 1728253,
+  "archive_files": 247,
+  "input_manifest_sha256": "887adf05d12fedcd44ab479a17a7d9f0016c06ebd98300c24e541ce1e68bf681",
+  "run_directory": "/home/radneon/strata-rd/qwen38-looped-20261201/mtp-serve-run-20261206-025607",
+  "job_exit": 0,
+  "lease_exit": 0,
+  "replayed_native_requests": 36,
+  "fresh_processes": 8,
+  "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "logical_fields": [
+    "tag",
+    "n",
+    "cap",
+    "ckpt",
+    "input_ids_sha256",
+    "tokens",
+    "text",
+    "finish",
+    "resume",
+    "reused",
+    "read_n",
+    "accepted",
+    "offered",
+    "chunk",
+    "pp_progress"
+  ],
+  "logical_differences": [],
+  "physical_fields": [
+    "cache_hits",
+    "cache_lookups",
+    "ram_blobs",
+    "file_blobs",
+    "file_MB",
+    "offloaded",
+    "experts_streamed"
+  ],
+  "physical_work_differences": [
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "cache_hits",
+      "OFF": 137391,
+      "candidate": 137347
+    },
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "cache_lookups",
+      "OFF": 147920,
+      "candidate": 147880
+    },
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "file_MB",
+      "OFF": 21118.2,
+      "candidate": 21122.0
+    },
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "tag": "FIRST-actual-tool-append32",
+      "field": "cache_hits",
+      "OFF": 34852,
+      "candidate": 34839
+    },
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "tag": "FIRST-actual-tool-append32",
+      "field": "cache_lookups",
+      "OFF": 39700,
+      "candidate": 39680
+    },
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "tag": "FIRST-actual-tool-append32",
+      "field": "file_MB",
+      "OFF": 9522.4,
+      "candidate": 9511.5
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "tag": "warm-PW2-C04",
+      "field": "cache_hits",
+      "OFF": 18054,
+      "candidate": 18035
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "tag": "warm-PW2-C04",
+      "field": "cache_lookups",
+      "OFF": 18940,
+      "candidate": 18920
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "tag": "warm-PW2-C04",
+      "field": "file_MB",
+      "OFF": 1827.9,
+      "candidate": 1825.7
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "cache_hits",
+      "OFF": 137391,
+      "candidate": 137397
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "cache_lookups",
+      "OFF": 147920,
+      "candidate": 147940
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "file_MB",
+      "OFF": 21118.2,
+      "candidate": 21142.9
+    },
+    {
+      "label": "03-C0",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "cache_hits",
+      "OFF": 137391,
+      "candidate": 137423
+    },
+    {
+      "label": "03-C0",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "cache_lookups",
+      "OFF": 147920,
+      "candidate": 147960
+    },
+    {
+      "label": "03-C0",
+      "suite": "positive32",
+      "tag": "control-C04-256",
+      "field": "file_MB",
+      "OFF": 21118.2,
+      "candidate": 21128.7
+    },
+    {
+      "label": "01-N1",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "cache_hits",
+      "OFF": 64375,
+      "candidate": 64323
+    },
+    {
+      "label": "01-N1",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "cache_lookups",
+      "OFF": 70660,
+      "candidate": 70600
+    },
+    {
+      "label": "01-N1",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "file_MB",
+      "OFF": 13519.0,
+      "candidate": 13503.2
+    },
+    {
+      "label": "02-N1",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "cache_hits",
+      "OFF": 64375,
+      "candidate": 64356
+    },
+    {
+      "label": "02-N1",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "cache_lookups",
+      "OFF": 70660,
+      "candidate": 70640
+    },
+    {
+      "label": "02-N1",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "file_MB",
+      "OFF": 13519.0,
+      "candidate": 13516.8
+    },
+    {
+      "label": "03-C0",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "cache_hits",
+      "OFF": 64375,
+      "candidate": 64323
+    },
+    {
+      "label": "03-C0",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "cache_lookups",
+      "OFF": 70660,
+      "candidate": 70600
+    },
+    {
+      "label": "03-C0",
+      "suite": "negative97",
+      "tag": "FIRST-actual-tool-append97",
+      "field": "file_MB",
+      "OFF": 13519.0,
+      "candidate": 13503.2
+    }
+  ],
+  "physical_work_not_cross_arm_exact_gate": true,
+  "individual_counter_causal_attribution_claim": false,
+  "all_native_args_actual_env_INFO_and_frozen_source_build_verified": true,
+  "performance_scope": "two paired fresh processes per fixture, OFF/ON/ON/OFF, two warm requests excluded; no confidence interval",
+  "timings": {
+    "positive32": {
+      "control-C04-256": {
+        "prompt_tokens": 241,
+        "prompt_read": 241,
+        "output_tokens": 256,
+        "MTP": [
+          117,
+          139
+        ],
+        "metrics": {
+          "pp_ms": {
+            "OFF": [
+              1961.2,
+              1963.6
+            ],
+            "ON": [
+              1961.1,
+              1958.7
+            ],
+            "OFF_mean": 1962.4,
+            "ON_mean": 1959.9,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1961.2,
+                "candidate_value": 1961.1,
+                "candidate_minus_control": -0.10000000000013642,
+                "candidate_percent": -0.005098919029167259
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1963.6,
+                "candidate_value": 1958.7,
+                "candidate_minus_control": -4.899999999999864,
+                "candidate_percent": -0.24954165817885343
+              }
+            ]
+          },
+          "ttft_ms": {
+            "OFF": [
+              1988.83762198966,
+              1991.3479950046167
+            ],
+            "ON": [
+              1989.028543990571,
+              1986.4033439953346
+            ],
+            "OFF_mean": 1990.0928084971383,
+            "ON_mean": 1987.7159439929528,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1988.83762198966,
+                "candidate_value": 1989.028543990571,
+                "candidate_minus_control": 0.1909220009110868,
+                "candidate_percent": 0.009599677660965256
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1991.3479950046167,
+                "candidate_value": 1986.4033439953346,
+                "candidate_minus_control": -4.944651009282097,
+                "candidate_percent": -0.24830672598089576
+              }
+            ]
+          },
+          "tg_ms": {
+            "OFF": [
+              3029.0,
+              3038.5
+            ],
+            "ON": [
+              3043.4,
+              3042.6
+            ],
+            "OFF_mean": 3033.75,
+            "ON_mean": 3043.0,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 3029.0,
+                "candidate_value": 3043.4,
+                "candidate_minus_control": 14.400000000000091,
+                "candidate_percent": 0.47540442390228144
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 3038.5,
+                "candidate_value": 3042.6,
+                "candidate_minus_control": 4.099999999999909,
+                "candidate_percent": 0.13493500082277787
+              }
+            ]
+          },
+          "tg_native_tps": {
+            "OFF": [
+              84.51634202707164,
+              84.25209807470792
+            ],
+            "ON": [
+              84.11644870868108,
+              84.13856570038783
+            ],
+            "OFF_mean": 84.38422005088978,
+            "ON_mean": 84.12750720453445,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 84.51634202707164,
+                "candidate_value": 84.11644870868108,
+                "candidate_minus_control": -0.39989331839056774,
+                "candidate_percent": -0.473155023986338
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 84.25209807470792,
+                "candidate_value": 84.13856570038783,
+                "candidate_minus_control": -0.11353237432008711,
+                "candidate_percent": -0.13475317162952027
+              }
+            ]
+          },
+          "wall_ms": {
+            "OFF": [
+              4990.678828005912,
+              5002.490948012564
+            ],
+            "ON": [
+              5005.00085297972,
+              5001.737840997521
+            ],
+            "OFF_mean": 4996.584888009238,
+            "ON_mean": 5003.36934698862,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 4990.678828005912,
+                "candidate_value": 5005.00085297972,
+                "candidate_minus_control": 14.322024973807856,
+                "candidate_percent": 0.2869754890544751
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 5002.490948012564,
+                "candidate_value": 5001.737840997521,
+                "candidate_minus_control": -0.7531070150434971,
+                "candidate_percent": -0.015054640235634409
+              }
+            ]
+          },
+          "decode_emission_ms": {
+            "OFF": [
+              2999.639075016603,
+              3008.9751099876594
+            ],
+            "ON": [
+              3013.7530299834907,
+              3013.1594980193768
+            ],
+            "OFF_mean": 3004.307092502131,
+            "ON_mean": 3013.4562640014337,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 2999.639075016603,
+                "candidate_value": 3013.7530299834907,
+                "candidate_minus_control": 14.113954966887832,
+                "candidate_percent": 0.470521773250665
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 3008.9751099876594,
+                "candidate_value": 3013.1594980193768,
+                "candidate_minus_control": 4.18438803171739,
+                "candidate_percent": 0.1390635641294713
+              }
+            ]
+          },
+          "drain_tail_ms": {
+            "OFF": [
+              2.2021309996489435,
+              2.1678430202882737
+            ],
+            "ON": [
+              2.2192790056578815,
+              2.174998982809484
+            ],
+            "OFF_mean": 2.1849870099686086,
+            "ON_mean": 2.1971389942336828,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 2.2021309996489435,
+                "candidate_value": 2.2192790056578815,
+                "candidate_minus_control": 0.017148006008937955,
+                "candidate_percent": 0.778700541051891
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 2.1678430202882737,
+                "candidate_value": 2.174998982809484,
+                "candidate_minus_control": 0.007155962521210313,
+                "candidate_percent": 0.33009597347406494
+              }
+            ]
+          }
+        }
+      },
+      "agentops-prime6812": {
+        "prompt_tokens": 6812,
+        "prompt_read": 6812,
+        "output_tokens": 1,
+        "MTP": [
+          0,
+          0
+        ],
+        "metrics": {
+          "pp_ms": {
+            "OFF": [
+              15256.8,
+              15291.3
+            ],
+            "ON": [
+              14745.3,
+              14730.8
+            ],
+            "OFF_mean": 15274.05,
+            "ON_mean": 14738.05,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 15256.8,
+                "candidate_value": 14745.3,
+                "candidate_minus_control": -511.5,
+                "candidate_percent": -3.352603429290546
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 15291.3,
+                "candidate_value": 14730.8,
+                "candidate_minus_control": -560.5,
+                "candidate_percent": -3.6654829870579997
+              }
+            ]
+          },
+          "ttft_ms": {
+            "OFF": [
+              15304.78428900824,
+              15340.108834003331
+            ],
+            "ON": [
+              14793.943069002125,
+              14779.477955016773
+            ],
+            "OFF_mean": 15322.446561505785,
+            "ON_mean": 14786.71051200945,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 15304.78428900824,
+                "candidate_value": 14793.943069002125,
+                "candidate_minus_control": -510.8412200061139,
+                "candidate_percent": -3.337787781648094
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 15340.108834003331,
+                "candidate_value": 14779.477955016773,
+                "candidate_minus_control": -560.630878986558,
+                "candidate_percent": -3.654673412380538
+              }
+            ]
+          },
+          "tg_ms": {
+            "OFF": [
+              46.2,
+              46.3
+            ],
+            "ON": [
+              46.2,
+              46.2
+            ],
+            "OFF_mean": 46.25,
+            "ON_mean": 46.2,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 46.2,
+                "candidate_value": 46.2,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": 0.0
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 46.3,
+                "candidate_value": 46.2,
+                "candidate_minus_control": -0.09999999999999432,
+                "candidate_percent": -0.21598272138227959
+              }
+            ]
+          },
+          "tg_native_tps": {
+            "OFF": [
+              21.645021645021643,
+              21.598272138228943
+            ],
+            "ON": [
+              21.645021645021643,
+              21.645021645021643
+            ],
+            "OFF_mean": 21.621646891625293,
+            "ON_mean": 21.645021645021643,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 21.645021645021643,
+                "candidate_value": 21.645021645021643,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": 0.0
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 21.598272138228943,
+                "candidate_value": 21.645021645021643,
+                "candidate_minus_control": 0.0467495067927004,
+                "candidate_percent": 0.21645021645020357
+              }
+            ]
+          },
+          "wall_ms": {
+            "OFF": [
+              15305.038630991476,
+              15340.36585400463
+            ],
+            "ON": [
+              14794.168010004796,
+              14779.70705300686
+            ],
+            "OFF_mean": 15322.702242498053,
+            "ON_mean": 14786.937531505828,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 15305.038630991476,
+                "candidate_value": 14794.168010004796,
+                "candidate_minus_control": -510.87062098667957,
+                "candidate_percent": -3.337924413677773
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 15340.36585400463,
+                "candidate_value": 14779.70705300686,
+                "candidate_minus_control": -560.6588009977713,
+                "candidate_percent": -3.6547941967851494
+              }
+            ]
+          },
+          "decode_emission_ms": {
+            "OFF": [
+              0.0,
+              0.0
+            ],
+            "ON": [
+              0.0,
+              0.0
+            ],
+            "OFF_mean": 0.0,
+            "ON_mean": 0.0,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 0.0,
+                "candidate_value": 0.0,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": null
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 0.0,
+                "candidate_value": 0.0,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": null
+              }
+            ]
+          },
+          "drain_tail_ms": {
+            "OFF": [
+              0.25434198323637247,
+              0.2570200012996793
+            ],
+            "ON": [
+              0.22494100267067552,
+              0.22909799008630216
+            ],
+            "OFF_mean": 0.2556809922680259,
+            "ON_mean": 0.22701949637848884,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 0.25434198323637247,
+                "candidate_value": 0.22494100267067552,
+                "candidate_minus_control": -0.029400980565696955,
+                "candidate_percent": -11.559625426987875
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 0.2570200012996793,
+                "candidate_value": 0.22909799008630216,
+                "candidate_minus_control": -0.027922011213377118,
+                "candidate_percent": -10.863750319890752
+              }
+            ]
+          }
+        }
+      },
+      "FIRST-actual-tool-append32": {
+        "prompt_tokens": 6844,
+        "prompt_read": 32,
+        "output_tokens": 68,
+        "MTP": [
+          30,
+          37
+        ],
+        "metrics": {
+          "pp_ms": {
+            "OFF": [
+              1508.7,
+              1561.0
+            ],
+            "ON": [
+              1250.6,
+              1253.7
+            ],
+            "OFF_mean": 1534.85,
+            "ON_mean": 1252.15,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1508.7,
+                "candidate_value": 1250.6,
+                "candidate_minus_control": -258.10000000000014,
+                "candidate_percent": -17.107443494399156
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1561.0,
+                "candidate_value": 1253.7,
+                "candidate_minus_control": -307.29999999999995,
+                "candidate_percent": -19.686098654708516
+              }
+            ]
+          },
+          "ttft_ms": {
+            "OFF": [
+              1539.361001981888,
+              1591.7786600184627
+            ],
+            "ON": [
+              1281.2072779925074,
+              1284.4330459774937
+            ],
+            "OFF_mean": 1565.5698310001753,
+            "ON_mean": 1282.8201619850006,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1539.361001981888,
+                "candidate_value": 1281.2072779925074,
+                "candidate_minus_control": -258.1537239893805,
+                "candidate_percent": -16.770187347673104
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1591.7786600184627,
+                "candidate_value": 1284.4330459774937,
+                "candidate_minus_control": -307.34561404096894,
+                "candidate_percent": -19.308313508701268
+              }
+            ]
+          },
+          "tg_ms": {
+            "OFF": [
+              930.6,
+              933.4
+            ],
+            "ON": [
+              929.6,
+              931.7
+            ],
+            "OFF_mean": 932.0,
+            "ON_mean": 930.6500000000001,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 930.6,
+                "candidate_value": 929.6,
+                "candidate_minus_control": -1.0,
+                "candidate_percent": -0.10745755426606607
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 933.4,
+                "candidate_value": 931.7,
+                "candidate_minus_control": -1.6999999999999318,
+                "candidate_percent": -0.18212984786800668
+              }
+            ]
+          },
+          "tg_native_tps": {
+            "OFF": [
+              73.07113690092413,
+              72.85193914720378
+            ],
+            "ON": [
+              73.14974182444062,
+              72.98486637329613
+            ],
+            "OFF_mean": 72.96153802406396,
+            "ON_mean": 73.06730409886838,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 73.07113690092413,
+                "candidate_value": 73.14974182444062,
+                "candidate_minus_control": 0.07860492351649384,
+                "candidate_percent": 0.1075731497418353
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 72.85193914720378,
+                "candidate_value": 72.98486637329613,
+                "candidate_minus_control": 0.13292722609234886,
+                "candidate_percent": 0.18246216593322817
+              }
+            ]
+          },
+          "wall_ms": {
+            "OFF": [
+              2442.141948005883,
+              2497.1601020079106
+            ],
+            "ON": [
+              2182.8857620130293,
+              2188.433092989726
+            ],
+            "OFF_mean": 2469.651025006897,
+            "ON_mean": 2185.6594275013776,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 2442.141948005883,
+                "candidate_value": 2182.8857620130293,
+                "candidate_minus_control": -259.2561859928537,
+                "candidate_percent": -10.615934352405187
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 2497.1601020079106,
+                "candidate_value": 2188.433092989726,
+                "candidate_minus_control": -308.7270090181846,
+                "candidate_percent": -12.363124365552059
+              }
+            ]
+          },
+          "decode_emission_ms": {
+            "OFF": [
+              900.4358890233561,
+              902.9989069967996
+            ],
+            "ON": [
+              899.2223060049582,
+              901.6226100211497
+            ],
+            "OFF_mean": 901.7173980100779,
+            "ON_mean": 900.422458013054,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 900.4358890233561,
+                "candidate_value": 899.2223060049582,
+                "candidate_minus_control": -1.2135830183979124,
+                "candidate_percent": -0.13477728211324091
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 902.9989069967996,
+                "candidate_value": 901.6226100211497,
+                "candidate_minus_control": -1.3762969756498933,
+                "candidate_percent": -0.15241402453378683
+              }
+            ]
+          },
+          "drain_tail_ms": {
+            "OFF": [
+              2.345057000638917,
+              2.3825349926482886
+            ],
+            "ON": [
+              2.456178015563637,
+              2.3774369910825044
+            ],
+            "OFF_mean": 2.363795996643603,
+            "ON_mean": 2.4168075033230707,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 2.345057000638917,
+                "candidate_value": 2.456178015563637,
+                "candidate_minus_control": 0.11112101492471993,
+                "candidate_percent": 4.738520850215777
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 2.3825349926482886,
+                "candidate_value": 2.3774369910825044,
+                "candidate_minus_control": -0.005098001565784216,
+                "candidate_percent": -0.21397383801350367
+              }
+            ]
+          }
+        }
+      }
+    },
+    "negative97": {
+      "agentops-prime6747": {
+        "prompt_tokens": 6747,
+        "prompt_read": 6747,
+        "output_tokens": 1,
+        "MTP": [
+          0,
+          0
+        ],
+        "metrics": {
+          "pp_ms": {
+            "OFF": [
+              18854.6,
+              18870.0
+            ],
+            "ON": [
+              18869.5,
+              18821.7
+            ],
+            "OFF_mean": 18862.3,
+            "ON_mean": 18845.6,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 18854.6,
+                "candidate_value": 18869.5,
+                "candidate_minus_control": 14.900000000001455,
+                "candidate_percent": 0.07902580802563453
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 18870.0,
+                "candidate_value": 18821.7,
+                "candidate_minus_control": -48.29999999999927,
+                "candidate_percent": -0.25596184419713897
+              }
+            ]
+          },
+          "ttft_ms": {
+            "OFF": [
+              18890.181387017947,
+              18906.09189600218
+            ],
+            "ON": [
+              18905.325398984132,
+              18857.670130004408
+            ],
+            "OFF_mean": 18898.136641510064,
+            "ON_mean": 18881.49776449427,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 18890.181387017947,
+                "candidate_value": 18905.325398984132,
+                "candidate_minus_control": 15.144011966185644,
+                "candidate_percent": 0.08016869534452908
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 18906.09189600218,
+                "candidate_value": 18857.670130004408,
+                "candidate_minus_control": -48.421765997773036,
+                "candidate_percent": -0.25611726772581944
+              }
+            ]
+          },
+          "tg_ms": {
+            "OFF": [
+              32.9,
+              33.4
+            ],
+            "ON": [
+              33.4,
+              33.4
+            ],
+            "OFF_mean": 33.15,
+            "ON_mean": 33.4,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 32.9,
+                "candidate_value": 33.4,
+                "candidate_minus_control": 0.5,
+                "candidate_percent": 1.5197568389057725
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 33.4,
+                "candidate_value": 33.4,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": 0.0
+              }
+            ]
+          },
+          "tg_native_tps": {
+            "OFF": [
+              30.395136778115504,
+              29.940119760479043
+            ],
+            "ON": [
+              29.940119760479043,
+              29.940119760479043
+            ],
+            "OFF_mean": 30.167628269297275,
+            "ON_mean": 29.940119760479043,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 30.395136778115504,
+                "candidate_value": 29.940119760479043,
+                "candidate_minus_control": -0.45501701763646096,
+                "candidate_percent": -1.4970059880239583
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 29.940119760479043,
+                "candidate_value": 29.940119760479043,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": 0.0
+              }
+            ]
+          },
+          "wall_ms": {
+            "OFF": [
+              18890.38900102605,
+              18906.327689997852
+            ],
+            "ON": [
+              18905.59556899825,
+              18857.87460001302
+            ],
+            "OFF_mean": 18898.35834551195,
+            "ON_mean": 18881.735084505635,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 18890.38900102605,
+                "candidate_value": 18905.59556899825,
+                "candidate_minus_control": 15.206567972199991,
+                "candidate_percent": 0.08049896680990543
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 18906.327689997852,
+                "candidate_value": 18857.87460001302,
+                "candidate_minus_control": -48.45308998483233,
+                "candidate_percent": -0.2562797534206851
+              }
+            ]
+          },
+          "decode_emission_ms": {
+            "OFF": [
+              0.0,
+              0.0
+            ],
+            "ON": [
+              0.0,
+              0.0
+            ],
+            "OFF_mean": 0.0,
+            "ON_mean": 0.0,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 0.0,
+                "candidate_value": 0.0,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": null
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 0.0,
+                "candidate_value": 0.0,
+                "candidate_minus_control": 0.0,
+                "candidate_percent": null
+              }
+            ]
+          },
+          "drain_tail_ms": {
+            "OFF": [
+              0.20761400810442865,
+              0.23579399567097425
+            ],
+            "ON": [
+              0.2701700141187757,
+              0.20447000861167908
+            ],
+            "OFF_mean": 0.22170400188770145,
+            "ON_mean": 0.2373200113652274,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 0.20761400810442865,
+                "candidate_value": 0.2701700141187757,
+                "candidate_minus_control": 0.06255600601434708,
+                "candidate_percent": 30.130917747554765
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 0.23579399567097425,
+                "candidate_value": 0.20447000861167908,
+                "candidate_minus_control": -0.03132398705929518,
+                "candidate_percent": -13.284471884095183
+              }
+            ]
+          }
+        }
+      },
+      "FIRST-actual-tool-append97": {
+        "prompt_tokens": 6844,
+        "prompt_read": 97,
+        "output_tokens": 128,
+        "MTP": [
+          60,
+          67
+        ],
+        "metrics": {
+          "pp_ms": {
+            "OFF": [
+              1758.9,
+              1745.2
+            ],
+            "ON": [
+              1745.4,
+              1776.7
+            ],
+            "OFF_mean": 1752.0500000000002,
+            "ON_mean": 1761.0500000000002,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1758.9,
+                "candidate_value": 1745.4,
+                "candidate_minus_control": -13.5,
+                "candidate_percent": -0.7675251577690556
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1745.2,
+                "candidate_value": 1776.7,
+                "candidate_minus_control": 31.5,
+                "candidate_percent": 1.8049507219802807
+              }
+            ]
+          },
+          "ttft_ms": {
+            "OFF": [
+              1789.817586017307,
+              1775.9056609938852
+            ],
+            "ON": [
+              1776.1048130050767,
+              1807.679364021169
+            ],
+            "OFF_mean": 1782.861623505596,
+            "ON_mean": 1791.8920885131229,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1789.817586017307,
+                "candidate_value": 1776.1048130050767,
+                "candidate_minus_control": -13.712773012230173,
+                "candidate_percent": -0.7661547813229252
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1775.9056609938852,
+                "candidate_value": 1807.679364021169,
+                "candidate_minus_control": 31.773703027283773,
+                "candidate_percent": 1.789154892918221
+              }
+            ]
+          },
+          "tg_ms": {
+            "OFF": [
+              1562.3,
+              1564.9
+            ],
+            "ON": [
+              1556.6,
+              1554.3
+            ],
+            "OFF_mean": 1563.6,
+            "ON_mean": 1555.4499999999998,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1562.3,
+                "candidate_value": 1556.6,
+                "candidate_minus_control": -5.7000000000000455,
+                "candidate_percent": -0.3648467003776523
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1564.9,
+                "candidate_value": 1554.3,
+                "candidate_minus_control": -10.600000000000136,
+                "candidate_percent": -0.6773595756917494
+              }
+            ]
+          },
+          "tg_native_tps": {
+            "OFF": [
+              81.9304871023491,
+              81.79436385711547
+            ],
+            "ON": [
+              82.23050237697547,
+              82.35218426301229
+            ],
+            "OFF_mean": 81.86242547973228,
+            "ON_mean": 82.29134331999387,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 81.9304871023491,
+                "candidate_value": 82.23050237697547,
+                "candidate_minus_control": 0.3000152746263609,
+                "candidate_percent": 0.3661827058974776
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 81.79436385711547,
+                "candidate_value": 82.35218426301229,
+                "candidate_minus_control": 0.5578204058968197,
+                "candidate_percent": 0.6819790259280811
+              }
+            ]
+          },
+          "wall_ms": {
+            "OFF": [
+              3324.2132820014376,
+              3312.6476139877923
+            ],
+            "ON": [
+              3304.795075993752,
+              3334.0796080010477
+            ],
+            "OFF_mean": 3318.430447994615,
+            "ON_mean": 3319.4373419974,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 3324.2132820014376,
+                "candidate_value": 3304.795075993752,
+                "candidate_minus_control": -19.418206007685512,
+                "candidate_percent": -0.5841444083273251
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 3312.6476139877923,
+                "candidate_value": 3334.0796080010477,
+                "candidate_minus_control": 21.431994013255462,
+                "candidate_percent": 0.6469747619021637
+              }
+            ]
+          },
+          "decode_emission_ms": {
+            "OFF": [
+              1533.8509359862655,
+              1534.847312985221
+            ],
+            "ON": [
+              1526.7903060012031,
+              1525.9274029813241
+            ],
+            "OFF_mean": 1534.3491244857432,
+            "ON_mean": 1526.3588544912636,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 1533.8509359862655,
+                "candidate_value": 1526.7903060012031,
+                "candidate_minus_control": -7.0606299850624055,
+                "candidate_percent": -0.4603204796118199
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1534.847312985221,
+                "candidate_value": 1525.9274029813241,
+                "candidate_minus_control": -8.919910003896803,
+                "candidate_percent": -0.581159437061396
+              }
+            ]
+          },
+          "drain_tail_ms": {
+            "OFF": [
+              0.5447599978651851,
+              1.8946400086861104
+            ],
+            "ON": [
+              1.899956987472251,
+              0.47284099855460227
+            ],
+            "OFF_mean": 1.2197000032756478,
+            "ON_mean": 1.1863989930134267,
+            "pairs": [
+              {
+                "control": "00-C0",
+                "candidate": "01-N1",
+                "control_value": 0.5447599978651851,
+                "candidate_value": 1.899956987472251,
+                "candidate_minus_control": 1.355196989607066,
+                "candidate_percent": 248.76954896061298
+              },
+              {
+                "control": "03-C0",
+                "candidate": "02-N1",
+                "control_value": 1.8946400086861104,
+                "candidate_value": 0.47284099855460227,
+                "candidate_minus_control": -1.4217990101315081,
+                "candidate_percent": -75.04322740009556
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "processes": [
+    {
+      "label": "00-C0",
+      "suite": "positive32",
+      "KNOWN_PP4": false,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "7cedc2cb42ce9a532c20a2d5234c0b602627765bf0beb948f188e241ea90d821",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "control-C04-256",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 256,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "d2c3d61e370005b8dd801a84d980265c19720867030a01415c542445a15b5123",
+          "text_sha256": "815e8e5f206127d7dd3849208faa3d61989fd2b0719223fb072d2f43202bad46",
+          "core_signature_sha256": "81fe290955e4e0facf072a712cca79e9351185d46b71c69d3faf02d552f0f5c8",
+          "MTP": [
+            117,
+            139
+          ],
+          "executed_work": {
+            "cache_hits": 137391,
+            "cache_lookups": 147920,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 21118.2,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6812",
+          "input_tokens": 6812,
+          "prompt_read": 6812,
+          "output_tokens": 1,
+          "input_ids_sha256": "436441c4fad47ec27859d65f258345d7612214e1e654f184124a1b33ac31d84e",
+          "output_ids_sha256": "5c43cd9d0adb3c014f9d7ce845a81cb207abf73728f482b62681a2129455e9c8",
+          "text_sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+          "core_signature_sha256": "21cee653a06aab30d1ed584ab047c06b7cf039f53e39ec05eb027b5843f94852",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 210,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 621.9,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              4096,
+              6812
+            ],
+            [
+              6749,
+              6812
+            ],
+            [
+              6811,
+              6812
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append32",
+          "input_tokens": 6844,
+          "prompt_read": 32,
+          "output_tokens": 68,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "7301e62249b0ac82b40bdc7cbf1e77d81f83e511fcec7c7faa6ec1f883bb8c68",
+          "text_sha256": "9fe3ac1342a958f5ec7b2f9f149c570872b42429eaf8b80e20d9263f63af31d1",
+          "core_signature_sha256": "7b4f48b8e93770ac2cff9fb65ef3181591d65b868bdfb2de2d6f017dafdebb2e",
+          "MTP": [
+            30,
+            37
+          ],
+          "executed_work": {
+            "cache_hits": 34852,
+            "cache_lookups": 39700,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 9522.4,
+            "offloaded": 0,
+            "experts_streamed": 0
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "control-C04-256": [],
+        "agentops-prime6812": [],
+        "FIRST-actual-tool-append32": []
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 723.23,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.05,
+            "jobs": 0.03,
+            "CPU_run": 2.28
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 42 ms (41.56 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 41.27 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 723.23 ms/window = verify 41.56 (GPU-reach wait 5.96 + per-layer host 0.21 [plan 0.07 actq 0.05 jobs 0.03 CPU 2.28] + stage 0.10) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.27,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.13,
+            "actq": 0.14,
+            "jobs": 0.02,
+            "CPU_run": 4.83
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 423 ms (22.26 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.52 ms 1.88 tok | speculative 11 windows 14.77 ms 1.64 tok | forced-chain disagreements 4, chain late 8",
+            "strata pipeline: drafter on CUDA3: 0.069 ms of host time per chain launch (0.008 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.27 ms/window = verify 22.26 (GPU-reach wait 6.34 + per-layer host 0.53 [plan 0.13 actq 0.14 jobs 0.02 CPU 4.83] + stage 0.23) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "control-C04-256": {
+          "windows": 140,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.83,
+          "ms_per_window": 21.64,
+          "pipeline_speculative": 130,
+          "pipeline_on_path": 102,
+          "pipeline_rollback": 28,
+          "pipeline_below_gate": 9,
+          "CPU_role_jobs": [
+            0,
+            0,
+            5277,
+            3453,
+            480
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.16,
+            "jobs": 0.02,
+            "CPU_run": 6.41
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 140 windows in 3029 ms (21.64 ms/window): 130 speculative, 102 on the path, 28 rolled back, 9 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 38 windows 33.41 ms 1.84 tok | speculative 102 windows 17.23 ms 1.83 tok | forced-chain disagreements 9, chain late 52",
+            "strata pipeline: drafter on CUDA3: 0.065 ms of host time per chain launch (0.007 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/9 0.2:0/1 0.3:1/2 0.4:2/6 0.5:3/7 0.6:5/10 0.7:7/11 0.8:7/8 0.9:78/85",
+            "strata decode CPU role views: enabled=1 jobs=0,0,5277,3453,480 blob_bytes=0",
+            "strata decode timing: 140 windows, avg T 1.99, 1.83 tokens/window, 21.64 ms/window = verify 21.64 (GPU-reach wait 6.47 + per-layer host 1.05 [plan 0.14 actq 0.16 jobs 0.02 CPU 6.41] + stage 0.19) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.37 (1.57 entries), VRAM hits 20.45, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6812": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 46.22,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            163,
+            98,
+            9
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.06,
+            "actq": 0.11,
+            "jobs": 0.05,
+            "CPU_run": 24.17
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 46 ms (46.18 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 45.84 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.065 ms of host time per chain launch (0.007 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,163,98,9 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 46.22 ms/window = verify 46.18 (GPU-reach wait 3.97 + per-layer host 2.06 [plan 0.06 actq 0.11 jobs 0.05 CPU 24.17] + stage 0.13) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 5.62 (5.62 entries), VRAM hits 4.38, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append32": {
+          "windows": 38,
+          "average_verification_T": 1.97,
+          "tokens_per_window": 1.79,
+          "ms_per_window": 24.49,
+          "pipeline_speculative": 34,
+          "pipeline_on_path": 28,
+          "pipeline_rollback": 6,
+          "pipeline_below_gate": 3,
+          "CPU_role_jobs": [
+            0,
+            0,
+            2433,
+            1545,
+            200
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.18,
+            "jobs": 0.03,
+            "CPU_run": 10.22
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 38 windows in 931 ms (24.49 ms/window): 34 speculative, 28 on the path, 6 rolled back, 3 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 10 windows 35.88 ms 1.70 tok | speculative 28 windows 20.33 ms 1.82 tok | forced-chain disagreements 3, chain late 15",
+            "strata pipeline: drafter on CUDA3: 0.066 ms of host time per chain launch (0.008 ms of it staging the source rows, 194 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/3 0.1:0/2 0.4:0/1 0.5:1/1 0.6:1/1 0.7:0/1 0.8:1/2 0.9:26/26",
+            "strata decode CPU role views: enabled=1 jobs=0,0,2433,1545,200 blob_bytes=0",
+            "strata decode timing: 38 windows, avg T 1.97, 1.79 tokens/window, 24.49 ms/window = verify 24.49 (GPU-reach wait 6.41 + per-layer host 1.53 [plan 0.14 actq 0.18 jobs 0.03 CPU 10.22] + stage 0.13) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 2.29 (2.66 entries), VRAM hits 19.11, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.44140625,
+        "card2": 3063.734375,
+        "card3": 3075.13671875,
+        "card4": 2995.44921875
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "00-C0",
+      "suite": "negative97",
+      "KNOWN_PP4": false,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "3ecb054952e1eccb91171407b63d401aac9a391f72a094e47a1ed90b37701992",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6747",
+          "input_tokens": 6747,
+          "prompt_read": 6747,
+          "output_tokens": 1,
+          "input_ids_sha256": "a0147c06deeba29988cbeae9baf504a1e06f16f312c0f40498ae03138922e08b",
+          "output_ids_sha256": "f66a8a966619a7aae703ba69f26c7d0b93f5a86b91d51608f9e8b51bb4acc4c5",
+          "text_sha256": "d6b60b51acc9448b15da9cb03f644d0ec8c410e37735817f39e15764aa75a37f",
+          "core_signature_sha256": "55511b62304c465568474027f896600101a416feaf27396f8c66a6eff95b9a40",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 438,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 96.1,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              3562,
+              6747
+            ],
+            [
+              6746,
+              6747
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append97",
+          "input_tokens": 6844,
+          "prompt_read": 97,
+          "output_tokens": 128,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "25fb71195bbfb1a70ed98a06ea3fbe132e5837cef4be13a1aa2dc96d97897ad3",
+          "text_sha256": "7216117ce326b2e75b553536c7de303cfcaf2a5dc56a056212b43e306db3df57",
+          "core_signature_sha256": "67d3f9f4beed8e14458152413f9d26c73d924df527d15f61c8696abdd21beef9",
+          "MTP": [
+            60,
+            67
+          ],
+          "executed_work": {
+            "cache_hits": 64375,
+            "cache_lookups": 70660,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 13519.0,
+            "offloaded": 0,
+            "experts_streamed": 1798
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "agentops-prime6747": [],
+        "FIRST-actual-tool-append97": []
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 757.24,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.05,
+            "jobs": 0.02,
+            "CPU_run": 1.78
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (33.34 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 33.05 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 757.24 ms/window = verify 33.34 (GPU-reach wait 5.78 + per-layer host 0.23 [plan 0.07 actq 0.05 jobs 0.02 CPU 1.78] + stage 0.11) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.2,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.13,
+            "actq": 0.15,
+            "jobs": 0.02,
+            "CPU_run": 4.8
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 422 ms (22.19 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.42 ms 1.88 tok | speculative 11 windows 14.72 ms 1.64 tok | forced-chain disagreements 4, chain late 8",
+            "strata pipeline: drafter on CUDA3: 0.077 ms of host time per chain launch (0.008 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.20 ms/window = verify 22.19 (GPU-reach wait 6.34 + per-layer host 0.53 [plan 0.13 actq 0.15 jobs 0.02 CPU 4.80] + stage 0.23) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6747": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 32.94,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            22,
+            17,
+            3
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.08,
+            "jobs": 0.02,
+            "CPU_run": 4.5
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (32.89 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 32.57 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.077 ms of host time per chain launch (0.008 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,22,17,3 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 32.94 ms/window = verify 32.89 (GPU-reach wait 5.13 + per-layer host 1.27 [plan 0.07 actq 0.08 jobs 0.02 CPU 4.50] + stage 0.04) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.88 entries), VRAM hits 9.12, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append97": {
+          "windows": 68,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.88,
+          "ms_per_window": 22.97,
+          "pipeline_speculative": 62,
+          "pipeline_on_path": 52,
+          "pipeline_rollback": 10,
+          "pipeline_below_gate": 5,
+          "CPU_role_jobs": [
+            0,
+            0,
+            3505,
+            2130,
+            266
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.16,
+            "jobs": 0.03,
+            "CPU_run": 7.97
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 68 windows in 1562 ms (22.97 ms/window): 62 speculative, 52 on the path, 10 rolled back, 5 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 16 windows 34.36 ms 1.75 tok | speculative 52 windows 19.46 ms 1.92 tok | forced-chain disagreements 5, chain late 20",
+            "strata pipeline: drafter on CUDA3: 0.085 ms of host time per chain launch (0.010 ms of it staging the source rows, 85 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:1/5 0.1:1/2 0.2:0/2 0.3:0/2 0.4:1/1 0.5:1/1 0.6:0/2 0.7:0/1 0.8:2/3 0.9:48/48",
+            "strata decode CPU role views: enabled=1 jobs=0,0,3505,2130,266 blob_bytes=0",
+            "strata decode timing: 68 windows, avg T 1.99, 1.88 tokens/window, 22.97 ms/window = verify 22.97 (GPU-reach wait 6.91 + per-layer host 0.77 [plan 0.14 actq 0.16 jobs 0.03 CPU 7.97] + stage 0.12) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.81 (1.93 entries), VRAM hits 19.72, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.4453125,
+        "card2": 3063.21484375,
+        "card3": 3074.5625,
+        "card4": 2995.4609375
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "01-N1",
+      "suite": "positive32",
+      "KNOWN_PP4": true,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "49f7f14b7d3e0b404d263d3763aafe934919e81031b08e41e5f603476d46f017",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "control-C04-256",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 256,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "d2c3d61e370005b8dd801a84d980265c19720867030a01415c542445a15b5123",
+          "text_sha256": "815e8e5f206127d7dd3849208faa3d61989fd2b0719223fb072d2f43202bad46",
+          "core_signature_sha256": "81fe290955e4e0facf072a712cca79e9351185d46b71c69d3faf02d552f0f5c8",
+          "MTP": [
+            117,
+            139
+          ],
+          "executed_work": {
+            "cache_hits": 137347,
+            "cache_lookups": 147880,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 21122.0,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6812",
+          "input_tokens": 6812,
+          "prompt_read": 6812,
+          "output_tokens": 1,
+          "input_ids_sha256": "436441c4fad47ec27859d65f258345d7612214e1e654f184124a1b33ac31d84e",
+          "output_ids_sha256": "5c43cd9d0adb3c014f9d7ce845a81cb207abf73728f482b62681a2129455e9c8",
+          "text_sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+          "core_signature_sha256": "21cee653a06aab30d1ed584ab047c06b7cf039f53e39ec05eb027b5843f94852",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 210,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 621.9,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              4096,
+              6812
+            ],
+            [
+              6749,
+              6812
+            ],
+            [
+              6811,
+              6812
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append32",
+          "input_tokens": 6844,
+          "prompt_read": 32,
+          "output_tokens": 68,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "7301e62249b0ac82b40bdc7cbf1e77d81f83e511fcec7c7faa6ec1f883bb8c68",
+          "text_sha256": "9fe3ac1342a958f5ec7b2f9f149c570872b42429eaf8b80e20d9263f63af31d1",
+          "core_signature_sha256": "7b4f48b8e93770ac2cff9fb65ef3181591d65b868bdfb2de2d6f017dafdebb2e",
+          "MTP": [
+            30,
+            37
+          ],
+          "executed_work": {
+            "cache_hits": 34839,
+            "cache_lookups": 39680,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 9511.5,
+            "offloaded": 0,
+            "experts_streamed": 0
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "control-C04-256": [],
+        "agentops-prime6812": [
+          {
+            "begin": 6749,
+            "end": 6811,
+            "width": 6,
+            "peak": 4,
+            "reached": 6811,
+            "stop": 0
+          }
+        ],
+        "FIRST-actual-tool-append32": [
+          {
+            "begin": 6812,
+            "end": 6839,
+            "width": 6,
+            "peak": 4,
+            "reached": 6839,
+            "stop": 0
+          }
+        ]
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 714.06,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.06,
+            "jobs": 0.02,
+            "CPU_run": 1.77
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (33.15 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 32.85 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 714.06 ms/window = verify 33.15 (GPU-reach wait 5.82 + per-layer host 0.25 [plan 0.07 actq 0.06 jobs 0.02 CPU 1.77] + stage 0.12) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.35,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.17,
+            "actq": 0.17,
+            "jobs": 0.03,
+            "CPU_run": 4.91
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 425 ms (22.35 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.64 ms 1.88 tok | speculative 11 windows 14.83 ms 1.64 tok | forced-chain disagreements 4, chain late 7",
+            "strata pipeline: drafter on CUDA3: 0.086 ms of host time per chain launch (0.010 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.35 ms/window = verify 22.35 (GPU-reach wait 6.33 + per-layer host 0.60 [plan 0.17 actq 0.17 jobs 0.03 CPU 4.91] + stage 0.28) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "control-C04-256": {
+          "windows": 140,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.83,
+          "ms_per_window": 21.74,
+          "pipeline_speculative": 130,
+          "pipeline_on_path": 102,
+          "pipeline_rollback": 28,
+          "pipeline_below_gate": 9,
+          "CPU_role_jobs": [
+            0,
+            0,
+            5278,
+            3452,
+            483
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.2,
+            "actq": 0.21,
+            "jobs": 0.04,
+            "CPU_run": 6.44
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 140 windows in 3043 ms (21.74 ms/window): 130 speculative, 102 on the path, 28 rolled back, 9 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 38 windows 33.55 ms 1.84 tok | speculative 102 windows 17.32 ms 1.83 tok | forced-chain disagreements 9, chain late 53",
+            "strata pipeline: drafter on CUDA3: 0.080 ms of host time per chain launch (0.009 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/9 0.2:0/1 0.3:1/2 0.4:2/6 0.5:3/7 0.6:5/10 0.7:7/11 0.8:7/8 0.9:78/85",
+            "strata decode CPU role views: enabled=1 jobs=0,0,5278,3452,483 blob_bytes=0",
+            "strata decode timing: 140 windows, avg T 1.99, 1.83 tokens/window, 21.74 ms/window = verify 21.74 (GPU-reach wait 6.44 + per-layer host 1.13 [plan 0.20 actq 0.21 jobs 0.04 CPU 6.44] + stage 0.24) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.37 (1.57 entries), VRAM hits 20.44, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6812": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 46.24,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            163,
+            98,
+            9
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.06,
+            "actq": 0.11,
+            "jobs": 0.05,
+            "CPU_run": 24.12
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 46 ms (46.20 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 45.88 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.080 ms of host time per chain launch (0.009 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,163,98,9 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 46.24 ms/window = verify 46.20 (GPU-reach wait 572.19 + per-layer host 87.79 [plan 0.06 actq 0.11 jobs 0.05 CPU 24.12] + stage 2.75) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 5.62 (5.62 entries), VRAM hits 4.38, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append32": {
+          "windows": 38,
+          "average_verification_T": 1.97,
+          "tokens_per_window": 1.79,
+          "ms_per_window": 24.46,
+          "pipeline_speculative": 34,
+          "pipeline_on_path": 28,
+          "pipeline_rollback": 6,
+          "pipeline_below_gate": 3,
+          "CPU_role_jobs": [
+            0,
+            0,
+            2428,
+            1545,
+            200
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.18,
+            "jobs": 0.03,
+            "CPU_run": 10.18
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 38 windows in 930 ms (24.46 ms/window): 34 speculative, 28 on the path, 6 rolled back, 3 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 10 windows 35.89 ms 1.70 tok | speculative 28 windows 20.29 ms 1.82 tok | forced-chain disagreements 3, chain late 14",
+            "strata pipeline: drafter on CUDA3: 0.078 ms of host time per chain launch (0.009 ms of it staging the source rows, 194 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/3 0.1:0/2 0.4:0/1 0.5:1/1 0.6:1/1 0.7:0/1 0.8:1/2 0.9:26/26",
+            "strata decode CPU role views: enabled=1 jobs=0,0,2428,1545,200 blob_bytes=0",
+            "strata decode timing: 38 windows, avg T 1.97, 1.79 tokens/window, 24.46 ms/window = verify 24.46 (GPU-reach wait 13.50 + per-layer host 2.53 [plan 0.14 actq 0.18 jobs 0.03 CPU 10.18] + stage 0.15) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 2.29 (2.65 entries), VRAM hits 19.10, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.45703125,
+        "card2": 3063.765625,
+        "card3": 3075.171875,
+        "card4": 2995.4609375
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "01-N1",
+      "suite": "negative97",
+      "KNOWN_PP4": true,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "a1078a1a34b7130bf2286d416327c4680746a8ec153fa22f1589a416bcc72f80",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6747",
+          "input_tokens": 6747,
+          "prompt_read": 6747,
+          "output_tokens": 1,
+          "input_ids_sha256": "a0147c06deeba29988cbeae9baf504a1e06f16f312c0f40498ae03138922e08b",
+          "output_ids_sha256": "f66a8a966619a7aae703ba69f26c7d0b93f5a86b91d51608f9e8b51bb4acc4c5",
+          "text_sha256": "d6b60b51acc9448b15da9cb03f644d0ec8c410e37735817f39e15764aa75a37f",
+          "core_signature_sha256": "55511b62304c465568474027f896600101a416feaf27396f8c66a6eff95b9a40",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 438,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 96.1,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              3562,
+              6747
+            ],
+            [
+              6746,
+              6747
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append97",
+          "input_tokens": 6844,
+          "prompt_read": 97,
+          "output_tokens": 128,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "25fb71195bbfb1a70ed98a06ea3fbe132e5837cef4be13a1aa2dc96d97897ad3",
+          "text_sha256": "7216117ce326b2e75b553536c7de303cfcaf2a5dc56a056212b43e306db3df57",
+          "core_signature_sha256": "67d3f9f4beed8e14458152413f9d26c73d924df527d15f61c8696abdd21beef9",
+          "MTP": [
+            60,
+            67
+          ],
+          "executed_work": {
+            "cache_hits": 64323,
+            "cache_lookups": 70600,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 13503.2,
+            "offloaded": 0,
+            "experts_streamed": 1798
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "agentops-prime6747": [],
+        "FIRST-actual-tool-append97": []
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 767.19,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.04,
+            "jobs": 0.04,
+            "CPU_run": 1.63
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 34 ms (33.92 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 33.64 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 767.19 ms/window = verify 33.92 (GPU-reach wait 6.18 + per-layer host 0.23 [plan 0.07 actq 0.04 jobs 0.04 CPU 1.63] + stage 0.11) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.17,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.16,
+            "jobs": 0.02,
+            "CPU_run": 4.7
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 421 ms (22.16 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.31 ms 1.88 tok | speculative 11 windows 14.75 ms 1.64 tok | forced-chain disagreements 4, chain late 8",
+            "strata pipeline: drafter on CUDA3: 0.074 ms of host time per chain launch (0.008 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.17 ms/window = verify 22.16 (GPU-reach wait 6.30 + per-layer host 0.55 [plan 0.14 actq 0.16 jobs 0.02 CPU 4.70] + stage 0.25) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6747": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 33.39,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            22,
+            17,
+            3
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.1,
+            "jobs": 0.07,
+            "CPU_run": 4.56
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (33.35 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 33.02 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.074 ms of host time per chain launch (0.008 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,22,17,3 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 33.39 ms/window = verify 33.35 (GPU-reach wait 5.17 + per-layer host 1.32 [plan 0.07 actq 0.10 jobs 0.07 CPU 4.56] + stage 0.05) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.88 entries), VRAM hits 9.12, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append97": {
+          "windows": 68,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.88,
+          "ms_per_window": 22.89,
+          "pipeline_speculative": 62,
+          "pipeline_on_path": 52,
+          "pipeline_rollback": 10,
+          "pipeline_below_gate": 5,
+          "CPU_role_jobs": [
+            0,
+            0,
+            3501,
+            2127,
+            266
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.17,
+            "jobs": 0.03,
+            "CPU_run": 7.98
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 68 windows in 1557 ms (22.89 ms/window): 62 speculative, 52 on the path, 10 rolled back, 5 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 16 windows 34.31 ms 1.75 tok | speculative 52 windows 19.34 ms 1.92 tok | forced-chain disagreements 5, chain late 19",
+            "strata pipeline: drafter on CUDA3: 0.072 ms of host time per chain launch (0.007 ms of it staging the source rows, 85 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:1/5 0.1:1/2 0.2:0/2 0.3:0/2 0.4:1/1 0.5:1/1 0.6:0/2 0.7:0/1 0.8:2/3 0.9:48/48",
+            "strata decode CPU role views: enabled=1 jobs=0,0,3501,2127,266 blob_bytes=0",
+            "strata decode timing: 68 windows, avg T 1.99, 1.88 tokens/window, 22.89 ms/window = verify 22.89 (GPU-reach wait 6.84 + per-layer host 0.77 [plan 0.14 actq 0.17 jobs 0.03 CPU 7.98] + stage 0.12) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.81 (1.92 entries), VRAM hits 19.71, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.44921875,
+        "card2": 3063.17578125,
+        "card3": 3074.57421875,
+        "card4": 2995.46484375
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "02-N1",
+      "suite": "positive32",
+      "KNOWN_PP4": true,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "c62954201032b54d76c682bb5398a532480002bfb0f7c8b39303c4e937af113b",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18035,
+            "cache_lookups": 18920,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1825.7,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "control-C04-256",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 256,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "d2c3d61e370005b8dd801a84d980265c19720867030a01415c542445a15b5123",
+          "text_sha256": "815e8e5f206127d7dd3849208faa3d61989fd2b0719223fb072d2f43202bad46",
+          "core_signature_sha256": "81fe290955e4e0facf072a712cca79e9351185d46b71c69d3faf02d552f0f5c8",
+          "MTP": [
+            117,
+            139
+          ],
+          "executed_work": {
+            "cache_hits": 137397,
+            "cache_lookups": 147940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 21142.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6812",
+          "input_tokens": 6812,
+          "prompt_read": 6812,
+          "output_tokens": 1,
+          "input_ids_sha256": "436441c4fad47ec27859d65f258345d7612214e1e654f184124a1b33ac31d84e",
+          "output_ids_sha256": "5c43cd9d0adb3c014f9d7ce845a81cb207abf73728f482b62681a2129455e9c8",
+          "text_sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+          "core_signature_sha256": "21cee653a06aab30d1ed584ab047c06b7cf039f53e39ec05eb027b5843f94852",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 210,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 621.9,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              4096,
+              6812
+            ],
+            [
+              6749,
+              6812
+            ],
+            [
+              6811,
+              6812
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append32",
+          "input_tokens": 6844,
+          "prompt_read": 32,
+          "output_tokens": 68,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "7301e62249b0ac82b40bdc7cbf1e77d81f83e511fcec7c7faa6ec1f883bb8c68",
+          "text_sha256": "9fe3ac1342a958f5ec7b2f9f149c570872b42429eaf8b80e20d9263f63af31d1",
+          "core_signature_sha256": "7b4f48b8e93770ac2cff9fb65ef3181591d65b868bdfb2de2d6f017dafdebb2e",
+          "MTP": [
+            30,
+            37
+          ],
+          "executed_work": {
+            "cache_hits": 34852,
+            "cache_lookups": 39700,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 9522.4,
+            "offloaded": 0,
+            "experts_streamed": 0
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "control-C04-256": [],
+        "agentops-prime6812": [
+          {
+            "begin": 6749,
+            "end": 6811,
+            "width": 6,
+            "peak": 4,
+            "reached": 6811,
+            "stop": 0
+          }
+        ],
+        "FIRST-actual-tool-append32": [
+          {
+            "begin": 6812,
+            "end": 6839,
+            "width": 6,
+            "peak": 4,
+            "reached": 6839,
+            "stop": 0
+          }
+        ]
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 750.76,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.1,
+            "actq": 0.03,
+            "jobs": 0.02,
+            "CPU_run": 1.55
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (33.24 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 32.94 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 750.76 ms/window = verify 33.24 (GPU-reach wait 5.77 + per-layer host 0.35 [plan 0.10 actq 0.03 jobs 0.02 CPU 1.55] + stage 0.20) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.27,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            492,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.21,
+            "actq": 0.16,
+            "jobs": 0.03,
+            "CPU_run": 4.74
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 423 ms (22.26 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.55 ms 1.88 tok | speculative 11 windows 14.74 ms 1.64 tok | forced-chain disagreements 4, chain late 8",
+            "strata pipeline: drafter on CUDA3: 0.079 ms of host time per chain launch (0.009 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,492,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.27 ms/window = verify 22.26 (GPU-reach wait 6.28 + per-layer host 0.65 [plan 0.21 actq 0.16 jobs 0.03 CPU 4.74] + stage 0.33) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.87 (0.97 entries), VRAM hits 19.78, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "control-C04-256": {
+          "windows": 140,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.83,
+          "ms_per_window": 21.73,
+          "pipeline_speculative": 130,
+          "pipeline_on_path": 102,
+          "pipeline_rollback": 28,
+          "pipeline_below_gate": 9,
+          "CPU_role_jobs": [
+            0,
+            0,
+            5289,
+            3452,
+            480
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.21,
+            "actq": 0.18,
+            "jobs": 0.04,
+            "CPU_run": 6.46
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 140 windows in 3043 ms (21.73 ms/window): 130 speculative, 102 on the path, 28 rolled back, 9 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 38 windows 33.54 ms 1.84 tok | speculative 102 windows 17.31 ms 1.83 tok | forced-chain disagreements 9, chain late 52",
+            "strata pipeline: drafter on CUDA3: 0.071 ms of host time per chain launch (0.009 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/9 0.2:0/1 0.3:1/2 0.4:2/6 0.5:3/7 0.6:5/10 0.7:7/11 0.8:7/8 0.9:78/85",
+            "strata decode CPU role views: enabled=1 jobs=0,0,5289,3452,480 blob_bytes=0",
+            "strata decode timing: 140 windows, avg T 1.99, 1.83 tokens/window, 21.73 ms/window = verify 21.73 (GPU-reach wait 6.45 + per-layer host 1.14 [plan 0.21 actq 0.18 jobs 0.04 CPU 6.46] + stage 0.25) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.37 (1.57 entries), VRAM hits 20.45, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6812": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 46.24,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            163,
+            98,
+            9
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.06,
+            "actq": 0.11,
+            "jobs": 0.05,
+            "CPU_run": 24.1
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 46 ms (46.20 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 45.85 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.071 ms of host time per chain launch (0.009 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,163,98,9 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 46.24 ms/window = verify 46.20 (GPU-reach wait 561.46 + per-layer host 86.11 [plan 0.06 actq 0.11 jobs 0.05 CPU 24.10] + stage 2.25) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 5.62 (5.62 entries), VRAM hits 4.38, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append32": {
+          "windows": 38,
+          "average_verification_T": 1.97,
+          "tokens_per_window": 1.79,
+          "ms_per_window": 24.52,
+          "pipeline_speculative": 34,
+          "pipeline_on_path": 28,
+          "pipeline_rollback": 6,
+          "pipeline_below_gate": 3,
+          "CPU_role_jobs": [
+            0,
+            0,
+            2433,
+            1545,
+            200
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.17,
+            "actq": 0.19,
+            "jobs": 0.04,
+            "CPU_run": 10.22
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 38 windows in 932 ms (24.52 ms/window): 34 speculative, 28 on the path, 6 rolled back, 3 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 10 windows 35.86 ms 1.70 tok | speculative 28 windows 20.38 ms 1.82 tok | forced-chain disagreements 3, chain late 14",
+            "strata pipeline: drafter on CUDA3: 0.071 ms of host time per chain launch (0.009 ms of it staging the source rows, 194 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/3 0.1:0/2 0.4:0/1 0.5:1/1 0.6:1/1 0.7:0/1 0.8:1/2 0.9:26/26",
+            "strata decode CPU role views: enabled=1 jobs=0,0,2433,1545,200 blob_bytes=0",
+            "strata decode timing: 38 windows, avg T 1.97, 1.79 tokens/window, 24.52 ms/window = verify 24.52 (GPU-reach wait 13.48 + per-layer host 2.55 [plan 0.17 actq 0.19 jobs 0.04 CPU 10.22] + stage 0.17) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 2.29 (2.66 entries), VRAM hits 19.11, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.44140625,
+        "card2": 3063.73828125,
+        "card3": 3075.16015625,
+        "card4": 2995.45703125
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "02-N1",
+      "suite": "negative97",
+      "KNOWN_PP4": true,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "0b1de76f42c309529567e6d39802b2624ec76e14f88940cd56e0f744808f5637",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6747",
+          "input_tokens": 6747,
+          "prompt_read": 6747,
+          "output_tokens": 1,
+          "input_ids_sha256": "a0147c06deeba29988cbeae9baf504a1e06f16f312c0f40498ae03138922e08b",
+          "output_ids_sha256": "f66a8a966619a7aae703ba69f26c7d0b93f5a86b91d51608f9e8b51bb4acc4c5",
+          "text_sha256": "d6b60b51acc9448b15da9cb03f644d0ec8c410e37735817f39e15764aa75a37f",
+          "core_signature_sha256": "55511b62304c465568474027f896600101a416feaf27396f8c66a6eff95b9a40",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 438,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 96.1,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              3562,
+              6747
+            ],
+            [
+              6746,
+              6747
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append97",
+          "input_tokens": 6844,
+          "prompt_read": 97,
+          "output_tokens": 128,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "25fb71195bbfb1a70ed98a06ea3fbe132e5837cef4be13a1aa2dc96d97897ad3",
+          "text_sha256": "7216117ce326b2e75b553536c7de303cfcaf2a5dc56a056212b43e306db3df57",
+          "core_signature_sha256": "67d3f9f4beed8e14458152413f9d26c73d924df527d15f61c8696abdd21beef9",
+          "MTP": [
+            60,
+            67
+          ],
+          "executed_work": {
+            "cache_hits": 64356,
+            "cache_lookups": 70640,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 13516.8,
+            "offloaded": 0,
+            "experts_streamed": 1798
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "agentops-prime6747": [],
+        "FIRST-actual-tool-append97": []
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 729.77,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.04,
+            "jobs": 0.03,
+            "CPU_run": 1.69
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 34 ms (33.77 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 33.48 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 729.77 ms/window = verify 33.77 (GPU-reach wait 6.15 + per-layer host 0.23 [plan 0.07 actq 0.04 jobs 0.03 CPU 1.69] + stage 0.11) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.19,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.13,
+            "actq": 0.14,
+            "jobs": 0.02,
+            "CPU_run": 4.79
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 422 ms (22.19 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.47 ms 1.88 tok | speculative 11 windows 14.67 ms 1.64 tok | forced-chain disagreements 4, chain late 7",
+            "strata pipeline: drafter on CUDA3: 0.085 ms of host time per chain launch (0.011 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.19 ms/window = verify 22.19 (GPU-reach wait 6.33 + per-layer host 0.53 [plan 0.13 actq 0.14 jobs 0.02 CPU 4.79] + stage 0.24) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6747": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 33.44,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            22,
+            17,
+            3
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.09,
+            "jobs": 0.06,
+            "CPU_run": 4.56
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (33.39 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 33.08 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.085 ms of host time per chain launch (0.011 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,22,17,3 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 33.44 ms/window = verify 33.39 (GPU-reach wait 5.16 + per-layer host 1.33 [plan 0.07 actq 0.09 jobs 0.06 CPU 4.56] + stage 0.05) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.88 entries), VRAM hits 9.12, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append97": {
+          "windows": 68,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.88,
+          "ms_per_window": 22.86,
+          "pipeline_speculative": 62,
+          "pipeline_on_path": 52,
+          "pipeline_rollback": 10,
+          "pipeline_below_gate": 5,
+          "CPU_role_jobs": [
+            0,
+            0,
+            3504,
+            2130,
+            266
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.14,
+            "actq": 0.16,
+            "jobs": 0.03,
+            "CPU_run": 7.85
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 68 windows in 1554 ms (22.86 ms/window): 62 speculative, 52 on the path, 10 rolled back, 5 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 16 windows 34.22 ms 1.75 tok | speculative 52 windows 19.35 ms 1.92 tok | forced-chain disagreements 5, chain late 20",
+            "strata pipeline: drafter on CUDA3: 0.070 ms of host time per chain launch (0.008 ms of it staging the source rows, 85 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:1/5 0.1:1/2 0.2:0/2 0.3:0/2 0.4:1/1 0.5:1/1 0.6:0/2 0.7:0/1 0.8:2/3 0.9:48/48",
+            "strata decode CPU role views: enabled=1 jobs=0,0,3504,2130,266 blob_bytes=0",
+            "strata decode timing: 68 windows, avg T 1.99, 1.88 tokens/window, 22.86 ms/window = verify 22.86 (GPU-reach wait 6.91 + per-layer host 0.76 [plan 0.14 actq 0.16 jobs 0.03 CPU 7.85] + stage 0.12) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.81 (1.93 entries), VRAM hits 19.72, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.44140625,
+        "card2": 3063.171875,
+        "card3": 3074.5859375,
+        "card4": 2995.46875
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "03-C0",
+      "suite": "positive32",
+      "KNOWN_PP4": false,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "3548cd255370e56dd964c6859be2d6612ab38e3d65ec9362737c6f738f851bec",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "control-C04-256",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 256,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "d2c3d61e370005b8dd801a84d980265c19720867030a01415c542445a15b5123",
+          "text_sha256": "815e8e5f206127d7dd3849208faa3d61989fd2b0719223fb072d2f43202bad46",
+          "core_signature_sha256": "81fe290955e4e0facf072a712cca79e9351185d46b71c69d3faf02d552f0f5c8",
+          "MTP": [
+            117,
+            139
+          ],
+          "executed_work": {
+            "cache_hits": 137423,
+            "cache_lookups": 147960,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 21128.7,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6812",
+          "input_tokens": 6812,
+          "prompt_read": 6812,
+          "output_tokens": 1,
+          "input_ids_sha256": "436441c4fad47ec27859d65f258345d7612214e1e654f184124a1b33ac31d84e",
+          "output_ids_sha256": "5c43cd9d0adb3c014f9d7ce845a81cb207abf73728f482b62681a2129455e9c8",
+          "text_sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+          "core_signature_sha256": "21cee653a06aab30d1ed584ab047c06b7cf039f53e39ec05eb027b5843f94852",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 210,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 621.9,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              4096,
+              6812
+            ],
+            [
+              6749,
+              6812
+            ],
+            [
+              6811,
+              6812
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append32",
+          "input_tokens": 6844,
+          "prompt_read": 32,
+          "output_tokens": 68,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "7301e62249b0ac82b40bdc7cbf1e77d81f83e511fcec7c7faa6ec1f883bb8c68",
+          "text_sha256": "9fe3ac1342a958f5ec7b2f9f149c570872b42429eaf8b80e20d9263f63af31d1",
+          "core_signature_sha256": "7b4f48b8e93770ac2cff9fb65ef3181591d65b868bdfb2de2d6f017dafdebb2e",
+          "MTP": [
+            30,
+            37
+          ],
+          "executed_work": {
+            "cache_hits": 34852,
+            "cache_lookups": 39700,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 9522.4,
+            "offloaded": 0,
+            "experts_streamed": 0
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "control-C04-256": [],
+        "agentops-prime6812": [],
+        "FIRST-actual-tool-append32": []
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 727.64,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.04,
+            "jobs": 0.01,
+            "CPU_run": 1.67
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 34 ms (33.81 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 33.52 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 727.64 ms/window = verify 33.81 (GPU-reach wait 5.87 + per-layer host 0.22 [plan 0.07 actq 0.04 jobs 0.01 CPU 1.67] + stage 0.10) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.24,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.16,
+            "actq": 0.16,
+            "jobs": 0.03,
+            "CPU_run": 4.75
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 422 ms (22.24 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.43 ms 1.88 tok | speculative 11 windows 14.78 ms 1.64 tok | forced-chain disagreements 4, chain late 8",
+            "strata pipeline: drafter on CUDA3: 0.087 ms of host time per chain launch (0.010 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.24 ms/window = verify 22.24 (GPU-reach wait 6.31 + per-layer host 0.59 [plan 0.16 actq 0.16 jobs 0.03 CPU 4.75] + stage 0.28) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "control-C04-256": {
+          "windows": 140,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.83,
+          "ms_per_window": 21.7,
+          "pipeline_speculative": 130,
+          "pipeline_on_path": 102,
+          "pipeline_rollback": 28,
+          "pipeline_below_gate": 9,
+          "CPU_role_jobs": [
+            0,
+            0,
+            5277,
+            3453,
+            487
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.2,
+            "actq": 0.21,
+            "jobs": 0.03,
+            "CPU_run": 6.42
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 140 windows in 3038 ms (21.70 ms/window): 130 speculative, 102 on the path, 28 rolled back, 9 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 38 windows 33.42 ms 1.84 tok | speculative 102 windows 17.31 ms 1.83 tok | forced-chain disagreements 9, chain late 55",
+            "strata pipeline: drafter on CUDA3: 0.081 ms of host time per chain launch (0.009 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/9 0.2:0/1 0.3:1/2 0.4:2/6 0.5:3/7 0.6:5/10 0.7:7/11 0.8:7/8 0.9:78/85",
+            "strata decode CPU role views: enabled=1 jobs=0,0,5277,3453,487 blob_bytes=0",
+            "strata decode timing: 140 windows, avg T 1.99, 1.83 tokens/window, 21.70 ms/window = verify 21.70 (GPU-reach wait 6.44 + per-layer host 1.13 [plan 0.20 actq 0.21 jobs 0.03 CPU 6.42] + stage 0.24) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.37 (1.57 entries), VRAM hits 20.45, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6812": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 46.34,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            163,
+            98,
+            9
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.09,
+            "actq": 0.16,
+            "jobs": 0.09,
+            "CPU_run": 24.11
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 46 ms (46.29 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 45.96 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.081 ms of host time per chain launch (0.009 ms of it staging the source rows, 157 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,163,98,9 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 46.34 ms/window = verify 46.29 (GPU-reach wait 3.92 + per-layer host 2.11 [plan 0.09 actq 0.16 jobs 0.09 CPU 24.11] + stage 0.14) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 5.62 (5.62 entries), VRAM hits 4.38, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append32": {
+          "windows": 38,
+          "average_verification_T": 1.97,
+          "tokens_per_window": 1.79,
+          "ms_per_window": 24.56,
+          "pipeline_speculative": 34,
+          "pipeline_on_path": 28,
+          "pipeline_rollback": 6,
+          "pipeline_below_gate": 3,
+          "CPU_role_jobs": [
+            0,
+            0,
+            2433,
+            1545,
+            200
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.21,
+            "actq": 0.24,
+            "jobs": 0.05,
+            "CPU_run": 10.19
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 38 windows in 933 ms (24.56 ms/window): 34 speculative, 28 on the path, 6 rolled back, 3 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 10 windows 35.92 ms 1.70 tok | speculative 28 windows 20.42 ms 1.82 tok | forced-chain disagreements 3, chain late 15",
+            "strata pipeline: drafter on CUDA3: 0.082 ms of host time per chain launch (0.009 ms of it staging the source rows, 194 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/3 0.1:0/2 0.4:0/1 0.5:1/1 0.6:1/1 0.7:0/1 0.8:1/2 0.9:26/26",
+            "strata decode CPU role views: enabled=1 jobs=0,0,2433,1545,200 blob_bytes=0",
+            "strata decode timing: 38 windows, avg T 1.97, 1.79 tokens/window, 24.56 ms/window = verify 24.56 (GPU-reach wait 6.35 + per-layer host 1.59 [plan 0.21 actq 0.24 jobs 0.05 CPU 10.19] + stage 0.16) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 2.29 (2.66 entries), VRAM hits 19.11, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.43359375,
+        "card2": 3063.7421875,
+        "card3": 3075.15234375,
+        "card4": 2995.453125
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    },
+    {
+      "label": "03-C0",
+      "suite": "negative97",
+      "KNOWN_PP4": false,
+      "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "container_id": "3810ea97fb02be51417cccc801c3dc0a14d0bb9932f5aadab4fcd743e5d89b8d",
+      "requests": [
+        {
+          "tag": "warm-C04-cap1",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 1,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "543266b735ecac89bf4c2a6ee49c6cbf5827e4686b59aa8495ff1fa8b48bce7d",
+          "text_sha256": "f1b901847390b0ed7e374e7c1e464ec17b46a427c487a5ad6cbd2906405083d5",
+          "core_signature_sha256": "992b32271392a5fd0a422192fba7169633ef8c5c97422c725f7d3efb3474a7d3",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 469,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 25.5,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "warm-PW2-C04",
+          "input_tokens": 241,
+          "prompt_read": 241,
+          "output_tokens": 32,
+          "input_ids_sha256": "5feee84519a05d899c12dbbd0d2a58b2180ab30fad9fc8d50f7b26e72ac7d198",
+          "output_ids_sha256": "21f507c7b01cdb28efa2fef04ac2cacef2a67406b1be6bf12f0a8478a7b4314d",
+          "text_sha256": "aa8bfb85a1d35b9ed70e529fdbbef47ac7ad5d637fb606ca8b96c0a9fb37b34e",
+          "core_signature_sha256": "72da7a20aebff1bc468e531eee5972531a493616cf667bbc7a846767309afacf",
+          "MTP": [
+            14,
+            18
+          ],
+          "executed_work": {
+            "cache_hits": 18054,
+            "cache_lookups": 18940,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 1827.9,
+            "offloaded": 0,
+            "experts_streamed": 1659
+          },
+          "pp_progress": [
+            [
+              240,
+              241
+            ]
+          ]
+        },
+        {
+          "tag": "agentops-prime6747",
+          "input_tokens": 6747,
+          "prompt_read": 6747,
+          "output_tokens": 1,
+          "input_ids_sha256": "a0147c06deeba29988cbeae9baf504a1e06f16f312c0f40498ae03138922e08b",
+          "output_ids_sha256": "f66a8a966619a7aae703ba69f26c7d0b93f5a86b91d51608f9e8b51bb4acc4c5",
+          "text_sha256": "d6b60b51acc9448b15da9cb03f644d0ec8c410e37735817f39e15764aa75a37f",
+          "core_signature_sha256": "55511b62304c465568474027f896600101a416feaf27396f8c66a6eff95b9a40",
+          "MTP": [
+            0,
+            0
+          ],
+          "executed_work": {
+            "cache_hits": 438,
+            "cache_lookups": 480,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 96.1,
+            "offloaded": 0,
+            "experts_streamed": 17264
+          },
+          "pp_progress": [
+            [
+              3562,
+              6747
+            ],
+            [
+              6746,
+              6747
+            ]
+          ]
+        },
+        {
+          "tag": "FIRST-actual-tool-append97",
+          "input_tokens": 6844,
+          "prompt_read": 97,
+          "output_tokens": 128,
+          "input_ids_sha256": "9fd2f129af2477d3211d57b3df0590d74bca245719fbf539d548873fc0fe3b13",
+          "output_ids_sha256": "25fb71195bbfb1a70ed98a06ea3fbe132e5837cef4be13a1aa2dc96d97897ad3",
+          "text_sha256": "7216117ce326b2e75b553536c7de303cfcaf2a5dc56a056212b43e306db3df57",
+          "core_signature_sha256": "67d3f9f4beed8e14458152413f9d26c73d924df527d15f61c8696abdd21beef9",
+          "MTP": [
+            60,
+            67
+          ],
+          "executed_work": {
+            "cache_hits": 64323,
+            "cache_lookups": 70600,
+            "ram_blobs": 0,
+            "file_blobs": 0,
+            "file_MB": 13503.2,
+            "offloaded": 0,
+            "experts_streamed": 1798
+          },
+          "pp_progress": [
+            [
+              6839,
+              6844
+            ],
+            [
+              6843,
+              6844
+            ]
+          ]
+        }
+      ],
+      "actual_known": {
+        "warm-C04-cap1": [],
+        "warm-PW2-C04": [],
+        "agentops-prime6747": [],
+        "FIRST-actual-tool-append97": []
+      },
+      "actual_PW2": {
+        "warm-C04-cap1": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 734.0,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            4,
+            6,
+            1
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.07,
+            "actq": 0.05,
+            "jobs": 0.03,
+            "CPU_run": 2.16
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 44 ms (44.48 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 44.19 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.000 ms of host time per chain launch (0.000 ms of it staging the source rows, 0 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,4,6,1 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 734.00 ms/window = verify 44.48 (GPU-reach wait 7.22 + per-layer host 6.74 [plan 0.07 actq 0.05 jobs 0.03 CPU 2.16] + stage 6.60) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.23 (0.23 entries), VRAM hits 9.77, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "warm-PW2-C04": {
+          "windows": 19,
+          "average_verification_T": 1.95,
+          "tokens_per_window": 1.68,
+          "ms_per_window": 22.2,
+          "pipeline_speculative": 14,
+          "pipeline_on_path": 11,
+          "pipeline_rollback": 3,
+          "pipeline_below_gate": 4,
+          "CPU_role_jobs": [
+            0,
+            0,
+            493,
+            281,
+            24
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.17,
+            "actq": 0.16,
+            "jobs": 0.03,
+            "CPU_run": 4.69
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 19 windows in 422 ms (22.20 ms/window): 14 speculative, 11 on the path, 3 rolled back, 4 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 8 windows 32.46 ms 1.88 tok | speculative 11 windows 14.70 ms 1.64 tok | forced-chain disagreements 4, chain late 8",
+            "strata pipeline: drafter on CUDA3: 0.086 ms of host time per chain launch (0.009 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:0/4 0.4:0/1 0.5:0/1 0.7:1/1 0.9:11/11",
+            "strata decode CPU role views: enabled=1 jobs=0,0,493,281,24 blob_bytes=0",
+            "strata decode timing: 19 windows, avg T 1.95, 1.68 tokens/window, 22.20 ms/window = verify 22.20 (GPU-reach wait 6.28 + per-layer host 0.58 [plan 0.17 actq 0.16 jobs 0.03 CPU 4.69] + stage 0.28) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.97 entries), VRAM hits 19.80, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "agentops-prime6747": {
+          "windows": 1,
+          "average_verification_T": 1.0,
+          "tokens_per_window": 1.0,
+          "ms_per_window": 33.37,
+          "pipeline_speculative": 0,
+          "pipeline_on_path": 0,
+          "pipeline_rollback": 0,
+          "pipeline_below_gate": 0,
+          "CPU_role_jobs": [
+            0,
+            0,
+            22,
+            17,
+            3
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.1,
+            "actq": 0.22,
+            "jobs": 0.03,
+            "CPU_run": 4.59
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 1 windows in 33 ms (33.31 ms/window): 0 speculative, 0 on the path, 0 rolled back, 0 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 1 windows 32.99 ms 1.00 tok | speculative 0 windows 0.00 ms 0.00 tok | forced-chain disagreements 0, chain late 0",
+            "strata pipeline: drafter on CUDA3: 0.086 ms of host time per chain launch (0.009 ms of it staging the source rows, 18 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored):",
+            "strata decode CPU role views: enabled=1 jobs=0,0,22,17,3 blob_bytes=0",
+            "strata decode timing: 1 windows, avg T 1.00, 1.00 tokens/window, 33.37 ms/window = verify 33.31 (GPU-reach wait 5.19 + per-layer host 1.42 [plan 0.10 actq 0.22 jobs 0.03 CPU 4.59] + stage 0.06) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 0.88 (0.88 entries), VRAM hits 9.12, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        },
+        "FIRST-actual-tool-append97": {
+          "windows": 68,
+          "average_verification_T": 1.99,
+          "tokens_per_window": 1.88,
+          "ms_per_window": 23.01,
+          "pipeline_speculative": 62,
+          "pipeline_on_path": 52,
+          "pipeline_rollback": 10,
+          "pipeline_below_gate": 5,
+          "CPU_role_jobs": [
+            0,
+            0,
+            3501,
+            2127,
+            266
+          ],
+          "assembled_decode_blob_bytes": 0,
+          "CPU_inclusive_ms_per_verdict_window": {
+            "plan": 0.21,
+            "actq": 0.22,
+            "jobs": 0.04,
+            "CPU_run": 7.91
+          },
+          "inclusive_counter_scope_not_additive": true,
+          "not_a_prompt_CPU_blob_counter": true,
+          "raw_lines": [
+            "strata pipeline: 68 windows in 1565 ms (23.01 ms/window): 62 speculative, 52 on the path, 10 rolled back, 5 below the gate (theta 0.10)",
+            "strata pipeline classes: fresh 16 windows 34.43 ms 1.75 tok | speculative 52 windows 19.46 ms 1.92 tok | forced-chain disagreements 5, chain late 20",
+            "strata pipeline: drafter on CUDA3: 0.085 ms of host time per chain launch (0.010 ms of it staging the source rows, 85 times so far)",
+            "strata pipeline calibration (p_on decile: on/scored): 0.0:1/5 0.1:1/2 0.2:0/2 0.3:0/2 0.4:1/1 0.5:1/1 0.6:0/2 0.7:0/1 0.8:2/3 0.9:48/48",
+            "strata decode CPU role views: enabled=1 jobs=0,0,3501,2127,266 blob_bytes=0",
+            "strata decode timing: 68 windows, avg T 1.99, 1.88 tokens/window, 23.01 ms/window = verify 23.01 (GPU-reach wait 6.82 + per-layer host 0.82 [plan 0.21 actq 0.22 jobs 0.04 CPU 7.91] + stage 0.15) + commit/emit 0.00 + draft 0.00; per layer-window: CPU experts 1.81 (1.92 entries), VRAM hits 19.71, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+          ]
+        }
+      },
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "boundary_min_free_MiB": {
+        "card1": 3242.46875,
+        "card2": 3063.171875,
+        "card3": 3074.5859375,
+        "card4": 2995.46875
+      },
+      "peak_memory_claim": false,
+      "natural_quit": true
+    }
+  ],
+  "actual_selected_T1_recovery": true,
+  "recovery": {
+    "actual_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "automatic_I15_fallback": false,
+    "experiment_success": true,
+    "inner_exit": 0,
+    "selected_compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "status": "SELECTED_T1_VERIFIED_AFTER_EXPERIMENT"
+  },
+  "recovery_identities": {
+    "harness/lease-before-identity.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2027662,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    },
+    "run/lease-before-under-lock.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2027662,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    },
+    "run/lease-restored-under-lock.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2048034,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    },
+    "harness/lease-restored-identity.json": {
+      "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS",
+      "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+      "commit": "9b506394674ac6165c06005c78295221365a50fa",
+      "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+      "kfd_pid": 2048034,
+      "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+      "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+      "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+      "readonly_mounts": [
+        {
+          "file": "strata",
+          "target": "/qualified-strata",
+          "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+          "readonly": true
+        },
+        {
+          "file": "server.py",
+          "target": "/src/serve/server.py",
+          "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+          "readonly": true
+        },
+        {
+          "file": "frontend.py",
+          "target": "/src/serve/frontend.py",
+          "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+          "readonly": true
+        }
+      ],
+      "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+      "exact_native_args": true,
+      "exact_control_environment": true,
+      "physical_expert_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ],
+      "logical_layers": 48,
+      "owners": 4,
+      "loop_adapter": false,
+      "native_MTP_width": 2,
+      "authenticated_health": {
+        "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+        "loaded": true,
+        "context": 393216,
+        "busy": false,
+        "queued": 0,
+        "authenticated": true,
+        "unauthenticated": 401
+      }
+    }
+  },
+  "actual_known_width": 6,
+  "actual_KNOWN_positive_ranges": [
+    [
+      6749,
+      6811
+    ],
+    [
+      6812,
+      6839
+    ]
+  ],
+  "positive32_no_streamed_experts": true,
+  "negative97_bulk_fallback_verified": true,
+  "new_kernel_or_precision_or_CPU_grouping_change": false,
+  "clean_of_state_shadow_logits_internal_profiler": true,
+  "DECODE_TIMING": true,
+  "hidden_state_qualified": false,
+  "partial_known_STOP_qualified": false,
+  "AgentOps_qualified": false,
+  "long_context_256K_qualified": false,
+  "production_promoted": false,
+  "next": [
+    "Known-prefill owner state and MTP commit/rollback parity",
+    "Witness partial known segment STOP/drain/reset/remount",
+    "256K unchanged fallback and authenticated frozen AgentOps qualification"
+  ],
+  "raw_files": {
+    "harness/README_RU.md": "015c253be709514d365ff91db6632b3ff0ed695a3a74ece83dabfa0a34e55afc",
+    "harness/agentops-input.json": "fc98db2d747f2cfa4ba3de4e77f3070bbda0799b2e02b899a2bd6c31c6445ab8",
+    "harness/baseline_control.py": "308c58789ac443bb672ab7115bef03537ce320a5c7df3386afc1b18a62668f0c",
+    "harness/blocked-v1/README_RU.md": "6cf192417b498274b6df1b9bfeac7d998e9cbb4801f1add0261eba18353c0c3d",
+    "harness/blocked-v1/donor-provenance.json": "28595b25863eed0211c069b3aff3a36aee99669f13f1ed2bb90a0da9efa5efa2",
+    "harness/blocked-v1/host-review.json": "4a8421e4122b1f3d51fe92aea909721366851b4831cb17aa80aa9101af076bd2",
+    "harness/blocked-v1/input-receipt.json": "f439b8e1741127d43853a51abcc880da7e96a9ac84478cef795d9807eebf9aeb",
+    "harness/blocked-v1/manifest.json": "b6a41de74009a36961664edf41669263010ed42899c31ce280f04844d03be763",
+    "harness/blocked-v1/mode-blocker.json": "d901847d15a3e93de5a525c38b8e79f976ce680e512440db40dc69bb9e0f3391",
+    "harness/blocked-v1/runtime.py": "99a0e26fe48344cf091ce505ef0692c4ded7bab37f23d931f8f33d3601782ca0",
+    "harness/blocked-v1/source-review.json": "096a7b1199224ab4224e6fe690fa0728bb7db72bacf641532db19aa331bdbf26",
+    "harness/build/build-receipt.json": "83dd10f849f6ea79dcd7100e2626a81876660163a92f042b09d299620efcfd29",
+    "harness/build/canonical-manifest.json": "b9ee3fd8b7b75badc272818714a858db9e0a9608a376451b1f9863d99a4a344e",
+    "harness/build/source-receipt.json": "fc509d73dec93aa8384c822ddc4af90b3a5f212eabd0a7cceffc87a8ad1944b8",
+    "harness/checks.py": "59e31d1c8b4a6a28f8adcb7421f8f04cf27d405bc7d1c584cef3ac4da7940c26",
+    "harness/donor-provenance.json": "53d210d477616192d7762eb9d9e9f1ecb322ba9bc8734005847a6a8ec2e8d105",
+    "harness/driver.py": "ece1298baa62b0441edfc64398a2b3cef3523008aaecb2f4608a7406bd7cbaa5",
+    "harness/env.json": "0cec9a8959f8fe29a9927b5db8a6740eacb665ebff3d29746b6e6221cff232ca",
+    "harness/failed-v2/README_RU.md": "42471b7a8dc0c19f2867894035014193a494cc82880f0488fa40f7f6fafd2f28",
+    "harness/failed-v2/archive-receipt.json": "e73a47181bf7cd056ee5e6ff2a68137448c0f0947df719058d4975a1061a2cbb",
+    "harness/failed-v2/checks.py": "f7d54b181774625e31c6e46fd1425cbdb50bf51f02023f12e088ffecf0628ab8",
+    "harness/failed-v2/donor-provenance.json": "9683b51ecda185fd455c1f9b6652bc05b5656ccc768447a05a6f4c8c1ecd589d",
+    "harness/failed-v2/driver.py": "287aff0dc8e133ae4b5ab1c7d786fa7c59a16aff679295b894590aa0e781531a",
+    "harness/failed-v2/host-review.json": "4a8421e4122b1f3d51fe92aea909721366851b4831cb17aa80aa9101af076bd2",
+    "harness/failed-v2/host_check.py": "944fe89f0ce70e0321daf73e5805db58f161b3143f115dbc6342ec8d631ebc7f",
+    "harness/failed-v2/input-receipt.json": "50668e2838a8918399e6c68984f240e6fe6c559da03ae12d9f32c2583eedcc25",
+    "harness/failed-v2/manifest.json": "462103b4d5d5c0df6d85abe3e82247ddf76e6d16ee48420043c43d4cb146b3d3",
+    "harness/failed-v2/raw-review.json": "d67f4f1feb161fc608ad106544964057077955530669c6c0e5212d1a1466a499",
+    "harness/failed-v2/run/failure.json": "c3809d0a6b8de5cad76358755c104a0590bc6bebf32c12e5671649a58ece0aff",
+    "harness/failed-v2/run/lease-before-under-lock.json": "3d79aa8e8805403e0eb1cc44bc1932792383d72012a7a1da09a1e44235947009",
+    "harness/failed-v2/run/lease-restore-selection.json": "05a9aaae96114ac5e4f43d0f035b9400e7372a88b535d7cf5acfbec2e75919a8",
+    "harness/failed-v2/run/lease-restored-under-lock.json": "c06c40d2fc20739bc172708232d023a61a5715383810a4af5c431c4eeaf0a079",
+    "harness/failed-v2/runtime.py": "5fff7a0c1af64a1e3c4234a95d282968d3975c6395d8824bd2b14ebaf9f02a81",
+    "harness/failed-v2/source-review.json": "6d9a89ec7d504c48ac7817ca68d01ae968983087e41206c709fcf043a61830e3",
+    "harness/failed-v2/wire.py": "80da9454ec9c0992455721f5d5301cabd8fdbac15e6814d4530aeb491b983709",
+    "harness/helpers.py": "8927559986e01695a853a0e74d7a09c8f033eaa01a03e92a3950b6a06e51584f",
+    "harness/host-fixtures/actual-v4-profile/engine.log": "3e76ebce15d3feeddb492d0ead117b4bd7d3f3ed95e6d29dc60d484b6b0bec9d",
+    "harness/host-fixtures/actual-v4-profile/protocol.jsonl": "7b0bca65f841278cbd386193dce29b445401afbc18d3d4b9ef2cde63807cdc90",
+    "harness/host-fixtures/actual-v4-profile/requests.jsonl": "4423a87e30f70bdf5174a3f59a7d64d97aada8abe75d3d24e7d58093cf462c49",
+    "harness/host-fixtures/base-command.json": "196c8ff197b1791db60dc7e08b9d27b6ee827108647f423df0bd8e8d82981319",
+    "harness/host-fixtures/failed-v2-control/engine.log": "2a354874bccc5e73ad5d9a6e182fbeae9a930ec28cd452368d8e17678a0d4aaf",
+    "harness/host-fixtures/failed-v2-control/failure.json": "cf53f92fe2cef79bc014f01255aeef2ed416da3bfe8fa7565ad1c8bc9fbda4fa",
+    "harness/host-fixtures/failed-v2-control/inputs.jsonl": "350926cc3c426fdf86b91a24559614e0d25356e1f4be5bc12e41f717b7e11dba",
+    "harness/host-fixtures/failed-v2-control/protocol.jsonl": "181ace6f43c86c0d72c4d16357e45f37f9a8ca5a03941e62795c1d3f77d99246",
+    "harness/host-fixtures/failed-v2-control/requests.jsonl": "22c60d13ed4239848dd7f99cecd071320261276652e93a3e751acd8f6e102f99",
+    "harness/host-fixtures/historical-B3-known-format.log": "ac7a5c3fd2316a9dcf906b3ec45ed2b2618850df7e68976d3a3c184cde65b8b0",
+    "harness/host-review.json": "e72497763f6286823a3a2f49aa9ba573b5e5b7529786f0723c60a4d4682f50d9",
+    "harness/host_check.py": "dcce34491b89cbd5c0f425106361d18b554e4e062736ef8960553abcac02f1e1",
+    "harness/inner.sh": "218bbcf3481546cd43b8f01fa4fb9225298efa0cf1b37e4be534ed49d7a9947b",
+    "harness/inputs/baseline-native-args.json": "7bac313f1998b7228c114ee7ad94fe10e1c263efeed8a9c2b51f3fe5bfad3934",
+    "harness/inputs/prepare-v2.py": "98d47d33b19e1633e296ba18a8cff596f8946b9199a66390ba31d6281bf4ca37",
+    "harness/inputs/prepare-v3.py": "7c8fefd9d28a34fc90c4c27bcdc896cf277daad3c571581bec77ba4462901bcc",
+    "harness/inputs/prepare.py": "ce7332a2bacfa2f411513c89ee02362159caa78630f1e49e8f2b6eebbbcc63fa",
+    "harness/inputs/v3-templates/README_RU.md": "015c253be709514d365ff91db6632b3ff0ed695a3a74ece83dabfa0a34e55afc",
+    "harness/inputs/v3-templates/driver.py": "ece1298baa62b0441edfc64398a2b3cef3523008aaecb2f4608a7406bd7cbaa5",
+    "harness/inputs/v3-templates/host_check.py": "dcce34491b89cbd5c0f425106361d18b554e4e062736ef8960553abcac02f1e1",
+    "harness/inputs/v3-templates/validate.py.inc": "bf1925f605dfb155d95e0139fc89d7ec5c6cec40e22cb2f0f5eb1d49f10351f4",
+    "harness/job.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "harness/job.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "harness/job.pid": "fb35ee91f800d69a96d9c6a43666cb3e6470b1c6cbef1c1259f05598c168a52b",
+    "harness/last-run": "97ba2ef4e9ceb4ee8d5e08fee781b871ebd32ab73b8ca0a3af67915f30822c96",
+    "harness/launcher.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "harness/lease-before-identity-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "harness/lease-before-identity.json": "3545dbfad71836532a03f9f83eb685c8ffe0ccd095dc9229fb0dbea44cb79bd7",
+    "harness/lease-binding/kit-manifest.json": "8f55612f3fdd3b1215e92cb9863344ef7023e9620c6ecffcc4128708aca423b0",
+    "harness/lease-binding/lease-inputs.json": "3846885a15bf5a8add6e123df07ebd1a3b73531b3ecdd9807041970c11f4aef0",
+    "harness/lease-generated-scripts.json": "1c269b9551f0c4f7c865afced29e92ff2b850513f92347ea0c2a76f9f1309551",
+    "harness/lease-locked-run.json": "b0c230db34eac0bf608a5c14a1f448d525e5d90c5b1eee1bccd8a625aada7ef7",
+    "harness/lease-recovery.json": "fe53711a38fec3489fd58f6a6f28e8193b0b409132eb2a9fe6abb7fa04fac38c",
+    "harness/lease-restored-identity-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "harness/lease-restored-identity.json": "e25b2ac5accf71e22f13ccad0909d215682849cfa05b581f3c4597c35374df4e",
+    "harness/lease-selection.json": "5a91b30ce13df622a3fd86aedab4fbd0f3d8228c148e193b32a07313dc916e23",
+    "harness/lease-template.sha256": "55f4a3b271c1c55540578ea979526d222d1de9adbf24c14994f09cced4ceda66",
+    "harness/lease.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "harness/lease.log": "621aa5e5a62c8e9b23687f7e60502239900bd2b8dbb93959e66d39350269cbfe",
+    "harness/lease.sh": "c10f1cec3923b5d7b5148154ce399a36ee325245e35db125053eabe57173401e",
+    "harness/manifest.json": "887adf05d12fedcd44ab479a17a7d9f0016c06ebd98300c24e541ce1e68bf681",
+    "harness/native-args.json": "a07e38032c6eead2e908af2ec7fad7b4498a8a98065ba37a6cbccd61f1d80fb2",
+    "harness/outer.sh": "38e967a1ff66e38859208f555ed0aaf16bb9593a372833ff937779511c42ae39",
+    "harness/owned_container.py": "a2cb2e5c2ac94056b8d5a41b0e635d4ff14e3c4152bddbc3a797d380c4a0e5d4",
+    "harness/prerequisites/known-pp4-source-audit.json": "819e53c98476645e2d94c2963bfb1c9cb67ec5b0d4c9ee95ca0b5fdf59f205cd",
+    "harness/prerequisites/prior-profile-root-analysis.json": "a451077e8851040cf3a6606370b1ea67d46557e4ee611cdc6217748688dc7039",
+    "harness/prompt-ids.json": "87f747725708bf0c7d50ba4b56fea4f228c56b52be81d9add2557e7aa93054d4",
+    "harness/prompt-provenance.json": "5e0ab18c8b39900e6ceee62fe50ce3c202cb7b584c7d79646fbba3c37b604ed2",
+    "harness/protocol.py": "c0b72d710794af9e85c4bb67fe5596abb2dd2e326032d7a7af5f16a53077fcd8",
+    "harness/run-job.sh": "f7bc9597162306077a58d17e10eb4dfcc51f25f90c2ca1804735b356dacc1af2",
+    "harness/run-lease.sh": "65cdb3c28eb48c0b61745ebe49b51ca55572579b97adc43d7b9abacdd6d8b53d",
+    "harness/runtime.py": "b178a863c9fe57f48a1397ff586430a9fee3a844f942c0a50b9234533ae52df7",
+    "harness/selected/deployed.json": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+    "harness/selected/qualification.json": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "harness/source/docs/MULTI_GPU.md": "38c41908ac55c1bcfaa68dd718872d85c7662bf9262ffb1fcdb29b4b10554730",
+    "harness/source/include/strata/core/verify.hpp": "d005d9a9571108add959db119f14b54640255abce8e6156f83b71a3cf08efd7b",
+    "harness/source/include/strata/kernels/cpu/expert.hpp": "170f278a86e5c9890553bb011b40b7e5d94b6064c8ffb7dea93f8f7fd6d98e49",
+    "harness/source/include/strata/kernels/cpu/pool.hpp": "811e5f868207828f2a9e9e91e1648bbc6b20f8216ddf3a6cff38384154f005b3",
+    "harness/source/include/strata/program/pipeline_shape_plan.hpp": "6226d7ac8b56bb7bd1cd97c4811b27d7d0f400cdcb80172adf083b1d0813b458",
+    "harness/source/src/core/expert_source.cpp": "2f46fd0ab6f7644aa2f1007ae94fe727b807eba5150eade9d41e121319f66643",
+    "harness/source/src/core/mtp.cpp": "3fa1eab45430a5d6c046b55b8e06fd7dcbbec1d0a8db403c3b2412c0ac41f6ea",
+    "harness/source/src/core/verify.cpp": "9b397a7064848283db8f82b97119320bcdf488dd27d98247de6418df4b68353c",
+    "harness/source/src/kernels/cpu/native_expert.cpp": "c9e598d0f8c6a44e9c6f2ef329b30dc2ae9b0ec0ae49246d347d92e6a7466e60",
+    "harness/source/src/kernels/cpu/pool.cpp": "39810fa776d862dabcfff7ba00531a17687c6463da3fca42b1e0e095a760143d",
+    "harness/source/src/program/generate.cpp": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "harness/source-pins.json": "88ce15e6bfffbd5254ee8ef16072c18a458040b2ca034f3aebb6d37f7898f7bc",
+    "harness/source-review.json": "50366ce73db983252e7cbf86277327497c9912fcca24a76df5bab194b95fda86",
+    "harness/strata_tokenizer.py": "ff86bd9e236ecd70a471af4b2b0ab32d15b481dedba2e870fcaf538520cd97a0",
+    "harness/t1-lease-pins.json": "76db772102686997e984d12235c9a66bf9b02fc659a0ebc5c060ed9260fe09c5",
+    "harness/t1_lease_runtime.py": "b0a3056e4faa8d024601221236b896858dcc663194a3577bc8b2d26d2f02987f",
+    "harness/transport-donor/checks.py": "521e32a26aea7df7d7f477fdfa6d1f1ec4681aaa1f7678d91bf193e9aab3f195",
+    "harness/transport-donor/manifest.json": "4fce4bfd1c7043b11bfec10d8af0033bbc7d1da27744073087295b9c09837b34",
+    "harness/transport-donor/wire.py": "06a075338056d10b0a733ad685f9d0164355123406ce40d6442a7e40ca4d79bd",
+    "harness/wave.preflight": "a6c882dba4444105154777e64c3b434d44199c5a6e1f48a725041776599c8823",
+    "harness/wire.py": "881de6f49c6f2edd076558a87f6040b3268afa50893d485f96bab3623f200a71",
+    "run/00-C0/00-positive32/command.json": "24e31ca02cc1a783a6119208ca2eb2d319fb547eba8df2cbc55d0fe77abb08cc",
+    "run/00-C0/00-positive32/configuration.json": "0b112b34c1409e7bff83fe845202d04191bf8cc26ffd631cd701a86e2633e0ce",
+    "run/00-C0/00-positive32/container-owner.json": "67c20f43b252e697b3510ac26304698d035982a37cea1571de529f82c399a66d",
+    "run/00-C0/00-positive32/container.cid": "15aa121c2f1737fdd7ecfce3f92c0cfb2f0421c44078fd55d276813704a26e17",
+    "run/00-C0/00-positive32/engine.log": "ab2cec47e85af4bd2fcf713b40792ec55295ce273aa4e3794220c2bb716bafa8",
+    "run/00-C0/00-positive32/identity.json": "c9f82a08102c262ef3bb59f1444f0f337c03e7b3694ee08500325c07de26b1b0",
+    "run/00-C0/00-positive32/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/00-C0/00-positive32/inputs.jsonl": "6aba1e0115dca3817118a77ab375d9023a3f58cde92ad16a28081647066e2c5d",
+    "run/00-C0/00-positive32/progress.json": "72a0f0d47be0bc45538515adabd8512b0ce0aaf592a329a46c46ee412cf06275",
+    "run/00-C0/00-positive32/protocol-pass.json": "e731e77ed862e58171e6b27ece08d85a0af716dfd7fbdb1fcc0c4cde74c17c13",
+    "run/00-C0/00-positive32/protocol.jsonl": "cb5c4d464919be49a6498023f9851160b6720b7dc56953db750d3ba6d598b3e6",
+    "run/00-C0/00-positive32/requests.jsonl": "403aa1c8da8157801539540a3ed6c9780ba5a79214ea3a9237da62a94d77aa28",
+    "run/00-C0/00-positive32/resources.jsonl": "2ae475f310cd8aafb9cf9e65f2ef3cd404f05e4e0754d6005abd0fad367eb624",
+    "run/00-C0/00-positive32/runtime-environment.json": "3312089dad55d7379501cdb6acfe5e6a689fea70443d2d31c95ca3ccee574285",
+    "run/00-C0/00-positive32/runtime-evidence.json": "1415dc901a9ad8d3b15e25d610252d8fcc58c8090a83d6c02899dda391f9ec1e",
+    "run/00-C0/01-negative97/command.json": "a819c839e2fa70d19a87101691169742c501eed651173def4f58f55aafd8a3a5",
+    "run/00-C0/01-negative97/configuration.json": "0b112b34c1409e7bff83fe845202d04191bf8cc26ffd631cd701a86e2633e0ce",
+    "run/00-C0/01-negative97/container-owner.json": "a2df75297b3a33dfbc4eb45755c3e4495b890f28a8a1d223439129fd4194d6a1",
+    "run/00-C0/01-negative97/container.cid": "51d2d9b985f1097780eb132c18c334f7b7fde8651d8f49db1ee37dd755818942",
+    "run/00-C0/01-negative97/engine.log": "12db2508b13ee0b2213b72364df24f48bd6859cf7e7599fb538ac15e619a067b",
+    "run/00-C0/01-negative97/identity.json": "f2cc59bc05556857a8775e830632bab59878a4e1a2d26d22e54a785043077a66",
+    "run/00-C0/01-negative97/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/00-C0/01-negative97/inputs.jsonl": "6249cdfbefdcc2d1c8488604cecae46f045ad53050b289f15b8989d9b533bdc2",
+    "run/00-C0/01-negative97/progress.json": "edd330d02cc0da3acec0c83ee19600e7d2bed48fc5e5d18952ac8f17dc9b5a7b",
+    "run/00-C0/01-negative97/protocol-pass.json": "d57e1332381d87b0e4d9d82c41a39daf5bf3fe268b2bfe9841b45c974513686c",
+    "run/00-C0/01-negative97/protocol.jsonl": "98e9eb65986329805cfc1ab1a0ece3b550bf90c993b3e221e8d1e665bfce4f18",
+    "run/00-C0/01-negative97/requests.jsonl": "c6ff2d2fa4c00a10b2bf87e53502a56d0ab92dedfae9bc11be3af202e1d97755",
+    "run/00-C0/01-negative97/resources.jsonl": "2b508e0556fa793b33b63249267f241bb93a5038c54ad0a2e01b96478cf50078",
+    "run/00-C0/01-negative97/runtime-environment.json": "2b0c9f4aabc5255eed6ce1f7711478ca6275e37f7f0950d02e1bbea50f7e456d",
+    "run/00-C0/01-negative97/runtime-evidence.json": "4a3006bf57b2d38ad7ff9ad4f972a93e9a885e05c9f86460911fe6ea1952295b",
+    "run/01-N1/00-positive32/command.json": "5cf1b4cd58eb2a3c259c0413eb45a52c65e63e018ac4254ddca70fa53cc3d010",
+    "run/01-N1/00-positive32/configuration.json": "b072af93398c1071501f9bc98b53eed0a7c8569c0690c1d92b5dffb3ae25a99f",
+    "run/01-N1/00-positive32/container-owner.json": "b159587bfc0c9f4a272e31723f1126b098521b85558933962e35e3bc33367f22",
+    "run/01-N1/00-positive32/container.cid": "27bbd0f85b86db47a897f111df90fe8f46a1657e6cbe2f591975a2c80f5680c7",
+    "run/01-N1/00-positive32/engine.log": "b376f56e4895745ff6db63367a2280aee1aff3b3607f04f4bea1f94d4e0a395c",
+    "run/01-N1/00-positive32/identity.json": "1d90e505b8694908a08ecdd7a6ffb3d5c54f8eec5b85a392d39abd8190200c40",
+    "run/01-N1/00-positive32/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/01-N1/00-positive32/inputs.jsonl": "6aba1e0115dca3817118a77ab375d9023a3f58cde92ad16a28081647066e2c5d",
+    "run/01-N1/00-positive32/progress.json": "6d512922b8d8d924065bf91619a5d68756d397fa4dc9b24be2a083b77d2f6fe9",
+    "run/01-N1/00-positive32/protocol-pass.json": "e731e77ed862e58171e6b27ece08d85a0af716dfd7fbdb1fcc0c4cde74c17c13",
+    "run/01-N1/00-positive32/protocol.jsonl": "1650770bd43681cc02e9ac817e0c8343e9063a05c5d59fa23a57b7ac7a005b00",
+    "run/01-N1/00-positive32/requests.jsonl": "2f91f367a30160f86d4373f12e431c9a0abf32bbbacf526a6e36028bbc2e486c",
+    "run/01-N1/00-positive32/resources.jsonl": "2e4904f8c779d7db74b21bf457611bbe77bc2326b478227c03d149ab9398fdc4",
+    "run/01-N1/00-positive32/runtime-environment.json": "005a695077cfb231abdb57fc65cc1f64c850e2c8de08ff42d0d9bd1639a11678",
+    "run/01-N1/00-positive32/runtime-evidence.json": "1319c9d5ae0751790eecbb84f5f19cbb7c3cf82f555024c847b3d0cf2f4ce718",
+    "run/01-N1/01-negative97/command.json": "bc14e4487f298eb0ed0e8e02dae87725835baf6a89ab59365ce4c536346e8c1e",
+    "run/01-N1/01-negative97/configuration.json": "b072af93398c1071501f9bc98b53eed0a7c8569c0690c1d92b5dffb3ae25a99f",
+    "run/01-N1/01-negative97/container-owner.json": "af65662e1fbbee9b04b9b20b45f917022a0a3ff2806a9a452be42734436aa2a6",
+    "run/01-N1/01-negative97/container.cid": "cceaf42740f6b0db3b3a1c312eb3e042892053b3915776d2deb85c147aa751e5",
+    "run/01-N1/01-negative97/engine.log": "f628c2d9a924bbb3427dd1a5982362264708595b8823757804abf4a0102f760f",
+    "run/01-N1/01-negative97/identity.json": "b507985f88039b498a8b4b645a7d3ad92379adf383d572385cafc0b0d24cb985",
+    "run/01-N1/01-negative97/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/01-N1/01-negative97/inputs.jsonl": "6249cdfbefdcc2d1c8488604cecae46f045ad53050b289f15b8989d9b533bdc2",
+    "run/01-N1/01-negative97/progress.json": "8ed27b185124e3aaab25b4d9c811b8d296d3f6a9631bb2c095da8d4680e0745f",
+    "run/01-N1/01-negative97/protocol-pass.json": "d57e1332381d87b0e4d9d82c41a39daf5bf3fe268b2bfe9841b45c974513686c",
+    "run/01-N1/01-negative97/protocol.jsonl": "f7be143ef4e1b6dc485475a109b3c518fe9581b2661bf0dad7c8d439896449e5",
+    "run/01-N1/01-negative97/requests.jsonl": "e523c030583a2c50e26ac2105a18e484c96f48f09c245ea9583a3b426d55d7be",
+    "run/01-N1/01-negative97/resources.jsonl": "22f9abb19836073cc7b14f32117af874ec06b7b95b46c3790b6701d9588a9036",
+    "run/01-N1/01-negative97/runtime-environment.json": "4021d55d9be380af3a30488c3a764e2d000484397d75f2996e819b2739ea670e",
+    "run/01-N1/01-negative97/runtime-evidence.json": "09d5e2820c9b73f55e694c54e20254cbbc701dec72ac83707f7e273615a77690",
+    "run/02-N1/00-positive32/command.json": "35bbed3997f638d18937b6befbb49b9b4b4be49a9a27021416caf87ca0a709d9",
+    "run/02-N1/00-positive32/configuration.json": "b072af93398c1071501f9bc98b53eed0a7c8569c0690c1d92b5dffb3ae25a99f",
+    "run/02-N1/00-positive32/container-owner.json": "c9bad935184a24e1e8c49743530fc62582a0f99b2de65222c796ae5174508d7b",
+    "run/02-N1/00-positive32/container.cid": "3370fbf16ed1385453c7fb9bc3a54682616a29634672eed5e8ced5e3e9d5e7bb",
+    "run/02-N1/00-positive32/engine.log": "4bf3643f7e5e8cc2e41bad320f45c0c8031481634c292a6ecc93a78b1f69ab9e",
+    "run/02-N1/00-positive32/identity.json": "791f91efe61d90e4f40973fa40539359d2cea2434fe99bb9185604e80d4fae5f",
+    "run/02-N1/00-positive32/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/02-N1/00-positive32/inputs.jsonl": "6aba1e0115dca3817118a77ab375d9023a3f58cde92ad16a28081647066e2c5d",
+    "run/02-N1/00-positive32/progress.json": "6d512922b8d8d924065bf91619a5d68756d397fa4dc9b24be2a083b77d2f6fe9",
+    "run/02-N1/00-positive32/protocol-pass.json": "e731e77ed862e58171e6b27ece08d85a0af716dfd7fbdb1fcc0c4cde74c17c13",
+    "run/02-N1/00-positive32/protocol.jsonl": "537447bd46111bc6b523c9f52783574dbf99587d71de1885c33ca67007297a45",
+    "run/02-N1/00-positive32/requests.jsonl": "dec411c628ca1be8a17730c793cf5cfa497c2367683661b6788710d1306184cc",
+    "run/02-N1/00-positive32/resources.jsonl": "629ae4d37bfe67c23c4862399cdd52e70f6a39e59139d9505c9d4299ba1cd36e",
+    "run/02-N1/00-positive32/runtime-environment.json": "97a6bf28520038f49d5b84d7f28c02ebe21f7c1d13e033396049185f6cfed920",
+    "run/02-N1/00-positive32/runtime-evidence.json": "b4426f478d1eab1f36d268a462cfd46d3ddc9189836031759e4127a23e0d61ef",
+    "run/02-N1/01-negative97/command.json": "cf22b3ade5b13e2d1461978a1ebaf51d9661329e4930c33c3d667528a5eaca6f",
+    "run/02-N1/01-negative97/configuration.json": "b072af93398c1071501f9bc98b53eed0a7c8569c0690c1d92b5dffb3ae25a99f",
+    "run/02-N1/01-negative97/container-owner.json": "26f7a013f19d6e8f9e3eca77140c31fa5a6162a57ac4ed4d5f9b3fe7f0fff5eb",
+    "run/02-N1/01-negative97/container.cid": "2a0810d92fe1f13a6e56c433c96dbed5aaaaf60af5e6ab54d44e15c4ec85f786",
+    "run/02-N1/01-negative97/engine.log": "87ce41bbcb7cbcfd252e502c6f177e34c203dfb208c0ab112e79c68106f205e2",
+    "run/02-N1/01-negative97/identity.json": "33fe6d894034ad45068a8959fd358f1e0f7960d47c061e20632fd786da849cb6",
+    "run/02-N1/01-negative97/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/02-N1/01-negative97/inputs.jsonl": "6249cdfbefdcc2d1c8488604cecae46f045ad53050b289f15b8989d9b533bdc2",
+    "run/02-N1/01-negative97/progress.json": "8ed27b185124e3aaab25b4d9c811b8d296d3f6a9631bb2c095da8d4680e0745f",
+    "run/02-N1/01-negative97/protocol-pass.json": "d57e1332381d87b0e4d9d82c41a39daf5bf3fe268b2bfe9841b45c974513686c",
+    "run/02-N1/01-negative97/protocol.jsonl": "430d3dd4c0b2bc9363bcc6a1f9f93862e1772c6d3d5c06f24b2f5c71774a1526",
+    "run/02-N1/01-negative97/requests.jsonl": "a966050724c2294f0cb82e0e8b7f3692c003130c5527bfd6dd328437afe67d7b",
+    "run/02-N1/01-negative97/resources.jsonl": "5a08b115e5e9005c1922bc9f484ab22b10f41095fd04c2f88c08403d0100c077",
+    "run/02-N1/01-negative97/runtime-environment.json": "4e77a3e181674210a57ecb2532a73096c010689b242fd0f4cd838e8cd5ce5460",
+    "run/02-N1/01-negative97/runtime-evidence.json": "9dac3bd2cbb7eebf6174a286ba28e68223ab5d271885cd54e41c25dd90b65a57",
+    "run/03-C0/00-positive32/command.json": "ccf29ba697e266cd47b7c12a1e6bea5ada81a97305e722a4a94f2e5263b8ca7b",
+    "run/03-C0/00-positive32/configuration.json": "0b112b34c1409e7bff83fe845202d04191bf8cc26ffd631cd701a86e2633e0ce",
+    "run/03-C0/00-positive32/container-owner.json": "c406239e1fc43a7082d14b0c8b261a8199cdf5ea0241679643b994f6b22af7c0",
+    "run/03-C0/00-positive32/container.cid": "10c64a9bcca252f5d864f1b91a8b9bc2ee462edcdeed962d3c193ce87e0371aa",
+    "run/03-C0/00-positive32/engine.log": "900f4a66be06d0dadd2405f3ccac62aabebe4c1d8447975f2de913caaa0ac28c",
+    "run/03-C0/00-positive32/identity.json": "af7181fd1c25f6347b237cf97e0a5c0c27019f0371865b7b9f43cce8214f68c1",
+    "run/03-C0/00-positive32/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/03-C0/00-positive32/inputs.jsonl": "6aba1e0115dca3817118a77ab375d9023a3f58cde92ad16a28081647066e2c5d",
+    "run/03-C0/00-positive32/progress.json": "72a0f0d47be0bc45538515adabd8512b0ce0aaf592a329a46c46ee412cf06275",
+    "run/03-C0/00-positive32/protocol-pass.json": "e731e77ed862e58171e6b27ece08d85a0af716dfd7fbdb1fcc0c4cde74c17c13",
+    "run/03-C0/00-positive32/protocol.jsonl": "8df577f0ae0f706787eb06311465639ca6575273f7e67aa4bffc55503b7ca3a3",
+    "run/03-C0/00-positive32/requests.jsonl": "33b9a90f699c205686c46050c88a5be9a4b33247ff2fc673cc43eb28da310341",
+    "run/03-C0/00-positive32/resources.jsonl": "d83b882d78e19e2559557c71c5ed7fcd0b9fa710ee6285de85422c6f5a330f4b",
+    "run/03-C0/00-positive32/runtime-environment.json": "a131dc3f3f3b432cda299cdde76219f3b16e2992221928c48b8d5fef1fe55094",
+    "run/03-C0/00-positive32/runtime-evidence.json": "ee5bcd976c257a21106cfc31c101c26692ed12f99cdab16d19147e475c1b1fd1",
+    "run/03-C0/01-negative97/command.json": "e31bfd3611f6dde71654c1fff4f2e330582227d9ab1736bb22dc284293a755eb",
+    "run/03-C0/01-negative97/configuration.json": "0b112b34c1409e7bff83fe845202d04191bf8cc26ffd631cd701a86e2633e0ce",
+    "run/03-C0/01-negative97/container-owner.json": "8c3d6fd823010ab3af3fb8fa0c49d081f30c6cbbeb9cfa8d7e77d50f91098a34",
+    "run/03-C0/01-negative97/container.cid": "71ea1fd5685a51a52888b006dc9e93cb7f37f2cedba9dbcc04fc600dbace5b37",
+    "run/03-C0/01-negative97/engine.log": "b477c67b2ceaf0ecb75e79d5a848b3bc642cd67afaad9be2ee5f13449ebd83b2",
+    "run/03-C0/01-negative97/identity.json": "8c2ae1d3f8c02019566c1338d24120d9b68f280617b10a850886eaebe0a7faa0",
+    "run/03-C0/01-negative97/info.json": "3f4f3892a03e214718ec33e4feea165950a984317a4b5703124217d1e3ac0644",
+    "run/03-C0/01-negative97/inputs.jsonl": "6249cdfbefdcc2d1c8488604cecae46f045ad53050b289f15b8989d9b533bdc2",
+    "run/03-C0/01-negative97/progress.json": "edd330d02cc0da3acec0c83ee19600e7d2bed48fc5e5d18952ac8f17dc9b5a7b",
+    "run/03-C0/01-negative97/protocol-pass.json": "d57e1332381d87b0e4d9d82c41a39daf5bf3fe268b2bfe9841b45c974513686c",
+    "run/03-C0/01-negative97/protocol.jsonl": "9d96122baa9ecb7a216c8441dbc66fdbd26682b978efe22b7dd9b503e8a51c15",
+    "run/03-C0/01-negative97/requests.jsonl": "5b136932c5285cdf7f329817710a63363fc28a3a7b0482c020ce77e192ab44ee",
+    "run/03-C0/01-negative97/resources.jsonl": "0c84c30211841013cece24ccf96725a2713777156e768c88ff58757ffaf34fe6",
+    "run/03-C0/01-negative97/runtime-environment.json": "b1b0d83df31d21a8f9a5386cadf2efde240e00d1dd9a83b3c33eff8b5a3a7b9e",
+    "run/03-C0/01-negative97/runtime-evidence.json": "6a0a05acb9d63b4df4a277cb55d3cb5470a58529fac24d24e6d19a9be92b986d",
+    "run/before.sha256": "00dc40b93a2d00dbc7eba81b018aaa01c1c5d9456e868ff777e75a044f9476ca",
+    "run/driver.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "run/lease-before-under-lock-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "run/lease-before-under-lock.json": "3545dbfad71836532a03f9f83eb685c8ffe0ccd095dc9229fb0dbea44cb79bd7",
+    "run/lease-owned-cleanup.json": "1f37139d8a51e879b7d645168391341a16c676822f07019ef6e45661776f400b",
+    "run/lease-restore-selection.json": "05a9aaae96114ac5e4f43d0f035b9400e7372a88b535d7cf5acfbec2e75919a8",
+    "run/lease-restored-under-lock-status": "c0e6decae029b0373f9afed8d89dd28f3aa538b97d649774c0c3f1f8f67f493c",
+    "run/lease-restored-under-lock.json": "e25b2ac5accf71e22f13ccad0909d215682849cfa05b581f3c4597c35374df4e",
+    "run/preflight": "a6c882dba4444105154777e64c3b434d44199c5a6e1f48a725041776599c8823",
+    "run/prerequisites.json": "330254f2ebb4c3ac62d6f30b88fddff850003393c37f875f4bca15f53ed22973",
+    "run/profile.sha256": "dfad2e6936d181615c2a71e9d9aab625bdf2e096080a490ba82f00104403dd19",
+    "run/progress.json": "af7fd6152b0d848d5b7ffd49496d8bf09f0660d5d13380e665e13db8a549001f",
+    "run/restore.log": "257f2f870188bd666054d733f4a85bcc919ea2f5e4c6e776c2f0436463c1be7b",
+    "run/restored": "a6c882dba4444105154777e64c3b434d44199c5a6e1f48a725041776599c8823",
+    "run/summary-partial.json": "4b24846eca95da2c1c1dd016eaf33bfaa346275d61a9b009884775a115dc6774",
+    "run/summary.json": "0d764c1ea21c7323c898ddc1970966d5bbf2c64531d248cef53e97b5c2c284d3"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "status": "ROOT_NESTED_RUNNER_COMPILE_REPLAY_PASS_AFTER_CHR10_FIX",
+  "canonical_input_immutable": true,
+  "build_script_immutable": true,
+  "production_tools_immutable": true,
+  "inflight_transfer_uses_old_launcher": true,
+  "expected_action": "verify existing fully staged input and launch unchanged CPU builder after old wrapper compile rejection",
+  "original_failure_is_transport_wrapper_only": true,
+  "actual_CPU_build_not_yet_started": true
+}

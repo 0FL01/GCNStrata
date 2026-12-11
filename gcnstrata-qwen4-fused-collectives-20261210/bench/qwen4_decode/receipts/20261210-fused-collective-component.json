@@ -1,0 +1,118 @@
+{
+  "schema": "qwen4.decode.fused-collective-component.v1",
+  "date": "2026-12-10",
+  "status": "PASS_FOUR_GPU_BOUNDED_COLLECTIVE",
+  "source_commit": "5b98259f9252ad9ccd92d4eb69ff693ca43c0051",
+  "parent_source_commit": "0ea16f317ceeb8cfe8d5090e4129812cb6d15fd8",
+  "runtime_elf_sha256": "ecb2b40b048aa002720f39afd57ba0eb3e6efeefeac54c6d062c2906a7f7bcc5",
+  "probe_elf_sha256": "7798521a42d05e681f5e7d28d3275de82d807cdbac57314d8759db792eb74916",
+  "source_manifest_sha256": "2385de88accb633cfa2fc5ad6379a60a170888005efd4c9020760e082e5a1f88",
+  "build_receipt_sha256": "1315afd4eecfe262b8a943c5c079f1e0d55f012d209869e03eda5d1164243eb9",
+  "build": {
+    "status": "COHERENT_DEPENDENCY_REBUILD_PASS",
+    "existing_objects": 148,
+    "identical_objects": 147,
+    "changed_objects": [
+      "CMakeFiles/strata_engine.dir/src/core/qwen4_rank_owned.cu.o"
+    ],
+    "new_objects": [
+      "CMakeFiles/qwen4_decode_rank_collective_probe.dir/bench/qwen4_decode/rank_collective_probe.cu.o"
+    ],
+    "total_after": 149,
+    "parent_build_receipt_sha256": "8ce69300ea4731c804d5b88010b5eb956cb96edb1c4f4430147666f89bdebdd1"
+  },
+  "hardware": {
+    "architecture": "gfx906",
+    "gpus": 4,
+    "wave_size": 64,
+    "all_pairs_peer_access_required_and_observed": true,
+    "interconnect_type_claim": false,
+    "resources": {
+      "gpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "exclusive": true
+    }
+  },
+  "component": {
+    "cases": 166,
+    "compared_words": 65868800,
+    "elapsed_seconds": 2.5402578050270677,
+    "layouts": 40,
+    "widths": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "payloads": [
+      "full-stride columns256",
+      "full-stride columns2048",
+      "paired whole-head GDN Q8_1 blocks",
+      "shared whole-GU Q8_1 blocks",
+      "routed top8 whole-GU Q8_1 blocks"
+    ],
+    "modes": [
+      "eager",
+      "retained graph A-B-A"
+    ],
+    "checks": [
+      "independent CPU destination map",
+      "all4 sources unchanged",
+      "all4 inbox and cached output word equality",
+      "inactive tail and all buffer/flag guards",
+      "distinct two-phase inbox lifetimes with delayed rank3",
+      "old epoch overwritten by current epoch",
+      "preexisting cancellation",
+      "preexisting error",
+      "future epoch rejection",
+      "bounded stale epoch timeout",
+      "cancellation while waiting",
+      "reset and valid reuse after failures"
+    ],
+    "max_local_bytes": 16384,
+    "max_full_bytes": 65536,
+    "timeout_ns": 5000000000,
+    "returncode": 0
+  },
+  "dataflow": {
+    "allgathers_changed_per_window": 340,
+    "nodes_per_rank_per_allgather_before": 4,
+    "nodes_per_rank_per_allgather_after": 2,
+    "nodes_removed_per_rank_per_window": 680,
+    "broadcasts_unchanged": 12,
+    "wire_payload_changed": false,
+    "arithmetic_changed": false,
+    "default_enabled": false
+  },
+  "review": {
+    "independent_reviewers": [
+      "root",
+      "general_tree",
+      "general_scheduler"
+    ],
+    "transport_source_blocker_found": false,
+    "late_cancel_after_final_successful_wait_proven": false,
+    "limitation": "Inherited finish checks the error word but not the cancel word. Only failed-wait verdicts prove skipped output copies. Late cancellation requires a separate finish/commit guard and lifecycle qualification."
+  },
+  "raw_evidence": {
+    "receipt.private.json": "08c33b17587cb0d4b9de24e8440ad400f403043c9a670f8d9d57a82a18f7c0ef",
+    "native.private.log": "40cd0e0852f96b4dc51f3c51b02ca24f82d5828f52d0d9b4b4eb6760c6fc1421",
+    "manifest.private.json": "ffc1bc5166ef0b8b542410ed7bf36e9da72345db1a77c5ce62c83de32411cb31",
+    "050-job.private.json": "468ff30adae40bd7082d23d08994a07cc626c86d97a89a5cb8b143fef51e0f73"
+  },
+  "claims": {
+    "four_gpu_transport_word_exact": true,
+    "full_model_output_or_state": false,
+    "latency_gain": false,
+    "capacity_350k": false,
+    "production_selected": false
+  }
+}

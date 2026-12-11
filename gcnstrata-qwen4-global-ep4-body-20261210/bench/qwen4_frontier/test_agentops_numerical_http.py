@@ -1,0 +1,126 @@
+"""Numerical quality permits new answers, never altered inputs or lost work."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import agentops_http_container as C
+import agentops_numerical_policy as N
+
+
+def aggregate(rows):
+    return {key: sum(row[key] for row in rows) for key in ('engine_generated', 'fresh_tokens', 'decode_ms')}
+
+
+def fixture():
+    request = {'model': 'synthetic', 'max_tokens': 10}
+    frozen = {'task_id': 'synthetic', 'index': 1, 'request': request,
+              'request_sha256': N.S.digest(N.S.encoded(request)),
+              'expected_usage': {'prompt_tokens': 7},
+              'expected_message': {'role': 'assistant', 'content': 'old'},
+              'expected_observation': {'finish_reason': 'stop'}}
+    package = {'rows': [frozen]}
+    history = {'prompt_read': 7, 'prompt_total': 7, 'reused': 0, 'engine_generated': 6,
+               'output_tokens': 6, 'drafts_offered': 4, 'drafts_accepted': 2}
+    row = {'task_id': 'synthetic', 'index': 1, 'request_sha256': frozen['request_sha256'],
+           'input_ids_sha256': 'a' * 64, 'fresh_tokens': 7, 'reused_tokens': 0,
+           'engine_generated': 6, 'output_tokens': 6, 'draft_offered': 4, 'draft_accepted': 2,
+           'decode_ms': 10.0, 'prefill_ms': 3.0, 'http_s': .02, 'ttft_s': .005,
+           'application_exact': False, 'usage_exact': False, 'counters_exact': False, 'history': history}
+    run = {'kind': 'agentops-replay', 'status': 'MISMATCH', 'implementation_sha256': 'b' * 64,
+           'tasks': {'synthetic': 'c' * 64}, 'sampling': {'seed': 1234}, 'limits': {'max_tokens': 10},
+           'package_sha256': N.S.digest(package), 'runtime_policy': {'spec': 8, 'context': 350000},
+           'input_witness_sha256': 'd' * 64, 'rows': [row], 'totals': aggregate([row])}
+    response = {'request_sha256': frozen['request_sha256'], 'model': 'synthetic', 'finish_reason': 'tool_calls',
+                'message': {'role': 'assistant', 'content': 'different'},
+                'usage': {'completion_tokens': 6, 'prompt_tokens': 7, 'total_tokens': 13,
+                          'prompt_tokens_details': {'cached_tokens': 0}},
+                'timings': {'prompt_n': 7, 'cache_n': 0, 'predicted_n': 6, 'draft_n': 4,
+                            'draft_n_accepted': 2, 'predicted_ms': 10.0, 'prompt_ms': 3.0},
+                'http_s': .02, 'ttft_s': .005}
+    before = copy.deepcopy(run)
+    before['rows'][0].update(engine_generated=5, output_tokens=5)
+    before['rows'][0]['history'].update(engine_generated=5, output_tokens=5)
+    before['totals'] = aggregate(before['rows'])
+    return before, run, package, response
+
+
+class NumericalHTTP(unittest.TestCase):
+    def compare(self, values):
+        before, after, package, response = values
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / 'response-0001.json').write_text(json.dumps(response))
+            return N.http_replay_compare(before, after, package, path, lambda x: x, aggregate)
+
+    def test_new_answer_and_generated_count_are_diagnostic_only(self):
+        result = self.compare(fixture())
+        self.assertEqual(result['status'], 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS')
+        self.assertFalse(result['rows'][0]['old_message_equal_diagnostic'])
+        self.assertFalse(result['rows'][0]['old_finish_equal_diagnostic'])
+        self.assertFalse(result['rows'][0]['old_generated_work_equal_diagnostic'])
+        self.assertEqual(result['raw_harness_status'], 'MISMATCH')
+        self.assertFalse(result['promotion_qualified'])
+        self.assertIsNone(result['semantic_success'])
+
+    def test_wrong_input_cache_raw_counter_and_timing_rejected(self):
+        mutations = [lambda x: x[1]['rows'][0].update(input_ids_sha256='e' * 64),
+                     lambda x: x[1]['rows'][0].update(fresh_tokens=6),
+                     lambda x: x[1]['rows'][0].update(reused_tokens=1),
+                     lambda x: x[3]['timings'].update(predicted_n=7),
+                     lambda x: x[3]['usage'].update(total_tokens=99),
+                     lambda x: x[1]['rows'][0].update(decode_ms=float('nan')),
+                     lambda x: x[3].update(ttft_s=.01),
+                     lambda x: x[3].update(request_sha256='f' * 64),
+                     lambda x: x[3].update(finish_reason='length'),
+                     lambda x: x[1].update(status='PASS')]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                data = fixture(); mutate(data)
+                with self.assertRaises(RuntimeError): self.compare(data)
+
+    def test_same_input_cannot_spend_a_larger_budget(self):
+        data = fixture()
+        row, response = data[1]['rows'][0], data[3]
+        row.update(engine_generated=11, output_tokens=11)
+        row['history'].update(engine_generated=11, output_tokens=11)
+        response['timings']['predicted_n'] = 11
+        response['usage'].update(completion_tokens=11, total_tokens=18)
+        with self.assertRaisesRegex(RuntimeError, 'budget'): self.compare(data)
+
+    def test_only_named_numeric_environment_can_be_removed(self):
+        base = {'STRATA_Q4_MICROPIPE': '4', 'STRATA_DFLASH2_T': '0'}
+        for dot in ('dot4', 'dot8'):
+            delta = {N.CONTROL: dot}
+            self.assertEqual(C.normalize_reference_environment(dict(base, **delta), delta, base, N.PROFILE), base)
+        for delta in ({N.CONTROL: 'fast'}, {N.CONTROL: 'dot4', 'STRATA_OTHER': '1'}):
+            with self.assertRaises(RuntimeError):
+                C.normalize_reference_environment(dict(base, **delta), delta, base, N.PROFILE)
+
+    def test_own_state_gate_rejects_old_target_and_incomplete_banks(self):
+        prod = {'source_commit': 'a' * 40, 'binary': {'sha256': 'b' * 64}, 'config': {'sha256': 'c' * 64}}
+        cand = {'source_commit': 'd' * 40, 'binary': {'sha256': 'e' * 64}, 'config': {'sha256': 'f' * 64},
+                'numerical_transition': {'kind': N.PROFILE, 'environment_delta': {N.CONTROL: 'dot4'}}}
+        plan = {'schema': N.NATIVE_SCHEMA, 'numerical_transition': cand['numerical_transition'], 'policy': {}, 'mounts': {}}
+        for role, value in (('reference', prod), ('candidate', cand)):
+            plan[role] = {'source_commit': value['source_commit'], 'elf_sha256': value['binary']['sha256'],
+                          'config_sha256': value['config']['sha256'], 'drafter': 'dflash2', 'spec': 8}
+        banks = {'resident_experts': 10240, 'packed_experts': 6144, 'extra_bytes': 3221225472,
+                 'full_byte_readback': True, 'layers': {str(i): {} for i in range(40)}}
+        gate = {'status': 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS', 'production_selected': False,
+                'promotion_qualified': False, 'identity': {'mode': 'state', 'plan': plan},
+                'arms': [{'arm': arm, 'checks': {'numerical_resident_banks': copy.deepcopy(banks)}}
+                         for arm in ('reference', 'candidate', 'forced-reject')]}
+        with patch.object(N.S, 'state_policy_matches', return_value=True):
+            N.http_state_gate(gate, prod, cand, {})
+            for mutation in ('status', 'reference', 'banks'):
+                bad = copy.deepcopy(gate)
+                if mutation == 'status': bad['status'] = 'TARGET_STATE_AND_ROLLBACK_PASS'
+                elif mutation == 'reference': bad['identity']['plan']['reference']['elf_sha256'] = '0' * 64
+                else: bad['arms'][0]['checks']['numerical_resident_banks']['packed_experts'] = 0
+                with self.assertRaises(RuntimeError): N.http_state_gate(bad, prod, cand, {})
+
+
+if __name__ == '__main__': unittest.main()

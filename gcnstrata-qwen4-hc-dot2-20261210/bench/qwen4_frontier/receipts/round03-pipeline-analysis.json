@@ -1,0 +1,536 @@
+{
+  "kind": "HOST_PIPELINE_DIAGNOSTIC_AND_STATIC_CAPACITY_BOUND",
+  "engine_elf_sha256": "56439760e917c02a7ed25e6355498dae8e2ef7b054719ce3ebd32477db3946e2",
+  "config_sha256": "c4a1815b745ddeab23b749d97bcb72f00a1a4c5cd3b0da38e6e153674cb78d09",
+  "log": "/home/radneon/strata-rd/qwen4-prefill-frontier-20261208/round03-profile-micro/P0.log",
+  "log_sha256": "64542168ee4aa0028360a32b29df19516cc98199a3ac712ab05ba0f07fcdce48",
+  "startup": [
+    {
+      "line": 17,
+      "text": "strata generate: layer split: CUDA1 holds its weights, session [10, 20); 13.91 GiB free"
+    },
+    {
+      "line": 18,
+      "text": "strata generate: layer split: CUDA2 holds its weights, session [20, 30); 14.28 GiB free"
+    },
+    {
+      "line": 19,
+      "text": "strata generate: layer split: CUDA3 holds its weights, session [30, 40) and the head; 13.40 GiB free"
+    },
+    {
+      "line": 20,
+      "text": "strata mtp: draft layer loaded (native, types 13/13), 998 MiB of VRAM (experts 528, dense 61), files read in 0.34 s (1718 MiB/s)"
+    },
+    {
+      "line": 28,
+      "text": "strata generate: expert cache 2560 slots, 4.41 GiB of VRAM; policy is"
+    },
+    {
+      "line": 35,
+      "text": "strata generate: layer split, CUDA1: 13.91 GiB free of 15.98, room for experts 10.04 GiB"
+    },
+    {
+      "line": 36,
+      "text": "strata generate: layer split: CUDA1 runs layers 10-19, expert cache 2560 slots (4.53 GiB), 2560 of its 2560 profiled pairs; slot 0 verified"
+    },
+    {
+      "line": 37,
+      "text": "strata generate: layer split, CUDA2: 14.28 GiB free of 15.98, room for experts 10.42 GiB"
+    },
+    {
+      "line": 38,
+      "text": "strata generate: layer split: CUDA2 runs layers 20-29, expert cache 2560 slots (4.53 GiB), 2560 of its 2560 profiled pairs; slot 0 verified"
+    },
+    {
+      "line": 39,
+      "text": "strata generate: layer split, CUDA3: 12.42 GiB free of 15.98, room for experts 8.56 GiB"
+    },
+    {
+      "line": 40,
+      "text": "strata generate: layer split: CUDA3 runs layers 30-39, expert cache 2560 slots (5.30 GiB), 2560 of its 2560 profiled pairs; slot 0 verified"
+    },
+    {
+      "line": 65,
+      "text": "strata serve: 8554 MiB of VRAM free with everything loaded"
+    },
+    {
+      "line": 66,
+      "text": "strata serve: CUDA1: 8068 MiB of VRAM free with everything loaded"
+    },
+    {
+      "line": 67,
+      "text": "strata serve: CUDA2: 8450 MiB of VRAM free with everything loaded"
+    },
+    {
+      "line": 68,
+      "text": "strata serve: CUDA3: 5538 MiB of VRAM free with everything loaded"
+    },
+    {
+      "line": 69,
+      "text": "INFO logit_bias=1 context=350000 kv=int8 kv_resident=0 expert_slots=10240 expert_cache_mib=19216 expert_slots_primary=2560 expert_cache_primary_mib=4512 spec=4 mtp_max=0 lookup=0 vram_free_mib=8554 cvec=0 arena_mib=0 pool_workers=15 pcie_frac=0.00 spec_min_p=0.00 conversation_cache_mib=0 conversation_cache_slots=4 conversation_cache_min_free_mib=2560 conversation_cache_min_tokens=0 tail_role_token=-1 prefill_cap=4096 prefill_stages=4 stream_all_min=1024 prefill_pipe=0 engine=0.1.45"
+    },
+    {
+      "line": 70,
+      "text": "READY 350000 stop"
+    }
+  ],
+  "owner_summary": {
+    "scope": "Host pipeline diagnostics, not GPU utilization or clean throughput. Owner intervals overlap.",
+    "requests": [
+      {
+        "request": 1,
+        "pos": 0,
+        "rows": 65535,
+        "wall_ms": 29666.147,
+        "owners": [
+          {
+            "device": 0,
+            "layers": [
+              0,
+              10
+            ],
+            "chunks": 16,
+            "service_host_ms": 22020.335,
+            "chunk_wall_ms": 24547.286,
+            "fill_ms": 5.698,
+            "after_last_chunk_ms": 5113.086,
+            "between_chunks_ms": 0.077,
+            "spans_ms": {
+              "callback": 0.015,
+              "handoff_sync": 775.54,
+              "host_group": 233.045,
+              "router_sync": 19990.435,
+              "setup": 74.459,
+              "successor_wait": 2525.96
+            }
+          },
+          {
+            "device": 1,
+            "layers": [
+              10,
+              20
+            ],
+            "chunks": 16,
+            "service_host_ms": 22186.651,
+            "chunk_wall_ms": 24352.056,
+            "fill_ms": 1844.457,
+            "after_last_chunk_ms": 3399.184,
+            "between_chunks_ms": 70.45,
+            "spans_ms": {
+              "callback": 0.017,
+              "handoff_sync": 752.755,
+              "host_group": 233.213,
+              "router_sync": 20706.698,
+              "setup": 18.217,
+              "successor_wait": 2159.339
+            }
+          },
+          {
+            "device": 2,
+            "layers": [
+              20,
+              30
+            ],
+            "chunks": 16,
+            "service_host_ms": 21202.821,
+            "chunk_wall_ms": 24418.735,
+            "fill_ms": 3194.746,
+            "after_last_chunk_ms": 1707.878,
+            "between_chunks_ms": 344.788,
+            "spans_ms": {
+              "callback": 0.033,
+              "handoff_sync": 737.447,
+              "host_group": 155.743,
+              "router_sync": 19728.827,
+              "setup": 28.657,
+              "successor_wait": 3214.409
+            }
+          },
+          {
+            "device": 3,
+            "layers": [
+              30,
+              40
+            ],
+            "chunks": 16,
+            "service_host_ms": 22485.422,
+            "chunk_wall_ms": 25051.921,
+            "fill_ms": 4580.614,
+            "after_last_chunk_ms": 0.514,
+            "between_chunks_ms": 33.098,
+            "spans_ms": {
+              "callback": 2566.327,
+              "host_group": 172.383,
+              "router_sync": 21251.089,
+              "setup": 8.57,
+              "tail_sync": 493.712
+            }
+          }
+        ],
+        "routing": [
+          {
+            "mmq": 1,
+            "gu_type": 12,
+            "down_type": 13,
+            "layer_chunks": 384,
+            "count_sums": {
+              "routes": 12582720,
+              "group_max_rows": 52918735,
+              "padded8": 53241736,
+              "padded32": 54347904,
+              "sorted8": 16545168,
+              "sorted32": 17745856
+            },
+            "max_expert_rows": 3124,
+            "estimated_grid_inflation32": 4.319249256122682,
+            "estimated_sorted_grid_inflation32": 1.4103354441646958
+          },
+          {
+            "mmq": 1,
+            "gu_type": 13,
+            "down_type": 14,
+            "layer_chunks": 128,
+            "count_sums": {
+              "routes": 4194240,
+              "group_max_rows": 17907559,
+              "padded8": 18012816,
+              "padded32": 18377568,
+              "sorted8": 5548064,
+              "sorted32": 5940992
+            },
+            "max_expert_rows": 2933,
+            "estimated_grid_inflation32": 4.38162050812543,
+            "estimated_sorted_grid_inflation32": 1.4164644846265355
+          },
+          {
+            "mmq": 1,
+            "gu_type": 23,
+            "down_type": 13,
+            "layer_chunks": 128,
+            "count_sums": {
+              "routes": 4194240,
+              "group_max_rows": 17707367,
+              "padded8": 17816696,
+              "padded32": 18204352,
+              "sorted8": 5547408,
+              "sorted32": 5960416
+            },
+            "max_expert_rows": 3315,
+            "estimated_grid_inflation32": 4.34032196536202,
+            "estimated_sorted_grid_inflation32": 1.4210955977721829
+          }
+        ]
+      },
+      {
+        "request": 2,
+        "pos": 0,
+        "rows": 32767,
+        "wall_ms": 16496.373,
+        "owners": [
+          {
+            "device": 0,
+            "layers": [
+              0,
+              10
+            ],
+            "chunks": 13,
+            "service_host_ms": 11258.028,
+            "chunk_wall_ms": 13410.493,
+            "fill_ms": 0.014,
+            "after_last_chunk_ms": 3085.789,
+            "between_chunks_ms": 0.077,
+            "spans_ms": {
+              "callback": 0.007,
+              "handoff_sync": 437.645,
+              "host_group": 101.68,
+              "router_sync": 10468.025,
+              "setup": 6.074,
+              "successor_wait": 2151.691
+            }
+          },
+          {
+            "device": 1,
+            "layers": [
+              10,
+              20
+            ],
+            "chunks": 13,
+            "service_host_ms": 11597.186,
+            "chunk_wall_ms": 13635.253,
+            "fill_ms": 808.001,
+            "after_last_chunk_ms": 1981.265,
+            "between_chunks_ms": 71.854,
+            "spans_ms": {
+              "callback": 0.029,
+              "handoff_sync": 433.694,
+              "host_group": 133.17,
+              "router_sync": 10846.304,
+              "setup": 1.498,
+              "successor_wait": 2037.199
+            }
+          },
+          {
+            "device": 2,
+            "layers": [
+              20,
+              30
+            ],
+            "chunks": 13,
+            "service_host_ms": 11055.463,
+            "chunk_wall_ms": 13807.16,
+            "fill_ms": 1633.659,
+            "after_last_chunk_ms": 905.3,
+            "between_chunks_ms": 150.254,
+            "spans_ms": {
+              "callback": 0.006,
+              "handoff_sync": 433.094,
+              "host_group": 119.943,
+              "router_sync": 10265.122,
+              "setup": 1.509,
+              "successor_wait": 2750.501
+            }
+          },
+          {
+            "device": 3,
+            "layers": [
+              30,
+              40
+            ],
+            "chunks": 13,
+            "service_host_ms": 11614.412,
+            "chunk_wall_ms": 14032.84,
+            "fill_ms": 2445.591,
+            "after_last_chunk_ms": 0.596,
+            "between_chunks_ms": 17.346,
+            "spans_ms": {
+              "callback": 2418.289,
+              "host_group": 135.868,
+              "router_sync": 10932.584,
+              "setup": 1.788,
+              "tail_sync": 283.045
+            }
+          }
+        ],
+        "routing": [
+          {
+            "mmq": 1,
+            "gu_type": 12,
+            "down_type": 13,
+            "layer_chunks": 312,
+            "count_sums": {
+              "routes": 6291264,
+              "group_max_rows": 27880498,
+              "padded8": 28136856,
+              "padded32": 29012352,
+              "sorted8": 8618800,
+              "sorted32": 9617568
+            },
+            "max_expert_rows": 1960,
+            "estimated_grid_inflation32": 4.611529892880032,
+            "estimated_sorted_grid_inflation32": 1.5287179174169134
+          },
+          {
+            "mmq": 1,
+            "gu_type": 13,
+            "down_type": 14,
+            "layer_chunks": 104,
+            "count_sums": {
+              "routes": 2097088,
+              "group_max_rows": 9142787,
+              "padded8": 9228416,
+              "padded32": 9528320,
+              "sorted8": 2866848,
+              "sorted32": 3198432
+            },
+            "max_expert_rows": 1843,
+            "estimated_grid_inflation32": 4.543595690786462,
+            "estimated_sorted_grid_inflation32": 1.5251777703176976
+          },
+          {
+            "mmq": 1,
+            "gu_type": 23,
+            "down_type": 13,
+            "layer_chunks": 104,
+            "count_sums": {
+              "routes": 2097088,
+              "group_max_rows": 9753426,
+              "padded8": 9843440,
+              "padded32": 10148992,
+              "sorted8": 2894848,
+              "sorted32": 3245792
+            },
+            "max_expert_rows": 2233,
+            "estimated_grid_inflation32": 4.839564195684683,
+            "estimated_sorted_grid_inflation32": 1.5477614673299356
+          }
+        ]
+      }
+    ]
+  },
+  "matched_position_host_fit": {
+    "selected_positions": [
+      4096,
+      28672
+    ],
+    "upper_exclusive": true,
+    "owners": [
+      {
+        "device": 0,
+        "samples": [
+          {
+            "tokens": 2560,
+            "n": 10,
+            "median_service_ms": 885.191,
+            "min_ms": 853.015,
+            "max_ms": 895.414
+          },
+          {
+            "tokens": 4096,
+            "n": 6,
+            "median_service_ms": 1334.4015,
+            "min_ms": 1289.399,
+            "max_ms": 1345.279
+          }
+        ],
+        "affine_ms_per_token": 0.2924547526041666,
+        "affine_intercept_ms": 136.5068333333336,
+        "ratio_tokens": 466.7622328507469
+      },
+      {
+        "device": 1,
+        "samples": [
+          {
+            "tokens": 2560,
+            "n": 10,
+            "median_service_ms": 915.0755,
+            "min_ms": 891.962,
+            "max_ms": 923.975
+          },
+          {
+            "tokens": 4096,
+            "n": 6,
+            "median_service_ms": 1379.9555,
+            "min_ms": 1320.457,
+            "max_ms": 1387.827
+          }
+        ],
+        "affine_ms_per_token": 0.30265625,
+        "affine_intercept_ms": 140.27549999999997,
+        "ratio_tokens": 463.4812596799173
+      },
+      {
+        "device": 2,
+        "samples": [
+          {
+            "tokens": 2560,
+            "n": 10,
+            "median_service_ms": 865.169,
+            "min_ms": 853.62,
+            "max_ms": 894.931
+          },
+          {
+            "tokens": 4096,
+            "n": 6,
+            "median_service_ms": 1319.9305,
+            "min_ms": 1283.796,
+            "max_ms": 1327.955
+          }
+        ],
+        "affine_ms_per_token": 0.2960686848958333,
+        "affine_intercept_ms": 107.23316666666665,
+        "ratio_tokens": 362.1901678132383
+      },
+      {
+        "device": 3,
+        "samples": [
+          {
+            "tokens": 2560,
+            "n": 10,
+            "median_service_ms": 914.452,
+            "min_ms": 888.597,
+            "max_ms": 938.787
+          },
+          {
+            "tokens": 4096,
+            "n": 6,
+            "median_service_ms": 1376.7465,
+            "min_ms": 1347.498,
+            "max_ms": 1399.465
+          }
+        ],
+        "affine_ms_per_token": 0.3009729817708333,
+        "affine_intercept_ms": 143.9611666666667,
+        "ratio_tokens": 478.31923589832905
+      }
+    ]
+  },
+  "pp4_planner_predictions": [
+    {
+      "prompt_prefill_rows": 32767,
+      "cap": 4096,
+      "pipe_ratio": 128,
+      "planned_chunk": 1280
+    },
+    {
+      "prompt_prefill_rows": 32767,
+      "cap": 4096,
+      "pipe_ratio": 256,
+      "planned_chunk": 2048
+    },
+    {
+      "prompt_prefill_rows": 32767,
+      "cap": 4096,
+      "pipe_ratio": 512,
+      "planned_chunk": 2560
+    },
+    {
+      "prompt_prefill_rows": 32767,
+      "cap": 4096,
+      "pipe_ratio": 1024,
+      "planned_chunk": 4096
+    },
+    {
+      "prompt_prefill_rows": 65535,
+      "cap": 4096,
+      "pipe_ratio": 128,
+      "planned_chunk": 1792
+    },
+    {
+      "prompt_prefill_rows": 65535,
+      "cap": 4096,
+      "pipe_ratio": 256,
+      "planned_chunk": 4096
+    },
+    {
+      "prompt_prefill_rows": 65535,
+      "cap": 4096,
+      "pipe_ratio": 512,
+      "planned_chunk": 4096
+    },
+    {
+      "prompt_prefill_rows": 65535,
+      "cap": 4096,
+      "pipe_ratio": 1024,
+      "planned_chunk": 4096
+    }
+  ],
+  "pp2_stock_bookkeeping_lower_bound": {
+    "split": 20,
+    "expert_cache_mib": [
+      9152,
+      10064
+    ],
+    "context_cells": 350000,
+    "kv_payload_lower_bound_last_mib": 1708.984375,
+    "draft_observed_mib": 998,
+    "later_reservation_mib": 3955,
+    "observed_capacity_approx_mib": 16363.52,
+    "last_owner_lower_bound_mib": 16725.984375
+  },
+  "caveats": [
+    "Host intervals are not GPU utilization and overlapping owners must not be summed as wall time.",
+    "Affine fit uses two chunk sizes from distinct requests/routing distributions; excludes the first capture/cold chunk and long-context portion. It is not a calibrated or qualified performance model.",
+    "The PP2 bound is for split20, prefill4096, existing stage_room reservations, full KV350K and MTP. It excludes dense/head, KV scales/indexer/RoPE and other allocations, so it is a lower bound. It is not a measured PP2 allocation.",
+    "Pure two-owner PP2 does not automatically use two additional GPUs; --peer-device and --layer-split are mutually exclusive in current generate.cpp."
+  ]
+}

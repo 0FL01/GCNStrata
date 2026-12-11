@@ -1,0 +1,116 @@
+{
+  "ELF": "56d81e556cc9e77b65d32c102c8a06ad347d5fc99cccb434d200db4920fe8891",
+  "N4_kernel_object_sha256": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c",
+  "actual_remote_binary_libraries_four_GPU_objects_and_full_source_rehashed": true,
+  "actual_selected_R3_rechecked": true,
+  "archive_sha256": "40557753b17e1c26c860c13e65dd1facc2bf08a3aa10ba3a77ccd52075bd6c72",
+  "base_ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "base_commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+  "build_directory": "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-memory-tail-runtime-v2-build",
+  "build_receipt_sha256": "b2677c1fbf498cea60aac484351e5cb8e7a2223cfdc3b2d8263db6ff3a79f667",
+  "candidate_generate_sha256": "46dd26613de2528e47c15db4a08f4b75bc0dcb343419e96346379fc3f480158f",
+  "candidate_source_sha256": "de56b56959c8dd6e81e338c84715b3f306f0b94d51905a39474c5dd358ef9b62",
+  "complete_static_libraries": {
+    "libstrata_core.a": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_kernels_cpu.a": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+    "libstrata_mmq.a": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+    "libstrata_mmq_w4a4.a": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+    "libstrata_prefill.a": "bea04823e26414597566378d27c6ef888bfff7339156a549fe0d4d18b3881f2f",
+    "libstrata_qwen35.a": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "hardware_qualified": false,
+  "patch_sha256": "377180aaab8f71fb5c22a0de77f4163ab18048c28427e3960a902862b8e5fb89",
+  "production_before_after_equal": true,
+  "program_object_sha256": "492358be95d78d9a7c651958c70d724766caa2c8424199a6b92b85ce3a16af59",
+  "raw_files": {
+    "build-receipt.json": {
+      "bytes": 5311,
+      "sha256": "b2677c1fbf498cea60aac484351e5cb8e7a2223cfdc3b2d8263db6ff3a79f667"
+    },
+    "build-step-1-command.json": {
+      "bytes": 2160,
+      "sha256": "ab6c575a3cb049abbdab94b37ed3c6e4c29772e7147ca3a22f771224c4480dfb"
+    },
+    "build-step-2-command.json": {
+      "bytes": 1326,
+      "sha256": "65d1a3c2079a5e1adf5e9b439d2e7458e9d9a1b2da3a95a4384e8ea4b4fa0b3c"
+    },
+    "build.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "build.sha256": {
+      "bytes": 840,
+      "sha256": "f51488f29b480f3789beaed358745f274d11a80ee9ec68165a3666f7db93a9f9"
+    },
+    "compile_commands.json": {
+      "bytes": 18746,
+      "sha256": "0d6b136da454bd45ced82c24aeeeb47126895176efd5c0a13488d18cdc6f516c"
+    },
+    "independent-remote-readback.json": {
+      "bytes": 2471,
+      "sha256": "f687007009e10ecd10871abf592bb2f428f511d56b13fc7cc26b8ed62aac18ba"
+    },
+    "launch-job.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "launch-job.log": {
+      "bytes": 1868665,
+      "sha256": "3b040f0cce87189d4b4a0c8f8d4524f189138d7ce3eaa3de7d4b30aff0531145"
+    },
+    "prefill-object-parity.json": {
+      "bytes": 1796,
+      "sha256": "9ce15386af23f3e7e99904a28be20673049c6f1034d8e4259ff6cc96d460d04b"
+    },
+    "production-after-container.json": {
+      "bytes": 2208,
+      "sha256": "95698514de87d107ceed8c21a215ee77eb4a6ddb98da323414c7b76ada5afd8a"
+    },
+    "production-after.json": {
+      "bytes": 1853,
+      "sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7"
+    },
+    "production-after.json.status": {
+      "bytes": 240,
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600"
+    },
+    "production-before-container.json": {
+      "bytes": 2208,
+      "sha256": "95698514de87d107ceed8c21a215ee77eb4a6ddb98da323414c7b76ada5afd8a"
+    },
+    "production-before.json": {
+      "bytes": 1853,
+      "sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7"
+    },
+    "production-before.json.status": {
+      "bytes": 240,
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600"
+    },
+    "root-selected-R3.json": {
+      "bytes": 1853,
+      "sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7"
+    },
+    "root-selected-R3.json.status": {
+      "bytes": 240,
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600"
+    },
+    "source-receipt.json": {
+      "bytes": 2484,
+      "sha256": "f482583a62b2cf47517b1747f4947494614fb9844f440dc8fd3ca509c1a6a5e7"
+    },
+    "source-tree-parity.json": {
+      "bytes": 602,
+      "sha256": "1422c0e6631c7983d20300f346acefe61110d00d563d17f3dc4a8d2eeb356e2f"
+    }
+  },
+  "selected_R3_identity_sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7",
+  "selected_deployed_sha256": "9009795e3803786dc381f7534e7e861135a614b07a3f06e48386827726e0b43d",
+  "source_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-memory-tail-runtime-v2-source",
+  "source_receipt_sha256": "f482583a62b2cf47517b1747f4947494614fb9844f440dc8fd3ca509c1a6a5e7",
+  "source_tree_sha256": "1422c0e6631c7983d20300f346acefe61110d00d563d17f3dc4a8d2eeb356e2f",
+  "status": "ROOT_ACTUAL_T1_MEMORY_TAIL_V2_SOURCE_ELF_GPU_OBJECTS_AND_R3_READBACK_PASS"
+}

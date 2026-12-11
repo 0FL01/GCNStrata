@@ -1,0 +1,166 @@
+{
+  "CPU_tests": {
+    "constructed_address_tapes": [
+      {
+        "L": 351,
+        "accept": 20,
+        "constructed_last_accept": 0,
+        "initial_prefix319_equal": true,
+        "last_read_cell": 351,
+        "offered": 33,
+        "raw_hash_differs": false,
+        "reads_equal": true,
+        "unwritten_cells": []
+      },
+      {
+        "L": 351,
+        "accept": 20,
+        "constructed_last_accept": 1,
+        "initial_prefix319_equal": true,
+        "last_read_cell": 350,
+        "offered": 33,
+        "raw_hash_differs": false,
+        "reads_equal": true,
+        "unwritten_cells": []
+      },
+      {
+        "L": 351,
+        "accept": 20,
+        "constructed_last_accept": 2,
+        "initial_prefix319_equal": true,
+        "last_read_cell": 349,
+        "offered": 33,
+        "raw_hash_differs": true,
+        "reads_equal": true,
+        "unwritten_cells": [
+          350
+        ]
+      },
+      {
+        "L": 351,
+        "accept": 20,
+        "constructed_last_accept": 3,
+        "initial_prefix319_equal": true,
+        "last_read_cell": 348,
+        "offered": 33,
+        "raw_hash_differs": true,
+        "reads_equal": true,
+        "unwritten_cells": [
+          349,
+          350
+        ]
+      }
+    ],
+    "driver_mock_cases": [
+      "different STOP frontier propagated before arm closure and final matrix",
+      "matched-history post-STOP raw mutation blocks completed/summary"
+    ],
+    "helper_faults": [
+      "strict raw MTP mutations before/equal-frontier after STOP",
+      "committed state, counters and output faults in self recovery",
+      "reordered/missing histories",
+      "unproven STOP scope outside fixed suffix",
+      "incomplete strict pre-STOP matrix coverage"
+    ],
+    "helper_protocol_matrix_tests": 23,
+    "log_sha256": {
+      "helper-tests.log": "3c9af534bdea560c78741c0ac9664501e5d2761a61cbcf57519a5576742be9e0",
+      "source-address-tests.log": "ea4d2c98eadf59ebcc7c9fe876cac443165fe110eea6c9c0e3074a6407816b2b"
+    },
+    "negative_address_witnesses": [
+      "read one extra cell",
+      "shift append by one cell",
+      "omit scale writes"
+    ],
+    "skips": 0,
+    "source_address_tests": 4
+  },
+  "comparison_contract": {
+    "default_compare": "strict raw MTP; no ignore option",
+    "divergent_STOP": "subsequent fixed recovery suffix retains exact committed/output/counters but raw history remains unproven",
+    "equal_completed_decode_STOP": "strict raw history retained",
+    "full_hn_h2_capture": "separate unchanged qualification gate",
+    "matrix": "history derived from ordered rows; >=14 strict pre-STOP raw cases",
+    "prefill_STOP_without_state": "subsequent raw history unproven even when reported frontier matches",
+    "self_recovery": "only four named same-arm cold completed reset/follow pairs; raw observation only even when equal"
+  },
+  "helper_base_commit": "e666c4964c4b40105357c966fccc64fb47056771",
+  "kind": "CPU_QUALIFIED_MTP_RAW_HISTORY_SCOPE_V1",
+  "native_execution": false,
+  "new_native_matrix_PASS": false,
+  "performance_claim": false,
+  "production_promotion": false,
+  "retained_replay": {
+    "all_output_and_counters_equal": true,
+    "artifacts_sha256": {
+      "native.private.log": "f5c1074b66d94ea7fa0fcb9482a4c977bb056f9269bdcf10dc202909f054a5a7",
+      "requests.private.jsonl": "7f8625081ab4829ba1dfdc2adbc3b1f9a38f338970a0d4827d8fbe62711785b1",
+      "resolved.private.json": "4bddddce5869c93e784006d99713bf1dc077c84983240dc30f0039aaaf1b0a4b"
+    },
+    "follow_L": 351,
+    "follow_differing_fields": [
+      "owner3.state.mtp"
+    ],
+    "matched_history_mutations_rejected": [
+      "cold/32768 raw MTP",
+      "follow/after-decode raw MTP"
+    ],
+    "new_self_scope": "all committed state exact; raw MTP observation only",
+    "private_replay_sha256": "9a030097965e3096510842ef3b1009077332372e3fd3307fea861eae7129ed1d",
+    "replay_is_independent_hardware_arm": false,
+    "requests": 17,
+    "reset_L": 319,
+    "reset_differing_fields": [],
+    "same_retained_tape_strict_replay_rows": 17,
+    "strict_pre_STOP_rows": 14
+  },
+  "runtime_ELF_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+  "runtime_files_changed": false,
+  "runtime_integration": false,
+  "runtime_source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da",
+  "runtime_source_sha256": {
+    "include/strata/core/coupled_draft.hpp": "0a79e0e114e3436af1d44548fab777bdea0f00641606a854910264bf3f98aa3d",
+    "include/strata/core/geometry.hpp": "73ba085de9373a468c5f78a12eb06d592c2bd48808b71a36490aecb3cb8718f0",
+    "include/strata/core/mtp.hpp": "7556d2188d4de664eed284b0c2204667c2d36602b59eb78f52d8d64816bde548",
+    "include/strata/kernels/qsa.hpp": "5d84156443931bde3009a4c39d3daebe161b4727c9c581a3cd59fc9c30c31bf1",
+    "src/core/layer.cpp": "d4750c043bb1d52e5b200bc282f5e118cb15401fe4e34ea358c921705cd7a9c3",
+    "src/core/mtp.cpp": "3b0d6ce52cdfcfe2a9c724dd72ea5cf52766f741685526f4fdbd67c110a57314",
+    "src/core/session.cpp": "d6edecbb3febefa17d68d9bef57cb2cd95cf3fd71d0c636579fc1c38c618b28c",
+    "src/kernels/cuda/kv_q8.cu": "52610aee08ddf7597a921f76a02270811d967beb2c5091a089fa0e45281a7b8a",
+    "src/kernels/cuda/qsa_decode_attn.cu": "1b11e319dffb3aa005162b50f8193cf6bc88d215f57ac8340250db1084db2fc3",
+    "src/kernels/cuda/verify_kernels.cu": "40bc2014a30409c2b4243aaa9d3875ca7fb93cefcfe1b6394b221c42207789c9",
+    "src/program/generate.cpp": "f7f54cb2d51bf6f89bc90310988d1ad1ce052df62ad81f387c57ab878812eb0a"
+  },
+  "source_mechanism": {
+    "L351_hashed_bytes": 370656,
+    "actual_differing_device_addresses_localized": false,
+    "actual_last_acceptance_order_recorded": false,
+    "hash_cells": "[0,min(target_L,MTP_max_cells))",
+    "ordinary_cold_reset_clears_MTP": false,
+    "per_cell_K_V_and_scales_bytes": 1056,
+    "possible_unwritten_L351_cells": [
+      [
+        350
+      ],
+      [
+        349,
+        350
+      ]
+    ],
+    "previous_draft_last_write_relative_to_next_target_p": "p+1",
+    "profile": "PW0/spec4/min_p0/no suffix, fully resident INT8 MTP, window32768",
+    "raw_hash_full_capacity": false,
+    "short_prefill_cells": "[0,319) for prompt320",
+    "terminal_MTP_catchup": "skipped at length/EOS",
+    "terminal_target_commits_up_to": "p+3",
+    "trailing_page_padding_in_hash": false
+  },
+  "source_sha256": {
+    "bench/qwen4_frontier/CROSS_SPLIT_STATE.md": "218f3633669ea2f0e159987903a9d2e2ca2ba9ec789d262444be2b96c94e2bac",
+    "bench/qwen4_frontier/MTP_HASH_HISTORY.md": "8d3eb3507845ab0099cc0fe2d39d867cd60dc89d27854fd70d08d5fdd40879b1",
+    "bench/qwen4_frontier/cross_split_driver.py": "544917f0baa29063b1408b1a9a3f5ba5a8ce9e7d7fd827e8feb06e9a04d46f0d",
+    "bench/qwen4_frontier/cross_split_state.py": "f68856286a0caa22de0d9e535b6c2927b4df9368b2bb553ca029992069d1c8db",
+    "bench/qwen4_frontier/test_cross_split_state.py": "639390a615ecc34166f98c6b82d254f48d82eab94173b7abb7b4d4ba63a26d15",
+    "bench/qwen4_frontier/test_mtp_hash_scope.py": "5101631ee583eb92653ba757bbd83dcb5ba66d72799b9d1bfa288b60f916cd02"
+  }
+}

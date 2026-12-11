@@ -1,0 +1,2 @@
+MICRO device=AMD Radeon Pro VII T=127 N=2048 FF=512 NE=256 K=8 pair=13/14 whole=0/1
+measured backend=resident compact=0; reference=gather,id,hint0

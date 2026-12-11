@@ -1,0 +1,32 @@
+{
+  "status": "ROOT_T1_LONGPP_SOURCE_FIXTURE_TRANSPORT_REVIEW_PASS",
+  "packet": "t1-longpp-agentops-profile-v1",
+  "input_sha256": "18ac14ba1688adf34445fa92ae741a63e874a4e55fbd18b8138b7969fe31b4f9",
+  "manifest_sha256": "5b12e16b9ed39dbe06d1ac7da3d9f696ced200356d614b1ccf11206b35600480",
+  "payload_files": 60,
+  "tar_members": 61,
+  "independent_review_sha256": "543bc159f8270ea9805fb5163abb5ead189b004784a0e0d0d9a51ea92f2611bd",
+  "host_replayed": true,
+  "target_prompt_tokens": 15635,
+  "target_output_cap": 512,
+  "expected_PP": [
+    4096,
+    8192,
+    12288,
+    15634
+  ],
+  "expected_chunk": 4096,
+  "original_request_current_T1": true,
+  "historical_input_ID_equality_claim": false,
+  "fresh_rendered_IDs_frozen": true,
+  "native_diagnostic_sampler_not_HTTP_task_sampler": true,
+  "unchanged_canonical_R1_ELF_and_placement_and_reserves": true,
+  "matched_CLEAN_TRACED_policy": true,
+  "profile_transport_byte_exact_to_previous_profile": true,
+  "selected_T1_recovery_bound": true,
+  "signed_terminal_fence_preregistered": true,
+  "trace_correlations_and_intervals_need_actual_replay": true,
+  "no_quality_or_speedup_or_HBM_or_full_DAG_claim": true,
+  "GPU_launched": false,
+  "frozen_files_changed": false
+}

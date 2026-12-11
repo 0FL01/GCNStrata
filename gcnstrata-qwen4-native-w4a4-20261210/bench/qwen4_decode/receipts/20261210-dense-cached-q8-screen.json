@@ -1,0 +1,204 @@
+{
+  "arms": {
+    "off": {
+      "canonical_output_work_equal": true,
+      "metrics": {
+        "accepted": 159,
+        "generated": 256,
+        "offered": 288,
+        "pooled_pp_tps": 1347.50812567714,
+        "pooled_tg_tps": 72.80794061602343,
+        "pp_ms": 5168.799999999999,
+        "read_n": 6965,
+        "requests": 2,
+        "tg_ms": 3516.1,
+        "wall_ms": 8701.334298
+      },
+      "native_log_sha256": "5e44eb7478755d9940e100cbaf52d8aa1d5cdcad8e04de91b62ae733aea575fa",
+      "noninitial_weighted_mean_ms": 27.272437500000006,
+      "per_request": [
+        {
+          "accepted": 82,
+          "corpus_index": 2,
+          "generated": 128,
+          "noninitial_mean_ms": 27.571,
+          "noninitial_window_count": 45,
+          "offered": 135,
+          "tg_ms": 1948.6
+        },
+        {
+          "accepted": 77,
+          "corpus_index": 18,
+          "generated": 128,
+          "noninitial_mean_ms": 27.009,
+          "noninitial_window_count": 51,
+          "offered": 153,
+          "tg_ms": 1567.5
+        }
+      ],
+      "requests": 2,
+      "requests_sha256": "1ee744bd6936654f7a8dfc5dd02ae6e0a9456605e44aefe12650abb7d0c489e9",
+      "summary_sha256": "fb91b529a6ca99a1bc6a3a89b744bb03f7c6545bce05354ceab547ab2fb1dbf9"
+    },
+    "r1": {
+      "canonical_output_work_equal": true,
+      "cold_first_noninitial_delta_ms": 2.7189999999999976,
+      "cold_first_tg_latency_ratio_to_selected": 1.5979164528379348,
+      "metrics": {
+        "accepted": 159,
+        "generated": 256,
+        "offered": 288,
+        "pooled_pp_tps": 1344.9321258230827,
+        "pooled_tg_tps": 53.268966665279464,
+        "pp_ms": 5178.700000000001,
+        "read_n": 6965,
+        "requests": 2,
+        "tg_ms": 4805.799999999999,
+        "wall_ms": 10003.115467
+      },
+      "native_log_sha256": "b523e94a77c3546be99e38df5f0bff39adec289474291d2096b44d8d74ec7fb8",
+      "noninitial_weighted_mean_ms": 29.83365625,
+      "per_request": [
+        {
+          "accepted": 82,
+          "corpus_index": 2,
+          "generated": 128,
+          "noninitial_mean_ms": 30.29,
+          "noninitial_window_count": 45,
+          "offered": 135,
+          "tg_ms": 3113.7
+        },
+        {
+          "accepted": 77,
+          "corpus_index": 18,
+          "generated": 128,
+          "noninitial_mean_ms": 29.431,
+          "noninitial_window_count": 51,
+          "offered": 153,
+          "tg_ms": 1692.1
+        }
+      ],
+      "requests": 2,
+      "requests_sha256": "38d94ae314426c194ad1266f9703ab57f32e08be7411609bd45ec2b5ae6d67ac",
+      "summary_sha256": "7722ec030ac4f40b8dcd74f3c9f7dbd82ff2fa320404cb549766966a8c706ef3",
+      "warm_second_noninitial_delta_ms": 2.4220000000000006,
+      "warm_second_tg_latency_ratio_to_selected": 1.0794896331738437
+    },
+    "r2": {
+      "canonical_output_work_equal": true,
+      "cold_first_noninitial_delta_ms": 0.5249999999999986,
+      "cold_first_tg_latency_ratio_to_selected": 1.534845530124192,
+      "metrics": {
+        "accepted": 159,
+        "generated": 256,
+        "offered": 288,
+        "pooled_pp_tps": 1359.9000331921043,
+        "pooled_tg_tps": 55.852514454019854,
+        "pp_ms": 5121.7,
+        "read_n": 6965,
+        "requests": 2,
+        "tg_ms": 4583.5,
+        "wall_ms": 9722.271172
+      },
+      "native_log_sha256": "ce92b20e07958060ed0de5aeb82d68516ef8bc5bb4163db6472f3326335f4ef5",
+      "noninitial_weighted_mean_ms": 27.77353125,
+      "per_request": [
+        {
+          "accepted": 82,
+          "corpus_index": 2,
+          "generated": 128,
+          "noninitial_mean_ms": 28.096,
+          "noninitial_window_count": 45,
+          "offered": 135,
+          "tg_ms": 2990.8
+        },
+        {
+          "accepted": 77,
+          "corpus_index": 18,
+          "generated": 128,
+          "noninitial_mean_ms": 27.489,
+          "noninitial_window_count": 51,
+          "offered": 153,
+          "tg_ms": 1592.7
+        }
+      ],
+      "requests": 2,
+      "requests_sha256": "cca334e1c91cc6b4e637ccce81052cdc7374517b1d4ca09289dbe00f8624c53a",
+      "summary_sha256": "12016bb92aa3113338b0990219c6b82185cfdf80b66e80453c8d6b7c122d9892",
+      "warm_second_noninitial_delta_ms": 0.4800000000000004,
+      "warm_second_tg_latency_ratio_to_selected": 1.0160765550239235
+    }
+  },
+  "build": {
+    "changed_objects": 1,
+    "compiler": "Exact gfx906 ROCm core7.14 Clang23; portable C/C++ floor",
+    "fresh_build": false,
+    "identical_reused_objects": 145,
+    "source_abi_changes": false,
+    "source_manifest_sha256": "b7538d1984acc99e2f437969cbba480f66ce7f31eecf964c80386dbaaba4182b",
+    "status": "FULL_COHERENT_BUILD_PASS"
+  },
+  "comparison": {
+    "accepted": 159,
+    "activation": {
+      "cached_consumer_all4": true,
+      "shape_policy_only_r2_all4": true,
+      "weight_bank_proofs": 12
+    },
+    "arms": {
+      "off": "Selected local owner graph with shape-specific Q8 policy",
+      "r1": "Selective TP4, original cached owner arenas, uncached peer mirrors, cached peer inputs; original distributed R1 kernels",
+      "r2": "Same cached TP dataflow plus original full-matrix-aware R2/LDS row dispatch"
+    },
+    "caps": [
+      128,
+      128
+    ],
+    "expert_streaming": false,
+    "historical256_output_ids_exact": true,
+    "input_and_target_work_equal": true,
+    "offered": 288,
+    "requests": 2,
+    "same_elf": true,
+    "same_fixed_width": 4,
+    "target_expert_slots": 10240
+  },
+  "date": "2026-12-10",
+  "deferred": [
+    "T8",
+    "state/STOP/hot-cache qualification",
+    "350K capacity",
+    "live HTTP"
+  ],
+  "elf_sha256": "4902dbb88cb9b4c8feaa50a8bad7105aee09121ffce80173a68735dfb6f353a3",
+  "evidence": {
+    "job_result_sha256": "42281d73d299c94aa94aa0ba0108846560d1a0961ef51e2c64f2596b0c53161e",
+    "private_capture_sha256": "68b5fa25b42e1a980766c06b700f2cb279a67b5ef4adc7672731abf101bf48e8",
+    "raw_receipt_sha256": "0a2c27071f81d84cc8008171f9737758fe2cedf0bed21e63fce2e84d4c433cd9"
+  },
+  "goal_status": "OPEN",
+  "goal_tps": 200,
+  "interpretation": "Full-shape dispatch removes most cached-R1 steady-state loss but cached-R2 still adds0.480ms per warm noninitial window and has a substantial cold capture cost. Do not promote or repeat unchanged dataflow.",
+  "plan_sha256": "b2615a3616a146ef65f715463a5fb8af0d137c7cdf4bcfa17b84f0d27edd3324",
+  "pooled_tg_ratio_r2_to_r1": 1.0485000545434708,
+  "pooled_tg_ratio_to_selected": {
+    "r1": 0.7316367722335513,
+    "r2": 0.7671211955928876
+  },
+  "production_changed": false,
+  "scheduling": {
+    "exclusive_gpus": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "job": "020-dense-cache-q8-three-arm4",
+    "kfd_after": "EMPTY",
+    "returncode": 0
+  },
+  "schema": "qwen4.decode.dense-cached-q8-three-arm-screen.v1",
+  "source_commit": "8e3b6705ed48aa2d3b232083611177cd8566b84d",
+  "status": "EXACT_NATIVE_SCREEN_PERFORMANCE_NEGATIVE",
+  "timing_scope": "Native frozen actual AgentOps IDs; cold graph capture included in DONE TG. Warm second request and native noninitial window counters retained separately; not live HTTP or TTCR."
+}

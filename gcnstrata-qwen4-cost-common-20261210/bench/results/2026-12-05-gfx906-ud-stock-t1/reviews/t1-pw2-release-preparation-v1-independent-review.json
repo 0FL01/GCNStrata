@@ -1,0 +1,166 @@
+{
+  "GPU_or_HTTP_or_MI50_launched": false,
+  "base_tracked_files": 5100,
+  "blockers": [],
+  "cutover_only_delta": "production-tools schema v3 to v4",
+  "draft": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1",
+  "draft_files": {
+    "PW2_REVIEW_RU.md": "601754040a4f92e484bdfe37e304a160713823a507e8ac6c4b57f0ddcec7b178",
+    "README_RU.md": "cc9bd5f4bcf76570f931f2cacac42a86d0afdab0c810099a2e3b6e58cbb8fd40",
+    "build_main_t1_v4_delta.py": "adf1f53be44f35b7316dc60a0f6b3a2f368edf78dd8509c0e872a374de993c46",
+    "draft-provenance.json": "48b954a3e78128b35e1b1ca2df0658251dc036b19a1ea505f5a3c7360c01a043",
+    "http_smoke_t1.py": "cd8b9994623f90048bdc8efc70f17fda8b87192fad7da7e147e66b64ac2f078b",
+    "input-check.json": "78bbd0d1312d2d1f4cfb619b0caf5e251d8d0e09af9581fe071448354cd7fa66",
+    "prepare_release_t1.py": "827fb2859b993ac3342ef06344238204022fb1db05baaf4665cab72f9881ec4d",
+    "prepare_source_t1_v4.py": "8850cb2ab06e036adc8f27177af0a04c081f232100afe039dfdd1f2692ca8305",
+    "production_common.py": "5c155b0f9d060f18e46765489f6c0d198793a9f6cd5627f5f0e302e4e15b358f",
+    "promote_t1.py": "be68f13c56ec385a0bcc938791ae33b77e2eae4eda94165f8466327d8966663c",
+    "pw2-review-receipt.json": "6767f77a56dff43d9b4e830e2ce869f0fbe39ea12057737fc8015b74dc3166b3",
+    "release_contract.py": "d40141130c1d5ff94fcad5d28598c60d02fd65fc852bd7d0b64688a4f582bec5",
+    "routing-outcome-draft-amendment.json": "be0964477b0f7759215d9dd5c600606128a5d8034eb28d90c49a8c318bb604ee",
+    "verify_selected_t1.py": "8f48213d281d6a5eb61383e52c341b8513908cce925a80004dd15a47d1282a53"
+  },
+  "external_evidence": {
+    "t1-pw2-default-agentops-routing-v2-raw/run/00-N1/agentops/run.json": "8da1e4df6fecaa25bf6f052141a1f393f3896ad30d9fd6121d0ec9d322744302",
+    "t1-pw2-default-agentops-routing-v2-raw/run/summary.json": "9e48211d1988d05a7657dece59d68b76ee41cda757d6636bbbdf4b61cc14888c",
+    "t1-pw2-feedback-pipe-heldout-v1-independent-result-review.json": "26a1520c982d8fc138a0137eca932bd25a4b7541173e1bd23000e3ed4ba74ee1",
+    "t1-pw2-feedback-pipe-heldout-v1-independent-semantic-probes.json": "a4056180f9dbc8494ec3f4a574834e41482eb7ac732a2fb99bb7893061e69ea8"
+  },
+  "fixed_inputs_pass": true,
+  "fixed_inputs_sha256": {
+    "base-manifest.json": "cc6029f566150f8034a7d9fb00f9622891b144de2dfab3c6a9f3a2649072e2af",
+    "candidate-build-receipt.json": "53ac4ed1a600cadfb40be57cb0c12e1ebf037a5543ab17ffd6d157eef8d10e4b",
+    "candidate-source-pins.json": "448e4722a6eef45e7b7935d8314b1731c8ce4fdeef8217c30934b6f48f55c740",
+    "candidate-source-receipt.json": "045c57256337aee68be11655c3b1600fd6dce4d02fa079789319109986f1a772",
+    "candidate.patch": "7a958a0042089ecca182dd51bc71b8e97e5ee3da6dcf3ecea0aa9fcc55b5d4a3",
+    "configure.json": "8d80dc9917a8e2e1cfce12d4d723b76b5fb86d6ce67c8212c4c24b4120e76079"
+  },
+  "http_smoke_byte_identical_to_donor": true,
+  "original_v3_draft_pins_unchanged": true,
+  "pending_before_selection": [
+    "actual default-PW2 state/root replay",
+    "complete reviewed root proof with honest outcome scopes",
+    "published canonical v4 main commit",
+    "canonical CPU build receipt and byte identity",
+    "frozen production tools manifest",
+    "actual selected identity and authenticated smoke",
+    "new T1-recovery experiment leases after cutover"
+  ],
+  "production_qualified_by_this_review": false,
+  "qualification_scope_review": {
+    "MTP": "accepted/offered/generated/reuse and non-accounting DONE fields exact in heldout; authoritative state/rollback proof remains separate",
+    "all_task_semantics_correct": false,
+    "application_history_and_frozen_tests": "independently exact C0/N1; six frozen task test runs pass; no goldens/budgets edits",
+    "async_accounting": "20 of 21 matched DONE records differ in hits/lookups; serviced/doomed work counters are not rolled back; narrow result is not the frozen strict PASS",
+    "consistent_with_user_scope_if_pending_gates_pass": true,
+    "must_preserve": [
+      "original outer report assertion FAIL",
+      "strict native DONE hits/lookups comparator FAIL",
+      "routing runconfig turn_limit12",
+      "same C0/N1 tuple-key semantic defects"
+    ],
+    "reason": "exact host optimization within unchanged stock numerical policy may be qualified with disclosed inherited model limitations; user did not require every future task to be solved",
+    "universal_state_or_quality_claim": false
+  },
+  "qualified_policy": {
+    "CPU_default2_overrides_absent": true,
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "PW2": true,
+    "argument_count": 59,
+    "config_from_measured_N1_admitted": true,
+    "generate_cpp": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "libraries": {
+      "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+      "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+      "libstrata_prefill.a": "683dc2baad5fcbc806d339f66613a4250895c80ed5dd5587692775b45d684349",
+      "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+    },
+    "measured_to_production_env_delta": {
+      "STRATA_DECODE_TIMING": {
+        "measured": "1",
+        "production": null
+      }
+    },
+    "native_MTP_max_t": 2,
+    "negative_admission_rejections": [
+      "IQ override",
+      "HC short",
+      "pipe768",
+      "borrow",
+      "T2 adapter",
+      "reserve change"
+    ],
+    "owned_PP": 4096,
+    "pipe": 0,
+    "reserves_MiB": [
+      1600,
+      2300
+    ],
+    "role_view": 1,
+    "slots": [
+      4271,
+      4026,
+      4098,
+      3549
+    ],
+    "spec_capacity": 6,
+    "static_original_profile": true
+  },
+  "reproducer_sha256": "79b24c09b4bdcbb9e053e10c85ec04c14cf5a6114deaf156a4c398c478968a9a",
+  "resolved_findings": [
+    {
+      "actual_AST_branch_raw_replay": "PASS",
+      "actual_failure_json_present": false,
+      "actual_summary_status": "ROUTING_COMPLETE_TASK_TESTS_FAIL",
+      "after_sha256": "827fb2859b993ac3342ef06344238204022fb1db05baaf4665cab72f9881ec4d",
+      "before_sha256": "6fe6c461581a443c3975059d603e969753d2af7d3e6317df0f5188bb12426131",
+      "id": "routing_quality_return_is_not_exception",
+      "observer_exception_replays": [
+        {
+          "failure_sha256": "18f8edabfaa70b2bdb65ab76444f3140ae9954de2fcc8c8de75d051108adc7bb",
+          "gate": "t1-roleview-i15-agentops-v1"
+        },
+        {
+          "failure_sha256": "a3fd7fbf45852904a98e7c00171161bcbb3775bf3eb1d3c6537f33b2a8998fd9",
+          "gate": "t1-pw2-feedback-pipe-heldout-v1"
+        }
+      ],
+      "original_consequence": "unconditional failure.json read raised FileNotFoundError before release creation",
+      "resolution": "separate pinned routing summary/task-quality outcome from the two historical HTTP observer exceptions; exit1 and original raw preserved",
+      "routing_task_outcomes": [
+        {
+          "first_tests_pass_wall_s": 118.04586988000665,
+          "status": "passed",
+          "task_id": "parser-hold"
+        },
+        {
+          "first_tests_pass_wall_s": 102.23948240201571,
+          "status": "passed",
+          "task_id": "tokenizer-spans"
+        },
+        {
+          "first_tests_pass_wall_s": null,
+          "status": "turn_limit",
+          "task_id": "runconfig-atomic"
+        }
+      ],
+      "routing_turn_limit_relabel_rejected": true,
+      "source_before": "prepare_release_t1.py:81-103"
+    }
+  ],
+  "review_only": true,
+  "runtime_or_frozen_or_draft_modified": false,
+  "source_audited_invariants": {
+    "CPU_build": "nonblocking gpu.lock; actual selected I15 identity before/after; source readonly; no network/GPU; four libraries and ELF byte parity; owned container cleanup",
+    "canonical": "exact local main commit, base ancestor, all archive paths/modes/sizes/hashes, only pinned generate.cpp plus docs/curated results, no deletion; dirty worktree not copied",
+    "cutover": "compact0 read-only, exclusive lock, idle/auth/actual I15 identity, STOP/drain fail-closed KFD, atomic compose selection, actual T1 identity and authenticated smoke; exceptions restore I15 or explicit recovery failure",
+    "diff_bound": "only source.diff permits 256MiB; all other fixed flat members remain 32MiB and pinned",
+    "identity": "actual proc ELF/argv/controlled environment, readonly engine/Python mounts, four slot counts, alias/model/auth401, idle/queued0; secrets excluded from receipts",
+    "production_prepare": "root proof and exact default-PW2 state required; assets remain I15; new immutable unselected release; no snapshot import; selected I15 before/after checked"
+  },
+  "source_builder_normalized_deltas": {
+    "build_main_t1_v4_delta.py": "only version/status/path substitutions",
+    "prepare_source_t1_v4.py": "only version/status/path substitutions"
+  },
+  "status": "INDEPENDENT_V4_PW2_RELEASE_DRAFT_SOURCE_REVIEW_PASS_NOT_QUALIFIED"
+}

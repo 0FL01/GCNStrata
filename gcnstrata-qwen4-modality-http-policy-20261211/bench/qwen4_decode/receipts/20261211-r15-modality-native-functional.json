@@ -1,0 +1,149 @@
+{
+  "arms": {
+    "own-actual-t1": {
+      "generated_tokens": 240,
+      "transitions": [
+        {
+          "case": "original/image",
+          "from": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "generation": 1,
+          "request_prefill_ms": 37874.5,
+          "to": "qwen4-original-native-experts-v1",
+          "transition_ms": 37181.249654
+        },
+        {
+          "case": "phase/unrelated",
+          "from": "qwen4-original-native-experts-v1",
+          "generation": 2,
+          "request_prefill_ms": 65449.5,
+          "to": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "transition_ms": 63932.933402
+        },
+        {
+          "case": "original/stop-during-rebind",
+          "from": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "generation": 3,
+          "request_prefill_ms": 36639.6,
+          "to": "qwen4-original-native-experts-v1",
+          "transition_ms": 36633.010104
+        },
+        {
+          "case": "phase/after-stop",
+          "from": "qwen4-original-native-experts-v1",
+          "generation": 4,
+          "request_prefill_ms": 65557.1,
+          "to": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "transition_ms": 64044.127534
+        }
+      ],
+      "verified_payload_bytes_across_generations": 109202898944
+    },
+    "own-spec8": {
+      "generated_tokens": 240,
+      "transitions": [
+        {
+          "case": "original/image",
+          "from": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "generation": 1,
+          "request_prefill_ms": 38058.5,
+          "to": "qwen4-original-native-experts-v1",
+          "transition_ms": 37453.453427
+        },
+        {
+          "case": "phase/unrelated",
+          "from": "qwen4-original-native-experts-v1",
+          "generation": 2,
+          "request_prefill_ms": 65856.7,
+          "to": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "transition_ms": 64333.230588
+        },
+        {
+          "case": "original/stop-during-rebind",
+          "from": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "generation": 3,
+          "request_prefill_ms": 36918.6,
+          "to": "qwen4-original-native-experts-v1",
+          "transition_ms": 36911.785472
+        },
+        {
+          "case": "phase/after-stop",
+          "from": "qwen4-original-native-experts-v1",
+          "generation": 4,
+          "request_prefill_ms": 65868.2,
+          "to": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+          "transition_ms": 64339.456476
+        }
+      ],
+      "verified_payload_bytes_across_generations": 109202898944
+    }
+  },
+  "campaign": "R15",
+  "capacity_qualified": false,
+  "checks": [
+    "Own actualT1/spec8 tokens, committed state and all30 GDN state",
+    "Image append and image-free compatible prefix retain original arithmetic",
+    "Parked image state restored with all4 physical-owner readbacks",
+    "Embedding-byte change causes image-state cache miss",
+    "Unrelated text fully rebuilds the phase numerical domain",
+    "Truncated/nonfinite image payload refused before domain mutation",
+    "STOP observed before complete bank/graph publication; complete rebind then cancellation",
+    "Exact phase return after invalid images and STOP",
+    "Existing PP4 disk SAVE/RESTORE refusal preserved"
+  ],
+  "clean_performance_claim": false,
+  "clock_scope": {
+    "arrival_timestamps_rederived_from_plain_log": false,
+    "captured_request_wall_ms_rederived_from_plain_log": false,
+    "original_STOP_arrival_order_checked": true,
+    "plain_log_replay_clock": "Line ordinals for parser control only; not a hardware measurement",
+    "raw_transition_ms_and_DONE_ms_reparsed": true
+  },
+  "config_sha256": "71cd4cde6712954e5164fa44a2d8265795def5cfd893df67b13fc9abe302bc6d",
+  "cost_scope": "Observed full state/snapshot diagnostic, not clean task timing; complete bank transition remains included in native request prefill and wall time.",
+  "coverage": {
+    "draft_accepted": 150,
+    "draft_offered": 167,
+    "experts_per_bank": 10240,
+    "generation_cap": 32,
+    "image_prompt_tokens": 91,
+    "image_tokens": 49,
+    "layer_bank_records": 400,
+    "own_arms": 2,
+    "raw_full_gdn_layer_witnesses": 720,
+    "requests": 26,
+    "whole_bank_transitions": 8
+  },
+  "decision": "KEEP_DEFAULT_OFF; qualify unchanged fixed32 HTTP semantics and reduce measured bank-transition cost before deployment consideration.",
+  "elf_sha256": "c73097319321bf675578ddde01c1134a722553e389db7ebba1cb7e24a831836d",
+  "evidence": {
+    "files_rehashed": 251,
+    "independent_reexecution_byte_exact": true,
+    "independent_review_sha256": "223f749c067450f4dadaf800c252630ce37a97a4b148270d709a772de02f1e9e",
+    "job_sha256": "c0e7fa3e84a935c774d654c59410139e3fdd1f676a417b9311425048178e497f",
+    "native_receipt_sha256": "39e3c33cca4b67d6c2cf840117adeab067076feb3c34a6d15f927d4da5c5d659",
+    "own_spec8_log_sha256": "f8fe6ee1d21c86cd94c2961f59289a475e102d795d2e909bdd59951df741bd15",
+    "own_t1_log_sha256": "63bd6474b02580288c6523b8103b872d90bdf70a43bfb1a9335dd238cde728b9",
+    "plan_sha256": "5e0c342d3fb3b78c1ae6f3b0957c8098de0c54606de0df64d1d0891f540e84c1",
+    "raw_recompute_sha256": "b495d663a5b5718b721647ca8670c76475ed3537c04fee6cc9fa74b378a3dc80",
+    "worker_result_sha256": "504f8b5a6404a6486c60fbd265c4267480b07f245fe538fe1f18fbb096c79c81"
+  },
+  "fatal_partial_failure_observed": false,
+  "fixed32_http_quality_qualified": false,
+  "helper_source_commit": "8b9dafe2ea9d8b3ddd7ad1d6742ce2ca2f912588",
+  "job": "031-modality-own-target-transitions",
+  "policy_identity": "qwen4-expert-phase-image-original-v1",
+  "production_qualified": false,
+  "quality_inherited": false,
+  "reader_source_commit": "2ed2199c78d6a816630bd7254e83f45c2708aae8",
+  "real_agentops_quality_qualified": false,
+  "schema": "qwen4.modality-native-public-receipt.v1",
+  "source_commit": "c574f6f73562b55a31fa149c462a8dc1e9a32de2",
+  "status": "PASS_FUNCTIONAL_OWN_TARGET_TRANSITIONS_AND_CACHE",
+  "worker": {
+    "cleanup_error": null,
+    "duration_seconds": 612.301295201,
+    "kfd_after": "OWN_DEVICES_EMPTY",
+    "returncode": 0,
+    "timed_out": false
+  }
+}

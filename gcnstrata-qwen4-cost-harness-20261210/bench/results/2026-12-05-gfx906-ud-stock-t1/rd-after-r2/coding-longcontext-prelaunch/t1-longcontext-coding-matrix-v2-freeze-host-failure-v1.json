@@ -1,0 +1,6 @@
+{
+  "returncode": 1,
+  "stdout": "",
+  "stderr": "Traceback (most recent call last):\n  File \"/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-coding-matrix-v2.preparing-v1/host_check.py\", line 83, in <module>\n    if __name__=='__main__':print(json.dumps(main(Path(sys.argv[1])),indent=2))\n                                             ~~~~^^^^^^^^^^^^^^^^^^^\n  File \"/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-coding-matrix-v2.preparing-v1/host_check.py\", line 42, in main\n    assert flags==dict(env,HIP_VISIBLE_DEVICES='0,1,2,3')and proof['HC_short']and proof['KNOWN_PP4']is False\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n",
+  "hardware_started": false
+}

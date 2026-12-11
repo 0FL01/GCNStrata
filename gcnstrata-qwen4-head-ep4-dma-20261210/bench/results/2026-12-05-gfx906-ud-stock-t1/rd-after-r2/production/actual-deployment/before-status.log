@@ -1,0 +1,7 @@
+Configured: /src/configs/qwen38-ud31-stock-t1-pw2-9b506394-20261205.json
+Configured model: Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1
+Configured binary: /home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205/strata
+Container: running; health: healthy
+Launched config: /src/configs/qwen38-ud31-stock-t1-pw2-9b506394-20261205.json
+Live model: Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1; loaded: True; in flight/queued: 0
+Running engine SHA256: 404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb

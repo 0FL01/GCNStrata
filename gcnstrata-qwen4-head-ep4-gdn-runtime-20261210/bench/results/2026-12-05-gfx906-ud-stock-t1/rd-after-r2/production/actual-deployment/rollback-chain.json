@@ -1,0 +1,15 @@
+{
+  "immediate_qualified_T1_R1": {
+    "compose": "/home/radneon/strata/compose.yaml.before-stock-t1-982eaa89-deploy-stock-t1-hc-982eaa89-v1",
+    "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb"
+  },
+  "historical_explicit_I15_T2": {
+    "compose": "/home/radneon/strata/compose.yaml.before-stock-t1-9b506394-deploy-stock-t1-9b506394-v1",
+    "compose_sha256": "28728f21aaf03a5377c08f5c79ce13670af15a762417b00a678e104da31bdec0",
+    "release": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+    "ELF": "de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a"
+  },
+  "automatic_I15_fallback": false
+}

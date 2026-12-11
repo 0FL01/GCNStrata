@@ -1,0 +1,436 @@
+{
+  "active_selected_after_recovery": {
+    "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+    "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+  },
+  "candidate_identity": {
+    "config_sha256": "6116edcfcb45bb796e52b4e5e9ddd56a18c32663466b89047eb2e957771a6bbf",
+    "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+  },
+  "failure_diagnosis": {
+    "cache-audit": "Both repeats exhausted the unchanged 12-turn budget. r0 corrected the ordered proposed_key_fields on turn12 but did not complete a subsequent successful check. No retroactive pass is claimed.",
+    "retry-debug": "Both repeats wrote app.py.orig while the unchanged task permits only app.py to change; the sandbox rejected the extra file with BoundaryError."
+  },
+  "head_sha256": "6fc026f3bfdd53dff47dd16dc8258ba514c9687a55de462c41ba44c762dbe26d",
+  "live": {
+    "aggregate_speed_claim": false,
+    "completed_ttcr_aggregate_claim": false,
+    "rows": [
+      {
+        "final_workspace_sha256": "fd93c2ef8f0a330ce263d056c26ea1011f727ecbe697cb9dc2d2004e48511c49",
+        "raw_run_sha256": "8bd0eae17aa90eb49de9a409d63c5f91ff2cc69a23a1cc6436fc18e70f097067",
+        "reason": null,
+        "repeat": 0,
+        "status": "success",
+        "task_id": "stream-usage",
+        "time_to_tests_pass_s": 49.40823715366423,
+        "tool_argument_errors": 0,
+        "tool_calls": 5,
+        "trajectory_sha256": "5d3d69ee44ac1c1b6facb18f80556d788f5c640c485a48d65562fc3511176e9a",
+        "ttcr_s": 49.408452146686614,
+        "turn_count": 5,
+        "wall_s": 49.40898443991318
+      },
+      {
+        "final_workspace_sha256": "248947382034b5b3167a1aa56eeab3fd9dcb5fb30a15a0a5ce56e33389b2ed2c",
+        "raw_run_sha256": "8bd0eae17aa90eb49de9a409d63c5f91ff2cc69a23a1cc6436fc18e70f097067",
+        "reason": null,
+        "repeat": 0,
+        "status": "success",
+        "task_id": "admission",
+        "time_to_tests_pass_s": 43.33469058107585,
+        "tool_argument_errors": 0,
+        "tool_calls": 8,
+        "trajectory_sha256": "eb243a90774041a2ed0c0a5b12ef76973ecfe05bf5400166378d80e5d5264dbe",
+        "ttcr_s": 43.33488208800554,
+        "turn_count": 7,
+        "wall_s": 43.335319438017905
+      },
+      {
+        "final_workspace_sha256": "7cdfc149ff912a9cf18a18f1751674f54170db67ee2ad3f8cfe94e4cb68af400",
+        "raw_run_sha256": "8bd0eae17aa90eb49de9a409d63c5f91ff2cc69a23a1cc6436fc18e70f097067",
+        "reason": "turn_budget",
+        "repeat": 0,
+        "status": "failure",
+        "task_id": "cache-audit",
+        "time_to_tests_pass_s": 37.6590693728067,
+        "tool_argument_errors": 0,
+        "tool_calls": 12,
+        "trajectory_sha256": "8e804ed000fa9f19986047658fc426d72137547391c35826666327985b24309a",
+        "ttcr_s": null,
+        "turn_count": 12,
+        "wall_s": 153.07318201707676
+      },
+      {
+        "detail": "protected task files changed",
+        "final_workspace_sha256": "267550fc8c7f9f7e5d5187dafb16b26cc9d817fa8f507eea087fa04222a945cf",
+        "raw_run_sha256": "8bd0eae17aa90eb49de9a409d63c5f91ff2cc69a23a1cc6436fc18e70f097067",
+        "reason": "BoundaryError",
+        "repeat": 0,
+        "status": "failure",
+        "task_id": "retry-debug",
+        "time_to_tests_pass_s": null,
+        "tool_argument_errors": 0,
+        "tool_calls": 5,
+        "trajectory_sha256": "e0b1176d770af9bc6ceacbbfba667244e4d55c8458f8418573b719248973bc19",
+        "ttcr_s": null,
+        "turn_count": 4,
+        "wall_s": 50.70852148486301
+      },
+      {
+        "final_workspace_sha256": "fd93c2ef8f0a330ce263d056c26ea1011f727ecbe697cb9dc2d2004e48511c49",
+        "raw_run_sha256": "2b1b1f27a141ff70454781cf2ccd68ceee8be556214b29700884d429683df90e",
+        "reason": null,
+        "repeat": 1,
+        "status": "success",
+        "task_id": "stream-usage",
+        "time_to_tests_pass_s": 48.101338252890855,
+        "tool_argument_errors": 0,
+        "tool_calls": 5,
+        "trajectory_sha256": "5d3d69ee44ac1c1b6facb18f80556d788f5c640c485a48d65562fc3511176e9a",
+        "ttcr_s": 48.101525384932756,
+        "turn_count": 5,
+        "wall_s": 48.10200226306915
+      },
+      {
+        "final_workspace_sha256": "248947382034b5b3167a1aa56eeab3fd9dcb5fb30a15a0a5ce56e33389b2ed2c",
+        "raw_run_sha256": "2b1b1f27a141ff70454781cf2ccd68ceee8be556214b29700884d429683df90e",
+        "reason": null,
+        "repeat": 1,
+        "status": "success",
+        "task_id": "admission",
+        "time_to_tests_pass_s": 42.90254548192024,
+        "tool_argument_errors": 0,
+        "tool_calls": 8,
+        "trajectory_sha256": "eb243a90774041a2ed0c0a5b12ef76973ecfe05bf5400166378d80e5d5264dbe",
+        "ttcr_s": 42.90273032011464,
+        "turn_count": 7,
+        "wall_s": 42.90316427499056
+      },
+      {
+        "final_workspace_sha256": "c8ca9711ae00528942adaabacde4da68ddc2337534fb716f4825adee038fc3ef",
+        "raw_run_sha256": "2b1b1f27a141ff70454781cf2ccd68ceee8be556214b29700884d429683df90e",
+        "reason": "turn_budget",
+        "repeat": 1,
+        "status": "failure",
+        "task_id": "cache-audit",
+        "time_to_tests_pass_s": 36.77711671870202,
+        "tool_argument_errors": 0,
+        "tool_calls": 12,
+        "trajectory_sha256": "058378cf194f90c19508cccc187803b999e93f639b939089c1f0cf7b284bd887",
+        "ttcr_s": null,
+        "turn_count": 12,
+        "wall_s": 191.36972100287676
+      },
+      {
+        "detail": "protected task files changed",
+        "final_workspace_sha256": "267550fc8c7f9f7e5d5187dafb16b26cc9d817fa8f507eea087fa04222a945cf",
+        "raw_run_sha256": "2b1b1f27a141ff70454781cf2ccd68ceee8be556214b29700884d429683df90e",
+        "reason": "BoundaryError",
+        "repeat": 1,
+        "status": "failure",
+        "task_id": "retry-debug",
+        "time_to_tests_pass_s": null,
+        "tool_argument_errors": 0,
+        "tool_calls": 5,
+        "trajectory_sha256": "e0b1176d770af9bc6ceacbbfba667244e4d55c8458f8418573b719248973bc19",
+        "ttcr_s": null,
+        "turn_count": 4,
+        "wall_s": 50.86969371186569
+      }
+    ],
+    "successful": 4,
+    "total": 8
+  },
+  "multilingual": {
+    "baseline_mechanical_passes": 19,
+    "baseline_sha256": "5165153d4cc6f908186ef88a6ab1b1710e168ed39333937c89794fcb007ff115",
+    "baseline_zero_leak_rule": "If baseline has no leakage, this screen establishes no measured leakage improvement.",
+    "candidate_mechanical_passes": 20,
+    "candidate_sha256": "242a18b84634e4ef22e8ee2b77c313f196954204cf4d7c8227d73fb86a904bc3",
+    "quality_improvement_claim": false,
+    "raw_texts_published": false,
+    "rows": [
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_cache",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_concurrency",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_disagreement",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_memory",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_language",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_terms",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "uk_prose",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "bg_prose",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "de_prose",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "fr_prose",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "es_prose",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "en_prose",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ru_intentional_unicode",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "json_unicode",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "python_unicode",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "tool_json",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "zh_simplified",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": false,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "zh_traditional",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "ja_legitimate",
+        "regressions": []
+      },
+      {
+        "baseline_finish": "stop",
+        "baseline_mechanical_pass": true,
+        "candidate_finish": "stop",
+        "candidate_mechanical_pass": true,
+        "id": "en_translation",
+        "regressions": []
+      }
+    ],
+    "semantic_review": {
+      "accepted_for_promotion": false,
+      "baseline_sha256": "5165153d4cc6f908186ef88a6ab1b1710e168ed39333937c89794fcb007ff115",
+      "candidate_sha256": "242a18b84634e4ef22e8ee2b77c313f196954204cf4d7c8227d73fb86a904bc3",
+      "kind": "qwen4-multilingual-semantic-review-v1",
+      "no_code_tool_regression": true,
+      "no_visible_language_regression": false,
+      "preserves_intentional_unicode": true,
+      "receipt_sha256": "bcf091b7f06756dd9a400d80e25d2ec68a2e39c571c4da969bd69dc0a66029b2",
+      "reviewed_cases": [
+        "ru_cache",
+        "ru_concurrency",
+        "ru_disagreement",
+        "ru_memory",
+        "ru_language",
+        "ru_terms",
+        "uk_prose",
+        "bg_prose",
+        "de_prose",
+        "fr_prose",
+        "es_prose",
+        "en_prose",
+        "ru_intentional_unicode",
+        "json_unicode",
+        "python_unicode",
+        "tool_json",
+        "zh_simplified",
+        "zh_traditional",
+        "ja_legitimate",
+        "en_translation"
+      ],
+      "ru_naturalness_nonregression": false,
+      "sanitized_decisions": [
+        "The independent reviewer did not confirm naturalness/language nonregression after reading all20 paired final texts and prompts; reasoning was not reviewed.",
+        "Candidate Spanish conflates execution speed with quality; French introduces an unsupported named effect/quotation; Russian presents an invented expression as an established idiom.",
+        "Both arms retain some factual/task-following errors, including fenced output for the code-only request. Intentional Unicode is preserved. The Traditional Chinese improvement does not compensate for live4/8 or the mixed semantic outcome."
+      ],
+      "scope": "All20 paired final texts and prompts read in full; reasoning fields not reviewed. No external factual verification or numerical rerun. This is separate from unchanged live8-task gate.",
+      "status": "FAIL"
+    },
+    "semantic_review_required_before_promotion": true,
+    "semantic_review_status": "FAIL",
+    "status": "MECHANICAL_NONREGRESSION_PASS"
+  },
+  "owner_receipt_sha256": "00cdf3f959cda826802b573e9119ab1b6a16e721012dad54b4ebb3c440f38c9b",
+  "owner_source_commit": "8e03c93a7bfd986c5fe57c7c903143c1ef691f86",
+  "plan_sha256": "da27cff7514b2211a64a864e547aaad942cfbd9183690749d951a099be2d7b8a",
+  "premeasurement_budget": {
+    "max_ttcr_ratio": 1.1,
+    "min_live_tg_ratio": 0.95
+  },
+  "production_selected": false,
+  "recovery": {
+    "healthy_loaded_idle_auth": true,
+    "lease_exit": 0,
+    "lease_named_pid_exists": false,
+    "owned_cleanup": true,
+    "owned_container_absent": true,
+    "owned_forward_closed": true,
+    "owner_locks_available": [
+      true,
+      true
+    ],
+    "sandbox_set_equal": true,
+    "source_elf_config_argv_environment_exact": true,
+    "status": "SELECTED_ORIGINAL_HEAD_RESTORED"
+  },
+  "same_head_frozen_replay": {
+    "all_rows_application_exact": true,
+    "candidate_totals": {
+      "decode_ms": 143365.2,
+      "draft_accepted": 8939,
+      "draft_offered": 11120,
+      "engine_generated": 14185,
+      "fresh_tokens": 90331,
+      "http_s": 212.26692323572934,
+      "mtp_acceptance": 0.8038669064748202,
+      "output_tokens": 14185,
+      "pp_tps": 1527.3682145900686,
+      "prefill_ms": 59141.6,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 98.94311869268134
+    },
+    "canonical_reference_kind": "qwen4-same-head-t1-reference-v1",
+    "draft_counter_equality_claim": false,
+    "kind": "qwen4-same-head-exact-target-comparison",
+    "old_head_output_equality_claim": false,
+    "output_head_sha256": "6fc026f3bfdd53dff47dd16dc8258ba514c9687a55de462c41ba44c762dbe26d",
+    "raw_candidate_status": "MISMATCH",
+    "raw_reference_status": "MISMATCH",
+    "reference_totals": {
+      "decode_ms": 214372.7,
+      "draft_accepted": 0,
+      "draft_offered": 0,
+      "engine_generated": 14185,
+      "fresh_tokens": 90331,
+      "http_s": 282.21949087595567,
+      "mtp_acceptance": null,
+      "output_tokens": 14185,
+      "pp_tps": 1524.9290130021845,
+      "prefill_ms": 59236.2,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 66.16980613669557
+    },
+    "request_count": 28,
+    "status": "EXACT_SAME_HEAD_T1_TARGET_PASS"
+  },
+  "schema": "qwen4.head-http-qualification.v1",
+  "scope": {
+    "active_dflash_loads_mtp": false,
+    "mtp1207_delivery_independent_of_rejected_head": true,
+    "old_head_output_equality_claim": false,
+    "same_head_exact_frozen28_does_not_claim_new_live_inputs_exact": true,
+    "selected_old_head_remains_active": true,
+    "target_revision_changes_outputs": true
+  },
+  "status": "REJECTED_LIVE_TASK_REGRESSION"
+}

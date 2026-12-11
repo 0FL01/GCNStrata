@@ -1,0 +1,605 @@
+{
+  "schema": "exact-artifact-copy-map-v1",
+  "files": [
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-input.tar.gz",
+      "target": "rd-after-r1/hc-state-completed/input.tar.gz",
+      "sha256": "5f05159196d88de02c7ee35fe0d2ec35c5f59c0544b6fd58c0f62d27059c0392",
+      "bytes": 906298
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-input-receipt.json",
+      "target": "rd-after-r1/hc-state-completed/input-receipt.json",
+      "sha256": "38384719742cd9ccd48a7d0d9f06f9003070b5e50e60d7bef26ae3c5c70c0269",
+      "bytes": 490
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-receipts.tar.gz",
+      "target": "rd-after-r1/hc-state-completed/receipts.tar.gz",
+      "sha256": "58b88c6029e46dab4d300daeadade6f1c6564505817cb67ac0b15f26eed1f8a3",
+      "bytes": 3546369
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-archive-receipt.json",
+      "target": "rd-after-r1/hc-state-completed/archive-receipt.json",
+      "sha256": "68b85da2c98db1e30ee7d101ae6cf459d3b691cce81a6ca72129a783d8d99913",
+      "bytes": 266
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-root-review.json",
+      "target": "rd-after-r1/hc-state-completed/root-review.json",
+      "sha256": "62a7537a81db9e776405eff5ab91e89a2711a50088e0bf941927f924ffe6e1a2",
+      "bytes": 4747
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-root-analysis.json",
+      "target": "rd-after-r1/hc-state-completed/root-analysis.json",
+      "sha256": "7a5f18462de60d43fc8f621a386ac584d2105d2a15a52af096b36ad213f87e82",
+      "bytes": 183127
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-independent-review.json",
+      "target": "rd-after-r1/hc-state-completed/independent-review.json",
+      "sha256": "7f7de8a5c9a376d9597aef0090a80ddda67b9320b8bec348792e744fd83877e5",
+      "bytes": 2644
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-default-pw2-state-v2-launch.json",
+      "target": "rd-after-r1/hc-state-completed/launch.json",
+      "sha256": "490cd04e4969e90fa7a544858dec4e1cbaf6f18eb0df61ad5953d8867b296886",
+      "bytes": 242
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-input.tar.gz",
+      "target": "rd-after-r1/known-native-v3/input.tar.gz",
+      "sha256": "4a4c726b57822fd717d653a32507b106793d12258685b194a25d1e727c815bb4",
+      "bytes": 1337419
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-input-receipt.json",
+      "target": "rd-after-r1/known-native-v3/input-receipt.json",
+      "sha256": "91f1af5f4ca412ee70db706dfc7e78b81c17137b33b30b53ecef7a2df8a0cfcf",
+      "bytes": 768
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-receipts.tar.gz",
+      "target": "rd-after-r1/known-native-v3/receipts.tar.gz",
+      "sha256": "58ba714ce687cc133fcbcb059971659a511f344963d123689933378286db151d",
+      "bytes": 1728253
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-archive-receipt.json",
+      "target": "rd-after-r1/known-native-v3/archive-receipt.json",
+      "sha256": "8ea2589b4fd80c6e5fd7126d3bd18f9bcc8933c18a97142fec7b41506575efa8",
+      "bytes": 261
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-root-review.json",
+      "target": "rd-after-r1/known-native-v3/root-review.json",
+      "sha256": "12275d8dcf300767f6241d16b595d6cebaf392524c530b5c81b4ef61ffaf6579",
+      "bytes": 1143
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-root-analysis.json",
+      "target": "rd-after-r1/known-native-v3/root-analysis.json",
+      "sha256": "74d5e4f67214d3f92defe08964be2f4013194961baf64cfeaf176220027e5898",
+      "bytes": 186753
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-frozen-readback.json",
+      "target": "rd-after-r1/known-native-v3/frozen-readback.json",
+      "sha256": "687989daad098aeb212842ad412b53d4983001f673e7bc5402ed6777323f07ed",
+      "bytes": 15468
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-known-pp4-native-abba-v3-launch.json",
+      "target": "rd-after-r1/known-native-v3/launch.json",
+      "sha256": "d0d0e7cd44986edfc7bef4de1764817c20754ec3bb7d1ff746e25051ba0bcb64",
+      "bytes": 237
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-input.tar.gz",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/input.tar.gz",
+      "sha256": "18ac14ba1688adf34445fa92ae741a63e874a4e55fbd18b8138b7969fe31b4f9",
+      "bytes": 1255608
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-input-receipt.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/input-receipt.json",
+      "sha256": "0a8cf0b5216522668ea428882ad51d76df1f231d27a026e77baa2e02b8514b37",
+      "bytes": 519
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-receipts.tar.gz",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/receipts.tar.gz",
+      "sha256": "d7928388e5e3575936cf72d87464d599b80b33771dfd9a16c731ddd76165b8fe",
+      "bytes": 42337035
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-archive-receipt.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/archive-receipt.json",
+      "sha256": "768d0bc1ebad96c22ee0dc9446803e96116f3a8c488e33977d6bfbeb43d32873",
+      "bytes": 264
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-root-review.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/root-review.json",
+      "sha256": "5d9c572fcba30849cb0145600ef4485d0e834cb727b01889f3dc9bff307d8ad5",
+      "bytes": 1220
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-root-analysis.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/root-analysis.json",
+      "sha256": "bdb1766339c222a8ea576b13f0d24ba238a888d031d44fcc8c29400e8ee9b9be",
+      "bytes": 652835
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-independent-review.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/independent-review.json",
+      "sha256": "543bc159f8270ea9805fb5163abb5ead189b004784a0e0d0d9a51ea92f2611bd",
+      "bytes": 6502
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-frozen-readback.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/frozen-readback.json",
+      "sha256": "ba7bb20aebde50165536f4c12330cd3a34af010197d46617d4744f6e9e6f3d40",
+      "bytes": 1965
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-agentops-profile-v1-launch.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/launch.json",
+      "sha256": "707dbaf89984a2aee4e9a5be58b4deff2296df22d69c8250c6a69e0c03230b2e",
+      "bytes": 239
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-input.tar.gz",
+      "target": "rd-after-r1/hc-profile-heldout/input.tar.gz",
+      "sha256": "60675ecd1284079c7d3f4941ff49776e5d0739b7260079617c26eb8f3d9afd72",
+      "bytes": 1649171
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-input-receipt.json",
+      "target": "rd-after-r1/hc-profile-heldout/input-receipt.json",
+      "sha256": "c9e996929f6650a9b1eae7eddbd3a44f523212670bad188a110a6459137e6bec",
+      "bytes": 608
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-receipts.tar.gz",
+      "target": "rd-after-r1/hc-profile-heldout/receipts.tar.gz",
+      "sha256": "29c5283c7f7e7987ed4b0b154def39fc9bb5b897de95b7d11bc27e845f383590",
+      "bytes": 6507383
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-archive-receipt.json",
+      "target": "rd-after-r1/hc-profile-heldout/archive-receipt.json",
+      "sha256": "18517e323ccc264590827b74b805e7c00a3c3de5a9058c1d72259d034349372b",
+      "bytes": 268
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-root-review.json",
+      "target": "rd-after-r1/hc-profile-heldout/root-review.json",
+      "sha256": "d402688d6e72dde620999d9a3e0ba80c513ead34cf839b194094fe357119ca94",
+      "bytes": 1522
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-root-analysis.json",
+      "target": "rd-after-r1/hc-profile-heldout/root-analysis.json",
+      "sha256": "ebbfb86ee70c72a5a66e903ee7ef94c4ea9d76bdcdd2e1bda63b85c6d47c76aa",
+      "bytes": 408615
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-semantic-probes.json",
+      "target": "rd-after-r1/hc-profile-heldout/semantic-probes.json",
+      "sha256": "5118f2d924568e1dd83ba4424701e32b9de849da5fcbfd9f4f617273df940cc6",
+      "bytes": 381959
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-frozen-readback.json",
+      "target": "rd-after-r1/hc-profile-heldout/frozen-readback.json",
+      "sha256": "7b1d2c35a4bb2117e2a5cddedff3cf88e11a78380858130fdb12c3ed1740169c",
+      "bytes": 938
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-independent-freeze-readback.json",
+      "target": "rd-after-r1/hc-profile-heldout/independent-freeze-readback.json",
+      "sha256": "e7c0d62778d3d8763263ef01735212d7a338f28138528e393690df2959fd9a3d",
+      "bytes": 1957
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-profile-feedback-heldout-v1-launch.json",
+      "target": "rd-after-r1/hc-profile-heldout/launch.json",
+      "sha256": "e075d8e0a4d35acd59295f1d42ba2fd167de89969d34b3922003deeb69f41fa5",
+      "bytes": 243
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-baseline-matrix-v1-input.tar.gz",
+      "target": "rd-after-r1/longcontext-baseline-prelaunch/input.tar.gz",
+      "sha256": "aff597117a10249d640cd01bcd039f71160476dd26b68fe9fd95d68334a28a4e",
+      "bytes": 3573831
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-baseline-matrix-v1-input-receipt.json",
+      "target": "rd-after-r1/longcontext-baseline-prelaunch/input-receipt.json",
+      "sha256": "b24e3efb8b9eee4292ddf0bb6e78600dff479e58111c0b7bafcfd89d4e42e1c8",
+      "bytes": 239
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-baseline-matrix-v1-root-review.json",
+      "target": "rd-after-r1/longcontext-baseline-prelaunch/root-review.json",
+      "sha256": "70ff478af246413569808827ca882d5e1f7a02b7f45084da5202610a5763e418",
+      "bytes": 8258
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-baseline-matrix-v1-launch.json",
+      "target": "rd-after-r1/longcontext-baseline-prelaunch/launch.json",
+      "sha256": "20d02e14282d31669f35a92bc9f7e1cf3598c6cdb4c55c10bf1d9159ffe1b6d1",
+      "bytes": 243
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1/root-qualification.json",
+      "target": "rd-after-r1/hc-runtime-qualification/root-qualification.json",
+      "sha256": "7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e",
+      "bytes": 1177314
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-root-qualification-assembly-v1.json",
+      "target": "rd-after-r1/hc-runtime-qualification/assembly-receipt.json",
+      "sha256": "943fef47e06860823bda4927e53ffd0a91b494f44051d272268d7cf6452348b3",
+      "bytes": 775
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-short-v5-worktree-integration-receipt.json",
+      "target": "rd-after-r1/hc-runtime-qualification/worktree-integration.json",
+      "sha256": "c4b61583eae8e78c2d7bfe01b201a865d06fe677f2e6169bd80cab0c6cc289ea",
+      "bytes": 1236
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longpp-profile-collector-derivation-v1.json",
+      "target": "rd-after-r1/t1-longpp-agentops-profile-v1/collector-derivation.json",
+      "sha256": "d94e8e4ea6f6b5992759ab02342ff20ac418a412564b8834615ba19a99d4338e",
+      "bytes": 408
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-longcontext-baseline-matrix-v1-freeze-failure-v1.json",
+      "target": "rd-after-r1/longcontext-baseline-prelaunch/preserved-freeze-failure-v1.json",
+      "sha256": "f55dbf96dd530282f73704f2ecbc31b180c7fb3667965a6abad79acf204c32c6",
+      "bytes": 644
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/analyze_t1_hc_default_pw2_state_root_v2.py",
+      "target": "rd-after-r1/replay/analyze_t1_hc_default_pw2_state_root_v2.py",
+      "sha256": "5352a7863a7fcbbb883a404339ece0c65549083f07382f181a2c7eae9fe200a5",
+      "bytes": 9591
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_known_pp4_native_abba_v3.py",
+      "target": "rd-after-r1/replay/prepare_t1_known_pp4_native_abba_v3.py",
+      "sha256": "7c8fefd9d28a34fc90c4c27bcdc896cf277daad3c571581bec77ba4462901bcc",
+      "bytes": 14027
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_known_pp4_native_abba_root_v3.py",
+      "target": "rd-after-r1/replay/review_t1_known_pp4_native_abba_root_v3.py",
+      "sha256": "01b72be2320d531c17fa7b9b108195dcdc16e7034637aaa873cf0ec38d290623",
+      "bytes": 5089
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/analyze_t1_known_pp4_native_abba_root_v3.py",
+      "target": "rd-after-r1/replay/analyze_t1_known_pp4_native_abba_root_v3.py",
+      "sha256": "c2c676144f2ce26739e6a0e50f679e18ad549e4159202fa6a38784a568f00113",
+      "bytes": 13627
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_longpp_agentops_profile_v1.py",
+      "target": "rd-after-r1/replay/prepare_t1_longpp_agentops_profile_v1.py",
+      "sha256": "af53536d8b7d1c20deee2c497d6ca846d44af617580e576685610d1703bdbdda",
+      "bytes": 17290
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_longpp_agentops_profile_root_v1.py",
+      "target": "rd-after-r1/replay/review_t1_longpp_agentops_profile_root_v1.py",
+      "sha256": "aae79ddbc440caacf657db5b19c71c8ebf0b94909bcc103f252b793044e1d4a2",
+      "bytes": 3898
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/analyze_t1_longpp_agentops_profile_root_v1.py",
+      "target": "rd-after-r1/replay/analyze_t1_longpp_agentops_profile_root_v1.py",
+      "sha256": "f7f53d35278753419b1176db206f6124d95f14d90fd3bfa83d8bf652f43f61dd",
+      "bytes": 15076
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/collect_t1_longpp_profile_packet_v1.py",
+      "target": "rd-after-r1/replay/collect_t1_longpp_profile_packet_v1.py",
+      "sha256": "91244d36313396f72302ad732e91745c7dd59f6ee2aead5aa5aaa185088bf31a",
+      "bytes": 2484
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_hc_profile_feedback_heldout_v1.py",
+      "target": "rd-after-r1/replay/prepare_t1_hc_profile_feedback_heldout_v1.py",
+      "sha256": "fa61e372a51117e9ee9a009bfad669f2cb6a177d6beac490bc7cd74d7cf715f0",
+      "bytes": 16286
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_hc_profile_feedback_heldout_root_v1.py",
+      "target": "rd-after-r1/replay/review_t1_hc_profile_feedback_heldout_root_v1.py",
+      "sha256": "bf4da640ecad09549db1c58cc300bcf006ca8e8e4ee042dcbc7346c3ffd9d2b5",
+      "bytes": 5919
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_feedback_pipe_result_v1.py",
+      "target": "rd-after-r1/replay/review_t1_feedback_pipe_result_v1.py",
+      "sha256": "bdf0cd892eb2ed2a31965df1878a7df5afcc4ddba181b5f484eaaa9c9618afd1",
+      "bytes": 21779
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/analyze_t1_hc_profile_heldout_root_v1.py",
+      "target": "rd-after-r1/replay/analyze_t1_hc_profile_heldout_root_v1.py",
+      "sha256": "b2f5267c3add0e7ca5170d2e8651590da11c0be103ac26c4362eef77dd720207",
+      "bytes": 17659
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/probe_t1_feedback_pipe_semantics_v1.py",
+      "target": "rd-after-r1/replay/probe_t1_feedback_pipe_semantics_v1.py",
+      "sha256": "6c0e7d04149f7e3db96dee655be11399f41d9e354ae807462a462118a548c8f6",
+      "bytes": 7690
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_longcontext_baseline_matrix_v1.py",
+      "target": "rd-after-r1/replay/prepare_t1_longcontext_baseline_matrix_v1.py",
+      "sha256": "c1b1e455525af85bad81faaadd71b12747e22fcc5d615c7e9dc8573275708696",
+      "bytes": 7764
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/freeze_t1_longcontext_baseline_matrix_root_v1.py",
+      "target": "rd-after-r1/replay/freeze_t1_longcontext_baseline_matrix_root_v1.py",
+      "sha256": "09339e20ec8e8aac17417fddff46b074bd27a412520f8fc806134d2759f31158",
+      "bytes": 7942
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/freeze_t1_longcontext_baseline_matrix_root_v2.py",
+      "target": "rd-after-r1/replay/freeze_t1_longcontext_baseline_matrix_root_v2.py",
+      "sha256": "be58a45ee78518181832cac6b6dd5de101c9cd6f1445b4c8b082ab1a7752cb99",
+      "bytes": 7939
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/assemble_t1_hc_runtime_qualification_v1.py",
+      "target": "rd-after-r1/replay/assemble_t1_hc_runtime_qualification_v1.py",
+      "sha256": "5e90fc18e141c7cdfb0c90072274c25f691259aca3291638e865309f432e1ac7",
+      "bytes": 10022
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/update_t1_post_r1_state_known_goal_v1.py",
+      "target": "rd-after-r1/replay/update_t1_post_r1_state_known_goal_v1.py",
+      "sha256": "6955de4df2e4a1acb79659c73e74cde76c731a0df05e7a3ce08dcfee7e2fe951",
+      "bytes": 6839
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/checkpoint_t1_hc_ready_known_longprofile_v1.py",
+      "target": "rd-after-r1/replay/checkpoint_t1_hc_ready_known_longprofile_v1.py",
+      "sha256": "554c933cc60fd906836944339daace492e363c16ad5a19cef423d9865e4ad819",
+      "bytes": 14946
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/README_RU.md",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/README_RU.md",
+      "sha256": "5caa5da30e594646e491c25317883765504a1aa955921f40775c4b787d569fe0",
+      "bytes": 4411
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/build_main_hc_v5_delta.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/build_main_hc_v5_delta.py",
+      "sha256": "6f3c1f8837a9e50b6911ba164b1c5cc120f8fd923a283ebd67465bfb941f2dd0",
+      "bytes": 17106
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/build_main_hc_v5_delta.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/build_main_hc_v5_delta.py.patch",
+      "sha256": "f5d666dd7fb65b9f5eefc5ab9510b1f2ba2ca1153a20f01006e08309f44962e1",
+      "bytes": 13691
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/http_smoke_hc.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/http_smoke_hc.py.patch",
+      "sha256": "ccf4c47d681be3b8847b4573b4e27c8961b8d192a5c0a05eaec1f7a2b3bbe9c0",
+      "bytes": 922
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/prepare_source_hc_v5.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/prepare_source_hc_v5.py.patch",
+      "sha256": "df480fcf597cb3a60f2269122a46be53c89ba4258f99412b195bcbb4d96c4b4c",
+      "bytes": 14343
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/production_common.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/production_common.py.patch",
+      "sha256": "dd2002fa4d0183af20805af1f12f16ed5e5bb2636860cb1944737238b4b34f6e",
+      "bytes": 6751
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/promote_hc.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/promote_hc.py.patch",
+      "sha256": "088e64beb0c66fa5f07aa2b31dbfb0b033fec533dd1b850e36422655167605f2",
+      "bytes": 5805
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/release_contract.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/release_contract.py.patch",
+      "sha256": "3bea4caaf447b9fcc42baa01738ea91ef40bc9b1b9fa302aa23c209cdd190991",
+      "bytes": 10384
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-diff/verify_selected_hc.py.patch",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-diff/verify_selected_hc.py.patch",
+      "sha256": "77644f6fd904896a8f32d247757860de2e8e13bd27c376d19c74e562f913d942",
+      "bytes": 4616
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/donor-files.json",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/donor-files.json",
+      "sha256": "af68d8f5ec198c38ca3572c489a0df4324abfa4f0a584e6e4e720aa794806e50",
+      "bytes": 1444
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/hc_policy.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/hc_policy.py",
+      "sha256": "189857d6b3da8ec9d81d52fed74ac77a8bd88de9f2c636c3480b47fd0730e777",
+      "bytes": 8540
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/http_smoke_hc.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/http_smoke_hc.py",
+      "sha256": "f052a41100f457004ac6d9f047a82cff007762ead9fc577bc135ff055e21c987",
+      "bytes": 4611
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/pinned-input-check.json",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/pinned-input-check.json",
+      "sha256": "3d95acdc595a4a9d8ab76464b7d0442ea963b877345f0b679c13aa85d7039f50",
+      "bytes": 1171
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/prepare_release_hc.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/prepare_release_hc.py",
+      "sha256": "51be06466c2706eff5e0dc8781eca2f944b7856c07ea1cacb19bff2dced0cf3e",
+      "bytes": 9402
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/prepare_source_hc_v5.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/prepare_source_hc_v5.py",
+      "sha256": "7bd881ededaa0f6e04cc65895423476fa2d96da9c81a20d5a70977b815b3c795",
+      "bytes": 19359
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/production_common.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/production_common.py",
+      "sha256": "440b471b6b99678398ff4b1201ecd0cea9390ebd7475780aac2b0be9b7171259",
+      "bytes": 5564
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/promote_hc.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/promote_hc.py",
+      "sha256": "6481f84b518ba39138efba9e2884ba85ca3ae9c8216ac9131f2878c4a25eaa90",
+      "bytes": 7657
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/release_contract.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/release_contract.py",
+      "sha256": "1773260cc51862c724f33ef58ecfc8254639160b9d045e2f5329937c27426d40",
+      "bytes": 15877
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/root-proof-contract.json",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/root-proof-contract.json",
+      "sha256": "2a160342076d80d3384e325d33c07259bb3184f297b549a9f675217efc76770f",
+      "bytes": 5529
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/selected_r1.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/selected_r1.py",
+      "sha256": "4a48e048319c153541ba394aa716841145a1813cbafa6ae0961afea0453d59c9",
+      "bytes": 4033
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/tooling-source-review.json",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/tooling-source-review.json",
+      "sha256": "a99ff38f142aff515e91349093309b846af6ce2ca31c45d4a834b67906cb2b7a",
+      "bytes": 4502
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/verify_hc_gates.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/verify_hc_gates.py",
+      "sha256": "13f062d108bc500ea9a8fe3211b441976d79958b4bd1b8d6897f8cdb790d9f1d",
+      "bytes": 4945
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/verify_selected_hc.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/verify_selected_hc.py",
+      "sha256": "ad780bcd830518eccd2aabb7a2d31a30334c88ad0495d39dea0666c1f9af6c87",
+      "bytes": 6654
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1.draft/draft-manifest.json",
+      "target": "rd-after-r1/hc-runtime-qualification/tools-draft/draft-manifest.json",
+      "sha256": "944069b712ed29a334cfd3dd19233c741c5cae95070ee4c3c18dfbd7b34ac132",
+      "bytes": 2411
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1-host-review.json",
+      "target": "rd-after-r1/hc-runtime-qualification/t1-hc-release-preparation-v1-host-review.json",
+      "sha256": "ab32b74a37d77c6808f8fb7daaadaaef4cffd84a87bb5c54eb44e3037ede2796",
+      "bytes": 4851
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1-root-tooling-review.json",
+      "target": "rd-after-r1/hc-runtime-qualification/t1-hc-release-preparation-v1-root-tooling-review.json",
+      "sha256": "d1bdee68f14eb269309712120a690789512fa5e6ead931928ef0ffc834f4eb0a",
+      "bytes": 4198
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-qualification-independent-review-v1.json",
+      "target": "rd-after-r1/hc-runtime-qualification/t1-hc-qualification-independent-review-v1.json",
+      "sha256": "8e89537d357b8ff3c1fd3c9b84b54320aabc0fd5c1205ea458cccf9d8ba54c90",
+      "bytes": 22269
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-hc-release-preparation-v1-draft-receipt.json",
+      "target": "rd-after-r1/hc-runtime-qualification/t1-hc-release-preparation-v1-draft-receipt.json",
+      "sha256": "f76777ebd75655b6c2d419f1102345f5f736a91706b668fef3357b50b12d2401",
+      "bytes": 879
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_hc_release_tools_draft_v1.py",
+      "target": "rd-after-r1/replay/prepare_t1_hc_release_tools_draft_v1.py",
+      "sha256": "d320d0bceb95d18a097bd40080c160628692903a99f1bf57a0d1c1846cf886c1",
+      "bytes": 31978
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_hc_release_draft_v1.py",
+      "target": "rd-after-r1/replay/review_t1_hc_release_draft_v1.py",
+      "sha256": "9e21915edcfaa5879299348d196066c2c7a8874874abc8349352a1609afdd512",
+      "bytes": 15094
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_hc_qualification_independent_v1.py",
+      "target": "rd-after-r1/replay/review_t1_hc_qualification_independent_v1.py",
+      "sha256": "395d64ce2cc8d5f6fefacc8dccd759acad66219c5fc8f8e5b264891aa7f29e55",
+      "bytes": 13529
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/review_t1_hc_release_tooling_root_v1.py",
+      "target": "rd-after-r1/replay/review_t1_hc_release_tooling_root_v1.py",
+      "sha256": "70119ccc5be5225dc6737ce652a24010870c7e55d6100257055478452fa4476b",
+      "bytes": 3926
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/checkpoint_t1_hc_release_reviews_v1.py",
+      "target": "rd-after-r1/replay/checkpoint_t1_hc_release_reviews_v1.py",
+      "sha256": "9c0403697cd6b891495a118b975a5133b12344903755ffbc039bdf14d7db53fe",
+      "bytes": 4731
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1_hc_release_tools_draft_v1_src/hc_policy.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tooling-templates/hc_policy.py",
+      "sha256": "f593223ed908caf74b542eef6485313ded441a45d37c1bf0e01c09f467b6e6f1",
+      "bytes": 7299
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1_hc_release_tools_draft_v1_src/prepare_release_hc.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tooling-templates/prepare_release_hc.py",
+      "sha256": "51be06466c2706eff5e0dc8781eca2f944b7856c07ea1cacb19bff2dced0cf3e",
+      "bytes": 9402
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1_hc_release_tools_draft_v1_src/selected_r1.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tooling-templates/selected_r1.py",
+      "sha256": "4a48e048319c153541ba394aa716841145a1813cbafa6ae0961afea0453d59c9",
+      "bytes": 4033
+    },
+    {
+      "source": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1_hc_release_tools_draft_v1_src/verify_hc_gates.py",
+      "target": "rd-after-r1/hc-runtime-qualification/tooling-templates/verify_hc_gates.py",
+      "sha256": "13f062d108bc500ea9a8fe3211b441976d79958b4bd1b8d6897f8cdb790d9f1d",
+      "bytes": 4945
+    }
+  ]
+}

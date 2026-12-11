@@ -1,6 +1,0 @@
-{
-  "after_failure_sha256": "c773e464855ce63ef70b37fb11bd9ac0a5d48b889c8d72741387e7b2a0f1dde1",
-  "before_sha256": "c773e464855ce63ef70b37fb11bd9ac0a5d48b889c8d72741387e7b2a0f1dde1",
-  "build_failed": true,
-  "same_identity_as_before": true
-}

@@ -1,0 +1,13 @@
+{
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "files": {
+    "http_smoke_t1.py": "cd8b9994623f90048bdc8efc70f17fda8b87192fad7da7e147e66b64ac2f078b",
+    "prepare_release_t1.py": "827fb2859b993ac3342ef06344238204022fb1db05baaf4665cab72f9881ec4d",
+    "production_common.py": "5c155b0f9d060f18e46765489f6c0d198793a9f6cd5627f5f0e302e4e15b358f",
+    "promote_t1.py": "be68f13c56ec385a0bcc938791ae33b77e2eae4eda94165f8466327d8966663c",
+    "verify_selected_t1.py": "8f48213d281d6a5eb61383e52c341b8513908cce925a80004dd15a47d1282a53"
+  },
+  "review_sha256": "c5672f3adc68ee924d5d423b627e661c07a22c26b2813a2d300dbfac956748de",
+  "root_qualification_sha256": "1ea0ea73abec0517a86e0f2bb6bc7f9496594cbbe8d21a083789ccb3f9aa46e2",
+  "schema": "stock-t1-v4-production-tools-v1"
+}

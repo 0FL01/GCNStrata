@@ -1,0 +1,51 @@
+{
+  "HIP_library_loaded": false,
+  "base_source_commit": "881d27666e4fbe01a1c6b7013c9a00db1716e2e8",
+  "baseline_rows": [
+    2560,
+    4096
+  ],
+  "domain": "every integer -4096..8192 plus int64 extrema",
+  "extension_mode": 1,
+  "extension_rows": [
+    512,
+    1024,
+    1792,
+    2047,
+    2048,
+    4095
+  ],
+  "gpu_execution": false,
+  "numerical_function_sha256_unchanged": {
+    "float alpha_one(": "be02461680575d67834243e389b55dfbcf4ab18dcf192894aa55ac3687f6c2b5",
+    "float expand(": "f2b20b515bc1d6f82d76a2355c6768cdcd3266e25f8bf28d363432525735c0c8",
+    "float mac(": "7069c087829d1de7c4aa077eeb3311478f96b7c6da6d68aa70fc345ff46a5cf0",
+    "hipError_t launch_n4_lds(": "de067aba61cf68266e3444ffe8952b2ccaf2d57b86b7e96439a4e0a4533e5d52",
+    "unsigned stagger_mask(": "133643b115196fb10b343527cfe57b1685fed3b0a50dd0a60bf79e0ca272638d",
+    "void launch(": "9f04688b8b6da5522e3a93659661aafb0eea0e497a08ab7d0274f25986d511bd",
+    "void launch_fused(": "eaa18220f543f8c6392afb694a9bbe73967e84658979eaeba3fd82f2a3ef97aa",
+    "void n4_lds(": "9bff57e66b2240cf74f4048b386b855c04624d1297d4f3d564c049087036851b",
+    "void sum_n4(": "b9cd6681ba7236f2f44a2a549175646bc6365a5c1a5c9a4f78d6377b014dc521",
+    "void tile(": "17e9b01b9b895fff9900923d299cbc17baff4a16c4f98daff07bde6a95242043",
+    "void tile_fused(": "973a5987059ffabe79f947476e4ff5ee6207854bf69f8777480846d066522627"
+  },
+  "numerical_source_prefix_equal_except_new_host_header": true,
+  "prefill_callsite_source_unchanged": true,
+  "runtime_qualified": false,
+  "seconds": 0.412679,
+  "source_review": {
+    "reviewer": "independent LLM agent",
+    "row_helper_sha256": "76fa91f58f9e39be20f582c420598d22c310a276b2a68129857141027b8ca312",
+    "scope": "source-only; exact whitelist/mode/default gates, guards and unchanged arithmetic",
+    "source_sha256": "8e7668ced85286338f42c62b080060ca700ad133023d08f09e7a96b010cd4570",
+    "status": "NO_CONCRETE_BLOCKERS"
+  },
+  "source_sha256": {
+    "bench/qwen4_frontier/test_hc_small_rows.py": "d0c96871833939d6b648b6e38952313cf199dd665854e807ba2cceea813aae28",
+    "src/prefill/hc_qwen4.cu": "8e7668ced85286338f42c62b080060ca700ad133023d08f09e7a96b010cd4570",
+    "src/prefill/hc_qwen4.hpp": "0d0724cd2da67006673d9ebd2498335a15d4c5875af8241faeb929aa6baf07b2",
+    "src/prefill/hc_qwen4_rows.hpp": "76fa91f58f9e39be20f582c420598d22c310a276b2a68129857141027b8ca312"
+  },
+  "status": "CPU_ACTUAL_HC_SMALL_GATE_PASS",
+  "test_groups": 6
+}

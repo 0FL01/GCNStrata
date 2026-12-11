@@ -1,0 +1,241 @@
+{
+  "status": "CPU_CANDIDATE_TREE_DISCRIMINATOR_PASS",
+  "gpu_execution": false,
+  "capture_sha256": "bd01f5fa4bcb1d765e0b7d4f5084ccdd9d16e756d6337b99cda2b5ecb6458530",
+  "study_sha256": "a6b8106bd538256d17383e339c19cfa6647eb2d30d55ae6904658938ed3badbc",
+  "books_sha256": "4e3db7408116acb5838afa5f4db98524fcae329ce88fbf7f6dc7ea906d2945d2",
+  "script_sha256": "28ae001785d15c9ada2067e2798f9b30e3bcd68639e19069d023ec1e06caddd7",
+  "native_parser_sha256": "7d24c8c2cd066a0454f580b2c87b4ed29161b54a36e63809455a62f4a5469979",
+  "anchors": 64,
+  "independent_native_walk_tokens": 448,
+  "scope": "One actual AgentOps row18 trajectory with 64 overlapping teacher-forced anchors; no independent heldout request, no corpus or E2E claim",
+  "allocation": "Fixed-temperature 1 conditional softmax over existing 16 candidates; maximum draft-prefix probability frontier; no target future tokens or fitted parameters",
+  "node_budget": "Total verifier rows including root anchor; DFlash depth remains7. Linear reference uses at most8 rows, so12/16 trees spend extra unmeasured target work.",
+  "state_scope": "This receipt concerns structural parent indices, ancestor masks, logical positions and selected-path commit. It does not qualify device GDN/QSA state or target logits.",
+  "first_rejections": 63,
+  "complete_native7": 1,
+  "first_rejection_head_rank_histogram": {
+    "1": 5,
+    "2": 21,
+    "3": 2,
+    "4": 6,
+    "5": 1,
+    "6": 3,
+    "7": 1,
+    "8": 1,
+    "9": 4,
+    "10": 1,
+    "12": 1,
+    "14": 1,
+    "17": 2,
+    "18": 1,
+    "22": 1,
+    "27": 1,
+    "28": 1,
+    "33": 1,
+    "35": 1,
+    "36": 2,
+    "52": 1,
+    "85": 1,
+    "100": 1,
+    "101": 1,
+    "144": 1,
+    "459": 1
+  },
+  "first_rejection_selector_rank_histogram": {
+    "2": 31,
+    "3": 4,
+    "4": 6,
+    "5": 4,
+    "6": 2,
+    "7": 0,
+    "8": 0,
+    "9": 0,
+    "10": 0,
+    "11": 0,
+    "12": 0,
+    "13": 0,
+    "14": 0,
+    "15": 0,
+    "16": 0
+  },
+  "first_rejection_outside16": 16,
+  "first_rejection_selector_recall": {
+    "2": 31,
+    "4": 41,
+    "8": 47,
+    "16": 47
+  },
+  "first_rejection_score_margin": {
+    "mean": 1.3916285088721743,
+    "median": 0.86553955078125,
+    "p95": 4.807636260986326,
+    "max": 6.407659530639648
+  },
+  "budgets": {
+    "4": {
+      "longer": 9,
+      "shorter": 2,
+      "unchanged": 53,
+      "node_depths": [
+        64,
+        85,
+        72,
+        35,
+        0,
+        0,
+        0,
+        0
+      ],
+      "prefix_histogram": [
+        8,
+        19,
+        16,
+        21,
+        0,
+        0,
+        0,
+        0
+      ],
+      "linear_prefix_histogram": [
+        14,
+        16,
+        11,
+        23,
+        0,
+        0,
+        0,
+        0
+      ],
+      "mean_accepted_prefix": 1.78125,
+      "mean_output_proxy": 2.78125,
+      "linear_mean_output_proxy": 2.671875,
+      "net_accepted_tokens": 7
+    },
+    "8": {
+      "longer": 20,
+      "shorter": 3,
+      "unchanged": 41,
+      "node_depths": [
+        64,
+        119,
+        126,
+        96,
+        55,
+        30,
+        13,
+        9
+      ],
+      "prefix_histogram": [
+        7,
+        14,
+        18,
+        8,
+        10,
+        4,
+        2,
+        1
+      ],
+      "linear_prefix_histogram": [
+        14,
+        16,
+        11,
+        12,
+        4,
+        4,
+        2,
+        1
+      ],
+      "mean_accepted_prefix": 2.390625,
+      "mean_output_proxy": 3.390625,
+      "linear_mean_output_proxy": 3.015625,
+      "net_accepted_tokens": 24
+    },
+    "12": {
+      "longer": 30,
+      "shorter": 2,
+      "unchanged": 32,
+      "node_depths": [
+        64,
+        159,
+        179,
+        150,
+        97,
+        64,
+        36,
+        19
+      ],
+      "prefix_histogram": [
+        3,
+        9,
+        25,
+        8,
+        11,
+        4,
+        3,
+        1
+      ],
+      "linear_prefix_histogram": [
+        14,
+        16,
+        11,
+        12,
+        4,
+        4,
+        2,
+        1
+      ],
+      "mean_accepted_prefix": 2.6875,
+      "mean_output_proxy": 3.6875,
+      "linear_mean_output_proxy": 3.015625,
+      "net_accepted_tokens": 43
+    },
+    "16": {
+      "longer": 33,
+      "shorter": 1,
+      "unchanged": 30,
+      "node_depths": [
+        64,
+        180,
+        210,
+        207,
+        151,
+        108,
+        67,
+        37
+      ],
+      "prefix_histogram": [
+        3,
+        9,
+        22,
+        8,
+        11,
+        5,
+        4,
+        2
+      ],
+      "linear_prefix_histogram": [
+        14,
+        16,
+        11,
+        12,
+        4,
+        4,
+        2,
+        1
+      ],
+      "mean_accepted_prefix": 2.875,
+      "mean_output_proxy": 3.875,
+      "linear_mean_output_proxy": 3.015625,
+      "net_accepted_tokens": 55
+    }
+  },
+  "cases_sha256": "55bfe21ea47166144b88d7d99b3879cfbd96a8e9754778c44c0fc011930dfb61",
+  "private_result_sha256": "30e8b6ecdb8c2ebb68696d0a40faf3e4a8b5f9c1b5746602062330525a02b879",
+  "independent_review": {
+    "status": "SOURCE_CAUSALITY_PASS",
+    "reviewer": "general",
+    "tests": 4,
+    "script_sha256": "28ae001785d15c9ada2067e2798f9b30e3bcd68639e19069d023ec1e06caddd7"
+  }
+}

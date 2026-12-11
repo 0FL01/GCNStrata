@@ -1,0 +1,426 @@
+{
+  "status": "GFX906_QSA_TREE_PARENT_AND_COMMIT_COMPONENT_PASS",
+  "source_commit": "6e20b3916231534e0fb57c71cf37461c8fd1d4ed",
+  "scope": "Synthetic native linear-parent oracle only. No target model, runtime state/capacity/live quality, acceptance or token throughput claim. Scheduler speedup is research wall time, not inference speedup.",
+  "geometry": {
+    "cards": 4,
+    "architecture": "gfx906",
+    "max_cells": 350000,
+    "node_widths": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "base_positions": [
+      0,
+      1,
+      2,
+      3,
+      2045,
+      2048,
+      349992
+    ],
+    "graph_frames": 168,
+    "eager_frames": 56,
+    "graph_node_oracles": 756,
+    "eager_node_oracles": 252
+  },
+  "checks": [
+    "Native F16 raw-key rounding, ordered FP32 pooled keys, tail/dead/block position",
+    "Native block scores and unchanged native top-k IDs",
+    "Native quantized K/V codes and FP16 scales in per-branch spare pages",
+    "Unchanged native INT8 attention, exact bytewise outputs",
+    "Committed canonical root-to-selected-node path for every tested node",
+    "Immutable canonical prefix before commit; allocation canaries after each frame",
+    "Same-address A-B-A replay changes topology, logical positions and all projections",
+    "Inactive T1 commit with poisoned keep=99 and path=-1; active selected-path commit; reset inactive T1 with same poison"
+  ],
+  "epoch_elf_sha256": "32c8b1444a066f348e297c873c6f83079d78c5f2328ca0a0398210ee1bbe42a9",
+  "epoch_build_receipt_sha256": "90a42cfe6298f93c4abc5ed4bdb743df90ad9490d80f3af800027f736786f292",
+  "epoch_manifest_sha256": "e814c4ddfa1863c4e424d7341c9fac622fba6cdb6e583302831b04e81193e77b",
+  "translation_unit_sha256": {
+    "src/kernels/cuda/qwen4_qsa_tree.cu": "5de1c6e10fda69bb4b8a6bf57dd8e17e54176a2dc70ea9799576bf3733192379",
+    "src/kernels/cuda/native_qsa_indexer.cu": "8fa911b34164e03a4ada188a89eed5e1d5af7aff98ed6a94c270fa863c50764f",
+    "src/kernels/cuda/qsa.cu": "bdbe8b48837b624f356d081c97dd6e0ca3fe32e2ad4c2531f420f3deed944697",
+    "src/kernels/cuda/kv_q8.cu": "52610aee08ddf7597a921f76a02270811d967beb2c5091a089fa0e45281a7b8a",
+    "src/kernels/cuda/qsa_select.cu": "a0af22fb220d18efa08ee6f73fd1a1dca1058db8cf005d8d54561e3ae628252e",
+    "src/kernels/cuda/qsa_decode_attn.cu": "1b11e319dffb3aa005162b50f8193cf6bc88d215f57ac8340250db1084db2fc3",
+    "src/kernels/cuda/native_rope.cu": "dacf13a71671c4a1ee7db977c20a328311e984c648137c16a7e766bf331ff80e",
+    "bench/qwen4_decode/qsa_tree_probe.cpp": "ab58d894ee6a1b98e25e69e92856693ad22e3995fa5985332e41547d1e5d4abb"
+  },
+  "source_dependencies_sha256": {
+    "bench/qwen4_decode/qsa_tree_probe.cpp": "ab58d894ee6a1b98e25e69e92856693ad22e3995fa5985332e41547d1e5d4abb",
+    "include/strata/kernels/qwen4_qsa_tree.hpp": "5e1376733d5fe58268542a9ff4db786031eb4642c22491cee747309b9b63f3d3",
+    "include/strata/kernels/qsa_decode_attn.hpp": "26205f45babdb17440a893d7aeb4a1b33e43e8809705cd5183a04b838cea205f",
+    "include/strata/kernels/qsa.hpp": "5d84156443931bde3009a4c39d3daebe161b4727c9c581a3cd59fc9c30c31bf1",
+    "include/strata/core/geometry.hpp": "73ba085de9373a468c5f78a12eb06d592c2bd48808b71a36490aecb3cb8718f0",
+    "include/strata/artifact/model_family.hpp": "4e4616100a18c7713420375f221961263d6019c176d28820da774f8e00c32faa",
+    "include/strata/kernels/rope_scaling.hpp": "05a8dcf57c9b12a23128f22e4bef01445c3a37991df5e1ffacd01d077c46595d",
+    "include/strata/kernels/native_qsa_indexer.hpp": "3628d2cbedb29d296d959b88e45a8023eae37be725ecad904643eb4729933dc3",
+    "include/strata/kernels/kv_q8.hpp": "7c70db0cbc1726e244b7085a319e1f0be5c8a3a415a6b0de7db7d0cdbe70e26e",
+    "include/strata/kernels/kv_stream.hpp": "24a47cb5eca790fa35b13bbeb12cf3407389c41219899789880d965cf86d8abe",
+    "include/strata/kernels/qsa_select.hpp": "148afab1b988ef180ac249f2c2444b88ba3ac4ee2057e7900ded416471db5f83",
+    "include/strata/kernels/qsa_topk_prefill.hpp": "5c402f2a1f4ed5d78c37c39d3beebbad777df901245a9dd5ddb0c9754f6666d8",
+    "include/strata/platform/hip_compat/cuda_runtime.h": "d054d07dc83186ca4d85491d2a869629add900a7608e56daac5b443a78c418de",
+    "include/strata/platform/hip_compat/strata_hip.h": "5cddc0b9327df6406ec71e526b3c865e8611068992b1d0ab643657bb1269bb0f",
+    "src/kernels/cuda/kv_q8.cu": "52610aee08ddf7597a921f76a02270811d967beb2c5091a089fa0e45281a7b8a",
+    "include/strata/kernels/f16_bits.hpp": "0f74e6dd832da427b681c9971265a0af1a91198694fdef3654d860b98863fc8c",
+    "src/kernels/cuda/qwen4_qsa_tree.cu": "5de1c6e10fda69bb4b8a6bf57dd8e17e54176a2dc70ea9799576bf3733192379",
+    "include/strata/kernels/mrope.hpp": "f7add5611f54af2434daa1ad711fe441e214693bd33524a12c56058807fd381c",
+    "include/strata/platform/hip_compat/cuda_fp16.h": "d054d07dc83186ca4d85491d2a869629add900a7608e56daac5b443a78c418de",
+    "src/kernels/cuda/qsa.cu": "bdbe8b48837b624f356d081c97dd6e0ca3fe32e2ad4c2531f420f3deed944697",
+    "include/strata/kernels/rope.hpp": "bd9094c0f0f761971a6760fde2b84a5660c934ce9a654dc287c686acd284a65a",
+    "src/kernels/cuda/native_qsa_indexer.cu": "8fa911b34164e03a4ada188a89eed5e1d5af7aff98ed6a94c270fa863c50764f",
+    "src/kernels/cuda/qsa_select.cu": "a0af22fb220d18efa08ee6f73fd1a1dca1058db8cf005d8d54561e3ae628252e",
+    "include/strata/kernels/gfx_arch.hpp": "e8c6e4d0a06c8a14b22fa7d15ddf9bcd0f907873a4697d2c5b389904990bb8a6",
+    "src/kernels/cuda/native_rope.cu": "dacf13a71671c4a1ee7db977c20a328311e984c648137c16a7e766bf331ff80e",
+    "include/strata/kernels/native_rope.hpp": "06e3fbbc046fe4a3dda4788943285e586d08fe0885cd97cc9c21d132d750c413",
+    "src/kernels/cuda/qsa_decode_attn.cu": "1b11e319dffb3aa005162b50f8193cf6bc88d215f57ac8340250db1084db2fc3",
+    "include/strata/kernels/kv_q4.hpp": "f6e35e2764934c0c4949f2651513dc9a90c5b4cf764c92916de4b0ea9a80a22d"
+  },
+  "epoch_shards": [
+    {
+      "physical_gpu": 0,
+      "logical_gpu": 0,
+      "widths": [
+        1,
+        2
+      ],
+      "status": "PASS_QSA_TREE_SHARD",
+      "native": {
+        "status": "PASS_QSA_TREE_COMPONENT",
+        "frames": 42,
+        "nodes": 63,
+        "checked_bytes": 23213550936,
+        "first_width": 1,
+        "last_width": 2,
+        "max_cells": 350000,
+        "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+      },
+      "seconds": 29.597117661032826,
+      "result_sha256": "03adb523fa0ebead712c0a7a92b8f2bacbb32daa30e1a04946514e057c089797",
+      "log_sha256": "efd5f99c0ea2a9ae9a50e97805b29888557cdaa2d652aea10eac27409300f960",
+      "worker_result_sha256": "2353e8a8958409234c3fac5b2753a813a64975fa09823e6437fe5880284c0e64",
+      "worker_start_ns": 1796885113547006700,
+      "worker_end_ns": 1796885144382035327,
+      "cleanup_error": null,
+      "timed_out": false
+    },
+    {
+      "physical_gpu": 1,
+      "logical_gpu": 0,
+      "widths": [
+        3,
+        4
+      ],
+      "status": "PASS_QSA_TREE_SHARD",
+      "native": {
+        "status": "PASS_QSA_TREE_COMPONENT",
+        "frames": 42,
+        "nodes": 147,
+        "checked_bytes": 23223489508,
+        "first_width": 3,
+        "last_width": 4,
+        "max_cells": 350000,
+        "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+      },
+      "seconds": 29.44490700098686,
+      "result_sha256": "d19de85869232f1e7ca8f0b0f9874b1c38ebc085074a1205655a92714a6f2351",
+      "log_sha256": "b77b4062b7e89b2298bcca95d7d8c5ba5cb6284fc53af8cdbde9808cca90706e",
+      "worker_result_sha256": "e0fe6c85b2d8e2b527c9a834530c67c7ca2ee85599c8cc88f8a06d7ed3e10e3c",
+      "worker_start_ns": 1796885113549061683,
+      "worker_end_ns": 1796885144088607907,
+      "cleanup_error": null,
+      "timed_out": false
+    },
+    {
+      "physical_gpu": 2,
+      "logical_gpu": 0,
+      "widths": [
+        5,
+        6
+      ],
+      "status": "PASS_QSA_TREE_SHARD",
+      "native": {
+        "status": "PASS_QSA_TREE_COMPONENT",
+        "frames": 42,
+        "nodes": 231,
+        "checked_bytes": 23233881632,
+        "first_width": 5,
+        "last_width": 6,
+        "max_cells": 350000,
+        "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+      },
+      "seconds": 29.847752814006526,
+      "result_sha256": "d60eb108e08b2384db97bd07a7411f7e755f1b2bc90df4804fa011d41fa6c1d9",
+      "log_sha256": "beb3ef32d5f956a034b7f4dabfe1c5673cb63e3624618239d3204fa4ec948441",
+      "worker_result_sha256": "07a746440a6ff30ab952d0a2f67fee87c5399bf867f23d2b8c167fcae1c7f21c",
+      "worker_start_ns": 1796885113551095316,
+      "worker_end_ns": 1796885144443265891,
+      "cleanup_error": null,
+      "timed_out": false
+    },
+    {
+      "physical_gpu": 3,
+      "logical_gpu": 0,
+      "widths": [
+        7,
+        8
+      ],
+      "status": "PASS_QSA_TREE_SHARD",
+      "native": {
+        "status": "PASS_QSA_TREE_COMPONENT",
+        "frames": 42,
+        "nodes": 315,
+        "checked_bytes": 23244626364,
+        "first_width": 7,
+        "last_width": 8,
+        "max_cells": 350000,
+        "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+      },
+      "seconds": 30.248716350994073,
+      "result_sha256": "47c68ecb3ec0a1a19644a7faa18cf1dac2b6f6a51b86ab1dd2fe48a830cde0db",
+      "log_sha256": "2526c299f714aa766f5b7a590eafd2980b19bffc02685047ae3d07cc4f260f5c",
+      "worker_result_sha256": "8ab840ad87f3884f6f460748dcb2bdae17996a37e556e66387a8218802fcd0a8",
+      "worker_start_ns": 1796885113553194737,
+      "worker_end_ns": 1796885144840388312,
+      "cleanup_error": null,
+      "timed_out": false
+    }
+  ],
+  "parallel_vs_serial_control": {
+    "elf_sha256": "5bcf968acdf69a3a11cf6da2a9192ce8a46f92b1363c6ed7845b68f05c3fa3e3",
+    "parallel_build_receipt_sha256": "5a06390fbcad12eba99fca88f561bf2a2c1c3a2b071dd840ebe44eb6d4f1ffb7",
+    "parallel_packet_manifest_sha256": "36ff93eaa66b467765a34de217d40d756462c89faf4403c658c599ce98e37283",
+    "parallel_worker_seconds": 31.676586216,
+    "serial_worker_seconds": 110.102146215,
+    "scheduler_wall_speedup": 3.47582108325129,
+    "same_log_hashes_all_four_shards": true,
+    "parallel": [
+      {
+        "physical_gpu": 0,
+        "logical_gpu": 0,
+        "widths": [
+          1,
+          2
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 63,
+          "checked_bytes": 23212798392,
+          "first_width": 1,
+          "last_width": 2,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 29.851437335019,
+        "result_sha256": "b3680526c363bc311d9f530b2c03d07a14f2d7de858b4c134b4b003ee140ebad",
+        "log_sha256": "68b9cd93a7c25f9640bbfc602c01b635ca13863c20a6b880f84d2dd083f1a9e2",
+        "worker_result_sha256": "d5a2ff16bb984c2ad4f3174c7a4d5d066aa3181d65b361749ea0a2bf5f1dc621",
+        "worker_start_ns": 1796884225305718308,
+        "worker_end_ns": 1796884256137014282,
+        "cleanup_error": null,
+        "timed_out": false
+      },
+      {
+        "physical_gpu": 1,
+        "logical_gpu": 0,
+        "widths": [
+          3,
+          4
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 147,
+          "checked_bytes": 23221528004,
+          "first_width": 3,
+          "last_width": 4,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 30.052814575028606,
+        "result_sha256": "ff29e6ae736d116c7019b5d2ee170ebbcc82732ca5b67c6766e1584e928212ba",
+        "log_sha256": "1119b19fa73f95e94ac58029f6f09c75435b85b6c86cdfcdd30b88c43c20f26c",
+        "worker_result_sha256": "c056bc7feda7b16b5df6c248168b5ee43c86296f986ad0e474e73e1cf0666fee",
+        "worker_start_ns": 1796884225307588680,
+        "worker_end_ns": 1796884256528530328,
+        "cleanup_error": null,
+        "timed_out": false
+      },
+      {
+        "physical_gpu": 2,
+        "logical_gpu": 0,
+        "widths": [
+          5,
+          6
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 231,
+          "checked_bytes": 23230525312,
+          "first_width": 5,
+          "last_width": 6,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 30.10227637900971,
+        "result_sha256": "5abd8397e018361ae429fdf85ed759fb12e37d07e21cb3ac15510912f80076a5",
+        "log_sha256": "c6b6494aa6f4547cfa107bb186be3722936deb861e8794792214d0ccfea225f8",
+        "worker_result_sha256": "e2f9e8be2ae193fab7aae91953a48a8e68e312fe62e93bdd9f85f91a97f518de",
+        "worker_start_ns": 1796884225309677437,
+        "worker_end_ns": 1796884256592567998,
+        "cleanup_error": null,
+        "timed_out": false
+      },
+      {
+        "physical_gpu": 3,
+        "logical_gpu": 0,
+        "widths": [
+          7,
+          8
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 315,
+          "checked_bytes": 23239697820,
+          "first_width": 7,
+          "last_width": 8,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 30.603810139989946,
+        "result_sha256": "4e2c5ad5b87d90945201bfcc98cb62deea6c3a6c46dce7f9beb58286beef5257",
+        "log_sha256": "e23a03c3ee5a4d2490672529e260b6b4b92d3273d030dc8f70e42357248dc481",
+        "worker_result_sha256": "d007e1a7aba9577e853ddf121e56fb6504a879167e752f8c73b7e46437935be9",
+        "worker_start_ns": 1796884225311677717,
+        "worker_end_ns": 1796884256982304524,
+        "cleanup_error": null,
+        "timed_out": false
+      }
+    ],
+    "serial": [
+      {
+        "physical_gpu": 0,
+        "logical_gpu": 0,
+        "widths": [
+          1,
+          2
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 63,
+          "checked_bytes": 23212798392,
+          "first_width": 1,
+          "last_width": 2,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 26.4280892740353,
+        "result_sha256": "3ee3c4e2214b3f55ff33d6c5b3d948ce29986c62b381c6607f66423396678006",
+        "log_sha256": "68b9cd93a7c25f9640bbfc602c01b635ca13863c20a6b880f84d2dd083f1a9e2",
+        "worker_result_sha256": "0a0565d678480a2e0c012a6b4b4269092f2033649f47a8924677b630b7252776",
+        "worker_start_ns": 1796884256985118036,
+        "worker_end_ns": 1796884284668303772,
+        "cleanup_error": null,
+        "timed_out": false
+      },
+      {
+        "physical_gpu": 1,
+        "logical_gpu": 0,
+        "widths": [
+          3,
+          4
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 147,
+          "checked_bytes": 23221528004,
+          "first_width": 3,
+          "last_width": 4,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 27.59516878001159,
+        "result_sha256": "f95f9a4e5e7f3f4f4ea2c39ee23204e3e35878ffce5e74095c2b6bed4aad781a",
+        "log_sha256": "1119b19fa73f95e94ac58029f6f09c75435b85b6c86cdfcdd30b88c43c20f26c",
+        "worker_result_sha256": "a228c8e4f4d9fba6f71f1f9052f9b66940b2ab53967237c9f0ccf79c89c08a8f",
+        "worker_start_ns": 1796884284671188097,
+        "worker_end_ns": 1796884313169665021,
+        "cleanup_error": null,
+        "timed_out": false
+      },
+      {
+        "physical_gpu": 2,
+        "logical_gpu": 0,
+        "widths": [
+          5,
+          6
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 231,
+          "checked_bytes": 23230525312,
+          "first_width": 5,
+          "last_width": 6,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 26.13594574900344,
+        "result_sha256": "f6f4c5ea09a3bf85189ec4ae54db9a9879fea926a7ab6119523a8a1a8e319b90",
+        "log_sha256": "c6b6494aa6f4547cfa107bb186be3722936deb861e8794792214d0ccfea225f8",
+        "worker_result_sha256": "f60a066ba7256ba0d9fdcde9d866fea52eac31431140b039225d476dabbeb5a2",
+        "worker_start_ns": 1796884313172834738,
+        "worker_end_ns": 1796884340221532872,
+        "cleanup_error": null,
+        "timed_out": false
+      },
+      {
+        "physical_gpu": 3,
+        "logical_gpu": 0,
+        "widths": [
+          7,
+          8
+        ],
+        "status": "PASS_QSA_TREE_SHARD",
+        "native": {
+          "status": "PASS_QSA_TREE_COMPONENT",
+          "frames": 42,
+          "nodes": 315,
+          "checked_bytes": 23239697820,
+          "first_width": 7,
+          "last_width": 8,
+          "max_cells": 350000,
+          "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; no engine/TG claim"
+        },
+        "seconds": 25.933886453974992,
+        "result_sha256": "7cdef239eab47a99aad15a243563c5e48f26bbf98af4494af9ed889c969ff5bb",
+        "log_sha256": "e23a03c3ee5a4d2490672529e260b6b4b92d3273d030dc8f70e42357248dc481",
+        "worker_result_sha256": "7291ca591c5d7a2deb4a19785b4b63eea6e214faf712edf73eeb652f2fe8aa0a",
+        "worker_start_ns": 1796884340224372611,
+        "worker_end_ns": 1796884367087264251,
+        "cleanup_error": null,
+        "timed_out": false
+      }
+    ],
+    "scope": "Same executable, same numerical cases and GPU assignment. Serial jobs share an exclusive label. Each parallel job owns a disjoint physical GPU. Root observer adds independent DRM/KFD witness in the campaign receipt."
+  }
+}

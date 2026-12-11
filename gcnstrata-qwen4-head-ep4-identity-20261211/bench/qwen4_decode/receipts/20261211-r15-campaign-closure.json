@@ -1,0 +1,141 @@
+{
+  "campaign": "R15",
+  "closure_sha256": "43f93d01793d6ef0708949bd9457cae0a48fce1949f1970752169af2968490bd",
+  "counts": {
+    "admission_rejection": 0,
+    "completed_zero": 8,
+    "dependency_rejection": 0,
+    "failed_nonzero": 1,
+    "submitted": 9,
+    "timed_out": 0,
+    "unresolved": 0
+  },
+  "lease_exit": 0,
+  "normal_finish": true,
+  "normal_finish_sha256": "82198d88dced05d812df7b84219a790dd36d00e6bddabdb98101689d3f40011d",
+  "private_collection_sha256": "68403360b49b4611c6f0df48fbba0105ebf2ec8e8fac4ef6e2bfb122185f260e",
+  "production": {
+    "authenticated_smoke_and_unauthenticated_rejection": true,
+    "final_qualification_sha256": "a83eb7deb58cdbac1136af710a6e7695c5dc69aa7847e24a0bc7a3dea847fd7b",
+    "healthy_loaded_idle": true,
+    "identity": {
+      "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+    },
+    "installed_probe_plan_sha256": "1806fa6e977152a24f6e636ed31c554ae78bab4c585ad5de6e1c032189bfe527",
+    "old_owner_processes_gone": true,
+    "selection_changed": false
+  },
+  "qualification_limits": [
+    "030 completed measurement but original-dense AgentOps passed only 7/8; not qualified.",
+    "060 was functionally correct but selected-path performance regressed; not adopted.",
+    "070 v2 rejected incomplete environment before model work; raw failure retained.",
+    "031 native transitions and 032 paired fixed32 HTTP remain their stated functional scopes; whole transition cost is included.",
+    "071/072/073 GDN component evidence does not qualify live AgentOps or production.",
+    "Selected e12 remains production and the 200 t/s goal remains open."
+  ],
+  "results": [
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "001-target-pin",
+      "job_sha256": "1c5cdbeaf1073c098be2b37d06d9f496b652d210d556259db6ff70d512739139",
+      "result_sha256": "1abd929da388d4f01ee85a2fe2fff8e570bcbb5f54f9514652fee5b3ad5940d1",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 57.005403873
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "030-original-dense-live-agentops",
+      "job_sha256": "6aafead0c9ed8b8f69905309b6efe4f82aa5f0de2b4f1b61b019caee72f742d9",
+      "result_sha256": "a7df3d8b35c3743550d666968a636e8f3abe1031805e1a48cee00f9b66d715c8",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 770.554645076
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "031-modality-own-target-transitions",
+      "job_sha256": "c0e7fa3e84a935c774d654c59410139e3fdd1f676a417b9311425048178e497f",
+      "result_sha256": "504f8b5a6404a6486c60fbd265c4267480b07f245fe538fe1f18fbb096c79c81",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 612.301295201
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "032-modality-fixed32-paired",
+      "job_sha256": "7e4384100a30e728e7cb4ba740f3f252dae4401c4415263d5805a3b664b12e66",
+      "result_sha256": "503efab8462f102cd84f46c0f6aed512aeec955c46f8a2b49c44b67626b6597a",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 172.633494609
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "060-head-ep4-count-buckets",
+      "job_sha256": "831d65be2122cace05cd7f90dd5a944f6d6aab489c6f0efa83b4e74b3b4564aa",
+      "result_sha256": "b62143e4c417501e58ddc1cfadb13ebfe3ed689ba6f26875f45fd235bc5ba369",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 101.248244488
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "070-head-ep4-gdn-layer-v2",
+      "job_sha256": "157ae356ef42ab90065146d794db36a599b2a13dca1947c3e1c0024b483c47d4",
+      "result_sha256": "dc786675d7d215de38b574f34719dc13ea1625e58fb1c3c23853541ffcf9a4b2",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 2.529807606
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "071-head-ep4-gdn-state-v3",
+      "job_sha256": "85368b89dcc0616ae6b5a3a81505922c9882e00b2d6d43b1435a59e7f3d17e22",
+      "result_sha256": "38d4b5efd27f6ba9d3322436dd0048bc00c01fe60f292ed1af1783c8cf68706a",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 115.095497921
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "072-head-ep4-gdn-cost-v3",
+      "job_sha256": "692664d84e1e3eb42a2b13c323aa1de8b6bf1a5b1fdbeba4397a054ab272c5d8",
+      "result_sha256": "920b8da61be3a14bab5514cc63026f24b73989ba71738a525d40262300587cb4",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 424.464758985
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "073-head-ep4-gdn-layer-v3",
+      "job_sha256": "8f53d9bc8fb1abfc6ced34abbeecdf18a6dccdcab5ec15a36bbb4624d9d1e964",
+      "result_sha256": "426a98f0631a52d1046bfb1a9797bb8388786f52721b9ba243e583989238489c",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 122.594166702
+    }
+  ],
+  "schema": "qwen4.campaign-closure-public.v1",
+  "status": "CLOSED_RECOVERED_SELECTED_PRODUCTION"
+}

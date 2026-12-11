@@ -1,0 +1,170 @@
+{
+  "KFD_after": "EMPTY",
+  "complete_operator_comparisons": [
+    {
+      "T": 1,
+      "candidate_to_control": 0.7857316139366709,
+      "complete_mean_ms": {
+        "complete_w4a4": 0.06082396705945,
+        "selected_native": 0.07741061449049999
+      },
+      "fixture": "narrow",
+      "groups": 8
+    },
+    {
+      "T": 2,
+      "candidate_to_control": 0.6421743235658287,
+      "complete_mean_ms": {
+        "complete_w4a4": 0.07670126756029999,
+        "selected_native": 0.1194399476055
+      },
+      "fixture": "narrow",
+      "groups": 12
+    },
+    {
+      "T": 3,
+      "candidate_to_control": 0.5246739524564176,
+      "complete_mean_ms": {
+        "complete_w4a4": 0.08423456748325,
+        "selected_native": 0.1605465014775
+      },
+      "fixture": "narrow",
+      "groups": 12
+    },
+    {
+      "T": 4,
+      "candidate_to_control": 0.4614455037361587,
+      "complete_mean_ms": {
+        "complete_w4a4": 0.09270128011705,
+        "selected_native": 0.2008932352065
+      },
+      "fixture": "narrow",
+      "groups": 12
+    },
+    {
+      "T": 8,
+      "candidate_to_control": 0.3777280348809282,
+      "complete_mean_ms": {
+        "complete_w4a4": 0.14035468101499998,
+        "selected_native": 0.3715760231015
+      },
+      "fixture": "narrow",
+      "groups": 12
+    },
+    {
+      "T": 64,
+      "candidate_to_control": 1.0958105949209684,
+      "complete_mean_ms": {
+        "complete_w4a4": 0.653946471214,
+        "selected_bucket_mmq": 0.5967696189880001
+      },
+      "fixture": "narrow",
+      "groups": 12
+    },
+    {
+      "T": 4096,
+      "candidate_to_control": 1.4871465269413624,
+      "complete_mean_ms": {
+        "complete_w4a4": 27.366587320950003,
+        "selected_bucket_mmq": 18.40207862855
+      },
+      "fixture": "narrow",
+      "groups": 12
+    },
+    {
+      "T": 512,
+      "candidate_to_control": 0.8397870732875508,
+      "complete_mean_ms": {
+        "complete_w4a4": 3.76215248108,
+        "selected_bucket_mmq": 4.479888534545
+      },
+      "fixture": "actual_prefill",
+      "groups": 198
+    }
+  ],
+  "component_screen_positive": false,
+  "dataflow": "four-row-A4-LDS",
+  "decision": "Investigate prefill-only bulk4 dispatch in a separately built runtime. Retain v1 narrow T2/T3 because this bulk dataflow is slower there. Real task quality and full 64K performance are still required.",
+  "elf_sha256": "c9840d8030bf0c2b7e94b0bce18a54bff9e36111753080303ea7af9cccb6bd79",
+  "frozen_component_gates": {
+    "T1_bound": true,
+    "actual_T512_complete_MMQ_gain": true,
+    "narrow_T2_T3_complete_gain": true,
+    "synthetic_T64_T4096_no_complete_regression": false
+  },
+  "goal_200_complete": false,
+  "hardware_receipt_sha256": "755b5048f26510352ebb77cb350b1c4f12debc2a7294488dbe8f221a58d7da23",
+  "job_returncode": 0,
+  "job_sha256": "548f4754084e398e9b1ff2f59af32f5eb7ee3212600d48b68440efbc52d7573c",
+  "limits": [
+    "Paired selected control and bulk4 candidate on each card; four disjoint component processes overlap.",
+    "Comparison with retained v1 is across frozen runs, not a direct same-ELF v1/bulk4 ABBA.",
+    "Synthetic repeated hot routes remain slower than MMQ; negative frozen cost gate retained.",
+    "No complete-model, state, capacity, task-quality or deployment qualification is implied."
+  ],
+  "numeric_closures": [
+    {
+      "cases": 2,
+      "checked_bytes": 4053248,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 169216,
+      "independent_GU_words": 98304,
+      "independent_combine_words": 24576,
+      "independent_down_words": 196608,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    },
+    {
+      "cases": 2,
+      "checked_bytes": 3391744,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 101632,
+      "independent_GU_words": 114688,
+      "independent_combine_words": 28672,
+      "independent_down_words": 229376,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    },
+    {
+      "cases": 3,
+      "checked_bytes": 2480819456,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 35253504,
+      "independent_GU_words": 68288512,
+      "independent_combine_words": 17072128,
+      "independent_down_words": 136577024,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    },
+    {
+      "cases": 1,
+      "checked_bytes": 731555072,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 4367616,
+      "independent_GU_words": 8388608,
+      "independent_combine_words": 2097152,
+      "independent_down_words": 16777216,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    }
+  ],
+  "numerical_profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+  "private_evidence_archive_sha256": "4039585ef230158fd3028eaeb1465d71f48b660f0d069c7b0391193cf18795b1",
+  "production_qualified": false,
+  "root_recompute_sha256": "6d5ea5d58c3215f9fefbc82b42e39b93e37fca12e39d8f233bcba07bf7365221",
+  "schema": 1,
+  "source_commit": "6262854852d43f5df51b69e7a0dbcabc302f3bc5",
+  "status": "NUMERIC_PASS_ACTUAL_BULK_GAIN_HOT_BULK_STILL_NEGATIVE"
+}

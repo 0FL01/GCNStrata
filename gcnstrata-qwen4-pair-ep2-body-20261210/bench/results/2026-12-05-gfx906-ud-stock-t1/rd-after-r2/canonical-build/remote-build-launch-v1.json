@@ -1,0 +1,12 @@
+{
+  "status": "CANONICAL_T1_HC_CPU_BUILD_LAUNCHED",
+  "commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+  "pid": 2082420,
+  "launch_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-hc-v5-982eaa89ca79-launch-v1",
+  "tools_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-hc-v5-982eaa89ca79-tools-v1",
+  "production_tools_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-hc-production-tools-982eaa89-v1",
+  "source_archive": "/home/radneon/strata-rd/ud-loopfast-20261203/main-t1-hc-v5-982eaa89ca79-delta.tar.gz",
+  "upload_sha256": "7bba388bde19f59813e9cd5b50a96c50caeedc04379d4cb4f4e245b183ae1fca",
+  "GPU_devices_passed": false,
+  "production_selection_changed": false
+}

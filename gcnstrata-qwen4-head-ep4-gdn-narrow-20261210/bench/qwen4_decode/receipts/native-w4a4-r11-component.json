@@ -1,0 +1,168 @@
+{
+  "actual_prefill_scope": "T512,198 experts, original activations/routes; common uniform1/8 routing-weight and zero-shared scaffold. Other bulk widths repeat retained T2 capture.",
+  "campaign": "R11/010",
+  "capacity_350K_qualified": false,
+  "comparisons": [
+    {
+      "T": 1,
+      "candidate_ms": 0.07889074881870001,
+      "control_ms": 0.0776054183642,
+      "gpu": 0,
+      "ratio": 1.016562380328497,
+      "saving_percent": -1.6562380328497106
+    },
+    {
+      "T": 2,
+      "candidate_ms": 0.06446398297945,
+      "control_ms": 0.120399916172,
+      "gpu": 0,
+      "ratio": 0.5354155138061603,
+      "saving_percent": 46.45844861938397
+    },
+    {
+      "T": 3,
+      "candidate_ms": 0.0768240014712,
+      "control_ms": 0.16050399939249999,
+      "gpu": 1,
+      "ratio": 0.47864228780575685,
+      "saving_percent": 52.13577121942432
+    },
+    {
+      "T": 4,
+      "candidate_ms": 0.08963196674980001,
+      "control_ms": 0.20114929676100002,
+      "gpu": 1,
+      "ratio": 0.4455992051331813,
+      "saving_percent": 55.44007948668187
+    },
+    {
+      "T": 8,
+      "candidate_ms": 0.14329869747200003,
+      "control_ms": 0.366021426519,
+      "gpu": 2,
+      "ratio": 0.3915035762655317,
+      "saving_percent": 60.849642373446834
+    },
+    {
+      "T": 64,
+      "candidate_ms": 0.6841120004654999,
+      "control_ms": 0.6011039972309999,
+      "gpu": 2,
+      "ratio": 1.1380925823432857,
+      "saving_percent": -13.80925823432857
+    },
+    {
+      "T": 4096,
+      "candidate_ms": 39.9237085978,
+      "control_ms": 18.404293696099998,
+      "gpu": 2,
+      "ratio": 2.1692605680521235,
+      "saving_percent": -116.92605680521235
+    },
+    {
+      "T": 512,
+      "candidate_ms": 4.23840045929,
+      "control_ms": 4.47764854431,
+      "gpu": 3,
+      "ratio": 0.9465683644769248,
+      "saving_percent": 5.343163552307518
+    }
+  ],
+  "complete_operator": true,
+  "component_screen_positive": false,
+  "concurrent_component_timing_not_clean_single_stream": true,
+  "decision": "Proceed to own-target runtime/task screen for large narrow gains and positive actual T512; retain synthetic hot-expert T64/T4096 bulk limitation and measure full prefill. No automatic promotion.",
+  "elf_sha256": "b329b4a1fdd2405a4f1f7a40aab50eb05a85d5085bc44ad0052234a722e00f7b",
+  "gates": {
+    "T1_bound": true,
+    "actual_T512_complete_MMQ_gain": true,
+    "narrow_T2_T3_complete_gain": true,
+    "synthetic_T64_T4096_no_complete_regression": false
+  },
+  "graph_checks": "Own-target input-image, GU, hidden-image, down and ordered-combine oracles; graph poison/A-B-A; changed-input A-B-A; empty/reset; stride/capacity; source-bank readback and guards.",
+  "hardware": "four gfx906 Radeon Pro VII",
+  "independent_root_review_sha256": "695dab27beb4a1353451b5b96ed7e392ffdeca1f851be3ef4d7814d6c52599ea",
+  "kfd_after": "EMPTY",
+  "model_quality_qualified": false,
+  "numerical_oracles": {
+    "0": {
+      "cases": 2,
+      "checked_bytes": 4053248,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 169216,
+      "independent_GU_words": 98304,
+      "independent_combine_words": 24576,
+      "independent_down_words": 196608,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    },
+    "1": {
+      "cases": 2,
+      "checked_bytes": 3391744,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 101632,
+      "independent_GU_words": 114688,
+      "independent_combine_words": 28672,
+      "independent_down_words": 229376,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    },
+    "2": {
+      "cases": 3,
+      "checked_bytes": 2480819456,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 35253504,
+      "independent_GU_words": 68288512,
+      "independent_combine_words": 17072128,
+      "independent_down_words": 136577024,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    },
+    "3": {
+      "cases": 1,
+      "checked_bytes": 731555072,
+      "expert_bytes": 2359296,
+      "independent_A4_image_bytes": 4367616,
+      "independent_GU_words": 8388608,
+      "independent_combine_words": 2097152,
+      "independent_down_words": 16777216,
+      "model_capacity_qualified": false,
+      "model_quality_qualified": false,
+      "profile": "qwen4-expert-affine-w4a4-midpoint-v1",
+      "runtime_changed": false,
+      "status": "PASS_W4A4_COMPLETE_COMPONENT"
+    }
+  },
+  "numerical_target": "qwen4-expert-affine-w4a4-midpoint-v1",
+  "paired_timing_order": "control,candidate,candidate,control",
+  "production_changed": false,
+  "raw_evidence_sha256": {
+    "010-native-w4a4-complete.result.json": "3e2d63b088f14e046531b531b3c9d7517bc6d49ce454b8073994098709b36315",
+    "010-native-w4a4-complete.started.json": "9b8140517c65e06387b35fef7349b254c55808f340f6f4cb05cba97ba63d3b65",
+    "gpu0.private.log": "79495148e8f9b0084a4fde21f7be3875113553ee1dca36fcc5500a2483b73e99",
+    "gpu0.result.private.json": "8970643313386f8da42df53049a6d1e3de9bc518cb9d7de4ef537ca03fd1a49f",
+    "gpu1.private.log": "237ccaa66e8e50f03a9b7dfdebeb799a7d1cea2f4ec586512130e6012481f43f",
+    "gpu1.result.private.json": "22eabe4fb808d6764646525be08805dbe33b111689b3bbfc62611a38d2c44430",
+    "gpu2.private.log": "e47727766a541046b329e5f45c02f1323033f291ef13c7fbc6bb30d57f749a60",
+    "gpu2.result.private.json": "6cf0be5f397e2829a93dbd96c391ae8bdf11e8f73dcbb3934897dcc5e05ae20e",
+    "gpu3.private.log": "e559ca64eb9b8b483fe3ac3f490b3ca8be36f4c37f22804e7776ce4cb59738e9",
+    "gpu3.result.private.json": "fb407f9b996ead621f8999c2ec934a80b8613b7d13341f2a2e14edcbc0f03883",
+    "receipt.private.json": "acd1813e987095da81b9cf97318f8f66f915dff73ce89053be3056ee5831b2af",
+    "recomputed-timing.private.json": "4b5ee91bb924705cf1392c490922a58b0a288c5b38d19c12cca45780e78513cb"
+  },
+  "runtime_advance": false,
+  "schema": "qwen4.native-w4a4.r11-component.v1",
+  "source_commit": "4ba701ab0bea84280349f419dfbdbc121db322ba",
+  "status": "PASS_COMPONENT_DIAGNOSTIC",
+  "tensor_difference_gate": false,
+  "timing_unit": "milliseconds"
+}

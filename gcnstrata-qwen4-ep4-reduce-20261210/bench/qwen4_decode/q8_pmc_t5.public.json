@@ -1,0 +1,287 @@
+{
+  "schema": "qwen4.decode.q8-pmc.t5.v1",
+  "status": "ACTUAL_COMPONENT_COUNTER_PASS",
+  "source_commit": "52e82cbf788fd211138bcb5bfea31834c64e2ee0",
+  "elf_sha256": "a34d5452ad6d8c3233c48cf3198a3ed1933d47e58e23b05783b9a48c6dbd46a9",
+  "target_sha256": "ddf9620184778d9e286c97176ef8d0954dd29808e16755de722da8078fb12cbc",
+  "capture_sha256": "c2e115c842efa69badbd617b3a611b109a79909c449b370250deafca3e387f12",
+  "shape": {
+    "layer": 32,
+    "T": 5,
+    "K": 512,
+    "M": 2048,
+    "weight_bytes": 1114112
+  },
+  "variants": {
+    "pmc-T5-R2-LDS0-hbm": {
+      "status": "PASS",
+      "dispatches": 8,
+      "raw_receipt_sha256": "aaef9428dd6e9be3a38fc079ba9c69122786c20e4e55913b38bd9f51f6358aba",
+      "raw_csv_sha256": "16bd1a810c38efbbdfbdd35ddb6f16483ec7dcdc261e0deb6003901353d8045d",
+      "resource_metadata": {
+        "Grid_Size": 65536,
+        "Workgroup_Size": 256,
+        "LDS_Block_Size": 0,
+        "Scratch_Size": 0,
+        "VGPR_Count": 48,
+        "SGPR_Count": 32
+      },
+      "counters": {
+        "TCC_EA1_RDREQ_32B_sum": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "TCC_EA1_RDREQ_sum": {
+          "min": 8712.0,
+          "max": 8712.0,
+          "mean": 8712.0
+        },
+        "TCC_EA_RDREQ_32B_sum": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "TCC_EA_RDREQ_sum": {
+          "min": 8783.0,
+          "max": 8783.0,
+          "mean": 8783.0
+        },
+        "read_bytes_both_interfaces": {
+          "min": 1119680.0,
+          "max": 1119680.0,
+          "mean": 1119680.0
+        }
+      },
+      "diagnostic_kernel_us_median": 11.52,
+      "diagnostic_kernel_us_range": [
+        11.36,
+        11.84
+      ]
+    },
+    "pmc-T5-R2-LDS0-sq": {
+      "status": "PASS",
+      "dispatches": 8,
+      "raw_receipt_sha256": "47cac7f52773e943b8fe450aa5ef6e1f9be0445790c334d1ddde33423576227f",
+      "raw_csv_sha256": "54d9e1ae0e498e49e3e68e8d2630f2a7e10f3df19e29b23f6c873bc4a331b0a5",
+      "resource_metadata": {
+        "Grid_Size": 65536,
+        "Workgroup_Size": 256,
+        "LDS_Block_Size": 0,
+        "Scratch_Size": 0,
+        "VGPR_Count": 48,
+        "SGPR_Count": 32
+      },
+      "counters": {
+        "SQ_INSTS_SMEM": {
+          "min": 3072.0,
+          "max": 3072.0,
+          "mean": 3072.0
+        },
+        "SQ_INSTS_VALU": {
+          "min": 234496.0,
+          "max": 234496.0,
+          "mean": 234496.0
+        },
+        "SQ_INSTS_VMEM_RD": {
+          "min": 14336.0,
+          "max": 14336.0,
+          "mean": 14336.0
+        },
+        "SQ_WAVES_sum": {
+          "min": 1024.0,
+          "max": 1024.0,
+          "mean": 1024.0
+        }
+      },
+      "diagnostic_kernel_us_median": 11.44,
+      "diagnostic_kernel_us_range": [
+        11.2,
+        11.68
+      ]
+    },
+    "pmc-T5-R2-LDS0-lds": {
+      "status": "PASS",
+      "dispatches": 8,
+      "raw_receipt_sha256": "43290407ca8bfa18026ea990af67062aa1e34646eea9e5b99dfb8faad811f6b6",
+      "raw_csv_sha256": "afaa35525c8b091f5cb78ad35f5fa62be832933eb8f95fbc4a4b1b8bf05db136",
+      "resource_metadata": {
+        "Grid_Size": 65536,
+        "Workgroup_Size": 256,
+        "LDS_Block_Size": 0,
+        "Scratch_Size": 0,
+        "VGPR_Count": 48,
+        "SGPR_Count": 32
+      },
+      "counters": {
+        "SQ_INSTS_LDS": {
+          "min": 61440.0,
+          "max": 61440.0,
+          "mean": 61440.0
+        },
+        "SQ_LDS_BANK_CONFLICT": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "SQ_WAIT_INST_LDS": {
+          "min": 19342.0,
+          "max": 20190.0,
+          "mean": 19926.25
+        },
+        "SQ_WAVES_sum": {
+          "min": 1024.0,
+          "max": 1024.0,
+          "mean": 1024.0
+        }
+      },
+      "diagnostic_kernel_us_median": 11.44,
+      "diagnostic_kernel_us_range": [
+        11.36,
+        11.52
+      ]
+    },
+    "pmc-T5-R1-LDS1-hbm": {
+      "status": "PASS",
+      "dispatches": 8,
+      "raw_receipt_sha256": "8b73ed724a6d9c8dbfd1b9d9c6818064a4f731c872e66c3e8b292e7d16add77d",
+      "raw_csv_sha256": "2efeaefc919304f65ac68d20c65be7e9bfb1d000f580168b33a415a9168c56ef",
+      "resource_metadata": {
+        "Grid_Size": 131072,
+        "Workgroup_Size": 256,
+        "LDS_Block_Size": 0,
+        "Scratch_Size": 0,
+        "VGPR_Count": 28,
+        "SGPR_Count": 32
+      },
+      "counters": {
+        "TCC_EA1_RDREQ_32B_sum": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "TCC_EA1_RDREQ_sum": {
+          "min": 8731.0,
+          "max": 8731.0,
+          "mean": 8731.0
+        },
+        "TCC_EA_RDREQ_32B_sum": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "TCC_EA_RDREQ_sum": {
+          "min": 8750.0,
+          "max": 8750.0,
+          "mean": 8750.0
+        },
+        "read_bytes_both_interfaces": {
+          "min": 1118784.0,
+          "max": 1118784.0,
+          "mean": 1118784.0
+        }
+      },
+      "diagnostic_kernel_us_median": 56.72,
+      "diagnostic_kernel_us_range": [
+        56.479,
+        57.12
+      ]
+    },
+    "pmc-T5-R1-LDS1-sq": {
+      "status": "PASS",
+      "dispatches": 8,
+      "raw_receipt_sha256": "5fb53e95df28837b823139fdcf4e98ad10dff1665fb4506e57e020987c0a16e5",
+      "raw_csv_sha256": "2813baeef3b06cfc61a9d51db83b51bacb7043c184ecddaac78f7cd7d1e18f91",
+      "resource_metadata": {
+        "Grid_Size": 131072,
+        "Workgroup_Size": 256,
+        "LDS_Block_Size": 0,
+        "Scratch_Size": 0,
+        "VGPR_Count": 28,
+        "SGPR_Count": 32
+      },
+      "counters": {
+        "SQ_INSTS_SMEM": {
+          "min": 6144.0,
+          "max": 6144.0,
+          "mean": 6144.0
+        },
+        "SQ_INSTS_VALU": {
+          "min": 322048.0,
+          "max": 322048.0,
+          "mean": 322048.0
+        },
+        "SQ_INSTS_VMEM_RD": {
+          "min": 5632.0,
+          "max": 5632.0,
+          "mean": 5632.0
+        },
+        "SQ_WAVES_sum": {
+          "min": 2048.0,
+          "max": 2048.0,
+          "mean": 2048.0
+        }
+      },
+      "diagnostic_kernel_us_median": 56.72,
+      "diagnostic_kernel_us_range": [
+        56.48,
+        56.96
+      ]
+    },
+    "pmc-T5-R1-LDS1-lds": {
+      "status": "PASS",
+      "dispatches": 8,
+      "raw_receipt_sha256": "ea5711bcad77027c1a3eb5d252680885ccee9cf2575817d5df150d9bf52a40ea",
+      "raw_csv_sha256": "928c3995f9af569a752a88d0c26c344837d37a324fd785fc44e734272e335e8a",
+      "resource_metadata": {
+        "Grid_Size": 131072,
+        "Workgroup_Size": 256,
+        "LDS_Block_Size": 0,
+        "Scratch_Size": 0,
+        "VGPR_Count": 28,
+        "SGPR_Count": 32
+      },
+      "counters": {
+        "SQ_INSTS_LDS": {
+          "min": 83456.0,
+          "max": 83456.0,
+          "mean": 83456.0
+        },
+        "SQ_LDS_BANK_CONFLICT": {
+          "min": 40960.0,
+          "max": 40960.0,
+          "mean": 40960.0
+        },
+        "SQ_WAIT_INST_LDS": {
+          "min": 480715.0,
+          "max": 503184.0,
+          "mean": 489816.375
+        },
+        "SQ_WAVES_sum": {
+          "min": 2048.0,
+          "max": 2048.0,
+          "mean": 2048.0
+        }
+      },
+      "diagnostic_kernel_us_median": 56.8,
+      "diagnostic_kernel_us_range": [
+        56.48,
+        56.96
+      ]
+    }
+  },
+  "scope": [
+    "Same actual shared-down matrix as the T8 receipt; canonical Q8_1 inputs from the leading five captured verifier rows. Fullword/input/weight/canary checks passed in every arm.",
+    "Eight selected graph dispatches per arm. All six counter CSVs independently parsed and checked against retained receipts; duplicate identity records rejected.",
+    "Dispatch counter profiling serializes kernels. Diagnostic times are not clean throughput; identical HBM counts across replays do not prove ordinary warm-cache behavior.",
+    "VGPR_Count is captured kernel resource metadata; SQ_WAVES counts launched waves. Neither establishes achieved occupancy. LDS_Block_Size=0 in SDK CSV must not be treated as zero dynamic LDS allocation.",
+    "No model TG, TTCR, prefill or clean-kernel speed claim derives from these counters."
+  ],
+  "findings": [
+    "R1/LDS reads 0.0800% fewer observed HBM bytes than R2/global (1118784 versus 1119680); both are near one full matrix read. HBM traffic reduction does not explain this width-specific preference.",
+    "At T5 R1/LDS has fewer VMEM read instructions (5632 versus 14336), lower reported VGPR count (28 versus 48), but more VALU instructions (322048 versus 234496) and twice as many launched waves.",
+    "T5 raw SQ_WAIT_INST_LDS mean rises from 19926.25 to 489816.375, while SQ_LDS_BANK_CONFLICT rises from 0 to 40960. The serialized diagnostic kernel times are about 11.36 us for R2/global and 56.8 us for R1/LDS. This counter pattern is a discriminator for LDS-side work/wait, not a measurement of achieved occupancy or proof of one specific hardware cause.",
+    "The T5 diagnostic preference differs from T8 despite similarly unchanged HBM bytes. No additional profiling or production policy change is justified from these diagnostic times alone."
+  ],
+  "related_t8_receipt_sha256": "ae0591552683ea94f335e317ef63de664512ed46104ba121949c4ca588f91e00"
+}

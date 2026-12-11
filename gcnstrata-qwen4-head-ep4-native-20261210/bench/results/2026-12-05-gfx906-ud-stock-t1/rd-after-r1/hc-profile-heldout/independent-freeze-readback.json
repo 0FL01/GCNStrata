@@ -1,0 +1,40 @@
+{
+  "GPU_MI50_HTTP_build_production_called": false,
+  "HC_root_pin": "7a5f18462de60d43fc8f621a386ac584d2105d2a15a52af096b36ad213f87e82",
+  "final_source_pins": {
+    "README_RU.md": "b3a3d09e627719ad40cfa95f8113b3991f8d5234ff1435c9492a5d062f2d81f6",
+    "driver.py": "9b3bd73875ae07fb65db4433d9f0b968e032146a16194a35665c39b439ac1a6f",
+    "evidence.py": "33d7cdff277fb67629c82dedcb4df2b2b33582da6b1e4a5a49746ca1e0993932",
+    "hc_evidence.py": "4bacc01fee71c1b762f6f3a293b24362a4a8d9751e673e20622a358ce26a1297",
+    "host_check.py": "fbe6ca03371eddb1632cf54f7974f817680982b536d96c069afe01be969cb1c3",
+    "httpserver.py": "1fc68688a50ae88cb983016ed7f1283ac157cd846aeace9d849127f3208dbb61",
+    "native_observer.py": "a21324a5cc8c6cf334c67236593493fb8ca37b2b9c1351a47651d3270dd03ad5",
+    "preflight.py": "5f59175ea24ebccb1352aea8459f98f04529adfb1356a7b5dae14d64d5a02ae6",
+    "runtime_config.py": "67cf4683af64073454c816552f2d119af0b64e651c0acc6c9e940e7c173a115c",
+    "semantic_replay.py": "b92a6eb19927ed201a6f7367ca54ced829b9e07e71ca2e2a91abddb797e69bdb"
+  },
+  "frozen_files_changed": false,
+  "input": {
+    "arms": [
+      "C0",
+      "N1",
+      "P1"
+    ],
+    "bytes": 1649171,
+    "files": 221,
+    "hardware_started": false,
+    "host_sha256": "be5309bf5a695b587aa44a26f6e821a7529e79e662fd38a4248262d51f10558e",
+    "manifest_sha256": "9dba1c314927f6c2549f4df7477786a1c9dfa32f3781a7ab5b8c7853a71c1014",
+    "name": "t1-hc-profile-feedback-heldout-v1",
+    "root_HC_state_analysis_sha256": "7a5f18462de60d43fc8f621a386ac584d2105d2a15a52af096b36ad213f87e82",
+    "root_review_before_lease": true,
+    "selected_T1_recovery": true,
+    "sha256": "60675ecd1284079c7d3f4941ff49776e5d0739b7260079617c26eb8f3d9afd72",
+    "tar_members": 222
+  },
+  "lease_kit_files_checked": 4,
+  "packet": "t1-hc-profile-feedback-heldout-v1",
+  "payloads": 221,
+  "status": "NC_FROZEN_HTTP_HC_PROFILE_ARCHIVE_READBACK_PASS",
+  "unchanged_donor_payloads_checked": 118
+}

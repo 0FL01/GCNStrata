@@ -1,0 +1,45 @@
+{
+  "base_commit": "ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a",
+  "base_tree": "ef3eb6b2cea8060009f7db085f969f20a200d472",
+  "base_manifest_sha256": "cc6029f566150f8034a7d9fb00f9622891b144de2dfab3c6a9f3a2649072e2af",
+  "base_files": 5100,
+  "candidate": {
+    "src/program/generate.cpp": "729049b008d98265e7aedbc7964c7b4e9d4ad978a5e63dec0a201ee184ea6234"
+  },
+  "patch_sha256": "4a9bba48de4e4a282e85b2f774ef3056e570eeacc2e445dd20faad60ac269da7",
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "configure": [
+    "cmake",
+    "-S",
+    "/src",
+    "-B",
+    "/build",
+    "-G",
+    "Unix Makefiles",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_HIP_ARCHITECTURES=gfx906",
+    "-DSTRATA_HIP_GFX906=ON",
+    "-DSTRATA_GGML_DIR=/llama",
+    "-DSTRATA_BUILD_TESTS=ON",
+    "-DSTRATA_BUILD_CONVERSATION_TESTS=ON",
+    "-DSTRATA_GFX906_HC_BF16_N4=ON",
+    "-DSTRATA_GFX906_HC_F16_EXACT=ON",
+    "-DSTRATA_GFX906_HC_BF16_CLONE=ON",
+    "-DSTRATA_ORCA_Q4KS_MMQ=ON",
+    "-DSTRATA_UD_Q5_MMQ_PROBE=ON",
+    "-DSTRATA_UD_CPU_ROLE_PROBE=ON",
+    "-DSTRATA_UD_Q6_DENSE_PROBE=ON",
+    "-DSTRATA_UD_BF16_DENSE_PROBE=OFF",
+    "-DSTRATA_GFX906_UD_DIRECT_MMQ=ON",
+    "-DSTRATA_UD_DIRECT_MMQ_PROBE=ON",
+    "-DSTRATA_UD_Q5_DOWN_LDS_PROBE=ON",
+    "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+    "-DCMAKE_CXX_COMPILER_LAUNCHER=/ccache-tool/launch",
+    "-DCMAKE_HIP_COMPILER_LAUNCHER=/ccache-tool/launch",
+    "-DSTRATA_UD_ADAPTED_GDN_PROBE=ON"
+  ],
+  "only_source_delta": [
+    "src/program/generate.cpp"
+  ],
+  "GPU_devices_passed": false
+}

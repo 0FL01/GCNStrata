@@ -1,0 +1,288 @@
+{
+  "status": "OBSERVED_PREFIX_ACCOUNTING_PASS",
+  "analysis_sha256": "ca87403c3e3a6c3c42253f685defffb887b9b3323ed54385a5a23d8eba4cbfd5",
+  "matched_requests": 28,
+  "matched_emitted_tokens": 12993,
+  "interpretation": [
+    "Adaptive acceptance is conditional on confidence-based offering; unoffered suffixes are unknown.",
+    "Fixed B8 and adaptive runs visit different anchor positions; their prefix histograms are not paired samples.",
+    "Reported policy W(T) is affine and cannot identify actual nonlinear costs.",
+    "No counterfactual throughput or recovery of censored tokens is claimed."
+  ],
+  "arms": [
+    {
+      "arm": "q8-fullwidth-adaptive-full",
+      "request_evidence_sha256": "8e54b78f561f01b4f8f91b75638f5cfb39cf630cd4859ace6bbe15d866da14fa",
+      "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843",
+      "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+      "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+      "totals": {
+        "generated": 12993,
+        "windows": 4547,
+        "warm_windows": 4519,
+        "accepted": 8472,
+        "offered": 10495,
+        "raw_accept_plus_anchor_minus_emitted": 26,
+        "warm_T1_windows": 397,
+        "decode_ms": 128680.7,
+        "prefill_ms": 59712.6,
+        "depth_accepted": [
+          3289,
+          1944,
+          1178,
+          781,
+          546,
+          430,
+          304
+        ],
+        "depth_tested": [
+          4122,
+          2207,
+          1300,
+          817,
+          571,
+          441,
+          318
+        ],
+        "first_reject_at_depth": [
+          833,
+          263,
+          122,
+          36,
+          25,
+          11,
+          14
+        ],
+        "right_censored_after_depth": [
+          1082,
+          644,
+          361,
+          210,
+          105,
+          112,
+          304
+        ],
+        "pooled_tg": 100.97085266088854,
+        "generated_per_window": 2.857488453925665,
+        "mean_offered_per_warm_window": 2.322416463819429,
+        "conditional_acceptance_by_observed_depth": [
+          0.7979136341581756,
+          0.8808337109198007,
+          0.9061538461538462,
+          0.95593635250918,
+          0.9562171628721541,
+          0.9750566893424036,
+          0.9559748427672956
+        ]
+      }
+    },
+    {
+      "arm": "q8-adaptive-full",
+      "request_evidence_sha256": "f47cf6ce1a8dc31b44bb61e7cc538045c9aef1b7010bdbe5de5d831cdb0380cc",
+      "source_commit": "f7d2c19284b96a5bdf575534136d2f87f0416c73",
+      "elf_sha256": "179707caf3ab3c653af4b0474b714c75f78dd4c0a9d4664306c4f15ad9e7f26b",
+      "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+      "totals": {
+        "generated": 12993,
+        "windows": 4498,
+        "warm_windows": 4470,
+        "accepted": 8534,
+        "offered": 10720,
+        "raw_accept_plus_anchor_minus_emitted": 39,
+        "warm_T1_windows": 238,
+        "decode_ms": 138688.0,
+        "prefill_ms": 59754.4,
+        "depth_accepted": [
+          3309,
+          2009,
+          1159,
+          784,
+          549,
+          430,
+          294
+        ],
+        "depth_tested": [
+          4232,
+          2343,
+          1276,
+          823,
+          575,
+          442,
+          306
+        ],
+        "first_reject_at_depth": [
+          923,
+          334,
+          117,
+          39,
+          26,
+          12,
+          12
+        ],
+        "right_censored_after_depth": [
+          966,
+          733,
+          336,
+          209,
+          107,
+          124,
+          294
+        ],
+        "pooled_tg": 93.68510613751731,
+        "generated_per_window": 2.8886171631836373,
+        "mean_offered_per_warm_window": 2.3982102908277403,
+        "conditional_acceptance_by_observed_depth": [
+          0.7818998109640832,
+          0.8574477166026462,
+          0.908307210031348,
+          0.9526123936816525,
+          0.9547826086956521,
+          0.9728506787330317,
+          0.9607843137254902
+        ]
+      }
+    },
+    {
+      "arm": "candidate-dflash-fixed8-full",
+      "request_evidence_sha256": "03a171e0b19c19bf698915b1e5b4a892f602dd6c1d62c25343c86a27f842352d",
+      "source_commit": "2a74573558b298533ee3c3210124e6c337338579",
+      "elf_sha256": "ea30e7732e3237eb55b2d4f78e1f2ff72e70b16c9749f492ca0160e6273150c4",
+      "config_sha256": "dce9ad0d8e91868029de9470b74260c31e917a73921ee3de7711b07e73b22b51",
+      "totals": {
+        "generated": 12993,
+        "windows": 3711,
+        "warm_windows": 3683,
+        "accepted": 9336,
+        "offered": 25781,
+        "raw_accept_plus_anchor_minus_emitted": 54,
+        "warm_T1_windows": 0,
+        "decode_ms": 201532.4,
+        "prefill_ms": 59615.7,
+        "depth_accepted": [
+          2763,
+          1974,
+          1439,
+          1089,
+          858,
+          675,
+          538
+        ],
+        "depth_tested": [
+          3683,
+          2763,
+          1974,
+          1439,
+          1089,
+          858,
+          675
+        ],
+        "first_reject_at_depth": [
+          920,
+          789,
+          535,
+          350,
+          231,
+          183,
+          137
+        ],
+        "right_censored_after_depth": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          538
+        ],
+        "pooled_tg": 64.47102302160843,
+        "generated_per_window": 3.5012126111560224,
+        "mean_offered_per_warm_window": 7.0,
+        "conditional_acceptance_by_observed_depth": [
+          0.7502036383383112,
+          0.7144408251900108,
+          0.7289766970618035,
+          0.7567755385684504,
+          0.7878787878787878,
+          0.7867132867132867,
+          0.797037037037037
+        ],
+        "uncensored_raw_accepted_prefix_histogram_0_to_7": [
+          920,
+          789,
+          535,
+          350,
+          231,
+          183,
+          137,
+          538
+        ]
+      }
+    },
+    {
+      "arm": "candidate-dflash-adaptive-full",
+      "request_evidence_sha256": "f933691ff5c6cea3a13ae45e02b18ebd64134f776128dab565ea5863bf808ec9",
+      "source_commit": "2a74573558b298533ee3c3210124e6c337338579",
+      "elf_sha256": "ea30e7732e3237eb55b2d4f78e1f2ff72e70b16c9749f492ca0160e6273150c4",
+      "config_sha256": "21028ee75b60fce91eeb124e13787288a95076be575335da14555b951daecc0c",
+      "totals": {
+        "generated": 12993,
+        "windows": 4437,
+        "warm_windows": 4409,
+        "accepted": 8591,
+        "offered": 10914,
+        "raw_accept_plus_anchor_minus_emitted": 35,
+        "warm_T1_windows": 181,
+        "decode_ms": 146840.0,
+        "prefill_ms": 59610.4,
+        "depth_accepted": [
+          3281,
+          2044,
+          1170,
+          786,
+          552,
+          439,
+          319
+        ],
+        "depth_tested": [
+          4228,
+          2413,
+          1296,
+          821,
+          581,
+          450,
+          334
+        ],
+        "first_reject_at_depth": [
+          947,
+          369,
+          126,
+          35,
+          29,
+          11,
+          15
+        ],
+        "right_censored_after_depth": [
+          868,
+          748,
+          349,
+          205,
+          102,
+          105,
+          319
+        ],
+        "pooled_tg": 88.48406428766003,
+        "generated_per_window": 2.9283299526707234,
+        "mean_offered_per_warm_window": 2.475391245180313,
+        "conditional_acceptance_by_observed_depth": [
+          0.7760170293282876,
+          0.8470783257355988,
+          0.9027777777777778,
+          0.9573690621193667,
+          0.9500860585197934,
+          0.9755555555555555,
+          0.9550898203592815
+        ]
+      }
+    }
+  ]
+}

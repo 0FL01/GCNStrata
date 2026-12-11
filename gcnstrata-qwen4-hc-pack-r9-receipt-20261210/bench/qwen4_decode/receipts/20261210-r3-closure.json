@@ -1,0 +1,29 @@
+{
+  "schema": "qwen4.decode.r3-closure.v1",
+  "status": "RESEARCH_CYCLE_CLOSED_SELECTED64_RESTORED",
+  "jobs": 33,
+  "successful_jobs": 31,
+  "failed_jobs": [
+    "030-ep-fixed4.json",
+    "048-tp-owner3-T4-min8192-uncached0.json"
+  ],
+  "timed_out_jobs": [],
+  "research_failures": [
+    "Original EP4 whole-window first epoch rejected; later stage-local EP4 exact but slower.",
+    "Selective TP cached output failed a same-graph device consumer; uncached output passed component checks."
+  ],
+  "lease_exit": 0,
+  "worker_stopping": false,
+  "restored_selected_source": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843",
+  "restored_selected_elf": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+  "restored_healthy_loaded_idle": true,
+  "private_evidence_sha256": "311e94456b0da6cb50069a1f483cb0e9b7ed8d8c96737c9f5000458092dbaa19",
+  "retained_file_hashes": {
+    "closure-jobs.private.json": "c1d7876dac469ed260d13ed8a05c5a5c052e592b274466f3ce268ac7f300f736",
+    "worker.finished.json": "b81bf766bd3fedae3882f3d859c033e4ec0842e01731be19ddb3f43cbf1491ef",
+    "lease.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "restored.log": "ab0bc6d490189b5f3f709828311a0b58d1e4cd7ef9fa390b7b0309408d4cc2a1",
+    "binding.private.json": "ab7df1bfe7826b9891a0faf181d76b405bbee7539f5c1786038603c538f52ed8"
+  },
+  "scope": "Hardware ownership/recovery closure only. Expected research failures are retained, never relabelled PASS. Decode200 goal remains open."
+}

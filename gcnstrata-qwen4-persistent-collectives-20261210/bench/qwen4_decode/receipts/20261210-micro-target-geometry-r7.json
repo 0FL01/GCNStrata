@@ -1,0 +1,243 @@
+{
+  "arms": {
+    "e12_linear8": {
+      "accept": 86,
+      "canonical_L": 3878,
+      "canonical_bank4_sha256": "060099a95ff211baaf770066e32f62cc844e6fe14fb5ca96863d669f8dacf60d",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "finish": "length",
+      "full_gdn_canonical_bytes": 65863680,
+      "full_gdn_fingerprints_sha256": "b46724c8399406c7f24703c9e1022e14e2bd79f050fe9cccbfad6bc90bb353d1",
+      "full_gdn_rows": 30,
+      "generated": 128,
+      "historical_common_prefix": 83,
+      "historical_prefix_equal": false,
+      "input_sha256": "675d0c7452c3c83e24de08c79b2b95e667742db23cf660db26cc50519f6287ae",
+      "native_log_sha256": "f197725ae07be4717156bf065552828ab5d82ee9ed873940519796dd71cad3ad",
+      "offered": 294,
+      "output_ids_sha256": "44ea2760fb228322f2c5faaa3e2c63d3e04e6cede5551b60b08002379c55b18a",
+      "prefill_boundaries": [
+        768,
+        1536,
+        2304,
+        3072,
+        3747,
+        3750
+      ],
+      "read_n": 3751,
+      "resolved_request_sha256": "336c1d8ad75ec0b724d1c7aa6c848060824964e98a0103da1c36afbb5084d876",
+      "reused": 0,
+      "row_sha256": "0e1a2c0f9c1329d073f8043973f9fa43c2625620f8d4465d42c0f1296520a477",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+      "tg_ms": 2206.2
+    },
+    "e12_micro8": {
+      "accept": 86,
+      "canonical_L": 3878,
+      "canonical_bank4_sha256": "060099a95ff211baaf770066e32f62cc844e6fe14fb5ca96863d669f8dacf60d",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "finish": "length",
+      "full_gdn_canonical_bytes": 65863680,
+      "full_gdn_fingerprints_sha256": "b46724c8399406c7f24703c9e1022e14e2bd79f050fe9cccbfad6bc90bb353d1",
+      "full_gdn_rows": 30,
+      "generated": 128,
+      "historical_common_prefix": 83,
+      "historical_prefix_equal": false,
+      "input_sha256": "675d0c7452c3c83e24de08c79b2b95e667742db23cf660db26cc50519f6287ae",
+      "native_log_sha256": "91913029833462dca39160548142a459a3de00048e8e922b4415c72f3786c82e",
+      "offered": 294,
+      "output_ids_sha256": "44ea2760fb228322f2c5faaa3e2c63d3e04e6cede5551b60b08002379c55b18a",
+      "prefill_boundaries": [
+        768,
+        1536,
+        2304,
+        3072,
+        3747,
+        3750
+      ],
+      "read_n": 3751,
+      "resolved_request_sha256": "15ff125c3c2c9cb4b6b91372f6a60d02084ebe8534d33634faeb35a8c8734043",
+      "reused": 0,
+      "row_sha256": "48cde0e5d1640405efea9f277f1c1975596ee33cee5366d0284c6d6b5f97763d",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+      "tg_ms": 1673.3
+    },
+    "e12_t1": {
+      "accept": 0,
+      "canonical_L": 3878,
+      "canonical_bank4_sha256": "060099a95ff211baaf770066e32f62cc844e6fe14fb5ca96863d669f8dacf60d",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "finish": "length",
+      "full_gdn_canonical_bytes": 65863680,
+      "full_gdn_fingerprints_sha256": "b46724c8399406c7f24703c9e1022e14e2bd79f050fe9cccbfad6bc90bb353d1",
+      "full_gdn_rows": 30,
+      "generated": 128,
+      "historical_common_prefix": 83,
+      "historical_prefix_equal": false,
+      "input_sha256": "675d0c7452c3c83e24de08c79b2b95e667742db23cf660db26cc50519f6287ae",
+      "native_log_sha256": "3ee9c4f47ac66f1eb461789034da550552618a555624caaf8e1654b645832f52",
+      "offered": 0,
+      "output_ids_sha256": "44ea2760fb228322f2c5faaa3e2c63d3e04e6cede5551b60b08002379c55b18a",
+      "prefill_boundaries": [
+        768,
+        1536,
+        2304,
+        3072,
+        3747,
+        3750
+      ],
+      "read_n": 3751,
+      "resolved_request_sha256": "f1b7b8bb5400cdd3da4330bda9b323a57ab889d3af7ddfea6f4fe79a6b7d45b1",
+      "reused": 0,
+      "row_sha256": "349855c10b98b3d79685a433044dea36a4c0ce1c44eedb88b6b8fa33d1635633",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+      "tg_ms": 1937.4
+    },
+    "selected64_t1": {
+      "accept": 0,
+      "canonical_L": 3878,
+      "canonical_bank4_sha256": "060099a95ff211baaf770066e32f62cc844e6fe14fb5ca96863d669f8dacf60d",
+      "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+      "finish": "length",
+      "full_gdn_rows": 0,
+      "generated": 128,
+      "historical_common_prefix": 83,
+      "historical_prefix_equal": false,
+      "input_sha256": "675d0c7452c3c83e24de08c79b2b95e667742db23cf660db26cc50519f6287ae",
+      "native_log_sha256": "35b0a84cc959d5747045832c69426c1c4abb71987c77db057e8088f9dbbe7abd",
+      "offered": 0,
+      "output_ids_sha256": "44ea2760fb228322f2c5faaa3e2c63d3e04e6cede5551b60b08002379c55b18a",
+      "prefill_boundaries": [
+        768,
+        1536,
+        2304,
+        3072,
+        3747,
+        3750
+      ],
+      "read_n": 3751,
+      "resolved_request_sha256": "157e535cc31e11242a6d4769f834cc3c4462f5022074210952e7fb2c1d8877fe",
+      "reused": 0,
+      "row_sha256": "30c358526f152aa059a7a95386189cd62dcaf237fe1954dcae9b626e16798f63",
+      "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843",
+      "tg_ms": 1933.7
+    }
+  },
+  "comparisons": {
+    "e12_linear8__e12_micro8": {
+      "bank4_equal": true,
+      "common_prefix": 128,
+      "full30_equal": true,
+      "prefill_boundaries_equal": true,
+      "tokens_equal": true
+    },
+    "e12_t1__e12_linear8": {
+      "bank4_equal": true,
+      "common_prefix": 128,
+      "full30_equal": true,
+      "prefill_boundaries_equal": true,
+      "tokens_equal": true
+    },
+    "e12_t1__e12_micro8": {
+      "bank4_equal": true,
+      "common_prefix": 128,
+      "full30_equal": true,
+      "prefill_boundaries_equal": true,
+      "tokens_equal": true
+    },
+    "selected64_t1__e12_t1": {
+      "bank4_equal": true,
+      "common_prefix": 128,
+      "prefill_boundaries_equal": true,
+      "tokens_equal": true
+    }
+  },
+  "conditions": {
+    "cap": 128,
+    "checkpoint": 1,
+    "configured_context": 350000,
+    "conversation_cache_mib": 2048,
+    "corpus_index": 23,
+    "fresh_process_per_arm": true,
+    "greedy": true,
+    "input_tokens": 3751,
+    "kv": "int8",
+    "pipeline_windows": 0,
+    "prompt_cache": 4,
+    "prompt_chunk_observed": 768
+  },
+  "date": "2026-12-10",
+  "driver_sha256": "2261bc4649a8f1c24625b3fb03f9881d6366f0801ebffe54a757bfd31838c742",
+  "driver_source_commit": "fda29378a6c713d40ee92192303540789f88b4ad",
+  "evidence": {
+    "collection_bytes": 1263260,
+    "collection_files": 82,
+    "collection_sha256": "a3c8453bf743f9d072cf3670549a2bf624e1e1558484c282e742fca7bc1840ce",
+    "job_sha256": "60864357e084565f752bf26a7ea87e36ee42d5d9218c83332afe070b3d9860b9",
+    "summary_sha256": "d1f15d459b1bfffe15611e9dae38a98732b4a176e081b2ee6b6d9d5bd034cb7c",
+    "worker_result_sha256": "00d78f313d4af5a8f3c67f5d61eb2a2a99cf40d3bebb346853d0e1bf23edb693"
+  },
+  "hardware": {
+    "architecture": "gfx906",
+    "devices": 4,
+    "layer_split": [
+      10,
+      20,
+      30
+    ],
+    "memory_gib_each": 16
+  },
+  "historical_comparison": {
+    "additional_observed_boundary": 3747,
+    "all_four_arms_match_historical_128_prefix": false,
+    "causal_isolation": false,
+    "common_output_prefix_tokens": 83,
+    "discriminator_prefill_boundaries": [
+      768,
+      1536,
+      2304,
+      3072,
+      3747,
+      3750
+    ],
+    "first_difference_zero_based": 83,
+    "historical_prefill_boundaries": [
+      768,
+      1536,
+      2304,
+      3072,
+      3750
+    ],
+    "interpretation": "All four arms reproduce the same different trajectory under matched checkpoint/state-cache geometry. The additional PP boundary is observed, not independently isolated as the cause.",
+    "original_selected64_t1_reproduces_difference": true
+  },
+  "identities": {
+    "binding_sha256": "4945588bcec4cbb47a1712eb53fa8a3aeb16cb4bddfa00106ff3ec8112838905",
+    "cross_qualification_sha256": "ac00e0b8510667e6e899019fa58fc221dda9cd721bc124e4df96118ab888d87a",
+    "historical_cache0_requests_sha256": "8e54b78f561f01b4f8f91b75638f5cfb39cf630cd4859ace6bbe15d866da14fa",
+    "lease_plan_sha256": "772d034d7c72c84b1492ee295dd7e1c33be997be85170c0670fd2eaa32b57b1b",
+    "plan_sha256": "c8f7cdeb2002b97111c61612e3bdda34d009dc6fa57247165f078b81b9ab7d48",
+    "tools_manifest_sha256": "071d6117764493199505090a558db82c2feb200b4aa260b7acaf41843f815101"
+  },
+  "limits": [
+    "Selected64 exposes the legacy four-owner committed state observer; full30 byte fingerprints are available only in the three e12 arms.",
+    "Full30 compares 65,863,680 canonical recurrent+convolution bytes at the completed frontier; raw MTP, spare/rejected cells and bytewise state capture are not claimed.",
+    "Single input and cap128 do not establish full task quality, sampled generation, STOP/reset, 350K execution, live throughput or production qualification.",
+    "Cold per-arm timings are retained for audit only; no clean speed claim from this discriminator.",
+    "Historical cache0 replay remains a different comparison; 040 is preserved as FAIL.",
+    "No explicit RESET command exists in this native protocol; future repeated-request controls must be labelled hot/repeat and compared by actual reuse/work."
+  ],
+  "retained_040_failure": {
+    "actual_original_128_ids_equal_041": true,
+    "error": "Exact historical cold target",
+    "failed_before_diagnostic_off_or_on": true,
+    "model_overlap_evidence": false,
+    "original_native_log_sha256": "0d36e612c8320099db1d02758a9f0e235c1cb744d24da365f820d2fc348c9d1a",
+    "plan_sha256": "bbcf8cbe7bb2a51ff1c47325993179507ccc413be8bb55a65ec08a1915b963b5",
+    "status": "FAIL",
+    "summary_sha256": "74e2129619f4611b028cf43e38caf14d9531797ec9945b10101d8ec697b0be69"
+  },
+  "schema": "qwen4.micro-target-discriminator-public.v1",
+  "scope": "One actual AgentOps input, fresh native process per arm, greedy, checkpoint1 and state/cache geometry; bounded equivalence, not a release or historical oracle rewrite.",
+  "status": "MATCHED_GEOMETRY_TARGET_EQUIVALENCE_PASS_HISTORICAL_MISMATCH_RETAINED"
+}

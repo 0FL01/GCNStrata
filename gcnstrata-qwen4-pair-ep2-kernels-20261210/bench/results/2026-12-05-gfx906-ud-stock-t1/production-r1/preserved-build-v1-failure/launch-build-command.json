@@ -1,0 +1,17 @@
+[
+  "python3",
+  "-B",
+  "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-tools/build_main_t1_v4_delta.py",
+  "--commit",
+  "9b506394674ac6165c06005c78295221365a50fa",
+  "--archive-sha256",
+  "eee70e362560068316bbfc625402335fe18a264d499a6a5de6ce99c993ec4258",
+  "--manifest-sha256",
+  "b9ee3fd8b7b75badc272818714a858db9e0a9608a376451b1f9863d99a4a344e",
+  "--tools-manifest-sha256",
+  "ddb2ad0da9c965cd692c07ea1cc82aa6e3f3a0ea36ccbecd22275c0db2067d24",
+  "--root-proof",
+  "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-launch-v1/root-qualification.json",
+  "--root-proof-sha256",
+  "1ea0ea73abec0517a86e0f2bb6bc7f9496594cbbe8d21a083789ccb3f9aa46e2"
+]

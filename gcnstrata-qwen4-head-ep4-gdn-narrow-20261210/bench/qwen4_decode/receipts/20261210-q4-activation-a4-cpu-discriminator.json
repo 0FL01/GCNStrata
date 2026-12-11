@@ -1,0 +1,1177 @@
+{
+  "actual_T": 2,
+  "actual_route_rows": 16,
+  "bank_sha256": "56feb5025b70938c2c2041dae5a94021bff21fb07f6976c227bcb7eba0b36d02",
+  "build_command": [
+    "c++",
+    "-std=c++20",
+    "-O2",
+    "-shared",
+    "-fPIC",
+    "-ffp-contract=off",
+    "-I",
+    "<source>/include",
+    "<source>/bench/qwen4_decode/activation_precision_proxy.cpp",
+    "-o",
+    "<private-output>/activation_precision_proxy.so"
+  ],
+  "capture_sha256": "5886dbb60fbef67863f64729768c116d01428a245a4a14e02b6ae85f5975d5cf",
+  "cpu_helper_sha256": "d46d10b5fd633884b9d46658780a0c43222173da08b24cbb04790747f7fea41c",
+  "distinct_experts": 12,
+  "gpu_executed": false,
+  "independent_review": {
+    "actual_routes": 16,
+    "all_numerical_fields_exact_on_replay": true,
+    "baseline_combined_vs_native_nrmse": 1.524448570302634e-07,
+    "checks": [
+      "Original Q4_K GU and Q5_K down geometry, byte ranges and original dequantizer row orientations correct",
+      "Every original token-slot route filled; original route weights and already-gated shared output held constant",
+      "Only GU activation reconstruction changes; SwiGLU follows each candidate GU then A8 hidden reconstruction and original down",
+      "Symmetric A4 group32/16/8, rounded16 clamp, high4 midpoint and minmax formulas match labels and signed-nibble domain",
+      "FP64 diagnostic NRMSE/cosine/maximum comparisons are against CPU A8 reference; separately checks reference close to actual captured target",
+      "No tensor ceiling, task-quality/performance/capacity or native math parity asserted"
+    ],
+    "combined_A4_nrmse": {
+      "a8_high4_midpoint": 0.07420223312654738,
+      "a8_minmax_a4_g32": 0.06055368464616662,
+      "a8_round16_clamp": 0.07252090126585749,
+      "symmetric_a4_g16": 0.06636852076433762,
+      "symmetric_a4_g32": 0.0780068697230073,
+      "symmetric_a4_g8": 0.05504727194409568
+    },
+    "distinct_experts": 12,
+    "gpu_executed": false,
+    "limits": [
+      "CPU source and deterministic replay of same implementation; not a new independent native arithmetic oracle",
+      "A8 scale/rounding and FP32 BLAS reductions are approximate to native; shared-first separate-add combine differs from native ordered FMA plus final shared",
+      "Symmetric smaller groups and minmax add metadata/scale-offset work; no one-DOT speed extrapolation",
+      "One layer10 T2 frame; A4 combined error does not establish language/task regression or acceptance",
+      "Zero-reference NRMSE helper returns0; all reviewed reported reference norms are nonzero, so retained evidence unaffected"
+    ],
+    "model_action_admitted": false,
+    "original_result_sha256": "c22af4888ed58abe4476473f0e1ccbb83b87064810c535bfa9083631d9b999e1",
+    "reviewer": "general_weights",
+    "schema": "qwen4.w4a4-proxy.source-interpretation-review.v1",
+    "separate_replay_result_sha256": "5eb26a156793823f6641e28c018ca376ccb16f1f04dcac911eb9e0c8383dcc63",
+    "source_commit": "e842a821daf16bc44f9a263c4ac63c8fb5d17dd4",
+    "source_files": {
+      "bench/qwen4_decode/activation_precision_proxy.cpp": "dddf3eb9e8621d9272ee7f07df03a4cb2b160c422ddd9f6b17f56b0a9091cd72",
+      "bench/qwen4_decode/activation_precision_proxy.py": "a02aef945f1e3e03125015fe99e8deca82ae5b623fa07ec06175655c3005f5a5",
+      "include/strata/artifact/dequant.hpp": "084ee6d3cb5056cca5dce6a6c40b9047d01f2560b033afb35eb56c64985a69f1"
+    },
+    "sources_mutated": false,
+    "status": "PASS_SCOPED_CPU_REVIEW"
+  },
+  "independent_review_sha256": "1c427ef56ace1cd2096987d06e9e09158c9bf22c2f483a5f7591e02202f6a89d",
+  "layer": 10,
+  "limits": [
+    "One retained actual narrow frame, not calibration coverage of the model.",
+    "CPU decoded-weight FP32 matmul and approximate Q8_1 reconstruction; no native reduction/rounding parity.",
+    "Original GU/down weights and route/shared inputs unchanged. Only GU activation precision varies.",
+    "Native A4 arithmetic, speed, task quality, state and capacity remain unmeasured.",
+    "A4 g16/g8 and minmax require additional scale/offset work; half the DOT8 count does not imply twice the operator speed."
+  ],
+  "model_performance_qualified": false,
+  "model_quality_qualified": false,
+  "numpy_version": "2.5.0",
+  "old_tensor_error_threshold": null,
+  "original_GU_down_types": [
+    12,
+    13
+  ],
+  "original_raw_weight_bytes": 22806528,
+  "promotion_qualified": false,
+  "raw_result_sha256": "c22af4888ed58abe4476473f0e1ccbb83b87064810c535bfa9083631d9b999e1",
+  "reference_activation": {
+    "cosine": 0.9999845272314584,
+    "max_absolute": 0.005863308906555176,
+    "nrmse": 0.0055632416871705176,
+    "words": 4096
+  },
+  "reference_combined_vs_captured_native": {
+    "cosine": 0.9999999999999888,
+    "max_absolute": 2.9802322387695312e-08,
+    "nrmse": 1.524448570302634e-07,
+    "words": 4096
+  },
+  "runtime_advance": false,
+  "schema": "qwen4.activation-precision.cpu-discriminator.v1",
+  "seconds": 1.1123624802567065,
+  "source_commit": "e842a821daf16bc44f9a263c4ac63c8fb5d17dd4",
+  "source_files": {
+    "bench/qwen4_decode/activation_precision_proxy.cpp": "dddf3eb9e8621d9272ee7f07df03a4cb2b160c422ddd9f6b17f56b0a9091cd72",
+    "bench/qwen4_decode/activation_precision_proxy.py": "a02aef945f1e3e03125015fe99e8deca82ae5b623fa07ec06175655c3005f5a5",
+    "include/strata/artifact/dequant.hpp": "084ee6d3cb5056cca5dce6a6c40b9047d01f2560b033afb35eb56c64985a69f1"
+  },
+  "status": "CPU_PROXY_MEASURED",
+  "variants": {
+    "a8_high4_midpoint": {
+      "activation": {
+        "cosine": 0.9955754373745517,
+        "max_absolute": 0.0909423828125,
+        "nrmse": 0.09398269512568551,
+        "words": 4096
+      },
+      "expert_down": {
+        "cosine": 0.9947214053091867,
+        "max_absolute": 0.032358571887016296,
+        "nrmse": 0.10267095606431113,
+        "words": 32768
+      },
+      "gu": {
+        "cosine": 0.9972888330477453,
+        "max_absolute": 0.13750676810741425,
+        "nrmse": 0.07385609544799793,
+        "words": 16384
+      },
+      "hidden_a8": {
+        "cosine": 0.9948630510026795,
+        "max_absolute": 0.1492156982421875,
+        "nrmse": 0.10132161082086444,
+        "words": 8192
+      },
+      "per_route_down": [
+        {
+          "cosine": 0.9946964540973211,
+          "expert": 25,
+          "max_absolute": 0.024586766958236694,
+          "nrmse": 0.10348871553926016,
+          "route": 0,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.990318074072514,
+          "expert": 134,
+          "max_absolute": 0.01953885704278946,
+          "nrmse": 0.13905868573482402,
+          "route": 1,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930135062762764,
+          "expert": 148,
+          "max_absolute": 0.025138497352600098,
+          "nrmse": 0.12210564849381922,
+          "route": 2,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9944925147925621,
+          "expert": 229,
+          "max_absolute": 0.026803724467754364,
+          "nrmse": 0.1050072029172369,
+          "route": 3,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9923993778518541,
+          "expert": 32,
+          "max_absolute": 0.03223643824458122,
+          "nrmse": 0.12496108408297608,
+          "route": 4,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9951319034451661,
+          "expert": 34,
+          "max_absolute": 0.032358571887016296,
+          "nrmse": 0.10236344857449482,
+          "route": 5,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9952680196158966,
+          "expert": 158,
+          "max_absolute": 0.031322233378887177,
+          "nrmse": 0.09782183414465981,
+          "route": 6,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.997824333893679,
+          "expert": 121,
+          "max_absolute": 0.021937094628810883,
+          "nrmse": 0.0659334160636742,
+          "route": 7,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9961440764571013,
+          "expert": 229,
+          "max_absolute": 0.024772383272647858,
+          "nrmse": 0.09051435380245552,
+          "route": 0,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9955396938056026,
+          "expert": 34,
+          "max_absolute": 0.027332819998264313,
+          "nrmse": 0.094346246383026,
+          "route": 1,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9946617115653754,
+          "expert": 165,
+          "max_absolute": 0.020836438983678818,
+          "nrmse": 0.1044157824297879,
+          "route": 2,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9940544587593025,
+          "expert": 25,
+          "max_absolute": 0.023085571825504303,
+          "nrmse": 0.1089219230542675,
+          "route": 3,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930303199194727,
+          "expert": 175,
+          "max_absolute": 0.019261143170297146,
+          "nrmse": 0.11796952851071389,
+          "route": 4,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930146109752971,
+          "expert": 9,
+          "max_absolute": 0.02348402887582779,
+          "nrmse": 0.11871681312767715,
+          "route": 5,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9926411659705912,
+          "expert": 12,
+          "max_absolute": 0.016596954315900803,
+          "nrmse": 0.12126495143401035,
+          "route": 6,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9923407975153616,
+          "expert": 148,
+          "max_absolute": 0.021129833534359932,
+          "nrmse": 0.12367073833946883,
+          "route": 7,
+          "token": 1,
+          "words": 2048
+        }
+      ],
+      "routed_plus_shared": {
+        "cosine": 0.9972437145582327,
+        "max_absolute": 0.009822823107242584,
+        "nrmse": 0.07420223312654738,
+        "words": 4096
+      }
+    },
+    "a8_minmax_a4_g32": {
+      "activation": {
+        "cosine": 0.9965679654775337,
+        "max_absolute": 0.06992188096046448,
+        "nrmse": 0.08308795232495642,
+        "words": 4096
+      },
+      "expert_down": {
+        "cosine": 0.9962303991986543,
+        "max_absolute": 0.029867244884371758,
+        "nrmse": 0.08769474743850912,
+        "words": 32768
+      },
+      "gu": {
+        "cosine": 0.9979102462988234,
+        "max_absolute": 0.1385013461112976,
+        "nrmse": 0.0647963902095814,
+        "words": 16384
+      },
+      "hidden_a8": {
+        "cosine": 0.9962276561833637,
+        "max_absolute": 0.1104583740234375,
+        "nrmse": 0.08783487102911189,
+        "words": 8192
+      },
+      "per_route_down": [
+        {
+          "cosine": 0.9959160868533345,
+          "expert": 25,
+          "max_absolute": 0.023725293576717377,
+          "nrmse": 0.09707499515871228,
+          "route": 0,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.992795921525378,
+          "expert": 134,
+          "max_absolute": 0.021758168935775757,
+          "nrmse": 0.12134617674135662,
+          "route": 1,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9945330633166101,
+          "expert": 148,
+          "max_absolute": 0.020887309685349464,
+          "nrmse": 0.10467011832123356,
+          "route": 2,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.996333799465471,
+          "expert": 229,
+          "max_absolute": 0.01872871071100235,
+          "nrmse": 0.08555968789628615,
+          "route": 3,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9948560302653037,
+          "expert": 32,
+          "max_absolute": 0.02079431712627411,
+          "nrmse": 0.10459880219056483,
+          "route": 4,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9963567539105571,
+          "expert": 34,
+          "max_absolute": 0.024378597736358643,
+          "nrmse": 0.08892532986693659,
+          "route": 5,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9967730010211964,
+          "expert": 158,
+          "max_absolute": 0.029867244884371758,
+          "nrmse": 0.08065470275558277,
+          "route": 6,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.997439214335905,
+          "expert": 121,
+          "max_absolute": 0.024243324995040894,
+          "nrmse": 0.07355813602624181,
+          "route": 7,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9981458891600746,
+          "expert": 229,
+          "max_absolute": 0.017982106655836105,
+          "nrmse": 0.061186824215531906,
+          "route": 0,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9973873383992061,
+          "expert": 34,
+          "max_absolute": 0.02097199112176895,
+          "nrmse": 0.07224712196878548,
+          "route": 1,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9952935386809698,
+          "expert": 165,
+          "max_absolute": 0.02191132679581642,
+          "nrmse": 0.09825051533775354,
+          "route": 2,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9963757130914862,
+          "expert": 25,
+          "max_absolute": 0.015770569443702698,
+          "nrmse": 0.08506515450697825,
+          "route": 3,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9944167993536521,
+          "expert": 175,
+          "max_absolute": 0.019984867423772812,
+          "nrmse": 0.10690774602915946,
+          "route": 4,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9958040475535681,
+          "expert": 9,
+          "max_absolute": 0.015314646065235138,
+          "nrmse": 0.09239201158674214,
+          "route": 5,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9946522883728149,
+          "expert": 12,
+          "max_absolute": 0.013114778324961662,
+          "nrmse": 0.10425714522499398,
+          "route": 6,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9951367462607456,
+          "expert": 148,
+          "max_absolute": 0.015216048806905746,
+          "nrmse": 0.09859184578846318,
+          "route": 7,
+          "token": 1,
+          "words": 2048
+        }
+      ],
+      "routed_plus_shared": {
+        "cosine": 0.9981943049189999,
+        "max_absolute": 0.00999430101364851,
+        "nrmse": 0.06055368464616662,
+        "words": 4096
+      }
+    },
+    "a8_round16_clamp": {
+      "activation": {
+        "cosine": 0.9951002062468963,
+        "max_absolute": 0.1508331298828125,
+        "nrmse": 0.09895386740244541,
+        "words": 4096
+      },
+      "expert_down": {
+        "cosine": 0.9945299207595432,
+        "max_absolute": 0.038117438554763794,
+        "nrmse": 0.10449280335563106,
+        "words": 32768
+      },
+      "gu": {
+        "cosine": 0.9969148776199861,
+        "max_absolute": 0.17043089866638184,
+        "nrmse": 0.07906290125771685,
+        "words": 16384
+      },
+      "hidden_a8": {
+        "cosine": 0.9945015318653562,
+        "max_absolute": 0.10412025451660156,
+        "nrmse": 0.10481786092417203,
+        "words": 8192
+      },
+      "per_route_down": [
+        {
+          "cosine": 0.9944230210545192,
+          "expert": 25,
+          "max_absolute": 0.026053451001644135,
+          "nrmse": 0.10553915702748301,
+          "route": 0,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9884946665477004,
+          "expert": 134,
+          "max_absolute": 0.020347923040390015,
+          "nrmse": 0.15126514714185085,
+          "route": 1,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9916470357974867,
+          "expert": 148,
+          "max_absolute": 0.027380263432860374,
+          "nrmse": 0.13001180535053972,
+          "route": 2,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9938124504632204,
+          "expert": 229,
+          "max_absolute": 0.038117438554763794,
+          "nrmse": 0.11386336497805137,
+          "route": 3,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9920428025258373,
+          "expert": 32,
+          "max_absolute": 0.025878578424453735,
+          "nrmse": 0.12779586142013125,
+          "route": 4,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9946418529415351,
+          "expert": 34,
+          "max_absolute": 0.03013988584280014,
+          "nrmse": 0.10426560966577016,
+          "route": 5,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.995293370931405,
+          "expert": 158,
+          "max_absolute": 0.03148640692234039,
+          "nrmse": 0.09694927916329969,
+          "route": 6,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9975910237567304,
+          "expert": 121,
+          "max_absolute": 0.029078111052513123,
+          "nrmse": 0.0693696570872926,
+          "route": 7,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9966455849429381,
+          "expert": 229,
+          "max_absolute": 0.0266001895070076,
+          "nrmse": 0.08226275661078067,
+          "route": 0,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9959069662665941,
+          "expert": 34,
+          "max_absolute": 0.025512557476758957,
+          "nrmse": 0.09167363783623786,
+          "route": 1,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9949207129770212,
+          "expert": 165,
+          "max_absolute": 0.025678709149360657,
+          "nrmse": 0.10070778507920855,
+          "route": 2,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930348983055703,
+          "expert": 25,
+          "max_absolute": 0.029303688555955887,
+          "nrmse": 0.1178214760024842,
+          "route": 3,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930791534328235,
+          "expert": 175,
+          "max_absolute": 0.01889275386929512,
+          "nrmse": 0.11833576929168084,
+          "route": 4,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9940790017033796,
+          "expert": 9,
+          "max_absolute": 0.02649267390370369,
+          "nrmse": 0.10866995678854087,
+          "route": 5,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9894181452120004,
+          "expert": 12,
+          "max_absolute": 0.01800048165023327,
+          "nrmse": 0.14552435452631388,
+          "route": 6,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9931621354732303,
+          "expert": 148,
+          "max_absolute": 0.017973721027374268,
+          "nrmse": 0.11725766358043883,
+          "route": 7,
+          "token": 1,
+          "words": 2048
+        }
+      ],
+      "routed_plus_shared": {
+        "cosine": 0.9973847005017452,
+        "max_absolute": 0.012880370020866394,
+        "nrmse": 0.07252090126585749,
+        "words": 4096
+      }
+    },
+    "symmetric_a4_g16": {
+      "activation": {
+        "cosine": 0.9960892022838976,
+        "max_absolute": 0.09832763671875,
+        "nrmse": 0.08887390648208379,
+        "words": 4096
+      },
+      "expert_down": {
+        "cosine": 0.9956817449664124,
+        "max_absolute": 0.037341877818107605,
+        "nrmse": 0.09564893039121733,
+        "words": 32768
+      },
+      "gu": {
+        "cosine": 0.9976165106338178,
+        "max_absolute": 0.14096274971961975,
+        "nrmse": 0.06947602140362778,
+        "words": 16384
+      },
+      "hidden_a8": {
+        "cosine": 0.9957151520410554,
+        "max_absolute": 0.1840972900390625,
+        "nrmse": 0.09527716424646508,
+        "words": 8192
+      },
+      "per_route_down": [
+        {
+          "cosine": 0.9951751397340524,
+          "expert": 25,
+          "max_absolute": 0.024465113878250122,
+          "nrmse": 0.10462049934461837,
+          "route": 0,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9910969175893463,
+          "expert": 134,
+          "max_absolute": 0.019597701728343964,
+          "nrmse": 0.13677536090662945,
+          "route": 1,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9943800312678649,
+          "expert": 148,
+          "max_absolute": 0.0193551667034626,
+          "nrmse": 0.10748964840525005,
+          "route": 2,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.995770763019381,
+          "expert": 229,
+          "max_absolute": 0.02496889978647232,
+          "nrmse": 0.09985574263913882,
+          "route": 3,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9932228761843772,
+          "expert": 32,
+          "max_absolute": 0.024184100329875946,
+          "nrmse": 0.11787477112650349,
+          "route": 4,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9971129853376237,
+          "expert": 34,
+          "max_absolute": 0.037341877818107605,
+          "nrmse": 0.07940330892780675,
+          "route": 5,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9966667967231103,
+          "expert": 158,
+          "max_absolute": 0.023975297808647156,
+          "nrmse": 0.0820915612881603,
+          "route": 6,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9974565638973035,
+          "expert": 121,
+          "max_absolute": 0.031707972288131714,
+          "nrmse": 0.08506234432386534,
+          "route": 7,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9977210906358477,
+          "expert": 229,
+          "max_absolute": 0.01731904223561287,
+          "nrmse": 0.06911010191907356,
+          "route": 0,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9975139889438837,
+          "expert": 34,
+          "max_absolute": 0.02354128658771515,
+          "nrmse": 0.07064621521474637,
+          "route": 1,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9951842763844524,
+          "expert": 165,
+          "max_absolute": 0.022706031799316406,
+          "nrmse": 0.09992355944210206,
+          "route": 2,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.994409440672997,
+          "expert": 25,
+          "max_absolute": 0.020733486860990524,
+          "nrmse": 0.10582584553513172,
+          "route": 3,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9941439482837608,
+          "expert": 175,
+          "max_absolute": 0.026235254015773535,
+          "nrmse": 0.10870460348380058,
+          "route": 4,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930942524936907,
+          "expert": 9,
+          "max_absolute": 0.028471849858760834,
+          "nrmse": 0.11935097820760499,
+          "route": 5,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9915934018781017,
+          "expert": 12,
+          "max_absolute": 0.02110152319073677,
+          "nrmse": 0.13506760887974859,
+          "route": 6,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9942358761078239,
+          "expert": 148,
+          "max_absolute": 0.020692722871899605,
+          "nrmse": 0.10949005463445717,
+          "route": 7,
+          "token": 1,
+          "words": 2048
+        }
+      ],
+      "routed_plus_shared": {
+        "cosine": 0.997919912860819,
+        "max_absolute": 0.01008942723274231,
+        "nrmse": 0.06636852076433762,
+        "words": 4096
+      }
+    },
+    "symmetric_a4_g32": {
+      "activation": {
+        "cosine": 0.9947291320873651,
+        "max_absolute": 0.1006862074136734,
+        "nrmse": 0.10325318130729441,
+        "words": 4096
+      },
+      "expert_down": {
+        "cosine": 0.9941909877517813,
+        "max_absolute": 0.036325789988040924,
+        "nrmse": 0.11048274299667242,
+        "words": 32768
+      },
+      "gu": {
+        "cosine": 0.9967751233892109,
+        "max_absolute": 0.15857887268066406,
+        "nrmse": 0.08075615137566872,
+        "words": 16384
+      },
+      "hidden_a8": {
+        "cosine": 0.9942548330086367,
+        "max_absolute": 0.1104583740234375,
+        "nrmse": 0.10986812074399752,
+        "words": 8192
+      },
+      "per_route_down": [
+        {
+          "cosine": 0.9930067630469221,
+          "expert": 25,
+          "max_absolute": 0.032677531242370605,
+          "nrmse": 0.12091210313101051,
+          "route": 0,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.988672369565167,
+          "expert": 134,
+          "max_absolute": 0.02180558443069458,
+          "nrmse": 0.15218549342654722,
+          "route": 1,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.991316494127505,
+          "expert": 148,
+          "max_absolute": 0.032184066250920296,
+          "nrmse": 0.13317318900602748,
+          "route": 2,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9950052374567486,
+          "expert": 229,
+          "max_absolute": 0.027742152102291584,
+          "nrmse": 0.10360910726569512,
+          "route": 3,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9914286059533309,
+          "expert": 32,
+          "max_absolute": 0.036325789988040924,
+          "nrmse": 0.13121563518981094,
+          "route": 4,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9951092354136337,
+          "expert": 34,
+          "max_absolute": 0.030104540288448334,
+          "nrmse": 0.10485180388850296,
+          "route": 5,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9950685260155782,
+          "expert": 158,
+          "max_absolute": 0.030205871909856796,
+          "nrmse": 0.10211003770466076,
+          "route": 6,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9973129142400633,
+          "expert": 121,
+          "max_absolute": 0.03529810905456543,
+          "nrmse": 0.08354274074684999,
+          "route": 7,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9965608905570396,
+          "expert": 229,
+          "max_absolute": 0.03189194202423096,
+          "nrmse": 0.08648403849936367,
+          "route": 0,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.996530239831631,
+          "expert": 34,
+          "max_absolute": 0.022711586207151413,
+          "nrmse": 0.08498901289183634,
+          "route": 1,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9918399891262806,
+          "expert": 165,
+          "max_absolute": 0.03333684056997299,
+          "nrmse": 0.13104344082788683,
+          "route": 2,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9925265727597777,
+          "expert": 25,
+          "max_absolute": 0.0294802188873291,
+          "nrmse": 0.12205420323420438,
+          "route": 3,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9930077336310574,
+          "expert": 175,
+          "max_absolute": 0.019587434828281403,
+          "nrmse": 0.1180848070768147,
+          "route": 4,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.990977627603407,
+          "expert": 9,
+          "max_absolute": 0.029606416821479797,
+          "nrmse": 0.13528914839656841,
+          "route": 5,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9894223177653275,
+          "expert": 12,
+          "max_absolute": 0.020994707942008972,
+          "nrmse": 0.1527654674411856,
+          "route": 6,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9928984271640982,
+          "expert": 148,
+          "max_absolute": 0.01827234774827957,
+          "nrmse": 0.11974595509033138,
+          "route": 7,
+          "token": 1,
+          "words": 2048
+        }
+      ],
+      "routed_plus_shared": {
+        "cosine": 0.9971075612749705,
+        "max_absolute": 0.010188452899456024,
+        "nrmse": 0.0780068697230073,
+        "words": 4096
+      }
+    },
+    "symmetric_a4_g8": {
+      "activation": {
+        "cosine": 0.9973483798651787,
+        "max_absolute": 0.09832763671875,
+        "nrmse": 0.07301585118680065,
+        "words": 4096
+      },
+      "expert_down": {
+        "cosine": 0.9970952116243121,
+        "max_absolute": 0.024629659950733185,
+        "nrmse": 0.0768549184914391,
+        "words": 32768
+      },
+      "gu": {
+        "cosine": 0.9984030831143559,
+        "max_absolute": 0.11648014187812805,
+        "nrmse": 0.05666447626986596,
+        "words": 16384
+      },
+      "hidden_a8": {
+        "cosine": 0.997148468432068,
+        "max_absolute": 0.0910797119140625,
+        "nrmse": 0.07615978983880659,
+        "words": 8192
+      },
+      "per_route_down": [
+        {
+          "cosine": 0.9967194968163873,
+          "expert": 25,
+          "max_absolute": 0.020615030080080032,
+          "nrmse": 0.08151040806456143,
+          "route": 0,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9951437436328412,
+          "expert": 134,
+          "max_absolute": 0.015733717009425163,
+          "nrmse": 0.09894887788725035,
+          "route": 1,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9959661510634835,
+          "expert": 148,
+          "max_absolute": 0.01755947805941105,
+          "nrmse": 0.08989622188154364,
+          "route": 2,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9968601934697973,
+          "expert": 229,
+          "max_absolute": 0.01958492398262024,
+          "nrmse": 0.0813616240532453,
+          "route": 3,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9958883924170092,
+          "expert": 32,
+          "max_absolute": 0.020429685711860657,
+          "nrmse": 0.09145466908682881,
+          "route": 4,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.997818542461484,
+          "expert": 34,
+          "max_absolute": 0.018073469400405884,
+          "nrmse": 0.06626732128838284,
+          "route": 5,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9978279161278076,
+          "expert": 158,
+          "max_absolute": 0.019585661590099335,
+          "nrmse": 0.06842609000914973,
+          "route": 6,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9980615726177458,
+          "expert": 121,
+          "max_absolute": 0.024438953027129173,
+          "nrmse": 0.06256150702768565,
+          "route": 7,
+          "token": 0,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9982838819604624,
+          "expert": 229,
+          "max_absolute": 0.017291396856307983,
+          "nrmse": 0.0644597603110708,
+          "route": 0,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9978515388869125,
+          "expert": 34,
+          "max_absolute": 0.015900008380413055,
+          "nrmse": 0.06556469911501764,
+          "route": 1,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9970317243320775,
+          "expert": 165,
+          "max_absolute": 0.01507476158440113,
+          "nrmse": 0.08083448802659773,
+          "route": 2,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9961602656296697,
+          "expert": 25,
+          "max_absolute": 0.024629659950733185,
+          "nrmse": 0.08781988048820748,
+          "route": 3,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.995970548515882,
+          "expert": 175,
+          "max_absolute": 0.01763617992401123,
+          "nrmse": 0.08969219573413147,
+          "route": 4,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9960026277039447,
+          "expert": 9,
+          "max_absolute": 0.01701701432466507,
+          "nrmse": 0.0903078924330152,
+          "route": 5,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9953219608871293,
+          "expert": 12,
+          "max_absolute": 0.012684036046266556,
+          "nrmse": 0.0975274592235632,
+          "route": 6,
+          "token": 1,
+          "words": 2048
+        },
+        {
+          "cosine": 0.9964633482530535,
+          "expert": 148,
+          "max_absolute": 0.012573286890983582,
+          "nrmse": 0.0843044560878113,
+          "route": 7,
+          "token": 1,
+          "words": 2048
+        }
+      ],
+      "routed_plus_shared": {
+        "cosine": 0.9985341283025699,
+        "max_absolute": 0.008115258067846298,
+        "nrmse": 0.05504727194409568,
+        "words": 4096
+      }
+    }
+  }
+}

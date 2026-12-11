@@ -1,0 +1,358 @@
+{
+  "bank_witness": {
+    "decode_weight_kind": 6,
+    "decoded_matrix_count": 240,
+    "extra_resident_bytes_all_four": 676331520,
+    "extra_resident_bytes_per_rank": 169082880,
+    "full_byte_readback": true,
+    "native28_parsed_witness_canonical_sha256": "fa59152420483fbd81be0324e40da9c69c376628d09c2e719e583e4ade76ce55",
+    "owners": 4,
+    "primary_matrix_count": 240,
+    "primary_weight_kind": 1,
+    "verified_decode_bytes": 676331520,
+    "verified_primary_bytes": 676331520
+  },
+  "build": {
+    "coherent_build_receipt_sha256": "72b702f37a27b91dcee7f9ad5036ea7b06aa29b24346bae30541642f12e4a02d",
+    "observer_source_review_sha256": "b593a8357cb04ac8f1de54415ef9e620d65ae060d73f20c72c994ee1c2f4e611",
+    "root_source_and_abi_review_sha256": "ee0ac6ccbaa83ef3ab9ef49799fff2695388b28f81f09c4ed861b2ee0a780ecc",
+    "transitive_WeightRef_consumers_recompiled": 15,
+    "weightref_abi_closure_sha256": "de95ba2acfecec0d0fffba70756d1f5b4713c4453348568a6e57afb27c5e851a"
+  },
+  "control": {
+    "STRATA_Q4_HC_DOT2": "2",
+    "STRATA_Q4_HC_HPA_WEIGHTS": "1"
+  },
+  "elf_sha256": "b09f8ab9ce293c7ae1796a68b4d700444908fe61c8adf8d89a30040efd20a9ce",
+  "jobs": {
+    "070-hc-mixed-own-short": {
+      "cleanup_error": null,
+      "job_sha256": "8cf609b00196c552b3f27de40bb6e791e5ae84821455b4dcb0083fae05895ff1",
+      "returncode": 0,
+      "timed_out": false,
+      "wall_seconds": 61.340812894
+    },
+    "071-hc-mixed-prefill64k": {
+      "cleanup_error": null,
+      "job_sha256": "8af80b24ad362ab2a1573ff68f9d19db132ae395ef3320fd319548990e437395",
+      "returncode": 0,
+      "timed_out": false,
+      "wall_seconds": 140.895761042
+    },
+    "072-hc-mixed-native28": {
+      "cleanup_error": null,
+      "job_sha256": "4496c1431d0633eea058b2de70fb4f7d5856b579cdb2022a210597b14ecd346c",
+      "returncode": 0,
+      "timed_out": false,
+      "wall_seconds": 380.53837032
+    }
+  },
+  "math_identity": "qwen4-hc-bf16-prefill-dot2-decode-v1",
+  "native28": {
+    "TTCR_measured": false,
+    "candidate_acceptance": 0.7397655198923698,
+    "fixed_work_speedup_claim": false,
+    "frozen_cap_sum": 12993,
+    "generated_delta": -1731,
+    "generated_work_equal": false,
+    "input_tokens_each_arm": 90331,
+    "metrics": {
+      "candidate": {
+        "accepted": 7698,
+        "generated": 11262,
+        "offered": 10406,
+        "pooled_pp_tps": 1510.8904001900091,
+        "pooled_tg_tps": 116.06552105813171,
+        "pp_ms": 59786.6,
+        "read_n": 90331,
+        "requests": 28,
+        "tg_ms": 97031.4,
+        "wall_ms": 156895.287854
+      },
+      "reference": {
+        "accepted": 8815,
+        "generated": 12993,
+        "offered": 11937,
+        "pooled_pp_tps": 1511.6843387688434,
+        "pooled_tg_tps": 112.7582687661418,
+        "pp_ms": 59755.200000000004,
+        "read_n": 90331,
+        "requests": 28,
+        "tg_ms": 115228.8,
+        "wall_ms": 175056.458927
+      }
+    },
+    "mode": "clean",
+    "pooled_decode_speed_ratio": 1.0293304635498535,
+    "reference_acceptance": 0.7384602496439642,
+    "requests_each_arm": 28,
+    "requests_with_different_generated_counts": 10,
+    "status": "PASS_HC_MIXED_NATIVE28_GAIN_SCREEN",
+    "task_quality_qualified": false
+  },
+  "next": "Own-target state/rejection/STOP/reuse and live task quality are required; unequal frozen output work does not establish TTCR gain.",
+  "own_short": {
+    "STOP_or_rollback_qualified": false,
+    "candidate": "same numerical profile adaptive DFlash2/MICRO",
+    "clean_speed_claim": false,
+    "comparison": {
+      "case": "actual/base",
+      "committed_state_equal": true,
+      "draft_counters_observed": {
+        "candidate": [
+          42,
+          51
+        ],
+        "reference": [
+          0,
+          0
+        ]
+      },
+      "full_gdn_state_equal": true,
+      "output_ids_equal": true,
+      "raw_drafter_and_spare_state_equality_claim": false
+    },
+    "corpus_index": 2,
+    "generated_each_arm": 64,
+    "instrumented_TG_ms": [
+      948.0,
+      782.9
+    ],
+    "reference": "same numerical profile T1",
+    "status": "PASS_HC_MIXED_SHORT_OWN_TARGET"
+  },
+  "prefill64k": {
+    "capacity_qualified": false,
+    "generation_cap": 32,
+    "input_tokens_per_row": 65536,
+    "maximum_ratio": 1.0,
+    "old_target_output_equality_required": false,
+    "pooled_pp_ms": {
+      "candidate": 43250.3,
+      "reference": 43251.899999999994
+    },
+    "production_qualified": false,
+    "quality_qualified": false,
+    "ratio_candidate_over_selected": 0.9999630074054552,
+    "rows_per_arm": 2,
+    "scope": "Two cold 64K requests per fresh process after one 256-token warmup; complete PP cost only.",
+    "status": "PASS_EARLY_PREFILL_COST"
+  },
+  "qualification": {
+    "capacity_350K": false,
+    "complete_state_STOP_reuse": false,
+    "goal_200_complete": false,
+    "live_AgentOps_quality": false,
+    "own_short_state": true,
+    "production": false
+  },
+  "qualification_source_commit": "225d5a0b34b58de758d2f217fa55fc9241223b3e",
+  "raw_closure": {
+    "archives": {
+      "070-071": "94abacccecee8c1ca253b661ce6abd5df5022c6f9c4231dc0ff0296d348d259d",
+      "072": "da55810cfa2f076f55071d2b2b0ed94f1a5421c569d93574418512833d9e445e"
+    },
+    "file_count": 47,
+    "files": {
+      "070-hc-mixed-own-short/hc-on-spec/info.private.json": {
+        "bytes": 706,
+        "sha256": "c5887c5bdd1a0433f550646460bba1536fd873d169c02878af1a70e957cc21bb"
+      },
+      "070-hc-mixed-own-short/hc-on-spec/native.private.log": {
+        "bytes": 101629,
+        "sha256": "416866deb66194fb0840bed332ea27b3ce9628fd7af28fc8e25fdf2dbd3d4d21"
+      },
+      "070-hc-mixed-own-short/hc-on-spec/request.private.json": {
+        "bytes": 14150,
+        "sha256": "eb1c1fe6dc624e3c44cbee23ac94d993bfbf3f7c05b4999555847b46778805cb"
+      },
+      "070-hc-mixed-own-short/hc-on-spec/resolved.private.json": {
+        "bytes": 7058,
+        "sha256": "9fd4714b826e0e9c14adc5bbf5cfd806ed33a4f186389674d4b353943c802e33"
+      },
+      "070-hc-mixed-own-short/hc-on-spec/result.private.json": {
+        "bytes": 115035,
+        "sha256": "34d77db731bf5f6f1cc6f4e394407d5b086dfc0aba958062afc7857d040bdd3b"
+      },
+      "070-hc-mixed-own-short/hc-on-t1/info.private.json": {
+        "bytes": 706,
+        "sha256": "16af5c95d4b8f521b9d81881fa636fc11ee49ec85dd362e149b364cd375cb4e9"
+      },
+      "070-hc-mixed-own-short/hc-on-t1/native.private.log": {
+        "bytes": 95538,
+        "sha256": "b725e31bec187e3f1620467bbfa9ba7b17f7b35c4918b3819c772b751d173445"
+      },
+      "070-hc-mixed-own-short/hc-on-t1/request.private.json": {
+        "bytes": 14146,
+        "sha256": "00e6230fdf62f3ed4a8646c91c4a3a580b8be3ad1397ecae9dc7917544fff422"
+      },
+      "070-hc-mixed-own-short/hc-on-t1/resolved.private.json": {
+        "bytes": 6208,
+        "sha256": "2a9a6fcb52ca25f175439c376d7e348c71b38a977adccb7cfcbb412dac09b636"
+      },
+      "070-hc-mixed-own-short/hc-on-t1/result.private.json": {
+        "bytes": 114601,
+        "sha256": "0a115155b60c8d79efccb3c1b61dca1df6aa0375af98c100ceaab30f6b49d514"
+      },
+      "070-hc-mixed-own-short/receipt.private.json": {
+        "bytes": 282838,
+        "sha256": "1833578809821ab4bc0abb4a4fabb27446f0569b883998f3a9341cac886ded97"
+      },
+      "071-hc-mixed-prefill64k/native-driver.private.log": {
+        "bytes": 628,
+        "sha256": "64186323171840c07e33e4edc07913347896dd635c4f66ebccfe183aafc68a33"
+      },
+      "071-hc-mixed-prefill64k/native/candidate/info.private.json": {
+        "bytes": 703,
+        "sha256": "00553815f36da819ccc3de4fa63465b963673d57e48c2464952bbff87b14cc72"
+      },
+      "071-hc-mixed-prefill64k/native/candidate/native.private.log": {
+        "bytes": 110632,
+        "sha256": "c5589066f8f7666f43a855bce02bb2e90d532d8a0964b7b467045d21ebad6a9c"
+      },
+      "071-hc-mixed-prefill64k/native/candidate/requests.private.jsonl": {
+        "bytes": 4423,
+        "sha256": "a9219bba1f027165f4d3d8cc5dfb0fb7754227375279dae5fb1ba83b5f97df37"
+      },
+      "071-hc-mixed-prefill64k/native/candidate/resolved.private.json": {
+        "bytes": 6310,
+        "sha256": "1a1e9617610b7a73842f7cdee47e971c29758ed1b84bb2b9e9e0b7bba5f02356"
+      },
+      "071-hc-mixed-prefill64k/native/candidate/result.private.json": {
+        "bytes": 115521,
+        "sha256": "50adf7d02c59d17988ccbf60b87bc9570f2ddebf8bdec047e03015a88f154b9d"
+      },
+      "071-hc-mixed-prefill64k/native/identity.private.json": {
+        "bytes": 4753,
+        "sha256": "a0f53f4538edb52f434064dd3fd5714840ce8e80c7821163ef100b9f050f80de"
+      },
+      "071-hc-mixed-prefill64k/native/reference/info.private.json": {
+        "bytes": 703,
+        "sha256": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a"
+      },
+      "071-hc-mixed-prefill64k/native/reference/native.private.log": {
+        "bytes": 33108,
+        "sha256": "fe8c342dc1aec513c84e4ab0ce449874def5403b0178567c62543ba70de95b68"
+      },
+      "071-hc-mixed-prefill64k/native/reference/requests.private.jsonl": {
+        "bytes": 4425,
+        "sha256": "8554b9df8bdc9453d40a433d10151888db766b8255eb9d5f605acfedc7882857"
+      },
+      "071-hc-mixed-prefill64k/native/reference/resolved.private.json": {
+        "bytes": 6246,
+        "sha256": "c88045149ab5dcbcfe94a37445813d383c560c02f0d742d00ca91254ab4f2fbf"
+      },
+      "071-hc-mixed-prefill64k/native/reference/result.private.json": {
+        "bytes": 7727,
+        "sha256": "f76bdc552cd189f1bcb57cdd4cc68ac59fc3a9ce0afd395e9ab4d204eb84ab5e"
+      },
+      "071-hc-mixed-prefill64k/native/summary.private.json": {
+        "bytes": 146572,
+        "sha256": "9867aeb903b90c9138c961678e3208ac2edc0fb41051bd8a6fd6061300bfa3fb"
+      },
+      "071-hc-mixed-prefill64k/receipt.private.json": {
+        "bytes": 1472,
+        "sha256": "9f6fe50879b604da529914f89d7223dd74c08d3b677abd806fd4be98782fd694"
+      },
+      "072-hc-mixed-native28/candidate.private.log": {
+        "bytes": 2714,
+        "sha256": "8107f543725803eccbce33e2e05245db9efc0defec89a93a59f07a21ca320736"
+      },
+      "072-hc-mixed-native28/candidate/identity.private.json": {
+        "bytes": 6346,
+        "sha256": "ccb5c752c296c8ebf90d9675226efcaaf3fbaf61d4ca22bb32a060c51b446758"
+      },
+      "072-hc-mixed-native28/candidate/info.private.json": {
+        "bytes": 703,
+        "sha256": "00553815f36da819ccc3de4fa63465b963673d57e48c2464952bbff87b14cc72"
+      },
+      "072-hc-mixed-native28/candidate/native.private.log": {
+        "bytes": 204865,
+        "sha256": "f653feffd30aab8a650e4dde7ae8a1f8b17466eabca062feae002c86e9dd2693"
+      },
+      "072-hc-mixed-native28/candidate/requests.private.jsonl": {
+        "bytes": 118922,
+        "sha256": "c3d2b9e3cc9caadba774a503ed62a138357482916451880d247f062c8f29e993"
+      },
+      "072-hc-mixed-native28/candidate/summary.private.json": {
+        "bytes": 7177,
+        "sha256": "605abdd10216a33ca19ae5a574d717f2f5198b890bea578bc65fcb833801cbb6"
+      },
+      "072-hc-mixed-native28/receipt.private.json": {
+        "bytes": 128057,
+        "sha256": "f77040084ad7b371b7530bc8ec9e0a7058490760da3b6ecfae900fc8641f0bde"
+      },
+      "072-hc-mixed-native28/reference.private.log": {
+        "bytes": 2718,
+        "sha256": "02f4e69222b4b7d9f5fc094e889d1c241de5f17e5b3f22a39f1519990409fefa"
+      },
+      "072-hc-mixed-native28/reference/identity.private.json": {
+        "bytes": 6282,
+        "sha256": "dfdd376b6eb85784fe8aea41ba4337a900cb66962e2db0232029c25ae5bafc87"
+      },
+      "072-hc-mixed-native28/reference/info.private.json": {
+        "bytes": 703,
+        "sha256": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a"
+      },
+      "072-hc-mixed-native28/reference/native.private.log": {
+        "bytes": 139510,
+        "sha256": "11ba43e7c19e286ae93e3fa9add1cceafd0ae67e4f6d3eca83a4be3711ed7e7b"
+      },
+      "072-hc-mixed-native28/reference/requests.private.jsonl": {
+        "bytes": 129346,
+        "sha256": "898f1aae349bb2816c8197dcb349b94f2902508b7647bc912b24c4073e1c60e3"
+      },
+      "072-hc-mixed-native28/reference/summary.private.json": {
+        "bytes": 7118,
+        "sha256": "3541868618cdda636ed0e2c285fbd51b2ee8a59c56b294cceae594116ddb1ec2"
+      },
+      "jobs/070-hc-mixed-own-short.json": {
+        "bytes": 1155,
+        "sha256": "8cf609b00196c552b3f27de40bb6e791e5ae84821455b4dcb0083fae05895ff1"
+      },
+      "jobs/070-hc-mixed-own-short.result.json": {
+        "bytes": 397,
+        "sha256": "320e408101b6b4709dfe369b7ba9e1e140c4b29b84aa71a1259d81d4222ba88d"
+      },
+      "jobs/070-hc-mixed-own-short.started.json": {
+        "bytes": 737,
+        "sha256": "de61e6c718d9fbd7da141ea4666839053ea4cbeebf5ef2e811a12b8717338aca"
+      },
+      "jobs/071-hc-mixed-prefill64k.json": {
+        "bytes": 1162,
+        "sha256": "8af80b24ad362ab2a1573ff68f9d19db132ae395ef3320fd319548990e437395"
+      },
+      "jobs/071-hc-mixed-prefill64k.result.json": {
+        "bytes": 398,
+        "sha256": "80fc935df505393f26adcfed608f7ba8dfd4f16a9b32dc166bc724d6167e9311"
+      },
+      "jobs/071-hc-mixed-prefill64k.started.json": {
+        "bytes": 737,
+        "sha256": "a57713b0c9ed07daf4d4512bb151d5f1a59e39aca2c527ad14cb0f477c7d399a"
+      },
+      "jobs/072-hc-mixed-native28.json": {
+        "bytes": 945,
+        "sha256": "4496c1431d0633eea058b2de70fb4f7d5856b579cdb2022a210597b14ecd346c"
+      },
+      "jobs/072-hc-mixed-native28.result.json": {
+        "bytes": 396,
+        "sha256": "c4fae63e9977a17fe9d451b598b66c5df323e1eeeaed45d4fe1a442cdc232de5"
+      },
+      "jobs/072-hc-mixed-native28.started.json": {
+        "bytes": 718,
+        "sha256": "28dd106f01c23361230dfbd877da62c5e90d41e9d8ffe823e38978364fd6d8ab"
+      }
+    },
+    "native_metrics_and_bank_witness_recomputed_from_raw": true
+  },
+  "schema": "qwen4.hc-mixed-r12-screen.v1",
+  "semantics": {
+    "core_T1_and_verifier": "FP16 packed DOT2 flow2",
+    "default_off_unchanged": true,
+    "old_target_token_equality_required": false,
+    "ordinary_prefill": "original BF16/HPA",
+    "selection": "explicit consumer; final prompt token may use core T1"
+  },
+  "source_commit": "5247692b3d34dd62c2f88db19a1f99b2ff8c6b54",
+  "status": "PASS_OWN_SHORT_PREFILL_COST_AND_UNEQUAL_WORK_DECODE_SCREEN"
+}

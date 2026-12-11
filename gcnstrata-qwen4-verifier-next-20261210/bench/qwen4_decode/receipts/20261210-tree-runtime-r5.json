@@ -1,0 +1,972 @@
+{
+  "analysis": {
+    "interpretation": "Same candidate budget improves accepted path coverage on index18 but parent-state execution cost consumes the saved windows. T4 and T8 pooled TG regress; do not activate in production. Next measured hypothesis: DFS GDN execution with only fork-parent checkpoints, preserving matrix row/target output order.",
+    "warm_index18_T4": {
+      "added_tree_window_ms": 198.40099999999998,
+      "measured_tg_delta_ms": 144.5,
+      "off_window_ms": 27.058,
+      "off_windows": 51,
+      "saved_off_windows_ms": 54.116,
+      "tree_window_ms": 31.107,
+      "tree_windows": 49
+    },
+    "warm_index18_T8": {
+      "added_tree_window_ms": 338.43999999999994,
+      "measured_tg_delta_ms": -8.599999999999909,
+      "off_window_ms": 47.138,
+      "off_windows": 47,
+      "saved_off_windows_ms": 329.966,
+      "tree_window_ms": 55.599,
+      "tree_windows": 40
+    }
+  },
+  "build": {
+    "abi_consumers": {
+      "include/strata/core/layer.hpp": [
+        "CMakeFiles/strata_engine.dir/src/core/layer.cpp.o",
+        "CMakeFiles/strata_engine.dir/src/core/session.cpp.o",
+        "CMakeFiles/strata_engine.dir/src/core/qwen4_ep_helper.cu.o",
+        "CMakeFiles/strata_engine.dir/src/core/qwen4_ep_window.cu.o",
+        "CMakeFiles/strata_engine.dir/src/core/conversation_snapshot.cpp.o",
+        "CMakeFiles/strata_engine.dir/src/core/mtp.cpp.o",
+        "CMakeFiles/strata_engine.dir/src/core/conversation_state.cpp.o",
+        "CMakeFiles/strata_engine.dir/src/core/verify.cpp.o",
+        "CMakeFiles/strata_engine.dir/src/core/loop_device_gfx906.cpp.o",
+        "CMakeFiles/strata_prefill.dir/src/prefill/prefill.cpp.o",
+        "CMakeFiles/strata.dir/src/program/generate.cpp.o"
+      ],
+      "include/strata/core/verify.hpp": [
+        "CMakeFiles/strata_engine.dir/src/core/qwen4_ep_helper.cu.o",
+        "CMakeFiles/strata_engine.dir/src/core/qwen4_ep_window.cu.o",
+        "CMakeFiles/strata_engine.dir/src/core/verify.cpp.o",
+        "CMakeFiles/strata.dir/src/program/generate.cpp.o"
+      ]
+    },
+    "compile_commands_sha256": "2a3ffbf95e4566dfe5e80b34465c64e0a6f70ac3515418fc24684fcde9432af5",
+    "fresh_objects": 146,
+    "ninja_deps_sha256": "58ed7530deda0c642652f953a9c9361f23c402ae63614f7013f62eb4c3e225d1",
+    "ninja_tasks": 156,
+    "receipt_sha256": "e4b91523f9ed68d3b989fcb981253146b7fbe867a137f38f4f4d1e7479b7fbc4",
+    "scope": "Fresh coherent CMake/Ninja build, 156 tasks, no reused objects. Same pinned amude HIP Clang/LLVM overlay and gfx906 O3. C/CXX Clang23 and portable AVX2 GGML differ from production GCC15/native; require same-ELF OFF/ON and historic target-ID gate before interpreting runtime results.",
+    "source_manifest_sha256": "409311048c71eeb1edfe148c63586860706f4d6bf7b0978d831b824fffaf3efc"
+  },
+  "elf_sha256": "0399d7284db6115973553b480c506975b11e0219506ce689dbdf94583b94424e",
+  "gates": {
+    "080-tree-native-smoke": {
+      "arms": {
+        "off": {
+          "diagnostics": [
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 17 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 48.416 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 18 windows, 64 tokens, T 8, 17 asks 2.98 ms, context 2107 rows 36.24 ms (per window 2.01 ms), accepted 46/119, by depth 13/17 10/13 7/10 6/7 4/6 3/4 3/3",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 24 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 47.035 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 25 windows, 64 tokens, T 8, 24 asks 2.99 ms, context 2109 rows 37.55 ms (per window 1.50 ms), accepted 40/168, by depth 17/24 10/17 6/10 3/6 3/3 1/3 0/1"
+          ],
+          "historic_ids_work_equal": true,
+          "inputs_sha256": [
+            "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+            "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98"
+          ],
+          "metrics": {
+            "accepted": 86,
+            "generated": 128,
+            "offered": 287,
+            "pooled_pp_tps": 1296.3928079514574,
+            "pooled_tg_tps": 46.36169365062117,
+            "pp_ms": 5372.6,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 2760.9,
+            "wall_ms": 8157.3270919999995
+          },
+          "native_log_sha256": "8b030d9d6d96bc048239f3b692fd456bd74af976a57725b8f7d76332d24dbe3c",
+          "outputs_sha256": [
+            "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+            "ab76cc57a1fd1d532d408add727a0e987dfbc60c58aacc0162241a15c4d25440"
+          ],
+          "per_request": [
+            {
+              "accept": 46,
+              "generated": 64,
+              "index": 2,
+              "offered": 119,
+              "tg_ms": 1506.5
+            },
+            {
+              "accept": 40,
+              "generated": 64,
+              "index": 18,
+              "offered": 168,
+              "tg_ms": 1254.4
+            }
+          ],
+          "requests_sha256": "219eaf7a90c75d2a33b12da67763366c936bdc7f18e66f19db6ade988274ee7b",
+          "summary_sha256": "690a674eadc3d1d9c99cb60f54b862a4c7d7f5d2b2efd8c24f0a19e209445dbd",
+          "tree_metrics": []
+        },
+        "on": {
+          "diagnostics": [
+            "strata dflash2 tree: 17 windows 136 verifier nodes 63 committed inputs 3.705882 emitted/window",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 17 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 56.958 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 18 windows, 64 tokens, T 8, 17 asks 3.12 ms, context 2107 rows 36.11 ms (per window 2.01 ms), accepted 47/119, by depth",
+            "strata dflash2 tree: 21 windows 168 verifier nodes 63 committed inputs 3.000000 emitted/window",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 21 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 55.651 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 22 windows, 64 tokens, T 8, 21 asks 3.11 ms, context 2109 rows 37.11 ms (per window 1.69 ms), accepted 44/147, by depth"
+          ],
+          "historic_ids_work_equal": true,
+          "inputs_sha256": [
+            "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+            "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98"
+          ],
+          "metrics": {
+            "accepted": 91,
+            "generated": 128,
+            "offered": 266,
+            "pooled_pp_tps": 1300.4593151349939,
+            "pooled_tg_tps": 43.448744059742026,
+            "pp_ms": 5355.8,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 2946.0,
+            "wall_ms": 8324.676433
+          },
+          "native_log_sha256": "e6afb12ea06b376f2a1c2b2394bb52250663988e9d5903ee8381db3179ae003c",
+          "outputs_sha256": [
+            "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+            "ab76cc57a1fd1d532d408add727a0e987dfbc60c58aacc0162241a15c4d25440"
+          ],
+          "per_request": [
+            {
+              "accept": 47,
+              "generated": 64,
+              "index": 2,
+              "offered": 119,
+              "tg_ms": 1658.5
+            },
+            {
+              "accept": 44,
+              "generated": 64,
+              "index": 18,
+              "offered": 147,
+              "tg_ms": 1287.5
+            }
+          ],
+          "requests_sha256": "b321015f2745c4a3f7222ae273c44e2537ff5412e32539810fe1371f376a8dec",
+          "summary_sha256": "d0f1f1c460df5b4254bdb28dfa1de4216fea5a622b1af9442315f3529096ceec",
+          "tree_metrics": [
+            {
+              "emitted_per_window": 3.705882,
+              "kept": 63,
+              "nodes": 136,
+              "windows": 17
+            },
+            {
+              "emitted_per_window": 3.0,
+              "kept": 63,
+              "nodes": 168,
+              "windows": 21
+            }
+          ]
+        }
+      },
+      "historic_target_ids_exact": true,
+      "job_input_sha256": "49254f9aa184819adc6cd86d61660cadb4f93e6f975c28e0748fe341fb13bc78",
+      "job_result_sha256": "c0b3e635bfa3aff362b0fbb708c901665764ba0cae71b9c0898fa4a875aaadb0",
+      "pooled_tg_ratio": 0.9371690427698576,
+      "receipt_sha256": "7fe7d92a44aae79d90c6f36c8f04b18006d1c166eaa1de112408f4a9fb89ef73",
+      "same_elf_target_work_exact": true,
+      "scope": "same-ELF tree OFF/ON and historical target-ID/work gate; no state/rollback claim",
+      "status": "PASS_NATIVE_TREE_SMOKE"
+    },
+    "081-tree-native-state": {
+      "arms": {
+        "candidate": {
+          "complete": true,
+          "native_log_sha256": "e70a3bc8f6a50bbc5b4911cb8f83b5aa23100745976015a78ea45706b9f26dc5",
+          "requests_sha256": "0f889521b4f5da08252f54bd19ea3cca75ca92153260562d26d4b3c39f317d99",
+          "result_sha256": "2385a473e4c8ef30343bd65fffb04d877e2d3a13f2cf0a57d3d94374307120e3",
+          "rows": {
+            "actual/base": {
+              "accept": 47,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+              "offered": 119,
+              "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+              "read_n": 2046,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "actual/base",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    47,
+                    119
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "hot/detour": {
+              "accept": 15,
+              "finish": "length",
+              "generated": 16,
+              "input_sha256": "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98",
+              "offered": 28,
+              "output_sha256": "86e441fcfc62396942d1a5297f12787a664aa88ec439a09054e2c405b147005e",
+              "read_n": 4919,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "hot/detour",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    15,
+                    28
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "hot/live-append": {
+              "accept": 40,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "198807d515d8bab977b962915b5db6ac1ef5e6a443f05f1fcfa2f2941eb81fff",
+              "offered": 182,
+              "output_sha256": "aa421501ea44c4b42a994ceb0305581dad823ed2cbef5e5224a2fc099085af1f",
+              "read_n": 1,
+              "reused": 2109,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "hot/live-append",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    40,
+                    182
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "hot/remount": {
+              "accept": 23,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "ada1006944bc97addad6566b6aa06a0f8dee13717154c694bfd44adc5d2c30d2",
+              "offered": 70,
+              "output_sha256": "077d7b438cd14eee267a859b5b78e0faa4baa26051419e78ab78befa7b4b24b7",
+              "read_n": 1,
+              "reused": 2173,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "hot/remount",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    23,
+                    70
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "reset/after-decode": {
+              "accept": 21,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 77,
+              "output_sha256": "dfe728d393a798c872711a4ff0ac91c344d1154d0028b7012329459180154091",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "reset/after-decode",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    21,
+                    77
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "reset/after-prefill": {
+              "accept": 21,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 77,
+              "output_sha256": "dfe728d393a798c872711a4ff0ac91c344d1154d0028b7012329459180154091",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "reset/after-prefill",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    21,
+                    77
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "reset/control": {
+              "accept": 21,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 77,
+              "output_sha256": "dfe728d393a798c872711a4ff0ac91c344d1154d0028b7012329459180154091",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "reset/control",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    21,
+                    77
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "sampled/penalties": {
+              "accept": 20,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 91,
+              "output_sha256": "aba92cf1cf9fe6c10d5d2c6cf00d907e5e8b0b8a454956eb76aeed8a0b46348d",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "sampled/penalties",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    20,
+                    91
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "stop/decode": {
+              "accept": 5,
+              "finish": "cancel",
+              "generated": 9,
+              "input_sha256": "5d0f87686b97b8417be0bb25845624353e58e8e23eef061a85da677ba5e9a82b",
+              "offered": 21,
+              "output_sha256": "c33424592383b365c3dc06c2adcb64ada179c99c73bc1f5d68282faa0c898ef7",
+              "read_n": 2048,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "committed_state_equal": true,
+                "common_tokens": 9,
+                "equal_frontier": true
+              }
+            },
+            "stop/decode-control": {
+              "accept": 53,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "5d0f87686b97b8417be0bb25845624353e58e8e23eef061a85da677ba5e9a82b",
+              "offered": 91,
+              "output_sha256": "7299757b78596beb0c1468c0100326bb107ffa2a8a73057a8e2062959fca4928",
+              "read_n": 2048,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "stop/decode-control",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    53,
+                    91
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            },
+            "stop/prefill": {
+              "accept": 0,
+              "finish": "cancel",
+              "generated": 0,
+              "input_sha256": "2d03300040f39f41eed69789f2722ca5b5a974c5d68efe51887c147bf018156f",
+              "offered": 0,
+              "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "read_n": 16384,
+              "reused": 0,
+              "state_owner_count": 0,
+              "target_check": {
+                "committed_state_equal": false,
+                "common_tokens": 0,
+                "equal_frontier": true
+              }
+            }
+          }
+        },
+        "forced-partial": {
+          "complete": true,
+          "fixture": {
+            "canonical_path_examples": [
+              [
+                0,
+                2,
+                5
+              ]
+            ],
+            "proposal_generation_latency_claim": false,
+            "records": 21,
+            "sha256": "cc58fed2631a8af1e9a69d813205ef5681ac2d78bdf34973eb35d279fd99a94d",
+            "target_oracle_live": true
+          },
+          "native_log_sha256": "31fc61471aa64047a861115e5a56e29d9fc429364fddeacf1b2cbc89b0ad3524",
+          "requests_sha256": "41a67172767373ccdc0fc2c47a4ed3583597840febfe89b3b49baaa3d3bed244",
+          "result_sha256": "e4cea63958cd3db873350b567bcccb536b269b815ea3487b41e9f58e17e583e7",
+          "rows": {
+            "actual/base": {
+              "accept": 42,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+              "offered": 147,
+              "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+              "read_n": 2046,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "actual/base",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    42,
+                    147
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            }
+          }
+        },
+        "forced-reject": {
+          "complete": true,
+          "fixture": {
+            "canonical_path_examples": [
+              [
+                0
+              ]
+            ],
+            "proposal_generation_latency_claim": false,
+            "records": 63,
+            "sha256": "6c0b2cfe5ad4741789174482fc45ea7fe75e369c61d342fb103c8069807c9474",
+            "target_oracle_live": true
+          },
+          "native_log_sha256": "3a2e6b10ff09ae67adf21e3ad420cb18abd84c4c6e935c853402cc7a4249178f",
+          "requests_sha256": "b4d3d764897d27f5b3dd30f694d9f0d000dc878526a6dacfd8bf68211dbb32a6",
+          "result_sha256": "af472a210b1cb662e2e661f69d7332fe7ec8f1f8461f2f764899da7ad7ca63e5",
+          "rows": {
+            "actual/base": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+              "offered": 441,
+              "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+              "read_n": 2046,
+              "reused": 0,
+              "state_owner_count": 4,
+              "target_check": {
+                "case": "actual/base",
+                "committed_state_equal": true,
+                "draft_counters_observed": {
+                  "candidate": [
+                    0,
+                    441
+                  ],
+                  "reference": [
+                    0,
+                    0
+                  ]
+                },
+                "output_ids_equal": true,
+                "raw_drafter_and_spare_state_equality_claim": false
+              }
+            }
+          }
+        },
+        "reference": {
+          "complete": true,
+          "native_log_sha256": "1ce5a24559edbd02b9270d1972a1b1624f06c9513b08aff5c01273a4d5e7ee48",
+          "requests_sha256": "de6a15d5ffac8fa0822361257ac6cd3434f35c71f99f5290588d6c4c72306b51",
+          "result_sha256": "0ba1f0c7098c52ed3c25fa0e993c870cecc505f616dbbe639a69c2d785af3de1",
+          "rows": {
+            "actual/base": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+              "offered": 0,
+              "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+              "read_n": 2046,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "hot/detour": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 16,
+              "input_sha256": "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98",
+              "offered": 0,
+              "output_sha256": "86e441fcfc62396942d1a5297f12787a664aa88ec439a09054e2c405b147005e",
+              "read_n": 4919,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "hot/live-append": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "198807d515d8bab977b962915b5db6ac1ef5e6a443f05f1fcfa2f2941eb81fff",
+              "offered": 0,
+              "output_sha256": "aa421501ea44c4b42a994ceb0305581dad823ed2cbef5e5224a2fc099085af1f",
+              "read_n": 1,
+              "reused": 2109,
+              "state_owner_count": 4
+            },
+            "hot/remount": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "ada1006944bc97addad6566b6aa06a0f8dee13717154c694bfd44adc5d2c30d2",
+              "offered": 0,
+              "output_sha256": "077d7b438cd14eee267a859b5b78e0faa4baa26051419e78ab78befa7b4b24b7",
+              "read_n": 1,
+              "reused": 2173,
+              "state_owner_count": 4
+            },
+            "reset/after-decode": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 0,
+              "output_sha256": "dfe728d393a798c872711a4ff0ac91c344d1154d0028b7012329459180154091",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "reset/after-prefill": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 0,
+              "output_sha256": "dfe728d393a798c872711a4ff0ac91c344d1154d0028b7012329459180154091",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "reset/control": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 0,
+              "output_sha256": "dfe728d393a798c872711a4ff0ac91c344d1154d0028b7012329459180154091",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "sampled/penalties": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 32,
+              "input_sha256": "b865078ce0eab62207053dd99ab31c5af2e84613bfd4519699ef6ce85307c3a6",
+              "offered": 0,
+              "output_sha256": "aba92cf1cf9fe6c10d5d2c6cf00d907e5e8b0b8a454956eb76aeed8a0b46348d",
+              "read_n": 256,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "stop/decode": {
+              "accept": 0,
+              "finish": "cancel",
+              "generated": 9,
+              "input_sha256": "5d0f87686b97b8417be0bb25845624353e58e8e23eef061a85da677ba5e9a82b",
+              "offered": 0,
+              "output_sha256": "c33424592383b365c3dc06c2adcb64ada179c99c73bc1f5d68282faa0c898ef7",
+              "read_n": 2048,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "stop/decode-control": {
+              "accept": 0,
+              "finish": "length",
+              "generated": 64,
+              "input_sha256": "5d0f87686b97b8417be0bb25845624353e58e8e23eef061a85da677ba5e9a82b",
+              "offered": 0,
+              "output_sha256": "7299757b78596beb0c1468c0100326bb107ffa2a8a73057a8e2062959fca4928",
+              "read_n": 2048,
+              "reused": 0,
+              "state_owner_count": 4
+            },
+            "stop/prefill": {
+              "accept": 0,
+              "finish": "cancel",
+              "generated": 0,
+              "input_sha256": "2d03300040f39f41eed69789f2722ca5b5a974c5d68efe51887c147bf018156f",
+              "offered": 0,
+              "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "read_n": 16384,
+              "reused": 0,
+              "state_owner_count": 0
+            }
+          }
+        }
+      },
+      "committed_fields": [
+        "L",
+        "gdn",
+        "ple",
+        "tail",
+        "pooled",
+        "kv",
+        "dead",
+        "ple_prev"
+      ],
+      "driver_sha256": "61575bc94a031012888b884a6de00290ab7d698ea225592baba48aee03af6572",
+      "job_result_sha256": "2c9348412c8570f41d9e63ff70b7542666d1846199bc33c3c8c5cc54204937a1",
+      "owners": 4,
+      "raw_drafter_and_spare_state_equality_claim": false,
+      "receipt_sha256": "d39276a3bf936b9945b00212f42c4a3752461a9c5ff9f6659d73cd6c828f2bc2",
+      "scope": "Same-ELF actual T1 vs live tree, four-owner committed target state, forced reject/partial branch and lifecycle; diagnostics enabled, no clean performance claim",
+      "status": "PASS_TREE_TARGET_STATE_ROLLBACK",
+      "target_oracle": "fresh same-ELF no-drafter actual T1, verifier capacity2; proposals only in forced fixtures; target computations remain live"
+    },
+    "082-tree-native-perf4": {
+      "arms": {
+        "off": {
+          "diagnostics": [
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 45 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 27.458 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 46 windows, 128 tokens, T 4, 45 asks 2.53 ms, context 2172 rows 43.30 ms (per window 0.94 ms), accepted 82/135, by depth 35/45 27/35 20/27",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 51 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 27.058 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 52 windows, 128 tokens, T 4, 51 asks 2.52 ms, context 2172 rows 44.66 ms (per window 0.86 ms), accepted 77/153, by depth 36/51 25/36 16/25"
+          ],
+          "historic_ids_work_equal": true,
+          "inputs_sha256": [
+            "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+            "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98"
+          ],
+          "metrics": {
+            "accepted": 159,
+            "generated": 256,
+            "offered": 288,
+            "pooled_pp_tps": 1283.6580106526108,
+            "pooled_tg_tps": 70.6128978871297,
+            "pp_ms": 5425.9,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 3625.3999999999996,
+            "wall_ms": 9074.511973
+          },
+          "native_log_sha256": "5fe9dee746b37d3e1b06d2a5ded9e801783b91f47cf296c23b4cf651d51e9b44",
+          "outputs_sha256": [
+            "67154d780d3c070b2d3920ae33e1ff7cc80f02a8e4ed43c83d89ec4faec6b87c",
+            "01a7327238fb124c1e97e2924d545aeeb92a01afce47e56c1aa8b7d2271d5059"
+          ],
+          "per_request": [
+            {
+              "accept": 82,
+              "generated": 128,
+              "index": 2,
+              "offered": 135,
+              "tg_ms": 2055.6
+            },
+            {
+              "accept": 77,
+              "generated": 128,
+              "index": 18,
+              "offered": 153,
+              "tg_ms": 1569.8
+            }
+          ],
+          "requests_sha256": "25b12c28ce38bc3ada61d79354da9ca98db5c588b89a2d2822e5e1d2ae6b1860",
+          "summary_sha256": "870e23c8396ba3bc6416db51f24668d2bdb11126d5ea4a04ad39f8cfd056ed15",
+          "tree_metrics": []
+        },
+        "on": {
+          "diagnostics": [
+            "strata dflash2 tree: 45 windows 180 verifier nodes 127 committed inputs 2.822222 emitted/window",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 45 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 31.635 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 46 windows, 128 tokens, T 4, 45 asks 2.64 ms, context 2172 rows 42.82 ms (per window 0.93 ms), accepted 82/135, by depth",
+            "strata dflash2 tree: 49 windows 196 verifier nodes 127 committed inputs 2.591837 emitted/window",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 49 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 31.107 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 50 windows, 128 tokens, T 4, 49 asks 2.64 ms, context 2171 rows 44.13 ms (per window 0.88 ms), accepted 78/147, by depth"
+          ],
+          "historic_ids_work_equal": true,
+          "inputs_sha256": [
+            "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+            "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98"
+          ],
+          "metrics": {
+            "accepted": 160,
+            "generated": 256,
+            "offered": 282,
+            "pooled_pp_tps": 1294.8744167022999,
+            "pooled_tg_tps": 65.40456299021486,
+            "pp_ms": 5378.9,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 3914.1000000000004,
+            "wall_ms": 9317.173299
+          },
+          "native_log_sha256": "a0caaba781b895f3b2398b174975e21bac17bf137b93376eed39eabfc3c40aaf",
+          "outputs_sha256": [
+            "67154d780d3c070b2d3920ae33e1ff7cc80f02a8e4ed43c83d89ec4faec6b87c",
+            "01a7327238fb124c1e97e2924d545aeeb92a01afce47e56c1aa8b7d2271d5059"
+          ],
+          "per_request": [
+            {
+              "accept": 82,
+              "generated": 128,
+              "index": 2,
+              "offered": 135,
+              "tg_ms": 2199.8
+            },
+            {
+              "accept": 78,
+              "generated": 128,
+              "index": 18,
+              "offered": 147,
+              "tg_ms": 1714.3
+            }
+          ],
+          "requests_sha256": "e1d697613f39925558d621f9574e9073ec28f92dd5b9ba8b05fda89fa112d036",
+          "summary_sha256": "b6f00ded7edc0b80be6093a6d6c6a41c501848478412779f72404f0f44eb83b3",
+          "tree_metrics": [
+            {
+              "emitted_per_window": 2.822222,
+              "kept": 127,
+              "nodes": 180,
+              "windows": 45
+            },
+            {
+              "emitted_per_window": 2.591837,
+              "kept": 127,
+              "nodes": 196,
+              "windows": 49
+            }
+          ]
+        }
+      },
+      "historic_target_ids_exact": true,
+      "job_input_sha256": "b997a6d2852216a5e7dd11fc5ff162ec7b983c1941da010298a2173f2776a87e",
+      "job_result_sha256": "b79a0670ca527a0700b0e506c923300ab0e7fb0e9941c17e94d053a953b96d76",
+      "pooled_tg_ratio": 0.9262410260340816,
+      "receipt_sha256": "87d474e900a368ebceeb5d65d888c38c84f1fe4f4887e355f84613efb253967a",
+      "same_elf_target_work_exact": true,
+      "scope": "clean same-ELF tree OFF/ON T4, real AgentOps indices 2/18 x 128; bounded performance discriminator, not full-corpus claim",
+      "status": "PASS_NATIVE_TREE_PERF_T4_SCREEN"
+    },
+    "083-tree-native-perf8": {
+      "arms": {
+        "off": {
+          "diagnostics": [
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 35 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 47.801 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 36 windows, 128 tokens, T 8, 35 asks 2.97 ms, context 2168 rows 41.26 ms (per window 1.15 ms), accepted 93/245, by depth 25/35 20/25 15/20 13/15 9/13 6/9 5/6",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 47 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 47.138 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 48 windows, 128 tokens, T 8, 47 asks 2.97 ms, context 2172 rows 44.22 ms (per window 0.92 ms), accepted 84/329, by depth 31/47 22/31 15/22 6/15 6/6 3/6 1/3"
+          ],
+          "historic_ids_work_equal": true,
+          "inputs_sha256": [
+            "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+            "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98"
+          ],
+          "metrics": {
+            "accepted": 177,
+            "generated": 256,
+            "offered": 574,
+            "pooled_pp_tps": 1309.4812837240784,
+            "pooled_tg_tps": 53.08449974079834,
+            "pp_ms": 5318.9,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 4822.5,
+            "wall_ms": 10165.139825
+          },
+          "native_log_sha256": "2c8a3f5cac0c3deddb854840e16a2ed8a09d04ddb04b20ff0bf81de41e40e759",
+          "outputs_sha256": [
+            "67154d780d3c070b2d3920ae33e1ff7cc80f02a8e4ed43c83d89ec4faec6b87c",
+            "01a7327238fb124c1e97e2924d545aeeb92a01afce47e56c1aa8b7d2271d5059"
+          ],
+          "per_request": [
+            {
+              "accept": 93,
+              "generated": 128,
+              "index": 2,
+              "offered": 245,
+              "tg_ms": 2406.5
+            },
+            {
+              "accept": 84,
+              "generated": 128,
+              "index": 18,
+              "offered": 329,
+              "tg_ms": 2416.0
+            }
+          ],
+          "requests_sha256": "e96e4835651b9d6fe6c42d7f33724ab11d359fa8bac503a3dd2a3399d51bcf4c",
+          "summary_sha256": "a6224d0ee40c358eb19f3da6e09da305ae28e537dd4ff111d72ff6552ed500f3",
+          "tree_metrics": []
+        },
+        "on": {
+          "diagnostics": [
+            "strata dflash2 tree: 35 windows 280 verifier nodes 127 committed inputs 3.628571 emitted/window",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 35 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 56.173 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 36 windows, 128 tokens, T 8, 35 asks 3.13 ms, context 2168 rows 41.01 ms (per window 1.14 ms), accepted 93/245, by depth",
+            "strata dflash2 tree: 40 windows 320 verifier nodes 127 committed inputs 3.175000 emitted/window",
+            "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 40 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 55.599 cost_samples 0 0 0 0 0 0 0 0",
+            "strata dflash2: 41 windows, 128 tokens, T 8, 40 asks 3.12 ms, context 2170 rows 42.25 ms (per window 1.03 ms), accepted 88/280, by depth"
+          ],
+          "historic_ids_work_equal": true,
+          "inputs_sha256": [
+            "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+            "f4472c75575152b15df972f94e9d837ac29276438d61724523729a6d8676ae98"
+          ],
+          "metrics": {
+            "accepted": 181,
+            "generated": 256,
+            "offered": 525,
+            "pooled_pp_tps": 1291.6326681996886,
+            "pooled_tg_tps": 49.43611926463773,
+            "pp_ms": 5392.4,
+            "read_n": 6965,
+            "requests": 2,
+            "tg_ms": 5178.4,
+            "wall_ms": 10594.894853
+          },
+          "native_log_sha256": "81c99adf4ac7a1018fe6951d47b1ef03b8a553f08dd4a65bd52d61f7c59289a1",
+          "outputs_sha256": [
+            "67154d780d3c070b2d3920ae33e1ff7cc80f02a8e4ed43c83d89ec4faec6b87c",
+            "01a7327238fb124c1e97e2924d545aeeb92a01afce47e56c1aa8b7d2271d5059"
+          ],
+          "per_request": [
+            {
+              "accept": 93,
+              "generated": 128,
+              "index": 2,
+              "offered": 245,
+              "tg_ms": 2771.0
+            },
+            {
+              "accept": 88,
+              "generated": 128,
+              "index": 18,
+              "offered": 280,
+              "tg_ms": 2407.4
+            }
+          ],
+          "requests_sha256": "4098a8c911f38fd90f404f2ccdc4d205b1462ade188a65b4add7189e6cb50cbe",
+          "summary_sha256": "a006e108911c22f2ff001e4c55078826ed68af6c2c4fd15e51b61fe55abbf8a9",
+          "tree_metrics": [
+            {
+              "emitted_per_window": 3.628571,
+              "kept": 127,
+              "nodes": 280,
+              "windows": 35
+            },
+            {
+              "emitted_per_window": 3.175,
+              "kept": 127,
+              "nodes": 320,
+              "windows": 40
+            }
+          ]
+        }
+      },
+      "historic_target_ids_exact": true,
+      "job_input_sha256": "50b16df26b921f8828bc7686a8d6b911b292f621947ebcb7484e7d573d3ace9b",
+      "job_result_sha256": "063fcd9775a2f17c9436e693b5a2a08b18545b69bd2a551a24996cf29758927d",
+      "pooled_tg_ratio": 0.931272207631701,
+      "receipt_sha256": "29ef5aefcacb162e16ae116e9fd1be16396c2cbdaf405280325f538f647b0bf7",
+      "same_elf_target_work_exact": true,
+      "scope": "clean same-ELF tree OFF/ON T8, real AgentOps indices 2/18 x 128; bounded performance discriminator, not full-corpus claim",
+      "status": "PASS_NATIVE_TREE_PERF_T8_SCREEN"
+    }
+  },
+  "hardware": "4 x Radeon Pro VII gfx906 16 GiB; exclusive native-engine jobs in inherited R5 lease",
+  "limits": [
+    "Two real AgentOps indices only; screen caps64/128, not full-corpus live qualification or quality claim.",
+    "Clean pooled times include first-request graph capture; index18 is the later warm request. Width diagnostics measure completed verifier/commit/output round, exclude initial/merged prompt window and separate drafter ask.",
+    "350K allocation and component QSA extents passed elsewhere; this full engine has not yet completed a 349K prefill capacity gate.",
+    "Forced reject and partial path fixtures are diagnostic proposal-only inputs. They do not measure drafter generation or clean TG.",
+    "No separately forced EOS target case; STOP decode/prefill, bounded length, reset, remount and sampled/penalty cases are covered.",
+    "Compiler/GGML ISA differs from production; same-ELF OFF/ON and historical selected64 IDs/work are exact for the measured real inputs.",
+    "No >=200 t/s claim and no production deployment of tree mode."
+  ],
+  "schema": "qwen4.tree-runtime.r5.v1",
+  "source_commit": "6e20b3916231534e0fb57c71cf37461c8fd1d4ed",
+  "status": "EXACT_RUNTIME_AND_STATE_PASS_PERFORMANCE_NEGATIVE"
+}

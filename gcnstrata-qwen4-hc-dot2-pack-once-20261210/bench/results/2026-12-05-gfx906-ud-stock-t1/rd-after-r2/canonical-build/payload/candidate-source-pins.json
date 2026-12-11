@@ -1,0 +1,25 @@
+{
+  "status": "FROZEN_REVIEWED_CPU_ONLY_BUILD_PENDING",
+  "base_runtime": "ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a",
+  "parent_v4_manifest": "e821028852151a6ae0ac28df6a952a6d5568b1bb528d6aae83d9c260710bfb45",
+  "base": {
+    "src/program/generate.cpp": "455f6b7aef43301ebb71bd17837eb8c229051ffb9d6c7f83fab22ac99de4b3b1",
+    "src/prefill/prefill.cpp": "78bb98cbcf73da079c8cf8cc41ebcee2571dbc24b123ebb240380297b016de56",
+    "include/strata/prefill/prefill.hpp": "c5794fe2cb1512aa040254275dd0acaefbae0df057c65ea2eb519171a42474c7"
+  },
+  "candidate": {
+    "src/program/generate.cpp": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953",
+    "src/prefill/prefill.cpp": "42c92cb0e442fa228469852bed4b81c4f2860a52057efaafd6fc270843d5fc5f",
+    "include/strata/prefill/prefill.hpp": "ba94250cc7a17c76796fa45def11571f8c36728bfc190717a8051b463a538f15"
+  },
+  "patch_sha256": "11c2dff0ac3c84a7d9169511923b526c127953c293784cdd46ca09fb10d4a4c0",
+  "new_kernels": false,
+  "existing_N4_header_and_kernel_unchanged": true,
+  "additional_device_allocations": 0,
+  "default": "OFF",
+  "GPU_started": false,
+  "production_promoted": false,
+  "independent_review_sha256": "5a00983774ee48449cc7efa61d1217d5d585a62aa7b10e71861eca77033b446b",
+  "immutable_kernel_source_sha256": "3176f95ddeff43c366bd5e3962c17e519d298bde7f939f3639ebd01f44ee91e6",
+  "immutable_N4_object_sha256": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c"
+}

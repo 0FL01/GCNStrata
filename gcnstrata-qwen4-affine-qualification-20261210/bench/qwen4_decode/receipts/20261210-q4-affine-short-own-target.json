@@ -1,0 +1,142 @@
+{
+  "arithmetic": {
+    "candidate": "DOT4 affine, actual T1 and MICRO4 adaptive DFlash2",
+    "control": "same ELF, affine OFF, actual T1",
+    "kind": "qwen4-q4k-affine-w4a8-v1",
+    "layers": [
+      8,
+      31
+    ]
+  },
+  "arms": [
+    {
+      "accepted": 0,
+      "arm": "off-t1",
+      "banks": null,
+      "canonical_gdn_layers_observed": 30,
+      "finish": "length",
+      "generated": 64,
+      "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+      "offered": 0,
+      "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+      "pp_ms_diagnostic": 2736.4,
+      "prompt_tokens": 2046,
+      "startup_seconds": 16.816281851031817,
+      "tg_ms_diagnostic": 970.1,
+      "wall_seconds": 23.619656734983437
+    },
+    {
+      "accepted": 0,
+      "arm": "on-t1",
+      "banks": {
+        "extra_bytes": 3221225472,
+        "full_byte_readback": true,
+        "packed_experts": 6144,
+        "resident_experts": 10240,
+        "verified_bytes": 23370661888
+      },
+      "canonical_gdn_layers_observed": 30,
+      "finish": "length",
+      "generated": 64,
+      "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+      "offered": 0,
+      "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+      "pp_ms_diagnostic": 3243.6,
+      "prompt_tokens": 2046,
+      "startup_seconds": 58.12415912002325,
+      "tg_ms_diagnostic": 964.6,
+      "wall_seconds": 65.0986388999736
+    },
+    {
+      "accepted": 43,
+      "arm": "on-spec",
+      "banks": {
+        "extra_bytes": 3221225472,
+        "full_byte_readback": true,
+        "packed_experts": 6144,
+        "resident_experts": 10240,
+        "verified_bytes": 23370661888
+      },
+      "canonical_gdn_layers_observed": 30,
+      "finish": "length",
+      "generated": 64,
+      "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+      "offered": 52,
+      "output_sha256": "917718bdabfa6910f1717960ce017f43b91aa449bb646b531f931e83ff5ab01e",
+      "pp_ms_diagnostic": 3328.1,
+      "prompt_tokens": 2046,
+      "startup_seconds": 58.485404220060445,
+      "tg_ms_diagnostic": 769.2,
+      "wall_seconds": 65.50651898304932
+    }
+  ],
+  "campaign": "R9",
+  "claims": {
+    "all10240_experts_resident": true,
+    "clean_performance_claim": false,
+    "full_payload_readback_at_startup": true,
+    "long_context_qualified": false,
+    "production_selected": false,
+    "quality_qualified": false,
+    "short_target_state_and_spec_consistency": true,
+    "stop_or_rollback_qualified": false
+  },
+  "evidence": {
+    "component048_receipt_sha256": "8a2745207d203d5e5fee7ed84125e5d0570ed9b5b32ebbbbc90e91ab7a9d9d84",
+    "hardware_receipt_sha256": "1c3f8b02ff6607e0276285194c190b33bebe1c45168583fec8954615e00294d5",
+    "plan_sha256": "56e8f3110e356f03d9d4dd39a7479d418b2b15f65678a10c69dce87b99306796",
+    "raw_capture_sha256": "145451d4372b1f60bf322739c78460061d42cdf5b2d22440f684cd411144592d",
+    "verified_raw_bytes": 328617,
+    "verified_raw_files": 17
+  },
+  "finished_utc": "2026-12-10T13:38:58.686997+00:00",
+  "job": "050-affine-dot4-short",
+  "kfd_after": "EMPTY",
+  "limits": [
+    "One original AgentOps input of2046 tokens and64 output tokens per fresh arm.",
+    "The all30 GDN comparison covers fingerprints of complete canonical recurrent and convolution state, not a byte dump returned to the host.",
+    "Full40 runtime-bank byte readback is a distinct startup proof. The added3GiB globally is resident expert storage, not a350K capacity qualification.",
+    "Cold PP and T1/spec TG numbers include diagnostic conditions; no production gain follows.",
+    "Task success, TTCR, forced rollback, STOP, earlyEOS and long context remain subsequent gates."
+  ],
+  "old_target_diagnostics": {
+    "case": "actual/base",
+    "finish_equal_diagnostic": true,
+    "generated": {
+      "candidate": 64,
+      "reference": 64
+    },
+    "generated_work_equal_diagnostic": true,
+    "input_and_prefill_work_equal": true,
+    "old_target_state_equality_claim": false,
+    "output_ids_equal_diagnostic": true,
+    "request_cap": 64,
+    "task_quality_claim": false,
+    "ttcr_measured": false
+  },
+  "own_target": {
+    "case": "actual/base",
+    "committed_state_equal": true,
+    "draft_counters_observed": {
+      "candidate": [
+        43,
+        52
+      ],
+      "reference": [
+        0,
+        0
+      ]
+    },
+    "full_gdn_state_equal": true,
+    "output_ids_equal": true,
+    "raw_drafter_and_spare_state_equality_claim": false
+  },
+  "runtime": {
+    "build_receipt_sha256": "c35e2e5460784625d035c4a6243c72103173c2f2ffe7b24340fde71a881e2c92",
+    "elf_sha256": "853ca460366db0e9d1e0f02a5215c37e6f707e651dd7e5ad5fd58414df590637",
+    "source_commit": "937b96d554a508d9130d5d2dfe938d4ae5f18e8f",
+    "source_manifest_sha256": "319055f30d7a7a7611fe27d3eb750e5e1f217df4a1ecc83f416481defa883cf2"
+  },
+  "schema": "qwen4.decode.affine-short-own-target-receipt.v1",
+  "status": "PASS_SHORT_OWN_TARGET_AND_BANKS"
+}

@@ -1,0 +1,125 @@
+"""CPU protocol tests; no GPU or task-quality claims."""
+import copy
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import qualify_spec as gate
+
+P = gate.numerical_policy
+
+
+class NumericalPolicyTest(unittest.TestCase):
+    def fixtures(self, dot='dot4'):
+        policy = {'kind': gate.policy.PROFILE,
+                  'drafter': {'path': '/models/draft-Q4_0.gguf', 'sha256': 'a' * 64},
+                  'companions': {q: {'path': '/models/draft-' + q + '.gguf', 'sha256': 'b' * 64}
+                                 for q in ('Q8_0', 'BF16')}}
+        base = {'exe': '/qualified-strata', 'log': '/dev/stderr',
+                'args': ['--native', '/models/target.gguf', '--spec', '8', '--pipeline-windows', '0',
+                         '--prompt-cache', '0', '--adapt-every', '0', '--max-context', '350000',
+                         '--kv', 'int8', '--no-prefill-borrow'],
+                'env': {'STRATA_Q4_MICROPIPE': '4', 'STRATA_Q4_Q8_POLICY': '1',
+                        'STRATA_VERIFY_ALL_RESIDENT': '1',
+                        'STRATA_DFLASH2': '/models/draft-Q4_0.gguf',
+                        'STRATA_DFLASH2_TARGET': '/models/target.gguf',
+                        'STRATA_DFLASH2_QWEN_HEAD': 'q8', 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
+                        'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}}
+        candidate = copy.deepcopy(base)
+        candidate['env'][P.CONTROL] = dot
+        declared = {'kind': P.PROFILE, 'environment_delta': {P.CONTROL: dot}}
+        return base, candidate, policy, declared
+
+    def test_explicit_math_and_only_declared_delta(self):
+        for dot in ('dot4', 'dot8'):
+            base, candidate, policy, declared = self.fixtures(dot)
+            self.assertEqual(P.config_transition(base, candidate, policy, declared), {P.CONTROL: dot})
+            for label, fn in [
+                ('target', lambda c: c['args'].__setitem__(1, '/other/model.gguf')),
+                ('context', lambda c: c['args'].__setitem__(c['args'].index('--max-context') + 1, '32768')),
+                ('other-math', lambda c: c['env'].update(STRATA_Q4_HC_DOT2='1')),
+                ('scheduler', lambda c: c['env'].update(STRATA_DFLASH2_COST_BY_WIDTH='1')),
+                ('missing-control', lambda c: c['env'].pop(P.CONTROL)),
+                ('wrong-dot', lambda c: c['env'].update({P.CONTROL: 'fast'}))]:
+                broken = copy.deepcopy(candidate); fn(broken)
+                with self.subTest(dot=dot, mutation=label), self.assertRaises(RuntimeError):
+                    P.config_transition(base, broken, policy, declared)
+        for declared in ({'kind': P.PROFILE}, {'kind': 'old-exact', 'environment_delta': {P.CONTROL: 'dot4'}},
+                         {'kind': P.PROFILE, 'environment_delta': {P.CONTROL: 'dot2'}}):
+            base, candidate, policy, _ = self.fixtures()
+            with self.assertRaises(RuntimeError): P.config_transition(base, candidate, policy, declared)
+
+    def test_state_uses_same_new_target_and_removes_only_drafter_schedule(self):
+        for arm in ('reference', 'candidate', 'forced-reject'):
+            self.assertEqual(P.execution_profile_key(arm, 'state'), 'candidate')
+        for mode in ('performance', 'capacity'):
+            self.assertEqual(P.execution_profile_key('reference', mode), 'reference')
+            self.assertEqual(P.execution_profile_key('candidate', mode), 'candidate')
+        _, candidate, _, _ = self.fixtures('dot8')
+        env = gate.kernel_policy.state_reference_environment(candidate['env'])
+        self.assertEqual(env[P.CONTROL], 'dot8')
+        self.assertFalse(any(k.startswith('STRATA_DFLASH2') or k == 'STRATA_Q4_MICROPIPE' for k in env))
+        self.assertEqual(env['STRATA_Q4_Q8_POLICY'], '1')
+        forced = gate.kernel_policy.forced_reject_environment(candidate['env'])
+        self.assertEqual(forced[P.CONTROL], 'dot8')
+        self.assertEqual(forced['STRATA_Q4_MICROPIPE'], '4')
+
+    def row(self):
+        return {'case': 'pp64k/0', 'input_sha256': 'a' * 64, 'prompt': 65536, 'read_n': 65536,
+                'reused': 0, 'generated': 3, 'tokens': [1, 2, 3], 'finish': 'length',
+                'pp_ms': 100, 'tg_ms': 30}
+
+    def test_complete_replacement_bank_witness_rejects_partial_or_wrong_layout(self):
+        lines, verified = [], 0
+        for layer in range(40):
+            selected = 8 <= layer < 32
+            source, runtime = (1900544, 2424832) if selected else (1900544, 1900544)
+            packed, offset = (1703936, 1703936) if selected else (0, 1179648)
+            verified += 256 * runtime
+            lines.append(f'AFFINE_GU_BANK dev={layer//10} layer={layer} experts=256 gu_type=12 down_type=13 '
+                         f'source_bytes={source} runtime_bytes={runtime} packed_gu_bytes={packed} down_offset={offset} '
+                         f'verified_bytes={256*runtime} full_payload_fnv=0123456789abcdef')
+        lines.append('AFFINE_GU_BANKS_COMPLETE math=' + P.PROFILE + ' dot=4 owners=4 layers=40 experts=10240 '
+                     f'packed_experts=6144 extra_bytes=3221225472 verified_bytes={verified} full_byte_readback=1')
+        log = '\n'.join(lines) + '\n'
+        result = P.bank_witness(log, 'dot4')
+        self.assertEqual(result['verified_bytes'], verified)
+        self.assertEqual(result['packed_experts'], 6144)
+        for label, broken in [('missing', '\n'.join(lines[1:])), ('duplicate', log + lines[0] + '\n'),
+                              ('wrong-owner', log.replace('dev=0 layer=0', 'dev=1 layer=0')),
+                              ('old-bank', log.replace('runtime_bytes=2424832', 'runtime_bytes=1900544', 1)),
+                              ('wrong-offset', log.replace('down_offset=1703936', 'down_offset=1179648', 1)),
+                              ('unverified', log.replace('full_byte_readback=1', 'full_byte_readback=0')),
+                              ('truncated-summary', '\n'.join(lines[:-1])),
+                              ('wrong-count', log.replace('packed_experts=6144', 'packed_experts=4096'))]:
+            with self.subTest(mutation=label), self.assertRaises(RuntimeError): P.bank_witness(broken, 'dot4')
+        with self.assertRaises(RuntimeError): P.bank_witness(log, 'dot8')
+
+    def test_clean_work_retains_numerical_divergence_without_quality_claim(self):
+        a = self.row(); b = copy.deepcopy(a); b['tokens'] = [1, 7, 9]
+        r = P.compare_work(a, b, 3)
+        self.assertFalse(r['output_ids_equal_diagnostic'])
+        self.assertFalse(r['task_quality_claim'])
+        self.assertFalse(r['old_target_state_equality_claim'])
+        b.update(tokens=[1], generated=1, finish='stop')
+        self.assertFalse(P.compare_work(a, b, 3)['generated_work_equal_diagnostic'])
+
+    def test_input_budget_accounting_and_timing_cannot_be_relaxed(self):
+        for key, value in [('input_sha256', 'b' * 64), ('prompt', 123), ('reused', 1), ('read_n', 12),
+                           ('generated', 0), ('generated', 4), ('generated', True), ('tokens', [1, -1, 3]),
+                           ('tokens', [1, 248320, 3]), ('finish', 'cancel'), ('pp_ms', float('nan')),
+                           ('tg_ms', 0), ('tg_ms', -1)]:
+            a = self.row(); b = copy.deepcopy(a); b[key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(RuntimeError): P.compare_work(a, b, 3)
+        a = self.row(); b = copy.deepcopy(a); b.update(tokens=[1], generated=1)
+        with self.assertRaises(RuntimeError): P.compare_work(a, b, 3)
+
+    def test_historical_state_equality_is_not_relaxed(self):
+        # Numerical state still calls the same exact target-state comparator.
+        a = self.row(); b = copy.deepcopy(a); b['tokens'] = [1, 5, 3]
+        with self.assertRaises(RuntimeError): gate.compare_target(a, b)
+
+
+if __name__ == '__main__':
+    unittest.main()

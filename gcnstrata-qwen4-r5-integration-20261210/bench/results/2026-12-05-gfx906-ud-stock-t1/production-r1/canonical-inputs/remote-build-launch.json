@@ -1,0 +1,11 @@
+{
+  "status": "CANONICAL_T1_V4_CPU_BUILD_LAUNCHED",
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "pid": 1960901,
+  "launch_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-launch-v1",
+  "tools_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-tools",
+  "source_archive": "/home/radneon/strata-rd/ud-loopfast-20261203/main-t1-roleview-v4-9b506394674a-delta.tar.gz",
+  "upload_sha256": "4b9e2cd3a7e17fcb22f6090942d391525e7eaf1b9d71cca947626f43ac00df05",
+  "GPU_devices_passed": false,
+  "production_selection_changed": false
+}

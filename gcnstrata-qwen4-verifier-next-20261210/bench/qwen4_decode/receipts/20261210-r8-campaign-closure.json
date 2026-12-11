@@ -1,0 +1,270 @@
+{
+  "campaign": "R8",
+  "counts": {
+    "admission_rejection": 0,
+    "completed_zero": 18,
+    "dependency_rejection": 1,
+    "failed_nonzero": 1,
+    "submitted": 20,
+    "timed_out": 0,
+    "unresolved": 0
+  },
+  "date": "2026-12-10",
+  "evidence": {
+    "authenticated_probe_sha256": "54fb9d2e0c69d5f34312bf51c459571e4d17c26e9fb776096c8e803210249c3a",
+    "closure_helper_sha256": "c2f2f66c7430c44f3762866dcec8f15456ef5558a1e81960363083e70642c6ba",
+    "finish_sha256": "382c1033919d7e3338699b2a327d284ef717ff1994d5b0a8a70387962439cd80",
+    "guard_restore_log_sha256": "23cce256922b5203c92d0dfeffd02338e8477c07b19d298604629f05937d1078",
+    "installed_probe_plan_sha256": "1806fa6e977152a24f6e636ed31c554ae78bab4c585ad5de6e1c032189bfe527",
+    "lease_log_sha256": "0ff3ce6e14b5bd507641ce3e84346152b6cbe836f0726964961599b9d4fedb9e",
+    "private_closure_sha256": "fae582f177258e7bdff1ae7fc0a61f5e9022f72408abea11d76735969b41bcb2",
+    "raw_capture_sha256": "a07149ff9a906a9011786610d8ba8d0147f445f49005e2b1a688851791bfb8d2",
+    "raw_file_bytes": 139455,
+    "raw_files": 84,
+    "root_independent_review_sha256": "7b669e26d19def0f45d84658402ff4b60cd8bf72f41db637cd24da6f8cac595f",
+    "root_review_scope": "84 retained files rehashed;20 job results/counts and actual selected auth/loaded/idle bindings recomputed;R8 closure only",
+    "selected_status_sha256": "59c2431d154caa788e9b9bce9283acbda1250e0f437059f35c60b43177438d71",
+    "worker_finished_sha256": "f9e2c370e0dbcc21441e9e49d61beae1aba8f38695129730b21d7ce2c70f2e80"
+  },
+  "interpretation": {
+    "goal_200_tps_complete": false,
+    "new_width_policy_full28_is_native_only": true,
+    "new_width_policy_production_promotion": false,
+    "new_width_policy_state_capacity_live_gates_deferred": true,
+    "next_primary_track": "Vega20 native numerical execution for decode and prefill; selected e12 MICRO4 is old-arithmetic baseline.",
+    "transport_and_HC_negative_results_preserved": true,
+    "zero_process_return_code_is_not_performance_advancement": true
+  },
+  "lifecycle": {
+    "active_selection_changed": false,
+    "authenticated_probe_and_unauthenticated_rejection": true,
+    "current_kfd_empty_claim": false,
+    "healthy_loaded_idle": true,
+    "job_cleanup_errors": 0,
+    "lease_exit": 0,
+    "old_owner_and_worker_gone": true,
+    "original_outer_timeout_seconds": 5700,
+    "original_worker_deadline_seconds": 5400,
+    "pending_or_unresolved_jobs": 0,
+    "recovered_production_uses_gpus": true,
+    "remaining_worker_seconds_when_finish_written": 385.7877516746521,
+    "selected_pins_verified": 17,
+    "worker_stopping": false,
+    "worker_wall_seconds": 5014.242686884
+  },
+  "results": [
+    {
+      "cleanup_error": null,
+      "job": "010-collective-window-floor",
+      "job_sha256": "62e24c031b354d0012ca15bf5e0cc5693b0632345f59aacaf5fbd92f7dcdfff7",
+      "result_sha256": "2912475ac22483699d7a48ae9c93192b297a12608b38a313431aee6cfa62ed7a",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 7.51193136
+    },
+    {
+      "cleanup_error": null,
+      "job": "042-micro-observer-three-arm",
+      "job_sha256": "bb1ae2cb9ff2bfc8dacff9ed55eb8ae458eba841ee70fb65a8566099aa66067f",
+      "result_sha256": "965396f89aa22b653511557080534e3b5cee217cdb405d20b6dc55059e16aba2",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 31.029031298
+    },
+    {
+      "cleanup_error": null,
+      "job": "050-width-cost-abba",
+      "job_sha256": "237b25540496e61dfe2dae668483f01a05113a02b48cbfbf1925c70f54697358",
+      "result_sha256": "e8538e1ce236f3bf98e6bce0b35b84b91fd44190f42d996c66fb01bf6b21fc2c",
+      "returncode": null,
+      "status": "DEPENDENCY_FAILED",
+      "timed_out": false,
+      "wall_seconds": null
+    },
+    {
+      "cleanup_error": null,
+      "job": "055-cpu-staging-gap",
+      "job_sha256": "97047dc887d7cd2bc3c4cbe2cec04140bd9e3d684098cbd5d26dc5fb3913f018",
+      "result_sha256": "a4bbc763e4576906d1c517bd74fac1de7370a97e9de1b8dff801fff578e850a3",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 150.754212102
+    },
+    {
+      "cleanup_error": null,
+      "job": "060-persistent-collective-window",
+      "job_sha256": "4d1dd10f0c18b14b997b3953f9ce6750d870cc7c056a0e15bedb8cd029c097a9",
+      "result_sha256": "a4f15c718e435e38c304c27cb93dfbfc4613c3715dbcfdd128833746263a6c61",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 15.952394342
+    },
+    {
+      "cleanup_error": null,
+      "job": "070-micro-observer-three-arm",
+      "job_sha256": "9f8f8a37766ab11b59e54e7def5eaee75c5f55434fabfbbaa0324a7d98fb9a4a",
+      "result_sha256": "de55b8972fa1e9379d85e246eac285396e6c32f65db0281cf29a4c210f2c17de",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 95.55817694
+    },
+    {
+      "cleanup_error": null,
+      "job": "080-width-cost-abba",
+      "job_sha256": "2205a91e3bc0ca8efd098d9d48f4d8dd0ee2413343b9f2f79917a019015dd81e",
+      "result_sha256": "069a275f0b14a43bbb64c079bf09442cd5b99d2c77dd05f1faacec84be265ab4",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 151.497375382
+    },
+    {
+      "cleanup_error": null,
+      "job": "085-cpu-staging-gap",
+      "job_sha256": "86d4716a22e43ef5f427e98a617806c1665dc17f5a65ac430aee4de680d5575b",
+      "result_sha256": "955892787e8c72f2aea627ba2cbb43e26c48d8cee3ee99675ba3061f218b0932",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 221.487649307
+    },
+    {
+      "cleanup_error": null,
+      "job": "090-native-roof-gpu0",
+      "job_sha256": "78fb140ab0785f2401ab0bb15b5547d4c0ec7816d084c1d9a8b9d49843e330c2",
+      "result_sha256": "20ec218029ea1c972b40ae460d88c463b923cbd3f5b8ed081413d1a2e3b80464",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 9.536827811
+    },
+    {
+      "cleanup_error": null,
+      "job": "091-native-roof-gpu1",
+      "job_sha256": "45f829fc4029005ec3277090e562e8173e340898105f641c1358fc85603a7783",
+      "result_sha256": "390bccc52e6e5f8640ace1ddeba98dc95f98b95e8a17f5d903c79f0411a162a8",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 9.590798995
+    },
+    {
+      "cleanup_error": null,
+      "job": "092-native-roof-gpu2",
+      "job_sha256": "00646c6f8485e117938412d4fca37b2103977bb5151bfe79ef6b2f73a5914d3b",
+      "result_sha256": "a14924b942a753283835cc96197cad66f16fab199f03dbd146b3b745566580de",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 9.642606269
+    },
+    {
+      "cleanup_error": null,
+      "job": "093-native-roof-gpu3",
+      "job_sha256": "ce59cf9057839b404bfb963fa915cf6ecc8d82ba2c6735c0ed7f2e732c367024",
+      "result_sha256": "5a512d09fcf698ed478ace273c2074460e13c5ae66963567adac7eeb931eb407",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 9.693280113
+    },
+    {
+      "cleanup_error": null,
+      "job": "094-moe-w8a8-component",
+      "job_sha256": "a5d65ce4539fc5ef9d3430aadd58a3e1803998dc314bd949ed5d12680f80d29b",
+      "result_sha256": "ac7628fcfc2e62ecf2baaefd7d54e782e51112080e20ed05a935ecfbe3a040ec",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 3.133167782
+    },
+    {
+      "cleanup_error": null,
+      "job": "095-cpu-staging-gap",
+      "job_sha256": "8d67e0c61781069443ba4bbacce8f18b6cc0ffc279b9ce06c5e86874030ec73e",
+      "result_sha256": "5de4658dad61b2efe0e0beb445df9fb88005c547516183e63fb3bda770b7b05a",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 103.778438445
+    },
+    {
+      "cleanup_error": null,
+      "job": "100-hc-dot2-component-gpu0",
+      "job_sha256": "8428841dd1ffd3331199dcce8f9416034694bdcd4bd15f34a63926b546ba7e74",
+      "result_sha256": "bab86dd2a167ef937ba20a8de9b3ea631b4d320a4630a3402debd7f6ae7026da",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.582539791
+    },
+    {
+      "cleanup_error": null,
+      "job": "101-hc-dot2-component-gpu1",
+      "job_sha256": "6885981903520e0c1f902a482b366b54ceb8fcb1586f49bd6647e410e3fb1e7b",
+      "result_sha256": "5fc6669b3d68d562478665f2d98aba744ccb8a0669f17592a22b8cc37d92facd",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.302078663
+    },
+    {
+      "cleanup_error": null,
+      "job": "102-hc-dot2-component-gpu2",
+      "job_sha256": "df2b99a0f523a5dc1d17cb5e3bd3720b5f0cd8afc39c0670e0cd78f1e9f3db87",
+      "result_sha256": "b42857010f82dab88114d761fe015e4975214cee88db4cf32fdfc76b0ed8df89",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.333559982
+    },
+    {
+      "cleanup_error": null,
+      "job": "103-hc-dot2-component-gpu3",
+      "job_sha256": "f5bcb804dda83d6e8e905de4e93d103e8418cfd48ba9efd7b458299645cf8827",
+      "result_sha256": "5eef897527c9541ee62e67ada1e2184cfe48c7dd9fdd2937b791141152debb66",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.362425309
+    },
+    {
+      "cleanup_error": null,
+      "job": "110-width-explore-abba",
+      "job_sha256": "d19e5e844bb0ffe89d24a293dabea9654920f8b297b6b299466283a275f28305",
+      "result_sha256": "3ce116445122087fcd59e70c23f524e1d5af9994702b0c34de2dd842d21ee137",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 150.188174473
+    },
+    {
+      "cleanup_error": null,
+      "job": "120-width-explore-full28",
+      "job_sha256": "fd0b80522ade1c8769791e486ad729a7540f1f49aed94c858196a0a84926f224",
+      "result_sha256": "297b58d81865f377e0aa4502b220bda154486467ef229dc2384acf1d987984c0",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 392.065514215
+    }
+  ],
+  "retained_failures": {
+    "042-micro-observer-three-arm": "Qualifier expected diagnostics field absent from FullNative schema; original e12 target/state passed before refusal; no diagnostic ELF executed.",
+    "050-width-cost-abba": "Dependency failure before launch after 042; retained unchanged. Fresh independent 080 later executed."
+  },
+  "schema": "qwen4.decode.campaign.closure.v1",
+  "selected_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "selected_qualification_sha256": "a83eb7deb58cdbac1136af710a6e7695c5dc69aa7847e24a0bc7a3dea847fd7b",
+  "status": "CLOSED_RECOVERED_SELECTED_PRODUCTION",
+  "worker_source_commit": "830e42bb085622fd78bed26b77f1eb8c34e5746a"
+}

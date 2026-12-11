@@ -1,0 +1,61 @@
+[
+  {
+    "name": "P0",
+    "diagnostic": true,
+    "env": {
+      "STRATA_PATTN_GFX906": "1",
+      "STRATA_PREFILL_TIMING": "1",
+      "STRATA_PREFILL_PIPE_TRACE": "1",
+      "STRATA_DUMP_MOE_INPUT": "/evidence/moe-layer0.bin",
+      "STRATA_DUMP_MOE_LAYER": "0",
+      "STRATA_HC_CAPTURE_DIR": "/evidence/hc4096",
+      "STRATA_HC_CAPTURE_T": "4096"
+    },
+    "cases": [
+      {
+        "n": 65536,
+        "pipe": 512,
+        "cap": 1
+      },
+      {
+        "n": 32768,
+        "pipe": 512,
+        "cap": 1
+      }
+    ]
+  },
+  {
+    "name": "C8",
+    "diagnostic": true,
+    "env": {
+      "STRATA_PATTN_GFX906": "1",
+      "STRATA_DUMP_MOE_INPUT": "/evidence/moe-layer8.bin",
+      "STRATA_DUMP_MOE_LAYER": "8",
+      "STRATA_HC_CAPTURE_DIR": "/evidence/hc2560",
+      "STRATA_HC_CAPTURE_T": "2560"
+    },
+    "cases": [
+      {
+        "n": 32768,
+        "pipe": 512,
+        "cap": 1
+      }
+    ]
+  },
+  {
+    "name": "C32",
+    "diagnostic": true,
+    "env": {
+      "STRATA_PATTN_GFX906": "1",
+      "STRATA_DUMP_MOE_INPUT": "/evidence/moe-layer32.bin",
+      "STRATA_DUMP_MOE_LAYER": "32"
+    },
+    "cases": [
+      {
+        "n": 8192,
+        "pipe": 0,
+        "cap": 1
+      }
+    ]
+  }
+]

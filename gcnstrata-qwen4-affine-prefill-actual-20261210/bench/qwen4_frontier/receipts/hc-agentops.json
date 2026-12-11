@@ -1,0 +1,276 @@
+{
+  "all_live_application_trajectories_and_final_artifacts_same": true,
+  "candidate_identity": {
+    "config_sha256": "24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276",
+    "elf_sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+    "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70"
+  },
+  "closure": {
+    "NC_sandboxes_unchanged": true,
+    "actual_renderer_witness": true,
+    "lease_exit": 0,
+    "original_comparisons_recomputed": true,
+    "original_reference_evidence_unchanged": true,
+    "owned_candidate_and_forward_closed": true,
+    "owner_exit": 0,
+    "selected_R2_recovery_authenticated_healthy_loaded_idle": true
+  },
+  "harness_implementation_sha256": "c3a389123fe9fffefb70d95b0458579d705be6371bb0cac6fa4a3acf9faf66a7",
+  "kind": "QWEN4_HC_LIVE_AGENTOPS_AND_EXACT_REPLAY",
+  "limitations": [
+    "The R2 reference is retained; this is not a same-window interleaved ABBA or a statistical uncertainty estimate.",
+    "Live TTCR includes tools and task acceptance and is 0.322% slower in this window; the replay PP gain is not a live TTCR gain.",
+    "No prompts, raw token IDs, tool-call identifiers, operational paths or credentials are published."
+  ],
+  "limits": {
+    "max_output_tokens": 16384,
+    "max_tokens": 4096,
+    "max_tools": 24,
+    "max_turns": 12,
+    "request_timeout": 180.0,
+    "task_timeout": 300.0,
+    "tool_timeout": 20.0
+  },
+  "live_TTCR_gain_claim": false,
+  "live_baseline_total_ttcr_s": 602.1285395259038,
+  "live_candidate_total_ttcr_s": 604.0697327866219,
+  "live_comparisons": [
+    {
+      "all_tasks_successful_both_arms": true,
+      "baseline_identity": {
+        "config_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+        "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+        "source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da"
+      },
+      "baseline_total_ttcr_s": 301.27668026741594,
+      "candidate_identity": {
+        "config_sha256": "24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276",
+        "elf_sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+        "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70"
+      },
+      "candidate_total_ttcr_s": 301.61564820772037,
+      "comparison_scope": "runtime",
+      "kind": "agentops-live-comparison",
+      "rows": [
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 55.701596850994974,
+          "baseline_ttcr_s": 55.7019011490047,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 55.733635063283145,
+          "candidate_ttcr_s": 55.73379924008623,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "admission",
+          "ttcr_candidate_over_baseline": 1.0005726571342008
+        },
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 58.8768021366559,
+          "baseline_ttcr_s": 112.1102411118336,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 58.772016800008714,
+          "candidate_ttcr_s": 112.2036463227123,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "cache-audit",
+          "ttcr_candidate_over_baseline": 1.0008331550262703
+        },
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 88.29335079994053,
+          "baseline_ttcr_s": 88.29352070577443,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 88.75778530491516,
+          "candidate_ttcr_s": 88.75795227708295,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "retry-debug",
+          "ttcr_candidate_over_baseline": 1.0052600866699628
+        },
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 45.17083706986159,
+          "baseline_ttcr_s": 45.171017300803214,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 44.92009409191087,
+          "candidate_ttcr_s": 44.92025036783889,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "stream-usage",
+          "ttcr_candidate_over_baseline": 0.9944484993265833
+        }
+      ],
+      "same_runtime_policy": true,
+      "schema": 1,
+      "scope": "Live task TTCR, including tools and independent acceptance. Seed does not ensure the same trajectory.",
+      "ttcr_candidate_over_baseline": 1.0011251051359287
+    },
+    {
+      "all_tasks_successful_both_arms": true,
+      "baseline_identity": {
+        "config_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+        "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+        "source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da"
+      },
+      "baseline_total_ttcr_s": 300.8518592584878,
+      "candidate_identity": {
+        "config_sha256": "24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276",
+        "elf_sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+        "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70"
+      },
+      "candidate_total_ttcr_s": 302.45408457890153,
+      "comparison_scope": "runtime",
+      "kind": "agentops-live-comparison",
+      "rows": [
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 56.18992223404348,
+          "baseline_ttcr_s": 56.19012988591567,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 56.95492671104148,
+          "candidate_ttcr_s": 56.95509705785662,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "admission",
+          "ttcr_candidate_over_baseline": 1.0136139064546406
+        },
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 58.78467870503664,
+          "baseline_ttcr_s": 112.17515076929703,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 59.34470809623599,
+          "candidate_ttcr_s": 112.59103340888396,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "cache-audit",
+          "ttcr_candidate_over_baseline": 1.003707439987687
+        },
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 88.05646034423262,
+          "baseline_ttcr_s": 88.0566435791552,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 87.93493485590443,
+          "candidate_ttcr_s": 87.93511494807899,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "retry-debug",
+          "ttcr_candidate_over_baseline": 0.9986198811794709
+        },
+        {
+          "baseline_status": "success",
+          "baseline_tests_pass_s": 44.42976146284491,
+          "baseline_ttcr_s": 44.429935024119914,
+          "candidate_status": "success",
+          "candidate_tests_pass_s": 44.97264717379585,
+          "candidate_ttcr_s": 44.97283916408196,
+          "same_application_trajectory": true,
+          "same_final_artifact": true,
+          "task_id": "stream-usage",
+          "ttcr_candidate_over_baseline": 1.0122193322962845
+        }
+      ],
+      "same_runtime_policy": true,
+      "schema": 1,
+      "scope": "Live task TTCR, including tools and independent acceptance. Seed does not ensure the same trajectory.",
+      "ttcr_candidate_over_baseline": 1.0053256287807653
+    }
+  ],
+  "live_repetitions": 2,
+  "live_ttcr_change_percent": 0.32238851562269577,
+  "policy": {
+    "context": 350000,
+    "expert_slots": 10240,
+    "kv": "int8",
+    "mtp_max": 0,
+    "pipeline_windows": null,
+    "prefill_cap": 4096,
+    "prefill_pipe": 512,
+    "prefill_stages": 4,
+    "spec": 4
+  },
+  "production_promoted_by_this_window": false,
+  "proof": {
+    "API_receipt_sha256": "d7b36c8c35a0e6433a028acfe4d755704a02fb06ea299023cf03803e741b9abd",
+    "manifest_sha256": "98be6f666fe1e00611ff4ebef71bf913057e25a09f4713755cb1abfa8e71b25c",
+    "owner_collection_sha256": "d8de83419c05a397f1d90dbc96d29224d16b356493cbb74108708f2be511ffec",
+    "plan_sha256": "1557ba0f56e5bb9bfcbac9d7cfc0a82269057d848d410dcbb747905dc68fe60c"
+  },
+  "public_supervisor_source_commit": "9be3ccfe0c81f7eee4f1fe17126395f10ca1fdf2",
+  "reference_identity_as_measured": {
+    "config_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+    "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+    "source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da"
+  },
+  "replay": {
+    "all_application_usage_and_counters_exact": true,
+    "baseline_totals": {
+      "decode_ms": 185035.6,
+      "draft_accepted": 7888,
+      "draft_offered": 15315,
+      "engine_generated": 12993,
+      "fresh_tokens": 90331,
+      "http_s": 255.92282186774537,
+      "mtp_acceptance": 0.5150506039830232,
+      "output_tokens": 12993,
+      "pp_tps": 1438.0963146105337,
+      "prefill_ms": 62812.9,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 70.21892003484734
+    },
+    "candidate_totals": {
+      "decode_ms": 184946.9,
+      "draft_accepted": 7888,
+      "draft_offered": 15315,
+      "engine_generated": 12993,
+      "fresh_tokens": 90331,
+      "http_s": 257.0572304511443,
+      "mtp_acceptance": 0.5150506039830232,
+      "output_tokens": 12993,
+      "pp_tps": 1448.248108945274,
+      "prefill_ms": 62372.6,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 70.25259682644045
+    },
+    "executed_package": {
+      "request_count": 28,
+      "sha256": "82b67f327ce8349b0ef3156a34969331c2d203847a1ffa7a85dee670d30fd98b"
+    },
+    "input_identity_scope": "Paired CPU-rendered token IDs and exact HTTP bytes from actual selected sources/config/tokenizer; not a native token-buffer dump",
+    "pp_change_percent": 0.7059189451778636,
+    "reference_scope": {
+      "exact_replay": "package actually executed by reference replay-r0",
+      "kind": "candidate-window-v1",
+      "original_receipts_unchanged": true,
+      "replay_package_sha256": "82b67f327ce8349b0ef3156a34969331c2d203847a1ffa7a85dee670d30fd98b",
+      "ttcr": "reference live-r0/live-r1"
+    },
+    "requests": 28,
+    "tg_change_percent": 0.04795971167941282
+  },
+  "sampling": {
+    "frequency_penalty": 0.0,
+    "min_p": 0.0,
+    "presence_penalty": 0.0,
+    "reasoning_effort": "low",
+    "repetition_penalty": 1.0,
+    "seed": 1234,
+    "temperature": 0.0,
+    "top_k": 1,
+    "top_p": 1.0
+  },
+  "schema": 1,
+  "selected_reference_identity": {
+    "config_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+    "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+    "source_commit": "b0af266c2c57eb0e437160dfd5ec2ea390767917"
+  },
+  "source_attribution": "The retained R2 C reference used source5c23; its existing exact-ELF bridge identifies qualified public R2 b0af. Original receipts were not rewritten.",
+  "status": "PASS",
+  "supervisor_sha256": "0f6c4b20eac2129c5cd55e9f732685af8eb5e11159b35d56e5300ce6731d5881",
+  "tasks_each": 4
+}

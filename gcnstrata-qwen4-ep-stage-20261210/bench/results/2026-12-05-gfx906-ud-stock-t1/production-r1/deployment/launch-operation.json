@@ -1,0 +1,26 @@
+{
+  "action": "promote",
+  "argv": [
+    "python3",
+    "-B",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-production-tools-9b506394-v1/promote_t1.py",
+    "--release",
+    "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+    "--qualification-sha256",
+    "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "--out",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-9b506394-v1",
+    "--tools-manifest-sha256",
+    "4ddca5fd9eb8fe2bbfa02cb405aeedd49a91c958772c8cd64df04feba1b847f4"
+  ],
+  "pins": {
+    "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-launch-v2/root-qualification.json": "1ea0ea73abec0517a86e0f2bb6bc7f9496594cbbe8d21a083789ccb3f9aa46e2",
+    "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-roleview-v4-main-9b506394674a-v2-build/build-receipt.json": "83dd10f849f6ea79dcd7100e2626a81876660163a92f042b09d299620efcfd29",
+    "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205/qualification.json": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "/home/radneon/strata/configs/qwen38-ud31-stock-t1-pw2-9b506394-20261205.json": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/qualified-compose-stock-t1-9b506394.yaml": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763"
+  },
+  "tools": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-production-tools-9b506394-v1",
+  "manifest": "4ddca5fd9eb8fe2bbfa02cb405aeedd49a91c958772c8cd64df04feba1b847f4",
+  "launch": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-stock-t1-promote-9b506394-launch-v1"
+}

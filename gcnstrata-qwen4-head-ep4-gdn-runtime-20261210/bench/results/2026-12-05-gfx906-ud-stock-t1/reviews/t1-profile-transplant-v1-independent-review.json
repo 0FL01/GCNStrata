@@ -1,0 +1,1189 @@
+{
+  "status": "INDEPENDENT_NC_PROFILE_BINARY_RAW_FREQUENCY_RANKING_ALLOCATION_REPLAY_PASS",
+  "GPU_launched": false,
+  "HTTP_launched": false,
+  "MI50_accessed": false,
+  "frozen_inputs_mutated": false,
+  "reviewed_preparer_sha256": "033270284f771eca21475764a704eb3c8d41e6b0f3676701d45636a5f51e6ee3",
+  "reproducer_sha256": "ff8f3d2ab87bc8453362ac1c37e4843ada9075d2afced93f498f04687c82047d",
+  "input_pins": {
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-profile-transplant-v1/expert-profile-t1-layer-preserving.bin": "1f7aa0949e310394dba2da8a289184ba1893d77993b06cdb4399492435b0cfcd",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-profile-transplant-v1/analysis.json": "ce05c99ce44c8ec910eab97ed8ca7df62942b7e68245201e48529a5b38a9f1a1",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-profile-transplant-v1/inputs/deployed-profile.bin": "7f2f9d765097d6e9f031f4ae013386515e073e21db7e10313c73c29857b7daf7",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-profile-transplant-v1/inputs/native_experts.txt": "e1f1dc0cc984b2a7469b27a8095bfa38d7908c71bf8f77e3cfc931c7aa73fd50",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-profile-transplant-v1/allocation-source-proof.json": "f83475f28e03314c4362f89c1216c3f812455a8e9c3a1cb3201f6a548bb88221",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-default-agentops-routing-v2-root-analysis.json": "fd0728ec890944b38607208dc2726c953203ae09d1cfffb0b414d0b3116856fa",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-default-agentops-routing-v2-raw/run/00-N1/routing-evidence.json": "6bf33917fd6d0b2841a80755da9447b302384169beba078ce93781f29e94f9e2",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-default-agentops-routing-v2-raw/run/00-N1/routing.bin": "877ab99cc3d05a9cebb1bc701b1230246a835ec9a6eee6378990511252c1ca7b",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-roleview-i15-runtime-v4/src/program/generate.cpp": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-roleview-i15-runtime-v4-source-receipt.json": "045c57256337aee68be11655c3b1600fd6dce4d02fa079789319109986f1a772"
+  },
+  "packet_files_sha256": {
+    "allocation-source-proof.json": "f83475f28e03314c4362f89c1216c3f812455a8e9c3a1cb3201f6a548bb88221",
+    "analysis.json": "ce05c99ce44c8ec910eab97ed8ca7df62942b7e68245201e48529a5b38a9f1a1",
+    "expert-profile-t1-layer-preserving.bin": "1f7aa0949e310394dba2da8a289184ba1893d77993b06cdb4399492435b0cfcd",
+    "input-receipt.json": "054a03aa9cbeb1c41a853f777234f3773b512956e050b7360b9bbe8872e09dc6",
+    "inputs/deployed-profile.bin": "7f2f9d765097d6e9f031f4ae013386515e073e21db7e10313c73c29857b7daf7",
+    "inputs/native_experts.txt": "e1f1dc0cc984b2a7469b27a8095bfa38d7908c71bf8f77e3cfc931c7aa73fd50"
+  },
+  "raw_files_verified": 606,
+  "binary": {
+    "bytes": 196632,
+    "header": [
+      1,
+      48,
+      512,
+      24576,
+      24576
+    ],
+    "unique_pairs": 24576,
+    "reverse_map_exact": true,
+    "independent_encoded_bytes_exact": true,
+    "full_layer_sequence_exact": true
+  },
+  "raw_routing": {
+    "total_records_including_warmup": 968766,
+    "excluded_warmup_records": 336,
+    "excluded_warmup_bytes": 29568,
+    "measured_records": 968430,
+    "expert_ID_entries": 9684300,
+    "placeholders_all_zero": true,
+    "frequencies_recomputed_from_binary": true,
+    "per_DONE_spans_and_task_association_replayed": true,
+    "rejected_known_and_executed_doomed_retained": true,
+    "accepted_only": false,
+    "bulk_prefill": false
+  },
+  "ranking": {
+    "exact_Fraction": true,
+    "equal_task_weight_per_layer": true,
+    "old_global_rank_ties": true,
+    "candidate_byte_exact": true,
+    "LOO_recomputed": true
+  },
+  "owner_ledger": [
+    {
+      "owner": 0,
+      "slots": 4271,
+      "bytes": 9459891200,
+      "replacements": 344,
+      "all_prefix_strides_equal": true
+    },
+    {
+      "owner": 1,
+      "slots": 4026,
+      "bytes": 9384524800,
+      "replacements": 656,
+      "all_prefix_strides_equal": true
+    },
+    {
+      "owner": 2,
+      "slots": 4098,
+      "bytes": 9300428800,
+      "replacements": 638,
+      "all_prefix_strides_equal": true
+    },
+    {
+      "owner": 3,
+      "slots": 3549,
+      "bytes": 8098073600,
+      "replacements": 593,
+      "all_prefix_strides_equal": true
+    }
+  ],
+  "native_layout_formula_check": [
+    {
+      "layer": 0,
+      "gu_type": "IQ2_S",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 820,
+      "down_row_bytes": 440,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 1,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 2,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 3,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 4,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 5,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 6,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 7,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 8,
+      "gu_type": "IQ2_S",
+      "down_type": "Q2_0",
+      "gu_row_bytes": 820,
+      "down_row_bytes": 180,
+      "blob_bytes": 1510400
+    },
+    {
+      "layer": 9,
+      "gu_type": "IQ2_S",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 820,
+      "down_row_bytes": 360,
+      "blob_bytes": 1971200
+    },
+    {
+      "layer": 10,
+      "gu_type": "IQ2_S",
+      "down_type": "Q2_0",
+      "gu_row_bytes": 820,
+      "down_row_bytes": 180,
+      "blob_bytes": 1510400
+    },
+    {
+      "layer": 11,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 12,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 13,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 14,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 15,
+      "gu_type": "IQ4_XS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 1360,
+      "down_row_bytes": 360,
+      "blob_bytes": 2662400
+    },
+    {
+      "layer": 16,
+      "gu_type": "IQ4_XS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 1360,
+      "down_row_bytes": 440,
+      "blob_bytes": 2867200
+    },
+    {
+      "layer": 17,
+      "gu_type": "IQ4_XS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 1360,
+      "down_row_bytes": 360,
+      "blob_bytes": 2662400
+    },
+    {
+      "layer": 18,
+      "gu_type": "IQ4_XS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 1360,
+      "down_row_bytes": 360,
+      "blob_bytes": 2662400
+    },
+    {
+      "layer": 19,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 20,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 21,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 22,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 23,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 24,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 25,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 26,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 27,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 28,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 29,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 30,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 31,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 32,
+      "gu_type": "IQ4_XS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 1360,
+      "down_row_bytes": 360,
+      "blob_bytes": 2662400
+    },
+    {
+      "layer": 33,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 34,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 35,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 36,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 37,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 38,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 39,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 40,
+      "gu_type": "IQ3_XXS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 440,
+      "blob_bytes": 2380800
+    },
+    {
+      "layer": 41,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 42,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 43,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 44,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 45,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 46,
+      "gu_type": "IQ3_XXS",
+      "down_type": "IQ4_NL",
+      "gu_row_bytes": 980,
+      "down_row_bytes": 360,
+      "blob_bytes": 2176000
+    },
+    {
+      "layer": 47,
+      "gu_type": "IQ4_XS",
+      "down_type": "Q5_0",
+      "gu_row_bytes": 1360,
+      "down_row_bytes": 440,
+      "blob_bytes": 2867200
+    }
+  ],
+  "added_resident_pairs": 2231,
+  "removed_resident_pairs": 2231,
+  "estimates": [
+    {
+      "task_id": "parser-hold",
+      "actual_task_status": "passed",
+      "old": {
+        "hits": 3449860,
+        "misses": 180460,
+        "entries": 3630320,
+        "hit_fraction": 0.950290883448291,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 812084,
+            "misses": 15616,
+            "entries": 827700,
+            "hit_fraction": 0.9811332608433007
+          },
+          {
+            "owner": 1,
+            "hits": 955455,
+            "misses": 69095,
+            "entries": 1024550,
+            "hit_fraction": 0.932560636376946
+          },
+          {
+            "owner": 2,
+            "hits": 955983,
+            "misses": 50847,
+            "entries": 1006830,
+            "hit_fraction": 0.9494979291439468
+          },
+          {
+            "owner": 3,
+            "hits": 726338,
+            "misses": 44902,
+            "entries": 771240,
+            "hit_fraction": 0.9417794720190862
+          }
+        ]
+      },
+      "training_fit": {
+        "hits": 3569234,
+        "misses": 61086,
+        "entries": 3630320,
+        "hit_fraction": 0.9831733841644814,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 823533,
+            "misses": 4167,
+            "entries": 827700,
+            "hit_fraction": 0.9949655672345052
+          },
+          {
+            "owner": 1,
+            "hits": 998118,
+            "misses": 26432,
+            "entries": 1024550,
+            "hit_fraction": 0.9742013566931824
+          },
+          {
+            "owner": 2,
+            "hits": 991164,
+            "misses": 15666,
+            "entries": 1006830,
+            "hit_fraction": 0.9844402729358481
+          },
+          {
+            "owner": 3,
+            "hits": 756419,
+            "misses": 14821,
+            "entries": 771240,
+            "hit_fraction": 0.9807828950780562
+          }
+        ]
+      },
+      "leave_one_task_out": {
+        "hits": 3523249,
+        "misses": 107071,
+        "entries": 3630320,
+        "hit_fraction": 0.970506456731087,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 819679,
+            "misses": 8021,
+            "entries": 827700,
+            "hit_fraction": 0.9903092908058475
+          },
+          {
+            "owner": 1,
+            "hits": 978421,
+            "misses": 46129,
+            "entries": 1024550,
+            "hit_fraction": 0.954976331072178
+          },
+          {
+            "owner": 2,
+            "hits": 976133,
+            "misses": 30697,
+            "entries": 1006830,
+            "hit_fraction": 0.9695112382428016
+          },
+          {
+            "owner": 3,
+            "hits": 749016,
+            "misses": 22224,
+            "entries": 771240,
+            "hit_fraction": 0.9711840672164307
+          }
+        ]
+      },
+      "fit_miss_reduction_percent": 66.14983929956777,
+      "leave_one_task_out_miss_reduction_percent": 40.66773800288153
+    },
+    {
+      "task_id": "tokenizer-spans",
+      "actual_task_status": "passed",
+      "old": {
+        "hits": 2436789,
+        "misses": 139971,
+        "entries": 2576760,
+        "hit_fraction": 0.9456794579239044,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 572295,
+            "misses": 11405,
+            "entries": 583700,
+            "hit_fraction": 0.9804608531780024
+          },
+          {
+            "owner": 1,
+            "hits": 673528,
+            "misses": 50302,
+            "entries": 723830,
+            "hit_fraction": 0.9305057817443322
+          },
+          {
+            "owner": 2,
+            "hits": 668827,
+            "misses": 42043,
+            "entries": 710870,
+            "hit_fraction": 0.9408569780691266
+          },
+          {
+            "owner": 3,
+            "hits": 522139,
+            "misses": 36221,
+            "entries": 558360,
+            "hit_fraction": 0.9351296654488144
+          }
+        ]
+      },
+      "training_fit": {
+        "hits": 2526056,
+        "misses": 50704,
+        "entries": 2576760,
+        "hit_fraction": 0.9803225756376225,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 580487,
+            "misses": 3213,
+            "entries": 583700,
+            "hit_fraction": 0.9944954599965736
+          },
+          {
+            "owner": 1,
+            "hits": 702470,
+            "misses": 21360,
+            "entries": 723830,
+            "hit_fraction": 0.9704903084978517
+          },
+          {
+            "owner": 2,
+            "hits": 698338,
+            "misses": 12532,
+            "entries": 710870,
+            "hit_fraction": 0.9823708976324785
+          },
+          {
+            "owner": 3,
+            "hits": 544761,
+            "misses": 13599,
+            "entries": 558360,
+            "hit_fraction": 0.9756447453255964
+          }
+        ]
+      },
+      "leave_one_task_out": {
+        "hits": 2514985,
+        "misses": 61775,
+        "entries": 2576760,
+        "hit_fraction": 0.9760260947856999,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 578533,
+            "misses": 5167,
+            "entries": 583700,
+            "hit_fraction": 0.9911478499229056
+          },
+          {
+            "owner": 1,
+            "hits": 699058,
+            "misses": 24772,
+            "entries": 723830,
+            "hit_fraction": 0.9657764944807482
+          },
+          {
+            "owner": 2,
+            "hits": 695189,
+            "misses": 15681,
+            "entries": 710870,
+            "hit_fraction": 0.9779411144091044
+          },
+          {
+            "owner": 3,
+            "hits": 542205,
+            "misses": 16155,
+            "entries": 558360,
+            "hit_fraction": 0.971067053513862
+          }
+        ]
+      },
+      "fit_miss_reduction_percent": 63.77535346607512,
+      "leave_one_task_out_miss_reduction_percent": 55.8658579277136
+    },
+    {
+      "task_id": "runconfig-atomic",
+      "actual_task_status": "turn_limit",
+      "old": {
+        "hits": 3255859,
+        "misses": 221361,
+        "entries": 3477220,
+        "hit_fraction": 0.9363396621438965,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 775069,
+            "misses": 19331,
+            "entries": 794400,
+            "hit_fraction": 0.9756659113796576
+          },
+          {
+            "owner": 1,
+            "hits": 895970,
+            "misses": 87110,
+            "entries": 983080,
+            "hit_fraction": 0.9113907311714204
+          },
+          {
+            "owner": 2,
+            "hits": 900449,
+            "misses": 65611,
+            "entries": 966060,
+            "hit_fraction": 0.9320839285344595
+          },
+          {
+            "owner": 3,
+            "hits": 684371,
+            "misses": 49309,
+            "entries": 733680,
+            "hit_fraction": 0.9327922254934031
+          }
+        ]
+      },
+      "training_fit": {
+        "hits": 3376879,
+        "misses": 100341,
+        "entries": 3477220,
+        "hit_fraction": 0.9711433271406469,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 787283,
+            "misses": 7117,
+            "entries": 794400,
+            "hit_fraction": 0.9910410372608258
+          },
+          {
+            "owner": 1,
+            "hits": 937543,
+            "misses": 45537,
+            "entries": 983080,
+            "hit_fraction": 0.9536792529600846
+          },
+          {
+            "owner": 2,
+            "hits": 939155,
+            "misses": 26905,
+            "entries": 966060,
+            "hit_fraction": 0.9721497629546819
+          },
+          {
+            "owner": 3,
+            "hits": 712898,
+            "misses": 20782,
+            "entries": 733680,
+            "hit_fraction": 0.9716742994220914
+          }
+        ]
+      },
+      "leave_one_task_out": {
+        "hits": 3343196,
+        "misses": 134024,
+        "entries": 3477220,
+        "hit_fraction": 0.9614565658773387,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 780902,
+            "misses": 13498,
+            "entries": 794400,
+            "hit_fraction": 0.983008559919436
+          },
+          {
+            "owner": 1,
+            "hits": 926201,
+            "misses": 56879,
+            "entries": 983080,
+            "hit_fraction": 0.9421420433738862
+          },
+          {
+            "owner": 2,
+            "hits": 928843,
+            "misses": 37217,
+            "entries": 966060,
+            "hit_fraction": 0.9614754777135995
+          },
+          {
+            "owner": 3,
+            "hits": 707250,
+            "misses": 26430,
+            "entries": 733680,
+            "hit_fraction": 0.963976120379457
+          }
+        ]
+      },
+      "fit_miss_reduction_percent": 54.670876983750524,
+      "leave_one_task_out_miss_reduction_percent": 39.45455613229069
+    }
+  ],
+  "allocation_proof_excerpts": [
+    {
+      "source": "src/program/generate.cpp",
+      "first": 3646,
+      "last": 3652,
+      "G_bytes_exact": true,
+      "v4_first": 3646,
+      "v4_bytes_exact": true
+    },
+    {
+      "source": "src/program/generate.cpp",
+      "first": 5307,
+      "last": 5324,
+      "G_bytes_exact": true,
+      "v4_first": 5307,
+      "v4_bytes_exact": true
+    },
+    {
+      "source": "src/program/generate.cpp",
+      "first": 6477,
+      "last": 6508,
+      "G_bytes_exact": true,
+      "v4_first": 6477,
+      "v4_bytes_exact": true
+    },
+    {
+      "source": "src/program/generate.cpp",
+      "first": 6691,
+      "last": 6737,
+      "G_bytes_exact": true,
+      "v4_first": 6691,
+      "v4_bytes_exact": true
+    },
+    {
+      "source": "src/program/generate.cpp",
+      "first": 6782,
+      "last": 6812,
+      "G_bytes_exact": true,
+      "v4_first": 6782,
+      "v4_bytes_exact": true
+    },
+    {
+      "source": "include/strata/core/expert_cache.hpp",
+      "first": 158,
+      "last": 166,
+      "G_bytes_exact": true
+    },
+    {
+      "source": "src/core/expert_cache.cpp",
+      "first": 570,
+      "last": 585,
+      "G_bytes_exact": true
+    },
+    {
+      "source": "src/prefill/prefill.cpp",
+      "first": 2618,
+      "last": 2622,
+      "G_bytes_exact": true
+    },
+    {
+      "source": "src/prefill/moe_mmq.cu",
+      "first": 676,
+      "last": 682,
+      "G_bytes_exact": true
+    }
+  ],
+  "supplemental_source_proof": {
+    "CMakeLists.txt": {
+      "sha256": "a0fb624786d8649eb08b030c803c48fc5d9b5b330889b7582adcca7991c9d273",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 161,
+          "last": 172,
+          "text": "if(STRATA_HIP_GFX906)\n  if(NOT DEFINED CMAKE_HIP_ARCHITECTURES)\n    set(CMAKE_HIP_ARCHITECTURES gfx906 CACHE STRING \"HIP architectures\" FORCE)\n  endif()\n  enable_language(HIP)\n  find_package(hip REQUIRED)\n  find_package(hipblas REQUIRED)\n  add_library(CUDA::cudart INTERFACE IMPORTED)\n  target_link_libraries(CUDA::cudart INTERFACE hip::host)\n  target_compile_definitions(CUDA::cudart INTERFACE STRATA_HIP_GFX906=1 __HIP_PLATFORM_AMD__=1)\n  target_include_directories(CUDA::cudart BEFORE INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include/strata/platform/hip_compat)\n  add_library(CUDA::cublas INTERFACE IMPORTED)"
+        }
+      ]
+    },
+    "include/strata/core/expert_cache.hpp": {
+      "sha256": "d92afe126b2956c311ac173d078d86da6d01b9b12b6922a5eec7ef8e3f21d95d",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 98,
+          "last": 100,
+          "text": "    /// Plan v0.3 P6: slots of the given sizes, back to back (a native pack's blobs differ per layer, and a\n    /// profile-filled tier never moves an expert to another layer's slot, so each slot keeps its first size).\n    bool open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_layers, int64_t n_expert, std::string& err);"
+        },
+        {
+          "first": 152,
+          "last": 163,
+          "text": "    /// reads a little past a down matrix when it reads an expert in its slot).  Set before opening, like\n    /// `set_segment_bytes`; `close` keeps it.  0 (the default): no guard.  The uniform `open` ignores it, and so does\n    /// the SYCL engine's open_sized (its slots then have no guard, and `slot_tail` finds no room).\n    void set_slot_guard(int64_t g) {\n        if (fixed_map_) throw std::logic_error(\"ExpertCache::set_slot_guard: fixed map is immutable\");\n        guard_req_ = g > 0 ? g : 0;\n    }\n    /// The guard the open slots were laid out with: what `open_sized` applied (0 for uniform slots, when closed, and\n    /// on SYCL, whose open_sized applies none).\n    int64_t slot_guard() const { return guard_; }\n    /// A sized slot's arena bytes: the blob plus the guard, 256-byte aligned.\n    static int64_t slot_stride(int64_t blob, int64_t guard = 0) { return (blob + guard + 255) / 256 * 256; }"
+        }
+      ]
+    },
+    "include/strata/kernels/cpu/expert_layout.hpp": {
+      "sha256": "d8fae0136edaa3d5e6af31e0ae65b5c502a78cced208441576b810a8b120fba9",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 18,
+          "last": 40,
+          "text": "struct ExpertLayout {\n    bool native = false;\n    int64_t n_layers = 0, n_expert = NE;\n    std::vector<NativeFmt> fmt;           ///< per layer (native packs)\n    std::vector<uint64_t> offset, bytes;  ///< per layer: where its 512 blobs start, bytes per blob\n    /// Plan v0.3 P6: per layer, the absolute offsets of the gate / up / down tensors in their GGUF files, so the\n    /// arena can be filled from the GGUF itself when the pack has no experts.bin (3 x n_layers, 0 = unknown).\n    std::vector<uint64_t> gguf_off;\n    /// Per layer PER ROLE (3 x n_layers, `3 * layer + role`, matching `gguf_off`), the GGUF file - a name beside\n    /// the --native shard - that holds that role's tensor.  Empty = the --native shard itself.  Per role because a\n    /// shard boundary can fall inside a layer: Unsloth's UD-Q4_K_XL has layer 11's down in shard 2 and its gate\n    /// and up in shard 3 (native_experts.txt v4, the `gate,up,down` shard column).\n    std::vector<std::string> gguf_file;\n    int version = 0;                      ///< native_experts.txt's header version (0 = none given)\n    uint64_t max_blob = BLOB;\n    uint64_t total = 0;                   ///< experts.bin size\n\n    uint64_t blob_bytes(int64_t layer) const { return native ? bytes[(size_t) layer] : (uint64_t) BLOB; }\n    uint64_t layer_offset(int64_t layer) const {\n        return native ? offset[(size_t) layer] : (uint64_t) layer * (uint64_t) n_expert * (uint64_t) BLOB;\n    }\n    uint64_t blob_offset(int64_t layer, int64_t expert) const {\n        return layer_offset(layer) + (uint64_t) expert * blob_bytes(layer);"
+        }
+      ]
+    },
+    "include/strata/kernels/cpu/expert.hpp": {
+      "sha256": "170f278a86e5c9890553bb011b40b7e5d94b6064c8ffb7dea93f8f7fd6d98e49",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 36,
+          "last": 49,
+          "text": "inline constexpr int H = 2560;      // n_embd\ninline constexpr int FF = 640;      // expert intermediate width\ninline constexpr int NE = 512;      // routed experts per layer\nstatic_assert(H == strata::core::kCompiledGeometry.n_embd && FF == strata::core::kCompiledGeometry.n_ff,\n              \"the CPU expert path is compiled for core/geometry.hpp\");\ninline constexpr int QK = 64;       // QK2_0: weights per fp16 scale\ninline constexpr int QKA = 32;      // QK8_1/QK8_0: ACTIVATION elements per scale\ninline constexpr int BB = 18;       // bytes per 64-weight Q2_0 block: 2 fp16-scale + 16 codes\ninline constexpr int MAXC = H / QKA;             // 80 activation chunks across the widest reduction\ninline constexpr int ROW_GU = H * 2 / 8;         // 640 B of codes per gate/up row\ninline constexpr int ROW_D = FF * 2 / 8;         // 160 B of codes per down row\ninline constexpr int SC_GU = H / QK;             // 40 weight blocks per gate/up row\ninline constexpr int SC_D = FF / QK;             // 10 weight blocks per down row\ninline constexpr size_t BLOB = 3ull * (H * FF * BB / QK);   // 1,382,400"
+        }
+      ]
+    },
+    "src/kernels/cpu/expert_layout.cpp": {
+      "sha256": "3ce9116ea8cf1c9d0c5ff9d3262309927af8b46d55670105d8bae1d8f85c55f5",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 432,
+          "last": 446,
+          "text": "        }\n        std::istringstream ss(line);\n        long long l = -1, gt = -1, dt = -1;\n        unsigned long long off = 0, blob = 0, go = 0, uo = 0, dox = 0;\n        if (!(ss >> l >> gt >> dt >> off >> blob) || l < 0 || l >= n_layers) {\n            err = \"native_experts.txt: a malformed line: \" + line;\n            return false;\n        }\n        NativeFmt f;\n        if (!native_fmt((int) gt, (int) dt, H, FF, f, err)) return false;\n        if (f.bytes != blob) {\n            err = \"native_experts.txt: layer \" + std::to_string(l) + \" blob is \" + std::to_string(blob) +\n                  \" B but its formats make \" + std::to_string(f.bytes);\n            return false;\n        }"
+        },
+        {
+          "first": 479,
+          "last": 491,
+          "text": "        L.fmt[(size_t) l] = f;\n        L.offset[(size_t) l] = off;\n        L.bytes[(size_t) l] = blob;\n        if (blob > L.max_blob) L.max_blob = blob;\n    }\n    uint64_t at = 0;\n    for (int64_t l = 0; l < n_layers; ++l) {\n        if (L.offset[(size_t) l] != at) {\n            err = \"native_experts.txt: layer \" + std::to_string(l) + \" is missing or not contiguous\";\n            return false;\n        }\n        at += L.bytes[(size_t) l] * (uint64_t) L.n_expert;\n    }"
+        }
+      ]
+    },
+    "src/kernels/cpu/native_expert.cpp": {
+      "sha256": "c9e598d0f8c6a44e9c6f2ef329b30dc2ae9b0ec0ae49246d347d92e6a7466e60",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 59,
+          "last": 96,
+          "text": "bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt& f, std::string& err) {\n    init_once();\n    const ggml_type_traits_cpu* tg = traits(gu_type);\n    const ggml_type_traits_cpu* td = traits(d_type);\n    if (tg == nullptr || tg->vec_dot == nullptr || td == nullptr || td->vec_dot == nullptr) {\n        err = \"native experts: ggml-cpu has no dot product for type \" + std::to_string(tg && tg->vec_dot ? d_type : gu_type);\n        return false;\n    }\n    const ggml_type_traits_cpu* ag = traits(tg->vec_dot_type);\n    const ggml_type_traits_cpu* ad = traits(td->vec_dot_type);\n    if (ag == nullptr || ag->from_float == nullptr || ad == nullptr || ad->from_float == nullptr) {\n        err = \"native experts: ggml-cpu cannot quantize an activation for this layer\";\n        return false;\n    }\n    if (n_embd % ggml_blck_size((ggml_type) gu_type) || n_ff % ggml_blck_size((ggml_type) d_type) ||\n        n_embd % ggml_blck_size(tg->vec_dot_type) || n_ff % ggml_blck_size(td->vec_dot_type)) {\n        err = \"native experts: expert geometry is not whole blocks\";\n        return false;\n    }\n    f.gu_type = gu_type;\n    f.d_type = d_type;\n    f.gu_act = (int) tg->vec_dot_type;\n    f.d_act = (int) td->vec_dot_type;\n    f.n_embd = n_embd;\n    f.n_ff = n_ff;\n    f.gu_row = ggml_row_size((ggml_type) gu_type, n_embd);\n    f.d_row = ggml_row_size((ggml_type) d_type, n_ff);\n    f.up_off = f.gu_row * (size_t) n_ff;\n    f.down_off = 2 * f.up_off;\n    f.bytes = f.down_off + f.d_row * (size_t) n_embd;\n    // NVFP4 in any projection: one scale tail per blob; a mixed expert (e.g. NVFP4 gate/up + Q8_0 down) has 1.0 for\n    // the other projection's scale (tools/iq_pack.py), so every path below multiplies by the tail unconditionally\n    if (gu_type == kNvfp4Type || d_type == kNvfp4Type) {\n        f.tail_off = f.bytes;\n        f.bytes += kNvfp4Tail;\n    }\n    f.act_bytes = ggml_row_size(tg->vec_dot_type, n_embd);\n    f.h_bytes = ggml_row_size(td->vec_dot_type, n_ff);"
+        },
+        {
+          "first": 133,
+          "last": 149,
+          "text": "int native_gu_mt_min(int gu_type) {\n    // #152: from how many tokens the multi-token kernels run (ggml's vec_dot below that).  The default 2 is the\n    // measured-fastest rule, but a token's expert rows then round differently alone than in a group, so greedy output\n    // can depend on how many drafts a verify window held.  STRATA_IQ_MT_MIN=1 (opt-in, 0.1.30) uses the multi-token\n    // kernels for every group: output independent of the drafting, at a measured -1..-3% decode on IQ3_S (AVX-512).\n    static const char* env = std::getenv(\"STRATA_IQ_MT_MIN\");\n    static const int mt_min = env ? std::atoi(env) : 2;\n    // IQ3_S where the AVX-2 kernel gathers its grid (cpu_gather_fast, unless STRATA_IQ256_GATHER=0) on a CPU without\n    // AVX-512: there that kernel beats ggml's dot for ONE token too (14900KF P-core, an expert's gate/up rows: 0.34 ->\n    // 0.19 ms; its E-cores, which keep the scalar decode: 0.71 -> 0.68), and in decode most CPU experts serve one token\n    // of the window.  So IQ3_S takes it for every group, and those rows no longer depend on the drafting.  A machine-\n    // wide rule, not a per-core one: every core rounds an expert the same.  Every probe here is in expert_layout.cpp\n    // and cpu_avx2_ok() comes first, so no AVX2 code runs before the check.  STRATA_IQ_MT_MIN set keeps its rule.\n    // Opt-in (STRATA_IQ3S_MT1=1): it changes a lone token's IQ3_S rounding on those CPUs, so the default stays 0.1.39's.\n    static const bool iq3s_one = env == nullptr && std::getenv(\"STRATA_IQ3S_MT1\") != nullptr && cpu_avx2_ok() && std::getenv(\"STRATA_NO_IQ256\") == nullptr &&\n                                 !cpu_avx512_ok() && iq256_gather_setting() != 0 && cpu_gather_fast();\n    return iq3s_one && gu_type == 21 ? 1 : mt_min;"
+        },
+        {
+          "first": 194,
+          "last": 205,
+          "text": "    }\n    const int mt_min = native_gu_mt_min(f.gu_type);   // #152\n    // Unsloth UD-Q4_K_XL's Q4_K gate/up: the multi-token kernel is bit-exact against ggml's per-token dot (any group\n    // size, no #152 rule).  Opt-in, STRATA_KQ256=1: measured no faster in the engine (a window's expert groups hold\n    // ~1.4 tokens and the weights stay in L1 across ggml's per-token calls; 1.01-1.13x in native_expert_parity).\n    static const bool kq = [] { const char* v = std::getenv(\"STRATA_KQ256\"); return cpu_avx2_ok() && v != nullptr && std::atoi(v) != 0; }();\n    if (kq && f.gu_type == 12 && nt >= 2) {   // one token: ggml's own dot below (the same bits, less overhead)\n        kq256_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, (int) f.n_embd, act, nt, ff, r0, r1);\n        return;\n    }\n    // A format with only an AVX-2 kernel (IQ4_XS, #415) takes it on AVX-2 CPUs only: an AVX-512 CPU keeps ggml-cpu for\n    // it, as before (its rows would round differently).  Each kernel only for the formats it implements: falling"
+        }
+      ]
+    },
+    "src/prefill/moe_mmq.cu": {
+      "sha256": "26fa3896f2c6cd92d85e3908673063ae78560e1ecc97fd559140d1820df91dbc",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 181,
+          "last": 183,
+          "text": "#if defined(STRATA_HIP_GFX906) && defined(__HIPCC__)\n#define STRATA_GFX906_Q4_TAB 1\n#endif"
+        },
+        {
+          "first": 676,
+          "last": 682,
+          "text": "size_t direct_slot_guard() {\n#if defined(STRATA_GFX906_Q4_TAB)\n    return 0; // the only padding this path reads is in pre-existing group scratch\n#else\n    return direct_mode() != 0 ? kSlotGuard : 0;\n#endif\n}"
+        }
+      ]
+    },
+    "src/prefill/prefill.cpp": {
+      "sha256": "78bb98cbcf73da079c8cf8cc41ebcee2571dbc24b123ebb240380297b016de56",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 2618,
+          "last": 2622,
+          "text": "}\n\nbool Prefill::ring_bytes_enabled() { return ring_bytes_on(); }\nsize_t Prefill::slot_guard_bytes() { return mmq::direct_slot_guard(); }\n"
+        },
+        {
+          "first": 4774,
+          "last": 4782,
+          "text": "                        // group's pointer tables give MMQ each expert's own address (group position q), the others are\n                        // gathered at compact positions c = 0..ns-1 of the group buffers, as before (same bytes)\n                        const bool direct = use_mmq && lay.native && m.cache && mmq_plan().direct[(size_t) l];\n                        const bool ring_layer = direct && prune && group_gather && !m.pp && ring_direct_enabled() &&\n                            lay.fmt[(size_t) l].bytes <= lay.max_blob;\n                        int held[MMQ_GROUP], nheld = 0; // selected local ring slots, in H2D order\n                        mmq::WeightTab tgu, td;\n                        mmq::GuardTab gd;\n#if defined(STRATA_HIP_GFX906)"
+        }
+      ]
+    },
+    "src/core/expert_cache.cpp": {
+      "sha256": "32a9cb197a74a37f2dc46cbc4610f229b30727bc6e6ee18513dca2df4cedb180",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 75,
+          "last": 141,
+          "text": "bool read_expert_profile(const std::string& path, int64_t n_layers, int64_t n_expert,\n                         std::vector<std::pair<int32_t, int32_t>>& ranked, int64_t& slots, std::string& err) {\n    std::FILE* f = std::fopen(path.c_str(), \"rb\");\n    if (f == nullptr) {\n        err = \"read_expert_profile: cannot open \" + path;\n        return false;\n    }\n    char magic[4] = {0, 0, 0, 0};\n    uint32_t hdr[5] = {0, 0, 0, 0, 0};\n    if (std::fread(magic, 1, 4, f) != 4 || std::fread(hdr, 4, 5, f) != 5) {\n        std::fclose(f);\n        err = \"read_expert_profile: \" + path + \" is too short to hold a header\";\n        return false;\n    }\n    if (std::memcmp(magic, \"STRP\", 4) != 0) {\n        std::fclose(f);\n        err = \"read_expert_profile: \" + path + \" does not start with STRP\";\n        return false;\n    }\n    const uint32_t version = hdr[0], nl = hdr[1], ne = hdr[2], want = hdr[3], n_ranked = hdr[4];\n    // the version comes first: the fields after it are only known to be these in a version 1 file, so a later\n    // format is refused by its number rather than read as if it were this one\n    if (version != 1) {\n        std::fclose(f);\n        char buf[256];\n        std::snprintf(buf, sizeof buf,\n                      \"read_expert_profile: %s is a version %u profile but this engine reads version 1 - it was \"\n                      \"written by a different release's tools/make_profile.py or --expert-profile-save\",\n                      path.c_str(), version);\n        err = buf;\n        return false;\n    }\n    if ((int64_t) nl != n_layers || (int64_t) ne != n_expert) {\n        std::fclose(f);\n        char buf[256];\n        std::snprintf(buf, sizeof buf,\n                      \"read_expert_profile: %s is %ux%u but this model is %lldx%lld - it is a profile for a \"\n                      \"different artifact\", path.c_str(), nl, ne, (long long) n_layers, (long long) n_expert);\n        err = buf;\n        return false;\n    }\n    if (n_ranked > want) {\n        std::fclose(f);\n        err = \"read_expert_profile: the header claims more ranked pairs than slots\";\n        return false;\n    }\n    ranked.assign(n_ranked, {0, 0});\n    std::vector<uint16_t> raw((size_t) n_ranked * 2);\n    if (n_ranked > 0 && std::fread(raw.data(), 2, (size_t) n_ranked * 2, f) != (size_t) n_ranked * 2) {\n        std::fclose(f);\n        err = \"read_expert_profile: the ranked list is truncated\";\n        return false;\n    }\n    std::fclose(f);\n    for (uint32_t i = 0; i < n_ranked; ++i) {\n        const int32_t l = (int32_t) raw[(size_t) i * 2], e = (int32_t) raw[(size_t) i * 2 + 1];\n        if (l < 0 || l >= n_layers || e < 0 || e >= n_expert) {\n            char buf[256];\n            std::snprintf(buf, sizeof buf, \"read_expert_profile: pair %u is (layer %d, expert %d), out of range\",\n                          i, l, e);\n            err = buf;\n            return false;\n        }\n        ranked[(size_t) i] = {l, e};\n    }\n    slots = (int64_t) want;\n    return true;"
+        },
+        {
+          "first": 572,
+          "last": 590,
+          "text": "bool ExpertCache::open_sized(const std::vector<int64_t>& slot_bytes, int64_t n_layers, int64_t n_expert,\n                             std::string& err) {\n    if (slot_bytes.empty()) { err = \"ExpertCache: no slots\"; return false; }\n    int64_t mx = 0;\n    std::vector<uint64_t> off(slot_bytes.size() + 1, 0);\n    for (size_t i = 0; i < slot_bytes.size(); ++i) {\n        // 256-byte aligned slots, so every blob starts where the kernels' vector loads expect it (and the\n        // STRATA_MMQ_DIRECT guard after each blob, 0 by default)\n        off[i + 1] = off[i] + (uint64_t) slot_stride(slot_bytes[i], guard_req_);\n        mx = slot_bytes[i] > mx ? slot_bytes[i] : mx;\n    }\n    // one allocation of the summed size, through the uniform path's checks: n \"slots\" of 1 byte\n    if (!open((int64_t) off.back(), n_layers, n_expert, 1, err)) return false;\n    slots_ = (int64_t) slot_bytes.size();\n    live_slots_ = slots_;\n    blob_ = mx;\n    off_ = std::move(off);\n    guard_ = guard_req_;\n#if defined(STRATA_USE_HIP)"
+        }
+      ]
+    },
+    "src/core/expert_source.cpp": {
+      "sha256": "2f46fd0ab6f7644aa2f1007ae94fe727b807eba5150eade9d41e121319f66643",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 3652,
+          "last": 3658,
+          "text": "    if (expert_layout().native) {\n        // plan v0.3 P6: a native pack runs its experts in verify windows only (the driver guarantees it)\n        d.failed = true;\n        d.fail = \"the single-token expert path does not take a native (IQ) pack\";\n        d.fail_layer = d.layers;\n        return;\n    }"
+        },
+        {
+          "first": 3805,
+          "last": 3850,
+          "text": "    }\n    if ((int64_t) d.act_multi.size() < n_tok) d.act_multi.resize((size_t) MAXT);\n    const ExpertLayout& lay = expert_layout();\n    const bool native = lay.native;\n    if (native && d.nact_multi.size() < (size_t) MAXT * kNativeActBytes) d.nact_multi.resize((size_t) MAXT * kNativeActBytes);\n    if (d.job_of.size() != (size_t) d.n_expert) d.job_of.assign((size_t) d.n_expert, (int16_t) -1);\n    if (d.jobs_multi.size() < (size_t) (n_tok * k)) d.jobs_multi.resize((size_t) (MAXT * k));\n    static const bool ptrace = std::getenv(\"STRATA_POOL_TRACE\") != nullptr;\n    auto pt = [&](const char* what, long long a = -1) {\n        if (ptrace) { std::fprintf(stderr, \"pool trace: layer %lld %s %lld\\n\", (long long) d.layers, what, a); std::fflush(stderr); }\n    };\n    const auto c0 = std::chrono::steady_clock::now();\n    pt(\"begin\");\n    d.src->begin_layer(d.layers, ids, n_tok * k);\n    pt(\"begun\");\n    if (!d.usage.empty())\n        for (int64_t i = 0; i < n_tok * k; ++i)\n            if (ids[i] >= 0 && ids[i] < d.n_expert) d.usage[(size_t) d.layers * (size_t) d.n_expert + (size_t) ids[i]] += 1.0f;\n    // ---- plan v0.3 P6: the GPU's share, decided and published FIRST so the GPU starts while the CPU works.\n    // Distinct experts in routing order; resident ones and the last pcie_num/256 of the missed ones go to the GPU.\n    const int64_t n = n_tok * k;\n    int32_t kind[kMaxWindowEntries];       // per entry: -1 CPU, 0 VRAM, 1 PCIe\n    if (d.plan != nullptr && n <= kMaxWindowEntries && n <= d.plan->cap) {\n        int64_t distinct[kMaxWindowEntries], first_of[kMaxWindowEntries];\n        int nd = 0, nmiss = 0;\n        // a helper GPU (RemoteExperts) holding the expert computes it in its own VRAM once begin() claims the row: like\n        // the peer tier's, such an expert is no miss of this plan and never part of the PCIe share, which would read it\n        // over the primary's link instead (2x RX 6900 XT, IQ3_S, --remote-expert-opt with the probed share 0.39: ~4\n        // helper experts per layer-window moved to PCIe, 59 ms per window against 34 ms)\n        auto helper_holds = [&](int32_t e) {\n            for (int r = 0; r < d.remote_count; ++r)\n                if (d.remote[r]->holds(d.layers, e)) return true;\n            return false;\n        };\n        for (int64_t i = 0; i < n; ++i) {\n            first_of[i] = i;\n            for (int64_t j = 0; j < i; ++j)\n                if (ids[j] == ids[i]) { first_of[i] = first_of[j]; break; }\n            if (first_of[i] == i) {\n                distinct[nd++] = i;\n                const int32_t e = ids[i];\n                if (e >= 0 && e < d.n_expert && d.host_res[(size_t) d.layers * (size_t) d.n_expert + (size_t) e] < 0 &&\n                    !(d.peer != nullptr && d.peer->has(d.layers, e)) && !helper_holds(e)) ++nmiss;\n            }\n        }\n        // STRATA_ROUTE_TAIL_SKIP=R (default 7 on CUDA serve, =0 off; changes the output): a missed expert that EVERY token of the window routes"
+        },
+        {
+          "first": 3883,
+          "last": 3925,
+          "text": "        const uint8_t* dma_src[64];\n        int64_t pcie_i0[64];\n        for (int q = 0; q < nd; ++q) {\n            const int64_t i0 = distinct[q];\n            const int32_t e = ids[i0];\n            int kd = -1;\n            unsigned long long ptr = 0;\n            if (skip_d[q]) {                       // STRATA_ROUTE_TAIL_SKIP: neither copied nor computed\n                for (int64_t i = i0; i < n; ++i)\n                    if (first_of[i] == i0) kind[i] = -2;\n                continue;\n            }\n            if (e >= 0 && e < d.n_expert) {\n                const int32_t slot = d.host_res[(size_t) d.layers * (size_t) d.n_expert + (size_t) e];\n                if (slot >= 0) {\n                    kd = 0;\n                    ptr = (unsigned long long) (d.cache_base + (d.cache_slot_off ? (size_t) d.cache_slot_off[slot]\n                                                                                 : (size_t) slot * (size_t) d.cache_blob));\n                } else if (d.peer != nullptr && d.peer->has(d.layers, e)) {\n                    kd = 2;                        // multi-GPU: the second GPU computes it\n                } else if (helper_holds(e)) {\n                    // left to the helper: kind -1 until RemoteExperts::begin() claims the row (see above)\n                } else if (d.fs != nullptr && d.fs->take(d.layers, e, ptr)) {\n                    kd = 0;                        // Foresight: a landed swap-space slot holds it - a GPU group like a hit\n                } else {\n                    if (d.fs != nullptr) d.fs->note_miss(d.src, d.layers, e);\n                    if (miss_rank >= nmiss - m && fetches < P.staging_cap && fetches < 64) {\n                        const uint8_t* src = d.src->pinned(d.layers, e) ? d.src->blob(d.layers, e) : nullptr;\n                        if (src != nullptr) {\n                            kd = 1;\n                            dma_src[fetches] = src;\n                            pcie_i0[fetches] = i0;\n                            ++fetches;\n                        }\n                    }\n                    ++miss_rank;\n                }\n            }\n            for (int64_t i = i0; i < n; ++i)\n                if (first_of[i] == i0) kind[i] = kd;\n            if (kd != 0) continue;                 // the VRAM groups first; the PCIe groups below\n            P.ptr[groups] = ptr;\n            P.start[groups] = entries;"
+        },
+        {
+          "first": 4021,
+          "last": 4053,
+          "text": "        const auto* fmt = d.q4_cpu_view && native && n_tok <= 4 ? &lay.fmt[(size_t)d.layers] : nullptr;\n        // Second gate: existing Q4 view behavior is unchanged without explicit UD opt-in.\n        // Do not widen the native verifier's window or prefill grouping here.\n        static const bool mixed_view = [] {\n            const char* v = std::getenv(\"STRATA_LOOP_CPU_ROLE_VIEW_IQ\");\n            return v && v[0] == '1' && v[1] == 0;\n        }();\n        const bool view = fmt && strata::kernels::cpu::native_role_view_supported(*fmt) &&\n                          (fmt->gu_type == 2 || mixed_view);\n        // A failed previous window need not have reached its normal cleanup.\n        for (int64_t i = 0; i < n; ++i)\n            if (kind[i] == -1 && ids[i] >= 0 && ids[i] < d.n_expert) d.job_of[(size_t)ids[i]] = -1;\n        for (int64_t i = 0; i < n; ++i) {\n            const int32_t e = ids[i];\n            if (kind[i] != -1 || e < 0 || e >= d.n_expert || d.job_of[(size_t)e] >= 0) continue;\n            d.job_of[(size_t)e] = (int16_t)njobs;\n            auto& job = d.jobs_multi[(size_t)njobs++];\n            job.blob = nullptr;\n            job.nt = 0;\n            job.view = {};\n            BlobPart p[3];\n            if (view && d.src->blob_parts(d.layers, e, p) == 3 && p[0].p && p[1].p && p[2].p &&\n                p[0].at == 0 && p[0].n == fmt->up_off && p[1].at == fmt->up_off &&\n                p[1].n == fmt->down_off - fmt->up_off && p[2].at == fmt->down_off && p[2].n == fmt->bytes - fmt->down_off) {\n                job.view = {p[0].p, p[1].p, p[2].p};\n                const int view_counter = fmt->d_type == 2 ? 0 : fmt->d_type == 3 ? 1 :\n                                         fmt->d_type == 20 ? 2 : fmt->d_type == 6 ? 3 : 4;\n                ++d.cpu_view_jobs[view_counter];\n            } else miss.push_back(e);\n        }\n        if (!miss.empty()) d.src->prefetch(d.layers, miss.data(), (int64_t) miss.size());\n    }\n    for (int64_t t = 0; t < n_tok; ++t)"
+        },
+        {
+          "first": 4070,
+          "last": 4105,
+          "text": "            if (kind[i] >= 0) {             // CUDA0, PCIe, or a remote/peer result staged into this row below\n                if (kind[i] == 0) ++d.cache_hits;\n                else ++d.offload_entries;                       // #588: PCIe or another GPU\n                if (kind[i] == 2 && d.peer != nullptr) ++d.peer_entries;\n                // multi-GPU: a direct peer launch is writing this row right now - zeroing it would race it;\n                // dec_batch: copy_rows_from_mapped_kernel already zeroes kind 0/1 rows on the GPU\n                if (!((kind[i] == 2 && d.peer != nullptr && d.peer->launched_direct()) ||\n                      (gpu_zeroes_hits && (kind[i] == 0 || kind[i] == 1))))\n                    std::memset(row, 0, (size_t) H * sizeof(float));\n                continue;\n            }\n            ++d.cache_refused;\n            ExpertJobMulti& jb = d.jobs_multi[(size_t)d.job_of[(size_t)e]];\n            if (!jb.view.gate && !jb.blob) {\n                jb.blob = d.src->blob(d.layers, e);\n                if (!jb.blob) {\n                    d.failed = true;\n                    d.fail = \"the expert source could not produce a blob\";\n                    d.fail_layer = d.layers;\n                    d.fail_expert = e;\n                    ++d.missing;\n                    return;\n                }\n            }\n            jb.act[jb.nt] = &d.act_multi[(size_t) t];\n            jb.nact[jb.nt] = native ? d.nact_multi.data() + (size_t) t * kNativeActBytes : nullptr;\n            jb.out[jb.nt] = row;\n            ++jb.nt;\n            ++d.multi_entries;\n        }\n    const auto c3 = std::chrono::steady_clock::now();\n    if (d.plan != nullptr) d.plan->cpu_jobs = njobs;\n    pt(\"run\", njobs);\n    if (njobs > 0) {\n        if (native) d.pool->run_split_multi_native(lay.fmt[(size_t) d.layers], d.jobs_multi.data(), njobs);\n        else d.pool->run_split_multi(d.jobs_multi.data(), njobs);"
+        }
+      ]
+    },
+    "src/core/verify.cpp": {
+      "sha256": "9b397a7064848283db8f82b97119320bcdf488dd27d98247de6418df4b68353c",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 100,
+          "last": 113,
+          "text": "// STRATA_ROUTE_RESIDENT=<margin logits> (+ STRATA_ROUTE_RESIDENT_RANKS=lo-hi, default 6-9): residency-biased routing.\nstruct RouteResidentCfg;\nRouteResidentCfg& route_resident_cfg();\nstruct RouteResidentCfg {\n    float margin = 0.0f;\n    int lo = 6, hi = 9;\n    // #1578: one counter block per GPU.  A layer split inits a verifier per stage; a block allocated on whichever device\n    // was current at the first init is unreachable from the other stage's kernels without P2P (illegal memory access).\n    // The Verifier asks for its device's block in init (outside graph capture) and keeps the pointer: a launch never\n    // picks the block by the host thread's current device.  nullptr (the allocation failed): the kernel runs without counters.\n    std::mutex mu;\n    std::map<int, unsigned long long*> blocks;\n    unsigned long long* stats_on(int dev) {\n        if (margin <= 0.0f || dev < 0) return nullptr;"
+        },
+        {
+          "first": 152,
+          "last": 159,
+          "text": "RouteResidentCfg& route_resident_cfg() {\n    static RouteResidentCfg c;\n    static const bool parsed = [] {\n        if (const char* v = std::getenv(\"STRATA_ROUTE_RESIDENT\")) c.margin = (float) std::atof(v);\n        if (const char* v = std::getenv(\"STRATA_ROUTE_RESIDENT_RANKS\")) std::sscanf(v, \"%d-%d\", &c.lo, &c.hi);\n        return true;\n    }();\n    (void) parsed;"
+        },
+        {
+          "first": 4732,
+          "last": 4760,
+          "text": "                fl_flush_ms_ = now;\n                const cudaError_t q = cudaEventQuery(ev_done_);\n                if (q != cudaErrorNotReady && *(volatile uint32_t*) h_seq_ < want) {\n                    trace_ev(\"NEVER-RANG\", fl_k_, l, (int64_t) q);\n                    err = \"verify: layer \" + std::to_string(l) + \" never rang (\" +\n                          (q == cudaSuccess ? std::string(\"graph finished\") : std::string(cudaGetErrorString(q))) + \")\";\n                    return -1;\n                }\n                (void) cudaStreamQuery(cs_);\n            }\n            if (now - fl_since_ms_ > 20000.0) {   // #267: no spin kernel may outlive the engine\n                trace_ev(\"TIMEOUT\", fl_k_, l, 0);\n                err = \"verify: timed out at layer \" + std::to_string(l) + released_note(release_gpu_waits(5000));\n                return -1;\n            }\n            return 0;\n        }\n        const Clock::time_point b = Clock::now();\n        ms_wait += now_ms() - fl_since_ms_;\n        const int grp = (int) (fl_k_ % G);\n        cur_layer_ = want - 1;\n        set_plan_slot(grp);\n        const int tb = gtb[grp], n = gte[grp] - gtb[grp];\n        progress_at(\"verify window (pipelined): the CPU experts of layer\", l);\n        if (pool != nullptr)\n            pool(user, h_x_ + (size_t) tb * g.n_embd, h_ids_ + (size_t) tb * ss.k, n, ss.k,\n                 h_ymiss_ + (size_t) tb * ss.k * g.n_embd, l);\n        if (g_trace) trace_ev(*(volatile uint32_t*) h_flagA_ == want ? \"SERVED\" : \"SERVED-NO-PLAN-YET\", fl_k_, l,\n                              (int64_t) ms_since(b));"
+        }
+      ]
+    },
+    "tools/make_profile.py": {
+      "sha256": "54864322d25f688144ce01217aed8a829a9c3dc1dad9610f2feb033d0e601027",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 47,
+          "last": 70,
+          "text": "def read_trace(path, n_expert=N_EXPERT):\n    \"\"\"(layer, k, k expert ids, k weights) records, as `--dump-routing` writes them.\"\"\"\n    blob = Path(path).read_bytes()\n    off, freq = 0, defaultdict(int)\n    while off + 8 <= len(blob):\n        layer, k = struct.unpack_from(\"<ii\", blob, off)\n        off += 8\n        for e in struct.unpack_from(\"<%di\" % k, blob, off):\n            if 0 <= layer < N_LAYER and 0 <= e < n_expert:\n                freq[(layer, e)] += 1\n        off += 8 * k                                    # the ids and the weights\n    return freq\n\n\ndef write_profile(path, ranked, n_expert=N_EXPERT):\n    table = [[-1] * n_expert for _ in range(N_LAYER)]\n    for slot, (layer, e) in enumerate(ranked):\n        table[layer][e] = slot\n    with open(path, \"wb\") as f:\n        f.write(MAGIC + struct.pack(\"<5I\", VERSION, N_LAYER, n_expert, len(ranked), len(ranked)))\n        for layer, e in ranked:\n            f.write(struct.pack(\"<HH\", layer, e))\n        for layer in range(N_LAYER):\n            f.write(struct.pack(\"<%di\" % n_expert, *table[layer]))"
+        }
+      ]
+    },
+    "tools/gguf_reader.py": {
+      "sha256": "5ecf739bb3c2f07bc7f889f7f3a455e3dfdb40068409e10781a1a9b2be289b5e",
+      "byte_equal_v4_base": true,
+      "excerpts": [
+        {
+          "first": 19,
+          "last": 48,
+          "text": "# ggml_type values. 42 = Q2_0, the GSQ-RCO routed-expert encoding, absent from gguf-py as of 0.19.\nGGML_TYPES: dict[int, str] = {\n    0: \"F32\", 1: \"F16\", 2: \"Q4_0\", 3: \"Q4_1\", 4: \"Q4_2\", 5: \"Q4_3\", 6: \"Q5_0\", 7: \"Q5_1\",\n    8: \"Q8_0\", 9: \"Q8_1\", 10: \"Q2_K\", 11: \"Q3_K\", 12: \"Q4_K\", 13: \"Q5_K\", 14: \"Q6_K\",\n    15: \"Q8_K\", 16: \"IQ2_XXS\", 17: \"IQ2_XS\", 18: \"IQ3_XXS\", 19: \"IQ1_S\", 20: \"IQ4_NL\",\n    21: \"IQ3_S\", 22: \"IQ2_S\", 23: \"IQ4_XS\", 24: \"I8\", 25: \"I16\", 26: \"I32\", 27: \"I64\",\n    28: \"F64\", 29: \"IQ1_M\", 30: \"BF16\", 31: \"Q4_0_4_4\", 32: \"Q4_0_4_8\", 33: \"Q4_0_8_8\",\n    34: \"TQ1_0\", 35: \"TQ2_0\", 36: \"IQ4_NL_4_4\", 37: \"IQ4_NL_4_8\", 38: \"IQ4_NL_8_8\",\n    39: \"MXFP4\", 40: \"NVFP4\", 41: \"Q4_0_8_8\", 42: \"Q2_0\",\n}\n\n# GGUF metadata value type ids\nGGUF_META = {\n    0: (\"u8\", 1), 1: (\"i8\", 1), 2: (\"u16\", 2), 3: (\"i16\", 2), 4: (\"u32\", 4), 5: (\"i32\", 4),\n    6: (\"f32\", 4), 7: (\"bool\", 1), 8: (\"string\", None), 9: (\"array\", None),\n    10: (\"u64\", 8), 11: (\"i64\", 8), 12: (\"f64\", 8),\n}\n\n# ggml block geometry for the encodings this model uses: (block elements, bytes per block)\n# This is what makes a per-tensor byte count checkable, and it is the contract the kernels share.\nBLOCK_GEOMETRY: dict[str, tuple[int, int]] = {\n    \"F32\": (1, 4), \"F16\": (1, 2), \"BF16\": (1, 2), \"F64\": (1, 8),\n    \"Q4_0\": (32, 18), \"Q4_1\": (32, 20), \"Q5_0\": (32, 22), \"Q5_1\": (32, 24),\n    \"Q8_0\": (32, 34), \"Q8_1\": (32, 36),\n    \"Q2_K\": (256, 84), \"Q3_K\": (256, 110), \"Q4_K\": (256, 144), \"Q5_K\": (256, 176),\n    \"Q6_K\": (256, 210), \"Q8_K\": (256, 292),\n    \"IQ2_XXS\": (256, 66), \"IQ2_XS\": (256, 74), \"IQ3_XXS\": (256, 98), \"IQ1_S\": (256, 50),\n    \"IQ4_NL\": (32, 18), \"IQ3_S\": (256, 110), \"IQ2_S\": (256, 82), \"IQ4_XS\": (256, 136),\n    \"IQ1_M\": (256, 56), \"Q2_0\": (64, 18), \"MXFP4\": (32, 17), \"NVFP4\": (64, 36),\n}"
+        }
+      ]
+    },
+    "v4/src/program/generate.cpp": {
+      "sha256": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+      "excerpts": [
+        {
+          "first": 1376,
+          "last": 1422,
+          "text": "void drive_pool_multi(void* user, const float* x_f, const int32_t* ids, int64_t n_tok, int64_t k, float* out,\n                      int64_t layer) {\n    Drive* t = (Drive*) user;\n    t->d.layers = layer;\n    const Clock::time_point a = Clock::now();\n    strata::core::expert_pool_dispatch_multi(t->d, x_f, ids, n_tok, k, out);\n    t->cpu_ms += std::chrono::duration<double, std::milli>(Clock::now() - a).count();\n    ++t->calls;\n    // the routing trace for the serve path: the same record format drive_pool writes (layer, k, ids, weights),\n    // one record per token.  The multi dispatch fuses the router weights into the kernel and does not surface\n    // them, so records carry unit weights: tools/make_profile.py ranks pairs by routed frequency, which is the\n    // signal that matters; a one-shot --dump-routing run records true weights if a weighted ranking is wanted.\n    if (t->routing != nullptr && layer >= 0 && layer < 48) {\n        for (int64_t tok = 0; tok < n_tok; ++tok) {\n            const int32_t rec[2] = {(int32_t) layer, (int32_t) k};\n            std::fwrite(rec, sizeof rec, 1, t->routing);\n            std::fwrite(ids + tok * k, sizeof(int32_t), (size_t) k, t->routing);\n            static const float one[64] = {};   // k <= 64 in a verify window; zeros read as unit weights\n            std::fwrite(one, sizeof(float), (size_t) k, t->routing);\n        }\n    }\n}\n\n/// Layer split: every verify stage shares one Drive (its counters, usage and failure flags); the GPU plan, the expert\n/// cache and the PCIe share the pool uses for a layer are those of the stage that runs it.\nstruct SplitDrive {\n    static constexpr int kMax = 8;\n    Drive* base = nullptr;\n    int n = 0;                                    ///< stages\n    int64_t end[kMax] = {};                       ///< stage i runs the layers from end[i - 1] (0) below end[i]\n    strata::core::GpuPlanSink* plan[kMax] = {};\n    const uint8_t* cache_base[kMax] = {};\n    const uint64_t* cache_slot_off[kMax] = {};\n    int pcie_num[kMax] = {};\n};\nvoid drive_pool_split(void* user, const float* x_f, const int32_t* ids, int64_t n_tok, int64_t k, float* out,\n                      int64_t layer) {\n    SplitDrive* s = (SplitDrive*) user;\n    int st = 0;\n    while (st + 1 < s->n && layer >= s->end[st]) ++st;\n    Drive& d = *s->base;\n    d.d.plan = s->plan[st];\n    d.d.cache_base = s->cache_base[st];\n    d.d.cache_slot_off = s->cache_slot_off[st];\n    d.d.pcie_num = s->pcie_num[st];\n    drive_pool_multi(s->base, x_f, ids, n_tok, k, out, layer);\n}"
+        },
+        {
+          "first": 6480,
+          "last": 6505,
+          "text": "    } else if (native_pack && o.expert_cache > 0 && !profile.empty()) {\n        size_t free_b = 0, total_b = 0;\n        free_b = strata::core::device_free_bytes(); (void) total_b;\n        const auto& lay = strata::kernels::cpu::expert_layout();\n        // what the uniform sizing granted, in the 256-byte slots the loop below counts: the blob formats of 1280 / 2560\n        // rows are whole multiples of 256 already; an NVFP4 blob's 16-byte scale tail is not, and the unrounded budget\n        // held one slot fewer than asked (--expert-cache 1: none)\n        const uint64_t budget = (uint64_t) o.expert_cache * ((lay.max_blob + 255) / 256 * 256);\n        uint64_t used = 0;\n        const size_t keep_free = ((size_t) o.vram_reserve_mib << 20) + (size_t) pipe_first;\n        size_t free_room = free_b > keep_free ? free_b - keep_free : 0;\n        const uint64_t cap = std::min<uint64_t>(budget, (uint64_t) free_room);\n        for (const auto& pr : profile) {\n            const uint64_t b = (uint64_t) strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(pr.first), slot_guard);\n            if (used + b > cap) break;\n            used += b;\n            sized_slots.push_back((int64_t) lay.blob_bytes(pr.first));\n        }\n        // #831: the sized-slots loop walks the profile's pairs, so the profile's length is the ceiling; an explicit\n        // --expert-cache above it used to be cut with no word.  A warning only (what is allocated does not change).\n        if (!auto_cache && o.expert_cache > 0 && sized_slots.size() == profile.size() && (size_t) o.expert_cache > profile.size())\n            std::fprintf(stderr, \"strata generate: WARNING: --expert-cache %d is more than the %zu pairs of the profile %s: \"\n                                 \"%zu slots (the profile is the ceiling on a native pack; a profile that ranks every \"\n                                 \"(layer, expert) pair lifts it - tools/make_profile.py)\\n\", o.expert_cache,\n                         profile.size(), o.expert_profile.c_str(), profile.size());\n        o.expert_cache = (int) sized_slots.size();"
+        },
+        {
+          "first": 6618,
+          "last": 6669,
+          "text": "            cudaMemset(xcache.device_slot(0), 0, (size_t) xcache.bytes());\n            cudaDeviceSynchronize();\n            size_t free_b = 0, total_b = 0;\n            free_b = strata::core::device_free_bytes(); (void) total_b;\n            const int64_t want = ((int64_t) o.vram_reserve_mib << 20) + pipe_first;\n            if ((int64_t) free_b >= want - (64ll << 20)) break;\n            // short by (want - free); a figure of 0 only says \"at least\": the first two such reads give back 1 GiB\n            // each (under WDDM the free figure read before the allocation runs ~0.7 GiB high), later ones a quarter\n            int64_t give = want - (int64_t) free_b + (64ll << 20);\n            if (free_b < ((size_t) 16 << 20))\n                give = std::max<int64_t>(give, ++zero_reads <= 2 ? 1ll << 30 : xcache.bytes() / 4);\n            const int64_t keep_bytes = xcache.bytes() - give;\n            std::fprintf(stderr, \"strata generate: only %lld MiB free once the slots are written (reserve %d MiB); \"\n                                 \"shrinking the expert cache\\n\", (long long) (free_b >> 20), o.vram_reserve_mib);\n            xcache.close();\n            if (!shrink_to(keep_bytes)) break;\n        }\n        if (failed > 0 && o.expert_cache > 0)\n            std::fprintf(stderr, \"strata generate: expert cache: %d slots (%.2f GiB) after %d smaller tries - a bigger \"\n                                 \"page file lets it use more of the free VRAM\\n\",\n                         o.expert_cache, (double) xcache.bytes() / 1073741824.0, failed);\n    }\n    if (o.expert_cache > 0) {\n        std::fprintf(stderr, \"strata generate: expert cache %lld slots, %.2f GiB of VRAM; policy is\\n\",\n                     (long long) xcache.slots(), xcache.gib());\n        mem_mark(\"opening the expert cache\");\n        xcache.set_per_layer_admission(o.expert_cache_per_layer);\n        // Round 328 warned here that the GPU hit path was wrong (tokens diverged from a cache-off run from\n        // token 0). That fault was fixed long since (native_expert_parity, expert_parity, the grouped kernels'\n        // tests), and the warning outlived it (issue #23). What remains is rounding: a GPU expert and the CPU's\n        // compute the same quantized expert with different float order, so a near-tie can flip. Measured teacher-\n        // forced on 2,557 tokens (bench/results/2026-09-27-cache-parity): 95-98% same top-1, and perplexity equal\n        // (on - off = -0.005 +- 0.005 nats). Neither output is more correct than the other.\n        std::fprintf(stderr,\n                     \"strata generate: the GPU computes the experts in the cache; it rounds differently from the CPU,\\n\"\n                     \"                 so a reply can differ slightly from a run without the cache (same quality:\\n\"\n                     \"                 bench/results/2026-09-27-cache-parity).\\n\");\n        if (o.expert_cache_per_layer) {\n            int64_t lo = 0, hi = 0;\n            xcache.layer_slot_range(0, lo, hi);\n            std::fprintf(stderr, \"                 R4.2g PER-LAYER: each layer owns %lld slots (%lld..%lld).\\n\",\n                         (long long) (hi - lo), (long long) lo, (long long) (hi - 1));\n        } else if (profile.empty()) {\n            std::fprintf(stderr, \"                 compulsory-miss (fills with whatever the run routes first).\\n\");\n        } else {\n            std::fprintf(stderr, \"                 PROFILE, ranked by routing frequency, no eviction.\\n\");\n        }\n    }\n    // ---- R4.2e: fill the tier from the profile.  This is the only place the plan is applied, and it runs\n    // ONCE: with `slots` pairs and `slots` slots the cache is full when this returns, so the decode-time\n    // admission finds no room and every non-profiled expert stays a CPU miss.  That is what makes the profile\n    // the policy rather than a hint."
+        },
+        {
+          "first": 6786,
+          "last": 6865,
+          "text": "    for (auto& stp : stages) {\n        GpuStage& st = *stp;\n        const auto& lay = strata::kernels::cpu::expert_layout();\n        // the drafter and the head are already allocated by now (they load above, before this), so what is left\n        // to hold back is the windows - and `free_b` has already lost the drafter.\n        const int64_t room = stage_room(st.dev, true, false);\n        const strata::core::OnDevice on(st.dev);\n        {\n            size_t fb = 0, tb = 0;\n            cudaMemGetInfo(&fb, &tb);\n            std::fprintf(stderr, \"strata generate: layer split, CUDA%d: %.2f GiB free of %.2f, room for experts %.2f GiB\\n\",\n                         st.dev, (double) fb / 1073741824.0, (double) tb / 1073741824.0, (double) room / 1073741824.0);\n        }\n        std::vector<int64_t> sized;\n        int64_t used = 0;\n        if (fixed26) sized.assign((size_t) strata::program::Split26Fixed::physical[1],\n                                  strata::program::Split26Fixed::stride);\n        else for (const auto& pr : st.profile) {\n            const int64_t b = native_pack ? strata::core::ExpertCache::slot_stride((int64_t) lay.blob_bytes(pr.first), slot_guard)\n                                          : (int64_t) lay.max_blob;\n            if (used + b > room) break;\n            used += b;\n            sized.push_back((int64_t) lay.blob_bytes(pr.first));\n        }\n        // #841: a stage's cache can fail to open with the VRAM free (the card's allocation is also charged to the\n        // Windows commit, or the free figure ran high): it is tried again with 90% of the slots, up to 3 times, each\n        // try said.  Nothing changes when the first open works.\n        bool stage_open = false;\n        st.cache.set_slot_guard(slot_guard);   // STRATA_MMQ_DIRECT: the stages' prompt MMQ reads their own slots\n        for (int attempt = 0; !sized.empty(); ++attempt) {\n            stage_open = native_pack ? st.cache.open_sized(sized, g.n_layers, g.n_expert, err)\n                                     : st.cache.open((int64_t) sized.size(), g.n_layers, g.n_expert, (int64_t) lay.max_blob, err);\n            if (stage_open || fixed26 || attempt >= 3) break;\n            (void) cudaGetLastError();\n            const size_t keep = sized.size() * 9 / 10;\n            std::fprintf(stderr, \"strata generate: layer split, CUDA%d expert cache: %s; trying %zu of %zu slots \"\n                                 \"(try %d of 3)\\n\", st.dev, err.c_str(), keep, sized.size(), attempt + 1);\n            if (keep == 0) break;\n            st.cache.close();\n            sized.resize(keep);\n        }\n        if (!stage_open) {\n            std::fprintf(stderr, \"strata generate: layer split, CUDA%d expert cache: %s\\n\", st.dev,\n                         sized.empty() ? \"no room\" : err.c_str());\n            return 1;\n        }\n        int64_t filled = 0;\n        if (fixed26) {\n            if (!fixed26_fill(st.cache, 1)) {\n                std::fprintf(stderr, \"split26 reject: secondary fixed fill: %s\\n\", err.c_str()); return 1;\n            }\n            filled = st.cache.resident();\n        } else for (const auto& pr : st.profile) {\n            if (filled >= st.cache.slots()) break;\n            const int32_t slot = st.cache.admit(pr.first, pr.second);\n            if (slot == strata::core::kNotResident) break;\n            const uint8_t* b = srcp->blob_stable(pr.first, pr.second);\n            if (b == nullptr || !st.cache.fill_slot_blocking(slot, b, err, (int64_t) lay.blob_bytes(pr.first))) {\n                std::fprintf(stderr, \"strata generate: layer split, CUDA%d profile fill failed at pair %lld: %s\\n\",\n                             st.dev, (long long) filled, err.c_str());\n                return 1;\n            }\n            ++filled;\n        }\n        if (!fixed26 && (filled == 0 || !st.cache.verify_slot(st.cache.slot_of(st.profile[0].first, st.profile[0].second),\n                                                 srcp->blob_stable(st.profile[0].first, st.profile[0].second), err,\n                                                 (int64_t) lay.blob_bytes(st.profile[0].first)))) {\n            std::fprintf(stderr, \"strata generate: layer split, CUDA%d expert cache: %s\\n\", st.dev,\n                         filled == 0 ? \"nothing filled\" : err.c_str());\n            return 1;\n        }\n        std::fprintf(stderr, \"strata generate: layer split: CUDA%d runs layers %lld-%lld, expert cache %lld slots \"\n                             \"(%.2f GiB), %lld of its %zu profiled pairs; slot 0 verified\\n\",\n                     st.dev, (long long) st.lb, (long long) (st.le - 1), (long long) st.cache.slots(), st.cache.gib(),\n                     (long long) filled, st.profile.size());\n    }\n    if (multi_gpu)\n        std::fprintf(stderr, \"strata generate: layer split: CUDA0 runs layers 0-%lld\\n\", (long long) (split_at[0] - 1));\n#if defined(STRATA_HIP_GFX906)\n    // STRATA_GFX906_HEAD_SPLIT=<candidate peer cards, e.g. 0,1,2> (off by default; \"0\" alone means off): the verify"
+        },
+        {
+          "first": 9862,
+          "last": 9899,
+          "text": "    if (t1_view) {\n        const char* iq_view = std::getenv(\"STRATA_LOOP_CPU_ROLE_VIEW_IQ\");\n        const char* tail_skip = std::getenv(\"STRATA_ROUTE_TAIL_SKIP\");\n        const char* fs_slots = std::getenv(\"STRATA_FS_SLOTS\");\n        const bool t1_serial_shape = o.pipeline_windows == 0 && o.spec == 2;\n        const bool t1_pp4_shape = o.pipeline_windows == 2 && o.spec == 6 && !mtp_first &&\n                                  !o.spec_split && !o.no_capture && !o.prefill_head_alias;\n        const bool source_ok = drive.d.src == &src && srcp == &src && o.mmap_experts &&\n                               !o.resident_cpu_experts && !src.unbuffered() &&\n                               !src.io_prefetch() && !src.io_stats();\n        if (loop_lab_on || !o.serve || !native_pack || !source_ok ||\n            !multi_gpu || split_auto || split_same || primary_device != 0 || stages.size() != 3 ||\n            split_at != std::vector<int64_t>{10,23,36} || split_devs != std::vector<int>{1,2,3} ||\n            g.n_layers != 48 || g.n_embd != 2560 || g.hc != 4 || g.n_expert != 512 ||\n            o.adapt_every != 0 || !pcie_given || o.pcie_frac != 0 ||\n            drive.d.fs || drive.d.peer || drive.d.remote_count || o.vram_elastic || o.kv_grow ||\n            o.batch || o.vision || !(t1_serial_shape || t1_pp4_shape) || o.mtp_max_t != 2 ||\n            o.mtp.empty() || o.suffix_draft != 0 || !iq_view || std::strcmp(iq_view, \"1\") != 0 ||\n            !tail_skip || std::strcmp(tail_skip, \"0\") != 0 ||\n            (fs_slots && std::strcmp(fs_slots, \"0\") != 0)) {\n            std::fprintf(stderr, \"UD T1 CPU role views require static native mmap W2, split10/23/36, \"\n                                 \"pw0/spec2 or captured last-owner pw2/spec6, full target, no offload/lookup, \"\n                                 \"and the qualified mixed-role gate\\n\"); return 2;\n        }\n        for (const auto& stage : stages) {\n            if (stage->pcie_frac != 0) {\n                std::fprintf(stderr, \"UD T1 CPU role views require zero PCIe share on every owner\\n\"); return 2;\n            }\n        }\n        drive.d.q4_cpu_view = true;\n        std::fprintf(stderr, \"STRATA_UD_T1_CPU_ROLE_VIEW enabled=1 source=mmap_native owners=4 max_view_rows=4 \"\n                             \"pw=%d spec=%d mtp_max=%d\\n\", o.pipeline_windows, o.spec, o.mtp_max_t);\n    }\n    if (loop_serving) return run_loop_lab(host_res.empty() ? nullptr : host_res.data(),&drive,d_res);\n#endif\n    if (o.serve) {\n        if (o.spec < 2 || o.prefill_chunk <= 0 ||\n            (graph_hits && (thits.d_res == nullptr || host_res.empty()))) {"
+        },
+        {
+          "first": 11682,
+          "last": 11694,
+          "text": "            if (tail_default_ok) strata::core::set_tail_skip_rank(7);\n            if (strata::core::tail_skip_rank() > 0 && !all_experts_resident)\n                std::fprintf(stderr, \"strata serve: STRATA_ROUTE_TAIL_SKIP=%d is ON%s: a missed expert that every token of a verify window routes at rank %d or \"\n                                     \"lower is skipped (+10..20%% decode on 12-16 GB cards that miss experts, answers differ slightly from 0.1.41); \"\n                                     \"STRATA_ROUTE_TAIL_SKIP=0 turns it off\\n\", strata::core::tail_skip_rank(),\n                             tse == nullptr ? \" (default)\" : \"\", strata::core::tail_skip_rank());\n        }\n        if (o.adapt_every > 0 && o.adapt_swaps > 0 && !all_experts_resident)\n            drive.d.usage.assign((size_t) (g.n_layers * g.n_expert), 0.0f);\n        PcieAuto pcie_auto;\n        if (o.pcie_frac_auto && !all_experts_resident && o.batch == 0 && o.peer_device < 0 && (n_stages == 1 || pcie_auto_split_ok())) {\n            const auto& pl = strata::kernels::cpu::expert_layout();\n            double sum = 0.0;"
+        },
+        {
+          "first": 16675,
+          "last": 16693,
+          "text": "                    std::snprintf(b, sizeof b, \"%.3f %s %d %d %d\\n\",\n                                  std::chrono::duration<double, std::milli>(Clock::now() - pl_tr0).count(), ev, seq, x0, x1);\n                    pl_trace += b;\n                };\n                auto pump0 = [&](PW& w) -> bool {   // w's front stage in flight\n                    if (!w.fl) return true;\n                    strata::core::Verifier& v = VF(w.fr, w);\n                    // a doomed window (its guess was wrong) gets empty plans: no expert work on the CPU or the GPU for\n                    // its remaining layers, so it frees stage 0 and the pool sooner (its rows are discarded and the\n                    // undo restores everything it wrote).  STRATA_PIPELINE_DOOM_SKIP=0: served in full.\n                    static const bool doom_skip = [] { const char* e = pipe_dbg_env(\"STRATA_PIPELINE_DOOM_SKIP\"); return e == nullptr || std::atoi(e) != 0; }();\n                    const bool skip = doom_skip && doomed && &w == &D;\n                    if (v.service(skip ? nullptr : &drive_pool_split, SDf(w), err) < 0) return false;\n                    if (v.done(err)) {\n                        if (!v.pl_finish(nullptr, err)) return false;\n                        w.fl = false;\n                        if (++w.fr == pl_nf) w.finished = true;\n                        tre(\"F0\", w.seq, w.fr, w.spec);\n                    }"
+        },
+        {
+          "first": 17930,
+          "last": 17942,
+          "text": "                }\n                std::printf(\"BADM %d %d\\n\", admit_slot, cont ? 1 : 0);\n                if (trace && piped && cont) {\n                    rows_wait = \"the admission\";\n                    rows_wait_t = Clock::now();\n                }\n                adm_drain_ms = 0.0;\n                std::fflush(stdout);\n                admit_slot = -1;\n            }\n            if (drive.routing != nullptr) std::fflush(drive.routing);   // the routing trace survives a crash and is watchable mid-session\n            // \"12288 of 98179\" when cancelled mid-read (#471), the rate from what was read\n            char read_txt[64];"
+        }
+      ]
+    }
+  },
+  "actual_runtime": {
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "owner_slots": [
+      4271,
+      4026,
+      4098,
+      3549
+    ],
+    "no_IQ_overrides": true,
+    "roleview": true,
+    "PW": 2,
+    "spec": 6,
+    "MTP": 2,
+    "adapt_every": 0,
+    "swap_counts_all_zero": true,
+    "route_resident_bias_absent": true,
+    "Foresight_absent": true,
+    "owned_PP": 4096,
+    "unchanged_native_blob_formats": true
+  },
+  "blockers": [],
+  "findings": [
+    "All nine original allocation excerpts match their pinned G source bytes; all five generate excerpts occur exactly once unchanged in actual v4.",
+    "Every owner-filtered slot keeps its original layer. Since native blob_bytes depends on layer only, all byte-prefix sums and offsets are equal for any unchanged guard.",
+    "Guard zero is established by actual gfx906 build config plus moe_mmq.cu HIP/gfx906 definition and direct_slot_guard; it is not inferred solely from GPU identity.",
+    "The profile header slots=24576 is the full ranking length, not an instruction to allocate 24576 GPU slots; per-owner byte budgets select prefixes.",
+    "Native ordinary verify uses host_res and static plan. It does not enter the single-token compulsory-miss path; that path rejects native. Adaptation is explicitly off, not universally disabled merely because weights are native.",
+    "The old profile fully fills each selected cache. Roleview admission rejects adaptation, Foresight, peers/helpers and elastic growth; owned prefill excludes cache loans.",
+    "Warmup excluded; parser/tokenizer passed, runconfig remained turn_limit with no post-edit tests-pass time. No task failure was promoted to PASS.",
+    "The original allocation proof ranges are correct but omit the supplemental compile define, native layout lookup, cache-open retry/shrink and static-dispatch evidence retained here."
+  ],
+  "limitations": [
+    "No actual candidate process has allocated these bytes. Prefix invariance assumes identical available memory, startup policy and successful allocation. Check actual slots, allocation retries and per-owner bytes in both arms.",
+    "Bytes are requested native slot payload/guard0 arena bytes, not total owner VRAM or allocator rounded physical backing.",
+    "Frequency misses count expert-ID row entries. They are not distinct CPU jobs, weight-byte traffic, accepted-token misses or the DONE hit/miss denominator.",
+    "LOO is offline reuse of three observed trajectories, including one failed task. It is not independent hardware generalization or measured speed.",
+    "Moving experts CPU to GPU or GPU to CPU changes numerical reduction/activation paths even with identical quantized weights; this is a numerical placement policy, not an exact arithmetic optimization.",
+    "Default IQ grouping remains unchanged, but changed routing trajectories and MTP acceptance can change later work. Fewer predicted misses cannot establish E2E speed or AgentOps quality.",
+    "Direct resident prefill versus staged prefill can also change the selected computation path; this trace does not measure bulk-prefill demand.",
+    "No main-state, long-context, HTTP, task quality or production qualification is awarded to the new placement by this host review."
+  ],
+  "next_measurement": "One-variable same-ELF/default-CPU/PW2 roleON old-profile versus candidate-profile paired fresh processes, fixed owner budgets/reserves and owned PP4096. Fail closed on slot/geometry drift; measure PP, TG, TTFT, CPU jobs, per-owner time and native acceptance separately. Then unchanged AgentOps tasks/budgets with separate heldout semantic review; cross-placement token equality is recorded, not assumed."
+}

@@ -1,0 +1,19 @@
+{
+  "bench_merge_review_sha256": "48daf8f57ef6ac0cb14c8b9e7c62915fe306c9d6985dbc47ebc032f0f2437cfe",
+  "build_receipt_sha256": "b3a695ee15e3302be2d37114473e7cee7e35a8482e94cb34ae28db6eed9a6cb6",
+  "combined_elf_hardware_tested": false,
+  "elf_sha256": "9597ed98c6966681b10cc6aeebd1f8ef0fa5f5add9954c75485f94336af0c8d0",
+  "micro_trace_compiled": true,
+  "object_inventory_closed": true,
+  "objects_changed": [
+    "CMakeFiles/strata_engine.dir/src/core/verify.cpp.o",
+    "CMakeFiles/strata_kernels.dir/src/kernels/cuda/qwen4_w4a4_expert.cu.o",
+    "CMakeFiles/strata.dir/src/program/generate.cpp.o",
+    "CMakeFiles/strata_prefill.dir/src/prefill/prefill.cpp.o"
+  ],
+  "phase_trace_compiled": true,
+  "production_qualified": false,
+  "schema": 1,
+  "source_commit": "a6dd5acb22b154611833416d775a4d02a855450f",
+  "status": "COHERENT_BUILD_AND_90_CPU_TESTS_PASS"
+}

@@ -1,0 +1,38 @@
+--- a/src/program/generate.cpp
++++ b/src/program/generate.cpp
+@@ -9863,6 +9863,9 @@
+         const char* iq_view = std::getenv("STRATA_LOOP_CPU_ROLE_VIEW_IQ");
+         const char* tail_skip = std::getenv("STRATA_ROUTE_TAIL_SKIP");
+         const char* fs_slots = std::getenv("STRATA_FS_SLOTS");
++        const bool t1_serial_shape = o.pipeline_windows == 0 && o.spec == 2;
++        const bool t1_pp4_shape = o.pipeline_windows == 2 && o.spec == 6 && !mtp_first &&
++                                  !o.spec_split && !o.no_capture && !o.prefill_head_alias;
+         const bool source_ok = drive.d.src == &src && srcp == &src && o.mmap_experts &&
+                                !o.resident_cpu_experts && !src.unbuffered() &&
+                                !src.io_prefetch() && !src.io_stats();
+@@ -9872,12 +9875,13 @@
+             g.n_layers != 48 || g.n_embd != 2560 || g.hc != 4 || g.n_expert != 512 ||
+             o.adapt_every != 0 || !pcie_given || o.pcie_frac != 0 ||
+             drive.d.fs || drive.d.peer || drive.d.remote_count || o.vram_elastic || o.kv_grow ||
+-            o.batch || o.vision || o.pipeline_windows != 0 || o.spec != 2 || o.mtp_max_t != 2 ||
++            o.batch || o.vision || !(t1_serial_shape || t1_pp4_shape) || o.mtp_max_t != 2 ||
+             o.mtp.empty() || o.suffix_draft != 0 || !iq_view || std::strcmp(iq_view, "1") != 0 ||
+             !tail_skip || std::strcmp(tail_skip, "0") != 0 ||
+             (fs_slots && std::strcmp(fs_slots, "0") != 0)) {
+             std::fprintf(stderr, "UD T1 CPU role views require static native mmap W2, split10/23/36, "
+-                                 "pw0, full target, no offload/lookup, and the qualified mixed-role gate\n"); return 2;
++                                 "pw0/spec2 or captured last-owner pw2/spec6, full target, no offload/lookup, "
++                                 "and the qualified mixed-role gate\n"); return 2;
+         }
+         for (const auto& stage : stages) {
+             if (stage->pcie_frac != 0) {
+@@ -9885,7 +9889,8 @@
+             }
+         }
+         drive.d.q4_cpu_view = true;
+-        std::fprintf(stderr, "STRATA_UD_T1_CPU_ROLE_VIEW enabled=1 source=mmap_native owners=4 max_view_rows=4\n");
++        std::fprintf(stderr, "STRATA_UD_T1_CPU_ROLE_VIEW enabled=1 source=mmap_native owners=4 max_view_rows=4 "
++                             "pw=%d spec=%d mtp_max=%d\n", o.pipeline_windows, o.spec, o.mtp_max_t);
+     }
+     if (loop_serving) return run_loop_lab(host_res.empty() ? nullptr : host_res.data(),&drive,d_res);
+ #endif

@@ -1,0 +1,418 @@
+{
+  "capture_receipts_sha256": {
+    "capture-export.private.json": "4b66cef7d654eaf70c5aee085f8d8110871c5447254f7808ceb2b7a9af30900f",
+    "capture-index.private.json": "0d76cfa6cb046ca8076562bbf2c7f5320450ed3c7e0e867e885e67eb91f94634",
+    "identity.private.json": "0a33e5814a9fd2bea63074c898088fd7714f59a33a309043b28b0c825ac69047",
+    "summary.private.json": "e4ce29b62f1ed11da8c92c12b53c8163f852bc24765cbc67cd17bb9b551c981b"
+  },
+  "combined_runtime_source_commit": "f584c70be8bd41e2f225c71bf32e4d41e81b9dc6",
+  "compared_words": 1016807424,
+  "decision": "Proceed with separate default-off combined native fixed-T8 off/on and real AgentOps/state/STOP/prefill/capacity gates. Component result is not production TG or TTCR.",
+  "mechanism": "Measured direct token-pair down map plus one-row-per-eight-lane up; exact dot8 and reduction arithmetic. No cache/HBM attribution.",
+  "pack_index_sha256": "b45023b64479b0f0f6f4fe425fc2f99eb2f97ee25b96fb5f1796406f4ce728a8",
+  "private_receipts_sha256": [
+    "69b5b9b76cc1a3a36d4edc5bdabbca8a4de04d99ea263240b050190cf9d0c74f",
+    "de94835d70ef10faba4b5ce5cfe9ee95fc206153c5339151d93cad256c48ed95"
+  ],
+  "probe_elf_sha256": "b907d81a86c2ee05922c1ac1429d958748a4b38260e85b5d97649c5992d77099",
+  "probe_source_commit": "9bcad03ae7224d1a14374ee13a5b7945c38dfa94",
+  "recomputed_abba_summaries": 64,
+  "runs": [
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 254201856,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 0,
+      "log_sha256": "e548cb5cbc6bab7085e2163ba6d94032e59248c8a18ef62a87744a044c537d57",
+      "rows": [
+        {
+          "T": 1,
+          "combined_chain_us": 277.404755,
+          "combined_ratio": 0.998702,
+          "combined_saved_chain_us": -0.360005,
+          "down_only_chain_us": 277.680002,
+          "incremental_up_saved_chain_us": 0.2752469999999789,
+          "reference_chain_us": 277.044751
+        },
+        {
+          "T": 2,
+          "combined_chain_us": 332.519501,
+          "combined_ratio": 1.002286,
+          "combined_saved_chain_us": 0.760242,
+          "down_only_chain_us": 332.839996,
+          "incremental_up_saved_chain_us": 0.320494999999994,
+          "reference_chain_us": 333.279744
+        },
+        {
+          "T": 3,
+          "combined_chain_us": 384.4795,
+          "combined_ratio": 1.000728,
+          "combined_saved_chain_us": 0.28,
+          "down_only_chain_us": 384.800002,
+          "incremental_up_saved_chain_us": 0.32050200000003315,
+          "reference_chain_us": 384.759501
+        },
+        {
+          "T": 4,
+          "combined_chain_us": 468.36175,
+          "combined_ratio": 1.000427,
+          "combined_saved_chain_us": 0.199996,
+          "down_only_chain_us": 468.15975,
+          "incremental_up_saved_chain_us": -0.20199999999999818,
+          "reference_chain_us": 468.561746
+        },
+        {
+          "T": 5,
+          "combined_chain_us": 562.359735,
+          "combined_ratio": 1.220143,
+          "combined_saved_chain_us": 123.799771,
+          "down_only_chain_us": 613.47951,
+          "incremental_up_saved_chain_us": 51.119775000000004,
+          "reference_chain_us": 686.159506
+        },
+        {
+          "T": 6,
+          "combined_chain_us": 602.959752,
+          "combined_ratio": 1.190062,
+          "combined_saved_chain_us": 114.599496,
+          "down_only_chain_us": 658.361509,
+          "incremental_up_saved_chain_us": 55.401756999999975,
+          "reference_chain_us": 717.559248
+        },
+        {
+          "T": 7,
+          "combined_chain_us": 679.839253,
+          "combined_ratio": 1.225701,
+          "combined_saved_chain_us": 153.44049,
+          "down_only_chain_us": 739.639238,
+          "incremental_up_saved_chain_us": 59.79998499999999,
+          "reference_chain_us": 833.279744
+        },
+        {
+          "T": 8,
+          "combined_chain_us": 739.439249,
+          "combined_ratio": 1.232393,
+          "combined_saved_chain_us": 171.84025,
+          "down_only_chain_us": 803.319499,
+          "incremental_up_saved_chain_us": 63.88024999999993,
+          "reference_chain_us": 911.2795
+        }
+      ],
+      "wall_seconds": 2.975992107996717
+    },
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 254201856,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 1,
+      "log_sha256": "8478565bb1768f390e3df3f3e28fb76b68839e11809567359cf076ea130fe5da",
+      "rows": [
+        {
+          "T": 1,
+          "combined_chain_us": 277.64,
+          "combined_ratio": 0.999136,
+          "combined_saved_chain_us": -0.239998,
+          "down_only_chain_us": 277.639993,
+          "incremental_up_saved_chain_us": -6.999999982326699e-06,
+          "reference_chain_us": 277.400002
+        },
+        {
+          "T": 2,
+          "combined_chain_us": 332.799755,
+          "combined_ratio": 1.003006,
+          "combined_saved_chain_us": 1.00024,
+          "down_only_chain_us": 332.840003,
+          "incremental_up_saved_chain_us": 0.0402480000000196,
+          "reference_chain_us": 333.799995
+        },
+        {
+          "T": 3,
+          "combined_chain_us": 383.840002,
+          "combined_ratio": 1.002188,
+          "combined_saved_chain_us": 0.839993,
+          "down_only_chain_us": 383.843996,
+          "incremental_up_saved_chain_us": 0.0039939999999774045,
+          "reference_chain_us": 384.679995
+        },
+        {
+          "T": 4,
+          "combined_chain_us": 468.520001,
+          "combined_ratio": 1.000256,
+          "combined_saved_chain_us": 0.119999,
+          "down_only_chain_us": 469.79975,
+          "incremental_up_saved_chain_us": 1.279749000000038,
+          "reference_chain_us": 468.64
+        },
+        {
+          "T": 5,
+          "combined_chain_us": 563.519984,
+          "combined_ratio": 1.216567,
+          "combined_saved_chain_us": 122.040033,
+          "down_only_chain_us": 614.239976,
+          "incremental_up_saved_chain_us": 50.719991999999934,
+          "reference_chain_us": 685.560018
+        },
+        {
+          "T": 6,
+          "combined_chain_us": 602.319747,
+          "combined_ratio": 1.190198,
+          "combined_saved_chain_us": 114.560008,
+          "down_only_chain_us": 657.119989,
+          "incremental_up_saved_chain_us": 54.800242000000026,
+          "reference_chain_us": 716.879755
+        },
+        {
+          "T": 7,
+          "combined_chain_us": 681.321234,
+          "combined_ratio": 1.223857,
+          "combined_saved_chain_us": 152.518764,
+          "down_only_chain_us": 740.399748,
+          "incremental_up_saved_chain_us": 59.07851400000004,
+          "reference_chain_us": 833.839998
+        },
+        {
+          "T": 8,
+          "combined_chain_us": 739.28,
+          "combined_ratio": 1.232658,
+          "combined_saved_chain_us": 171.999753,
+          "down_only_chain_us": 802.639991,
+          "incremental_up_saved_chain_us": 63.359991000000036,
+          "reference_chain_us": 911.279753
+        }
+      ],
+      "wall_seconds": 2.9764035640400834
+    },
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 254201856,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 2,
+      "log_sha256": "54656790f850ef8936bbf8b5e93c652140509c3e25744a871057f8898c8dd2ad",
+      "rows": [
+        {
+          "T": 1,
+          "combined_chain_us": 277.36,
+          "combined_ratio": 1.001442,
+          "combined_saved_chain_us": 0.399999,
+          "down_only_chain_us": 277.320005,
+          "incremental_up_saved_chain_us": -0.03999500000003309,
+          "reference_chain_us": 277.759999
+        },
+        {
+          "T": 2,
+          "combined_chain_us": 333.639994,
+          "combined_ratio": 0.999281,
+          "combined_saved_chain_us": -0.239998,
+          "down_only_chain_us": 333.2,
+          "incremental_up_saved_chain_us": -0.4399940000000129,
+          "reference_chain_us": 333.399996
+        },
+        {
+          "T": 3,
+          "combined_chain_us": 383.759998,
+          "combined_ratio": 1.001771,
+          "combined_saved_chain_us": 0.679746,
+          "down_only_chain_us": 384.239748,
+          "incremental_up_saved_chain_us": 0.4797500000000241,
+          "reference_chain_us": 384.439744
+        },
+        {
+          "T": 4,
+          "combined_chain_us": 469.123751,
+          "combined_ratio": 0.999745,
+          "combined_saved_chain_us": -0.119753,
+          "down_only_chain_us": 468.723997,
+          "incremental_up_saved_chain_us": -0.3997540000000299,
+          "reference_chain_us": 469.003998
+        },
+        {
+          "T": 5,
+          "combined_chain_us": 564.119995,
+          "combined_ratio": 1.216337,
+          "combined_saved_chain_us": 122.039765,
+          "down_only_chain_us": 613.559976,
+          "incremental_up_saved_chain_us": 49.43998099999999,
+          "reference_chain_us": 686.15976
+        },
+        {
+          "T": 6,
+          "combined_chain_us": 603.603244,
+          "combined_ratio": 1.187342,
+          "combined_saved_chain_us": 113.080263,
+          "down_only_chain_us": 657.360017,
+          "incremental_up_saved_chain_us": 53.75677299999995,
+          "reference_chain_us": 716.683507
+        },
+        {
+          "T": 7,
+          "combined_chain_us": 680.883259,
+          "combined_ratio": 1.223123,
+          "combined_saved_chain_us": 151.920483,
+          "down_only_chain_us": 739.320263,
+          "incremental_up_saved_chain_us": 58.437004,
+          "reference_chain_us": 832.803741
+        },
+        {
+          "T": 8,
+          "combined_chain_us": 738.519996,
+          "combined_ratio": 1.228457,
+          "combined_saved_chain_us": 168.719992,
+          "down_only_chain_us": 803.361997,
+          "incremental_up_saved_chain_us": 64.84200099999998,
+          "reference_chain_us": 907.239988
+        }
+      ],
+      "wall_seconds": 2.9249383970163763
+    },
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 254201856,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 3,
+      "log_sha256": "dc9691f09ead0339176a45034b9ca00b46cd821856feeb205eb1453e16bc1dc2",
+      "rows": [
+        {
+          "T": 1,
+          "combined_chain_us": 278.32,
+          "combined_ratio": 0.997557,
+          "combined_saved_chain_us": -0.680007,
+          "down_only_chain_us": 278.680004,
+          "incremental_up_saved_chain_us": 0.36000400000000354,
+          "reference_chain_us": 277.639993
+        },
+        {
+          "T": 2,
+          "combined_chain_us": 333.360001,
+          "combined_ratio": 0.99964,
+          "combined_saved_chain_us": -0.119999,
+          "down_only_chain_us": 332.880251,
+          "incremental_up_saved_chain_us": -0.4797500000000241,
+          "reference_chain_us": 333.240002
+        },
+        {
+          "T": 3,
+          "combined_chain_us": 383.8,
+          "combined_ratio": 1.002606,
+          "combined_saved_chain_us": 1.000002,
+          "down_only_chain_us": 383.920006,
+          "incremental_up_saved_chain_us": 0.1200059999999894,
+          "reference_chain_us": 384.800002
+        },
+        {
+          "T": 4,
+          "combined_chain_us": 468.479998,
+          "combined_ratio": 0.999915,
+          "combined_saved_chain_us": -0.039995,
+          "down_only_chain_us": 468.043253,
+          "incremental_up_saved_chain_us": -0.43674500000003036,
+          "reference_chain_us": 468.440004
+        },
+        {
+          "T": 5,
+          "combined_chain_us": 562.480003,
+          "combined_ratio": 1.221732,
+          "combined_saved_chain_us": 124.719992,
+          "down_only_chain_us": 613.72,
+          "incremental_up_saved_chain_us": 51.23999700000002,
+          "reference_chain_us": 687.199995
+        },
+        {
+          "T": 6,
+          "combined_chain_us": 601.679996,
+          "combined_ratio": 1.193325,
+          "combined_saved_chain_us": 116.319999,
+          "down_only_chain_us": 657.40025,
+          "incremental_up_saved_chain_us": 55.72025400000007,
+          "reference_chain_us": 717.999995
+        },
+        {
+          "T": 7,
+          "combined_chain_us": 679.679975,
+          "combined_ratio": 1.228284,
+          "combined_saved_chain_us": 155.160263,
+          "down_only_chain_us": 739.96,
+          "incremental_up_saved_chain_us": 60.28002500000002,
+          "reference_chain_us": 834.840238
+        },
+        {
+          "T": 8,
+          "combined_chain_us": 738.120258,
+          "combined_ratio": 1.23427,
+          "combined_saved_chain_us": 172.91975,
+          "down_only_chain_us": 804.281995,
+          "incremental_up_saved_chain_us": 66.16173700000002,
+          "reference_chain_us": 911.040008
+        }
+      ],
+      "wall_seconds": 2.925335242995061
+    }
+  ],
+  "scope": "Two actual AgentOps T8 frames, eight HC reads per chain; T1..7 are prefixes, not actual-width trajectories. Full norm/down/up, retained graph A-to-B-to-A, in-place R, tails, canaries and immutable weights.",
+  "status": "ALL_FOUR_GPU_COMBINED_HC_COMPONENT_PASS",
+  "wide_summary": [
+    {
+      "T": 5,
+      "incremental_up_saved_chain_us_max": 51.23999700000002,
+      "incremental_up_saved_chain_us_min": 49.43998099999999,
+      "ratio_max": 1.221732,
+      "ratio_min": 1.216337,
+      "saved_chain_us_max": 124.719992,
+      "saved_chain_us_min": 122.039765
+    },
+    {
+      "T": 6,
+      "incremental_up_saved_chain_us_max": 55.72025400000007,
+      "incremental_up_saved_chain_us_min": 53.75677299999995,
+      "ratio_max": 1.193325,
+      "ratio_min": 1.187342,
+      "saved_chain_us_max": 116.319999,
+      "saved_chain_us_min": 113.080263
+    },
+    {
+      "T": 7,
+      "incremental_up_saved_chain_us_max": 60.28002500000002,
+      "incremental_up_saved_chain_us_min": 58.437004,
+      "ratio_max": 1.228284,
+      "ratio_min": 1.223123,
+      "saved_chain_us_max": 155.160263,
+      "saved_chain_us_min": 151.920483
+    },
+    {
+      "T": 8,
+      "incremental_up_saved_chain_us_max": 66.16173700000002,
+      "incremental_up_saved_chain_us_min": 63.359991000000036,
+      "ratio_max": 1.23427,
+      "ratio_min": 1.228457,
+      "saved_chain_us_max": 172.91975,
+      "saved_chain_us_min": 168.719992
+    }
+  ]
+}

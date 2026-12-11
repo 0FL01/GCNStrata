@@ -1,0 +1,30 @@
+{
+  "build_log_sha256": "48b83f801c79739f07c15ee40890431b0fd8cf8874d5884a3c8ea59db14eb3f5",
+  "build_receipt_sha256": "6e6a268a41b369ac15bb8da486c5d26bc7457e92037e226c02326710c34a95d1",
+  "elf_bytes": 37103736,
+  "elf_sha256": "209655b985f9865f3ff9a4743bb622b854594bcc150c523ae320cc2d34b1a4f2",
+  "gpu_execution": false,
+  "micro_trace_compiled": true,
+  "object_inventory_closed": true,
+  "objects_added": [
+    "CMakeFiles/strata_kernels.dir/src/kernels/cuda/qwen4_w4a4_g16_expert.cu.o"
+  ],
+  "objects_changed": [
+    "CMakeFiles/strata_engine.dir/src/core/verify.cpp.o",
+    "CMakeFiles/strata.dir/src/program/generate.cpp.o",
+    "CMakeFiles/strata_prefill.dir/src/prefill/prefill.cpp.o"
+  ],
+  "phase_trace_compiled": true,
+  "previous_build_receipt_sha256": "b3a695ee15e3302be2d37114473e7cee7e35a8482e94cb34ae28db6eed9a6cb6",
+  "previous_elf_sha256": "9597ed98c6966681b10cc6aeebd1f8ef0fa5f5add9954c75485f94336af0c8d0",
+  "production_qualified": false,
+  "returncode": 0,
+  "schema": "qwen4.integration-build.public.v1",
+  "scope": "Coherent merged source build only. G16 hardware packet remains bound to a6b1715/e02a5ecd; no transfer of device qualification to this integration ELF.",
+  "seconds": 35.089912035968155,
+  "source_base": "a6dd5acb22b154611833416d775a4d02a855450f",
+  "source_commit": "26ec958ea31008d703e1b263633ebb8459c7ebd4",
+  "source_manifest_sha256": "42a921dda87e0579eb3bebc67824a1ae6ae022fe2baaf0e9a778b2a3b16dae3a",
+  "status": "COHERENT_DEPENDENCY_REBUILD_PASS",
+  "toolchain_helper_sha256": "5c3706550664665bada0d9e1bc9bfd6afc82b39580928702d64c2a422a6b908d"
+}

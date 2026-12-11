@@ -1,0 +1,895 @@
+{
+  "HPA_preparation": {
+    "admitted_slabs": 320,
+    "matrices": 80,
+    "owner_interval_sum_is_wall_time": false,
+    "per_owner_host_scratch_bytes": 4194304,
+    "per_owner_metadata_bytes": 960,
+    "requested_device_bytes": 0,
+    "slabs": 320,
+    "total_d2h_bytes": 335544320
+  },
+  "authenticated_R2_recovery_and_installed_pins": true,
+  "candidate": {
+    "bytes": 36523760,
+    "sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+    "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70"
+  },
+  "clean_cap": 32,
+  "clean_cases": [
+    {
+      "case": "cold/513",
+      "comparisons": {
+        "BOTH": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 2.535242453317599
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 2.6902354417300156
+          }
+        },
+        "HPA": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": -0.20114220035201136
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": -0.05028555008801394
+          }
+        },
+        "OFF": {
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": 0.15116069821845546
+          }
+        },
+        "SMALL": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.9445958219800099
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.0971843778383228
+          }
+        }
+      },
+      "variants": {
+        "BOTH": {
+          "actual_generated": [
+            8,
+            8
+          ],
+          "pp_ms": [
+            1359.5,
+            1350.3
+          ],
+          "pp_tps": [
+            377.3446119897021,
+            379.9155743168185
+          ],
+          "read_n": 513,
+          "reused": 0,
+          "tg_ms": [
+            577.8,
+            536.0
+          ],
+          "weighted_pp_tps": 378.62572883607646
+        },
+        "HPA": {
+          "actual_generated": [
+            8,
+            8
+          ],
+          "pp_ms": [
+            1408.2,
+            1375.9
+          ],
+          "pp_tps": [
+            364.29484448231784,
+            372.8468638709208
+          ],
+          "read_n": 513,
+          "reused": 0,
+          "tg_ms": [
+            536.1,
+            541.0
+          ],
+          "weighted_pp_tps": 368.52124564491214
+        },
+        "OFF": {
+          "actual_generated": [
+            8,
+            8
+          ],
+          "pp_ms": [
+            1384.1,
+            1394.4
+          ],
+          "pp_tps": [
+            370.63795968499386,
+            367.9001721170396
+          ],
+          "read_n": 513,
+          "reused": 0,
+          "tg_ms": [
+            538.3,
+            539.5
+          ],
+          "weighted_pp_tps": 369.2639913622458
+        },
+        "R2": {
+          "actual_generated": [
+            8,
+            8
+          ],
+          "pp_ms": [
+            1389.3,
+            1393.4
+          ],
+          "pp_tps": [
+            369.2507017922695,
+            368.1642026697287
+          ],
+          "read_n": 513,
+          "reused": 0,
+          "tg_ms": [
+            537.5,
+            538.4
+          ],
+          "weighted_pp_tps": 368.7066518129874
+        },
+        "SMALL": {
+          "actual_generated": [
+            8,
+            8
+          ],
+          "pp_ms": [
+            1370.0,
+            1382.5
+          ],
+          "pp_tps": [
+            374.45255474452557,
+            371.0669077757685
+          ],
+          "read_n": 513,
+          "reused": 0,
+          "tg_ms": [
+            542.8,
+            539.0
+          ],
+          "weighted_pp_tps": 372.75204359673023
+        }
+      }
+    },
+    {
+      "case": "cold/32768",
+      "comparisons": {
+        "BOTH": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.3953506255815595
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.3838156245434163
+          }
+        },
+        "HPA": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.3555999692520526
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.3440694903528394
+          }
+        },
+        "OFF": {
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": -0.011376262291096229
+          }
+        },
+        "SMALL": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.33253054220740985
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.32111645036962955
+          }
+        }
+      },
+      "variants": {
+        "BOTH": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            12995.3,
+            13012.5
+          ],
+          "pp_tps": [
+            2521.527013612614,
+            2518.1940441882807
+          ],
+          "read_n": 32768,
+          "reused": 0,
+          "tg_ms": [
+            483.5,
+            483.8
+          ],
+          "weighted_pp_tps": 2519.8594267873486
+        },
+        "HPA": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            12985.0,
+            13033.0
+          ],
+          "pp_tps": [
+            2523.5271467077396,
+            2514.233100590808
+          ],
+          "read_n": 32768,
+          "reused": 0,
+          "tg_ms": [
+            482.9,
+            483.7
+          ],
+          "weighted_pp_tps": 2518.8715504650627
+        },
+        "OFF": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            13165.5,
+            13205.2
+          ],
+          "pp_tps": [
+            2488.929398807489,
+            2481.446702814043
+          ],
+          "read_n": 32768,
+          "reused": 0,
+          "tg_ms": [
+            483.7,
+            484.0
+          ],
+          "weighted_pp_tps": 2485.1824183658377
+        },
+        "R2": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            13181.0,
+            13186.7
+          ],
+          "pp_tps": [
+            2486.0025794704497,
+            2484.9279956319624
+          ],
+          "read_n": 32768,
+          "reused": 0,
+          "tg_ms": [
+            482.5,
+            483.7
+          ],
+          "weighted_pp_tps": 2485.4651714028905
+        },
+        "SMALL": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            13145.5,
+            13137.8
+          ],
+          "pp_tps": [
+            2492.7161386025637,
+            2494.1771072782353
+          ],
+          "read_n": 32768,
+          "reused": 0,
+          "tg_ms": [
+            483.9,
+            484.1
+          ],
+          "weighted_pp_tps": 2493.446408936473
+        }
+      }
+    },
+    {
+      "case": "cold/65536",
+      "comparisons": {
+        "BOTH": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.1197652592288998
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.140046171438458
+          }
+        },
+        "HPA": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.6948174439140198
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.7150131271941529
+          }
+        },
+        "OFF": {
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": 0.020056328411710567
+          }
+        },
+        "SMALL": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.33374650251221105
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 0.3538697682185177
+          }
+        }
+      },
+      "variants": {
+        "BOTH": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            23187.6,
+            23161.4
+          ],
+          "pp_tps": [
+            2826.3382152529803,
+            2829.5353476042033
+          ],
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": [
+            565.3,
+            565.2
+          ],
+          "weighted_pp_tps": 2827.9358777967163
+        },
+        "HPA": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            23277.1,
+            23267.5
+          ],
+          "pp_tps": [
+            2815.4709993942547,
+            2816.632642097346
+          ],
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": [
+            565.6,
+            565.4
+          ],
+          "weighted_pp_tps": 2816.0517009491973
+        },
+        "OFF": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            23449.8,
+            23418.2
+          ],
+          "pp_tps": [
+            2794.7359892195245,
+            2798.5071440161923
+          ],
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": [
+            564.7,
+            566.4
+          ],
+          "weighted_pp_tps": 2796.620295297431
+        },
+        "R2": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            23430.4,
+            23447.0
+          ],
+          "pp_tps": [
+            2797.0499863425293,
+            2795.0697317354034
+          ],
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": [
+            565.2,
+            564.7
+          ],
+          "weighted_pp_tps": 2796.0595084198353
+        },
+        "SMALL": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            23357.0,
+            23355.1
+          ],
+          "pp_tps": [
+            2805.8397910690587,
+            2806.068053658516
+          ],
+          "read_n": 65536,
+          "reused": 0,
+          "tg_ms": [
+            565.0,
+            565.5
+          ],
+          "weighted_pp_tps": 2805.9539177215324
+        }
+      }
+    },
+    {
+      "case": "agentops/save-retry-liveness/turn-01",
+      "comparisons": {
+        "BOTH": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 2.210810340325531
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 2.4762816607189375
+          }
+        },
+        "HPA": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": 0.17060479399471085
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": 0.4307771048366327
+          }
+        },
+        "OFF": {
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": 0.25972920037466984
+          }
+        },
+        "SMALL": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 2.237506529688349
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 2.5030471878809024
+          }
+        }
+      },
+      "variants": {
+        "BOTH": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1148.9,
+            1148.9
+          ],
+          "pp_tps": [
+            847.7674297153799,
+            847.7674297153799
+          ],
+          "read_n": 974,
+          "reused": 0,
+          "tg_ms": [
+            403.7,
+            403.9
+          ],
+          "weighted_pp_tps": 847.7674297153799
+        },
+        "HPA": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1170.2,
+            1174.4
+          ],
+          "pp_tps": [
+            832.3363527602119,
+            829.3596730245231
+          ],
+          "read_n": 974,
+          "reused": 0,
+          "tg_ms": [
+            403.8,
+            404.3
+          ],
+          "weighted_pp_tps": 830.8453467542437
+        },
+        "OFF": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1171.7,
+            1176.9
+          ],
+          "pp_tps": [
+            831.2708031065972,
+            827.5979267567337
+          ],
+          "read_n": 974,
+          "reused": 0,
+          "tg_ms": [
+            403.7,
+            403.6
+          ],
+          "weighted_pp_tps": 829.4302989014731
+        },
+        "R2": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1170.6,
+            1184.1
+          ],
+          "pp_tps": [
+            832.0519391764908,
+            822.5656616839794
+          ],
+          "read_n": 974,
+          "reused": 0,
+          "tg_ms": [
+            403.8,
+            404.0
+          ],
+          "weighted_pp_tps": 827.2816069987684
+        },
+        "SMALL": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1147.3,
+            1149.9
+          ],
+          "pp_tps": [
+            848.9497080101107,
+            847.0301765370901
+          ],
+          "read_n": 974,
+          "reused": 0,
+          "tg_ms": [
+            403.7,
+            403.6
+          ],
+          "weighted_pp_tps": 847.988855998607
+        }
+      }
+    },
+    {
+      "case": "agentops/save-retry-liveness/turn-02",
+      "comparisons": {
+        "BOTH": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.4498445426280648
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.1258386516118435
+          }
+        },
+        "HPA": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": -0.08380608561111558
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": -0.40291387313048377
+          }
+        },
+        "OFF": {
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": false,
+            "weighted_pp_gain_percent": -0.3193754435770302
+          }
+        },
+        "SMALL": {
+          "OFF": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.5794992790667317
+          },
+          "R2": {
+            "both_candidate_samples_above_both_control_samples": true,
+            "weighted_pp_gain_percent": 1.2550793026608886
+          }
+        }
+      },
+      "variants": {
+        "BOTH": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1527.3,
+            1528.2
+          ],
+          "pp_tps": [
+            957.2448111045636,
+            956.6810626881298
+          ],
+          "read_n": 1462,
+          "reused": 970,
+          "tg_ms": [
+            452.1,
+            453.2
+          ],
+          "weighted_pp_tps": 956.9628538700704
+        },
+        "HPA": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1555.6,
+            1546.8
+          ],
+          "pp_tps": [
+            939.8302905631268,
+            945.1771399017326
+          ],
+          "read_n": 1462,
+          "reused": 970,
+          "tg_ms": [
+            452.4,
+            452.4
+          ],
+          "weighted_pp_tps": 942.496132026818
+        },
+        "OFF": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1544.8,
+            1555.0
+          ],
+          "pp_tps": [
+            946.4008285862247,
+            940.1929260450161
+          ],
+          "read_n": 1462,
+          "reused": 970,
+          "tg_ms": [
+            452.6,
+            452.4
+          ],
+          "weighted_pp_tps": 943.2866636557196
+        },
+        "R2": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1541.8,
+            1548.1
+          ],
+          "pp_tps": [
+            948.2423141782333,
+            944.3834377624185
+          ],
+          "read_n": 1462,
+          "reused": 970,
+          "tg_ms": [
+            452.1,
+            452.6
+          ],
+          "weighted_pp_tps": 946.3089420369593
+        },
+        "SMALL": {
+          "actual_generated": [
+            32,
+            32
+          ],
+          "pp_ms": [
+            1526.1,
+            1525.5
+          ],
+          "pp_tps": [
+            957.9975099927922,
+            958.3743035070469
+          ],
+          "read_n": 1462,
+          "reused": 970,
+          "tg_ms": [
+            453.2,
+            453.3
+          ],
+          "weighted_pp_tps": 958.1858697076943
+        }
+      }
+    }
+  ],
+  "clean_estimator": "sum(actual read_n) / sum(actual pp_ms) * 1000; two independent fresh-process observations per variant, fixed mirrored order",
+  "configuration": {
+    "BOTH_delta": {
+      "STRATA_Q4_HC_HPA_WEIGHTS": "1",
+      "STRATA_Q4_HC_SMALL_ROWS": "1"
+    },
+    "KV": "INT8",
+    "R2_kernel_policy_retained": true,
+    "context_capacity": 350000,
+    "layer_split": [
+      10,
+      20,
+      30
+    ],
+    "per_request_pipe": null,
+    "production_prompt_cache": 0,
+    "qualification_prompt_cache": 4,
+    "resident_experts": 10240,
+    "selected_R2_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+    "startup_prefill_pipe": 512
+  },
+  "evidence_sha256": {
+    "manifest": "f8c50d6bc1ca1ee517095750e8d9b4f731ca7fa88fab6d4a51bedf032652eae4",
+    "offline_replay": "d0ad493f1f1c4c5423854499efece4b72e1c0256727a2f82c5e194e6bda80877",
+    "owner_collection": "3ea6a256d9c0ee4e7c6b8df1a5ac97e934dfdb618564d52bb54fb92bdfe0c40e",
+    "preparation": "0f76c431ea470e011892facc7b9c4c305f6f0f446a803b42ec6548f82a1715d3",
+    "raw_summary": "b79ee541919957e5cbd90e9acfc4c16fdeede623c3a621e161792b84f4ac2eb3",
+    "root_benefit_review": "85269bbb9b5afe810f28ccd4e51cc179ee1910cee9507a7a0c3c6877ec5957c8",
+    "root_selection": "56772f826ae53efbbb7877bf15e5ccd760da4623c7d2d9350ea888dc8666a945"
+  },
+  "native_win_accepted": true,
+  "original_weights": {
+    "matrices": 80,
+    "offline_model_files_read": false,
+    "recorded_pre_post_equal": true,
+    "selected_payload_bytes": 335544320,
+    "slabs": 320
+  },
+  "outer_lease_exit": 0,
+  "owner_exit": 0,
+  "parity": {
+    "actual_routed_distributions_exact": true,
+    "all_owner_HC_scopes_verified": true,
+    "diagnostic_full_legacy_raw_MTP_exact": true,
+    "output_finish_counters_exact": true,
+    "same_input_and_request_history": true,
+    "same_split_committed_owner_states_exact": true
+  },
+  "phases": {
+    "all_processes_closed": 15,
+    "clean_processes": 10,
+    "clean_requests": 50,
+    "diagnostic_processes": 5,
+    "diagnostic_requests": 35
+  },
+  "production_promoted": false,
+  "progression": "ADVANCE_TO_CANONICAL_STATE_QUALIFICATION",
+  "reference": {
+    "bytes": 36503624,
+    "sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+    "source_commit": "b0af266c2c57eb0e437160dfd5ec2ea390767917"
+  },
+  "runtime_qualified": false,
+  "schema": "qwen4.hc-native85.public.v1",
+  "scope": [
+    "Same actual input IDs and complete request histories across all arms; cold513, cold32768, cold65536, AgentOps974 and append1462 with reused970.",
+    "Diagnostic35 also covers the admitted2048 and fallback2049 small-row boundaries; actual dispatch checked for each owner, request, root and scope.",
+    "Clean50 has no state, route, phase-timing or BLAS observers. Full legacy raw-MTP and committed owner-state parity are diagnostic evidence.",
+    "Every BOTH observation exceeds both R2 and both same-source OFF observations for each of five cases.",
+    "First cold513 emits8 actual tokens. BOTH TG577.8/536.0ms versus R2537.5/538.4ms is retained; this is not sustained-decode qualification.",
+    "Fresh native processes follow host weight inventory reads. No OS-page-cache-cold startup claim.",
+    "Canonical STOP/restore, production cache0, long-context, sustained1024 decode, isolated HTTP/vision and live AgentOps remain separate gates.",
+    "No cross-window multiplication with prior R1/R2 gains, and no4000PP achievement claim."
+  ],
+  "selected_production": "R2 b0af266 / ELF64aa6ddd",
+  "startup": {
+    "BOTH": {
+      "first_launch_to_complete_ms": [
+        18974.397762,
+        19080.101357
+      ],
+      "launch_to_READY_ms": [
+        17013.39496,
+        17168.22603
+      ],
+      "median_ms": 17090.810495
+    },
+    "HPA": {
+      "first_launch_to_complete_ms": [
+        19014.029541,
+        19124.911915
+      ],
+      "launch_to_READY_ms": [
+        17044.585965,
+        17182.663604
+      ],
+      "median_ms": 17113.6247845
+    },
+    "OFF": {
+      "first_launch_to_complete_ms": [
+        18627.994675,
+        18501.567568
+      ],
+      "launch_to_READY_ms": [
+        16682.50904,
+        16543.142144
+      ],
+      "median_ms": 16612.825592
+    },
+    "R2": {
+      "first_launch_to_complete_ms": [
+        18607.134383,
+        18575.752994
+      ],
+      "launch_to_READY_ms": [
+        16656.758615,
+        16617.85545
+      ],
+      "median_ms": 16637.3070325
+    },
+    "SMALL": {
+      "first_launch_to_complete_ms": [
+        18720.701668,
+        18628.050888
+      ],
+      "launch_to_READY_ms": [
+        16783.376473,
+        16680.949279
+      ],
+      "median_ms": 16732.162876000002
+    }
+  },
+  "startup_median_BOTH_minus_R2_ms": 453.50346250000075,
+  "status": "NATIVE_CLEAN_GAIN_PASS_FULL_QUALIFICATION_OPEN"
+}

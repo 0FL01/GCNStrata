@@ -1,0 +1,85 @@
+--- /home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/promote_t1.py
++++ promote_hc.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Root-launched qualified T1 cutover with exclusive lease and automatic I15 recovery."""
++"""Root-launched qualified T1 cutover with exclusive lease and automatic selected T1R1 recovery."""
+ from pathlib import Path
+ import argparse, fcntl, json, os, shutil, signal, subprocess, sys, tempfile, time, traceback
+ import production_common as c
+@@ -20,14 +20,15 @@
+  assert release.parent==c.PROD/'releases' and out.parent==c.ROOT and not out.exists()
+  assert c.sha(D/'production-tools-manifest.json')==v.tools_manifest_sha256
+  tm=c.read(D/'production-tools-manifest.json')
+- assert tm['schema']=='stock-t1-v4-production-tools-v1'
++ assert tm['schema']=='stock-t1-hc-v5-production-tools-v1'
+  for name,digest in tm['files'].items():
+   assert '/' not in name and c.sha(D/name)==digest,name
+  assert c.sha(release/'qualification.json')==v.qualification_sha256
+  q=c.read(release/'qualification.json');candidate=Path(q['candidate_compose'])
+- assert q['status']=='STOCK_T1_RELEASE_PREPARED_NOT_SELECTED' and q['elf']==c.ELF
++ assert q['status']=='STOCK_T1_HC_RELEASE_PREPARED_NOT_SELECTED' and q['elf']==c.ELF
++ c.verify_tools(D,v.tools_manifest_sha256,q['commit'],q['qualification_bundle_sha256'])
+  assert q['base_elf']==c.BASE_ELF and q['base_compose_sha256']==c.BASE_COMPOSE
+- assert q['inherited_I15_qualification_sha256']==c.BASE_QUAL
++ assert q['inherited_R1_qualification_sha256']==c.BASE_QUAL
+  assert q['logical_layers']==48 and q['owners']==4 and q['loop_adapter'] is False
+  assert not q['T2_conversation_snapshots_imported'] and q['new_process_and_empty_T1_conversation_cache']
+  assert c.sha(candidate)==q['candidate_compose_sha256']
+@@ -45,12 +46,12 @@
+   fd,name=tempfile.mkstemp(prefix='compose.stock-t1.',dir=c.PROD);os.close(fd);temp=Path(name)
+   shutil.copy2(path,temp);os.replace(temp,c.PROD/'compose.yaml');temp=None
+  def verify_new(label):
+-  command(['python3','-B',str(D/'verify_selected_t1.py'),'--release',str(release),
++  command(['python3','-B',str(D/'verify_selected_hc.py'),'--release',str(release),
+            '--compose-sha256',q['candidate_compose_sha256'],'--qualification-sha256',v.qualification_sha256,
+            '--config-sha256',q['config_sha256'],'--out',str(out/(label+'.json'))],label+'.log',120)
+  try:
+   assert subprocess.check_output(['docker','ps','--format','{{.Names}}'],text=True,timeout=15).strip()=='strata-api'
+-  c.old_verify(out/'before-identity.json')
++  c.verify_previous(out/'before-identity.json')
+   for directory in (release,release/'pack'):
+    subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=directory,check=True,stdout=subprocess.DEVNULL,timeout=300)
+   command(['docker','compose','--env-file','/home/radneon/llama/.env','--project-directory',str(c.PROD),'-p','strata','-f',str(candidate),'config','-q'],'compose-check.log',30)
+@@ -68,7 +69,7 @@
+   command(['./stratactl','start'],'start.log',1000)
+   assert 'Authenticated text smoke passed' in (out/'start.log').read_text()
+   verify_new('selected-before-smoke')
+-  smoke=(D/'http_smoke_t1.py').read_text()
++  smoke=(D/'http_smoke_hc.py').read_text()
+   with (out/'http-smoke.json').open('x') as log:
+    subprocess.run(['docker','exec','-i','strata-api','python3','-E','-','/src/configs/'+Path(q['config']).name,c.MODEL],
+                   input=smoke,text=True,stdout=log,stderr=subprocess.PIPE,check=True,timeout=420)
+@@ -76,7 +77,7 @@
+   verify_new('selected-after-smoke')
+   assert c.read(out/'selected-before-smoke.json')==c.read(out/'selected-after-smoke.json')
+   command(['./stratactl','status'],'selected-status.log',60)
+-  c.put(out/'deployed.json',dict(status='QUALIFIED_STOCK_T1_SELECTED',commit=q['commit'],release=str(release),actual_ELF=c.ELF,
++  c.put(out/'deployed.json',dict(status='QUALIFIED_STOCK_T1_HC_SELECTED',commit=q['commit'],release=str(release),actual_ELF=c.ELF,
+       qualification_sha256=v.qualification_sha256,config_sha256=q['config_sha256'],compose_sha256=q['candidate_compose_sha256'],
+       root_qualification_bundle_sha256=q['qualification_bundle_sha256'],production_tools_manifest_sha256=v.tools_manifest_sha256,
+       identity_before_smoke_sha256=c.sha(out/'selected-before-smoke.json'),identity_after_smoke_sha256=c.sha(out/'selected-after-smoke.json'),
+@@ -92,7 +93,7 @@
+    try:
+     already_old=False
+     if phase=='stopping':
+-     try:c.old_verify(out/'stop-failure-old-identity.json');already_old=True
++     try:c.verify_previous(out/'stop-failure-old-identity.json');already_old=True
+      except BaseException:pass
+     if not already_old:
+      if phase=='selected':
+@@ -101,11 +102,11 @@
+      select(backup);wait_empty()
+      command(['./stratactl','start'],'restore.log',1000)
+      assert 'Authenticated text smoke passed' in (out/'restore.log').read_text()
+-     c.old_verify(out/'restored-identity.json')
+-    c.put(out/'recovered.json',dict(status='QUALIFIED_I15_RESTORED',ELF=c.BASE_ELF,selection_sha256=c.sha(c.PROD/'compose.yaml')))
++     c.verify_previous(out/'restored-identity.json')
++    c.put(out/'recovered.json',dict(status='QUALIFIED_STOCK_T1_R1_RESTORED',ELF=c.BASE_ELF,selection_sha256=c.sha(c.PROD/'compose.yaml')))
+    except BaseException:
+     traceback.print_exc();rc=5
+-    # Retain the selected I15 compose even if stopping a failed candidate needs manual recovery.
++    # Retain the selected T1R1 compose even if stopping a failed candidate needs manual recovery.
+     if backup is not None and c.sha(backup)==c.BASE_COMPOSE:select(backup)
+     c.put(out/'recovery-failure.json',dict(traceback=traceback.format_exc(),selected_compose_sha256=c.sha(c.PROD/'compose.yaml')))
+   if temp is not None and temp.exists():temp.unlink()

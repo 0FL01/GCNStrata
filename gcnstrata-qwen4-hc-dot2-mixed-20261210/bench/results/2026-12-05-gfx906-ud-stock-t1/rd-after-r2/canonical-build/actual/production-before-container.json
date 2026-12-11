@@ -1,0 +1,59 @@
+{
+  "container_id": "3edfd2f71cdb5f62e3bf55ea7eb369b622e90085a368b2b7e89bb6308a30735f",
+  "identity": {
+    "actual_elf": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "authenticated_health": {
+      "authenticated": true,
+      "busy": false,
+      "context": 393216,
+      "loaded": true,
+      "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+      "queued": 0,
+      "unauthenticated": 401
+    },
+    "commit": "9b506394674ac6165c06005c78295221365a50fa",
+    "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+    "exact_control_environment": true,
+    "exact_native_args": true,
+    "kfd_pid": 2078111,
+    "logical_layers": 48,
+    "loop_adapter": false,
+    "native_MTP_width": 2,
+    "owners": 4,
+    "physical_expert_slots": [
+      4271,
+      4026,
+      4098,
+      3549
+    ],
+    "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "readonly_mounts": [
+      {
+        "file": "strata",
+        "readonly": true,
+        "sha256": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+        "target": "/qualified-strata"
+      },
+      {
+        "file": "server.py",
+        "readonly": true,
+        "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+        "target": "/src/serve/server.py"
+      },
+      {
+        "file": "frontend.py",
+        "readonly": true,
+        "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+        "target": "/src/serve/frontend.py"
+      }
+    ],
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+    "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203",
+    "status": "ACTUAL_SELECTED_STOCK_T1_IDENTITY_PASS"
+  },
+  "image_id": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "running_containers": [
+    "strata-api"
+  ]
+}

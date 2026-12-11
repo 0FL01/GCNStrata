@@ -1,0 +1,22 @@
+{
+  "base_runtime": "ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a",
+  "base": {
+    "src/program/generate.cpp": "455f6b7aef43301ebb71bd17837eb8c229051ffb9d6c7f83fab22ac99de4b3b1"
+  },
+  "candidate": {
+    "src/program/generate.cpp": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934"
+  },
+  "patch_sha256": "7a958a0042089ecca182dd51bc71b8e97e5ee3da6dcf3ecea0aa9fcc55b5d4a3",
+  "default": "OFF",
+  "production_promoted": false,
+  "new_kernels": false,
+  "review_fixes": [
+    "Reject STRATA_FS_SLOTS except absent/0 before future Foresight creation",
+    "Reject nonzero per-request pcie_frac before request state changes"
+  ],
+  "diagnostic": "STRATA_STATE_HASH_ALL_OWNERS=1 with STRATA_STATE_HASH; every owner GDN/PLE/QSA KV/indexer/block position/residual and actual MTP owner. OFF leaves legacy one-owner diagnostic.",
+  "parent_source_sha256": "abf5cd33484e33ab962de67eba1e85bcde7aafada7adf2fa28d98c64befdd2f8",
+  "admission": "Existing pw0/spec2/max-t2 unchanged; additionally pw2/spec6/max-t2 with captured non-split last-owner drafter and no prefill head alias. Every source/geometry/topology/offload/full-target and per-request guard retained.",
+  "arithmetic_policy_changed": false,
+  "view_row_limit_changed": false
+}

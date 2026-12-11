@@ -1,0 +1,79 @@
+{
+  "status": "NATIVE_FULL_REPLAY_PASS_HTTP_STATE_AND_DEPLOYMENT_PENDING",
+  "goal_status": "OPEN_BELOW_200_TPS",
+  "scope": "Single serial stream of all28 frozen actual AgentOps inputs; native generated ID arrays, exact work and finish verified independently.",
+  "candidate": {
+    "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843",
+    "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+    "source_manifest_sha256": "2569715ba73864ad9d93623d3265814120c3d67f1d962b00aff14f6cd05a078a",
+    "source_is_published": true,
+    "build_receipt_sha256": "176c95bf6b28432f21bf5f979469943ca9cb91c8a7a5cee31ad62d3abcd71c64"
+  },
+  "profile_delta": {
+    "STRATA_Q4_Q8_POLICY": "1"
+  },
+  "unchanged_profile": "Qwen4 target and quantization; adaptive DFlash2 B8 PW0; PP4 10/20/30; INT8 KV; context350000;10240 resident experts",
+  "native_result": {
+    "accepted": 8472,
+    "generated": 12993,
+    "offered": 10495,
+    "pooled_pp_tps": 1512.7628004809706,
+    "pooled_tg_tps": 100.97085266088854,
+    "pp_ms": 59712.6,
+    "read_n": 90331,
+    "requests": 28,
+    "tg_ms": 128680.7,
+    "wall_ms": 188469.865379
+  },
+  "rows_sha256": "8e54b78f561f01b4f8f91b75638f5cfb39cf630cd4859ace6bbe15d866da14fa",
+  "summary_sha256": "4b17fba79465872ad3a8d3d2ecb8305fc46a91a3128ccaed2067ac80e0b75f7a",
+  "actual_generated_from_id_arrays": 12993,
+  "all28_emitted_ids_equal": true,
+  "all28_input_and_work_equal": true,
+  "all28_finish_equal": true,
+  "preceding_four_width_policy": {
+    "source_commit": "f7d2c19284b96a5bdf575534136d2f87f0416c73",
+    "metrics": {
+      "accepted": 8534,
+      "generated": 12993,
+      "offered": 10720,
+      "pooled_pp_tps": 1511.704577403505,
+      "pooled_tg_tps": 93.68510613751731,
+      "pp_ms": 59754.4,
+      "read_n": 90331,
+      "requests": 28,
+      "tg_ms": 138688.0,
+      "wall_ms": 198518.005034
+    },
+    "rows_sha256": "f47cf6ce1a8dc31b44bb61e7cc538045c9aef1b7010bdbe5de5d831cdb0380cc",
+    "summary_sha256": "7073c0ac86ab8a0a3ffbc83d20530c3ab593cf84028a08b44b4121d3cbb072bb"
+  },
+  "selected_dflash_native_reference": {
+    "source_commit": "19975338cd660091da0692dea1958decd026831e",
+    "metrics": {
+      "accepted": 8575,
+      "generated": 12993,
+      "offered": 10862,
+      "pooled_pp_tps": 1514.9065625099577,
+      "pooled_tg_tps": 88.44714103959598,
+      "pp_ms": 59628.1,
+      "read_n": 90331,
+      "requests": 28,
+      "tg_ms": 146901.3,
+      "wall_ms": 206604.84649
+    },
+    "summary_sha256": "bb585aa6023fcaadfa7e48ccbe853627f49b6636ea385898b1cadd08e5a2525d"
+  },
+  "candidate_over_dflash_native_tg": 1.1415954373888235,
+  "candidate_over_dflash_native_pp": 0.9985848882815351,
+  "selected_actual_live_tg_tps": 90.9665916067,
+  "selected_actual_live_receipt": "20261209-dflash199-http.json",
+  "selected_production_receipt": "20261209-dflash199-production.json",
+  "private_analysis_snapshot_sha256": "1106678fccf92a5b1452cc695fefb857d7a3cfb5ab918b7beef2b5892983e357",
+  "limitations": [
+    "Current actual live qualification and production remain source199; this result is native frozen replay.",
+    "Adaptive A/O differ when measured verifier costs change; target ID/work/finish equality is enforced.",
+    "New-source committed state, STOP/reuse, PP64K/max-context, actual live TTCR and installed release gates are pending."
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "base_commit": "5611846dae65ab845cf840aee6435ed628d08e04",
+  "compiler_scope": "g++ C++17 O2 Werror UBSan; complete host helper plus actual MODE host wrapper against CPU stubs; no HIP library",
+  "gates": [
+    {
+      "command": "python3 bench/qwen4_frontier/test_hc_component.py",
+      "groups": 9,
+      "seconds": 4.498,
+      "status": "PASS"
+    },
+    {
+      "command": "python3 bench/qwen4_frontier/test_hpa_runtime.py",
+      "groups": 11,
+      "seconds": 3.003,
+      "status": "PASS"
+    },
+    {
+      "command": "python3 bench/qwen4_frontier/test_hc_small_rows.py",
+      "groups": 6,
+      "seconds": 0.35,
+      "status": "PASS"
+    }
+  ],
+  "gpu_execution": false,
+  "hardware_status": "PENDING",
+  "hip_build_performed": false,
+  "independent_fma_oracle": {
+    "adverse_cases": 9,
+    "checked_words": 316,
+    "finite_inputs": true,
+    "intentional_nonfinite_case": "overflow_partial signed-infinity exact pattern only",
+    "rounding_modes": 4
+  },
+  "mode_lifetime_faults": [
+    "decline",
+    "second async copy failure",
+    "launch throw",
+    "bad wave restoration",
+    "record boundary overwrite",
+    "fatal device drain failure"
+  ],
+  "performance_claim": false,
+  "production_cu_without_test_hooks_sha256": "20ff574279654a901a2cd1d9b2243728c0fdaffca0e86f8e06e8e9558185131a",
+  "production_promoted": false,
+  "schema": 1,
+  "source_files": {
+    "CMakeLists.txt": "d3e7ecfcab63f14d0ba860decc7b64100508a516cd6dea762aa1c11437b94708",
+    "bench/qwen4_frontier/test_hc_component.py": "81b014f7927092244107a6143b1ab498d75d9324f9546ca2be61ccbd8e32eb4c",
+    "bench/qwen4_frontier/test_hc_small_rows.py": "d0c96871833939d6b648b6e38952313cf199dd665854e807ba2cceea813aae28",
+    "bench/qwen4_frontier/test_hpa_runtime.py": "090e4ae5f92316f8b28eeb287524d53a633089e8081e17d58d3199f6c1b5695b",
+    "src/prefill/hc_qwen4.cu": "a55dbe8766cf5ddf4c40d73b741f17b85e693a438d2fdcbeee8db0171c220df0",
+    "tests/hip/hc_qwen4_mode_witness.cu": "94ad312ef30a5cb6482ec10e4700fd916266c07e0585b6bd76ddb0a87c2b956a",
+    "tests/hip/hc_qwen4_mode_witness.hpp": "8caf45c656cbe163edfd8571958087057277cd3307d60dfb67fa969e4e057562",
+    "tests/hip/hc_qwen4_parity.cpp": "b9710063342c9c1ecb1487b4431826a2627f5938bdad33ab569240ac2a744e45",
+    "tests/hip/hc_qwen4_parity_contract.hpp": "21c75d70c6a3cc873e8dfed41cbbdfed3c32d62ec73ce8dee30b31fff3e707ab",
+    "tests/prefill/qwen4_hc_component_contract_test.cpp": "e68e101c7d7f28a5051e74dcd854a41252b599c5f6c0f1027cc5df9d539f2579"
+  },
+  "status": "CPU_ONLY_PASS"
+}

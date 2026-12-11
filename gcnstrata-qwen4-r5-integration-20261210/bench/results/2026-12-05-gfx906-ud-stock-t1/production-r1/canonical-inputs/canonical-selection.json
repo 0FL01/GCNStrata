@@ -1,0 +1,21 @@
+{
+  "archive_worktree_attributes_enabled": false,
+  "base_commit": "ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a",
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "curated_results_prefix_allowed": "bench/results/2026-12-05-gfx906-ud-stock-t1/",
+  "documentation_paths_allowed": [
+    "docs/goals/2026-12-03-ud-loopfast-t2.md",
+    "docs/goals/README.md",
+    "docs/goals/ledger.md"
+  ],
+  "local_main_ref": "refs/remotes/origin/main",
+  "local_main_ref_oid": "9b506394674ac6165c06005c78295221365a50fa",
+  "remote_publication_checked_by_this_script": false,
+  "runtime_changed_paths": [
+    "src/program/generate.cpp"
+  ],
+  "source_origin": "git ls-tree/cat-file identity plus git archive with committed attributes",
+  "tree": "32cbe1fec360a02a3d009ede407ccf14657a0e75",
+  "worktree_bytes_used": false,
+  "worktree_status_observed": []
+}

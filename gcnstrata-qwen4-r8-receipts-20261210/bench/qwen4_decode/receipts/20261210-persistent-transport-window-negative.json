@@ -1,0 +1,1222 @@
+{
+  "admissions": [
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 0,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 1,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 2,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 3,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 0,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 1,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 2,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 3,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 0,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 1,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 2,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 3,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 0,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 1,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 2,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 3,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 0,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 1,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 2,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 3,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 0,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 1,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 2,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    },
+    {
+      "actual_CUs": 60,
+      "blocks_per_CU": 7,
+      "device": 3,
+      "grid": 16,
+      "kind": "cooperative_admission",
+      "local_bytes": 0,
+      "registers_per_thread": 31,
+      "static_shared_bytes": 0,
+      "threads": 256
+    }
+  ],
+  "comparisons": [
+    {
+      "T": 2,
+      "control_max_over_min": 1.0024525252934697,
+      "controls_stable": true,
+      "cooperative_ms": 7.907081,
+      "graph_after_ms": 6.429936,
+      "graph_before_ms": 6.414205,
+      "pair_T3_planning_allowance_ms": null,
+      "ranks": 4,
+      "saving_fraction": -0.23123547148851742,
+      "saving_ms": -1.4850104999999996
+    },
+    {
+      "T": 2,
+      "control_max_over_min": 1.0004182933360521,
+      "controls_stable": true,
+      "cooperative_ms": 6.566705,
+      "graph_after_ms": 5.159059,
+      "graph_before_ms": 5.161217,
+      "pair_T3_planning_allowance_ms": null,
+      "ranks": 2,
+      "saving_fraction": -0.27258321385978435,
+      "saving_ms": -1.406567
+    },
+    {
+      "T": 3,
+      "control_max_over_min": 1.0054062759913622,
+      "controls_stable": true,
+      "cooperative_ms": 8.449299,
+      "graph_after_ms": 6.922927,
+      "graph_before_ms": 6.885701,
+      "pair_T3_planning_allowance_ms": null,
+      "ranks": 4,
+      "saving_fraction": -0.22377096406681396,
+      "saving_ms": -1.5449850000000005
+    },
+    {
+      "T": 3,
+      "control_max_over_min": 1.0009705263374928,
+      "controls_stable": true,
+      "cooperative_ms": 6.872401,
+      "graph_after_ms": 5.432104,
+      "graph_before_ms": 5.437376,
+      "pair_T3_planning_allowance_ms": 3.795383,
+      "ranks": 2,
+      "saving_fraction": -0.2645316979285117,
+      "saving_ms": -1.4376610000000003
+    },
+    {
+      "T": 4,
+      "control_max_over_min": 1.0054412691582946,
+      "controls_stable": true,
+      "cooperative_ms": 8.842984,
+      "graph_after_ms": 7.399928,
+      "graph_before_ms": 7.440193,
+      "pair_T3_planning_allowance_ms": null,
+      "ranks": 4,
+      "saving_fraction": -0.19176710216850656,
+      "saving_ms": -1.4229234999999996
+    },
+    {
+      "T": 4,
+      "control_max_over_min": 1.0006933480326474,
+      "controls_stable": true,
+      "cooperative_ms": 7.029672,
+      "graph_after_ms": 5.558536,
+      "graph_before_ms": 5.56239,
+      "pair_T3_planning_allowance_ms": null,
+      "ranks": 2,
+      "saving_fraction": -0.26422422017734837,
+      "saving_ms": -1.4692089999999993
+    }
+  ],
+  "correctness": {
+    "cases": 18,
+    "compared_words": 1534505040,
+    "compute_kernels": 0,
+    "cooperative_graph_capture_tested": false,
+    "external_island_progress_tested": false,
+    "model_execution": false,
+    "rejected_and_drained_reset_cases": 18,
+    "state_capacity_or_TG_claim": false,
+    "status": "PASS"
+  },
+  "date": "2026-12-10",
+  "decision": "PARK_UNCHANGED_COOPERATIVE_BARRIER_MECHANISM",
+  "elf_bytes": 95560,
+  "elf_sha256": "48d36e155784bbf562cfc2b60cad7a705f92161850aec9152c1650969c9beb6c",
+  "evidence_sha256": {
+    "binding": "272e3b5dd8882cf3eafb965731830699a518e7d04e305542cbe75b81e266fe7b",
+    "build_closure": "1ca3b829347522ecc97cb17a5ad8ee0a7ca96a627f04dc03a87ffbf5576fee85",
+    "build_receipt": "26079a3754eef5c0e946674494a1532b15a5a11c8eaadeb1b15bbaa791c1a3a4",
+    "cpu_staging_complete": "201dbebfb42ebff24c2b8b07af9e1f18a50bbacc0c4392f536f1891fc38d9ad3",
+    "cpu_word_count": "2de9570aeac9ace160d3df8c06957271b142a99a3af4cb533b4ec208710bfaa3",
+    "criteria": "becc50f395b0a465041df88be8dc335f7d3da45a58a948a238cd36d530425575",
+    "hardware_receipt": "5cede61d29f97c059ce200cd29385aee522697580557364f6171571794ca66e2",
+    "lease_plan": "74a46dbea3ac04532a28e2f739f3bb8e581cd98f2a80cb60efa0c57e5b987e2c",
+    "native_log": "59392cdede346d1aa172efddc53c1c5d73194022a416c42aacd825b6c1a646c4",
+    "packet_manifest": "87db9e410850fed826ac7764da4adfec9da82080bb2093523942c13ad8670f2c",
+    "raw_capture": "1d3780d31f91c064be701dc8262fec96f4876a6171b3c295b1e7ce5d70633738",
+    "source_review": "ae925e27bfe861508e0763cdafed244ca8e7e9c8425c03609b2e060445a40421",
+    "worker_job_result": "a4f15c718e435e38c304c27cb93dfbfc4613c3715dbcfdd128833746263a6c61"
+  },
+  "faults": [
+    {
+      "T": 2,
+      "cancel": 1,
+      "drained_ms": 0.124789,
+      "errors": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "fault": 1,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 2,
+      "cancel": 0,
+      "drained_ms": 0.12856,
+      "errors": [
+        2,
+        8,
+        8,
+        2
+      ],
+      "fault": 2,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 2,
+      "cancel": 1,
+      "drained_ms": 7.998153,
+      "errors": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "fault": 3,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 2,
+      "cancel": 1,
+      "drained_ms": 0.152019,
+      "errors": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "fault": 1,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 2,
+      "cancel": 0,
+      "drained_ms": 0.152946,
+      "errors": [
+        8,
+        8,
+        2,
+        2
+      ],
+      "fault": 2,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 2,
+      "cancel": 1,
+      "drained_ms": 6.414328,
+      "errors": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "fault": 3,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 3,
+      "cancel": 1,
+      "drained_ms": 0.167754,
+      "errors": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "fault": 1,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 3,
+      "cancel": 0,
+      "drained_ms": 0.160945,
+      "errors": [
+        2,
+        8,
+        8,
+        2
+      ],
+      "fault": 2,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 3,
+      "cancel": 1,
+      "drained_ms": 8.49002,
+      "errors": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "fault": 3,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 3,
+      "cancel": 1,
+      "drained_ms": 0.159379,
+      "errors": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "fault": 1,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 3,
+      "cancel": 0,
+      "drained_ms": 0.165286,
+      "errors": [
+        2,
+        8,
+        2,
+        2
+      ],
+      "fault": 2,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 3,
+      "cancel": 1,
+      "drained_ms": 6.916989,
+      "errors": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "fault": 3,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 4,
+      "cancel": 1,
+      "drained_ms": 0.161614,
+      "errors": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "fault": 1,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 4,
+      "cancel": 0,
+      "drained_ms": 0.174409,
+      "errors": [
+        2,
+        8,
+        8,
+        8
+      ],
+      "fault": 2,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 4,
+      "cancel": 1,
+      "drained_ms": 9.090589,
+      "errors": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "fault": 3,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 4
+    },
+    {
+      "T": 4,
+      "cancel": 1,
+      "drained_ms": 0.164471,
+      "errors": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "fault": 1,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 4,
+      "cancel": 0,
+      "drained_ms": 0.1748,
+      "errors": [
+        2,
+        8,
+        2,
+        2
+      ],
+      "fault": 2,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    },
+    {
+      "T": 4,
+      "cancel": 1,
+      "drained_ms": 6.959574,
+      "errors": [
+        0,
+        0,
+        0,
+        4
+      ],
+      "fault": 3,
+      "kind": "rejected_flight",
+      "output_accepted": false,
+      "ranks": 2
+    }
+  ],
+  "method": {
+    "arms": [
+      "graph",
+      "cooperative",
+      "graph"
+    ],
+    "complete_schedule_phases": {
+      "TP2_pairs": 353,
+      "TP4": 352
+    },
+    "copy_CTAs": 16,
+    "direct_cooperative_api": true,
+    "grid_ordering_points_per_active_phase": 3,
+    "host_clock": "epoch publication, all four launches, full drain",
+    "prior_comparator_source": "dd0cf04d478592c8073dea91a6c87e73c2a463b9",
+    "ranks": [
+      4,
+      2
+    ],
+    "runtime_library_count": 18,
+    "threads_per_CTA": 256,
+    "timed_samples_per_arm": 11,
+    "warmup_windows": 3,
+    "widths": [
+      2,
+      3,
+      4
+    ]
+  },
+  "ownership": {
+    "all_four_exclusive": true,
+    "campaign": "R8",
+    "campaign_still_open_at_measurement": true,
+    "cleanup_error": null,
+    "entry_and_recovery_source": "e12e899feb9d40353267c149f2876946aa184e56",
+    "job": "060-persistent-collective-window",
+    "returncode": 0,
+    "timed_out": false
+  },
+  "predeclared_criteria": {
+    "coverage": {
+      "actual_CUs": 60,
+      "arms": [
+        "graph",
+        "cooperative",
+        "graph"
+      ],
+      "compared_words": 1534505040,
+      "copy_CTAs": 16,
+      "failure_reset_cases": 18,
+      "ranks": [
+        4,
+        2
+      ],
+      "threads": 256,
+      "timing_cases": 18,
+      "widths": [
+        2,
+        3,
+        4
+      ]
+    },
+    "elf_sha256": "48d36e155784bbf562cfc2b60cad7a705f92161850aec9152c1650969c9beb6c",
+    "faults": {
+      "1": {
+        "cancel": 1,
+        "errors_exact": [
+          4,
+          4,
+          4,
+          4
+        ]
+      },
+      "2": {
+        "allowed_errors": [
+          2,
+          8
+        ],
+        "cancel": 0,
+        "must_contain": 8,
+        "timeout_forbidden": true
+      },
+      "3": {
+        "allowed_errors": [
+          0,
+          2,
+          4
+        ],
+        "cancel": 1,
+        "post_drain_output_accepted": false,
+        "rank3_error": 4
+      }
+    },
+    "performance": {
+      "T3_pair_min_saving_fraction": 0.2,
+      "T3_pair_min_saving_ms": 0.5,
+      "T3_pair_strict_upper_ms": 3.795383,
+      "control_max_over_min_limit": 1.05,
+      "positive_result_only_earns_bounded_compute_prototype": true
+    },
+    "predeclared_before_gpu": true,
+    "schema": "qwen4.cooperative-window.criteria.v1",
+    "scope": {
+      "additive_compute_decomposition": false,
+      "compute_kernels": 0,
+      "cooperative_graph_capture_tested": false,
+      "external_island_progress_tested": false,
+      "model_execution": false,
+      "state_capacity_or_TG_claim": false
+    },
+    "source_commit": "36bd433f5c4420a9db4cec712319b6a12661b9da"
+  },
+  "private_access_parameters_included": false,
+  "schema": "qwen4.decode.cooperative-transport-window.v1",
+  "scope_limits": {
+    "TG_or_AgentOps_gain": false,
+    "additive_compute_decomposition": false,
+    "arithmetic_or_output_proof": false,
+    "cooperative_graph_capture_tested": false,
+    "external_QSA_PLE_progress_tested": false,
+    "isolated_grid_barrier_or_fence_attribution": false,
+    "model_execution": false,
+    "state_or_350K_capacity_qualification": false
+  },
+  "source_commit": "36bd433f5c4420a9db4cec712319b6a12661b9da",
+  "status": "COMPONENT_CORRECT_PERFORMANCE_NEGATIVE",
+  "windows": [
+    {
+      "T": 2,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 0,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 6.414205,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        6.37013,
+        6.404857,
+        6.393553,
+        6.474929,
+        6.354477,
+        6.414205,
+        6.449987,
+        6.433874,
+        6.469328,
+        6.455573,
+        6.413901
+      ]
+    },
+    {
+      "T": 2,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 1,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 7.907081,
+      "payload_A_B_A": true,
+      "persistent": true,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        8.019797,
+        7.858337,
+        7.907081,
+        8.013882,
+        7.951272,
+        7.794925,
+        7.878995,
+        8.016939,
+        7.916032,
+        7.8111,
+        7.820023
+      ]
+    },
+    {
+      "T": 2,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 2,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 6.429936,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        6.429936,
+        6.436183,
+        6.440267,
+        6.434072,
+        6.444321,
+        6.458642,
+        6.407375,
+        6.368269,
+        6.371909,
+        6.393321,
+        6.373067
+      ]
+    },
+    {
+      "T": 2,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 0,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 5.161217,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        5.161217,
+        5.136959,
+        5.15446,
+        5.146238,
+        5.157813,
+        5.204885,
+        5.165538,
+        5.154574,
+        5.163952,
+        5.179578,
+        5.168522
+      ]
+    },
+    {
+      "T": 2,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 1,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 6.566705,
+      "payload_A_B_A": true,
+      "persistent": true,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        6.563593,
+        6.560528,
+        6.480263,
+        6.494535,
+        6.613004,
+        6.592877,
+        6.566705,
+        6.618299,
+        6.768752,
+        6.709397,
+        6.551126
+      ]
+    },
+    {
+      "T": 2,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 2,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 5.159059,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        5.165509,
+        5.116584,
+        5.109903,
+        5.159059,
+        5.183745,
+        5.137027,
+        5.137984,
+        5.170291,
+        5.185085,
+        5.183147,
+        5.147295
+      ]
+    },
+    {
+      "T": 3,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 0,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 6.885701,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        6.981732,
+        6.874364,
+        6.878598,
+        6.878269,
+        6.881843,
+        6.885701,
+        6.937762,
+        6.956732,
+        6.919576,
+        6.848648,
+        6.914768
+      ]
+    },
+    {
+      "T": 3,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 1,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 8.449299,
+      "payload_A_B_A": true,
+      "persistent": true,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        8.40263,
+        8.470293,
+        8.443181,
+        8.231569,
+        8.419527,
+        8.458848,
+        8.442326,
+        8.449299,
+        8.490618,
+        8.729686,
+        8.786187
+      ]
+    },
+    {
+      "T": 3,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 2,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 6.922927,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        6.941604,
+        6.950884,
+        6.935618,
+        6.937741,
+        6.900626,
+        6.86058,
+        6.969695,
+        6.899614,
+        6.922927,
+        6.882412,
+        6.910814
+      ]
+    },
+    {
+      "T": 3,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 0,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 5.437376,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        5.437376,
+        5.454186,
+        5.441754,
+        5.442418,
+        5.436652,
+        5.464691,
+        5.437123,
+        5.44985,
+        5.419787,
+        5.436605,
+        5.434943
+      ]
+    },
+    {
+      "T": 3,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 1,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 6.872401,
+      "payload_A_B_A": true,
+      "persistent": true,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        6.838352,
+        6.839469,
+        7.016691,
+        7.018297,
+        6.8659,
+        6.872401,
+        6.967173,
+        6.982568,
+        6.849336,
+        6.851049,
+        6.959399
+      ]
+    },
+    {
+      "T": 3,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 2,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 5.432104,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        5.44541,
+        5.420073,
+        5.422803,
+        5.423924,
+        5.423558,
+        5.429272,
+        5.432104,
+        5.440592,
+        5.444073,
+        5.433449,
+        5.471033
+      ]
+    },
+    {
+      "T": 4,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 0,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 7.440193,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        7.47885,
+        7.569039,
+        7.539709,
+        7.437785,
+        7.541411,
+        7.458911,
+        7.440193,
+        7.352963,
+        7.412569,
+        7.429339,
+        7.433506
+      ]
+    },
+    {
+      "T": 4,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 1,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 8.842984,
+      "payload_A_B_A": true,
+      "persistent": true,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        9.09443,
+        8.816428,
+        8.870418,
+        8.914775,
+        8.904953,
+        8.780015,
+        8.842984,
+        8.761454,
+        9.013974,
+        8.778967,
+        8.817712
+      ]
+    },
+    {
+      "T": 4,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 2,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 7.399928,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 352,
+      "ranks": 4,
+      "samples_ms": [
+        7.33417,
+        7.450889,
+        7.432554,
+        7.374748,
+        7.454262,
+        7.365322,
+        7.394562,
+        7.470952,
+        7.31935,
+        7.399928,
+        7.410717
+      ]
+    },
+    {
+      "T": 4,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 0,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 5.56239,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        5.579624,
+        5.542448,
+        5.566658,
+        5.548175,
+        5.554657,
+        5.57799,
+        5.58822,
+        5.550038,
+        5.56239,
+        5.535657,
+        5.565975
+      ]
+    },
+    {
+      "T": 4,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 1,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 7.029672,
+      "payload_A_B_A": true,
+      "persistent": true,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        7.068048,
+        7.029672,
+        6.944992,
+        6.947216,
+        7.100566,
+        7.066529,
+        6.965116,
+        6.984425,
+        7.096557,
+        7.124717,
+        7.027284
+      ]
+    },
+    {
+      "T": 4,
+      "all_payload_guards_inactive_planes_epochs_exact": true,
+      "arm": 2,
+      "copy_CTAs": 16,
+      "kind": "complete_transport_window",
+      "median_host_window_ms": 5.558536,
+      "payload_A_B_A": true,
+      "persistent": false,
+      "phases": 353,
+      "ranks": 2,
+      "samples_ms": [
+        5.594105,
+        5.564338,
+        5.591914,
+        5.572426,
+        5.558536,
+        5.563557,
+        5.55652,
+        5.557664,
+        5.541013,
+        5.556141,
+        5.548937
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+[
+  "python3",
+  "-B",
+  "/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-production-tools-9b506394-v1/promote_t1.py",
+  "--release",
+  "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+  "--qualification-sha256",
+  "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+  "--out",
+  "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-9b506394-v1",
+  "--tools-manifest-sha256",
+  "4ddca5fd9eb8fe2bbfa02cb405aeedd49a91c958772c8cd64df04feba1b847f4"
+]

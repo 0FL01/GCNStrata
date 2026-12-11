@@ -1,0 +1,11 @@
+{
+  "GPU_CPU_or_remote_executed": false,
+  "deriver_sha256": "2096c9f0856c98cdfbe7777656cbd7e3aa762def35c354a88e4ede9d58051bf4",
+  "error": "KeyError: all_four_GPU_objects_and_eight_other_libraries_exact_gate_retained",
+  "new_preparer_sha256": "87563ac0ae9f35295a74080468d2e6ebc3e66b25175a1f43730bfee898a91dfa",
+  "old_preparer_sha256": "1d5554a5b5b68355ffbeb5edcf008ad004ee714819c63282657ec9121441ee87",
+  "only_change": "read the exact existing root-review field including prefill",
+  "packet_materialized": false,
+  "retained_attempt": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_memory_tail_cpu_build_v1.attempt1.py",
+  "status": "HOST_PREPARER_FIELD_NAME_MISMATCH_RETAINED_AND_CORRECTED_BEFORE_PACKET"
+}

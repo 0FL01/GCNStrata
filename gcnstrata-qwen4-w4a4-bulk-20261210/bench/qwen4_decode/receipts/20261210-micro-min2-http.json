@@ -1,0 +1,271 @@
+{
+  "candidate": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "date": "2026-12-10",
+  "evidence": {
+    "candidate_file_hashes": {
+      "candidate-input-witness.private.json": "81ae03dd0e8aa93c9660fdba01d21696637bfcbd7054dea34f802f2e590f42fa",
+      "candidate-witness-binding.private.json": "13a8e4dc58f98e788cb4179389e6b56e32107e37e9fc8c0969ebbc1705421deb",
+      "live-r0/run.json": "567268c02a30b52bef9c919dbaf7a2f910d2f4ccfc47ecee2914b1ebe286476b",
+      "live-r1/run.json": "0ab4e436f8dd3a5d4e5d53fd3ae6302c7e79791c5f45ba0dc0a5312ee2b710db",
+      "replay-r0/run.json": "b16bd4623dd75d617a1ccee8a060a19adccfbdddc585edf175d0d4dd44f3b863"
+    },
+    "complete_private_bytes": 2551019,
+    "complete_private_collection_sha256": "0292ea819c48342748454ec9d8f72ebc1f7de0b0702cff61d2f309f258efb224",
+    "complete_private_files": 237,
+    "independent_raw_review_sha256": "5913a600f897d382cdc604a420626eb8a23853d37caaa85b26f7b82dd9e73919",
+    "remote_manifest_sha256": "a3de8be1f40432c8a0f83bbc6a4ea24228298a60276f857092572cd3298dc328",
+    "selected_reference_file_hashes": {
+      "baseline-input-witness.private.json": "3b695aa015ed902cb476f60ab72cdae7c4df33c4f41325279ca630eaf7627f51",
+      "candidate-input-witness.private.json": "e429f6b21799683b4d0ef430f49cacc9e96f89f9c6e2e8bc0d0bcda124229c4c",
+      "candidate-witness-binding.private.json": "006fcb17281006bba58f2670cd51cfdbd609e13e4026f81b75ff73435e18f273",
+      "live-r0/run.json": "8efec1ee85a76101f5a035051b15d33d36fe3e4e17d3d58f45040b0c969f7550",
+      "live-r1/run.json": "a14b324ed2bacbf12f45104cf0294d3b4911f2e2eaf6c107c82feffaddbfc220",
+      "receipt.private.json": "82e77d9686e29c8f889138dbedddd5a09532b761451f859fbc227f978b92ba87",
+      "replay-r0/run.json": "4e69d587f56d061eb8dc3fd755ca84b6b6f3e96ed3c582c20a95c8a0fa607e58"
+    },
+    "supervisor_sha256": "6bc6ec5a792b111cfc74709c059a72e8d26b83b5ce1570bc43da1adab30d2158",
+    "window_plan_sha256": "114356c0502c71af500d84f768227a7dd3f815f11ba3f37c2cbd53f273090a8b",
+    "window_receipt_sha256": "13ad7f0ef117775d810266117bd70324f04242aead37ff2ecc0b2f5c6fabe16b",
+    "wrapper_source_commit": "85470663a7e5501ac88ff75e7d30eef2331fc0ce"
+  },
+  "frozen_promotion_thresholds": {
+    "max_ttcr_ratio": 1.05,
+    "min_installed_tg_ratio": 0.95,
+    "min_replay_gain": 1.05
+  },
+  "frozen_replay": {
+    "application_and_work_exact": true,
+    "candidate_totals": {
+      "decode_ms": 113798.1,
+      "draft_accepted": 8874,
+      "draft_offered": 12172,
+      "engine_generated": 12993,
+      "fresh_tokens": 90331,
+      "http_s": 180.87239075032994,
+      "mtp_acceptance": 0.729050279329609,
+      "output_tokens": 12993,
+      "pp_tps": 1525.039716774238,
+      "prefill_ms": 59231.9,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 114.1758957311238
+    },
+    "canonical_target_identity": {
+      "config_sha256": "15a0bee466c432b5c4f197cea8e90a3a56fc0cb60bd2427170934c55c2a0d364",
+      "elf_sha256": "6df697afc1c65b1b0c7571a091406ed54aaed4178d87f750b0dbd7a09b5f8b67",
+      "source_commit": "f7b51137a13adf3c8f0203f83111ac3c10702c7b"
+    },
+    "exact_scope": "HTTP request bytes, rendered input-ID hashes, output content, recorded reasoning, canonical tool calls, finish, model, usage and input/output work; independently checked against the frozen comparison contract.",
+    "native_output_id_evidence": "20261210-micro-min2-native-r6.json",
+    "native_output_token_id_dump_in_HTTP": false,
+    "performance_reference_identity": {
+      "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+      "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+      "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+    },
+    "performance_reference_totals": {
+      "decode_ms": 127578.09999999999,
+      "draft_accepted": 8538,
+      "draft_offered": 10700,
+      "engine_generated": 12993,
+      "fresh_tokens": 90331,
+      "http_s": 195.48692863155156,
+      "mtp_acceptance": 0.7979439252336449,
+      "output_tokens": 12993,
+      "pp_tps": 1526.7718757975617,
+      "prefill_ms": 59164.7,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 101.84349821795435
+    },
+    "pooled_tg_ratio": 1.121091652672584,
+    "predeclared_equality_exceptions": [
+      "draft_offered",
+      "draft_accepted"
+    ],
+    "raw_harness_exit_code": 1,
+    "raw_harness_status": "MISMATCH",
+    "raw_receipts_rewritten": false,
+    "requests": 28
+  },
+  "goal_status": "OPEN_BELOW_200_TPS",
+  "kernel_transition": {
+    "environment_delta": {
+      "STRATA_Q4_MICROPIPE": "4"
+    },
+    "kind": "qwen4-dflash2-micro-pipeline4-kernel-v1"
+  },
+  "limits": [
+    "This completed HTTP window restored selected64; installation and installed replay are a separate operation.",
+    "The low-level replay status remains MISMATCH because adaptive draft counters differ. Only the two predeclared draft counters are excluded from equality.",
+    "HTTP exact application/work evidence is separate from native exact output-ID and full recurrent-state evidence.",
+    "The MTP1207 alternate has its own fresh native qualification and is not the active drafter in these live results.",
+    "No GPU compute-overlap proof or >=200t/s claim follows from this result."
+  ],
+  "live": {
+    "all_application_trajectories_and_final_artifacts_equal": true,
+    "baseline_ttcr_s": 512.9063145536929,
+    "candidate_ttcr_s": 478.4987634145655,
+    "pooled_tg_ratio": 1.1269463374441948,
+    "requests": 54,
+    "selected64_reference_decode_ms": 293246.2,
+    "selected64_reference_generated": 30504,
+    "selected64_reference_pooled_tg_tps": 104.02180829623708,
+    "task_comparisons": [
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 44.94323706906289,
+        "baseline_ttcr_s": 44.94340059487149,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 41.80103273363784,
+        "candidate_ttcr_s": 41.801231782883406,
+        "repeat": 0,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "admission",
+        "ttcr_candidate_over_baseline": 0.9300860911635903
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 48.046824380755424,
+        "baseline_ttcr_s": 88.65258670272306,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 45.64840524783358,
+        "candidate_ttcr_s": 84.10480736102909,
+        "repeat": 0,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "cache-audit",
+        "ttcr_candidate_over_baseline": 0.9487011094561296
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 86.46640816424042,
+        "baseline_ttcr_s": 86.46657607611269,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 79.7102173389867,
+        "candidate_ttcr_s": 79.71049402607605,
+        "repeat": 0,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "retry-debug",
+        "ttcr_candidate_over_baseline": 0.9218648134732482
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 36.175387571100146,
+        "baseline_ttcr_s": 36.175548932980746,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 34.36200404679403,
+        "candidate_ttcr_s": 34.3621753747575,
+        "repeat": 0,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "stream-usage",
+        "ttcr_candidate_over_baseline": 0.9498729497765819
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 44.98926808312535,
+        "baseline_ttcr_s": 44.989463807083666,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 42.06711985403672,
+        "candidate_ttcr_s": 42.06730045704171,
+        "repeat": 1,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "admission",
+        "ttcr_candidate_over_baseline": 0.93504782891896
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 49.120054938830435,
+        "baseline_ttcr_s": 89.81281303428113,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 45.33087065303698,
+        "candidate_ttcr_s": 83.61235711490735,
+        "repeat": 1,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "cache-audit",
+        "ttcr_candidate_over_baseline": 0.9309624572497568
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 86.57727364590392,
+        "baseline_ttcr_s": 86.5774745978415,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 79.53334633819759,
+        "candidate_ttcr_s": 79.53350667003542,
+        "repeat": 1,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "retry-debug",
+        "ttcr_candidate_over_baseline": 0.9186397159246581
+      },
+      {
+        "baseline_status": "success",
+        "baseline_tests_pass_s": 35.2882639458403,
+        "baseline_ttcr_s": 35.288450807798654,
+        "candidate_status": "success",
+        "candidate_tests_pass_s": 33.306703105103225,
+        "candidate_ttcr_s": 33.306890627834946,
+        "repeat": 1,
+        "same_application_trajectory": true,
+        "same_final_artifact": true,
+        "task_id": "stream-usage",
+        "ttcr_candidate_over_baseline": 0.943846778914823
+      }
+    ],
+    "tasks_successful": 8,
+    "tasks_total": 8,
+    "tool_argument_errors": 0,
+    "totals": {
+      "decode_ms": 260213.1,
+      "draft_accepted": 21177,
+      "draft_offered": 28392,
+      "engine_generated": 30504,
+      "fresh_tokens": 175212,
+      "http_s": 391.0990306166932,
+      "mtp_acceptance": 0.7458791208791209,
+      "output_tokens": 30504,
+      "pp_tps": 1523.401125257252,
+      "prefill_ms": 115013.7,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 0,
+      "tg_tps": 117.22699587376654
+    },
+    "ttcr_ratio": 0.9329164992459348
+  },
+  "metric": "1000 * actually generated tokens / sum decode_ms, one serial request stream",
+  "schema": "qwen4.micro-live-http.v1",
+  "selected_reference": {
+    "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+    "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+  },
+  "speculative_policy": {
+    "drafter_sha256": "344a5b5d53192e6f07a832617109340bc34e0056faa90342178ea839fb533fae",
+    "kind": "qwen4-dflash2-adaptive-v1"
+  },
+  "status": "LIVE_8_AND_FROZEN_APPLICATION_WORK_PASS",
+  "window_recovery": {
+    "lease_exit": 0,
+    "owned_candidate_closed": true,
+    "owned_forward_closed": true,
+    "production_selected_by_this_window": false,
+    "sandbox_containers_and_volumes_after": {
+      "containers": [],
+      "volumes": []
+    },
+    "sandbox_containers_and_volumes_before": {
+      "containers": [],
+      "volumes": []
+    },
+    "selected64_exact_healthy_loaded_idle_authenticated_before_and_after": true
+  }
+}

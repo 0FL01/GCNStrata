@@ -1,0 +1,140 @@
+{
+  "status": "QUALIFIED_PRODUCTION_PASS",
+  "goal_status": "OPEN_BELOW_200_TPS",
+  "identity": {
+    "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+    "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+  },
+  "qualification_sha256": "4281473811cf11a30398db17bbee1865dc2b1910d69b9df56fd127aac47fd491",
+  "promotion_plan_sha256": "5b0f1ecd51ac46e1745332e1f0ef3ed392feb6341386d99cf781256e73707694",
+  "compose_sha256": "dd64e9829fbdcd4c7e45a1f86bf9f77dd781754872aaf015de4dbb6bb6f8b716",
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "parent_identity": {
+    "binary": {
+      "path": "/home/radneon/strata/releases/gfx906-qwen4-decode-dflash-19975338-20261209-v2/strata",
+      "sha256": "c9caf6060a7f989694c100561c19214bc50f03a930a7e762dd57f0a6578a884f"
+    },
+    "compose": {
+      "path": "/home/radneon/strata/compose.yaml",
+      "sha256": "abf53644f98e6cac5cba666c42d1eec295aa75e2f77c42bfe4d2dbc96a14d1af"
+    },
+    "config": {
+      "container_path": "/src/configs/qwen4-35b-a3b-q4km-pp4-dflash-19975338-20261209-v2.json",
+      "path": "/home/radneon/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-19975338-20261209-v2.json",
+      "sha256": "21028ee75b60fce91eeb124e13787288a95076be575335da14555b951daecc0c"
+    },
+    "container": "strata-api",
+    "controller": {
+      "path": "/home/radneon/strata/stratactl",
+      "sha256": "01b0dced081a6ee27da6394f8f4448135bf9fdec380bd903fcd0ed8a442f8fd4"
+    },
+    "credential_env_file": "/home/radneon/llama/.env",
+    "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+    "model": "Qwen4-35B-A3B-UD-Q4_K_M-abliterated",
+    "project_directory": "/home/radneon/strata",
+    "source_commit": "19975338cd660091da0692dea1958decd026831e"
+  },
+  "owner_source": "193087f4981ba42e02894707e15d165fab293ce9",
+  "release_name": "gfx906-qwen4-decode-q8-64fd1568-20261209-v2",
+  "config_name": "qwen4-35b-a3b-q4km-pp4-dflash-q8-64fd1568-20261209-v2.json",
+  "artifact_closure": {
+    "strata": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "dflash2/qwen4-dflash2-Q4_0.gguf": "344a5b5d53192e6f07a832617109340bc34e0056faa90342178ea839fb533fae",
+    "dflash2/qwen4-dflash2-Q8_0.gguf": "e862dd73283c6a0bef718322319d75a4b104b457aa250b0e5a1e7c05dc5126e3",
+    "dflash2/qwen4-dflash2-BF16.gguf": "4e3db7408116acb5838afa5f4db98524fcae329ce88fbf7f6dc7ea906d2945d2"
+  },
+  "runtime": {
+    "expert_residency": 10240,
+    "max_context": 350000,
+    "kv": "int8",
+    "prefill_pipe": 512
+  },
+  "profile_delta": {
+    "STRATA_Q4_Q8_POLICY": "1"
+  },
+  "unchanged": "Qwen4 target/quantization, adaptive DFlash8 mixed drafter, PP4 split10/20/30, PW0, vision",
+  "actual_live": {
+    "engine_generated": 30504,
+    "decode_ms": 293246.2,
+    "fresh_tokens": 175212,
+    "prefill_ms": 114658.2,
+    "draft_accepted": 20499,
+    "draft_offered": 25362,
+    "pooled_tg_tps": 104.02180829623708,
+    "pooled_pp_tps": 1528.1244603525959,
+    "total_ttcr_s": 512.9063145536929
+  },
+  "actual_live_receipt": "20261209-q8-64-http.json",
+  "installed_replay": {
+    "decode_ms": 128110.4,
+    "draft_accepted": 8483,
+    "draft_offered": 10515,
+    "engine_generated": 12993,
+    "fresh_tokens": 90331,
+    "http_s": 187.85881307494128,
+    "mtp_acceptance": 0.806752258678079,
+    "output_tokens": 12993,
+    "pp_tps": 1517.9053037877477,
+    "prefill_ms": 59510.3,
+    "reasoning_recoveries": 0,
+    "reused_tokens": 0,
+    "tg_tps": 101.42033745894167
+  },
+  "installed_vs_candidate_http_tg_ratio": 0.9958449899461714,
+  "installed_target_work_requests": 28,
+  "installed_target_work_exact": true,
+  "raw_replay_status_retained": "MISMATCH",
+  "draft_counter_equality_claim": false,
+  "vision_probe": {
+    "fixture_sha256": "bca744cb09ea50114128c16c1bf819092637a5ad238373c0aab8ff7af1ffb199",
+    "identified_color": "red",
+    "observation": {
+      "decode_ms": 340.5,
+      "draft_accepted": 17,
+      "draft_offered": 21,
+      "engine_generated": 32,
+      "fresh_tokens": 91,
+      "history": {
+        "drafts_accepted": 17,
+        "drafts_offered": 21,
+        "engine_generated": 32,
+        "file_blobs": 0,
+        "output_tokens": 32,
+        "prompt_read": 91,
+        "prompt_total": 91,
+        "ram_blobs": 0,
+        "reasoning_recoveries": 0,
+        "reused": 0
+      },
+      "http_s": 3.1380805040244013,
+      "mtp_acceptance": 0.8095238095238095,
+      "output_tokens": 32,
+      "pp_tps": 209.4,
+      "prefill_ms": 434.6,
+      "reused_tokens": 0,
+      "tg_tps": 94.0,
+      "ttft_s": 2.811718875018414
+    },
+    "response_sha256": "69bda98462bfdcc7dfb27c681f709b7ae81a3aac2fb590682bcccf3bfd3a5498",
+    "status": "PASS",
+    "vision": {
+      "functional_request": true,
+      "images": true
+    }
+  },
+  "receipt_hashes": {
+    "accepted-status.private.log": "ab0bc6d490189b5f3f709828311a0b58d1e4cd7ef9fa390b7b0309408d4cc2a1",
+    "admission.private.json": "4f35537f30bf8b1b089fc04c9f2b90a0ed24436df8e324f1aaf8aa422b8ccf59",
+    "candidate-binding.private.json": "9fcbd32c0dc3a089e5ec7e0b5a05964e523771d307343d6bd00f70391bdc2222",
+    "packs.private.json": "b3c0a67da69e2e8546eb39b31d80e58d543ade47859ad0c08519352296660d75",
+    "replay-comparison.private.json": "c10f5962a67d16c8baea2dc3f6d8d6823a0602b08aef20a67ba3cb5f53b92cc5",
+    "input-witness.private.json": "e429f6b21799683b4d0ef430f49cacc9e96f89f9c6e2e8bc0d0bcda124229c4c",
+    "run.json": "8022665788a4a854cfcf59e2344b6513eaf3a08b37f8c03c2d8b4671883ab017",
+    "vision.private.json": "c34844961b0f98162c12b6f5fef689f12387811bba792189cd63366a8c781bf0"
+  },
+  "final_service_observation": "Healthy, loaded, idle; configured/launched/actual ELF agree at qualification completion.",
+  "following_campaign": "R3 owns a fresh lease bound to source64/a87/dccea; restoration now selects this release.",
+  "prior_v1": "CPU-only published-proof schema failure retained; V2 freshly verified remote main and kept owner193 unchanged.",
+  "private_readback_sha256": "cefd62c29bbeb7becb42f021d38110ff4c2b921f064f344b2972342030507ed4"
+}

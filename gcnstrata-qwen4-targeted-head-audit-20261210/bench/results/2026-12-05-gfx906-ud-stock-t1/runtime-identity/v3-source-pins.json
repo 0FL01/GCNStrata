@@ -1,0 +1,18 @@
+{
+  "base_runtime": "ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a",
+  "base": {
+    "src/program/generate.cpp": "455f6b7aef43301ebb71bd17837eb8c229051ffb9d6c7f83fab22ac99de4b3b1"
+  },
+  "candidate": {
+    "src/program/generate.cpp": "abf5cd33484e33ab962de67eba1e85bcde7aafada7adf2fa28d98c64befdd2f8"
+  },
+  "patch_sha256": "015d840f73c5b1507cd08fab8d0209e22f25f0839b773d7f1aa70196d3cbdc7b",
+  "default": "OFF",
+  "production_promoted": false,
+  "new_kernels": false,
+  "review_fixes": [
+    "Reject STRATA_FS_SLOTS except absent/0 before future Foresight creation",
+    "Reject nonzero per-request pcie_frac before request state changes"
+  ],
+  "diagnostic": "STRATA_STATE_HASH_ALL_OWNERS=1 with STRATA_STATE_HASH; every owner GDN/PLE/QSA KV/indexer/block position/residual and actual MTP owner. OFF leaves legacy one-owner diagnostic."
+}

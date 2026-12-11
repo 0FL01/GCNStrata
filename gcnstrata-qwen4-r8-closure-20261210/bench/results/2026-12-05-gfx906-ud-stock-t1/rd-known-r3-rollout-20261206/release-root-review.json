@@ -1,0 +1,17 @@
+{
+  "status": "ROOT_ACTUAL_R3_PREPARED_RELEASE_REVIEW_PASS",
+  "qualification_sha256": "7224c71b0b950fd77a714e96f8270e7214db9773f2c9c636aa73121c78aa6fcf",
+  "config_sha256": "79c9bc8183af3bd6f8b53aa00500b3c313edddce5ed1188143fdf399ebf8e69d",
+  "compose_sha256": "ca943b8dc518912c685da50f21cab43f4631d32e0a4e7b99c376370038b593c7",
+  "canonical_main_root_readback_sha256": "66b5a472ffded13a5bb0786644ca99d64c55271216d70bdec87dd5bd9c847dad",
+  "only_policy_delta": {
+    "STRATA_KNOWN_PP4": "1"
+  },
+  "admission_rows": [
+    7,
+    64
+  ],
+  "original_model_budgets_and_resident_counts_preserved": true,
+  "R2_running_identity_unchanged": true,
+  "production_promoted": false
+}

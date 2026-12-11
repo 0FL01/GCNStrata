@@ -1,0 +1,52 @@
+{
+  "action": "prepare",
+  "argv": [
+    "python3",
+    "-B",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/t1-hc-production-tools-982eaa89-v1/prepare_release_hc.py",
+    "--commit",
+    "982eaa89ca79150e99f795ac1055e745a0afe242",
+    "--proof",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-hc-v5-982eaa89ca79-launch-v1/root-qualification.json",
+    "--proof-sha256",
+    "7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e",
+    "--build-receipt",
+    "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-hc-v5-main-982eaa89ca79-v1-build/build-receipt.json",
+    "--build-receipt-sha256",
+    "3b6c79ff2bc5e8265057d31482ac4866d567c9ef85b6f650c143cea41f6fcb51",
+    "--tools-manifest-sha256",
+    "529dbd937add862301608338d156c25c40975b50ed79cbc89e31983bdbb680be",
+    "--release-date",
+    "20261206"
+  ],
+  "pins": {
+    "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-hc-v5-982eaa89ca79-launch-v1/root-qualification.json": "7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e",
+    "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-hc-v5-main-982eaa89ca79-v1-build/build-receipt.json": "3b6c79ff2bc5e8265057d31482ac4866d567c9ef85b6f650c143cea41f6fcb51",
+    "/home/radneon/strata/compose.yaml": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "/home/radneon/strata/configs/qwen38-ud31-stock-t1-pw2-9b506394-20261205.json": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+    "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205/qualification.json": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-9b506394-v1/deployed.json": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133"
+  },
+  "tools": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-hc-production-tools-982eaa89-v1",
+  "manifest_sha256": "529dbd937add862301608338d156c25c40975b50ed79cbc89e31983bdbb680be",
+  "tool_files": {
+    "hc_policy.py": "189857d6b3da8ec9d81d52fed74ac77a8bd88de9f2c636c3480b47fd0730e777",
+    "http_smoke_hc.py": "f052a41100f457004ac6d9f047a82cff007762ead9fc577bc135ff055e21c987",
+    "prepare_release_hc.py": "51be06466c2706eff5e0dc8781eca2f944b7856c07ea1cacb19bff2dced0cf3e",
+    "production_common.py": "440b471b6b99678398ff4b1201ecd0cea9390ebd7475780aac2b0be9b7171259",
+    "promote_hc.py": "6481f84b518ba39138efba9e2884ba85ca3ae9c8216ac9131f2878c4a25eaa90",
+    "selected_r1.py": "4a48e048319c153541ba394aa716841145a1813cbafa6ae0961afea0453d59c9",
+    "verify_hc_gates.py": "13f062d108bc500ea9a8fe3211b441976d79958b4bd1b8d6897f8cdb790d9f1d",
+    "verify_selected_hc.py": "ad780bcd830518eccd2aabb7a2d31a30334c88ad0495d39dea0666c1f9af6c87"
+  },
+  "launch": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-stock-t1-hc-prepare-982eaa89-launch-v1",
+  "commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+  "root_proof_sha256": "7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e",
+  "selected_R1_deployed_sha256": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+  "operator_sha256": "01b0dced081a6ee27da6394f8f4448135bf9fdec380bd903fcd0ed8a442f8fd4",
+  "release_date": "20261206",
+  "selected_before_operation_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "target_ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "immediate_rollback_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "I15_is_build_donor_only": true
+}

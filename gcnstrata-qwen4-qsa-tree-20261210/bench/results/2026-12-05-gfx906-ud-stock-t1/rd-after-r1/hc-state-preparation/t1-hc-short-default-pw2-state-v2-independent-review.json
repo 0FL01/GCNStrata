@@ -1,0 +1,64 @@
+{
+  "GPU_MI50_HTTP_engine_build_lease_not_called": true,
+  "actual_HC_PW2_state_results_pending": true,
+  "actual_short_PP_histogram": {
+    "184": 3,
+    "234": 7,
+    "240": 1,
+    "398": 1
+  },
+  "actual_short_T": [
+    184,
+    234,
+    240,
+    398
+  ],
+  "all_23_requests_inputs_budgets_ckpt_force_STOP_state_compare_unchanged": true,
+  "both_v1_blockers_resolved": true,
+  "changed_original_files": {
+    "README_RU.md": {
+      "v1": "8330fdf226669dd5fe73e043c5d4a24d1441bda1ce1e2be4107370420b9e8abf",
+      "v2": "07a7100a823c41eec977e558b38c43352c5fbc5b9698cc770d28055f4ba75480"
+    },
+    "checks.py": {
+      "v1": "c847c0572037e654ceb1347d33fd92465eb19396d377f66d38f49f6914d0c4b8",
+      "v2": "00b67556dfb8829bd519efc851f254caf1dfb73b9bb9fafb8ae5d7d2852b0b82"
+    },
+    "driver.py": {
+      "v1": "b4f80fe83576a29053db127cbf74e05dd1086bdad14ea6cca2b84fdee1a6aad6",
+      "v2": "1a0401dd44722a0ebbd4ec649b5db5f18f939ae46dc56a4f9795c164dcd84b02"
+    },
+    "host-review.json": {
+      "v1": "920c1ef77e47c9b2739b0b52cad268045321925bf0e530107d3b819a2439a810",
+      "v2": "de426424e78076310ff2b870be4f842b0355881b348c57f2c3d09fd789536165"
+    },
+    "host_check.py": {
+      "v1": "50f0fc159e8515862135d6608d1f365632bd90b7f461e30e1c66c3065aa97d2f",
+      "v2": "dde875e0abde203e7edce140936347f3cb3d669674d9c2487e1bc6686d1ac733"
+    },
+    "provenance.json": {
+      "v1": "de1681044d27ea609c95b078ae0a671aab331295330d5e7cedfa96ce4091b5d5",
+      "v2": "ccf21f36433a9556936f3f967a5f6b90dad7505d89716a0aadc863d28e5af8c1"
+    },
+    "wire.py": {
+      "v1": "4589b3bc3a9c87ffbc51883f55d07d517ca03dd4f56fedb1755fa543229ffcef",
+      "v2": "962a22f931d5b3bcec7b9a2a6c0f579bbe83c3b8a1775b426af446b2bb277d8a"
+    }
+  },
+  "dead_still_exact_COMMITTED_and_documentation_corrected": true,
+  "frozen_tokenizer_import_pin": "ff86bd9e236ecd70a471af4b2b0ab32d15b481dedba2e870fcaf538520cd97a0",
+  "host_checker_reexecuted_exact": true,
+  "host_sha256": "de426424e78076310ff2b870be4f842b0355881b348c57f2c3d09fd789536165",
+  "input_bytes": 906298,
+  "input_sha256": "5f05159196d88de02c7ee35fe0d2ec35c5f59c0544b6fd58c0f62d27059c0392",
+  "manifest_sha256": "a82c4b9a47f6fe765bf31a046913bf1bf51f7e2c6121738ad998889503f95fe9",
+  "native_ELFs_libraries_N4_object_sources_args_env_four_T1_lease_files_unchanged": true,
+  "old_frozen_v1_BLOCKED_preserved": true,
+  "packet": "t1-hc-short-default-pw2-state-v2",
+  "payloads": 64,
+  "performance_AgentOps_or_production_qualification_claim": false,
+  "remaining_blockers": [],
+  "status": "INDEPENDENT_HC_DEFAULT_PW2_STATE_V2_SOURCE_CLOSURE_HOST_PASS",
+  "tar_members": 65,
+  "unchanged_original_files": 46
+}

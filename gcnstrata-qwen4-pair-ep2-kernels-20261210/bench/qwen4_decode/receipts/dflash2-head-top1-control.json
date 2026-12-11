@@ -1,0 +1,170 @@
+{
+  "status": "PASS_FIXED_HEAD_TOP1_CONTROL",
+  "capture_sha256": "bd01f5fa4bcb1d765e0b7d4f5084ccdd9d16e756d6337b99cda2b5ecb6458530",
+  "analysis_sha256": "cb73d704d44b89037ac73dc263aeac6c1cc9aa4836d049e419cff14c069d5f3f",
+  "driver_sha256": "879861b13b4eb330b2d960323c006b8b8fce23b1ae6a23383983386c58c7a24f",
+  "arms": {
+    "bf16_reference": {
+      "anchors": 64,
+      "native_prefix_histogram": [
+        13,
+        15,
+        14,
+        11,
+        4,
+        3,
+        3,
+        1
+      ],
+      "head_top1_prefix_histogram": [
+        15,
+        16,
+        12,
+        10,
+        5,
+        2,
+        2,
+        2
+      ],
+      "native_mean_accepted_prefix": 2.0625,
+      "head_top1_mean_accepted_prefix": 1.96875,
+      "head_top1_longer": 6,
+      "head_top1_shorter": 9,
+      "net_accepted_tokens": -6,
+      "wide_candidate_changed_prefixes": {
+        "32": 0,
+        "64": 0
+      },
+      "original_selector_gpu_ms": {
+        "mean": 0.18627993172655502,
+        "median": 0.1860799938440323,
+        "p95": 0.1892639957368374,
+        "max": 0.19312000274658203
+      },
+      "cases_sha256": "9a196f6b951d4bdde5998db92efb60e543f847a2f4af702c4d6b58ee5374c318"
+    },
+    "mixed_q4_q8head": {
+      "anchors": 64,
+      "native_prefix_histogram": [
+        14,
+        16,
+        11,
+        12,
+        4,
+        4,
+        2,
+        1
+      ],
+      "head_top1_prefix_histogram": [
+        15,
+        15,
+        13,
+        10,
+        5,
+        2,
+        2,
+        2
+      ],
+      "native_mean_accepted_prefix": 2.015625,
+      "head_top1_mean_accepted_prefix": 1.984375,
+      "head_top1_longer": 5,
+      "head_top1_shorter": 7,
+      "net_accepted_tokens": -2,
+      "wide_candidate_changed_prefixes": {
+        "32": 0,
+        "64": 0
+      },
+      "original_selector_gpu_ms": {
+        "mean": 0.07376244800010075,
+        "median": 0.07359900325536728,
+        "p95": 0.07623199932277203,
+        "max": 0.08224000036716461
+      },
+      "cases_sha256": "4331ada9a43fec5c1f8f16a25f58c9c3da1ce3eabfd2393cce1c779cd7cf2101"
+    },
+    "native_q8_q8head": {
+      "anchors": 64,
+      "native_prefix_histogram": [
+        13,
+        15,
+        14,
+        11,
+        4,
+        3,
+        3,
+        1
+      ],
+      "head_top1_prefix_histogram": [
+        16,
+        16,
+        10,
+        11,
+        5,
+        2,
+        2,
+        2
+      ],
+      "native_mean_accepted_prefix": 2.0625,
+      "head_top1_mean_accepted_prefix": 1.953125,
+      "head_top1_longer": 6,
+      "head_top1_shorter": 9,
+      "net_accepted_tokens": -7,
+      "wide_candidate_changed_prefixes": {
+        "32": 0,
+        "64": 0
+      },
+      "original_selector_gpu_ms": {
+        "mean": 0.07381661934778094,
+        "median": 0.07360000163316727,
+        "p95": 0.07664000242948532,
+        "max": 0.08160000294446945
+      },
+      "cases_sha256": "0874b9bdf6ee1b9a28e1756cc972df2bab7e9f8c1c42a5655c244544a836ee12"
+    },
+    "mixed_q4_reference_head": {
+      "anchors": 64,
+      "native_prefix_histogram": [
+        13,
+        17,
+        10,
+        12,
+        4,
+        5,
+        2,
+        1
+      ],
+      "head_top1_prefix_histogram": [
+        14,
+        15,
+        14,
+        10,
+        5,
+        2,
+        2,
+        2
+      ],
+      "native_mean_accepted_prefix": 2.078125,
+      "head_top1_mean_accepted_prefix": 2.015625,
+      "head_top1_longer": 5,
+      "head_top1_shorter": 7,
+      "net_accepted_tokens": -4,
+      "wide_candidate_changed_prefixes": {
+        "32": 0,
+        "64": 0
+      },
+      "original_selector_gpu_ms": {
+        "mean": 0.07388411407979827,
+        "median": 0.0737600028514862,
+        "p95": 0.07630399987101555,
+        "max": 0.07823999971151352
+      },
+      "cases_sha256": "df9d13e6827c890f5922602b572c1d24dd1374f328161c5e40dba8ed712bc698"
+    }
+  },
+  "scope": "Fixed CPU head-top1 control on retained actual native logits; no alpha fit or training",
+  "timing_scope": "No new GPU timing; original selector GPU duration is an upper bound on removable work",
+  "schema": "qwen4.dflash2.fixed-head-top1-control.v1",
+  "source": "4f0c94fe42bff785bd9bfc4887ab2c2a736e1e1f",
+  "private_receipt_sha256": "92648724130cd264384ca66de51828ba4219594fc44599239468ae67b990c995",
+  "production_changed": false
+}

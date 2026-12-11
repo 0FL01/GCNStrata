@@ -1,0 +1,227 @@
+{
+  "schema": "qwen4.decode.retained-hanzi-audit.v1",
+  "date": "2026-12-10",
+  "status": "NO_REPRODUCTION_IN_RETAINED_ACTIVE_TASKS",
+  "scope": "Read-only CPU audit of retained original-head live AgentOps outputs, including recorded reasoning and tool arguments. No new generation.",
+  "source_identity_basis": "Retained qualified pre-head-transition kernel/profile identity and binding; selected64 analyzed separately. No fresh weight rehash or new GPU reproduction in this CPU audit.",
+  "selection_rule": "All COMPLETE window receipts in the named private task root with an allowlisted pre-head-transition source and exact candidate binding, irrespective of live qualification PASS/FAIL.",
+  "windows": [
+    {
+      "identity": {
+        "config_sha256": "21028ee75b60fce91eeb124e13787288a95076be575335da14555b951daecc0c",
+        "elf_sha256": "c9caf6060a7f989694c100561c19214bc50f03a930a7e762dd57f0a6578a884f",
+        "source_commit": "19975338cd660091da0692dea1958decd026831e"
+      },
+      "tier": "historical-original-head",
+      "receipt_sha256": "dd3c22fc1a2b600dc6550549c13f6763d4923251afbefcd00053e82ecb5e5f6d",
+      "status": "COMPLETE",
+      "qualification": "PASS"
+    },
+    {
+      "identity": {
+        "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+        "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+        "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+      },
+      "tier": "selected64",
+      "receipt_sha256": "82e77d9686e29c8f889138dbedddd5a09532b761451f859fbc227f978b92ba87",
+      "status": "COMPLETE",
+      "qualification": "PASS"
+    },
+    {
+      "identity": {
+        "config_sha256": "15a0bee466c432b5c4f197cea8e90a3a56fc0cb60bd2427170934c55c2a0d364",
+        "elf_sha256": "6df697afc1c65b1b0c7571a091406ed54aaed4178d87f750b0dbd7a09b5f8b67",
+        "source_commit": "f7b51137a13adf3c8f0203f83111ac3c10702c7b"
+      },
+      "tier": "historical-original-head",
+      "receipt_sha256": "c1a95b289b3a514e4ea7e3fade4a3ab6fdefb7f4fcb28690d5950eb9851fd2f1",
+      "status": "COMPLETE",
+      "qualification": "PASS"
+    },
+    {
+      "identity": {
+        "config_sha256": "15a0bee466c432b5c4f197cea8e90a3a56fc0cb60bd2427170934c55c2a0d364",
+        "elf_sha256": "6df697afc1c65b1b0c7571a091406ed54aaed4178d87f750b0dbd7a09b5f8b67",
+        "source_commit": "f7b51137a13adf3c8f0203f83111ac3c10702c7b"
+      },
+      "tier": "historical-original-head",
+      "receipt_sha256": "d66e7703140a4cedbe230572fc5b8a0776a20357dd2d2ae0952744b586835f55",
+      "status": "COMPLETE",
+      "qualification": "FAIL"
+    },
+    {
+      "identity": {
+        "config_sha256": "24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276",
+        "elf_sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+        "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70"
+      },
+      "tier": "historical-original-head",
+      "receipt_sha256": "d49292eea6218374a482a4c608d3853aef9f41ad4cb44648e4aa9dbfec23e00b",
+      "status": "COMPLETE",
+      "qualification": "PASS"
+    },
+    {
+      "identity": {
+        "config_sha256": "24a11209df5557c685870457b2e017285ca03f15214db528f15b02f22b765276",
+        "elf_sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+        "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70"
+      },
+      "tier": "historical-original-head",
+      "receipt_sha256": "d7b36c8c35a0e6433a028acfe4d755704a02fb06ea299023cf03803e741b9abd",
+      "status": "COMPLETE",
+      "qualification": "PASS"
+    },
+    {
+      "identity": {
+        "config_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+        "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+        "source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da"
+      },
+      "tier": "historical-original-head",
+      "receipt_sha256": "9b4cc032af7fb513428da95e043c007c0ca77e72f94f2b5b76014ebd38c0eae4",
+      "status": "COMPLETE",
+      "qualification": "PASS"
+    }
+  ],
+  "corpus": {
+    "frozen_before_scan": true,
+    "windows": 7,
+    "pinned_files": 914,
+    "recorded_response_pairs": 387,
+    "task_families": 4,
+    "family_partition": {
+      "admission": "discovery",
+      "retry-debug": "discovery",
+      "cache-audit": "heldout",
+      "stream-usage": "heldout"
+    },
+    "partition_rule": "Fixed entire task families before emission scan; repeated turns/runs of one family never cross the split.",
+    "discovery_responses": 205,
+    "heldout_responses": 182,
+    "independent_prompt_count_claim": false,
+    "excluded_corpora": [
+      "corrected v3.2 head",
+      "incomplete or failed owner windows",
+      "synthetic20-case QoL outputs",
+      "frozen replay duplicates",
+      "native token-only dumps"
+    ]
+  },
+  "results": {
+    "raw_han_fields": 0,
+    "raw_han_responses": 0,
+    "unwanted_han_observed": 0,
+    "natural_chinese_japanese_controls_present": false,
+    "request_response_sha_bindings_verified": 387,
+    "channel_counts": {
+      "all": {
+        "responses": 387,
+        "reasoning_missing_or_null": 76,
+        "final_content_missing_or_null": 387,
+        "reasoning_fields": 311,
+        "reasoning_characters": 463454,
+        "tool_arguments_fields": 415,
+        "tool_arguments_characters": 308223
+      },
+      "historical-original-head": {
+        "responses": 333,
+        "reasoning_missing_or_null": 66,
+        "final_content_missing_or_null": 333,
+        "reasoning_fields": 267,
+        "reasoning_characters": 396016,
+        "tool_arguments_fields": 357,
+        "tool_arguments_characters": 259951
+      },
+      "discovery": {
+        "responses": 205,
+        "reasoning_missing_or_null": 34,
+        "final_content_missing_or_null": 205,
+        "reasoning_fields": 171,
+        "reasoning_characters": 125554,
+        "tool_arguments_fields": 233,
+        "tool_arguments_characters": 238489
+      },
+      "heldout": {
+        "responses": 182,
+        "reasoning_missing_or_null": 42,
+        "final_content_missing_or_null": 182,
+        "reasoning_fields": 140,
+        "reasoning_characters": 337900,
+        "tool_arguments_fields": 182,
+        "tool_arguments_characters": 69734
+      },
+      "selected64": {
+        "responses": 54,
+        "reasoning_missing_or_null": 10,
+        "final_content_missing_or_null": 54,
+        "reasoning_fields": 44,
+        "reasoning_characters": 67438,
+        "tool_arguments_fields": 58,
+        "tool_arguments_characters": 48272
+      }
+    },
+    "distinct_field_texts_by_channel": {
+      "reasoning": 41,
+      "tool_arguments": 39
+    },
+    "script_counts": {
+      "input_user_system": {
+        "han": 0,
+        "cyrillic": 0,
+        "kana": 0,
+        "latin": 656072
+      },
+      "reasoning": {
+        "han": 0,
+        "cyrillic": 0,
+        "kana": 0,
+        "latin": 346180
+      },
+      "tool_or_other": {
+        "han": 0,
+        "cyrillic": 0,
+        "kana": 0,
+        "latin": 190686
+      }
+    }
+  },
+  "checks": {
+    "primary": "Unicode Script=Han regex on every decoded assistant-message string, including reasoning and tool arguments",
+    "independent": "Python Unicode names for CJK unified/compatibility ideographs plus U+3007 on every decoded assistant-message string",
+    "regex_version": "2026.5.9",
+    "unicode_database_version": "15.1.0",
+    "fixtures": {
+      "escaped_reasoning_han_detected": true,
+      "quoted_japanese_still_counted_as_raw_han": true,
+      "russian_latin_non_han": true
+    },
+    "all_original_files_still_hash_exact": true
+  },
+  "limitations": [
+    "Only four repeated English-oriented task families were observed, not387 independent language prompts.",
+    "No Cyrillic or Kana occurred in the scanned user/system inputs or model outputs; Russian or other European-language active-task coverage is not established.",
+    "No retained final-content fields occurred.311 reasoning fields were present,76 absent/null, including10 selected64 records.",
+    "A zero-leakage baseline cannot demonstrate a correction. No unwanted token IDs exist for evidence-backed row-mask coverage.",
+    "Han script alone cannot classify legitimate Chinese/Japanese, quotations or code. Such controls remain separate and unproven in this natural corpus."
+  ],
+  "decision": {
+    "new_head_merge_run": false,
+    "new_gpu_run": false,
+    "quality_improvement_claim": false,
+    "candidate_ranked": false,
+    "original_head_retained": true,
+    "reason": "No reproducible unwanted Hanzi was found in the permitted retained active-task corpus. Keep the targeted hypothesis open without inventing a baseline."
+  },
+  "private_provenance_sha256": {
+    "corpus.private.json": "7e83846477bb9d06e232821cd732c92d27dfd74545c82524dfa8c58b29f21734",
+    "summary.private.json": "87e368d4d9c0b6042f15ce34cccf060f11be33ced79b6b41b6c9273951bba202",
+    "channel-verification-v2.private.json": "6ff2d5652f340d8ccc0b31a09fb14b75060f5c3a836203b62ddd58ee5bf9118f",
+    "hits.private.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "hit-contexts.private.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "coverage.private.json": "340a9448fa486ba6a3a911fa3c3f71352f996afc901d35f4951c98d49cef352a",
+    "freeze.py": "754c1ae6a3f717053ade1be1503c6967695927c3d0f433e7a7ef20d09c560182",
+    "audit.py": "0cf79135766fbe39d3410473cb8c38acd98b61555e7b35bc3fa00181409e0e6e",
+    "verify_channels.py": "32ffd5f476ec3a41114c669368a0b3bbfd0434f06d759772f15529a82a9ed54b"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "GPU_or_CPU_launched": false,
+  "builder_preparer_changes_from_v1": "names and cryptographic pins only; no admission/transport/build/object/recovery gate removed",
+  "builder_sha256": "9de8020e7a3033ef62c423d410c196bddbae6a3988888a1fe5c7b01bf060b343",
+  "preparer_sha256": "ead80e04c90c6bfd3e84cce14bc9be682af45f72fe0665378279a3868faee137",
+  "prior_failed_build_preserved": true,
+  "source_changes_from_v1": "two enum namespace references only",
+  "source_manifest_sha256": "135b89267204be3f962389d900147fc64e7ab1128ef9a6f03ee5b54c4e792a41",
+  "source_review_sha256": "eb9a7d4f2d9e8f150434f872e0a623263fbadb9d94585f8ad29d0ea1ac95ed82",
+  "status": "ROOT_T1_MEMORY_TAIL_V2_NAMESPACE_ONLY_CPU_RETRY_PREPARED"
+}

@@ -1,0 +1,14 @@
+{
+  "GPU_or_MI50_or_HTTP_started": false,
+  "bytes": 659191,
+  "files": 69,
+  "host_status": "NC_VERSIONED_ABBA_SELECTED_T1_LEASE_HOST_PASS",
+  "inherited_host_status": "NC_HC_PW2_ABBA_COMMAND_RAW_PROTOCOL_SOURCE_PASS",
+  "lease_pins_sha256": "76db772102686997e984d12235c9a66bf9b02fc659a0ebc5c060ed9260fe09c5",
+  "manifest_sha256": "4fce4bfd1c7043b11bfec10d8af0033bbc7d1da27744073087295b9c09837b34",
+  "name": "t1-hc-short-pw2-abba-v2",
+  "root_review_before_lease": true,
+  "selected_recovery_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "sha256": "6212b03c4b4cb4505275dff58cdad1ffd925f51d4cdb740f26f982860e38a9b4",
+  "tar_members": 70
+}

@@ -1,0 +1,30 @@
+{
+  "draft": true,
+  "files": {
+    "README_RU.md": "5caa5da30e594646e491c25317883765504a1aa955921f40775c4b787d569fe0",
+    "build_main_hc_v5_delta.py": "6f3c1f8837a9e50b6911ba164b1c5cc120f8fd923a283ebd67465bfb941f2dd0",
+    "donor-diff/build_main_hc_v5_delta.py.patch": "f5d666dd7fb65b9f5eefc5ab9510b1f2ba2ca1153a20f01006e08309f44962e1",
+    "donor-diff/http_smoke_hc.py.patch": "ccf4c47d681be3b8847b4573b4e27c8961b8d192a5c0a05eaec1f7a2b3bbe9c0",
+    "donor-diff/prepare_source_hc_v5.py.patch": "df480fcf597cb3a60f2269122a46be53c89ba4258f99412b195bcbb4d96c4b4c",
+    "donor-diff/production_common.py.patch": "dd2002fa4d0183af20805af1f12f16ed5e5bb2636860cb1944737238b4b34f6e",
+    "donor-diff/promote_hc.py.patch": "088e64beb0c66fa5f07aa2b31dbfb0b033fec533dd1b850e36422655167605f2",
+    "donor-diff/release_contract.py.patch": "3bea4caaf447b9fcc42baa01738ea91ef40bc9b1b9fa302aa23c209cdd190991",
+    "donor-diff/verify_selected_hc.py.patch": "77644f6fd904896a8f32d247757860de2e8e13bd27c376d19c74e562f913d942",
+    "donor-files.json": "af68d8f5ec198c38ca3572c489a0df4324abfa4f0a584e6e4e720aa794806e50",
+    "hc_policy.py": "189857d6b3da8ec9d81d52fed74ac77a8bd88de9f2c636c3480b47fd0730e777",
+    "http_smoke_hc.py": "f052a41100f457004ac6d9f047a82cff007762ead9fc577bc135ff055e21c987",
+    "pinned-input-check.json": "3d95acdc595a4a9d8ab76464b7d0442ea963b877345f0b679c13aa85d7039f50",
+    "prepare_release_hc.py": "51be06466c2706eff5e0dc8781eca2f944b7856c07ea1cacb19bff2dced0cf3e",
+    "prepare_source_hc_v5.py": "7bd881ededaa0f6e04cc65895423476fa2d96da9c81a20d5a70977b815b3c795",
+    "production_common.py": "440b471b6b99678398ff4b1201ecd0cea9390ebd7475780aac2b0be9b7171259",
+    "promote_hc.py": "6481f84b518ba39138efba9e2884ba85ca3ae9c8216ac9131f2878c4a25eaa90",
+    "release_contract.py": "1773260cc51862c724f33ef58ecfc8254639160b9d045e2f5329937c27426d40",
+    "root-proof-contract.json": "2a160342076d80d3384e325d33c07259bb3184f297b549a9f675217efc76770f",
+    "selected_r1.py": "4a48e048319c153541ba394aa716841145a1813cbafa6ae0961afea0453d59c9",
+    "tooling-source-review.json": "a99ff38f142aff515e91349093309b846af6ce2ca31c45d4a834b67906cb2b7a",
+    "verify_hc_gates.py": "13f062d108bc500ea9a8fe3211b441976d79958b4bd1b8d6897f8cdb790d9f1d",
+    "verify_selected_hc.py": "ad780bcd830518eccd2aabb7a2d31a30334c88ad0495d39dea0666c1f9af6c87"
+  },
+  "frozen": false,
+  "schema": "t1-hc-canonical-release-draft-v1"
+}

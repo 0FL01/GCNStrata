@@ -1,0 +1,115 @@
+{
+  "kind": "CPU_QUALIFIED_Q4_K_LDS_ONLY_CONTROL_V1",
+  "parent_global_checkpoint": "0fb9d4462c6fd95f85a7b99e96363bc4249d705a",
+  "source_sha256": {
+    "bench/qwen4_frontier/mmq_expanded_probe.cu": "0e82b5bf8228df079ee6ec5c6fba6a78e21a48c0eef9a0dcf5c1721f21327a72",
+    "bench/qwen4_frontier/mmq_expanded_probe.hpp": "316bbd53f5745492d7fd70d30aefc877406e704648a32bf830a54fea002c10a8",
+    "bench/qwen4_frontier/mmq_real_probe.cpp": "ac8c42c1833f598dbaf8115fb461b285cf68c853f928d37be3bbe28b0220744b",
+    "bench/qwen4_frontier/test_q4k_expanded.py": "1a78d360c495f2eccd590a6427f50000731409499b03d41af3894799bce8dbd7",
+    "bench/qwen4_frontier/test_mmq_oracle.py": "ddf57a28cb9c3f871e38f714ff42dda75a7c56604225de054872dc468c548026",
+    "bench/qwen4_frontier/Q4K_LDS_CONTROL.md": "623565bcf0803127c0f5ee107b3cc5b2da9b70f810a8949cf0e7957f08fc2134",
+    "bench/qwen4_frontier/Q4K_EPHEMERAL.md": "eff9fe90b603fe1a538c6aaf1731d33ad1d12ff662a3ee4e1266aac81b7cf41c"
+  },
+  "unchanged_source_sha256": {
+    "CMakeLists.txt": "11b9c91588a305068a71c3cdb2c0c34b170d2a3d8f10cb7b8ec26e5f84a01ef5",
+    "bench/qwen4_frontier/q4k_expanded_layout.hpp": "3d006b1cc29251c32d031b21e5c3f41ba0800e6593bbc72ad9902594ab407f88",
+    "bench/qwen4_frontier/prepare_expanded_headers.py": "b4ab61389d072f1b37b32025872c612324df9e6887775225d0318bc97a1684b8",
+    "bench/qwen4_frontier/prepare_wave8_headers.py": "dba24d530967aa5a772ffbd5f34da0345ffce19ef9fdd33d2eb2823d39bdc1b3",
+    "src/prefill/moe_mmq.cu": "115c9fbc2a2d5ccd8168fcea2c0e3e10ac0e0126dde9bf22e8574c28a39466cd"
+  },
+  "mechanism": {
+    "new_loader": "load_half_packed: 16 threads per row load packed words once and write both expanded low/high LDS words",
+    "consumer": "same dot_half as the global candidate; original Q5 direct-code helper with original Q4 metadata and FP32 fold order",
+    "kernel_specialization": "expanded_gu<J,false>; FromGlobal discarded at compile time",
+    "original_Q5_down_unchanged": true,
+    "original_I_J_selector_grid_256_threads": true,
+    "J64_LDS_bytes": 28992,
+    "global_stage_payload_reads_in_timed_chain": 0,
+    "expansion_launches": 0,
+    "floating_weight_conversion": false,
+    "requantization": false,
+    "compiled_instruction_resource_gain": null
+  },
+  "controls": {
+    "stock": {
+      "STRATA_MMQ_PROBE_Q4K_EXPAND": "0",
+      "STRATA_MMQ_PROBE_Q4K_LDS_UNPACK": "0"
+    },
+    "global": {
+      "STRATA_MMQ_PROBE_Q4K_EXPAND": "1",
+      "STRATA_MMQ_PROBE_Q4K_LDS_UNPACK": "0"
+    },
+    "LDS_only": {
+      "STRATA_MMQ_PROBE_Q4K_EXPAND": "0",
+      "STRATA_MMQ_PROBE_Q4K_LDS_UNPACK": "1"
+    },
+    "multiple_experimental_flags": "rejected",
+    "default": "both off",
+    "target": "qwen4_mmq_expanded_probe"
+  },
+  "allocation_control": {
+    "stage_bytes_reserved_in_all_three_arms": 536870912,
+    "LDS_only_uses_stage_payload_in_timing": false,
+    "LDS_only_untimed_stage_check": "all 134217728 words must retain poison; nested stage active_experts=0",
+    "guarded_allocations": 14,
+    "outer_guard_words": 1792,
+    "Q8_guard_bytes": 36864,
+    "actual_peak_VRAM_qualification": false,
+    "unused_allocation_removed_for_runtime": false
+  },
+  "actual_layer8_source_extent": {
+    "tokens": 2560,
+    "active_experts": 230,
+    "GU_groups": 15,
+    "live_GU_CTAs": 4312,
+    "stock_QS_bytes": 498073600,
+    "global_candidate_QS_bytes": 996147200,
+    "LDS_only_QS_bytes": 498073600,
+    "global_expand_read_bytes": 241172480,
+    "global_expand_write_bytes": 482344960,
+    "LDS_only_global_expand_bytes": 0,
+    "LDS_only_extra_LDS_QS_store_bytes": 498073600,
+    "cost_source_receipt_sha256": "ba913bcd84aac3a9a952a372aad41031e04712f958d6736e20c3db91fe4db3e8",
+    "scope": "source extents; not observed HBM transactions, time or occupancy"
+  },
+  "CPU_validation": {
+    "proof_tests_passed": 8,
+    "host_regression_tests_passed": 16,
+    "skipped": 0,
+    "proof_log_sha256": "bc070bc1cb1e7c181d677c5f9e32f7b688629c7e7e508dfd142606dd61388a09",
+    "host_log_sha256": "495b88bb9526fc90852668b3379d42c1fd76cfca90ca1e8aacf4f06cd425eb51",
+    "proof": {
+      "GPU_execution": false,
+      "HIP_compile": false,
+      "LDS_code_words": 786432,
+      "LDS_only_code_words": 786432,
+      "exhaustive_byte_cases": 32768,
+      "negative_witnesses": 3,
+      "ordered_LDS_only_fold_output_words": 884736,
+      "ordered_fold_output_words": 884736,
+      "stage_words": 524288
+    },
+    "rows": "first and last tiles for all seven I/J shapes; all eight K blocks",
+    "weights": "synthetic native-layout blocks; actual retained routing used only for source extents/dispatch witness",
+    "source_bodies": "actual candidate loaders and pinned original numerical helpers",
+    "negative_witnesses": [
+      "changed direct code",
+      "lost min fold",
+      "native packed-byte mutation through actual LDS loader"
+    ],
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+    "expanded_host_macro": "syntax-only with mock CUDA headers; no GPU allocation/run",
+    "temporary_fixtures_removed": true
+  },
+  "next_gate": [
+    "isolated HIP compile of both template specializations and real resource/ISA audit",
+    "actual-weight prefix/full-capture GU/down and staging/input/device guard equality",
+    "same-ELF alternating stock/global/LDS full-chain clean timings with exact dispatch receipts",
+    "native state/actual full-model memory/E2E only after positive full-chain evidence"
+  ],
+  "HIP_compile": false,
+  "device_parity": false,
+  "performance_measurement": false,
+  "runtime_integration": false,
+  "production_change": false
+}

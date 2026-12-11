@@ -1,0 +1,62 @@
+{
+  "CPU_container_resources_unchanged": true,
+  "GPU_devices_passed": false,
+  "N4_object_sha256": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c",
+  "P1_profile_quality_not_HC_selection_gate": true,
+  "all_nine_candidate_libraries": {
+    "libstrata_core.a": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_kernels_cpu.a": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+    "libstrata_mmq.a": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+    "libstrata_mmq_w4a4.a": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+    "libstrata_prefill.a": "5cfb2a4faa8ee7b70b8e175dabc1c5c0cb32b29863b0ee5b17cbb9d85d87e3af",
+    "libstrata_qwen35.a": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "build_started": false,
+  "candidate_ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "candidate_runtime_sources": {
+    "include/strata/prefill/prefill.hpp": "ba94250cc7a17c76796fa45def11571f8c36728bfc190717a8051b463a538f15",
+    "src/prefill/prefill.cpp": "42c92cb0e442fa228469852bed4b81c4f2860a52057efaafd6fc270843d5fc5f",
+    "src/program/generate.cpp": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953"
+  },
+  "canonical_source_base": "ef72eed8cf764cc9f1d6b836504dfc3d4ec60c8a",
+  "completed_HC_HTTP_analysis_sha256": "ebbfb86ee70c72a5a66e903ee7ef94c4ea9d76bdcdd2e1bda63b85c6d47c76aa",
+  "donor_files": {
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/canonical-9b506394674a/build-tools-v2/build_main_t1_v4_delta.py": "0607269240ff204b03bbeb8a1b9297cf874acbccf7dab6c6c86d1faabece9e0f",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/canonical-9b506394674a/build-tools-v2/prepare_source_t1_v4.py": "8850cb2ab06e036adc8f27177af0a04c081f232100afe039dfdd1f2692ca8305",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/canonical-9b506394674a/build-tools-v2/release_contract.py": "d40141130c1d5ff94fcad5d28598c60d02fd65fc852bd7d0b64688a4f582bec5",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/http_smoke_t1.py": "cd8b9994623f90048bdc8efc70f17fda8b87192fad7da7e147e66b64ac2f078b",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/production_common.py": "5c155b0f9d060f18e46765489f6c0d198793a9f6cd5627f5f0e302e4e15b358f",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/promote_t1.py": "be68f13c56ec385a0bcc938791ae33b77e2eae4eda94165f8466327d8966663c",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/verify_selected_t1.py": "8f48213d281d6a5eb61383e52c341b8513908cce925a80004dd15a47d1282a53"
+  },
+  "draft": true,
+  "existing_strict_ABBA_failure_preserved": true,
+  "frozen": false,
+  "no_runtime_or_G_changes": true,
+  "only_prefill_archive_may_differ": true,
+  "original_full_tree_modes_paths_hashes_and_configure_algorithms_unchanged": true,
+  "production_env_delta": {
+    "STRATA_HC_BF16_N4_DIRECT_SHORT": "1",
+    "STRATA_HC_BF16_N4_SHORT": "1",
+    "STRATA_UD_T1_HC_N4_SHORT": "1"
+  },
+  "production_prepared": false,
+  "production_selected": false,
+  "reviewed_large_curated_source_pins": {
+    "bench/results/2026-12-05-gfx906-ud-stock-t1/rd-after-r1/t1-longpp-agentops-profile-v1/receipts.tar.gz": {
+      "bytes": 42337035,
+      "mode": "100644",
+      "sha256": "d7928388e5e3575936cf72d87464d599b80b33771dfd9a16c731ddd76165b8fe"
+    }
+  },
+  "selected_before_after_and_recovery": "strict T1R1; no automatic I15 fallback",
+  "selected_deployed_sha256": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+  "selected_rollback_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "selected_rollback_commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "source_requires_completed_HC_root_proof": true,
+  "source_requires_explicit_published_origin_main_commit": true,
+  "status": "NC_HC_CANONICAL_AND_RELEASE_TOOLING_DRAFT"
+}

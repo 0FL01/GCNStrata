@@ -1,0 +1,367 @@
+{
+  "schema": "t1-prefill-capacity-source-review-v1",
+  "status": "SOURCE_AND_EXISTING_RECEIPTS_REVIEW_ONLY",
+  "GPU_executed_by_reviewer": false,
+  "new_harness_frozen": false,
+  "runtime_modified": false,
+  "source_pins": {
+    "src/program/generate.cpp": "abf5cd33484e33ab962de67eba1e85bcde7aafada7adf2fa28d98c64befdd2f8",
+    "src/prefill/prefill.cpp": "78bb98cbcf73da079c8cf8cc41ebcee2571dbc24b123ebb240380297b016de56",
+    "docs/MULTI_GPU.md": "38c41908ac55c1bcfaa68dd718872d85c7662bf9262ffb1fcdb29b4b10554730"
+  },
+  "raw_pins": {
+    "t1-stock-i15-profile-v1-raw/run/00-T1/engine.log": "c46028bbd1a7fe19fa98eed4346cf555f54052c54d9db041efa71a745d44814f",
+    "t1-stock-i15-profile-v1-raw/run/00-T1/info.json": "256d165266b775cff0e1ad419e731611d920daa52c12ee0be3568052c9aeb353",
+    "t1-stock-i15-profile-v1-raw/run/00-T1/requests.jsonl": "d9e287edd4d846541e3b69b6f0d1723224a711f54f1d08046d77e0afc1604aeb",
+    "t1-stock-i15-profile-v1-raw/run/00-T1/resources.jsonl": "e1bac4ba48ec4f8f41e369aba61425ed8518a1b7f9a58d83a4847c75bc30f3dc",
+    "t1-stock-i15-baseline-v2-raw/run/00-T1/inputs.jsonl": "d61ceb262db95c9f9cfcfbe1662f2fe22591bb7c35d805e82168238ad07bb3fe",
+    "t1-stock-i15-baseline-v2-raw/run/00-T1/requests.jsonl": "39a8bf3ec094269bdcc75f0dbde25f6d6a81f74857a28f67da81103f8dd22c8d"
+  },
+  "historical_reference": {
+    "path": "/home/opencode/ai/strata-mi50-lain/artifacts/prod-bench-20261130/README.md",
+    "sha256": "1119138dee72497521f2f7671985d5b4cbccbe692b9381cac286a097bec46520",
+    "context": "B3 Q4_0 V8 with pipe3000; architectural reference, not measured optimum for current mixed UD."
+  },
+  "existing_profile": {
+    "runtime": "I15 de30, T1 stock, role views not yet enabled",
+    "info": {
+      "logit_bias": "1",
+      "context": "393216",
+      "kv": "int8",
+      "kv_resident": "32768",
+      "expert_slots": "16166",
+      "expert_cache_mib": "35047",
+      "expert_slots_primary": "4271",
+      "expert_cache_primary_mib": "9021",
+      "spec": "2",
+      "mtp_max": "2",
+      "lookup": "0",
+      "vram_free_mib": "3456",
+      "cvec": "0",
+      "arena_mib": "0",
+      "pool_workers": "15",
+      "pcie_frac": "0.00",
+      "spec_min_p": "0.00",
+      "conversation_cache_mib": "2048",
+      "conversation_cache_slots": "6",
+      "conversation_cache_min_free_mib": "2560",
+      "conversation_cache_min_tokens": "4096",
+      "tail_role_token": "-1",
+      "vram_elastic": "0",
+      "prefill_cap": "4096",
+      "prefill_stages": "4",
+      "stream_all_min": "1024",
+      "prefill_pipe": "0",
+      "engine": "0.1.45"
+    },
+    "cold16k": {
+      "tag": "cold-16384",
+      "n": 16384,
+      "cap": 1,
+      "finish": "stop",
+      "resume": 0,
+      "reused": 0,
+      "read_n": 16384,
+      "pp_ms": 20628.2,
+      "tg_ms": 96.6,
+      "accepted": 0,
+      "offered": 0,
+      "cache_hits": 361,
+      "cache_lookups": 480,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 266.3,
+      "offloaded": 0,
+      "chunk": 4096,
+      "experts_streamed": 33640,
+      "ttft_ms": 20734.7391309886,
+      "wall_ms": 20734.849267988466,
+      "stop_ms": null,
+      "pp_tps": 794.2525280926111,
+      "tg_postfirst_tps": null
+    },
+    "append405": {
+      "tag": "append-405",
+      "n": 10240,
+      "cap": 128,
+      "finish": "stop",
+      "resume": 9835,
+      "reused": 9835,
+      "read_n": 405,
+      "pp_ms": 2579.2,
+      "tg_ms": 932.0,
+      "accepted": 9,
+      "offered": 9,
+      "cache_hits": 7478,
+      "cache_lookups": 9120,
+      "ram_blobs": 0,
+      "file_blobs": 0,
+      "file_MB": 2667.9,
+      "offloaded": 0,
+      "chunk": 404,
+      "experts_streamed": 2412,
+      "ttft_ms": 2623.5179979994427,
+      "wall_ms": 3517.764971998986,
+      "stop_ms": null,
+      "pp_tps": 157.0254342431762,
+      "tg_postfirst_tps": 19.313304721030043
+    },
+    "cold16k_owner_timings": [
+      {
+        "owner": 0,
+        "calls": 1,
+        "geometries": [
+          [
+            16383,
+            0
+          ]
+        ],
+        "gpu_timeline_ms": 10032,
+        "wall_ms": 10944,
+        "host_staging_cumulative_samples_ms": [
+          2994
+        ],
+        "parts_ms": {
+          "hc read": 1529,
+          "gdn": 1209,
+          "qsa proj": 411,
+          "qsa attn": 1047,
+          "wait copy": 5,
+          "dequant": 136,
+          "gemm gate/up": 1536,
+          "gemm down": 844,
+          "gdn recurrence": 490,
+          "gdn out proj": 463
+        }
+      },
+      {
+        "owner": 1,
+        "calls": 4,
+        "geometries": [
+          [
+            4096,
+            0
+          ],
+          [
+            4096,
+            4096
+          ],
+          [
+            4096,
+            8192
+          ],
+          [
+            4095,
+            12288
+          ]
+        ],
+        "gpu_timeline_ms": 11672,
+        "wall_ms": 12019,
+        "host_staging_cumulative_samples_ms": [
+          3121,
+          4135,
+          5283,
+          6352
+        ],
+        "parts_ms": {
+          "hc read": 1983,
+          "gdn": 1497,
+          "qsa proj": 614,
+          "qsa attn": 1586,
+          "wait copy": 87,
+          "dequant": 527,
+          "gemm gate/up": 2082,
+          "gemm down": 1212,
+          "gdn recurrence": 612,
+          "gdn out proj": 573
+        }
+      },
+      {
+        "owner": 2,
+        "calls": 4,
+        "geometries": [
+          [
+            4096,
+            0
+          ],
+          [
+            4096,
+            4096
+          ],
+          [
+            4096,
+            8192
+          ],
+          [
+            4095,
+            12288
+          ]
+        ],
+        "gpu_timeline_ms": 12262,
+        "wall_ms": 12410,
+        "host_staging_cumulative_samples_ms": [
+          3032,
+          4127,
+          5172,
+          6170
+        ],
+        "parts_ms": {
+          "hc read": 1984,
+          "gdn": 1354,
+          "qsa proj": 824,
+          "qsa attn": 2122,
+          "wait copy": 31,
+          "dequant": 459,
+          "gemm gate/up": 2232,
+          "gemm down": 1239,
+          "gdn recurrence": 551,
+          "gdn out proj": 518
+        }
+      },
+      {
+        "owner": 3,
+        "calls": 4,
+        "geometries": [
+          [
+            4096,
+            0
+          ],
+          [
+            4096,
+            4096
+          ],
+          [
+            4096,
+            8192
+          ],
+          [
+            4095,
+            12288
+          ]
+        ],
+        "gpu_timeline_ms": 11092,
+        "wall_ms": 12756,
+        "host_staging_cumulative_samples_ms": [
+          3188,
+          4220,
+          5195,
+          6159
+        ],
+        "parts_ms": {
+          "hc read": 1832,
+          "gdn": 1356,
+          "qsa proj": 621,
+          "qsa attn": 1591,
+          "wait copy": 36,
+          "dequant": 488,
+          "gemm gate/up": 2068,
+          "gemm down": 1166,
+          "gdn recurrence": 552,
+          "gdn out proj": 518
+        }
+      }
+    ],
+    "resident_slots_by_owner": [
+      4271,
+      4097,
+      4172,
+      3626
+    ],
+    "ready_free_mib_by_owner": [
+      3456,
+      3128,
+      3128,
+      3006
+    ],
+    "free_observation": "Boundary samples only, not a measured high-water mark.",
+    "count_interpretation": "16,166 resident of24,576 experts leaves8,410 absent. Four full streamed chunks explain DONE experts_streamed33,640 for cold16K. No extra full-resident staging assumed."
+  },
+  "critical_path_interpretation": [
+    "Cold16K native PP20,628.2ms. Owner GPU timeline totals10,032/11,672/12,262/11,092ms overlap in the four-stage pipeline; never add them as end-to-end latency.",
+    "Owner2 has four QSA layers and the largest measured GPU timeline; its gate/up+down3,471ms, HC1,984ms, QSA attention2,122ms are substantial. Its recorded wait-copy31ms is small relative to whole PP, so host staging alone is not a justified critical-path target.",
+    "prefill.cpp:5467-5471 prints stats_.ms_experts_host and ms_ple, cumulative since Prefill reset; consecutive chunk reports are not independent staging durations. stats reset at1094-1097, increments at3201/4759/5301. GPU and CPU work also overlap.",
+    "Current profile predates role-view optimization and uses timing instrumentation; use it for selecting a hypothesis, then measure clean same-ELF screens."
+  ],
+  "source_admission": [
+    "Ordinary stock has no4096 hard cap; LOOP-only restrictions atgenerate.cpp3166-3179 do not apply. Role-view v3 admission9857-9888 imposes W2/pw0/static/native but no PP capacity bound.",
+    "Keep --no-prefill-borrow: owned PP buffers are allocated per owner for session lifetime; no cache loan/refill changes in first screen. Removing it changes cache sizing, per-request loan/relayout and refill cost and is a separate numerical configuration.",
+    "generate.cpp4656-4667 prices owned buffers plus96-blob ring. Default heuristic160+chunk*680/1024 is2,880MiB at4096 and5,600MiB at8192: +2,720MiB per owner in admission, not an actual measured allocation delta.",
+    "generate.cpp4727-4738 uses this estimate with explicit reserves1600/2300 for later-stage cache capacity. 6423-6437 can clamp explicit primary cache;6480-6497 then sizes variable native blobs by profile. Identical --expert-cache3300 does not imply identical resident maps.",
+    "bytes_needed_owned counts actual2MiB-granule allocations atprefill.cpp2520-2577; STRATA_OWNED_PRICE=exact in generate.cpp6288-6299 is an additional policy, not silently enabled in screen. Later-stage stage_room still uses split_pf_mib.",
+    "generate.cpp10288-10349 requires512MiB init headroom and may silently fall back through6144/4096/3072/... after admission/OOM. INFO.prefill_cap must equal requested8192; a fallback is not an8192 result.",
+    "PP ring/direct/fused MMQ and native weight formats remain existing kernels; no new precision path. Bulk stream-all threshold1024 and direct resident eligibility38/48 must be retained. Changing chunk size can change GEMM/MMQ/reduction rounding even with identical weight bytes."
+  ],
+  "pipe_semantics": [
+    "prefill-pipe3000 is b/a=3000 tokens in the fixed/per-token stage-cost model, not chunk size3000 and not decode pipeline windows.",
+    "prefill.cpp2455-2483 minimizes integer pipeline cost over256-grid chunks (floor512), requiring >3% modeled improvement. It never learns a ratio from live timing; actual benefit requires same-text paired measurement.",
+    "Native request pipe= overrides global setting for that request atgenerate.cpp14268/14322. Fresh segment is planned once at15701-15748, retained in checkpoint/resume metadata; no mixed-policy snapshots.",
+    "For a single n-1-token bulk segment and4stages, source-calculated pipe3000 plans:4K->2048 for either capacity;16K->4096 for either capacity;64K/128K/256K->4096 atcap4096,8192 atcap8192. These are predictions; verify actual segment/log/DONE chunks.",
+    "Thus PP8192+pipe3000 at16K can pay8192 memory admission while still using4096 chunks; bundling both flags hides capacity vs geometry effects. HIP CPU prefill share is defaultOFF; keep it so, plus no helper/borrow/new padding/fusion flags."
+  ],
+  "first_screen": {
+    "hypothesis": "At64K,8192 chunks may reduce repeated full-expert streaming/dequant/launch work enough to offset greater pipe fill/drain and reduced expert residency. 16K and append405 expose latency/regression tradeoffs.",
+    "control": {
+      "prefill": 4096,
+      "prefill_pipe": 0
+    },
+    "candidate": {
+      "prefill": 8192,
+      "prefill_pipe": 0
+    },
+    "runtime": "Same explicitly pinned v3 ELF5c0, role-viewON, serial spec2/max2/pw0; or one later selected policy identically both arms, never a hidden IQ/pipeline change.",
+    "unchanged": [
+      "Original UD3.1/HC194BF16/native MTP assets and exact hashes",
+      "INT8 KV resident32768 configured393216/YaRN1.5",
+      "split10/23/36, static existing profile, expert-cache3300 request",
+      "owned PP buffers, reserves1600/2300, all current common flags",
+      "No T2 adapter/lab/snapshots, no pipeline/KNOWN_PP4/borrow/calibration changes"
+    ],
+    "warmup": "Identical ckpt0 cold16K prefix withcap1 in each process warms its actual4K/8K shapes; then C04cap64 warms W2. Discard these timings.",
+    "requests": [
+      "cold16K fixture prefix cap256 (matches baseline; normally EOS1, throughput probe only)",
+      "cold64K revision fixture cap128, expected JSON revision5/route violet-delta/quota7391",
+      "C04cap512 short decode tradeoff (not itself task correctness)",
+      "prime lookup10240 minus405,cap1,ckpt1; append405 cap128, expected JSON route cedar-north/quota1847"
+    ],
+    "options": "seed=12345 temperature=0 penalty_last_n=128 penalty_repeat=1.08 spec_min_p=0; cold ckpt0/resume0; normal STOP/QUIT drain.",
+    "fixture_manifest_pins": {
+      "original_native_fixture": "4e1d0410f31dafe322131f573bc4b1f82752dec25b06abe5602532ed050bec72",
+      "long_context_prompts": "d91d812ef31cce4e21b794d3f93e5e02e03e1f9c812048adac7f2109b67cf170"
+    },
+    "input_rows": [
+      {
+        "tag": "cold-16384",
+        "n": 16384,
+        "cap": 256,
+        "ckpt": false,
+        "options": "seed=12345 temperature=0 penalty_last_n=128 penalty_repeat=1.08 spec_min_p=0",
+        "ids_sha256": "ad18c4fde55f080cbb6803ccc91167f9301ed2c593571ed49a673394f514250d"
+      },
+      {
+        "tag": "cold-65536",
+        "n": 65536,
+        "cap": 128,
+        "ckpt": false,
+        "options": "seed=12345 temperature=0 penalty_last_n=128 penalty_repeat=1.08 spec_min_p=0",
+        "ids_sha256": "ab74952f21aedea6f75a46500232656f2d34d5df06a0c3db3f843f9f41de88f4"
+      },
+      {
+        "tag": "append-405",
+        "n": 10240,
+        "cap": 128,
+        "ckpt": false,
+        "options": "seed=12345 temperature=0 penalty_last_n=128 penalty_repeat=1.08 spec_min_p=0",
+        "ids_sha256": "2abc45c8d2da778d9a0105081a277c98512450c0e9703ce6e93da0695b0fde3d"
+      }
+    ],
+    "require_evidence": [
+      "Actual ELF/env/model identity, INFO cap/stages/KV/context and actual per-owner slots/free memory; no capacity fallback or reserve adaptation",
+      "Same token input hash; cold reuse0/read_n=n; append reuse9835/read405; expected semantic JSON, output IDs recorded not assumed equal",
+      "DONE PP/TG/TTFT/wall/chunk/experts_streamed and MTP accepted/offered; per-request counter deltas, no cumulative-host sums",
+      "Direct-MMQ counters and source-admitted dispatch; separate diagnostic profiling from clean paired timing",
+      "Preserve boundary-only HBM wording unless actual sampled/allocator peak is captured"
+    ],
+    "outcome_rule": "First screen only. If repeatable useful total-workload gain with semantic controls, run clean ABBA, new state/STOP/256K and real AgentOps qualification for numerical placement/chunk policy. If capacity falls back or short decode loses enough to erase PP gain, retain4096 and investigate actual memory pricing; do not lower reserves."
+  },
+  "next_after_screen": "Only if warranted, request-level pipe0/3000 matched controls at a fixed admitted capacity and immutable placement; use2K/8K same text for calibration instead of borrowing B3 optimum. No full donor project opened."
+}

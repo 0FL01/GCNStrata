@@ -1,0 +1,9 @@
+{
+  "status": "PINNED_T1_V4_PRODUCTION_TOOLS_PREPARED_NOT_STAGED",
+  "archive": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-release-preparation-v1/production-tools-9b506394-v1.tar.gz",
+  "archive_sha256": "f6667160826b6a34f85adb08402054a4f2d30631aeee4f7174f3c1d0ba566d03",
+  "archive_bytes": 12566,
+  "manifest_sha256": "4ddca5fd9eb8fe2bbfa02cb405aeedd49a91c958772c8cd64df04feba1b847f4",
+  "remote_tools_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-production-tools-9b506394-v1",
+  "production_selection_changed": false
+}

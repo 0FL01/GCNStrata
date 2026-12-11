@@ -1,0 +1,77 @@
+{
+  "T1R1_explicit_rollback": {
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "compose": "/home/radneon/strata/compose.yaml.before-stock-t1-982eaa89-deploy-stock-t1-hc-982eaa89-v1",
+    "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205"
+  },
+  "automatic_I15_fallback": false,
+  "automatic_previous_baseline_fallback": false,
+  "deployed_sha256": "91b99160738ea67b19c350dd47c896688df04149a6f9dfd3b04b9964dd8168b0",
+  "deployment_receipt_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-hc-982eaa89-v1",
+  "generated_scripts": {
+    "inner.sh": "218bbcf3481546cd43b8f01fa4fb9225298efa0cf1b37e4be534ed49d7a9947b",
+    "outer.sh": "38e967a1ff66e38859208f555ed0aaf16bb9593a372833ff937779511c42ae39",
+    "run-lease.sh": "da0a8f2925493caaa00138a5ca0ecbeba8d0fc4e95608700bccefeffa4335dce"
+  },
+  "kit_files": {
+    "lease-template.sha256": "55f4a3b271c1c55540578ea979526d222d1de9adbf24c14994f09cced4ceda66",
+    "t1_lease_runtime.py": "26995a4235f328bc1be32bbe18f596b49e9b31eeac8dd3fbd67c0b994804fd38"
+  },
+  "operator_sha256": "01b0dced081a6ee27da6394f8f4448135bf9fdec380bd903fcd0ed8a442f8fd4",
+  "operator_source_review_sha256": "e77016e3bcaaffbea7fc8fae0d4b593ff3d7607698eea39ce3c0948bb5269876",
+  "production_tool_files": {
+    "hc_policy.py": "189857d6b3da8ec9d81d52fed74ac77a8bd88de9f2c636c3480b47fd0730e777",
+    "http_smoke_hc.py": "f052a41100f457004ac6d9f047a82cff007762ead9fc577bc135ff055e21c987",
+    "prepare_release_hc.py": "51be06466c2706eff5e0dc8781eca2f944b7856c07ea1cacb19bff2dced0cf3e",
+    "production_common.py": "440b471b6b99678398ff4b1201ecd0cea9390ebd7475780aac2b0be9b7171259",
+    "promote_hc.py": "6481f84b518ba39138efba9e2884ba85ca3ae9c8216ac9131f2878c4a25eaa90",
+    "selected_r1.py": "4a48e048319c153541ba394aa716841145a1813cbafa6ae0961afea0453d59c9",
+    "verify_hc_gates.py": "13f062d108bc500ea9a8fe3211b441976d79958b4bd1b8d6897f8cdb790d9f1d",
+    "verify_selected_hc.py": "ad780bcd830518eccd2aabb7a2d31a30334c88ad0495d39dea0666c1f9af6c87"
+  },
+  "production_tools_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-hc-production-tools-982eaa89-v1",
+  "protocol": {
+    "GPU_lock_descriptor": 9,
+    "KFD_unreadable_fail_closed": true,
+    "active_STOP_refusal_never_force_stops_production": true,
+    "compact0_read_only": true,
+    "experimental_driver_policy_unchanged": true,
+    "original_I15_lease_sha256": "f1a7cd62195b77ab2672e38576550b4fbc90bb56250ec131d0c91eba4b617b9b",
+    "original_inner_sha256": "9e78572d999b483e8c21e01c1e078e86a9868424a8ac75ce193ba6e8074019d2",
+    "original_outer_sha256": "1386468c926556c423079dd083aa7128a048655395312132719944fb737f9b35",
+    "recovery_checks_selected_T1_under_lock": true,
+    "retained_outer": true,
+    "template_sha256": "cbbba773ee77e2dc52def75294392272706d4f5247f00252608c3777fe94f497"
+  },
+  "remote_artifacts": {
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-9b506394-v1/deployed.json": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-hc-982eaa89-v1/deploy.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-hc-982eaa89-v1/deployed.json": "91b99160738ea67b19c350dd47c896688df04149a6f9dfd3b04b9964dd8168b0",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-hc-982eaa89-v1/http-smoke.json": "3940e06f4c117dded7f1468d675df0deec06b6b9b72682524047a8cda3ee43dd",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-hc-982eaa89-v1/selected-after-smoke.json": "3439b5e40a5f9b7e19e8d7d3850dbd60520ac76724091efce270486d61d93d14",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/deploy-stock-t1-hc-982eaa89-v1/selected-before-smoke.json": "3439b5e40a5f9b7e19e8d7d3850dbd60520ac76724091efce270486d61d93d14",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/qualified-compose-stock-t1-hc-982eaa89.yaml": "aa2f7e97e2b9b24dd4da07690b3cb696da9c3f6dd93bea164c210f13e216ae3b",
+    "/home/radneon/strata-rd/ud-loopfast-20261203/t1-hc-production-tools-982eaa89-v1/production-tools-manifest.json": "529dbd937add862301608338d156c25c40975b50ed79cbc89e31983bdbb680be",
+    "/home/radneon/strata/compose.yaml.before-stock-t1-982eaa89-deploy-stock-t1-hc-982eaa89-v1": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "/home/radneon/strata/configs/qwen38-ud31-stock-t1-hc-982eaa89-20261206.json": "c9a0c9e5c410bad89f93e3a2e0a7ee51ca6a23a68ea5bc6d318a93e1f908749f",
+    "/home/radneon/strata/configs/qwen38-ud31-stock-t1-pw2-9b506394-20261205.json": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+    "/home/radneon/strata/releases/gfx906-ud31-stock-t1-hc-r2-982eaa89-20261206/qualification.json": "f193551f577db73bae5398ba8005475fa78125a9a3c5023b02b89f4f1e07e77e",
+    "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205/qualification.json": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554"
+  },
+  "root_qualification_bundle_sha256": "7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e",
+  "schema": "actual-selected-stock-t1-hc-lease-v1",
+  "selected": {
+    "ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+    "candidate_compose": "/home/radneon/strata-rd/ud-loopfast-20261203/qualified-compose-stock-t1-hc-982eaa89.yaml",
+    "commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+    "compose": "/home/radneon/strata/compose.yaml",
+    "compose_sha256": "aa2f7e97e2b9b24dd4da07690b3cb696da9c3f6dd93bea164c210f13e216ae3b",
+    "config": "/home/radneon/strata/configs/qwen38-ud31-stock-t1-hc-982eaa89-20261206.json",
+    "config_sha256": "c9a0c9e5c410bad89f93e3a2e0a7ee51ca6a23a68ea5bc6d318a93e1f908749f",
+    "qualification_sha256": "f193551f577db73bae5398ba8005475fa78125a9a3c5023b02b89f4f1e07e77e",
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-hc-r2-982eaa89-20261206",
+    "source_sha256": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953"
+  },
+  "source_preparer_sha256": "9ef08463aaafc766d92cd4ac88dde2da8d93ac465ea8d885b1b9fc4e9fea661b"
+}

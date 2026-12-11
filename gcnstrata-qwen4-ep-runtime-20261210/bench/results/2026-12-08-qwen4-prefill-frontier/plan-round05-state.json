@@ -1,0 +1,55 @@
+{
+  "arms": [
+    {
+      "name": "OFF",
+      "env": {
+        "STRATA_Q4_HC_REPORT": "1",
+        "STRATA_MMQ_DIRECT_LOG": "1"
+      },
+      "request_timeout": 300
+    },
+    {
+      "name": "OPT",
+      "env": {
+        "STRATA_PATTN_GFX906": "1",
+        "STRATA_GDN_HEAD": "1",
+        "STRATA_GDN_PP": "2",
+        "STRATA_GDN_NOY": "1",
+        "STRATA_GFX906_GDN_256X16": "1",
+        "STRATA_MMQ_QWEN4_RESIDENT": "1",
+        "STRATA_MMQ_QWEN4_GROUP_SORT": "1",
+        "STRATA_Q4_HC": "1",
+        "STRATA_Q4_HC_REPORT": "1",
+        "STRATA_MMQ_DIRECT_LOG": "1"
+      },
+      "request_timeout": 300
+    },
+    {
+      "name": "OPT8",
+      "env": {
+        "STRATA_PATTN_GFX906": "1",
+        "STRATA_GDN_HEAD": "1",
+        "STRATA_GDN_PP": "2",
+        "STRATA_GDN_NOY": "1",
+        "STRATA_GFX906_GDN_256X16": "1",
+        "STRATA_MMQ_QWEN4_RESIDENT": "1",
+        "STRATA_MMQ_QWEN4_GROUP_SORT": "1",
+        "STRATA_Q4_HC": "1",
+        "STRATA_QWEN4_MTP_PREFILL8": "1",
+        "STRATA_Q4_HC_REPORT": "1",
+        "STRATA_MMQ_DIRECT_LOG": "1"
+      },
+      "request_timeout": 300
+    }
+  ],
+  "cold": [
+    256,
+    2048,
+    8192,
+    32768,
+    65536
+  ],
+  "cap": 32,
+  "agentops_cap": 32,
+  "pipe": 512
+}

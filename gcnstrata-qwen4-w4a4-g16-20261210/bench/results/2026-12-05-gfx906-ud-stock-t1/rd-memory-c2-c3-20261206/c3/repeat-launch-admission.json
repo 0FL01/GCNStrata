@@ -1,0 +1,11 @@
+{
+  "archive_sha256": "847698978a2588f8cf4cb97dc62ba1da8e2569b5055630a095323dcb0d747ebb",
+  "automatic_recovery": "stock_T1_KNOWN_R3",
+  "candidate_ELF": "64f6440b92b2a819f525705a2edd53e9bf7e6dfe8b25ff3ce0c4e68d958eb05d",
+  "files": 135,
+  "host_review_sha256": "963dab5f7944cb8ecb93536cf25540fd1459fa33eb0053144a5ae0c4317883e6",
+  "manifest_sha256": "f8c976e6a21cff9c5971f945e922320bb148be7a68a50d8a7e62fb15c240a5d3",
+  "new_hardware_launched": false,
+  "root_draft_review_sha256": "81a651bba45a61ed67517ee3120a3c2c1791ea8a2743645d406fc8b79f24eb55",
+  "status": "ROOT_C3_REPEAT_FINAL_PACKET_ARCHIVE_ACTUAL_C3_AND_R3_CLOSURE_PASS"
+}

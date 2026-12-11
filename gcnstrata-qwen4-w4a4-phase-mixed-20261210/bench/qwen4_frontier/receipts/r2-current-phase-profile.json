@@ -1,0 +1,1287 @@
+{
+  "actual_QSA_dispatch_each_arm": {
+    "dispatch": [
+      {
+        "actual_batch": 98,
+        "layer_chunks": 10,
+        "mode": "stock",
+        "rows": 2047
+      },
+      {
+        "actual_batch": 100,
+        "layer_chunks": 10,
+        "mode": "stock",
+        "rows": 4095
+      },
+      {
+        "actual_batch": 366,
+        "layer_chunks": 120,
+        "mode": "wide4",
+        "rows": 2560
+      },
+      {
+        "actual_batch": 373,
+        "layer_chunks": 150,
+        "mode": "wide4",
+        "rows": 4096
+      }
+    ],
+    "enabled": true,
+    "gpu_busy_or_e2e_claim": false,
+    "qsa_layer_chunks": 290,
+    "scope": "successful host enqueue counts; completion/parity and clean E2E are separate gates",
+    "status": "QSA_WIDE_DISPATCH_PASS"
+  },
+  "closure": {
+    "actual_startup_context_full_residency_and_native_policy_verified": true,
+    "all_recorded_arm_artifact_pins_verified": true,
+    "each_process_exit_zero_and_absent": true,
+    "exact_input_ID_and_order_binding_verified_privately": true,
+    "frozen_packet_files_rehashed": 34,
+    "lease_exit_code": 0,
+    "owner_exit_code": 0,
+    "raw_MTP_cases": 2,
+    "raw_MTP_skipped_cases": 0,
+    "raw_phase_reports_replayed_exact": true,
+    "recorded_authenticated_R2_recovery_pass": true,
+    "recorded_selected_identity_unchanged_healthy_loaded_idle": true,
+    "reviewer_hardware_or_API_actions": false,
+    "same_history_entire_legacy_raw_MTP_hash_range_parity": true,
+    "same_history_output_counter_committed_owner_state_parity": true
+  },
+  "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+  "execution": {
+    "CONTROL_resolved_env": {
+      "DO_NOT_TRACK": "1",
+      "HF_HUB_DISABLE_TELEMETRY": "1",
+      "ROCR_VISIBLE_DEVICES": "0,1,2,3",
+      "STRATA_DISABLE_TELEMETRY": "1",
+      "STRATA_GDN_HEAD": "1",
+      "STRATA_GDN_NOY": "1",
+      "STRATA_GDN_PP": "2",
+      "STRATA_GFX906_GDN_256X16": "1",
+      "STRATA_MMQ_KQ": "1",
+      "STRATA_MMQ_QWEN4_BUCKET": "1",
+      "STRATA_MMQ_QWEN4_GROUP_SORT": "1",
+      "STRATA_MMQ_QWEN4_RESIDENT": "1",
+      "STRATA_MTP_STAGE0": "1",
+      "STRATA_NO_ARENA_THP": "1",
+      "STRATA_PATTN_GFX906": "1",
+      "STRATA_PP4_SNAPSHOT_VERIFY": "1",
+      "STRATA_PREFILL_PIPE_TRACE": "1",
+      "STRATA_Q4_HC": "1",
+      "STRATA_Q4_QSA_WIDE4": "1",
+      "STRATA_QWEN4_MTP_HIDDEN_BATCH": "1",
+      "STRATA_QWEN4_MTP_PREFILL8": "1",
+      "STRATA_SNAPSHOT_VERIFY": "1",
+      "STRATA_STATE_HASH": "1",
+      "STRATA_STATE_HASH_ALL_OWNERS": "1",
+      "STRATA_VERIFY_ALL_RESIDENT": "1",
+      "STRATA_VERIFY_NO_PCIE_STAGING": "1"
+    },
+    "TIMING_additional_env": {
+      "STRATA_PREFILL_TIMING": "1"
+    },
+    "balanced_repeated_timing_matrix": false,
+    "context_capacity": 350000,
+    "diagnostic_cache_overrides": {
+      "--conversation-cache-mib": 2048,
+      "--conversation-cache-min-tokens": 1,
+      "--conversation-cache-park-gain": 0,
+      "--conversation-cache-slots": 3,
+      "--prompt-cache": 4,
+      "--prompt-cache-every": 0,
+      "--prompt-cache-root": 0
+    },
+    "diagnostic_prompt_cache": 4,
+    "full_resident_experts": 10240,
+    "independent_control_before_timing": true,
+    "kv": "INT8",
+    "layer_split": [
+      10,
+      20,
+      30
+    ],
+    "mtp_window": 32768,
+    "order": [
+      "CONTROL: cold32768, cold65536",
+      "TIMING: cold32768, cold65536"
+    ],
+    "prefill_cap": 4096,
+    "prefill_pipe": 512,
+    "processes": 2,
+    "requests": 4,
+    "selected_production_prompt_cache": 0,
+    "spec": 4
+  },
+  "findings": [
+    "At 64K, owner3 closes the tail. Its same-owner wall decomposition is 3095.891ms fill + 18596.882ms service + 1668.059ms callback + 0.219ms other post-ready chunk work + 113.684ms interchunk gaps + 0.354ms final drain = 23475.089ms.",
+    "Owner0/1/2 service totals are 18192.702/18389.645/17584.715ms, with successor waits 1035.272/1059.367/1837.154ms. The remaining 4244.420ms after owner0 finishes is pipeline drain, not all-GPU idle time.",
+    "Owner3 64K printed stream intervals allocate 3491ms to HC, 3822ms to routed GU+down, 4421ms to the whole GDN family and 4650ms to QSA projection/selection/attention. These are same-owner figures and are never summed across GPUs into wall.",
+    "Only 816ms of the owner3 GDN family is recurrence plus output normalization; 2629ms is input projection and 880ms output projection. A recurrence-only proposal cannot claim the entire GDN family budget.",
+    "QSA selection on owner3 rises from 314ms at 32K to 985ms at 64K. Context and chunk geometry both change, so this is a useful discriminator for a score/top-k probe, not a proof of a particular scaling law.",
+    "The one CONTROL/TIMING pair differs in host wall by about 19.458ms at 32K and 12.341ms at 64K. Both runs already have trace/state observers; no repeated balanced matrix or clean control exists here, so these differences do not establish profiler overhead or a new clean baseline."
+  ],
+  "limitations": {
+    "GPU_busy_or_idle_fraction_measured": false,
+    "actual_GDN_or_BLAS_launch_names_observed": false,
+    "clean_PP_gain_claim": false,
+    "cross_GPU_event_sums_used_as_wall": false,
+    "event_phase_values_rounded_to_integer_ms": true,
+    "hardware_memory_traffic_measured": false,
+    "new_runtime_change_or_promotion": false,
+    "per_owner_rounding_bounds_retained": true,
+    "production_baseline_updated": false,
+    "scope_notes": [
+      "No append, AgentOps or sustained long-context workload is measured in this diagnostic packet.",
+      "The first request is the first cold-context request in a fresh model process; the next is a distinct cold context in the same process. No OS page-cache-cold claim.",
+      "One instrumented observation per arm/context cannot provide an uncertainty estimate or sustained throughput proof.",
+      "Per-owner phase durations are screening budgets, not guaranteed removable wall time; upstream/consumer dependencies move after any optimization.",
+      "Raw prompts, token IDs, activation/routing/input hashes and operational paths are intentionally omitted."
+    ]
+  },
+  "next_vector_priority": [
+    {
+      "gate": "Complete exact dispatch/state history gate, then balanced clean native measurements; do not assign all HC read time to a single GEMM.",
+      "reason": "Current HC read phase is about 3.49s on owner3 and similarly sized on owners0-2 at 64K. The existing native falsifier can measure whether the independently passing components reduce actual PP.",
+      "vector": "HC native SMALL/HPA complete read path"
+    },
+    {
+      "gate": "Lifetime/drain/strict raw-state proof and actual clean wall; concurrent streams may compete for owner3 resources, so full callback hiding is not assumed.",
+      "reason": "Owner3 has about 1.67s of explicit serial callback duration at 64K, concentrated on the live MTP suffix.",
+      "vector": "MTP callback scheduling"
+    },
+    {
+      "gate": "Separate actual score/top-k timings and symbols before designing a kernel; exact selected IDs and attention/output state; no extra wide switch as proof.",
+      "reason": "Wide attention is already observed; selection remains 985ms and attention 2208ms on owner3 at 64K, with selection growing faster than tokens in these two different shapes.",
+      "vector": "QSA score/top-k and attention dependency path"
+    },
+    {
+      "gate": "Actual routing/fullword/guards and complete chain against current bucket, then E2E; no extrapolation from the small one-layer Q6 byte-layout gain.",
+      "reason": "Current actual Q5 J64 down uses I128/512 threads/46416 dynamic-LDS bytes on all owners; the prepared narrow I64 probes test a real resource/CTA tradeoff. Whole routed GU+down remains 3.82s on owner3, whereas down alone is 1.308s.",
+      "vector": "Native MMQ Q5 down tile discriminator"
+    },
+    {
+      "gate": "Observe exact launched symbols/shapes and measure their components before a rewrite; any saved-time projection remains conditional on the pipeline critical path.",
+      "reason": "Separate recurrence-plus-output-normalization budget is 816ms on owner3. Projections dominate the family, and actual GDN/BLAS launch names are not observed by this trace.",
+      "vector": "GDN recurrence and projection-specific followup"
+    }
+  ],
+  "reader_sha256": "215a294e024c9f6c8b3fd0b9a2e64d1ee127aa1b3eaa9974090303fc18f23f53",
+  "requests": [
+    {
+      "CONTROL_owners": [
+        {
+          "after_last_chunk_ms": 2506.299,
+          "after_ready_inside_chunk_ms": 1724.27,
+          "after_ready_unattributed_ms": 4.004,
+          "between_chunks_ms": 1.441,
+          "chunk_wall_ms": 11524.666,
+          "chunks": 13,
+          "device": 0,
+          "fill_ms": 8.484,
+          "host_spans_ms": {
+            "callback": 0.005,
+            "handoff_sync": 360.788,
+            "host_group": 47.227,
+            "qsa_pattn_dispatch": 1.624,
+            "router_sync": 8807.201,
+            "setup": 74.918,
+            "successor_wait": 1720.261
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            0,
+            10
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": true,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 9800.396,
+          "stream_interval_ms": null
+        },
+        {
+          "after_last_chunk_ms": 1622.251,
+          "after_ready_inside_chunk_ms": 1776.186,
+          "after_ready_unattributed_ms": 0.729,
+          "between_chunks_ms": 52.988,
+          "chunk_wall_ms": 11269.869,
+          "chunks": 13,
+          "device": 1,
+          "fill_ms": 1095.782,
+          "host_spans_ms": {
+            "callback": 0.005,
+            "handoff_sync": 351.23,
+            "host_group": 25.814,
+            "qsa_pattn_dispatch": 2.045,
+            "router_sync": 8900.078,
+            "setup": 18.123,
+            "successor_wait": 1775.452
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            10,
+            20
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 9493.683,
+          "stream_interval_ms": null
+        },
+        {
+          "after_last_chunk_ms": 766.961,
+          "after_ready_inside_chunk_ms": 2289.968,
+          "after_ready_unattributed_ms": 0.872,
+          "between_chunks_ms": 31.186,
+          "chunk_wall_ms": 11406.239,
+          "chunks": 13,
+          "device": 2,
+          "fill_ms": 1836.504,
+          "host_spans_ms": {
+            "callback": 0.007,
+            "handoff_sync": 370.488,
+            "host_group": 25.195,
+            "qsa_pattn_dispatch": 1.478,
+            "router_sync": 8470.848,
+            "setup": 23.907,
+            "successor_wait": 2289.089
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            20,
+            30
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 9116.271,
+          "stream_interval_ms": null
+        },
+        {
+          "after_last_chunk_ms": 0.25,
+          "after_ready_inside_chunk_ms": 1746.417,
+          "after_ready_unattributed_ms": 0.149,
+          "between_chunks_ms": 28.246,
+          "chunk_wall_ms": 11367.837,
+          "chunks": 13,
+          "device": 3,
+          "fill_ms": 2644.557,
+          "host_spans_ms": {
+            "callback": 1746.268,
+            "host_group": 53.052,
+            "qsa_pattn_dispatch": 14.156,
+            "router_sync": 9059.798,
+            "setup": 1.358,
+            "tail_sync": 227.34
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            30,
+            40
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 9621.42,
+          "stream_interval_ms": null
+        }
+      ],
+      "TIMING_owners": [
+        {
+          "after_last_chunk_ms": 2505.343,
+          "after_ready_inside_chunk_ms": 1710.53,
+          "after_ready_unattributed_ms": 0.936,
+          "between_chunks_ms": 1.845,
+          "chunk_wall_ms": 11544.227,
+          "chunks": 13,
+          "device": 0,
+          "fill_ms": 8.933,
+          "host_spans_ms": {
+            "callback": 0.027,
+            "handoff_sync": 367.394,
+            "host_group": 78.41,
+            "qsa_pattn_dispatch": 1.606,
+            "router_sync": 8794.199,
+            "setup": 73.852,
+            "successor_wait": 1709.567
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            0,
+            10
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": true,
+          "phase_records_count": 1,
+          "phase_rounding_bound_ms": 9.0,
+          "phase_rounding_residual_ms": -1,
+          "printed_phase_ms": {
+            "combine": 121,
+            "embed+steps": 1786,
+            "gather": 39,
+            "gdn": 1529,
+            "gdn conv+gates": 52,
+            "gdn out proj": 517,
+            "gdn recurrence": 464,
+            "gemm down": 713,
+            "gemm gate/up": 1227,
+            "hc read": 2226,
+            "host grouping": 345,
+            "ple": 355,
+            "qsa attn": 729,
+            "qsa indexer": 1,
+            "qsa proj": 507,
+            "qsa select": 209,
+            "router+shared": 537
+          },
+          "service_host_ms": 9833.697,
+          "stream_interval_ms": 11356
+        },
+        {
+          "after_last_chunk_ms": 1632.087,
+          "after_ready_inside_chunk_ms": 1802.687,
+          "after_ready_unattributed_ms": 0.792,
+          "between_chunks_ms": 59.499,
+          "chunk_wall_ms": 11273.798,
+          "chunks": 13,
+          "device": 1,
+          "fill_ms": 1094.964,
+          "host_spans_ms": {
+            "callback": 0.005,
+            "handoff_sync": 349.091,
+            "host_group": 29.415,
+            "qsa_pattn_dispatch": 5.452,
+            "router_sync": 8907.508,
+            "setup": 16.039,
+            "successor_wait": 1801.89
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            10,
+            20
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 13,
+          "phase_rounding_bound_ms": 110.5,
+          "phase_rounding_residual_ms": -4,
+          "printed_phase_ms": {
+            "combine": 78,
+            "embed+steps": 169,
+            "gather": 31,
+            "gdn": 1344,
+            "gdn conv+gates": 51,
+            "gdn out proj": 449,
+            "gdn recurrence": 409,
+            "gemm down": 711,
+            "gemm gate/up": 1123,
+            "hc read": 1915,
+            "host grouping": 327,
+            "qsa attn": 1095,
+            "qsa indexer": 0,
+            "qsa proj": 757,
+            "qsa select": 314,
+            "router+shared": 541
+          },
+          "service_host_ms": 9471.111,
+          "stream_interval_ms": 9310
+        },
+        {
+          "after_last_chunk_ms": 766.704,
+          "after_ready_inside_chunk_ms": 2215.185,
+          "after_ready_unattributed_ms": 0.892,
+          "between_chunks_ms": 34.86,
+          "chunk_wall_ms": 11419.009,
+          "chunks": 13,
+          "device": 2,
+          "fill_ms": 1839.775,
+          "host_spans_ms": {
+            "callback": 0.008,
+            "handoff_sync": 384.246,
+            "host_group": 50.693,
+            "qsa_pattn_dispatch": 4.861,
+            "router_sync": 8467.676,
+            "setup": 26.257,
+            "successor_wait": 2214.285
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            20,
+            30
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 13,
+          "phase_rounding_bound_ms": 110.5,
+          "phase_rounding_residual_ms": 16,
+          "printed_phase_ms": {
+            "combine": 77,
+            "embed+steps": 190,
+            "gather": 52,
+            "gdn": 1559,
+            "gdn conv+gates": 51,
+            "gdn out proj": 513,
+            "gdn recurrence": 461,
+            "gemm down": 709,
+            "gemm gate/up": 1120,
+            "hc read": 1942,
+            "host grouping": 334,
+            "qsa attn": 728,
+            "qsa indexer": 0,
+            "qsa proj": 507,
+            "qsa select": 209,
+            "router+shared": 539
+          },
+          "service_host_ms": 9203.824,
+          "stream_interval_ms": 9007
+        },
+        {
+          "after_last_chunk_ms": 0.309,
+          "after_ready_inside_chunk_ms": 1740.918,
+          "after_ready_unattributed_ms": 0.188,
+          "between_chunks_ms": 39.577,
+          "chunk_wall_ms": 11366.493,
+          "chunks": 13,
+          "device": 3,
+          "fill_ms": 2653.969,
+          "host_spans_ms": {
+            "callback": 1740.73,
+            "host_group": 46.235,
+            "qsa_pattn_dispatch": 5.523,
+            "router_sync": 9120.049,
+            "setup": 1.373,
+            "tail_sync": 223.433
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            30,
+            40
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 13,
+          "phase_rounding_bound_ms": 110.5,
+          "phase_rounding_residual_ms": -15,
+          "printed_phase_ms": {
+            "combine": 88,
+            "embed+steps": 165,
+            "gather": 35,
+            "gdn": 1386,
+            "gdn conv+gates": 51,
+            "gdn out proj": 449,
+            "gdn recurrence": 409,
+            "gemm down": 708,
+            "gemm gate/up": 1374,
+            "hc read": 1943,
+            "host grouping": 323,
+            "qsa attn": 1095,
+            "qsa indexer": 0,
+            "qsa proj": 760,
+            "qsa select": 314,
+            "router+shared": 540
+          },
+          "service_host_ms": 9625.575,
+          "stream_interval_ms": 9625
+        }
+      ],
+      "actual_Q5_Q6_down_J64_dispatch": [
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 581696,
+          "launches": 130,
+          "owner": 0,
+          "quant_type": 13,
+          "records": 13,
+          "rectangular_ctas": 915424,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 581696,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 590592,
+          "launches": 130,
+          "owner": 1,
+          "quant_type": 13,
+          "records": 13,
+          "rectangular_ctas": 886512,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 590592,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 586400,
+          "launches": 130,
+          "owner": 2,
+          "quant_type": 13,
+          "records": 13,
+          "rectangular_ctas": 909648,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 586400,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 115392,
+          "launches": 26,
+          "owner": 3,
+          "quant_type": 13,
+          "records": 13,
+          "rectangular_ctas": 170464,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 115392,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 64,
+          "J": 64,
+          "ctas": 940800,
+          "launches": 104,
+          "owner": 3,
+          "quant_type": 14,
+          "records": 13,
+          "rectangular_ctas": 1442912,
+          "requested_dynamic_LDS_bytes": 27432,
+          "threads": 256,
+          "useful_ctas": 940800,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        }
+      ],
+      "actual_generated_each_arm": 32,
+      "bulk_traced_rows": 32767,
+      "cap": 32,
+      "chunks_per_owner": 13,
+      "cold_reused_tokens": 0,
+      "descriptive_timing_minus_control_wall_ms": 19.45800000000054,
+      "descriptive_timing_vs_control_wall_percent": 0.13858095889933697,
+      "input_tokens": 32768,
+      "native_pp_ms_diagnostic": {
+        "CONTROL": 14047.6,
+        "TIMING": 14067.2
+      },
+      "owner3_callback_chunks": [
+        {
+          "host_ms": 234.878,
+          "pos": 0,
+          "rows": 2560
+        },
+        {
+          "host_ms": 128.024,
+          "pos": 2560,
+          "rows": 2560
+        },
+        {
+          "host_ms": 128.164,
+          "pos": 5120,
+          "rows": 2560
+        },
+        {
+          "host_ms": 128.174,
+          "pos": 7680,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.51,
+          "pos": 10240,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.583,
+          "pos": 12800,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.475,
+          "pos": 15360,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.537,
+          "pos": 17920,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.601,
+          "pos": 20480,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.192,
+          "pos": 23040,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.269,
+          "pos": 25600,
+          "rows": 2560
+        },
+        {
+          "host_ms": 127.168,
+          "pos": 28160,
+          "rows": 2560
+        },
+        {
+          "host_ms": 102.155,
+          "pos": 30720,
+          "rows": 2047
+        }
+      ],
+      "owner3_same_owner_phase_budgets": {
+        "GDN_conv_and_gates": {
+          "fraction_of_owner3_printed_stream_percent": 0.5298701298701298,
+          "fraction_of_shared_wall_percent": 0.3627221744440465,
+          "printed_stream_ms": 51
+        },
+        "GDN_input_projection": {
+          "fraction_of_owner3_printed_stream_percent": 14.4,
+          "fraction_of_shared_wall_percent": 9.85750850547938,
+          "printed_stream_ms": 1386
+        },
+        "GDN_output_projection": {
+          "fraction_of_owner3_printed_stream_percent": 4.664935064935065,
+          "fraction_of_shared_wall_percent": 3.1933775750073896,
+          "printed_stream_ms": 449
+        },
+        "GDN_recurrence": {
+          "fraction_of_owner3_printed_stream_percent": 4.249350649350649,
+          "fraction_of_shared_wall_percent": 2.9088895950512748,
+          "printed_stream_ms": 409
+        },
+        "HC_read": {
+          "fraction_of_owner3_printed_stream_percent": 20.187012987012988,
+          "fraction_of_shared_wall_percent": 13.81900362636828,
+          "printed_stream_ms": 1943
+        },
+        "QSA_attention": {
+          "fraction_of_owner3_printed_stream_percent": 11.376623376623376,
+          "fraction_of_shared_wall_percent": 7.787858451298645,
+          "printed_stream_ms": 1095
+        },
+        "QSA_projection": {
+          "fraction_of_owner3_printed_stream_percent": 7.896103896103896,
+          "fraction_of_shared_wall_percent": 5.405271619166183,
+          "printed_stream_ms": 760
+        },
+        "QSA_selection": {
+          "fraction_of_owner3_printed_stream_percent": 3.2623376623376625,
+          "fraction_of_shared_wall_percent": 2.233230642655502,
+          "printed_stream_ms": 314
+        },
+        "routed_GU_and_down": {
+          "fraction_of_owner3_printed_stream_percent": 21.631168831168832,
+          "fraction_of_shared_wall_percent": 14.80759935671578,
+          "printed_stream_ms": 2082
+        }
+      },
+      "routed_layer_chunks_each_arm": 520,
+      "shared_host_wall_ms": {
+        "CONTROL": 14040.89,
+        "TIMING": 14060.348
+      }
+    },
+    {
+      "CONTROL_owners": [
+        {
+          "after_last_chunk_ms": 4245.66,
+          "after_ready_inside_chunk_ms": 1007.282,
+          "after_ready_unattributed_ms": 2.911,
+          "between_chunks_ms": 1.793,
+          "chunk_wall_ms": 19215.267,
+          "chunks": 16,
+          "device": 0,
+          "fill_ms": 0.028,
+          "host_spans_ms": {
+            "callback": 0.009,
+            "handoff_sync": 700.143,
+            "host_group": 109.353,
+            "qsa_pattn_dispatch": 1.822,
+            "router_sync": 17211.537,
+            "setup": 4.314,
+            "successor_wait": 1004.362
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            0,
+            10
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": true,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 18207.985,
+          "stream_interval_ms": null
+        },
+        {
+          "after_last_chunk_ms": 2862.682,
+          "after_ready_inside_chunk_ms": 1068.195,
+          "after_ready_unattributed_ms": 5.879,
+          "between_chunks_ms": 128.836,
+          "chunk_wall_ms": 19414.163,
+          "chunks": 16,
+          "device": 1,
+          "fill_ms": 1057.067,
+          "host_spans_ms": {
+            "callback": 0.016,
+            "handoff_sync": 686.196,
+            "host_group": 54.08,
+            "qsa_pattn_dispatch": 2.696,
+            "router_sync": 17453.571,
+            "setup": 1.984,
+            "successor_wait": 1062.3
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            10,
+            20
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 18345.968,
+          "stream_interval_ms": null
+        },
+        {
+          "after_last_chunk_ms": 1501.9,
+          "after_ready_inside_chunk_ms": 1815.038,
+          "after_ready_unattributed_ms": 1.076,
+          "between_chunks_ms": 495.8,
+          "chunk_wall_ms": 19380.801,
+          "chunks": 16,
+          "device": 2,
+          "fill_ms": 2084.247,
+          "host_spans_ms": {
+            "callback": 0.01,
+            "handoff_sync": 742.183,
+            "host_group": 59.496,
+            "qsa_pattn_dispatch": 2.155,
+            "router_sync": 16660.17,
+            "setup": 2.167,
+            "successor_wait": 1813.952
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            20,
+            30
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 17565.763,
+          "stream_interval_ms": null
+        },
+        {
+          "after_last_chunk_ms": 0.296,
+          "after_ready_inside_chunk_ms": 1673.974,
+          "after_ready_unattributed_ms": 0.228,
+          "between_chunks_ms": 121.051,
+          "chunk_wall_ms": 20241.153,
+          "chunks": 16,
+          "device": 3,
+          "fill_ms": 3100.248,
+          "host_spans_ms": {
+            "callback": 1673.746,
+            "host_group": 102.086,
+            "qsa_pattn_dispatch": 2.767,
+            "router_sync": 17863.475,
+            "setup": 26.242,
+            "tail_sync": 429.135
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            30,
+            40
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 0,
+          "phase_rounding_bound_ms": null,
+          "phase_rounding_residual_ms": null,
+          "printed_phase_ms": null,
+          "service_host_ms": 18567.179,
+          "stream_interval_ms": null
+        }
+      ],
+      "TIMING_owners": [
+        {
+          "after_last_chunk_ms": 4244.42,
+          "after_ready_inside_chunk_ms": 1036.223,
+          "after_ready_unattributed_ms": 0.933,
+          "between_chunks_ms": 1.714,
+          "chunk_wall_ms": 19228.925,
+          "chunks": 16,
+          "device": 0,
+          "fill_ms": 0.03,
+          "host_spans_ms": {
+            "callback": 0.018,
+            "handoff_sync": 697.847,
+            "host_group": 104.693,
+            "qsa_pattn_dispatch": 1.677,
+            "router_sync": 17205.844,
+            "setup": 7.403,
+            "successor_wait": 1035.272
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            0,
+            10
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": true,
+          "phase_records_count": 1,
+          "phase_rounding_bound_ms": 9.0,
+          "phase_rounding_residual_ms": 1,
+          "printed_phase_ms": {
+            "combine": 261,
+            "embed+steps": 1282,
+            "gather": 67,
+            "gdn": 3011,
+            "gdn conv+gates": 107,
+            "gdn out proj": 1012,
+            "gdn recurrence": 926,
+            "gemm down": 1294,
+            "gemm gate/up": 2227,
+            "hc read": 3476,
+            "host grouping": 643,
+            "ple": 703,
+            "qsa attn": 1470,
+            "qsa indexer": 1,
+            "qsa proj": 972,
+            "qsa select": 657,
+            "router+shared": 984
+          },
+          "service_host_ms": 18192.702,
+          "stream_interval_ms": 19094
+        },
+        {
+          "after_last_chunk_ms": 2865.433,
+          "after_ready_inside_chunk_ms": 1060.275,
+          "after_ready_unattributed_ms": 0.903,
+          "between_chunks_ms": 104.496,
+          "chunk_wall_ms": 19449.92,
+          "chunks": 16,
+          "device": 1,
+          "fill_ms": 1055.24,
+          "host_spans_ms": {
+            "callback": 0.005,
+            "handoff_sync": 680.403,
+            "host_group": 69.867,
+            "qsa_pattn_dispatch": 2.505,
+            "router_sync": 17519.552,
+            "setup": 2.154,
+            "successor_wait": 1059.367
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            10,
+            20
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 16,
+          "phase_rounding_bound_ms": 136.0,
+          "phase_rounding_residual_ms": -12,
+          "printed_phase_ms": {
+            "combine": 160,
+            "embed+steps": 320,
+            "gather": 64,
+            "gdn": 2608,
+            "gdn conv+gates": 96,
+            "gdn out proj": 880,
+            "gdn recurrence": 816,
+            "gemm down": 1295,
+            "gemm gate/up": 2093,
+            "hc read": 3487,
+            "host grouping": 615,
+            "qsa attn": 2209,
+            "qsa indexer": 0,
+            "qsa proj": 1454,
+            "qsa select": 989,
+            "router+shared": 992
+          },
+          "service_host_ms": 18389.645,
+          "stream_interval_ms": 18066
+        },
+        {
+          "after_last_chunk_ms": 1503.229,
+          "after_ready_inside_chunk_ms": 1838.214,
+          "after_ready_unattributed_ms": 1.052,
+          "between_chunks_ms": 463.005,
+          "chunk_wall_ms": 19422.929,
+          "chunks": 16,
+          "device": 2,
+          "fill_ms": 2085.926,
+          "host_spans_ms": {
+            "callback": 0.008,
+            "handoff_sync": 740.774,
+            "host_group": 56.217,
+            "qsa_pattn_dispatch": 1.749,
+            "router_sync": 16656.754,
+            "setup": 2.038,
+            "successor_wait": 1837.154
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            20,
+            30
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 16,
+          "phase_rounding_bound_ms": 136.0,
+          "phase_rounding_residual_ms": -13,
+          "printed_phase_ms": {
+            "combine": 160,
+            "embed+steps": 320,
+            "gather": 64,
+            "gdn": 3003,
+            "gdn conv+gates": 112,
+            "gdn out proj": 1008,
+            "gdn recurrence": 928,
+            "gemm down": 1286,
+            "gemm gate/up": 2085,
+            "hc read": 3475,
+            "host grouping": 677,
+            "qsa attn": 1476,
+            "qsa indexer": 0,
+            "qsa proj": 975,
+            "qsa select": 660,
+            "router+shared": 983
+          },
+          "service_host_ms": 17584.715,
+          "stream_interval_ms": 17199
+        },
+        {
+          "after_last_chunk_ms": 0.354,
+          "after_ready_inside_chunk_ms": 1668.278,
+          "after_ready_unattributed_ms": 0.219,
+          "between_chunks_ms": 113.684,
+          "chunk_wall_ms": 20265.16,
+          "chunks": 16,
+          "device": 3,
+          "fill_ms": 3095.891,
+          "host_spans_ms": {
+            "callback": 1668.059,
+            "host_group": 96.171,
+            "qsa_pattn_dispatch": 2.509,
+            "router_sync": 17933.261,
+            "setup": 25.815,
+            "tail_sync": 431.332
+          },
+          "host_staging_counter_is_not_summed": true,
+          "host_wall_closed_from_fill_chunk_gaps_tail": true,
+          "layers": [
+            30,
+            40
+          ],
+          "owner0_embed_can_include_interchunk_backpressure": false,
+          "phase_records_count": 16,
+          "phase_rounding_bound_ms": 136.0,
+          "phase_rounding_residual_ms": 0,
+          "printed_phase_ms": {
+            "combine": 160,
+            "embed+steps": 342,
+            "gather": 73,
+            "gdn": 2629,
+            "gdn conv+gates": 96,
+            "gdn out proj": 880,
+            "gdn recurrence": 816,
+            "gemm down": 1308,
+            "gemm gate/up": 2514,
+            "hc read": 3491,
+            "host grouping": 626,
+            "qsa attn": 2208,
+            "qsa indexer": 0,
+            "qsa proj": 1457,
+            "qsa select": 985,
+            "router+shared": 993
+          },
+          "service_host_ms": 18596.882,
+          "stream_interval_ms": 18578
+        }
+      ],
+      "actual_Q5_Q6_down_J64_dispatch": [
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 1291776,
+          "launches": 160,
+          "owner": 0,
+          "quant_type": 13,
+          "records": 16,
+          "rectangular_ctas": 1927680,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 1291776,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 1282128,
+          "launches": 160,
+          "owner": 1,
+          "quant_type": 13,
+          "records": 16,
+          "rectangular_ctas": 1852512,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 1282128,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 1289200,
+          "launches": 160,
+          "owner": 2,
+          "quant_type": 13,
+          "records": 16,
+          "rectangular_ctas": 1914432,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 1289200,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 128,
+          "J": 64,
+          "ctas": 254608,
+          "launches": 32,
+          "owner": 3,
+          "quant_type": 13,
+          "records": 16,
+          "rectangular_ctas": 364288,
+          "requested_dynamic_LDS_bytes": 46416,
+          "threads": 512,
+          "useful_ctas": 254608,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        },
+        {
+          "I": 64,
+          "J": 64,
+          "ctas": 2053536,
+          "launches": 128,
+          "owner": 3,
+          "quant_type": 14,
+          "records": 16,
+          "rectangular_ctas": 3003328,
+          "requested_dynamic_LDS_bytes": 27432,
+          "threads": 256,
+          "useful_ctas": 2053536,
+          "weight_cols": 512,
+          "weight_rows": 2048
+        }
+      ],
+      "actual_generated_each_arm": 32,
+      "bulk_traced_rows": 65535,
+      "cap": 32,
+      "chunks_per_owner": 16,
+      "cold_reused_tokens": 0,
+      "descriptive_timing_minus_control_wall_ms": 12.34100000000035,
+      "descriptive_timing_vs_control_wall_percent": 0.05259827195007727,
+      "input_tokens": 65536,
+      "native_pp_ms_diagnostic": {
+        "CONTROL": 23469.4,
+        "TIMING": 23481.9
+      },
+      "owner3_callback_chunks": [
+        {
+          "host_ms": 7.282,
+          "pos": 0,
+          "rows": 4096
+        },
+        {
+          "host_ms": 10.117,
+          "pos": 4096,
+          "rows": 4096
+        },
+        {
+          "host_ms": 10.198,
+          "pos": 8192,
+          "rows": 4096
+        },
+        {
+          "host_ms": 1.181,
+          "pos": 12288,
+          "rows": 4096
+        },
+        {
+          "host_ms": 0.371,
+          "pos": 16384,
+          "rows": 4096
+        },
+        {
+          "host_ms": 0.375,
+          "pos": 20480,
+          "rows": 4096
+        },
+        {
+          "host_ms": 0.289,
+          "pos": 24576,
+          "rows": 4096
+        },
+        {
+          "host_ms": 9.023,
+          "pos": 28672,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.815,
+          "pos": 32768,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.547,
+          "pos": 36864,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.371,
+          "pos": 40960,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.467,
+          "pos": 45056,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.828,
+          "pos": 49152,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.69,
+          "pos": 53248,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.905,
+          "pos": 57344,
+          "rows": 4096
+        },
+        {
+          "host_ms": 203.6,
+          "pos": 61440,
+          "rows": 4095
+        }
+      ],
+      "owner3_same_owner_phase_budgets": {
+        "GDN_conv_and_gates": {
+          "fraction_of_owner3_printed_stream_percent": 0.5167402303800194,
+          "fraction_of_shared_wall_percent": 0.40894413648442396,
+          "printed_stream_ms": 96
+        },
+        "GDN_input_projection": {
+          "fraction_of_owner3_printed_stream_percent": 14.151146517386156,
+          "fraction_of_shared_wall_percent": 11.199105571016153,
+          "printed_stream_ms": 2629
+        },
+        "GDN_output_projection": {
+          "fraction_of_owner3_printed_stream_percent": 4.736785445150177,
+          "fraction_of_shared_wall_percent": 3.748654584440553,
+          "printed_stream_ms": 880
+        },
+        "GDN_recurrence": {
+          "fraction_of_owner3_printed_stream_percent": 4.392291958230165,
+          "fraction_of_shared_wall_percent": 3.476025160117604,
+          "printed_stream_ms": 816
+        },
+        "HC_read": {
+          "fraction_of_owner3_printed_stream_percent": 18.791043169340078,
+          "fraction_of_shared_wall_percent": 14.871083129865877,
+          "printed_stream_ms": 3491
+        },
+        "QSA_attention": {
+          "fraction_of_owner3_printed_stream_percent": 11.885025298740446,
+          "fraction_of_shared_wall_percent": 9.405715139141751,
+          "printed_stream_ms": 2208
+        },
+        "QSA_projection": {
+          "fraction_of_owner3_printed_stream_percent": 7.842609538163419,
+          "fraction_of_shared_wall_percent": 6.206579238102143,
+          "printed_stream_ms": 1457
+        },
+        "QSA_selection": {
+          "fraction_of_owner3_printed_stream_percent": 5.301970072128324,
+          "fraction_of_shared_wall_percent": 4.195937233720392,
+          "printed_stream_ms": 985
+        },
+        "routed_GU_and_down": {
+          "fraction_of_owner3_printed_stream_percent": 20.572720422004522,
+          "fraction_of_shared_wall_percent": 16.28108843378613,
+          "printed_stream_ms": 3822
+        }
+      },
+      "routed_layer_chunks_each_arm": 640,
+      "shared_host_wall_ms": {
+        "CONTROL": 23462.748,
+        "TIMING": 23475.089
+      }
+    }
+  ],
+  "reviewed_native_source_files_sha256": {
+    "src/core/mtp.cpp": "3b0d6ce52cdfcfe2a9c724dd72ea5cf52766f741685526f4fdbd67c110a57314",
+    "src/prefill/pp_trace.hpp": "d445577df343ddda8956a4189a92d0e12d0cb9ac8974483e497c25ebc551cb85",
+    "src/prefill/prefill.cpp": "01d01014c6a0ee61f7c68f00a973c09a118f4105fccdce616eb0f9104dfee83c",
+    "src/program/generate.cpp": "f7f54cb2d51bf6f89bc90310988d1ad1ce052df62ad81f387c57ab878812eb0a"
+  },
+  "schema": "qwen4.current-r2-phase-profile.v1",
+  "scope": "Four completed diagnostic requests in two fresh processes on qualified R2; per-owner stream intervals and host wall, not clean PP or GPU busy time.",
+  "selected_config_sha256": "cf73c3b395da1ec0f581e8a4e157705858bdb407caae2c5d24d12f148b25a9aa",
+  "source_attribution": {
+    "HC_read": "The interval includes HC normalization, down/inject and associated read/mix work before the next marked attention/router phase. It is not an isolated down GEMM measurement.",
+    "MTP_suffix": "MtpDrafter computes first_needed = prompt_len - window - 64. At 64K/32768-window, the long callbacks cluster on the final eight chunks, consistent with the source clipping rule.",
+    "gdn": "The phase named gdn is the input projections: QKV, gate and alpha/beta. Conv/gates, recurrence and output projection have their own subsequent marks.",
+    "gdn_recurrence": "The gdn recurrence interval includes the recurrent state/output kernel and the subsequent output-normalization kernel before the gdn out proj mark. The 816ms owner3 64K value is their combined interval.",
+    "handoff_sync_host": "Includes waiting for prior stream work and residual handoff copy; not an isolated PCIe copy measurement.",
+    "owner0_embed_steps": "The timer survives across root chunks, so embed+steps may include interchunk successor backpressure. It is not solely embedding arithmetic.",
+    "owner3_callback": "After trunk synchronization, includes MTP prefill, progress and checkpoint callback work. Periodic checkpointing is disabled here. No isolated MTP GPU time is claimed.",
+    "qsa_select": "Score computation and block top-k, plus any enabled pre-attention staging/resolve work before the attention mark. This qualified resident wide scope disallows staged/resolve-row attention.",
+    "router_sync_host": "cudaStreamSynchronize at the routed grouping boundary waits for preceding stream work. Its large duration is not CPU router computation and cannot be added to stream phases.",
+    "service_host": "Sum of chunk start to work_end, which is recorded after existing handoff/tail synchronization and before callback/successor wait. This is host elapsed service, not GPU busy.",
+    "stream_phases": "PfTimer charges elapsed compute-stream event gaps to the first mark. Host/queue waits inside the gap remain charged to that phase; phase intervals are not kernel-active time.",
+    "unattributed_host_timer": "The emitted host timer companion lacks owner identity; its counters are validated but never assigned to an owner or added to wall time."
+  },
+  "source_commit": "b0af266c2c57eb0e437160dfd5ec2ea390767917",
+  "status": "ACTUAL_R2_DIAGNOSTIC_PHASE_CAPTURE_REPLAY_PASS"
+}

@@ -1,0 +1,175 @@
+{
+  "control": {
+    "STRATA_Q4_W4A4": "g16-g32pp"
+  },
+  "evidence_sha256": {
+    "build_receipt": "355e30db837e680d989a64705a58d1b352f29bdaf24aedd645b1b77202f30aad",
+    "cost_plan": "703d3ad378b0ab8081ce154258788a71fe2a65f1417e17db4903c992c6cac83a",
+    "cpu29_admission_tests": "a845184b1ee38769e3a3ce6ba63a1195adcce071389ab343352c078bca01ed21",
+    "cpu_cache_modes": "476365f37992bf670441ab257fc8834b11a30eddc22bd77fd0948cd8c2055b9a",
+    "device_binding": "ef4a35c39054beef33636385ce2b450d7069910ab6a9849e54773b8f9ce7caec",
+    "runtime_source_review": "638e1ab2ca0784d93872b02f50f06420c3a1c8742db968fed6acdc1f0865f731",
+    "short_screen_plan": "67ae0481b5f7eb9bae34d06c5a6c48976e7dee09a4a88e5e8e162488492af691",
+    "source_manifest": "e55ad71e04a7e82d868b0387f613b334c63a5ff919e48a3835cb89b78aa8a6e9"
+  },
+  "jobs": {
+    "045-w4a4-phase-own-target-short": {
+      "cleanup_error": null,
+      "copy_inventory_sha256": "61d000fecd24d2b8dc66202bdd021ed748011c57d08f50ba530402227b70e5e9",
+      "job_sha256": "58d48f8663c362df45cd10c3425fa1feeddc7572968108d7c17aa1ed1a2f69db",
+      "receipt_sha256": "9f88f0dd85494046fe853f9b37b2e56274da14ff41695bf5f09c08ef22d84610",
+      "result_sha256": "baa06e41566768834f1c7177fc2b399bd21470e3f4cf646a38367ffe1ce935de",
+      "wall_seconds": 188.941922104,
+      "worker_returncode": 0
+    },
+    "046-w4a4-phase-full-prefill-cost": {
+      "cleanup_error": null,
+      "copy_inventory_sha256": "afb884a00c84c667a65b8d40995ac37e1a941c5554de6663da0e01caac4d30eb",
+      "job_sha256": "ef1e7cf2bd64170a3ba3bbab24d688e6bd4ffd637a20f8333431be9ef9db9aec",
+      "receipt_sha256": "2750ecf0c4ae52a5182ff930cc7e81e4197d7d4221965562048a52559ea0274b",
+      "result_sha256": "15f378b4f83a46ec2421a9fde488f290bb09007a8c5752bd0e7f7221fddb9efa",
+      "wall_seconds": 194.495627184,
+      "worker_returncode": 0
+    }
+  },
+  "next_gate": "Fresh campaign with explicit new execution context, immutable successful045 prerequisite and closed R12 recovery; execute phase full state/rollback, actual350K and unchanged live tasks. No repeat of045/046 merely for a lease change.",
+  "prefill_cost": {
+    "all_inputs_fresh": true,
+    "maximum_ratio": 1.05,
+    "pooled_pp_ms": {
+      "candidate": 44590.0,
+      "reference": 43300.4
+    },
+    "ratio_candidate_over_selected": 1.02978263480245,
+    "rows": [
+      {
+        "arm": "reference",
+        "cap": 32,
+        "case": "pp64k/0",
+        "finish": "length",
+        "generated": 32,
+        "input_sha256": "2d03300040f39f41eed69789f2722ca5b5a974c5d68efe51887c147bf018156f",
+        "pp_ms": 21635.7,
+        "prompt": 65536,
+        "read_n": 65536,
+        "reused": 0,
+        "tg_ms": 554.3
+      },
+      {
+        "arm": "reference",
+        "cap": 32,
+        "case": "pp64k/1",
+        "finish": "length",
+        "generated": 32,
+        "input_sha256": "2d03300040f39f41eed69789f2722ca5b5a974c5d68efe51887c147bf018156f",
+        "pp_ms": 21664.7,
+        "prompt": 65536,
+        "read_n": 65536,
+        "reused": 0,
+        "tg_ms": 548.5
+      },
+      {
+        "arm": "candidate",
+        "cap": 32,
+        "case": "pp64k/0",
+        "finish": "length",
+        "generated": 32,
+        "input_sha256": "2d03300040f39f41eed69789f2722ca5b5a974c5d68efe51887c147bf018156f",
+        "pp_ms": 22318.0,
+        "prompt": 65536,
+        "read_n": 65536,
+        "reused": 0,
+        "tg_ms": 473.2
+      },
+      {
+        "arm": "candidate",
+        "cap": 32,
+        "case": "pp64k/1",
+        "finish": "length",
+        "generated": 32,
+        "input_sha256": "2d03300040f39f41eed69789f2722ca5b5a974c5d68efe51887c147bf018156f",
+        "pp_ms": 22272.0,
+        "prompt": 65536,
+        "read_n": 65536,
+        "reused": 0,
+        "tg_ms": 469.2
+      }
+    ],
+    "scope": "Two cold 64K requests per fresh process after one 256-token warmup; complete PP cost only.",
+    "status": "PASS_EARLY_PREFILL_COST",
+    "warmup_tokens": 256
+  },
+  "profile": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+  "raw_files_sha256": {
+    "045-w4a4-phase-own-target-short/off-t1/info.private.json": "c08acc67acdc2f01fa5fffb2b50d6018b893fe8443fa8764bad25b538a01c9d7",
+    "045-w4a4-phase-own-target-short/off-t1/native.private.log": "0b9a3edd029a84799da39c674a821b521d72020f2fe97bc6bc24feac488270ab",
+    "045-w4a4-phase-own-target-short/off-t1/request.private.json": "385f8fb8052e2b31e6f30026852eb4e4c7f94ba0ea3f9088f2b5d8fd6219e907",
+    "045-w4a4-phase-own-target-short/off-t1/resolved.private.json": "c4620fcf6249f04211f40c90b75c768573b4e29957eebdc0228ead129a09662e",
+    "045-w4a4-phase-own-target-short/off-t1/result.private.json": "5e19717fd0fd0bad70291b1eea2147467f90d5f672304c5105de110b3af5c20e",
+    "045-w4a4-phase-own-target-short/on-spec/info.private.json": "999d3515333017382df58d086056afee96002769597628b359c4f98a0362cef2",
+    "045-w4a4-phase-own-target-short/on-spec/native.private.log": "0c4afec7003a660b3c1a4c1f7ba12b92898c28f43496f75c65c3f771ae448f51",
+    "045-w4a4-phase-own-target-short/on-spec/request.private.json": "5aabb40f4a42cd33e4767faae9d452c0ea53c2e9448e321e6c46cbe3cc859a05",
+    "045-w4a4-phase-own-target-short/on-spec/resolved.private.json": "1da8b46cd7d33580ea7591913344e4c8ace0ff29c451361443aed49d1febb0ae",
+    "045-w4a4-phase-own-target-short/on-spec/result.private.json": "2baa883866085805581b44f29600d1dc00a76686a4572e554245b6aff32c95c2",
+    "045-w4a4-phase-own-target-short/on-t1/info.private.json": "55fdb4e50a0eef66092cab598fda58f1018c0d4b6795dbf6706d893d559d4d21",
+    "045-w4a4-phase-own-target-short/on-t1/native.private.log": "7b3184e60ff9c7f291a11507c69c0a2eb36fa223fe4c3b820294a1e6880048a8",
+    "045-w4a4-phase-own-target-short/on-t1/request.private.json": "875e5d6d24ba47ef711eeda508722d3864c8cbb82825a95553aa61fc8b8d25df",
+    "045-w4a4-phase-own-target-short/on-t1/resolved.private.json": "84225df136a5cc37d5b78cc38b3402695fdf9e4704b84414a50d520fe9f4652a",
+    "045-w4a4-phase-own-target-short/on-t1/result.private.json": "775b2ca024b3b9724ae7d8708ef463d0f8bf3193d08d0ba998d16dbc9fb23c52",
+    "045-w4a4-phase-own-target-short/receipt.private.json": "9f88f0dd85494046fe853f9b37b2e56274da14ff41695bf5f09c08ef22d84610",
+    "046-w4a4-phase-full-prefill-cost/native-driver.private.log": "03933cdfdc89068216a8b4d85fa3f0b1692cc27a7967d25ad997540fdec16ac1",
+    "046-w4a4-phase-full-prefill-cost/native/candidate/info.private.json": "93549880c8e40b214a67eaf83fc53a2b01286f6603950f481386a3a9fdbc43c0",
+    "046-w4a4-phase-full-prefill-cost/native/candidate/native.private.log": "cc50d8a2e267d45bb3fecf2a5b98ebed8fdc9d14aca137dd0774fe581d2e4b8f",
+    "046-w4a4-phase-full-prefill-cost/native/candidate/requests.private.jsonl": "adf9fc18374a040291eac32596a9845c9e5735ebf8f705767c89419baff6f161",
+    "046-w4a4-phase-full-prefill-cost/native/candidate/resolved.private.json": "6c03a6695338bce4872783a4585bfb8755ab69e40fffb85f6f15395300b9d3bc",
+    "046-w4a4-phase-full-prefill-cost/native/candidate/result.private.json": "6a50edaff7bd3471cd48f884212d9297ea3d94a19aaf2ea4c9844eaa4e368582",
+    "046-w4a4-phase-full-prefill-cost/native/identity.private.json": "70415a5973c9c297380905e6e4a17602a2eca300732afbb796c2bdf6ae393f4b",
+    "046-w4a4-phase-full-prefill-cost/native/reference/info.private.json": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a",
+    "046-w4a4-phase-full-prefill-cost/native/reference/native.private.log": "fdee165850adba8aa329b3c1d9ee97aea64a3f29242df6180e2d49fbea4e17ad",
+    "046-w4a4-phase-full-prefill-cost/native/reference/requests.private.jsonl": "ec0b7136303ff2f9f676f2c5e2fda905a639f4d6435e4f48585339353713d8d2",
+    "046-w4a4-phase-full-prefill-cost/native/reference/resolved.private.json": "393ef0bff7d880179e243c3888bc3a5b30040d074f6ad21c7cda33665259260d",
+    "046-w4a4-phase-full-prefill-cost/native/reference/result.private.json": "c701829b92d18aff3eafd621b94949ed8a30ee7336a7236f0d327d1b53f1af18",
+    "046-w4a4-phase-full-prefill-cost/native/summary.private.json": "3802e6bcd103bc3e77170ee7ae3185545f793b20b9441554e21df00151edf45f",
+    "046-w4a4-phase-full-prefill-cost/receipt.private.json": "2750ecf0c4ae52a5182ff930cc7e81e4197d7d4221965562048a52559ea0274b",
+    "jobs/045-w4a4-phase-own-target-short.json": "58d48f8663c362df45cd10c3425fa1feeddc7572968108d7c17aa1ed1a2f69db",
+    "jobs/045-w4a4-phase-own-target-short.result.json": "baa06e41566768834f1c7177fc2b399bd21470e3f4cf646a38367ffe1ce935de",
+    "jobs/046-w4a4-phase-full-prefill-cost.json": "ef1e7cf2bd64170a3ba3bbab24d688e6bd4ffd637a20f8333431be9ef9db9aec",
+    "jobs/046-w4a4-phase-full-prefill-cost.result.json": "15f378b4f83a46ec2421a9fde488f290bb09007a8c5752bd0e7f7221fddb9efa"
+  },
+  "runtime_elf_sha256": "53630831c0956da2bd10ab4e78a7d90582b2782001199be71ccb6a9f3e7b7707",
+  "runtime_semantics": {
+    "all_prefill_calls": "G32 directF32 A4, bulk4 atT>=16, original per32 narrow below16",
+    "decode": "G16 directF32 A4, GU/SwiGLU/Down",
+    "new_device_kernel": false,
+    "own_math_identity_process_immutable": true,
+    "weight_bank": "same midpoint W4 replacement banks asv1/v2"
+  },
+  "runtime_source_commit": "96d59d2632657e5e281116c37a8bf837dcfd568c",
+  "schema": "qwen4.w4a4-phase-r12-early.v1",
+  "scope": {
+    "context350k_qualified": false,
+    "full_state_rollback_qualified": false,
+    "old_target_equality_claim": false,
+    "prior_g16_quality_or_state_transferred": false,
+    "production_qualified": false,
+    "task_quality_qualified": false,
+    "throughput_claim": false
+  },
+  "short_gate": {
+    "actual_prompt_tokens": 2046,
+    "complete_gdn_bytes": 65863680,
+    "extra_payload_bytes": 2818572288,
+    "full_verified_bank_bytes": 22968008704,
+    "generated_tokens_per_arm": 64,
+    "input_sha256": "7d80efd334d332f4b3f0f5fff381557d5510649f39b9dc8933905a5a612efc90",
+    "own_all30_gdn_final_state_exact": true,
+    "own_t1_spec_tokens_exact": true,
+    "owners": 4,
+    "packed_experts": 6144,
+    "resident_experts": 10240,
+    "startup_math_identity": "qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3",
+    "status": "PASS_SHORT_OWN_TARGET_AND_BANKS"
+  },
+  "status": "PASS_OWN_SHORT_AND_EARLY_PREFILL_COST_ONLY",
+  "tools_source_commit": "84a2e92ad43966b8a8975b8a0d53e591fee18a32"
+}

@@ -1,0 +1,12 @@
+{
+  "kind": "HOST_ONLY_DIAGNOSTIC_VALIDATION",
+  "compile": "c++ -std=c++20 -Wall -Wextra -Werror",
+  "trace_off_bytes": 0,
+  "trace_on_records": 4,
+  "compact_cta_aggregation": "PASS",
+  "sort_full_tail_receipt": "PASS",
+  "legacy_parser": "PASS",
+  "perfetto_counter_exclusion": "PASS",
+  "gpu_execution": false,
+  "scope": "Actual pp_trace.hpp compiled and exercised with synthetic host launch receipts, not an actual GPU launch. Temporary source/executable removed after validation. HIP compile and real dispatch remain required."
+}

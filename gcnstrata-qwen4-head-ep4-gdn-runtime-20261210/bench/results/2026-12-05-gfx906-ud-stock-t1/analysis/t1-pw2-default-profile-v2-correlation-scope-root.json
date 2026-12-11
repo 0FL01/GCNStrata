@@ -1,0 +1,5698 @@
+{
+  "status": "ROOT_T1_PROFILE_TARGET_BIDIRECTIONAL_CORRELATION_SCOPE_PASS",
+  "trace_analysis_sha256": "02982f7ec0e99d1c32b6280bf1c0cda6265ffab77d7b98d0b5aeb2afe6debd07",
+  "unmatched_launches": [
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1015693,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1015744,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016145,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016148,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016257,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016259,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016261,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016459,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016462,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1016704,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1017487,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1017491,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1017896,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1018383,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1019947,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1020116,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1020325,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1020524,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1021305,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1022210,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1022485,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1022551,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1023685,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1023816,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1024670,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1024673,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1025139,
+      "function": "hipExtModuleLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1025942,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1026837,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1027385,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1027533,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1027805,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1028224,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1028227,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1028309,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1028357,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1029094,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1029129,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1029464,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1029645,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1029882,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1029905,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1030465,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1030470,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1030566,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1031046,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1032157,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1032381,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033068,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033097,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033100,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033109,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033621,
+      "function": "hipExtModuleLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033623,
+      "function": "hipExtModuleLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1033751,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1037432,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1038339,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1038466,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1039472,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1040012,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1040015,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1040038,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1040386,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1040773,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1041505,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1042000,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1042003,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1043279,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1043982,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1044499,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1044576,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1046038,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1046041,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1046272,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1046635,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1048686,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1050135,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1051294,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1052191,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1053313,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1053896,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1055140,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056022,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056137,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056148,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056417,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056542,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056609,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056611,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056782,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1056899,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1057841,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1057843,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059163,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059484,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059487,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059489,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059491,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059595,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059597,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1059599,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1060212,
+      "function": "hipExtModuleLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1061586,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1061835,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1061838,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1061970,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1063811,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1063814,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1064645,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1064812,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1064820,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1064943,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066384,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066464,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066539,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066856,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066859,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066887,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1066950,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1068643,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1068918,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1069450,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1071143,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1071152,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1071154,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1071237,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1071520,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1071730,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1072804,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1072961,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1073729,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1073736,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1074328,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1074331,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1074713,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1075488,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1076429,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1076885,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1077463,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1079673,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1079849,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1080408,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1080796,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1081614,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1082157,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1083580,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1084675,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1084972,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1085025,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1085156,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1087821,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1087824,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1088028,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1088848,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1088971,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1093251,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1093917,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1094105,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1095988,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096147,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096321,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096367,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096529,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096613,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096616,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1096878,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1097310,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1097359,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1097523,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1097531,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1097567,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1099135,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1099142,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1100141,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1101275,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1101722,
+      "function": "hipExtModuleLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1102270,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1102275,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1102401,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1102506,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1102968,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1103768,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1105495,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1105535,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1106346,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1107145,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1107665,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1108117,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1108120,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1109396,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1110032,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1113010,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1113430,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1114005,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1115666,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1116326,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1116468,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1117335,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1117337,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1117351,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1118189,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1118299,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1118518,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1119423,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1120088,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1120166,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1120431,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1120933,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1120935,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1120972,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1121018,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1121330,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1121418,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1121738,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1122433,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1123329,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1124866,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1125117,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1125768,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1125835,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1125838,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1125840,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1129195,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1129765,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1130768,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1130829,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1130832,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1131666,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1131669,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1132054,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1132159,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1132741,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1132744,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1133006,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1135350,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1136171,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1137902,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1139816,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1139841,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1139878,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1140022,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1140191,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1140418,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1140851,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1140992,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1141475,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1141553,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1142660,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1143832,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1145302,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1147860,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1147863,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1147929,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1148735,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1149453,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1151720,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1152094,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1152784,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1153184,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1153773,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1153792,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1154753,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1155268,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1155677,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1155776,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1155829,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1156521,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1156531,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1156666,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1156670,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1156858,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1157329,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1157417,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1159337,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1159541,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1159892,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1159895,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1160146,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1161316,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1163570,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1163686,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1163726,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "correlation": 1163871,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1168391,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1168394,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1168480,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1168538,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169042,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169050,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169053,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169203,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169413,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169510,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169512,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169846,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1169917,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1171170,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1171178,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1172624,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1172785,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1173009,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1173352,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1173367,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1173485,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1174498,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1174576,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1174579,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1175672,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1176221,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1176617,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1176922,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1177522,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1177527,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1177730,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1177869,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1177878,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1178611,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1178704,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1181094,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1181709,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1181717,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1181845,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1182657,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1183036,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1183039,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1183365,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1183605,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1184308,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1184788,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1184791,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1185393,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1185887,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1185908,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1185929,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1185930,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1185932,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1187741,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1187820,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1188512,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1188796,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1189981,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1191421,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1191424,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1192389,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1192705,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1192708,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1192721,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1193589,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1194183,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1194411,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1195089,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1195439,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1195529,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1195794,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1195852,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1196237,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1197171,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1197580,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1197589,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1199714,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1199726,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1200102,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1200414,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1201911,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1203016,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1203811,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1204653,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1204893,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1205983,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1206131,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1206713,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1206952,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1207522,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1207640,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1208118,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1208899,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1209030,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1210108,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1210934,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1212564,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1213147,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1213451,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1214036,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1214942,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1215386,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1215783,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1216286,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1216642,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1216746,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1216906,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1218971,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1219103,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1220289,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1223181,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1223804,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1224108,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1224275,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1224409,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1224412,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1224487,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1226708,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1226862,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1226866,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1227935,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1228099,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1228658,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1229494,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1229551,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1230399,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1231571,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1231574,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1231708,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1232022,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1232221,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1232476,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1233337,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1233435,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1234343,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1234607,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1234711,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1235591,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1236692,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1237274,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1238221,
+      "function": "hipLaunchKernel"
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "correlation": 1238359,
+      "function": "hipLaunchKernel"
+    }
+  ],
+  "unmatched_counts": [
+    {
+      "tag": "actual-tool-prime",
+      "phase": "PP",
+      "count": 283
+    },
+    {
+      "tag": "equal-prefix",
+      "phase": "PP",
+      "count": 142
+    }
+  ],
+  "target_sections": {
+    "C04-512/PP_and_TTFT": {
+      "wall_ms": 2012.251523,
+      "families": [
+        {
+          "family": "BLAS_GEMM",
+          "count": 998,
+          "sum_ms": 689.936015,
+          "union_ms": 689.935969,
+          "owners": {
+            "Agent 1": {
+              "count": 210,
+              "union_ms": 147.568188
+            },
+            "Agent 2": {
+              "count": 270,
+              "union_ms": 183.935121
+            },
+            "Agent 3": {
+              "count": 269,
+              "union_ms": 184.732585
+            },
+            "Agent 4": {
+              "count": 249,
+              "union_ms": 173.700075
+            }
+          }
+        },
+        {
+          "family": "MMQ_direct_UD",
+          "count": 1286,
+          "sum_ms": 560.690637,
+          "union_ms": 560.690637,
+          "owners": {
+            "Agent 1": {
+              "count": 252,
+              "union_ms": 107.943098
+            },
+            "Agent 2": {
+              "count": 270,
+              "union_ms": 116.065868
+            },
+            "Agent 3": {
+              "count": 380,
+              "union_ms": 166.085387
+            },
+            "Agent 4": {
+              "count": 384,
+              "union_ms": 170.596284
+            }
+          }
+        },
+        {
+          "family": "MMQ",
+          "count": 312,
+          "sum_ms": 131.993047,
+          "union_ms": 131.993047,
+          "owners": {
+            "Agent 1": {
+              "count": 106,
+              "union_ms": 45.134524
+            },
+            "Agent 2": {
+              "count": 146,
+              "union_ms": 60.346213
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 11.666714
+            },
+            "Agent 4": {
+              "count": 34,
+              "union_ms": 14.845596
+            }
+          }
+        },
+        {
+          "family": "MMQ_stage_or_group",
+          "count": 2126,
+          "sum_ms": 44.552464,
+          "union_ms": 44.552464,
+          "owners": {
+            "Agent 1": {
+              "count": 407,
+              "union_ms": 6.519832
+            },
+            "Agent 2": {
+              "count": 538,
+              "union_ms": 13.829436
+            },
+            "Agent 3": {
+              "count": 580,
+              "union_ms": 9.111519
+            },
+            "Agent 4": {
+              "count": 601,
+              "union_ms": 15.091677
+            }
+          }
+        },
+        {
+          "family": "GDN_math",
+          "count": 224,
+          "sum_ms": 31.514728,
+          "union_ms": 31.362456,
+          "owners": {
+            "Agent 1": {
+              "count": 50,
+              "union_ms": 7.018805
+            },
+            "Agent 2": {
+              "count": 62,
+              "union_ms": 8.753545
+            },
+            "Agent 3": {
+              "count": 56,
+              "union_ms": 7.81614
+            },
+            "Agent 4": {
+              "count": 56,
+              "union_ms": 7.926238
+            }
+          }
+        },
+        {
+          "family": "other_kernel",
+          "count": 752,
+          "sum_ms": 19.366394,
+          "union_ms": 19.366394,
+          "owners": {
+            "Agent 1": {
+              "count": 159,
+              "union_ms": 4.186879
+            },
+            "Agent 2": {
+              "count": 191,
+              "union_ms": 5.210238
+            },
+            "Agent 3": {
+              "count": 194,
+              "union_ms": 5.073757
+            },
+            "Agent 4": {
+              "count": 208,
+              "union_ms": 4.89552
+            }
+          }
+        },
+        {
+          "family": "QSA_attention",
+          "count": 216,
+          "sum_ms": 15.249912,
+          "union_ms": 15.249912,
+          "owners": {
+            "Agent 1": {
+              "count": 36,
+              "union_ms": 2.663197
+            },
+            "Agent 2": {
+              "count": 54,
+              "union_ms": 3.838879
+            },
+            "Agent 3": {
+              "count": 72,
+              "union_ms": 4.988638
+            },
+            "Agent 4": {
+              "count": 54,
+              "union_ms": 3.759198
+            }
+          }
+        },
+        {
+          "family": "dequant",
+          "count": 301,
+          "sum_ms": 14.419344,
+          "union_ms": 14.419344,
+          "owners": {
+            "Agent 1": {
+              "count": 63,
+              "union_ms": 3.026077
+            },
+            "Agent 2": {
+              "count": 81,
+              "union_ms": 3.87856
+            },
+            "Agent 3": {
+              "count": 82,
+              "union_ms": 3.882388
+            },
+            "Agent 4": {
+              "count": 75,
+              "union_ms": 3.632319
+            }
+          }
+        },
+        {
+          "family": "dense_Q8_0",
+          "count": 299,
+          "sum_ms": 12.247516,
+          "union_ms": 12.247516,
+          "owners": {
+            "Agent 4": {
+              "count": 231,
+              "union_ms": 10.176158
+            },
+            "Agent 1": {
+              "count": 23,
+              "union_ms": 0.636319
+            },
+            "Agent 2": {
+              "count": 23,
+              "union_ms": 0.7176
+            },
+            "Agent 3": {
+              "count": 22,
+              "union_ms": 0.717439
+            }
+          }
+        },
+        {
+          "family": "activation_quantize",
+          "count": 1317,
+          "sum_ms": 9.837755,
+          "union_ms": 9.753435,
+          "owners": {
+            "Agent 1": {
+              "count": 250,
+              "union_ms": 1.46976
+            },
+            "Agent 2": {
+              "count": 299,
+              "union_ms": 1.724476
+            },
+            "Agent 3": {
+              "count": 294,
+              "union_ms": 1.68608
+            },
+            "Agent 4": {
+              "count": 474,
+              "union_ms": 4.873119
+            }
+          }
+        },
+        {
+          "family": "dense_Q6K_stock",
+          "count": 212,
+          "sum_ms": 5.720319,
+          "union_ms": 5.720319,
+          "owners": {
+            "Agent 1": {
+              "count": 40,
+              "union_ms": 1.0544
+            },
+            "Agent 2": {
+              "count": 58,
+              "union_ms": 1.609439
+            },
+            "Agent 3": {
+              "count": 60,
+              "union_ms": 1.52272
+            },
+            "Agent 4": {
+              "count": 54,
+              "union_ms": 1.53376
+            }
+          }
+        },
+        {
+          "family": "HC_split_read",
+          "count": 125,
+          "sum_ms": 4.625118,
+          "union_ms": 4.625118,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.12512
+            },
+            "Agent 2": {
+              "count": 1,
+              "union_ms": 0.04832
+            },
+            "Agent 3": {
+              "count": 1,
+              "union_ms": 0.04864
+            },
+            "Agent 4": {
+              "count": 121,
+              "union_ms": 4.403038
+            }
+          }
+        },
+        {
+          "family": "HC_fused_read",
+          "count": 97,
+          "sum_ms": 3.768155,
+          "union_ms": 3.768155,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 0.782077
+            },
+            "Agent 2": {
+              "count": 26,
+              "union_ms": 1.01184
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 1.006879
+            },
+            "Agent 4": {
+              "count": 25,
+              "union_ms": 0.967359
+            }
+          }
+        },
+        {
+          "family": "dense_BF16",
+          "count": 121,
+          "sum_ms": 3.757439,
+          "union_ms": 3.757439,
+          "owners": {
+            "Agent 1": {
+              "count": 25,
+              "union_ms": 0.7712
+            },
+            "Agent 2": {
+              "count": 32,
+              "union_ms": 1.002399
+            },
+            "Agent 3": {
+              "count": 34,
+              "union_ms": 1.01712
+            },
+            "Agent 4": {
+              "count": 30,
+              "union_ms": 0.96672
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ3_XXS",
+          "count": 38,
+          "sum_ms": 2.283198,
+          "union_ms": 2.283198,
+          "owners": {
+            "Agent 1": {
+              "count": 7,
+              "union_ms": 0.429599
+            },
+            "Agent 2": {
+              "count": 8,
+              "union_ms": 0.46464
+            },
+            "Agent 3": {
+              "count": 12,
+              "union_ms": 0.759999
+            },
+            "Agent 4": {
+              "count": 11,
+              "union_ms": 0.62896
+            }
+          }
+        },
+        {
+          "family": "routing",
+          "count": 96,
+          "sum_ms": 2.277117,
+          "union_ms": 2.277117,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 0.472159
+            },
+            "Agent 2": {
+              "count": 26,
+              "union_ms": 0.624
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 0.6064
+            },
+            "Agent 4": {
+              "count": 24,
+              "union_ms": 0.574558
+            }
+          }
+        },
+        {
+          "family": "RoPE_and_KV_append",
+          "count": 349,
+          "sum_ms": 2.096637,
+          "union_ms": 2.096637,
+          "owners": {
+            "Agent 1": {
+              "count": 18,
+              "union_ms": 0.16944
+            },
+            "Agent 2": {
+              "count": 27,
+              "union_ms": 0.25584
+            },
+            "Agent 3": {
+              "count": 36,
+              "union_ms": 0.333599
+            },
+            "Agent 4": {
+              "count": 268,
+              "union_ms": 1.337758
+            }
+          }
+        },
+        {
+          "family": "runtime_fill_kernel",
+          "count": 96,
+          "sum_ms": 1.979992,
+          "union_ms": 1.979992,
+          "owners": {
+            "Agent 1": {
+              "count": 17,
+              "union_ms": 0.340478
+            },
+            "Agent 2": {
+              "count": 24,
+              "union_ms": 0.502718
+            },
+            "Agent 3": {
+              "count": 31,
+              "union_ms": 0.637758
+            },
+            "Agent 4": {
+              "count": 24,
+              "union_ms": 0.499038
+            }
+          }
+        },
+        {
+          "family": "RMS_norm",
+          "count": 168,
+          "sum_ms": 1.5608,
+          "union_ms": 1.5608,
+          "owners": {
+            "Agent 1": {
+              "count": 18,
+              "union_ms": 0.2848
+            },
+            "Agent 2": {
+              "count": 18,
+              "union_ms": 0.1928
+            },
+            "Agent 3": {
+              "count": 24,
+              "union_ms": 0.25824
+            },
+            "Agent 4": {
+              "count": 108,
+              "union_ms": 0.82496
+            }
+          }
+        },
+        {
+          "family": "sync_wait_kernel",
+          "count": 96,
+          "sum_ms": 1.48672,
+          "union_ms": 1.48672,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 0.21488
+            },
+            "Agent 2": {
+              "count": 26,
+              "union_ms": 0.59216
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 0.24208
+            },
+            "Agent 4": {
+              "count": 24,
+              "union_ms": 0.4376
+            }
+          }
+        },
+        {
+          "family": "KV_update",
+          "count": 54,
+          "sum_ms": 1.42992,
+          "union_ms": 1.42992,
+          "owners": {
+            "Agent 1": {
+              "count": 4,
+              "union_ms": 0.14384
+            },
+            "Agent 2": {
+              "count": 6,
+              "union_ms": 0.3136
+            },
+            "Agent 3": {
+              "count": 8,
+              "union_ms": 0.38448
+            },
+            "Agent 4": {
+              "count": 36,
+              "union_ms": 0.588
+            }
+          }
+        },
+        {
+          "family": "mapped_exchange_and_flags",
+          "count": 193,
+          "sum_ms": 1.175751,
+          "union_ms": 1.175751,
+          "owners": {
+            "Agent 1": {
+              "count": 41,
+              "union_ms": 0.22752
+            },
+            "Agent 2": {
+              "count": 52,
+              "union_ms": 0.3304
+            },
+            "Agent 3": {
+              "count": 53,
+              "union_ms": 0.30992
+            },
+            "Agent 4": {
+              "count": 47,
+              "union_ms": 0.307911
+            }
+          }
+        },
+        {
+          "family": "expert_down_IQ4_NL",
+          "count": 26,
+          "sum_ms": 0.948958,
+          "union_ms": 0.948958,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.075039
+            },
+            "Agent 2": {
+              "count": 7,
+              "union_ms": 0.256799
+            },
+            "Agent 3": {
+              "count": 9,
+              "union_ms": 0.33168
+            },
+            "Agent 4": {
+              "count": 8,
+              "union_ms": 0.28544
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q5_0",
+          "count": 20,
+          "sum_ms": 0.94352,
+          "union_ms": 0.94352,
+          "owners": {
+            "Agent 1": {
+              "count": 7,
+              "union_ms": 0.33792
+            },
+            "Agent 2": {
+              "count": 5,
+              "union_ms": 0.23232
+            },
+            "Agent 3": {
+              "count": 4,
+              "union_ms": 0.19344
+            },
+            "Agent 4": {
+              "count": 4,
+              "union_ms": 0.17984
+            }
+          }
+        },
+        {
+          "family": "runtime_copy_kernel",
+          "count": 143,
+          "sum_ms": 0.879516,
+          "union_ms": 0.879516,
+          "owners": {
+            "Agent 1": {
+              "count": 6,
+              "union_ms": 0.0904
+            },
+            "Agent 2": {
+              "count": 5,
+              "union_ms": 0.100638
+            },
+            "Agent 3": {
+              "count": 6,
+              "union_ms": 0.094718
+            },
+            "Agent 4": {
+              "count": 126,
+              "union_ms": 0.59376
+            }
+          }
+        },
+        {
+          "family": "Q6K_X_head_path",
+          "count": 1,
+          "sum_ms": 0.8208,
+          "union_ms": 0.8208,
+          "owners": {
+            "Agent 4": {
+              "count": 1,
+              "union_ms": 0.8208
+            }
+          }
+        },
+        {
+          "family": "KV_selected_copy",
+          "count": 12,
+          "sum_ms": 0.5784,
+          "union_ms": 0.5784,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.09664
+            },
+            "Agent 2": {
+              "count": 3,
+              "union_ms": 0.14576
+            },
+            "Agent 3": {
+              "count": 4,
+              "union_ms": 0.19184
+            },
+            "Agent 4": {
+              "count": 3,
+              "union_ms": 0.14416
+            }
+          }
+        },
+        {
+          "family": "SwiGLU",
+          "count": 96,
+          "sum_ms": 0.481119,
+          "union_ms": 0.481119,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 0.1
+            },
+            "Agent 2": {
+              "count": 26,
+              "union_ms": 0.12896
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 0.132799
+            },
+            "Agent 4": {
+              "count": 24,
+              "union_ms": 0.11936
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ4_XS",
+          "count": 6,
+          "sum_ms": 0.35872,
+          "union_ms": 0.35872,
+          "owners": {
+            "Agent 2": {
+              "count": 4,
+              "union_ms": 0.23376
+            },
+            "Agent 3": {
+              "count": 1,
+              "union_ms": 0.07104
+            },
+            "Agent 4": {
+              "count": 1,
+              "union_ms": 0.05392
+            }
+          }
+        },
+        {
+          "family": "embedding",
+          "count": 32,
+          "sum_ms": 0.35616,
+          "union_ms": 0.35616,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.0848
+            },
+            "Agent 4": {
+              "count": 30,
+              "union_ms": 0.27136
+            }
+          }
+        },
+        {
+          "family": "expert_combine",
+          "count": 96,
+          "sum_ms": 0.3416,
+          "union_ms": 0.3416,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 0.07168
+            },
+            "Agent 2": {
+              "count": 26,
+              "union_ms": 0.09136
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 0.09296
+            },
+            "Agent 4": {
+              "count": 24,
+              "union_ms": 0.0856
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ2_S",
+          "count": 4,
+          "sum_ms": 0.22992,
+          "union_ms": 0.22992,
+          "owners": {
+            "Agent 1": {
+              "count": 3,
+              "union_ms": 0.18
+            },
+            "Agent 2": {
+              "count": 1,
+              "union_ms": 0.04992
+            }
+          }
+        },
+        {
+          "family": "sampling_softmax",
+          "count": 2,
+          "sum_ms": 0.1968,
+          "union_ms": 0.1968,
+          "owners": {
+            "Agent 4": {
+              "count": 2,
+              "union_ms": 0.1968
+            }
+          }
+        },
+        {
+          "family": "QSA_index_select",
+          "count": 36,
+          "sum_ms": 0.19392,
+          "union_ms": 0.19392,
+          "owners": {
+            "Agent 1": {
+              "count": 6,
+              "union_ms": 0.03216
+            },
+            "Agent 2": {
+              "count": 9,
+              "union_ms": 0.04864
+            },
+            "Agent 3": {
+              "count": 12,
+              "union_ms": 0.06432
+            },
+            "Agent 4": {
+              "count": 9,
+              "union_ms": 0.0488
+            }
+          }
+        },
+        {
+          "family": "GDN_postops",
+          "count": 48,
+          "sum_ms": 0.14848,
+          "union_ms": 0.14848,
+          "owners": {
+            "Agent 1": {
+              "count": 10,
+              "union_ms": 0.03008
+            },
+            "Agent 2": {
+              "count": 13,
+              "union_ms": 0.0408
+            },
+            "Agent 3": {
+              "count": 13,
+              "union_ms": 0.03984
+            },
+            "Agent 4": {
+              "count": 12,
+              "union_ms": 0.03776
+            }
+          }
+        },
+        {
+          "family": "KV_selected_resolve",
+          "count": 12,
+          "sum_ms": 0.14352,
+          "union_ms": 0.14352,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.024
+            },
+            "Agent 2": {
+              "count": 3,
+              "union_ms": 0.03568
+            },
+            "Agent 3": {
+              "count": 4,
+              "union_ms": 0.04768
+            },
+            "Agent 4": {
+              "count": 3,
+              "union_ms": 0.03616
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q2_0",
+          "count": 2,
+          "sum_ms": 0.07632,
+          "union_ms": 0.07632,
+          "owners": {
+            "Agent 1": {
+              "count": 1,
+              "union_ms": 0.04
+            },
+            "Agent 2": {
+              "count": 1,
+              "union_ms": 0.03632
+            }
+          }
+        }
+      ],
+      "all_target_launches_have_kernel_correlation": true,
+      "all_target_kernels_have_API_correlation": true,
+      "kernels_start_after_correlated_API": true,
+      "family_unions_may_overlap_each_other": true,
+      "not_independently_removable_time": true
+    },
+    "C04-512/emitted_decode": {
+      "wall_ms": 6957.846095,
+      "families": [
+        {
+          "family": "sync_wait_kernel",
+          "count": 29538,
+          "sum_ms": 2580.495083,
+          "union_ms": 2026.808433,
+          "owners": {
+            "Agent 1": {
+              "count": 6500,
+              "union_ms": 388.748297
+            },
+            "Agent 2": {
+              "count": 8450,
+              "union_ms": 802.295505
+            },
+            "Agent 3": {
+              "count": 7964,
+              "union_ms": 764.203096
+            },
+            "Agent 4": {
+              "count": 6624,
+              "union_ms": 625.248185
+            }
+          }
+        },
+        {
+          "family": "dense_Q6K_signed",
+          "count": 65135,
+          "sum_ms": 1709.580216,
+          "union_ms": 1627.6191,
+          "owners": {
+            "Agent 1": {
+              "count": 13000,
+              "union_ms": 343.661751
+            },
+            "Agent 2": {
+              "count": 18850,
+              "union_ms": 496.594001
+            },
+            "Agent 3": {
+              "count": 18381,
+              "union_ms": 476.694847
+            },
+            "Agent 4": {
+              "count": 14904,
+              "union_ms": 392.629617
+            }
+          }
+        },
+        {
+          "family": "HC_fused_read",
+          "count": 33091,
+          "sum_ms": 1671.310635,
+          "union_ms": 1563.304651,
+          "owners": {
+            "Agent 4": {
+              "count": 10176,
+              "union_ms": 482.29605
+            },
+            "Agent 1": {
+              "count": 6500,
+              "union_ms": 337.114765
+            },
+            "Agent 2": {
+              "count": 8450,
+              "union_ms": 438.502516
+            },
+            "Agent 3": {
+              "count": 7965,
+              "union_ms": 413.397304
+            }
+          }
+        },
+        {
+          "family": "dense_Q8_0",
+          "count": 37638,
+          "sum_ms": 1188.557369,
+          "union_ms": 1119.254464,
+          "owners": {
+            "Agent 4": {
+              "count": 15624,
+              "union_ms": 394.328386
+            },
+            "Agent 1": {
+              "count": 7800,
+              "union_ms": 278.43684
+            },
+            "Agent 2": {
+              "count": 7475,
+              "union_ms": 264.928379
+            },
+            "Agent 3": {
+              "count": 6739,
+              "union_ms": 250.863764
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ3_XXS",
+          "count": 11587,
+          "sum_ms": 1030.136267,
+          "union_ms": 1010.82643,
+          "owners": {
+            "Agent 1": {
+              "count": 2275,
+              "union_ms": 220.466986
+            },
+            "Agent 2": {
+              "count": 2600,
+              "union_ms": 222.934761
+            },
+            "Agent 3": {
+              "count": 3676,
+              "union_ms": 316.116669
+            },
+            "Agent 4": {
+              "count": 3036,
+              "union_ms": 270.617851
+            }
+          }
+        },
+        {
+          "family": "GDN_math",
+          "count": 35736,
+          "sum_ms": 590.423692,
+          "union_ms": 568.349882,
+          "owners": {
+            "Agent 1": {
+              "count": 8449,
+              "union_ms": 138.796671
+            },
+            "Agent 2": {
+              "count": 10399,
+              "union_ms": 172.758353
+            },
+            "Agent 3": {
+              "count": 8884,
+              "union_ms": 146.740298
+            },
+            "Agent 4": {
+              "count": 8004,
+              "union_ms": 132.128074
+            }
+          }
+        },
+        {
+          "family": "Q6K_X_head_path",
+          "count": 1368,
+          "sum_ms": 562.03477,
+          "union_ms": 562.03477,
+          "owners": {
+            "Agent 4": {
+              "count": 1368,
+              "union_ms": 562.03477
+            }
+          }
+        },
+        {
+          "family": "QSA_attention",
+          "count": 9540,
+          "sum_ms": 491.700443,
+          "union_ms": 487.836089,
+          "owners": {
+            "Agent 4": {
+              "count": 3840,
+              "union_ms": 199.662035
+            },
+            "Agent 1": {
+              "count": 1300,
+              "union_ms": 66.796262
+            },
+            "Agent 2": {
+              "count": 1950,
+              "union_ms": 99.909235
+            },
+            "Agent 3": {
+              "count": 2450,
+              "union_ms": 125.332911
+            }
+          }
+        },
+        {
+          "family": "mapped_exchange_and_flags",
+          "count": 63046,
+          "sum_ms": 471.700969,
+          "union_ms": 460.460728,
+          "owners": {
+            "Agent 4": {
+              "count": 16260,
+              "union_ms": 120.264701
+            },
+            "Agent 1": {
+              "count": 13649,
+              "union_ms": 91.187584
+            },
+            "Agent 2": {
+              "count": 16899,
+              "union_ms": 133.683816
+            },
+            "Agent 3": {
+              "count": 16238,
+              "union_ms": 126.563151
+            }
+          }
+        },
+        {
+          "family": "dense_BF16",
+          "count": 39729,
+          "sum_ms": 446.691803,
+          "union_ms": 436.594396,
+          "owners": {
+            "Agent 4": {
+              "count": 10464,
+              "union_ms": 121.47868
+            },
+            "Agent 1": {
+              "count": 8450,
+              "union_ms": 111.132389
+            },
+            "Agent 2": {
+              "count": 10400,
+              "union_ms": 105.187001
+            },
+            "Agent 3": {
+              "count": 10415,
+              "union_ms": 106.886053
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q5_0",
+          "count": 6231,
+          "sum_ms": 438.789666,
+          "union_ms": 435.250241,
+          "owners": {
+            "Agent 1": {
+              "count": 2275,
+              "union_ms": 175.59215
+            },
+            "Agent 2": {
+              "count": 1625,
+              "union_ms": 104.000434
+            },
+            "Agent 3": {
+              "count": 1227,
+              "union_ms": 83.021095
+            },
+            "Agent 4": {
+              "count": 1104,
+              "union_ms": 76.175987
+            }
+          }
+        },
+        {
+          "family": "activation_quantize",
+          "count": 99644,
+          "sum_ms": 437.927023,
+          "union_ms": 410.926277,
+          "owners": {
+            "Agent 4": {
+              "count": 30251,
+              "union_ms": 126.505427
+            },
+            "Agent 1": {
+              "count": 20150,
+              "union_ms": 84.984762
+            },
+            "Agent 2": {
+              "count": 25350,
+              "union_ms": 107.757266
+            },
+            "Agent 3": {
+              "count": 23893,
+              "union_ms": 97.930078
+            }
+          }
+        },
+        {
+          "family": "expert_down_IQ4_NL",
+          "count": 7888,
+          "sum_ms": 405.793137,
+          "union_ms": 403.089649,
+          "owners": {
+            "Agent 1": {
+              "count": 650,
+              "union_ms": 36.41229
+            },
+            "Agent 2": {
+              "count": 2275,
+              "union_ms": 114.021716
+            },
+            "Agent 3": {
+              "count": 2755,
+              "union_ms": 136.552111
+            },
+            "Agent 4": {
+              "count": 2208,
+              "union_ms": 118.80702
+            }
+          }
+        },
+        {
+          "family": "routing",
+          "count": 16953,
+          "sum_ms": 201.345351,
+          "union_ms": 199.640303,
+          "owners": {
+            "Agent 4": {
+              "count": 5496,
+              "union_ms": 65.183021
+            },
+            "Agent 1": {
+              "count": 3250,
+              "union_ms": 38.343332
+            },
+            "Agent 2": {
+              "count": 4225,
+              "union_ms": 50.851978
+            },
+            "Agent 3": {
+              "count": 3982,
+              "union_ms": 46.96702
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ4_XS",
+          "count": 1882,
+          "sum_ms": 143.529402,
+          "union_ms": 143.489148,
+          "owners": {
+            "Agent 2": {
+              "count": 1300,
+              "union_ms": 96.446852
+            },
+            "Agent 3": {
+              "count": 306,
+              "union_ms": 23.358075
+            },
+            "Agent 4": {
+              "count": 276,
+              "union_ms": 23.724475
+            }
+          }
+        },
+        {
+          "family": "RoPE_and_KV_append",
+          "count": 18406,
+          "sum_ms": 123.720571,
+          "union_ms": 123.480354,
+          "owners": {
+            "Agent 1": {
+              "count": 2925,
+              "union_ms": 20.638214
+            },
+            "Agent 2": {
+              "count": 4225,
+              "union_ms": 28.862871
+            },
+            "Agent 3": {
+              "count": 5209,
+              "union_ms": 34.449739
+            },
+            "Agent 4": {
+              "count": 6047,
+              "union_ms": 39.769747
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ2_S",
+          "count": 1300,
+          "sum_ms": 114.770961,
+          "union_ms": 113.521274,
+          "owners": {
+            "Agent 1": {
+              "count": 975,
+              "union_ms": 89.118011
+            },
+            "Agent 2": {
+              "count": 325,
+              "union_ms": 25.65295
+            }
+          }
+        },
+        {
+          "family": "sampling_softmax",
+          "count": 3828,
+          "sum_ms": 113.225256,
+          "union_ms": 113.225256,
+          "owners": {
+            "Agent 4": {
+              "count": 3828,
+              "union_ms": 113.225256
+            }
+          }
+        },
+        {
+          "family": "expert_combine",
+          "count": 30630,
+          "sum_ms": 111.077207,
+          "union_ms": 110.870878,
+          "owners": {
+            "Agent 4": {
+              "count": 7716,
+              "union_ms": 28.814062
+            },
+            "Agent 1": {
+              "count": 6500,
+              "union_ms": 23.590056
+            },
+            "Agent 2": {
+              "count": 8450,
+              "union_ms": 29.90942
+            },
+            "Agent 3": {
+              "count": 7964,
+              "union_ms": 28.763669
+            }
+          }
+        },
+        {
+          "family": "RMS_norm",
+          "count": 17353,
+          "sum_ms": 85.071973,
+          "union_ms": 84.90403,
+          "owners": {
+            "Agent 4": {
+              "count": 6852,
+              "union_ms": 39.160796
+            },
+            "Agent 1": {
+              "count": 3900,
+              "union_ms": 18.39839
+            },
+            "Agent 2": {
+              "count": 2925,
+              "union_ms": 12.247352
+            },
+            "Agent 3": {
+              "count": 3676,
+              "union_ms": 15.265435
+            }
+          }
+        },
+        {
+          "family": "runtime_copy_kernel",
+          "count": 3376,
+          "sum_ms": 88.011421,
+          "union_ms": 84.60172,
+          "owners": {
+            "Agent 4": {
+              "count": 1643,
+              "union_ms": 6.982718
+            },
+            "Agent 1": {
+              "count": 1023,
+              "union_ms": 26.841896
+            },
+            "Agent 2": {
+              "count": 373,
+              "union_ms": 29.9099
+            },
+            "Agent 3": {
+              "count": 337,
+              "union_ms": 24.276907
+            }
+          }
+        },
+        {
+          "family": "SwiGLU",
+          "count": 14769,
+          "sum_ms": 62.678372,
+          "union_ms": 62.57445,
+          "owners": {
+            "Agent 1": {
+              "count": 3250,
+              "union_ms": 13.794713
+            },
+            "Agent 2": {
+              "count": 4225,
+              "union_ms": 17.994235
+            },
+            "Agent 3": {
+              "count": 3982,
+              "union_ms": 16.77023
+            },
+            "Agent 4": {
+              "count": 3312,
+              "union_ms": 14.119194
+            }
+          }
+        },
+        {
+          "family": "other_kernel",
+          "count": 14356,
+          "sum_ms": 60.107808,
+          "union_ms": 59.984245,
+          "owners": {
+            "Agent 1": {
+              "count": 4225,
+              "union_ms": 18.20606
+            },
+            "Agent 4": {
+              "count": 7931,
+              "union_ms": 32.707351
+            },
+            "Agent 2": {
+              "count": 975,
+              "union_ms": 4.089759
+            },
+            "Agent 3": {
+              "count": 1225,
+              "union_ms": 5.104638
+            }
+          }
+        },
+        {
+          "family": "GDN_postops",
+          "count": 15861,
+          "sum_ms": 59.883962,
+          "union_ms": 59.782268,
+          "owners": {
+            "Agent 4": {
+              "count": 4404,
+              "union_ms": 15.971511
+            },
+            "Agent 1": {
+              "count": 3250,
+              "union_ms": 13.23359
+            },
+            "Agent 2": {
+              "count": 4225,
+              "union_ms": 15.634236
+            },
+            "Agent 3": {
+              "count": 3982,
+              "union_ms": 15.044625
+            }
+          }
+        },
+        {
+          "family": "MTP_grouped_experts",
+          "count": 2184,
+          "sum_ms": 59.301587,
+          "union_ms": 59.301587,
+          "owners": {
+            "Agent 4": {
+              "count": 2184,
+              "union_ms": 59.301587
+            }
+          }
+        },
+        {
+          "family": "QSA_index_select",
+          "count": 7356,
+          "sum_ms": 49.4451,
+          "union_ms": 49.434439,
+          "owners": {
+            "Agent 1": {
+              "count": 1300,
+              "union_ms": 8.742712
+            },
+            "Agent 2": {
+              "count": 1950,
+              "union_ms": 13.171833
+            },
+            "Agent 3": {
+              "count": 2450,
+              "union_ms": 16.297379
+            },
+            "Agent 4": {
+              "count": 1656,
+              "union_ms": 11.233119
+            }
+          }
+        },
+        {
+          "family": "KV_selected_resolve",
+          "count": 3678,
+          "sum_ms": 37.959668,
+          "union_ms": 37.954504,
+          "owners": {
+            "Agent 1": {
+              "count": 650,
+              "union_ms": 6.659518
+            },
+            "Agent 2": {
+              "count": 975,
+              "union_ms": 10.026716
+            },
+            "Agent 3": {
+              "count": 1225,
+              "union_ms": 12.476796
+            },
+            "Agent 4": {
+              "count": 828,
+              "union_ms": 8.796638
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q2_0",
+          "count": 650,
+          "sum_ms": 36.19565,
+          "union_ms": 36.19565,
+          "owners": {
+            "Agent 1": {
+              "count": 325,
+              "union_ms": 18.612456
+            },
+            "Agent 2": {
+              "count": 325,
+              "union_ms": 17.583194
+            }
+          }
+        },
+        {
+          "family": "KV_update",
+          "count": 4771,
+          "sum_ms": 31.98911,
+          "union_ms": 31.969449,
+          "owners": {
+            "Agent 4": {
+              "count": 1920,
+              "union_ms": 12.876158
+            },
+            "Agent 1": {
+              "count": 650,
+              "union_ms": 4.643356
+            },
+            "Agent 2": {
+              "count": 975,
+              "union_ms": 6.078398
+            },
+            "Agent 3": {
+              "count": 1226,
+              "union_ms": 8.391198
+            }
+          }
+        },
+        {
+          "family": "KV_selected_copy",
+          "count": 3678,
+          "sum_ms": 21.891514,
+          "union_ms": 21.891514,
+          "owners": {
+            "Agent 1": {
+              "count": 650,
+              "union_ms": 3.815998
+            },
+            "Agent 2": {
+              "count": 975,
+              "union_ms": 5.67072
+            },
+            "Agent 3": {
+              "count": 1225,
+              "union_ms": 7.226556
+            },
+            "Agent 4": {
+              "count": 828,
+              "union_ms": 5.17824
+            }
+          }
+        },
+        {
+          "family": "device_copy",
+          "count": 3678,
+          "sum_ms": 15.469595,
+          "union_ms": 15.468431,
+          "owners": {
+            "Agent 1": {
+              "count": 650,
+              "union_ms": 2.745918
+            },
+            "Agent 2": {
+              "count": 975,
+              "union_ms": 4.1144
+            },
+            "Agent 3": {
+              "count": 1225,
+              "union_ms": 5.149919
+            },
+            "Agent 4": {
+              "count": 828,
+              "union_ms": 3.459358
+            }
+          }
+        },
+        {
+          "family": "embedding",
+          "count": 1417,
+          "sum_ms": 10.168317,
+          "union_ms": 10.168317,
+          "owners": {
+            "Agent 4": {
+              "count": 1092,
+              "union_ms": 7.808639
+            },
+            "Agent 1": {
+              "count": 325,
+              "union_ms": 2.359678
+            }
+          }
+        }
+      ],
+      "all_target_launches_have_kernel_correlation": true,
+      "all_target_kernels_have_API_correlation": true,
+      "kernels_start_after_correlated_API": true,
+      "family_unions_may_overlap_each_other": true,
+      "not_independently_removable_time": true
+    },
+    "FIRST-actual-tool-append97/PP_and_TTFT": {
+      "wall_ms": 1908.753917,
+      "families": [
+        {
+          "family": "BLAS_GEMM",
+          "count": 998,
+          "sum_ms": 491.786982,
+          "union_ms": 491.786844,
+          "owners": {
+            "Agent 1": {
+              "count": 210,
+              "union_ms": 103.516385
+            },
+            "Agent 2": {
+              "count": 270,
+              "union_ms": 132.276904
+            },
+            "Agent 3": {
+              "count": 269,
+              "union_ms": 133.068332
+            },
+            "Agent 4": {
+              "count": 249,
+              "union_ms": 122.925223
+            }
+          }
+        },
+        {
+          "family": "MMQ_direct_UD",
+          "count": 824,
+          "sum_ms": 324.666123,
+          "union_ms": 324.666024,
+          "owners": {
+            "Agent 1": {
+              "count": 144,
+              "union_ms": 58.167373
+            },
+            "Agent 2": {
+              "count": 166,
+              "union_ms": 67.107018
+            },
+            "Agent 3": {
+              "count": 268,
+              "union_ms": 104.883649
+            },
+            "Agent 4": {
+              "count": 246,
+              "union_ms": 94.507984
+            }
+          }
+        },
+        {
+          "family": "MMQ",
+          "count": 202,
+          "sum_ms": 75.06556,
+          "union_ms": 75.06556,
+          "owners": {
+            "Agent 1": {
+              "count": 68,
+              "union_ms": 24.960779
+            },
+            "Agent 2": {
+              "count": 94,
+              "union_ms": 35.401266
+            },
+            "Agent 3": {
+              "count": 22,
+              "union_ms": 7.139198
+            },
+            "Agent 4": {
+              "count": 18,
+              "union_ms": 7.564317
+            }
+          }
+        },
+        {
+          "family": "QSA_attention",
+          "count": 120,
+          "sum_ms": 41.849585,
+          "union_ms": 41.849585,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 6.947995
+            },
+            "Agent 2": {
+              "count": 30,
+              "union_ms": 10.454875
+            },
+            "Agent 3": {
+              "count": 40,
+              "union_ms": 13.986716
+            },
+            "Agent 4": {
+              "count": 30,
+              "union_ms": 10.459999
+            }
+          }
+        },
+        {
+          "family": "MMQ_stage_or_group",
+          "count": 1410,
+          "sum_ms": 31.04719,
+          "union_ms": 31.04719,
+          "owners": {
+            "Agent 1": {
+              "count": 261,
+              "union_ms": 4.719677
+            },
+            "Agent 2": {
+              "count": 342,
+              "union_ms": 10.460799
+            },
+            "Agent 3": {
+              "count": 423,
+              "union_ms": 8.562396
+            },
+            "Agent 4": {
+              "count": 384,
+              "union_ms": 7.304318
+            }
+          }
+        },
+        {
+          "family": "GDN_math",
+          "count": 340,
+          "sum_ms": 17.181959,
+          "union_ms": 17.061705,
+          "owners": {
+            "Agent 1": {
+              "count": 76,
+              "union_ms": 3.856588
+            },
+            "Agent 2": {
+              "count": 94,
+              "union_ms": 4.744214
+            },
+            "Agent 3": {
+              "count": 85,
+              "union_ms": 4.226437
+            },
+            "Agent 4": {
+              "count": 85,
+              "union_ms": 4.35472
+            }
+          }
+        },
+        {
+          "family": "dense_Q6K_stock",
+          "count": 424,
+          "sum_ms": 16.400467,
+          "union_ms": 16.400467,
+          "owners": {
+            "Agent 1": {
+              "count": 80,
+              "union_ms": 3.237116
+            },
+            "Agent 2": {
+              "count": 116,
+              "union_ms": 4.607995
+            },
+            "Agent 3": {
+              "count": 120,
+              "union_ms": 4.378236
+            },
+            "Agent 4": {
+              "count": 108,
+              "union_ms": 4.17712
+            }
+          }
+        },
+        {
+          "family": "dequant",
+          "count": 301,
+          "sum_ms": 14.390074,
+          "union_ms": 14.390074,
+          "owners": {
+            "Agent 1": {
+              "count": 63,
+              "union_ms": 3.023997
+            },
+            "Agent 2": {
+              "count": 81,
+              "union_ms": 3.871999
+            },
+            "Agent 3": {
+              "count": 82,
+              "union_ms": 3.861439
+            },
+            "Agent 4": {
+              "count": 75,
+              "union_ms": 3.632639
+            }
+          }
+        },
+        {
+          "family": "dense_Q8_0",
+          "count": 268,
+          "sum_ms": 12.229914,
+          "union_ms": 12.229914,
+          "owners": {
+            "Agent 4": {
+              "count": 129,
+              "union_ms": 5.866558
+            },
+            "Agent 1": {
+              "count": 49,
+              "union_ms": 2.239996
+            },
+            "Agent 2": {
+              "count": 46,
+              "union_ms": 2.05536
+            },
+            "Agent 3": {
+              "count": 44,
+              "union_ms": 2.068
+            }
+          }
+        },
+        {
+          "family": "HC_fused_read",
+          "count": 196,
+          "sum_ms": 11.900477,
+          "union_ms": 11.900477,
+          "owners": {
+            "Agent 4": {
+              "count": 52,
+              "union_ms": 3.18192
+            },
+            "Agent 1": {
+              "count": 40,
+              "union_ms": 2.406559
+            },
+            "Agent 2": {
+              "count": 52,
+              "union_ms": 3.173438
+            },
+            "Agent 3": {
+              "count": 52,
+              "union_ms": 3.13856
+            }
+          }
+        },
+        {
+          "family": "other_kernel",
+          "count": 755,
+          "sum_ms": 9.866396,
+          "union_ms": 9.866396,
+          "owners": {
+            "Agent 1": {
+              "count": 178,
+              "union_ms": 2.142879
+            },
+            "Agent 2": {
+              "count": 191,
+              "union_ms": 2.57568
+            },
+            "Agent 3": {
+              "count": 194,
+              "union_ms": 2.680958
+            },
+            "Agent 4": {
+              "count": 192,
+              "union_ms": 2.466879
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ3_XXS",
+          "count": 76,
+          "sum_ms": 8.091356,
+          "union_ms": 8.091356,
+          "owners": {
+            "Agent 1": {
+              "count": 14,
+              "union_ms": 1.424797
+            },
+            "Agent 2": {
+              "count": 16,
+              "union_ms": 1.57392
+            },
+            "Agent 3": {
+              "count": 24,
+              "union_ms": 2.66624
+            },
+            "Agent 4": {
+              "count": 22,
+              "union_ms": 2.426399
+            }
+          }
+        },
+        {
+          "family": "dense_BF16",
+          "count": 245,
+          "sum_ms": 7.548156,
+          "union_ms": 7.548156,
+          "owners": {
+            "Agent 1": {
+              "count": 53,
+              "union_ms": 1.646399
+            },
+            "Agent 2": {
+              "count": 64,
+              "union_ms": 1.889119
+            },
+            "Agent 3": {
+              "count": 68,
+              "union_ms": 2.131999
+            },
+            "Agent 4": {
+              "count": 60,
+              "union_ms": 1.880639
+            }
+          }
+        },
+        {
+          "family": "sync_wait_kernel",
+          "count": 192,
+          "sum_ms": 6.718077,
+          "union_ms": 6.718077,
+          "owners": {
+            "Agent 1": {
+              "count": 40,
+              "union_ms": 1.017279
+            },
+            "Agent 2": {
+              "count": 52,
+              "union_ms": 3.125758
+            },
+            "Agent 3": {
+              "count": 52,
+              "union_ms": 1.85504
+            },
+            "Agent 4": {
+              "count": 48,
+              "union_ms": 0.72
+            }
+          }
+        },
+        {
+          "family": "activation_quantize",
+          "count": 1218,
+          "sum_ms": 6.503827,
+          "union_ms": 6.375829,
+          "owners": {
+            "Agent 1": {
+              "count": 241,
+              "union_ms": 1.285753
+            },
+            "Agent 2": {
+              "count": 299,
+              "union_ms": 1.581598
+            },
+            "Agent 3": {
+              "count": 314,
+              "union_ms": 1.63792
+            },
+            "Agent 4": {
+              "count": 364,
+              "union_ms": 1.870558
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q5_0",
+          "count": 40,
+          "sum_ms": 4.837918,
+          "union_ms": 4.837918,
+          "owners": {
+            "Agent 1": {
+              "count": 14,
+              "union_ms": 1.716479
+            },
+            "Agent 2": {
+              "count": 10,
+              "union_ms": 1.16064
+            },
+            "Agent 3": {
+              "count": 8,
+              "union_ms": 0.985759
+            },
+            "Agent 4": {
+              "count": 8,
+              "union_ms": 0.97504
+            }
+          }
+        },
+        {
+          "family": "KV_selected_copy",
+          "count": 24,
+          "sum_ms": 3.33488,
+          "union_ms": 3.33488,
+          "owners": {
+            "Agent 1": {
+              "count": 4,
+              "union_ms": 0.37008
+            },
+            "Agent 2": {
+              "count": 6,
+              "union_ms": 0.79104
+            },
+            "Agent 3": {
+              "count": 8,
+              "union_ms": 1.22144
+            },
+            "Agent 4": {
+              "count": 6,
+              "union_ms": 0.95232
+            }
+          }
+        },
+        {
+          "family": "expert_down_IQ4_NL",
+          "count": 52,
+          "sum_ms": 3.275199,
+          "union_ms": 3.275199,
+          "owners": {
+            "Agent 1": {
+              "count": 4,
+              "union_ms": 0.24832
+            },
+            "Agent 2": {
+              "count": 14,
+              "union_ms": 0.84
+            },
+            "Agent 3": {
+              "count": 18,
+              "union_ms": 1.163679
+            },
+            "Agent 4": {
+              "count": 16,
+              "union_ms": 1.0232
+            }
+          }
+        },
+        {
+          "family": "QSA_index_select",
+          "count": 60,
+          "sum_ms": 3.140799,
+          "union_ms": 3.140799,
+          "owners": {
+            "Agent 1": {
+              "count": 10,
+              "union_ms": 0.546239
+            },
+            "Agent 2": {
+              "count": 15,
+              "union_ms": 0.78016
+            },
+            "Agent 3": {
+              "count": 20,
+              "union_ms": 1.02752
+            },
+            "Agent 4": {
+              "count": 15,
+              "union_ms": 0.78688
+            }
+          }
+        },
+        {
+          "family": "mapped_exchange_and_flags",
+          "count": 387,
+          "sum_ms": 3.025916,
+          "union_ms": 3.025916,
+          "owners": {
+            "Agent 1": {
+              "count": 85,
+              "union_ms": 0.59568
+            },
+            "Agent 2": {
+              "count": 104,
+              "union_ms": 0.873599
+            },
+            "Agent 3": {
+              "count": 106,
+              "union_ms": 0.842717
+            },
+            "Agent 4": {
+              "count": 92,
+              "union_ms": 0.71392
+            }
+          }
+        },
+        {
+          "family": "Q6K_X_head_path",
+          "count": 2,
+          "sum_ms": 2.86928,
+          "union_ms": 2.86928,
+          "owners": {
+            "Agent 4": {
+              "count": 2,
+              "union_ms": 2.86928
+            }
+          }
+        },
+        {
+          "family": "routing",
+          "count": 144,
+          "sum_ms": 2.802079,
+          "union_ms": 2.802079,
+          "owners": {
+            "Agent 1": {
+              "count": 30,
+              "union_ms": 0.59296
+            },
+            "Agent 2": {
+              "count": 39,
+              "union_ms": 0.768
+            },
+            "Agent 3": {
+              "count": 39,
+              "union_ms": 0.73952
+            },
+            "Agent 4": {
+              "count": 36,
+              "union_ms": 0.701599
+            }
+          }
+        },
+        {
+          "family": "HC_split_read",
+          "count": 49,
+          "sum_ms": 1.721279,
+          "union_ms": 1.721279,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.04272
+            },
+            "Agent 2": {
+              "count": 1,
+              "union_ms": 0.024
+            },
+            "Agent 3": {
+              "count": 1,
+              "union_ms": 0.02384
+            },
+            "Agent 4": {
+              "count": 45,
+              "union_ms": 1.630719
+            }
+          }
+        },
+        {
+          "family": "RoPE_and_KV_append",
+          "count": 245,
+          "sum_ms": 1.626719,
+          "union_ms": 1.626719,
+          "owners": {
+            "Agent 1": {
+              "count": 25,
+              "union_ms": 0.200479
+            },
+            "Agent 2": {
+              "count": 37,
+              "union_ms": 0.29632
+            },
+            "Agent 3": {
+              "count": 49,
+              "union_ms": 0.37744
+            },
+            "Agent 4": {
+              "count": 134,
+              "union_ms": 0.75248
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ4_XS",
+          "count": 12,
+          "sum_ms": 1.17184,
+          "union_ms": 1.17184,
+          "owners": {
+            "Agent 2": {
+              "count": 8,
+              "union_ms": 0.80336
+            },
+            "Agent 3": {
+              "count": 2,
+              "union_ms": 0.19568
+            },
+            "Agent 4": {
+              "count": 2,
+              "union_ms": 0.1728
+            }
+          }
+        },
+        {
+          "family": "RMS_norm",
+          "count": 165,
+          "sum_ms": 1.0352,
+          "union_ms": 1.0352,
+          "owners": {
+            "Agent 1": {
+              "count": 36,
+              "union_ms": 0.24592
+            },
+            "Agent 2": {
+              "count": 27,
+              "union_ms": 0.1552
+            },
+            "Agent 3": {
+              "count": 36,
+              "union_ms": 0.20416
+            },
+            "Agent 4": {
+              "count": 66,
+              "union_ms": 0.42992
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ2_S",
+          "count": 8,
+          "sum_ms": 0.80464,
+          "union_ms": 0.80464,
+          "owners": {
+            "Agent 1": {
+              "count": 6,
+              "union_ms": 0.66208
+            },
+            "Agent 2": {
+              "count": 2,
+              "union_ms": 0.14256
+            }
+          }
+        },
+        {
+          "family": "expert_combine",
+          "count": 192,
+          "sum_ms": 0.70912,
+          "union_ms": 0.70912,
+          "owners": {
+            "Agent 1": {
+              "count": 40,
+              "union_ms": 0.14736
+            },
+            "Agent 2": {
+              "count": 52,
+              "union_ms": 0.1912
+            },
+            "Agent 3": {
+              "count": 52,
+              "union_ms": 0.19168
+            },
+            "Agent 4": {
+              "count": 48,
+              "union_ms": 0.17888
+            }
+          }
+        },
+        {
+          "family": "runtime_copy_kernel",
+          "count": 117,
+          "sum_ms": 0.70512,
+          "union_ms": 0.70512,
+          "owners": {
+            "Agent 1": {
+              "count": 16,
+              "union_ms": 0.12944
+            },
+            "Agent 2": {
+              "count": 14,
+              "union_ms": 0.13568
+            },
+            "Agent 3": {
+              "count": 18,
+              "union_ms": 0.14256
+            },
+            "Agent 4": {
+              "count": 69,
+              "union_ms": 0.29744
+            }
+          }
+        },
+        {
+          "family": "KV_update",
+          "count": 49,
+          "sum_ms": 0.68608,
+          "union_ms": 0.68608,
+          "owners": {
+            "Agent 1": {
+              "count": 6,
+              "union_ms": 0.09152
+            },
+            "Agent 2": {
+              "count": 9,
+              "union_ms": 0.14384
+            },
+            "Agent 3": {
+              "count": 12,
+              "union_ms": 0.19008
+            },
+            "Agent 4": {
+              "count": 22,
+              "union_ms": 0.26064
+            }
+          }
+        },
+        {
+          "family": "SwiGLU",
+          "count": 144,
+          "sum_ms": 0.6296,
+          "union_ms": 0.6296,
+          "owners": {
+            "Agent 1": {
+              "count": 30,
+              "union_ms": 0.13056
+            },
+            "Agent 2": {
+              "count": 39,
+              "union_ms": 0.17488
+            },
+            "Agent 3": {
+              "count": 39,
+              "union_ms": 0.1664
+            },
+            "Agent 4": {
+              "count": 36,
+              "union_ms": 0.15776
+            }
+          }
+        },
+        {
+          "family": "KV_selected_resolve",
+          "count": 24,
+          "sum_ms": 0.52,
+          "union_ms": 0.52,
+          "owners": {
+            "Agent 1": {
+              "count": 4,
+              "union_ms": 0.0864
+            },
+            "Agent 2": {
+              "count": 6,
+              "union_ms": 0.1272
+            },
+            "Agent 3": {
+              "count": 8,
+              "union_ms": 0.17264
+            },
+            "Agent 4": {
+              "count": 6,
+              "union_ms": 0.13376
+            }
+          }
+        },
+        {
+          "family": "GDN_postops",
+          "count": 96,
+          "sum_ms": 0.42304,
+          "union_ms": 0.42304,
+          "owners": {
+            "Agent 1": {
+              "count": 20,
+              "union_ms": 0.07024
+            },
+            "Agent 2": {
+              "count": 26,
+              "union_ms": 0.12016
+            },
+            "Agent 3": {
+              "count": 26,
+              "union_ms": 0.12992
+            },
+            "Agent 4": {
+              "count": 24,
+              "union_ms": 0.10272
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q2_0",
+          "count": 4,
+          "sum_ms": 0.2328,
+          "union_ms": 0.2328,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.1384
+            },
+            "Agent 2": {
+              "count": 2,
+              "union_ms": 0.0944
+            }
+          }
+        },
+        {
+          "family": "sampling_softmax",
+          "count": 3,
+          "sum_ms": 0.1832,
+          "union_ms": 0.1832,
+          "owners": {
+            "Agent 4": {
+              "count": 3,
+              "union_ms": 0.1832
+            }
+          }
+        },
+        {
+          "family": "embedding",
+          "count": 16,
+          "sum_ms": 0.16208,
+          "union_ms": 0.16208,
+          "owners": {
+            "Agent 1": {
+              "count": 3,
+              "union_ms": 0.048
+            },
+            "Agent 4": {
+              "count": 13,
+              "union_ms": 0.11408
+            }
+          }
+        },
+        {
+          "family": "device_copy",
+          "count": 12,
+          "sum_ms": 0.05136,
+          "union_ms": 0.05136,
+          "owners": {
+            "Agent 1": {
+              "count": 2,
+              "union_ms": 0.00848
+            },
+            "Agent 2": {
+              "count": 3,
+              "union_ms": 0.01328
+            },
+            "Agent 3": {
+              "count": 4,
+              "union_ms": 0.01696
+            },
+            "Agent 4": {
+              "count": 3,
+              "union_ms": 0.01264
+            }
+          }
+        }
+      ],
+      "all_target_launches_have_kernel_correlation": true,
+      "all_target_kernels_have_API_correlation": true,
+      "kernels_start_after_correlated_API": true,
+      "family_unions_may_overlap_each_other": true,
+      "not_independently_removable_time": true
+    },
+    "FIRST-actual-tool-append97/emitted_decode": {
+      "wall_ms": 1756.094562,
+      "families": [
+        {
+          "family": "sync_wait_kernel",
+          "count": 7082,
+          "sum_ms": 660.407895,
+          "union_ms": 515.455387,
+          "owners": {
+            "Agent 1": {
+              "count": 1540,
+              "union_ms": 100.893838
+            },
+            "Agent 2": {
+              "count": 2002,
+              "union_ms": 207.406306
+            },
+            "Agent 3": {
+              "count": 1932,
+              "union_ms": 181.7993
+            },
+            "Agent 4": {
+              "count": 1608,
+              "union_ms": 170.308451
+            }
+          }
+        },
+        {
+          "family": "dense_Q6K_signed",
+          "count": 15624,
+          "sum_ms": 410.740934,
+          "union_ms": 391.534281,
+          "owners": {
+            "Agent 1": {
+              "count": 3080,
+              "union_ms": 81.662643
+            },
+            "Agent 2": {
+              "count": 4466,
+              "union_ms": 117.743156
+            },
+            "Agent 3": {
+              "count": 4460,
+              "union_ms": 115.881721
+            },
+            "Agent 4": {
+              "count": 3618,
+              "union_ms": 95.453414
+            }
+          }
+        },
+        {
+          "family": "HC_fused_read",
+          "count": 7933,
+          "sum_ms": 400.74045,
+          "union_ms": 378.955969,
+          "owners": {
+            "Agent 4": {
+              "count": 2458,
+              "union_ms": 116.619818
+            },
+            "Agent 1": {
+              "count": 1540,
+              "union_ms": 79.843119
+            },
+            "Agent 2": {
+              "count": 2002,
+              "union_ms": 103.992753
+            },
+            "Agent 3": {
+              "count": 1933,
+              "union_ms": 100.28476
+            }
+          }
+        },
+        {
+          "family": "dense_Q8_0",
+          "count": 9010,
+          "sum_ms": 283.278769,
+          "union_ms": 269.758416,
+          "owners": {
+            "Agent 4": {
+              "count": 3756,
+              "union_ms": 94.99102
+            },
+            "Agent 1": {
+              "count": 1848,
+              "union_ms": 65.728426
+            },
+            "Agent 2": {
+              "count": 1771,
+              "union_ms": 62.320779
+            },
+            "Agent 3": {
+              "count": 1635,
+              "union_ms": 60.238544
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ3_XXS",
+          "count": 2784,
+          "sum_ms": 256.108055,
+          "union_ms": 251.644164,
+          "owners": {
+            "Agent 1": {
+              "count": 539,
+              "union_ms": 52.925239
+            },
+            "Agent 2": {
+              "count": 616,
+              "union_ms": 54.05085
+            },
+            "Agent 3": {
+              "count": 892,
+              "union_ms": 81.689257
+            },
+            "Agent 4": {
+              "count": 737,
+              "union_ms": 67.442709
+            }
+          }
+        },
+        {
+          "family": "QSA_attention",
+          "count": 2288,
+          "sum_ms": 153.120923,
+          "union_ms": 151.14455,
+          "owners": {
+            "Agent 4": {
+              "count": 924,
+              "union_ms": 67.859831
+            },
+            "Agent 1": {
+              "count": 308,
+              "union_ms": 19.243986
+            },
+            "Agent 2": {
+              "count": 462,
+              "union_ms": 28.892951
+            },
+            "Agent 3": {
+              "count": 594,
+              "union_ms": 37.124155
+            }
+          }
+        },
+        {
+          "family": "GDN_math",
+          "count": 8563,
+          "sum_ms": 141.943256,
+          "union_ms": 136.657993,
+          "owners": {
+            "Agent 1": {
+              "count": 2001,
+              "union_ms": 32.90098
+            },
+            "Agent 2": {
+              "count": 2463,
+              "union_ms": 41.011611
+            },
+            "Agent 3": {
+              "count": 2156,
+              "union_ms": 35.777072
+            },
+            "Agent 4": {
+              "count": 1943,
+              "union_ms": 32.253593
+            }
+          }
+        },
+        {
+          "family": "Q6K_X_head_path",
+          "count": 328,
+          "sum_ms": 135.768139,
+          "union_ms": 135.768139,
+          "owners": {
+            "Agent 4": {
+              "count": 328,
+              "union_ms": 135.768139
+            }
+          }
+        },
+        {
+          "family": "mapped_exchange_and_flags",
+          "count": 15116,
+          "sum_ms": 112.475639,
+          "union_ms": 109.954307,
+          "owners": {
+            "Agent 4": {
+              "count": 3939,
+              "union_ms": 30.027675
+            },
+            "Agent 1": {
+              "count": 3233,
+              "union_ms": 21.138545
+            },
+            "Agent 2": {
+              "count": 4003,
+              "union_ms": 31.43599
+            },
+            "Agent 3": {
+              "count": 3941,
+              "union_ms": 29.873429
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q5_0",
+          "count": 1491,
+          "sum_ms": 108.654812,
+          "union_ms": 108.268207,
+          "owners": {
+            "Agent 1": {
+              "count": 539,
+              "union_ms": 42.249394
+            },
+            "Agent 2": {
+              "count": 385,
+              "union_ms": 26.013908
+            },
+            "Agent 3": {
+              "count": 299,
+              "union_ms": 21.452632
+            },
+            "Agent 4": {
+              "count": 268,
+              "union_ms": 18.938878
+            }
+          }
+        },
+        {
+          "family": "dense_BF16",
+          "count": 9525,
+          "sum_ms": 109.489234,
+          "union_ms": 107.158068,
+          "owners": {
+            "Agent 4": {
+              "count": 2532,
+              "union_ms": 30.269433
+            },
+            "Agent 1": {
+              "count": 2002,
+              "union_ms": 26.825578
+            },
+            "Agent 2": {
+              "count": 2464,
+              "union_ms": 25.075671
+            },
+            "Agent 3": {
+              "count": 2527,
+              "union_ms": 26.785272
+            }
+          }
+        },
+        {
+          "family": "expert_down_IQ4_NL",
+          "count": 1896,
+          "sum_ms": 102.73917,
+          "union_ms": 102.01139,
+          "owners": {
+            "Agent 1": {
+              "count": 154,
+              "union_ms": 8.914556
+            },
+            "Agent 2": {
+              "count": 539,
+              "union_ms": 28.214231
+            },
+            "Agent 3": {
+              "count": 667,
+              "union_ms": 35.971347
+            },
+            "Agent 4": {
+              "count": 536,
+              "union_ms": 29.639036
+            }
+          }
+        },
+        {
+          "family": "activation_quantize",
+          "count": 23883,
+          "sum_ms": 105.769023,
+          "union_ms": 99.463633,
+          "owners": {
+            "Agent 4": {
+              "count": 7306,
+              "union_ms": 30.856922
+            },
+            "Agent 1": {
+              "count": 4774,
+              "union_ms": 20.010128
+            },
+            "Agent 2": {
+              "count": 6006,
+              "union_ms": 25.915823
+            },
+            "Agent 3": {
+              "count": 5797,
+              "union_ms": 23.981073
+            }
+          }
+        },
+        {
+          "family": "QSA_index_select",
+          "count": 1766,
+          "sum_ms": 66.933091,
+          "union_ms": 66.588363,
+          "owners": {
+            "Agent 1": {
+              "count": 308,
+              "union_ms": 12.07743
+            },
+            "Agent 2": {
+              "count": 462,
+              "union_ms": 17.120956
+            },
+            "Agent 3": {
+              "count": 594,
+              "union_ms": 22.251189
+            },
+            "Agent 4": {
+              "count": 402,
+              "union_ms": 15.483516
+            }
+          }
+        },
+        {
+          "family": "routing",
+          "count": 4063,
+          "sum_ms": 48.269746,
+          "union_ms": 48.116805,
+          "owners": {
+            "Agent 4": {
+              "count": 1326,
+              "union_ms": 15.739197
+            },
+            "Agent 1": {
+              "count": 770,
+              "union_ms": 9.118552
+            },
+            "Agent 2": {
+              "count": 1001,
+              "union_ms": 12.041919
+            },
+            "Agent 3": {
+              "count": 966,
+              "union_ms": 11.370078
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ4_XS",
+          "count": 449,
+          "sum_ms": 36.771669,
+          "union_ms": 36.771669,
+          "owners": {
+            "Agent 2": {
+              "count": 308,
+              "union_ms": 24.995829
+            },
+            "Agent 3": {
+              "count": 74,
+              "union_ms": 6.23216
+            },
+            "Agent 4": {
+              "count": 67,
+              "union_ms": 5.54368
+            }
+          }
+        },
+        {
+          "family": "RoPE_and_KV_append",
+          "count": 4416,
+          "sum_ms": 30.083507,
+          "union_ms": 29.995593,
+          "owners": {
+            "Agent 1": {
+              "count": 693,
+              "union_ms": 4.893118
+            },
+            "Agent 2": {
+              "count": 1001,
+              "union_ms": 6.886715
+            },
+            "Agent 3": {
+              "count": 1263,
+              "union_ms": 8.526558
+            },
+            "Agent 4": {
+              "count": 1459,
+              "union_ms": 9.777116
+            }
+          }
+        },
+        {
+          "family": "expert_GU_IQ2_S",
+          "count": 308,
+          "sum_ms": 27.382695,
+          "union_ms": 27.174284,
+          "owners": {
+            "Agent 1": {
+              "count": 231,
+              "union_ms": 21.359177
+            },
+            "Agent 2": {
+              "count": 77,
+              "union_ms": 6.023518
+            }
+          }
+        },
+        {
+          "family": "sampling_softmax",
+          "count": 917,
+          "sum_ms": 26.900315,
+          "union_ms": 26.900315,
+          "owners": {
+            "Agent 4": {
+              "count": 917,
+              "union_ms": 26.900315
+            }
+          }
+        },
+        {
+          "family": "expert_combine",
+          "count": 7343,
+          "sum_ms": 26.643341,
+          "union_ms": 26.594624,
+          "owners": {
+            "Agent 4": {
+              "count": 1869,
+              "union_ms": 6.982717
+            },
+            "Agent 1": {
+              "count": 1540,
+              "union_ms": 5.602712
+            },
+            "Agent 2": {
+              "count": 2002,
+              "union_ms": 7.079196
+            },
+            "Agent 3": {
+              "count": 1932,
+              "union_ms": 6.978716
+            }
+          }
+        },
+        {
+          "family": "RMS_norm",
+          "count": 4156,
+          "sum_ms": 20.400883,
+          "union_ms": 20.338891,
+          "owners": {
+            "Agent 4": {
+              "count": 1647,
+              "union_ms": 9.403359
+            },
+            "Agent 1": {
+              "count": 924,
+              "union_ms": 4.358077
+            },
+            "Agent 2": {
+              "count": 693,
+              "union_ms": 2.91616
+            },
+            "Agent 3": {
+              "count": 892,
+              "union_ms": 3.723287
+            }
+          }
+        },
+        {
+          "family": "runtime_copy_kernel",
+          "count": 802,
+          "sum_ms": 20.637411,
+          "union_ms": 19.981798,
+          "owners": {
+            "Agent 4": {
+              "count": 394,
+              "union_ms": 1.6632
+            },
+            "Agent 1": {
+              "count": 240,
+              "union_ms": 6.193913
+            },
+            "Agent 2": {
+              "count": 86,
+              "union_ms": 6.886555
+            },
+            "Agent 3": {
+              "count": 82,
+              "union_ms": 5.893743
+            }
+          }
+        },
+        {
+          "family": "KV_selected_resolve",
+          "count": 883,
+          "sum_ms": 15.952637,
+          "union_ms": 15.9231,
+          "owners": {
+            "Agent 1": {
+              "count": 154,
+              "union_ms": 2.841439
+            },
+            "Agent 2": {
+              "count": 231,
+              "union_ms": 4.16544
+            },
+            "Agent 3": {
+              "count": 297,
+              "union_ms": 5.288799
+            },
+            "Agent 4": {
+              "count": 201,
+              "union_ms": 3.656959
+            }
+          }
+        },
+        {
+          "family": "SwiGLU",
+          "count": 3541,
+          "sum_ms": 15.058074,
+          "union_ms": 15.036485,
+          "owners": {
+            "Agent 1": {
+              "count": 770,
+              "union_ms": 3.268956
+            },
+            "Agent 2": {
+              "count": 1001,
+              "union_ms": 4.28736
+            },
+            "Agent 3": {
+              "count": 966,
+              "union_ms": 4.070878
+            },
+            "Agent 4": {
+              "count": 804,
+              "union_ms": 3.43088
+            }
+          }
+        },
+        {
+          "family": "GDN_postops",
+          "count": 3802,
+          "sum_ms": 14.787516,
+          "union_ms": 14.768851,
+          "owners": {
+            "Agent 4": {
+              "count": 1065,
+              "union_ms": 4.033279
+            },
+            "Agent 1": {
+              "count": 770,
+              "union_ms": 3.1024
+            },
+            "Agent 2": {
+              "count": 1001,
+              "union_ms": 3.820319
+            },
+            "Agent 3": {
+              "count": 966,
+              "union_ms": 3.831518
+            }
+          }
+        },
+        {
+          "family": "other_kernel",
+          "count": 3429,
+          "sum_ms": 14.35103,
+          "union_ms": 14.308822,
+          "owners": {
+            "Agent 1": {
+              "count": 1001,
+              "union_ms": 4.330552
+            },
+            "Agent 4": {
+              "count": 1900,
+              "union_ms": 7.835039
+            },
+            "Agent 2": {
+              "count": 231,
+              "union_ms": 0.95376
+            },
+            "Agent 3": {
+              "count": 297,
+              "union_ms": 1.231679
+            }
+          }
+        },
+        {
+          "family": "MTP_grouped_experts",
+          "count": 522,
+          "sum_ms": 14.240154,
+          "union_ms": 14.240154,
+          "owners": {
+            "Agent 4": {
+              "count": 522,
+              "union_ms": 14.240154
+            }
+          }
+        },
+        {
+          "family": "KV_selected_copy",
+          "count": 883,
+          "sum_ms": 12.1272,
+          "union_ms": 12.103536,
+          "owners": {
+            "Agent 1": {
+              "count": 154,
+              "union_ms": 2.26768
+            },
+            "Agent 2": {
+              "count": 231,
+              "union_ms": 3.08624
+            },
+            "Agent 3": {
+              "count": 297,
+              "union_ms": 3.93248
+            },
+            "Agent 4": {
+              "count": 201,
+              "union_ms": 2.8408
+            }
+          }
+        },
+        {
+          "family": "expert_down_Q2_0",
+          "count": 154,
+          "sum_ms": 8.690552,
+          "union_ms": 8.690552,
+          "owners": {
+            "Agent 1": {
+              "count": 77,
+              "union_ms": 4.502397
+            },
+            "Agent 2": {
+              "count": 77,
+              "union_ms": 4.188155
+            }
+          }
+        },
+        {
+          "family": "KV_update",
+          "count": 1144,
+          "sum_ms": 7.650237,
+          "union_ms": 7.631294,
+          "owners": {
+            "Agent 4": {
+              "count": 462,
+              "union_ms": 3.10864
+            },
+            "Agent 1": {
+              "count": 154,
+              "union_ms": 1.094879
+            },
+            "Agent 2": {
+              "count": 231,
+              "union_ms": 1.415358
+            },
+            "Agent 3": {
+              "count": 297,
+              "union_ms": 2.03136
+            }
+          }
+        },
+        {
+          "family": "device_copy",
+          "count": 883,
+          "sum_ms": 3.727039,
+          "union_ms": 3.722361,
+          "owners": {
+            "Agent 1": {
+              "count": 154,
+              "union_ms": 0.65248
+            },
+            "Agent 2": {
+              "count": 231,
+              "union_ms": 0.973919
+            },
+            "Agent 3": {
+              "count": 297,
+              "union_ms": 1.24336
+            },
+            "Agent 4": {
+              "count": 201,
+              "union_ms": 0.85728
+            }
+          }
+        },
+        {
+          "family": "embedding",
+          "count": 338,
+          "sum_ms": 2.42192,
+          "union_ms": 2.42192,
+          "owners": {
+            "Agent 4": {
+              "count": 261,
+              "union_ms": 1.84688
+            },
+            "Agent 1": {
+              "count": 77,
+              "union_ms": 0.57504
+            }
+          }
+        }
+      ],
+      "all_target_launches_have_kernel_correlation": true,
+      "all_target_kernels_have_API_correlation": true,
+      "kernels_start_after_correlated_API": true,
+      "family_unions_may_overlap_each_other": true,
+      "not_independently_removable_time": true
+    }
+  },
+  "main_targets_have_no_unmatched_launches": true,
+  "excluded_prime_and_equal_prefix_PP_have_incomplete_kernel_records": true,
+  "complete_trace_zero_loss_claim": false,
+  "limits": [
+    "No exposed dropped-record counter. Bidirectional target correlations are evidence for the selected targets, not proof of universal trace losslessness.",
+    "Do not derive complete prefill attribution for prime6747 or equal-prefix3185 from these traces.",
+    "Family unions and owner unions overlap; their sum is not wall time or removable speedup."
+  ]
+}

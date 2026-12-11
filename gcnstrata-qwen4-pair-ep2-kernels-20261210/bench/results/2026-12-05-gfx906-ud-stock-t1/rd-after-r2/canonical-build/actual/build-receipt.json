@@ -1,0 +1,111 @@
+{
+  "ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "ELFs": {
+    "strata": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188"
+  },
+  "GPU_devices_passed": false,
+  "GPU_qualification_performed_by_this_build": false,
+  "N4_kernel_object_sha256": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c",
+  "all_nine_static_libraries_byte_identical_to_isolated_v5": true,
+  "base_ELF": "de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a",
+  "build_directory": "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-hc-v5-main-982eaa89ca79-v1-build",
+  "build_tools_manifest_sha256": "e647cdd8271c796262c0c7285973aa64d679c2d8c834d05e35265172fef0e3da",
+  "built": true,
+  "commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+  "complete_static_libraries": {
+    "libstrata_core.a": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_kernels_cpu.a": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+    "libstrata_mmq.a": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+    "libstrata_mmq_w4a4.a": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+    "libstrata_prefill.a": "5cfb2a4faa8ee7b70b8e175dabc1c5c0cb32b29863b0ee5b17cbb9d85d87e3af",
+    "libstrata_qwen35.a": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "configure_sha256": "8d80dc9917a8e2e1cfce12d4d723b76b5fb86d6ce67c8212c4c24b4120e76079",
+  "delta_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/main-t1-hc-v5-982eaa89ca79-v1-delta",
+  "eight_static_libraries_byte_identical_to_I15": true,
+  "elapsed_s": 30.19632483899477,
+  "existing_N4_kernel_object_byte_identical": true,
+  "image": "sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646",
+  "isolated_v5_byte_identical": true,
+  "libraries": {
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_prefill.a": "5cfb2a4faa8ee7b70b8e175dabc1c5c0cb32b29863b0ee5b17cbb9d85d87e3af",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "only_prefill_static_library_differs_from_I15": true,
+  "production_before_after_evidence": {
+    "after_container_sha256": "df26a0fd4da3d3b62c70f745ace28f3c30c56fc8b2b89452972b3298cc0c3836",
+    "after_sha256": "bbdd7d66b080fc5feb4508a61ff899bcb2133572adba623aa834ef247e1fb1b3",
+    "authenticated_health_before_and_after": true,
+    "before_container_sha256": "df26a0fd4da3d3b62c70f745ace28f3c30c56fc8b2b89452972b3298cc0c3836",
+    "before_sha256": "bbdd7d66b080fc5feb4508a61ff899bcb2133572adba623aa834ef247e1fb1b3",
+    "same_container_id": true,
+    "same_kfd_pid": true,
+    "same_selected_compose_config_qualification_and_ELF": true
+  },
+  "production_mutated": false,
+  "production_promoted": false,
+  "root_proof_sha256": "7605748f95b0b01f51fcb7c29cf33b3581ddbff6006a795f4440178cc6a6c10e",
+  "selected_production_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "source_archive_sha256": "d4d16320790bec98a2899f446c5d92a6145553bbf7fab0c5116adcb989edecfc",
+  "source_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/main-t1-hc-v5-982eaa89ca79-v1-source",
+  "source_manifest_sha256": "35db72ba8ec85250b42a92c4a9f92564b471a1867ee145834e77917f08cc214d",
+  "source_receipt_sha256": "0083b977763d22dc7015c56da8022735c0f2edab7945225c5a84ba79f6e73c29",
+  "source_tree_sha256": "c015d845f04e29731540fbf14c7a876c865cc8a671ea6771c40df7a08c0a4693",
+  "status": "CANONICAL_T1_HC_V5_CPU_BUILD_BYTE_PARITY_PASS",
+  "steps": [
+    {
+      "command": [
+        "cmake",
+        "-S",
+        "/src",
+        "-B",
+        "/build",
+        "-G",
+        "Unix Makefiles",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_HIP_ARCHITECTURES=gfx906",
+        "-DSTRATA_HIP_GFX906=ON",
+        "-DSTRATA_GGML_DIR=/llama",
+        "-DSTRATA_BUILD_TESTS=ON",
+        "-DSTRATA_BUILD_CONVERSATION_TESTS=ON",
+        "-DSTRATA_GFX906_HC_BF16_N4=ON",
+        "-DSTRATA_GFX906_HC_F16_EXACT=ON",
+        "-DSTRATA_GFX906_HC_BF16_CLONE=ON",
+        "-DSTRATA_ORCA_Q4KS_MMQ=ON",
+        "-DSTRATA_UD_Q5_MMQ_PROBE=ON",
+        "-DSTRATA_UD_CPU_ROLE_PROBE=ON",
+        "-DSTRATA_UD_Q6_DENSE_PROBE=ON",
+        "-DSTRATA_UD_BF16_DENSE_PROBE=OFF",
+        "-DSTRATA_GFX906_UD_DIRECT_MMQ=ON",
+        "-DSTRATA_UD_DIRECT_MMQ_PROBE=ON",
+        "-DSTRATA_UD_Q5_DOWN_LDS_PROBE=ON",
+        "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+        "-DCMAKE_CXX_COMPILER_LAUNCHER=/ccache-tool/launch",
+        "-DCMAKE_HIP_COMPILER_LAUNCHER=/ccache-tool/launch",
+        "-DSTRATA_UD_ADAPTED_GDN_PROBE=ON"
+      ],
+      "elapsed_s": 7.082601506001083,
+      "exit": 0,
+      "index": 1
+    },
+    {
+      "command": [
+        "cmake",
+        "--build",
+        "/build",
+        "-j3",
+        "--target",
+        "strata"
+      ],
+      "elapsed_s": 11.042974418000085,
+      "exit": 0,
+      "index": 2
+    }
+  ],
+  "tree": "a87a1155f6edef54111c5cbc2fea4d31647a6af1"
+}

@@ -1,0 +1,800 @@
+{
+  "capacity_350K_qualified": false,
+  "component": {
+    "actual_capture_T": 2,
+    "bulk_control": "native grouped, not production MMQ",
+    "capacity_gt_rows": "Covered activation prepare, not full GU consumer geometry; separate runtime T1/cap8 gate required.",
+    "cases": [
+      {
+        "T": 1,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 1383936,
+        "gpu": 0,
+        "independent_GU_words_cumulative": 8192,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      },
+      {
+        "T": 2,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 3496448,
+        "gpu": 0,
+        "independent_GU_words_cumulative": 40960,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": false
+      },
+      {
+        "T": 3,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 2960896,
+        "gpu": 1,
+        "independent_GU_words_cumulative": 24576,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      },
+      {
+        "T": 4,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 6114816,
+        "gpu": 1,
+        "independent_GU_words_cumulative": 57344,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      },
+      {
+        "T": 8,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 6902784,
+        "gpu": 2,
+        "independent_GU_words_cumulative": 65536,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      },
+      {
+        "T": 64,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 57365504,
+        "gpu": 2,
+        "independent_GU_words_cumulative": 589824,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      },
+      {
+        "T": 768,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 606147584,
+        "gpu": 3,
+        "independent_GU_words_cumulative": 6291456,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      },
+      {
+        "T": 4096,
+        "actual_capture_T": 2,
+        "checked_bytes_cumulative": 3835761664,
+        "gpu": 3,
+        "independent_GU_words_cumulative": 39845888,
+        "kind": "case_pass",
+        "new_output_changed_words": 0,
+        "new_output_max_abs_vs_legacy": 0,
+        "new_output_nrmse_vs_legacy": 0,
+        "old_tensor_error_gate": false,
+        "quality_qualified": false,
+        "repeated_capture_for_other_widths": true
+      }
+    ],
+    "checked_bytes_total": 3902738432,
+    "children": [
+      {
+        "ROCR_VISIBLE_DEVICES": "0",
+        "end_monotonic_ns": 538346962226106,
+        "logical_device": 0,
+        "physical_gpu": 0,
+        "returncode": 0,
+        "start_monotonic_ns": 538346345673221,
+        "status": "PASS",
+        "widths": [
+          1,
+          2
+        ]
+      },
+      {
+        "ROCR_VISIBLE_DEVICES": "1",
+        "end_monotonic_ns": 538347013233103,
+        "logical_device": 0,
+        "physical_gpu": 1,
+        "returncode": 0,
+        "start_monotonic_ns": 538346346260529,
+        "status": "PASS",
+        "widths": [
+          3,
+          4
+        ]
+      },
+      {
+        "ROCR_VISIBLE_DEVICES": "2",
+        "end_monotonic_ns": 538347215484767,
+        "logical_device": 0,
+        "physical_gpu": 2,
+        "returncode": 0,
+        "start_monotonic_ns": 538346346841919,
+        "status": "PASS",
+        "widths": [
+          8,
+          64
+        ]
+      },
+      {
+        "ROCR_VISIBLE_DEVICES": "3",
+        "end_monotonic_ns": 538364712686945,
+        "logical_device": 0,
+        "physical_gpu": 3,
+        "returncode": 0,
+        "start_monotonic_ns": 538346347436998,
+        "status": "PASS",
+        "widths": [
+          768,
+          4096
+        ]
+      }
+    ],
+    "complete_phase": 0,
+    "independent_GU_words_total": 40534016,
+    "independent_scalar_oracle_scope": "GU from original Q4 codes and native Q81; down same-HQ old-bank control; SwiGLU/HQ comparisons share the new kernel.",
+    "old_target_difference_is_gate": false,
+    "other_widths_repeat_actual_rows_and_routes": true,
+    "phases": [
+      {
+        "T": 1,
+        "dot4_ms": 0.07385598421095,
+        "dot8_ms": 0.1266665498415,
+        "events_ms": [
+          0.077930633227,
+          0.0742613315582,
+          0.127343869209,
+          0.125989230474,
+          0.0734506368637,
+          0.0769066015879
+        ],
+        "gpu": 0,
+        "iterations": 30,
+        "legacy_ms": 0.07741861740745,
+        "phase": 0
+      },
+      {
+        "T": 1,
+        "dot4_ms": 0.033725317319200004,
+        "dot8_ms": 0.08761860132220001,
+        "events_ms": [
+          0.0373919645945,
+          0.0336640000343,
+          0.0875039339066,
+          0.0877332687378,
+          0.0337866346041,
+          0.0375306646029
+        ],
+        "gpu": 0,
+        "iterations": 30,
+        "legacy_ms": 0.0374613145987,
+        "phase": 1
+      },
+      {
+        "T": 1,
+        "dot4_ms": 0.033738650878249996,
+        "dot8_ms": 0.033914633592000004,
+        "events_ms": [
+          0.0337066650391,
+          0.0338133017222,
+          0.034005300204,
+          0.03382396698,
+          0.0336640000343,
+          0.0338506340981
+        ],
+        "gpu": 0,
+        "iterations": 30,
+        "legacy_ms": 0.033778649568599994,
+        "phase": 2
+      },
+      {
+        "T": 2,
+        "dot4_ms": 0.107389267286,
+        "dot8_ms": 0.197597233454,
+        "events_ms": [
+          0.120757269859,
+          0.108058603605,
+          0.198021237055,
+          0.197173229853,
+          0.106719930967,
+          0.119381268819
+        ],
+        "gpu": 0,
+        "iterations": 30,
+        "legacy_ms": 0.120069269339,
+        "phase": 0
+      },
+      {
+        "T": 2,
+        "dot4_ms": 0.0450719833374,
+        "dot8_ms": 0.1349225997925,
+        "events_ms": [
+          0.0579733014107,
+          0.0450880010923,
+          0.135093259811,
+          0.134751939774,
+          0.0450559655825,
+          0.0575626333555
+        ],
+        "gpu": 0,
+        "iterations": 30,
+        "legacy_ms": 0.0577679673831,
+        "phase": 1
+      },
+      {
+        "T": 2,
+        "dot4_ms": 0.05454663236935,
+        "dot8_ms": 0.0557866334915,
+        "events_ms": [
+          0.0545012990634,
+          0.0543786327044,
+          0.0544213016828,
+          0.0571519653002,
+          0.0547146320343,
+          0.0572426319122
+        ],
+        "gpu": 0,
+        "iterations": 30,
+        "legacy_ms": 0.0558719654878,
+        "phase": 2
+      },
+      {
+        "T": 3,
+        "dot4_ms": 0.1405385812125,
+        "dot8_ms": 0.274479818344,
+        "events_ms": [
+          0.160927899679,
+          0.141253232956,
+          0.274666468302,
+          0.274293168386,
+          0.139823929469,
+          0.159967867533
+        ],
+        "gpu": 1,
+        "iterations": 30,
+        "legacy_ms": 0.16044788360599999,
+        "phase": 0
+      },
+      {
+        "T": 3,
+        "dot4_ms": 0.05626931587855,
+        "dot8_ms": 0.1908799966175,
+        "events_ms": [
+          0.0762079318364,
+          0.0562506318092,
+          0.190906667709,
+          0.190853325526,
+          0.0562879999479,
+          0.0762026627858
+        ],
+        "gpu": 1,
+        "iterations": 30,
+        "legacy_ms": 0.0762052973111,
+        "phase": 1
+      },
+      {
+        "T": 3,
+        "dot4_ms": 0.07573066552480001,
+        "dot8_ms": 0.0758186817169,
+        "events_ms": [
+          0.0755093336105,
+          0.0755199988683,
+          0.0758773644765,
+          0.0757599989573,
+          0.0759413321813,
+          0.0758080005646
+        ],
+        "gpu": 1,
+        "iterations": 30,
+        "legacy_ms": 0.07565866708755001,
+        "phase": 2
+      },
+      {
+        "T": 4,
+        "dot4_ms": 0.1702319463095,
+        "dot8_ms": 0.34999721845,
+        "events_ms": [
+          0.201685269674,
+          0.170757293701,
+          0.350133196513,
+          0.349861240387,
+          0.169706598918,
+          0.200826597214
+        ],
+        "gpu": 1,
+        "iterations": 30,
+        "legacy_ms": 0.201255933444,
+        "phase": 0
+      },
+      {
+        "T": 4,
+        "dot4_ms": 0.065213316679,
+        "dot8_ms": 0.2452026287715,
+        "events_ms": [
+          0.0961226304372,
+          0.0651093006134,
+          0.245066563288,
+          0.245338694255,
+          0.0653173327446,
+          0.0963627020518
+        ],
+        "gpu": 1,
+        "iterations": 30,
+        "legacy_ms": 0.09624266624450001,
+        "phase": 1
+      },
+      {
+        "T": 4,
+        "dot4_ms": 0.09637866814929999,
+        "dot8_ms": 0.0974026997884,
+        "events_ms": [
+          0.0961493651072,
+          0.096271999677,
+          0.0961173693339,
+          0.0986880302429,
+          0.0964853366216,
+          0.0991520325343
+        ],
+        "gpu": 1,
+        "iterations": 30,
+        "legacy_ms": 0.09765069882075,
+        "phase": 2
+      },
+      {
+        "T": 8,
+        "dot4_ms": 0.302274465561,
+        "dot8_ms": 0.650887552897,
+        "events_ms": [
+          0.366794427236,
+          0.297055784861,
+          0.65123685201,
+          0.650538253784,
+          0.307493146261,
+          0.366351795197
+        ],
+        "gpu": 2,
+        "iterations": 30,
+        "legacy_ms": 0.3665731112165,
+        "phase": 0
+      },
+      {
+        "T": 8,
+        "dot4_ms": 0.108733264605,
+        "dot8_ms": 0.467151705424,
+        "events_ms": [
+          0.177994537354,
+          0.10875193278,
+          0.462714354197,
+          0.471589056651,
+          0.10871459643,
+          0.1780052344
+        ],
+        "gpu": 2,
+        "iterations": 30,
+        "legacy_ms": 0.177999885877,
+        "phase": 1
+      },
+      {
+        "T": 8,
+        "dot4_ms": 0.1773278951645,
+        "dot8_ms": 0.1773785591125,
+        "events_ms": [
+          0.177583901087,
+          0.177322562536,
+          0.177354558309,
+          0.177402559916,
+          0.177333227793,
+          0.177370532354
+        ],
+        "gpu": 2,
+        "iterations": 30,
+        "legacy_ms": 0.1774772167205,
+        "phase": 2
+      },
+      {
+        "T": 64,
+        "dot4_ms": 1.76823933919,
+        "dot8_ms": 4.695064703625,
+        "events_ms": [
+          2.35914564133,
+          1.76821263631,
+          4.69317118327,
+          4.69695822398,
+          1.76826604207,
+          2.31301259995
+        ],
+        "gpu": 2,
+        "iterations": 3,
+        "legacy_ms": 2.33607912064,
+        "phase": 0
+      },
+      {
+        "T": 64,
+        "dot4_ms": 0.5990129907925,
+        "dot8_ms": 3.53210433324,
+        "events_ms": [
+          1.19770630201,
+          0.598932981491,
+          3.53418413798,
+          3.5300245285,
+          0.599093000094,
+          1.19770566622
+        ],
+        "gpu": 2,
+        "iterations": 3,
+        "legacy_ms": 1.1977059841150002,
+        "phase": 1
+      },
+      {
+        "T": 64,
+        "dot4_ms": 1.063652634625,
+        "dot8_ms": 1.064612666765,
+        "events_ms": [
+          1.06373270353,
+          1.06367929777,
+          1.06565268834,
+          1.06357264519,
+          1.06362597148,
+          1.06362597148
+        ],
+        "gpu": 2,
+        "iterations": 3,
+        "legacy_ms": 1.063679337505,
+        "phase": 2
+      },
+      {
+        "T": 768,
+        "dot4_ms": 17.013705571499997,
+        "dot8_ms": 52.808497111,
+        "events_ms": [
+          24.3145573934,
+          17.0092798869,
+          53.0415344238,
+          52.5754597982,
+          17.0181312561,
+          24.357170105
+        ],
+        "gpu": 3,
+        "iterations": 3,
+        "legacy_ms": 24.3358637492,
+        "phase": 0
+      },
+      {
+        "T": 768,
+        "dot4_ms": 6.730612754825,
+        "dot8_ms": 42.3215955098,
+        "events_ms": [
+          14.0915718079,
+          6.73658625285,
+          42.711247762,
+          41.9319432576,
+          6.7246392568,
+          14.099252065
+        ],
+        "gpu": 3,
+        "iterations": 3,
+        "legacy_ms": 14.095411936449999,
+        "phase": 1
+      },
+      {
+        "T": 768,
+        "dot4_ms": 10.084371884700001,
+        "dot8_ms": 10.082852045700001,
+        "events_ms": [
+          10.083893458,
+          10.085545222,
+          10.0824521383,
+          10.0832519531,
+          10.0831985474,
+          10.0849583944
+        ],
+        "gpu": 3,
+        "iterations": 3,
+        "legacy_ms": 10.0844259262,
+        "phase": 2
+      },
+      {
+        "T": 4096,
+        "dot4_ms": 94.89738972980001,
+        "dot8_ms": 280.2999165855,
+        "events_ms": [
+          135.032908122,
+          95.027150472,
+          281.623250326,
+          278.976582845,
+          94.7676289876,
+          135.380421956
+        ],
+        "gpu": 3,
+        "iterations": 3,
+        "legacy_ms": 135.206665039,
+        "phase": 0
+      },
+      {
+        "T": 4096,
+        "dot4_ms": 39.3714396159,
+        "dot8_ms": 224.5342712405,
+        "events_ms": [
+          80.141011556,
+          39.3313064575,
+          225.583475749,
+          223.485066732,
+          39.4115727743,
+          80.1090138753
+        ],
+        "gpu": 3,
+        "iterations": 3,
+        "legacy_ms": 80.12501271565,
+        "phase": 1
+      },
+      {
+        "T": 4096,
+        "dot4_ms": 54.8191731771,
+        "dot8_ms": 54.79826863605,
+        "events_ms": [
+          54.7894948324,
+          54.7984008789,
+          54.799041748,
+          54.7974955241,
+          54.8399454753,
+          54.8815460205
+        ],
+        "gpu": 3,
+        "iterations": 3,
+        "legacy_ms": 54.83552042645,
+        "phase": 2
+      }
+    ],
+    "process_overlap_not_compute_overlap_proof": true,
+    "process_overlap_seconds": 0.614789108
+  },
+  "diagnostic": {
+    "all_old_first_mismatches_are_initialization_poison": true,
+    "claim": "The controlled diagnostic reproduces missing initialization dependency; original040 failed receipt remains immutable. No GPU arithmetic or strict oracle change.",
+    "closure": {
+      "GPU_kernel_changed": false,
+      "all_original_first_mismatches_are_poison": true,
+      "oracle_relaxed": false,
+      "original_initialization_failed_trials": 7,
+      "status": "PASS_INIT_DEPENDENCY_CAUSAL_REPRO",
+      "synchronized_initialization_failed_trials": 0,
+      "trials": 16
+    },
+    "old_failed_trials": 7,
+    "old_trials": 8,
+    "order": "old,sync,sync,old repeated4",
+    "synchronized_failed_trials": 0,
+    "synchronized_trials": 8,
+    "trials": [
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 0,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 0,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 0,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 21345,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 0,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 18066,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 1,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 1,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 1,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 21341,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 1,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 17472,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 2,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 2,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 2,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 20424,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 2,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 22128,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 3,
+        "synchronized_initialization": false
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 3,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "00000000",
+        "different_bytes": 0,
+        "expected_word": "00000000",
+        "first_byte": -1,
+        "first_word_is_initialization_poison": false,
+        "kind": "import_ordering_trial",
+        "round": 3,
+        "synchronized_initialization": true
+      },
+      {
+        "actual_word": "a7a7a7a7",
+        "different_bytes": 21407,
+        "expected_word": "3bb0c000",
+        "first_byte": 8388608,
+        "first_word_is_initialization_poison": true,
+        "kind": "import_ordering_trial",
+        "round": 3,
+        "synchronized_initialization": false
+      }
+    ]
+  },
+  "initial040_status": "FAIL_PRESERVED",
+  "model_performance_qualified": false,
+  "model_quality_qualified": false,
+  "plans_sha256": {
+    "047": "02260c87703e966eccc7ab4a22229d6dc954babd2125dee23c44e52e86f3ad3f",
+    "048": "edfd2c41218c249e934d67dfdc9df786e428bdf122a92d4f75d3e99fcb053ea2"
+  },
+  "private_independent_review_sha256": "14ad10eceeb67da8761559d407d5ac8e3727cf59ac429d4905fb80469fa7c1b4",
+  "probe_sha256": "c6cd018edb61ca644f0b51bd2c0fe27705eef0558a9159434dd671e4c4d8f0b3",
+  "production_changed": false,
+  "raw_files_verified": 11,
+  "raw_sha256": "b5f006cf180d799b96a124023053b233b1d7b91ee2412d9eeaa0845d9e12e3dd",
+  "receipts_sha256": {
+    "047": "ee637b5d1b418bed6a2b25619d8a21668a7a5c30e2f9baca0db50ef2a710b7f8",
+    "048": "8a2745207d203d5e5fee7ed84125e5d0570ed9b5b32ebbbbc90e91ab7a9d9d84"
+  },
+  "root_independent_review": {
+    "scope": "Retained artifact hashes, recorded numerical/state witnesses and independently recomputed timing/accounting. No new GPU run, model quality or promotion claim.",
+    "sha256": "5f0b6eb56aaf9bd2b3efbb22e62ea9ce48ea7adc76ffa043da00c12cc22a9881",
+    "status": "ROOT_RAW_RECOMPUTE_PASS_STRICT_COMPONENT_ALL_WIDTHS"
+  },
+  "runtime_source_commit": "937b96d554a508d9130d5d2dfe938d4ae5f18e8f",
+  "schema": "qwen4.native-q4-affine.corrected-component.public.v1",
+  "source_commit": "ba33bced074b5f4c10cb3b3ea566d4861e11ecb1",
+  "source_packet_review_sha256": "4b01d7f804dfaa84ac73d3fa7ec05ee26a60284efbc8bfafddef6a6694de330f",
+  "status": "PASS_IMPORT_ORDERING_AND_ALL_WIDTH_COMPONENT"
+}

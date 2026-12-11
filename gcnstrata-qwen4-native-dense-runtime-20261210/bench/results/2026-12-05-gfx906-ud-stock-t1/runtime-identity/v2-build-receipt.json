@@ -1,0 +1,18 @@
+{
+  "status": "T1_ROLEVIEW_HOST_ONLY_BUILD_PASS",
+  "ELF": "464c82241071c9a0567fbc320b625f3bf2a8d6ec760f887332435c3bdfd1876c",
+  "base_ELF": "de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a",
+  "libraries": {
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_prefill.a": "683dc2baad5fcbc806d339f66613a4250895c80ed5dd5587692775b45d684349",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "all_existing_libraries_byte_identical": true,
+  "source_receipt_sha256": "2492cba6b9dc50e104e0e7f8eeb989500fd5c5915767e360c80e4375d0588144",
+  "build_directory": "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-roleview-i15-runtime-v2-build",
+  "source_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/ud-t1-roleview-i15-runtime-v2-source",
+  "elapsed_s": 83.524608962005,
+  "GPU_qualified": false,
+  "production_promoted": false
+}

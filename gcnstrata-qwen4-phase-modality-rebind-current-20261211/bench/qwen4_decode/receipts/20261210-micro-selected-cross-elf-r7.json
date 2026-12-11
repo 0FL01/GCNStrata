@@ -1,0 +1,354 @@
+{
+  "campaign": "R7",
+  "capacity": {
+    "output_ids_equal": true,
+    "rows": {
+      "candidate": {
+        "capacity/349000": {
+          "accept": 5,
+          "finish": "length",
+          "generated": 16,
+          "n": 349000,
+          "offered": 17,
+          "pp_ms": 144127.3,
+          "prompt": 349000,
+          "read_n": 349000,
+          "reused": 0,
+          "tail": {
+            "chunk": "4096",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 985.6
+        }
+      },
+      "reference": {
+        "capacity/349000": {
+          "accept": 5,
+          "finish": "length",
+          "generated": 16,
+          "n": 349000,
+          "offered": 17,
+          "pp_ms": 144063.1,
+          "prompt": 349000,
+          "read_n": 349000,
+          "reused": 0,
+          "tail": {
+            "chunk": "4096",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 976.5
+        }
+      }
+    },
+    "scope": "Requested350K context, actual349000 prompt+16 generated tokens, no streamed experts. Not a clean latency or full-state claim.",
+    "status": "CLEAN_CAPACITY_PASS",
+    "summary_sha256": "b265cce4913ff8b019bea96c866c09f387bd5ba7c84e0a454b471e45448dc5b9"
+  },
+  "captured_private_evidence_sha256": "16ced4bbad25a39714b84f978ac240ef5a65edf3b1533956027ffcc79ef7003c",
+  "date": "2026-12-10",
+  "geometry_discriminator": "20261210-micro-target-geometry-r7.json",
+  "goal_status": "OPEN",
+  "http_live_qualification_claim": false,
+  "identity": {
+    "candidate": {
+      "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+      "drafter": "dflash2",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+      "spec": 8
+    },
+    "reference": {
+      "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+      "drafter": "dflash2",
+      "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+      "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843",
+      "spec": 8
+    }
+  },
+  "kernel_transition": {
+    "environment_delta": {
+      "STRATA_Q4_MICROPIPE": "4"
+    },
+    "kind": "qwen4-dflash2-micro-pipeline4-kernel-v1"
+  },
+  "lease_plan_sha256": "772d034d7c72c84b1492ee295dd7e1c33be997be85170c0670fd2eaa32b57b1b",
+  "owner_wrapper": {
+    "cpu_admission_status": "CPU_ADMISSION_AND_FD_REGRESSION_PASS",
+    "fd_regression": {
+      "actual_invoke_pass_fds_8_9_same_inodes": true,
+      "check_only_inherits_neither": true,
+      "gpu_locks_opened": false
+    },
+    "old_R6_083_unchanged": true,
+    "output_campaign": "R7",
+    "pins_sha256": "58d5eebb0801ef6cbb9e7cf9abbb821b4dba1f7c21e61c90340a4f95e619618a",
+    "wrapper_sha256": "5aa51994b6af05e37f44655bc006632c9298027c1f1bb08e0223425d114d930d"
+  },
+  "performance": {
+    "candidate_reference_prefill_latency_ratio": 1.0020048848811771,
+    "rows": {
+      "candidate": {
+        "pp64k/0": {
+          "accept": 12,
+          "finish": "length",
+          "generated": 32,
+          "n": 65536,
+          "offered": 23,
+          "pp_ms": 21631.2,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tail": {
+            "chunk": "4096",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 560.4
+        },
+        "pp64k/1": {
+          "accept": 12,
+          "finish": "length",
+          "generated": 32,
+          "n": 65536,
+          "offered": 20,
+          "pp_ms": 21649.9,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tail": {
+            "chunk": "4096",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 549.3
+        },
+        "warmup/256": {
+          "accept": 7,
+          "finish": "length",
+          "generated": 16,
+          "n": 256,
+          "offered": 13,
+          "pp_ms": 1099.2,
+          "prompt": 256,
+          "read_n": 256,
+          "reused": 0,
+          "tail": {
+            "chunk": "255",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 758.9
+        }
+      },
+      "reference": {
+        "pp64k/0": {
+          "accept": 13,
+          "finish": "length",
+          "generated": 32,
+          "n": 65536,
+          "offered": 24,
+          "pp_ms": 21606.4,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tail": {
+            "chunk": "4096",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 556.9
+        },
+        "pp64k/1": {
+          "accept": 12,
+          "finish": "length",
+          "generated": 32,
+          "n": 65536,
+          "offered": 20,
+          "pp_ms": 21588.1,
+          "prompt": 65536,
+          "read_n": 65536,
+          "reused": 0,
+          "tail": {
+            "chunk": "4096",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 560.8
+        },
+        "warmup/256": {
+          "accept": 7,
+          "finish": "length",
+          "generated": 16,
+          "n": 256,
+          "offered": 13,
+          "pp_ms": 1080.5,
+          "prompt": 256,
+          "read_n": 256,
+          "reused": 0,
+          "tail": {
+            "chunk": "255",
+            "experts_streamed": "0"
+          },
+          "tg_ms": 759.1
+        }
+      }
+    },
+    "scope": "Clean prefill/nonregression gate: warmup256 and two64K prompts,80 total generated tokens per arm. This is not a new full28 AgentOps throughput measurement. Adaptive draft counters can differ while target IDs stay exact.",
+    "status": "CLEAN_PERFORMANCE_PASS",
+    "summary_sha256": "6c8495f0a55710a3d2b52fe3037afee2a8c461a4df090e6a13009589e3036d5c",
+    "two_64K_prefill_ms": {
+      "candidate": 43281.100000000006,
+      "reference": 43194.5
+    }
+  },
+  "production_changed": false,
+  "qualification_plan_sha256": "ac00e0b8510667e6e899019fa58fc221dda9cd721bc124e4df96118ab888d87a",
+  "retained_full_native_evidence": "20261210-micro-min2-native-r6.json",
+  "retained_odd_EOS_evidence": "20261210-micro-min2-odd-eos-r6.json",
+  "scheduling": [
+    {
+      "cleanup_error": null,
+      "job": "005-micro-cross-selected-state",
+      "job_sha256": "7f718bb5e7ca1d07b4705b48b19768f2b7fdc1b2027aa3ff4ebb9f0bfa2a5019",
+      "result_sha256": "e1420ae97f8cc77458c239c6e40b9988dbd2c95a57fc8971c64d225dc32b7730",
+      "returncode": 0,
+      "wall_seconds": 126.39695117
+    },
+    {
+      "cleanup_error": null,
+      "job": "010-micro-cross-selected-capacity",
+      "job_sha256": "7b32fb350c0f47203f775adf53f78377a1956fa7f4cab459bba341f9e8e638ce",
+      "result_sha256": "cfc588e71159fd3dcaeabcf9ef3e552abd70f02b14a6ef983576f727c8c687fb",
+      "returncode": 0,
+      "wall_seconds": 335.445530484
+    },
+    {
+      "cleanup_error": null,
+      "job": "020-micro-cross-selected-performance",
+      "job_sha256": "8c79a5c30594e9107b40caa2aa23f685fa9678738822d5d22a5e4050109126cc",
+      "result_sha256": "8a4ad29760d519b2acee349f0a0b0ef96eafcea258b2c3a1d3f2e74336cc571f",
+      "returncode": 0,
+      "wall_seconds": 137.257247845
+    }
+  ],
+  "schema": "qwen4.decode.micro-selected-cross-elf-gates.v1",
+  "state": {
+    "actual_T1_reference": {
+      "actual_window_width": 1,
+      "drafter": "none",
+      "verifier_capacity": 2
+    },
+    "equal_cross_cases": [
+      "actual/base",
+      "hot/detour",
+      "hot/live-append",
+      "hot/remount",
+      "reset/after-decode",
+      "reset/after-prefill",
+      "reset/control",
+      "stop/decode-control"
+    ],
+    "forced_rejection": {
+      "drafter_ask_arithmetic_tested": false,
+      "payload_sha256": "6e60cc2b0e7168d7279b54af940107360372314eb91692b3ceeeb4208593aa72",
+      "rejected_B8_windows": 63
+    },
+    "four_owner_park_readbacks": [
+      {
+        "draft": "0",
+        "layers": "0:10",
+        "readback": "ok",
+        "tokens": "2173"
+      },
+      {
+        "draft": "0",
+        "layers": "10:20",
+        "readback": "ok",
+        "tokens": "2173"
+      },
+      {
+        "draft": "0",
+        "layers": "20:30",
+        "readback": "ok",
+        "tokens": "2173"
+      },
+      {
+        "draft": "0",
+        "layers": "30:40",
+        "readback": "ok",
+        "tokens": "2173"
+      }
+    ],
+    "full_GDN_cross_ELF_claim": false,
+    "full_gdn_observer": null,
+    "own_reset_checks": {
+      "own_reset_after_decode": {
+        "case": "reset/control",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            27
+          ],
+          "reference": [
+            16,
+            28
+          ]
+        },
+        "full_gdn_state_equal": false,
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "own_reset_after_prefill": {
+        "case": "reset/control",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            26
+          ],
+          "reference": [
+            16,
+            28
+          ]
+        },
+        "full_gdn_state_equal": false,
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      }
+    },
+    "owner_fields": [
+      "owner",
+      "device",
+      "layers",
+      "qsa",
+      "gdn_rows"
+    ],
+    "real_draft_coverage": {
+      "accepted": 195,
+      "drafter": "dflash2",
+      "offered": 265
+    },
+    "scope": "Legacy committed-frontier fingerprints on matched cases. Asynchronous STOP frontiers differed; that row establishes a common token prefix, not cross-ELF state equality. R6 full-GDN and odd/EOS proofs remain separate.",
+    "state_fields": [
+      "L",
+      "gdn",
+      "ple",
+      "tail",
+      "pooled",
+      "kv",
+      "dead",
+      "ple_prev"
+    ],
+    "status": "TARGET_STATE_AND_ROLLBACK_PASS",
+    "stop_decode": {
+      "committed_state_equal": false,
+      "common_tokens": 9,
+      "equal_frontier": false,
+      "full_gdn_state_equal": false
+    },
+    "stop_prefill": {
+      "committed_state_equal": false,
+      "common_tokens": 0,
+      "equal_frontier": true,
+      "full_gdn_state_equal": false
+    },
+    "summary_sha256": "13559a99422e5be89d4508a434f36bc94e26e916de0f544a54f3c8ee3c624f62"
+  },
+  "status": "SELECTED64_TO_E12_NATIVE_GATES_PASS"
+}

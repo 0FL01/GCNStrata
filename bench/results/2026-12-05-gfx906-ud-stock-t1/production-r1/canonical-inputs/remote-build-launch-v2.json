@@ -1,7 +1,0 @@
-{
-  "status": "CANONICAL_T1_V4_CPU_BUILD_V2_LAUNCHED",
-  "pid": 1965319,
-  "launch_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-launch-v2",
-  "tools_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-canonical-v4-9b506394674a-tools-v2",
-  "production_selection_changed": false
-}

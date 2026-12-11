@@ -1,0 +1,631 @@
+{
+  "closure": {
+    "failed_jobs": [
+      "024-tree-gdn-oracle.json",
+      "025-capture-selected64-T3.json"
+    ],
+    "kfd_evidence": "Last native job receipt and successful unchanged lease recovery; selected production subsequently uses KFD. No current-empty claim.",
+    "kfd_status_at_recovery": "EMPTY",
+    "lease_exit_sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "restored_sha256": "ab0bc6d490189b5f3f709828311a0b58d1e4cd7ef9fa390b7b0309408d4cc2a1",
+    "status": "ALL_SUBMITTED_JOBS_DRAINED_AND_SELECTED_RESTORED",
+    "timeout_jobs": [],
+    "worker_finished_ns": 1796867654029368034
+  },
+  "closure_sha256": "5b7f10b556045b777f9f3aefbcf269e778cda9603dddd4cdbb0063762d34728a",
+  "decision": {
+    "ep2": "Park adjacent EP2 atop PP4: exact work but negative fixedT4/T8 latency. Revisit only with materially different target dataflow.",
+    "kquant": "Native gain 1.286% versus historical qualified source64 native baseline; actual live TTCR and production qualification remain open.",
+    "selective_tp": "Source a6fe5e1 staged, no linked-engine or GPU qualification at R4 close.",
+    "tree": "GDN parent-state component exact; QSA and full target runtime integration remain open."
+  },
+  "failures": {
+    "024-tree-gdn-oracle.json": "Container execution permission failure before GPU oracle; corrected executable packaging passes in job029.",
+    "025-capture-selected64-T3.json": "Capture exporter exceeded open-file limit; T5/T6/T7 captures pass after bounded capture counts. Preserve failed T3, no successful export claim."
+  },
+  "gdn_tree": {
+    "arms": [
+      {
+        "log_sha256": "add8d926a82ceb485c13533b925e2a5f96a43c4ab6b99a4129021f20feb69dce",
+        "native": {
+          "cases": 36,
+          "compared_words": 134234112,
+          "device": 0,
+          "nodes": 204,
+          "payload_sequence": "A-B-A",
+          "scope": "deterministic finite inputs, captured tree graphs; unchanged native per-path conv/verify/commit oracle; no target-logit or performance claim",
+          "status": "TREE_GDN_PARENT_PATH_EXACT_PASS"
+        },
+        "split": "0",
+        "status": "PASS"
+      },
+      {
+        "log_sha256": "add8d926a82ceb485c13533b925e2a5f96a43c4ab6b99a4129021f20feb69dce",
+        "native": {
+          "cases": 36,
+          "compared_words": 134234112,
+          "device": 0,
+          "nodes": 204,
+          "payload_sequence": "A-B-A",
+          "scope": "deterministic finite inputs, captured tree graphs; unchanged native per-path conv/verify/commit oracle; no target-logit or performance claim",
+          "status": "TREE_GDN_PARENT_PATH_EXACT_PASS"
+        },
+        "split": "1",
+        "status": "PASS"
+      }
+    ],
+    "elf_sha256": "e02c37d05fbed88a957f96bae1e3f146a8d77a2b3e74fd9a33b9df84ec5fdf19",
+    "receipt_sha256": "497aeb716165a33da57e4589169796f22324036a08a2bad0bd9417a3d361050a",
+    "scope": "Deterministic Qwen4 GDN parent-path arithmetic/state oracle; no actual target/logit/throughput claim",
+    "source_commit": "26364b5c965973690eb5ed376839b058cc02cc44",
+    "status": "TREE_GDN_BOTH_NATIVE_PATHS_PASS"
+  },
+  "goal_status": "OPEN_BELOW_200_TPS",
+  "job_count": 15,
+  "kquant_native_qualification": {
+    "asynchronous_stop_frontiers": {
+      "candidate": 10,
+      "reference": 9
+    },
+    "capacity349k": {
+      "candidate": {
+        "generated": 16,
+        "output_sha256": "f42cf897177ac6eee6384a0de357aec08b509ad2998de5f23cdf46622c1edd57",
+        "pp_ms": 144025.2,
+        "read_n": 349000,
+        "tg_ms": 972.4
+      },
+      "reference": {
+        "generated": 16,
+        "output_sha256": "f42cf897177ac6eee6384a0de357aec08b509ad2998de5f23cdf46622c1edd57",
+        "pp_ms": 144179.7,
+        "read_n": 349000,
+        "tg_ms": 973.0
+      }
+    },
+    "capacity_status": "CLEAN_CAPACITY_PASS",
+    "expert_residency": 10240,
+    "forced_B8_rejection_windows": 63,
+    "kv": "int8",
+    "max_context": 350000,
+    "performance_status": "CLEAN_PERFORMANCE_PASS",
+    "pp64k": {
+      "candidate": {
+        "pooled_pp_tps": 3034.1091910786004,
+        "pp_ms": 43199.5,
+        "read_n": 131072
+      },
+      "reference": {
+        "pooled_pp_tps": 3034.0178885576192,
+        "pp_ms": 43200.8,
+        "read_n": 131072
+      }
+    },
+    "profile": {
+      "config_sha256": "cee5e64d48f5622e277bde7d760076e92dcfefd0fc8f17943f00d30648ece008",
+      "drafter": "dflash2",
+      "elf_sha256": "dc7d97a56f963eca13836dd1ef78885a4c94ed1ea399d7f1b880f87e8333e32b",
+      "source_commit": "df37199a8a03dc45caf9820bc114d1792cda2026",
+      "spec": 8
+    },
+    "receipt_sha256": {
+      "capacity": "20e2b9538d4e998d027d4c285b0d558fb55490792b63901a4e2365f6f5548d95",
+      "performance": "3d740f28c618a986e1a90428166990fc3f4e8eb005fa82ffa2c4a4f967527f5d",
+      "state": "0489bbf96dba56a5b6d1a72ac693e1682ef12a7a3a0f231a083152aa8da8928d"
+    },
+    "state_checks": {
+      "actual/base": {
+        "case": "actual/base",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            43,
+            58
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "hot/detour": {
+        "case": "hot/detour",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            9,
+            10
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "hot/live-append": {
+        "case": "hot/live-append",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            29,
+            42
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "hot/remount": {
+        "case": "hot/remount",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            18,
+            21
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "own_reset_after_decode": {
+        "case": "reset/control",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            27
+          ],
+          "reference": [
+            16,
+            23
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "own_reset_after_prefill": {
+        "case": "reset/control",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            23
+          ],
+          "reference": [
+            16,
+            23
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "park_target_readbacks": [
+        {
+          "draft": "0",
+          "layers": "0:10",
+          "readback": "ok",
+          "tokens": "2173"
+        },
+        {
+          "draft": "0",
+          "layers": "10:20",
+          "readback": "ok",
+          "tokens": "2173"
+        },
+        {
+          "draft": "0",
+          "layers": "20:30",
+          "readback": "ok",
+          "tokens": "2173"
+        },
+        {
+          "draft": "0",
+          "layers": "30:40",
+          "readback": "ok",
+          "tokens": "2173"
+        }
+      ],
+      "real_draft_coverage": {
+        "accepted": 194,
+        "offered": 256
+      },
+      "reset/after-decode": {
+        "case": "reset/after-decode",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            27
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "reset/after-prefill": {
+        "case": "reset/after-prefill",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            23
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "reset/control": {
+        "case": "reset/control",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            16,
+            23
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "stop/decode": {
+        "committed_state_equal": false,
+        "common_tokens": 9,
+        "equal_frontier": false
+      },
+      "stop/decode-control": {
+        "case": "stop/decode-control",
+        "committed_state_equal": true,
+        "draft_counters_observed": {
+          "candidate": [
+            42,
+            47
+          ],
+          "reference": [
+            0,
+            0
+          ]
+        },
+        "output_ids_equal": true,
+        "raw_drafter_and_spare_state_equality_claim": false
+      },
+      "stop/prefill": {
+        "committed_state_equal": false,
+        "common_tokens": 0,
+        "equal_frontier": true
+      },
+      "unsupported_disk_state": [
+        "SERR invalid 0 session files do not support --layer-split",
+        "SERR invalid 0 session files do not support --layer-split"
+      ]
+    },
+    "state_scope": "Matched frontiers and own reset/control only; no state equality claim across unequal asynchronous STOP frontiers. Clean capacity/performance runs have no state observer.",
+    "state_status": "TARGET_STATE_AND_ROLLBACK_PASS"
+  },
+  "schema": "qwen4.decode.r4-reconciled.v1",
+  "screens": {
+    "ep2-df37199a-fixed4": {
+      "activation": {
+        "off": {
+          "devices": [],
+          "enabled": false,
+          "participants_per_stage": 2,
+          "scope": "Adjacent pairs retain PP4. Startup allocation plus exact fixed-width work exercises the selected path."
+        },
+        "on": {
+          "devices": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "enabled": true,
+          "participants_per_stage": 2,
+          "scope": "Adjacent pairs retain PP4. Startup allocation plus exact fixed-width work exercises the selected path."
+        }
+      },
+      "canonical_prefix": {
+        "off": {
+          "draft_counters_compared": false,
+          "matched_requests": 2,
+          "source64_output_prefix_and_work_equal": true
+        },
+        "on": {
+          "draft_counters_compared": false,
+          "matched_requests": 2,
+          "source64_output_prefix_and_work_equal": true
+        }
+      },
+      "elf_sha256": "dc7d97a56f963eca13836dd1ef78885a4c94ed1ea399d7f1b880f87e8333e32b",
+      "metrics": {
+        "off": {
+          "accepted": 159,
+          "generated": 256,
+          "offered": 288,
+          "pooled_pp_tps": 1363.147078970545,
+          "pooled_tg_tps": 74.08479236000579,
+          "pp_ms": 5109.5,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3455.5,
+          "wall_ms": 8582.675853
+        },
+        "on": {
+          "accepted": 159,
+          "generated": 256,
+          "offered": 288,
+          "pooled_pp_tps": 1359.661109592785,
+          "pooled_tg_tps": 69.30344622215003,
+          "pp_ms": 5122.6,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3693.9,
+          "wall_ms": 8833.492081
+        }
+      },
+      "parity": {
+        "committed_state_compared": false,
+        "matched_requests": 2,
+        "output_ids_finish_work_equal": true,
+        "spec_counters_equal_required": true
+      },
+      "pooled_tg_ratio": 0.9354611657056227,
+      "raw_files_sha256": {
+        "off/info.private.json": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a",
+        "off/native.private.log": "6ff45885260ddbb3fc26acd81b6cfe7b6dca7822c0eecd7ba91e5678f8efc41b",
+        "off/requests.private.jsonl": "4392ea12f9c3aa8d3c01b5f17c4a4e2b6a4193f400d4c7d32e97425b0a1d872a",
+        "off/summary.private.json": "e3b5eae683e42b77620ff0dac7863c5fcf2d8fac65230f4657d1d2ca69e41521",
+        "on/info.private.json": "31527a49b438ae2778bfeeb1ac7dfec353195e3cc226b78b6fd35618a853717d",
+        "on/native.private.log": "0dfdadc744d8c4436db10785648a3f83cf83bd69690c53aed5980d6925198752",
+        "on/requests.private.jsonl": "78c699fed94a0188f0c2b3fc9d80229e418eefd888559774955e3fc92ea1b871",
+        "on/summary.private.json": "26b9725ceff537620d1b2aa3bc9e75df91fb6d31577e5ebde08654bc7d59072a"
+      },
+      "receipt_sha256": "0ae54d6138e7cbc2a822a25caa8f619b6232e0a7c3a4eb38d346db7c3ac30561",
+      "source_commit": "df37199a8a03dc45caf9820bc114d1792cda2026"
+    },
+    "ep2-df37199a-fixed8": {
+      "activation": {
+        "off": {
+          "devices": [],
+          "enabled": false,
+          "participants_per_stage": 2,
+          "scope": "Adjacent pairs retain PP4. Startup allocation plus exact fixed-width work exercises the selected path."
+        },
+        "on": {
+          "devices": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "enabled": true,
+          "participants_per_stage": 2,
+          "scope": "Adjacent pairs retain PP4. Startup allocation plus exact fixed-width work exercises the selected path."
+        }
+      },
+      "canonical_prefix": {
+        "off": {
+          "draft_counters_compared": false,
+          "matched_requests": 2,
+          "source64_output_prefix_and_work_equal": true
+        },
+        "on": {
+          "draft_counters_compared": false,
+          "matched_requests": 2,
+          "source64_output_prefix_and_work_equal": true
+        }
+      },
+      "elf_sha256": "dc7d97a56f963eca13836dd1ef78885a4c94ed1ea399d7f1b880f87e8333e32b",
+      "metrics": {
+        "off": {
+          "accepted": 177,
+          "generated": 256,
+          "offered": 574,
+          "pooled_pp_tps": 1353.583644278607,
+          "pooled_tg_tps": 54.29365230854064,
+          "pp_ms": 5145.6,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 4715.1,
+          "wall_ms": 9878.275257000001
+        },
+        "on": {
+          "accepted": 177,
+          "generated": 256,
+          "offered": 574,
+          "pooled_pp_tps": 1355.7177615571777,
+          "pooled_tg_tps": 46.70680532749498,
+          "pp_ms": 5137.5,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 5481.0,
+          "wall_ms": 10636.615726
+        }
+      },
+      "parity": {
+        "committed_state_compared": false,
+        "matched_requests": 2,
+        "output_ids_finish_work_equal": true,
+        "spec_counters_equal_required": true
+      },
+      "pooled_tg_ratio": 0.8602627257799672,
+      "raw_files_sha256": {
+        "off/info.private.json": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a",
+        "off/native.private.log": "b3450a84ef03aea80606bee0eaf9466f83874237931830a7ccdd4f8faa69f225",
+        "off/requests.private.jsonl": "fec11970499791c176ef7ad250d88980e799c826b06048c9d046cca82c09e6b8",
+        "off/summary.private.json": "9be98b7dc2b0a5f610fceea0c74306f65bd8751d33224589261b0d85e86e410f",
+        "on/info.private.json": "31527a49b438ae2778bfeeb1ac7dfec353195e3cc226b78b6fd35618a853717d",
+        "on/native.private.log": "f507e63a050eb42828f45352f628452963a43d037c71d36e53f1aede1de5cd2a",
+        "on/requests.private.jsonl": "f094d0adbd98482653b69587b8eb1ba6fa302271a40bc2e654792281761a9674",
+        "on/summary.private.json": "de996f31878ec3cc6b4abafe94b0381200c745a21d4614741a5911b03fe61e59"
+      },
+      "receipt_sha256": "25a2c0d72f747c8ec50f12aab5f2244caec20e0ab6cf2c7a578d3d19e91ce700",
+      "source_commit": "df37199a8a03dc45caf9820bc114d1792cda2026"
+    },
+    "kquant-df37199a-adaptive-full": {
+      "activation": {
+        "on": {
+          "activation_required": true,
+          "admitted_widths": [
+            2,
+            4,
+            8
+          ],
+          "enabled": true,
+          "observed": true,
+          "scope": "Local full-resident G1 verifier seam only. T1/3/5/6/7 remain stock; one process marker does not prove per-layer coverage."
+        }
+      },
+      "canonical_prefix": {
+        "on": {
+          "draft_counters_compared": false,
+          "matched_requests": 28,
+          "source64_output_prefix_and_work_equal": true
+        }
+      },
+      "elf_sha256": "dc7d97a56f963eca13836dd1ef78885a4c94ed1ea399d7f1b880f87e8333e32b",
+      "metrics": {
+        "on": {
+          "accepted": 8558,
+          "generated": 12993,
+          "offered": 10794,
+          "pooled_pp_tps": 1515.9641865187584,
+          "pooled_tg_tps": 102.26931944030119,
+          "pp_ms": 59586.5,
+          "read_n": 90331,
+          "requests": 28,
+          "tg_ms": 127046.9,
+          "wall_ms": 186708.555942
+        }
+      },
+      "parity": {
+        "committed_state_compared": false,
+        "matched_requests": 28,
+        "output_ids_finish_work_equal": true,
+        "spec_counters_equal_required": false
+      },
+      "pooled_tg_ratio": 1.012859817909764,
+      "raw_files_sha256": {
+        "on/info.private.json": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a",
+        "on/native.private.log": "84c58ae1db194e4ed75bd45e032255b1c20cbe4843d289ffc458be401a4c1c21",
+        "on/requests.private.jsonl": "0b5d90c40b26aa68879e930cd69608e7c22664f30f5193c507dac28e65f56b15",
+        "on/summary.private.json": "ef2c63a37d5897b4ed625771ac44b9dbdf8d5988ec621c8f55f9ceb7eec9cd0c"
+      },
+      "receipt_sha256": "945502dee50603a7510de1b89cdb4681034462e8303114acf836bc678d32ada9",
+      "source_commit": "df37199a8a03dc45caf9820bc114d1792cda2026"
+    },
+    "kquant-df37199a-fixed4": {
+      "activation": {
+        "off": {
+          "activation_required": true,
+          "admitted_widths": [
+            2,
+            4,
+            8
+          ],
+          "enabled": false,
+          "observed": false,
+          "scope": "Local full-resident G1 verifier seam only. T1/3/5/6/7 remain stock; one process marker does not prove per-layer coverage."
+        },
+        "on": {
+          "activation_required": true,
+          "admitted_widths": [
+            2,
+            4,
+            8
+          ],
+          "enabled": true,
+          "observed": true,
+          "scope": "Local full-resident G1 verifier seam only. T1/3/5/6/7 remain stock; one process marker does not prove per-layer coverage."
+        }
+      },
+      "canonical_prefix": {
+        "off": {
+          "draft_counters_compared": false,
+          "matched_requests": 2,
+          "source64_output_prefix_and_work_equal": true
+        },
+        "on": {
+          "draft_counters_compared": false,
+          "matched_requests": 2,
+          "source64_output_prefix_and_work_equal": true
+        }
+      },
+      "elf_sha256": "dc7d97a56f963eca13836dd1ef78885a4c94ed1ea399d7f1b880f87e8333e32b",
+      "metrics": {
+        "off": {
+          "accepted": 159,
+          "generated": 256,
+          "offered": 288,
+          "pooled_pp_tps": 1358.7592664845884,
+          "pooled_tg_tps": 73.81350556484632,
+          "pp_ms": 5126.0,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3468.2,
+          "wall_ms": 8612.695810000001
+        },
+        "on": {
+          "accepted": 159,
+          "generated": 256,
+          "offered": 288,
+          "pooled_pp_tps": 1365.6594968726101,
+          "pooled_tg_tps": 75.7060476120065,
+          "pp_ms": 5100.1,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3381.5,
+          "wall_ms": 8501.057216
+        }
+      },
+      "parity": {
+        "committed_state_compared": false,
+        "matched_requests": 2,
+        "output_ids_finish_work_equal": true,
+        "spec_counters_equal_required": true
+      },
+      "pooled_tg_ratio": 1.0256395090935975,
+      "raw_files_sha256": {
+        "off/info.private.json": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a",
+        "off/native.private.log": "02390443908f5aee4491a308074bf4534c7ace99db9a87578584da5a78747fef",
+        "off/requests.private.jsonl": "f91c5ae68fd6ddd8b2e95031c92dc8eb2f34b631ce339782f67757abeb27a38b",
+        "off/summary.private.json": "70979af75d5d0580695dc06e5125c42ca44974963e943783380ca002dca2adc4",
+        "on/info.private.json": "01e0b6bf4eb7e2e03bbcc4d7f07decfa562512aa5866e576111682880b4c9e4a",
+        "on/native.private.log": "bc0dc4b7eee0c8a400d20c89cebe9e0b7c4db8096c992755dc6a736a6565c073",
+        "on/requests.private.jsonl": "1cc2bfd01323147ebfafca28b4735ab2a65b793b83108a7eee8fd4144422e129",
+        "on/summary.private.json": "cfcd5b52e73b8526dc87728025a3a8905bd9adda058e5d39d94e09a377fd5e2a"
+      },
+      "receipt_sha256": "5afa9e55cb1549cb7aadb3da3d67e2f3efd73f97164239120892c6120c1d37c1",
+      "source_commit": "df37199a8a03dc45caf9820bc114d1792cda2026"
+    }
+  },
+  "selected_actual_live_tps": 104.021808,
+  "selected_identity": {
+    "config_sha256": "dccea0365201f0273e984cff60bf97e962065dd5f3126168cfadd8971b98df0a",
+    "elf_sha256": "a87abb1daae7b2a4fca51114566e5bf56ad2d0fe2a530583e8ceba0a7071649d",
+    "source_commit": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843"
+  },
+  "selected_live_receipt": "20261209-q8-64-http.json",
+  "status": "RECONCILED_RESEARCH_AND_RECOVERY",
+  "successful_jobs": 13
+}

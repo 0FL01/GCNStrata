@@ -1,0 +1,143 @@
+{
+  "fixed_recorded_schedule": {
+    "T2_T3_verify_ms": 47766.443,
+    "T2_T3_window_fraction": 0.5556615017878427,
+    "adaptive_or_changed_target_prediction": false,
+    "decode_ms": 115218.7,
+    "decode_ms_to_save": 50253.7,
+    "generated": 12993,
+    "mean_verify_commit_budget_ms_if_residual_unchanged": 11.84627222884386,
+    "mean_verify_commit_ms": [
+      14.875699999999998,
+      18.56617196904557,
+      22.409233732876714,
+      23.511779710144932,
+      27.532081818181815,
+      28.863658653846148,
+      32.909000000000006,
+      34.368649006622505
+    ],
+    "noninitial_windows": 4195,
+    "total_decode_budget_at_200_ms": 64965.0,
+    "unattributed_decode_residual_ms": 15269.888000000006,
+    "weighted_verify_commit_ms": 99948.81199999999,
+    "width_counts": [
+      40,
+      1163,
+      1168,
+      690,
+      330,
+      208,
+      143,
+      453
+    ]
+  },
+  "head_scoped_budget": {
+    "conditional_component_sum_at_recorded_widths_ms": 4813.5411319264995,
+    "conditional_ideal_four_way_save_at_recorded_widths_ms": 3610.1558489448744,
+    "foreign_quarter_bytes_each": 135086080,
+    "format": "Q8_0",
+    "full_weight_bytes": 540344320,
+    "ideal_four_way_component_saving_T2_T3_ms": [
+      0.575156081625,
+      0.693303555
+    ],
+    "matrix": [
+      248320,
+      2048
+    ],
+    "new_e12_in_situ_head_timing": null,
+    "projected_counts_from_other_run_and_component_workload": true,
+    "q81_broadcast_bytes_per_window_token": 6912,
+    "retained_component_ms_by_width": {
+      "1": 0.7021847514999999,
+      "2": 0.7668747754999999,
+      "3": 0.92440474,
+      "4": 1.094894648,
+      "5": 1.326539636,
+      "6": 1.529664636,
+      "7": 1.7037670015,
+      "8": 2.3373715875
+    },
+    "retained_instrumented_source64_T4_kernel_ms": 1.0250169111111112,
+    "three_peer_top1_value_id_nf_return_bytes_per_window_token": 36,
+    "whole_gpu3_tail_is_head": false
+  },
+  "limits": [
+    "This recomputes source evidence and conditional arithmetic budgets, not any new latency.",
+    "Do not add historical source64 operator costs to native e12 width costs as a measured model.",
+    "Component head timing is a separate actual-weight/tiled-activation experiment.",
+    "Tree yields belong to an older fixed-budget closed-loop trajectory, not future MICRO or adaptive acceptance.",
+    "All new numerical candidates need coherent prefill/T1/spec/state and actual AgentOps quality/TTCR."
+  ],
+  "observer_scope": {
+    "four_gpu_compute_overlap_proven": false,
+    "gpu3_tail_ms_bounds": [
+      2.499990065572297,
+      2.499991032012299
+    ],
+    "tail_operator_attribution": null
+  },
+  "replicated_body_ep2_necessary_conditions": {
+    "2": {
+      "baseline_ms": 18.56617196904557,
+      "equation": "C + E/2 + H = baseline - E/2 + H; ideal balance, unchanged body and dispatch",
+      "routed_ms_currently_measured_on_this_profile": null,
+      "routed_ms_required_for_15ms": {
+        "0": 7.1323439380911395,
+        "1": 9.13234393809114,
+        "2": 11.13234393809114
+      }
+    },
+    "3": {
+      "baseline_ms": 22.409233732876714,
+      "equation": "C + E/2 + H = baseline - E/2 + H; ideal balance, unchanged body and dispatch",
+      "routed_ms_currently_measured_on_this_profile": null,
+      "routed_ms_required_for_15ms": {
+        "0": 14.818467465753429,
+        "1": 16.81846746575343,
+        "2": 18.81846746575343
+      }
+    }
+  },
+  "schema": "qwen4.verifier-next-planning-budget.v1",
+  "selected_identity": {
+    "candidate_config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "kernel_control": {
+      "STRATA_Q4_MICROPIPE": "4"
+    },
+    "original_target_head_unchanged": true,
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "source_receipt_sha256": {
+    "20261209-r2-q8-profile-and-qualification.json": "71b590c2998dc04e3d0bffad73f84a6383ecbfea3769f7a73558724f0ce9c6ec",
+    "20261210-micro-min2-native-r6.json": "0e20ae96df73f435aba5200ed2f77fe3338a330fe141589efd614106bf9a9411",
+    "20261210-r8-micro-compute-observer.json": "9a65e3f0160072c96e40978ca79f4441e8741a890c7812dbe4b137e1963c86b3",
+    "20261210-tree-qsa-batch-r6.json": "a2b8ab5a6554170d4420e9805197668fa5913f45b12b6d2488464396de17a2f0",
+    "q8-policy-allwidth-component.json": "f25aa7f9123fb89bcb912d0a4b24363ae8f63dda3556c71db9c735c5aa676009"
+  },
+  "status": "CPU_BUDGET_ONLY_NO_CANDIDATE_EXECUTED",
+  "tree_fixed_yield_necessary_conditions": {
+    "4": {
+      "historical_added_tree_cost_ms": 0.912,
+      "historical_tree_window_ms": 27.856,
+      "historical_warm_emitted_per_noninitial_window": 2.5918367346938775,
+      "historical_warm_generated_after_initial": 127,
+      "historical_warm_noninitial_windows": 49,
+      "maximum_verifier_ms_for_200_at_this_yield_and_zero_other_cost": 12.959183673469388,
+      "same_yield_selected_cost_projection_is_not_a_measurement": true,
+      "selected_e12_mean_at_width_ms": 23.511779710144932
+    },
+    "8": {
+      "historical_added_tree_cost_ms": 1.545,
+      "historical_tree_window_ms": 48.637,
+      "historical_warm_emitted_per_noninitial_window": 3.175,
+      "historical_warm_generated_after_initial": 127,
+      "historical_warm_noninitial_windows": 40,
+      "maximum_verifier_ms_for_200_at_this_yield_and_zero_other_cost": 15.875,
+      "same_yield_selected_cost_projection_is_not_a_measurement": true,
+      "selected_e12_mean_at_width_ms": 34.368649006622505
+    }
+  }
+}

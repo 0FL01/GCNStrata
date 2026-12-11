@@ -1,7 +1,0 @@
-Configured: /src/configs/qwen38-ud-q3_k_xl-slider-v31-loop-t2-ef72eed8-20261203.json
-Configured model: Qwen3.8-Flash-Next-UD-Q3_K_XL-LoopT2-slider-v3.1
-Configured binary: /home/radneon/strata/releases/gfx906-ud-loopfast-i15-ef72eed8-20261203/strata
-Container: running; health: healthy
-Launched config: /src/configs/qwen38-ud-q3_k_xl-slider-v31-loop-t2-ef72eed8-20261203.json
-Live model: Qwen3.8-Flash-Next-UD-Q3_K_XL-LoopT2-slider-v3.1; loaded: True; in flight/queued: 0
-Running engine SHA256: de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a

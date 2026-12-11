@@ -1,0 +1,110 @@
+{
+  "status": "POSTPROMOTION_T1_LEASE_HOST_SOURCE_REVIEW_PASS_NOT_BOUND",
+  "files": {
+    "prepare_t1_pw2_postpromotion_lease_v2.py": "3fa83bbb3dea464ca9fec9f685299f93108007c8993ea3602e43572dfa1f2e28",
+    "t1-pw2-postpromotion-lease-draft-v2/t1_lease_runtime.py": "b0a3056e4faa8d024601221236b896858dcc663194a3577bc8b2d26d2f02987f",
+    "t1-pw2-postpromotion-lease-draft-v2/host_check.py": "ec57a4bb262bbd9408dde2413f5cf5f25353283447bc826082a63c0e4060684f"
+  },
+  "donor_lease_sha256": "f1a7cd62195b77ab2672e38576550b4fbc90bb56250ec131d0c91eba4b617b9b",
+  "template_sha256": "cbbba773ee77e2dc52def75294392272706d4f5247f00252608c3777fe94f497",
+  "original_outer_sha256": "1386468c926556c423079dd083aa7128a048655395312132719944fb737f9b35",
+  "original_inner_sha256": "9e78572d999b483e8c21e01c1e078e86a9868424a8ac75ce193ba6e8074019d2",
+  "generated_scripts": {
+    "run-lease.sh": "65cdb3c28eb48c0b61745ebe49b51ca55572579b97adc43d7b9abacdd6d8b53d",
+    "outer.sh": "38e967a1ff66e38859208f555ed0aaf16bb9593a372833ff937779511c42ae39",
+    "inner.sh": "218bbcf3481546cd43b8f01fa4fb9225298efa0cf1b37e4be534ed49d7a9947b"
+  },
+  "unchanged_outer_byte_exact": true,
+  "unchanged_experimental_CLI_env_transport_suffix": true,
+  "historical_baseline_inner_byte_exact": true,
+  "shell_syntax_only": true,
+  "pinned_operator_sha256": "01b0dced081a6ee27da6394f8f4448135bf9fdec380bd903fcd0ed8a442f8fd4",
+  "receipt_ABI": {
+    "qualification_required_fields": [
+      "T2_conversation_snapshots_imported",
+      "base_elf",
+      "candidate_compose",
+      "candidate_compose_sha256",
+      "commit",
+      "config",
+      "config_sha256",
+      "configured_capacity",
+      "elf",
+      "logical_layers",
+      "loop_adapter",
+      "mtp_width",
+      "new_process_and_empty_T1_conversation_cache",
+      "original_UD_weights_HC194_BF16_INT8_KV_native_MTP",
+      "owners",
+      "physical_expert_slots",
+      "qualification_bundle_sha256",
+      "reserves_mib",
+      "status",
+      "working_context_qualified"
+    ],
+    "deployed_required_fields": [
+      "T2_snapshots_imported",
+      "actual_ELF",
+      "authenticated_http_smoke_sha256",
+      "clocks_voltage_system_settings_reserves_changed",
+      "commit",
+      "compose_sha256",
+      "config_sha256",
+      "identity_after_smoke_sha256",
+      "identity_before_smoke_sha256",
+      "production_tools_manifest_sha256",
+      "qualification_sha256",
+      "release",
+      "rollback",
+      "root_qualification_bundle_sha256",
+      "status"
+    ],
+    "actual_source_keys_match": true
+  },
+  "simulated_STOP_classifier": [
+    {
+      "case": "fully_stopped_partial_failure",
+      "result": 10,
+      "scope": "simulated classifier only; no Docker/GPU/HTTP call"
+    },
+    {
+      "case": "same_T1_active_do_not_force",
+      "result": 20,
+      "scope": "simulated classifier only; no Docker/GPU/HTTP call"
+    },
+    {
+      "case": "foreign_ELF_do_not_touch",
+      "result": 21,
+      "scope": "simulated classifier only; no Docker/GPU/HTTP call"
+    },
+    {
+      "case": "foreign_running_container",
+      "result": 21,
+      "scope": "simulated classifier only; no Docker/GPU/HTTP call"
+    },
+    {
+      "case": "unknown_KFD_holder",
+      "result": 21,
+      "scope": "simulated classifier only; no Docker/GPU/HTTP call"
+    },
+    {
+      "case": "unreadable_KFD_fail_closed",
+      "result": "PermissionError",
+      "scope": "simulated classifier only; no Docker/GPU/HTTP call"
+    }
+  ],
+  "inner_delta": "--- executed-baseline-v2-inner\n+++ selected-T1-inner\n@@ -31,6 +31,7 @@\n sha256sum \"$profile\" >\"$lab/profile.sha256\"\n exec 9<\"$ROOT/gpu.lock\"\n flock -xn 9\n+python3 -B \"$T1_SELECTED_LEASE_SCRIPT\" locked-preflight \"$T1_SELECTED_LEASE_PINS_SHA\" \"$lab\"\n cd \"$PROD\"\n ./stratactl status | tee \"$lab/preflight\"\n grep -qF 'health: healthy' \"$lab/preflight\"\n@@ -42,17 +43,19 @@\n     rc=$?\n     trap - EXIT INT TERM\n     if test \"$stopped\" = 1; then\n-        docker rm -f \"$name\" >/dev/null 2>&1 || :\n+        python3 -B \"$T1_SELECTED_LEASE_SCRIPT\" cleanup-owned \"$T1_SELECTED_LEASE_PINS_SHA\" \"$lab\" \"$name\" || { echo \"Owned container cleanup failed\" >&2; exit 4; }\n         remaining=30\n         while test -n \"$(ls -A /sys/class/kfd/kfd/proc || echo unreadable-KFD)\" && test \"$remaining\" -gt 0; do\n             sleep 1\n             remaining=$((remaining-1))\n         done\n         test -z \"$(ls -A /sys/class/kfd/kfd/proc || echo unreadable-KFD)\" || { echo 'GPU holder remains; refusing to restore' >&2; exit 4; }\n+        python3 -B \"$T1_SELECTED_LEASE_SCRIPT\" before-restore \"$T1_SELECTED_LEASE_PINS_SHA\" \"$lab\" || exit 5\n         ./stratactl start >\"$lab/restore.log\" 2>&1 || { cat \"$lab/restore.log\"; exit 5; }\n         cat \"$lab/restore.log\"\n         ./stratactl status | tee \"$lab/restored\"\n         sha256sum -c \"$lab/before.sha256\"\n+        python3 -B \"$T1_SELECTED_LEASE_SCRIPT\" after-restore \"$T1_SELECTED_LEASE_PINS_SHA\" \"$lab\" || exit 5\n     fi\n     exit \"$rc\"\n }\n@@ -60,8 +63,14 @@\n trap 'exit 130' INT\n trap 'exit 143' TERM\n if ! ./stratactl stop; then\n-    docker inspect -f '{{.State.Running}}' strata-api | grep -qx true\n-    docker compose --env-file /home/radneon/llama/.env stop strata\n+    stop_state=0\n+    python3 -B \"$T1_SELECTED_LEASE_SCRIPT\" stop-failure \"$T1_SELECTED_LEASE_PINS_SHA\" \"$lab\" || stop_state=$?\n+    case \"$stop_state\" in\n+        10) stopped=1 ;; # confirmed fully stopped: the existing EXIT trap restores T1\n+        20) stopped=0 ;; # same selected production remains active: never force-stop it\n+        *) echo \"STOP failed with an unproven state; no force-stop or experiment\" >&2; exit 5 ;;\n+    esac\n+    exit 4\n fi\n stopped=1\n left=30",
+  "verified_recovery_policy": "before start, selected T1 compose/config/qual/tool/ELF pins must hold; after start actual T1 identity is verified under gpu.lock; I15 is explicit rollback metadata only",
+  "generated_deployment_binding": false,
+  "packet_frozen": false,
+  "actual_T1_selection_assumed": false,
+  "GPU_MI50_HTTP_build_or_production_action": false,
+  "original_I15_lease_or_frozen_packet_modified": false,
+  "remaining": [
+    "actual deployed.json/qualification/config/compose/tools and selected identity/smoke receipts",
+    "actual amude stratactl SHA must equal pinned reviewed operator",
+    "root source review before freezing actual lease kit",
+    "new experiment version must include4kit files in its own frozen manifest",
+    "new experiment recovery metadata/analyzer expectations must select T1, while immutable I15 asset donors remain allowed"
+  ]
+}

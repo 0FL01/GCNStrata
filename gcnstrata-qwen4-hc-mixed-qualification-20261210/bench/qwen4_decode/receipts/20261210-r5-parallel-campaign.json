@@ -1,0 +1,249 @@
+{
+  "campaign_wall_reduction_fraction": 0.7122981948585806,
+  "campaign_wall_speedup": 3.47582108325129,
+  "date": "2026-12-10",
+  "hardware": "4 x Radeon Pro VII gfx906 16 GiB",
+  "interpretation": "Independent native component jobs now overlap on disjoint GPUs; full-target jobs still reserve all four. Parallel per-job contention remains visible.",
+  "lease_binding_sha256": "58edaf0117587f826ad13e66da3298222cacb54959b42eafaa400664d85e85d0",
+  "observer": {
+    "limitation": "Busy samples prove overlap, not continuous saturation or inference speedup",
+    "max_active_jobs_including_cpu": 5,
+    "max_simultaneously_busy_gpus": 4,
+    "samples": 580,
+    "samples_all_four_busy": 19,
+    "samples_within_parallel_jobs": 312,
+    "sha256": "10727a2652b37a22a46e32f8447da4c28403b57c08095f526a24e31498f447de",
+    "signal": "100 ms sysfs GPU-busy samples plus owned worker registry and KFD PIDs"
+  },
+  "parallel": {
+    "jobs": [
+      {
+        "end_ns": 1796884256137014282,
+        "job": "020-qsa-gpu0",
+        "job_sha256": "57e78c4a92b4c5ad2ba928828739a39ca9aac8607fc9774feeab39d088b5574f",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            0
+          ],
+          "labels": []
+        },
+        "result_receipt_sha256": "d5a2ff16bb984c2ad4f3174c7a4d5d066aa3181d65b361749ea0a2bf5f1dc621",
+        "returncode": 0,
+        "start_ns": 1796884225305718308,
+        "started_receipt_sha256": "8fafd9cfac16ed0610f5501c0237ea05f981f42b9aea30eea35ced3d4aec0e05",
+        "timed_out": false,
+        "wall_seconds": 30.831295974
+      },
+      {
+        "end_ns": 1796884256528530328,
+        "job": "021-qsa-gpu1",
+        "job_sha256": "04bd696d8484ae478c90bed28b5ff3317d7c3038535ce573501c46684068744d",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            1
+          ],
+          "labels": []
+        },
+        "result_receipt_sha256": "c056bc7feda7b16b5df6c248168b5ee43c86296f986ad0e474e73e1cf0666fee",
+        "returncode": 0,
+        "start_ns": 1796884225307588680,
+        "started_receipt_sha256": "0eac4c1e3acf81b2079314b6f56de52b12c7c6bb05a057596b1d5f21705378c5",
+        "timed_out": false,
+        "wall_seconds": 31.220941648
+      },
+      {
+        "end_ns": 1796884256592567998,
+        "job": "022-qsa-gpu2",
+        "job_sha256": "b7a7bd55da2b09ebc223e29b61bdf4e1473ca09b87067d15b4902db6e2a532be",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            2
+          ],
+          "labels": []
+        },
+        "result_receipt_sha256": "e2f9e8be2ae193fab7aae91953a48a8e68e312fe62e93bdd9f85f91a97f518de",
+        "returncode": 0,
+        "start_ns": 1796884225309677437,
+        "started_receipt_sha256": "ed30918e2bec3351141ce75ac134efd54c99a650461b8c312cf4664bc7551a9b",
+        "timed_out": false,
+        "wall_seconds": 31.282890561
+      },
+      {
+        "end_ns": 1796884256982304524,
+        "job": "023-qsa-gpu3",
+        "job_sha256": "eb4c345d145084672fbefd0e8c39ee212ffdf5a22bd1c7cb79ce48d62e1cfae8",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            3
+          ],
+          "labels": []
+        },
+        "result_receipt_sha256": "d007e1a7aba9577e853ddf121e56fb6504a879167e752f8c73b7e46437935be9",
+        "returncode": 0,
+        "start_ns": 1796884225311677717,
+        "started_receipt_sha256": "f64c4c351f011f5101fbfe4b505239cd956c421ca492eadc62967ddf6d79309f",
+        "timed_out": false,
+        "wall_seconds": 31.670626807
+      }
+    ],
+    "sum_job_seconds": 125.00575499,
+    "wall_seconds": 31.676586216
+  },
+  "probe_elf_sha256": "5bcf968acdf69a3a11cf6da2a9192ce8a46f92b1363c6ed7845b68f05c3fa3e3",
+  "probe_packet_manifest_sha256": "36ff93eaa66b467765a34de217d40d756462c89faf4403c658c599ce98e37283",
+  "qualification": {
+    "all_eight_jobs_exit_zero": true,
+    "all_eight_jobs_without_timeout_or_cleanup_error": true,
+    "cpu_preparation_overlapped_four_gpu_jobs": {
+      "end_ns": 1796884232150577741,
+      "job": "024-prepare-tp-native",
+      "job_sha256": "d16cdc3e1e0f3b4349cdd403c35b6caae73b1dd6bef49c2203436cbc96b16186",
+      "owned_cleanup_pass": true,
+      "resources": {
+        "exclusive": false,
+        "gpus": [],
+        "labels": []
+      },
+      "result_receipt_sha256": "94fc9f4ab0bfba0591c0e102d35cb1936d701923363754d281833cb61dc319b0",
+      "returncode": 0,
+      "start_ns": 1796884225313758702,
+      "started_receipt_sha256": "e9beca281c5b582b7293056116ee7281026a46c72860fbfc16dc0a177d618e53",
+      "timed_out": false,
+      "wall_seconds": 6.836819039
+    }
+  },
+  "resources_sha256": "cfb9719e4ffc981be11916753b1e363ad09d8327b345930c7eb0c3e3ab8411f1",
+  "schema": "qwen4.campaign.parallel-hardware.v1",
+  "scope": {
+    "campaign_closed": false,
+    "full_model_inference_tps_claim": false,
+    "production_changed": false,
+    "r_and_d_wall_time_only": true
+  },
+  "serial": {
+    "jobs": [
+      {
+        "end_ns": 1796884284668303772,
+        "job": "040-qsa-serial-gpu0",
+        "job_sha256": "c2a95711de24466523507dbe71597d0cbd0ac53c18004871fd4f15f9f243ac74",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            0
+          ],
+          "labels": [
+            "qsa-serial-control"
+          ]
+        },
+        "result_receipt_sha256": "0a0565d678480a2e0c012a6b4b4269092f2033649f47a8924677b630b7252776",
+        "returncode": 0,
+        "start_ns": 1796884256985118036,
+        "started_receipt_sha256": "09a215e0cdebf9c6b1e20e40bc8d8af0f402ff282f3227b75a54e33196bd22ab",
+        "timed_out": false,
+        "wall_seconds": 27.683185736
+      },
+      {
+        "end_ns": 1796884313169665021,
+        "job": "041-qsa-serial-gpu1",
+        "job_sha256": "faad94d85d1520fdf3ccf0f327ddae578a3f4fba08c9b928aae301fe7386c0e6",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            1
+          ],
+          "labels": [
+            "qsa-serial-control"
+          ]
+        },
+        "result_receipt_sha256": "a228c8e4f4d9fba6f71f1f9052f9b66940b2ab53967237c9f0ccf79c89c08a8f",
+        "returncode": 0,
+        "start_ns": 1796884284671188097,
+        "started_receipt_sha256": "35aef3efa37babf016e6b754d10419d4f37722f7946241371be5fa3ec559f029",
+        "timed_out": false,
+        "wall_seconds": 28.498476924
+      },
+      {
+        "end_ns": 1796884340221532872,
+        "job": "042-qsa-serial-gpu2",
+        "job_sha256": "abff68ba358a10eee72201a62b64ca0618f2df2534a93b87153d9393a33908bc",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            2
+          ],
+          "labels": [
+            "qsa-serial-control"
+          ]
+        },
+        "result_receipt_sha256": "f60a066ba7256ba0d9fdcde9d866fea52eac31431140b039225d476dabbeb5a2",
+        "returncode": 0,
+        "start_ns": 1796884313172834738,
+        "started_receipt_sha256": "aa9e5b296b4abbf0b485c04427d70230b918b9f41ad5def7d9f640f0aca50ad7",
+        "timed_out": false,
+        "wall_seconds": 27.048698134
+      },
+      {
+        "end_ns": 1796884367087264251,
+        "job": "043-qsa-serial-gpu3",
+        "job_sha256": "df81a5feedc3161768064f028acf425238a231bdd9b3c99b248d664d78254bbd",
+        "owned_cleanup_pass": true,
+        "resources": {
+          "exclusive": false,
+          "gpus": [
+            3
+          ],
+          "labels": [
+            "qsa-serial-control"
+          ]
+        },
+        "result_receipt_sha256": "7291ca591c5d7a2deb4a19785b4b63eea6e214faf712edf73eeb652f2fe8aa0a",
+        "returncode": 0,
+        "start_ns": 1796884340224372611,
+        "started_receipt_sha256": "d8200bb0d9af843baf6c1a02b70dc45580410c6da66f319c699bbd7f8f93e3bd",
+        "timed_out": false,
+        "wall_seconds": 26.86289164
+      }
+    ],
+    "sum_job_seconds": 110.093252434,
+    "wall_seconds": 110.102146215
+  },
+  "source_commit": "8dcfd81f6e6e15047b22660f7dc41b17e8323f8e",
+  "status": "PARALLEL_COMPONENT_CAMPAIGN_PASS",
+  "work": {
+    "capacity_tokens": 350000,
+    "paired_parallel_serial_argv_equivalent": true,
+    "parallel_physical_gpu_sets_disjoint": true,
+    "per_gpu_aba_frames": 42,
+    "per_gpu_width_ranges": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        7,
+        8
+      ]
+    ],
+    "serial_shared_resource_label": "qsa-serial-control"
+  },
+  "worker_sha256": "b44d569bc208c450a7c7338fef2267577b4729b71a5a5ca58b477318ec7a794a"
+}

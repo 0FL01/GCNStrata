@@ -1,0 +1,716 @@
+{
+  "status": "ROOT_T1_DEFAULT_PW2_STABLE_FEEDBACK_RUNTIME_AND_TESTS_PASS",
+  "scope": "Actual ordinary T1 application/runtime protocol and unchanged frozen tests; hidden state is a separate gate.",
+  "packet": "t1-pw2-feedback-pipe-heldout-v1",
+  "serving_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "source_sha256": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+  "archive_sha256": "a32ac358adeb3cff0159ca20361c39922cb96f9fe358dc904e8f2e608b207085",
+  "manifest_sha256": "a593b12f0a79657e1031dc22d337e320fc883d02c0413badfb82f8123f273601",
+  "independent_review_sha256": "26a1520c982d8fc138a0137eca932bd25a4b7541173e1bd23000e3ed4ba74ee1",
+  "independent_review_reexecuted_equal": true,
+  "source_final_diffs_reviewed_by_root": true,
+  "semantic_probes_reexecuted_by_root": true,
+  "actual_HTTP_requests": 56,
+  "actual_SSE_events": 31351,
+  "archive_files": 1105,
+  "all_original_golden_files_byte_exact": true,
+  "frozen_tests_or_budgets_changed": false,
+  "C0_N1_model_history_responses_usage_sources_exact": true,
+  "C0_N1_native_output_MTP_reuse_PP_partition_exact": true,
+  "C0_N1_full_native_accounting_exact": false,
+  "full_target_hidden_state_claim": false,
+  "native_accounting_differences": [
+    {
+      "sequence": 2,
+      "fields": {
+        "hits": {
+          "C0": 35186,
+          "N1": 34961
+        },
+        "lookups": {
+          "C0": 38020,
+          "N1": 37780
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "fields": {
+        "hits": {
+          "C0": 20682,
+          "N1": 20789
+        },
+        "lookups": {
+          "C0": 22180,
+          "N1": 22300
+        }
+      }
+    },
+    {
+      "sequence": 4,
+      "fields": {
+        "hits": {
+          "C0": 37743,
+          "N1": 37620
+        },
+        "lookups": {
+          "C0": 41620,
+          "N1": 41480
+        }
+      }
+    },
+    {
+      "sequence": 5,
+      "fields": {
+        "hits": {
+          "C0": 944856,
+          "N1": 945052
+        },
+        "lookups": {
+          "C0": 982960,
+          "N1": 983220
+        }
+      }
+    },
+    {
+      "sequence": 6,
+      "fields": {
+        "hits": {
+          "C0": 74981,
+          "N1": 75113
+        },
+        "lookups": {
+          "C0": 84740,
+          "N1": 84900
+        }
+      }
+    },
+    {
+      "sequence": 7,
+      "fields": {
+        "hits": {
+          "C0": 65950,
+          "N1": 65824
+        },
+        "lookups": {
+          "C0": 71220,
+          "N1": 71080
+        }
+      }
+    },
+    {
+      "sequence": 8,
+      "fields": {
+        "hits": {
+          "C0": 986529,
+          "N1": 986089
+        },
+        "lookups": {
+          "C0": 1055640,
+          "N1": 1055180
+        }
+      }
+    },
+    {
+      "sequence": 9,
+      "fields": {
+        "hits": {
+          "C0": 100545,
+          "N1": 100390
+        },
+        "lookups": {
+          "C0": 110300,
+          "N1": 110160
+        }
+      }
+    },
+    {
+      "sequence": 10,
+      "fields": {
+        "hits": {
+          "C0": 86331,
+          "N1": 86187
+        },
+        "lookups": {
+          "C0": 92240,
+          "N1": 92080
+        }
+      }
+    },
+    {
+      "sequence": 11,
+      "fields": {
+        "hits": {
+          "C0": 93789,
+          "N1": 93721
+        },
+        "lookups": {
+          "C0": 97060,
+          "N1": 97000
+        }
+      }
+    },
+    {
+      "sequence": 12,
+      "fields": {
+        "hits": {
+          "C0": 96026,
+          "N1": 95865
+        },
+        "lookups": {
+          "C0": 108700,
+          "N1": 108520
+        }
+      }
+    },
+    {
+      "sequence": 13,
+      "fields": {
+        "hits": {
+          "C0": 45434,
+          "N1": 45405
+        },
+        "lookups": {
+          "C0": 48060,
+          "N1": 48040
+        }
+      }
+    },
+    {
+      "sequence": 14,
+      "fields": {
+        "hits": {
+          "C0": 34173,
+          "N1": 34333
+        },
+        "lookups": {
+          "C0": 36640,
+          "N1": 36820
+        }
+      }
+    },
+    {
+      "sequence": 15,
+      "fields": {
+        "hits": {
+          "C0": 20611,
+          "N1": 20553
+        },
+        "lookups": {
+          "C0": 22040,
+          "N1": 21980
+        }
+      }
+    },
+    {
+      "sequence": 16,
+      "fields": {
+        "hits": {
+          "C0": 2052656,
+          "N1": 2052351
+        },
+        "lookups": {
+          "C0": 2102100,
+          "N1": 2101820
+        }
+      }
+    },
+    {
+      "sequence": 17,
+      "fields": {
+        "hits": {
+          "C0": 7221,
+          "N1": 7204
+        },
+        "lookups": {
+          "C0": 7800,
+          "N1": 7780
+        }
+      }
+    },
+    {
+      "sequence": 18,
+      "fields": {
+        "hits": {
+          "C0": 1055918,
+          "N1": 1056215
+        },
+        "lookups": {
+          "C0": 1148520,
+          "N1": 1148900
+        }
+      }
+    },
+    {
+      "sequence": 19,
+      "fields": {
+        "hits": {
+          "C0": 103283,
+          "N1": 102914
+        },
+        "lookups": {
+          "C0": 117620,
+          "N1": 117160
+        }
+      }
+    },
+    {
+      "sequence": 20,
+      "fields": {
+        "hits": {
+          "C0": 196053,
+          "N1": 196200
+        },
+        "lookups": {
+          "C0": 206160,
+          "N1": 206320
+        }
+      }
+    },
+    {
+      "sequence": 21,
+      "fields": {
+        "hits": {
+          "C0": 74465,
+          "N1": 74450
+        }
+      }
+    }
+  ],
+  "source_accounting_explanation": {
+    "generate_sha256": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "expert_source_sha256": "2f46fd0ab6f7644aa2f1007ae94fe727b807eba5150eade9d41e121319f66643",
+    "refs": [
+      "expert_source.cpp:4053-4081 counts every serviced routed entry before verifier verdict",
+      "generate.cpp:1411-1421 uses shared Drive across owner callbacks",
+      "generate.cpp:16539-16543 snapshots request counters before decode",
+      "generate.cpp:16679-16690 uses nullptr service for remaining doomed work",
+      "generate.cpp:16878-16920 services A/B/D; undo restores GPU/GDN/PLE/commit, no host accounting rollback",
+      "generate.cpp:17160-17189 marks launched B doomed and drains in-flight work at end",
+      "generate.cpp:17801-17802 computes request delta of those executed counters"
+    ],
+    "interpretation": "The amount of B front-stage callback work completed before the verdict/dooming is timing-dependent. Counters include that work, not only committed outputs. Source-consistent explanation of observed hits/lookups deltas; raw execution trace is insufficient to attribute each delta to a particular doomed layer.",
+    "strict_frozen_comparator_still_FAIL": true,
+    "hidden_target_state_claim": false
+  },
+  "frozen_failures_preserved": {
+    "job_exit": 1,
+    "lease_exit": 1,
+    "observer_type_mismatch": true,
+    "strict_all_observed_comparator": false,
+    "error": {
+      "error": "AssertionError()",
+      "traceback": "Traceback (most recent call last):\n  File \"/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-feedback-pipe-heldout-v1/driver.py\", line 174, in main\n    comparison=evidence.compare_observed(dirs[:2]);pp=pipe_policy(dirs,results)\n                                                      ~~~~~~~~~~~^^^^^^^^^^^^^^\n  File \"/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-feedback-pipe-heldout-v1/driver.py\", line 154, in pipe_policy\n    assert obs['native_info']['prefill_pipe']==str(rc.pipe_setting(arm))\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n",
+      "completed": [
+        "C0",
+        "N1",
+        "P1"
+      ]
+    }
+  },
+  "arms": [
+    {
+      "arm": "C0",
+      "tasks": [
+        {
+          "task_id": "save-retry-liveness",
+          "first_tests_pass_wall_s": 169.673251197004,
+          "turns": 12,
+          "tool_calls": 15,
+          "tool_argument_errors": 0,
+          "completion_tokens": 4326,
+          "prompt_tokens": 122501,
+          "final_hashes": {
+            "serve/session_save_retry.py": "50b3e7da29214790c907cb37d73d2111b2e8a03a320e2019d0e11bd5451d0337"
+          },
+          "model_trajectory_sha256": "ada0b45794c821953ef9de3a9d2feac34037bad37e2f5616f30161273e4185a2",
+          "raw_trajectory_sha256": "91704b0d58a14f53d801b46489d0746410c78bbc1ccd0a4762d25cbd83640a6c",
+          "golden_test_receipts": [
+            {
+              "receipt": "run/00-C0/agentops/save-retry-liveness/test-01/receipt.json",
+              "sha256": "cdfecd36d24afed62166dbc94e3507bb118c7e23ce7bbcab21fdad3d4479a310",
+              "ok": false,
+              "tests": 13
+            },
+            {
+              "receipt": "run/00-C0/agentops/save-retry-liveness/test-02/receipt.json",
+              "sha256": "99030619a023e4c7e20af31eb8d9441ea759e16b0a9a4e811566556d7721964e",
+              "ok": true,
+              "tests": 13
+            }
+          ]
+        },
+        {
+          "task_id": "logit-bias-cache-identity",
+          "first_tests_pass_wall_s": 174.38833050898393,
+          "turns": 7,
+          "tool_calls": 8,
+          "tool_argument_errors": 0,
+          "completion_tokens": 5793,
+          "prompt_tokens": 53049,
+          "final_hashes": {
+            "serve/logit_bias.py": "a306c58187e1cbf468cb2ddb66eb2b98fd058ee255431343aaf527f22bda2ab3"
+          },
+          "model_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445",
+          "raw_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445",
+          "golden_test_receipts": [
+            {
+              "receipt": "run/00-C0/agentops/logit-bias-cache-identity/test-01/receipt.json",
+              "sha256": "b575098cbafa2a810be595ab839efc154d005db0d71c8a390af7010973efa5d5",
+              "ok": false,
+              "tests": 12
+            },
+            {
+              "receipt": "run/00-C0/agentops/logit-bias-cache-identity/test-02/receipt.json",
+              "sha256": "92d320e2d4f0f41a94058e0661f2ad89c9de2873693bb7cb40a4b779b39cd599",
+              "ok": true,
+              "tests": 12
+            }
+          ]
+        }
+      ],
+      "total_tests_pass_s": 344.0615817059879,
+      "completion_tokens": 10119,
+      "turns": 19,
+      "tools": 23,
+      "native_requests": 21,
+      "native_sequential_PP_ms_including_warmup": 120885.7,
+      "native_sequential_TG_ms_including_warmup": 218834.9,
+      "observed_prefill_pipe": 0,
+      "feedback": {
+        "status": "RAW_AND_MODEL_FEEDBACK_ACTUAL_REQUEST_REPLAY_PASS",
+        "policy": {
+          "policy": "frozen-save-subtest-address-and-socketserver-loopback-port-v1",
+          "normalizer_sha256": "4f98a5e7faceb59704f850fd8a4a84d175f26e76326d4b407e0209f699d5b7a3",
+          "only_tool": "run_tests",
+          "active": true,
+          "raw_results_preserved": true,
+          "raw_and_model_trajectories_separate": true
+        },
+        "tasks": [
+          {
+            "task_id": "save-retry-liveness",
+            "turns": 12,
+            "tool_results": 15,
+            "run_tests_feedbacks": 2,
+            "replacements": 6,
+            "actual_request_feedback_checks": 92,
+            "raw_trajectory_sha256": "91704b0d58a14f53d801b46489d0746410c78bbc1ccd0a4762d25cbd83640a6c",
+            "model_trajectory_sha256": "ada0b45794c821953ef9de3a9d2feac34037bad37e2f5616f30161273e4185a2"
+          },
+          {
+            "task_id": "logit-bias-cache-identity",
+            "turns": 7,
+            "tool_results": 8,
+            "run_tests_feedbacks": 2,
+            "replacements": 0,
+            "actual_request_feedback_checks": 27,
+            "raw_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445",
+            "model_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445"
+          }
+        ],
+        "source_or_outcome_rewritten": false,
+        "normalization_is_not_historical_tests_pass": true
+      },
+      "direct_layers": [
+        38
+      ],
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ]
+    },
+    {
+      "arm": "N1",
+      "tasks": [
+        {
+          "task_id": "save-retry-liveness",
+          "first_tests_pass_wall_s": 130.77101062898873,
+          "turns": 12,
+          "tool_calls": 15,
+          "tool_argument_errors": 0,
+          "completion_tokens": 4326,
+          "prompt_tokens": 122501,
+          "final_hashes": {
+            "serve/session_save_retry.py": "50b3e7da29214790c907cb37d73d2111b2e8a03a320e2019d0e11bd5451d0337"
+          },
+          "model_trajectory_sha256": "ada0b45794c821953ef9de3a9d2feac34037bad37e2f5616f30161273e4185a2",
+          "raw_trajectory_sha256": "0f14aaadc3d07d95dee03d05b52d90bb59ce4a479ce6bbf2a92757b6a5dd662a",
+          "golden_test_receipts": [
+            {
+              "receipt": "run/01-N1/agentops/save-retry-liveness/test-01/receipt.json",
+              "sha256": "009e0f544e23264c3a88d1f3daf0eca1e6a281aae6003f29d7f5d36e0c668153",
+              "ok": false,
+              "tests": 13
+            },
+            {
+              "receipt": "run/01-N1/agentops/save-retry-liveness/test-02/receipt.json",
+              "sha256": "c53014c7d1ca83387a16d85db2e9d327ec3d607fa0ff7880fe62497607f7904a",
+              "ok": true,
+              "tests": 13
+            }
+          ]
+        },
+        {
+          "task_id": "logit-bias-cache-identity",
+          "first_tests_pass_wall_s": 132.72960324099404,
+          "turns": 7,
+          "tool_calls": 8,
+          "tool_argument_errors": 0,
+          "completion_tokens": 5793,
+          "prompt_tokens": 53049,
+          "final_hashes": {
+            "serve/logit_bias.py": "a306c58187e1cbf468cb2ddb66eb2b98fd058ee255431343aaf527f22bda2ab3"
+          },
+          "model_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445",
+          "raw_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445",
+          "golden_test_receipts": [
+            {
+              "receipt": "run/01-N1/agentops/logit-bias-cache-identity/test-01/receipt.json",
+              "sha256": "df07a96c6c20af6a1105eb10d112716e8338f25f71cf3a3240f0110eb5d84dd3",
+              "ok": false,
+              "tests": 12
+            },
+            {
+              "receipt": "run/01-N1/agentops/logit-bias-cache-identity/test-02/receipt.json",
+              "sha256": "dda5733fb55f5ef3359d59a2e46ed68b8bbf5a32068a4e08ff56254ff4a563e4",
+              "ok": true,
+              "tests": 12
+            }
+          ]
+        }
+      ],
+      "total_tests_pass_s": 263.50061386998277,
+      "completion_tokens": 10119,
+      "turns": 19,
+      "tools": 23,
+      "native_requests": 21,
+      "native_sequential_PP_ms_including_warmup": 121980.9,
+      "native_sequential_TG_ms_including_warmup": 137763.6,
+      "observed_prefill_pipe": 0,
+      "feedback": {
+        "status": "RAW_AND_MODEL_FEEDBACK_ACTUAL_REQUEST_REPLAY_PASS",
+        "policy": {
+          "policy": "frozen-save-subtest-address-and-socketserver-loopback-port-v1",
+          "normalizer_sha256": "4f98a5e7faceb59704f850fd8a4a84d175f26e76326d4b407e0209f699d5b7a3",
+          "only_tool": "run_tests",
+          "active": true,
+          "raw_results_preserved": true,
+          "raw_and_model_trajectories_separate": true
+        },
+        "tasks": [
+          {
+            "task_id": "save-retry-liveness",
+            "turns": 12,
+            "tool_results": 15,
+            "run_tests_feedbacks": 2,
+            "replacements": 6,
+            "actual_request_feedback_checks": 92,
+            "raw_trajectory_sha256": "0f14aaadc3d07d95dee03d05b52d90bb59ce4a479ce6bbf2a92757b6a5dd662a",
+            "model_trajectory_sha256": "ada0b45794c821953ef9de3a9d2feac34037bad37e2f5616f30161273e4185a2"
+          },
+          {
+            "task_id": "logit-bias-cache-identity",
+            "turns": 7,
+            "tool_results": 8,
+            "run_tests_feedbacks": 2,
+            "replacements": 0,
+            "actual_request_feedback_checks": 27,
+            "raw_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445",
+            "model_trajectory_sha256": "f07f8313e0316fd951d53e270c4a8ed4bc9ad36dda268518be8803b6461a4445"
+          }
+        ],
+        "source_or_outcome_rewritten": false,
+        "normalization_is_not_historical_tests_pass": true
+      },
+      "direct_layers": [
+        38
+      ],
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ]
+    },
+    {
+      "arm": "P1",
+      "tasks": [
+        {
+          "task_id": "save-retry-liveness",
+          "first_tests_pass_wall_s": 134.1758239339979,
+          "turns": 11,
+          "tool_calls": 15,
+          "tool_argument_errors": 0,
+          "completion_tokens": 5605,
+          "prompt_tokens": 111156,
+          "final_hashes": {
+            "serve/session_save_retry.py": "61da5555282c8277830ff4e64eca1afe7f5ee38756cf69d8c39bce782794faf4"
+          },
+          "model_trajectory_sha256": "9da351ce9f3743c9f57876c53ea37d29bfd4210a2dbcee025aebd63fe7005f44",
+          "raw_trajectory_sha256": "9da351ce9f3743c9f57876c53ea37d29bfd4210a2dbcee025aebd63fe7005f44",
+          "golden_test_receipts": [
+            {
+              "receipt": "run/02-P1/agentops/save-retry-liveness/test-01/receipt.json",
+              "sha256": "2d3f529d7570088d1ed47648c89125e81b02f9ef2325432b9c1c83efb56dcf2f",
+              "ok": true,
+              "tests": 13
+            }
+          ]
+        },
+        {
+          "task_id": "logit-bias-cache-identity",
+          "first_tests_pass_wall_s": 152.09608410901274,
+          "turns": 7,
+          "tool_calls": 9,
+          "tool_argument_errors": 0,
+          "completion_tokens": 7655,
+          "prompt_tokens": 54677,
+          "final_hashes": {
+            "serve/logit_bias.py": "b41e807d225396211f612e5c64595ea7fadc1a53ddc4e452ae6a12486a672394"
+          },
+          "model_trajectory_sha256": "03f6897de1f146344ff97c7aaef75fd2f3a0608a04a82b5661967aaa4d6c7cff",
+          "raw_trajectory_sha256": "03f6897de1f146344ff97c7aaef75fd2f3a0608a04a82b5661967aaa4d6c7cff",
+          "golden_test_receipts": [
+            {
+              "receipt": "run/02-P1/agentops/logit-bias-cache-identity/test-01/receipt.json",
+              "sha256": "394100262024652ebb080b7554a87a31f211f6db993397775af904505e33e7fb",
+              "ok": false,
+              "tests": 12
+            },
+            {
+              "receipt": "run/02-P1/agentops/logit-bias-cache-identity/test-02/receipt.json",
+              "sha256": "10ed1f1bd94ede6b9304078504576ec1efa19c75f7ec37b814103de38f39f3ee",
+              "ok": true,
+              "tests": 12
+            }
+          ]
+        }
+      ],
+      "total_tests_pass_s": 286.2719080430106,
+      "completion_tokens": 13260,
+      "turns": 18,
+      "tools": 24,
+      "native_requests": 20,
+      "native_sequential_PP_ms_including_warmup": 101720.2,
+      "native_sequential_TG_ms_including_warmup": 182792.4,
+      "observed_prefill_pipe": 768,
+      "feedback": {
+        "status": "RAW_AND_MODEL_FEEDBACK_ACTUAL_REQUEST_REPLAY_PASS",
+        "policy": {
+          "policy": "frozen-save-subtest-address-and-socketserver-loopback-port-v1",
+          "normalizer_sha256": "4f98a5e7faceb59704f850fd8a4a84d175f26e76326d4b407e0209f699d5b7a3",
+          "only_tool": "run_tests",
+          "active": true,
+          "raw_results_preserved": true,
+          "raw_and_model_trajectories_separate": true
+        },
+        "tasks": [
+          {
+            "task_id": "save-retry-liveness",
+            "turns": 11,
+            "tool_results": 15,
+            "run_tests_feedbacks": 1,
+            "replacements": 0,
+            "actual_request_feedback_checks": 86,
+            "raw_trajectory_sha256": "9da351ce9f3743c9f57876c53ea37d29bfd4210a2dbcee025aebd63fe7005f44",
+            "model_trajectory_sha256": "9da351ce9f3743c9f57876c53ea37d29bfd4210a2dbcee025aebd63fe7005f44"
+          },
+          {
+            "task_id": "logit-bias-cache-identity",
+            "turns": 7,
+            "tool_results": 9,
+            "run_tests_feedbacks": 2,
+            "replacements": 0,
+            "actual_request_feedback_checks": 31,
+            "raw_trajectory_sha256": "03f6897de1f146344ff97c7aaef75fd2f3a0608a04a82b5661967aaa4d6c7cff",
+            "model_trajectory_sha256": "03f6897de1f146344ff97c7aaef75fd2f3a0608a04a82b5661967aaa4d6c7cff"
+          }
+        ],
+        "source_or_outcome_rewritten": false,
+        "normalization_is_not_historical_tests_pass": true
+      },
+      "direct_layers": [
+        38
+      ],
+      "owner_slots": [
+        4271,
+        4026,
+        4098,
+        3549
+      ]
+    }
+  ],
+  "comparisons": {
+    "role_OFF_to_ON": {
+      "total_before_s": 344.0615817059879,
+      "total_after_s": 263.50061386998277,
+      "wall_delta_percent": -23.414694380161038,
+      "completion_token_delta": 0,
+      "tasks": [
+        {
+          "task_id": "save-retry-liveness",
+          "before_s": 169.673251197004,
+          "after_s": 130.77101062898873,
+          "wall_delta_percent": -22.927739224402966
+        },
+        {
+          "task_id": "logit-bias-cache-identity",
+          "before_s": 174.38833050898393,
+          "after_s": 132.72960324099404,
+          "wall_delta_percent": -23.88848333280177
+        }
+      ]
+    },
+    "pipe0_to_768": {
+      "total_before_s": 263.50061386998277,
+      "total_after_s": 286.2719080430106,
+      "wall_delta_percent": 8.641837238475558,
+      "completion_token_delta": 3141,
+      "tasks": [
+        {
+          "task_id": "save-retry-liveness",
+          "before_s": 130.77101062898873,
+          "after_s": 134.1758239339979,
+          "wall_delta_percent": 2.603645325238757
+        },
+        {
+          "task_id": "logit-bias-cache-identity",
+          "before_s": 132.72960324099404,
+          "after_s": 152.09608410901274,
+          "wall_delta_percent": 14.590928018413063
+        }
+      ]
+    }
+  },
+  "P1_divergence": [
+    {
+      "task_id": "save-retry-liveness",
+      "first_response_difference_turn": 3,
+      "first_differing_response_had_identical_input": true
+    },
+    {
+      "task_id": "logit-bias-cache-identity",
+      "first_response_difference_turn": 3,
+      "first_differing_response_had_identical_input": true
+    }
+  ],
+  "semantic_conclusion": {
+    "C0_N1_SAVE": "source review and16 targeted checks passed",
+    "C0_N1_logit": "same incomplete fix in both arms: outer-shape, unhashable validation, signed-zero cache collisions",
+    "P1_SAVE": "source review and16 targeted checks passed",
+    "P1_logit": "29 targeted checks plus cache bounds/equal-hit/copy passed; no universal proof",
+    "roleview_quality_regression_observed": false,
+    "all_tasks_semantically_complete_claim": false
+  },
+  "semantic_probes_sha256": "a4056180f9dbc8494ec3f4a574834e41482eb7ac732a2fb99bb7893061e69ea8",
+  "full_task_correctness_claim": false,
+  "all_AgentOps_tasks_passed_claim": false,
+  "timing_scope": "Single fresh C0/N1/P1 diagnostic run; task wall excludes startup and includes checkout/tools/tests. Native sequential sums separate; no inclusive waits added.",
+  "order_repeated": false,
+  "conclusion": "Role-view host optimization is application-exact in this matched PW2/default CPU run, with23.414694percent less tests-pass wall. Pipe768 changes trajectories and increases tests-pass wall8.641837percent in this sample; its better logit fix is retained as quality evidence, not declared a speed win.",
+  "restored_I15": true,
+  "production_promoted": false
+}

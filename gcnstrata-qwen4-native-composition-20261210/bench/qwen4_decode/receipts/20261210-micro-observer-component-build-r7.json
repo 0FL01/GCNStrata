@@ -1,0 +1,271 @@
+{
+  "build_source_commit": "0e563253f486764cc407a068b3b5ff97f06b7a45",
+  "builds": {
+    "off": {
+      "build_receipt_sha256": "fea9174ee369eeecb6c90a69531eab26b121fdfd1e525d01eb0f052297a9ff78",
+      "changed_objects_actual": [
+        "CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_mmvq.cu.o"
+      ],
+      "elf_bytes": 36832216,
+      "elf_sha256": "d90ceec03b0184891e6d41890c98b8b9f8b881f6781a1e782bdc37c650d9cf95",
+      "gpu_execution": false,
+      "identical_objects_to_previous_build": 145,
+      "objects": 146,
+      "previous_elf_sha256": "f2faee8b627c94eef3c74c6314d6e189f7409f8bc640d7df454dd7001add687f",
+      "seconds": 62.16413626074791,
+      "source_manifest_sha256": "c331a914a74ad3fc7db7047072c1d8b09d3fb52dac86bb90b90c4b0d8fa65987",
+      "status": "COHERENT_DEPENDENCY_REBUILD_PASS",
+      "toolchain_helper_sha256": "5c3706550664665bada0d9e1bc9bfd6afc82b39580928702d64c2a422a6b908d"
+    },
+    "on": {
+      "build_receipt_sha256": "be72d2b03f66f7c97f9aa9afbb872c62bf7033c460f2780e588edae95a506747",
+      "changed_objects_actual": [
+        "CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_mmvq.cu.o"
+      ],
+      "elf_bytes": 36864112,
+      "elf_sha256": "4b8717a4e102222d9010999e241f636e07ec8408432c8bd33296c8bc959e011c",
+      "gpu_execution": false,
+      "identical_objects_to_previous_build": 145,
+      "objects": 146,
+      "previous_elf_sha256": "d90ceec03b0184891e6d41890c98b8b9f8b881f6781a1e782bdc37c650d9cf95",
+      "seconds": 62.770228719804436,
+      "source_manifest_sha256": "785719abed91751e2a8f73a899633c421c25bdaf6cdfb5e5cbe8344d97df9ec8",
+      "status": "COHERENT_DEPENDENCY_REBUILD_PASS",
+      "toolchain_helper_sha256": "5c3706550664665bada0d9e1bc9bfd6afc82b39580928702d64c2a422a6b908d"
+    }
+  },
+  "codegen": {
+    "off": {
+      "build_receipt_sha256": "fea9174ee369eeecb6c90a69531eab26b121fdfd1e525d01eb0f052297a9ff78",
+      "changed_objects_actual": [
+        "CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_mmvq.cu.o"
+      ],
+      "complete_hip_fatbin_bytes": 4635016,
+      "complete_hip_fatbin_sha256": "d27d58221e6b5927b54f45f216ff15b06b04268e927ec0f4081183d774ea3108",
+      "default_option": "STRATA_QWEN4_MICRO_TRACE:BOOL=OFF",
+      "frozen12f_diagnostic_code_object_sha256": "2e203027fe5b56a92a1b5c5947420234a4f290a289aa3572f1da62bb630b3d6c",
+      "gfx906_code_object_bytes": 4630920,
+      "gfx906_code_object_sha256": "6dd0763aa5dcc0e0fb985c4d25b0e5a9a984bb247ebd44c0b6caf3793178c2f0",
+      "gpu_execution": false,
+      "identical_objects_vs_frozen12f": 145,
+      "objects": 146,
+      "observer_device_symbols_absent": true,
+      "receipt_sha256": "3a59d8f6ea085df05c1d44d063f4689e11b1f07d84c26dc2f1b177d85b639f0e",
+      "scope": "Complete native_mmvq.cu HIP fatbin and gfx906 code object match original e12 byte for byte, covering every Q8 and other quantized kernel in this TU. Host observer admission stubs remain; this is CPU build/codegen evidence, not E2E promotion.",
+      "source_commit": "0e563253f486764cc407a068b3b5ff97f06b7a45",
+      "status": "DEFAULT_OFF_DEVICE_CODE_BYTE_IDENTICAL_TO_ORIGINAL_E12"
+    },
+    "on": {
+      "build_receipt_sha256": "be72d2b03f66f7c97f9aa9afbb872c62bf7033c460f2780e588edae95a506747",
+      "changed_objects_actual": [
+        "CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_mmvq.cu.o"
+      ],
+      "complete_hip_fatbin_bytes": 4655176,
+      "complete_hip_fatbin_sha256": "149beadf46133e8a40efd0576a5ea725592038c05df91a73afe6fba903e3f093",
+      "different_sections": [
+        ".dynsym",
+        ".gnu.hash",
+        ".hash",
+        ".dynstr",
+        ".strtab"
+      ],
+      "different_symbol_names": [
+        [
+          "__hip_cuid_5868864a94948896",
+          "__hip_cuid_fa3fa4532bfb3829"
+        ]
+      ],
+      "equal_sections": {
+        "": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ".AMDGPU.gpr_maximums": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ".bss": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ".comment": "e26a7020fb3a4d9d1c79161e4e4e8af02c5281ff72c73f0d53a97d32414c7700",
+        ".dynamic": "c401b9cebcb5432a78307f26c22ef3c03892abb2fa43e7a671dc42d145deaf4c",
+        ".note": "7222982f76119882d4bc51829be5a8f6b04cae5b88f91e808cc5fd8274407a78",
+        ".relro_padding": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ".rodata": "99a3259697b008298b96358f1efdf2a7b05bbb4d8852c4d82ad7f78b27fd6169",
+        ".shstrtab": "382f1c7f500c32363faeb8c337c109a13b9789c2e82837f0f6b74ebaa7eaf704",
+        ".symtab": "a6afa8fb3b7cc3473287fd4d63af1b0a15996c6959b808a2c408704370bcb62d",
+        ".text": "dbe8dd48a0419df1ee245bb349825794ea8e5fece03b6ef50bfc2e996b285fc3"
+      },
+      "frozen12f_runtime_elf_sha256": "f2faee8b627c94eef3c74c6314d6e189f7409f8bc640d7df454dd7001add687f",
+      "gfx906_code_object_bytes": 4651080,
+      "gfx906_code_object_sha256": "ea80b039f438db99c3432a19fa8d3abfe6425768b502e168d32f1051435a8613",
+      "gpu_execution": false,
+      "identical_objects_vs_default_off": 145,
+      "objects": 146,
+      "option": "STRATA_QWEN4_MICRO_TRACE:BOOL=ON",
+      "receipt_sha256": "69ae879956bb7da0af5fd28c2b0f5d39363221bd0dcb1a9c083533cfb197518a",
+      "scope": "Every device instruction, kernel descriptor and AMD kernel metadata entry matches frozen12f; only __hip_cuid and associated symbol/hash tables differ. New build is not substituted into042; frozen measured ELF retained.",
+      "source_commit": "0e563253f486764cc407a068b3b5ff97f06b7a45",
+      "status": "OPT_IN_DEVICE_TEXT_METADATA_IDENTICAL_TO_FROZEN12F",
+      "whole_code_object_identical": false
+    }
+  },
+  "component": {
+    "binding_sha256": "4945588bcec4cbb47a1712eb53fa8a3aeb16cb4bddfa00106ff3ec8112838905",
+    "cards": {
+      "0": {
+        "clock": {
+          "bracket_span_ns": 38103415,
+          "feasible_vertices": 9,
+          "model": "affine constant-frequency wall clock, interpolation only",
+          "nominal_deviation_ppm_bounds": [
+            -64.18174462444264,
+            53.89503122040122
+          ],
+          "nominal_khz": 25000,
+          "ns_per_tick_bounds": [
+            39.997432730215024,
+            40.00215580124882
+          ],
+          "post_samples": 32,
+          "pre_samples": 32,
+          "quantization_and_host_resolution_margin_ns": 81.0,
+          "round_trip_ns_max": 34360,
+          "round_trip_ns_min": 1921
+        },
+        "clock_receipt_sha256": "7d1aead1241a1ee42fa5fa609c5a5c02a936823512df9bc36fddabe4bfe2c4a5",
+        "dropped": 0,
+        "logical_gpu": 0,
+        "physical_gpu": 0,
+        "raw_log_sha256": "ee9d07f45c06763afb35246e13d192e05d6d20c039ec9712ce01737b22f14971",
+        "records": 30,
+        "result_sha256": "b733ca0432dc0df8b078140e8540251e5be715358e26f8ce71d2277cba5003cd",
+        "seconds": 1.2629053000127897,
+        "status": "PASS_MICRO_TRACE_COMPONENT"
+      },
+      "1": {
+        "clock": {
+          "bracket_span_ns": 39646897,
+          "feasible_vertices": 10,
+          "model": "affine constant-frequency wall clock, interpolation only",
+          "nominal_deviation_ppm_bounds": [
+            -65.57028605831815,
+            47.9672427901902
+          ],
+          "nominal_khz": 25000,
+          "ns_per_tick_bounds": [
+            39.997377188557664,
+            40.00191868971161
+          ],
+          "post_samples": 32,
+          "pre_samples": 32,
+          "quantization_and_host_resolution_margin_ns": 81.0,
+          "round_trip_ns_max": 89583,
+          "round_trip_ns_min": 1915
+        },
+        "clock_receipt_sha256": "4b2a4451e065dd1af2d91d42776130c7ffd5cb60771b124a38c58c045cc00052",
+        "dropped": 0,
+        "logical_gpu": 0,
+        "physical_gpu": 1,
+        "raw_log_sha256": "92e3ba164eebed5a78b58f8a02e8fdd34d622d51887ef076909da8b9710159a1",
+        "records": 30,
+        "result_sha256": "70abf2fe73fd5703f81d0b33176d6d81b6dcc6b8a84a9a2a538f129a1a200e7a",
+        "seconds": 1.2598578330362216,
+        "status": "PASS_MICRO_TRACE_COMPONENT"
+      },
+      "2": {
+        "clock": {
+          "bracket_span_ns": 43317625,
+          "feasible_vertices": 5,
+          "model": "affine constant-frequency wall clock, interpolation only",
+          "nominal_deviation_ppm_bounds": [
+            -55.22432057206976,
+            51.53671395307588
+          ],
+          "nominal_khz": 25000,
+          "ns_per_tick_bounds": [
+            39.997791027177115,
+            40.002061468558125
+          ],
+          "post_samples": 32,
+          "pre_samples": 32,
+          "quantization_and_host_resolution_margin_ns": 81.0,
+          "round_trip_ns_max": 36783,
+          "round_trip_ns_min": 2148
+        },
+        "clock_receipt_sha256": "b9e6eceb3721ce496a395ef4adb4a6a63a6bf1893d451291e67feed41bd1da2e",
+        "dropped": 0,
+        "logical_gpu": 0,
+        "physical_gpu": 2,
+        "raw_log_sha256": "7e8e4bef26aad75c31d01bea5ef85a81238ebbf7dd6eddb03b913a356ac9699d",
+        "records": 30,
+        "result_sha256": "befda1df1f56e2eaf8eb99c2499225df121735376d52aee31e5d4a0462b662e4",
+        "seconds": 1.2359338180394843,
+        "status": "PASS_MICRO_TRACE_COMPONENT"
+      },
+      "3": {
+        "clock": {
+          "bracket_span_ns": 38284715,
+          "feasible_vertices": 9,
+          "model": "affine constant-frequency wall clock, interpolation only",
+          "nominal_deviation_ppm_bounds": [
+            -66.23880007027407,
+            51.0925955038516
+          ],
+          "nominal_khz": 25000,
+          "ns_per_tick_bounds": [
+            39.99735044799719,
+            40.002043703820156
+          ],
+          "post_samples": 32,
+          "pre_samples": 32,
+          "quantization_and_host_resolution_margin_ns": 81.0,
+          "round_trip_ns_max": 85325,
+          "round_trip_ns_min": 1988
+        },
+        "clock_receipt_sha256": "72f21651a5b30d792a6965dd240a2c1e025bcb0e0ca33d6f050aa3fb998d1d57",
+        "dropped": 0,
+        "logical_gpu": 0,
+        "physical_gpu": 3,
+        "raw_log_sha256": "3a2e2175e069c5de0c454575bdf1686581eceeea15450a81a4bdf352322635eb",
+        "records": 30,
+        "result_sha256": "b4d9c39ef70b56f1108b2900b11dd1d3053f9b9715ae9d311dcd96d35d6d1bf9",
+        "seconds": 1.263282009982504,
+        "status": "PASS_MICRO_TRACE_COMPONENT"
+      }
+    },
+    "cases": "Each physical GPU executes synthetic integer body in one graph, four replays, focus third window, 22 phase records plus8 sampled bodies. CPU verifies8192 integer outputs.",
+    "lease_plan_sha256": "772d034d7c72c84b1492ee295dd7e1c33be997be85170c0670fd2eaa32b57b1b",
+    "packet_manifest_sha256": "fb5d0786683293e5692a01bf47684870aef5593f80e709c12e1e8e17db5eb16d",
+    "parallel_job_overlap_seconds": 1.222837013,
+    "parallel_scope": "Concurrent R&D job lifetime only; no model useful-compute overlap claim.",
+    "probe_build_receipt_sha256": "abaf6b04b895901250505a5a5f847e17ee178f0a03fa9c2c1e0ba9875e1af600",
+    "probe_elf_sha256": "1f56d9560cc24a84ad1520b524eade90085f83dce691478cd2395810a22d51dc",
+    "source_commit": "f602766d5199977e555196f671823cc7135154f7"
+  },
+  "corrected_qualifier": {
+    "cpu_reference_mutations_refused": [
+      "output IDs",
+      "prefill boundary",
+      "full30 witness count",
+      "original source identity"
+    ],
+    "frozen_diagnostic_elf_sha256": "f2faee8b627c94eef3c74c6314d6e189f7409f8bc640d7df454dd7001add687f",
+    "frozen_diagnostic_source_commit": "12f7dafb73aa63dc7ee49481f8420ac8881bc570",
+    "model_execution": false,
+    "packet_sha256": "4515bc075dc0f1b6ebf62185f4fb658877baccae786ac92d1a32fdfec3d57501",
+    "reader_tests_passed": 7,
+    "second_request": "hot/repeat without RESET",
+    "source_commit": "a2f672a216c4fc642f0aab4e049fe8cbcff4d8be",
+    "status": "CPU_PREPARED_NOT_STAGED_NOT_QUEUED",
+    "target_reference_admission_sha256": "afe8dfb318420fa859ee3d83e9fd0b03a3549f1af9367cf8f7e52a7bc97e1866"
+  },
+  "date": "2026-12-10",
+  "hardware": {
+    "architecture": "gfx906",
+    "devices": 4,
+    "memory_gib_each": 16
+  },
+  "limits": [
+    "R7 040 failed in the original e12 first request; neither diagnostic model arm executed. See the separate041 target-geometry receipt; historical040 failure is not rewritten.",
+    "Calibration admits affine constant-frequency interpolation with every observed bracket and an81ns quantization/clock-resolution margin; arbitrary unobserved nonlinear clock drift is not ruled out.",
+    "Synthetic component probes establish mailbox, queried clock, logging and bounded graph behavior only.",
+    "Model overlap requires conservative interiors of actual compute samples, zero dropped samples and original/OFF/ON semantic plus timing controls. Group envelopes cannot establish continuous useful compute.",
+    "No live, 350K execution, deployment or clean model speed claim follows these build/component results."
+  ],
+  "retained_evidence_collection_sha256": "a3c8453bf743f9d072cf3670549a2bf624e1e1558484c282e742fca7bc1840ce",
+  "schema": "qwen4.micro-observer-component-build-public.v1",
+  "status": "COMPONENT_CLOCK_PASS_SOURCE_DEFAULT_OFF_BUILD_CLOSED_MODEL_OBSERVER_PENDING"
+}

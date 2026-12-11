@@ -1,0 +1,234 @@
+{
+  "actual_HC_reads": 8,
+  "arithmetic_closure": {
+    "actual_captured_outputs": true,
+    "changed_actual_graph_inputs": true,
+    "compared_words": 254201856,
+    "inplace_and_guards": true,
+    "kind": "closure",
+    "prefix_widths_are_actual_width_trajectories": false,
+    "status": "PASS",
+    "weights_immutable": true
+  },
+  "capture_elf_sha256": "38b15305c80518143efd607a9eac5b61c18760f9bd6ec62d4c60f6cc91b124cb",
+  "capture_receipts_sha256": {
+    "capture-export.private.json": "4b66cef7d654eaf70c5aee085f8d8110871c5447254f7808ceb2b7a9af30900f",
+    "capture-index.private.json": "0d76cfa6cb046ca8076562bbf2c7f5320450ed3c7e0e867e885e67eb91f94634",
+    "identity.private.json": "0a33e5814a9fd2bea63074c898088fd7714f59a33a309043b28b0c825ac69047",
+    "summary.private.json": "e4ce29b62f1ed11da8c92c12b53c8163f852bc24765cbc67cd17bb9b551c981b"
+  },
+  "capture_source_commit": "0e080c5329024d790e3a185045486f45d9054bd8",
+  "captured_layers": [
+    0,
+    3,
+    20,
+    39
+  ],
+  "decision": "Park variants1/2; no remaining-device sweep or production integration for this rejected performance hypothesis.",
+  "device": "gfx906 wave64, physical0; four visible devices",
+  "distinct_weight_bytes": 67895296,
+  "halves": [
+    "attention",
+    "ffn"
+  ],
+  "mechanism": {
+    "next_distinct_hypotheses": "Keep original1024 K tile while changing rows per block; separately remove activation LDS staging and partition independent tokens while preserving every dot8, lane K order and XOR32 reduction.",
+    "source_proven": "Total launched physical waves stay approximately constant. Smaller K tiles double/quadruple staging-barrier count; row splitting approximately doubles/quadruples block-replicated activation staging. The norm and up stages are unchanged. The checked baseline uses one fused kernel for T<=4; explicit candidates use three kernels.",
+    "unproven": "Counter data has not attributed the slowdown to actual HBM traffic or a specific stall class."
+  },
+  "pack_index_sha256": "b45023b64479b0f0f6f4fe425fc2f99eb2f97ee25b96fb5f1796406f4ce728a8",
+  "private_log_sha256": "6601da4db4c05bd4230c2e67dd35b87f91c78a5389e3308f84129d0726377821",
+  "private_receipt_sha256": "caf050df1d8c5e401a06c5816b1b0f17f9e4d2eb2848d57185f9683bce7fe40d",
+  "probe_elf_sha256": "b19654f17f99abd6d4b8e024f26465d2aeef9daa18dda327c06d24b6d67aff7d",
+  "probe_source_commit": "7695ce8adc9a6cbcaf799c8e99a12048d808e6ec",
+  "probe_wall_seconds": 3.1771547429962084,
+  "scope": "Full eight-HC norm/down/up chains using two actual AgentOps T8 windows; T1..7 are prefixes, not actual narrow-width trajectories. Device0, warm retained graphs, ABBA. No E2E TG or cold-HBM claim.",
+  "status": "EXACT_COMPONENT_PASS_PERFORMANCE_REJECTED",
+  "timings": [
+    {
+      "T": 1,
+      "candidate_chain_us": 396.200001,
+      "kind": "summary",
+      "ratio": 0.700757,
+      "reference_chain_us": 277.639754,
+      "saved_chain_us": -118.560247,
+      "variant": 1
+    },
+    {
+      "T": 1,
+      "candidate_chain_us": 522.35949,
+      "kind": "summary",
+      "ratio": 0.530975,
+      "reference_chain_us": 277.359754,
+      "saved_chain_us": -244.999737,
+      "variant": 2
+    },
+    {
+      "T": 2,
+      "candidate_chain_us": 487.079509,
+      "kind": "summary",
+      "ratio": 0.684159,
+      "reference_chain_us": 333.239995,
+      "saved_chain_us": -153.839514,
+      "variant": 1
+    },
+    {
+      "T": 2,
+      "candidate_chain_us": 616.079241,
+      "kind": "summary",
+      "ratio": 0.54058,
+      "reference_chain_us": 333.039999,
+      "saved_chain_us": -283.039242,
+      "variant": 2
+    },
+    {
+      "T": 3,
+      "candidate_chain_us": 579.798982,
+      "kind": "summary",
+      "ratio": 0.661332,
+      "reference_chain_us": 383.439504,
+      "saved_chain_us": -196.359478,
+      "variant": 1
+    },
+    {
+      "T": 3,
+      "candidate_chain_us": 752.879009,
+      "kind": "summary",
+      "ratio": 0.511529,
+      "reference_chain_us": 385.119744,
+      "saved_chain_us": -367.759265,
+      "variant": 2
+    },
+    {
+      "T": 4,
+      "candidate_chain_us": 721.242517,
+      "kind": "summary",
+      "ratio": 0.649658,
+      "reference_chain_us": 468.561254,
+      "saved_chain_us": -252.681263,
+      "variant": 1
+    },
+    {
+      "T": 4,
+      "candidate_chain_us": 911.039487,
+      "kind": "summary",
+      "ratio": 0.513348,
+      "reference_chain_us": 467.68,
+      "saved_chain_us": -443.359487,
+      "variant": 2
+    },
+    {
+      "T": 5,
+      "candidate_chain_us": 822.639495,
+      "kind": "summary",
+      "ratio": 0.832345,
+      "reference_chain_us": 684.719741,
+      "saved_chain_us": -137.919754,
+      "variant": 1
+    },
+    {
+      "T": 5,
+      "candidate_chain_us": 1057.239503,
+      "kind": "summary",
+      "ratio": 0.647156,
+      "reference_chain_us": 684.199244,
+      "saved_chain_us": -373.040259,
+      "variant": 2
+    },
+    {
+      "T": 6,
+      "candidate_chain_us": 887.15975,
+      "kind": "summary",
+      "ratio": 0.808242,
+      "reference_chain_us": 717.039496,
+      "saved_chain_us": -170.120254,
+      "variant": 1
+    },
+    {
+      "T": 6,
+      "candidate_chain_us": 1149.639487,
+      "kind": "summary",
+      "ratio": 0.624091,
+      "reference_chain_us": 717.479497,
+      "saved_chain_us": -432.15999,
+      "variant": 2
+    },
+    {
+      "T": 7,
+      "candidate_chain_us": 980.841503,
+      "kind": "summary",
+      "ratio": 0.84907,
+      "reference_chain_us": 832.802996,
+      "saved_chain_us": -148.038507,
+      "variant": 1
+    },
+    {
+      "T": 7,
+      "candidate_chain_us": 1283.599496,
+      "kind": "summary",
+      "ratio": 0.648052,
+      "reference_chain_us": 831.839249,
+      "saved_chain_us": -451.760247,
+      "variant": 2
+    },
+    {
+      "T": 8,
+      "candidate_chain_us": 1075.918972,
+      "kind": "summary",
+      "ratio": 0.844412,
+      "reference_chain_us": 908.518985,
+      "saved_chain_us": -167.399988,
+      "variant": 1
+    },
+    {
+      "T": 8,
+      "candidate_chain_us": 1441.079497,
+      "kind": "summary",
+      "ratio": 0.630277,
+      "reference_chain_us": 908.279732,
+      "saved_chain_us": -532.799765,
+      "variant": 2
+    }
+  ],
+  "variants": [
+    {
+      "K_tiles": 8,
+      "T8_SGPR": 83,
+      "T8_VGPR": 67,
+      "T8_dynamic_LDS_bytes": 65536,
+      "blocks": 33,
+      "id": 0,
+      "launched_physical_wave64": 132,
+      "rows_per_block": 8,
+      "scratch_bytes": 0,
+      "threads": 256,
+      "tile_K": 1024
+    },
+    {
+      "K_tiles": 16,
+      "T8_SGPR": 22,
+      "T8_VGPR": 51,
+      "T8_dynamic_LDS_bytes": 32768,
+      "blocks": 65,
+      "id": 1,
+      "launched_physical_wave64": 130,
+      "rows_per_block": 4,
+      "scratch_bytes": 0,
+      "threads": 128,
+      "tile_K": 512
+    },
+    {
+      "K_tiles": 32,
+      "T8_SGPR": 24,
+      "T8_VGPR": 43,
+      "T8_dynamic_LDS_bytes": 16384,
+      "blocks": 130,
+      "id": 2,
+      "launched_physical_wave64": 130,
+      "rows_per_block": 2,
+      "scratch_bytes": 0,
+      "threads": 64,
+      "tile_K": 256
+    }
+  ]
+}

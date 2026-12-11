@@ -1,0 +1,109 @@
+{
+  "status": "UNFROZEN_C04_LONGCONTEXT_DRAFT_HOST_PASS",
+  "mode": "--reencode",
+  "manifest_sha256": "b0b638f1de29ecdcd0479f620cd2e244a66d937ee0758630e6968871e722fed0",
+  "payloads": 218,
+  "fixture": {
+    "status": "C04_UNCHANGED_WITH_UNIQUE_CANONICAL_CONTEXT_METADATA_PASS",
+    "manifest_sha256": "3cf115248f6c8c148688ca985fc8028d8db81d9133343c3dc397c16bab042cf5",
+    "lengths": [
+      4096,
+      65536,
+      131072,
+      262144
+    ],
+    "CPU_only_4K_sanity": true,
+    "measured_lengths": [
+      65536,
+      131072,
+      262144
+    ],
+    "original_task_and_241_token_suffix_exact": true,
+    "source_files": 174,
+    "corpus_unique_files": 160,
+    "context_is_constructed": true,
+    "HTTP_or_tool_execution": false,
+    "AgentOps_tests_pass_claim": false
+  },
+  "cache_ledger": {
+    "profile_sha256": "7f2f9d765097d6e9f031f4ae013386515e073e21db7e10313c73c29857b7daf7",
+    "native_metadata_sha256": "e1f1dc0cc984b2a7469b27a8095bfa38d7908c71bf8f77e3cfc931c7aa73fd50",
+    "owners": [
+      {
+        "owner": 0,
+        "layer_range": [
+          0,
+          10
+        ],
+        "resident_slots": 4271,
+        "native_slot_payload_bytes_guard0": 9459891200,
+        "resident_pairs_sha256": "c78f917fb38389e73b68bd809430d22fd67c3f274fa470d877d38726d9bbc5b7",
+        "configured_reserve_mib": 1600
+      },
+      {
+        "owner": 1,
+        "layer_range": [
+          10,
+          23
+        ],
+        "resident_slots": 4026,
+        "native_slot_payload_bytes_guard0": 9384524800,
+        "resident_pairs_sha256": "2454c6241bb1ce041556b5e682cacc627ea6cb739ca3bcb106a66e054a412e15",
+        "configured_reserve_mib": 2300
+      },
+      {
+        "owner": 2,
+        "layer_range": [
+          23,
+          36
+        ],
+        "resident_slots": 4098,
+        "native_slot_payload_bytes_guard0": 9300428800,
+        "resident_pairs_sha256": "e99158a295b42b2d4d4799544522d3039b69004c8a8d8a6b7afd30bc990026c5",
+        "configured_reserve_mib": 2300
+      },
+      {
+        "owner": 3,
+        "layer_range": [
+          36,
+          48
+        ],
+        "resident_slots": 3549,
+        "native_slot_payload_bytes_guard0": 8098073600,
+        "resident_pairs_sha256": "fa59996e02056da4a8e6779d4bed24e50f0edbd2b2a008f4098b88366853cb6e",
+        "configured_reserve_mib": 2300
+      }
+    ],
+    "payload_bytes_are_not_total_device_allocations": true,
+    "unchanged_static_profile": true,
+    "adapt_every": 0
+  },
+  "reencoded": [
+    {
+      "n": 4096,
+      "ids_sha256": "088b8f5c7dd189bd1ed3a0c18c5f555d9d99800ccd886be593f55018e9f5a9d0",
+      "task_suffix_241_exact": true
+    },
+    {
+      "n": 65536,
+      "ids_sha256": "e6c075ba2b2db3f03272390d28b431dd6cc7e0b6abd2cd9e92ec79e4660f89b6",
+      "task_suffix_241_exact": true
+    },
+    {
+      "n": 131072,
+      "ids_sha256": "4fc9b96313b7b0a64ae720792f2b66213df5988cb97c543d2d9f9c26cbc51efb",
+      "task_suffix_241_exact": true
+    },
+    {
+      "n": 262144,
+      "ids_sha256": "8415857387d8b004034b92e61a518a1d20707305862dc79b68fc768b9bada798",
+      "task_suffix_241_exact": true
+    }
+  ],
+  "requests": 8,
+  "measured_requests": 6,
+  "GPU_or_HTTP_or_model_launched": false,
+  "selected_R2_binding_pending": true,
+  "lease_absent": true,
+  "no_claim_of_sustained_output_before_measurement": true
+}

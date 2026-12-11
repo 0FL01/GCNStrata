@@ -1,0 +1,22 @@
+{
+  "canonical_helper_source": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70",
+  "command": [
+    "python3",
+    "-B",
+    "bench/qwen4_frontier/test_hc_component_results.py"
+  ],
+  "device_execution": false,
+  "mock_timings_are_measurements": false,
+  "protocol": 3,
+  "runtime_qualified": false,
+  "schema": 1,
+  "scope": "synthetic protocol closure and rejection tests only",
+  "source_files": {
+    "bench/qwen4_frontier/hc_component_results.py": "1a8302a45bf3a6406c44039d48ceb89dcaef02f6c842ea389fcb4ef1fafb358b",
+    "bench/qwen4_frontier/test_hc_component_results.py": "9d9fb2e06ffe6ac53a635a3ba3e1a8db93a159ec12834f1628463cba195cb906",
+    "tests/hip/hc_qwen4_parity.cpp": "b9710063342c9c1ecb1487b4431826a2627f5938bdad33ab569240ac2a744e45"
+  },
+  "status": "CPU_PASS",
+  "tests": 13,
+  "wall_seconds": 0.0852032471448183
+}

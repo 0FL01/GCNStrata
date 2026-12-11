@@ -1,0 +1,32 @@
+{
+  "arms": [
+    "C0",
+    "N1",
+    "N1",
+    "C0"
+  ],
+  "bytes": 1337419,
+  "files": 91,
+  "fresh_processes": 8,
+  "hardware_started": false,
+  "host_status": "NC_KNOWN_PP4_V3_ACTUAL_DATA_FILTER_HOST_PASS",
+  "known_flag_values": [
+    0,
+    1,
+    1,
+    0
+  ],
+  "lease_pins_sha256": "76db772102686997e984d12235c9a66bf9b02fc659a0ebc5c060ed9260fe09c5",
+  "manifest_sha256": "887adf05d12fedcd44ab479a17a7d9f0016c06ebd98300c24e541ce1e68bf681",
+  "name": "t1-known-pp4-native-abba-v3",
+  "requests_per_arm": 9,
+  "root_review_before_lease": true,
+  "selected_T1_recovery": true,
+  "sha256": "4a4c726b57822fd717d653a32507b106793d12258685b194a25d1e727c815bb4",
+  "suites": {
+    "negative97": 4,
+    "positive32": 5
+  },
+  "tar_members": 92,
+  "total_requests": 36
+}

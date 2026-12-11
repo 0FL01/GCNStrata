@@ -1,0 +1,163 @@
+{
+  "status": "HC_NATIVE_QUALIFICATION_PASS_LIVE_PENDING",
+  "goal_status": "OPEN_BELOW_200_TPS",
+  "source_commit": "f584c70be8bd41e2f225c71bf32e4d41e81b9dc6",
+  "elf_sha256": "b03985580525b60f91628c4128798c026a41d95e1f59daf3caebc3e59d1e2e79",
+  "environment_delta": {
+    "STRATA_Q4_HC_DIRECT": "1"
+  },
+  "selected_reference_source": "64fd1568a70aad4d1dc1c1f59babbb9eec2f2843",
+  "full_actual28": {
+    "generated": 12993,
+    "read_n": 90331,
+    "tg_ms": 126620.0,
+    "pp_ms": 59628.5,
+    "accept": 8616,
+    "offered": 11003,
+    "pooled_tg_tps": 102.6141209919444,
+    "pooled_pp_tps": 1514.8964002113084
+  },
+  "full_tg_ratio": 1.0162746801453166,
+  "performance": {
+    "reference": {
+      "generated": 64,
+      "read_n": 131072,
+      "pp_ms": 43223.3,
+      "tg_ms": 1117.1999999999998,
+      "pooled_pp_tps": 3032.4385227412067,
+      "pooled_tg_tps": 57.28607232366632
+    },
+    "candidate": {
+      "generated": 64,
+      "read_n": 131072,
+      "pp_ms": 43205.8,
+      "tg_ms": 1117.2,
+      "pooled_pp_tps": 3033.666776219859,
+      "pooled_tg_tps": 57.2860723236663
+    }
+  },
+  "capacity": {
+    "reference": {
+      "generated": 16,
+      "read_n": 349000,
+      "pp_ms": 143880.2,
+      "tg_ms": 968.1,
+      "pooled_pp_tps": 2425.629099764943,
+      "pooled_tg_tps": 16.52721826257618
+    },
+    "candidate": {
+      "generated": 16,
+      "read_n": 349000,
+      "pp_ms": 143901.3,
+      "tg_ms": 1000.8,
+      "pooled_pp_tps": 2425.2734339439603,
+      "pooled_tg_tps": 15.987210231814549
+    }
+  },
+  "native_summary_sha256": {
+    "state": "532f5f022b3e8fa5991163ab38910b1eadaa175448908bd68098894f7563aea9",
+    "performance": "aa0f5e3fa23b2cc0fbe1609b5181b8422c786c7afc7bc72b66a203dd0406c5ad",
+    "capacity": "3be60c95d6a8ac3bdf22b2cf975282d0b6d7f359ce77ca2b471289b00eefbdce"
+  },
+  "target_state_scope": "Separate state gate: exact four-owner committed state at matched completed frontiers; clean performance/capacity use exact emitted IDs/work without state observers.",
+  "state_checks": [
+    {
+      "case": "actual/base",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "hot/detour",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "hot/live-append",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "hot/remount",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/after-decode",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/after-prefill",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/control",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "stop/decode",
+      "cancelled": true,
+      "common_tokens": 9,
+      "equal_frontier": false,
+      "state_equal_claim": false,
+      "state_snapshots_available": true
+    },
+    {
+      "case": "stop/decode-control",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "stop/prefill",
+      "cancelled": true,
+      "common_tokens": 0,
+      "equal_frontier": true,
+      "state_equal_claim": false,
+      "state_snapshots_available": false
+    },
+    {
+      "case": "actual/base",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/control",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/control",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/control",
+      "cancelled": false,
+      "target_state_equal": true
+    },
+    {
+      "case": "reset/control",
+      "cancelled": false,
+      "target_state_equal": true
+    }
+  ],
+  "forced_reject_B8_windows": 63,
+  "forced_reject_offered": 441,
+  "runtime": {
+    "context": 350000,
+    "kv": "int8",
+    "experts_resident": 10240,
+    "experts_streamed": 0
+  },
+  "long_context_short_decode_ratio": 0.967326139088729,
+  "limitations": [
+    "Actual live AgentOps/TTCR and installed production qualification remain pending.",
+    "Hot target checkpoint/continuation is exact; DFlash full hot tap restoration is not claimed.",
+    "Unequal STOP frontiers and cancelled prefill do not establish full-state equality.",
+    "349K short decode regresses:968.1ms to1000.8ms for16tokens; preserved explicitly."
+  ],
+  "private_bundle_sha256": "e68821fd52cd7ba1a18ca3992ccff9bbe417113daf59a8fa4ac75416c4423cfb",
+  "independent_review_sha256": "23c1106544a715c47dd5e78eaf7e8dcdbcb938f98779d314352c87edaf823003"
+}

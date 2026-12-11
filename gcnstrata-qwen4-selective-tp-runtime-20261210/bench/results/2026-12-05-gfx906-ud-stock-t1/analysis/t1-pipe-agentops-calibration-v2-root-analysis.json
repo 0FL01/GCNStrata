@@ -1,0 +1,1137 @@
+{
+  "status": "ROOT_T1_FIXED_CAPACITY_PIPE_CALIBRATION_REPLAY_PASS",
+  "packet": "t1-pipe-agentops-calibration-v2",
+  "ELF": "5c0f8ce652d2baf5480241761a8705c63a8a12794f5c7720d99f78d6d4a18378",
+  "manifest_sha256": "50af54ac7ce43e9629a77f5d985c93671dcdc0b9d146f392ddf4b874eab1e609",
+  "archive_sha256": "9d5ad57735e518c7056f0bae3e9691c963b42ce1bdb8466ba336b787028bacd1",
+  "archive_files_verified": 56,
+  "requests_verified": 80,
+  "measured_requests": 30,
+  "warmup_and_detours_excluded": 50,
+  "single_process_static_slots": [
+    4271,
+    4097,
+    4172,
+    3626
+  ],
+  "expert_cache_MiB": 35047,
+  "boundary_only_minimum_free_MiB": {
+    "card1": 3343.375,
+    "card2": 3014.8671875,
+    "card3": 3016.671875,
+    "card4": 2883.39453125
+  },
+  "prompt_hashes": {
+    "3076": "dd02a87ab1e1dbad7c10d3ba3bf6508e01beef9bb3f4e605ffd249d28977a75d",
+    "8338": "48b4bdc6f11ed22a88d7ed30db1b856cc4f6d971ad0da767d39a5fe4e3533aba"
+  },
+  "actual_PP_plans_match_source": true,
+  "rows": [
+    {
+      "tag": "round0-pipe0-agentops-3076",
+      "requested_pipe": 0,
+      "n": 3076,
+      "pp_ms": 8610.4,
+      "ttft_ms": 8646.519846006413,
+      "wall_ms": 8646.624259999953,
+      "chunk": 3075,
+      "experts_streamed": 8410,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe0-agentops-wrap-8338",
+      "requested_pipe": 0,
+      "n": 8338,
+      "pp_ms": 14087.4,
+      "ttft_ms": 14126.44808299956,
+      "wall_ms": 14126.562804012792,
+      "chunk": 4096,
+      "experts_streamed": 17643,
+      "tokens": [
+        760
+      ],
+      "pp_progress": [
+        [
+          4096,
+          8338
+        ],
+        [
+          8192,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe768-agentops-3076",
+      "requested_pipe": 768,
+      "n": 3076,
+      "pp_ms": 6906.2,
+      "ttft_ms": 6942.787705003866,
+      "wall_ms": 6942.911612990429,
+      "chunk": 1280,
+      "experts_streamed": 19868,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1280,
+          3076
+        ],
+        [
+          2560,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe768-agentops-wrap-8338",
+      "requested_pipe": 768,
+      "n": 8338,
+      "pp_ms": 12124.1,
+      "ttft_ms": 12164.876408001874,
+      "wall_ms": 12164.988599004573,
+      "chunk": 1792,
+      "experts_streamed": 42050,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          1792,
+          8338
+        ],
+        [
+          3584,
+          8338
+        ],
+        [
+          5376,
+          8338
+        ],
+        [
+          7168,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe1536-agentops-3076",
+      "requested_pipe": 1536,
+      "n": 3076,
+      "pp_ms": 6862.9,
+      "ttft_ms": 6899.059830990154,
+      "wall_ms": 6899.165701994207,
+      "chunk": 1792,
+      "experts_streamed": 16820,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1792,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe1536-agentops-wrap-8338",
+      "requested_pipe": 1536,
+      "n": 8338,
+      "pp_ms": 12578.3,
+      "ttft_ms": 12618.376051992527,
+      "wall_ms": 12618.485074999626,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe3072-agentops-3076",
+      "requested_pipe": 3072,
+      "n": 3076,
+      "pp_ms": 6884.6,
+      "ttft_ms": 6920.774619997246,
+      "wall_ms": 6920.882870996138,
+      "chunk": 1792,
+      "experts_streamed": 16820,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1792,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe3072-agentops-wrap-8338",
+      "requested_pipe": 3072,
+      "n": 8338,
+      "pp_ms": 12569.8,
+      "ttft_ms": 12608.31034099101,
+      "wall_ms": 12608.423596990178,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe6144-agentops-3076",
+      "requested_pipe": 6144,
+      "n": 3076,
+      "pp_ms": 8617.5,
+      "ttft_ms": 8653.972524989513,
+      "wall_ms": 8654.086729991832,
+      "chunk": 3075,
+      "experts_streamed": 8410,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round0-pipe6144-agentops-wrap-8338",
+      "requested_pipe": 6144,
+      "n": 8338,
+      "pp_ms": 12571.1,
+      "ttft_ms": 12610.27776201081,
+      "wall_ms": 12610.392034999677,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe6144-agentops-3076",
+      "requested_pipe": 6144,
+      "n": 3076,
+      "pp_ms": 8604.3,
+      "ttft_ms": 8640.886630004388,
+      "wall_ms": 8640.99825300218,
+      "chunk": 3075,
+      "experts_streamed": 8410,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe6144-agentops-wrap-8338",
+      "requested_pipe": 6144,
+      "n": 8338,
+      "pp_ms": 12561.1,
+      "ttft_ms": 12599.982706000446,
+      "wall_ms": 12600.098359005642,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe3072-agentops-3076",
+      "requested_pipe": 3072,
+      "n": 3076,
+      "pp_ms": 6861.2,
+      "ttft_ms": 6896.546837000642,
+      "wall_ms": 6896.658409998054,
+      "chunk": 1792,
+      "experts_streamed": 16820,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1792,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe3072-agentops-wrap-8338",
+      "requested_pipe": 3072,
+      "n": 8338,
+      "pp_ms": 12566.5,
+      "ttft_ms": 12606.67712999566,
+      "wall_ms": 12606.780980000622,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe1536-agentops-3076",
+      "requested_pipe": 1536,
+      "n": 3076,
+      "pp_ms": 6868.3,
+      "ttft_ms": 6904.549272003351,
+      "wall_ms": 6904.655580001418,
+      "chunk": 1792,
+      "experts_streamed": 16820,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1792,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe1536-agentops-wrap-8338",
+      "requested_pipe": 1536,
+      "n": 8338,
+      "pp_ms": 12568.2,
+      "ttft_ms": 12608.39214301086,
+      "wall_ms": 12608.498708999832,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe768-agentops-3076",
+      "requested_pipe": 768,
+      "n": 3076,
+      "pp_ms": 6912.4,
+      "ttft_ms": 6949.0380549978,
+      "wall_ms": 6949.142001991277,
+      "chunk": 1280,
+      "experts_streamed": 19868,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1280,
+          3076
+        ],
+        [
+          2560,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe768-agentops-wrap-8338",
+      "requested_pipe": 768,
+      "n": 8338,
+      "pp_ms": 12131.3,
+      "ttft_ms": 12171.904820992495,
+      "wall_ms": 12172.018857992953,
+      "chunk": 1792,
+      "experts_streamed": 42050,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          1792,
+          8338
+        ],
+        [
+          3584,
+          8338
+        ],
+        [
+          5376,
+          8338
+        ],
+        [
+          7168,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe0-agentops-3076",
+      "requested_pipe": 0,
+      "n": 3076,
+      "pp_ms": 8613.5,
+      "ttft_ms": 8648.927974994876,
+      "wall_ms": 8649.031233988353,
+      "chunk": 3075,
+      "experts_streamed": 8410,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round1-pipe0-agentops-wrap-8338",
+      "requested_pipe": 0,
+      "n": 8338,
+      "pp_ms": 14100.2,
+      "ttft_ms": 14139.812738998444,
+      "wall_ms": 14139.910504993168,
+      "chunk": 4096,
+      "experts_streamed": 17643,
+      "tokens": [
+        760
+      ],
+      "pp_progress": [
+        [
+          4096,
+          8338
+        ],
+        [
+          8192,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe1536-agentops-3076",
+      "requested_pipe": 1536,
+      "n": 3076,
+      "pp_ms": 6871.6,
+      "ttft_ms": 6907.342795995646,
+      "wall_ms": 6907.463757001096,
+      "chunk": 1792,
+      "experts_streamed": 16820,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1792,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe1536-agentops-wrap-8338",
+      "requested_pipe": 1536,
+      "n": 8338,
+      "pp_ms": 12559.8,
+      "ttft_ms": 12599.919330998091,
+      "wall_ms": 12600.042197009316,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe6144-agentops-3076",
+      "requested_pipe": 6144,
+      "n": 3076,
+      "pp_ms": 8613.3,
+      "ttft_ms": 8649.17907700874,
+      "wall_ms": 8649.298193005961,
+      "chunk": 3075,
+      "experts_streamed": 8410,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe6144-agentops-wrap-8338",
+      "requested_pipe": 6144,
+      "n": 8338,
+      "pp_ms": 12568.5,
+      "ttft_ms": 12608.684418999474,
+      "wall_ms": 12608.80338998686,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe0-agentops-3076",
+      "requested_pipe": 0,
+      "n": 3076,
+      "pp_ms": 8616.0,
+      "ttft_ms": 8651.763251997181,
+      "wall_ms": 8651.870353991399,
+      "chunk": 3075,
+      "experts_streamed": 8410,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe0-agentops-wrap-8338",
+      "requested_pipe": 0,
+      "n": 8338,
+      "pp_ms": 14097.7,
+      "ttft_ms": 14136.820358995465,
+      "wall_ms": 14136.937611998292,
+      "chunk": 4096,
+      "experts_streamed": 17643,
+      "tokens": [
+        760
+      ],
+      "pp_progress": [
+        [
+          4096,
+          8338
+        ],
+        [
+          8192,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe3072-agentops-3076",
+      "requested_pipe": 3072,
+      "n": 3076,
+      "pp_ms": 6883.7,
+      "ttft_ms": 6920.070455002133,
+      "wall_ms": 6920.178532003774,
+      "chunk": 1792,
+      "experts_streamed": 16820,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1792,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe3072-agentops-wrap-8338",
+      "requested_pipe": 3072,
+      "n": 8338,
+      "pp_ms": 12563.3,
+      "ttft_ms": 12604.000748993712,
+      "wall_ms": 12604.099268006394,
+      "chunk": 2816,
+      "experts_streamed": 25230,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          2816,
+          8338
+        ],
+        [
+          5632,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe768-agentops-3076",
+      "requested_pipe": 768,
+      "n": 3076,
+      "pp_ms": 6899.6,
+      "ttft_ms": 6935.933871005545,
+      "wall_ms": 6936.033603997203,
+      "chunk": 1280,
+      "experts_streamed": 19868,
+      "tokens": [
+        6820
+      ],
+      "pp_progress": [
+        [
+          1280,
+          3076
+        ],
+        [
+          2560,
+          3076
+        ],
+        [
+          3075,
+          3076
+        ]
+      ]
+    },
+    {
+      "tag": "round2-pipe768-agentops-wrap-8338",
+      "requested_pipe": 768,
+      "n": 8338,
+      "pp_ms": 12214.9,
+      "ttft_ms": 12255.257765005808,
+      "wall_ms": 12255.369348000386,
+      "chunk": 1792,
+      "experts_streamed": 42050,
+      "tokens": [
+        248058
+      ],
+      "pp_progress": [
+        [
+          1792,
+          8338
+        ],
+        [
+          3584,
+          8338
+        ],
+        [
+          5376,
+          8338
+        ],
+        [
+          7168,
+          8338
+        ],
+        [
+          8337,
+          8338
+        ]
+      ]
+    }
+  ],
+  "comparisons": [
+    {
+      "pipe": 768,
+      "requests": [
+        {
+          "n": 3076,
+          "control_PP_ms": [
+            8610.4,
+            8613.5,
+            8616.0
+          ],
+          "candidate_PP_ms": [
+            6906.2,
+            6912.4,
+            6899.6
+          ],
+          "latency_change_percent": [
+            -19.792344141967856,
+            -19.749230858536027,
+            -19.921077065923853
+          ],
+          "median_change_percent": -19.792344141967856,
+          "all_three_faster": true,
+          "actual_chunks": [
+            1280,
+            1280,
+            1280
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": true,
+          "control_TTFT_ms": [
+            8646.519846006413,
+            8648.927974994876,
+            8651.763251997181
+          ],
+          "candidate_TTFT_ms": [
+            6942.787705003866,
+            6949.0380549978,
+            6935.933871005545
+          ],
+          "median_PP_tps": 445.396889751238
+        },
+        {
+          "n": 8338,
+          "control_PP_ms": [
+            14087.4,
+            14100.2,
+            14097.7
+          ],
+          "candidate_PP_ms": [
+            12124.1,
+            12131.3,
+            12214.9
+          ],
+          "latency_change_percent": [
+            -13.936567429050072,
+            -13.963631721535874,
+            -13.355370024897685
+          ],
+          "median_change_percent": -13.936567429050072,
+          "all_three_faster": true,
+          "actual_chunks": [
+            1792,
+            1792,
+            1792
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": false,
+          "control_TTFT_ms": [
+            14126.44808299956,
+            14139.812738998444,
+            14136.820358995465
+          ],
+          "candidate_TTFT_ms": [
+            12164.876408001874,
+            12171.904820992495,
+            12255.257765005808
+          ],
+          "median_PP_tps": 687.312983769258
+        }
+      ],
+      "eligible_for_next_screen": true
+    },
+    {
+      "pipe": 1536,
+      "requests": [
+        {
+          "n": 3076,
+          "control_PP_ms": [
+            8610.4,
+            8613.5,
+            8616.0
+          ],
+          "candidate_PP_ms": [
+            6862.9,
+            6868.3,
+            6871.6
+          ],
+          "latency_change_percent": [
+            -20.295224379819754,
+            -20.261217855691648,
+            -20.246053853296186
+          ],
+          "median_change_percent": -20.261217855691648,
+          "all_three_faster": true,
+          "actual_chunks": [
+            1792,
+            1792,
+            1792
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": true,
+          "control_TTFT_ms": [
+            8646.519846006413,
+            8648.927974994876,
+            8651.763251997181
+          ],
+          "candidate_TTFT_ms": [
+            6899.059830990154,
+            6904.549272003351,
+            6907.342795995646
+          ],
+          "median_PP_tps": 447.854636518498
+        },
+        {
+          "n": 8338,
+          "control_PP_ms": [
+            14087.4,
+            14100.2,
+            14097.7
+          ],
+          "candidate_PP_ms": [
+            12578.3,
+            12568.2,
+            12559.8
+          ],
+          "latency_change_percent": [
+            -10.71240967105357,
+            -10.86509411214025,
+            -10.908871659916164
+          ],
+          "median_change_percent": -10.86509411214025,
+          "all_three_faster": true,
+          "actual_chunks": [
+            2816,
+            2816,
+            2816
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": false,
+          "control_TTFT_ms": [
+            14126.44808299956,
+            14139.812738998444,
+            14136.820358995465
+          ],
+          "candidate_TTFT_ms": [
+            12618.376051992527,
+            12608.39214301086,
+            12599.919330998091
+          ],
+          "median_PP_tps": 663.4203784153657
+        }
+      ],
+      "eligible_for_next_screen": true
+    },
+    {
+      "pipe": 3072,
+      "requests": [
+        {
+          "n": 3076,
+          "control_PP_ms": [
+            8610.4,
+            8613.5,
+            8616.0
+          ],
+          "candidate_PP_ms": [
+            6884.6,
+            6861.2,
+            6883.7
+          ],
+          "latency_change_percent": [
+            -20.04320356777849,
+            -20.34364660126545,
+            -20.10561745589601
+          ],
+          "median_change_percent": -20.10561745589601,
+          "all_three_faster": true,
+          "actual_chunks": [
+            1792,
+            1792,
+            1792
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": true,
+          "control_TTFT_ms": [
+            8646.519846006413,
+            8648.927974994876,
+            8651.763251997181
+          ],
+          "candidate_TTFT_ms": [
+            6920.774619997246,
+            6896.546837000642,
+            6920.070455002133
+          ],
+          "median_PP_tps": 446.85271002513184
+        },
+        {
+          "n": 8338,
+          "control_PP_ms": [
+            14087.4,
+            14100.2,
+            14097.7
+          ],
+          "candidate_PP_ms": [
+            12569.8,
+            12566.5,
+            12563.3
+          ],
+          "latency_change_percent": [
+            -10.772747277709161,
+            -10.877150678713775,
+            -10.88404491512801
+          ],
+          "median_change_percent": -10.877150678713775,
+          "all_three_faster": true,
+          "actual_chunks": [
+            2816,
+            2816,
+            2816
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": false,
+          "control_TTFT_ms": [
+            14126.44808299956,
+            14139.812738998444,
+            14136.820358995465
+          ],
+          "candidate_TTFT_ms": [
+            12608.31034099101,
+            12606.67712999566,
+            12604.000748993712
+          ],
+          "median_PP_tps": 663.5101261289938
+        }
+      ],
+      "eligible_for_next_screen": true
+    },
+    {
+      "pipe": 6144,
+      "requests": [
+        {
+          "n": 3076,
+          "control_PP_ms": [
+            8610.4,
+            8613.5,
+            8616.0
+          ],
+          "candidate_PP_ms": [
+            8617.5,
+            8604.3,
+            8613.3
+          ],
+          "latency_change_percent": [
+            0.0824584223729552,
+            -0.10680907877170798,
+            -0.031337047353774405
+          ],
+          "median_change_percent": -0.031337047353774405,
+          "all_three_faster": false,
+          "actual_chunks": [
+            3075,
+            3075,
+            3075
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": true,
+          "control_TTFT_ms": [
+            8646.519846006413,
+            8648.927974994876,
+            8651.763251997181
+          ],
+          "candidate_TTFT_ms": [
+            8653.972524989513,
+            8640.886630004388,
+            8649.17907700874
+          ],
+          "median_PP_tps": 357.12212508562345
+        },
+        {
+          "n": 8338,
+          "control_PP_ms": [
+            14087.4,
+            14100.2,
+            14097.7
+          ],
+          "candidate_PP_ms": [
+            12571.1,
+            12561.1,
+            12568.5
+          ],
+          "latency_change_percent": [
+            -10.763519173161828,
+            -10.915448007829676,
+            -10.847159465728462
+          ],
+          "median_change_percent": -10.847159465728462,
+          "all_three_faster": true,
+          "actual_chunks": [
+            2816,
+            2816,
+            2816
+          ],
+          "one_token_repeats_exact": true,
+          "one_token_cross_policy_exact": false,
+          "control_TTFT_ms": [
+            14126.44808299956,
+            14139.812738998444,
+            14136.820358995465
+          ],
+          "candidate_TTFT_ms": [
+            12610.27776201081,
+            12599.982706000446,
+            12608.684418999474
+          ],
+          "median_PP_tps": 663.4045431037912
+        }
+      ],
+      "eligible_for_next_screen": false
+    }
+  ],
+  "selected_next_screen_pipe": 768,
+  "selection_reason": "All three paired rounds faster on both prompts; pipe768 is fastest on8338 and within1% of the fastest3076 policy. Capacity, expert placement and reserves unchanged.",
+  "numerical_policy": true,
+  "one_token_cross_policy_divergence_on_8338": true,
+  "selected_I15_recovered": true,
+  "limits": [
+    "Only two fixed real AgentOps prompt histories, cold cap1. No tools/tests, sustained decode, state or long context qualification.",
+    "Changing PP chunking changes numerical reduction/trajectory. The single next token at8338 differs; no bitwise optimization claim.",
+    "Pipe parameter is a cost ratio, not a token batch size.",
+    "Three paired rounds are a local calibration, not an E2E confidence interval.",
+    "Boundary VRAM samples are not a high-water mark. No HBM traffic measured."
+  ],
+  "AgentOps_qualified": false,
+  "production_promoted": false
+}

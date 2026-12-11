@@ -1,0 +1,7 @@
+Configured: /src/configs/qwen4-35b-a3b-q4km-pp4-baseline-20261208.json
+Configured model: Qwen4-35B-A3B-UD-Q4_K_M-abliterated
+Configured binary: /home/radneon/strata/releases/gfx906-qwen4-35b-baseline-20261208/strata
+Container: running; health: healthy
+Launched config: /src/configs/qwen4-35b-a3b-q4km-pp4-baseline-20261208.json
+Live model: Qwen4-35B-A3B-UD-Q4_K_M-abliterated; loaded: True; in flight/queued: 0
+Running engine SHA256: 719875aa6cc6cd7362173806a2e0b2b77ad5a83516fb3973fecb23f8b44b7ecd

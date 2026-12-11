@@ -1,0 +1,69 @@
+{
+  "CPU_build_started": false,
+  "C_qualified": false,
+  "GPU_started": false,
+  "all_GPU_object_bytes_must_match_R2": true,
+  "arms": {
+    "dynamic": {
+      "STRATA_UD_T1_PP_STAGE_BACKING": "1",
+      "STRATA_UD_T1_PP_STAGE_HOLD": "0"
+    },
+    "hold": {
+      "STRATA_UD_T1_PP_STAGE_BACKING": "1",
+      "STRATA_UD_T1_PP_STAGE_HOLD": "1"
+    }
+  },
+  "base_commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+  "baseline_prefill_sha256": "42c92cb0e442fa228469852bed4b81c4f2860a52057efaafd6fc270843d5fc5f",
+  "candidate_prefill_sha256": "d66fcca38a239e544810fb0e84f38dab8dfda77bbd75c634fda1199588cdc7e6",
+  "changed_existing_files": [
+    "src/prefill/prefill.cpp"
+  ],
+  "existing_7_request_sequence_PW2_KNOWN0_caps_unchanged_required": true,
+  "header_sha256": "512b82d6fa0dfb50f8ce9d1c3e4bcbc04dad434d2137b8d2003d50e04e872cf5",
+  "hold_behavior": "startup full mapped backing retained until destroy; active rounded prefix zeroed identically; stable VA",
+  "initial_admission_price_preserved": true,
+  "logical_capacity": 393216,
+  "memory_gain_claim_for_hold": false,
+  "new_build_ELF_pending": true,
+  "new_files": [
+    "src/prefill/t1_pp_stage_backing.hpp"
+  ],
+  "only_prefill_cpp_object_change_allowed": true,
+  "original_requested_allocation_bytes": 415237120,
+  "original_v1_pins": {
+    "candidate.patch": "00107199831185e79772ee8e7140060e283b10075d522f422bcf7a44e31af158",
+    "candidate/src/prefill/prefill.cpp": "a18866da50679f5a233645203b18095fceb35c5cb95cf61e59cc638730ad1575",
+    "candidate/src/prefill/t1_pp_stage_backing.hpp": "26217c8e209b9627418a7811dd13d754d97d779c8f39d90ed0111efbc0790611",
+    "source-receipt.json": "6c4ea5f412c0e4a42f2be171e04cf4816a83c330dc63a8c7bfe800680336d2ad"
+  },
+  "patch_sha256": "1d91e1a05286e4316a5d1ac96c3499c35c1dbfd1663fd66353d9eba35fa218a4",
+  "planned_initial_VMM_mapping_bytes": 423624704,
+  "production_changed": false,
+  "recovery_must_not_be_inferred_from_R2_source_base": true,
+  "resident_KV_unchanged": 32768,
+  "root_cause_established": false,
+  "same_new_ELF_dynamic_vs_hold": true,
+  "selected_recovery": "UNBOUND: fresh qualified selected R3 identity and lease must be supplied by root",
+  "status": "TEMPORARY_R2_C_HOLD_BOUNDARY_SOURCE_ONLY_NOT_BUILT",
+  "unchanged_other_static_libraries_required": 8,
+  "v1_to_v2_patch_sha256": "6538a93c27baf92411e58726afb8940e3c47208d9a619c0ac91f168659d593b8",
+  "witness_fields": [
+    "each_owner_last_prefill_residual_raw_FNV64_and_bitwise_nonfinite_count",
+    "each_owner_complete_committed_GDN_FNV64",
+    "each_owner_PLE_history_FNV64_and_host_token_window",
+    "each_owner_authoritative_INT8_KV_valid_prefix_0_240_FNV64"
+  ],
+  "witness_flag": "STRATA_UD_T1_PP_STAGE_WITNESS",
+  "witness_observability_limits": [
+    "no first logits",
+    "no MTP state",
+    "no native residual",
+    "no indexer state",
+    "no per-kernel trace",
+    "hashes are not collision-proof raw byte equality",
+    "readback can perturb scheduling; a diagnostic PASS cannot erase previous FAIL"
+  ],
+  "witness_reads_only": true,
+  "witness_scope": "successful drained root pos0=0,n=240 before and after retirement"
+}

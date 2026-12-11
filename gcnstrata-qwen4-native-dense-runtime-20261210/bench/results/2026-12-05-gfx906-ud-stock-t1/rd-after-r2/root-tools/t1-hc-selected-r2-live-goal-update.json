@@ -1,0 +1,9 @@
+{
+  "status": "ROOT_LIVE_GOAL_R2_SELECTED_UPDATED",
+  "before_sha256": "9a18f6338d458e639a1e57c60e1e9f8c7533eb3358bd9b6e1299c43a37e414c5",
+  "after_sha256": "a8db0df8595886a4a96c616a9700491b6a13c0016c2311520392e7d72a691929",
+  "historical_body_bytes_preserved": true,
+  "selected_commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+  "selected_ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "deployed_sha256": "91b99160738ea67b19c350dd47c896688df04149a6f9dfd3b04b9964dd8168b0"
+}

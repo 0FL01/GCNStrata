@@ -1,0 +1,540 @@
+{
+  "schema": "qwen4.tree-micro-r11.v1",
+  "status": "COMPONENT_PASS_RUNTIME_SCREEN_NO_PROMOTION",
+  "source_commit": "a69b4c7f0facf8a371136e6ec18666f5d039cd63",
+  "runtime_source_commit": "200ead8d86de8d98e1fb9a112a90a2cfdab3e025",
+  "runtime_elf_sha256": "47d64cde7634a3c144c082be01d8aed7a8af59e2efa0c36459bec0c92caf8fda",
+  "campaign": "R11",
+  "component_manifest_sha256": "966a0002899aac1f30bd91a1ceda0a5b0d2feba960f9d3dadffd5bd9ccedb3d9",
+  "hardware": {
+    "architecture": "gfx906",
+    "component_devices": [
+      0,
+      1,
+      2
+    ],
+    "runtime_devices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "runtime_exclusive": true
+  },
+  "components": {
+    "023-tree-micro-gdn-v2": {
+      "status": "PASS_TREE_MICRO_COMPONENT",
+      "physical_gpu": 0,
+      "probes": [
+        {
+          "argv": [
+            "qwen4_tree_gdn_probe",
+            "--device",
+            "0"
+          ],
+          "seconds": 1.5688394570024684,
+          "returncode": 0,
+          "log_sha256": "a5b376e6e3ceec92e492cfcbf4bcb1c6994598bfd8d0e93b98414a5eec9e3391",
+          "native": {
+            "status": "TREE_GDN_DFS_PARENT_PATH_EXACT_PASS",
+            "device": 0,
+            "shard": 0,
+            "shards": 1,
+            "cases": 96,
+            "nodes": 552,
+            "compared_words": 236617728,
+            "untouched_words": 125829120,
+            "payload_sequence": "A-B-A",
+            "scope": "both all-node and DFS fork-only graphs; native per-path conv/output/fork-state oracle; deterministic finite inputs; local timing is not full-model TG",
+            "timing_iterations": 0,
+            "timings": []
+          }
+        },
+        {
+          "argv": [
+            "qwen4_tree_micro_gdn_probe",
+            "0"
+          ],
+          "seconds": 8.237908373004757,
+          "returncode": 0,
+          "log_sha256": "7f4f4dec7e55c6e0bf54a9b5b80ec2360c043360cd07084186e610a0f57e8f9d",
+          "native": {
+            "status": "PASS_TREE_MICRO_GDN_COMPONENT",
+            "cases": 276,
+            "groups": 576,
+            "layers": 3,
+            "invalid_schedules": 4,
+            "checked_bytes": 19075521280,
+            "payload_sequence": "A-B-A",
+            "scope": "grouped native parent-state oracle, complete fused Q8_1 image, future-row poison, per-layer checkpoints and canaries; no model speed claim"
+          }
+        }
+      ],
+      "receipt_sha256": "bfb99574de7cc3ab3467336a7b7c214c39146055446e5280bebeeb1dbb316618"
+    },
+    "024-tree-micro-qsa1-v2": {
+      "status": "PASS_TREE_MICRO_COMPONENT",
+      "physical_gpu": 1,
+      "probes": [
+        {
+          "argv": [
+            "qwen4_tree_qsa_probe",
+            "0",
+            "350000",
+            "1",
+            "4",
+            "1",
+            "1"
+          ],
+          "seconds": 54.510239451075904,
+          "returncode": 0,
+          "log_sha256": "894dbaabcdeab4fa0608b17c05eed7202e4425ef53847c1a6901407e265401c1",
+          "native": {
+            "status": "PASS_QSA_TREE_COMPONENT",
+            "frames": 84,
+            "nodes": 210,
+            "checked_bytes": 46579664296,
+            "first_width": 1,
+            "last_width": 4,
+            "max_cells": 350000,
+            "batched_attention": 1,
+            "micro": 1,
+            "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; micro mode poisons future inputs and inspects range writes; no engine/TG claim"
+          }
+        }
+      ],
+      "receipt_sha256": "73fd6f72c8117ac8d84ab4d6088aea7d4b80d209c6ee6b438e3b92460ea7dff5"
+    },
+    "025-tree-micro-qsa2-v2": {
+      "status": "PASS_TREE_MICRO_COMPONENT",
+      "physical_gpu": 2,
+      "probes": [
+        {
+          "argv": [
+            "qwen4_tree_qsa_probe",
+            "0",
+            "350000",
+            "5",
+            "8",
+            "1",
+            "1"
+          ],
+          "seconds": 55.418106103898026,
+          "returncode": 0,
+          "log_sha256": "5c70a1c049294f17ee04699442df41c0e2361f185aec19260936754d689d9396",
+          "native": {
+            "status": "PASS_QSA_TREE_COMPONENT",
+            "frames": 84,
+            "nodes": 546,
+            "checked_bytes": 46687350196,
+            "first_width": 5,
+            "last_width": 8,
+            "max_cells": 350000,
+            "batched_attention": 1,
+            "micro": 1,
+            "scope": "synthetic canonical linear-parent oracle; unchanged topk and INT8 attention; eager plus same-address A-B-A graph; micro mode poisons future inputs and inspects range writes; no engine/TG claim"
+          }
+        }
+      ],
+      "receipt_sha256": "21213302053648d39461b8fd9bf4a74e18de5930dd3519130545e74ada15e406"
+    }
+  },
+  "runtime": {
+    "mode": "timing",
+    "requests_per_arm": 2,
+    "generated_per_arm": 256,
+    "same_elf_t1_output_work_equal": {
+      "t1": true,
+      "linear4": true,
+      "tree4": true,
+      "linear8": true,
+      "tree8": true,
+      "adaptive": true
+    },
+    "comparisons": {
+      "linear4->tree4": {
+        "same_output_work": true,
+        "pooled_tg_ratio": 0.9438168489364258
+      },
+      "linear8->tree8": {
+        "same_output_work": true,
+        "pooled_tg_ratio": 1.0308276091291826
+      },
+      "adaptive->tree4": {
+        "same_output_work": true,
+        "pooled_tg_ratio": 1.0858370388174499
+      },
+      "adaptive->tree8": {
+        "same_output_work": true,
+        "pooled_tg_ratio": 1.0010248171947709
+      }
+    },
+    "arms": {
+      "t1": {
+        "metrics": {
+          "accepted": 0,
+          "generated": 256,
+          "instrumented_windows": 256,
+          "offered": 0,
+          "pooled_pp_tps": 1393.9199871915462,
+          "pooled_tg_tps": 58.846516332206974,
+          "pp_ms": 4996.700000000001,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 4350.3,
+          "timing_requests": 2,
+          "tokens_per_instrumented_window": 1.0,
+          "wall_ms": 9364.921462,
+          "weighted_ms_per_window": {
+            "activation_quant_ms": 0.0,
+            "commit_emit_ms": 0.01,
+            "cpu_ms": 0.0,
+            "draft_ms": 0.0,
+            "gpu_reach_wait_ms": 0.0,
+            "jobs_ms": 0.0,
+            "layer_host_ms": 0.0,
+            "plan_ms": 0.0,
+            "staging_ms": 0.035,
+            "verify_ms": 16.98
+          }
+        },
+        "tree_metrics": [],
+        "diagnostics": [
+          "strata decode timing: 128 windows, avg T 1.00, 1.00 tokens/window, 18.83 ms/window = verify 18.82 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.04) + commit/emit 0.01 + draft 0.00; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window",
+          "strata decode timing: 128 windows, avg T 1.00, 1.00 tokens/window, 15.15 ms/window = verify 15.14 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.03) + commit/emit 0.01 + draft 0.00; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+        ],
+        "per_request": [
+          {
+            "generated": 128,
+            "accept": 0,
+            "offered": 0,
+            "tg_ms": 2410.8,
+            "pp_ms": 2147.3
+          },
+          {
+            "generated": 128,
+            "accept": 0,
+            "offered": 0,
+            "tg_ms": 1939.5,
+            "pp_ms": 2849.4
+          }
+        ],
+        "summary_sha256": "4d7838bee1893f35b20749f97a1b525778fa2a6765d2f5709391cbc76794b87f",
+        "requests_sha256": "7e208336e47a2d4abaf55548ca91be2fe63b4e5438aa4248c167f782e22ea378"
+      },
+      "linear4": {
+        "metrics": {
+          "accepted": 159,
+          "generated": 256,
+          "instrumented_windows": 98,
+          "offered": 288,
+          "pooled_pp_tps": 1359.2630901036277,
+          "pooled_tg_tps": 81.49232826128478,
+          "pp_ms": 5124.1,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3141.3999999999996,
+          "timing_requests": 2,
+          "tokens_per_instrumented_window": 2.6122448979591835,
+          "wall_ms": 8284.07179,
+          "weighted_ms_per_window": {
+            "activation_quant_ms": 0.0,
+            "commit_emit_ms": 0.8493877551020409,
+            "cpu_ms": 0.0,
+            "draft_ms": 3.392857142857143,
+            "gpu_reach_wait_ms": 0.0,
+            "jobs_ms": 0.0,
+            "layer_host_ms": 0.0,
+            "plan_ms": 0.0,
+            "staging_ms": 0.1604081632653061,
+            "verify_ms": 27.81061224489796
+          }
+        },
+        "tree_metrics": [],
+        "diagnostics": [
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 45 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 24.244 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 46 windows, avg T 3.93, 2.78 tokens/window, 38.08 ms/window = verify 33.78 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.24) + commit/emit 0.86 + draft 3.43; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 51 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 23.525 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 52 windows, avg T 3.94, 2.46 tokens/window, 26.73 ms/window = verify 22.53 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.09) + commit/emit 0.84 + draft 3.36; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+        ],
+        "per_request": [
+          {
+            "generated": 128,
+            "accept": 82,
+            "offered": 135,
+            "tg_ms": 1751.6,
+            "pp_ms": 2271.5
+          },
+          {
+            "generated": 128,
+            "accept": 77,
+            "offered": 153,
+            "tg_ms": 1389.8,
+            "pp_ms": 2852.6
+          }
+        ],
+        "summary_sha256": "c5d044e59cbf52b5d8f3c88dc622c7d7eff4e92be6339179a4e35b1d8384a827",
+        "requests_sha256": "4f6dfc9926641b03bd9a1e7cd5555f85ea2985e09ce8df5c0964ef2c153dfde4"
+      },
+      "tree4": {
+        "metrics": {
+          "accepted": 160,
+          "generated": 256,
+          "instrumented_windows": 96,
+          "offered": 282,
+          "pooled_pp_tps": 1347.8732050934707,
+          "pooled_tg_tps": 76.91383247205864,
+          "pp_ms": 5167.4,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3328.4,
+          "timing_requests": 2,
+          "tokens_per_instrumented_window": 2.6666666666666665,
+          "wall_ms": 8512.210545,
+          "weighted_ms_per_window": {
+            "activation_quant_ms": 0.0,
+            "commit_emit_ms": 1.0995833333333334,
+            "cpu_ms": 0.0,
+            "draft_ms": 3.4535416666666667,
+            "gpu_reach_wait_ms": 0.0,
+            "jobs_ms": 0.0,
+            "layer_host_ms": 0.0,
+            "plan_ms": 0.0,
+            "staging_ms": 0.143125,
+            "verify_ms": 30.1075
+          }
+        },
+        "tree_metrics": [
+          {
+            "windows": 45,
+            "nodes": 180,
+            "kept": 127,
+            "emitted_per_window": 2.822222
+          },
+          {
+            "windows": 49,
+            "nodes": 196,
+            "kept": 127,
+            "emitted_per_window": 2.591837
+          }
+        ],
+        "diagnostics": [
+          "strata dflash2 tree micro: fixed_budget=4 planned_node_updates_per_layer=180 planned_parent_writes_per_layer=50 ordinary_micro_prefix_updates_per_layer=270",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 45 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 25.629 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 46 windows, avg T 3.93, 2.78 tokens/window, 42.03 ms/window = verify 37.42 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.19) + commit/emit 1.11 + draft 3.49; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window",
+          "strata dflash2 tree micro: fixed_budget=4 planned_node_updates_per_layer=196 planned_parent_writes_per_layer=58 ordinary_micro_prefix_updates_per_layer=294",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 49 0 0 0 0 noninitial_mean_ms 0.000 0.000 0.000 24.642 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 50 windows, avg T 3.94, 2.56 tokens/window, 27.90 ms/window = verify 23.38 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.10) + commit/emit 1.09 + draft 3.42; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+        ],
+        "per_request": [
+          {
+            "generated": 128,
+            "accept": 82,
+            "offered": 135,
+            "tg_ms": 1933.4,
+            "pp_ms": 2290.0
+          },
+          {
+            "generated": 128,
+            "accept": 78,
+            "offered": 147,
+            "tg_ms": 1395.0,
+            "pp_ms": 2877.4
+          }
+        ],
+        "summary_sha256": "5f1db54914657aea8b8f7062312a4fa286ad3ab6980927b74cbba9f32ad9a51e",
+        "requests_sha256": "f808620fad1295f0dbfd8401a243c11c8b2eb83f13b513c0c400e1ddd12a7aab"
+      },
+      "linear8": {
+        "metrics": {
+          "accepted": 177,
+          "generated": 256,
+          "instrumented_windows": 84,
+          "offered": 574,
+          "pooled_pp_tps": 1354.00466562986,
+          "pooled_tg_tps": 68.78576994384287,
+          "pp_ms": 5144.0,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3721.7,
+          "timing_requests": 2,
+          "tokens_per_instrumented_window": 3.0476190476190474,
+          "wall_ms": 8883.907512000002,
+          "weighted_ms_per_window": {
+            "activation_quant_ms": 0.0,
+            "commit_emit_ms": 0.8999999999999999,
+            "cpu_ms": 0.0,
+            "draft_ms": 3.93,
+            "gpu_reach_wait_ms": 0.0,
+            "jobs_ms": 0.0,
+            "layer_host_ms": 0.0,
+            "plan_ms": 0.0,
+            "staging_ms": 0.2,
+            "verify_ms": 39.471428571428575
+          }
+        },
+        "tree_metrics": [],
+        "diagnostics": [
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 35 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 35.537 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 36 windows, avg T 7.81, 3.56 tokens/window, 53.42 ms/window = verify 48.42 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.20) + commit/emit 0.94 + draft 4.05; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 47 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 34.016 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 48 windows, avg T 7.85, 2.67 tokens/window, 37.47 ms/window = verify 32.76 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.20) + commit/emit 0.87 + draft 3.84; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+        ],
+        "per_request": [
+          {
+            "generated": 128,
+            "accept": 93,
+            "offered": 245,
+            "tg_ms": 1923.0,
+            "pp_ms": 2290.3
+          },
+          {
+            "generated": 128,
+            "accept": 84,
+            "offered": 329,
+            "tg_ms": 1798.7,
+            "pp_ms": 2853.7
+          }
+        ],
+        "summary_sha256": "cee744a538fbe306b068ddae01bc25fc4791b8fc233d67606967b998458218b8",
+        "requests_sha256": "66dc6d03b36564d757af2a885730eeaa714f972c73300ad2e9ffec9706aceb6b"
+      },
+      "tree8": {
+        "metrics": {
+          "accepted": 181,
+          "generated": 256,
+          "instrumented_windows": 77,
+          "offered": 525,
+          "pooled_pp_tps": 1348.2123845841156,
+          "pooled_tg_tps": 70.90627077332152,
+          "pp_ms": 5166.1,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3610.3999999999996,
+          "timing_requests": 2,
+          "tokens_per_instrumented_window": 3.324675324675325,
+          "wall_ms": 8795.177994,
+          "weighted_ms_per_window": {
+            "activation_quant_ms": 0.0,
+            "commit_emit_ms": 1.164025974025974,
+            "cpu_ms": 0.0,
+            "draft_ms": 4.041428571428572,
+            "gpu_reach_wait_ms": 0.0,
+            "jobs_ms": 0.0,
+            "layer_host_ms": 0.0,
+            "plan_ms": 0.0,
+            "staging_ms": 0.19532467532467535,
+            "verify_ms": 41.670779220779224
+          }
+        },
+        "tree_metrics": [
+          {
+            "windows": 35,
+            "nodes": 280,
+            "kept": 127,
+            "emitted_per_window": 3.628571
+          },
+          {
+            "windows": 40,
+            "nodes": 320,
+            "kept": 127,
+            "emitted_per_window": 3.175
+          }
+        ],
+        "diagnostics": [
+          "strata dflash2 tree micro: fixed_budget=8 planned_node_updates_per_layer=280 planned_parent_writes_per_layer=121 ordinary_micro_prefix_updates_per_layer=700",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 35 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 37.273 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 36 windows, avg T 7.81, 3.56 tokens/window, 55.65 ms/window = verify 50.35 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.19) + commit/emit 1.18 + draft 4.10; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window",
+          "strata dflash2 tree micro: fixed_budget=8 planned_node_updates_per_layer=320 planned_parent_writes_per_layer=142 ordinary_micro_prefix_updates_per_layer=800",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 0 0 0 0 0 0 0 40 noninitial_mean_ms 0.000 0.000 0.000 0.000 0.000 0.000 0.000 35.667 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 41 windows, avg T 7.83, 3.12 tokens/window, 39.20 ms/window = verify 34.05 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.20) + commit/emit 1.15 + draft 3.99; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+        ],
+        "per_request": [
+          {
+            "generated": 128,
+            "accept": 93,
+            "offered": 245,
+            "tg_ms": 2003.3,
+            "pp_ms": 2308.8
+          },
+          {
+            "generated": 128,
+            "accept": 88,
+            "offered": 280,
+            "tg_ms": 1607.1,
+            "pp_ms": 2857.3
+          }
+        ],
+        "summary_sha256": "1fb5ddec3b34e832bd5b40538f82568541564166e0cea8f169afe37f563dd723",
+        "requests_sha256": "00fdf8e9043577349ccd87a714afb35bae291ff269a37d6f1935b847be947358"
+      },
+      "adaptive": {
+        "metrics": {
+          "accepted": 130,
+          "generated": 256,
+          "instrumented_windows": 127,
+          "offered": 159,
+          "pooled_pp_tps": 1348.8912559310545,
+          "pooled_tg_tps": 70.83367920090755,
+          "pp_ms": 5163.5,
+          "read_n": 6965,
+          "requests": 2,
+          "tg_ms": 3614.1,
+          "timing_requests": 2,
+          "tokens_per_instrumented_window": 2.015748031496063,
+          "wall_ms": 8795.913433000002,
+          "weighted_ms_per_window": {
+            "activation_quant_ms": 0.0,
+            "commit_emit_ms": 0.6766141732283465,
+            "cpu_ms": 0.0,
+            "draft_ms": 3.67496062992126,
+            "gpu_reach_wait_ms": 0.0,
+            "jobs_ms": 0.0,
+            "layer_host_ms": 0.0,
+            "plan_ms": 0.0,
+            "staging_ms": 0.08031496062992126,
+            "verify_ms": 24.09952755905512
+          }
+        },
+        "tree_metrics": [],
+        "diagnostics": [
+          "strata dflash2: widths cost_mode=affine noninitial_counts 4 27 12 8 2 0 1 0 noninitial_mean_ms 14.839 19.779 25.031 27.270 46.950 0.000 80.454 0.000 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 55 windows, avg T 2.62, 2.33 tokens/window, 36.87 ms/window = verify 32.32 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.12) + commit/emit 0.79 + draft 3.76; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window",
+          "strata dflash2: widths cost_mode=affine noninitial_counts 22 32 13 4 0 0 0 0 noninitial_mean_ms 14.885 18.631 22.493 23.663 0.000 0.000 0.000 0.000 cost_samples 0 0 0 0 0 0 0 0",
+          "strata decode timing: 72 windows, avg T 1.97, 1.78 tokens/window, 22.03 ms/window = verify 17.82 (GPU-reach wait 0.00 + per-layer host 0.00 [plan 0.00 actq 0.00 jobs 0.00 CPU 0.00] + stage 0.05) + commit/emit 0.59 + draft 3.61; per layer-window: CPU experts 0.00 (0.00 entries), VRAM hits 0.00, PCIe 0.00; adapt wait 0.00 join 0.00, 0.0 swaps/window"
+        ],
+        "per_request": [
+          {
+            "generated": 128,
+            "accept": 73,
+            "offered": 89,
+            "tg_ms": 2027.8,
+            "pp_ms": 2307.1
+          },
+          {
+            "generated": 128,
+            "accept": 57,
+            "offered": 70,
+            "tg_ms": 1586.3,
+            "pp_ms": 2856.4
+          }
+        ],
+        "summary_sha256": "98c5935949ac2d34f7e7cfa846dc25c06574c764d8eb0beb32059e6360ed1297",
+        "requests_sha256": "cc253c31ab65c5caecef34f2e2881a226b4df8f0df39254e4aed910f987f212b"
+      }
+    },
+    "receipt_sha256": "a54633643d61083892f5812cd2d709a2f9b895e52ceeca0e4012d320f47e4655"
+  },
+  "limitations": [
+    "Synthetic near-350K QSA is not full-model 350K qualification.",
+    "Two short frozen AgentOps requests with timing instrumentation are not live TTCR or full-suite qualification.",
+    "First-request graph construction affects pooled latency; warm noninitial budgets are reported separately.",
+    "No state/STOP/model-capacity or production promotion claim."
+  ],
+  "decision": "Do not promote this fixed tree profile. B4 is slower than matched linear B4; B8 improves acceptance but raises full verifier+commit time. Continue linear MICRO GDN carry without tree QSA/commit bookkeeping.",
+  "failed_fixture_attempt": {
+    "source_commit": "33961d9544c461b91516ab45a3631c7f4857df87",
+    "reason": "Synthetic grouped GDN supplied duplicate sibling token IDs; corrected in a69b4c7. Runtime kernels unchanged.",
+    "preserved": true
+  }
+}

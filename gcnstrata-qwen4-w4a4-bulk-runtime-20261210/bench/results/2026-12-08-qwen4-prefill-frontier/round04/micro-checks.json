@@ -1,0 +1,383 @@
+[
+  {
+    "file": "hc-fused-4096-attn.jsonl",
+    "result": {
+      "kind": "fusion_parity",
+      "arm": "fused_bf16_k16",
+      "down_differ": 0,
+      "inject_differ": 0
+    }
+  },
+  {
+    "file": "hc-fused-2560-attn.jsonl",
+    "result": {
+      "kind": "fusion_parity",
+      "arm": "fused_bf16_k16",
+      "down_differ": 0,
+      "inject_differ": 0
+    }
+  },
+  {
+    "file": "hc-fused-4096-ffn.jsonl",
+    "result": {
+      "kind": "fusion_parity",
+      "arm": "fused_bf16_k16",
+      "down_differ": 0,
+      "inject_differ": 0
+    }
+  },
+  {
+    "file": "hc-fused-2560-ffn.jsonl",
+    "result": {
+      "kind": "fusion_parity",
+      "arm": "fused_bf16_k16",
+      "down_differ": 0,
+      "inject_differ": 0
+    }
+  },
+  {
+    "file": "mmq-8-resident-32.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-256.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-31.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-128.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-1.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-33.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-1.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-128.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-255.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-128.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-31.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-1024.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-1024.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-1024.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-255.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-256.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-gather-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-31.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-256.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-33.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-255.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-512.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-gather-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-255.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-33.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-256.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-32.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-32.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-33.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-33.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-128.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-32.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-512.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-127.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-1024.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-127.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-1.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-127.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-512.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-31.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-512.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-127.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-255.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-33.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-31.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-1.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-1024.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-31.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-gather-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-32.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-512.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-128.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-256.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-resident-512.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-1.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-1024.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-255.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-32-compact-128.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-compact-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-127.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-resident-32.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-0.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-127.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-0-compact-1.jsonl",
+    "arms": 3,
+    "different": 0
+  },
+  {
+    "file": "mmq-8-resident-256.jsonl",
+    "arms": 3,
+    "different": 0
+  }
+]

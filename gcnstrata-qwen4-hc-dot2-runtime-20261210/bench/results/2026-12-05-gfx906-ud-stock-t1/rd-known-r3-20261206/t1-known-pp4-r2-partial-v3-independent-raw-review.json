@@ -1,0 +1,118 @@
+{
+  "AgentOps_qualified": false,
+  "actual_live_park_all_owner_snapshot_readback_and_cold_reset_pass": true,
+  "all_three_preregistered_STOP_attempts_witnessed": true,
+  "archive_files": 215,
+  "archive_sha256": "1d82381fda107fe4a970dfba61742ee341a227b4263ef9809ceb14ef964d674a",
+  "committed_owner_state_records_replayed": 148,
+  "drain_evidence": "Source-conditioned end witness after successful4owner/MTP sync; actual STOP timestamps and DONE observed.",
+  "main58_not_repeated": true,
+  "manifest_sha256": "6c4329a61c50ebd2d1cc742fbc3ff3ebf8811bc7c82bad9af8e985399e727d2a",
+  "matched_non_cancel_pairs": 27,
+  "new_GPU_or_lease_launched_by_reviewer": false,
+  "partial_attempts": [
+    {
+      "STOP_write_to_DONE_ms": 472.6286240038462,
+      "active_resume": 6749,
+      "actual_timer_s": 0.2505477069935296,
+      "admitted": 3,
+      "arm": "01-partial-N1",
+      "delay_s": 0.25,
+      "finished_at_STOP": 0,
+      "new_partially_ingested_live_tip": false,
+      "outstanding_at_STOP": 3,
+      "reached": 6793,
+      "read_n": 18
+    },
+    {
+      "STOP_write_to_DONE_ms": 505.3593640041072,
+      "active_resume": 6749,
+      "actual_timer_s": 0.7505160949949641,
+      "admitted": 5,
+      "arm": "02-partial-N1",
+      "delay_s": 0.75,
+      "finished_at_STOP": 1,
+      "new_partially_ingested_live_tip": false,
+      "outstanding_at_STOP": 4,
+      "reached": 6805,
+      "read_n": 30
+    },
+    {
+      "STOP_write_to_DONE_ms": 563.1867379997857,
+      "active_resume": 6749,
+      "actual_timer_s": 1.5005111809878144,
+      "admitted": 8,
+      "arm": "03-partial-N1",
+      "delay_s": 1.5,
+      "finished_at_STOP": 4,
+      "new_partially_ingested_live_tip": false,
+      "outstanding_at_STOP": 4,
+      "reached": 6823,
+      "read_n": 48
+    }
+  ],
+  "per_stream_GPU_drain_events_measured": false,
+  "post_STOP_active_checkpoint_restore_exact": true,
+  "prior_v2_FAIL_preserved": true,
+  "production_promoted": false,
+  "protocol_requests_replayed": 40,
+  "raw_state_differences": [
+    7,
+    7,
+    7
+  ],
+  "selected_R2_recovery": {
+    "actual_elf": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+    "authenticated_health": {
+      "authenticated": true,
+      "busy": false,
+      "context": 393216,
+      "loaded": true,
+      "model": "Qwen3.8-Flash-Next-UD-Q3_K_XL-Dynamic3.1-StockT1",
+      "queued": 0,
+      "unauthenticated": 401
+    },
+    "commit": "982eaa89ca79150e99f795ac1055e745a0afe242",
+    "compose_sha256": "aa2f7e97e2b9b24dd4da07690b3cb696da9c3f6dd93bea164c210f13e216ae3b",
+    "config_sha256": "c9a0c9e5c410bad89f93e3a2e0a7ee51ca6a23a68ea5bc6d318a93e1f908749f",
+    "exact_control_environment": true,
+    "exact_native_args": true,
+    "kfd_pid": 2430848,
+    "logical_layers": 48,
+    "loop_adapter": false,
+    "native_MTP_width": 2,
+    "owners": 4,
+    "physical_expert_slots": [
+      4271,
+      4026,
+      4098,
+      3549
+    ],
+    "qualification_sha256": "f193551f577db73bae5398ba8005475fa78125a9a3c5023b02b89f4f1e07e77e",
+    "readonly_mounts": [
+      {
+        "file": "strata",
+        "readonly": true,
+        "sha256": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+        "target": "/qualified-strata"
+      },
+      {
+        "file": "server.py",
+        "readonly": true,
+        "sha256": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+        "target": "/src/serve/server.py"
+      },
+      {
+        "file": "frontend.py",
+        "readonly": true,
+        "sha256": "427902685155e23ea65c2a4f9be08ad37892b1697ae6e7a476a3add02b40322d",
+        "target": "/src/serve/frontend.py"
+      }
+    ],
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-hc-r2-982eaa89-20261206",
+    "source_assets_inherited_from": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+    "status": "ACTUAL_SELECTED_STOCK_T1_HC_IDENTITY_PASS"
+  },
+  "state_oracle_and_native_IDs_exact": true,
+  "status": "INDEPENDENT_R2_KNOWN_PARTIAL_V3_RAW_REPLAY_PASS"
+}

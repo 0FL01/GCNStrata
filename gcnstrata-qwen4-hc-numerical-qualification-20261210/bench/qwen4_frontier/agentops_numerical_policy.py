@@ -1,0 +1,258 @@
+"""Declared native arithmetic: own-target state and separate task quality.
+
+Historical exact kernel/weight transitions retain their meaning. This schema
+admits only the affine Q4_K GU replacement with unchanged original model files,
+sampling, context, placement and DFlash policy. Numerical quality is a later
+live task gate; neither a token mismatch nor this module grants that gate.
+"""
+import copy
+import importlib.util
+import json
+import math
+from pathlib import Path
+import re
+
+_spec = importlib.util.spec_from_file_location('numerical_spec_artifacts', Path(__file__).with_name('agentops_spec_policy.py'))
+S = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(S)
+need = S.need
+
+NATIVE_SCHEMA = 'qwen4.decode.numerical-qualification.v1'
+PROFILE = 'qwen4-q4k-affine-w4a8-v1'
+CONTROL = 'STRATA_Q4_AFFINE_GU'
+HTTP_KIND = 'agentops-owned-numerical-window'
+HTTP_PLAN_KIND = 'agentops-numerical-window-plan'
+
+
+def selected_dflash_baseline(base, policy):
+    """Shared unchanged selected e12 execution contract for explicit new targets."""
+    artifact = S.artifact_closure(policy)[0]
+    need(base.get('exe') == '/qualified-strata' and base.get('log') == '/dev/stderr',
+         'Selected executable/log differs')
+    args, env = base['args'], base['env']
+    for key, value in {'--spec': '8', '--pipeline-windows': '0', '--prompt-cache': '0',
+                       '--adapt-every': '0', '--max-context': '350000', '--kv': 'int8'}.items():
+        need(S.option(args, key) == value, 'Numerical baseline option differs: ' + key)
+    need('--no-prefill-borrow' in args and '--mtp' not in args and '--mtp-window' not in args,
+         'Numerical profile requires owned resident prefill without MTP')
+    required = {'STRATA_DFLASH2': artifact['path'], 'STRATA_DFLASH2_TARGET': S.option(args, '--native'),
+                'STRATA_DFLASH2_QWEN_HEAD': 'q8', 'STRATA_DFLASH2_QWEN_PROFILE': 'mixed',
+                'STRATA_DFLASH2_QWEN_FAST': '1', 'STRATA_DFLASH2_T': '0'}
+    need({k: v for k, v in env.items() if k.startswith('STRATA_DFLASH2')} == required and
+         not set(S.MTP_ENV) & set(env), 'Numerical v1 requires the selected adaptive DFlash2 policy')
+    need(env.get('STRATA_Q4_MICROPIPE') == '4' and env.get('STRATA_Q4_Q8_POLICY') == '1' and
+         env.get('STRATA_VERIFY_ALL_RESIDENT') == '1',
+         'Numerical v1 requires the resident e12 micro4 comparison profile')
+
+
+def config_transition(base, candidate, policy, declared):
+    need(isinstance(declared, dict) and set(declared) == {'kind', 'environment_delta'} and
+         declared.get('kind') == PROFILE, 'Explicit supported numerical target required')
+    delta = declared['environment_delta']
+    need(isinstance(delta, dict) and set(delta) == {CONTROL} and
+         delta[CONTROL] in ('dot4', 'dot8'), 'Numerical target must name its native dot implementation')
+    selected_dflash_baseline(base, policy)
+    need(not {CONTROL, 'STRATA_Q4_HC_DOT2'} & set(base['env']),
+         'AFFINE v1 reference must preserve the selected original arithmetic')
+    expected = copy.deepcopy(base)
+    expected['env'].update(delta)
+    need(candidate == expected, 'Candidate differs beyond the declared native arithmetic')
+    return dict(delta)
+
+
+def native_transition(plan, profiles, configs):
+    need(plan.get('schema') == NATIVE_SCHEMA and 'kernel_transition' not in plan,
+         'Numerical and historical kernel schemas are distinct')
+    need(all(profiles[key]['drafter'] == 'dflash2' and profiles[key]['spec'] == 8
+             for key in ('reference', 'candidate')), 'Numerical v1 profiles must both be DFlash8')
+    return config_transition(configs['reference'], configs['candidate'], plan['policy'], plan['numerical_transition'])
+
+
+def execution_profile_key(arm, mode):
+    need(arm in ('reference', 'candidate', 'forced-reject') and mode in ('state', 'performance', 'capacity'),
+         'Unknown numerical execution arm/mode')
+    # All state arms, including the actual-T1 oracle, execute the new target.
+    # Clean prefill/capacity comparison keeps the real old baseline identity.
+    return 'candidate' if mode == 'state' or arm != 'reference' else 'reference'
+
+
+BANK_STARTUP_PREFIX = 'AFFINE_GU_BANKS_COMPLETE '
+
+
+def bank_startup_complete(log):
+    return any(line.startswith(BANK_STARTUP_PREFIX) for line in log.splitlines())
+
+
+def bank_witness(log, dot):
+    """Require the loader's full replacement-bank readback, not just its env."""
+    need(dot in ('dot4', 'dot8'), 'Unknown numerical bank dot implementation')
+    pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
+               r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '
+               r'verified_bytes=(\d+) full_payload_fnv=([0-9a-f]{16})$')
+    matches = re.findall(pattern, log, re.M)
+    need(len(matches) == len(re.findall(r'^AFFINE_GU_BANK ', log, re.M)) == 40,
+         'Exactly 40 complete native bank witnesses required')
+    rows = {}
+    for fields in matches:
+        dev, layer, experts, gu, down, source, runtime, packed, offset, verified = map(int, fields[:-1])
+        need(0 <= layer < 40 and layer not in rows and dev == layer // 10 and experts == 256,
+             'Native bank owner/layer/expert identity differs')
+        need(0 < offset < runtime and source > 0 and verified == 256 * runtime,
+             'Native bank byte extents/readback differ')
+        if 8 <= layer < 32:
+            need((gu, down, source, runtime, packed, offset) == (12, 13, 1900544, 2424832, 1703936, 1703936),
+                 'Affine Q4_K GU/Q5_K down replacement layout differs')
+        else:
+            need(packed == 0 and runtime == source, 'Unselected native bank was transformed')
+        rows[layer] = {'owner': dev, 'source_bytes': source, 'runtime_bytes': runtime,
+                       'gu_type': gu, 'down_type': down, 'verified_bytes': verified,
+                       'full_payload_fnv': fields[-1]}
+    final = re.findall(r'^AFFINE_GU_BANKS_COMPLETE math=(\S+) dot=(\d+) owners=(\d+) layers=(\d+) '
+                       r'experts=(\d+) packed_experts=(\d+) extra_bytes=(\d+) verified_bytes=(\d+) '
+                       r'full_byte_readback=(\d+)$', log, re.M)
+    need(len(final) == len(re.findall(r'^AFFINE_GU_BANKS_COMPLETE ', log, re.M)) == 1,
+         'One complete numerical bank summary required')
+    summary = final[0]
+    verified = sum(r['verified_bytes'] for r in rows.values())
+    extra = sum(256 * (r['runtime_bytes'] - r['source_bytes']) for r in rows.values())
+    need(summary[0] == PROFILE and tuple(map(int, summary[1:])) ==
+         (int(dot[-1]), 4, 40, 10240, 6144, 3221225472, verified, 1) and extra == 3221225472,
+         'Numerical bank summary does not match all owner payloads')
+    return {'layers': rows, 'resident_experts': 10240, 'packed_experts': 6144,
+            'extra_bytes': extra, 'verified_bytes': verified, 'full_byte_readback': True,
+            'hash_scope': 'Loader identity and full runtime payload; not an original GGUF prefix hash'}
+
+
+def compare_work(a, b, cap):
+    """Fixed-input clean execution only; no old-target equality/quality claim."""
+    need(type(cap) is int and cap > 0, 'Positive request budget required')
+    for key in ('case', 'input_sha256', 'prompt', 'reused', 'read_n'):
+        need(a[key] == b[key], 'Numerical comparison input/prefill work differs: ' + key)
+    need(a['reused'] == 0 and a['read_n'] == a['prompt'], 'Clean numerical comparison must execute all input tokens')
+    for row in (a, b):
+        need(type(row['generated']) is int and 0 < row['generated'] <= cap and
+             row['generated'] == len(row['tokens']), 'Invalid numerical output accounting')
+        need(all(type(x) is int and 0 <= x < 248320 for x in row['tokens']) and
+             row['finish'] in ('length', 'stop'), 'Invalid numerical tokens or finish')
+        need(row['finish'] != 'length' or row['generated'] == cap, 'Length finish did not consume the fixed budget')
+        for key in ('pp_ms', 'tg_ms'):
+            need(type(row[key]) in (int, float) and math.isfinite(row[key]) and row[key] > 0,
+                 'Invalid clean numerical timing: ' + key)
+    return {'case': a['case'], 'input_and_prefill_work_equal': True,
+            'output_ids_equal_diagnostic': a['tokens'] == b['tokens'],
+            'finish_equal_diagnostic': a['finish'] == b['finish'],
+            'generated_work_equal_diagnostic': a['generated'] == b['generated'],
+            'generated': {'reference': a['generated'], 'candidate': b['generated']},
+            'request_cap': cap, 'old_target_state_equality_claim': False,
+            'task_quality_claim': False, 'ttcr_measured': False}
+
+
+def http_state_gate(gate, production, candidate, policy):
+    identity = gate.get('identity', {})
+    plan = identity.get('plan', {})
+    need(gate.get('status') == 'NUMERICAL_OWN_TARGET_STATE_AND_ROLLBACK_PASS' and
+         identity.get('mode') == 'state' and plan.get('schema') == NATIVE_SCHEMA and
+         plan.get('numerical_transition') == candidate['numerical_transition'] and
+         gate.get('production_selected') is False and gate.get('promotion_qualified') is False,
+         'Numerical HTTP needs a completed, distinct own-target state gate')
+    need('kernel_transition' not in plan and 'head_transition' not in candidate and
+         'kernel_transition' not in candidate, 'Numerical and historical exact transitions are distinct')
+    for role, expected in (('reference', production), ('candidate', candidate)):
+        profile = plan.get(role, {})
+        need(profile.get('source_commit') == expected['source_commit'] and
+             profile.get('elf_sha256') == expected['binary']['sha256'] and
+             profile.get('config_sha256') == expected['config']['sha256'] and
+             profile.get('drafter') == 'dflash2' and profile.get('spec') == 8,
+             'Numerical native/HTTP identity differs: ' + role)
+    need(S.state_policy_matches(plan.get('policy'), policy, plan.get('mounts')),
+         'Numerical native/HTTP drafter artifact differs')
+    need([arm['arm'] for arm in gate['arms']] == ['reference', 'candidate', 'forced-reject'],
+         'Numerical state arms incomplete')
+    for arm in gate['arms']:
+        banks = arm.get('checks', {}).get('numerical_resident_banks', {})
+        need(banks.get('resident_experts') == 10240 and banks.get('packed_experts') == 6144 and
+             banks.get('extra_bytes') == 3221225472 and banks.get('full_byte_readback') is True and
+             len(banks.get('layers', {})) == 40,
+             'Every numerical state arm must execute the complete new resident target')
+
+
+def http_runtime_transition(before, after):
+    need(after.get('architecture_profile') == PROFILE and
+         before['runtime_policy'] == after['runtime_policy'] and
+         before['argv_sha256'] == after['argv_sha256'] and
+         before['environment_sha256'] == after['base_environment_sha256'],
+         'Numerical HTTP changed resolved policy, argv or undeclared environment')
+
+
+def http_replay_compare(a, b, package, response_root, canonical_message, aggregate):
+    """Fixed requests and actual accounting; changed answers are diagnostics.
+
+    Semantic success and TTCR belong to the independently accepted live tasks.
+    This receipt never upgrades a raw exact replay or qualifies a speed gain.
+    """
+    for key in ('kind', 'implementation_sha256', 'tasks', 'sampling', 'limits', 'package_sha256', 'runtime_policy'):
+        need(a[key] == b[key], 'Unmatched numerical replay field: ' + key)
+    need(a['kind'] == 'agentops-replay' and all(x['status'] in ('PASS', 'MISMATCH') for x in (a, b)),
+         'Completed numerical replay records required')
+    need(a['package_sha256'] == S.digest(package) and
+         len(a['rows']) == len(b['rows']) == len(package['rows']) > 0,
+         'Incomplete or different numerical replay package')
+    need(a.get('input_witness_sha256') and b.get('input_witness_sha256'),
+         'Both numerical rendered-input witnesses required')
+    rows = []
+    counters = {'fresh_tokens': ('prompt_read', 'prompt_n'), 'reused_tokens': ('reused', 'cache_n'),
+                'engine_generated': ('engine_generated', 'predicted_n'),
+                'draft_offered': ('drafts_offered', 'draft_n'),
+                'draft_accepted': ('drafts_accepted', 'draft_n_accepted')}
+    for number, (old, new, frozen) in enumerate(zip(a['rows'], b['rows'], package['rows']), 1):
+        need(all(old[key] == new[key] == frozen[key] for key in ('task_id', 'index', 'request_sha256')),
+             'Numerical replay request/order differs')
+        need(S.digest(S.encoded(frozen['request'])) == frozen['request_sha256'], 'Numerical HTTP bytes differ')
+        need(re.fullmatch('[0-9a-f]{64}', old.get('input_ids_sha256') or '') and
+             old['input_ids_sha256'] == new.get('input_ids_sha256'), 'Numerical rendered input IDs differ')
+        need(old['fresh_tokens'] == new['fresh_tokens'] == frozen['expected_usage']['prompt_tokens'] and
+             old['reused_tokens'] == new['reused_tokens'] == 0,
+             'Numerical clean replay must execute the same complete prefill work')
+        response = json.loads((Path(response_root) / ('response-%04d.json' % number)).read_text())
+        usage, timing, history = response['usage'], response['timings'], new['history']
+        need(response['request_sha256'] == frozen['request_sha256'] and
+             response['model'] == frozen['request']['model'] and
+             response['finish_reason'] in ('stop', 'length', 'tool_calls'), 'Invalid numerical HTTP response')
+        for key, (hkey, tkey) in counters.items():
+            need(type(new[key]) is int and new[key] >= 0 and
+                 new[key] == history[hkey] == timing[tkey], 'Numerical raw counter differs: ' + key)
+        need(type(new['output_tokens']) is int and new['output_tokens'] >= 0 and
+             new['output_tokens'] == history['output_tokens'] == usage['completion_tokens'] and
+             usage['prompt_tokens'] == history['prompt_total'] == new['fresh_tokens'] + new['reused_tokens'] and
+             usage['total_tokens'] == usage['prompt_tokens'] + usage['completion_tokens'] and
+             usage.get('prompt_tokens_details', {}).get('cached_tokens', 0) == new['reused_tokens'],
+             'Numerical HTTP usage/history differs')
+        cap = frozen['request']['max_tokens']
+        need(type(cap) is int and cap > 0 and 0 < new['engine_generated'] <= cap and
+             new['output_tokens'] <= new['engine_generated'] and
+             0 <= new['draft_accepted'] <= new['draft_offered'], 'Numerical output/draft budget invalid')
+        need(response['finish_reason'] != 'length' or new['engine_generated'] == cap,
+             'Numerical length finish did not consume the fixed request budget')
+        for key in ('decode_ms', 'prefill_ms', 'http_s', 'ttft_s'):
+            need(type(new[key]) in (int, float) and math.isfinite(new[key]) and new[key] > 0,
+                 'Invalid numerical measured timing: ' + key)
+        need(new['decode_ms'] == timing['predicted_ms'] and new['prefill_ms'] == timing['prompt_ms'] and
+             new['http_s'] == response['http_s'] and new['ttft_s'] == response['ttft_s'],
+             'Numerical raw timings differ')
+        rows.append({'task_id': new['task_id'], 'index': new['index'], 'input_and_prefill_work_equal': True,
+                     'old_message_equal_diagnostic': canonical_message(response['message']) == frozen['expected_message'],
+                     'old_finish_equal_diagnostic': response['finish_reason'] == frozen['expected_observation']['finish_reason'],
+                     'old_generated_work_equal_diagnostic': old['engine_generated'] == new['engine_generated'],
+                     'baseline_generated': old['engine_generated'], 'candidate_generated': new['engine_generated'],
+                     'request_cap': cap})
+    need(a['totals'] == aggregate(a['rows']) and b['totals'] == aggregate(b['rows']),
+         'Numerical pooled totals not reproducible')
+    raw_pass = all(x[k] for x in b['rows'] for k in ('application_exact', 'usage_exact', 'counters_exact'))
+    need(b['status'] == ('PASS' if raw_pass else 'MISMATCH'), 'Numerical raw replay verdict inconsistent')
+    return {'schema': 1, 'kind': 'agentops-numerical-fixed-input-comparison',
+            'status': 'NUMERICAL_INPUT_AND_ACCOUNTING_PASS', 'profile': PROFILE, 'rows': rows,
+            'all_rows_input_and_accounting_valid': True, 'raw_harness_status': b['status'],
+            'raw_receipts_unchanged': True, 'old_target_equality_claim': False,
+            'baseline_totals': a['totals'], 'candidate_totals': b['totals'],
+            'semantic_success': None, 'ttcr_measured': False, 'promotion_qualified': False,
+            'scope': 'Fixed old HTTP requests, full rendered inputs and actual accounting. Live tasks separately determine semantic quality and useful completion time.'}

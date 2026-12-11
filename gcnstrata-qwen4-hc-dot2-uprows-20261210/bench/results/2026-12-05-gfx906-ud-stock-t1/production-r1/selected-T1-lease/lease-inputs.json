@@ -1,0 +1,27 @@
+{
+  "archive": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-selected-pw2-lease-r1-v2/lease-kit.tar.gz",
+  "automatic_I15_fallback": false,
+  "bytes": 9160,
+  "deployed_sha256": "2292131d49b24255022faffd3686c7bab1c49cb2e7d566c30bcc619e7fe98133",
+  "directory": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-selected-pw2-lease-r1-v2",
+  "hardware_launched": false,
+  "integration_requires_new_experiment_version": true,
+  "manifest_sha256": "8f55612f3fdd3b1215e92cb9863344ef7023e9620c6ecffcc4128708aca423b0",
+  "name": "t1-selected-pw2-lease-r1-v2",
+  "pins_sha256": "76db772102686997e984d12235c9a66bf9b02fc659a0ebc5c060ed9260fe09c5",
+  "production_changed": false,
+  "selected": {
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "candidate_compose": "/home/radneon/strata-rd/ud-loopfast-20261203/qualified-compose-stock-t1-9b506394.yaml",
+    "commit": "9b506394674ac6165c06005c78295221365a50fa",
+    "compose": "/home/radneon/strata/compose.yaml",
+    "compose_sha256": "3ca29cf1a5d95379ef5f0d47a01643e7c958bb99f847bc2da8ba023b11ebd763",
+    "config": "/home/radneon/strata/configs/qwen38-ud31-stock-t1-pw2-9b506394-20261205.json",
+    "config_sha256": "b6bc36d5f70912ae91f8358512993d772193fb69316f300f15b295fc568afafc",
+    "qualification_sha256": "b54a35d88623114af8089c6a37c8354e7e5f393217119501c7b061dd3c3e3554",
+    "release": "/home/radneon/strata/releases/gfx906-ud31-stock-t1-pw2-r1-9b506394-20261205",
+    "source_sha256": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934"
+  },
+  "sha256": "a2442df16390aab5e55c2d4f71cb6f1bc9108a1d83e380c977acddcb8d8cc8d3",
+  "status": "ACTUAL_SELECTED_T1_LEASE_KIT_FROZEN_NOT_LAUNCHED"
+}

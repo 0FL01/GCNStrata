@@ -1,0 +1,32 @@
+{
+  "build_receipt_sha256": "3760459f78c5ba3a0fb9fb03ec271274970232ed08b5bddd34988206bd01608f",
+  "component_library_sha256": "c98461f255e4b41de3464f59df07b98b3485224fa7364b81f1f1f6f29c1c4837",
+  "cpu_modality_regression_sha256": "b4dd3eaaef5d0f007adc1e6c4b0dccb5da34fe41303c1a78d9bc86115d60b3e3",
+  "exact_measured_GDN_ELFs": {
+    "qwen4_head_ep4_gdn_layer_cost_probe": "bfbc1da28dc30252ffcf2aa17addb438460e44dbe17ba05492ec77d309400043",
+    "qwen4_head_ep4_native": "5955c45bb694d3fcedf480793473e5aa9739eb3a7f7b6a5a7c11d55517541902",
+    "qwen4_head_ep4_runtime_cost_probe": "a347246cb362a22ed82dd0789d9e2fa0e9dc96e0a0f0bbeca108d7c204b13ded",
+    "qwen4_head_ep4_runtime_probe": "2d1f288b4554beb14fc5a4e8e9016a880cce6ed00e4f5d1c10364124d8e40215"
+  },
+  "executables": {
+    "qwen4_head_ep4_cost_probe": "8ae517ed89cc1af3e0e4878f76b4a451e7e4bc93aae1f51e401cc1d8eedc8a0f",
+    "qwen4_head_ep4_gdn_layer_cost_probe": "bfbc1da28dc30252ffcf2aa17addb438460e44dbe17ba05492ec77d309400043",
+    "qwen4_head_ep4_gdn_narrow_probe": "ffc78da0391c4edf45f436f0ba6b90818884efbe3c857b46fc7c7bee3d9b3342",
+    "qwen4_head_ep4_layer_probe": "cf2356eee3a33d33701a693a94bbc732f358eb41544ca2038165b17e60b4affe",
+    "qwen4_head_ep4_native": "5955c45bb694d3fcedf480793473e5aa9739eb3a7f7b6a5a7c11d55517541902",
+    "qwen4_head_ep4_runtime_cost_probe": "a347246cb362a22ed82dd0789d9e2fa0e9dc96e0a0f0bbeca108d7c204b13ded",
+    "qwen4_head_ep4_runtime_probe": "2d1f288b4554beb14fc5a4e8e9016a880cce6ed00e4f5d1c10364124d8e40215",
+    "strata": "dd7e3385637a00eeb8e14fef5914924b3eb1afebb33166dc14aa9c2c8603e59a"
+  },
+  "gpu_execution": false,
+  "helper_sha256": "abc3aab8d9cd94fa5c62339fad3a29e98ff15ca5b872a5040d671142794e371c",
+  "new_strata_hardware_qualified": false,
+  "optional_profiles_remain_off": true,
+  "root_closure_sha256": "ae2795b60febce2cca27e7bf6d31d7f8e2061c1df30ef5918fcf099547a2da29",
+  "schema": "qwen4.main-coherent-integration-build.v1",
+  "scope": "Exact source7681 coherent build of eight targets. Four GDN ELF identities match frozen649 measured hardware. New strata executable is not hardware-qualified; source helpers and evidence do not promote production.",
+  "source_archive_sha256": "15fcaf8073dd23ee7568769edc1bd6f1f61a8c346f67506f7e2cdb3bb238423d",
+  "source_commit": "7681b4055d824406bac6b5008f0c855bbe1d373b",
+  "source_manifest_sha256": "a27b718344abfb8fdcaf6250f5b72bf58cd4a70c411e471919d3da8ab963b0b9",
+  "status": "PASS_MAIN_COHERENT_BUILD_AND_FROZEN_GDN_ELF_IDENTITY"
+}

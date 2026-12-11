@@ -1,0 +1,9 @@
+{
+  "status": "NAME_ONLY_EXACT_PROFILE_COLLECTOR_DERIVATION",
+  "original_sha256": "1a881370a286aabf86ad3170293a1933bb5c92a14f36e73dd44036b7b6740ad3",
+  "new_sha256": "91244d36313396f72302ad732e91745c7dd59f6ee2aead5aa5aaa185088bf31a",
+  "failed_job": "1796516288905-39930",
+  "failure_before_SSH_or_remote_archive": true,
+  "only_name_admission_changed": true,
+  "safety_limits_and_hashes_unchanged": true
+}

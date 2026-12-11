@@ -1,0 +1,130 @@
+{
+  "cpu": {
+    "all_kernel_objects_retained_exact": true,
+    "bank_header_host_tests_banks": 130,
+    "bank_header_host_tests_payload_bytes": 879493120,
+    "decode_policy_tests": 16,
+    "http_policy_tests": 104,
+    "other_objects_retained_exact": 153,
+    "same_measured_narrow_A8_and_vec8_device_code": true,
+    "successor_rebuilt_objects": [
+      "src/program/generate.cpp.o"
+    ],
+    "weightref_transitive_consumers_rebuilt_in_parent": 15
+  },
+  "evidence_sha256": {
+    "coherent_build": "9a70729ddc1e28ce3f99e295e91a12a6f0dce466274e23c611416bea47c0c9f3",
+    "cpu_admission": "0e08db6e9949625fafecfe36cb97bd413d9fb4ae45c31fa81e1e98324a4f2e2d",
+    "guard_fix_independent_review": "0187d0e91014f135b74ca29353d4ea194ae09bb58c0d0dd61e0a236ce2e0cb2f",
+    "hardware032_archive": "7284ed072279938bbc3037db277970e333624a1de8fc5baf221b904bf01f8fc3",
+    "hardware034_archive": "847ce1e298c2f70f83483a683c27515f173d96e382167943aa5059018fcab5b0",
+    "hardware035_archive": "37de7c06063b22219f3edf524376b17b07ce792a4d7ca229107603b96a602b58",
+    "original_independent_device_binding": "c6fc32a87cea3311098bf93436890ee6b92b6f47184d5120313b028f63fc25df",
+    "successor_device_binding": "cf70587e3c35503f134de41ed8c0315c2b89a8f1fdbaf2e28b231442d47ae1fe",
+    "whole_runtime_source_review": "3826731f8aa849e8e390a1da8903b4209aa7ad14b0198f3eb66a8fe50c73cca4"
+  },
+  "full_prefill": {
+    "capacity_qualified": false,
+    "generation_cap": 32,
+    "input_tokens_per_row": 65536,
+    "maximum_ratio": 1.05,
+    "old_target_output_equality_required": false,
+    "pooled_pp_ms": {
+      "candidate": 43224.8,
+      "reference": 43242.3
+    },
+    "production_qualified": false,
+    "quality_qualified": false,
+    "ratio_candidate_over_selected": 0.9995953036725613,
+    "rows_per_arm": 2,
+    "scope": "Two cold 64K requests per fresh process after one 256-token warmup; complete PP cost only.",
+    "status": "PASS_EARLY_PREFILL_COST"
+  },
+  "jobs": {
+    "032-dense-own-target-short": {
+      "cleanup_error": null,
+      "job_sha256": "f0310e773cedc22fa3ba77f6fbeea67fc7743ed1ba4da6df48b8bf2b7e5acc7f",
+      "plan_sha256": "3c8ca70983f334cae34ae2f1fb0eb49068f22592e3bac32c10e5dfa0490f35b4",
+      "receipt_sha256": "b141b5739950f7e7e85e1561ed0fd625e159de1d2ca0636e57ddcf74a73484b6",
+      "result_sha256": "1668882aaa080ae3e6bac6c9a19c48a20b807d07bcd4f9bdda52d7da7df07a03",
+      "returncode": 1,
+      "status": "FAIL",
+      "timed_out": false,
+      "wall_seconds": 30.312327402
+    },
+    "034-dense-own-target-short": {
+      "cleanup_error": null,
+      "job_sha256": "ea1013f206877cfbc930d25c363a168fa9361f6a42ff9de2cbda13a0717c686a",
+      "plan_sha256": "6f70134d9bbdbb6e0ba83b494d9051a535fd7576823ed366e7476975b6657abb",
+      "receipt_sha256": "b87b59441ce2ec6f34112d45715bc936a2351d6a7b3d0d8303c278a1ef59bfe4",
+      "result_sha256": "ad083d00c017adc0482352145b1b254847cb4d830bf0f5c8dde75bb7b6474dc2",
+      "returncode": 0,
+      "status": "PASS_SHORT_OWN_TARGET_AND_BANKS",
+      "timed_out": false,
+      "wall_seconds": 103.883849866
+    },
+    "035-dense-full-prefill-cost": {
+      "cleanup_error": null,
+      "job_sha256": "1bf0a94e0f5f8c81ce70fb9b0d646399b88dc9edc42ae65e2707dbbdb8f9871b",
+      "plan_sha256": "4d62ac18586f5cfd1f15cd3e7c4ece3ee8c115bd8a4c920544208012c4822e7b",
+      "receipt_sha256": "a9bde20b5ca161d26d4f52f8a6d636ac6c2633224155a35729f11e24b006589a",
+      "result_sha256": "05aaa5833b53e031f0b4ed594b6322f6eea3c2cb4269fff96b5270a17b6af5e1",
+      "returncode": 0,
+      "status": "PASS_PREFILL_COST_MEASUREMENT",
+      "timed_out": false,
+      "wall_seconds": 150.840782781
+    }
+  },
+  "layout": "qwen4-dense-sym-w4-per32-f32scale-s16sum-v1",
+  "next_decision": "Advance to a separately named composition of measured native components; no standalone dense broad live gate or quality inheritance. Full-prefill ratio0.999595 is effectively equal in this bounded screen.",
+  "own_short": {
+    "accepted": 50,
+    "bank_readback_per_on_arm": {
+      "banks": 130,
+      "fp16_finite": true,
+      "layers": 40,
+      "original_dense_and_expert_payloads_retained": true,
+      "owners": 4,
+      "payload_bytes": 879493120,
+      "verified_bytes": 879493120
+    },
+    "off_t1_generated": 64,
+    "offered": 56,
+    "old_target_equality_required": false,
+    "on_spec_generated": 64,
+    "on_t1_generated": 64,
+    "own_committed_state_equal": true,
+    "own_full_30_gdn_state_equal": true,
+    "own_output_ids_equal": true,
+    "request": "retained AgentOps corpus index2, cap64"
+  },
+  "profile": "qwen4-dense-w4a8-decode-w4f16-prefill-v1",
+  "qualification_limits": {
+    "actual_349k_capacity": false,
+    "clean_decode_speed": false,
+    "full_rollback_stop": false,
+    "live_agentops_quality": false,
+    "prefill_speedup_claim": false,
+    "production_promotion": false
+  },
+  "retained_032_failure": {
+    "033_prepared_job_sha256": "19935020a6ba484e123cd42243ccbf441e692e192025b11d21a05b909ca2023a",
+    "033_prepared_not_queued": true,
+    "cause": "The dense admission guard rejected native_bf16/native_bf16_extra, although --native resolves both true before this guard. These flags control preserved SSM/router/indexer and PLE/shared scalar gates, not the selected Q8_0 dense matrices.",
+    "elf_sha256": "b4189c5e67671307476b0ad831af398f151e8bcf4a7f1c3295cbb25f033a71e6",
+    "fix": "Remove those two incompatible exclusions; preserve exact name/type/shape admission and complete readback for all130 dense banks. Only generate.cpp.o changes.",
+    "off_t1_generated": 64,
+    "old_job_and_receipts_unchanged": true,
+    "on_arm_bank_footers": 0,
+    "source_commit": "3b8e32a6c8659e9ef6c8609110e166b69df0d68f"
+  },
+  "runtime_elf_sha256": "6feae100c3303fda7fc982ece032f3deee8f8c6743bfd0ee7df984bcb72db8ea",
+  "runtime_source_commit": "ed3179579df19d19777db9653cd78a750564465c",
+  "schema": "qwen4.native-dense.runtime-public.v1",
+  "selected_reference": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "status": "OWN_SHORT_AND_FULL_PREFILL_PASS_NOT_QUALITY_QUALIFIED"
+}

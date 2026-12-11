@@ -1,0 +1,44 @@
+{
+  "schema": "t1-pw2-iq1-v1-source-review",
+  "status": "NO_LAUNCH_BLOCKER_FOUND_SOURCE_ONLY",
+  "preparer_sha256": "ee643675613c007eb0476cd806be115264c109729be7db9eadcdae1ecfa03151",
+  "donor_manifest_sha256": "bbe60e47c59b809bb51d0f90b069011cc7de44c377c99777f5b28295ce47b97e",
+  "donor_files_verified": {
+    "build-receipt.json": "53ac4ed1a600cadfb40be57cb0c12e1ebf037a5543ab17ffd6d157eef8d10e4b",
+    "driver.py": "2733bdb03a36899cfd69030a7f4701ca637ca8b499f5bf324515c03aaa1b459f",
+    "env.json": "c735ced2825c0398499268282b910f9e5f757d622f0cfc1c08a2731c876b2919",
+    "helpers.py": "8927559986e01695a853a0e74d7a09c8f033eaa01a03e92a3950b6a06e51584f",
+    "lease-template.sha256": "55f4a3b271c1c55540578ea979526d222d1de9adbf24c14994f09cced4ceda66",
+    "lease.sh": "f1a7cd62195b77ab2672e38576550b4fbc90bb56250ec131d0c91eba4b617b9b",
+    "owned_container.py": "a2cb2e5c2ac94056b8d5a41b0e635d4ff14e3c4152bddbc3a797d380c4a0e5d4",
+    "run-job.sh": "f7bc9597162306077a58d17e10eb4dfcc51f25f90c2ca1804735b356dacc1af2",
+    "source-pins.json": "448e4722a6eef45e7b7935d8314b1731c8ce4fdeef8217c30934b6f48f55c740",
+    "source-receipt.json": "045c57256337aee68be11655c3b1600fd6dce4d02fa079789319109986f1a772",
+    "wire.py": "dadde52d996e3314f47b95dc6e47b68431d9965b7b147aec0d00ff2d0eed5db9"
+  },
+  "runtime_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "preparer_executed_by_reviewer": false,
+  "packet_frozen_by_reviewer": false,
+  "GPU_executed_by_reviewer": false,
+  "runtime_or_frozen_donor_modified": false,
+  "checks": [
+    "Audited pure in-memory transform prefix evaluated only before D.mkdir and all writes; every transformed Python file AST-parses.",
+    "Donor pins verified. Changed existing files only driver.py and wire.py; new POLICY.md/provenance.json. Other9files byte-identical.",
+    "Sole engine policy delta IQ_MT_MIN=1 shared by bothPW0/PW2; full env scrub retained and actual /proc env must equal1.",
+    "Source/build/ELF/four-lib pins, ownedcleanup, I15lease/recovery, mounts unchanged.",
+    "Warmserial cap1+warmPW2cap64 followed by8ABBA: PW sequence[0,2,0,0,2,2,2,2,0,0]; C04cap512/C01cap256,ckpt0,resume0.",
+    "Actual pipeline/decode counters checked; PW0absence/PW2presence and no measured lazy capture; hashes/logits/extra profilingOFF.",
+    "Metadata explicitly newIQ1 arithmetic policy,exact_to_default2_claim=false; unchanged weights/types/precision; CPU1row reductionpath changed."
+  ],
+  "limitations": [
+    "all_tokens_exact recorded, not asserted. MEASURED only; root must require equality before treating scheduler timing as exact optimization.",
+    "OnlyC04/C01microbench; no state/STOP/longcontext/AgentOps/production qualification.",
+    "Same-mode repeat exactness cannot establish cross-mode parity; this review produced no hardware evidence."
+  ],
+  "source_references": {
+    "preparer": "prepare_t1_pw2_iq1_v1.py",
+    "driver_donor": "t1-pw2-sameplacement-v1/driver.py:7-18,24-45",
+    "wire_donor": "t1-pw2-sameplacement-v1/wire.py:17-48,93-101,103-145"
+  },
+  "changes_by_reviewer": []
+}

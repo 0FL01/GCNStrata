@@ -1,0 +1,195 @@
+#include "strata/core/qwen4_tree_window.hpp"
+#include <cuda_runtime.h>
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace strata::core {
+namespace {
+void ck(cudaError_t e, const char* where) {
+    if (e != cudaSuccess) throw std::runtime_error(std::string("Qwen4 tree ") + where + ": " + cudaGetErrorString(e));
+}
+struct OnDevice {
+    int old;
+    explicit OnDevice(int d) { ck(cudaGetDevice(&old), "get device"); ck(cudaSetDevice(d), "set device"); }
+    ~OnDevice() { (void) cudaSetDevice(old); }
+};
+struct RowPlane {
+    float* rows;
+    uint64_t row_words, scratch_words;
+    uint32_t first_block, last_block;
+};
+constexpr int Block = 128, WordsPerBlock = Block * 4;
+
+// Bitwise row permutations, with a disjoint scratch image before any source
+// plane is overwritten. Plane bounds are block-aligned; no inter-CTA ordering
+// is needed between the two stream-ordered kernels.
+template<bool Gather>
+__global__ void reorder(const RowPlane* planes, int n, const int32_t* path,
+                         float* scratch, int rows) {
+    const unsigned b = blockIdx.x;
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int m = (lo + hi) / 2;
+        if (b < planes[m].last_block) hi = m;
+        else lo = m + 1;
+    }
+    if (lo >= n) return;
+    const RowPlane p = planes[lo];
+    const uint64_t word = uint64_t(b - p.first_block) * WordsPerBlock + threadIdx.x * 4;
+    if (word >= p.row_words * rows) return;
+    const uint64_t row = word / p.row_words, col = word % p.row_words;
+    if constexpr (Gather) {
+        const float* src = p.rows + uint64_t(path[row]) * p.row_words + col;
+        float* dst = scratch + p.scratch_words + word;
+        *reinterpret_cast<uint4*>(dst) = *reinterpret_cast<const uint4*>(src);
+    } else {
+        const float* src = scratch + p.scratch_words + word;
+        float* dst = p.rows + word;
+        *reinterpret_cast<uint4*>(dst) = *reinterpret_cast<const uint4*>(src);
+    }
+}
+
+__global__ void ple_parent(const Qwen4TokenTree* plan, int row, float* hist,
+                            const float* prefix, const float* snapshots, size_t words) {
+    const size_t i = (size_t(blockIdx.x) * blockDim.x + threadIdx.x) * 4;
+    if (i >= words) return;
+    const int parent = plan->parent[row];
+    const float* src = parent < 0 ? prefix : snapshots + size_t(parent) * words;
+    *reinterpret_cast<uint4*>(hist + i) = *reinterpret_cast<const uint4*>(src + i);
+}
+} // namespace
+
+struct Qwen4TreeWindow::Impl {
+    int device = -1, max_t = 0;
+    size_t ple_words = 0, bytes = 0;
+    uint32_t blocks = 0;
+    int nplanes = 0;
+    bool prepared = false, canonical = false;
+    Qwen4TokenTree* host = nullptr;
+    Qwen4TokenTree* plan = nullptr;
+    int32_t* host_rows = nullptr;
+    int32_t* path = nullptr;
+    RowPlane* planes = nullptr;
+    float* scratch = nullptr;
+    float* checkpoint = nullptr;
+    float* ple_prefix = nullptr;
+    cudaGraphExec_t gather = nullptr;
+
+    ~Impl() {
+        if (device < 0) return;
+        int old = 0; (void) cudaGetDevice(&old); (void) cudaSetDevice(device);
+        if (gather) cudaGraphExecDestroy(gather);
+        for (void* p : {(void*) plan, (void*) path, (void*) planes, (void*) scratch,
+                        (void*) checkpoint, (void*) ple_prefix}) if (p) cudaFree(p);
+        if (host) cudaFreeHost(host);
+        if (host_rows) cudaFreeHost(host_rows);
+        (void) cudaSetDevice(old);
+    }
+};
+
+Qwen4TreeWindow::Qwen4TreeWindow(int device, int max_t, const std::vector<Plane>& rows,
+                                 size_t ple_words, cudaStream_t stream): p_(std::make_unique<Impl>()) {
+    auto& p = *p_;
+    if (device < 0 || max_t < 2 || max_t > 8 || rows.empty() || rows.size() > 64 ||
+        ple_words % 4 || !stream) throw std::invalid_argument("Qwen4 tree: invalid scratch geometry");
+    p.device = device; p.max_t = max_t; p.ple_words = ple_words;
+    const OnDevice on(device);
+    std::vector<RowPlane> table;
+    size_t words = 0;
+    for (const auto& row : rows) {
+        if (!row.rows || (uintptr_t(row.rows) & 15) || !row.row_words || row.row_words % 4 ||
+            row.row_words > (1u << 24)) throw std::invalid_argument("Qwen4 tree: invalid canonical row plane");
+        const size_t nb = (row.row_words * max_t + WordsPerBlock - 1) / WordsPerBlock;
+        if (nb > std::numeric_limits<uint32_t>::max() - p.blocks)
+            throw std::invalid_argument("Qwen4 tree: canonical plane grid overflow");
+        table.push_back({row.rows, row.row_words, words, p.blocks, uint32_t(p.blocks + nb)});
+        p.blocks += nb; words += row.row_words * max_t;
+    }
+    p.nplanes = table.size();
+    ck(cudaHostAlloc((void**) &p.host, sizeof(Qwen4TokenTree), cudaHostAllocDefault), "plan host allocation");
+    ck(cudaHostAlloc((void**) &p.host_rows, 8 * sizeof(int32_t), cudaHostAllocDefault), "path host allocation");
+    *p.host = Qwen4TokenTree{}; std::fill_n(p.host_rows, 8, 0);
+    ck(cudaMalloc((void**) &p.plan, sizeof(Qwen4TokenTree)), "plan allocation");
+    ck(cudaMalloc((void**) &p.path, 8 * sizeof(int32_t)), "path allocation");
+    ck(cudaMalloc((void**) &p.planes, table.size() * sizeof(RowPlane)), "plane allocation");
+    ck(cudaMemcpy(p.planes, table.data(), table.size() * sizeof(RowPlane), cudaMemcpyHostToDevice), "plane upload");
+    ck(cudaMalloc((void**) &p.scratch, words * sizeof(float)), "canonical scratch allocation");
+    const size_t state_words = size_t(max_t) * 128 * 32 * 128;
+    ck(cudaMalloc((void**) &p.checkpoint, state_words * sizeof(float)), "GDN checkpoint allocation");
+    if (ple_words) ck(cudaMalloc((void**) &p.ple_prefix, ple_words * sizeof(float)), "PLE prefix allocation");
+    p.bytes = (words + state_words + ple_words) * sizeof(float) + sizeof(Qwen4TokenTree) +
+              8 * sizeof(int32_t) + table.size() * sizeof(RowPlane);
+    cudaGraph_t graph = nullptr;
+    ck(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "gather capture begin");
+    bool capturing = true;
+    try {
+        ck(cudaMemcpyAsync(p.path, p.host_rows, 8 * sizeof(int32_t), cudaMemcpyHostToDevice, stream), "capture accepted path");
+        reorder<true><<<p.blocks, Block, 0, stream>>>(p.planes, p.nplanes, p.path, p.scratch, max_t);
+        reorder<false><<<p.blocks, Block, 0, stream>>>(p.planes, p.nplanes, p.path, p.scratch, max_t);
+        ck(cudaGetLastError(), "canonical gather capture kernels");
+        const auto end = cudaStreamEndCapture(stream, &graph);
+        capturing = false;
+        ck(end, "gather capture end");
+    } catch (...) {
+        if (capturing) (void) cudaStreamEndCapture(stream, &graph);
+        if (graph) cudaGraphDestroy(graph);
+        throw;
+    }
+    const auto e = cudaGraphInstantiate(&p.gather, graph, nullptr, nullptr, 0);
+    cudaGraphDestroy(graph); ck(e, "gather instantiate");
+    ck(cudaGraphUpload(p.gather, stream), "gather upload");
+    ck(cudaStreamSynchronize(stream), "gather upload sync");
+}
+Qwen4TreeWindow::~Qwen4TreeWindow() = default;
+
+void Qwen4TreeWindow::stage(const Qwen4TokenTree& tree) {
+    auto& p = *p_;
+    if (tree.n < 2 || tree.n > p.max_t || p.prepared)
+        throw std::invalid_argument("Qwen4 tree: pending/uncommitted window or invalid extent");
+    // Reconstruct all derived mappings. Caller-supplied ancestor/position fields
+    // are never trusted, and host/device n is exactly the same validated value.
+    *p.host = qwen4_token_tree(tree.parent, tree.token, tree.n);
+    p.prepared = true; p.canonical = false;
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+}
+const Qwen4TokenTree& Qwen4TreeWindow::host_plan() const { return *p_->host; }
+const Qwen4TokenTree* Qwen4TreeWindow::device_plan() const { return p_->plan; }
+bool Qwen4TreeWindow::prepared() const { return p_->prepared; }
+bool Qwen4TreeWindow::canonical() const { return p_->canonical; }
+void Qwen4TreeWindow::record_plan(cudaStream_t stream) {
+    ck(cudaMemcpyAsync(p_->plan, p_->host, sizeof(Qwen4TokenTree), cudaMemcpyHostToDevice, stream), "record plan upload");
+}
+float* Qwen4TreeWindow::gdn_checkpoint() const { return p_->checkpoint; }
+float* Qwen4TreeWindow::ple_prefix() const { return p_->ple_prefix; }
+void Qwen4TreeWindow::restore_ple(int row, float* hist, const float* snapshots, cudaStream_t stream) {
+    if (row < 0 || row >= p_->max_t || !hist || !snapshots || !p_->ple_prefix)
+        throw std::invalid_argument("Qwen4 tree: invalid PLE restore");
+    ple_parent<<<(p_->ple_words + WordsPerBlock - 1) / WordsPerBlock, Block, 0, stream>>>(
+        p_->plan, row, hist, p_->ple_prefix, snapshots, p_->ple_words);
+    ck(cudaGetLastError(), "restore PLE parent");
+}
+void Qwen4TreeWindow::canonicalize(const int32_t* rows, int n_keep, cudaStream_t stream) {
+    auto& p = *p_;
+    if (!p.prepared || p.canonical || !rows || n_keep < 1 || n_keep > p.host->n || rows[0] != 0)
+        throw std::invalid_argument("Qwen4 tree: invalid canonical commit phase/path");
+    for (int i = 0; i < n_keep; ++i) {
+        if (rows[i] < 0 || rows[i] >= p.host->n || (i && p.host->parent[rows[i]] != rows[i - 1]))
+            throw std::invalid_argument("Qwen4 tree: commit is not one ancestor path");
+        p.host_rows[i] = rows[i];
+    }
+    std::fill(p.host_rows + n_keep, p.host_rows + 8, 0);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    ck(cudaGraphLaunch(p.gather, stream), "canonical gather launch");
+    p.canonical = true;
+}
+void Qwen4TreeWindow::finish_commit() {
+    if (!p_->prepared || !p_->canonical) throw std::runtime_error("Qwen4 tree: incomplete commit phase");
+    p_->prepared = false;
+}
+size_t Qwen4TreeWindow::scratch_bytes() const { return p_->bytes; }
+
+} // namespace strata::core

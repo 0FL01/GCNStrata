@@ -1,0 +1,487 @@
+{
+  "status": "NC_T1_LAYER_PRESERVING_PROFILE_OFFLINE_CANDIDATE",
+  "baseline_profile_sha256": "7f2f9d765097d6e9f031f4ae013386515e073e21db7e10313c73c29857b7daf7",
+  "candidate_profile_sha256": "1f7aa0949e310394dba2da8a289184ba1893d77993b06cdb4399492435b0cfcd",
+  "native_experts_sha256": "e1f1dc0cc984b2a7469b27a8095bfa38d7908c71bf8f77e3cfc931c7aa73fd50",
+  "routing_root_analysis_sha256": "fd0728ec890944b38607208dc2726c953203ae09d1cfffb0b414d0b3116856fa",
+  "routing_evidence_sha256": "6bf33917fd6d0b2841a80755da9447b302384169beba078ce93781f29e94f9e2",
+  "trace_sha256": "877ab99cc3d05a9cebb1bc701b1230246a835ec9a6eee6378990511252c1ca7b",
+  "profile_codec_sha256": "54864322d25f688144ce01217aed8a829a9c3dc1dad9610f2feb033d0e601027",
+  "allocation_source_proof_sha256": "f83475f28e03314c4362f89c1216c3f812455a8e9c3a1cb3201f6a548bb88221",
+  "records": 968430,
+  "entries": 9684300,
+  "ranking": "For each layer, sum exact Fraction(count(task,layer,expert), rows(task,layer)) over equally weighted tasks; sort descending, tie by old global rank. Substitute IDs in the unchanged full old layer sequence.",
+  "owner_slots": [
+    4271,
+    4026,
+    4098,
+    3549
+  ],
+  "layer_resident_quotas": [
+    466,
+    454,
+    442,
+    384,
+    407,
+    420,
+    447,
+    431,
+    410,
+    410,
+    337,
+    305,
+    327,
+    353,
+    309,
+    203,
+    241,
+    298,
+    351,
+    302,
+    302,
+    350,
+    348,
+    322,
+    317,
+    300,
+    333,
+    313,
+    334,
+    361,
+    337,
+    238,
+    256,
+    329,
+    350,
+    308,
+    305,
+    341,
+    356,
+    260,
+    267,
+    291,
+    306,
+    272,
+    280,
+    294,
+    291,
+    286
+  ],
+  "owners": [
+    {
+      "owner": 0,
+      "layers": [
+        0,
+        10
+      ],
+      "slots": 4271,
+      "requested_slot_bytes_guard0": 9459891200,
+      "MiB": 9021.6552734375,
+      "full_layer_sequence_exact": true,
+      "all_slot_strides_exact_for_unchanged_guard": true,
+      "added_resident_pairs": 344,
+      "removed_resident_pairs": 344
+    },
+    {
+      "owner": 1,
+      "layers": [
+        10,
+        23
+      ],
+      "slots": 4026,
+      "requested_slot_bytes_guard0": 9384524800,
+      "MiB": 8949.7802734375,
+      "full_layer_sequence_exact": true,
+      "all_slot_strides_exact_for_unchanged_guard": true,
+      "added_resident_pairs": 656,
+      "removed_resident_pairs": 656
+    },
+    {
+      "owner": 2,
+      "layers": [
+        23,
+        36
+      ],
+      "slots": 4098,
+      "requested_slot_bytes_guard0": 9300428800,
+      "MiB": 8869.580078125,
+      "full_layer_sequence_exact": true,
+      "all_slot_strides_exact_for_unchanged_guard": true,
+      "added_resident_pairs": 638,
+      "removed_resident_pairs": 638
+    },
+    {
+      "owner": 3,
+      "layers": [
+        36,
+        48
+      ],
+      "slots": 3549,
+      "requested_slot_bytes_guard0": 8098073600,
+      "MiB": 7722.9248046875,
+      "full_layer_sequence_exact": true,
+      "all_slot_strides_exact_for_unchanged_guard": true,
+      "added_resident_pairs": 593,
+      "removed_resident_pairs": 593
+    }
+  ],
+  "added_resident_pairs": 2231,
+  "removed_resident_pairs": 2231,
+  "estimates": [
+    {
+      "task_id": "parser-hold",
+      "actual_task_status": "passed",
+      "old": {
+        "hits": 3449860,
+        "misses": 180460,
+        "entries": 3630320,
+        "hit_fraction": 0.950290883448291,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 812084,
+            "misses": 15616,
+            "entries": 827700,
+            "hit_fraction": 0.9811332608433007
+          },
+          {
+            "owner": 1,
+            "hits": 955455,
+            "misses": 69095,
+            "entries": 1024550,
+            "hit_fraction": 0.932560636376946
+          },
+          {
+            "owner": 2,
+            "hits": 955983,
+            "misses": 50847,
+            "entries": 1006830,
+            "hit_fraction": 0.9494979291439468
+          },
+          {
+            "owner": 3,
+            "hits": 726338,
+            "misses": 44902,
+            "entries": 771240,
+            "hit_fraction": 0.9417794720190862
+          }
+        ]
+      },
+      "training_fit": {
+        "hits": 3569234,
+        "misses": 61086,
+        "entries": 3630320,
+        "hit_fraction": 0.9831733841644814,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 823533,
+            "misses": 4167,
+            "entries": 827700,
+            "hit_fraction": 0.9949655672345052
+          },
+          {
+            "owner": 1,
+            "hits": 998118,
+            "misses": 26432,
+            "entries": 1024550,
+            "hit_fraction": 0.9742013566931824
+          },
+          {
+            "owner": 2,
+            "hits": 991164,
+            "misses": 15666,
+            "entries": 1006830,
+            "hit_fraction": 0.9844402729358481
+          },
+          {
+            "owner": 3,
+            "hits": 756419,
+            "misses": 14821,
+            "entries": 771240,
+            "hit_fraction": 0.9807828950780562
+          }
+        ]
+      },
+      "leave_one_task_out": {
+        "hits": 3523249,
+        "misses": 107071,
+        "entries": 3630320,
+        "hit_fraction": 0.970506456731087,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 819679,
+            "misses": 8021,
+            "entries": 827700,
+            "hit_fraction": 0.9903092908058475
+          },
+          {
+            "owner": 1,
+            "hits": 978421,
+            "misses": 46129,
+            "entries": 1024550,
+            "hit_fraction": 0.954976331072178
+          },
+          {
+            "owner": 2,
+            "hits": 976133,
+            "misses": 30697,
+            "entries": 1006830,
+            "hit_fraction": 0.9695112382428016
+          },
+          {
+            "owner": 3,
+            "hits": 749016,
+            "misses": 22224,
+            "entries": 771240,
+            "hit_fraction": 0.9711840672164307
+          }
+        ]
+      },
+      "fit_miss_reduction_percent": 66.14983929956777,
+      "leave_one_task_out_miss_reduction_percent": 40.66773800288153
+    },
+    {
+      "task_id": "tokenizer-spans",
+      "actual_task_status": "passed",
+      "old": {
+        "hits": 2436789,
+        "misses": 139971,
+        "entries": 2576760,
+        "hit_fraction": 0.9456794579239044,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 572295,
+            "misses": 11405,
+            "entries": 583700,
+            "hit_fraction": 0.9804608531780024
+          },
+          {
+            "owner": 1,
+            "hits": 673528,
+            "misses": 50302,
+            "entries": 723830,
+            "hit_fraction": 0.9305057817443322
+          },
+          {
+            "owner": 2,
+            "hits": 668827,
+            "misses": 42043,
+            "entries": 710870,
+            "hit_fraction": 0.9408569780691266
+          },
+          {
+            "owner": 3,
+            "hits": 522139,
+            "misses": 36221,
+            "entries": 558360,
+            "hit_fraction": 0.9351296654488144
+          }
+        ]
+      },
+      "training_fit": {
+        "hits": 2526056,
+        "misses": 50704,
+        "entries": 2576760,
+        "hit_fraction": 0.9803225756376225,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 580487,
+            "misses": 3213,
+            "entries": 583700,
+            "hit_fraction": 0.9944954599965736
+          },
+          {
+            "owner": 1,
+            "hits": 702470,
+            "misses": 21360,
+            "entries": 723830,
+            "hit_fraction": 0.9704903084978517
+          },
+          {
+            "owner": 2,
+            "hits": 698338,
+            "misses": 12532,
+            "entries": 710870,
+            "hit_fraction": 0.9823708976324785
+          },
+          {
+            "owner": 3,
+            "hits": 544761,
+            "misses": 13599,
+            "entries": 558360,
+            "hit_fraction": 0.9756447453255964
+          }
+        ]
+      },
+      "leave_one_task_out": {
+        "hits": 2514985,
+        "misses": 61775,
+        "entries": 2576760,
+        "hit_fraction": 0.9760260947856999,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 578533,
+            "misses": 5167,
+            "entries": 583700,
+            "hit_fraction": 0.9911478499229056
+          },
+          {
+            "owner": 1,
+            "hits": 699058,
+            "misses": 24772,
+            "entries": 723830,
+            "hit_fraction": 0.9657764944807482
+          },
+          {
+            "owner": 2,
+            "hits": 695189,
+            "misses": 15681,
+            "entries": 710870,
+            "hit_fraction": 0.9779411144091044
+          },
+          {
+            "owner": 3,
+            "hits": 542205,
+            "misses": 16155,
+            "entries": 558360,
+            "hit_fraction": 0.971067053513862
+          }
+        ]
+      },
+      "fit_miss_reduction_percent": 63.77535346607512,
+      "leave_one_task_out_miss_reduction_percent": 55.8658579277136
+    },
+    {
+      "task_id": "runconfig-atomic",
+      "actual_task_status": "turn_limit",
+      "old": {
+        "hits": 3255859,
+        "misses": 221361,
+        "entries": 3477220,
+        "hit_fraction": 0.9363396621438965,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 775069,
+            "misses": 19331,
+            "entries": 794400,
+            "hit_fraction": 0.9756659113796576
+          },
+          {
+            "owner": 1,
+            "hits": 895970,
+            "misses": 87110,
+            "entries": 983080,
+            "hit_fraction": 0.9113907311714204
+          },
+          {
+            "owner": 2,
+            "hits": 900449,
+            "misses": 65611,
+            "entries": 966060,
+            "hit_fraction": 0.9320839285344595
+          },
+          {
+            "owner": 3,
+            "hits": 684371,
+            "misses": 49309,
+            "entries": 733680,
+            "hit_fraction": 0.9327922254934031
+          }
+        ]
+      },
+      "training_fit": {
+        "hits": 3376879,
+        "misses": 100341,
+        "entries": 3477220,
+        "hit_fraction": 0.9711433271406469,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 787283,
+            "misses": 7117,
+            "entries": 794400,
+            "hit_fraction": 0.9910410372608258
+          },
+          {
+            "owner": 1,
+            "hits": 937543,
+            "misses": 45537,
+            "entries": 983080,
+            "hit_fraction": 0.9536792529600846
+          },
+          {
+            "owner": 2,
+            "hits": 939155,
+            "misses": 26905,
+            "entries": 966060,
+            "hit_fraction": 0.9721497629546819
+          },
+          {
+            "owner": 3,
+            "hits": 712898,
+            "misses": 20782,
+            "entries": 733680,
+            "hit_fraction": 0.9716742994220914
+          }
+        ]
+      },
+      "leave_one_task_out": {
+        "hits": 3343196,
+        "misses": 134024,
+        "entries": 3477220,
+        "hit_fraction": 0.9614565658773387,
+        "owners": [
+          {
+            "owner": 0,
+            "hits": 780902,
+            "misses": 13498,
+            "entries": 794400,
+            "hit_fraction": 0.983008559919436
+          },
+          {
+            "owner": 1,
+            "hits": 926201,
+            "misses": 56879,
+            "entries": 983080,
+            "hit_fraction": 0.9421420433738862
+          },
+          {
+            "owner": 2,
+            "hits": 928843,
+            "misses": 37217,
+            "entries": 966060,
+            "hit_fraction": 0.9614754777135995
+          },
+          {
+            "owner": 3,
+            "hits": 707250,
+            "misses": 26430,
+            "entries": 733680,
+            "hit_fraction": 0.963976120379457
+          }
+        ]
+      },
+      "fit_miss_reduction_percent": 54.670876983750524,
+      "leave_one_task_out_miss_reduction_percent": 39.45455613229069
+    }
+  ],
+  "executed_rows_include_rejected_and_doomed": true,
+  "bulk_prefill_demand_included": false,
+  "frozen_failed_task_preserved": true,
+  "actual_speed_gain_claim": false,
+  "actual_VRAM_measured": false,
+  "production_promoted": false,
+  "limits": [
+    "Offline estimates replay demand captured under the old placement. New placement can change routing and trajectories.",
+    "Equal task weighting prevents longer tasks from dominating; only three training tasks are available.",
+    "Leave-one-task-out is an offline robustness check, not an independent hardware benchmark.",
+    "Runconfig did not reach tests-pass in its frozen budget. Its executed demand is retained without claiming task success.",
+    "No weights, precision, KV format, capacity, reserves or clocks are modified."
+  ]
+}

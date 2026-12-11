@@ -1,0 +1,927 @@
+{
+  "architecture": "gfx906",
+  "cases": 16,
+  "collection_receipt_sha256": "97193a201a8a3a5174ac15afa43e9b78b84abb63e302f98181b7411d6336f409",
+  "eligible_families": {
+    "hpa": true,
+    "small": true
+  },
+  "family_gate": "Every fixed case must be faster in both rounds on both GPU events and wall clock. No case selection after measuring.",
+  "hpa_cases": 4,
+  "kind": "QWEN4_PRODUCTION_LINKED_HC16_COMPONENTS",
+  "limits": [
+    "Single-GPU components use the exact production code object; this is not an all-owner model execution.",
+    "Small/tail inputs are prefixes of real captured activations, not independently captured small runtime chunks.",
+    "Mandatory all-owner weight metadata preparation, startup cost, actual native dispatch, state/STOP, clean PP, long decode and AgentOps remain separate gates.",
+    "Rounding-mode witnesses use a separate untimed test compilation of the same source and do not establish instruction retirement in the serving binary."
+  ],
+  "measurement": "Complete down+inject pair, two reversed rounds, eight repetitions per arm per round; full actual input restoration before timing.",
+  "model_pp_claim": false,
+  "native_elf_sha256": "f78908ac11dcafd5f9c3579fc3f30bcd973df15c9ff0fda8a90dafd7d3dedc8d",
+  "physical_gpu": 0,
+  "probe_elf_sha256": "d4e59f2848cd52f54684803b41d05d5d3435eef24e7fb69e61334def811fe730",
+  "production_promoted": false,
+  "protocol": 3,
+  "recovery": {
+    "authenticated_smoke": true,
+    "elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+    "healthy_loaded_idle": true,
+    "lease_exit": 0,
+    "owner_exit": 0,
+    "selected_pins_unchanged": true,
+    "source_commit": "b0af266c2c57eb0e437160dfd5ec2ea390767917",
+    "status": "PASS",
+    "unauthenticated_rejected": true
+  },
+  "rows": [
+    {
+      "adverse_records": 9,
+      "case": {
+        "T": 2560,
+        "hpa": 1,
+        "name": "hpa-t2560-attn",
+        "role": "attn",
+        "small": 0,
+        "source_rows": 2560,
+        "witnesses": 1
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.266206134576668,
+          "candidate_median": 3.9518172700000003,
+          "candidate_samples": [
+            3.94655728,
+            3.95707726
+          ],
+          "latency_reduction_percent": 8.635196985641446,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 0.09617630549084923,
+          "reference_median": 4.325316905,
+          "reference_samples": [
+            4.32323694,
+            4.32739687
+          ],
+          "speed_ratio": 1.0945133870018235
+        },
+        "wall_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.48018317204840444,
+          "candidate_median": 3.9608051900000003,
+          "candidate_samples": [
+            3.95129563,
+            3.97031475
+          ],
+          "latency_reduction_percent": 8.612005841117544,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 0.10680254092531961,
+          "reference_median": 4.33405419,
+          "reference_samples": [
+            4.33636863,
+            4.33173975
+          ],
+          "speed_ratio": 1.0942356369715824
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 4,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 2560,
+        "hpa": 1,
+        "name": "hpa-t2560-ffn",
+        "role": "ffn",
+        "small": 0,
+        "source_rows": 2560,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.24499969789580087,
+          "candidate_median": 3.9510375250000003,
+          "candidate_samples": [
+            3.94619751,
+            3.95587754
+          ],
+          "latency_reduction_percent": 8.98967538444657,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 0.003218155325426919,
+          "reference_median": 4.341306925,
+          "reference_samples": [
+            4.34137678,
+            4.34123707
+          ],
+          "speed_ratio": 1.0987764346783822
+        },
+        "wall_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.2488628786698966,
+          "candidate_median": 3.955491495,
+          "candidate_samples": [
+            3.95056962,
+            3.96041337
+          ],
+          "latency_reduction_percent": 8.976297292856628,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 0.011514505891659354,
+          "reference_median": 4.345562064999999,
+          "reference_samples": [
+            4.34581225,
+            4.34531188
+          ],
+          "speed_ratio": 1.0986149434256334
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 4096,
+        "hpa": 1,
+        "name": "hpa-t4096-attn",
+        "role": "attn",
+        "small": 0,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.02050536431856472,
+          "candidate_median": 5.56010604,
+          "candidate_samples": [
+            5.55953598,
+            5.5606761
+          ],
+          "latency_reduction_percent": 9.23973047874268,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 0.23210810655658085,
+          "reference_median": 6.126145360000001,
+          "reference_samples": [
+            6.133255,
+            6.11903572
+          ],
+          "speed_ratio": 1.1018036914993803
+        },
+        "wall_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.06736391929546423,
+          "candidate_median": 5.56324519,
+          "candidate_samples": [
+            5.56137138,
+            5.565119
+          ],
+          "latency_reduction_percent": 9.304059256456254,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 0.34373241045202246,
+          "reference_median": 6.13395169,
+          "reference_samples": [
+            6.14449388,
+            6.1234095
+          ],
+          "speed_ratio": 1.102585178346238
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 4096,
+        "hpa": 1,
+        "name": "hpa-t4096-ffn",
+        "role": "ffn",
+        "small": 0,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.07357079378451795,
+          "candidate_median": 5.57264614,
+          "candidate_samples": [
+            5.57059622,
+            5.57469606
+          ],
+          "latency_reduction_percent": 11.45181482941453,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 1.6688450537952775,
+          "reference_median": 6.29334879,
+          "reference_samples": [
+            6.24083567,
+            6.34586191
+          ],
+          "speed_ratio": 1.1293286226855237
+        },
+        "wall_ms": {
+          "candidate_arm": "production_hpa",
+          "candidate_drift_percent": 0.4096107894856686,
+          "candidate_median": 5.584049685,
+          "candidate_samples": [
+            5.57261325,
+            5.59548612
+          ],
+          "latency_reduction_percent": 11.438422377712875,
+          "reference_arm": "production_bf16",
+          "reference_drift_percent": 1.6596028705178252,
+          "reference_median": 6.3052735,
+          "reference_samples": [
+            6.25295225,
+            6.35759475
+          ],
+          "speed_ratio": 1.1291578434442242
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 512,
+        "hpa": 0,
+        "name": "small-t512-attn",
+        "role": "attn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.511851709560246,
+          "candidate_median": 2.3795681,
+          "candidate_samples": [
+            2.37347817,
+            2.38565803
+          ],
+          "latency_reduction_percent": 16.417456935669637,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.21285418008843757,
+          "reference_median": 2.846967815,
+          "reference_samples": [
+            2.84393787,
+            2.84999776
+          ],
+          "speed_ratio": 1.196422079704296
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.5098832077880614,
+          "candidate_median": 2.38115706,
+          "candidate_samples": [
+            2.3750865,
+            2.38722762
+          ],
+          "latency_reduction_percent": 16.41438689848481,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.20111351825815646,
+          "reference_median": 2.848764245,
+          "reference_samples": [
+            2.84589962,
+            2.85162887
+          ],
+          "speed_ratio": 1.1963781360142618
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 512,
+        "hpa": 0,
+        "name": "small-t512-ffn",
+        "role": "ffn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.5459174367448534,
+          "candidate_median": 2.3813582650000003,
+          "candidate_samples": [
+            2.37485814,
+            2.38785839
+          ],
+          "latency_reduction_percent": 17.367258583468114,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.9257996072773097,
+          "reference_median": 2.881857995,
+          "reference_samples": [
+            2.89519811,
+            2.86851788
+          ],
+          "speed_ratio": 1.210174057955114
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.5407802176433897,
+          "candidate_median": 2.382992125,
+          "candidate_samples": [
+            2.37654875,
+            2.3894355
+          ],
+          "latency_reduction_percent": 17.358450193584485,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.9325815863666744,
+          "reference_median": 2.883527875,
+          "reference_samples": [
+            2.8969735,
+            2.87008225
+          ],
+          "speed_ratio": 1.210045070963044
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 1024,
+        "hpa": 0,
+        "name": "small-t1024-attn",
+        "role": "attn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.7066186769409928,
+          "candidate_median": 2.83037806,
+          "candidate_samples": [
+            2.84037805,
+            2.82037807
+          ],
+          "latency_reduction_percent": 22.625988036155686,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 3.726033968173521,
+          "reference_median": 3.6580474350000003,
+          "reference_samples": [
+            3.58989739,
+            3.72619748
+          ],
+          "speed_ratio": 1.292423611777149
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.7064112939687076,
+          "candidate_median": 2.83232731,
+          "candidate_samples": [
+            2.84233125,
+            2.82232337
+          ],
+          "latency_reduction_percent": 22.614372650839275,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 3.719217443578992,
+          "reference_median": 3.66001725,
+          "reference_samples": [
+            3.59195525,
+            3.72807925
+          ],
+          "speed_ratio": 1.2922296222889578
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 1024,
+        "hpa": 0,
+        "name": "small-t1024-ffn",
+        "role": "ffn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.10099231115447284,
+          "candidate_median": 2.831968065,
+          "candidate_samples": [
+            2.8333981,
+            2.83053803
+          ],
+          "latency_reduction_percent": 22.87285427042217,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.0664515590281787,
+          "reference_median": 3.67181754,
+          "reference_samples": [
+            3.67303753,
+            3.67059755
+          ],
+          "speed_ratio": 1.2965603621663722
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.09964106603413364,
+          "candidate_median": 2.83379144,
+          "candidate_samples": [
+            2.83520325,
+            2.83237963
+          ],
+          "latency_reduction_percent": 22.859549129580092,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.07318891838552234,
+          "reference_median": 3.673547935,
+          "reference_samples": [
+            3.67489225,
+            3.67220362
+          ],
+          "speed_ratio": 1.2963367321767336
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 1792,
+        "hpa": 0,
+        "name": "small-t1792-attn",
+        "role": "attn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.10298720181120148,
+          "candidate_median": 3.30215788,
+          "candidate_samples": [
+            3.30385828,
+            3.30045748
+          ],
+          "latency_reduction_percent": 34.51252127312927,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.5636169584942118,
+          "reference_median": 5.042426345,
+          "reference_samples": [
+            5.05663633,
+            5.02821636
+          ],
+          "speed_ratio": 1.5270094672154197
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.1015960494136656,
+          "candidate_median": 3.30388831,
+          "candidate_samples": [
+            3.30556662,
+            3.30221
+          ],
+          "latency_reduction_percent": 34.503111751042816,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.5623849278627769,
+          "reference_median": 5.044343935000001,
+          "reference_samples": [
+            5.05852825,
+            5.03015962
+          ],
+          "speed_ratio": 1.5267900914604466
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 1792,
+        "hpa": 0,
+        "name": "small-t1792-ffn",
+        "role": "ffn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.17302741344453657,
+          "candidate_median": 3.29406762,
+          "candidate_samples": [
+            3.2912178,
+            3.29691744
+          ],
+          "latency_reduction_percent": 34.696410140280776,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.6550057466970531,
+          "reference_median": 5.04423666,
+          "reference_samples": [
+            5.02771664,
+            5.06075668
+          ],
+          "speed_ratio": 1.5313093845960577
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.17351948013481358,
+          "candidate_median": 3.296027625,
+          "candidate_samples": [
+            3.293168,
+            3.29888725
+          ],
+          "latency_reduction_percent": 34.68252214014312,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.6460551885950733,
+          "reference_median": 5.0461648750000005,
+          "reference_samples": [
+            5.02986437,
+            5.06246538
+          ],
+          "speed_ratio": 1.5309837929528884
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 2047,
+        "hpa": 0,
+        "name": "small-t2047-attn",
+        "role": "attn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.707675755032724,
+          "candidate_median": 3.92546725,
+          "candidate_samples": [
+            3.91157746,
+            3.93935704
+          ],
+          "latency_reduction_percent": 31.29061867817111,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 1.3390244254515407,
+          "reference_median": 5.71314597,
+          "reference_samples": [
+            5.67489576,
+            5.75139618
+          ],
+          "speed_ratio": 1.455405332957497
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.7064743983956329,
+          "candidate_median": 3.927212375,
+          "candidate_samples": [
+            3.91334,
+            3.94108475
+          ],
+          "latency_reduction_percent": 31.28351162217009,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 1.3308330691287447,
+          "reference_median": 5.715094685,
+          "reference_samples": [
+            5.6770655,
+            5.75312387
+          ],
+          "speed_ratio": 1.455254806534368
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 2047,
+        "hpa": 0,
+        "name": "small-t2047-ffn",
+        "role": "ffn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.17989725560329478,
+          "candidate_median": 3.9022274,
+          "candidate_samples": [
+            3.9057374,
+            3.8987174
+          ],
+          "latency_reduction_percent": 32.42388637099653,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 2.1878684245920783,
+          "reference_median": 5.774566175,
+          "reference_samples": [
+            5.71139622,
+            5.83773613
+          ],
+          "speed_ratio": 1.4798128307437952
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.24797265534466695,
+          "candidate_median": 3.905370125,
+          "candidate_samples": [
+            3.91021225,
+            3.900528
+          ],
+          "latency_reduction_percent": 32.39311539878309,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 2.1886692326451866,
+          "reference_median": 5.7765864350000005,
+          "reference_samples": [
+            5.71337125,
+            5.83980162
+          ],
+          "speed_ratio": 1.4791393005291658
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 2048,
+        "hpa": 0,
+        "name": "small-t2048-attn",
+        "role": "attn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.5624023321273833,
+          "candidate_median": 3.9437674300000003,
+          "candidate_samples": [
+            3.93267751,
+            3.95485735
+          ],
+          "latency_reduction_percent": 31.10079301723918,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 1.251221888732407,
+          "reference_median": 5.72396636,
+          "reference_samples": [
+            5.75977612,
+            5.6881566
+          ],
+          "speed_ratio": 1.4513955149733564
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.5637735606738232,
+          "candidate_median": 3.9455344400000003,
+          "candidate_samples": [
+            3.9344125,
+            3.95665638
+          ],
+          "latency_reduction_percent": 31.09514685202267,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 1.2513791001293428,
+          "reference_median": 5.7260617499999995,
+          "reference_samples": [
+            5.76188912,
+            5.69023438
+          ],
+          "speed_ratio": 1.4512765854858434
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 2048,
+        "hpa": 0,
+        "name": "small-t2048-ffn",
+        "role": "ffn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.40265343801636766,
+          "candidate_median": 3.9040173300000003,
+          "candidate_samples": [
+            3.8961575,
+            3.91187716
+          ],
+          "latency_reduction_percent": 31.507580377173085,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 2.2859952357207183,
+          "reference_median": 5.69992614,
+          "reference_samples": [
+            5.76507616,
+            5.63477612
+          ],
+          "speed_ratio": 1.460015583486152
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.39184840388380726,
+          "candidate_median": 3.905977375,
+          "candidate_samples": [
+            3.89832462,
+            3.91363013
+          ],
+          "latency_reduction_percent": 31.498421734049188,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 2.289506647451571,
+          "reference_median": 5.702025375,
+          "reference_samples": [
+            5.7672995,
+            5.63675125
+          ],
+          "speed_ratio": 1.4598203797839457
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 4095,
+        "hpa": 0,
+        "name": "small-t4095-attn",
+        "role": "attn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.19410488004118193,
+          "candidate_median": 6.3367855550000005,
+          "candidate_samples": [
+            6.33063555,
+            6.34293556
+          ],
+          "latency_reduction_percent": 36.32697936891509,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.2696946630494939,
+          "reference_median": 9.952073095,
+          "reference_samples": [
+            9.9654932,
+            9.93865299
+          ],
+          "speed_ratio": 1.570523889221307
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 0.31986879836680504,
+          "candidate_median": 6.343969810000001,
+          "candidate_samples": [
+            6.33382362,
+            6.354116
+          ],
+          "latency_reduction_percent": 36.3592970992762,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.36889884172199633,
+          "reference_median": 9.968415685,
+          "reference_samples": [
+            9.98680237,
+            9.950029
+          ],
+          "speed_ratio": 1.571321425471916
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    },
+    {
+      "adverse_records": 0,
+      "case": {
+        "T": 4095,
+        "hpa": 0,
+        "name": "small-t4095-ffn",
+        "role": "ffn",
+        "small": 1,
+        "source_rows": 4096,
+        "witnesses": 0
+      },
+      "comparisons": {
+        "gpu_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 1.1860062003714242,
+          "candidate_median": 6.26639557,
+          "candidate_samples": [
+            6.30355549,
+            6.22923565
+          ],
+          "latency_reduction_percent": 37.422107362854405,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.10186490570450746,
+          "reference_median": 10.01375295,
+          "reference_samples": [
+            10.0188532,
+            10.0086527
+          ],
+          "speed_ratio": 1.5980084305466213
+        },
+        "wall_ms": {
+          "candidate_arm": "production_bf16",
+          "candidate_drift_percent": 1.0512337735375104,
+          "candidate_median": 6.273461875000001,
+          "candidate_samples": [
+            6.30643625,
+            6.2404875
+          ],
+          "latency_reduction_percent": 37.42343900505786,
+          "reference_arm": "hipblas_pair",
+          "reference_drift_percent": 0.10547758156017989,
+          "reference_median": 10.0252583,
+          "reference_samples": [
+            10.0305455,
+            10.0199711
+          ],
+          "speed_ratio": 1.5980424364976316
+        }
+      },
+      "fullword_guard_input_graph_replay_checks": "PASS",
+      "mode_witness_count": 0,
+      "runtime_small_chunk_capture": false,
+      "status": "PASS",
+      "timing_records": 4
+    }
+  ],
+  "runtime_qualified": false,
+  "schema": 1,
+  "shared_production_code_object_sha256": "43b6473ef44eedf49c94d124417d042e231e408be8075e082b158ab77ff7cbd1",
+  "small_cases": 12,
+  "source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70",
+  "source_tree": "4971d38a3aa3f025b8ff83feae0ac6a44bb730e5",
+  "status": "PASS_COMPONENT_PARITY_AND_FAMILY_SCREEN",
+  "summary_sha256": "dcef6af4536a6542c6f395cc37783c95697bd535690b5cf8138c10f538d0fc80",
+  "wave_size": 64
+}

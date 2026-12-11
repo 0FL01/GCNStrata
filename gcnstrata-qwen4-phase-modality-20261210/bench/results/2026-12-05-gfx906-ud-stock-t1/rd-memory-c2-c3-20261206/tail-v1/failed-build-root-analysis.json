@@ -1,0 +1,95 @@
+{
+  "GPU_executed": false,
+  "archive_sha256": "49d871abb9427ee48fee606073b67a333a1af8bff907b6f7fe9eb259f284cff9",
+  "compiler_failed": true,
+  "errors": [
+    "../src/src/prefill/prefill.cpp:1405:29: error: \u2018strata::core::ModelFamily\u2019 has not been declared"
+  ],
+  "kfd_pid": 2555241,
+  "next": "Both guard enum references corrected to existing namespace strata in fresh v2 source; original failure retained.",
+  "production_identity_unchanged": true,
+  "raw_files": {
+    "build/build-step-1-command.json": {
+      "bytes": 2160,
+      "sha256": "a5fa5ea72803fc71b5a0eaccb19f6c79da096fa4eee9f85075bc8f113e1869dd"
+    },
+    "build/build-step-2-command.json": {
+      "bytes": 1326,
+      "sha256": "e2c6d167fe821b8e026e1b42c6015b0641b8d22244f6db602ac2a2e65da45280"
+    },
+    "build/build.exit": {
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    "build/cleanup-t1-memory-tail-v1-cpu-716033bc7bd04cd49fb57be1cffe64af-2.json": {
+      "bytes": 852,
+      "sha256": "1e2be91c512aece4332390be6d4c7db5009eae789c837858bcceb3857382ceca"
+    },
+    "build/compile_commands.json": {
+      "bytes": 18746,
+      "sha256": "0d6b136da454bd45ced82c24aeeeb47126895176efd5c0a13488d18cdc6f516c"
+    },
+    "build/failure-production-parity.json": {
+      "bytes": 38,
+      "sha256": "4ff648c3da3871811a7c868c3fc849bbfe96906669f21a67062aedc4f923e3f6"
+    },
+    "build/failure.json": {
+      "bytes": 2826,
+      "sha256": "2b9472e1ec7665444bd6148644a10b58f6d95170073dfdf48327c67fd44ee7ee"
+    },
+    "build/production-after-failure-container.json": {
+      "bytes": 2208,
+      "sha256": "95698514de87d107ceed8c21a215ee77eb4a6ddb98da323414c7b76ada5afd8a"
+    },
+    "build/production-after-failure.json": {
+      "bytes": 1853,
+      "sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7"
+    },
+    "build/production-after-failure.json.status": {
+      "bytes": 240,
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600"
+    },
+    "build/production-before-container.json": {
+      "bytes": 2208,
+      "sha256": "95698514de87d107ceed8c21a215ee77eb4a6ddb98da323414c7b76ada5afd8a"
+    },
+    "build/production-before.json": {
+      "bytes": 1853,
+      "sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7"
+    },
+    "build/production-before.json.status": {
+      "bytes": 240,
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600"
+    },
+    "build/root-failed-build-selected-R3.json": {
+      "bytes": 1853,
+      "sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7"
+    },
+    "build/root-failed-build-selected-R3.json.status": {
+      "bytes": 240,
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600"
+    },
+    "build/source-receipt.json": {
+      "bytes": 2484,
+      "sha256": "fc6c9ad7dd9a51ba5a3be46ba2e1d910831bb7cf4c5e4cbf903c94c8ca8d046b"
+    },
+    "build/source-tree-parity.json": {
+      "bytes": 602,
+      "sha256": "2ce5083650e782079a4d34bbae5cbddfb6d680c546420f0e78b5c4d6b174c2b1"
+    },
+    "input/job.exit": {
+      "bytes": 2,
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+    },
+    "input/job.log": {
+      "bytes": 1777662,
+      "sha256": "788a8705b69337a9dd1508f05493812df69343ff94630c059004154e8711b73b"
+    },
+    "input/manifest.json": {
+      "bytes": 2730,
+      "sha256": "69d321d6f95352d9c8dce7e5e5388544b6c9286f05607d29200b70318e91c695"
+    }
+  },
+  "selected_R3_identity_sha256": "0bfd86ae5fc8b95d2c3f23b9c22035fa75e99ec7782720416cdad25733ed43c7",
+  "status": "ROOT_T1_MEMORY_TAIL_V1_COMPILER_NAMESPACE_FAILURE_PRESERVED_R3_UNCHANGED"
+}

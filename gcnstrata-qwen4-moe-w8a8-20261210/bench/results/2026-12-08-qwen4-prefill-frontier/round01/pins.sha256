@@ -1,0 +1,9 @@
+d13cd5372b39ff8dff4cf21467b4b8edaf22a7040b39bcfd10f31ea6c831ebfb  /home/radneon/strata/compose.yaml
+c4a1815b745ddeab23b749d97bcb72f00a1a4c5cd3b0da38e6e153674cb78d09  /home/radneon/strata/configs/qwen4-35b-a3b-q4km-pp4-baseline-20261208.json
+719875aa6cc6cd7362173806a2e0b2b77ad5a83516fb3973fecb23f8b44b7ecd  /home/radneon/strata/releases/gfx906-qwen4-35b-baseline-20261208/strata
+01b0dced081a6ee27da6394f8f4448135bf9fdec380bd903fcd0ed8a442f8fd4  /home/radneon/strata/stratactl
+851e6c071694cee16a885dbb3a605cae927341b0d5a0ceedfb10e68da6d41995  /home/radneon/strata-rd/qwen4-baseline-gfx906-20261208/build-q4lite/strata
+ad9ec8c18aee0a5486f778e84a2961307f990e864614a2d1e828371e175f68af  /home/radneon/strata-rd/qwen4-prefill-frontier-20261208/bench/results/2026-12-08-qwen4-prefill-frontier/probe.py
+0d015e20876cdfdbd4a6b543ad284a7f7e1e89ad9e3ab269c63c15d1623b4721  /home/radneon/strata-rd/qwen4-prefill-frontier-20261208/fixture-ids.json
+6ee8f0593fa56abcca78738272bb9a912113d42a39d10c2a3cbd40cd73e5875a  plan.json
+31faab383684c86f0006684e11755d570f2fffef72eb874604c36098d4656423  lease.sh

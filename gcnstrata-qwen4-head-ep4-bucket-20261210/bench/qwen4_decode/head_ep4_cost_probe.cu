@@ -1,0 +1,124 @@
+// Reuse the exact immutable 070 model/input/EP4 harness. Its original executable
+// entry is linked but never called; all timed candidate operators stay there.
+#define main head_ep4_070_numeric_entry_not_called
+#include "head_ep4_layer_probe.cu"
+#undef main
+#include "head_ep4_selected_layer.cuh"
+
+namespace {
+void print_numbers(const std::vector<double>& v){std::printf("[");for(size_t i=0;i<v.size();++i)std::printf("%s%.6f",i?",":"",v[i]);std::printf("]");}
+void phase_event_preflight(Layer& l){
+    for(int d=0;d<4;++d){auto& r=*l.rank[d];On on(d);PhaseMarks marks(d,2);Graph graph;
+        graph.make(d,r.stream,[&]{marks.mark(0,r.stream);marks.mark(1,r.stream);});
+        ck(cudaGraphLaunch(graph.exec,r.stream),"diagnostic event preflight replay");r.join();
+        need(marks.read().size()==1,"diagnostic event preflight interval");
+        marks.mark(0,r.stream);marks.mark(1,r.stream);r.join();
+        need(marks.read().size()==1,"uncaptured diagnostic event preflight interval");
+        // graph is destroyed before its external events, after the stream join.
+    }
+    std::puts("{\"kind\":\"diagnostic_event_preflight\",\"devices\":4,\"external_record_nodes\":true,\"capture_replay_elapsed\":true,\"uncaptured_elapsed\":true}");
+}
+void route_record(const char* arm,int t,const std::vector<int32_t>& ids){
+    need(ids.size()==size_t(t)*8,"route census extent");std::array<int,256> count{};std::array<int,4> rows{},experts{},maximum{};
+    for(int row=0;row<t;++row){bool seen[256]={};for(int k=0;k<8;++k){const int e=ids[row*8+k];need(e>=0&&e<256&&!seen[e],"route census uniqueness");seen[e]=true;++count[e];++rows[e%4];}}
+    for(int e=0;e<256;++e){experts[e%4]+=count[e]>0;maximum[e%4]=std::max(maximum[e%4],count[e]);}
+    std::printf("{\"kind\":\"route_census\",\"arm\":%s,\"T\":%d,\"rows_by_ep4_owner\":[%d,%d,%d,%d],\"active_experts_by_owner\":[%d,%d,%d,%d],\"max_actual_rows_by_owner\":[%d,%d,%d,%d],\"expert_counts\":[",json_string(arm).c_str(),t,rows[0],rows[1],rows[2],rows[3],experts[0],experts[1],experts[2],experts[3],maximum[0],maximum[1],maximum[2],maximum[3]);
+    for(int e=0;e<256;++e)std::printf("%s%d",e?",":"",count[e]);std::printf("]}\n");
+}
+void phase_capture(Layer& l,int t,std::array<std::unique_ptr<PhaseMarks>,4>& timers){
+    for(auto& r:l.rank)r->graph.reset();l.exchange.reset();l.captured=0;l.reset();l.eager(t);
+    std::array<void*,4> streams;for(int d=0;d<4;++d)streams[d]=l.rank[d]->stream;
+    l.exchange=std::make_unique<C::Qwen4EP4Exchange>();std::string error;need(l.exchange->init(streams,t,2,error,l.bulk_dma),error);
+    for(int d=0;d<4;++d){auto& r=*l.rank[d];timers[d]=std::make_unique<PhaseMarks>(d,10);r.graph=std::make_unique<Graph>();r.graph->make(d,r.stream,[&]{
+        auto mark=[&](int p){timers[d]->mark(p,r.stream);};mark(0);
+        need(K::qwen4_ep4_hc(r.bw,r.bs,0,r.R.as<float>(),nullptr,t,r.gemm.get(),r.stream,error),error);mark(1);
+        need(K::qwen4_ep4_gdn_produce(r.gw,r.st,r.gs,r.bs.mixed,r.mixer_partial.as<float>(),t,r.mmq.get(),r.stream,error),error);mark(2);
+        need(l.exchange->record(d,0,t,15,r.mixer_partial.as<float>(),r.mixer_sum.as<float>(),error),error);mark(3);
+        need(K::qwen4_ep4_hc(r.bw,r.bs,1,r.R.as<float>(),r.mixer_sum.as<float>(),t,r.gemm.get(),r.stream,error),error);mark(4);
+        need(K::qwen4_ep4_router(r.bw,r.bs,t,r.stream,error),error);mark(5);
+        need(K::qwen4_ep4_shared(r.bw,r.bs,t,r.mmq.get(),r.stream,error),error);mark(6);
+        need(K::qwen4_ep4_experts(r.ew,r.es,r.bs.mixed,r.bs.ids,r.bs.probabilities,r.expert_partial.as<float>(),t,r.mmq.get(),r.stream,error,r.count_buckets),error);mark(7);
+        need(l.exchange->record(d,1,t,15,r.expert_partial.as<float>(),r.routed_sum.as<float>(),error),error);mark(8);r.tail(t);mark(9);
+    },l.bulk_dma&&t>8?8:0);}
+    need(l.exchange->seal(error),error);l.captured=t;l.passes=1;l.fault_hook=false;
+}
+void selected_own_gate(SelectedLayer& selected,const std::vector<float>& a,const std::vector<float>& b,int t){
+    selected.input(a,t);selected.reset();selected.body(t);selected.join();const auto oracle_a=selected.snapshot(t,t<=8);
+    selected.input(b,t);selected.reset();selected.body(t);selected.join();const auto oracle_b=selected.snapshot(t,t<=8);need(oracle_a.R!=oracle_b.R,"selected distinct real A/B payload");
+    std::vector<std::vector<uint8_t>> expected_state(size_t(t<=8?t+1:1));
+    if(t<=8){expected_state[0]=selected.saved_state;selected.input(std::vector<float>(a.begin(),a.begin()+N),1);
+        selected.reset();std::vector<uint8_t> sequential_output;std::vector<int32_t> sequential_ids;std::vector<float> sequential_probabilities;
+        for(int row=0;row<t;++row){std::vector<float> one(a.begin()+size_t(row)*N,a.begin()+size_t(row+1)*N);selected.input(one,1);selected.reset(false);selected.body(1);selected.commit(1,1);selected.join();const auto result=selected.snapshot(1);expected_state[row+1]=result.state;
+            sequential_output.insert(sequential_output.end(),result.R.begin(),result.R.end());sequential_ids.insert(sequential_ids.end(),result.ids.begin(),result.ids.end());sequential_probabilities.insert(sequential_probabilities.end(),result.probabilities.begin(),result.probabilities.end());}
+        exact(sequential_output,oracle_a.R,"selected full-window own sequential T1 output");need(sequential_ids==oracle_a.ids,"selected full-window own sequential routing");need(std::memcmp(sequential_probabilities.data(),oracle_a.probabilities.data(),sequential_probabilities.size()*4)==0,"selected own sequential probabilities");
+    }
+    selected.input(a,t);if(t<=8)selected.capture(t);
+    for(int k=0;k<3;++k){selected.input(k==1?b:a,t);selected.run(t);selected_exact(selected.snapshot(t,t<=8),k==1?oracle_b:oracle_a);}
+    if(t<=8)for(int accepted=0;accepted<=t;++accepted){selected.input(a,t);selected.run(t,accepted);const auto result=selected.snapshot(t);exact(result.R,oracle_a.R,"selected accept leaves full verified output");exact(result.state,expected_state[accepted],"selected every own T1 committed frontier");}
+    selected.input(a,t);std::printf("{\"kind\":\"selected_own_gate\",\"T\":%d,\"full_output_ABA\":true,\"route_ABA\":true,\"committed_state_ABA\":true,\"narrow_all_prefix_T1\":%s,\"full_immutable_readback\":true,\"old_target_oracle_for_EP4\":false}\n",t,t<=8?"true":"false");
+}
+void bucket_plan_record(Layer& l,int t){
+    if(t<=8)return;l.join();for(int d=0;d<4;++d){auto& r=*l.rank[d];r.bucket_plan_check(t);On on(d);std::string error;
+        P::mmq::EP4CountSelector selector;need(P::mmq::ep4_count_selector(r.ew.layout.gu_type,r.ew.layout.d_type,t,selector,error),error);
+        const auto plan=values<P::mmq::EP4CountBuckets>(r.es.buckets,1,d);
+        for(int p=0;p<2;++p)for(int wi=0;wi<7;++wi){const int rows=selector.tile_rows[p][wi],factor=rows?(p?2048:1024)/rows:0;
+            std::printf("{\"kind\":\"count_bucket_launch\",\"T\":%d,\"rank\":%d,\"projection\":%s,\"type\":%d,\"mask\":%u,\"tile_I\":%d,\"tile_J\":%d,\"experts\":%d,\"useful_columns\":%d,\"graph_columns\":%d,\"useful_CTAs\":%d,\"graph_CTAs\":%d,\"GPU_prefix_plan\":true,\"full_plan_cpu_exact\":true}\n",t,d,p?"\"down\"":"\"gate_up\"",p?r.ew.layout.d_type:r.ew.layout.gu_type,selector.mask[p],rows,P::mmq::kEP4CountWidths[wi],plan[0].product[p].size[wi],plan[0].product[p].columns[wi],selector.grid_columns[p][wi],factor*plan[0].product[p].columns[wi],factor*selector.grid_columns[p][wi]);
+        }
+    }
+}
+}
+
+int main(int argc,char** argv){
+    setvbuf(stdout,nullptr,_IONBF,0);
+    try{
+        if(argc!=7){std::fprintf(stderr,"usage: head_ep4_cost_probe PACK GGUF_CSV IDS_TEXT PREFIX WIDTHS_CSV ABBA_CYCLES\n");return 2;}
+        const int prefix_len=number(argv[4],0,350000),cycles=number(argv[6],1,40);std::vector<int> widths;
+        for(const auto& x:split(argv[5])){const int t=number(x,1,512);need(t==1||t==2||t==3||t==512,"declared paired widths only");widths.push_back(t);}need(std::set<int>(widths.begin(),widths.end()).size()==widths.size(),"unique widths");
+        std::ifstream input(argv[3]);need(bool(input),"actual frozen IDs");std::vector<int32_t> ids;int64_t id;while(input>>id){need(id>=0&&id<=INT32_MAX,"actual ID integer");ids.push_back(int32_t(id));}need(input.eof()&&!ids.empty(),"actual ID syntax");
+        int devices=0;ck(cudaGetDeviceCount(&devices),"visible devices");need(devices==4,"exclusive all-four paired measurement");for(int d=0;d<4;++d){cudaDeviceProp p{};ck(cudaGetDeviceProperties(&p,d),"paired GPU properties");need(std::string(p.gcnArchName).find("gfx906")==0,"paired gfx906 only");}
+        need(P::mmq::qwen4_bucket_requested()&&P::mmq::qwen4_resident_requested()&&!P::mmq::qwen4_compact_requested(),"selected production bucket/resident mode");
+        need(P::qwen4_hc::requested_mode()==P::qwen4_hc::Mode::separate,"selected HC separate mode");need(K::native_mmvq_multi_exact(),"selected exact-column MMVQ");
+        for(int t:{1,2,3})for(int m:{2048,4096,8192})need(!K::native_mmvq_il_supported(8,t,m),"selected gfx906 IL dispatcher must be unsupported");
+        NativePack pack(argv[1]);Model model(argv[2]);model.prepare_embeddings(ids);HostWeights weights(pack,model,argv[2]);Layer layer(weights,false,"owner",true);phase_event_preflight(layer);SelectedLayer selected(weights);
+        std::printf("{\"kind\":\"paired_identity\",\"candidate_math\":%s,\"selected_source\":\"e12e899feb9d40353267c149f2876946aa184e56\",\"layer\":0,\"gu_type\":%d,\"down_type\":%d,\"input_fnv\":\"%016llx\",\"narrow_prefix\":%d,\"bulk_prefix\":0,\"prefix_rule\":\"same actual token embeddings; each arm reconstructs its own declared prefix state in chunks up to512\",\"clean_cost_excludes\":\"reset,input upload,weight loading,numeric checks,diagnostic events\",\"bulk_control_includes\":\"actual mapped route readback,host grouping,shared overlap,production whole-layer bucket,combine,write\",\"different_trajectories_allowed\":true,\"full_model_speed_claim\":false}\n",json_string(P::mmq::kEP4CountBucketMath).c_str(),weights.experts.layout.gu_type,weights.experts.layout.d_type,(unsigned long long)fnv(ids.data(),ids.size()*4),prefix_len);
+        for(int t:widths){const int pos=t<=8?prefix_len:0;need(size_t(pos)+2*size_t(t)<=ids.size(),"two actual row payload extents");const auto a=model.embedding(ids,pos,t),b=model.embedding(ids,pos+t,t);
+            layer.bootstrap(model,ids,pos);selected.bootstrap(model,ids,pos);selected_own_gate(selected,a,b,t);
+            layer.set_input(a,t);layer.reset();layer.eager(t);const auto ep_oracle=layer.snapshot(t,true);for(auto& r:layer.rank)r->commit(t,t);layer.join();const auto ep_committed=layer.snapshot(t,false);
+            layer.capture(t);layer.run(t,t);equivalent(layer.snapshot(t,false),ep_committed,true);
+            selected.input(a,t);if(t<=8)selected.capture(t);selected.run(t,t);const auto selected_oracle=selected.snapshot(t);
+            route_record("selected",t,selected_oracle.ids);route_record("ep4",t,ep_oracle.ids);bucket_plan_record(layer,t);
+            std::array<std::array<std::vector<double>,3>,2> samples;
+            for(int cycle=0;cycle<cycles;++cycle)for(int turn=0;turn<4;++turn){const int arm=(turn==0||turn==3)?0:1;const auto x=arm?layer.run(t,t):selected.run(t,t);
+                for(int col=0;col<3;++col)samples[arm][col].push_back(x[col]);
+                std::printf("{\"kind\":\"paired_sample\",\"T\":%d,\"cycle\":%d,\"turn\":%d,\"arm\":%s,\"body_gpu_us\":%.6f,\"body_join_commit_gpu_span_us\":%.6f,\"complete_host_us\":%.6f}\n",t,cycle,turn,arm?"\"ep4\"":"\"selected\"",x[0],x[1],x[2]);}
+            selected_exact(selected.snapshot(t),selected_oracle);equivalent(layer.snapshot(t,false),ep_committed,true);
+            std::printf("{\"kind\":\"paired_complete_cost\",\"T\":%d,\"samples_per_arm\":%d,\"selected_body_median_us\":%.6f,\"ep4_body_median_us\":%.6f,\"selected_body_join_commit_median_us\":%.6f,\"ep4_body_join_commit_median_us\":%.6f,\"selected_host_median_us\":%.6f,\"ep4_host_median_us\":%.6f,\"body_ratio\":%.9f,\"complete_host_ratio\":%.9f,\"own_gate\":true,\"task_quality_claim\":false}\n",t,cycles*2,median(samples[0][0]),median(samples[1][0]),median(samples[0][1]),median(samples[1][1]),median(samples[0][2]),median(samples[1][2]),median(samples[1][0])/median(samples[0][0]),median(samples[1][2])/median(samples[0][2]));
+            if(t>8){
+                // Same-ELF causal control, after the selected/candidate clean
+                // envelope. Both layers reconstruct the same own-target state.
+                Layer scalar(weights,false,"bucket_control_owner",false);scalar.bootstrap(model,ids,pos);scalar.set_input(a,t);
+                scalar.capture(t);scalar.run(t,t);const auto scalar_committed=scalar.snapshot(t,false);
+                need(scalar_committed.ids==ep_committed.ids&&scalar_committed.probabilities==ep_committed.probabilities,"same actual causal route and probabilities");
+                for(int d=0;d<4;++d){exact(scalar_committed.state[d],ep_committed.state[d],"same causal GDN state");
+                    exact(values<uint8_t>(scalar.rank[d]->bs.mixed,size_t(t)*N*4,d),values<uint8_t>(layer.rank[d]->bs.mixed,size_t(t)*N*4,d),"same complete routed-operator input");}
+                std::array<std::array<std::vector<double>,3>,2> causal;
+                for(int cycle=0;cycle<cycles;++cycle)for(int turn=0;turn<4;++turn){const int arm=(turn==0||turn==3)?0:1;const auto x=arm?layer.run(t,t):scalar.run(t,t);
+                    for(int col=0;col<3;++col)causal[arm][col].push_back(x[col]);
+                    std::printf("{\"kind\":\"count_bucket_abba_sample\",\"T\":%d,\"cycle\":%d,\"turn\":%d,\"arm\":%s,\"body_gpu_us\":%.6f,\"body_join_commit_gpu_span_us\":%.6f,\"complete_host_us\":%.6f}\n",t,cycle,turn,arm?"\"count_buckets\"":"\"rectangular\"",x[0],x[1],x[2]);}
+                equivalent(scalar.snapshot(t,false),scalar_committed,true);equivalent(layer.snapshot(t,false),ep_committed,true);
+                std::printf("{\"kind\":\"count_bucket_abba_complete\",\"T\":%d,\"samples_per_arm\":%d,\"rectangular_body_median_us\":%.6f,\"count_bucket_body_median_us\":%.6f,\"rectangular_host_median_us\":%.6f,\"count_bucket_host_median_us\":%.6f,\"same_elf_full_operator\":true,\"own_output_state_exact\":true,\"cross_profile_output_exact\":%s,\"not_diagnostic_events\":true}\n",t,cycles*2,median(causal[0][0]),median(causal[1][0]),median(causal[0][2]),median(causal[1][2]),scalar_committed.R==ep_committed.R?"true":"false");
+            }
+            std::printf("{\"kind\":\"transport_graph_inventory\",\"T\":%d,\"bulk_dma\":false,\"memcpy_nodes_per_rank\":[%zu,%zu,%zu,%zu],\"child_nodes\":0,\"expected_per_rank\":0}\n",t,layer.rank[0]->graph->memcpy_nodes,layer.rank[1]->graph->memcpy_nodes,layer.rank[2]->graph->memcpy_nodes,layer.rank[3]->graph->memcpy_nodes);
+            // Diagnostic graph events never enter the paired samples above.
+            std::array<std::unique_ptr<PhaseMarks>,4> ep_marks;phase_capture(layer,t,ep_marks);layer.run(t,t);equivalent(layer.snapshot(t,false),ep_committed,true);
+            for(int d=0;d<4;++d){const auto diagnostic=ep_marks[d]->read();std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"ep4\",\"rank\":%d,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"mixer_exchange\",\"hc1\",\"router\",\"shared\",\"routed_complete\",\"expert_exchange\",\"combine_write\"],\"us\":",d,t);print_numbers(diagnostic);std::printf(",\"not_headline_timing\":true,\"do_not_sum_rank_maxima\":true}\n");}
+            PhaseMarks control_marks(0,9);selected.input(a,t);if(t<=8)selected.capture(t,&control_marks);selected.run(t,t,&control_marks);selected_exact(selected.snapshot(t),selected_oracle);
+            const auto control_diagnostic=control_marks.read();std::printf("{\"kind\":\"diagnostic_phases\",\"arm\":\"selected\",\"rank\":0,\"T\":%d,\"phases\":[\"hc0\",\"gdn_complete\",\"hc1\",\"router\",\"resident_plan_or_bulk_hostgroup_shared_overlap\",\"shared_or_empty_bulk_boundary\",\"routed_complete\",\"combine_write\"],\"us\":",t);print_numbers(control_diagnostic);std::printf(",\"host_group_cpu_us\":%.6f,\"not_headline_timing\":true}\n",t>8?selected.last_host_group_us:0.0);
+            if(t>8)for(int down=0;down<2;++down)for(int j=0;j<P::mmq::kQwen4BucketWidths;++j){const auto& r=down?selected.bucket_receipt.down[j]:selected.bucket_receipt.gu[j];if(!r.launches)continue;
+                std::printf("{\"kind\":\"selected_bucket_launch\",\"projection\":%s,\"T\":%d,\"type\":%d,\"tile_I\":%d,\"tile_J\":%d,\"experts\":%llu,\"CTAs\":%llu,\"uncompacted_CTAs\":%llu,\"launches\":%llu}\n",down?"\"down\"":"\"gate_up\"",t,r.type,r.tile.i,r.tile.j,(unsigned long long)r.experts,(unsigned long long)r.tile.ctas,(unsigned long long)r.tile.rectangular_ctas,(unsigned long long)r.launches);}
+            // Destroy captures before events referenced by those graphs.
+            selected.graph.reset();for(auto& r:layer.rank)r->graph.reset();layer.exchange.reset();
+        }
+        std::puts("{\"kind\":\"closure\",\"status\":\"PASS_PAIRED_COMPLETE_LAYER_COST\",\"same_actual_inputs_and_original_weights\":true,\"own_replay_and_prefix_gates\":true,\"clean_ABBA_separate_from_diagnostics\":true,\"full40_qualified\":false,\"AgentOps_quality_qualified\":false}");return 0;
+    }catch(const std::exception& e){std::fprintf(stderr,"head_ep4_cost_probe: %s\n",e.what());return 1;}
+}

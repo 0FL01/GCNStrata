@@ -1,0 +1,1018 @@
+{
+  "candidate_component_math": "qwen4-head-ep4-gdn4-r2-commit64-qsa2-f32rank-v1",
+  "candidate_full40_math": "qwen4-head-ep4-gdn4-r2-commit64-qsa2-phase-experts-original-dense-head-v1",
+  "cleanup_error": null,
+  "decision": {
+    "AgentOps_speed_qualified": false,
+    "capacity_filled": false,
+    "full40_speed_qualified": false,
+    "proceed_to_fresh_full40_state_then_clean_cost": true,
+    "production_deployment": false,
+    "quality_qualified": false,
+    "selected_complete_layer_win": false,
+    "useful_T2_T3_gain_vs_legacy": true
+  },
+  "deployment_limits": [
+    "Reused operators still consume numerical environment selectors that native649 does not fully validate or fingerprint in SessionFile.",
+    "The native --prefill-chunk setting partitions PromptG32 and is not yet in its SessionFile identity; only the exact chunk512 hardware tuple is admitted here.",
+    "This complete-layer gate measures neither generated tokens/s nor a full AgentOps task."
+  ],
+  "elf_sha256": "bfbc1da28dc30252ffcf2aa17addb438460e44dbe17ba05492ec77d309400043",
+  "environment_config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+  "environment_profile": "selected-e12-exact-config-860168c0-v1",
+  "environment_scope": "All modes use the exact selected configuration environment plus fixed ROCm library path; ambient numerical/control prefixes are removed. Historical subset gates are not inherited.",
+  "functional_scope": {
+    "all_rank_output_routes_state": true,
+    "bulk_prefix_rows": 0,
+    "captured_ABA": true,
+    "dma_transport": false,
+    "expert_weight_math": "Original layer0 experts; full40 phase region8..31 is outside this layer scope",
+    "immutable_weights_readback": true,
+    "legacy_tensor_bits_used_as_new_numerical_oracle": false,
+    "narrow_prefix_cases_per_ep4_arm": 18,
+    "original_inputs_layer": 0,
+    "own_T1_all_narrow_prefixes": true,
+    "own_prefix_rows": 32,
+    "unchanged_bulk_legacy_candidate_exact": true,
+    "widths": [
+      1,
+      2,
+      3,
+      8,
+      512
+    ]
+  },
+  "measurement": {
+    "conventional_middle_pair_median_reported": true,
+    "cycles_per_pair": 11,
+    "diagnostic_events": false,
+    "median": "upper_middle",
+    "pairs": [
+      {
+        "T": 1,
+        "pair": "legacy_ep4",
+        "raw": {
+          "T": 1,
+          "body_ratio": 0.800067739,
+          "candidate_body_join_commit_us": 658.879995,
+          "candidate_body_us": 377.759993,
+          "candidate_host_us": 700.682,
+          "complete_host_ratio": 0.859786318,
+          "control_body_join_commit_us": 766.879976,
+          "control_body_us": 472.160012,
+          "control_host_us": 814.949,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "legacy_ep4",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              471.6800005,
+              377.360001
+            ],
+            "upper_middle": [
+              472.160012,
+              377.759993
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              766.479999,
+              658.879995
+            ],
+            "upper_middle": [
+              766.879976,
+              658.879995
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              814.7525,
+              700.646
+            ],
+            "upper_middle": [
+              814.949,
+              700.682
+            ]
+          }
+        }
+      },
+      {
+        "T": 1,
+        "pair": "selected_pp4_layer",
+        "raw": {
+          "T": 1,
+          "body_ratio": 1.083487143,
+          "candidate_body_join_commit_us": 669.759989,
+          "candidate_body_us": 375.840008,
+          "candidate_host_us": 710.523,
+          "complete_host_ratio": 1.674801941,
+          "control_body_join_commit_us": 411.680013,
+          "control_body_us": 346.879989,
+          "control_host_us": 424.243,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "selected_pp4_layer",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              346.879497,
+              375.519499
+            ],
+            "upper_middle": [
+              346.879989,
+              375.840008
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              411.2794995,
+              669.1199839999999
+            ],
+            "upper_middle": [
+              411.680013,
+              669.759989
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              422.26300000000003,
+              709.6659999999999
+            ],
+            "upper_middle": [
+              424.243,
+              710.523
+            ]
+          }
+        }
+      },
+      {
+        "T": 2,
+        "pair": "legacy_ep4",
+        "raw": {
+          "T": 2,
+          "body_ratio": 0.837398133,
+          "candidate_body_join_commit_us": 741.599977,
+          "candidate_body_us": 461.439013,
+          "candidate_host_us": 781.246,
+          "complete_host_ratio": 0.884709202,
+          "control_body_join_commit_us": 838.720024,
+          "control_body_us": 551.03898,
+          "control_host_us": 883.054,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "legacy_ep4",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              549.9994750000001,
+              461.199507
+            ],
+            "upper_middle": [
+              551.03898,
+              461.439013
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              838.6400045,
+              740.719974
+            ],
+            "upper_middle": [
+              838.720024,
+              741.599977
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              881.075,
+              780.905
+            ],
+            "upper_middle": [
+              883.054,
+              781.246
+            ]
+          }
+        }
+      },
+      {
+        "T": 2,
+        "pair": "selected_pp4_layer",
+        "raw": {
+          "T": 2,
+          "body_ratio": 1.085308861,
+          "candidate_body_join_commit_us": 742.079973,
+          "candidate_body_us": 462.080002,
+          "candidate_host_us": 781.195,
+          "complete_host_ratio": 1.55881408,
+          "control_body_join_commit_us": 492.000014,
+          "control_body_us": 425.758988,
+          "control_host_us": 501.147,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "selected_pp4_layer",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              425.67949,
+              461.60000549999995
+            ],
+            "upper_middle": [
+              425.758988,
+              462.080002
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              491.8395135,
+              741.7599855
+            ],
+            "upper_middle": [
+              492.000014,
+              742.079973
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              500.8195,
+              780.7925
+            ],
+            "upper_middle": [
+              501.147,
+              781.195
+            ]
+          }
+        }
+      },
+      {
+        "T": 3,
+        "pair": "legacy_ep4",
+        "raw": {
+          "T": 3,
+          "body_ratio": 0.860048704,
+          "candidate_body_join_commit_us": 829.599977,
+          "candidate_body_us": 547.679007,
+          "candidate_host_us": 869.805,
+          "complete_host_ratio": 0.887400375,
+          "control_body_join_commit_us": 935.840011,
+          "control_body_us": 636.799991,
+          "control_host_us": 980.172,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "legacy_ep4",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              636.6399825,
+              547.1990109999999
+            ],
+            "upper_middle": [
+              636.799991,
+              547.679007
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              935.840011,
+              829.1199805
+            ],
+            "upper_middle": [
+              935.840011,
+              829.599977
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              979.9655,
+              869.6144999999999
+            ],
+            "upper_middle": [
+              980.172,
+              869.805
+            ]
+          }
+        }
+      },
+      {
+        "T": 3,
+        "pair": "selected_pp4_layer",
+        "raw": {
+          "T": 3,
+          "body_ratio": 1.022993551,
+          "candidate_body_join_commit_us": 827.679992,
+          "candidate_body_us": 540.959001,
+          "candidate_host_us": 870.823,
+          "complete_host_ratio": 1.430481863,
+          "control_body_join_commit_us": 599.999011,
+          "control_body_us": 528.800011,
+          "control_host_us": 608.762,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "selected_pp4_layer",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              528.5600125000001,
+              540.879488
+            ],
+            "upper_middle": [
+              528.800011,
+              540.959001
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              598.9595059999999,
+              827.120006
+            ],
+            "upper_middle": [
+              599.999011,
+              827.679992
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              607.816,
+              868.031
+            ],
+            "upper_middle": [
+              608.762,
+              870.823
+            ]
+          }
+        }
+      },
+      {
+        "T": 8,
+        "pair": "legacy_ep4",
+        "raw": {
+          "T": 8,
+          "body_ratio": 0.992828837,
+          "candidate_body_join_commit_us": 1360.640049,
+          "candidate_body_us": 1041.118979,
+          "candidate_host_us": 1397.62,
+          "complete_host_ratio": 0.988836132,
+          "control_body_join_commit_us": 1375.67997,
+          "control_body_us": 1048.63894,
+          "control_host_us": 1413.399,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "legacy_ep4",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              1046.6394424999999,
+              1040.798962
+            ],
+            "upper_middle": [
+              1048.63894,
+              1041.118979
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              1369.120002,
+              1359.6799970000002
+            ],
+            "upper_middle": [
+              1375.67997,
+              1360.640049
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              1411.4485,
+              1396.51
+            ],
+            "upper_middle": [
+              1413.399,
+              1397.62
+            ]
+          }
+        }
+      },
+      {
+        "T": 8,
+        "pair": "selected_pp4_layer",
+        "raw": {
+          "T": 8,
+          "body_ratio": 1.0744675,
+          "candidate_body_join_commit_us": 1376.477957,
+          "candidate_body_us": 1071.200013,
+          "candidate_host_us": 1424.623,
+          "complete_host_ratio": 1.287338633,
+          "control_body_join_commit_us": 1097.59903,
+          "control_body_us": 996.958971,
+          "control_host_us": 1106.642,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "selected_pp4_layer",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              996.718973,
+              1069.759488
+            ],
+            "upper_middle": [
+              996.958971,
+              1071.200013
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              1097.4389915000002,
+              1375.598967
+            ],
+            "upper_middle": [
+              1097.59903,
+              1376.477957
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              1106.6390000000001,
+              1422.7825
+            ],
+            "upper_middle": [
+              1106.642,
+              1424.623
+            ]
+          }
+        }
+      },
+      {
+        "T": 512,
+        "pair": "legacy_ep4",
+        "raw": {
+          "T": 512,
+          "body_ratio": 0.999875475,
+          "candidate_body_join_commit_us": 31567.359924,
+          "candidate_body_us": 29527.498245,
+          "candidate_host_us": 31621.387,
+          "complete_host_ratio": 0.999874468,
+          "control_body_join_commit_us": 31574.077606,
+          "control_body_us": 29531.175613,
+          "control_host_us": 31625.357,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "legacy_ep4",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              29530.936241,
+              29520.217895499998
+            ],
+            "upper_middle": [
+              29531.175613,
+              29527.498245
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              31573.1163025,
+              31566.8783185
+            ],
+            "upper_middle": [
+              31574.077606,
+              31567.359924
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              31624.718999999997,
+              31613.413999999997
+            ],
+            "upper_middle": [
+              31625.357,
+              31621.387
+            ]
+          }
+        }
+      },
+      {
+        "T": 512,
+        "pair": "selected_pp4_layer",
+        "raw": {
+          "T": 512,
+          "body_ratio": 1.527369563,
+          "candidate_body_join_commit_us": 31604.635239,
+          "candidate_body_us": 29536.615372,
+          "candidate_host_us": 31643.704,
+          "complete_host_ratio": 1.633323497,
+          "control_body_join_commit_us": 19352.304459,
+          "control_body_us": 19338.224411,
+          "control_host_us": 19373.813,
+          "diagnostic_events": false,
+          "kind": "layer_cost",
+          "median": "upper_middle",
+          "pair": "selected_pp4_layer",
+          "reset_upload_excluded": true,
+          "samples_per_arm": 22
+        },
+        "recomputed": {
+          "body_gpu_us": {
+            "conventional_median": [
+              19336.94458,
+              29534.616470499997
+            ],
+            "upper_middle": [
+              19338.224411,
+              29536.615372
+            ]
+          },
+          "body_join_commit_us": {
+            "conventional_median": [
+              19350.944518999997,
+              31591.677666
+            ],
+            "upper_middle": [
+              19352.304459,
+              31604.635239
+            ]
+          },
+          "complete_host_us": {
+            "conventional_median": [
+              19371.836499999998,
+              31636.374000000003
+            ],
+            "upper_middle": [
+              19373.813,
+              31643.704
+            ]
+          }
+        }
+      }
+    ],
+    "reset_upload_excluded": true,
+    "samples_per_arm_per_width": 22
+  },
+  "native_exit_code": 0,
+  "native_seconds": 120.22614018793683,
+  "own_devices_empty": true,
+  "physical_gpus": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "pins": {
+    "driver_sha256": "5e3d9f57f4cd1b55c53e54c8f353245f99bbdfa37fac10e000d4d67fe88b1382",
+    "environment_session_audit_sha256": "545e6482512fcfdc2181939d63c9f6bca978eb5f9797c94308848866d0d8ce80",
+    "job_sha256": "8f53d9bc8fb1abfc6ced34abbeecdf18a6dccdcab5ec15a36bbb4624d9d1e964",
+    "native_concrete_review_sha256": "8922ebde4ef3f98028032fe17419d2a441818a3cb7e8986eed232a823497a5fd",
+    "native_environment_review_sha256": "5041cd1c505325a3ff3a78316f9c9bf68b73a2e85deea5271e3ed86a0070dc3a",
+    "plan_sha256": "f97428793690154d32ba0d21288ceed0bc6a5fbf5c813b300ee628c1d75f1fca",
+    "raw_files": {
+      "073-head-ep4-gdn-layer-v3/native.private.log": {
+        "bytes": 102456,
+        "sha256": "cf06d0a32b061188c8208161cc7a592fff2440c775a169837bf3b41b629fcfc6"
+      },
+      "073-head-ep4-gdn-layer-v3/receipt.private.json": {
+        "bytes": 73803,
+        "sha256": "321397afd8d61c82b356bc7ebec2998821e913d161e69c8cc930e3599951122f"
+      },
+      "jobs/073-head-ep4-gdn-layer-v3.json": {
+        "bytes": 1114,
+        "sha256": "8f53d9bc8fb1abfc6ced34abbeecdf18a6dccdcab5ec15a36bbb4624d9d1e964"
+      },
+      "jobs/073-head-ep4-gdn-layer-v3.log": {
+        "bytes": 187,
+        "sha256": "c32df472414f2a43b376bce2413f8958940cb35a7aefa55e5062108aac95084a"
+      },
+      "jobs/073-head-ep4-gdn-layer-v3.result.json": {
+        "bytes": 400,
+        "sha256": "426a98f0631a52d1046bfb1a9797bb8388786f52721b9ba243e583989238489c"
+      },
+      "jobs/073-head-ep4-gdn-layer-v3.started.json": {
+        "bytes": 1090,
+        "sha256": "fc118739d7f95861552ababa924668a44100f5fa684a85a8ab1d60368bea1909"
+      }
+    },
+    "raw_inventory_sha256": "518cfe34001347383a90054053238194b7687cc7cc87b19d04a7bbd970b20b4a",
+    "raw_recomputed_sha256": "b339f481c3aee3caa2f01b985b20102b258f3ad9ba3415fb841045d58bdba23c",
+    "reader_sha256": "c0ded7bcef2c9483c8612c3e26914c556714c95d2c5c5a3e7a144d963c5f1726",
+    "selected_e12_control_code_binding_sha256": "2828fe85cda5c0b02a4ca83eb43e22eb86388ce0f95271206066b0f9cdba928b"
+  },
+  "raw_records": {
+    "candidate_owner": 4,
+    "closure": 1,
+    "embedding_preparation": 1,
+    "gdn_layer_identity": 1,
+    "gdn_layer_own": 10,
+    "layer_cost": 10,
+    "layer_sample": 440,
+    "legacy_owner": 4,
+    "native_weight": 16,
+    "route_census": 15,
+    "selected_own": 5,
+    "selected_owner": 1,
+    "unchanged_bulk": 1
+  },
+  "retained_070_antecedent": {
+    "job_sha256": "157ae356ef42ab90065146d794db36a599b2a13dca1947c3e1c0024b483c47d4",
+    "measured_case_records": 0,
+    "model_execution_observed": false,
+    "native_error": "head_ep4_gdn_layer_cost_probe: selected original HC and narrow columns",
+    "native_returncode": 1,
+    "original_job_result_modified": false,
+    "performance_qualified": false,
+    "plan_sha256": "d7483d4eb1a8583aff0f23c56ff914fa13935be728565da5b780ded3eaea738a",
+    "quality_qualified": false,
+    "raw_inventory_sha256": "ec2f398ed89d89f947418b1299da29c3164a2b0dc66334b5e9b977563aa7b83b",
+    "seconds": 0.21487111202441156,
+    "status": "RETAINED_PREMODEL_ENVIRONMENT_REJECTION",
+    "worker_returncode": 1
+  },
+  "routing_summary": [
+    {
+      "T": 1,
+      "active_experts_by_owner": [
+        1,
+        2,
+        3,
+        2
+      ],
+      "arm": "legacy",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "rows_by_owner": [
+        1,
+        2,
+        3,
+        2
+      ]
+    },
+    {
+      "T": 1,
+      "active_experts_by_owner": [
+        1,
+        2,
+        3,
+        2
+      ],
+      "arm": "candidate",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "rows_by_owner": [
+        1,
+        2,
+        3,
+        2
+      ]
+    },
+    {
+      "T": 1,
+      "active_experts_by_owner": [
+        1,
+        2,
+        3,
+        2
+      ],
+      "arm": "selected",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "rows_by_owner": [
+        1,
+        2,
+        3,
+        2
+      ]
+    },
+    {
+      "T": 2,
+      "active_experts_by_owner": [
+        2,
+        2,
+        7,
+        3
+      ],
+      "arm": "legacy",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        2,
+        1,
+        2
+      ],
+      "rows_by_owner": [
+        2,
+        3,
+        7,
+        4
+      ]
+    },
+    {
+      "T": 2,
+      "active_experts_by_owner": [
+        2,
+        2,
+        7,
+        3
+      ],
+      "arm": "candidate",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        2,
+        1,
+        2
+      ],
+      "rows_by_owner": [
+        2,
+        3,
+        7,
+        4
+      ]
+    },
+    {
+      "T": 2,
+      "active_experts_by_owner": [
+        2,
+        2,
+        7,
+        3
+      ],
+      "arm": "selected",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        2,
+        1,
+        2
+      ],
+      "rows_by_owner": [
+        2,
+        3,
+        7,
+        4
+      ]
+    },
+    {
+      "T": 3,
+      "active_experts_by_owner": [
+        4,
+        4,
+        8,
+        5
+      ],
+      "arm": "legacy",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        3,
+        1,
+        2
+      ],
+      "rows_by_owner": [
+        4,
+        6,
+        8,
+        6
+      ]
+    },
+    {
+      "T": 3,
+      "active_experts_by_owner": [
+        4,
+        4,
+        8,
+        5
+      ],
+      "arm": "candidate",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        3,
+        1,
+        2
+      ],
+      "rows_by_owner": [
+        4,
+        6,
+        8,
+        6
+      ]
+    },
+    {
+      "T": 3,
+      "active_experts_by_owner": [
+        4,
+        4,
+        8,
+        5
+      ],
+      "arm": "selected",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        1,
+        3,
+        1,
+        2
+      ],
+      "rows_by_owner": [
+        4,
+        6,
+        8,
+        6
+      ]
+    },
+    {
+      "T": 8,
+      "active_experts_by_owner": [
+        13,
+        10,
+        13,
+        8
+      ],
+      "arm": "legacy",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "rows_by_owner": [
+        18,
+        15,
+        19,
+        12
+      ]
+    },
+    {
+      "T": 8,
+      "active_experts_by_owner": [
+        13,
+        10,
+        13,
+        8
+      ],
+      "arm": "candidate",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "rows_by_owner": [
+        18,
+        15,
+        19,
+        12
+      ]
+    },
+    {
+      "T": 8,
+      "active_experts_by_owner": [
+        13,
+        10,
+        13,
+        8
+      ],
+      "arm": "selected",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "rows_by_owner": [
+        18,
+        15,
+        19,
+        12
+      ]
+    },
+    {
+      "T": 512,
+      "active_experts_by_owner": [
+        56,
+        53,
+        56,
+        56
+      ],
+      "arm": "legacy",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        46,
+        86,
+        53,
+        127
+      ],
+      "rows_by_owner": [
+        1029,
+        878,
+        1089,
+        1100
+      ]
+    },
+    {
+      "T": 512,
+      "active_experts_by_owner": [
+        56,
+        53,
+        56,
+        56
+      ],
+      "arm": "candidate",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        46,
+        86,
+        53,
+        127
+      ],
+      "rows_by_owner": [
+        1029,
+        878,
+        1089,
+        1100
+      ]
+    },
+    {
+      "T": 512,
+      "active_experts_by_owner": [
+        56,
+        53,
+        56,
+        56
+      ],
+      "arm": "selected",
+      "kind": "route_census",
+      "max_rows_by_owner": [
+        46,
+        86,
+        53,
+        127
+      ],
+      "rows_by_owner": [
+        1033,
+        877,
+        1090,
+        1096
+      ]
+    }
+  ],
+  "schema": "qwen4.head-ep4-gdn-layer-r15.v1",
+  "selected_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "source_commit": "6499676cafb67f623af6055ba5d880273fd66278",
+  "status": "PASS_COMPLETE_LAYER_GAIN_VS_LEGACY_EP4_SELECTED_STILL_FASTER",
+  "worker_exit_code": 0
+}

@@ -1,0 +1,30 @@
+{
+  "actual_preflight": {
+    "compose_sha256": "2da81209a6c41da6b4a642f2feb1b233721c25db031abd757dd5044637523ad9",
+    "compose_version": "2.40.3+ds1-0ubuntu1",
+    "manifest_sha256": "5786d9733345bbeb1adbc2e06b057150e9103a2a4cf6dc7499c1193483e0b7ec",
+    "native_inference": false,
+    "new_container_actions": false,
+    "normalized_bind_count": 8,
+    "normalized_false_omitted_count": 8,
+    "source_bind_count": 8,
+    "status": "ACTUAL_COMPOSE_PREFLIGHT_PASS",
+    "worker_sha256": "fcb4ffdfbaffe995eebd6420c01319a23b584a3c899b91a8739a60f7bfbf121e"
+  },
+  "actual_preflight_sha256": "65a4bd922e19ebbaa99049a5f9f19da9357a46c7062ba387a0e4410e7f25b311",
+  "cpu_log_sha256": "4fda9c5fd2475eb6140a482635aa6a462de3db6da1205015895ba0e48fd448e7",
+  "cpu_tests": 21,
+  "independent_source_review": "PASS; original ownership, auth, immutable image, loopback and cleanup unchanged",
+  "live_agentops_claim": false,
+  "native_runtime_change": false,
+  "observed_compose_version": "2.40.3+ds1-0ubuntu1",
+  "observed_failure": "The prelaunch Compose JSON omitted explicit false create_host_path values; no candidate inference ran and R1 recovery passed.",
+  "production_promoted": false,
+  "schema": "qwen4.agentops.compose-normalization.cpu.v1",
+  "source_files": {
+    "bench/qwen4_frontier/agentops_http_candidate.py": "fcb4ffdfbaffe995eebd6420c01319a23b584a3c899b91a8739a60f7bfbf121e",
+    "bench/qwen4_frontier/test_agentops_http_candidate.py": "afdf03d9457ed82d95e1081a791d061b3c1976bddaa7d1c8606fc03ae2b9f251"
+  },
+  "source_policy": "Every bind must be read-only and explicitly create_host_path:false in the pinned source; normalized source/target maps must exactly match.",
+  "status": "CPU_AND_ACTUAL_COMPOSE_PREFLIGHT_PASS"
+}

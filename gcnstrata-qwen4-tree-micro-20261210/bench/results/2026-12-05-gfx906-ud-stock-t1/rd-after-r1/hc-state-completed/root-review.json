@@ -1,0 +1,272 @@
+{
+  "status": "ROOT_HC_DEFAULT_PW2_STATE_V2_SOURCE_HOST_PASS",
+  "packet": "t1-hc-short-default-pw2-state-v2",
+  "input_sha256": "5f05159196d88de02c7ee35fe0d2ec35c5f59c0544b6fd58c0f62d27059c0392",
+  "manifest_sha256": "a82c4b9a47f6fe765bf31a046913bf1bf51f7e2c6121738ad998889503f95fe9",
+  "payload_files": 64,
+  "tar_members": 65,
+  "host_review_sha256": "de426424e78076310ff2b870be4f842b0355881b348c57f2c3d09fd789536165",
+  "v1_blocked_and_preserved": true,
+  "actual_short_T_histogram": {
+    "234": 7,
+    "184": 3,
+    "398": 1,
+    "240": 1
+  },
+  "actual_source_accepts_unpadded_T": true,
+  "actual_request_cuts": [
+    {
+      "tag": "warm-I06",
+      "ckpt": false,
+      "parts": [
+        4096,
+        2047
+      ]
+    },
+    {
+      "tag": "coding-C04-256",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "short-live-continuation",
+      "ckpt": true,
+      "parts": []
+    },
+    {
+      "tag": "coding-C01-256",
+      "ckpt": false,
+      "parts": [
+        184
+      ]
+    },
+    {
+      "tag": "ragged-C04-cap2",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "short-to-L243",
+      "ckpt": true,
+      "parts": []
+    },
+    {
+      "tag": "short-to-L244",
+      "ckpt": true,
+      "parts": []
+    },
+    {
+      "tag": "snapshot-prime",
+      "ckpt": true,
+      "parts": [
+        4096,
+        4096,
+        1642
+      ]
+    },
+    {
+      "tag": "snapshot-append405",
+      "ckpt": true,
+      "parts": [
+        398,
+        6
+      ]
+    },
+    {
+      "tag": "snapshot-detour",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "snapshot-live-L10259",
+      "ckpt": true,
+      "parts": []
+    },
+    {
+      "tag": "snapshot-live-L10260",
+      "ckpt": true,
+      "parts": []
+    },
+    {
+      "tag": "STOP-decode",
+      "ckpt": false,
+      "parts": [
+        240
+      ]
+    },
+    {
+      "tag": "reset-after-decode-STOP",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "STOP-prefill",
+      "ckpt": false,
+      "parts": [
+        4096,
+        4096,
+        4096,
+        4096
+      ]
+    },
+    {
+      "tag": "reset-after-prefill-STOP",
+      "ckpt": false,
+      "parts": [
+        184
+      ]
+    },
+    {
+      "tag": "forced-C04-256",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "force-reset-detour",
+      "ckpt": false,
+      "parts": [
+        184
+      ]
+    },
+    {
+      "tag": "reset-after-force",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "cold-65536",
+      "ckpt": false,
+      "parts": [
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4095
+      ]
+    },
+    {
+      "tag": "fresh-after-65536",
+      "ckpt": true,
+      "parts": [
+        234,
+        6
+      ]
+    },
+    {
+      "tag": "continuation-after-65536",
+      "ckpt": true,
+      "parts": []
+    },
+    {
+      "tag": "cold-262144",
+      "ckpt": false,
+      "parts": [
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4096,
+        4095
+      ]
+    }
+  ],
+  "same_tokenizer_bytes_frozen_import": true,
+  "exact_state_oracle_and_native_schedule_preserved": true,
+  "exact_ELF_bridge": {
+    "B0": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "C0": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+    "N1": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188"
+  },
+  "all_role_ON_default_CPU": true,
+  "all_four_selected_T1_lease_files_exact": true,
+  "original_committed_dead_comparison_preserved": true,
+  "GPU_launched": false,
+  "performance_or_state_or_AgentOps_qualified": false
+}

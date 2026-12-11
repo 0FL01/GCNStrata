@@ -1,0 +1,14 @@
+{
+  "GPU_or_MI50_or_HTTP_started": false,
+  "bytes": 967550,
+  "files": 85,
+  "host_status": "NC_VERSIONED_ABBA_SELECTED_T1_LEASE_HOST_PASS",
+  "inherited_host_status": "NC_PROFILE_TRANSPLANT_COMMAND_RAW_PROTOCOL_SOURCE_PASS",
+  "lease_pins_sha256": "76db772102686997e984d12235c9a66bf9b02fc659a0ebc5c060ed9260fe09c5",
+  "manifest_sha256": "05e0aeeffce879e893dcc38b5c75653581f927eb6499ce232ac9caf8004d3b86",
+  "name": "t1-profile-transplant-native-v2",
+  "root_review_before_lease": true,
+  "selected_recovery_ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "sha256": "95e042a8ede2f2fb5ecf2e3d3a0a55516dc81d988ff979fdc7d573295febca3a",
+  "tar_members": 86
+}

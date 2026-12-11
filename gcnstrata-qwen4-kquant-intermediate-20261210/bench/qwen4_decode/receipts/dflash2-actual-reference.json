@@ -1,0 +1,234 @@
+{
+  "status": "PASS_INDEPENDENT_GPU_REFERENCE",
+  "elf_sha256": "dceba726c5274bb722c94633678a28846abc53763556de0c3721ac98a0fb2f7c",
+  "draft_sha256": "4e3db7408116acb5838afa5f4db98524fcae329ce88fbf7f6dc7ea906d2945d2",
+  "oracle_sha256": "82bd0dcc7272e87a9954a8bc01c1edb3062d27ee6e22fc8fa4443eb703864178",
+  "env": {
+    "ROCR_VISIBLE_DEVICES": "0",
+    "STRATA_DFLASH2_QWEN_FAST": "0",
+    "STRATA_DFLASH2_QWEN_HEAD": "reference",
+    "STRATA_DFLASH2_QWEN_PROFILE": "native"
+  },
+  "independent_oracle": "NumPy FP32 equations",
+  "production_changed": false,
+  "scope": "actual AgentOps row18 cold prompt, reference precision; not an acceptance or throughput claim",
+  "fixture": {
+    "prompt_tokens": 4919,
+    "output_tokens": 128,
+    "complete_rows": 5046,
+    "uncaptured_final_rows_trimmed": 1,
+    "tap_layers": [
+      20,
+      24,
+      28,
+      32,
+      36
+    ],
+    "width": 2048,
+    "records": 25230,
+    "sha256": {
+      "dflash2-taps.bin": "53ee7b736483ce523ffab9255a32e1ef05b0514e9b801b489bed7f685ed8cfa8",
+      "agentops.taps.f32": "7c87e3853155dceadc796658b770ca4da796df269235c544e39393968dcd3674",
+      "agentops.ids.bin": "a08eec82be5abddcdfa46ae59d482a29e8d0e41dce3ee1ef0bc0b9c1a5ad1138",
+      "agentops.start": "f4b7fa77925b9b2a392f161de0e213a7725561db1fb6287edc8c0faa1508a370"
+    }
+  },
+  "cases": [
+    {
+      "position": 4919,
+      "width": 2,
+      "native_metrics": {
+        "B": "2",
+        "exact_blocks": "1/1",
+        "exact_ids": "1/1",
+        "exact_sets": "1/1",
+        "top16_overlap": "16/16",
+        "hidden_rel_mean": "2.9190224e-06",
+        "hidden_rel_max": "2.9190224e-06",
+        "logit_abs_max": "4.196167e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 8.392334e-05
+    },
+    {
+      "position": 4919,
+      "width": 4,
+      "native_metrics": {
+        "B": "4",
+        "exact_blocks": "1/1",
+        "exact_ids": "3/3",
+        "exact_sets": "3/3",
+        "top16_overlap": "48/48",
+        "hidden_rel_mean": "3.2226364e-06",
+        "hidden_rel_max": "3.2226364e-06",
+        "logit_abs_max": "3.6239624e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 7.2479248e-05
+    },
+    {
+      "position": 4919,
+      "width": 8,
+      "native_metrics": {
+        "B": "8",
+        "exact_blocks": "1/1",
+        "exact_ids": "7/7",
+        "exact_sets": "7/7",
+        "top16_overlap": "112/112",
+        "hidden_rel_mean": "2.7014102e-06",
+        "hidden_rel_max": "2.7014102e-06",
+        "logit_abs_max": "4.3869019e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 8.7738038e-05
+    },
+    {
+      "position": 4958,
+      "width": 2,
+      "native_metrics": {
+        "B": "2",
+        "exact_blocks": "1/1",
+        "exact_ids": "1/1",
+        "exact_sets": "1/1",
+        "top16_overlap": "16/16",
+        "hidden_rel_mean": "2.5845619e-06",
+        "hidden_rel_max": "2.5845619e-06",
+        "logit_abs_max": "3.528595e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 7.05719e-05
+    },
+    {
+      "position": 4958,
+      "width": 4,
+      "native_metrics": {
+        "B": "4",
+        "exact_blocks": "1/1",
+        "exact_ids": "3/3",
+        "exact_sets": "3/3",
+        "top16_overlap": "48/48",
+        "hidden_rel_mean": "1.9386833e-06",
+        "hidden_rel_max": "1.9386833e-06",
+        "logit_abs_max": "2.8610229e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 5.7220458e-05
+    },
+    {
+      "position": 4958,
+      "width": 8,
+      "native_metrics": {
+        "B": "8",
+        "exact_blocks": "1/1",
+        "exact_ids": "7/7",
+        "exact_sets": "7/7",
+        "top16_overlap": "112/112",
+        "hidden_rel_mean": "1.9983801e-06",
+        "hidden_rel_max": "1.9983801e-06",
+        "logit_abs_max": "4.7683716e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 9.5367432e-05
+    },
+    {
+      "position": 4998,
+      "width": 2,
+      "native_metrics": {
+        "B": "2",
+        "exact_blocks": "1/1",
+        "exact_ids": "1/1",
+        "exact_sets": "1/1",
+        "top16_overlap": "16/16",
+        "hidden_rel_mean": "1.5030941e-06",
+        "hidden_rel_max": "1.5030941e-06",
+        "logit_abs_max": "2.8610229e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 5.7220458e-05
+    },
+    {
+      "position": 4998,
+      "width": 4,
+      "native_metrics": {
+        "B": "4",
+        "exact_blocks": "1/1",
+        "exact_ids": "3/3",
+        "exact_sets": "3/3",
+        "top16_overlap": "48/48",
+        "hidden_rel_mean": "1.836159e-06",
+        "hidden_rel_max": "1.836159e-06",
+        "logit_abs_max": "4.0054321e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 8.0108642e-05
+    },
+    {
+      "position": 4998,
+      "width": 8,
+      "native_metrics": {
+        "B": "8",
+        "exact_blocks": "1/1",
+        "exact_ids": "7/7",
+        "exact_sets": "7/7",
+        "top16_overlap": "112/112",
+        "hidden_rel_mean": "1.3588304e-06",
+        "hidden_rel_max": "1.3588304e-06",
+        "logit_abs_max": "4.2915344e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 8.5830688e-05
+    },
+    {
+      "position": 5038,
+      "width": 2,
+      "native_metrics": {
+        "B": "2",
+        "exact_blocks": "1/1",
+        "exact_ids": "1/1",
+        "exact_sets": "1/1",
+        "top16_overlap": "16/16",
+        "hidden_rel_mean": "2.1210008e-06",
+        "hidden_rel_max": "2.1210008e-06",
+        "logit_abs_max": "2.4795532e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 4.9591064e-05
+    },
+    {
+      "position": 5038,
+      "width": 4,
+      "native_metrics": {
+        "B": "4",
+        "exact_blocks": "1/1",
+        "exact_ids": "3/3",
+        "exact_sets": "3/3",
+        "top16_overlap": "48/48",
+        "hidden_rel_mean": "1.7442419e-06",
+        "hidden_rel_max": "1.7442419e-06",
+        "logit_abs_max": "2.8610229e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 5.7220458e-05
+    },
+    {
+      "position": 5038,
+      "width": 8,
+      "native_metrics": {
+        "B": "8",
+        "exact_blocks": "1/1",
+        "exact_ids": "7/7",
+        "exact_sets": "7/7",
+        "top16_overlap": "112/112",
+        "hidden_rel_mean": "1.954344e-06",
+        "hidden_rel_max": "1.954344e-06",
+        "logit_abs_max": "4.9591064e-05"
+      },
+      "tokens_identical": true,
+      "chosen_unary_margin_absolute_error_bound": 9.9182128e-05
+    }
+  ],
+  "exact_proposal_ids": 44,
+  "exact_candidate_ids": 704,
+  "max_hidden_rel_l2": 3.2226364e-06,
+  "max_logit_abs": 4.9591064e-05
+}

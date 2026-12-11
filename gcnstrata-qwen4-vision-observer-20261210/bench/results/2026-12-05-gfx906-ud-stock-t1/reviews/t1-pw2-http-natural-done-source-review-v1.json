@@ -1,0 +1,238 @@
+{
+  "status": "SOURCE_REVIEW_MEASURED_PW2_BOTTLENECK_SUPPORTS_BOUNDED_NUMERICAL_SCREEN",
+  "scope": "NC read-only actual receipts/source; this script only creates this new analysis JSON",
+  "runtime": {
+    "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+    "policy": "stock T1 native UD, PW2/spec6/max2, IQ_MT_MIN=1, role views ON, owned PP4096"
+  },
+  "pins": {
+    "/home/opencode/ai/GCNStrata-ud-loopfast-20261204/serve/server.py": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+    "/home/opencode/ai/GCNStrata-ud-loopfast-20261204/include/strata/core/serve_stop_bound.hpp": "eb3813d921101eb7159faa2be8ffd644499ff49da2579a2a125788d5183d122c",
+    "/home/opencode/ai/GCNStrata-ud-loopfast-20261204/bench/ud_loopfast/test_http_budget_natural_done.py": "d3faf71c28d4bca68afd3966bc94b55210172e699a68a23adaf69c1fe282545d",
+    "/home/opencode/ai/GCNStrata-ud-loopfast-20261204/bench/ud_loopfast/README.md": "5bb22f026e44325519d84fbfe148baac347007db4082f4f20ee1376a4b66d0f6",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-roleview-i15-runtime-v4/src/program/generate.cpp": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-http-natural-done-source-review-v1.json": "2d827372220946e548683ab5a8d8ff34813e1249427730c61fc7767984d91e64",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-iq1-heldout-v1-raw/run/00-N1/native-done.jsonl": "e98a85836a08025f53d355a1965eee4b77e0c8d4c7330ba81b66546c9e877d5d",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-iq1-heldout-v1-raw/run/00-N1/engine.log": "1b61988b46e9186681b25f41ee709b8ddbc588a43abe911e587722acb293c0d8",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-iq1-heldout-v1-raw/run/00-N1/service.log": "5e9fe2e9a799e2e1d9d491995868703864d60cb60c1ada77b087997851e9f65c",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-iq1-heldout-v1-raw/run/00-N1/agentops/logit-bias-cache-identity/summary.json": "e1807d78fce2c9500668005ad9083948d87f9dc09b6fcb59a35c9c00402123a0",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-pw2-iq1-heldout-v1-raw/run/00-N1/agentops/logit-bias-cache-identity/turn-03/request.json": "9cd49ad5a801c4397a226e813dcb81f7eac1260ef689eb08383b0808e97097bb",
+    "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-roleview-i15-heldout-v1-raw/run/00-N1/native-done.jsonl": "f3b94a32f8ab3909ac5d8e8ea36682b6ec572dfed76cd5775b1da93d3894502d"
+  },
+  "review_script_sha256": "c05ce04d0fabd20b8a66aa056599f20b87d8101c4d77dcc67e7c0ca6cbf6eb95",
+  "observed": {
+    "native_legs": [
+      {
+        "sequence": 16,
+        "monotonic_ns": 124844584565032,
+        "raw": "DONE 3074 5248 6765.6 42579.7 cancel 1292 1781 3116 2025942 2074780 0 0 105311.7 2132 0 chunk=2127 experts_streamed=8632",
+        "parsed": {
+          "generated": 3074,
+          "prompt_tokens": 5248,
+          "prompt_ms": 6765.6,
+          "decode_ms": 42579.7,
+          "finish": "cancel",
+          "drafts_accepted": 1292,
+          "drafts_offered": 1781,
+          "reused": 3116,
+          "hits": 2025942,
+          "lookups": 2074780,
+          "ram_blobs": 0,
+          "file_blobs": 0,
+          "file_mb": 105311.7,
+          "prompt_read": 2132,
+          "offloaded": 0,
+          "chunk": 2127,
+          "experts_streamed": 8632
+        }
+      },
+      {
+        "sequence": 17,
+        "monotonic_ns": 124855579309804,
+        "raw": "DONE 149 8338 9085.1 1901.9 stop 67 81 5243 84177 89440 0 0 11203.7 3095 0 chunk=3094 experts_streamed=8632",
+        "parsed": {
+          "generated": 149,
+          "prompt_tokens": 8338,
+          "prompt_ms": 9085.1,
+          "decode_ms": 1901.9,
+          "finish": "stop",
+          "drafts_accepted": 67,
+          "drafts_offered": 81,
+          "reused": 5243,
+          "hits": 84177,
+          "lookups": 89440,
+          "ram_blobs": 0,
+          "file_blobs": 0,
+          "file_mb": 11203.7,
+          "prompt_read": 3095,
+          "offloaded": 0,
+          "chunk": 3094,
+          "experts_streamed": 8632
+        }
+      }
+    ],
+    "HTTP_turn": 3,
+    "HTTP_wall_s": 60.34915723500308,
+    "HTTP_completion_tokens": 3239,
+    "consumed_reasoning_tokens": 3072,
+    "wrap_tokens": 18,
+    "native_extra_emitted_beyond_HTTP_boundary": 2,
+    "committed_live_L": 8321,
+    "parked_L_log": 8321,
+    "park_ms_already_in_following_PP": 227.2,
+    "PP_total_ms": 15850.7,
+    "TG_total_ms": 44481.6,
+    "wall_minus_native_PP_TG_ms": 16.85723500308086,
+    "no_additive_wait_or_park_cost_claim": true,
+    "native_prompt_read_includes_final_prompt_token_verified_by_first_decode_window": true
+  },
+  "mechanism": [
+    "Native consumed starts at prompt n-1; each kept input row contributes one emitted output. The last output remains unconsumed.",
+    "STOP is asynchronous to HTTP. 3074 emitted gives live8321, including output3073 that HTTP did not accept before appending wrap at output3072.",
+    "The next prompt fails full starts_with(live), so the runtime parks8321 and restores matching checkpoint5243. Actual read3095 confirms this path.",
+    "A native length cap3072 bounds all committed main rows with serve_stop_bound; predicted live8319 fits the unchanged wrap prompt8338.",
+    "The terminal speculative B is undone using kept_rows, no new MTP chain launches at last, and pl_drain completes owner commits and drafter before live publication.",
+    "Natural DONE changes terminal MTP/scratch and the follow-up from a long batched PP replay to short incremental PP. It is not automatically arithmetic/state/trajectory exact."
+  ],
+  "source_references": {
+    "serve/server.py": [
+      "2012-2140 GEN/read DONE and STOP+drain only when not done",
+      "4977-4988 model-owned env, native LOOP greedy admission",
+      "4993-5010 cap and at most64 one-token dirty-tail continuations",
+      "5079-5101 clean boundary, consume queued length DONE, exact generated/cap validation",
+      "5115-5130 finally close and request-owned segment stats",
+      "5192-5238 parser-preserving continuation and unchanged wrap/max_new budget"
+    ],
+    "frozen_v4_generate.cpp": [
+      "10849-10876 drain all owners/parities and MTP",
+      "14445-14450 complete prefix match and max n-1 bound",
+      "14516-14525 choose longest matching live/checkpoint",
+      "16435-16466 first pending prompt token, consumed initialization",
+      "16553-16584 actual PW2 admission, penalty/bias/coupled fallbacks",
+      "16903-16926 speculative rollback and ending loop waits for undo",
+      "17079-17185 cap-bounded commit/emit, last guard, terminal B cleanup",
+      "17188-17196 drain before next request",
+      "17649-17667 publish committed live prefix, decode STOP keeps it"
+    ],
+    "include/strata/core/serve_stop_bound.hpp": [
+      "cap=min(accepted,max(0,remaining)); EOS inclusive"
+    ],
+    "bench/ud_loopfast/README.md": [
+      "366-397 historical policy is numerical, not a state parity claim"
+    ]
+  },
+  "proposed_admission_not_implemented": {
+    "server_only": true,
+    "new_flag_example": "STRATA_HTTP_T1_PW2_BUDGET_NATURAL_DONE=1",
+    "existing_flag_also_required": "STRATA_HTTP_BUDGET_NATURAL_DONE=1",
+    "default_OFF_reason": "Existing T1 frozen env already sets the old flag1, so only broadening --loop-adapter guard would silently enable it.",
+    "legacy_branch": "Keep the existing native LOOP branch byte-for-byte; add a separate stock T1 branch.",
+    "common_gates": [
+      "StrataEngine",
+      "native text",
+      "single serialized request/no batch",
+      "no image embeddings",
+      "resolved greedy temperature<=0",
+      "existing positive reasoning budget and reasoning parser state"
+    ],
+    "first_screen_gates": [
+      "no LOOP adapter/lab/slider/cross-pass",
+      "exact pinned v4 native stock 4-owner split10/23/36",
+      "PW2/spec6/max-t2; native MTP last owner; captured execution",
+      "IQ_MT_MIN1 and PENALTY_PW2=1; CPU role views ON",
+      "no suffix/probabilistic/coupled draft/lookup-chain/debug switch override",
+      "no request logit_bias or per-request strata tuning; strata_checkpoint is not false",
+      "positive prompt cache/live reuse",
+      "same owned PP4096, reserves, placement, weights, KV/context"
+    ],
+    "configuration_parsing": "Use unambiguous option/value parsing; reject duplicate/missing values. Harness verifies exact launch args/env and actual PW2 dispatch; do not infer actual dispatch solely from CLI.",
+    "keep_unchanged": [
+      "max_tokens4096",
+      "answer-room reasoning budget3072",
+      "seed1234/high/greedy",
+      "parser/frontend",
+      "wrap text and tokenization",
+      "64-step fragment fallback",
+      "EOS/stop string/cancel/disconnect STOP+drain",
+      "models/weights/quant/context/reserves",
+      "golden tests/tool runner/task budgets and model outputs"
+    ]
+  },
+  "bounded_replay_hypothesis": {
+    "predicted_native_first_leg": {
+      "generated": 3072,
+      "finish": "length",
+      "committed_live_L": 8319
+    },
+    "predicted_followup": {
+      "prompt_tokens": 8338,
+      "reuse": 8319,
+      "prompt_read": 19
+    },
+    "potential_prompt_read_reduction_tokens": 3076,
+    "hypothetical_PP_difference_using_older_serial_18token_PP_ms": 8800.1,
+    "timing_warning": "8.8001s is only a scale estimate versus another scheduler/allocation and 18 rather than19 read tokens. No measured gain or guaranteed wall reduction. Park227.2ms is already in PP9085.1ms.",
+    "replay": "Fresh matched OFF/ON processes, same v4 ELF/config/placement/IQ1. Replay frozen logit turn1-3 HTTP payloads and tool responses without editing fixtures or running repair tools. If reproducing prior-history state is needed, replay prior frozen history identically in both arms. Record that cold first3 replay is not the identical prior whole-task history.",
+    "controls": [
+      "Collect native DONE independently and actual pipeline windows/rollback counters, exact request bodies/launch/env/server/frontend pins.",
+      "Require ON first3072 native length DONE and no STOP at this clean cap; require unchanged wrap prompt8338, reuse8319/read19, no park8321 fallback.",
+      "Verify OFF actually exhibits replay loss; asynchronous STOP may sometimes land at3073 and retain8320, so repeated paired samples are required for a stable performance claim.",
+      "Compare first3072 exposed token IDs/events, then full canonical API message, usage and tool arguments. Record any divergence explicitly; later trajectory equality is not assumed.",
+      "Record PP and TG once per native segment, total HTTP wall, acceptance/offered and effective window latency; do not add overlapping counters.",
+      "Follow with bounded continuation, external STOP, RESET/fresh request and remount on each arm; main active-state and functional MTP checks, retaining raw MTP separately."
+    ]
+  },
+  "tests_before_any_production_qualification": {
+    "existing_host_tests": 18,
+    "host_extensions": [
+      "Admission absent/0/1 with engine cfg env precedence; reject nonnative/PW0/other shapes/sampled/parallel/vision/checkpointfalse and unsupported per-request tuning.",
+      "Cap1/2/3 and partial W2 final row, EOS before/at cap, cap==remaining max_tokens, no budget, early </think>/content.",
+      "Split UTF8 and partial think/tool tag; bounded64 one-token legs then unchanged fallback; preserve forced-tool/stop-string/cancel/disconnect semantics.",
+      "Actual wire reader: queued final T then length DONE causes no STOP; premature iterator close does STOP and drains own DONE; invalid cap overrun/missing DONE fails closed."
+    ],
+    "hardware": [
+      "Actual clean3072 boundary and bounded ragged W2 cap tests with native main state/rollback evidence.",
+      "Same HTTP frozen tasks/budgets/sampling and real tool tests after the mechanism screen; report tests-pass and semantic correctness separately from tool errors.",
+      "Do not use the already failing SAVE output or previous serial logit partial fix as an editable oracle; preserve their failures."
+    ],
+    "classification": "numerical server scheduling/retained-state optimization; any observed exact workload equality is bounded evidence, not universal arithmetic parity"
+  },
+  "prior_serial_negative_preserved": {
+    "receipt": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-http-natural-done-source-review-v1.json",
+    "leg17": {
+      "sequence": 17,
+      "monotonic_ns": 122461037880060,
+      "raw": "DONE 73 8338 285.0 1418.6 stop 32 41 8320 37959 39840 0 0 3990.1 18 0 chunk=0 experts_streamed=0",
+      "parsed": {
+        "generated": 73,
+        "prompt_tokens": 8338,
+        "prompt_ms": 285.0,
+        "decode_ms": 1418.6,
+        "finish": "stop",
+        "drafts_accepted": 32,
+        "drafts_offered": 41,
+        "reused": 8320,
+        "hits": 37959,
+        "lookups": 39840,
+        "ram_blobs": 0,
+        "file_blobs": 0,
+        "file_mb": 3990.1,
+        "prompt_read": 18,
+        "offloaded": 0,
+        "chunk": 0,
+        "experts_streamed": 0
+      }
+    },
+    "conclusion": "Correct for v3 ordinary serial W2: STOP landed at3073 and preserved live8320, so no large replay existed. New PW2 evidence supports a different scoped hypothesis."
+  },
+  "mutations": {
+    "runtime": false,
+    "server": false,
+    "frozen_packets": false,
+    "tests": false,
+    "model_outputs": false,
+    "production": false,
+    "GPU_or_model_execution": false
+  },
+  "qualification_claim": false
+}

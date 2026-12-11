@@ -1,0 +1,42 @@
+{
+  "status": "ROOT_FROZEN_DEFAULT_PW2_STATE_PACKET_READBACK_PASS",
+  "packet": "t1-pw2-default-roleview-state-v1",
+  "input_sha256": "c77671f206133f38eac23cc0315e31a0064c6072abfa18f16ef75871ea3a4444",
+  "manifest_sha256": "f6f5049bc1bafd94dc7c4a94068e57592cfc0bd09971e949c7d101ce044a4f2b",
+  "archive_payload_files": 77,
+  "archive_members": 78,
+  "actual_host_native_requests_replayed": 65,
+  "actual_host_owner_states": 224,
+  "host_replay_equal": true,
+  "inherited_files_byte_exact": 9,
+  "root_source_review": [
+    "wire.py",
+    "checks.py",
+    "protocol.py",
+    "policy.py",
+    "driver.py",
+    "helpers.py",
+    "lease.sh",
+    "host_check.py",
+    "inputs/make_wire.py",
+    "inputs/schedule.py.txt"
+  ],
+  "gate": "same v4/PW2/spec6/W2/default CPU OFF versus ON, matched inputs and force policy",
+  "request_count": 46,
+  "normal_vs_forced_not_an_exact_gate": true,
+  "cancellation": "matched common prefix plus exact cold reset; no false ckpt0 versus ckpt1 comparison",
+  "raw_MTP_and_physical_state_retained": true,
+  "universal_raw_state_exactness_claim": false,
+  "physical_completed_boundaries": [
+    244,
+    10260
+  ],
+  "actual_live_remount_prefix": 10258,
+  "GPU_started_by_review": false,
+  "production_qualified": false,
+  "limitations": [
+    "Instrumented functional/state gate; not clean timing or task quality.",
+    "Actual default-PW2 hardware gates remain pending.",
+    "Current lease restores I15 and must be versioned after any production cutover."
+  ]
+}

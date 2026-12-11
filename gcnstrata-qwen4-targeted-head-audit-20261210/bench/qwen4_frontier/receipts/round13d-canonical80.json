@@ -1,0 +1,101 @@
+{
+  "clean_performance_claim": false,
+  "comparisons": {
+    "candidate_observer_neutrality": {
+      "canonical_gdn_comparisons": 0,
+      "completed_logical_state_comparisons": 19,
+      "raw_mtp_observation_scopes": [
+        {
+          "case": "stop/prefill",
+          "scope": "unproven_stop_frontier"
+        },
+        {
+          "case": "reset/after-prefill",
+          "scope": "unproven_after_stop"
+        },
+        {
+          "case": "follow/after-prefill",
+          "scope": "unproven_after_stop"
+        }
+      ],
+      "requests": 20,
+      "strict_matched_history_raw_mtp_comparisons": 17
+    },
+    "canonical_logical_state": {
+      "canonical_gdn_comparisons": 19,
+      "completed_logical_state_comparisons": 19,
+      "raw_mtp_observation_scopes": [
+        {
+          "case": "stop/prefill",
+          "scope": "unproven_stop_frontier"
+        },
+        {
+          "case": "reset/after-prefill",
+          "scope": "unproven_after_stop"
+        },
+        {
+          "case": "follow/after-prefill",
+          "scope": "unproven_after_stop"
+        }
+      ],
+      "requests": 20,
+      "strict_matched_history_raw_mtp_comparisons": 17
+    },
+    "reference_observer_neutrality": {
+      "canonical_gdn_comparisons": 0,
+      "completed_logical_state_comparisons": 19,
+      "raw_mtp_observation_scopes": [
+        {
+          "case": "stop/prefill",
+          "scope": "unproven_stop_frontier"
+        },
+        {
+          "case": "reset/after-prefill",
+          "scope": "unproven_after_stop"
+        },
+        {
+          "case": "follow/after-prefill",
+          "scope": "unproven_after_stop"
+        }
+      ],
+      "requests": 20,
+      "strict_matched_history_raw_mtp_comparisons": 17
+    }
+  },
+  "complete_physical_state_claim": false,
+  "evidence_sha256": {
+    "lease.exit": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "restored.log": "bbcee8d5f116d045371548ea9d23991772da71aadd1775497cd1498547d3a411",
+    "result/canonical/identity.private.json": "3e6d58ddc16af3843fa847c6957fe57d368f9f500cb5a939af800d8256006563",
+    "result/canonical/summary.private.json": "b0213749701457bd67e06fcd74dc469c3bf77aec3afc90edc89a7131be2bb754",
+    "result/summary.private.json": "d8cf5a26e4fa19c0a6d2166e356afb826b4415eec08fb041dc42addb52c42841"
+  },
+  "helper_source_commit": "881d27666e4fbe01a1c6b7013c9a00db1716e2e8",
+  "limitations": [
+    "STOP during prefill has no completed logical-state observation; its two later cold-reset/follow-up raw MTP histories remain unproven.",
+    "Raw MTP equality is strict for all 17 matched-history cases per comparison, including decode-STOP and its subsequent recovery in this run.",
+    "Canonical GDN comparison covers 19 completed request states; the STOP-prefill response itself is not a completed state.",
+    "QSA is compared within the same ordered global-layer sets per owner; this is not a general cross-layout physical-state claim.",
+    "This diagnostic run establishes neither clean PP nor sustained decode or live AgentOps performance."
+  ],
+  "processes": 4,
+  "production_promoted": false,
+  "public_exact_elf_source_commit": "b0af266c2c57eb0e437160dfd5ec2ea390767917",
+  "recovery": {
+    "elf_sha256": "5884471adc7c97cd26f26bbf8cde046ffcb5ad921cd4d569b21f1783d81523ce",
+    "lease_exit": 0,
+    "source_commit": "20f1deab2a8a4a180417363cc766913a901f1d10",
+    "status": "HEALTHY_R1_RESTORED"
+  },
+  "requests": 80,
+  "requests_per_process": 20,
+  "runtime_elf_sha256": "64aa6dddcf11132beb965f6a5a9f67aab1e29f0f68fc705c7c1d5dd7cba77710",
+  "runtime_source_commit": "5c23dd4cd0268a639a48a4f81e25bed8bd0d91da",
+  "schema": "qwen4.canonical80.sanitized-receipt.v1",
+  "split_cuts": [
+    10,
+    20,
+    30
+  ],
+  "status": "CANONICAL_LOGICAL_STATE_PASS"
+}

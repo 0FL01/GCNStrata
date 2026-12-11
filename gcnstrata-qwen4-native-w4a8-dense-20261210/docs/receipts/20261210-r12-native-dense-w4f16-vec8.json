@@ -1,0 +1,550 @@
+{
+  "campaign": "R12",
+  "decision": {
+    "clean_frontier_speed_claim": false,
+    "closure": {
+      "full_CPU_expansion_values": 60817408,
+      "full_host_weight_oracle_values": 117964800,
+      "full_replay_values": 117964800,
+      "graph_refreshed_values": 13107200,
+      "kind": "closure",
+      "partial_shapes": 6,
+      "production_qualified": false,
+      "status": "PASS_NATIVE_DENSE_W4F16_BULK_COMPONENT",
+      "task_quality_measured": false
+    },
+    "cost_gate_limits": {
+      "each_family_width_max_ratio": 1.1,
+      "weighted_each_width_max_ratio": 1.03
+    },
+    "early_bulk_cost_gate": "PASS_NONREGRESSION_FOR_RUNTIME_SCREEN",
+    "expansion_timings": [
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 66.159878,
+        "candidate_over_baseline": 0.898127396,
+        "candidate_over_previous_scalar": 0.240221608,
+        "candidate_us": 59.419999,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.0.attn_qkv.weight",
+        "previous_scalar_us": 248.520002,
+        "same_elf_candidate_us": 59.699874
+      },
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 35.28025,
+        "candidate_over_baseline": 0.903058349,
+        "candidate_over_previous_scalar": 0.250552784,
+        "candidate_us": 31.860124,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.0.attn_gate.weight",
+        "previous_scalar_us": 126.520745,
+        "same_elf_candidate_us": 31.700125
+      },
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 35.44,
+        "candidate_over_baseline": 0.898419826,
+        "candidate_over_previous_scalar": 0.251265269,
+        "candidate_us": 31.839998,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.0.ssm_out.weight",
+        "previous_scalar_us": 126.479872,
+        "same_elf_candidate_us": 31.779999
+      },
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 66.179998,
+        "candidate_over_baseline": 0.889392593,
+        "candidate_over_previous_scalar": 0.237003186,
+        "candidate_us": 58.86,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.3.attn_q.weight",
+        "previous_scalar_us": 248.519868,
+        "same_elf_candidate_us": 58.900001
+      },
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 8.12,
+        "candidate_over_baseline": 0.938423609,
+        "candidate_over_previous_scalar": 0.384146316,
+        "candidate_us": 7.62,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.3.attn_k.weight",
+        "previous_scalar_us": 19.680001,
+        "same_elf_candidate_us": 7.56
+      },
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 8.1,
+        "candidate_over_baseline": 0.943209848,
+        "candidate_over_previous_scalar": 0.387031418,
+        "candidate_us": 7.64,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.3.attn_v.weight",
+        "previous_scalar_us": 19.739999,
+        "same_elf_candidate_us": 7.64
+      },
+      {
+        "ABBA_repeats": 2,
+        "baseline_us": 35.44,
+        "candidate_over_baseline": 0.897855514,
+        "candidate_over_previous_scalar": 0.251027754,
+        "candidate_us": 31.819999,
+        "graph_iterations": 4,
+        "kind": "expansion_timing",
+        "name": "blk.3.attn_output.weight",
+        "previous_scalar_us": 126.519874,
+        "same_elf_candidate_us": 31.76
+      }
+    ],
+    "front_and_output_fixtures_are_not_a_recomputed_mixer_chain": true,
+    "full_projection_timings": [
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 4366.036892,
+        "candidate_over_baseline": 0.991553031,
+        "candidate_us": 4329.157114,
+        "family": "GDN",
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "timing",
+        "layer": 0,
+        "matrices": 3
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 30662.939072,
+        "candidate_over_baseline": 0.995805977,
+        "candidate_us": 30534.337997,
+        "family": "GDN",
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "timing",
+        "layer": 0,
+        "matrices": 3
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 3992.237449,
+        "candidate_over_baseline": 0.984089074,
+        "candidate_us": 3928.717256,
+        "family": "QSA",
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "timing",
+        "layer": 3,
+        "matrices": 4
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 25379.823685,
+        "candidate_over_baseline": 0.9941166,
+        "candidate_us": 25230.504036,
+        "family": "QSA",
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "timing",
+        "layer": 3,
+        "matrices": 4
+      }
+    ],
+    "numerical_diagnostics": [
+      {
+        "NRMSE": 0.0425594049,
+        "T": 512,
+        "different_values": 4194303,
+        "kind": "numerical_diagnostic",
+        "max_abs": 1.41524124,
+        "name": "blk.0.attn_qkv.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0286339347,
+        "T": 512,
+        "different_values": 2097146,
+        "kind": "numerical_diagnostic",
+        "max_abs": 1.23790169,
+        "name": "blk.0.attn_gate.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0905282465,
+        "T": 512,
+        "different_values": 1048576,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.342279993,
+        "name": "blk.0.ssm_out.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.042251612,
+        "T": 4096,
+        "different_values": 33554428,
+        "kind": "numerical_diagnostic",
+        "max_abs": 1.41529274,
+        "name": "blk.0.attn_qkv.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0284628098,
+        "T": 4096,
+        "different_values": 16777179,
+        "kind": "numerical_diagnostic",
+        "max_abs": 1.4224062,
+        "name": "blk.0.attn_gate.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0902472241,
+        "T": 4096,
+        "different_values": 8388608,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.389000952,
+        "name": "blk.0.ssm_out.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0314754111,
+        "T": 512,
+        "different_values": 4194300,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.426079273,
+        "name": "blk.3.attn_q.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0870942608,
+        "T": 512,
+        "different_values": 262143,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.343272369,
+        "name": "blk.3.attn_k.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0845729324,
+        "T": 512,
+        "different_values": 262144,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.277612925,
+        "name": "blk.3.attn_v.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.125748699,
+        "T": 512,
+        "different_values": 1048575,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.160376169,
+        "name": "blk.3.attn_output.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0318997535,
+        "T": 4096,
+        "different_values": 33554400,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.474174976,
+        "name": "blk.3.attn_q.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0852227787,
+        "T": 4096,
+        "different_values": 2097151,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.343738556,
+        "name": "blk.3.attn_k.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.0848792279,
+        "T": 4096,
+        "different_values": 2097152,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.334582329,
+        "name": "blk.3.attn_v.weight",
+        "quality_gate": false
+      },
+      {
+        "NRMSE": 0.124310384,
+        "T": 4096,
+        "different_values": 8388605,
+        "kind": "numerical_diagnostic",
+        "max_abs": 0.199162312,
+        "name": "blk.3.attn_output.weight",
+        "quality_gate": false
+      }
+    ],
+    "oracle_scope": "Full independent host W4 expansion, same pinned vendor GEMM reduction",
+    "production_qualified": false,
+    "projection_timings": [
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 2057.558537,
+        "candidate_over_baseline": 0.990357387,
+        "candidate_us": 2037.718296,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.0.attn_qkv.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 1083.119512,
+        "candidate_over_baseline": 0.986667918,
+        "candidate_us": 1068.679273,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.0.attn_gate.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 1229.599237,
+        "candidate_over_baseline": 1.00117091,
+        "candidate_us": 1231.038988,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.0.ssm_out.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 14965.509415,
+        "candidate_over_baseline": 0.997051867,
+        "candidate_us": 14921.389103,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.0.attn_qkv.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 7533.114433,
+        "candidate_over_baseline": 0.994047633,
+        "candidate_us": 7488.274574,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.0.attn_gate.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 8044.634819,
+        "candidate_over_baseline": 1.004360546,
+        "candidate_us": 8079.713821,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.0.ssm_out.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 2049.838543,
+        "candidate_over_baseline": 0.99354079,
+        "candidate_us": 2036.598206,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_q.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 341.999754,
+        "candidate_over_baseline": 0.99041005,
+        "candidate_us": 338.719994,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_k.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 340.999737,
+        "candidate_over_baseline": 1.017478027,
+        "candidate_us": 346.95974,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_v.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 512,
+        "baseline_us": 1221.599519,
+        "candidate_over_baseline": 0.990143859,
+        "candidate_us": 1209.559262,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_output.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 14997.509956,
+        "candidate_over_baseline": 0.994644452,
+        "candidate_us": 14917.190075,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_q.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 1161.559284,
+        "candidate_over_baseline": 0.998622518,
+        "candidate_us": 1159.959257,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_k.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 1181.279242,
+        "candidate_over_baseline": 1.010023222,
+        "candidate_us": 1193.119466,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_v.weight"
+      },
+      {
+        "ABBA_repeats": 2,
+        "T": 4096,
+        "baseline_us": 8117.595196,
+        "candidate_over_baseline": 0.990898758,
+        "candidate_us": 8043.715,
+        "graph_iterations": 2,
+        "includes_expansion_every_call": true,
+        "kind": "projection_timing",
+        "name": "blk.3.attn_output.weight"
+      }
+    ],
+    "real_task_quality_measured": false,
+    "runtime_advance": false,
+    "status": "PASS_NATIVE_DENSE_W4F16_COMPONENT",
+    "summaries": [
+      {
+        "T": 512,
+        "candidate_over_baseline": 0.9898094804315168,
+        "layer_cases": [
+          {
+            "ABBA_repeats": 2,
+            "T": 512,
+            "baseline_us": 4366.036892,
+            "candidate_over_baseline": 0.991553031,
+            "candidate_us": 4329.157114,
+            "family": "GDN",
+            "graph_iterations": 2,
+            "includes_expansion_every_call": true,
+            "kind": "timing",
+            "layer": 0,
+            "matrices": 3
+          },
+          {
+            "ABBA_repeats": 2,
+            "T": 512,
+            "baseline_us": 3992.237449,
+            "candidate_over_baseline": 0.984089074,
+            "candidate_us": 3928.717256,
+            "family": "QSA",
+            "graph_iterations": 2,
+            "includes_expansion_every_call": true,
+            "kind": "timing",
+            "layer": 3,
+            "matrices": 4
+          }
+        ],
+        "representative_30GDN_10QSA_projection_sum_ms": {
+          "baseline": 170.90348125,
+          "candidate": 169.16188598
+        },
+        "weighted_sum_is_not_actual_model_window": true
+      },
+      {
+        "T": 4096,
+        "candidate_over_baseline": 0.99544066566766,
+        "layer_cases": [
+          {
+            "ABBA_repeats": 2,
+            "T": 4096,
+            "baseline_us": 30662.939072,
+            "candidate_over_baseline": 0.995805977,
+            "candidate_us": 30534.337997,
+            "family": "GDN",
+            "graph_iterations": 2,
+            "includes_expansion_every_call": true,
+            "kind": "timing",
+            "layer": 0,
+            "matrices": 3
+          },
+          {
+            "ABBA_repeats": 2,
+            "T": 4096,
+            "baseline_us": 25379.823685,
+            "candidate_over_baseline": 0.9941166,
+            "candidate_us": 25230.504036,
+            "family": "QSA",
+            "graph_iterations": 2,
+            "includes_expansion_every_call": true,
+            "kind": "timing",
+            "layer": 3,
+            "matrices": 4
+          }
+        ],
+        "representative_30GDN_10QSA_projection_sum_ms": {
+          "baseline": 1173.68640901,
+          "candidate": 1168.33518027
+        },
+        "weighted_sum_is_not_actual_model_window": true
+      }
+    ]
+  },
+  "elf_sha256": "725ecc2b09c4b03e678c536b78233926d1d564e080251d3d51b69f0f14b1ff16",
+  "evidence_archive_sha256": "35ecb3e2c3ab82f39640d9903dea83434db49227e34c2b2c39d4f8e1a95e746e",
+  "interpretation": [
+    "Vectorized converter preserves the complete own FP16 expansion and output oracles. The scalar control remains in the same ELF and reproduces its retained cost.",
+    "Per-call expansion is included in every full projection timing. Both fixed precommitted width limits pass; no resident FP16 bank is added.",
+    "This permits an early actual runtime screen. It does not establish full model speed, real AgentOps quality or 350K capacity. The original030 cost failure remains unchanged."
+  ],
+  "job": "031-native-dense-w4f16-bulk",
+  "job_sha256": "2ef20c80705523cea34d236c949a2b07f5eb5a55743215d1702765df92d41b74",
+  "kfd_after": "OWN_DEVICES_EMPTY",
+  "native_log_sha256": "8e6eaa3bba8a047cb74271ab5effb3fd6ec812b733dc4c10049d1fcf8f14199a",
+  "plan_sha256": "b0ab711138cb8f348ae37bfc66a7af9f7e0144c6fca32cf6591c621c38228ca5",
+  "schema": "qwen4.native-dense.w4f16-public-receipt.v1",
+  "source_commit": "671af6c67426007e4e10e54c7ed01c9ef1f3cfee",
+  "source_review_sha256": "c90192b8540d544e9c1b761eda3b9625940e9b0303f0d522166bb2a5b975e59b",
+  "status": "OWN_TARGET_COMPONENT_AND_BULK_COST_GATE_PASS",
+  "terminal": {
+    "cleanup_error": null,
+    "returncode": 0,
+    "stop_reason": null,
+    "timed_out": false
+  }
+}

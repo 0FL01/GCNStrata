@@ -1,0 +1,344 @@
+{
+  "campaign": "R9",
+  "counts": {
+    "admission_rejection": 0,
+    "completed_zero": 20,
+    "dependency_rejection": 0,
+    "failed_nonzero": 5,
+    "submitted": 25,
+    "timed_out": 0,
+    "unresolved": 0
+  },
+  "date": "2026-12-10",
+  "evidence": {
+    "hardware_closure_sha256": "d7c9c7772cef74350f250de174024ed97637f78528dce35ff9a444adaea52035",
+    "raw_capture_sha256": "809d93cce37cf41e64bae2a662dcc467069cef6b66584066f6999773cafc87d4",
+    "selected_pin_count_rehashed": 17,
+    "verified_raw_bytes": 271395,
+    "verified_raw_files": 114
+  },
+  "jobs": [
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "001-target-pin",
+      "job_sha256": "3f0a3ff1d565009c2107a85c34906eed7747fcfde7b95c0eb1326f1582ad0f9f",
+      "result_sha256": "619c06618b61b72086a09c225bd9ff23f67c42f4f9a371ac8dbc065263213e04",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 57.679787447
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "010-hc-dot2-pack-once-gpu0",
+      "job_sha256": "c90dca3ee01911caf0e4247fbdf041988708b09f70ad3803b2e2735e88b74f3d",
+      "result_sha256": "f79ec4838b62e9e9253e6702c3767ccf780948f92e9056df18aa742793da2fa1",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 3.468991643
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "011-hc-dot2-pack-once-gpu1",
+      "job_sha256": "234e8bf82d5d20c2702208b2f3bfa7657dab008bc1156197fea07c670166aa72",
+      "result_sha256": "56c6d9c73f92aaff26eefc9432835c060f914745c4ebad0e365b62b3d6a27ea4",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 3.503524073
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "012-hc-dot2-pack-once-gpu2",
+      "job_sha256": "0bc9a9af4abed7ad6e02378f0fcf444acfacbc380f241bd53789a81025eca513",
+      "result_sha256": "86add71eb6dca9066bb649a2b3a9102a2878d59c7af818436531bf1455ffae6e",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 3.53871258
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "013-hc-dot2-pack-once-gpu3",
+      "job_sha256": "af5e10709835936c842cccad757c690db88dfc790adc94eccda93aaf5c05d74f",
+      "result_sha256": "9d3e892d0b80b9d170f3c8f7e2979b318041b0855dd6f57b0344d573b67fbe38",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 3.57225751
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "015-cpu-staging-gap",
+      "job_sha256": "dfa1a058ef738ffb43a45862238181b192847be08fc1f822e0a4e031956cad98",
+      "result_sha256": "ab25d86a17c983d8f4b0e3018d2b23c387fd191d527ab416969e3253e28a1bf5",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 147.533528371
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "020-hc-dot2-pack-once-v2-gpu0",
+      "job_sha256": "371f7c554c6691e5dd977e4c867e5c704841c94c1effc3d5c912e3adfb748c43",
+      "result_sha256": "29b6f0de78ebc67505b8f45fcd80ba5e0f99306418b86ff45f4fa5c19b785a31",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.740390506
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "021-hc-dot2-pack-once-v2-gpu1",
+      "job_sha256": "3903dd821374e67f0d884ec5e42b8442d6249c922d24a23a477a28511c26a99b",
+      "result_sha256": "647e1110d27d11cb491131e6dd738fa311a6c813b99f2928992ed934b6bd8bfe",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.777141586
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "022-hc-dot2-pack-once-v2-gpu2",
+      "job_sha256": "68e61fa26f6c09ed681902d31fb48e86741d68ce0aa9c8d2900f958c086f8992",
+      "result_sha256": "fc8a6ef3181c00d47ff05e78d250d0ba9462a4715adf8ac0f73524d38ddd269d",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 6.020307604
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "023-hc-dot2-pack-once-v2-gpu3",
+      "job_sha256": "6e118def80a935f6b6fddc53d7f6ee9cda596bb941c29ff4e5b625f94daf42ca",
+      "result_sha256": "bd1e09797f08307856cf3e22f5b01c1f55c9f37fa86f41cc15ae24f3cdd1fbe9",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 6.049880963
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "030-cpu-staging-gap",
+      "job_sha256": "6580619f94a52e2f1eca38d01541cce07d05df8b8520e492ae2019420433bbaa",
+      "result_sha256": "f9a6650627a4ce1b26636caf7447bbe6a2564848a89fe683c3ffad9bcfc9df22",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 141.744958971
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "040-native-q4-affine-component",
+      "job_sha256": "25867c5c85a99bd9d7d0d0d2d80b772c8837fd99682734ff1236341a3ce9e7c9",
+      "result_sha256": "632044debfd181317a19915901372ae6face96b1fd2e5e9e34d361e7e1779299",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 5.289612838
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "045-cpu-staging-gap",
+      "job_sha256": "19d38f5c84947d40b412090e8ad1e97e2b65eec97da340f4d1d42a08593a36b7",
+      "result_sha256": "2c0017314e25633c137631e07964d07df4e0f9b9529c95646a64447f12702b08",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 101.694365264
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "046-cpu-staging-gap",
+      "job_sha256": "bcb49e2e0185ad4d179ad8fd87eb87e5fbd6fcc4b91c261b2ab8a56067717be7",
+      "result_sha256": "3b7a02c19315a2e2ea977b2a2331877437b5592a8b58c3f3bd979c9701a60acb",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 161.813179744
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "047-q4-affine-import-ordering",
+      "job_sha256": "2b90dfa1ad56bbe09636b0fddd4166caf06163654b1ad962d908b1fcc737d0f0",
+      "result_sha256": "7d881957fa4ea81ba164cb82f803863642b6ae4b493c7a5629b2580f47c842ae",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 1.071114578
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "048-native-q4-affine-component-v3",
+      "job_sha256": "11cddb1d4f70758a4b4fdac716ba019889788d4d444ded95748660dabc747b07",
+      "result_sha256": "d968f96e77d25961a96276ca80c867f00dabbff7281f6bc9dc48977315539a4f",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 18.747850164
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "050-affine-dot4-short",
+      "job_sha256": "fccb6d5d41a39cccf2b834d06d8526983ae7d8236ed96eec0e3a45c418ba74fd",
+      "result_sha256": "389c4429a901b45c3e92d81ab8d0e00b3cc60d2bab682c28042c897bdd73c4c8",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 159.247238195
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "055-cpu-staging-gap",
+      "job_sha256": "8aa96e5d25fdfa63dbfd74b15657ea807363c6b39ca886f364ea5fe73ad6e401",
+      "result_sha256": "2f7f28bd65bd9d6461b0830fa8d6be9514d28f8f198fba5b4f784ab2e0f7188b",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 121.341347106
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "060-hc-dot2-uprows-v2-gpu0",
+      "job_sha256": "5261446b29a1aee5599fa7c8cc01d4fd4eb8315f353444d2a070bb96c234605f",
+      "result_sha256": "0da9dab75e592610eea681308d68b88031ecb51eaa6ca824b291d8dc4fea179a",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 6.278420539
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "061-hc-dot2-uprows-v2-gpu1",
+      "job_sha256": "28febd6ae27fa8e445c157462d3dc792f305afea6bf4e65a316fecb8fd730276",
+      "result_sha256": "2986affcd3dee48fd464f1a7b636474f98ec0c30a0c66687a65ebfcef8e5b34d",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 6.57297793
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "062-hc-dot2-uprows-v2-gpu2",
+      "job_sha256": "5d2d2e50abb3d25fb8d86e9cb15a2a2fcae37ac11cf1de0f4235ab493b454406",
+      "result_sha256": "4878adda5c9bbd27d3d0de28e0e0f7237e80345ebad0cadf755d7e5b202b606c",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 6.604133434
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "063-hc-dot2-uprows-v2-gpu3",
+      "job_sha256": "d0ad3a809f4413a5abd42bfb404b94d69992089ba715788bbf9ef793fb7b2e25",
+      "result_sha256": "e9beef18a9884dc16aed7781e39f6b0ce3b5a241a804514792f26c81ca6939ff",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 6.633085543
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "064-native-q4-preload-component",
+      "job_sha256": "81ff4018efb7aecaf0c2678437bc4ee89e59304171653281d85eee0f37b8922f",
+      "result_sha256": "2a7aa91120fa6c8b6f6649439442dfb4b9711b1bba0ba9f7c659130030594c09",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 14.77572947
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "065-cpu-staging-gap",
+      "job_sha256": "dc6bbabf2af90d23402bab825c69a1acfc829529a6dde6d1c040202770df73e9",
+      "result_sha256": "eb80d4171ab19acef3b0e2a4c6cb2771ca4a7a2c43e43a470520b9321a3f8d26",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 125.650759162
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "070-affine-dot4-full28",
+      "job_sha256": "86a13472781be3f04adec018389a4c7b7edaf1ad15c2d3a0425d823ad7f18d75",
+      "result_sha256": "6a4195607e59c4a6c8536793445402169fc8aa569f8549b85f49a9804ccc87f9",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 427.558872044
+    }
+  ],
+  "lease_exit": 0,
+  "notes": [
+    "Twenty zero return codes include CPU staging and scientific negative results; this is a lifecycle census, not twenty successful speed hypotheses.",
+    "Production uses the GPUs after recovery. No current empty-KFD claim is made.",
+    "No R9 candidate was selected for production. The200t/s goal remains open."
+  ],
+  "pending_jobs": [],
+  "production": {
+    "authenticated_smoke_and_unauthenticated_rejection": true,
+    "final_qualification_sha256": "a83eb7deb58cdbac1136af710a6e7695c5dc69aa7847e24a0bc7a3dea847fd7b",
+    "healthy_loaded_idle": true,
+    "identity": {
+      "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+    },
+    "installed_probe_plan_sha256": "1806fa6e977152a24f6e636ed31c554ae78bab4c585ad5de6e1c032189bfe527",
+    "old_owner_processes_gone": true,
+    "selection_changed": false
+  },
+  "root_independent_review": {
+    "scope": "Independent rehash and retained accounting/closure recomputation; no new model quality or throughput qualification.",
+    "sha256": "1fc30ccae9c27ab8c4469b323842946de09b9a57f4af2c1548f7c279cc953155",
+    "status": "ROOT_REHASH_AND_CLOSURE_RECONCILIATION_PASS"
+  },
+  "schema": "qwen4.decode.campaign-closure-receipt.v1",
+  "scientific_decisions": {
+    "HC_pack_once_020_023": "Numerical/protocol PASS; performance FAIL; unchanged path parked.",
+    "HC_up_rows_060_063": "Numerical/protocol and frozen complete-chain T2/T3 component thresholds PASS; no full-model claim.",
+    "affine_047_048": "Initialization race reproduced separately; corrected complete component oracle PASS, including4096.",
+    "affine_050": "Full-runtime startup banks and short own-target T1/spec state PASS.",
+    "affine_070": "Fixed input accounting PASS; incomparable output counts and prefill regression; unchanged937 performance candidate parked."
+  },
+  "scope": {
+    "current_kfd_empty_claim": false,
+    "gpu_cleanup_before_recovery": "all job cleanup errors absent; guarded lease recovery required empty KFD before selected start",
+    "native_gates_are_not_live_HTTP_qualification": true,
+    "production_service_uses_gpus_after_recovery": true,
+    "throughput_goal_complete": false
+  },
+  "specific_failures": {
+    "010-013-hc-pack-once": "Original CPU normalized-FP16 oracle used double rounding; original failure retained. CPU-only reference correction with identical GPU code passed fresh020-023.",
+    "040-native-q4-affine-component-v2": "Original host initialization was unordered against a nonblocking import stream. Fresh047 reproduced7/8 original poison races and0/8 synchronized mismatches; fresh048 passed all widths. Original040 remains FAIL."
+  },
+  "status": "CLOSED_RECOVERED_SELECTED_PRODUCTION",
+  "unresolved_jobs": [],
+  "worker_stopping": false
+}

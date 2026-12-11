@@ -1,0 +1,21 @@
+{
+  "status": "T1_HC_SHORT_HOST_ADMISSION_BUILD_PASS",
+  "ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "base_ELF": "de30a73de65a63ce95aed598be750fa5615fc843cd36937e3f8d083eb8494e1a",
+  "libraries": {
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_prefill.a": "5cfb2a4faa8ee7b70b8e175dabc1c5c0cb32b29863b0ee5b17cbb9d85d87e3af",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "all_existing_libraries_byte_identical": false,
+  "only_prefill_library_changed": true,
+  "N4_kernel_object_sha256": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c",
+  "existing_N4_kernel_object_byte_identical": true,
+  "source_receipt_sha256": "7ebd122b66a6edb10ab8e4103bb783d162db2e3ab966edfe2f446437408ac27e",
+  "build_directory": "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-hc-short-i15-runtime-v5-build",
+  "source_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/ud-t1-hc-short-i15-runtime-v5-source",
+  "elapsed_s": 179.67327431500598,
+  "GPU_qualified": false,
+  "production_promoted": false
+}

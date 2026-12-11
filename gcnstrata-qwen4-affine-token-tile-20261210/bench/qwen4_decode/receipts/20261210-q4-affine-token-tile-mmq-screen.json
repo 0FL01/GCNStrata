@@ -1,0 +1,433 @@
+{
+  "GPU_masks": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "actual_narrow_experts": 12,
+  "actual_narrow_frame_T": 2,
+  "actual_selected_prefill_capture": {
+    "K": 8,
+    "N": 2048,
+    "T": 512,
+    "bytes": 4210712,
+    "captured_routing_weights_shared_output": false,
+    "configured_prefill": 4096,
+    "configured_prefill_pipe": 512,
+    "distinct_experts": 198,
+    "dump_sha256": "8b7bdfb7a28474a3deffc3a63ebd48cd8d5daef068853bd428fd3a5f9707490e",
+    "generated_cap": 1,
+    "input_tokens": 2046,
+    "measured_with_this_component": false,
+    "private_receipt_sha256": "4e41a89c00e8456f48be40c635a7ec8468685795428a4cf8da57e8587647b71f",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "advance_criteria": {
+    "bulk_widths": [
+      768,
+      4096
+    ],
+    "max_same_dot_scalar_ratio": 0.95,
+    "max_selected_MMQ_ratio": 0.95,
+    "narrow_widths": [
+      2,
+      3,
+      4
+    ]
+  },
+  "bulk_inputs_are_repeated_narrow_rows": true,
+  "capacity_tail_cases": 56,
+  "checked_bytes": 5478600704,
+  "decision": "Park unchanged tile; do not start a model campaign from this screen.",
+  "elf_sha256": "fa5cb877fd21bd2a3c65226edaabe1439eaa994d195df5d16d3ff49749fc78a7",
+  "frozen_advance": {
+    "tile4_dot4": {
+      "advance_synthetic_component": false,
+      "bulk_pass": false,
+      "bulk_ratios": {
+        "768": 4.711070009658648,
+        "4096": 4.936992239892982
+      },
+      "narrow_pass": false,
+      "narrow_ratios": {
+        "2": 1.087110697815426,
+        "3": 1.0431791485814625,
+        "4": 1.0333562648769143
+      }
+    },
+    "tile4_dot8": {
+      "advance_synthetic_component": false,
+      "bulk_pass": false,
+      "bulk_ratios": {
+        "768": 4.874843136352016,
+        "4096": 5.113113115887573
+      },
+      "narrow_pass": false,
+      "narrow_ratios": {
+        "2": 1.1598729392069294,
+        "3": 1.087788907581344,
+        "4": 1.0720530810416253
+      }
+    }
+  },
+  "host_probe_review_sha256": "5279c19bfb8fc41f86ef9eda1699a5581257f91b511aef2dd04f95d4763896be",
+  "independent_original_code_GU_words": 41058304,
+  "limits": [
+    "Four GPU component timings are not clean single-stream inference throughput.",
+    "Full operator has a real selected bucket MMQ comparator, but bulk activations/routes repeat one retained T2 frame.",
+    "Scalar CPU oracle covers original Q4 code GU. Down uses same-HQ original-bank control; SwiGLU and preparation retain their declared shared-kernel controls.",
+    "Numerical target differs from selected MMQ; measured tensor differences are diagnostic, not a task-quality gate.",
+    "The actual T512 prefill capture is separate and has not yet been measured by this operator.",
+    "No model quality, full350K capacity, live AgentOps, runtime promotion or speedup claim."
+  ],
+  "metrics": [
+    {
+      "T": 1,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 0.0716266830762,
+          "scalar_dot4": 0.07408535083135001,
+          "tile4_dot4": 0.0790506998698,
+          "tile4_dot8": 0.07955468495689999
+        },
+        "1": {
+          "preload_dot8": 0.031439999739300006,
+          "scalar_dot4": 0.03370666702585,
+          "tile4_dot4": 0.038328033685699994,
+          "tile4_dot8": 0.0397013326486
+        },
+        "2": {
+          "preload_dot8": 0.0336746672789,
+          "scalar_dot4": 0.0334293156862,
+          "tile4_dot4": 0.03368799885115,
+          "tile4_dot8": 0.03370933334035
+        }
+      },
+      "mmq_arithmetic_difference": null,
+      "mmq_diagnostic_launch": null,
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 1.0670220088415758,
+        "tile4_dot8": 1.110685034406323
+      },
+      "tile_to_selected_MMQ_complete_ratios": null
+    },
+    {
+      "T": 2,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 0.10421599944400001,
+          "scalar_dot4": 0.1077866315845,
+          "tile4_dot4": 0.11717600027700001,
+          "tile4_dot8": 0.1208773175875
+        },
+        "1": {
+          "preload_dot8": 0.0411359826724,
+          "scalar_dot4": 0.04475733240445,
+          "tile4_dot4": 0.053754665454250006,
+          "tile4_dot8": 0.052925334374100005
+        },
+        "2": {
+          "preload_dot8": 0.054413334528600005,
+          "scalar_dot4": 0.054402667284,
+          "tile4_dot4": 0.0543973167737,
+          "tile4_dot8": 0.05442399978635
+        }
+      },
+      "mmq_arithmetic_difference": null,
+      "mmq_diagnostic_launch": null,
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 1.087110697815426,
+        "tile4_dot8": 1.1598729392069294
+      },
+      "tile_to_selected_MMQ_complete_ratios": null
+    },
+    {
+      "T": 3,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 0.1345040798185,
+          "scalar_dot4": 0.140498749415,
+          "tile4_dot4": 0.14656536579149998,
+          "tile4_dot8": 0.146312046051
+        },
+        "1": {
+          "preload_dot8": 0.04990135033925,
+          "scalar_dot4": 0.0563946823279,
+          "tile4_dot4": 0.06324536800385,
+          "tile4_dot8": 0.06288001537325
+        },
+        "2": {
+          "preload_dot8": 0.0756533662478,
+          "scalar_dot4": 0.07553336620335,
+          "tile4_dot4": 0.07575203180315,
+          "tile4_dot8": 0.075754682223
+        }
+      },
+      "mmq_arithmetic_difference": null,
+      "mmq_diagnostic_launch": null,
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 1.0431791485814625,
+        "tile4_dot8": 1.087788907581344
+      },
+      "tile_to_selected_MMQ_complete_ratios": null
+    },
+    {
+      "T": 4,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 0.165656050046,
+          "scalar_dot4": 0.1706027348835,
+          "tile4_dot4": 0.17629340489700002,
+          "tile4_dot8": 0.177592078845
+        },
+        "1": {
+          "preload_dot8": 0.06208269993465,
+          "scalar_dot4": 0.06556536753975001,
+          "tile4_dot4": 0.0719200134277,
+          "tile4_dot8": 0.0748133500417
+        },
+        "2": {
+          "preload_dot8": 0.0963440497716,
+          "scalar_dot4": 0.09613869984945,
+          "tile4_dot4": 0.0964480519295,
+          "tile4_dot8": 0.09630938371020001
+        }
+      },
+      "mmq_arithmetic_difference": null,
+      "mmq_diagnostic_launch": null,
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 1.0333562648769143,
+        "tile4_dot8": 1.0720530810416253
+      },
+      "tile_to_selected_MMQ_complete_ratios": null
+    },
+    {
+      "T": 8,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 0.291840171814,
+          "scalar_dot4": 0.298096148173,
+          "tile4_dot4": 0.303872203827,
+          "tile4_dot8": 0.3043601989745
+        },
+        "1": {
+          "preload_dot8": 0.105245399475,
+          "scalar_dot4": 0.10890673398949999,
+          "tile4_dot4": 0.117098736763,
+          "tile4_dot8": 0.115805399418
+        },
+        "2": {
+          "preload_dot8": 0.1774187485375,
+          "scalar_dot4": 0.177541399002,
+          "tile4_dot4": 0.1775307099025,
+          "tile4_dot8": 0.17740543683350002
+        }
+      },
+      "mmq_arithmetic_difference": null,
+      "mmq_diagnostic_launch": null,
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 1.0193764853702432,
+        "tile4_dot8": 1.0429002871081074
+      },
+      "tile_to_selected_MMQ_complete_ratios": null
+    },
+    {
+      "T": 64,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 1.713848590855,
+          "scalar_dot4": 1.682529449465,
+          "selected_bucket_mmq": 0.6131202459335,
+          "tile4_dot4": 1.687888622285,
+          "tile4_dot8": 1.751240825655
+        },
+        "1": {
+          "preload_dot8": 0.5725121974945,
+          "scalar_dot4": 0.5806401491165001,
+          "tile4_dot4": 0.5936321973800001,
+          "tile4_dot8": 0.6322161912915001
+        },
+        "2": {
+          "preload_dot8": 1.04991235733,
+          "scalar_dot4": 1.05003247261,
+          "tile4_dot4": 1.057336330415,
+          "tile4_dot8": 1.056528282165
+        }
+      },
+      "mmq_arithmetic_difference": {
+        "T": 64,
+        "changed_words": 131072,
+        "kind": "mmq_arithmetic_difference",
+        "max_abs": 0.0034606885165,
+        "nrmse": 0.0188720699814,
+        "old_tensor_error_gate": false,
+        "task_quality_claim": false
+      },
+      "mmq_diagnostic_launch": {
+        "T": 64,
+        "down_ctas": 192,
+        "down_launches": 1,
+        "fixed_cache_real_selected_experts": 12,
+        "gu_ctas": 96,
+        "gu_launches": 1,
+        "gu_swiglu_ms": 0.379361003637,
+        "hidden_quantize_down_ms": 0.217759996653,
+        "kind": "production_mmq_bucket",
+        "model_residency_claim": false,
+        "phase_sample_is_diagnostic": true,
+        "unused_slots_are_poison": true
+      },
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 1.0031851881235743,
+        "tile4_dot8": 1.021817700232986
+      },
+      "tile_to_selected_MMQ_complete_ratios": {
+        "tile4_dot4": 2.75294876246522,
+        "tile4_dot8": 2.8562762969744475
+      }
+    },
+    {
+      "T": 768,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 17.6389414469,
+          "scalar_dot4": 17.6800079346,
+          "selected_bucket_mmq": 3.56672159831,
+          "tile4_dot4": 16.803075154600002,
+          "tile4_dot8": 17.387208302799998
+        },
+        "1": {
+          "preload_dot8": 7.116989453635,
+          "scalar_dot4": 7.221603393555,
+          "tile4_dot4": 6.350935935975,
+          "tile4_dot8": 6.94304275513
+        },
+        "2": {
+          "preload_dot8": 10.3331203461,
+          "scalar_dot4": 10.33923053745,
+          "tile4_dot4": 10.335253397599999,
+          "tile4_dot8": 10.3357117971
+        }
+      },
+      "mmq_arithmetic_difference": {
+        "T": 768,
+        "changed_words": 1572864,
+        "kind": "mmq_arithmetic_difference",
+        "max_abs": 0.0034606885165,
+        "nrmse": 0.0188720699814,
+        "old_tensor_error_gate": false,
+        "task_quality_claim": false
+      },
+      "mmq_diagnostic_launch": {
+        "T": 768,
+        "down_ctas": 1536,
+        "down_launches": 1,
+        "fixed_cache_real_selected_experts": 12,
+        "gu_ctas": 768,
+        "gu_launches": 1,
+        "gu_swiglu_ms": 2.17936110497,
+        "hidden_quantize_down_ms": 1.28639996052,
+        "kind": "production_mmq_bucket",
+        "model_residency_claim": false,
+        "phase_sample_is_diagnostic": true,
+        "unused_slots_are_poison": true
+      },
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 0.9503997518980843,
+        "tile4_dot8": 0.9857285571893407
+      },
+      "tile_to_selected_MMQ_complete_ratios": {
+        "tile4_dot4": 4.711070009658648,
+        "tile4_dot8": 4.874843136352016
+      }
+    },
+    {
+      "T": 4096,
+      "mean_ms_by_phase": {
+        "0": {
+          "preload_dot8": 98.81242370609999,
+          "scalar_dot4": 98.631439209,
+          "selected_bucket_mmq": 18.3651822408,
+          "tile4_dot4": 90.66876220705001,
+          "tile4_dot8": 93.9032541911
+        },
+        "1": {
+          "preload_dot8": 43.370610555,
+          "scalar_dot4": 42.327196756999996,
+          "tile4_dot4": 34.29793802895,
+          "tile4_dot8": 37.5438346863
+        },
+        "2": {
+          "preload_dot8": 55.7349395752,
+          "scalar_dot4": 55.7447535197,
+          "tile4_dot4": 55.75139363605,
+          "tile4_dot8": 55.75971221925
+        }
+      },
+      "mmq_arithmetic_difference": {
+        "T": 4096,
+        "changed_words": 8388608,
+        "kind": "mmq_arithmetic_difference",
+        "max_abs": 0.0034606885165,
+        "nrmse": 0.0188720699814,
+        "old_tensor_error_gate": false,
+        "task_quality_claim": false
+      },
+      "mmq_diagnostic_launch": {
+        "T": 4096,
+        "down_ctas": 8192,
+        "down_launches": 1,
+        "fixed_cache_real_selected_experts": 12,
+        "gu_ctas": 4096,
+        "gu_launches": 1,
+        "gu_swiglu_ms": 11.0998458862,
+        "hidden_quantize_down_ms": 6.56288385391,
+        "kind": "production_mmq_bucket",
+        "model_residency_claim": false,
+        "phase_sample_is_diagnostic": true,
+        "unused_slots_are_poison": true
+      },
+      "same_dot_complete_ratios": {
+        "tile4_dot4": 0.9192683685262152,
+        "tile4_dot8": 0.9503182967194344
+      },
+      "tile_to_selected_MMQ_complete_ratios": {
+        "tile4_dot4": 4.936992239892982,
+        "tile4_dot8": 5.113113115887573
+      }
+    }
+  ],
+  "native_complete_scope": "activation prepare, narrow resident plan where applicable, GU, SwiGLU/Q81, original Q5_K down and ordered combine",
+  "native_receipt_sha256": "16e65e0e77f987cc8981dec78185900c48d4c8269858975800309cf18e9a9dc8",
+  "packet_review_root_sha256": "da8f10e9a8621a6c4a4a09dbd2a9a0eab5a3cfb938f7f14e00ced1ef92a9fd35",
+  "phase1_scope": "GU plus SwiGLU/Q81 only",
+  "phase2_scope": "native original Q5_K down only",
+  "phases_must_not_be_added": true,
+  "plan_sha256": "2817fde079801f168def16429e3b7937ea263c7ef67598af90cf2e93d12028c2",
+  "private_raw_sha256": "38b6e0731fbde7fcd87ff77e6c74a513162e5c4f2670657285800ca1c4ec734f",
+  "private_review_sha256": "c1d4b95660384ea4a10f534d80f56bccc8df526955297462f32138431c258d6e",
+  "same_math_four_arms_exact": true,
+  "schema": "qwen4.affine-token-tile-mmq-screen.v1",
+  "selected_MMQ_control": "actual resident ExpertCache, selected try_qwen4_bucket, quantize_scatter, GU, SwiGLU, hidden quantize, down and prefill combine",
+  "source_commit": "f274267a9feaba30c993d66a3f048be4379f9d1a",
+  "status": "NUMERICAL_PASS_PERFORMANCE_ADVANCE_FAIL",
+  "width_shards": [
+    [
+      1,
+      2
+    ],
+    [
+      3,
+      4
+    ],
+    [
+      8,
+      64
+    ],
+    [
+      768,
+      4096
+    ]
+  ]
+}

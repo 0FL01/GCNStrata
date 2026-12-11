@@ -1,0 +1,311 @@
+{
+  "correctness": {
+    "clean_long": {
+      "exact_draft_counters": true,
+      "exact_generated_token_ids": true,
+      "long_cold_requests": 4,
+      "recorded_short_controls": 4,
+      "requests": 8,
+      "status": "PASS"
+    },
+    "clean_repeat": {
+      "cold_requests": 20,
+      "exact_draft_counters": true,
+      "exact_generated_token_ids": true,
+      "order": [
+        "baseline",
+        "candidate",
+        "candidate",
+        "baseline"
+      ],
+      "recorded_agentops_requests": 76,
+      "requests": 96,
+      "status": "PASS"
+    },
+    "mtp_prefill_raw_observer": {
+      "comparable_cases": 36,
+      "complete_physical_state_claim": false,
+      "first_logits_claim": false,
+      "longest_cold_context_tokens": 65536,
+      "partial_prefill_stop_exclusions": 1,
+      "scope": "legacy STATE_HASH MTP range on its physical owner",
+      "status": "PASS"
+    },
+    "state_suite": {
+      "committed_state_parity": true,
+      "complete_physical_state_claim": false,
+      "four_owner_snapshot_readback": true,
+      "owner_observations": 432,
+      "park_restore": true,
+      "partial_prefill_stop_without_state_frame_per_variant": 1,
+      "pp4_disk_save_restore_refusal": true,
+      "requests": 111,
+      "requests_per_variant": 37,
+      "requests_with_four_owner_observation": 108,
+      "status": "PASS",
+      "stop_reset_continuation": true,
+      "variants": 3
+    }
+  },
+  "execution_policy": {
+    "adapt_every": 0,
+    "agentops_output_cap_tokens": 64,
+    "clean_performance_observers": false,
+    "context_capacity_tokens": 350000,
+    "conversation_cache_mib": 2048,
+    "conversation_cache_min_tokens": 1,
+    "conversation_cache_park_gain": 0,
+    "conversation_cache_slots": 3,
+    "decode_mtp_max_t": 4,
+    "decode_spec": 4,
+    "kv_dtype": "int8",
+    "mtp_max_t_requested": 0,
+    "mtp_window_tokens": 32768,
+    "pipeline_stages": 4,
+    "pipeline_windows": 0,
+    "prefill_buffer_cap_tokens": 4096,
+    "prefill_pipe_cost_ratio": 512,
+    "prompt_cache_every_tokens": 0,
+    "prompt_cache_root_tokens": 0,
+    "prompt_cache_slots": 4,
+    "request_prefill_pipe_override": null,
+    "resident_experts": 10240,
+    "sampling": {
+      "seed": 1234,
+      "temperature": 0,
+      "top_k": 1,
+      "top_p": 1
+    },
+    "single_stream": true
+  },
+  "identity": {
+    "elf_sha256": "5884471adc7c97cd26f26bbf8cde046ffcb5ad921cd4d569b21f1783d81523ce",
+    "geometry": {
+      "experts_per_layer": 256,
+      "ffn_hidden": 512,
+      "gdn_layers": 30,
+      "gqa_ratio": 8,
+      "hc_lanes": 4,
+      "hc_rank": 256,
+      "hidden": 2048,
+      "qsa_layers": 10,
+      "routed_top_k": 8,
+      "trunk_layers": 40
+    },
+    "hardware": {
+      "architecture": "gfx906",
+      "gpu_count": 4,
+      "interconnect": "PCIe",
+      "vram_gib_each": 16
+    },
+    "model": "Qwen4-35B-A3B",
+    "quantization": "UD-Q4_K_M",
+    "routed_quantization": [
+      {
+        "down": "Q5_K",
+        "gate_up": "Q4_K",
+        "layers": 24
+      },
+      {
+        "down": "Q5_K",
+        "gate_up": "IQ4_XS",
+        "layers": 8
+      },
+      {
+        "down": "Q6_K",
+        "gate_up": "Q5_K",
+        "layers": 8
+      }
+    ],
+    "same_elf_comparison": true,
+    "source_commit": "20f1deab2a8a4a180417363cc766913a901f1d10"
+  },
+  "optimization_controls": {
+    "baseline": {
+      "STRATA_GDN_HEAD": null,
+      "STRATA_GDN_NOY": null,
+      "STRATA_GDN_PP": null,
+      "STRATA_GFX906_GDN_256X16": null,
+      "STRATA_MMQ_QWEN4_GROUP_SORT": null,
+      "STRATA_MMQ_QWEN4_RESIDENT": null,
+      "STRATA_PATTN_GFX906": null,
+      "STRATA_Q4_HC": null,
+      "STRATA_QWEN4_MTP_PREFILL8": null
+    },
+    "candidate": {
+      "STRATA_GDN_HEAD": 1,
+      "STRATA_GDN_NOY": 1,
+      "STRATA_GDN_PP": 2,
+      "STRATA_GFX906_GDN_256X16": 1,
+      "STRATA_MMQ_QWEN4_GROUP_SORT": 1,
+      "STRATA_MMQ_QWEN4_RESIDENT": 1,
+      "STRATA_PATTN_GFX906": 1,
+      "STRATA_Q4_HC": 1,
+      "STRATA_QWEN4_MTP_PREFILL8": 1
+    },
+    "shared": {
+      "STRATA_MMQ_KQ": 1,
+      "STRATA_MTP_STAGE0": 1
+    }
+  },
+  "performance": {
+    "agentops_aggregation": "sum fresh tokens divided by sum native prefill time across two repetitions",
+    "agentops_replay": [
+      {
+        "baseline": {
+          "decode_ms": 34520.6,
+          "decode_tps": 68.712595,
+          "fresh_tokens": 67572,
+          "generated_tokens": 2372,
+          "prefill_ms": 85044.3,
+          "prefill_tps": 794.550605,
+          "requests": 38,
+          "reused_tokens": 279628
+        },
+        "candidate": {
+          "decode_ms": 34318.1,
+          "decode_tps": 69.118046,
+          "fresh_tokens": 67572,
+          "generated_tokens": 2372,
+          "prefill_ms": 69099.1,
+          "prefill_tps": 977.899857,
+          "requests": 38,
+          "reused_tokens": 279628
+        },
+        "prefill_gain_percent": 23.075843,
+        "repetitions_per_variant": 2,
+        "scope": "all"
+      },
+      {
+        "baseline": {
+          "decode_ms": 31497.0,
+          "decode_tps": 67.498492,
+          "fresh_tokens": 63660,
+          "generated_tokens": 2126,
+          "prefill_ms": 78786.1,
+          "prefill_tps": 808.01055,
+          "requests": 34,
+          "reused_tokens": 279628
+        },
+        "candidate": {
+          "decode_ms": 31292.2,
+          "decode_tps": 67.940253,
+          "fresh_tokens": 63660,
+          "generated_tokens": 2126,
+          "prefill_ms": 64014.4,
+          "prefill_tps": 994.463746,
+          "requests": 34,
+          "reused_tokens": 279628
+        },
+        "prefill_gain_percent": 23.075589,
+        "repetitions_per_variant": 2,
+        "scope": "append"
+      }
+    ],
+    "cold": [
+      {
+        "baseline_decode_tps": 63.407791,
+        "baseline_prefill_tps": 167.750269,
+        "candidate_decode_tps": 62.675679,
+        "candidate_prefill_tps": 200.013744,
+        "decode_change_percent": -1.154609,
+        "generated_tokens_per_request": 512,
+        "input_tokens": 256,
+        "observations_per_variant": 2,
+        "prefill_gain_percent": 19.233039,
+        "prefix_reused_tokens": 0
+      },
+      {
+        "baseline_decode_tps": 67.947315,
+        "baseline_prefill_tps": 958.623747,
+        "candidate_decode_tps": 67.868056,
+        "candidate_prefill_tps": 1211.085558,
+        "decode_change_percent": -0.116648,
+        "generated_tokens_per_request": 512,
+        "input_tokens": 2048,
+        "observations_per_variant": 2,
+        "prefill_gain_percent": 26.33586,
+        "prefix_reused_tokens": 0
+      },
+      {
+        "baseline_decode_tps": 63.36634,
+        "baseline_prefill_tps": 1492.793117,
+        "candidate_decode_tps": 63.288794,
+        "candidate_prefill_tps": 1777.451347,
+        "decode_change_percent": -0.122378,
+        "generated_tokens_per_request": 512,
+        "input_tokens": 8192,
+        "observations_per_variant": 2,
+        "prefill_gain_percent": 19.068833,
+        "prefix_reused_tokens": 0
+      },
+      {
+        "baseline_decode_tps": 63.431105,
+        "baseline_prefill_tps": 1953.825746,
+        "candidate_decode_tps": 63.360457,
+        "candidate_prefill_tps": 2326.909584,
+        "decode_change_percent": -0.111378,
+        "generated_tokens_per_request": 512,
+        "input_tokens": 32768,
+        "observations_per_variant": 2,
+        "prefill_gain_percent": 19.095042,
+        "prefix_reused_tokens": 0
+      },
+      {
+        "baseline_decode_tps": 64.064466,
+        "baseline_prefill_tps": 2214.784625,
+        "candidate_decode_tps": 63.994401,
+        "candidate_prefill_tps": 2628.443827,
+        "decode_change_percent": -0.109366,
+        "generated_tokens_per_request": 512,
+        "input_tokens": 65536,
+        "observations_per_variant": 2,
+        "prefill_gain_percent": 18.677175,
+        "prefix_reused_tokens": 0
+      }
+    ],
+    "cold_aggregation": "median of two observations per variant at each length",
+    "long": [
+      {
+        "baseline_decode_tps": 48.154697,
+        "baseline_prefill_tps": 2239.884615,
+        "candidate_decode_tps": 50.600886,
+        "candidate_prefill_tps": 2634.512451,
+        "decode_change_percent": 5.079855,
+        "generated_tokens_per_request": 128,
+        "input_tokens": 131072,
+        "observations_per_variant": 1,
+        "prefill_gain_percent": 17.618222,
+        "prefix_reused_tokens": 0
+      },
+      {
+        "baseline_decode_tps": 48.20366,
+        "baseline_prefill_tps": 2031.184798,
+        "candidate_decode_tps": 48.17826,
+        "candidate_prefill_tps": 2295.809457,
+        "decode_change_percent": -0.052695,
+        "generated_tokens_per_request": 128,
+        "input_tokens": 349000,
+        "observations_per_variant": 1,
+        "prefill_gain_percent": 13.028094,
+        "prefix_reused_tokens": 0
+      }
+    ],
+    "long_aggregation": "one cold observation per variant at each length"
+  },
+  "qualification_boundary": {
+    "agentops_is_fixed_input_replay_not_live_ttcr": true,
+    "decode_guard_tokens": 512,
+    "http_policy_bridge": "PENDING",
+    "long_decode_screen_tokens": 128,
+    "native": "PASS",
+    "production_cache0_policy_not_measured_by_this_cache4_receipt": true,
+    "production_rollout_claim": false,
+    "short_initial_capture_costs_included": true,
+    "sustained_4000_prefill_claim": false,
+    "timing_is_native_request_elapsed_not_sum_of_overlapping_gpu_intervals": true,
+    "vision": "PENDING"
+  },
+  "schema": 1,
+  "status": "NATIVE_QUALIFIED_HTTP_VISION_PENDING"
+}

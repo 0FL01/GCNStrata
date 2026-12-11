@@ -1,0 +1,106 @@
+{
+  "schema": "t1-http-natural-done-source-review-v1",
+  "status": "NEGATIVE_NO_MATERIAL_PREFILL_REPLAY_COST_FOUND",
+  "read_only_source_review": true,
+  "hardware_executed_by_this_review": false,
+  "prototype_created": false,
+  "source_pins": {
+    "serve/server.py": "9a591aa20557e524b3a803e9aca4ab11f0cd43a03eec5081426793d5c8697496",
+    "src/program/generate.cpp": "abf5cd33484e33ab962de67eba1e85bcde7aafada7adf2fa28d98c64befdd2f8"
+  },
+  "raw_pins": {
+    "t1-roleview-i15-heldout-v1-raw/run/00-N1/native-done.jsonl": "f3b94a32f8ab3909ac5d8e8ea36682b6ec572dfed76cd5775b1da93d3894502d",
+    "t1-roleview-i15-heldout-v1-raw/run/00-N1/service.log": "13d0019d0667bec66d05266f1d58a320152340ae857fe77c5d29f880e0a66739",
+    "t1-roleview-i15-heldout-v1-raw/run/00-N1/engine.log": "38c7be46e6e4e9c8e5bfca11c5749887df06ba3057244fcca2425b61ab642602",
+    "t1-roleview-i15-heldout-v1-raw/run/00-N1/agentops/logit-bias-cache-identity/turn-03/response.json": "ab7770b1189dd0b6fc58801d0a2bc60a08a12693c8b1b1fc0220120e489ed73b",
+    "t1-roleview-i15-heldout-v1-raw/run/00-N1/agentops/logit-bias-cache-identity/turn-03/request.json": "3fb587dd30d91218b8f13afbd271051d21343ef3760a17e551830490d1523778"
+  },
+  "scope": "Actual heldout logit task turn3; greedy max_tokens4096; existing automatic reasoning budget3072. No output/budget/fixture changes.",
+  "native_sequences": [
+    {
+      "sequence": 16,
+      "monotonic_ns": 122459326814437,
+      "raw": "DONE 3073 5248 6841.8 56981.7 cancel 1345 1727 3116 1621005 1658400 0 0 80685.2 2132 0 chunk=2127 experts_streamed=8410",
+      "parsed": {
+        "generated": 3073,
+        "prompt_tokens": 5248,
+        "prompt_ms": 6841.8,
+        "decode_ms": 56981.7,
+        "finish": "cancel",
+        "drafts_accepted": 1345,
+        "drafts_offered": 1727,
+        "reused": 3116,
+        "hits": 1621005,
+        "lookups": 1658400,
+        "ram_blobs": 0,
+        "file_blobs": 0,
+        "file_mb": 80685.2,
+        "prompt_read": 2132,
+        "offloaded": 0,
+        "chunk": 2127,
+        "experts_streamed": 8410
+      }
+    },
+    {
+      "sequence": 17,
+      "monotonic_ns": 122461037880060,
+      "raw": "DONE 73 8338 285.0 1418.6 stop 32 41 8320 37959 39840 0 0 3990.1 18 0 chunk=0 experts_streamed=0",
+      "parsed": {
+        "generated": 73,
+        "prompt_tokens": 8338,
+        "prompt_ms": 285.0,
+        "decode_ms": 1418.6,
+        "finish": "stop",
+        "drafts_accepted": 32,
+        "drafts_offered": 41,
+        "reused": 8320,
+        "hits": 37959,
+        "lookups": 39840,
+        "ram_blobs": 0,
+        "file_blobs": 0,
+        "file_mb": 3990.1,
+        "prompt_read": 18,
+        "offloaded": 0,
+        "chunk": 0,
+        "experts_streamed": 0
+      }
+    }
+  ],
+  "accounting": {
+    "http_elapsed_ms": 65546.40902399842,
+    "native_PP_plus_TG_ms": 65527.1,
+    "wall_minus_sequential_native_intervals_ms": 19.309023998423072,
+    "between_DONE16_and_DONE17_ms": 1711.065623,
+    "continuation_PP_ms": 285.0,
+    "continuation_TG_ms": 1418.6,
+    "continuation_uncached_tokens": 18,
+    "continuation_reused_tokens": 8320,
+    "consumed_reasoning_tokens": 3072,
+    "one_extra_emitted_token_drained": 1,
+    "http_completion_tokens": 3163
+  },
+  "source_findings": [
+    "serve/server.py:4977-4988: natural-DONE flag requires native LOOP, serial non-embedding greedy; inert in ordinary T1.",
+    "generate.cpp:17409-17454 commits kept input rows before emitting outputs; the last output stays pending. Actual generated3073 corresponds to live prompt5248+3072.",
+    "generate.cpp:17580 decode STOP sets finish=cancel, not prefill cancelled; 17585-17588 wait_commit drains before state access; 17646-17652 live.swap(consumed) retains committed prefix.",
+    "generate.cpp:8499-8501 LOOP STOP instead sets keep=false and clears live; this donor-specific difference explains original natural-DONE reuse benefit.",
+    "server.py:4995-5009 caps remaining output budget and uses up to64 one-token natural continuations for held tag/UTF8 fragments before interrupt fallback.",
+    "server.py:5115-5127 closes/drains generator under FIFO and records that segment DONE; 5192-5231 preserves parser state and counts injected wrap tokens inside original HTTP max_new."
+  ],
+  "interpretation": [
+    "No3072-token reasoning replay:8320reused=5248prompt+3072consumed reasoning. Only18injected wrap tokens are read in continuation.",
+    "Initial6841.8msPP and continuation1418.6msTG are required work, not avoidable STOP cost. Continuation285.0msPP reads wrap; it cannot be claimed removable in full.",
+    "HTTP minus summed sequential native PP/TG is approximately19.309ms aggregate remainder, not isolated STOP overhead. DONE-to-DONE1711.066ms includes continuationPP+TG; do not add twice.",
+    "Source-derived counterfactual: natural cap3072 normally retains prompt+3071 (last output pending), so same wrap continuation would read19 rather than18, assuming identical trajectory/cache admission. Not measured.",
+    "A drained output/final draft might be avoided, but benefit unmeasured; major repeated-prefill benefit absent. New native segment boundaries can change verifier grouping and arithmetic at IQ_MT_MIN2."
+  ],
+  "decision": "Park T1 natural-DONE transplant; no prototype absent new measured material critical-path cost. Keep current STOP/drain.",
+  "if_reopened_tests": [
+    "Caps1/2/odd/even with acceptance/rejection; complete DONE drained after final token; no duplicate/lost output.",
+    "Dirty tag/UTF8 cap boundaries,64-tail fallback, forced tool and stop tokens; unchanged total budget/parser state.",
+    "STOP PP/decode,cancel/reset/follow-up, prefix reuse and all-owner state against appropriate same-policy reference.",
+    "Multi-segment accounting: wrap counts completion; continuation reasoning not newAPIinput; sampled/embedding/parallel excluded."
+  ],
+  "heldout_quality": "Semantic heldout failure remains; no output repair or qualification from this review.",
+  "related_quality_receipt": "t1-heldout-logit-independent-review-v1.json"
+}

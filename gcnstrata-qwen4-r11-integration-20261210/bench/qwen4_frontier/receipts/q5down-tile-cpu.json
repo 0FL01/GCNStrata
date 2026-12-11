@@ -1,0 +1,45 @@
+{
+  "GPU_execution": false,
+  "base_source": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70",
+  "compiler": "g++ C++20 O0 Wall Wextra Werror; fake CUDA/MMQ; no HIP",
+  "groups": 5,
+  "host_compilations": 3,
+  "host_relative_include_dependency_verified": "src/prefill/mmq_resident_sort.hpp",
+  "initial_test_failure": "Mock weight fault assumed Product.tab, but bucket request carries a separate weight table; mock binding corrected and all faults rerun. No GPU/native arithmetic was changed.",
+  "mock_processes": 46,
+  "performance_accepted": false,
+  "production_promoted": false,
+  "runtime_changes": false,
+  "schema": 1,
+  "source_change": "Only Q5_K nonfallback J64 config; all numeric headers byte-identical; J selection priced against original config",
+  "source_review": {
+    "independent_agent": "resident_quant",
+    "scope": "per-output fold/order, loader indexing, original J pricing, separate ELF/shadow isolation; no hardware claim",
+    "status": "NO_CONCRETE_SOURCE_BLOCKER"
+  },
+  "source_sha256": {
+    "CMakeLists.txt": "fb6e207e81fa4a1ba0539a21cb58d0e70bbe7ed041bb89b9d7b22ba213aeb84b",
+    "bench/qwen4_frontier/Q5_DOWN_TILES.md": "4d19fe794855244455f7a938002721eb10e27be5eb8c4e032a2159f2287b351c",
+    "bench/qwen4_frontier/prepare_q5down_tile_headers.py": "150ad8338402ceaeaecc5918fd5be453870c8a161136977a886442da40bd54d2",
+    "bench/qwen4_frontier/test_q5down_tiles.py": "9e080c90b51288269f29c2b0c0a6aa0622995de85bead90e3e1bc8886723a012"
+  },
+  "status": "CPU_ONLY_PASS_HIP_DEVICE_PENDING",
+  "successful_seconds": 6.366,
+  "variant_configs": {
+    "control": {
+      "I": 128,
+      "source_dynamic_LDS_bytes": 46416,
+      "threads": 512
+    },
+    "i64w4": {
+      "I": 64,
+      "source_dynamic_LDS_bytes": 27432,
+      "threads": 256
+    },
+    "i64w8": {
+      "I": 64,
+      "source_dynamic_LDS_bytes": 28456,
+      "threads": 512
+    }
+  }
+}

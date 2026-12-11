@@ -1,0 +1,77 @@
+{
+  "command": "python3 bench/qwen4_frontier/test_hpa_runtime.py",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "evidence": {
+    "actual_host_wrapper": "extracted production span/device/MODE entry functions compiled against recording HIP stubs; no kernel execution",
+    "bf16_word_classes": 65536,
+    "device_allocation_bytes": 0,
+    "exact_normal_half_and_signed_zero_identities": 7682,
+    "faults": [
+      "disabled/incompatible no preparation",
+      "host allocation refusal before any transfer",
+      "copy/drain failure never publishes partial metadata",
+      "stale pointer/extent/shape/layer/half",
+      "foreign owner or stream",
+      "unsupported rows including small-row extension",
+      "null/alignment/overlap/overflow spans",
+      "architecture/wave refusal",
+      "device query/owner mismatch/property and post-launch errors are fatal"
+    ],
+    "preserved_negative_counterexamples": 7,
+    "synthetic_owner_matrices": 80,
+    "synthetic_readback_bytes": 335544320,
+    "synthetic_weight_slabs": 320
+  },
+  "host_flags": [
+    "-std=c++17",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fno-fast-math",
+    "-ffp-contract=off",
+    "-fsanitize=undefined",
+    "-fno-sanitize-recover=all"
+  ],
+  "pending": [
+    "new kernel HIP compile/link and ELF identity",
+    "static ISA/MODE/resources",
+    "actual component fullword/guards including adverse inputs",
+    "actual80-matrix/320-slab metadata match",
+    "native state/STOP/reuse/MTP/decode gates",
+    "clean cold/append PP plus startup preparation",
+    "live AgentOps and production qualification"
+  ],
+  "schema": "qwen4.hc-hpa-runtime.cpu.v1",
+  "scope": {
+    "HIP_kernel_compiled": false,
+    "HIP_runtime_loaded": false,
+    "cpu_only": true,
+    "new_device_execution": false,
+    "performance_accepted": false,
+    "production_promoted": false,
+    "runtime_qualified": false
+  },
+  "source_review": {
+    "concrete_blockers": 0,
+    "independent_peer": "hc_frontier",
+    "scope": "source only: operand/fold, metadata lifetime, native preparation and selection/fallback; not a device or compile qualification"
+  },
+  "source_sha256": {
+    "bench/qwen4_frontier/test_hpa_runtime.py": "090e4ae5f92316f8b28eeb287524d53a633089e8081e17d58d3199f6c1b5695b",
+    "include/strata/prefill/prefill.hpp": "47af06f045b3bfaaa7edbcbc37b8dd30437fb70ae6db1d6752fb2461c4b17bb1",
+    "src/prefill/hc_qwen4.cu": "0b08a6492dda742bc37a9fd824b5f083399f612f2b1139e4f99611e662f07636",
+    "src/prefill/hc_qwen4.hpp": "f11e4123eb9790ab4914a17b0af680cd41bcfa7ced3e5fbccc90c8a2376b2348",
+    "src/prefill/hc_qwen4_hpa_meta.hpp": "ff9c36d6c7cc854398499dd185542cb7e799b269bdecde654c998bb323ba2d85",
+    "src/prefill/hc_qwen4_hpa_state.hpp": "477d0593a99f84b0b1aa00086196c2bc96020ad0ec08cc77dc716296da3bf249",
+    "src/prefill/prefill.cpp": "26fb92ccc7e9629a08252a086c56d554955dedb4462c909f99d4cd666c903de2",
+    "src/program/generate.cpp": "70139e886e280f1fe25b25661ff074a687f2009df690741ee83b82fd9d76aa7a",
+    "tests/hip/hc_qwen4_parity.cpp": "9275b457c63768cb42cb80bd88ece09b4de094a9785928b426c7da28f7eb77f7",
+    "tests/prefill/qwen4_hpa_state_test.cpp": "135cbef9ded984f2dfc70160fcd25c2fede836d27e24b55e79071bb71fe5f4a2"
+  },
+  "source_unchanged_after": true,
+  "state_subgroups": 11,
+  "status": "PASS",
+  "suite_groups": 11,
+  "wall_seconds": 3.226445
+}

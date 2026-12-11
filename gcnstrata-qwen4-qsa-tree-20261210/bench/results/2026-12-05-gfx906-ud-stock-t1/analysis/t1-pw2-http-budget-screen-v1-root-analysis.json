@@ -1,0 +1,200 @@
+{
+  "status": "ROOT_T1_HTTP_BUDGET_MECHANISM_PASS_OUTPUT_DIVERGENCE",
+  "packet": "t1-pw2-http-budget-screen-v1",
+  "archive_sha256": "945e5dc02f8a88e5f640d5d78fccfa3c8a518075e2841916e0ec16ab65d632bb",
+  "archive_files_verified": 184,
+  "ELF": "404b3d414bf4e18f9c48c631ced8c4703b706641cb1c7fa834a728ab3fe819fb",
+  "server_sha256": "a6b5f0d452b2c80a5e0f0f4897cdc9adc2422065084e7b8a150e259c24ed9f9b",
+  "arms": [
+    {
+      "arm": "C0",
+      "turns": [
+        {
+          "turn": 1,
+          "HTTP_s": 5.314699381007813,
+          "native_PP_ms": 4575.7,
+          "native_TG_ms": 726.3,
+          "native_vs_HTTP_residual_ms": 12.699381007813145,
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 1057,
+            "completion_tokens": 71,
+            "total_tokens": 1128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        {
+          "turn": 2,
+          "HTTP_s": 6.775444657992921,
+          "native_PP_ms": 6305.4,
+          "native_TG_ms": 457.3,
+          "native_vs_HTTP_residual_ms": 12.74465799292119,
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 3076,
+            "completion_tokens": 41,
+            "total_tokens": 3117,
+            "prompt_tokens_details": {
+              "cached_tokens": 1127
+            }
+          }
+        },
+        {
+          "turn": 3,
+          "HTTP_s": 59.813594096995075,
+          "native_PP_ms": 15974.900000000001,
+          "native_TG_ms": 43813.0,
+          "native_vs_HTTP_residual_ms": 25.694096995073778,
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 5248,
+            "completion_tokens": 3239,
+            "total_tokens": 8487,
+            "prompt_tokens_details": {
+              "cached_tokens": 3116
+            }
+          }
+        }
+      ],
+      "first_leg_generated": 3074,
+      "first_leg_finish": "cancel",
+      "first_leg_STOP_writes": 1,
+      "continuation_reused": 5243,
+      "continuation_read": 3095,
+      "continuation_PP_ms": 9182.2,
+      "exposed_ids_sha256": "f3b6b10d0f07ee13c29ab5ae2b4c85a41dc39b0f2ca1f1064b90828c9731708f",
+      "natural_QUIT": true
+    },
+    {
+      "arm": "N1",
+      "turns": [
+        {
+          "turn": 1,
+          "HTTP_s": 5.318893593997927,
+          "native_PP_ms": 4581.5,
+          "native_TG_ms": 727.6,
+          "native_vs_HTTP_residual_ms": 9.79359399792736,
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 1057,
+            "completion_tokens": 71,
+            "total_tokens": 1128,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        {
+          "turn": 2,
+          "HTTP_s": 6.79037782800151,
+          "native_PP_ms": 6321.1,
+          "native_TG_ms": 456.5,
+          "native_vs_HTTP_residual_ms": 12.777828001509988,
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 3076,
+            "completion_tokens": 41,
+            "total_tokens": 3117,
+            "prompt_tokens_details": {
+              "cached_tokens": 1127
+            }
+          }
+        },
+        {
+          "turn": 3,
+          "HTTP_s": 50.08088344200223,
+          "native_PP_ms": 7115.7,
+          "native_TG_ms": 42931.100000000006,
+          "native_vs_HTTP_residual_ms": 34.083442002229276,
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 5248,
+            "completion_tokens": 3170,
+            "total_tokens": 8418,
+            "prompt_tokens_details": {
+              "cached_tokens": 3116
+            }
+          }
+        }
+      ],
+      "first_leg_generated": 3072,
+      "first_leg_finish": "length",
+      "first_leg_STOP_writes": 0,
+      "continuation_reused": 8319,
+      "continuation_read": 19,
+      "continuation_PP_ms": 291.8,
+      "exposed_ids_sha256": "f3b6b10d0f07ee13c29ab5ae2b4c85a41dc39b0f2ca1f1064b90828c9731708f",
+      "natural_QUIT": true
+    }
+  ],
+  "comparison": [
+    {
+      "turn": 1,
+      "canonical_message_finish_usage_equal": true,
+      "HTTP_s": [
+        5.314699381007813,
+        5.318893593997927
+      ],
+      "native_PP_ms": [
+        4575.7,
+        4581.5
+      ],
+      "native_TG_ms": [
+        726.3,
+        727.6
+      ],
+      "HTTP_change_percent": 0.07891721976038824
+    },
+    {
+      "turn": 2,
+      "canonical_message_finish_usage_equal": true,
+      "HTTP_s": [
+        6.775444657992921,
+        6.79037782800151
+      ],
+      "native_PP_ms": [
+        6305.4,
+        6321.1
+      ],
+      "native_TG_ms": [
+        457.3,
+        456.5
+      ],
+      "HTTP_change_percent": 0.22040132806595558
+    },
+    {
+      "turn": 3,
+      "canonical_message_finish_usage_equal": false,
+      "HTTP_s": [
+        59.813594096995075,
+        50.08088344200223
+      ],
+      "native_PP_ms": [
+        15974.900000000001,
+        7115.7
+      ],
+      "native_TG_ms": [
+        43813.0,
+        42931.100000000006
+      ],
+      "HTTP_change_percent": -16.271736888457266
+    }
+  ],
+  "one_changed_flag": true,
+  "reasoning_prefix3072_exact": true,
+  "wrap_prompt8338_exact": true,
+  "actual_control_replay_loss": true,
+  "selected_I15_recovered": true,
+  "decision": "Mechanism works on observed PW2 STOP overshoot. Repeat paired timing and run full unchanged-budget AgentOps quality before considering deployment.",
+  "limits": [
+    "Single diagnostic pair, observer serialization included in HTTP wall.",
+    "Natural native cap changes retained-state/prefill policy; final tool calls and completion counts differ, so no exact arithmetic or same-work E2E speedup claim.",
+    "This replay executes no model tools or task tests.",
+    "Timing reduction includes different completion lengths; replay PP reduction is separately measured.",
+    "State, sampled policy, long-context and production qualification do not follow from this bounded screen."
+  ],
+  "AgentOps_qualified": false,
+  "production_promoted": false
+}

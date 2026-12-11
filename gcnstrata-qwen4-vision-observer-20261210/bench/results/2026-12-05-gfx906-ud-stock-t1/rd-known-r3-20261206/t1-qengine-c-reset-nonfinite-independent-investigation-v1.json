@@ -1,0 +1,48 @@
+{
+  "C_qualified": false,
+  "actual_ON_runtime_environment_sha256": "5b5155f60727c1a74c54c8554515a9131328229ad999ace32a8a0dd0e774d4bf",
+  "actual_R2_prompt_f16": false,
+  "build_or_GPU_or_lease_or_STOP_executed": false,
+  "correction": "The literal (#879) is a source issue marker, not a counted number of nonfinite logits.",
+  "failed_request": {
+    "actual_mapped_bytes_each_owner": 8388608,
+    "first_decode_position": 240,
+    "first_decode_row": 0,
+    "generated": 0,
+    "guard_issue": 879,
+    "input_tokens": 241,
+    "nonfinite_count": null,
+    "prefill_tokens": 240,
+    "resume": 0,
+    "tag": "reset-C04-256",
+    "valid_codes_bytes_each_range": 122880,
+    "valid_scales_bytes_each_range": 3840
+  },
+  "frozen_files_changed": false,
+  "ignored_drain_bool_not_demonstrated_root_cause": true,
+  "no_concrete_row_bound_overflow_found": true,
+  "no_confirmed_stage_pointer_escape_to_MTP_or_native_graph": true,
+  "preexisting_DBG_NAN_is_heavy_observer": true,
+  "primary_discriminator": "Hold startup full VMM physical backing through all7 requests; compare against original physical churn with unchanged caps/PW2; boundary state/finite witness immediately before and after PP240 retirement.",
+  "raw_engine_sha256": {
+    "00-C0": "dfbb3b485ae9d37fd412abb50ef470f8912cd174cefd5cd4fe5c9271f5c25f4f",
+    "01-N1": "53227a2441787937dbb2a4471dfb371ec0a32df87bf13a9bfec4988c2db06f18"
+  },
+  "readable_sha256": "3b985ab7c4be109d1ee8e62fec854a4fa4d6a548225cb31d9476cd466513e42d",
+  "root_cause_proven": false,
+  "source_sha256": {
+    "candidate/src/prefill/prefill.cpp": "a18866da50679f5a233645203b18095fceb35c5cb95cf61e59cc638730ad1575",
+    "candidate/src/prefill/t1_pp_stage_backing.hpp": "26217c8e209b9627418a7811dd13d754d97d779c8f39d90ed0111efbc0790611",
+    "include/strata/core/mtp.hpp": "8a54c37998cf0f109c7619651e4ad8eb296be1f3cc8dbb55d4bcfece3f92828f",
+    "src/core/layer.cpp": "4d03c159d0ec62a11e78bba9feb319571386608030f4b62950333ec85e4fd929",
+    "src/core/mtp.cpp": "3fa1eab45430a5d6c046b55b8e06fd7dcbbec1d0a8db403c3b2412c0ac41f6ea",
+    "src/core/session.cpp": "f9009f031580762f7346fd1d853ceabbd655964211cb82f0f2d8bd27bae52010",
+    "src/kernels/cuda/kv_stream.cu": "1e4b9c67666b4f460898429a684f4ce7a3c8fc506538450f99da46adaccd66fc",
+    "src/kernels/cuda/qsa_decode_attn.cu": "01ecdae440dd4ac3019dc4d40a87783adce919c4d8b55e255dc9154697872eae",
+    "src/kernels/cuda/qsa_prompt_attn.cu": "1692266ed3efdaed3996d1bcbd7b93e07487ae0b517026c0bc96cf4148566390",
+    "src/prefill/gemm.cu": "32b55b4f4756d6eaf5a64bcde9af27b6e89cb30d0320be2ced64b3418d44f6cb",
+    "src/prefill/kernels.cu": "7ca1cbad394f6882e1a0a2eb6c50f4735c92bddfa37e2c22655c74e71b9f6955",
+    "src/program/generate.cpp": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953"
+  },
+  "status": "INDEPENDENT_C_NONFINITE_SOURCE_RAW_CAUSAL_HYPOTHESIS_NOT_ROOT_CAUSE"
+}

@@ -1,0 +1,303 @@
+{
+  "candidate_map": {
+    "1": "stock",
+    "2": "stock",
+    "3": "stock",
+    "4": "stock",
+    "5": 6,
+    "6": 8,
+    "7": 6,
+    "8": 8
+  },
+  "capture_receipts_sha256": {
+    "capture-export.private.json": "4b66cef7d654eaf70c5aee085f8d8110871c5447254f7808ceb2b7a9af30900f",
+    "capture-index.private.json": "0d76cfa6cb046ca8076562bbf2c7f5320450ed3c7e0e867e885e67eb91f94634",
+    "identity.private.json": "0a33e5814a9fd2bea63074c898088fd7714f59a33a309043b28b0c825ac69047",
+    "summary.private.json": "e4ce29b62f1ed11da8c92c12b53c8163f852bc24765cbc67cd17bb9b551c981b"
+  },
+  "compared_words_total": 419475456,
+  "decision": "Four-device component evidence admits preparation of the guarded native down-only candidate. The flag remains default off; native graph/state/STOP, full AgentOps replay/live TTCR, prefill and capacity qualification remain before production enablement.",
+  "device0_evidence": [
+    "hc-staging-component.json",
+    "hc-register-component.json"
+  ],
+  "pack_index_sha256": "b45023b64479b0f0f6f4fe425fc2f99eb2f97ee25b96fb5f1796406f4ce728a8",
+  "private_receipt_sha256": "1ac2818ed6803d1576311d5eac1183891f2949d38f919925fef0222efc7b4956",
+  "probe_elf_sha256": "d47344048456003b3550eb5d2da96b10065fdad16373e82d4bbae39abfe95d82",
+  "probe_source_commit": "8bae9b96539870e22c6adb925f30f64435c66272",
+  "runs": [
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 139825152,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 1,
+      "log_sha256": "a2fd688a463746a78c6b25806dabe84adb8e43180ba450bf3eccc6f83431267f",
+      "status": "PASS",
+      "summaries": [
+        {
+          "T": 1,
+          "candidate_chain_us": 277.680002,
+          "kind": "summary",
+          "ratio": 0.999712,
+          "reference_chain_us": 277.599998,
+          "saved_chain_us": -0.080004,
+          "variant": 9
+        },
+        {
+          "T": 2,
+          "candidate_chain_us": 333.160006,
+          "kind": "summary",
+          "ratio": 1.001801,
+          "reference_chain_us": 333.759993,
+          "saved_chain_us": 0.599988,
+          "variant": 9
+        },
+        {
+          "T": 3,
+          "candidate_chain_us": 384.599999,
+          "kind": "summary",
+          "ratio": 0.99948,
+          "reference_chain_us": 384.400003,
+          "saved_chain_us": -0.199996,
+          "variant": 9
+        },
+        {
+          "T": 4,
+          "candidate_chain_us": 468.879998,
+          "kind": "summary",
+          "ratio": 1.000427,
+          "reference_chain_us": 469.080009,
+          "saved_chain_us": 0.200011,
+          "variant": 9
+        },
+        {
+          "T": 5,
+          "candidate_chain_us": 613.639995,
+          "kind": "summary",
+          "ratio": 1.116876,
+          "reference_chain_us": 685.360014,
+          "saved_chain_us": 71.720019,
+          "variant": 9
+        },
+        {
+          "T": 6,
+          "candidate_chain_us": 656.759992,
+          "kind": "summary",
+          "ratio": 1.091114,
+          "reference_chain_us": 716.600001,
+          "saved_chain_us": 59.840009,
+          "variant": 9
+        },
+        {
+          "T": 7,
+          "candidate_chain_us": 741.480008,
+          "kind": "summary",
+          "ratio": 1.125209,
+          "reference_chain_us": 834.319994,
+          "saved_chain_us": 92.839986,
+          "variant": 9
+        },
+        {
+          "T": 8,
+          "candidate_chain_us": 803.359509,
+          "kind": "summary",
+          "ratio": 1.133739,
+          "reference_chain_us": 910.799995,
+          "saved_chain_us": 107.440487,
+          "variant": 9
+        }
+      ],
+      "wall_seconds": 1.8721517430385575
+    },
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 139825152,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 2,
+      "log_sha256": "150e5c6a9318fdb1aef6b746d49ea48ac6251894e5c5afa4cb8767caea817fad",
+      "status": "PASS",
+      "summaries": [
+        {
+          "T": 1,
+          "candidate_chain_us": 277.679995,
+          "kind": "summary",
+          "ratio": 0.999136,
+          "reference_chain_us": 277.440004,
+          "saved_chain_us": -0.239991,
+          "variant": 9
+        },
+        {
+          "T": 2,
+          "candidate_chain_us": 333.440006,
+          "kind": "summary",
+          "ratio": 1.00072,
+          "reference_chain_us": 333.680004,
+          "saved_chain_us": 0.239998,
+          "variant": 9
+        },
+        {
+          "T": 3,
+          "candidate_chain_us": 384.439997,
+          "kind": "summary",
+          "ratio": 1.002705,
+          "reference_chain_us": 385.479994,
+          "saved_chain_us": 1.039997,
+          "variant": 9
+        },
+        {
+          "T": 4,
+          "candidate_chain_us": 468.120001,
+          "kind": "summary",
+          "ratio": 1.00094,
+          "reference_chain_us": 468.560003,
+          "saved_chain_us": 0.440001,
+          "variant": 9
+        },
+        {
+          "T": 5,
+          "candidate_chain_us": 613.199994,
+          "kind": "summary",
+          "ratio": 1.117547,
+          "reference_chain_us": 685.279995,
+          "saved_chain_us": 72.080001,
+          "variant": 9
+        },
+        {
+          "T": 6,
+          "candidate_chain_us": 656.959996,
+          "kind": "summary",
+          "ratio": 1.090416,
+          "reference_chain_us": 716.360003,
+          "saved_chain_us": 59.400007,
+          "variant": 9
+        },
+        {
+          "T": 7,
+          "candidate_chain_us": 740.480006,
+          "kind": "summary",
+          "ratio": 1.124784,
+          "reference_chain_us": 832.87999,
+          "saved_chain_us": 92.399985,
+          "variant": 9
+        },
+        {
+          "T": 8,
+          "candidate_chain_us": 804.64001,
+          "kind": "summary",
+          "ratio": 1.130742,
+          "reference_chain_us": 909.839988,
+          "saved_chain_us": 105.199978,
+          "variant": 9
+        }
+      ],
+      "wall_seconds": 1.8708566880086437
+    },
+    {
+      "closure": {
+        "actual_captured_outputs": true,
+        "changed_actual_graph_inputs": true,
+        "compared_words": 139825152,
+        "inplace_and_guards": true,
+        "kind": "closure",
+        "prefix_widths_are_actual_width_trajectories": false,
+        "status": "PASS",
+        "weights_immutable": true
+      },
+      "device": 3,
+      "log_sha256": "c2bc597fb378fadb471549b3d86c47086b2cecbe05cad72c7c1688f1b9bfe9da",
+      "status": "PASS",
+      "summaries": [
+        {
+          "T": 1,
+          "candidate_chain_us": 278.159991,
+          "kind": "summary",
+          "ratio": 1.001438,
+          "reference_chain_us": 278.559998,
+          "saved_chain_us": 0.400007,
+          "variant": 9
+        },
+        {
+          "T": 2,
+          "candidate_chain_us": 333.119996,
+          "kind": "summary",
+          "ratio": 1.00036,
+          "reference_chain_us": 333.239995,
+          "saved_chain_us": 0.119999,
+          "variant": 9
+        },
+        {
+          "T": 3,
+          "candidate_chain_us": 383.319996,
+          "kind": "summary",
+          "ratio": 1.004278,
+          "reference_chain_us": 384.960003,
+          "saved_chain_us": 1.640007,
+          "variant": 9
+        },
+        {
+          "T": 4,
+          "candidate_chain_us": 467.599995,
+          "kind": "summary",
+          "ratio": 1.001625,
+          "reference_chain_us": 468.360007,
+          "saved_chain_us": 0.760011,
+          "variant": 9
+        },
+        {
+          "T": 5,
+          "candidate_chain_us": 613.359988,
+          "kind": "summary",
+          "ratio": 1.120256,
+          "reference_chain_us": 687.120005,
+          "saved_chain_us": 73.760018,
+          "variant": 9
+        },
+        {
+          "T": 6,
+          "candidate_chain_us": 656.359985,
+          "kind": "summary",
+          "ratio": 1.092023,
+          "reference_chain_us": 716.760248,
+          "saved_chain_us": 60.400262,
+          "variant": 9
+        },
+        {
+          "T": 7,
+          "candidate_chain_us": 739.999995,
+          "kind": "summary",
+          "ratio": 1.125568,
+          "reference_chain_us": 832.92,
+          "saved_chain_us": 92.920005,
+          "variant": 9
+        },
+        {
+          "T": 8,
+          "candidate_chain_us": 804.480001,
+          "kind": "summary",
+          "ratio": 1.1339,
+          "reference_chain_us": 912.199989,
+          "saved_chain_us": 107.719988,
+          "variant": 9
+        }
+      ],
+      "wall_seconds": 1.8708417799789459
+    }
+  ],
+  "runtime_flag_for_component": "STRATA_Q4_HC_DIRECT=0; baseline is stock, candidate uses explicit combined component API",
+  "scope": "The same combined width map on physical GPUs1/2/3, two actual AgentOps T8 frames, T1..7 prefixes, exact whole eight-HC chains and matched ABBA graphs. Complements the prior device0 selected-component receipts. Not native integration or E2E qualification.",
+  "status": "REMAINING_THREE_GPU_COMPONENT_PASS"
+}

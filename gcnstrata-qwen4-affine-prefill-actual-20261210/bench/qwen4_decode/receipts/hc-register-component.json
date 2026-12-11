@@ -1,0 +1,267 @@
+{
+  "T8_direct_kernel_resources": [
+    {
+      "T": 8,
+      "blocks": 65,
+      "dynamic_LDS": 0,
+      "group_segment_fixed_size": 0,
+      "max_flat_workgroup_size": 128,
+      "prefetch_chunks": 4,
+      "private_segment_fixed_size": 300,
+      "sgpr_count": 48,
+      "symbol": "_ZN6strata7kernels12_GLOBAL__N_124q4_hc_down_direct_kernelILi8ELi8ELi4EEEvNS1_7GrMultiE",
+      "threads": 128,
+      "token_group": 8,
+      "variants": [
+        5
+      ],
+      "vgpr_count": 256,
+      "wavefront_size": 64
+    },
+    {
+      "T": 8,
+      "blocks": 260,
+      "dynamic_LDS": 0,
+      "group_segment_fixed_size": 0,
+      "max_flat_workgroup_size": 128,
+      "prefetch_chunks": 4,
+      "private_segment_fixed_size": 0,
+      "sgpr_count": 18,
+      "symbol": "_ZN6strata7kernels12_GLOBAL__N_124q4_hc_down_direct_kernelILi8ELi2ELi4EEEvNS1_7GrMultiE",
+      "threads": 128,
+      "token_group": 2,
+      "variants": [
+        6
+      ],
+      "vgpr_count": 137,
+      "wavefront_size": 64
+    },
+    {
+      "T": 8,
+      "blocks": 65,
+      "dynamic_LDS": 0,
+      "group_segment_fixed_size": 0,
+      "max_flat_workgroup_size": 128,
+      "prefetch_chunks": 1,
+      "private_segment_fixed_size": 0,
+      "sgpr_count": 16,
+      "symbol": "_ZN6strata7kernels12_GLOBAL__N_124q4_hc_down_direct_kernelILi8ELi8ELi1EEEvNS1_7GrMultiE",
+      "threads": 128,
+      "token_group": 8,
+      "variants": [
+        7
+      ],
+      "vgpr_count": 113,
+      "wavefront_size": 64
+    },
+    {
+      "T": 8,
+      "blocks": 260,
+      "dynamic_LDS": 0,
+      "group_segment_fixed_size": 0,
+      "max_flat_workgroup_size": 128,
+      "prefetch_chunks": 1,
+      "private_segment_fixed_size": 0,
+      "sgpr_count": 18,
+      "symbol": "_ZN6strata7kernels12_GLOBAL__N_124q4_hc_down_direct_kernelILi8ELi2ELi1EEEvNS1_7GrMultiE",
+      "threads": 128,
+      "token_group": 2,
+      "variants": [
+        8
+      ],
+      "vgpr_count": 39,
+      "wavefront_size": 64
+    }
+  ],
+  "actual_HC_reads": 8,
+  "arithmetic_closure": {
+    "actual_captured_outputs": true,
+    "changed_actual_graph_inputs": true,
+    "compared_words": 254201856,
+    "inplace_and_guards": true,
+    "kind": "closure",
+    "prefix_widths_are_actual_width_trajectories": false,
+    "status": "PASS",
+    "weights_immutable": true
+  },
+  "candidate_map": {
+    "1": "stock",
+    "2": "stock",
+    "3": "stock",
+    "4": "stock",
+    "5": 6,
+    "6": 8,
+    "7": 6,
+    "8": 8
+  },
+  "capture_elf_sha256": "38b15305c80518143efd607a9eac5b61c18760f9bd6ec62d4c60f6cc91b124cb",
+  "capture_receipts_sha256": {
+    "capture-export.private.json": "4b66cef7d654eaf70c5aee085f8d8110871c5447254f7808ceb2b7a9af30900f",
+    "capture-index.private.json": "0d76cfa6cb046ca8076562bbf2c7f5320450ed3c7e0e867e885e67eb91f94634",
+    "identity.private.json": "0a33e5814a9fd2bea63074c898088fd7714f59a33a309043b28b0c825ac69047",
+    "summary.private.json": "e4ce29b62f1ed11da8c92c12b53c8163f852bc24765cbc67cd17bb9b551c981b"
+  },
+  "capture_source_commit": "0e080c5329024d790e3a185045486f45d9054bd8",
+  "decision": "Gate the combined measured map on the other three GPUs, then consider a default-off native down-only replacement. Preserve existing fused T1..4 and norm/up/stamps. No production promotion or engine gain is established here.",
+  "distinct_weight_bytes": 67895296,
+  "interpretation": [
+    "Variant8 atT8:910.399258 to802.079514us per eight-HC chain,1.135049x;108.319744us saved,13.539968us/read. At80 HC reads this component saving would be1.083ms/window if it transferred unchanged; this is only a linear component budget, not an E2E result.",
+    "Token-pairs with bounded prefetch improve T6 by1.088756x; prior four-chunk variant6 remains faster at prefixesT5 andT7. T1..4 retain their checked fused kernel.",
+    "Removing private scratch from fullT variant7 did not yield a useful T8 gain; register count alone is not a sufficient performance model.",
+    "The remaining original up stage is unchanged. Its separately measured verifier profile motivates an independent token-group experiment after preserving this bounded gain."
+  ],
+  "pack_index_sha256": "b45023b64479b0f0f6f4fe425fc2f99eb2f97ee25b96fb5f1796406f4ce728a8",
+  "private_log_sha256": "d4d2708318c31d266f1af8c36684be218a1f61342c73700faac546b6e9cdb16f",
+  "private_receipt_sha256": "d4809d593ccd822aba2a8e431e0ae49613056a4ef1776c9178d9550e99d2b708",
+  "probe_elf_sha256": "8ab6b1bc26f943694f9a4f260768a9a4def54c34330dfd0b8c240f0dd6db4118",
+  "probe_source_commit": "3be80fb622623a063838bf4c63d1f455a8e99404",
+  "probe_wall_seconds": 3.026666435995139,
+  "scope": "Eight actual HC reads; two AgentOps T8 frames and T1..7 prefixes, physical device0, matched whole-chain graph ABBA. Not E2E TG, actual narrow-width trajectories or HBM attribution.",
+  "status": "EXACT_COMPONENT_PASS_WIDE_TOKEN_PAIR_GAIN",
+  "timings": [
+    {
+      "T": 1,
+      "candidate_chain_us": 397.319496,
+      "kind": "summary",
+      "ratio": 0.698882,
+      "reference_chain_us": 277.679496,
+      "saved_chain_us": -119.64,
+      "variant": 7
+    },
+    {
+      "T": 1,
+      "candidate_chain_us": 397.439994,
+      "kind": "summary",
+      "ratio": 0.698469,
+      "reference_chain_us": 277.599499,
+      "saved_chain_us": -119.840495,
+      "variant": 8
+    },
+    {
+      "T": 2,
+      "candidate_chain_us": 463.086993,
+      "kind": "summary",
+      "ratio": 0.718925,
+      "reference_chain_us": 332.924753,
+      "saved_chain_us": -130.162239,
+      "variant": 7
+    },
+    {
+      "T": 2,
+      "candidate_chain_us": 463.399507,
+      "kind": "summary",
+      "ratio": 0.718775,
+      "reference_chain_us": 333.080001,
+      "saved_chain_us": -130.319506,
+      "variant": 8
+    },
+    {
+      "T": 3,
+      "candidate_chain_us": 519.799501,
+      "kind": "summary",
+      "ratio": 0.74067,
+      "reference_chain_us": 385.000005,
+      "saved_chain_us": -134.799495,
+      "variant": 7
+    },
+    {
+      "T": 3,
+      "candidate_chain_us": 513.55949,
+      "kind": "summary",
+      "ratio": 0.747722,
+      "reference_chain_us": 383.999757,
+      "saved_chain_us": -129.559733,
+      "variant": 8
+    },
+    {
+      "T": 4,
+      "candidate_chain_us": 594.959751,
+      "kind": "summary",
+      "ratio": 0.787684,
+      "reference_chain_us": 468.639992,
+      "saved_chain_us": -126.319759,
+      "variant": 7
+    },
+    {
+      "T": 4,
+      "candidate_chain_us": 533.959493,
+      "kind": "summary",
+      "ratio": 0.87602,
+      "reference_chain_us": 467.758998,
+      "saved_chain_us": -66.200495,
+      "variant": 8
+    },
+    {
+      "T": 5,
+      "candidate_chain_us": 651.439264,
+      "kind": "summary",
+      "ratio": 1.0525,
+      "reference_chain_us": 685.639501,
+      "saved_chain_us": 34.200236,
+      "variant": 7
+    },
+    {
+      "T": 5,
+      "candidate_chain_us": 642.319739,
+      "kind": "summary",
+      "ratio": 1.06682,
+      "reference_chain_us": 685.239241,
+      "saved_chain_us": 42.919502,
+      "variant": 8
+    },
+    {
+      "T": 6,
+      "candidate_chain_us": 741.119266,
+      "kind": "summary",
+      "ratio": 0.967401,
+      "reference_chain_us": 716.959506,
+      "saved_chain_us": -24.159759,
+      "variant": 7
+    },
+    {
+      "T": 6,
+      "candidate_chain_us": 658.479258,
+      "kind": "summary",
+      "ratio": 1.088756,
+      "reference_chain_us": 716.922984,
+      "saved_chain_us": 58.443725,
+      "variant": 8
+    },
+    {
+      "T": 7,
+      "candidate_chain_us": 825.403482,
+      "kind": "summary",
+      "ratio": 1.012305,
+      "reference_chain_us": 835.559756,
+      "saved_chain_us": 10.156274,
+      "variant": 7
+    },
+    {
+      "T": 7,
+      "candidate_chain_us": 801.039487,
+      "kind": "summary",
+      "ratio": 1.042544,
+      "reference_chain_us": 835.119247,
+      "saved_chain_us": 34.07976,
+      "variant": 8
+    },
+    {
+      "T": 8,
+      "candidate_chain_us": 912.999257,
+      "kind": "summary",
+      "ratio": 0.996758,
+      "reference_chain_us": 910.039246,
+      "saved_chain_us": -2.960011,
+      "variant": 7
+    },
+    {
+      "T": 8,
+      "candidate_chain_us": 802.079514,
+      "kind": "summary",
+      "ratio": 1.135049,
+      "reference_chain_us": 910.399258,
+      "saved_chain_us": 108.319744,
+      "variant": 8
+    }
+  ]
+}

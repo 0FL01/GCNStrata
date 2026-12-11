@@ -1,0 +1,17 @@
+{
+  "GPU_qualified": false,
+  "commit": "9b506394674ac6165c06005c78295221365a50fa",
+  "files": {
+    "PW2_REVIEW_RU.md": "601754040a4f92e484bdfe37e304a160713823a507e8ac6c4b57f0ddcec7b178",
+    "README_RU.md": "cc9bd5f4bcf76570f931f2cacac42a86d0afdab0c810099a2e3b6e58cbb8fd40",
+    "build_main_t1_v4_delta.py": "0607269240ff204b03bbeb8a1b9297cf874acbccf7dab6c6c86d1faabece9e0f",
+    "prepare_source_t1_v4.py": "8850cb2ab06e036adc8f27177af0a04c081f232100afe039dfdd1f2692ca8305",
+    "pw2-review-receipt.json": "6767f77a56dff43d9b4e830e2ce869f0fbe39ea12057737fc8015b74dc3166b3",
+    "release_contract.py": "d40141130c1d5ff94fcad5d28598c60d02fd65fc852bd7d0b64688a4f582bec5"
+  },
+  "observer_revision": "v2 exact nine-library inventory; four original hot-library pins retained",
+  "preserved_v1_failure_report_sha256": "844947d8f41b686941cd2769da2af70070711a1cd2f137938499af3169da9ff6",
+  "production_promoted": false,
+  "schema": "canonical-t1-roleview-v4-build-tools-v1",
+  "source_manifest_sha256": "b9ee3fd8b7b75badc272818714a858db9e0a9608a376451b1f9863d99a4a344e"
+}

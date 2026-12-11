@@ -1,0 +1,123 @@
+{
+  "status": "PASS",
+  "source": "pinned donor plain Torch equations",
+  "draft": "actual BF16 Qwen4 checkpoint",
+  "inputs": "synthetic taps/embeddings, synthetic 512-row head; not AgentOps acceptance",
+  "context": [
+    {
+      "layer": 0,
+      "key_rel_l2": 5.35006344876658e-07,
+      "value_rel_l2": 4.7405962446926923e-07
+    },
+    {
+      "layer": 1,
+      "key_rel_l2": 5.19966003329097e-07,
+      "value_rel_l2": 4.4605916943820955e-07
+    },
+    {
+      "layer": 2,
+      "key_rel_l2": 4.5599676945508575e-07,
+      "value_rel_l2": 4.236930165740388e-07
+    },
+    {
+      "layer": 3,
+      "key_rel_l2": 4.888070031854077e-07,
+      "value_rel_l2": 4.24801724660856e-07
+    },
+    {
+      "layer": 4,
+      "key_rel_l2": 5.691810593368145e-07,
+      "value_rel_l2": 5.14824400049283e-07
+    }
+  ],
+  "blocks": [
+    {
+      "position": 0,
+      "block": 2,
+      "prefix": 0,
+      "hidden_rel_l2": 2.606423726767018e-06,
+      "hidden_max_abs": 2.3603439331054688e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 0,
+      "block": 8,
+      "prefix": 0,
+      "hidden_rel_l2": 1.3357867316831526e-06,
+      "hidden_max_abs": 2.09808349609375e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 4,
+      "block": 2,
+      "prefix": 4,
+      "hidden_rel_l2": 2.699565470959592e-06,
+      "hidden_max_abs": 3.5762786865234375e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 4,
+      "block": 8,
+      "prefix": 4,
+      "hidden_rel_l2": 1.3272781971924499e-06,
+      "hidden_max_abs": 2.1457672119140625e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 2048,
+      "block": 2,
+      "prefix": 2047,
+      "hidden_rel_l2": 5.473043001823594e-06,
+      "hidden_max_abs": 8.392333984375e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 2048,
+      "block": 8,
+      "prefix": 2047,
+      "hidden_rel_l2": 1.794043113027467e-06,
+      "hidden_max_abs": 4.00543212890625e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 6701,
+      "block": 2,
+      "prefix": 2047,
+      "hidden_rel_l2": 5.333745437318333e-06,
+      "hidden_max_abs": 8.034706115722656e-05,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    },
+    {
+      "position": 6701,
+      "block": 8,
+      "prefix": 2047,
+      "hidden_rel_l2": 1.4677383814884897e-05,
+      "hidden_max_abs": 0.00036334991455078125,
+      "selector_path_equal": true,
+      "head_top1_equal": true
+    }
+  ],
+  "bf16_payload_parity": {
+    "tensors": 81,
+    "coefficients": 395158784,
+    "bitwise_f32": true
+  },
+  "portable_codec_gqa_tests": 3,
+  "source_identity": {
+    "draft_sha256": "4e3db7408116acb5838afa5f4db98524fcae329ce88fbf7f6dc7ea906d2945d2",
+    "donor_pin": "57471502fcea7db6c958c67e86915ee92ab50b7d",
+    "donor_reference_sha256": "c1ced79077a7646f0fa68b6c930d29916fdb5374737858c0409d0ef829bab331"
+  },
+  "long_position_caveat": {
+    "position": 350000,
+    "B8_hidden_rel_l2": 0.002947368228219634,
+    "scope": "independent NumPy/Torch float32 RoPE; initial tight tolerance failed; not a native device result"
+  }
+}

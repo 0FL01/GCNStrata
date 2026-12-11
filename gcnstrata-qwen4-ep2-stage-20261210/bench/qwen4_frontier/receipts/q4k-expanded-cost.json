@@ -1,0 +1,443 @@
+{
+  "kind": "Q4_K_EPHEMERAL_CODES_SOURCE_COST_V1",
+  "source_sha256": {
+    "routing": "e28e9e636e6dbfe13ddfc170c315fa0c39d8b9cc79855d8e88a9b7ceec0956c7",
+    "trace": "d7b22038ef4727cdb788f8ffdee50e7732937071f748cecb78f40af1bcecd686",
+    "retained_micro": "ccb87be0ee53235c53b5bcac3fd1d122975ee8d4c4f0239c787b687f1341c93e"
+  },
+  "staging_capacity_bytes": 536870912,
+  "outer_stage_guard_bytes": 512,
+  "full_A256_LDS_bytes": 45376,
+  "selected_A128_halves_LDS_bytes": 28992,
+  "LDS_scope": "Q4_K I128/J64 four waves; source allocation, not measured occupancy",
+  "actual_capture_prefix_scenarios": [
+    {
+      "tokens": 1,
+      "order": "full",
+      "active_experts": 8,
+      "selected_J_groups": {
+        "8": 1
+      },
+      "live_GU_CTAs": 128,
+      "padded_GU_values": 65536,
+      "useful_GU_values": 8192,
+      "stock_QS_load_source_bytes": 8388608,
+      "candidate_QS_load_source_bytes": 16777216,
+      "extra_LDS_QS_store_source_bytes": 8388608,
+      "expand_read_source_bytes": 8388608,
+      "expand_write_source_bytes": 16777216,
+      "extra_no_cache_source_bytes": 33554432,
+      "serial_service_scenario_ms_at_760GB_s": 0.04415056842105263,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 1,
+      "order": "id",
+      "active_experts": 8,
+      "selected_J_groups": {
+        "8": 1
+      },
+      "live_GU_CTAs": 128,
+      "padded_GU_values": 65536,
+      "useful_GU_values": 8192,
+      "stock_QS_load_source_bytes": 8388608,
+      "candidate_QS_load_source_bytes": 16777216,
+      "extra_LDS_QS_store_source_bytes": 8388608,
+      "expand_read_source_bytes": 8388608,
+      "expand_write_source_bytes": 16777216,
+      "extra_no_cache_source_bytes": 33554432,
+      "serial_service_scenario_ms_at_760GB_s": 0.04415056842105263,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 33,
+      "order": "full",
+      "active_experts": 82,
+      "selected_J_groups": {
+        "8": 5,
+        "24": 1
+      },
+      "live_GU_CTAs": 1312,
+      "padded_GU_values": 933888,
+      "useful_GU_values": 270336,
+      "stock_QS_load_source_bytes": 85983232,
+      "candidate_QS_load_source_bytes": 171966464,
+      "extra_LDS_QS_store_source_bytes": 85983232,
+      "expand_read_source_bytes": 85983232,
+      "expand_write_source_bytes": 171966464,
+      "extra_no_cache_source_bytes": 343932928,
+      "serial_service_scenario_ms_at_760GB_s": 0.4525433263157895,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 33,
+      "order": "id",
+      "active_experts": 82,
+      "selected_J_groups": {
+        "8": 2,
+        "24": 3,
+        "16": 1
+      },
+      "live_GU_CTAs": 1184,
+      "padded_GU_values": 1589248,
+      "useful_GU_values": 270336,
+      "stock_QS_load_source_bytes": 85983232,
+      "candidate_QS_load_source_bytes": 171966464,
+      "extra_LDS_QS_store_source_bytes": 85983232,
+      "expand_read_source_bytes": 85983232,
+      "expand_write_source_bytes": 171966464,
+      "extra_no_cache_source_bytes": 343932928,
+      "serial_service_scenario_ms_at_760GB_s": 0.4525433263157895,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 257,
+      "order": "full",
+      "active_experts": 150,
+      "selected_J_groups": {
+        "8": 5,
+        "16": 1,
+        "24": 1,
+        "40": 1,
+        "64": 1,
+        "32": 1
+      },
+      "live_GU_CTAs": 2032,
+      "padded_GU_values": 3735552,
+      "useful_GU_values": 2105344,
+      "stock_QS_load_source_bytes": 165675008,
+      "candidate_QS_load_source_bytes": 331350016,
+      "extra_LDS_QS_store_source_bytes": 165675008,
+      "expand_read_source_bytes": 157286400,
+      "expand_write_source_bytes": 314572800,
+      "extra_no_cache_source_bytes": 637534208,
+      "serial_service_scenario_ms_at_760GB_s": 0.8388608000000001,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 257,
+      "order": "id",
+      "active_experts": 150,
+      "selected_J_groups": {
+        "64": 3,
+        "40": 3,
+        "48": 3,
+        "32": 1
+      },
+      "live_GU_CTAs": 1280,
+      "padded_GU_values": 8208384,
+      "useful_GU_values": 2105344,
+      "stock_QS_load_source_bytes": 167772160,
+      "candidate_QS_load_source_bytes": 335544320,
+      "extra_LDS_QS_store_source_bytes": 167772160,
+      "expand_read_source_bytes": 157286400,
+      "expand_write_source_bytes": 314572800,
+      "extra_no_cache_source_bytes": 639631360,
+      "serial_service_scenario_ms_at_760GB_s": 0.8416202105263157,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 512,
+      "order": "full",
+      "active_experts": 184,
+      "selected_J_groups": {
+        "8": 5,
+        "16": 2,
+        "24": 1,
+        "40": 2,
+        "64": 1,
+        "48": 1
+      },
+      "live_GU_CTAs": 2536,
+      "padded_GU_values": 6389760,
+      "useful_GU_values": 4194304,
+      "stock_QS_load_source_bytes": 231735296,
+      "candidate_QS_load_source_bytes": 463470592,
+      "extra_LDS_QS_store_source_bytes": 231735296,
+      "expand_read_source_bytes": 192937984,
+      "expand_write_source_bytes": 385875968,
+      "extra_no_cache_source_bytes": 810549248,
+      "serial_service_scenario_ms_at_760GB_s": 1.0665121684210526,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 512,
+      "order": "id",
+      "active_experts": 184,
+      "selected_J_groups": {
+        "64": 7,
+        "48": 3,
+        "32": 1,
+        "40": 1
+      },
+      "live_GU_CTAs": 1696,
+      "padded_GU_values": 12066816,
+      "useful_GU_values": 4194304,
+      "stock_QS_load_source_bytes": 222298112,
+      "candidate_QS_load_source_bytes": 444596224,
+      "extra_LDS_QS_store_source_bytes": 222298112,
+      "expand_read_source_bytes": 192937984,
+      "expand_write_source_bytes": 385875968,
+      "extra_no_cache_source_bytes": 801112064,
+      "serial_service_scenario_ms_at_760GB_s": 1.0540948210526315,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 2560,
+      "order": "full",
+      "active_experts": 230,
+      "selected_J_groups": {
+        "8": 3,
+        "16": 2,
+        "24": 1,
+        "32": 1,
+        "40": 2,
+        "64": 6
+      },
+      "live_GU_CTAs": 4312,
+      "padded_GU_values": 24444928,
+      "useful_GU_values": 20971520,
+      "stock_QS_load_source_bytes": 498073600,
+      "candidate_QS_load_source_bytes": 996147200,
+      "extra_LDS_QS_store_source_bytes": 498073600,
+      "expand_read_source_bytes": 241172480,
+      "expand_write_source_bytes": 482344960,
+      "extra_no_cache_source_bytes": 1221591040,
+      "serial_service_scenario_ms_at_760GB_s": 1.6073566315789474,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    },
+    {
+      "tokens": 2560,
+      "order": "id",
+      "active_experts": 230,
+      "selected_J_groups": {
+        "64": 14,
+        "48": 1
+      },
+      "live_GU_CTAs": 3768,
+      "padded_GU_values": 30572544,
+      "useful_GU_values": 20971520,
+      "stock_QS_load_source_bytes": 493879296,
+      "candidate_QS_load_source_bytes": 987758592,
+      "extra_LDS_QS_store_source_bytes": 493879296,
+      "expand_read_source_bytes": 241172480,
+      "expand_write_source_bytes": 482344960,
+      "extra_no_cache_source_bytes": 1217396736,
+      "serial_service_scenario_ms_at_760GB_s": 1.6018378105263158,
+      "scope": "source byte extents; not HBM transactions, measured memory time, lower bound on wall time or PP gain"
+    }
+  ],
+  "actual_R1_trace": {
+    "per_owner": [
+      {
+        "request": 1,
+        "owner": 0,
+        "layer_calls": 8,
+        "active_expert_instances": 1479,
+        "stock_QS_load_source_bytes": 1766850560,
+        "expand_read_source_bytes": 1550843904,
+        "expand_write_source_bytes": 3101687808,
+        "extra_no_cache_source_bytes": 6419382272,
+        "serial_service_scenario_ms_at_760GB_s": 8.446555621052632
+      },
+      {
+        "request": 1,
+        "owner": 1,
+        "layer_calls": 40,
+        "active_expert_instances": 7550,
+        "stock_QS_load_source_bytes": 8847884288,
+        "expand_read_source_bytes": 7916748800,
+        "expand_write_source_bytes": 15833497600,
+        "extra_no_cache_source_bytes": 32598130688,
+        "serial_service_scenario_ms_at_760GB_s": 42.89227722105264
+      },
+      {
+        "request": 1,
+        "owner": 2,
+        "layer_calls": 40,
+        "active_expert_instances": 7426,
+        "stock_QS_load_source_bytes": 8767143936,
+        "expand_read_source_bytes": 7786725376,
+        "expand_write_source_bytes": 15573450752,
+        "extra_no_cache_source_bytes": 32127320064,
+        "serial_service_scenario_ms_at_760GB_s": 42.27278955789473
+      },
+      {
+        "request": 1,
+        "owner": 3,
+        "layer_calls": 8,
+        "active_expert_instances": 1614,
+        "stock_QS_load_source_bytes": 1863319552,
+        "expand_read_source_bytes": 1692401664,
+        "expand_write_source_bytes": 3384803328,
+        "extra_no_cache_source_bytes": 6940524544,
+        "serial_service_scenario_ms_at_760GB_s": 9.132269136842105
+      },
+      {
+        "request": 2,
+        "owner": 0,
+        "layer_calls": 26,
+        "active_expert_instances": 6187,
+        "stock_QS_load_source_bytes": 13070499840,
+        "expand_read_source_bytes": 6487539712,
+        "expand_write_source_bytes": 12975079424,
+        "extra_no_cache_source_bytes": 32533118976,
+        "serial_service_scenario_ms_at_760GB_s": 42.80673549473684
+      },
+      {
+        "request": 2,
+        "owner": 1,
+        "layer_calls": 130,
+        "active_expert_instances": 30770,
+        "stock_QS_load_source_bytes": 64118325248,
+        "expand_read_source_bytes": 32264683520,
+        "expand_write_source_bytes": 64529367040,
+        "extra_no_cache_source_bytes": 160912375808,
+        "serial_service_scenario_ms_at_760GB_s": 211.7268102736842
+      },
+      {
+        "request": 2,
+        "owner": 2,
+        "layer_calls": 130,
+        "active_expert_instances": 30234,
+        "stock_QS_load_source_bytes": 64029196288,
+        "expand_read_source_bytes": 31702646784,
+        "expand_write_source_bytes": 63405293568,
+        "extra_no_cache_source_bytes": 159137136640,
+        "serial_service_scenario_ms_at_760GB_s": 209.3909692631579
+      },
+      {
+        "request": 2,
+        "owner": 3,
+        "layer_calls": 26,
+        "active_expert_instances": 6264,
+        "stock_QS_load_source_bytes": 12801015808,
+        "expand_read_source_bytes": 6568280064,
+        "expand_write_source_bytes": 13136560128,
+        "extra_no_cache_source_bytes": 32505856000,
+        "serial_service_scenario_ms_at_760GB_s": 42.77086315789474
+      },
+      {
+        "request": 3,
+        "owner": 0,
+        "layer_calls": 32,
+        "active_expert_instances": 7826,
+        "stock_QS_load_source_bytes": 22259171328,
+        "expand_read_source_bytes": 8206155776,
+        "expand_write_source_bytes": 16412311552,
+        "extra_no_cache_source_bytes": 46877638656,
+        "serial_service_scenario_ms_at_760GB_s": 61.681103494736846
+      },
+      {
+        "request": 3,
+        "owner": 1,
+        "layer_calls": 160,
+        "active_expert_instances": 38780,
+        "stock_QS_load_source_bytes": 110951923712,
+        "expand_read_source_bytes": 40663777280,
+        "expand_write_source_bytes": 81327554560,
+        "extra_no_cache_source_bytes": 232943255552,
+        "serial_service_scenario_ms_at_760GB_s": 306.50428362105265
+      },
+      {
+        "request": 3,
+        "owner": 2,
+        "layer_calls": 160,
+        "active_expert_instances": 38204,
+        "stock_QS_load_source_bytes": 110738014208,
+        "expand_read_source_bytes": 40059797504,
+        "expand_write_source_bytes": 80119595008,
+        "extra_no_cache_source_bytes": 230917406720,
+        "serial_service_scenario_ms_at_760GB_s": 303.8386930526316
+      },
+      {
+        "request": 3,
+        "owner": 3,
+        "layer_calls": 32,
+        "active_expert_instances": 7869,
+        "stock_QS_load_source_bytes": 22220374016,
+        "expand_read_source_bytes": 8251244544,
+        "expand_write_source_bytes": 16502489088,
+        "extra_no_cache_source_bytes": 46974107648,
+        "serial_service_scenario_ms_at_760GB_s": 61.80803637894737
+      }
+    ],
+    "actual_Q4_call_rows_histogram": {
+      "1": {
+        "512": 72,
+        "511": 24
+      },
+      "2": {
+        "2560": 288,
+        "2047": 24
+      },
+      "3": {
+        "4096": 360,
+        "4095": 24
+      }
+    },
+    "scope": "retained instrumented R1 call counts only; do not equate startup pipe512 to every MMQ batch, and do not sum owner service scenarios as PP wall time"
+  },
+  "retained_single_process_micro_ms": [
+    {
+      "order": "id",
+      "schedule": "grouped",
+      "chain_ms": 18.838715,
+      "exact": true,
+      "tokens": 2560
+    },
+    {
+      "order": "id",
+      "schedule": "phased",
+      "chain_ms": 18.48863,
+      "exact": true,
+      "tokens": 2560
+    },
+    {
+      "order": "id",
+      "schedule": "bucketed",
+      "chain_ms": 16.296152,
+      "exact": true,
+      "tokens": 2560
+    },
+    {
+      "order": "full",
+      "schedule": "grouped",
+      "chain_ms": 15.390392,
+      "exact": true,
+      "tokens": 2560
+    },
+    {
+      "order": "full",
+      "schedule": "phased",
+      "chain_ms": 15.150073,
+      "exact": true,
+      "tokens": 2560
+    },
+    {
+      "order": "full",
+      "schedule": "bucketed",
+      "chain_ms": 13.890873,
+      "exact": true,
+      "tokens": 2560
+    }
+  ],
+  "compiled_unpack_savings": null,
+  "compiled_unpack_CSE_or_hoisting": null,
+  "source_operations_per_full_K_output": {
+    "dot4": 512,
+    "mask": 512,
+    "right_shift_nonzero": 256,
+    "scope": "unoptimized expression counts only; never a dynamic ISA saving claim"
+  },
+  "interpretation": [
+    "The global staging removes source nibble expressions from the consumer and leaves Q4 metadata/fold unchanged.",
+    "Expanded global code loads and LDS code writes double. Expansion reads packed qs and writes codes every candidate chain.",
+    "760 GB/s is a separately measured standalone HBM service anchor, not an effective bandwidth assertion for this workload.",
+    "Cache reuse, line amplification, instruction hoisting, LDS issue and changed spills/occupancy require actual compile/counters/timings.",
+    "The next decision uses clean expand+GU+originalDown timing. Standalone GU timing without expansion cannot admit the hypothesis."
+  ],
+  "GPU_execution": false,
+  "performance_prediction": false,
+  "production_change": false
+}

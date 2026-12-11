@@ -1,0 +1,176 @@
+{
+  "campaign": "R10",
+  "counts": {
+    "admission_rejection": 0,
+    "completed_zero": 8,
+    "dependency_rejection": 0,
+    "failed_nonzero": 3,
+    "submitted": 11,
+    "timed_out": 0,
+    "unresolved": 0
+  },
+  "date": "2026-12-10",
+  "interpretation": "Campaign reached its configured deadline with no running, pending or unresolved jobs. The original worker stopping=true/campaign_deadline is retained; no failure is relabeled. Guard recovered the selected release and exited zero. No candidate was promoted.",
+  "lease_exit": 0,
+  "production": {
+    "authenticated_smoke_and_unauthenticated_rejection": true,
+    "final_qualification_sha256": "a83eb7deb58cdbac1136af710a6e7695c5dc69aa7847e24a0bc7a3dea847fd7b",
+    "healthy_loaded_idle": true,
+    "installed_probe_plan_sha256": "1806fa6e977152a24f6e636ed31c554ae78bab4c585ad5de6e1c032189bfe527",
+    "old_owner_processes_gone": true,
+    "selection_changed": false
+  },
+  "raw_closure_sha256": "c84c892ba6d6fdf304fba8d6d54623c0747b492c32cc9ecef37be80f86b7a577",
+  "results": [
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "001-target-pin",
+      "job_sha256": "be90fc4ce813bf740c46a01edb444c352f9194fa224f9a6bec4be2782a952f19",
+      "result_sha256": "d18689e8a4593c60d4771ca123a3d39e139c6ee943948c0eee9817b9ffbcd07f",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 57.585748557
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "010-selected-prefill-capture",
+      "job_sha256": "791bdc4b7f67dda866c5f00ee59c34c885432bb89f9a4009e4aa3fb8bf7e8f42",
+      "result_sha256": "b638a0f465642f6bce57f869f673c4f49dd43e0ed4538e5598cbaedef7a8d35f",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 27.306070098
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "020-hc-short-own-target",
+      "job_sha256": "1317ee8f517bae78a4f10c715a9c5d9a7aad56a9df4de3cbb0134766461462b4",
+      "result_sha256": "e22af8b4229855f8995c223e57448099dcf2b493e414f3087d1883df3612e640",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 53.235412439
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "030-native-q4-affine-token-tile",
+      "job_sha256": "fb566547bdd476618cc1d48c629fca04acf8e8530ffd9c0878c254d916675309",
+      "result_sha256": "527670d6ad0101aa50ad9e4acee627a004fa83175c943ffd2679a4d7ab012035",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 16.018633429
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "035-cpu-staging-gap",
+      "job_sha256": "d1bb2712631ccdd62b0d7683259bf759ff5f8ac11acc1304a2c975c7c7092cb5",
+      "result_sha256": "00bda222150e629fba4f3ee068e6fd0b1fa85b46518428be67659fb44af03b97",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 116.854415306
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "038-cpu-staging-gap",
+      "job_sha256": "4d61e4932a64d3e1e616802bb61d18fdc395c16638e5a34898721ea47df2a965",
+      "result_sha256": "81205163a0ffe008892cc5f322c93df340e9c82467107c1e2aa5058d82001913",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 72.760790525
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "040-hc-v2-short-own-target",
+      "job_sha256": "8c53ade7e17b07b3d72f2f37c9ef73d31975c0c46636e4c21ea32b04d059f5cd",
+      "result_sha256": "8c497d3b4da7d144cb2c9ff677c506d400efd749e49b91302bdd15b226d68d05",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 57.386533536
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "041-hc-v2-prefill-cost",
+      "job_sha256": "e4256ec191326cb60224794b20a1fdc9fc3a7912ef87f0cfddf973a55dda4f5c",
+      "result_sha256": "58129cca211795c68031d6c793cd9cddc723dd0901df24b5ed14f84dfeb5b546",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 146.174196963
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "050-native-q4-actual-prefill",
+      "job_sha256": "4a73cc5a4d3adcc98299873734a6c8881dd91437e8a3a4e247e39182cb86b081",
+      "result_sha256": "59749804900ddee6eba37484d3d5511d219d336c4a2dce7184c89f090cbf6a8c",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 12.05974059
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "060-cpu-staging-gap",
+      "job_sha256": "802f339f8be13015766287faa43d12ef3a6f4c74ebdebc09521d7c861004ecab",
+      "result_sha256": "a7e7abe18758c93c4b7f3fde100682c377e0180e7e15c7f6960c95e9452bfa4f",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 132.840511228
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "070-adaptive-phase-three-arm",
+      "job_sha256": "33ab7fcb639a1f5a594959955a9f34cee2bafbb1e43775f2e7ccb7e1069c39a5",
+      "result_sha256": "c02f819663ae331a6c9678a9bd5f41549cf538dabfdaef5033e8949423bc9a87",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 101.034796907
+    }
+  ],
+  "schema": "qwen4.r10.campaign-closure.public.v1",
+  "scope": {
+    "current_kfd_empty_claim": false,
+    "gpu_cleanup_before_recovery": "all job cleanup errors absent; guarded lease recovery required empty KFD before selected start",
+    "native_gates_are_not_live_HTTP_qualification": true,
+    "production_service_uses_gpus_after_recovery": true,
+    "throughput_goal_complete": false
+  },
+  "selected_identity": {
+    "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "specific_failure": {
+    "020-hc-short-own-target": "Original HC short-target failure retained; fresh040 is a separate successful corrected gate.",
+    "041-hc-v2-prefill-cost": "HC prefill performance screen returned nonzero; its regression is retained.",
+    "070-adaptive-phase-three-arm": "Diagnostic ON initialization refused before request; original/OFF receipts retained; R11 diagnosis continues."
+  },
+  "status": "CLOSED_RECOVERED_SELECTED_PRODUCTION",
+  "worker": {
+    "error": null,
+    "finished_ns": 1796918650375707234,
+    "jobs_completed": 11,
+    "pending_jobs": [],
+    "stop_reason": "campaign_deadline",
+    "stopping": true,
+    "unresolved_jobs": [],
+    "wall_seconds": 5400.046064523
+  }
+}

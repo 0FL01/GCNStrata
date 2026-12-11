@@ -1,0 +1,97 @@
+{
+  "TG_claim": false,
+  "capture_source_commit": "0e080c5329024d790e3a185045486f45d9054bd8",
+  "case_count": 256,
+  "closure": {
+    "TG_claim": false,
+    "actual_frame_inputs": true,
+    "cases": 256,
+    "compared_words": 967180288,
+    "cross_gpu_protocol_claim": false,
+    "kind": "closure",
+    "pending_masks_explicitly_varied": true,
+    "same_device_component": true,
+    "status": "PASS"
+  },
+  "coherent_build_receipt_sha256": "8ce69300ea4731c804d5b88010b5eb956cb96edb1c4f4430147666f89bdebdd1",
+  "coverage": {
+    "actual_frames": 16,
+    "exact_fields": [
+      "residual",
+      "down_projection",
+      "rms",
+      "injection",
+      "mixed",
+      "normalized_input"
+    ],
+    "guards": true,
+    "halves": [
+      0,
+      1
+    ],
+    "layers": [
+      0,
+      3,
+      20,
+      39
+    ],
+    "packed_weight_bytes": true,
+    "pending_mask_and_inject": [
+      [
+        0,
+        true
+      ],
+      [
+        255,
+        true
+      ],
+      [
+        85,
+        true
+      ],
+      [
+        85,
+        false
+      ]
+    ],
+    "rank_replicas": 4,
+    "retained_graph_sequence": [
+      "A",
+      "B",
+      "A"
+    ],
+    "unchanged_foreign_lanes": true,
+    "unchanged_inactive_rows": true,
+    "widths": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ]
+  },
+  "cross_gpu_protocol_claim": false,
+  "date": "2026-12-10",
+  "elf_sha256": "0daa04860bdfccf7a6728a0a13d945f8292ef67842c367dc5dc95c96bfe6a8d4",
+  "kernel_source_commit": "af0aa627f5bb7784fb3edb119dd125b73149a217",
+  "log_sha256": "62a8a35a32767482830a0a2d0b9e8bb52686c0f989952311c485c2d398b8ee6c",
+  "plan_sha256": "b9bd9a3ec03bb9857741b7844839e659af6bc68b04eb3fd422a3860b818b309e",
+  "probe_source_commit": "48c7901aa5e779240e44267c39f3edfea91be5d3",
+  "raw_receipt_sha256": "937e512e0cfa59c6909e86cadcb126a2d8963aa5e43c942ce9df8ee2f17c12dd",
+  "resources": {
+    "exclusive": false,
+    "gpus": [
+      0
+    ]
+  },
+  "returncode": 0,
+  "schema": "qwen4.full-owned.hc-component-evidence.v1",
+  "scope": "Same-device complete-row HC arithmetic against native on retained actual frames; no cross-GPU protocol, full-engine state, capacity or TG claim.",
+  "source_closure_sha256": "93f42402762e7c9c0027fabfb9a4ca26db2aaa18809edd7c1021585339fbdd86",
+  "source_commit": "0ea16f317ceeb8cfe8d5090e4129812cb6d15fd8",
+  "status": "ACTUAL_FRAME_FULL_OWNED_HC_PASS",
+  "wall_seconds": 16.758260760980193
+}

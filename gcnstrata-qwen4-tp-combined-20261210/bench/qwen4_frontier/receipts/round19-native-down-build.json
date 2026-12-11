@@ -1,0 +1,417 @@
+{
+  "GPU_execution": false,
+  "audit_coverage": {
+    "ELFs_with_separate_unfiltered_resource_audits": 5,
+    "generic_qwen4_mmq_probe_separately_resource_audited": false,
+    "named_ELFs_built": 6
+  },
+  "build": {
+    "HIP_version": "7.14.60850-0000000",
+    "clang_version": "AMD clang 23.0.0git",
+    "compiler_receipt_sha256": "dc57209bf3ce9f2c37edc12986bbd63d7898e22d2efbdc40d4c74b221a434b05",
+    "configuration": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_HIP_ARCHITECTURES": "gfx906",
+      "STRATA_HIP_GFX906": "ON"
+    },
+    "elf_count": 6,
+    "elfs": {
+      "qwen4_mmq_native_bytes_probe": {
+        "bytes": 14879928,
+        "sha256": "e7e3ed5d73699678a8150daa3e37fb12516f3a9170f5a728a51029a834b76a28"
+      },
+      "qwen4_mmq_native_planar_probe": {
+        "bytes": 14889344,
+        "sha256": "a9fc5e876622b8251ba1f5a5e3416598b50787c60e7770fca2387001c0a54f55"
+      },
+      "qwen4_mmq_probe": {
+        "bytes": 14357096,
+        "sha256": "443d9fa1c13d070433a5714eaf5b55719e657058d10311507726bc853e623d4a"
+      },
+      "qwen4_mmq_q5down_control_probe": {
+        "bytes": 14755768,
+        "sha256": "6e2fd8df047d9173d040050ce33a9d8c99c52b77fd845de47d3d51142fb5119e"
+      },
+      "qwen4_mmq_q5down_i64w4_probe": {
+        "bytes": 14755768,
+        "sha256": "4712e9535618fbddfe5087bf2cff1609db7cd81e862e87450b93a36cc070e642"
+      },
+      "qwen4_mmq_q5down_i64w8_probe": {
+        "bytes": 14751672,
+        "sha256": "f6eb44fdda52b1098f6ad33fc00a109f36ecf03e0022353c6f0748a68da7ed4d"
+      }
+    },
+    "exit_code": 0,
+    "llvm_patched_identity": "440716f8b87be9d8e20ed910e10e5b6d14d57cf6",
+    "llvm_source_commit": "46fcb339fb61119b337f973c7ca9e710a319fdd0",
+    "receipt_sha256": "427f299c3228964a2e8bd141385322614496c95a8cc09f7a9b3beb415cc07a28",
+    "tracked_build_inputs_touched_without_content_change": 627
+  },
+  "generated_headers": {
+    "q5_control": {
+      "I": 128,
+      "J": 64,
+      "J_selection": "original including original I128/512 LDS pricing",
+      "K_vram": 256,
+      "fallback": false,
+      "generated_config_header_sha256": "f669a723fc19d1e650de33a2852a10472a5773b0c8a3cd5b96662bc4fe6ebfe3",
+      "kind": "BENCH_ONLY_Q5_DOWN_J64_TILE",
+      "manifest_sha256": "b73614f5bfcdef42831b3e2dc028fb993835ef1c949641005933048aedf8068a",
+      "threads": 512,
+      "unchanged_numeric_headers": [
+        "mmq.cuh",
+        "mmq-load-tiles.cuh",
+        "mmq-vec-dot.cuh",
+        "vecdotq.cuh"
+      ]
+    },
+    "q5_i64w4": {
+      "I": 64,
+      "J": 64,
+      "J_selection": "original including original I128/512 LDS pricing",
+      "K_vram": 256,
+      "fallback": false,
+      "generated_config_header_sha256": "a85c0d135b200f515d5ac194410ec59d03f616e02d315d8f2c2f9c5b9e86a4ff",
+      "kind": "BENCH_ONLY_Q5_DOWN_J64_TILE",
+      "manifest_sha256": "7270d695c553f4fb8e41ade834990081ae08b4edf8ddf9fb28d52dadf8dea32d",
+      "threads": 256,
+      "unchanged_numeric_headers": [
+        "mmq.cuh",
+        "mmq-load-tiles.cuh",
+        "mmq-vec-dot.cuh",
+        "vecdotq.cuh"
+      ]
+    },
+    "q5_i64w8": {
+      "I": 64,
+      "J": 64,
+      "J_selection": "original including original I128/512 LDS pricing",
+      "K_vram": 256,
+      "fallback": false,
+      "generated_config_header_sha256": "40f3052a0900f4607a30c8cf81b796637e95b0b7f128f0f02f5432ff23e21226",
+      "kind": "BENCH_ONLY_Q5_DOWN_J64_TILE",
+      "manifest_sha256": "012cd9a9d850a92acbed75646f828d4e32de8101a6a00b88ea99365216bb23f0",
+      "threads": 512,
+      "unchanged_numeric_headers": [
+        "mmq.cuh",
+        "mmq-load-tiles.cuh",
+        "mmq-vec-dot.cuh",
+        "vecdotq.cuh"
+      ]
+    },
+    "q6_bytes": {
+      "candidate_loader_sha256": "6862b820a9cf994732af90ff492e2ac78f9c614b0b11f05f1733a3ad9c8e5c53",
+      "change": "Only source weight reads: persistent signed native codes replace ql/qh unpack; exact original LDS stores, config, process-tile, dot, FP32 fold and writeback retained",
+      "generated_loader_header_sha256": "18709217ec867af2474a010f55c1bb9b43018e4ccfcce46f3af0df979c0771c2",
+      "kind": "BENCH_ONLY_Q6_K_DOWN_PERSISTENT_SIGNED_BYTES",
+      "manifest_sha256": "1a9687c3e88793fb516294799df403e120e23e6fbef147b8f57d8b580d019c6a",
+      "unchanged_numeric_and_configuration_headers": [
+        "mmq-config-gcn.cuh",
+        "mmq.cuh",
+        "mmq-vec-dot.cuh",
+        "vecdotq.cuh"
+      ]
+    },
+    "q6_planar": {
+      "candidate_loader_sha256": "59896d2d1f4f42fab4397d0d2b36fcef5444b0628a3885a99aefbaa4dafd4133",
+      "change": "Only Q6 loader source addresses and aligned 32-bit loads; native bit unpack, LDS stores, config, process tile, dot, FP32 fold and writeback unchanged",
+      "generated_loader_header_sha256": "b6c69d3e69a1c5b9e8ef22ca49e2e96a37d628f03c48934aeae0c84eddd535a1",
+      "kind": "BENCH_ONLY_Q6_K_DOWN_NATIVE_CODE_PLANES",
+      "manifest_sha256": "e24d4e5265804c81ee869b1dc848cf9e742021223ae0910cff5385dc24357294",
+      "unchanged_numeric_and_configuration_headers": [
+        "mmq-config-gcn.cuh",
+        "mmq.cuh",
+        "mmq-vec-dot.cuh",
+        "vecdotq.cuh"
+      ]
+    }
+  },
+  "independent_reference": {
+    "Q5_original_gathered_specializations_compared": 21,
+    "Q5_original_gathered_symbol_and_code_object_identities_equal_across_three_ELFs": true,
+    "Q6_original_bucket_J64_static_metadata_and_ISA": {
+      "code_object_sha256": "3a5014f17e293d259c7a5b4a19d9a6ba57836093d479843537f11f2e345455c6",
+      "group_segment_fixed_size": 0,
+      "max_flat_workgroup_size": 256,
+      "private_segment_fixed_size": 0,
+      "sgpr_count": 27,
+      "sgpr_spill_count": 0,
+      "static_barriers": 5,
+      "static_dot4_i32_i8": 512,
+      "static_fma_mix_f32": 0,
+      "static_fmac": 64,
+      "static_instructions": 2348,
+      "vgpr_count": 82,
+      "vgpr_spill_count": 0,
+      "wavefront_size": 64
+    },
+    "Q6_original_bucket_specializations_compared": 28,
+    "Q6_original_bucket_symbol_and_code_object_identities_equal_across_two_ELFs": true,
+    "Q6_stock_object_dependencies_sha256": "a04ed1a83077ba8861e17263d3a93d514d42e8d44c88fadff99f01f1e647cb4a",
+    "Q6_stock_uses_canonical_MMQ_headers_without_shadow": true,
+    "identity_scope": "Symbol plus containing code-object hash; not a separately extracted per-kernel body hash."
+  },
+  "interpretation": {
+    "benchmark_result_scope": "Subsequent component measurements require their own source/ELF/input/dispatch/integrity/lifecycle receipts.",
+    "device_numerical_parity": "Not established by this build receipt.",
+    "dynamic_launch_LDS_bytes": null,
+    "dynamic_launch_LDS_measured": false,
+    "group_segment_fixed_size": "Static LDS metadata only. A zero value does not imply zero total shared memory: these MMQ kernels receive dynamic LDS at launch.",
+    "max_flat_workgroup_size": "Compiled metadata limit, not evidence that a particular CTA configuration was actually launched.",
+    "method": "CPU LLVM code-object metadata and static ISA audit of the built HIP ELFs.",
+    "static_instruction_counts": "Counts in the compiled kernel text; not dynamic instruction traffic, elapsed time, effective throughput or an occupancy measurement."
+  },
+  "kind": "QWEN4_R19C_NATIVE_DOWN_BUILD",
+  "model_PP_claim": false,
+  "occupancy_measured": false,
+  "performance_accepted": false,
+  "production_changed": false,
+  "production_promoted": false,
+  "runtime_dispatch_qualified": false,
+  "schema": 1,
+  "scope": "Completed HIP component build and static code-object audit only; no native serving qualification or performance measurement is established by this receipt.",
+  "source": {
+    "canonical_full_archive_sha256": "22ec69f69ca95131ab694f88f4508597c2ecaa263f2397cb511c9a10ccc3806d",
+    "commit": "451b51f3419e9fb98d14cd19079f62d2ad726a9c",
+    "full_inventory_verified_before_and_after": true,
+    "manifest_sha256": "6fddeefe672291e9be5818b67fe1786da586046710b7e01537bd4c66a2da0d36",
+    "tree": "2c31c946d508c651a809ebef1c00bb7620b0551b",
+    "verification_after_sha256": "13125e769ed6f02877f979ea41d106329c1cebad8866462c9c64babc3c8f3ff5",
+    "verification_before_sha256": "13125e769ed6f02877f979ea41d106329c1cebad8866462c9c64babc3c8f3ff5",
+    "verified_files": 2099
+  },
+  "staging": {
+    "added_source_files": 29,
+    "base_manifest_sha256": "78c78191325a59dcd14118865a3ea771923c556af72f86ff7a188a3ab585c8b3",
+    "base_source_commit": "6a9d326bc2dbf5e52d28d6a436cabd4428495e70",
+    "base_verified_files": 2070,
+    "canonical_full_archive_transferred": false,
+    "changed_source_files": 4,
+    "delta_archive_sha256": "2b34042e0218fdb7edfd8c80df1437868d24b50d1e21d95ec3c9794bd891e048",
+    "delta_source_files": 33,
+    "full_source_hashes_verified_before_and_after": true,
+    "method": "verified_incremental_from_R17",
+    "removed_source_files": 0,
+    "scope": "Verified incremental source staging; the canonical full archive hash is provenance and does not claim that full archive was transferred."
+  },
+  "static_resource_audits": {
+    "qwen4_mmq_native_bytes_probe": {
+      "all_wavefront_sizes": [
+        64
+      ],
+      "audit_sha256": "3799f87b6f5b86f88911588d4c3266d955ae7b657495e5a3056117f98ff5295d",
+      "candidate_J_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "full_chain_quantization_and_swiglu_present": true,
+      "original_bucket_and_gathered_reference_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "selected_specialization": {
+        "J": 64,
+        "kernel_family": "native_bytes_q6_bucket",
+        "type": "Q6_K"
+      },
+      "selected_static_metadata_and_ISA": {
+        "code_object_sha256": "7abb83807f32cdfe6d6a3f70a5dbb2ab4d10c71d86cec3eed3241250d0482967",
+        "group_segment_fixed_size": 0,
+        "max_flat_workgroup_size": 256,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 35,
+        "sgpr_spill_count": 0,
+        "static_barriers": 5,
+        "static_dot4_i32_i8": 512,
+        "static_fma_mix_f32": 0,
+        "static_fmac": 64,
+        "static_instructions": 2137,
+        "vgpr_count": 75,
+        "vgpr_spill_count": 0,
+        "wavefront_size": 64
+      },
+      "unfiltered_kernel_count": 1098
+    },
+    "qwen4_mmq_native_planar_probe": {
+      "all_wavefront_sizes": [
+        64
+      ],
+      "audit_sha256": "e13f52cfec1b89f0dd187ab928537e9b8186ac5b7a16bf59c9d1ec1994f33232",
+      "candidate_J_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "full_chain_quantization_and_swiglu_present": true,
+      "original_bucket_and_gathered_reference_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "selected_specialization": {
+        "J": 64,
+        "kernel_family": "native_planar_q6_bucket",
+        "type": "Q6_K"
+      },
+      "selected_static_metadata_and_ISA": {
+        "code_object_sha256": "da3aed208ce06256a24f9518138a3e7b8ddba247a3967dc1d5e0ae40b882b880",
+        "group_segment_fixed_size": 0,
+        "max_flat_workgroup_size": 256,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 31,
+        "sgpr_spill_count": 0,
+        "static_barriers": 5,
+        "static_dot4_i32_i8": 512,
+        "static_fma_mix_f32": 0,
+        "static_fmac": 64,
+        "static_instructions": 2345,
+        "vgpr_count": 77,
+        "vgpr_spill_count": 0,
+        "wavefront_size": 64
+      },
+      "unfiltered_kernel_count": 1098
+    },
+    "qwen4_mmq_q5down_control_probe": {
+      "all_wavefront_sizes": [
+        64
+      ],
+      "audit_sha256": "210ceabb75b3459f561e2e4452cf0200064d639fce420c170c99e1179ec4ac5e",
+      "candidate_J_widths_present": [
+        64
+      ],
+      "full_chain_quantization_and_swiglu_present": true,
+      "original_bucket_and_gathered_reference_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "selected_specialization": {
+        "J": 64,
+        "kernel_family": "bucketed_mmq",
+        "type": "Q5_K"
+      },
+      "selected_static_metadata_and_ISA": {
+        "code_object_sha256": "0442a3423f5b2100cccc37dc488d9182d55aad779ea88ee61e1a2feb17b790da",
+        "group_segment_fixed_size": 0,
+        "max_flat_workgroup_size": 512,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 26,
+        "sgpr_spill_count": 0,
+        "static_barriers": 5,
+        "static_dot4_i32_i8": 512,
+        "static_fma_mix_f32": 128,
+        "static_fmac": 0,
+        "static_instructions": 1930,
+        "vgpr_count": 115,
+        "vgpr_spill_count": 0,
+        "wavefront_size": 64
+      },
+      "unfiltered_kernel_count": 1091
+    },
+    "qwen4_mmq_q5down_i64w4_probe": {
+      "all_wavefront_sizes": [
+        64
+      ],
+      "audit_sha256": "5dcdb7d864e7a2efde664f056a55f80ffb1b566ec458a035f0787c86bc4c630f",
+      "candidate_J_widths_present": [
+        64
+      ],
+      "full_chain_quantization_and_swiglu_present": true,
+      "original_bucket_and_gathered_reference_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "selected_specialization": {
+        "J": 64,
+        "kernel_family": "bucketed_mmq",
+        "type": "Q5_K"
+      },
+      "selected_static_metadata_and_ISA": {
+        "code_object_sha256": "860207448883339ec618557b74538d68c89d848435472313de680377dcec2fc8",
+        "group_segment_fixed_size": 0,
+        "max_flat_workgroup_size": 256,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 26,
+        "sgpr_spill_count": 0,
+        "static_barriers": 5,
+        "static_dot4_i32_i8": 512,
+        "static_fma_mix_f32": 128,
+        "static_fmac": 0,
+        "static_instructions": 2309,
+        "vgpr_count": 79,
+        "vgpr_spill_count": 0,
+        "wavefront_size": 64
+      },
+      "unfiltered_kernel_count": 1091
+    },
+    "qwen4_mmq_q5down_i64w8_probe": {
+      "all_wavefront_sizes": [
+        64
+      ],
+      "audit_sha256": "ba733335e99a94a29b62e5b8f1630b0e7bb7f15554d2c3fac871211a9f2c3ee4",
+      "candidate_J_widths_present": [
+        64
+      ],
+      "full_chain_quantization_and_swiglu_present": true,
+      "original_bucket_and_gathered_reference_widths_present": [
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        64
+      ],
+      "selected_specialization": {
+        "J": 64,
+        "kernel_family": "bucketed_mmq",
+        "type": "Q5_K"
+      },
+      "selected_static_metadata_and_ISA": {
+        "code_object_sha256": "fe4ec845b17815c62bcd5f60d13e8f239c22f3d08e8ad221d169bb4d0a4fc490",
+        "group_segment_fixed_size": 0,
+        "max_flat_workgroup_size": 512,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 26,
+        "sgpr_spill_count": 0,
+        "static_barriers": 5,
+        "static_dot4_i32_i8": 256,
+        "static_fma_mix_f32": 64,
+        "static_fmac": 0,
+        "static_instructions": 1316,
+        "vgpr_count": 86,
+        "vgpr_spill_count": 0,
+        "wavefront_size": 64
+      },
+      "unfiltered_kernel_count": 1091
+    }
+  },
+  "status": "NATIVE_DOWN_COMPONENT_BUILD_PASS"
+}

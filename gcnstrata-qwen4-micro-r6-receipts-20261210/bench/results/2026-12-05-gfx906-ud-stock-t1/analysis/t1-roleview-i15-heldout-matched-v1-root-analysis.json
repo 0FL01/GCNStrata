@@ -1,0 +1,81 @@
+{
+  "status": "ROOT_T1_ROLEVIEW_HELDOUT_EXACT_NONREGRESSION_WITH_INHERITED_TASK_FAILURE",
+  "tasks": [
+    {
+      "task_id": "save-retry-liveness",
+      "tests_pass": true,
+      "full_task_correct": true,
+      "trajectory_exact": true,
+      "final_source_exact": true,
+      "turns": 12,
+      "tool_calls": 17,
+      "completion_tokens": 5429,
+      "C0_tests_pass_s": 192.56572570299613,
+      "N1_tests_pass_s": 159.60831794599653,
+      "time_reduction_percent": 17.114887728167925,
+      "final_hashes": {
+        "serve/session_save_retry.py": "bd22a8cdb2f7dc92b6e31a3493f1ac4f805b188b677f57b5eec69a224ff7b041"
+      }
+    },
+    {
+      "task_id": "logit-bias-cache-identity",
+      "tests_pass": true,
+      "full_task_correct": false,
+      "trajectory_exact": true,
+      "final_source_exact": true,
+      "turns": 9,
+      "tool_calls": 10,
+      "completion_tokens": 4311,
+      "C0_tests_pass_s": 139.57576435399824,
+      "N1_tests_pass_s": 119.98774570800015,
+      "time_reduction_percent": 14.033968387461659,
+      "final_hashes": {
+        "serve/logit_bias.py": "0861c8468a338dfb0845fe608d4ec928d43744406a0fe0bd8e41cc527754c63e"
+      }
+    }
+  ],
+  "all_frozen_tests_pass": true,
+  "full_heldout_task_correctness": false,
+  "heldout_correct_tasks": 1,
+  "heldout_tasks": 2,
+  "source_optimization_regression_observed": false,
+  "task_failure_in_original_stock_control": true,
+  "quality_parity_with_T2_established": false,
+  "production_qualified": false,
+  "C0_total_tests_pass_s": 332.14149005699437,
+  "N1_total_tests_pass_s": 279.5960636539967,
+  "total_time_reduction_percent": 15.820193494640211,
+  "completion_tokens": 9740,
+  "turns": 21,
+  "tool_calls": 27,
+  "native_semantic_fields_exact": [
+    "generated",
+    "prompt_tokens",
+    "finish",
+    "drafts_accepted",
+    "drafts_offered",
+    "reused",
+    "hits",
+    "lookups",
+    "ram_blobs",
+    "file_blobs",
+    "prompt_read",
+    "offloaded",
+    "chunk",
+    "experts_streamed"
+  ],
+  "native_decode_tps": [
+    41.080461770752095,
+    52.721780916168356
+  ],
+  "analyses": {
+    "t1-roleview-i15-heldout-c0-v1": "6a0fda4aa6aab6df016edd51cf0985dadf2e801fe1576590fdb310741c5af17d",
+    "t1-roleview-i15-heldout-v1": "1b5613259833452043895255f045f0f34039371616ee97b0640618198f945480"
+  },
+  "source_review_sha256": "75647403f4ead1698d4edfe8334372af816d177382ee9660f121f1a5a58aa3fe",
+  "limitations": [
+    "One fresh process per arm, N1 then C0; descriptive task timing, no confidence interval.",
+    "Final logit_bias patch passes frozen12 tests but misses dict-versus-pairlist cache identity and unhashable validation.",
+    "No model output, test, budget or historical failure was modified. Exact nonregression does not make the incomplete repair correct."
+  ]
+}

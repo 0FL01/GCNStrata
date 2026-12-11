@@ -1,0 +1,13 @@
+{
+  "status": "NC_HOST_CONTROL_SCOPE_FIX_BEFORE_ANY_GPU",
+  "failure_sha256": "38002c3d4862ebca88956f804a5e7f49eee8717c5d3fe85e149ad52668d462ac",
+  "original_host_sha256": "e51ddf2303d603baadd9a6d5fea92d69c17393f1e2861ee461aed0ea8fe6cba4",
+  "corrected_host_sha256": "4e9e0e5eeae88254b078f3470dc03f5c10da6e5be26fb430493bc24d521dd057",
+  "original_freezer_sha256": "01e75608dadef4d985e579652f526f5e71af3497af775c2ba700d84ccdda1404",
+  "corrected_freezer_sha256": "88b4af07e4809052a4a4027eb7959c0bbab7c8b106e24706707e8b9881dd7b4e",
+  "cause": "HF_HUB_DISABLE_TELEMETRY and DO_NOT_TRACK are outside controlled inference prefixes; compare the controlled subset and separately require both privacy flags=1.",
+  "runtime_args_env_fixture_protocol_or_gates_changed": false,
+  "original_failure_and_preparing_directory_preserved": true,
+  "GPU_launched": false,
+  "host_diff": "--- host_check.py\n+++ host_check_v2.py\n@@ -39,7 +39,9 @@\n   command,child,proof=rc.command(base,'C0')\n   assert not any(k.startswith(rc.PREFIXES)for k in child)\n   flags=rc.controls(command);assert flags==proof['controlled_native_env']\n-  assert flags==dict(env,HIP_VISIBLE_DEVICES='0,1,2,3')and proof['HC_short']and proof['KNOWN_PP4']is False\n+  expected={k:v for k,v in env.items()if k.startswith(rc.PREFIXES)}\n+  assert flags==dict(expected,HIP_VISIBLE_DEVICES='0,1,2,3')and proof['HC_short']and proof['KNOWN_PP4']is False\n+  for key in('HF_HUB_DISABLE_TELEMETRY','DO_NOT_TRACK'):assert env[key]=='1'and key+'=1'in command\n   for k,v in(('--prefill','4096'),('--spec','6'),('--mtp-max-t','2'),('--pipeline-windows','2'),('--kv','int8'),\n               ('--kv-resident','32768'),('--max-context','393216'),('--layer-split','10,23,36'),('--vram-reserve-mib','1600'),\n               ('--vram-reserve-later-mib','2300'),('--adapt-every','0')):\n"
+}

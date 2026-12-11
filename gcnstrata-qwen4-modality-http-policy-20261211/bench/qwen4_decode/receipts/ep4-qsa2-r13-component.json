@@ -1,0 +1,197 @@
+{
+  "actual_weight_witnesses": 20,
+  "all_narrow_commit_frontiers": true,
+  "build_receipt_sha256": "fe963d03917dcfd2c52cca4bc26e309d798482557e29fab687518d8511ebe382",
+  "bulk_keep_frontiers": [
+    0,
+    1,
+    256,
+    512
+  ],
+  "capture_records": [
+    {
+      "ABA": true,
+      "T": 1,
+      "base": 2056,
+      "full_produce_commit0_us": 321.869999,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 0
+    },
+    {
+      "ABA": true,
+      "T": 2,
+      "base": 2056,
+      "full_produce_commit0_us": 341.949999,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 0
+    },
+    {
+      "ABA": true,
+      "T": 3,
+      "base": 2056,
+      "full_produce_commit0_us": 398.299992,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 0
+    },
+    {
+      "ABA": true,
+      "T": 512,
+      "base": 2056,
+      "full_produce_commit0_us": 14592.608929,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 0
+    },
+    {
+      "ABA": true,
+      "T": 1,
+      "base": 2056,
+      "full_produce_commit0_us": 325.25,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 1
+    },
+    {
+      "ABA": true,
+      "T": 2,
+      "base": 2056,
+      "full_produce_commit0_us": 344.209999,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 1
+    },
+    {
+      "ABA": true,
+      "T": 3,
+      "base": 2056,
+      "full_produce_commit0_us": 398.87999,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 1
+    },
+    {
+      "ABA": true,
+      "T": 512,
+      "base": 2056,
+      "full_produce_commit0_us": 14596.049786,
+      "kind": "capture",
+      "performance_baseline_claim": false,
+      "reset_generation_unique": true,
+      "segment": 1
+    }
+  ],
+  "cpu_layout_receipt_sha256": "e0f930e198eb146c0488c78b345bc4887519c762a584ae378c8a85b22c080c94",
+  "cpu_layouts": 15,
+  "driver_review_sha256": "2afa032709b9a933025c17878883dbdf030723b2dc95915ce917f9cd0a04f750",
+  "driver_sha256": "989d9a676d1fd8ce3e2627f1c293556fbaba12168e22484e4b4d5eecb4786b92",
+  "elf_sha256": "316b7bc9ff1ed88a612581a7cac450612e8d92cb5b85520da4a52d933223d05d",
+  "fixture_scope": {
+    "input": "retained actual roundedF16 expandedF32",
+    "layer": 3,
+    "original_prestate_claim": false,
+    "prefix": "reconstructed own producer state",
+    "weights": "actual original selected Q8_0/BF16/F32"
+  },
+  "full_layer_qualified": false,
+  "full_output_words_checked": 16941056,
+  "geometry": {
+    "G": 8,
+    "cache_cells_in_device_probe": 8192,
+    "global_kv_heads": 2,
+    "global_query_heads": 16,
+    "head_dimension": 256,
+    "indexer_head_dimension": 128,
+    "local_kv_heads": 1,
+    "local_query_heads": 8,
+    "own_prefixes": [
+      0,
+      2056
+    ],
+    "producer_ranks": [
+      1,
+      2
+    ],
+    "query_widths": [
+      1,
+      2,
+      3,
+      512
+    ],
+    "replicated_indexer_heads": 4
+  },
+  "isa_receipt_sha256": "716b0d7c3e2d0c65bcaa03da5a9890f1da58abe1e142951a90bb1f12fe59bbfc",
+  "job_sha256": "60c7621e1b9963d1f8e5f2f3a5bb37c49b86a3942ce0a76a5ea5f79f6fd41d0a",
+  "math_identity": "qwen4-ep4-qsa2-q8kv1-nativeq8-fixedg8-v1",
+  "max_checked_arena_capacity": 350000,
+  "max_scratch_bytes": 347599616,
+  "numeric_cases": 52,
+  "original_hardware_receipt_sha256": "484afb5fa3edeb7d727055e90c66b953a19440363ff912c5cb7cc6913a4c2633",
+  "original_model_prestate_claim": false,
+  "original_receipts_unchanged": true,
+  "performance_baseline_claim": false,
+  "plan_sha256": "dfc78cebdc861eb26aece61482e25fcfc1996ce8162af738c26eaa35f653e9fa",
+  "production_changed": false,
+  "quality_claim": false,
+  "raw_inventory_sha256": "6051e63594b645cb541307b2fec4969c442ec8275223f2339f09c9597dc7fc01",
+  "raw_log_sha256": "4b433a449687ba8cad0efb22b40773156277fb1a063011befe1530d27e4e1958",
+  "resource": {
+    "cleanup_error": null,
+    "exclusive": false,
+    "kfd_after": "OWN_DEVICES_EMPTY",
+    "kfd_before": "OWN_DEVICES_EMPTY",
+    "physical_gpu": 3,
+    "probe_seconds": 7.88483181304764,
+    "worker_returncode": 0,
+    "worker_wall_seconds": 8.47925875
+  },
+  "retained_source_blocker": {
+    "fix": "Authoritative State monotone serial and pending-owner with ordered-stream contract; fresh-scratch ABA and foreign pending owner tested",
+    "fix_commit": "c9a09d5fda8e227196f8532dcf05648b6208ad34",
+    "gpu_executed": false,
+    "reason": "Scratch-local ticket serial could collide after successful keep0 and scratch replacement on the same State; State pending owner absent",
+    "source_commit": "860fc3f4aecc4d3d59a3de29712ad7502b5938e8"
+  },
+  "runtime_qualified": false,
+  "schema": "qwen4.ep4-qsa2-r13-component.v1",
+  "source_and_raw_reparse_pass": true,
+  "source_commit": "184fbbecc59562759c2e9a75ea44bc717ca0ce39",
+  "source_review_sha256": "41b2920ba99736ef76b66df85428343fa13e5eadee24c63464f40e486c8871bd",
+  "status": "PASS_QSA2_COMPLETE_PRODUCER_OWN_STATE",
+  "terminal_sha256": "31ae892550c3379b1c2325ac100898e65c0869d3d8717c96091c2d246b4c2f8f",
+  "transaction_records": [
+    {
+      "device_capacity_guard": true,
+      "foreign_state_rejected": true,
+      "fresh_scratch_serial": true,
+      "host_bounds_alias": true,
+      "invalid_keep": true,
+      "keep0": true,
+      "kind": "transactions",
+      "reset_stale_rejected": true,
+      "segment": 0,
+      "single_pending_state_owner": true
+    },
+    {
+      "device_capacity_guard": true,
+      "foreign_state_rejected": true,
+      "fresh_scratch_serial": true,
+      "host_bounds_alias": true,
+      "invalid_keep": true,
+      "keep0": true,
+      "kind": "transactions",
+      "reset_stale_rejected": true,
+      "segment": 1,
+      "single_pending_state_owner": true
+    }
+  ]
+}

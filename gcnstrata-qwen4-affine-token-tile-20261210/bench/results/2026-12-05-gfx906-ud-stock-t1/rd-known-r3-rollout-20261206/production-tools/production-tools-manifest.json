@@ -1,0 +1,16 @@
+{
+  "schema": "stock-t1-known-r3-production-tools-v1",
+  "commit": "d3d6d78cf139495a93c4ebeeaf8a603375d0d8ae",
+  "root_qualification_sha256": "ccd65704ef446979a86944fae728dbbb32b1a09b211eb0eba4de54b9ff3903c2",
+  "selected_R2_deployed_sha256": "91b99160738ea67b19c350dd47c896688df04149a6f9dfd3b04b9964dd8168b0",
+  "independent_source_review_sha256": "b304bfbdfc310a8a229f1e5622af374d3552fa83a0c11d1d0bda48ad156a408a",
+  "files": {
+    "http_smoke_known.py": "7bbfab4a9aa95f4830cda5ea98e03197a736e19e32e43ea3d93a083c586a87a2",
+    "known_policy.py": "87c94aca2c04366b644fc81676e26b7dc3c619eec714883d6bbed6e716217c3b",
+    "prepare_release_known.py": "e18d863b36bc183670fe6d4de85cfefa922e2f990e3d8e172b5e4ddcc227c1b8",
+    "production_common.py": "bf38a2033b7cca40a0de81b00c808f31b3e2dd2a2d2a04927e9136653527b89f",
+    "promote_known.py": "cbde86ff422ae7cd806808f4acc3f547086631e7e1bcb1b2cce02dc2e2ce1425",
+    "selected_r2.py": "8d0b15d1135caf7ca887153c9177106ed6a674bca60cc958e06636da188a7583",
+    "verify_selected_known.py": "5cef8785e3759afdfd194d189d1972bc72c41eb5b2f5b16435dd58c4fe4d1245"
+  }
+}

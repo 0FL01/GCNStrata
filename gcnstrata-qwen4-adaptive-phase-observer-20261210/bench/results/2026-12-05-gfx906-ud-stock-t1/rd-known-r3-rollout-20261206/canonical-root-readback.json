@@ -1,0 +1,39 @@
+{
+  "CPU_only_no_GPU_devices": true,
+  "N4_kernel_object_sha256": "191849b285842c17dd3539a8a106e97e25aa9665dc47802daba1625f8fa64c8c",
+  "actual_ELF": "322c3e3c597d328f0bc63b1514c237d52793909243270e55f873e93eae685188",
+  "actual_runtime_sources": {
+    "include/strata/prefill/prefill.hpp": "ba94250cc7a17c76796fa45def11571f8c36728bfc190717a8051b463a538f15",
+    "src/prefill/prefill.cpp": "42c92cb0e442fa228469852bed4b81c4f2860a52057efaafd6fc270843d5fc5f",
+    "src/program/generate.cpp": "029dfd7387da91c1e3e2596878ac8a60cb66964f36b648b2ed68fc2508396953"
+  },
+  "build_directory": "/home/radneon/strata-rd/qwen38-looped-20261201/ud-t1-known-r3-main-d3d6d78cf139-v1-build",
+  "build_receipt_sha256": "5e980172cce50cb7f8e152c949bacdaec772eb6d2b7118dd29b7059fbdb7f61f",
+  "canonical_main_configured_and_built": true,
+  "commit": "d3d6d78cf139495a93c4ebeeaf8a603375d0d8ae",
+  "complete_static_libraries": {
+    "libstrata_core.a": "802101f2a0403c7ac2841ca6d18756e555f55ee8f407d2999fa738de1e906a47",
+    "libstrata_engine.a": "fc06aa1ef5af20d774c0c9909201b304dc9ccba4b9c9a1cc3d26360174ee65e7",
+    "libstrata_kernels.a": "bf34a0f36570e76b3cebed86cfeffc45571f8e8e6e781724ffa52759b26fe0a1",
+    "libstrata_kernels_cpu.a": "cb5853957c7913d551f06a578571b1d32404f036ce9435d781e3c4b1071537bc",
+    "libstrata_mmq.a": "57a56d013e90c12b75b3507f1212bcb5c4db113b7e7add04b960dc133f3a8966",
+    "libstrata_mmq_w4a4.a": "210bbf85ff3c5d6c6abedc1d2843b63081fd1ad8cd872c9ba957a610b129fe59",
+    "libstrata_prefill.a": "5cfb2a4faa8ee7b70b8e175dabc1c5c0cb32b29863b0ee5b17cbb9d85d87e3af",
+    "libstrata_qwen35.a": "83fdd69b62b2a5f1794cac6ebd1f3423e760f55cc5e1b86825948054c6dc6891",
+    "libstrata_spec.a": "5dcd4607589fd6377f7b4f31519abd560549d430ac6596afb1d122a118034452"
+  },
+  "elapsed_s": 30.735963173996424,
+  "full_source_parity": {
+    "all_paths_modes_sizes_hashes_match": true,
+    "bytes": 302475868,
+    "directories": 722,
+    "files": 5693
+  },
+  "production_before_after_identical": true,
+  "production_promoted": false,
+  "source_directory": "/home/radneon/strata-rd/ud-loopfast-20261203/main-t1-known-r3-d3d6d78cf139-v1-source",
+  "source_manifest_sha256": "8969ce292e3683099f334ad55c2bb3c1ba7adc72442cc1a46598dfab7a751e2e",
+  "source_receipt_sha256": "a60661dd681e9da5df18b7ce1565c382f2829beea149f3132689cd3c9586793c",
+  "status": "ROOT_ACTUAL_CANONICAL_KNOWN_R3_FULL_TREE_AND_BYTE_PARITY_PASS",
+  "tree": "1dff48419e21ddfb47adc59d82db378e6fd5c20b"
+}

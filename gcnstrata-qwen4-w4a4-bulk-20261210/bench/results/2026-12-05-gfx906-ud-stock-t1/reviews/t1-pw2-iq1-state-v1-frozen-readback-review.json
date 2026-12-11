@@ -1,0 +1,63 @@
+{
+  "status": "NC_READ_ONLY_FROZEN_READBACK_NO_BLOCKER",
+  "manifest_sha256": "a0ec95a85f9992d491b36c04b958bc98306db22989bf406b75ad2d93aa9f3009",
+  "input_sha256": "81ab8a7f10f1293ee7650adad6f55fae57eac46b4c6f58e394d866acc54da8f5",
+  "files_verified": 14,
+  "source_files": {
+    "prepare.py": "1277baac519ee7d2d45ed16974f5e6fde1a56eb533ee250b5f56e79b73731b2f",
+    "driver.py": "d4199f3f094a74ee464e111b136cae2fbb34fac5bd9dc27e6895168be4c935f4",
+    "wire.py": "eec1743f890d76c31db61d90b9c4110399f3d47264e999e2564e964b9a0eca9f"
+  },
+  "schedule": [
+    "warm-I06",
+    "coding-C04-256",
+    "short-live-continuation",
+    "coding-C01-256",
+    "ragged-C04-cap2",
+    "snapshot-prime",
+    "snapshot-append405",
+    "snapshot-detour",
+    "snapshot-remount",
+    "STOP-decode",
+    "reset-after-decode-STOP",
+    "STOP-prefill",
+    "reset-after-prefill-STOP",
+    "forced-C04-256",
+    "reset-after-force",
+    "cold-65536",
+    "fresh-after-65536",
+    "continuation-after-65536",
+    "cold-262144"
+  ],
+  "same_PW2_spec6_max2_allocation": true,
+  "IQ_MT_MIN1_actual_env_checked": true,
+  "main_state_excludes": [
+    "owner.residual",
+    "state.mtp",
+    "state.stale"
+  ],
+  "raw_fields_retained": true,
+  "forced_nonterminal_wrong_guess_required": true,
+  "actual_force_miss_log_checked": true,
+  "short_live_no_park_or_restore_checked": true,
+  "INFO_min_tokens4096_checked": true,
+  "JSON_separator_actual_LF": true,
+  "generated_python_AST_PASS": true,
+  "inherited_protocol": {
+    "lease.sh": "f1a7cd62195b77ab2672e38576550b4fbc90bb56250ec131d0c91eba4b617b9b",
+    "lease-template.sha256": "55f4a3b271c1c55540578ea979526d222d1de9adbf24c14994f09cced4ceda66",
+    "run-job.sh": "f7bc9597162306077a58d17e10eb4dfcc51f25f90c2ca1804735b356dacc1af2",
+    "helpers.py": "8927559986e01695a853a0e74d7a09c8f033eaa01a03e92a3950b6a06e51584f",
+    "owned_container.py": "a2cb2e5c2ac94056b8d5a41b0e635d4ff14e3c4152bddbc3a797d380c4a0e5d4"
+  },
+  "limitations": [
+    "Read-only/source validation; no GPU or model execution by reviewer.",
+    "This gate establishes aligned target-state plus bounded functional MTP semantics, not raw-MTP full-state equality.",
+    "No first-logits coverage; ss.R remains separately retained prefill scratch.",
+    "All timings are diagnostic; quality/production qualification remains separate."
+  ],
+  "runtime_edited": false,
+  "packet_edited": false,
+  "MI50_accessed": false,
+  "GPU_launched": false
+}

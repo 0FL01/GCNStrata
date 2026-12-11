@@ -1,0 +1,66 @@
+{
+  "schema": "t1-prefill-borrow-source-review-v1",
+  "status": "EXISTING_NORMAL_BORROW_PATH_ADMITTED_FOR_ISOLATED_SCREEN_SOURCE_ONLY",
+  "no_new_runtime_or_server_code": true,
+  "no_GPU_or_MI50_by_reviewer": true,
+  "no_harness_freeze": true,
+  "source_pins": {
+    "src/program/generate.cpp": "abf5cd33484e33ab962de67eba1e85bcde7aafada7adf2fa28d98c64befdd2f8",
+    "src/prefill/prefill.cpp": "78bb98cbcf73da079c8cf8cc41ebcee2571dbc24b123ebb240380297b016de56",
+    "src/core/expert_cache.cpp": "32a9cb197a74a37f2dc46cbc4610f229b30727bc6e6ee18513dca2df4cedb180",
+    "src/core/expert_source.cpp": "2f46fd0ab6f7644aa2f1007ae94fe727b807eba5150eade9d41e121319f66643",
+    "src/prefill/moe_mmq.cu": "26fa3896f2c6cd92d85e3908673063ae78560e1ecc97fd559140d1820df91dbc",
+    "include/strata/program/split_ring.hpp": "8fc9ad04bbbaf36242078b5e36974daf2094fab6173a77ec2828415957b32d60"
+  },
+  "supersedes_first_screen_priority_in": "t1-prefill-capacity-source-review-v1.json",
+  "conclusion": "Prefer a4K default-borrow vs4K owned policy screen before owned8K. Existing ordinary per-owner cache loans support native variable blobs and immutable UD CPU role views. No concrete mixed-UD admission/lifetime blocker found in the audited normal static serial path; actual qualification remains required.",
+  "distinctions": [
+    "Restored same static cache means each borrower candidate returns to its own startup mapping/slots. Removing no-prefill-borrow changes cache admission and can increase resident slots versus the owned control; it is not an exact same-placement optimization.",
+    "Default borrowing may still choose owned buffers on an individual owner when bytes_needed plus1.5GiB fit. Report actual mixed owned/loan topology; do not force SPLIT_OWN_BUFFERS=0 silently.",
+    "Requested reserves1600/2300 remain unchanged. Borrowed workspace is expert-cache physical storage, not live KV, session state, MTP state or speculative buffers; no new HIP VMM mechanism needed for this experiment."
+  ],
+  "admission_and_layout": [
+    "generate.cpp4656: pf_borrow=!no_prefill_borrow && expert_profile nonempty. Normal T1 role-view guard9857-9888 admits this, unlike T2-only unused-workspace guards which remainOFF.",
+    "generate.cpp9954-10020: one PfPart per owner, layer-owned domain; exact tail slots use cache.slot_offsets and bytes_needed with srcp!=nullptr. Explicit chunk scan halves until all owners can lend while retaining128 slots.",
+    "generate.cpp10140-10183: stable startup cache addresses, optional owned-on-free owner;10223-10251 logs actual loan counts/bytes. split_ring.hpp picks96 slots when resident fraction>=0.75 or explicit override; changed residency can change ring policy, so record actual.",
+    "prefill.cpp1337-1351: SKIP_UNUSED_GEMM_WS is incompatible with borrowing and ordinary serial_stage_; keep it disabled. Other T2-only allocation/HC shortcut flags remain absent.",
+    "prefill.cpp1669-1671: MMQ scratch tables are written at run start, not init/carve while borrowed cache still contains live experts. Existing HC N4 persistent scratch is independent owned storage.",
+    "generate.cpp15621-15665: relayout bounds chunk to allocated maximum and loan bytes, records only this owner layer/expert rows, marks them kNotResident before prompt work. relayout atprefill.cpp1700-1740 drains compute/copy/KV streams before rebinding external GEMM scratch."
+  ],
+  "restore_and_source_lifetime": [
+    "generate.cpp16330-16350: lend before batched read, refill before verifier-window read. Every prompt exit, including ordinary STOP and nonfinite recovery, reaches refill at16400 before DONE/decode, unless a fatal error terminates the process.",
+    "Prefill::run5566-5607 calls run_impl then recursively drain_pipeline even when body returnsfalse; normal stages synchronize compute/copy at5430-5443 and drain successor futures at5530-5547. No later owner is deliberately left running before cache refill.",
+    "generate.cpp15375-15492: refill exact recorded(layer,expert,slot) on p.dev. Queue all owners then sync each default stream; host residency entries restored and full d_res uploaded to every owner only after copies complete. No new cache slot assignment or CPU/GPU weight conversion.",
+    "expert_source.cpp3533-3562 returns the same immutable GGUF ranges; roleview CPU jobs at4019-4049 only hold those source spans, never a borrowed GPU cache/scratch pointer. Static source/noadapt/nooffload guard avoids concurrent source replacement.",
+    "Default refill assembles blob_stable and uses per-layer blob_bytes. note_async_read pins staged-buffer lifetime until queued copy event completes; source reuse waits in claim_stage. This cost can be material and is included in PP/TTFT.",
+    "STRATA_REFILL_PARTS opt-in at15338 avoids assembly using original three GGUF pieces; it is not enabled by roleviewON. Keep unchanged in first borrowing screen, consider separately only after measured refill cost.",
+    "gfx906 moe_mmq.cu676-681 direct_slot_guard returns0; padding/last-row shadows live in pre-existing group scratch. Borrow/refill does not depend on retaining a CUDA-only slot guard tail. Current UD direct kernels need no added cache guard."
+  ],
+  "graph_and_state_scope": [
+    "Expert arena bases/slot offsets and d_res addresses stay allocated across requests. Decode graphs retain those addresses and run only after refill. Prefill temporary arrays may relayout inside the loan while verifier state/KV remain distinct.",
+    "Pipeline windows0, batch0, adapt0, no peers/offload, no KV grow, no prefill-head-alias in first screen. No active decode interleaving or speculative child reads of the loan.",
+    "Chunk/placement changes can alter floating-point rounding; no output equality to owned configuration is promised. Within borrower policy, repeated histories/reset/remount must remain deterministic under the same geometry/cache map."
+  ],
+  "diagnostics_and_limits": [
+    "STRATA_TRACE=1 existing lent/refilled slots and refill wallms at15674-15679/15486-15489, plus startup memory marks. Refill occurs before prompt_ms is captured at16425, so it is already included in DONE PP and TTFT: never add again.",
+    "STRATA_ADAPT_CHECKRES=1 in ordinary pw0 compares all four device residency maps with host map before verifier launches; it logs every256 windows or on mismatch. Observer must reject any mismatch/stale activation. It is diagnostic overhead, not clean timing.",
+    "No existing generic mmap-UD full slot-payload checksum witness was found. MEMORY_POLICY_AUDIT at12940 requires canonical arena_src and rejects native mmap; split27 legacy loan witness is tied to a separate two-owner fixed-layout diagnostic. Do not misuse those labels as proof.",
+    "Normal mask res_upload return is checked only in special fixed26/reserve512 diagnostics (15474-15476,15669-15671); ordinary path inherits this error-path limitation. Healthy-source review is not an injected CUDA-fault recovery proof. On any device/copy error, reject run and use lease recovery.",
+    "Observed free memory is boundary evidence until a real high-water sampler/allocator ledger is present. No full-residency or PP8192 performance guarantee.",
+    "Role-view file_blob_bytes baseline is sampled atgenerate.cpp16529 after PP/refill and reported17617. Zero assembled decode bytes does not prove zero assembled refill work; use actual refill trace wall time and phase-aware counters rather than that decode-only delta."
+  ],
+  "minimal_next_screen": {
+    "control": "Same pinned v3 stock roleviewON serial4K/pipe0, existing --no-prefill-borrow.",
+    "candidate": "Same ELF/assets/flags/reserves/profile and4K/pipe0, remove only --no-prefill-borrow; allow existing default per-owner owned fallback and log it.",
+    "harness_change": "Current wire asserts owned flag; future unfrozen wrapper must require exactly one and remove it only for borrower arm, preserve ownership/lease/recovery mechanics. No edit to frozen packet.",
+    "safety_first": [
+      "INFO context393216/KVint8/resident32768/cap4096/stages4 and actual ELF; no silent cap fallback. Record actual slots, ring and each owner loan or no-loan.",
+      "Diagnostic request sequence: small no-loan verifier control; cold16K normal completion; same control afterRESET; STOP during batchedPP followed byRESET/control; prime+append405+real parked remount. Preserve original caps/options/semantic fixtures.",
+      "Confirm zero residency-map mismatches across verifier windows and no stale activation, cuda/refill errors; whole-state/first-logits compare within borrower policy where reference histories are identical.",
+      "Then clean owned/borrow comparison with identical warmup and cold16K,revision64Kcap128,C04cap512,append405; same frozen prompt hashes/semantic oracles from prior review."
+    ],
+    "timing_interpretation": "Measure PP including loan/refill, TTFT, decode and full request wall. Keep extra residency benefit and prefill refill tax visible. Changed placement makes this a numerical policy screen requiring later state/256K/AgentOps qualification.",
+    "next": "If4Kborrow is sound/useful, test8Kborrow at unchanged reserves and same cache policy; possible capacity gain without permanent owned workspace pricing. If refill dominates, separately screen existing REFILL_PARTS before new VMM or kernels."
+  },
+  "no_production_qualification_claim": true
+}

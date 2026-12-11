@@ -1,0 +1,21 @@
+{
+  "status": "ROOT_KNOWN_PP4_V2_EXACT_STAGING_FIX_HOST_PASS",
+  "packet": "t1-known-pp4-native-abba-v2",
+  "input_sha256": "f91aaf0ee4c9a97f1e779329b311784cb1d3daec2f8777518b15fe393d62f131",
+  "manifest_sha256": "462103b4d5d5c0df6d85abe3e82247ddf76e6d16ee48420043c43d4cb146b3d3",
+  "payload_files": 64,
+  "tar_members": 65,
+  "unchanged_v1_payloads": 51,
+  "exact_two_runtime_edits_verified": true,
+  "only_envelope_mode_admission_changed": true,
+  "unchanged_native_commands_workloads_oracles_and_lease": true,
+  "path_symlink_hash_guards_preserved": true,
+  "canonical_source_modes_still_checked": true,
+  "source_review_v1_sha256": "25db1f84eec072a05d0e64dc5c4bc80a80436be092bdeecd45d4ebf136344562",
+  "v1_mode_blocker_preserved": true,
+  "actual_data_filter_source_and_receipt_verified": true,
+  "staged_mode_normalized_files": 51,
+  "host_replay_equal": true,
+  "GPU_launched": false,
+  "inference_state_AgentOps_256K_qualification": false
+}

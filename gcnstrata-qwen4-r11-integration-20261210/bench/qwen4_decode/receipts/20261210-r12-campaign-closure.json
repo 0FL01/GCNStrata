@@ -1,0 +1,248 @@
+{
+  "campaign": "R12",
+  "completed_measurement_limits": {
+    "030-native-dense-w4f16-bulk": "Scalar conversion component completed; bulk cost failed. Separate031 vector successor passes.",
+    "043-w4a4-g16-full-prefill-cost": "Native measurement completed; +8.10% prefill fails frozen1.05 bound. G16 live8/8 does not remove blocker.",
+    "072-hc-mixed-native28": "116.0655 versus112.7583t/s with changed output work. Quality and fixed-work speedup unqualified."
+  },
+  "counts": {
+    "admission_rejection": 0,
+    "completed_zero": 16,
+    "dependency_rejection": 0,
+    "failed_nonzero": 1,
+    "submitted": 17,
+    "timed_out": 0,
+    "unresolved": 0
+  },
+  "date": "2026-12-10",
+  "lease_exit": 0,
+  "new_production_promotion": false,
+  "private_closure_sha256": "191bc92292daca2475e8eeb59d5a14cd38d94690a3b686f6ee34195573b59db5",
+  "production": {
+    "authenticated_smoke_and_unauthenticated_rejection": true,
+    "final_qualification_sha256": "a83eb7deb58cdbac1136af710a6e7695c5dc69aa7847e24a0bc7a3dea847fd7b",
+    "healthy_loaded_idle": true,
+    "identity": {
+      "config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+      "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+      "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+    },
+    "installed_probe_plan_sha256": "1806fa6e977152a24f6e636ed31c554ae78bab4c585ad5de6e1c032189bfe527",
+    "old_owner_processes_gone": true,
+    "selection_changed": false
+  },
+  "r13": {
+    "binding_sha256": "ef16198df7ed82127153a705b03af9c9eb961ccd4956ff134e06d8c2d8381d96",
+    "guard_extension": false,
+    "guard_sha256": "86f51e0dadc6b6bd0132fa4ef0378c78d3ec1f31a06ea7c245aac1c2a3c8e3e8",
+    "lease_plan_sha256": "e873b6ca072d8b378eb184e0938b64a3e9c969517586edf52581dc5ef20b45c8",
+    "outer_timeout_seconds": 5700,
+    "parent_closure_sha256": "191bc92292daca2475e8eeb59d5a14cd38d94690a3b686f6ee34195573b59db5",
+    "prepared_sha256": "2ddcf893dd62f834537c3514e7b9b5d84e75fa3a04529e123f346359c8779a5d",
+    "transition_review_sha256": "5309fe9d4e9977c46e4f7605b55806535e61be4d1f05a51b452275914eb40ae9",
+    "worker_deadline_seconds": 5400
+  },
+  "results": [
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "001-target-pin",
+      "job_sha256": "1c6613a3e8930884b7408c9e83cb56767c0e512859dc809ead314efe34142bdb",
+      "result_sha256": "d1ba96120d3fc5a4c4bb8406306441c0d499e63a4c7ad79fb64a3b158130e812",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 57.529310144
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "030-native-dense-w4f16-bulk",
+      "job_sha256": "113a9819e6b5e22874ff7ce06f0fecd47357eb862ac46b1870d520284ce73fa1",
+      "result_sha256": "8e32d4626d331f590984593c92c995e2dd857b7a9e3339e715da9889fde5199c",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 10.370320867
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "031-native-dense-w4f16-bulk",
+      "job_sha256": "2ef20c80705523cea34d236c949a2b07f5eb5a55743215d1702765df92d41b74",
+      "result_sha256": "84fef7b8c9f6517b4bdb4575bc2d643e41b12513ca05876024a863bde216a88f",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 10.324167444
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "032-dense-own-target-short",
+      "job_sha256": "f0310e773cedc22fa3ba77f6fbeea67fc7743ed1ba4da6df48b8bf2b7e5acc7f",
+      "result_sha256": "1668882aaa080ae3e6bac6c9a19c48a20b807d07bcd4f9bdda52d7da7df07a03",
+      "returncode": 1,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 30.312327402
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "034-dense-own-target-short",
+      "job_sha256": "ea1013f206877cfbc930d25c363a168fa9361f6a42ff9de2cbda13a0717c686a",
+      "result_sha256": "ad083d00c017adc0482352145b1b254847cb4d830bf0f5c8dde75bb7b6474dc2",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 103.883849866
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "035-dense-full-prefill-cost",
+      "job_sha256": "1bf0a94e0f5f8c81ce70fb9b0d646399b88dc9edc42ae65e2707dbbdb8f9871b",
+      "result_sha256": "05aaa5833b53e031f0b4ed594b6322f6eea3c2cb4269fff96b5270a17b6af5e1",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 150.840782781
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "040-w4a4-g16-own-target-short",
+      "job_sha256": "54ebc736824ad0e1938310fde5dd429e880d2d42017aa4d37f99ddf08ea9dcac",
+      "result_sha256": "91209eb4d84525f4719f15e64655eaa462622b427d0fa3f31a91ca6ac7f16d33",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 189.878897915
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "041-w4a4-g16-state-rollback",
+      "job_sha256": "577828dbf14935e7e616403dee9490dcfb6862c205994f09f4616118f3926a60",
+      "result_sha256": "1eaad31c5fa536bc48d48a54e2ca8b35b23072d23fcacba15951585c734bc5f2",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 299.620457163
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "042-w4a4-g16-350k-capacity",
+      "job_sha256": "9a5593162a49bb8222f174e73d577c70214c72b8c2e5f7b6c75b296c4eb038ce",
+      "result_sha256": "10abd965f1ea0b25122c9da60243d10a2dd6c745e18ba2e7feb4e68c49f35f3d",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 402.250215726
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "043-w4a4-g16-full-prefill-cost",
+      "job_sha256": "e71d10d79224603e965944b99149a662664048d287522e72aced93cdd224e30d",
+      "result_sha256": "9b2e270bb4b26ea17b3eae5b218d2684e006dd95946be5157e2b6bcb8502e632",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 199.943297816
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "044-w4a4-g16-live-agentops",
+      "job_sha256": "9e7c5db8e942db40dfe2406a221f115e8742991c1a4d1550fc9a34eebc17c2aa",
+      "result_sha256": "ac55c0ce3e3bd4b02a3e90c222969d9013e628aff749fca604d182661290d416",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 665.074531283
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "045-w4a4-phase-own-target-short",
+      "job_sha256": "58d48f8663c362df45cd10c3425fa1feeddc7572968108d7c17aa1ed1a2f69db",
+      "result_sha256": "baa06e41566768834f1c7177fc2b399bd21470e3f4cf646a38367ffe1ce935de",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 188.941922104
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "046-w4a4-phase-full-prefill-cost",
+      "job_sha256": "ef1e7cf2bd64170a3ba3bbab24d688e6bd4ffd637a20f8333431be9ef9db9aec",
+      "result_sha256": "15f378b4f83a46ec2421a9fde488f290bb09007a8c5752bd0e7f7221fddb9efa",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 194.495627184
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "050-router-f32-component",
+      "job_sha256": "0e7e5be15e7bfc7680e0f504f21ebc7201c9073d4ef675075c26c281752596d8",
+      "result_sha256": "6418df94e8e70d7995c93d7ddea051382cbf01f04d23703018f89e0ee2729b2c",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 0.947947691
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "070-hc-mixed-own-short",
+      "job_sha256": "8cf609b00196c552b3f27de40bb6e791e5ae84821455b4dcb0083fae05895ff1",
+      "result_sha256": "320e408101b6b4709dfe369b7ba9e1e140c4b29b84aa71a1259d81d4222ba88d",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 61.340812894
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "071-hc-mixed-prefill64k",
+      "job_sha256": "8af80b24ad362ab2a1573ff68f9d19db132ae395ef3320fd319548990e437395",
+      "result_sha256": "80fc935df505393f26adcfed608f7ba8dfd4f16a9b32dc166bc724d6167e9311",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 140.895761042
+    },
+    {
+      "cleanup_error": null,
+      "error": null,
+      "job": "072-hc-mixed-native28",
+      "job_sha256": "4496c1431d0633eea058b2de70fb4f7d5856b579cdb2022a210597b14ecd346c",
+      "result_sha256": "c4fae63e9977a17fe9d451b598b66c5df323e1eeeaed45d4fe1a442cdc232de5",
+      "returncode": 0,
+      "status": "COMPLETED",
+      "timed_out": false,
+      "wall_seconds": 380.53837032
+    }
+  ],
+  "retained_failures": {
+    "032-dense-own-target-short": "Standalone dense guard incorrectly rejected original native BF16 scalar-gate settings before candidate startup; raw failure retained. Separate fixed034 and035 pass."
+  },
+  "schema": "qwen4.campaign.closed.public.v1",
+  "status": "CLOSED_RECOVERED_SELECTED_PRODUCTION",
+  "throughput_goal_complete": false,
+  "worker": {
+    "error": null,
+    "jobs_completed": 17,
+    "pending_jobs": [],
+    "stop_reason": null,
+    "stopping": false,
+    "unresolved_jobs": []
+  }
+}

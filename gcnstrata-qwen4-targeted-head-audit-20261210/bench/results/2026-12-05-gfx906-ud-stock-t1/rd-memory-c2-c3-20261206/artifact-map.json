@@ -1,0 +1,207 @@
+{
+  "c2/analyze.py": {
+    "bytes": 8539,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/analyze_t1_qengine_c_hold_diagnostic_v2.py",
+    "sha256": "6be90fa1bff06b09ef8b8f03e269fad20b2b9d7259786358fb5cc7ab57d307c5"
+  },
+  "c2/archive-receipt.json": {
+    "bytes": 265,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-hold-diagnostic-v2-archive-receipt.json",
+    "sha256": "8e14ed034ca4cbdb368f9d26695a4b6b02ded0330030b0d061bca1b68de89750"
+  },
+  "c2/candidate.patch": {
+    "bytes": 21852,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-hold-backing-v2.draft/candidate.patch",
+    "sha256": "1d91e1a05286e4316a5d1ac96c3499c35c1dbfd1663fd66353d9eba35fa218a4"
+  },
+  "c2/independent-review.json": {
+    "bytes": 6380,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-hold-diagnostic-v2-independent-review.json",
+    "sha256": "e1b879da8ab56f5e978638eb03d7e177ed5ee4df9f6904c06a18a331cdeba274"
+  },
+  "c2/root-analysis.json": {
+    "bytes": 75718,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-hold-diagnostic-v2-root-analysis.json",
+    "sha256": "67066adda5fd575683d0e639ab9c09e075dc412cec2a5105ea986d54a0837a9b"
+  },
+  "c2/source-receipt.json": {
+    "bytes": 3119,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-hold-backing-v2.draft/source-receipt.json",
+    "sha256": "fc743832dd49a56d01c30de44a3b0e625e0dc7fc4ea73c3b33505d38942f3434"
+  },
+  "c3/actual-build-readback.json": {
+    "bytes": 5352,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-runtime-v3-actual/root-readback.json",
+    "sha256": "8046320140272fdbd6904359e90386975d47392e0286c6495a67e1fbe5032dc8"
+  },
+  "c3/actual-build-receipt.json": {
+    "bytes": 5058,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-runtime-v3-actual/actual/build-receipt.json",
+    "sha256": "a50d55aa66e082bdf3846e975c81815555f43fdbc86186a9a5856bb9dfb744c2"
+  },
+  "c3/actual-source-receipt.json": {
+    "bytes": 2519,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-runtime-v3-actual/actual/source-receipt.json",
+    "sha256": "d49ffea256def5eadfa3e8e8a258330443a2070f159a1a90211c8368c1545f73"
+  },
+  "c3/analyze.py": {
+    "bytes": 9136,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/analyze_t1_qengine_c_phase_heap_diagnostic_v3.py",
+    "sha256": "87e09be7a368bb2adc9890d5b89b8bb28a388738e3b76a9a9388d1e9a5dfbf4f"
+  },
+  "c3/archive-receipt.json": {
+    "bytes": 271,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-diagnostic-v3-archive-receipt.json",
+    "sha256": "efe577b856e17f6fa252a52872aeace337fc8b001be872b93d8bee885c6da8c5"
+  },
+  "c3/build.py": {
+    "bytes": 14938,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-v3.draft/build.py.UNBOUND",
+    "sha256": "de530a739147f97f0a8d12093c8bc0a871c214b66abe8c5ba4e505131c766823"
+  },
+  "c3/candidate.patch": {
+    "bytes": 26660,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-v3.draft/candidate.patch",
+    "sha256": "2bd1aa26ae08bcc5d798f24095ba582265980f7c4c91ecfa819d2386e32c6bc2"
+  },
+  "c3/collect-build.py": {
+    "bytes": 7776,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/collect_t1_qengine_c_phase_heap_cpu_build_v3.py",
+    "sha256": "3685607036298a4ae7b743f663864188d5ca0b16b7319a84f0b69449178c209d"
+  },
+  "c3/independent-review.json": {
+    "bytes": 45808,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-diagnostic-v3-independent-review.json",
+    "sha256": "68073afe56bc21f76d6e4ff01358ca74dbcbea242aaeb304f546d6846cddeb54"
+  },
+  "c3/physical-observation.json": {
+    "bytes": 2473,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-diagnostic-v3-physical-observation-v1.json",
+    "sha256": "fb9dfd43277210aef3ccda2df7f8d21a42c8beb0f4b3906917c2f742b6af0bd4"
+  },
+  "c3/prepare-build.py": {
+    "bytes": 17877,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_qengine_c_phase_heap_cpu_build_v3.py",
+    "sha256": "6c81bc1ca58477b878cefe352c137fb77589d625d1e41b96905e9374defb0df9"
+  },
+  "c3/prepare-repeat.py": {
+    "bytes": 20541,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1_qengine_c_phase_heap_repeat_v1_src/prepare.py",
+    "sha256": "e005ff2b3ebe8e041f4bccbfff81e031d3d56cbbc26b39c5bff76b5b443e30de"
+  },
+  "c3/repeat-input-receipt.json": {
+    "bytes": 1035,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-repeat-v1-input-receipt.json",
+    "sha256": "199ce5ad759b1ecadab890a801f18943246522261c5168a28c3a4cc33933d6fb"
+  },
+  "c3/repeat-launch-admission.json": {
+    "bytes": 633,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-repeat-v1-root-launch-admission.json",
+    "sha256": "47cfb08376a13ec2f172881ae3f95a051b25c8a9ffd30b887094211775ac8964"
+  },
+  "c3/repeat-root-review.json": {
+    "bytes": 893,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-repeat-v1-root-draft-review.json",
+    "sha256": "81a651bba45a61ed67517ee3120a3c2c1791ea8a2743645d406fc8b79f24eb55"
+  },
+  "c3/root-analysis.json": {
+    "bytes": 218020,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-diagnostic-v3-root-analysis.json",
+    "sha256": "e8f3b7d62b9403fa46082530d0ad5e9f8dc23f84de14508100b63d8d33d9bb38"
+  },
+  "c3/root-source-review.json": {
+    "bytes": 1366,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-v3-root-source-review.json",
+    "sha256": "47dbd589c7154db42e7c301458747f9facb9300437dabbc171f5bbac9c07dc42"
+  },
+  "c3/source-manifest.json": {
+    "bytes": 1439,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-v3.draft/manifest.json",
+    "sha256": "3a4200bfe3fcd18feafe8eea72730371519647d625e009484414416c04e24911"
+  },
+  "c3/source-receipt.json": {
+    "bytes": 3400,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-qengine-c-phase-heap-v3.draft/source-receipt.json",
+    "sha256": "747713a32b70091c6b7885d7b799bd3106083f669759fece48235eb6fbc682a8"
+  },
+  "tail-v1/candidate.patch": {
+    "bytes": 25093,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v1.draft/candidate.patch",
+    "sha256": "b50f626930c24b281f3cab5f04635c26e1e7432864b35e9334506a723affa114"
+  },
+  "tail-v1/failed-build-root-analysis.json": {
+    "bytes": 3729,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v1-failed-actual/root-analysis.json",
+    "sha256": "fbec942234e0bd6dfa5346034adab1a89da4b5f4fd2919ff719d351acdab91e1"
+  },
+  "tail-v1/preparer-field-failure.json": {
+    "bytes": 744,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v1-preparer-attempt1-failure.json",
+    "sha256": "0c148cd640a19bec8feea6a62aaf8b442d2e25434dd4f538b43852fa6bbedc4f"
+  },
+  "tail-v1/source-receipt.json": {
+    "bytes": 1866,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v1.draft/source-receipt.json",
+    "sha256": "3fbab069f031064020887c762f3e3dd96e9507b3c26ea6ba0a08cb103f737ec8"
+  },
+  "tail-v2/actual-build-readback.json": {
+    "bytes": 5530,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v2-actual/root-readback.json",
+    "sha256": "4c643c0ea50c74c957ecac4506c974ed600510e0b6551ca1b700a3b5d408ad8e"
+  },
+  "tail-v2/actual-build-receipt.json": {
+    "bytes": 5311,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v2-actual/actual/build-receipt.json",
+    "sha256": "b2677c1fbf498cea60aac484351e5cb8e7a2223cfdc3b2d8263db6ff3a79f667"
+  },
+  "tail-v2/actual-source-receipt.json": {
+    "bytes": 2484,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v2-actual/actual/source-receipt.json",
+    "sha256": "f482583a62b2cf47517b1747f4947494614fb9844f440dc8fd3ca509c1a6a5e7"
+  },
+  "tail-v2/build.py": {
+    "bytes": 15257,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v2-build.py",
+    "sha256": "9de8020e7a3033ef62c423d410c196bddbae6a3988888a1fe5c7b01bf060b343"
+  },
+  "tail-v2/candidate.patch": {
+    "bytes": 25089,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v2.draft/candidate.patch",
+    "sha256": "377180aaab8f71fb5c22a0de77f4163ab18048c28427e3960a902862b8e5fb89"
+  },
+  "tail-v2/collect-build.py": {
+    "bytes": 7974,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/collect_t1_memory_tail_cpu_build_v2.py",
+    "sha256": "a927049f65ad977ca40c8d162410818bbb71b2424a00952d6aff59aebf7b6be3"
+  },
+  "tail-v2/prepare-build.py": {
+    "bytes": 17911,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/prepare_t1_memory_tail_cpu_build_v2.py",
+    "sha256": "ead80e04c90c6bfd3e84cce14bc9be682af45f72fe0665378279a3868faee137"
+  },
+  "tail-v2/root-builder-review.json": {
+    "bytes": 714,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-runtime-v2-root-builder-review.json",
+    "sha256": "ce48c46e9719ded230c6c84d47f608524dd2eb12dc1389007e110dedf58e4f71"
+  },
+  "tail-v2/root-source-review.json": {
+    "bytes": 2676,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v2-root-source-review.json",
+    "sha256": "eb9a7d4f2d9e8f150434f872e0a623263fbadb9d94585f8ad29d0ea1ac95ed82"
+  },
+  "tail-v2/source-host-check.json": {
+    "bytes": 3093,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v2.draft/host-check.json",
+    "sha256": "3130c85c228d27005a054a44135338182745fdcbf46f4ac85f2cefd874360591"
+  },
+  "tail-v2/source-manifest.json": {
+    "bytes": 1551,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v2.draft/manifest.json",
+    "sha256": "135b89267204be3f962389d900147fc64e7ab1128ef9a6f03ee5b54c4e792a41"
+  },
+  "tail-v2/source-receipt.json": {
+    "bytes": 1866,
+    "original": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-memory-tail-t1-v2.draft/source-receipt.json",
+    "sha256": "6555564a70ae53f3a8bdcf260acc13f920db3ceb847a0e7b89e77f64eaa6ea6a"
+  }
+}

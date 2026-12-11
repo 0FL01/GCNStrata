@@ -1,0 +1,61 @@
+{
+  "codeobject_occurrences_in_selected_elf": 1,
+  "decision": "Close the annotation-only PP4 commit64 hypothesis: selected PP4 already declares its actual 128-thread launch bound and has no VGPR spills. A 64-thread retile would be a separate dataflow experiment and was not implemented.",
+  "default_controls_absent": [
+    "STRATA_COMMIT_BATCH",
+    "STRATA_GDN_SPLIT",
+    "STRATA_GDN_COMMIT_SPLIT",
+    "STRATA_DBG_GDN"
+  ],
+  "device_codeobject_sha256": "f4c23864547c10765e1d47b60e990dfe417d52cd72c9c88c1ec6b739f79f7d3c",
+  "gpu_execution": false,
+  "hypothesis": "EP4 local commit had an implicit1024 max for an actual64-thread launch; that declaration mismatch is absent in selected PP4. A 64-thread PP4 geometry would be a separate algorithm/dataflow experiment, not the measured annotation-only fix.",
+  "metadata": [
+    {
+      ".group_segment_fixed_size": 1024,
+      ".max_flat_workgroup_size": 128,
+      ".name": "_ZN6strata7kernels12_GLOBAL__N_129gdn_step_commit_layers_kernelEPfxPKfxiS4_S4_xiiPKi",
+      ".private_segment_fixed_size": 0,
+      ".vgpr_count": 138,
+      ".vgpr_spill_count": 0,
+      ".wavefront_size": 64
+    },
+    {
+      ".group_segment_fixed_size": 1024,
+      ".max_flat_workgroup_size": 128,
+      ".name": "_ZN6strata7kernels12_GLOBAL__N_122gdn_step_commit_kernelILb1EEEvPfPKfiS5_S5_iiPKii",
+      ".private_segment_fixed_size": 0,
+      ".vgpr_count": 140,
+      ".vgpr_spill_count": 0,
+      ".wavefront_size": 64
+    },
+    {
+      ".group_segment_fixed_size": 1024,
+      ".max_flat_workgroup_size": 128,
+      ".name": "_ZN6strata7kernels12_GLOBAL__N_122gdn_step_commit_kernelILb0EEEvPfPKfiS5_S5_iiPKii",
+      ".private_segment_fixed_size": 0,
+      ".vgpr_count": 138,
+      ".vgpr_spill_count": 0,
+      ".wavefront_size": 64
+    }
+  ],
+  "new_runtime_implemented": false,
+  "performance_measurement": false,
+  "private_evidence_sha256": "f6da7f5edce5a4ab82b76c23e4b966422c1864da9a94112aa7a34422f19052c7",
+  "schema": "qwen4.pp4-commit-bound-applicability.v1",
+  "selected_commit_batch_default": true,
+  "selected_config_sha256": "860168c06d5ca213d7853bf7291dfe827617c5cd00117364eead536f5f75b37a",
+  "selected_elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+  "selected_grid": "[h_v,4,n_gdn_layers]",
+  "selected_recurrence_actual_threads": 128,
+  "selected_recurrence_declared_max_threads": 128,
+  "service_actions": false,
+  "source_changed": false,
+  "source_commit": "e12e899feb9d40353267c149f2876946aa184e56",
+  "source_files_sha256": {
+    "include/strata/kernels/verify_kernels.hpp": "9587f136c85b764671c1fb35ec358105074dccd0ae26cb23ff5739a03f603a4b",
+    "src/core/verify.cpp": "46a04248ed5f488528120a799aaaa0803e0d908981de82d7b1ce5eac7a32aabf",
+    "src/kernels/cuda/verify_kernels.cu": "e5816a3c5f8a791741edc414a6c7983f1f662f79347a02fd389d0ba91b3667ce"
+  },
+  "status": "SELECTED_PP4_ALREADY_HAS_ACTUAL_LAUNCH_BOUND"
+}

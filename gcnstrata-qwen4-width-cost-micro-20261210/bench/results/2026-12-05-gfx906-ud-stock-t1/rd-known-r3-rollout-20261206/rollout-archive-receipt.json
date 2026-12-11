@@ -1,0 +1,118 @@
+{
+  "status": "R3_PRODUCTION_OPERATION_RECEIPTS_COLLECTED",
+  "action": "promote",
+  "operation_exit": "0",
+  "archive": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-known-r3-production-promote-receipts.tar.gz",
+  "sha256": "ed4289c02b9bc170d6686157f7ec5b03e7c62f9dff2840de9f213caa7a8b690a",
+  "bytes": 11482,
+  "files": {
+    "operation/selected-after-smoke.json": {
+      "sha256": "c40613567bf474a4425481e15511b0901f481a953ee6cfc272cdff7c051394bc",
+      "bytes": 1853
+    },
+    "operation/selected-before-smoke.json": {
+      "sha256": "c40613567bf474a4425481e15511b0901f481a953ee6cfc272cdff7c051394bc",
+      "bytes": 1853
+    },
+    "operation/stop.log": {
+      "sha256": "27c2aa536fbd12024ca6febc7bf5cb607fbeb63156a7857c1f838f946bb73720",
+      "bytes": 64
+    },
+    "operation/selected-status.log": {
+      "sha256": "c15c55eb8631da79a9857f49477d8120418dcea15bc4cd178466cf51a28bb4bb",
+      "bytes": 546
+    },
+    "operation/before-status.log": {
+      "sha256": "460e656b125087f844ef0e8d304437fd4b78e65442a6584632413ebbee9f4e8d",
+      "bytes": 537
+    },
+    "operation/deploy.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "operation/start.log": {
+      "sha256": "257f2f870188bd666054d733f4a85bcc919ea2f5e4c6e776c2f0436463c1be7b",
+      "bytes": 172
+    },
+    "operation/compose-check.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "operation/before-identity.json": {
+      "sha256": "0b1cef258df0a1739d30da4a0c02882fd98f8393b028d9e77a173a138e0880ff",
+      "bytes": 1740
+    },
+    "operation/deployed.json": {
+      "sha256": "9009795e3803786dc381f7534e7e861135a614b07a3f06e48386827726e0b43d",
+      "bytes": 1665
+    },
+    "operation/http-smoke.json": {
+      "sha256": "3940e06f4c117dded7f1468d675df0deec06b6b9b72682524047a8cda3ee43dd",
+      "bytes": 918
+    },
+    "operation/selected-compose-check.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "operation/rollback.json": {
+      "sha256": "6e04dcececb2c33aef86e72e0c78208cd84054f1db1d3616cb8fb5742f2915c0",
+      "bytes": 374
+    },
+    "operation/selected-after-smoke.log": {
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600",
+      "bytes": 240
+    },
+    "operation/selected-before-smoke.log": {
+      "sha256": "7010062ef61be58ee62f26823562f16a552dcf5317294feb460cc271a38fd600",
+      "bytes": 240
+    },
+    "release/qualification.json": {
+      "sha256": "7224c71b0b950fd77a714e96f8270e7214db9773f2c9c636aa73121c78aa6fcf",
+      "bytes": 10623
+    },
+    "release/root-qualification.json": {
+      "sha256": "ccd65704ef446979a86944fae728dbbb32b1a09b211eb0eba4de54b9ff3903c2",
+      "bytes": 10512
+    },
+    "release/SOURCE_COMMIT": {
+      "sha256": "73121ad8e2c416c89e671df57cf2986f01fe9b94a9289bf500bd6bf849c992a0",
+      "bytes": 41
+    },
+    "release/SHA256SUMS": {
+      "sha256": "13ffb6c39a0f3525f87938d554ff0a849f9bed499041d40c86974fe118fc2f20",
+      "bytes": 1576
+    },
+    "launcher/promote.log": {
+      "sha256": "4b35a1f4842df2e2d7b0f3b8a92a334a1c97e8770d82dc5e011d71d333162e7f",
+      "bytes": 133
+    },
+    "launcher/promote.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "launcher/promote-command.json": {
+      "sha256": "ca30f9137aaf4465d3d0451c6ad94bc767e95a4e9fd0c88cf24cb1093fef9474",
+      "bytes": 655
+    },
+    "launcher/stage.json": {
+      "sha256": "e4fb31e68f9fb2382ebb667d470215574f3f3caf20faf0bbaca8d49b74ddf5d8",
+      "bytes": 387
+    },
+    "launcher/stage-R2-identity.json": {
+      "sha256": "0b1cef258df0a1739d30da4a0c02882fd98f8393b028d9e77a173a138e0880ff",
+      "bytes": 1740
+    },
+    "release/config.json": {
+      "sha256": "79c9bc8183af3bd6f8b53aa00500b3c313edddce5ed1188143fdf399ebf8e69d",
+      "bytes": 3081
+    },
+    "release/candidate-compose.yaml": {
+      "sha256": "ca943b8dc518912c685da50f21cab43f4631d32e0a4e7b99c376370038b593c7",
+      "bytes": 1776
+    },
+    "tools/production-tools-manifest.json": {
+      "sha256": "0cafbbfa7e0ddcc4054ad9aa7dcb0c3a4a1e2599e00338dff90403cac2047324",
+      "bytes": 1099
+    }
+  }
+}

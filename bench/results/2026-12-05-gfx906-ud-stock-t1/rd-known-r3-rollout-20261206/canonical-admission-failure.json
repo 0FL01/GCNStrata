@@ -1,7 +1,0 @@
-{
-  "status": "EXTRANEOUS_LAUNCHER_RECEIPT_MOVED_OUTSIDE_FROZEN_PACKET",
-  "unchanged_build_and_source": true,
-  "frozen_admission_replayed": true,
-  "initial_source_and_build_absent": true,
-  "production_STOP_requested": false
-}

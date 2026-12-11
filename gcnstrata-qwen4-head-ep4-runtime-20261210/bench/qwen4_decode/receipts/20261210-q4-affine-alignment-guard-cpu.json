@@ -1,0 +1,78 @@
+{
+  "changed_dynamic_names": {
+    "new_only": [
+      "__hip_cuid_edb1babe33e71f9b"
+    ],
+    "old_only": [
+      "__hip_cuid_9af071c78ed63041"
+    ]
+  },
+  "exact_device_sections": [
+    ".text",
+    ".rodata",
+    ".note",
+    ".dynamic"
+  ],
+  "frozen064_and030_packets_changed": false,
+  "gpu_executed": false,
+  "kernel_controls": [
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_113swiglu_kernelENS0_19Qwen4AffineGuOutputEPKiS4_iPNS1_3Q81E",
+      "resources_equal": true
+    },
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_114prepare_kernelILb1ELb1EEEvPKvNS0_25Qwen4AffineActivationViewEi",
+      "resources_equal": true
+    },
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_114prepare_kernelILb1ELb0EEEvPKvNS0_25Qwen4AffineActivationViewEi",
+      "resources_equal": true
+    },
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_114prepare_kernelILb0ELb1EEEvPKvNS0_25Qwen4AffineActivationViewEi",
+      "resources_equal": true
+    },
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_114prepare_kernelILb0ELb0EEEvPKvNS0_25Qwen4AffineActivationViewEi",
+      "resources_equal": true
+    },
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_19gu_kernelILb1EEEvPKyPKiS6_S6_iiNS0_25Qwen4AffineActivationViewENS0_19Qwen4AffineGuOutputE",
+      "resources_equal": true
+    },
+    {
+      "body_equal": true,
+      "name": "_ZN6strata7kernels12_GLOBAL__N_19gu_kernelILb0EEEvPKyPKiS6_S6_iiNS0_25Qwen4AffineActivationViewENS0_19Qwen4AffineGuOutputE",
+      "resources_equal": true
+    }
+  ],
+  "negative_gpu_probe_added_not_executed": true,
+  "new_codeobject_sha256": "ac7d6aab24738d0ecd6d2d7c74e640dd4e9ef5fb560dea71447b4ef322a38c09",
+  "raw_build_receipt_sha256": "819a8eee954a09bd73107813feedabdf0a70e8d810ecf915375f2a5abcdb8f2d",
+  "reference_codeobject_sha256": "4a341b184176573fe39d99d6f7ceab22403077fd9ade1240bbd5f6085995e6fc",
+  "results": [
+    {
+      "returncode": 0
+    },
+    {
+      "returncode": 0
+    }
+  ],
+  "schema": "qwen4.affine-alignment.build.v1",
+  "scope": "CPU build and exact seven device kernel bodies/resources; malformed pointer GPU probe added but not executed. Whole codeobject differs in HIP compilation-unit symbol identity.",
+  "source_commit": "b561caa66ab35905a37dacc3c2c9875255313678",
+  "source_files": {
+    "bench/qwen4_decode/q4_affine_probe.cpp": "e14406ced84ca8d592b636e18e23ebeead8a042dc2f43e3e0ae94a4e9f59dde4",
+    "include/strata/kernels/qwen4_affine_gu.hpp": "33850334624f792491d93b1b85af27b72069ed40e2684774b3bc2b538f1cff7c",
+    "src/kernels/cuda/qwen4_affine_gu.cu": "42b55deb554c8493397d82123e04c817f0a3085628d0616c1833e52cb5c1b0d7"
+  },
+  "source_object_sha256": "3f3f047f4623fbd60d150e9e904021ca30de063657db30c9a56e08b2a7555e9d",
+  "status": "PASS_CPU_BUILD_DEVICE_TEXT_DATA_RESOURCES_EXACT",
+  "whole_codeobject_byte_equal": false
+}

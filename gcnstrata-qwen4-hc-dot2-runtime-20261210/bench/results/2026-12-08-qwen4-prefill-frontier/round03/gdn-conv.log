@@ -1,0 +1,50 @@
+geometry=q4_lite C=8192
+PASS T=1 variant=1 h_diff=0 history_diff=0
+PASS T=1 variant=2 h_diff=0 history_diff=0
+PASS T=2 variant=1 h_diff=0 history_diff=0
+PASS T=2 variant=2 h_diff=0 history_diff=0
+PASS T=3 variant=1 h_diff=0 history_diff=0
+PASS T=3 variant=2 h_diff=0 history_diff=0
+PASS T=7 variant=1 h_diff=0 history_diff=0
+PASS T=7 variant=2 h_diff=0 history_diff=0
+PASS T=8 variant=1 h_diff=0 history_diff=0
+PASS T=8 variant=2 h_diff=0 history_diff=0
+PASS T=9 variant=1 h_diff=0 history_diff=0
+PASS T=9 variant=2 h_diff=0 history_diff=0
+PASS T=16 variant=1 h_diff=0 history_diff=0
+PASS T=16 variant=2 h_diff=0 history_diff=0
+PASS T=17 variant=1 h_diff=0 history_diff=0
+PASS T=17 variant=2 h_diff=0 history_diff=0
+PASS T=63 variant=1 h_diff=0 history_diff=0
+PASS T=63 variant=2 h_diff=0 history_diff=0
+PASS T=64 variant=1 h_diff=0 history_diff=0
+PASS T=64 variant=2 h_diff=0 history_diff=0
+PASS T=65 variant=1 h_diff=0 history_diff=0
+PASS T=65 variant=2 h_diff=0 history_diff=0
+PASS T=127 variant=1 h_diff=0 history_diff=0
+PASS T=127 variant=2 h_diff=0 history_diff=0
+PASS T=128 variant=1 h_diff=0 history_diff=0
+PASS T=128 variant=2 h_diff=0 history_diff=0
+PASS T=129 variant=1 h_diff=0 history_diff=0
+PASS T=129 variant=2 h_diff=0 history_diff=0
+BENCH T=2048 variant=0 ms=0.411307
+PASS T=2048 variant=1 h_diff=0 history_diff=0
+BENCH T=2048 variant=1 ms=0.422773
+PASS T=2048 variant=2 h_diff=0 history_diff=0
+BENCH T=2048 variant=2 ms=1.261759
+BENCH T=2051 variant=0 ms=0.412106
+PASS T=2051 variant=1 h_diff=0 history_diff=0
+BENCH T=2051 variant=1 ms=0.425173
+PASS T=2051 variant=2 h_diff=0 history_diff=0
+BENCH T=2051 variant=2 ms=1.269919
+BENCH T=2560 variant=0 ms=0.496000
+PASS T=2560 variant=1 h_diff=0 history_diff=0
+BENCH T=2560 variant=1 ms=0.511466
+PASS T=2560 variant=2 h_diff=0 history_diff=0
+BENCH T=2560 variant=2 ms=1.580639
+BENCH T=4096 variant=0 ms=0.777973
+PASS T=4096 variant=1 h_diff=0 history_diff=0
+BENCH T=4096 variant=1 ms=0.795093
+PASS T=4096 variant=2 h_diff=0 history_diff=0
+BENCH T=4096 variant=2 ms=2.526665
+FAILURES: 0
