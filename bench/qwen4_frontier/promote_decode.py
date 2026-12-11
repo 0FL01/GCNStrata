@@ -237,6 +237,70 @@ def checked_plan(root, expected, selected=True):
     return p
 
 
+def rollback_backup(plan, prod, *, create=False):
+    before = plan['before']; source = prod/'compose.yaml'; backup = Path(plan['destinations']['backup'])
+    need(prod.is_absolute() and prod.resolve() == prod and Path(before['project_directory']) == prod and
+         Path(before['compose']['path']) == source and backup.parent == prod and backup != source and
+         backup.resolve() == backup, 'Unsafe rollback backup path')
+    expected = before['compose']['sha256']
+    if create:
+        need(source.is_file() and not source.is_symlink(), 'Regular selected Compose required')
+        content = source.read_bytes()
+        need(hashlib.sha256(content).hexdigest() == expected, 'Original selection changed before backup')
+        with backup.open('xb') as f:
+            f.write(content); f.flush(); os.fchmod(f.fileno(), 0o444); os.fsync(f.fileno())
+    need(sha(backup) == expected, 'Rollback backup differs')
+    return backup
+
+
+def check_recovery_assets(plan, prod):
+    before = plan['before']
+    need(Path(before['controller']['path']) == prod/'stratactl', 'Wrong recovery controller')
+    for key in ('controller', 'binary', 'config'):
+        pin(before[key])
+    # Shared artifacts are relevant only when they were mounted by the old service.
+    mounted = {source for source, _ in plan['before_mounts'].values()}
+    for item in plan['external_pins']:
+        if item['path'] in mounted:
+            pin(item)
+
+
+def recover_selection(plan, prod, compose, before_id, candidate_id, *, inspect, owned, empty, run):
+    source = prod/'compose.yaml'; original = plan['before']['compose']['sha256']
+    selection = sha(source); candidate = plan['installed_compose_sha256']
+    need(selection in (original, candidate), 'Recovery refuses foreign selection')
+    state = inspect()
+    if selection == candidate:
+        backup = rollback_backup(plan, prod); check_recovery_assets(plan, prod)
+        if state:
+            need(owned(state, 'candidate', candidate_id), 'Recovery refuses foreign production container')
+            if state['State']['Running']:
+                run(compose+['-f',source,'stop','-t','120','strata'], 'failed-stop.private.log', 180)
+        empty(); rollback_backup(plan, prod); check_recovery_assets(plan, prod)
+        need(sha(source) == selection, 'Selection changed during recovery')
+        run([prod/'stratactl','rollback',backup], 'rollback.private.log', 1100)
+    elif not state or not state['State']['Running']:
+        need(not state or owned(state, 'before', before_id), 'Recovery refuses foreign stopped container')
+        empty(); check_recovery_assets(plan, prod)
+        need(sha(source) == original, 'Selection changed during recovery')
+        run([prod/'stratactl','start'], 'restore.private.log', 1100)
+    restored = inspect()
+    need(sha(source) == original and owned(restored, 'before'), 'Recovered selection ownership differs')
+    return restored
+
+
+def installed_helper(C, cid, config, action, code, payload):
+    need(action in ('probe','render'), 'Unknown installed helper action')
+    env = ['/usr/bin/env']
+    if action == 'render':
+        env += ['-i','PATH=/usr/local/bin:/usr/bin:/bin','HOME=/tmp','LANG=C.UTF-8']
+    env += ['PYTHONDONTWRITEBYTECODE=1']
+    r = C.run(['docker','exec','-i',cid,*env,'python3','-B','-c',code,config],input=payload,timeout=210)
+    value = C.data(r.stdout)
+    need(r.returncode==0 and value.get('status')=='PASS','Installed process/renderer probe failed: '+str(value.get('detail')))
+    return value
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--packet', type=Path, required=True); ap.add_argument('--plan-sha256', required=True)
@@ -341,16 +405,23 @@ def main():
         end=time.monotonic()+45
         while list(Path('/sys/class/kfd/kfd/proc').iterdir()) and time.monotonic()<end:time.sleep(.5)
         need(not list(Path('/sys/class/kfd/kfd/proc').iterdir()),'KFD holders remain; recovery/start refused')
-    def binding(cid, role, action='probe', record=None):
+    helper = (root/'agentops_http_container.py').read_bytes()
+    need(hashlib.sha256(helper).hexdigest() == p['files']['agentops_http_container.py'], 'Installed helper source changed')
+    helper = helper.decode('utf-8')
+    def binding_payload(role, action, record=None):
         payload=C.helper_payload(Path(p['http_packet']),hm,action,'production' if role=='before' else 'candidate',record)
         if mtp_only:
             payload.update(architecture_profile=MO.PROFILE, reference_config=load(p['before']['config']['path']),
                            environment_delta={})
-        config=p['before']['config']['container_path'] if role=='before' else p['installed_config_alias']
-        r=C.run(['docker','exec','-i',cid,'/usr/bin/env','PYTHONDONTWRITEBYTECODE=1','python3','-B','-c',
-                 (root/'agentops_http_container.py').read_text(),config],input=encoded(payload),timeout=210)
-        value=C.data(r.stdout);need(r.returncode==0 and value.get('status')=='PASS','Installed process/renderer probe failed: '+str(value.get('detail')))
-        return value
+        return encoded(payload)
+    # Cache the validated parent readback before stopping service. Recovery must
+    # neither read nor execute mutable candidate packet assets on restored e12.
+    before_payload = binding_payload('before', 'probe')
+    def binding(cid, role, action='probe', record=None):
+        if role=='before':
+            need(action=='probe' and record is None, 'Only the frozen parent probe is allowed')
+            return installed_helper(C,cid,p['before']['config']['container_path'],action,helper,before_payload)
+        return installed_helper(C,cid,p['installed_config_alias'],action,helper,binding_payload(role,action,record))
     def status(name, elf):
         run([prod/'stratactl','status'],name,60);text=(out/name).read_text()
         need('health: healthy' in text and 'in flight/queued: 0\n' in text and 'Running engine SHA256: '+elf in text,'Status/readback differs')
@@ -366,7 +437,7 @@ def main():
     if numerical:
         shutil.copyfile(root/'mtp1207-alternate.compose.yaml',release/'mtp1207-alternate.compose.yaml')
         (release/'mtp1207-alternate.compose.yaml').chmod(0o444)
-    shutil.copyfile(prod/'compose.yaml',backup);backup.chmod(0o444)
+    rollback_backup(p,prod,create=True)
     for name in ('harness','replay-package.json','identity.json','vision_probe.py','red224.png'):
         q=root/name
         if q.is_dir():shutil.copytree(q,audit/name)
@@ -472,17 +543,9 @@ def main():
         for sig in (signal.SIGINT,signal.SIGTERM):signal.signal(sig,signal.SIG_IGN)
         if not accepted and stopped:
             try:
-                selection=sha(prod/'compose.yaml');need(selection in (p['before']['compose']['sha256'],p['installed_compose_sha256']),'Recovery refuses foreign selection')
-                state=inspect()
-                if selection==p['installed_compose_sha256']:
-                    if state:
-                        need(owned(state,'candidate',candidate_id),'Recovery refuses foreign production container')
-                        if state['State']['Running']:run(compose+['-f',prod/'compose.yaml','stop','-t','120','strata'],'failed-stop.private.log',180)
-                    empty();checked_plan(root,a.plan_sha256,selected=False);need(sha(backup)==p['before']['compose']['sha256'],'Rollback backup differs')
-                    run([prod/'stratactl','rollback',backup],'rollback.private.log',1100)
-                elif not state or not state['State']['Running']:
-                    need(not state or owned(state,'before',before['Id']),'Recovery refuses foreign stopped container');empty();run([prod/'stratactl','start'],'restore.private.log',1100)
-                restored=inspect();need(owned(restored,'before'),'Recovered selection ownership differs');no_foreign(restored)
+                restored=recover_selection(p,prod,compose,before['Id'],candidate_id,
+                                           inspect=inspect,owned=owned,empty=empty,run=run)
+                no_foreign(restored)
                 write(out/'recovered-binding.private.json',binding(restored['Id'],'before'));status('recovered-status.private.log',p['before']['binary']['sha256'])
                 write(out/'failure.private.json',{'status':'FAILED_RECOVERED','error':failure,'restored_elf':p['before']['binary']['sha256']})
             except BaseException as recovery:
