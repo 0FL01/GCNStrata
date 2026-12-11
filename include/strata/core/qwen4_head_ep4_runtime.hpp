@@ -40,8 +40,13 @@ struct Qwen4HeadEp4Options {
     // Research only: compact Original narrow T2/T3/T8 plans and launch grids.
     bool compact_routed=false;
 };
+struct Qwen4HeadEp4RoutedLayer {
+    int gu_type=0,down_type=0;
+    std::array<int,3> compact_grid{}; // T2/T3/T8; 0 means the retained dispatch
+};
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
+    std::array<Qwen4HeadEp4RoutedLayer,40> routed{};
     size_t mapped_embedding=0;
     int max_context=0,bulk_rows=0;
 };

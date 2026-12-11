@@ -4,6 +4,7 @@
 #include "strata/prefill/moe_mmq.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 
 namespace strata::kernels {
@@ -45,9 +46,6 @@ __global__ void plan_routes(const int32_t* ids,int tokens,int rank,const uint8_t
     int at=prefix[slot];
     for(int i=0;i<entries;++i)if(ids[i]==expert){p->dst[at]=i;p->token[at]=i/Top;++at;}
 }
-// Only the original narrow Q4_K/Q5_K grouped kernels use this schedule.
-// A grid row strides over all remaining groups; these are not route bounds.
-constexpr int compact_grid(int tokens){return tokens==2?8:tokens==3?12:tokens==8?24:0;}
 #if defined(STRATA_HIP_GFX906) && STRATA_HIP_GFX906
 __global__ void __launch_bounds__(64) compact_routes(const int32_t* ids,int tokens,int rank,const uint8_t* bank,
                                                      size_t blob,Qwen4EP4ExpertPlan* p) {
@@ -99,6 +97,24 @@ void product(prefill::mmq::Context& ctx,const Qwen4EP4ExpertBank& bank,const Qwe
     }
 }
 }
+int qwen4_ep4_compact_group_grid(const NativeExpertLayout& l,int t) {
+#if defined(STRATA_HIP_GFX906) && STRATA_HIP_GFX906
+    if(l.n_embd!=N||l.n_ff!=FF||l.tail_off)return 0;
+    // These Original pairs dispatch to native_gu/down_kernel, whose grid rows
+    // stride over all live groups. IQ4_XS GU can take a different, cap-sized
+    // LDS/AMD path. Leave both its plan and grid unchanged, as for unknown pairs.
+    if(!((l.gu_type==12&&l.d_type==13)||(l.gu_type==13&&l.d_type==14)))return 0;
+    static const bool rectangular_override=[] {
+        const char* v1=std::getenv("STRATA_GROUPED_V1");
+        const char* v2k=std::getenv("STRATA_EXPERT_V2K");
+        return (v1&&v1[0]&&v1[0]!='0')||(v2k&&v2k[0]=='1');
+    }();
+    if(!rectangular_override)return t==2?8:t==3?12:t==8?24:0;
+#else
+    (void)l;(void)t;
+#endif
+    return 0;
+}
 size_t qwen4_ep4_expert_scratch_bytes(int t){if(t<1||t>512)return 0;Qwen4EP4ExpertScratch s;return carve(nullptr,t,s);}
 bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int t,Qwen4EP4ExpertScratch& output) {
     const size_t needed=qwen4_ep4_expert_scratch_bytes(t);if(!arena||reinterpret_cast<uintptr_t>(arena)%256||!needed||bytes<needed)return false;
@@ -122,15 +138,12 @@ bool qwen4_ep4_experts(const Qwen4EP4ExpertBank& bank,const Qwen4EP4ExpertScratc
        (g16&&t>8)))return reject("phase numerical bank or verifier width differs",error);
     if(!phase&&t>8&&(!bulk||!prefill::mmq::qwen4_resident_requested()||prefill::mmq::qwen4_compact_requested()||
        !prefill::mmq::qwen4_tab_fits(l.gu_type,2*FF,N)||!prefill::mmq::qwen4_tab_fits(l.d_type,N,FF)))return reject("bulk resident table admission",error);
-    const int grid=compact_routed&&!phase?compact_grid(t):0;
-    if(grid&&((l.gu_type!=12&&l.gu_type!=13)||l.d_type!=13))return reject("compact grid requires original K-quant bank",error);
+    const int grid=compact_routed&&!phase?qwen4_ep4_compact_group_grid(l,t):0;
     try {
         auto st=reinterpret_cast<cudaStream_t>(stream);
 #if defined(STRATA_HIP_GFX906) && STRATA_HIP_GFX906
         if(grid)compact_routes<<<1,Local,0,st>>>(ids,t,bank.rank,bank.data,blob,s.plan);
         else
-#else
-        if(grid)return reject("compact route planner requires gfx906 wave64",error);
 #endif
         plan_routes<<<1,Local,0,st>>>(ids,t,bank.rank,bank.data,blob,s.plan);
         if(phase) {

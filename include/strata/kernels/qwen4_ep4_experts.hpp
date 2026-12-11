@@ -31,6 +31,9 @@ struct Qwen4EP4ExpertScratch {
 };
 size_t qwen4_ep4_expert_scratch_bytes(int max_tokens);
 bool qwen4_ep4_expert_bind(void* arena,size_t bytes,int max_tokens,Qwen4EP4ExpertScratch&);
+// Zero requests the existing rectangular plan and grid. A positive row
+// count admits the wave64 compact plan and the striding native GU/Down paths.
+int qwen4_ep4_compact_group_grid(const NativeExpertLayout&,int tokens);
 // Capturable complete routed operator, excluding router/shared and exchange.
 // Original T<=8 native grouped. The opt-in compact plan/grid covers T2/T3/T8.
 // T>8 original resident MMQ tables in four fixed groups of

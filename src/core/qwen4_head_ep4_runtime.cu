@@ -92,7 +92,10 @@ Qwen4HeadEp4Memory plan(const Qwen4HeadEp4Options& o,const head_ep4::Model& mode
     m.mapped_embedding=model.tensor("token_embd.weight").bytes;
     const auto ple=model.ple(false),head=model.head(false);
     for(int d=0;d<4;++d){
-        for(int l=0;l<Layers;++l)m.weights[d]+=model.layer(l,d,false).bytes();
+        for(int l=0;l<Layers;++l){const auto layer=model.layer(l,d,false);m.weights[d]+=layer.bytes();
+            if(d==0){auto& row=m.routed[l];row.gu_type=layer.original.gu_type;row.down_type=layer.original.d_type;
+                if(o.compact_routed&&!layer.phase)for(size_t i=0;i<row.compact_grid.size();++i)
+                    row.compact_grid[i]=K::qwen4_ep4_compact_group_grid(layer.original,std::array{2,3,8}[i]);}}
         m.weights[d]+=blobs_bytes(ple);if(d==3)m.weights[d]+=blobs_bytes(head);
         m.canonical[d]=30*align256(L::state_words*4)+align256(size_t(Hist)*D*4);
         m.pending[d]=30*align256(K::qwen4_ep4_gdn_scratch_bytes(o.bulk_rows));
@@ -208,6 +211,8 @@ struct Qwen4HeadEp4Runtime::Impl {
             rank[d]=std::make_unique<Rank>();auto& r=*rank[d];r.dev=d;ck(cudaStreamCreateWithFlags(&r.stream,cudaStreamNonBlocking),"ordered rank stream");ck(cudaEventCreate(&r.started),"start event");ck(cudaEventCreate(&r.ended),"end event");}
         for(int d=0;d<4;++d){device(d);if(o.check_hc)K::fused_gr_check();
             std::fprintf(stderr,"HEAD_EP4_HC_SELECTION dev=%d check_requested=%d selected_variant=%d transport=%s\n",d,int(o.check_hc),K::fused_gr_variant(),qwen4_head_ep4_transport_name(o.transport));}
+        if(o.compact_routed){const auto count_width=[&](size_t i){return int(std::count_if(census.routed.begin(),census.routed.end(),[&](const auto& layer){return layer.compact_grid[i]>0;}));};
+            std::fprintf(stderr,"HEAD_EP4_COMPACT_ROUTED compact_layers_T2=%d compact_layers_T3=%d compact_layers_T8=%d total_layers=%d\n",count_width(0),count_width(1),count_width(2),Layers);}
         tracing=K::qwen4_phase_trace_requested();
         if(tracing)for(int d=0;d<4;++d){std::string e;need(K::qwen4_phase_trace_prepare(d,false,e),e);
             std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d compact_routed=%d\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc),int(options.compact_routed));}
