@@ -1194,3 +1194,17 @@ This does not qualify a candidate or change the installed release.
 R16/041–045: [Phase/router native qualification](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-native.json) passed actual 350K, rollback and the fixed32 predicate without switching expert banks. Equal-length decode gain over same-ELF Phase was 1.40% on 18 rows; do not extrapolate the component router gain to the full decoder. The remaining discriminator for this ELF is a fresh paired task run and its own installed replay.
 
 R16/055 rejects the unchanged Phase + FP32 router combination: [4/8 tasks](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-live-negative.json), versus matched e12 8/8. Both `cache-audit` and `retry-debug` failed in both rounds. Passing state, actual capacity and fixed32 did not predict AgentOps quality. Do not promote or retry unchanged.
+
+
+### 2026-12-11 — P0 production cache0 regression repaired; warm qualification active
+
+The inherited production `--prompt-cache 0` disabled ordinary live/checkpoint
+continuation. New e12/DFlash and MTP1207 profiles select cache6/every16384 with
+parking0. Actual OpenCode 2.5.1 long tool turns show stable-prefix reuse with
+matching rendered/native/HTTP counters and a 28/28 independent task oracle.
+This is one long-context task, not the unchanged full eight-task qualification;
+see [the independent receipt](../../bench/qwen4_decode/receipts/20261211-production-prefix-cache-opencode-independent.json).
+The installed pre-stop controller refuses historical cache0 rollback profiles;
+old cold receipts and ready R17 ELFs are preserved. Fresh warm AgentOps and
+exact-policy native state/capacity gates remain active. This operational repair
+makes no new arithmetic or 200 t/s claim.

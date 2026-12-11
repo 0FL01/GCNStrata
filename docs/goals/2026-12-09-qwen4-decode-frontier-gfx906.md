@@ -2,6 +2,55 @@
 
 Status: active implementation and hardware research. Started 2026-12-09.
 
+## P0 production prefix-cache repair and R17 continuation — 2026-12-11
+
+The production e12 arithmetic source and ELF are unchanged. Serving has been
+migrated from the inherited cold `--prompt-cache 0` to an explicit production
+profile: **six checkpoints, periodic interval 16384, native root default 2048,
+and zero host conversation-parking budget**. The clean selected config is
+`126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761`;
+Compose is `ab8a7d554d2170cc1610e603fe4f6c1a60314f38951bbc13f7f61900dd7fd85b`.
+The new MTP1207 alternate is independently cache-enabled. All historical cold
+profiles, existing candidate ELFs and cold receipts remain unchanged.
+
+[Independent actual OpenCode evidence](../../bench/qwen4_decode/receipts/20261211-production-prefix-cache-opencode-independent.json)
+contains nine real OpenCode 2.5.1 tool turns, growing from 43,510 to 58,173
+rendered tokens. HTTP `cached_tokens`, renderer IDs, native summaries and
+read/reused work agree. The run read 50,436 fresh tokens and reused 402,481;
+its first cold prefill took 15.4121 seconds and the eight warm prefills took
+8.1212 seconds together. Native decode was 8,540 tokens / 79.5188 seconds
+(**107.396 t/s**). The stream-usage artifact passes the unchanged independent
+28-case oracle. This is one actual OpenCode task with extra public source
+context, not the full unchanged eight-task promotion suite or a matched
+cold-versus-warm TTCR comparison. The separate controlled HTTP tool sequence
+grew from 47,537 to 77,102 tokens and reused the committed live frontier.
+
+HTTP lifecycle checks pass a long decode STOP followed by an identical own
+384-token result, A/B/A isolation with parking disabled, and a full backend
+unload/load reset. The actual MTP1207 switch retains `--prompt-cache 6` and
+reuses 47,562 tokens on its second long tool turn. The clean installed DFlash
+profile has a completed long-prefix regression gate; its initial replay
+canonicalized JSON object key order and is explicitly a separate input
+variation. The exact OpenCode wire-order qualification is being completed
+without rewriting that receipt.
+
+The installed control plane now rejects all twelve retained cold production
+configs before a start/rollback can stop the selected service. Its source is
+[the cache preflight change](https://github.com/0FL01/strata-mi50-lain/commit/153fd3c81ecaeec4c9a9aa63b1276ad2fbf42ce3);
+the exact installed controller hash is
+`9ec799d3eb30d47a33be2e38ab6373bdb2e99889a27b964ac81955107fcbd213`.
+New native launcher configurations also distinguish `production` from explicit
+`cold-benchmark` cache semantics; see [the deployment gate](../PREFIX_CACHE_QUALIFICATION.md).
+
+**Still active:** a fresh two-round warm AgentOps reference and own replay,
+full native state/rollback and filled-capacity qualification under the exact
+new cache policy, and the prepared R17 Coeff16/QSA-output/Front32 jobs. R17
+retains its original cold scientific identities while its operational guard
+and recovery bind explicitly to this cache-enabled selection. Its existing
+cache4/parking state gate is not relabeled as the new production cache6 gate.
+The single-stream **at least 200 t/s** goal remains open; no historical
+cold-only TTCR is presented as warm production performance.
+
 ## Current execution priority — native arithmetic implementation (owner, 2026-12-10)
 
 Finish the already-running campaign, retain its result, and use the qualified
