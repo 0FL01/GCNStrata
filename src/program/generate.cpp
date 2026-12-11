@@ -1,5 +1,6 @@
 #include "strata/core/runtime_config.hpp"
 #include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
 #include "strata/core/qwen4_router_policy.hpp"
 #include "strata/core/qwen4_native_composition.hpp"
 #include "strata/core/logit_bias.hpp"
@@ -2335,6 +2336,11 @@ int main(int argc, char** argv) {
     }
     const auto& composition_hc = strata::core::qwen4_hc_dot2::config();
     const bool ordinary_phase=affine_gu::ordinary_phase(affine_config);
+    const auto& hc_w8_cfg=strata::core::qwen4_hc_w8a8::config();
+    if(!strata::core::qwen4_hc_w8a8::admitted(hc_w8_cfg,affine_on,ordinary_phase,affine_config.image_original,
+        dense_on,router_f32_on,composition_on,composition_hc.requested||composition_hc.error)) {
+        std::fprintf(stderr,"strata generate: HC W8A8 requires its exact HC-only or explicitly declared ordinary-Phase profile; other arithmetic combinations are refused\n");return 2;
+    }
     const native_body::Resolved body_leaves{affine_on,ordinary_phase,
         composition_hc.requested, composition_hc.narrow_only, dense_on, router_f32_on};
     const bool phase_router_on = native_body::phase_router(composition_config, body_leaves);
@@ -3988,6 +3994,28 @@ int main(int argc, char** argv) {
             strata::core::qwen4_hc_dot2::math_identity(),hc_dot2_cfg.narrow_only?
             "owned prefill retains BF16/HPA; core T1/verifier rows1..8 use FP16 DOT2 decode copies":
             "prompt/T1/spec share FP16 operands/F32 accumulation");
+    }
+    if(hc_w8_cfg.requested) {
+#if !defined(STRATA_HIP_GFX906)
+        std::fprintf(stderr,"strata generate: HC W8A8 requires gfx906 HIP\n");return 2;
+#endif
+        const auto enabled=[](const char* key){const char* v=std::getenv(key);return v&&std::strcmp(v,"0");};
+        const char* why=!strata::core::kQ4Lite || g.n_layers!=40 || g.n_embd!=2048 ? "requires Qwen4 main40"
+            : !o.serve || !o.mtp.empty() || o.pipeline_windows || o.batch || o.batch_mtp ? "requires single native target"
+            : o.layer_split!="10,20,30" || !stage_trim ? "requires trimmed PP4 split10/20/30"
+            : o.spec<2 || o.spec>8 || o.spec_split || o.no_fused_gr ? "requires fused target capacity2..8"
+            : !o.no_prefill_borrow || o.adapt_every || o.adapt_async || o.pcie_frac!=0 ? "requires owned fully resident stages"
+            : o.suffix_draft || o.lookup_chain || loop_serving ? "excludes alternate proposal loops" : nullptr;
+        for(const char* key:{"STRATA_HC_Q8","STRATA_HC_REQ8","STRATA_HC_PERSIST","STRATA_GR_V3","STRATA_GR_SPLIT",
+            "STRATA_HC_BF16_CLONE","STRATA_HC_F16_EXACT","STRATA_HC_BF16_N4","STRATA_Q4_HC_HPA_WEIGHTS",
+            "STRATA_Q4_HC_CHUNK4","STRATA_Q4_HC_DIRECT","STRATA_QWEN4_TREE","STRATA_Q4_EP_WINDOW",
+            "STRATA_Q4_EP_HELPER","STRATA_Q4_TP_SELECTIVE","STRATA_Q4_DENSE_PEERS","STRATA_Q4_MOE_TP",
+            "STRATA_Q4_MOE_WORLDGRAPH","STRATA_Q4_RANK_OWNED","STRATA_DF_BRANCH","STRATA_SIDE_MIXER",
+            "STRATA_GFX906_HEAD_SPLIT","STRATA_HC_CAPTURE_DIR","STRATA_Q4_HC_CAPTURE_DIR","STRATA_Q4_VERIFY_CAPTURE_DIR"})
+            if(enabled(key))why="excludes alternate HC/distributed execution and untyped captures";
+        if(why){std::fprintf(stderr,"strata generate: HC W8A8: %s\n",why);return 2;}
+        std::fprintf(stderr,"QWEN4_HC_W8A8_PROFILE math=%s layout=%s matrices=240 elements=338165760 payload_bytes=380436480 reserved_bytes=676331520 prompt=w8a8 decode=w8a8 original_router=1 phase_experts=%d\n",
+            strata::core::qwen4_hc_w8a8::math_identity(),strata::core::qwen4_hc_w8a8::kLayoutIdentity,int(hc_w8_cfg.phase));
     }
     const bool hc_req8_env = std::getenv("STRATA_HC_REQ8") != nullptr && std::atoi(std::getenv("STRATA_HC_REQ8")) != 0;
     if (hc_req8_env && multi_gpu)
@@ -10824,6 +10852,10 @@ int main(int argc, char** argv) {
                 // switch the immutable loader kind during the engine lifetime.
                 if(strata::core::qwen4_hc_dot2::requested())
                     c.switches.emplace_back(strata::core::qwen4_hc_dot2::math_identity(),1);
+                if(strata::core::qwen4_hc_w8a8::requested()) {
+                    c.switches.emplace_back(strata::core::qwen4_hc_w8a8::math_identity(),1);
+                    c.switches.emplace_back(strata::core::qwen4_hc_w8a8::kLayoutIdentity,1);
+                }
                 if(dense_on){
                     c.switches.emplace_back(dense_w4::math_identity(dense_config),1);
                     c.switches.emplace_back(dense_w4::kLayoutIdentity,1);

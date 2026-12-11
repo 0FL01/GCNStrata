@@ -44,6 +44,7 @@ enum class WeightKind : int {
     F32 = 2,        ///< copy 4 bytes per element
     F16InF32 = 3,   ///< an f16 value promoted to f32: a real f32->f16 conversion, not a truncation
     Qwen4HcF16 = 6, ///< runtime-only opt-in HC DOT2 v1; never an index.txt source format
+    Qwen4HcW8A8 = 7, ///< runtime-only HC INT8 DOT4, planar FP32 group scales
 };
 
 struct WeightRef {

@@ -347,11 +347,15 @@ target_link_libraries(strata-plan PRIVATE strata_plan)
 if(STRATA_HIP_GFX906)
   set_source_files_properties(src/core/qwen4_native_dense_pack.cpp src/kernels/cuda/qwen4_native_dense.cu
     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  set_source_files_properties(src/core/qwen4_hc_w8a8_pack.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  set_source_files_properties(src/kernels/cuda/qwen4_hc_w8a8.cu PROPERTIES
+    COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fdenormal-fp-math=ieee;-Xclang;-fdenormal-fp-math-f32=ieee")
   add_library(strata_core STATIC src/core/device.cu src/core/pinned.cu src/platform/memory.cpp src/core/graph.cpp src/core/weights.cpp
                                src/core/qwen4_affine_pack.cpp
                                src/core/qwen4_w4a4_pack.cpp
                                src/core/qwen4_head_ep4_layout.cpp
                                src/core/qwen4_native_dense_pack.cpp
+                               src/core/qwen4_hc_w8a8_pack.cpp
                                src/core/layout.cpp)
   target_include_directories(strata_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
@@ -431,6 +435,7 @@ if(STRATA_HIP_GFX906)
                           src/kernels/cuda/kv_q4.cu
                           src/kernels/cuda/fused_gr.cu
                           src/kernels/cuda/qwen4_hc_dot2.cu
+                          src/kernels/cuda/qwen4_hc_w8a8.cu
                           src/kernels/cuda/cvec.cu
                           src/kernels/cuda/qsa_decode_attn.cu
                           src/kernels/cuda/qsa_pattn.cu
@@ -1310,6 +1315,10 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(qwen4_native_dense_pack_test PRIVATE include)
   target_compile_options(qwen4_native_dense_pack_test PRIVATE -ffp-contract=off)
   add_test(NAME qwen4_native_dense_pack_test COMMAND qwen4_native_dense_pack_test)
+  add_executable(qwen4_hc_w8a8_test tests/qwen4_hc_w8a8_test.cpp src/core/qwen4_hc_w8a8_pack.cpp)
+  target_include_directories(qwen4_hc_w8a8_test PRIVATE include)
+  target_compile_options(qwen4_hc_w8a8_test PRIVATE -ffp-contract=off)
+  add_test(NAME qwen4_hc_w8a8_test COMMAND qwen4_hc_w8a8_test)
   add_executable(qwen4_native_composition_policy_test tests/qwen4_native_composition_policy_test.cpp)
   target_include_directories(qwen4_native_composition_policy_test PRIVATE include)
   add_test(NAME qwen4_native_composition_policy_test COMMAND qwen4_native_composition_policy_test)

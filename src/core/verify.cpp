@@ -6,7 +6,9 @@
 #include "strata/core/verify.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
 #include "strata/kernels/qwen4_hc_dot2.hpp"
+#include "strata/kernels/qwen4_hc_w8a8.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
 #include "strata/core/remote_expert_opt.hpp"
@@ -1379,6 +1381,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             wu[h] = need(v, (std::string(pfx[h]) + "up.weight").c_str(), err);
             wi[h] = need(v, (std::string(pfx[h]) + "inject.weight").c_str(), err);
             if (!wn[h] || !wd[h] || !wu[h] || !wi[h]) return false;
+            if(qwen4_hc_w8a8::requested() && (wn[h]->kind!=WeightKind::F32 ||
+               !qwen4_hc_w8a8::weight_valid(*wd[h]) || !qwen4_hc_w8a8::weight_valid(*wu[h]) ||
+               !qwen4_hc_w8a8::weight_valid(*wi[h]))) {
+                err="verify: HC W8A8 typed weights are missing";return false;
+            }
             if(qwen4_hc_dot2::requested() && (wn[h]->kind!=WeightKind::F32 ||
                !qwen4_hc_dot2::decode_weight_valid(*wd[h]) || !qwen4_hc_dot2::decode_weight_valid(*wu[h]) ||
                !qwen4_hc_dot2::decode_weight_valid(*wi[h]))) {
@@ -1524,7 +1531,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
-            if (qwen4_hc_dot2::requested())
+            if(qwen4_hc_w8a8::requested()) {
+                qwen4_hc_w8a8::note(qwen4_hc_w8a8::Consumer::VerifierRecord,int(l),half);
+                q8_written=qwen4_hc_w8a8_read_multi(fa,n,xn_+(size_t)tb*HC*N,
+                    (size_t)n*HC*N*sizeof(float),cs);
+            }
+            else if (qwen4_hc_dot2::requested())
                 // This slice already belongs to this owner's HC read until its
                 // stream advances. Disjoint microgroups keep their tb offsets;
                 // the packed image uses only half of the F32 scratch capacity.

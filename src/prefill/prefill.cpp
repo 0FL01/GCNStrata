@@ -12,7 +12,9 @@
 #include "hc_qwen4.hpp"
 #endif
 #include "strata/core/qwen4_hc_dot2_policy.hpp"
+#include "strata/core/qwen4_hc_w8a8_policy.hpp"
 #include "strata/kernels/qwen4_hc_dot2.hpp"
+#include "strata/kernels/qwen4_hc_w8a8.hpp"
 #include "hc_qwen4_hpa_state.hpp"
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
 #include "strata/kernels/dflash_qwen.hpp"
@@ -3578,13 +3580,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const int64_t ldx = hcd_exact() && T >= std::max<int64_t>(pf_switch_min_t(), 64) && !gr_unfused() &&
                                             !m.xn16_lo ? D + XN_PAD : D;
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;
-                if(wd->kind==core::WeightKind::Qwen4HcF16) {
+                if(wd->kind==core::WeightKind::Qwen4HcF16 || wd->kind==core::WeightKind::Qwen4HcW8A8) {
+                    const bool w8=wd->kind==core::WeightKind::Qwen4HcW8A8;
+                    const bool typed=w8?(core::qwen4_hc_w8a8::requested() &&
+                        core::qwen4_hc_w8a8::weight_valid(*wd) && core::qwen4_hc_w8a8::weight_valid(*wu) &&
+                        core::qwen4_hc_w8a8::weight_valid(*wi)):(core::qwen4_hc_dot2::requested() &&
+                        wu->kind==core::WeightKind::Qwen4HcF16 && wi->kind==core::WeightKind::Qwen4HcF16);
                     // This numerical profile owns HC arithmetic in every prompt
                     // and target decode row. Other prefill operators retain their
                     // existing representations; no global FP16 prefill switch.
-                    if(!core::qwen4_hc_dot2::requested() || !core::kQ4Lite || g.n_layers!=40 ||
-                       wn->kind!=core::WeightKind::F32 || wu->kind!=core::WeightKind::Qwen4HcF16 ||
-                       wi->kind!=core::WeightKind::Qwen4HcF16 || !wd->resident || !wu->resident || !wi->resident ||
+                    if(!typed || !core::kQ4Lite || g.n_layers!=40 ||
+                       wn->kind!=core::WeightKind::F32 || !wd->resident || !wu->resident || !wi->resident ||
                        m.f16_io || m.xn_f16 || m.xn16_lo || m.lo16_lo || m.mixed_bf_lo ||
                        m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ ||
                        gr_unfused() || hc_upmix() || hcd_exact() || cpu_share_on() || split_help_env()) {
@@ -3598,10 +3604,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // This ordinary HC image carve has no consumer on another
                     // stream. Typed HC owns its FP16 contents through this read;
                     // the later residual/norm tail may overwrite it in order.
-                    strata::kernels::qwen4_hc_dot2_read_packed_batch(a,int(T),m.mixed_bf,m.mixed_h,
+                    if(w8) {
+                        core::qwen4_hc_w8a8::note(core::qwen4_hc_w8a8::Consumer::Prefill,int(l),half);
+                        strata::kernels::qwen4_hc_w8a8_read_batch(a,int(T),m.mixed_bf,m.mixed_h,
+                            m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
+                    }
+                    else strata::kernels::qwen4_hc_dot2_read_packed_batch(a,int(T),m.mixed_bf,m.mixed_h,
                         m.xn16,(size_t)T*D*sizeof(uint16_t),m.cs);
                     normed=false;
                 } else {
+                if(core::qwen4_hc_w8a8::requested()){err="prefill: untyped HC matrix in W8A8 profile";return false;}
                 if(core::qwen4_hc_dot2::requested() && !core::qwen4_hc_dot2::narrow_only()) {err="prefill: untyped HC matrix in DOT2 profile";return false;}
                 if(core::qwen4_hc_dot2::narrow_only() && (wn->kind!=core::WeightKind::F32 ||
                     !core::qwen4_hc_dot2::decode_weight_valid(*wd) || !core::qwen4_hc_dot2::decode_weight_valid(*wu) ||
