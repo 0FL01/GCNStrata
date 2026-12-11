@@ -93,3 +93,9 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 
 - Accepted on four gfx906, original Qwen4 banks, MICRO4 PW0. [R6](2026-12-12-architectural-frontier-r6.json), source `ff97c7db`. Matched warm 1556 tokens: controls 124.69/124.97, index512 127.94, +direct512 133.81, +draft TP4 137.76/137.94. Direct alone 131.51. Pricing uses actual adaptive asks, not additive component deltas.
 - Independent generic index oracle and 20 captured expert cases including invalid slot recovery passed. B2–8 standalone drafter bitwise checks are in R5. Successful on real tasks and deployed. TAP carry only on a live match. TP4 asks require the original packed Q8 head on GPU3 and reserved helper space. Forced rejection replaces the ask, not the target.
+
+## PP7 front-only GDN screen (R6 base, unqualified)
+
+`gdn-pair-980e/gdn-short-policy.log`, gfx906, Q4_Q8_POLICY=1: old paired QKV+Z T1/T2 ABBA means 46.21→38.88 / 51.02→44.47 µs. T3/T4 fronts and every output lost (T1 output 16.66→58.42 µs); whole old PP4 candidate regressed ~1.1 ms T1 / ~0.44 ms T3. Do not retry the full variant. The isolated front saving projects to only ~0.22/0.20 ms over 30 layers before overlap.
+
+`pp7-front/build/strata`: compare the same R6 settings with `STRATA_Q4_Q8_POLICY=1` fixed and `STRATA_GDN_FRONT=0` vs `1` in separate processes. Only complete single-group T1/T2 windows qualify, never T4+ MICRO subgroups. No side branch, output, recurrence or event changes. CPU inspection: both added gfx906 function bodies match the prior winning fronts byte-for-byte, all 844 original native_mmvq device functions unchanged vs pp6. Check actual warm T1/T2, T3/T4 controls, accepted trajectory and task time before treating this as a gain. No new GPU run or deployment.

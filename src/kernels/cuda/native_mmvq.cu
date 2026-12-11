@@ -3730,11 +3730,9 @@ bool native_inkling_q4_0_segments_cols(const MmvqSegments& s, int n_in, int ncol
     return true;
 }
 
-bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
-                          int n_in, int rows, int ldy, int ncols, void* stream) {
 #if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
-    if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 2048 && n_in != 4096) ||
-        rows <= 0 || ldy < rows || ncols < 1 || ncols > 8) return false;
+namespace {
+bool qwen4_wave64_device() {
     int device = -1;
     if (cudaGetDevice(&device) != cudaSuccess) return false;
     static thread_local int previous = -1;
@@ -3745,7 +3743,77 @@ bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
         eligible = p.warpSize == 64 && gfx_arch_is(p.gcnArchName, "gfx906");
         previous = device;
     }
-    if (!eligible) return false;
+    return eligible;
+}
+
+// Four waves per block. Each wave reuses the same activation lanes for two
+// QKV rows and one Z row. Keep native Q8's 16-block stride and XOR64 sum.
+template<int C>
+__global__ __launch_bounds__(256) void gdn_front_wave(
+        const Q80Block* __restrict__ w, const Q80Block* __restrict__ wz,
+        const Q81Block* __restrict__ x, float* __restrict__ y, float* __restrict__ z) {
+    using F = SmallTraits<Q80Block, 8>;
+    constexpr int NB = 2048 / 32;
+    const int lane = threadIdx.x & 63, row = blockIdx.x * 4 + (threadIdx.x >> 6);
+    const int q = F::kqs(lane);
+    float acc[3][C] = {};
+#pragma unroll
+    for (int step = 0; step < NB / 16; ++step) {
+        const int b = step * 16 + lane / 4;
+        const F::W a[3] = {F::load(w + (2 * row) * NB + b, q),
+                           F::load(w + (2 * row + 1) * NB + b, q),
+                           F::load(wz + row * NB + b, q)};
+#pragma unroll
+        for (int t = 0; t < C; ++t) {
+            const Q81Block* xb = x + t * NB + b;
+#pragma unroll
+            for (int r = 0; r < 3; ++r) acc[r][t] += F::apply(a[r], xb, q);
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < 3; ++r) {
+#pragma unroll
+        for (int t = 0; t < C; ++t) {
+            float v = acc[r][t];
+#pragma unroll
+            for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
+            if (lane == 0) {
+                if (r == 2) z[t * 4096 + row] = v;
+                else y[t * 8192 + 2 * row + r] = v;
+            }
+        }
+    }
+}
+} // namespace
+#endif
+
+bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void* xq,
+                      float* qkv, float* z, int cols, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if ((cols != 1 && cols != 2) || g_wave_off || g_wave_lds || !g_multi_exact ||
+        native_q8_0_packed_enabled() || !qwen4_wave64_device()) return false;
+    validate_pointer(qkv_weights); validate_pointer(z_weights); validate_pointer(xq);
+    validate_pointer(qkv); validate_pointer(z); validate_stream(stream);
+    const auto* w = static_cast<const Q80Block*>(qkv_weights);
+    const auto* wz = static_cast<const Q80Block*>(z_weights);
+    const auto* x = static_cast<const Q81Block*>(xq);
+    auto s = static_cast<cudaStream_t>(stream);
+    if (cols == 1) gdn_front_wave<1><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+    else gdn_front_wave<2><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+    launch_check();
+    return true;
+#else
+    (void)qkv_weights; (void)z_weights; (void)xq; (void)qkv; (void)z; (void)cols; (void)stream;
+    return false;
+#endif
+}
+
+bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
+                          int n_in, int rows, int ldy, int ncols, void* stream) {
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+    if (g_wave_off || !g_multi_exact || (n_in != 512 && n_in != 2048 && n_in != 4096) ||
+        rows <= 0 || ldy < rows || ncols < 1 || ncols > 8) return false;
+    if (!qwen4_wave64_device()) return false;
     validate_pointer(weights); validate_pointer(x_q8_1); validate_pointer(y); validate_stream(stream);
     // The Qwen3.8-only Q8 output R2 exception is K6144 -> N2560; none of
     // these K values can select it. The original Qwen4 call is R1 here.

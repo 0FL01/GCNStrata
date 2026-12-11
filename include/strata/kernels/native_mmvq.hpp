@@ -253,6 +253,11 @@ bool inkling_gu_window(int ggml_type, const MmvqIds& gu, int n, std::int32_t* gr
 bool inkling_down_window(int ggml_type, const MmvqIds& down, int n, const float* weights, float* fo, float* part,
                          const std::int32_t* group, void* stream);
 
+// Native Q8_0 2048 -> 8192 QKV + 4096 Z from the same Q8_1 columns.
+// False leaves both destinations untouched; no output-projection dispatch.
+bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void* xq,
+                      float* qkv, float* z, int cols, void* stream);
+
 struct MmvqSegments {
     static constexpr int kMost = 8;
     int count = 0;
