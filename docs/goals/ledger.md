@@ -1140,3 +1140,16 @@ all 17 selected pins, healthy loaded idle e12 and installed authenticated CPU
 probe pass. Final width-policy full28 remains native-only evidence; no new
 production selection. Subsequent execution follows the owner native-arithmetic
 decode and prefill priority.
+
+### H-qwen4-modality-resident-dual — remove switch payload copies with bounded VRAM
+
+- **Verdict:** partial — exact slot geometry and CPU storage/identity proof;
+  device capacity and switch cost remain open.
+- **Conditions:** #020 reported 10–12 s/switch and 32.27 GiB of extra host
+  memory after the immutable-host approach; PP4 remains fixed at 10/20/30.
+- **Result:** 6144 transformed slots retain a guarded Original complement;
+  4096 unaffected slots share one image. Worst projected READY headroom is
+  2.10 GiB on owner 1, not a device measurement or a 350K claim.
+- **Revisit:** pinned build, actual memory under unchanged floors, then the
+  unchanged native state/STOP and cost matrix before any promotion attempt.
+- **Evidence:** [resident-dual profile and incremental build](../QWEN4_MODALITY_RESIDENT_DUAL.md).

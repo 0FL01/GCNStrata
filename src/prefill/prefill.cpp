@@ -4571,15 +4571,36 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         }
                         const size_t mmq_gub = use_mmq ? mmq::matrix_bytes(mmq_gt, kFF2, N) : 0;
                         const size_t mmq_db = use_mmq ? mmq::matrix_bytes(mmq_dt, N, kFF) : 0;
-                        const bool affine_layer = core::qwen4_affine_gu::active_layer(l);
-                        if (affine_layer && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
+                        namespace expert_profile = core::qwen4_affine_gu;
+                        const auto expert_leaf = expert_profile::active_leaf();
+                        const size_t view_offset = expert_profile::payload_offset(l, expert_leaf);
+                        const bool affine_layer = expert_profile::selected_layer(l) && expert_leaf == expert_profile::ExpertLeaf::Phase;
+                        // Every native local consumer below sees the same layer
+                        // view, including the bucket table and its fallback.
+                        auto resident_blob = [&](int32_t slot) -> const uint8_t* {
+                            const auto* base = m.cache->device_slot(slot);
+                            return base ? base + view_offset : nullptr;
+                        };
+                        if ((affine_layer || view_offset) && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
                             m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || helped ||
                             serial_stage_ || loop || visit >= 0 || m.f16_io || rows_cpu || rows_peer ||
                             !on_peer.empty() || !order_peer.empty() || order.empty() || order.size() > 256 ||
                             rows_local != T*K || T < 1 || T*K > 65535 ||
                             (stream_all && seq_start[(size_t)vi] != seq_start[(size_t)vi+1]))) {
-                            err = "prefill: native Q4 affine layer lost its local immutable route contract";
+                            err = "prefill: native Q4 expert view lost its local immutable route contract";
                             return false;
+                        }
+                        if (view_offset) {
+                            // Also prove the entire local original view before
+                            // either pointer-table or ordinary gathered MMQ.
+                            for (int e = 0; e < 256; ++e) {
+                                const int32_t slot = m.host_res[(size_t)l*256+e];
+                                if (slot < 0 || slot >= m.cache->slots() || m.cache->slot_of(l,e)!=slot ||
+                                    !m.cache->slot_tail(slot,view_offset + expert_profile::kResidentOriginalBytes,
+                                                        expert_profile::kResidentOriginalGuard)) {
+                                    err = "prefill: incomplete original expert view or guard"; return false;
+                                }
+                            }
                         }
                         // R&D: the native decode grouped kernel can read each B3 blob
                         // where it already lives. Keep the existing route, staged misses
@@ -5066,7 +5087,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     const auto& f = lay.fmt[(size_t) l];
                                     stats_.mmq_direct_eligible += cslot >= 0;
                                     uint8_t* gp = !qwen4_resident && cslot >= 0 && ((uintptr_t) blob_dev | (uintptr_t) f.down_off) % 16 == 0
-                                                      ? m.cache->slot_tail(cslot, f.bytes, mmq_plan().d_over[(size_t) l])
+                                                      ? m.cache->slot_tail(cslot, view_offset + f.bytes, mmq_plan().d_over[(size_t) l])
                                                       : nullptr;
                                     const bool q4_local = qwen4_resident && cslot >= 0 && ((uintptr_t)blob_dev | (uintptr_t)f.down_off) % 16 == 0;
                                     if (gp || hold || q4_local) { // local native Qwen4 matrices have no K over-read
@@ -5285,8 +5306,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             for (int e = 0; e < 256; ++e) {
                                 const int32_t slot = m.host_res[(size_t)l*256+e];
                                 if (slot < 0 || slot >= m.cache->slots() || m.cache->slot_of(l,e) != slot) return false;
-                                r.weights[e] = m.cache->device_slot(slot);
-                                r.room[e] = (size_t)m.cache->slot_room(slot);
+                                r.weights[e] = resident_blob(slot);
+                                r.room[e] = (size_t)m.cache->slot_room(slot) - view_offset;
                             }
                             r.local_map_verified = true;
                             r.region_begin = m.region; r.region_bytes = (size_t)m.region_bytes;
@@ -5339,7 +5360,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     m.cache->slot_room(slot) < runtime.bytes || !m.cache->device_slot(slot)) {
                                     err = "prefill: native Q4 expert lost its resident packed bank"; return false;
                                 }
-                                plan.ptr[j] = reinterpret_cast<unsigned long long>(m.cache->device_slot(slot));
+                                plan.ptr[j] = reinterpret_cast<unsigned long long>(resident_blob(slot));
                             }
                             if (m.bounds_host.front() != 0 || m.bounds_host[order.size()] != T*K ||
                                 m.up_ring.h2d(m.grp_gu, &plan, sizeof(plan), m.cs) != cudaSuccess) {
@@ -5394,7 +5415,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 const uint8_t* blob=nullptr;
                                 if (slot>=0) { last=slot; blob=m.stage_dev[slot]; }
                                 else {
-                                    blob=m.cache->device_slot(m.host_res[(size_t)l*m.g->n_expert+e]);
+                                    blob=resident_blob(m.host_res[(size_t)l*m.g->n_expert+e]);
                                     ++stats_.experts_resident;
                                 }
                                 if (!blob) { err="prefill: no blob for short grouped expert"; return false; }
@@ -5434,7 +5455,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 const int32_t e = order[j];
                                 if (stage_of[j] < 0) {
                                     ++stats_.experts_resident;
-                                    if (!compute(j, m.cache->device_slot(m.host_res[(size_t) l * m.g->n_expert + e]), -1,
+                                    if (!compute(j, resident_blob(m.host_res[(size_t) l * m.g->n_expert + e]), -1,
                                                  m.host_res[(size_t) l * m.g->n_expert + e])) return false;
                                 } else {
                                     if (!group_resident) {   // grouped: the flush waits once, on the group's last copy
@@ -5500,7 +5521,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     if (!nheld && (!group_gather || gg_nslots == 0)) give_back(consumed);
                                 } else {
                                     const bool r0 = m.host_res && m.cache && m.host_res[(size_t) l * m.g->n_expert + e] >= 0;
-                                    const uint8_t* bp = r0 ? m.cache->device_slot(m.host_res[(size_t) l * m.g->n_expert + e])
+                                    const uint8_t* bp = r0 ? resident_blob(m.host_res[(size_t) l * m.g->n_expert + e])
                                                            : (m.pp && m.pp->peer ? m.pp->peer->slot_ptr(l, e) : nullptr);   // over the cap: P2P
                                     if (bp == nullptr) { err = "prefill: an expert is neither resident, streamed nor on the peer"; return false; }
                                     ++stats_.experts_resident;

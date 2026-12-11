@@ -55,7 +55,8 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
         if (profile::selected_layer(l)) {
             kernels::NativeExpertLayout runtime;
             if (source.gu_type!=12 || source.d_type!=13 ||
-                !profile::runtime_layout(l,source,runtime) || runtime.bytes!=payload_bytes(l) ||
+                !profile::runtime_layout(l,source,runtime) ||
+                runtime.bytes!=(profile::resident_dual_layer(l) ? profile::kResidentOriginalOffset : payload_bytes(l)) ||
                 source.down_off!=kernels::kQwen4AffineOriginalGuBytes ||
                 runtime.down_off!=profile::gu_bytes() ||
                 runtime.bytes-runtime.down_off!=(profile::w4a4() ? kernels::kQwen4W4A4DownBytes : source.bytes-source.down_off)) {
@@ -69,7 +70,8 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
 #endif
 }
 
-// One bounded host conversion buffer, no original-GU duplicate in VRAM.
+// One bounded startup conversion buffer. The resident-dual policy appends
+// original bytes and a zero guard only to transformed slots.
 // Full byte comparisons of all identities precede d_res publication. FNV below
 // is a compact receipt of those compared bytes, not a substitute for memcmp.
 struct Fill {
@@ -83,16 +85,30 @@ struct Fill {
     bool original_leaf() const { return leaf == profile::ExpertLeaf::Original; }
     bool packed(int64_t layer) const { return !original_leaf() && profile::selected_layer(layer); }
     uint64_t image_bytes(int64_t layer) const {
-        return original_leaf() ? kernels::cpu::expert_layout().blob_bytes(layer) : payload_bytes(layer);
+        return original_leaf() ? kernels::cpu::expert_layout().blob_bytes(layer)
+             : profile::resident_dual_layer(layer) ? profile::kResidentOriginalOffset : payload_bytes(layer);
     }
     std::vector<uint8_t> staging;
     std::array<uint16_t,40> count{};
     std::array<uint64_t,40> bytes{},digest{};
     std::array<bool,40*256> seen{};
+    std::array<uintptr_t,40*256> verified_addresses{};
+    std::array<uint64_t,40> original_digest{};
+    bool resident_dual_sealed = false;
+
+    static uint64_t hash_image(uint64_t h,int64_t layer,int64_t expert,int32_t at,
+                               const uint8_t* image,uint64_t payload) {
+        const int64_t identity[]={layer,expert,at,(int64_t)payload};
+        h=core::fnv1a64(reinterpret_cast<const uint8_t*>(identity),sizeof(identity),h);
+        return core::fnv1a64(image,payload,h);
+    }
 
     template<class Cache>
     bool slot(Cache& cache,int32_t at,int64_t layer,int64_t expert,
               const uint8_t* original,std::string& err) {
+        if (profile::resident_dual_requested() && (original_leaf() || generation || capture_images || immutable_images || resident_dual_sealed)) {
+            err="resident dual only permits the initial combined upload"; return false;
+        }
         if ((original_leaf() && !profile::modality_requested()) ||
             (leaf != profile::ExpertLeaf::Phase && leaf != profile::ExpertLeaf::Original) ||
             (capture_images && immutable_images) ||
@@ -110,8 +126,11 @@ struct Fill {
         }
         const auto source=source_layout(layer);
         const uint64_t payload=image_bytes(layer);
+        const bool dual=profile::resident_dual_layer(layer);
+        const uint64_t written=dual ? profile::kResidentDualSlotBytes : payload;
         if (!payload || payload>uint64_t(std::numeric_limits<int64_t>::max()) ||
-            cache.slot_room(at)<payload_bytes(layer) || !cache.device_slot(at)) {
+            cache.slot_room(at)<payload_bytes(layer) || !cache.device_slot(at) ||
+            (profile::resident_dual_requested() && reinterpret_cast<uintptr_t>(cache.device_slot(at))%256)) {
             err="affine GU cache slot does not cover the full runtime payload"; return false;
         }
         const uint8_t* image=original;
@@ -128,10 +147,14 @@ struct Fill {
             if (!profile::runtime_layout(layer,source,runtime) || runtime.bytes!=payload) {
                 err="affine GU cache fill layout changed"; return false;
             }
-            staging.resize((size_t)payload);
+            staging.resize((size_t)written);
             if (profile::w4a4()) {
                 if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
-                        staging.data(),staging.size(),err)) return false;
+                        staging.data(),(size_t)payload,err)) return false;
+                if (dual) {
+                    std::memcpy(staging.data()+payload,original,source.bytes);
+                    std::memset(staging.data()+payload+source.bytes,0,profile::kResidentOriginalGuard);
+                }
             } else {
                 if (!kernels::qwen4_affine_pack_gu_v1(original,source.bytes,source,
                         staging.data(),kernels::kQwen4AffineGuBytes,err)) return false;
@@ -139,8 +162,10 @@ struct Fill {
             }
             image=staging.data();
         }
-        if (!cache.fill_slot_blocking(at,image,err,(int64_t)payload) ||
-            !cache.verify_slot(at,image,err,(int64_t)payload)) return false;
+        // Combined memcmp covers both images, including the zero guard, at
+        // the actual slot address. Never retain the conversion/source bytes.
+        if (!cache.fill_slot_blocking(at,image,err,(int64_t)written) ||
+            !cache.verify_slot(at,image,err,(int64_t)written)) return false;
         auto& h=digest[(size_t)layer];
         if (capture_images) {
             if (!capture_images->capture(layer,expert,at,original,source.bytes,image,payload,err)) return false;
@@ -152,9 +177,14 @@ struct Fill {
             if (count[(size_t)layer]==255) h=immutable_images->sealed_digest(original_leaf(),(size_t)layer);
         } else {
             if (!count[(size_t)layer]) h=core::fnv1a64(nullptr,0);
-            const int64_t identity[]={layer,expert,at,(int64_t)payload};
-            h=core::fnv1a64(reinterpret_cast<const uint8_t*>(identity),sizeof(identity),h);
-            h=core::fnv1a64(image,payload,h);
+            h=hash_image(h,layer,expert,at,image,payload);
+        }
+        if (profile::resident_dual_requested()) {
+            verified_addresses[(size_t)(layer*256+expert)]=reinterpret_cast<uintptr_t>(cache.device_slot(at));
+            auto& oh=original_digest[(size_t)layer];
+            if (dual) oh=hash_image(count[(size_t)layer]?oh:core::fnv1a64(nullptr,0),layer,expert,at,
+                                    image+payload,source.bytes);
+            else oh=h; // identical address and bytes for both leaves
         }
         ++count[(size_t)layer]; bytes[(size_t)layer]+=payload; seen[(size_t)(layer*256+expert)]=true;
         return true;
@@ -163,6 +193,43 @@ struct Fill {
         err="affine GU cache fill requires gfx906"; return false;
 #endif
     }
+    // At selection time revalidate every address against the startup bytes
+    // witness. No device I/O; no caller can change the residency map or move
+    // the immutable arena under the admitted full-resident PP4 policy.
+    template<class Cache>
+    bool dual_owner_view(const Cache& cache,int dev,int64_t lb,int64_t le,
+                         profile::ExpertLeaf wanted,std::string& err) const {
+        if (!profile::resident_dual_requested() || lb != int64_t(dev)*10 || dev<0 || dev>=4 || le!=lb+10 ||
+            cache.slots()!=2560 || cache.resident()!=2560 ||
+            (wanted!=profile::ExpertLeaf::Phase && wanted!=profile::ExpertLeaf::Original)) {
+            err="resident dual has the wrong complete owner/view"; return false;
+        }
+        std::array<bool,2560> slots{};
+        for (int64_t l=0;l<40;++l) {
+            const bool owned=l>=lb && l<le;
+            const auto view=profile::payload_offset(l,wanted);
+            const auto extent=wanted==profile::ExpertLeaf::Phase ? image_bytes(l) : source_layout(l).bytes;
+            for (int64_t e=0;e<256;++e) {
+                const int32_t at=cache.slot_of(l,e);
+                if (!owned) {
+                    if (at==core::kNotResident) continue;
+                } else if (at>=0 && at<2560 && !slots[(size_t)at] && seen[(size_t)(l*256+e)]) {
+                    const auto address=reinterpret_cast<uintptr_t>(cache.device_slot(at));
+                    const auto room=cache.slot_room(at);
+                    const auto tail=profile::resident_dual_layer(l) && view ? profile::kResidentOriginalGuard : 0;
+                    if (address && address%256==0 && address==verified_addresses[(size_t)(l*256+e)] &&
+                        room==uint64_t(core::ExpertCache::slot_stride((int64_t)payload_bytes(l),cache.slot_guard())) &&
+                        extent && view+extent+tail<=room) {
+                        slots[(size_t)at]=true; continue;
+                    }
+                }
+                err="resident dual address/extent/identity changed at layer "+std::to_string(l)+
+                    " expert "+std::to_string(e); return false;
+            }
+        }
+        return true;
+    }
+
     template<class Cache>
     bool owner(const Cache& cache,int dev,int64_t lb,int64_t le,std::string& err) const {
         if (!profile::requested()) return true;
@@ -170,6 +237,9 @@ struct Fill {
             cache.resident()!=(le-lb)*256 || cache.slots()!=(le-lb)*256) {
             err="affine GU requires all 2560 expert identities on each canonical owner"; return false;
         }
+        if (profile::resident_dual_requested() &&
+            (!dual_owner_view(cache,dev,lb,le,profile::ExpertLeaf::Phase,err) ||
+             !dual_owner_view(cache,dev,lb,le,profile::ExpertLeaf::Original,err))) return false;
         std::set<int32_t> slots;
         for (int64_t l=0;l<40;++l) for (int64_t e=0;e<256;++e) {
             const int32_t at=cache.slot_of(l,e);
@@ -186,6 +256,17 @@ struct Fill {
             }
             const auto source=source_layout(l);
             const bool is_packed=packed(l);
+            if (profile::resident_dual_requested()) {
+                const auto offset=profile::payload_offset(l,profile::ExpertLeaf::Original);
+                std::fprintf(stderr,"QWEN4_MODALITY_DUAL_BANK dev=%d layer=%lld experts=256 "
+                    "slot_payload_bytes=%llu phase_bytes=%llu original_offset=%zu original_bytes=%zu guard_bytes=%zu "
+                    "phase_fnv=%016llx original_fnv=%016llx unique_verified_bytes=%llu full_byte_readback=1\n",
+                    dev,(long long)l,(unsigned long long)payload_bytes(l),(unsigned long long)image_bytes(l),
+                    offset,source.bytes,offset?profile::kResidentOriginalGuard:0,
+                    (unsigned long long)digest[(size_t)l],(unsigned long long)original_digest[(size_t)l],
+                    (unsigned long long)(256*payload_bytes(l)));
+                continue;
+            }
             if (profile::modality_requested()) {
                 std::fprintf(stderr,"QWEN4_MODALITY_BANK generation=%llu leaf=%s dev=%d layer=%lld experts=256 "
                     "gu_type=%d down_type=%d source_bytes=%zu slot_payload_bytes=%llu active_payload_bytes=%llu "
@@ -246,7 +327,14 @@ struct Fill {
             err="affine GU missing whole-model expert identity"; return false;
         }
         if (capture_images && !capture_images->seal(digest,err)) return false;
-        if (profile::modality_requested()) {
+        if (profile::resident_dual_requested()) {
+            resident_dual_sealed=true;
+            constexpr uint64_t extra=6144*(profile::kResidentOriginalBytes+profile::kResidentOriginalGuard);
+            std::fprintf(stderr,"QWEN4_MODALITY_DUAL_COMPLETE policy=%s owners=4 layers=40 experts=10240 "
+                "dual_experts=6144 shared_experts=4096 extra_gpu_bytes=%llu unique_verified_bytes=%llu "
+                "full_byte_readback=1 host_image_bytes=0\n",profile::math_identity(),(unsigned long long)extra,
+                (unsigned long long)(total+extra));
+        } else if (profile::modality_requested()) {
             std::fprintf(stderr,"QWEN4_MODALITY_BANKS_COMPLETE policy=%s generation=%llu leaf=%s owners=4 "
                 "layers=40 experts=10240 packed_experts=%u storage_extra_bytes=%llu active_extra_bytes=%llu "
                 "verified_bytes=%llu full_byte_readback=1\n",profile::math_identity(),

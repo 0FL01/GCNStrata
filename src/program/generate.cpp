@@ -3510,15 +3510,19 @@ int main(int argc, char** argv) {
                 "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN"})
             if (enabled(key)) {why=key;break;}
         if (!why && affine_gu::modality_requested() && !o.vision) why="modality policy requires --vision";
+        if (!why && affine_gu::resident_dual_requested() && !o.mtp.empty()) why="resident dual admits only target T1 or DFlash2";
         if (why) {std::fprintf(stderr,"strata generate: affine GU admission refused: %s\n",why);return 2;}
-        std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
+        std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=%s "
             "original_host_layout=1 extra_per_expert=%zu prefill_chunk=%lld\n",
-            affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::extra_bytes(),(long long)o.prefill_chunk);
+            affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::resident_dual_requested()?"resident_dual":"replacement",
+            affine_gu::resident_dual_requested()?affine_gu::kResidentDualSlotBytes-affine_gu::kResidentOriginalBytes:affine_gu::extra_bytes(),
+            (long long)o.prefill_chunk);
         if (affine_gu::modality_requested())
             std::fprintf(stderr,"QWEN4_MODALITY_PROFILE policy=%s text_leaf=%s image_leaf=%s "
                 "signal=validated_GENI sticky=compatible_prefix transition=full_cache_flush "
-                "storage=resident_rebind owners=4 disk_sessions=refused\n",affine_gu::math_identity(),
-                affine_gu::kW4A4PhaseMathIdentity,affine_gu::kOriginalLeafIdentity);
+                "storage=%s owners=4 disk_sessions=refused\n",affine_gu::math_identity(),
+                affine_gu::kW4A4PhaseMathIdentity,affine_gu::kOriginalLeafIdentity,
+                affine_gu::resident_dual_requested()?"resident_dual":"resident_rebind");
     }
     if (!o.native_head_gguf.empty() && !o.stream_token) {
         std::fprintf(stderr, "--native-head-gguf requires --stream-token\n");
@@ -6260,7 +6264,25 @@ int main(int argc, char** argv) {
                      (long long) o.prefill_chunk, (long long) mib, (long long) (160 + (o.prefill_chunk * 680) / 1024));
         return mib + 64;   // a margin for the allocator
     };
-    if (o.expert_cache < 0) {
+    if (affine_gu::resident_dual_requested()) {
+        // Profile geometry is exact and indivisible. Pricing all 2560 slots
+        // at the largest stride would charge the other eight layers for a
+        // complement on owner 0. Keep the existing owned-prefill and VRAM
+        // reserves, including the later stage reserve in stage_room below.
+        uint64_t need = 0;
+        for (const auto& pair:profile)
+            need += (uint64_t)strata::core::ExpertCache::slot_stride((int64_t)affine_cache::payload_bytes(pair.first),slot_guard);
+        const uint64_t free_b = strata::core::device_free_bytes();
+        const int64_t reserve_mib = (int64_t)o.vram_reserve_mib + owned_prefill_mib();
+        if (reserve_mib < 0 || !need || profile.size()!=2560 || (o.expert_cache>=0 && o.expert_cache<2560) ||
+            free_b < need + (uint64_t(reserve_mib)<<20) + (uint64_t)pipe_first) {
+            std::fprintf(stderr,"strata generate: resident dual CUDA0 cannot retain all 2560 slots: "
+                "cache_bytes=%llu free_bytes=%llu existing_reserve_mib=%lld pairs=%zu requested=%d\n",
+                (unsigned long long)need,(unsigned long long)free_b,(long long)reserve_mib,profile.size(),o.expert_cache);
+            return 1;
+        }
+        o.expert_cache=2560;
+    } else if (o.expert_cache < 0) {
         size_t free_b = 0, total_b = 0;
         free_b = strata::core::device_free_bytes(); (void) total_b;
         if (free_b == 0 && o.prefill_head_alias) {
@@ -6436,6 +6458,10 @@ int main(int argc, char** argv) {
                          profile.size(), o.expert_profile.c_str(), profile.size());
         o.expert_cache = (int) sized_slots.size();
     }
+    if (affine_gu::resident_dual_requested() && sized_slots.size()!=2560) {
+        std::fprintf(stderr,"strata generate: resident dual CUDA0 sized cache admitted %zu/2560 slots\n",sized_slots.size());
+        return 1;
+    }
     // STRATA_MMQ_DIRECT: the guard after each sized slot (kept across the retry loop's close/open)
     xcache.set_slot_guard(slot_guard);
     if (slot_guard > 0 && o.expert_cache > 0) {
@@ -6507,7 +6533,7 @@ int main(int argc, char** argv) {
                 // so with a small page file the cache's one big cudaMalloc fails while the VRAM is free.  An auto
                 // cache then tries three quarters of the size, a few times, instead of stopping the engine.
                 char commit[96] = "";
-                if (!fixed26 && auto_cache && failed < 8 && shrink_to(cache_bytes() / 4 * 3)) {
+                if (!fixed26 && !affine_gu::resident_dual_requested() && auto_cache && failed < 8 && shrink_to(cache_bytes() / 4 * 3)) {
                     ++failed;
                     std::fprintf(stderr, "strata generate: %s%s; trying a smaller expert cache: %d slots\n", err.c_str(),
                                  commit, o.expert_cache);
@@ -6516,7 +6542,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());
                 return 1;
             }
-            if (fixed26 || !auto_cache || attempt - failed >= 6) break;
+            if (fixed26 || affine_gu::resident_dual_requested() || !auto_cache || attempt - failed >= 6) break;
             cudaMemset(xcache.device_slot(0), 0, (size_t) xcache.bytes());
             cudaDeviceSynchronize();
             size_t free_b = 0, total_b = 0;
@@ -6589,7 +6615,7 @@ int main(int argc, char** argv) {
     };
     std::unique_ptr<affine_cache::ModalityImages> modality_images;
     std::chrono::steady_clock::time_point modality_images_t0{};
-    if (affine_gu::modality_requested()) {
+    if (affine_gu::modality_requested() && !affine_gu::resident_dual_requested()) {
         modality_images_t0=std::chrono::steady_clock::now();
         affine_cache::ModalityImages::Extents original{},phase{};
         for (int64_t l=0;l<40;++l) {
@@ -6757,6 +6783,15 @@ int main(int argc, char** argv) {
             used += b;
             sized.push_back((int64_t) affine_cache::payload_bytes(pr.first));
         }
+        if (affine_gu::resident_dual_requested() && sized.size()!=2560) {
+            uint64_t need=0;
+            for (const auto& pr:st.profile)
+                need+=(uint64_t)strata::core::ExpertCache::slot_stride((int64_t)affine_cache::payload_bytes(pr.first),slot_guard);
+            std::fprintf(stderr,"strata generate: resident dual CUDA%d cannot retain all 2560 slots: "
+                "cache_bytes=%llu available_after_reserves=%lld admitted=%zu\n",
+                st.dev,(unsigned long long)need,(long long)room,sized.size());
+            return 1;
+        }
         // #841: a stage's cache can fail to open with the VRAM free (the card's allocation is also charged to the
         // Windows commit, or the free figure ran high): it is tried again with 90% of the slots, up to 3 times, each
         // try said.  Nothing changes when the first open works.
@@ -6765,7 +6800,7 @@ int main(int argc, char** argv) {
         for (int attempt = 0; !sized.empty(); ++attempt) {
             stage_open = native_pack ? st.cache.open_sized(sized, g.n_layers, g.n_expert, err)
                                      : st.cache.open((int64_t) sized.size(), g.n_layers, g.n_expert, (int64_t) affine_cache::max_payload_bytes(), err);
-            if (stage_open || fixed26 || attempt >= 3) break;
+            if (stage_open || fixed26 || affine_gu::resident_dual_requested() || attempt >= 3) break;
             (void) cudaGetLastError();
             const size_t keep = sized.size() * 9 / 10;
             std::fprintf(stderr, "strata generate: layer split, CUDA%d expert cache: %s; trying %zu of %zu slots "
@@ -12941,6 +12976,24 @@ int main(int argc, char** argv) {
                     }
                 }).detach();
         }
+        if (affine_gu::resident_dual_requested()) {
+            for (int dev=0;dev<4;++dev) {
+                const strata::core::OnDevice on(dev);
+                size_t free_b=0,total_b=0;int current=-1;
+                const int configured = dev>0 && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
+                const auto floor = std::max<int64_t>(kVramSafeMib,configured);
+                if (cudaGetDevice(&current)!=cudaSuccess || current!=dev ||
+                    cudaMemGetInfo(&free_b,&total_b)!=cudaSuccess || (free_b>>20)<size_t(floor)) {
+                    std::fprintf(stderr,"strata serve: resident dual READY memory failed on CUDA%d (free=%zu MiB; floor=%lld MiB)\n",
+                        dev,free_b>>20,(long long)floor); return 1;
+                }
+                const auto added=(dev==0 || dev==3 ? 512u : 2560u)*
+                    (affine_gu::kResidentOriginalBytes+affine_gu::kResidentOriginalGuard);
+                std::fprintf(stderr,"QWEN4_MODALITY_DUAL_READY_MEMORY dev=%d free_bytes=%zu total_bytes=%zu "
+                    "extra_gpu_bytes=%zu floor_mib=%lld configured_context=%lld filled_context=0\n",
+                    dev,free_b,total_b,added,(long long)floor,(long long)o.max_context);
+            }
+        }
         std::printf("READY %lld stop\n", (long long) o.max_context);   // "stop": this engine honours STOP
         std::fflush(stdout);
         std::string line;
@@ -14189,7 +14242,8 @@ int main(int argc, char** argv) {
                         std::printf("ERR modality transition is outside the admitted PP4 domain\n");
                         return 1;
                     }
-                    strata::core::progress_at("rebinding all resident expert banks");
+                    strata::core::progress_at(affine_gu::resident_dual_requested() ?
+                        "selecting immutable resident expert view" : "rebinding all resident expert banks");
                     // Drain ALL owners before destroying the first graph or
                     // overwriting the first byte, including shared side streams.
                     for (int st=0;st<n_stages;++st) {
@@ -14214,62 +14268,83 @@ int main(int argc, char** argv) {
                         part_at.clear(); std::fill(part_next.begin(),part_next.end(),INT64_MAX);
                     }
                     const uint64_t next_generation=modality_generation+1;
-                    if (!modality_images || !modality_images->sealed()) {
-                        std::printf("ERR modality immutable host images are not ready\n");return 1;
-                    }
-                    affine_cache::Fill refill(wanted,next_generation,nullptr,modality_images.get());
                     std::array<strata::core::ExpertCache*,4> owner_cache{
                         &xcache,&stages[0]->cache,&stages[1]->cache,&stages[2]->cache};
                     std::array<int,4> owner_device{0,stages[0]->dev,stages[1]->dev,stages[2]->dev};
                     std::array<int64_t,4> owner_lb{0,stages[0]->lb,stages[1]->lb,stages[2]->lb};
                     std::array<int64_t,4> owner_le{10,stages[0]->le,stages[1]->le,stages[2]->le};
-                    std::array<std::unique_ptr<affine_cache::Fill>,4> owner_fill;
-                    bool complete=true;
-                    try {
-                        for(size_t st=0;st<4;++st) {
-                            if(owner_device[st]!=int(st) || owner_lb[st]!=int64_t(st*10) || owner_le[st]!=int64_t((st+1)*10)) {
-                                complete=false;err="modality immutable images require canonical four owners";break;
-                            }
-                            owner_fill[st]=std::make_unique<affine_cache::Fill>(wanted,next_generation,nullptr,modality_images.get());
+                    if (affine_gu::resident_dual_requested()) {
+                        if (!affine_fill.resident_dual_sealed) {
+                            std::printf("ERR modality resident dual startup proof is incomplete\n"); return 1;
                         }
-                        if(complete) complete=affine_cache::parallel_modality_owners(
-                            [&](size_t st,std::string& why) {
-                                auto& cache=*owner_cache[st];auto& proof=*owner_fill[st];
-                                const int dev=owner_device[st];
-                                const strata::core::OnDevice on(dev);int current=-1;
-                                if(cudaGetDevice(&current)!=cudaSuccess || current!=dev) {
-                                    why="modality bank replacement selected the wrong owner";return false;
+                        for (size_t st=0;st<4;++st) {
+                            const strata::core::OnDevice on(owner_device[st]);int current=-1;
+                            if (owner_device[st]!=int(st) || cudaGetDevice(&current)!=cudaSuccess || current!=int(st) ||
+                                !affine_fill.dual_owner_view(*owner_cache[st],current,owner_lb[st],owner_le[st],wanted,err)) {
+                                std::printf("ERR modality resident dual owner/view validation: %s\n",err.c_str()); return 1;
+                            }
+                            std::fprintf(stderr,"QWEN4_MODALITY_DUAL_VIEW_OWNER generation=%llu dev=%d leaf=%s "
+                                "experts=2560 address_check=1 startup_byte_proof=1 expert_h2d_bytes=0 expert_d2h_bytes=0\n",
+                                (unsigned long long)next_generation,current,affine_gu::leaf_identity(wanted));
+                            strata::core::progress_beat();
+                        }
+                    } else {
+                        if (!modality_images || !modality_images->sealed()) {
+                            std::printf("ERR modality immutable host images are not ready\n");return 1;
+                        }
+                        affine_cache::Fill refill(wanted,next_generation,nullptr,modality_images.get());
+                        std::array<std::unique_ptr<affine_cache::Fill>,4> owner_fill;
+                        bool complete=true;
+                        try {
+                            for(size_t st=0;st<4;++st) {
+                                if(owner_device[st]!=int(st) || owner_lb[st]!=int64_t(st*10) || owner_le[st]!=int64_t((st+1)*10)) {
+                                    complete=false;err="modality immutable images require canonical four owners";break;
                                 }
-                                for(int64_t layer=owner_lb[st];layer<owner_le[st];++layer)
-                                    for(int64_t expert=0;expert<256;++expert) {
-                                        const int32_t at=cache.slot_of(layer,expert);uint64_t bytes=0;
-                                        const uint8_t* original=modality_images->image(true,layer,expert,at,bytes);
-                                        if(!original || bytes!=strata::kernels::cpu::expert_layout().blob_bytes(layer) ||
-                                            !proof.slot(cache,at,layer,expert,original,why)) return false;
-                                        if((expert&15)==15) strata::core::progress_beat();
+                                owner_fill[st]=std::make_unique<affine_cache::Fill>(wanted,next_generation,nullptr,modality_images.get());
+                            }
+                            if(complete) complete=affine_cache::parallel_modality_owners(
+                                [&](size_t st,std::string& why) {
+                                    auto& cache=*owner_cache[st];auto& proof=*owner_fill[st];
+                                    const int dev=owner_device[st];
+                                    const strata::core::OnDevice on(dev);int current=-1;
+                                    if(cudaGetDevice(&current)!=cudaSuccess || current!=dev) {
+                                        why="modality bank replacement selected the wrong owner";return false;
                                     }
-                                return true;
-                            },
-                            [&](size_t st,double owner_ms,std::string& why) {
-                                const strata::core::OnDevice on(owner_device[st]);int current=-1;
-                                if(cudaGetDevice(&current)!=cudaSuccess || current!=owner_device[st] ||
-                                    !owner_fill[st]->owner(*owner_cache[st],owner_device[st],owner_lb[st],owner_le[st],why) ||
-                                    !refill.absorb_owner(*owner_fill[st],owner_device[st],owner_lb[st],owner_le[st],why)) {
-                                    if(why.empty()) why="modality joined owner validation failed";return false;
-                                }
-                                std::fprintf(stderr,"QWEN4_MODALITY_REBIND_OWNER generation=%llu dev=%d leaf=%s "
-                                    "experts=2560 immutable_source=1 cached_digest_proven_by_memcmp=1 "
-                                    "full_byte_readback=1 host_ms=%.6f\n",(unsigned long long)next_generation,
-                                    owner_device[st],affine_gu::leaf_identity(wanted),owner_ms);
-                                return true;
-                            },err);
-                        if(complete) complete=refill.finish(err);
-                    } catch(const std::exception& e) {complete=false;err=e.what();}
-                      catch(...) {complete=false;err="modality whole-bank rebind threw";}
-                    if (!complete || !affine_gu::publish_leaf(wanted)) {
-                        // Any touched bank may already have a new format. This
-                        // path is fatal even for STOP: no partially rebound reply.
-                        std::printf("ERR modality whole-bank rebind failed: %s\n",err.c_str()); return 1;
+                                    for(int64_t layer=owner_lb[st];layer<owner_le[st];++layer)
+                                        for(int64_t expert=0;expert<256;++expert) {
+                                            const int32_t at=cache.slot_of(layer,expert);uint64_t bytes=0;
+                                            const uint8_t* original=modality_images->image(true,layer,expert,at,bytes);
+                                            if(!original || bytes!=strata::kernels::cpu::expert_layout().blob_bytes(layer) ||
+                                                !proof.slot(cache,at,layer,expert,original,why)) return false;
+                                            if((expert&15)==15) strata::core::progress_beat();
+                                        }
+                                    return true;
+                                },
+                                [&](size_t st,double owner_ms,std::string& why) {
+                                    const strata::core::OnDevice on(owner_device[st]);int current=-1;
+                                    if(cudaGetDevice(&current)!=cudaSuccess || current!=owner_device[st] ||
+                                        !owner_fill[st]->owner(*owner_cache[st],owner_device[st],owner_lb[st],owner_le[st],why) ||
+                                        !refill.absorb_owner(*owner_fill[st],owner_device[st],owner_lb[st],owner_le[st],why)) {
+                                        if(why.empty()) why="modality joined owner validation failed";return false;
+                                    }
+                                    std::fprintf(stderr,"QWEN4_MODALITY_REBIND_OWNER generation=%llu dev=%d leaf=%s "
+                                        "experts=2560 immutable_source=1 cached_digest_proven_by_memcmp=1 "
+                                        "full_byte_readback=1 host_ms=%.6f\n",(unsigned long long)next_generation,
+                                        owner_device[st],affine_gu::leaf_identity(wanted),owner_ms);
+                                    return true;
+                                },err);
+                            if(complete) complete=refill.finish(err);
+                        } catch(const std::exception& e) {complete=false;err=e.what();}
+                          catch(...) {complete=false;err="modality whole-bank rebind threw";}
+                        if (!complete) {
+                            // Any touched bank may already have a new format. This
+                            // path is fatal even for STOP: no partially rebound reply.
+                            std::printf("ERR modality whole-bank rebind failed: %s\n",err.c_str()); return 1;
+                        }
+                    }
+                    // No inference occurs between publication and successful recapture.
+                    if (!affine_gu::publish_leaf(wanted)) {
+                        std::printf("ERR modality leaf publication failed\n"); return 1;
                     }
                     for (int st=0;st<n_stages;++st) {
                         if (!stage_ver(st).capture_all(err)) {
@@ -14283,11 +14358,17 @@ int main(int argc, char** argv) {
                         std::printf("ERR modality primary-device restoration failed\n"); return 1;
                     }
                     modality_generation=next_generation;
-                    const auto host_memory=mem_sample();
-                    std::fprintf(stderr,"QWEN4_MODALITY_HOST_IMAGES_MEMORY generation=%llu bytes=%llu "
-                        "rss_mib=%llu peak_rss_mib=%llu swap_mib=%llu gpu_extra_bytes=0 owners_joined=4\n",
-                        (unsigned long long)modality_generation,(unsigned long long)modality_images->mapped_bytes(),
-                        host_memory.rss_mib,host_memory.peak_rss_mib,host_memory.commit_mib);
+                    if (modality_images) {
+                        const auto host_memory=mem_sample();
+                        std::fprintf(stderr,"QWEN4_MODALITY_HOST_IMAGES_MEMORY generation=%llu bytes=%llu "
+                            "rss_mib=%llu peak_rss_mib=%llu swap_mib=%llu gpu_extra_bytes=0 owners_joined=4\n",
+                            (unsigned long long)modality_generation,(unsigned long long)modality_images->mapped_bytes(),
+                            host_memory.rss_mib,host_memory.peak_rss_mib,host_memory.commit_mib);
+                    } else {
+                        std::fprintf(stderr,"QWEN4_MODALITY_DUAL_VIEW_COMPLETE generation=%llu owners=4 "
+                            "experts=10240 graphs=recaptured startup_byte_proof=1 "
+                            "expert_h2d_bytes=0 expert_d2h_bytes=0\n",(unsigned long long)modality_generation);
+                    }
                     std::fprintf(stderr,"QWEN4_MODALITY_TRANSITION policy=%s generation=%llu from=%s to=%s "
                         "owners=4 experts=10240 graphs=recaptured cache=flushed checkpoints=%zu parked=%zu "
                         "ms=%.6f request_prefill_accounted=1\n",affine_gu::math_identity(),

@@ -11,17 +11,26 @@ int checks=0;
 void need(bool b,const char* why){++checks;if(!b)throw std::runtime_error(why);}
 struct Cache {
     int owner=0;uint64_t room=2424832;int copies=0,reads=0;bool corrupt=false,corrupt_last=false;
+    bool exact_sized=false, skew_last_address=false, alias_first_two=false;
+    size_t corrupt_offset=SIZE_MAX;
     std::vector<uint8_t> image;
     int64_t slots()const{return 2560;}
     int64_t resident()const{return 2560;}
-    int32_t slot_of(int64_t l,int64_t e)const{return l/10==owner?int32_t((l%10)*256+e):strata::core::kNotResident;}
-    uint64_t slot_room(int32_t)const{return room;}
-    const uint8_t* device_slot(int32_t)const{return reinterpret_cast<const uint8_t*>(uintptr_t(4096));}
+    int32_t slot_of(int64_t l,int64_t e)const{
+        return l/10==owner?int32_t((l%10)*256+(alias_first_two&&l%10==0&&e==1?0:e)):strata::core::kNotResident;
+    }
+    int64_t slot_guard()const{return 0;}
+    uint64_t slot_room(int32_t at)const{return exact_sized?C::payload_bytes(owner*10+at/256):room;}
+    const uint8_t* device_slot(int32_t at)const{
+        return reinterpret_cast<const uint8_t*>(uintptr_t(4096)+(uint64_t(owner)*2560+at)*(size_t(5)<<20)+
+            (skew_last_address&&at==2559?256:0));
+    }
     bool fill_slot_blocking(int32_t,const uint8_t* p,std::string&,int64_t n){
         ++copies;image.assign(p,p+n);return true;
     }
     bool verify_slot(int32_t,const uint8_t* p,std::string&,int64_t n){
         ++reads;if(corrupt)image.at(1900544+29)^=1;if(corrupt_last)image.back()^=1;
+        if(corrupt_offset!=SIZE_MAX)image.at(corrupt_offset)^=1;
         return image.size()==size_t(n)&&!std::memcmp(p,image.data(),size_t(n));
     }
 };
@@ -35,6 +44,71 @@ void fixture(){
         layout.offset[size_t(l)]=uint64_t(l)*256*1900544;
     }
 }
+
+void dual_fixture() {
+    using P=C::profile::ExpertLeaf;
+    namespace Q=C::profile;
+    constexpr int64_t phase=2359296, orig=1900544, guard=256;
+    need(!std::strcmp(Q::math_identity(),Q::kResidentDualMathIdentity) && Q::modality_requested(),"dual identity");
+    need(Q::parse("dot8","g16-g32pp-image-original-resident-dual").error,"overlapping dual profile");
+    std::string err;
+    need(C::layout_ok(strata::core::kCompiledGeometry,err),"dual native layout rejected");
+    std::array<uint64_t,4> cost{};
+    for(int l=0;l<40;++l){
+        const bool changed=l>=8 && l<32;
+        need(Q::payload_offset(l,P::Original)==(changed?phase:0) && !Q::payload_offset(l,P::Phase),"wrong dual view offset");
+        need(C::payload_bytes(l)==(changed?phase+orig+guard:orig),"dual bytes or shared layer changed");
+        cost[size_t(l/10)]+=256*(C::payload_bytes(l)-(changed?phase:orig));
+    }
+    need(cost==std::array<uint64_t,4>{512*(orig+guard),2560*(orig+guard),2560*(orig+guard),512*(orig+guard)},
+         "guarded PP4 addition differs");
+    std::vector<uint8_t> original(orig,0);
+    for(size_t i=1179648;i<original.size();i+=176){original[i+1]=0x3c;original[i+3]=0x38;}
+    original.back()=0x5a;
+    const auto untouched=original;
+    C::Fill fill;Cache mock;mock.exact_sized=true;
+    need(fill.slot(mock,8*256,8,0,original.data(),err),"transformed dual fill failed");
+    std::vector<uint8_t> expected(phase);
+    need(K::qwen4_w4a4_pack_expert_v1(original.data(),original.size(),C::source_layout(8),expected.data(),expected.size(),err),"reference phase image");
+    need(mock.image.size()==phase+orig+guard&&mock.reads==1&&mock.copies==1&&original==untouched,"one immutable verified combined upload required");
+    need(std::equal(expected.begin(),expected.end(),mock.image.begin()) &&
+         std::equal(original.begin(),original.end(),mock.image.begin()+phase) &&
+         std::all_of(mock.image.end()-guard,mock.image.end(),[](auto b){return b==0;}),"phase/original/guard mismatch");
+    need(fill.digest[8]!=fill.original_digest[8]&&fill.count[8]==1&&fill.bytes[8]==phase,"distinct original phase proof");
+    need(fill.slot(mock,7*256,7,0,original.data(),err)&&mock.image==original&&
+         fill.digest[7]==fill.original_digest[7],"unaffected original must be shared");
+    for(size_t byte:{size_t(phase-1),size_t(phase+orig-1),size_t(phase+orig+guard-1)}){
+        Cache bad;bad.exact_sized=true;bad.corrupt_offset=byte;C::Fill broken;
+        need(!broken.slot(bad,8*256,8,0,original.data(),err)&&!broken.seen[8*256],"corrupt image or guard marked verified");
+    }
+    Cache short_slot;short_slot.room=phase+orig;C::Fill no_guard;
+    need(!no_guard.slot(short_slot,8*256,8,0,original.data(),err)&&short_slot.copies==0,"missing guard accepted");
+    C::Fill forbidden(P::Original,1);
+    need(!forbidden.slot(mock,8*256,8,0,original.data(),err),"transition entered resident-dual fill");
+    need(!fill.finish(err),"partial readback census was sealed");
+    // Synthetic complete address census: no transport, exercises both views
+    // and detects an address change even for a non-routed last slot.
+    C::Fill census;
+    for(int dev=0;dev<4;++dev){
+        Cache cache;cache.owner=dev;cache.exact_sized=true;
+        for(int l=dev*10;l<dev*10+10;++l){
+            census.count[size_t(l)]=256;census.bytes[size_t(l)]=256*census.image_bytes(l);
+            for(int e=0;e<256;++e){
+                const size_t i=size_t(l*256+e);census.seen[i]=true;
+                census.verified_addresses[i]=reinterpret_cast<uintptr_t>(cache.device_slot(cache.slot_of(l,e)));
+            }
+        }
+        need(census.owner(cache,dev,dev*10,dev*10+10,err),"complete owner views refused");
+        cache.skew_last_address=true;
+        need(!census.dual_owner_view(cache,dev,dev*10,dev*10+10,P::Original,err),"moved address admitted");
+        cache.skew_last_address=false;cache.alias_first_two=true;
+        need(!census.dual_owner_view(cache,dev,dev*10,dev*10+10,P::Phase,err),"aliased address admitted");
+        need(!cache.copies&&!cache.reads,"transition validation touched device bytes");
+    }
+    need(census.finish(err)&&census.resident_dual_sealed,"complete proof not sealed");
+    need(Q::publish_leaf(P::Original)&&!Q::active_layer(8)&&Q::payload_offset(8,Q::active_leaf())==phase,"original view/arithmetic disagreement");
+    need(Q::publish_leaf(P::Phase)&&Q::active_layer(8)&&!Q::payload_offset(8,Q::active_leaf()),"phase view/arithmetic disagreement");
+}
 }
 namespace strata::kernels::cpu {const ExpertLayout& expert_layout(){return layout;}}
 namespace strata::core {
@@ -42,7 +116,14 @@ uint64_t fnv1a64(const uint8_t* p,uint64_t n,uint64_t h){for(uint64_t i=0;i<n;++
 }
 int main(int argc,char** argv){
     try{
-        need(argc==2,"mode required");const bool modality=!std::strcmp(argv[1],"g16-g32pp-image-original");
+        need(argc==2,"mode required");
+        if (!std::strcmp(argv[1],"resident-dual")) {
+            setenv("STRATA_Q4_AFFINE_GU","0",1);
+            setenv("STRATA_Q4_W4A4","g16-g32pp-image-original-resident-dual",1);
+            fixture();dual_fixture();
+            std::printf("CPU_RESIDENT_DUAL_PASS checks=%d mock_transport_only=1\n",checks);return 0;
+        }
+        const bool modality=!std::strcmp(argv[1],"g16-g32pp-image-original");
         const bool phase_mixed=modality||!std::strcmp(argv[1],"g16-g32pp");
         const bool g16=phase_mixed||!std::strcmp(argv[1],"g16");
         const bool w4=g16||!std::strcmp(argv[1],"w4a4");

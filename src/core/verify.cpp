@@ -53,6 +53,7 @@
 #include "strata/kernels/shared_expert.hpp"
 #include "strata/kernels/verify_kernels.hpp"
 
+#include <array>
 #include <algorithm>
 #include <stdexcept>
 #include <atomic>
@@ -1032,6 +1033,26 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             gfx906_opt_in("STRATA_QWEN4_TREE")) {
             err = "verify: native Q4 affine GU requires immutable resident main40 owners and one capacity2..8 target";
             return false;
+        }
+        if (qwen4_affine_gu::resident_dual_requested()) {
+            constexpr size_t entries = 2560;
+            if (!slot_off_d_ || !hits.slot_off || hits.n_slots != int64_t(entries) ||
+                lb_ != int64_t(device_)*10 || le_!=lb_+10) {
+                err = "verify: resident dual requires the exact sized-slot offset table"; return false;
+            }
+            // Prove the actual uploaded inputs of the GPU address planner
+            // against the same immutable host tables used at admission.
+            std::array<int32_t,entries> res{};
+            std::array<uint64_t,entries> offsets{};
+            const auto first = lb_*g.n_expert;
+            if (cudaMemcpy(res.data(),hits.d_res+first,sizeof(res),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+                cudaMemcpy(offsets.data(),slot_off_d_,sizeof(offsets),cudaMemcpyDeviceToHost)!=cudaSuccess ||
+                std::memcmp(res.data(),hits.h_res+first,sizeof(res)) ||
+                std::memcmp(offsets.data(),hits.slot_off,sizeof(offsets))) {
+                err = "verify: resident dual device address tables differ from admission"; return false;
+            }
+            std::fprintf(stderr,"QWEN4_MODALITY_DUAL_DEVICE_TABLE dev=%d layers=%lld:%lld residents=2560 "
+                "offsets=2560 init_readback=1\n",device_,(long long)lb_,(long long)le_);
         }
         const auto& layout = strata::kernels::cpu::expert_layout();
         if (!layout.native || layout.fmt.size() != 40) {
@@ -2303,8 +2324,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // Each rank plans only its expert stripe after the Q8_1 image is
             // ready. All ranks return unweighted contributions in original slots.
         } else if (ar_on()) {
+            // Fixed residency indices and slot strides are shared by both
+            // leaves. Capture the host-resolved layer base, not a mutable GPU
+            // table: Original advances within only the transformed slots.
+            const auto view = qwen4_affine_gu::payload_offset(l, qwen4_affine_gu::active_leaf());
             resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
-                          hits_.cache_base, slot_off_d_, (long long) hits_.blob,
+                          hits_.cache_base + view, slot_off_d_, (long long) hits_.blob,
                           plan_ + (size_t) plan_slot(grp) * (size_t) (plan_i32_ + 16), (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
         } else {
             if (device_plan_)   // E-6: every routed expert resident: this group's plan without the host
