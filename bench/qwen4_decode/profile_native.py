@@ -201,9 +201,11 @@ def receive_profile(take, send, source, cap, mode, stages=4, started=None, warm=
         expected = source['expected_observation']
         q.need('resume' in row, 'Warm request lacks native RESUME checkpoint position')
         for native_key, frozen_key in (('generated', 'engine_generated'), ('reused', 'reused_tokens'),
-                                       ('read_n', 'fresh_tokens'), ('finish', 'finish'),
-                                       ('output_sha256', 'output_ids_sha256')):
+                                       ('read_n', 'fresh_tokens'), ('finish', 'finish')):
             q.need(row[native_key] == expected[frozen_key], 'Warm own capture mismatch: ' + native_key)
+        if 'output_ids_sha256' in expected:
+            q.need(row['output_sha256'] == expected['output_ids_sha256'],
+                   'Warm own capture mismatch: output_sha256')
         q.need(row['diagnostics']['dflash'] is not None, 'Warm diagnostic requires actual DFlash census')
     return row
 
@@ -243,7 +245,9 @@ def corpus_rows(corpus, screen_cap, indices, warm=False):
             q.need((expected['reused_tokens'] == 0) == (index == 0), 'Expected cold seed then actual warm continuations')
             q.need(expected.get('finish') in ('length', 'stop') and
                    (expected['finish'] != 'length' or observed == cap), 'Warm finish/cap mismatch')
-            q.need(re.fullmatch(r'[0-9a-f]{64}', expected.get('output_ids_sha256', '')), 'Own captured output hash required')
+            if 'output_ids_sha256' in expected:
+                q.need(isinstance(expected['output_ids_sha256'], str) and
+                       re.fullmatch(r'[0-9a-f]{64}', expected['output_ids_sha256']), 'Invalid captured native output hash')
         out.append(dict(value, corpus_index=index, case='agentops/' + str(index),
                         frozen_generated_cap=observed, effective_cap=cap))
     return out
@@ -526,6 +530,14 @@ def run(a):
                 arm_summary['parity'] = compare(reference, results, warm)
             else:
                 reference = results
+                if warm:
+                    summary['output_id_reference'] = {
+                        'arm': arm_name, 'requests_sha256': q.sha(arm / 'requests.private.jsonl'),
+                        'provenance': 'Measured native token IDs from the first clean arm; HTTP output text is not retokenized',
+                        'provided_capture_hash_rows': [r['corpus_index'] for r in rows
+                                                       if 'output_ids_sha256' in r['expected_observation']],
+                        'first_clean_only_rows': [r['corpus_index'] for r in rows
+                                                  if 'output_ids_sha256' not in r['expected_observation']]}
             q.dump(arm / 'summary.private.json', arm_summary)
             summary['arms'].append(arm_summary)
             all_results.append(results)
