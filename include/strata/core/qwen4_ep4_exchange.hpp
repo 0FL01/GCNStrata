@@ -23,12 +23,17 @@ namespace strata::core {
 // host thread while the object remains alive. Stop that caller before destroy.
 class Qwen4EP4Exchange {
 public:
+    enum class Transport { Baseline, ChunkPush8 };
     Qwen4EP4Exchange();
     ~Qwen4EP4Exchange();
     Qwen4EP4Exchange(const Qwen4EP4Exchange&) = delete;
     Qwen4EP4Exchange& operator=(const Qwen4EP4Exchange&) = delete;
     bool init(const std::array<void*,4>& ordered_streams, int max_tokens,
-              int phases_per_replay, std::string& error, bool bulk_dma = false);
+              int phases_per_replay, std::string& error, bool bulk_dma = false,
+              Transport transport = Transport::Baseline);
+    // ChunkPush8 is the measured one-kernel, eight-resident-CTA narrow
+    // exchange. Capacity>8 retains the baseline protocol (and bulk_dma).
+    // Payload/reduction semantics and the accepted-state identity are unchanged.
     // Explicit transport option only: T>8 uses captured DeviceToDevice copies
     // on each source stream. T<=8 retains the original publish kernel. Callers
     // must census every captured graph before launch: four memcpy nodes per

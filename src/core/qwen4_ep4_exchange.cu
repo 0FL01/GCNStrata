@@ -10,6 +10,7 @@
 namespace strata::core {
 namespace {
 constexpr int Ranks=4, Width=2048, FlagStride=16;
+constexpr int PushChunks=8,PushThreads=256;
 constexpr unsigned long long WaitNs=5000000000ull;
 struct Targets { uint32_t* at[Ranks]{}; };
 bool check(cudaError_t value,const char* operation,std::string& error) {
@@ -61,6 +62,56 @@ __global__ void reduce(const uint32_t* inbox,float* output,int words,size_t pitc
     }
 }
 }
+namespace {
+// Every chunk has one CTA on each rank; no CTA waits on another CTA on the
+// same card. The admission query below guarantees capacity for all8 CTAs.
+// Each phase remains a separate ordered kernel. Before slot(p) can be reused
+// in p+2, kernel(p+1) acquired publications from every rank. Each publication
+// followed that rank's entire kernel(p), so every old reader has completed.
+__global__ __launch_bounds__(PushThreads) void chunk_push(
+    const uint32_t* input,Targets data,Targets sent,Targets seen,Targets errors,
+    const uint32_t* inbox,float* output,uint32_t* control,int rank,int phase,
+    int words,size_t pitch,unsigned mask) {
+    const int chunk=blockIdx.x,begin=words*chunk/PushChunks,end=words*(chunk+1)/PushChunks;
+    __shared__ uint32_t failure;
+    if(threadIdx.x==0)failure=reinterpret_cast<const volatile uint32_t*>(errors.at[rank])[chunk]|
+        reinterpret_cast<const volatile uint32_t*>(control)[1];
+    __syncthreads();if(failure)return;
+    const uint32_t expected=*reinterpret_cast<const volatile uint32_t*>(control)+uint32_t(phase)+1u;
+    if(mask&(1u<<rank))for(int i=begin+int(threadIdx.x);i<end;i+=PushThreads) {
+        const uint32_t value=input[i];
+        for(int d=0;d<Ranks;++d)reinterpret_cast<volatile uint32_t*>(data.at[d])[i]=value;
+    }
+    __threadfence_system();__syncthreads();
+    if(threadIdx.x==0) {
+        for(int d=0;d<Ranks;++d)reinterpret_cast<volatile uint32_t*>(sent.at[d])[chunk*FlagStride]=expected;
+        __threadfence_system();const auto started=wall_clock64();
+        for(;;) {
+            bool ready=true;
+            for(int d=0;d<Ranks;++d) {
+                const uint32_t value=reinterpret_cast<const volatile uint32_t*>(seen.at[d])[chunk*FlagStride];
+                if(value>expected){failure=8;break;}ready=ready&&value==expected;
+            }
+            if(failure||ready)break;
+            if(reinterpret_cast<const volatile uint32_t*>(control)[1]){failure=4;break;}
+            for(int d=0;d<Ranks;++d)if(reinterpret_cast<const volatile uint32_t*>(errors.at[d])[chunk]){failure=16;break;}
+            if(failure)break;
+            if((wall_clock64()-started)*40ull>WaitNs){failure=1;break;}
+            __nanosleep(100);
+        }
+        if(failure)reinterpret_cast<volatile uint32_t*>(errors.at[rank])[chunk]=failure;
+        __threadfence_system();
+    }
+    __syncthreads();if(failure)return;
+    __threadfence_system();__syncthreads();
+    for(int i=begin+int(threadIdx.x);i<end;i+=PushThreads) {
+        float p[4]={0.f,0.f,0.f,0.f};
+        for(int d=0;d<Ranks;++d)if(mask&(1u<<d))
+            p[d]=__uint_as_float(reinterpret_cast<const volatile uint32_t*>(inbox)[size_t(d)*pitch+i]);
+        output[i]=__fadd_rn(__fadd_rn(p[0],p[1]),__fadd_rn(p[2],p[3]));
+    }
+}
+}
 struct Qwen4EP4Exchange::Impl {
     std::array<cudaStream_t,4> stream{};
     std::array<uint32_t*,4> inbox{},ready{};
@@ -70,7 +121,8 @@ struct Qwen4EP4Exchange::Impl {
     uint32_t* control=nullptr; // mapped: base epoch, cancel, per-rank failure
     int capacity=0,phases=0,tokens=0;
     uint64_t generation=0;
-    bool flight=false,initialized=false,sealed=false,bulk_dma=false;
+    bool flight=false,initialized=false,sealed=false,bulk_dma=false,chunked=false;
+    size_t ready_words=size_t(2)*Ranks*FlagStride;
     std::atomic<bool> failed{false};
     ~Impl() {
         if(control){__atomic_store_n(control+1,1u,__ATOMIC_SEQ_CST);std::atomic_thread_fence(std::memory_order_seq_cst);}
@@ -95,7 +147,7 @@ struct Qwen4EP4Exchange::Impl {
 };
 Qwen4EP4Exchange::Qwen4EP4Exchange()=default;
 Qwen4EP4Exchange::~Qwen4EP4Exchange()=default;
-bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int phases,std::string& error,bool bulk_dma) {
+bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int phases,std::string& error,bool bulk_dma,Transport transport) {
     if(p_)return reject("already initialized",error);
     bool phase_admitted=phases>=2&&phases<=82&&!(phases&1);
 #if defined(STRATA_NEURON_SHARD_PROBE)
@@ -103,8 +155,11 @@ bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int 
     phase_admitted=phase_admitted||phases==1;
 #endif
     if(capacity<1||capacity>512||!phase_admitted)return reject("capacity/phase admission",error);
+    if(transport!=Transport::Baseline&&transport!=Transport::ChunkPush8)return reject("unknown transport",error);
     for(void* s:streams)if(!s)return reject("all four ordered streams required",error);
     auto p=std::make_unique<Impl>();p->capacity=capacity;p->phases=phases;p->bulk_dma=bulk_dma;p->phase_mask.assign(size_t(phases),~0u);
+    p->chunked=transport==Transport::ChunkPush8&&capacity<=8;
+    if(p->chunked)p->ready_words=size_t(2)*Ranks*PushChunks*FlagStride+PushChunks;
     int count=0;if(!check(cudaGetDeviceCount(&count),"device count",error)||count!=4)return reject("exactly four visible devices required",error);
     if(!check(hipHostMalloc(reinterpret_cast<void**>(&p->control),64,
                            hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"coherent control allocation",error))return false;
@@ -112,6 +167,13 @@ bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int 
     for(int d=0;d<Ranks;++d) {
         if(!check(cudaSetDevice(d),"select device",error))return false;
         p->stream[d]=reinterpret_cast<cudaStream_t>(streams[d]);
+        if(p->chunked) {
+            hipDeviceProp_t prop{};int resident=0;
+            if(!check(hipGetDeviceProperties(&prop,d),"chunk device properties",error)||
+               !check(hipOccupancyMaxActiveBlocksPerMultiprocessor(&resident,chunk_push,PushThreads,0),"chunk residency",error))return false;
+            if(std::string(prop.gcnArchName).find("gfx906")!=0||resident<1||prop.multiProcessorCount<PushChunks)
+                return reject("all8 chunk CTAs must fit on exclusive gfx906",error);
+        }
         if(!check(hipHostGetDevicePointer(reinterpret_cast<void**>(&p->device_control[d]),p->control,0),"control device alias",error))return false;
         for(int peer=0;peer<Ranks;++peer)if(peer!=d) {
             int can=0;if(!check(cudaDeviceCanAccessPeer(&can,d,peer),"peer access query",error)||!can)return reject("direct peer access required",error);
@@ -119,9 +181,9 @@ bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int 
             if(e==cudaErrorPeerAccessAlreadyEnabled)(void)cudaGetLastError();else if(!check(e,"peer access enable",error))return false;
         }
         if(!check(hipExtMallocWithFlags(reinterpret_cast<void**>(&p->inbox[d]),inbox_bytes(capacity),hipDeviceMallocUncached),"uncached inbox",error)||
-           !check(hipExtMallocWithFlags(reinterpret_cast<void**>(&p->ready[d]),size_t(2)*Ranks*FlagStride*4,hipDeviceMallocUncached),"uncached ready",error)||
+           !check(hipExtMallocWithFlags(reinterpret_cast<void**>(&p->ready[d]),p->ready_words*4,hipDeviceMallocUncached),"uncached ready",error)||
            !check(cudaMemset(p->inbox[d],0,inbox_bytes(capacity)),"inbox clear",error)||
-           !check(cudaMemset(p->ready[d],0,size_t(2)*Ranks*FlagStride*4),"ready clear",error)||
+           !check(cudaMemset(p->ready[d],0,p->ready_words*4),"ready clear",error)||
            !check(cudaDeviceSynchronize(),"default-to-ordered initialization join",error))return false;
     }
     p->initialized=true;p_=std::move(p);return true;
@@ -139,13 +201,18 @@ bool Qwen4EP4Exchange::record(int rank,int phase,int tokens,unsigned mask,const 
     p.tokens=tokens;p.phase_mask[size_t(phase)]=mask;
     const int slot=phase&1,words=tokens*Width;
     const size_t pitch=size_t(p.capacity)*Width,slot_words=Ranks*pitch;
-    Targets data{},sent{},seen{};
+    Targets data{},sent{},seen{},errors{};const int chunks=p.chunked?PushChunks:1;
     for(int d=0;d<Ranks;++d) {
         data.at[d]=p.inbox[d]+size_t(slot)*slot_words+size_t(rank)*pitch;
-        sent.at[d]=p.ready[d]+(slot*Ranks+rank)*FlagStride;
-        seen.at[d]=p.ready[rank]+(slot*Ranks+d)*FlagStride;
+        sent.at[d]=p.ready[d]+(slot*Ranks+rank)*chunks*FlagStride;
+        seen.at[d]=p.ready[rank]+(slot*Ranks+d)*chunks*FlagStride;
+        if(p.chunked)errors.at[d]=p.ready[d]+size_t(2)*Ranks*PushChunks*FlagStride;
     }
     const int blocks=std::min(64,(words+255)/256);
+    if(p.chunked) {
+        chunk_push<<<PushChunks,PushThreads,0,p.stream[rank]>>>(reinterpret_cast<const uint32_t*>(partial),data,sent,seen,errors,
+            p.inbox[rank]+size_t(slot)*slot_words,output,p.device_control[rank],rank,phase,words,pitch,mask);
+    }else {
     if(mask&(1u<<rank)) {
         if(p.bulk_dma&&tokens>8) {
             // PeerAsync bypassed capture on the pinned HIP implementation.
@@ -159,6 +226,7 @@ bool Qwen4EP4Exchange::record(int rank,int phase,int tokens,unsigned mask,const 
     signal<<<1,1,0,p.stream[rank]>>>(sent,p.device_control[rank],phase);
     acquire<<<1,1,0,p.stream[rank]>>>(seen,p.device_control[rank],rank,phase);
     reduce<<<blocks,256,0,p.stream[rank]>>>(p.inbox[rank]+size_t(slot)*slot_words,output,words,pitch,mask,p.device_control[rank],rank);
+    }
     if(!check(cudaGetLastError(),"phase launch",error)){p.failed=true;return false;}
     ++p.next_phase[rank];return true;
 }
@@ -204,14 +272,28 @@ bool Qwen4EP4Exchange::finish(std::string& error) {
     const uint32_t expected=p.control[0]+uint32_t(p.phases);
     if(ok)for(int d=0;d<Ranks;++d) {
         if(!check(cudaSetDevice(d),"final witness device",error)){ok=false;continue;}
-        std::array<uint32_t,Ranks*FlagStride> values{};
-        if(!check(cudaMemcpy(values.data(),p.ready[d]+((p.phases-1)&1)*Ranks*FlagStride,sizeof values,cudaMemcpyDeviceToHost),"final epoch witness",error)){ok=false;continue;}
-        for(int producer=0;producer<Ranks;++producer)if(values[producer*FlagStride]!=expected){error="EP4 exchange: final phase not executed in this generation";ok=false;}
+        if(p.chunked) {
+            constexpr size_t flag_words=size_t(Ranks)*PushChunks*FlagStride;
+            // Read the complete ready arena once. Error offsets are absolute,
+            // independent of which payload slot contains the final phase.
+            std::array<uint32_t,2*flag_words+PushChunks> values{};
+            if(!check(cudaMemcpy(values.data(),p.ready[d],sizeof values,cudaMemcpyDeviceToHost),"final epoch witness",error)){ok=false;continue;}
+            const size_t final_slot=size_t((p.phases-1)&1)*flag_words;
+            for(int producer=0;producer<Ranks;++producer)for(int c=0;c<PushChunks;++c)
+                if(values[final_slot+(producer*PushChunks+c)*FlagStride]!=expected){error="EP4 exchange: final phase not executed in this generation";ok=false;}
+            for(int c=0;c<PushChunks;++c)if(values[2*flag_words+c]) {
+                error="EP4 exchange rank "+std::to_string(d)+" chunk "+std::to_string(c)+" failure "+std::to_string(values[2*flag_words+c]);ok=false;
+            }
+        }else {
+            std::array<uint32_t,Ranks*FlagStride> values{};
+            if(!check(cudaMemcpy(values.data(),p.ready[d]+((p.phases-1)&1)*Ranks*FlagStride,sizeof values,cudaMemcpyDeviceToHost),"final epoch witness",error)){ok=false;continue;}
+            for(int producer=0;producer<Ranks;++producer)if(values[producer*FlagStride]!=expected){error="EP4 exchange: final phase not executed in this generation";ok=false;}
+        }
     }
     if(!ok||__atomic_load_n(p.control+1,__ATOMIC_ACQUIRE)||p.failed.load(std::memory_order_acquire)){p.failed=true;if(ok){error="EP4 exchange: cancelled replay";ok=false;}}
     return ok;
 }
 void Qwen4EP4Exchange::cancel(){if(p_){p_->failed.store(true,std::memory_order_release);if(p_->control){__atomic_store_n(p_->control+1,1u,__ATOMIC_SEQ_CST);std::atomic_thread_fence(std::memory_order_seq_cst);}}}
 uint64_t Qwen4EP4Exchange::generation()const{return p_?p_->generation:0;}
-size_t Qwen4EP4Exchange::resident_bytes_per_rank()const{return p_?inbox_bytes(p_->capacity)+size_t(2)*Ranks*FlagStride*4:0;}
+size_t Qwen4EP4Exchange::resident_bytes_per_rank()const{return p_?inbox_bytes(p_->capacity)+p_->ready_words*4:0;}
 }
