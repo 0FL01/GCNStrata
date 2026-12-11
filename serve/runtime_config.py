@@ -60,6 +60,9 @@ def validate_config(cfg: dict, *, check_model: bool = False) -> dict | None:
     validate_environment(env, cfg=cfg)
     if cfg.get("images"):
         raise ValueError("Qwen-Image generation is retired; use vision for retained model image inputs")
+    if not is_poly(cfg):
+        from serve.cache_policy import native_cache_policy
+        native_cache_policy(cfg)
     retired_args = {"--kv-grow", "--no-kv-grow", "--vram-elastic", "--vram-segment-mib"}
     if any(arg.split("=", 1)[0] in retired_args for arg in args):
         raise ValueError("native CUDA-driver VMM options are retired on gfx906; remove kv-grow/vram-elastic options")
@@ -168,6 +171,9 @@ def resolve_profile(cfg: dict, *, parent_env: Mapping[str, str] | None = None,
         sources[key] = "config.lib_dirs"
     validate_environment(env, cfg=cfg)
     args = cfg.get("args", []) if resolved_args is None else resolved_args
+    if not is_poly(cfg):
+        from serve.cache_policy import native_cache_policy
+        native_cache_policy(cfg, args)
     return ResolvedProfile("inkling2" if is_poly(cfg) else "qwen4exp", tuple(args), env, sources)
 
 
