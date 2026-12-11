@@ -24,5 +24,23 @@ int main() {
     static_assert(qwen4_micro_pipeline_groups(4,4)==2 && qwen4_micro_pipeline_groups(5,4)==2);
     static_assert(qwen4_micro_pipeline_groups(6,4)==3 && qwen4_micro_pipeline_groups(7,4)==3);
     static_assert(qwen4_micro_pipeline_groups(8,4)==4 && qwen4_micro_pipeline_groups(8,2)==2);
-    std::puts("PASS: all T1..8 partitions cover each row once, with balanced nonempty groups");
+    assert(qwen4_anchor_mask(nullptr,0)==0 && qwen4_anchor_mask("0",2)==0);
+    assert(qwen4_anchor_mask("2",2)<0 && qwen4_anchor_mask("",4)<0);
+    assert(qwen4_anchor_mask("22",4)<0 && qwen4_anchor_mask("42",4)<0);
+    assert(qwen4_anchor_mask("1",4)<0 && qwen4_anchor_mask("29",4)<0);
+    const char* sizes[]={"", "1", "11", "12", "13", "122", "132", "1222", "1322"};
+    for (int t=1; t<=8; ++t) {
+        auto p=qwen4_micro_partition(t,4,qwen4_anchor_mask("2345678",4));
+        assert(p.anchor==(t>1) && p.groups==int(std::strlen(sizes[t])));
+        assert(p.begin(0)==0 && p.begin(p.groups)==t);
+        for (int i=0; i<p.groups; ++i) assert(p.begin(i+1)-p.begin(i)==sizes[t][i]-'0');
+        auto selected=qwen4_micro_partition(t,4,qwen4_anchor_mask("2345",4));
+        assert(selected.anchor==(t>=2 && t<=5));
+        if (!selected.anchor) {
+            assert(selected.groups==qwen4_micro_pipeline_groups(t,4));
+            for (int i=0; i<=selected.groups; ++i)
+                assert(selected.begin(i)==qwen4_micro_pipeline_begin(t,selected.groups,i));
+        }
+    }
+    std::puts("PASS: all T1..8 partitions cover each row once, balanced MICRO and anchor-first");
 }

@@ -1041,6 +1041,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             (unsigned long long)direct512_layers_);
     }
 #endif
+    if (qwen4_anchor_mask() < 0) {
+        err = "verify: STRATA_Q4_ANCHOR_WIDTHS requires MICRO4 and ascending widths 2..8";
+        return false;
+    }
     const char* micro_trace_env = std::getenv("STRATA_Q4_MICRO_TRACE");
     if (qwen4_affine_gu::config().error) { err = qwen4_affine_gu::config().error; return false; }
     if (qwen4_affine_gu::requested()) {
@@ -1139,7 +1143,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool ple_on = ss.ple.ready() && ple_stage();
     auto Rt = [&](int t) { return R_ + (size_t) t * HC * N; };
     const bool micro_requested = qwen4_micro_pipeline_requested();
-    const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
+    const auto partition = qwen4_micro_partition(T, qwen4_micro_pipeline_setting(), qwen4_anchor_mask());
+    const int G = micro_requested ? partition.groups :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool micro = micro_requested && G > 1;
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
@@ -1158,7 +1163,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return false;
     }
     if (micro_requested)
-        std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d min2rows=1\n", device_, T, G);
+        std::fprintf(stderr, "strata micro-pipeline capture: GPU%d T%d groups%d anchor=%d\n", device_, T, G, int(partition.anchor));
     const bool ep4 = ep_window_ && ep_window_->active(T);
     if (qwen4_affine_gu::requested() && (!ar_on() || !affine_xq_ || G < 1 || G > 4 ||
         (!micro && G > 2) || ep4 || ep_helper_.enabled() || dense_peers_.enabled())) {
@@ -1202,8 +1207,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     };
     int tb_[4] = {0, (T + 1) / 2}, te_[4] = {G == 2 ? (T + 1) / 2 : T, T};
     if (micro) for (int group = 0; group < G; ++group) {
-        tb_[group] = qwen4_micro_pipeline_begin(T, G, group);
-        te_[group] = qwen4_micro_pipeline_begin(T, G, group + 1);
+        tb_[group] = partition.begin(group);
+        te_[group] = partition.begin(group + 1);
     }
     // Each microbatch consumes its resident plan before the next layer/group.
     auto plan_slot = [&](int group) { return micro ? 0 : group; };

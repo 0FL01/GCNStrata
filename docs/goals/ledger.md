@@ -88,3 +88,9 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-draft-head4 — positive component
 
 `045ddf0f` Q8 vocabulary split over four owners, exact B2–8 proposals/probabilities/top16 on retained taps. B8 head 0.908→0.495 ms, ask 3.010→2.583 ms. Check integrated helper VRAM, acceptance and TTCR separately. [R5](2026-12-12-architectural-frontier-r5.json).
+
+### H-PP-anchor — serial discriminator, hardware open
+
+Against `ff97c7db` MICRO4, set `STRATA_Q4_ANCHOR_WIDTHS=2345` in a separate native config (0/unset = ordinary; ascending subset of 2..8 to isolate widths). T2..8 when selected: 1+1, 1+2, 1+3, 1+2+2, 1+3+2, 1+2+2+2, 1+3+2+2. No draft overlap or modified clocks. Compare matched clean warm service and yield; only eligible asks could pay for extra time, at most their actual duration. No speed claim. Host partition test, 73 Python diagnostics and amude CPU gfx906 build passed; no GPU or deployment.
+
+GDN replays [0,end) from untouched state, emitting [begin,end): 3/4/5/9/11/16/19 updates vs ordinary 2/3/6/8/12/15/20. Singleton group is not T1 self-commit. Check width-dependent arithmetic (including singleton versus multi-row projections), first-group QSA snapshot, all keep lengths, rejection, warm recovery and STOP on hardware. Real overlap needs a pre-width anchor path: adaptive T follows ask, handoff offsets use T, embedding and PLE currently stage all rows. Separate suffix readiness and safe abort/drain are needed; TP4 draft shares owners.
