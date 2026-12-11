@@ -41,6 +41,8 @@ struct Qwen4HeadEp4Options {
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
     size_t mapped_embedding=0;
+    uint64_t split32_layer_mask=0;
+    std::array<size_t,4> routed_weights{};
     int max_context=0,bulk_rows=0;
 };
 enum class Qwen4HeadEp4Mode { VerifierG16, PromptG32 };

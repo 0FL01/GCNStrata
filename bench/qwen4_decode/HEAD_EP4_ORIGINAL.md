@@ -130,3 +130,115 @@ The flags are also available on the observed probe; the native adapter accepts
 `--hc-check --transport push8`. Neither option changes the math/session identity.
 R1 ELF/source pins stay immutable. Subsequent viable compositions still need
 rendered AgentOps prefixes, task/quality, filled350K and warm-reuse qualification.
+
+## Split32 full40 r0 (research, opt-in)
+
+The actual-weight layer-10 component at `46995064` passed both transports.
+For Push8 at T2/T3/T8, Split32's recurrent K1/K16 slopes were
+75.71/90.20/182.87 µs vs 85.47/105.93/210.54 µs for Neuron128 and
+90.93/111.65/215.79 µs for modulo EP4. The Current transport also favored
+Split32 at all three widths. These are isolated MoE results, not full40 speed.
+
+`original-split32` replaces—not duplicates—each eligible resident original
+expert bank. Eligibility requires exact original Q4_K GU and Q5_K Down tensors
+and shape; the actual `trunk40.gguf` enables layers 8–31 (mask `00ffffff00`).
+The other 16 layers retain original modulo EP4 and their native/MMQ dispatch.
+Each changed rank/layer owns original neurons `[rank*128,(rank+1)*128)` for all
+256 experts, replacing 64 whole experts. GU weights are copied unchanged; the
+original Q5_K scale/min factors and symbols are repacked losslessly to aligned
+96-byte Down128 rows. There is one upload and one resident bank per layer/rank.
+
+- **Narrow T1–T8:** plan-free Q8 input, fused GU/SiLU/hidden Q8, output-parallel
+  Down128, ordered local top8. Invalid IDs cannot index the bank; a retained
+  verdict also rejects duplicate IDs before canonical commit.
+- **Bulk T9–T512:** device-only expert grouping with ascending original slots,
+  GU/Q8 grouped by expert and 32-neuron tile, Down CTA per expert/output stripe
+  reusing packed symbols/scales across its entries. Same bank and arithmetic;
+  no converted whole-expert bank, host readback, or new exchange protocol.
+  This is a same-target bulk fallback, not an MMQ/prefill speed claim. Hot
+  expert groups can extend the serial bulk tail; measure T512 separately.
+- Workspace aliases the original EP4 arena on the rank's ordered stream. At
+  350000/512 the arena is unchanged. The fixed rank-tree exchange, shared
+  expert, canonical ownership, commit/abort and HC selector are unchanged. SAVE
+  binds a distinct Split32 math identity and the admitted layer mask.
+
+### Exact 350K/512 Push8 admission on amude
+
+All quantities are bytes. Required free is the full known allocation census
+plus the existing **805,306,368 B** reserve. Routed weights are **5,138,022,400 B**
+per rank, +100,663,296 B (96 MiB) versus original: 24 × 4,194,304 B for Down128
+padding/alignment. This adds no workspace and avoids a second resident bank.
+
+| Rank | Known allocation | Required pre-init free | Card capacity | Capacity minus required | Historical R2 min free after allocation | Estimated Split32 min free minus reserve |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 7,056,557,824 | 7,861,864,192 | 17,163,091,968 | 9,301,227,776 | 9,867,100,160 | 8,961,130,496 |
+| 1 | 13,003,171,584 | 13,808,477,952 | 17,163,091,968 | 3,354,614,016 | 3,896,508,416 | 2,990,538,752 |
+| 2 | 13,003,171,584 | 13,808,477,952 | 17,163,091,968 | 3,354,614,016 | 3,888,119,808 | 2,982,150,144 |
+| 3 | 7,634,254,592 | 8,439,560,960 | 17,163,091,968 | 8,723,531,008 | 9,286,189,056 | 8,380,219,392 |
+
+Capacity and minimum free came from 19 checks/rank in the previous
+`evidence/head-full40-r2-push8-state.stderr`. The last column subtracts only
+96 MiB and the reserve; it is **not live free VRAM** and does not account for
+changed graph overhead or other holders. GPU initialization prints
+`HEAD_EP4_MEMORY_ADMISSION` with actual available bytes and rejects any rank
+under its requirement. The existing reserve remains enforced after allocation
+and before new graph creation. No GPU was touched by the CPU plan.
+
+### Exact handoff commands
+
+Run hardware commands only in the coordinating agent's owned GPU window.
+`state` covers own T1/full-head logits versus every T1/T2/T3/T8 row and keep
+prefix, A/B/A, in-flight cancel/abort, late-rank verdict and T512 reset replay.
+Split32 extends that with T512→T3, abort and exact replay against the same
+accepted bulk state. Cost is same-fixture complete body/host/commit, one block
+per process; compare original vs Split32 in A/B/B/A. The existing phase
+observer attributes full40 phases; on Split32 layers GU+hidden is one kernel,
+so the separate hidden interval is only marker overhead.
+
+```sh
+rd=/home/radneon/strata-rd/architectural-frontier-20261211
+r0="$rd/split-full40-r0"
+models=/mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208
+pack="$models/pack-trunk40"
+gguf="$models/trunk40.gguf"
+ple=/home/radneon/models-nvme/qwen4-35b-a3b-abliterated/Qwen4-35B-A3B-UD-Q4_K_M-abliterated-00002-of-00002.gguf
+ids=/home/radneon/strata-rd/qwen4-decode-frontier-20261209/head-ep4-gdn-runtime-6499676-r15-v3/actual-input-ids.private.txt
+probe="$r0/qwen4_head_ep4_runtime_probe_split32_r0"
+cost="$r0/qwen4_head_ep4_runtime_cost_probe_split32_r0"
+"$probe" --hc-check --push8 --split32 --plan-original-r2 "$pack" "$ple" 350000 512 - "$gguf"
+
+unset STRATA_Q4_PHASE_TRACE STRATA_Q4_PHASE_TRACE_WARM_ONLY STRATA_HC_SPLIT STRATA_GR_V3 STRATA_GR_SPLIT STRATA_HC_PERSIST
+export STRATA_MMQ_KQ=1 STRATA_MMQ_QWEN4_BUCKET=1 STRATA_MMQ_QWEN4_GROUP_SORT=1 STRATA_MMQ_QWEN4_RESIDENT=1 STRATA_MMQ_QWEN4_COMPACT=0
+export STRATA_Q4_HC=1 STRATA_Q4_HC_HPA_WEIGHTS=1 STRATA_Q4_HC_SMALL_ROWS=1 STRATA_Q4_MICROPIPE=4 STRATA_Q4_Q8_POLICY=1 STRATA_Q4_QSA_WIDE4=1
+"$probe" --hc-check --push8 --split32 --check-original-r2 "$pack" "$ple" 350000 512 "$ids" "$gguf"
+# Same cost command without --split32 is the original R2 control.
+"$cost" --original-one-block --hc-check --push8 --split32 "$pack" "$ple" 350000 512 "$ids" 3 "$gguf"
+STRATA_Q4_PHASE_TRACE=1 STRATA_Q4_PHASE_TRACE_WARM_ONLY=1 \
+  "$probe" --hc-check --push8 --split32 --observe-original-r2 "$pack" "$ple" 350000 512 "$ids" "$gguf" \
+  > "$r0/split32-phase.jsonl" 2> "$r0/split32-phase.stderr"
+PYTHONPATH="$rd/source/bench/qwen4_decode" \
+  python3 "$r0/bench/qwen4_decode/head_ep4_phase_trace.py" "$r0/split32-phase.stderr"
+```
+
+The native binary is `$r0/qwen4_head_ep4_native_split32_r0`; opt in with
+`--expert-bank original-split32 --gdn-profile rows2-commit64 --hc-check --transport push8`.
+No runtime GPU gate, filled-context claim, or service deployment is part of
+this CPU-only handoff.
+
+CPU verification: remote gfx906 compile/link reused `head-ep4-original-r2`
+objects and `build-observe` archives. CPU native policy/layout tests passed
+(2,553 cases); 66 retained Python tests passed. The updated phase analyzer
+replayed the r2 Push8 receipt (four windows each at T2/T3). Final offline plan
+ran under `strace` without `/dev/kfd` or `/dev/dri` access.
+
+Final wave64 kernel metadata (VGPR / SGPR / LDS bytes): narrow GU **87 / 23 /
+2560**, Down **20 / 20 / 0**; bulk GU **59 / 42 / 2560**, Down **36 / 18 / 0**.
+All are spill- and scratch-free. Fully unrolled bulk GU was rejected before
+hardware use (256 VGPRs, 20 spills); bulk-only loop unrolling was disabled.
+Final ELF hashes (`elf-sha256-r0.txt` beside the binaries):
+
+| Binary | SHA-256 |
+| --- | --- |
+| State/plan/observe | `f38e5c8325bd5aeb54c6a5a539220e026136db1a2ba8774c842691c8c11aba90` |
+| Cost | `e3cf73d5794ca94c84e1f54da5b9358d2f66505524bcba60943a39cdf4c8eaac` |
+| Native adapter | `c0eea6fe5b14286e4bdbb71214d12d814e2784ff597ef997b6f4d17a83df6ea4` |

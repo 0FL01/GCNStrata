@@ -2,6 +2,7 @@
 #include "strata/core/qwen4_head_ep4_layout.hpp"
 #include "strata/kernels/qwen4_w4a4_expert.hpp"
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/qwen4_split32_layout.hpp"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -92,9 +93,26 @@ HostLayer Model::layer(int l,int rank,bool data)const{
     o.original=kernels::native_expert_layout(gate.tensor->type,down.tensor->type,2048,512);need(o.original.bytes&&!o.original.tail_off&&kernels::native_expert_supported(gate.tensor->type,down.tensor->type,2048,512),"native expert format");
     o.phase=expert_profile_==Qwen4HeadEp4ExpertProfile::Phase8To31&&l>=8&&l<=31;
     need(!o.phase||(gate.tensor->type==12&&down.tensor->type==13),"phase eligibility exact layer/type census");
-    const size_t blob=o.phase?kernels::kQwen4W4A4ExpertBytes:o.original.bytes;Blob bank{"experts",64*blob,{}};
+    namespace S=kernels::qwen4_split32;
+    o.split32=expert_profile_==Qwen4HeadEp4ExpertProfile::OriginalSplit32&&S::supported(o.original);
+    const size_t blob=o.phase?kernels::kQwen4W4A4ExpertBytes:o.original.bytes;
+    Blob bank{"experts",o.split32?S::BankBytes:64*blob,{}};
     need(gate.bytes==256*o.original.up_off&&up.bytes==gate.bytes&&down.bytes==256*(o.original.bytes-o.original.down_off),"original expert byte census");
-    if(data){bank.data.resize(bank.bytes);std::vector<uint8_t> original(o.original.bytes);for(int slot=0;slot<64;++slot){const int e=4*slot+rank;
+    if(data&&o.split32){
+        bank.data.resize(bank.bytes);
+        const auto* g=gate.file->tensor_data(*gate.tensor);
+        const auto* u=up.file->tensor_data(*up.tensor);
+        const auto* d=down.file->tensor_data(*down.tensor);
+        for(int e=0;e<S::Experts;++e){
+            auto* dst=bank.data.data()+size_t(e)*S::ExpertBytes;
+            const size_t gu=size_t(e)*o.original.up_off+rank*S::UpOff;
+            std::memcpy(dst,g+gu,S::UpOff);std::memcpy(dst+S::UpOff,u+gu,S::UpOff);
+            for(int row=0;row<S::N;++row){
+                const auto packed=S::pack_down128(d+(size_t(e)*S::N+row)*S::OriginalDownRow,rank);
+                std::memcpy(dst+S::DownOff+size_t(row)*sizeof(packed),&packed,sizeof(packed));
+            }
+        }
+    }else if(data){bank.data.resize(bank.bytes);std::vector<uint8_t> original(o.original.bytes);for(int slot=0;slot<64;++slot){const int e=4*slot+rank;
         std::memcpy(original.data(),gate.file->tensor_data(*gate.tensor)+size_t(e)*o.original.up_off,o.original.up_off);
         std::memcpy(original.data()+o.original.up_off,up.file->tensor_data(*up.tensor)+size_t(e)*o.original.up_off,o.original.up_off);
         std::memcpy(original.data()+o.original.down_off,down.file->tensor_data(*down.tensor)+size_t(e)*(o.original.bytes-o.original.down_off),o.original.bytes-o.original.down_off);

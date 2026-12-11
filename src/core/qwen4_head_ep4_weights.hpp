@@ -14,7 +14,7 @@ struct Blob {std::string name;size_t bytes=0;std::vector<uint8_t> data;};
 struct HostLayer {
     std::vector<Blob> blobs;
     kernels::NativeExpertLayout original{};
-    bool qsa=false,phase=false;
+    bool qsa=false,phase=false,split32=false;
     size_t bytes() const {size_t n=0;for(const auto& b:blobs)n+=(b.bytes+255)&~size_t(255);return n;}
 };
 class Model {

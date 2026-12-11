@@ -43,11 +43,18 @@ def analyze(text, minimum):
         require(gpu in range(4) and gpu not in owners, 'unique full40 owner')
         require(fields.get('ownership') == 'head_ep4_all40' and
                 fields.get('layer_lo') == '0' and fields.get('layer_hi') == '40' and
-                fields.get('routed_scope') == 'plan_quant_gu_hidden_down_weighted',
+                fields.get('routed_scope') in ('plan_quant_gu_hidden_down_weighted',
+                                                'mixed_split32'),
                 'full40 ownership and routed scope marker required')
+        mask = int(fields.get('split32_layer_mask', '0'), 16)
+        require(0 <= mask < 1 << 40 and bool(mask) ==
+                (fields['routed_scope'] == 'mixed_split32'), 'Split32 scope vs admitted layer mask')
+        fields['split32_layer_mask'] = mask
         owners[gpu] = fields
     require(set(owners) == set(range(4)) and
-            len({o['math'] for o in owners.values()}) == 1, 'four matching owners')
+            len({(o['math'], o['split32_layer_mask']) for o in owners.values()}) == 1,
+            'four matching owners')
+    split_mask = owners[0]['split32_layer_mask']
     require(len({o.get('transport', 'baseline') for o in owners.values()}) == 1 and
             len({o.get('hc_check', '0') for o in owners.values()}) == 1,
             'matching transport and HC selector scope')
@@ -114,11 +121,12 @@ def analyze(text, minimum):
     result = {'schema': 'head_ep4_component_phase_v1', 'math': owners[0]['math'],
               'transport': owners[0].get('transport', 'baseline'),
               'hc_check': owners[0].get('hc_check', '0') == '1',
+              'split32_layers': [l for l in range(40) if split_mask & (1 << l)],
               'source_log_sha256': hashlib.sha256(text.encode()).hexdigest(),
               'instrumented': True, 'clean_speed_qualified': False,
               'scopes': {'partition': 'per-owner exclusive elapsed intervals',
                          'exchange': 'includes predecessor/peer waiting; not isolated wire time',
-                         'expert_seams': 'nested diagnostics, never added to expert total'},
+                         'expert_seams': 'nested diagnostics; Split32 has no separate hidden kernel (marker overhead only)'},
               'clocks': {g: c.report for g, c in clocks.items()}, 'widths': {}}
     for t in (2, 3):
         selected = [w for w, x in windows[0].items() if x[0] == t]
@@ -160,10 +168,12 @@ def analyze(text, minimum):
         report['global_envelope_ms'] = mean_bounds(report['global_envelope_ms'])
         for l in range(40):
             routes = [route_ids[0][w, l] for w in selected]
+            split = bool(split_mask & (1 << l))
             report['layers'].append({'layer': l, 'kind': 'qsa' if l % 4 == 3 else 'gdn',
+                'routed_ownership': 'neuron128_split32' if split else 'modulo_ep4',
                 'owner_ms': {name: mean_bounds(rows) for name, rows in layer_service[l].items()},
-                'local_unique_mean': [statistics.fmean(len({x for x in ids if x % 4 == g}) for ids in routes) for g in range(4)],
-                'local_entries_mean': [statistics.fmean(sum(x % 4 == g for x in ids) for ids in routes) for g in range(4)]})
+                'local_unique_mean': [statistics.fmean(len({x for x in ids if split or x % 4 == g}) for ids in routes) for g in range(4)],
+                'local_entries_mean': [statistics.fmean(sum(split or x % 4 == g for x in ids) for ids in routes) for g in range(4)]})
         result['widths'][t] = report
     return result
 

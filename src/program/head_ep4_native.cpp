@@ -65,7 +65,7 @@ Options options(int argc,char** argv){
         else throw std::runtime_error("unsupported head EP4 option: "+a);
     }
     need(o.serve&&!o.runtime.pack.empty()&&!o.runtime.ple_shard.empty()&&!o.runtime.shards.empty(),
-        "usage: qwen4_head_ep4_native --serve --native-pack PACK --native-gguf ORIGINAL --ple-shard PLE [--drafter DFLASH2] [--max-context 350000] [--spec 8] [--gdn-profile legacy|rows2-commit64] [--expert-bank phase8-31|original] [--transport baseline|push8] [--hc-check]");
+        "usage: qwen4_head_ep4_native --serve --native-pack PACK --native-gguf ORIGINAL --ple-shard PLE [--drafter DFLASH2] [--max-context 350000] [--spec 8] [--gdn-profile legacy|rows2-commit64] [--expert-bank phase8-31|original|original-split32] [--transport baseline|push8] [--hc-check]");
     need(o.runtime.max_context%4==0,"context must be divisible by four");
     if(o.target.empty())o.target=o.runtime.shards.front();
     need(o.forced_width==0||o.forced_width<=o.spec,"forced draft width exceeds spec capacity");
