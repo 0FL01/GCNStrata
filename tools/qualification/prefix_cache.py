@@ -2,13 +2,14 @@
 """Installed native prefix-cache qualification using real frozen HTTP tool turns.
 
 No engine launch, deployment, cache reset or tool execution. The caller owns an
-isolated inference window and a live native log with STRATA_TRACE=1. Direct
-prefix decisions are also joined when the binary supports their observer.
-Cold historical receipts remain unchanged.
+isolated inference window and a live native log. Completed summaries suffice
+for clean serving profiles; request/checkpoint and direct prefix observers are
+joined when present. Cold historical receipts remain unchanged.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import importlib.util
 import json
@@ -53,9 +54,10 @@ def process_identity(pid):
 
 def native_frame(text):
     prefixes, summaries, requests = (list(pattern.finditer(text)) for pattern in (PREFIX, SUMMARY, REQUEST))
-    if len(summaries) != 1 or len(prefixes) > 1 or (not prefixes and len(requests) != 1):
+    if len(summaries) != 1 or len(prefixes) > 1 or len(requests) > 1:
         raise ValueError("one joined native request/decision and completed request summary required")
-    p, s = (prefixes or requests)[0], summaries[0]
+    s = summaries[0]
+    p = (prefixes or requests or summaries)[0]
     if p.start() > s.start() or s[10].strip():
         raise ValueError("native request order/cancellation is outside this completed-turn gate")
     if prefixes:
@@ -67,7 +69,7 @@ def native_frame(text):
         # path. Do not invent its live LCP or selected-source fields for Qwen4.
         result = {"prompt": int(p[1]), "live_lcp": None, "matched_park_lcp": None,
                   "active_resume": None, "parked_resume": None,
-                  "decision_observer": "request-and-completed-summary"}
+                  "decision_observer": "request-and-completed-summary" if requests else "completed-summary-only"}
     summary = dict(zip(("prompt", "reused", "read", "prefill_ms", "generated", "decode_ms",
                         "accepted", "offered", "checkpoints"), map(float, s.groups()[:9])))
     for key in ("prompt", "reused", "read", "generated", "accepted", "offered", "checkpoints"):
@@ -112,6 +114,9 @@ def verify_continuation(previous_ids, ids, response, observation, native, *, tur
             reused + fresh != len(ids) or summary["reused"] != reused or summary["read"] != fresh or
             observation["reused_tokens"] != reused or timing["cache_n"] != reused or timing["prompt_n"] != fresh):
         raise ValueError("HTTP/native/renderer cache accounting mismatch")
+    if (summary["generated"] != observation["engine_generated"] or
+            summary["generated"] != timing["predicted_n"]):
+        raise ValueError("native log and HTTP/metrics generated counters differ")
     if reused >= len(ids):
         raise ValueError("native reuse includes the unprocessed last prompt token")
     if (native["decision_observer"] == "direct-prefix-trace" and
@@ -129,6 +134,17 @@ def verify_continuation(previous_ids, ids, response, observation, native, *, tur
     return {"input_lcp": common, "first_input_divergence": divergence,
             "previous_turn_checkpoint": boundary, "qualifying_long_continuation": qualifies,
             "reused": reused, "read": fresh, "native": native}
+
+
+def cpu_render_request(body):
+    """Adapt the old witness API on a copy, with the installed HTTP precedence.
+
+    The native frontend chooses int(max_completion_tokens or max_tokens or 0).
+    Original OpenCode bytes and the HTTP/package digest must stay unchanged.
+    """
+    rendered = copy.deepcopy(body)
+    rendered["max_tokens"] = int(body.get("max_completion_tokens") or body.get("max_tokens") or 0)
+    return rendered
 
 
 def read_frame(path, offset):
@@ -209,7 +225,7 @@ def main():
                 raise ValueError("ordinary tool turns must not send strata_checkpoint:false")
             if body.get("stream") is not True or body.get("strata_mcp"):
                 raise ValueError("ordinary streaming HTTP requests without server-side tools required")
-            ids = renderer.render(body)
+            ids = renderer.render(cpu_render_request(body))
             before = idle_metrics(client)
             offset = args.native_log.stat().st_size
             response = client.completion(body, args.request_timeout)

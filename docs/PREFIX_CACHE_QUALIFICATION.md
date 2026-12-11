@@ -10,7 +10,14 @@ a lease, reset caches, execute tools, or change historical cold receipts. Run it
 inside the already admitted, isolated serving window, in the process namespace
 where the actual native PID and installed source/tokenizer paths are visible.
 
-For a diagnostic window, enable `STRATA_TRACE=1` in the explicitly bound profile
+For a clean production window, capture the ordinary native stderr continuously.
+One completed native summary is sufficient when joined to the exclusive HTTP
+window, renderer and before/after metrics; the gate records this explicitly as
+`completed-summary-only`, without inventing a selected-source or live-LCP trace.
+Duplicate/missing summaries, changed processes and concurrent HTTP requests fail.
+Generation counts as well as prompt/cache counts and durations must agree.
+
+For an optional diagnostic window, enable `STRATA_TRACE=1` in the explicitly bound profile
 and continuously capture native stderr into a file. This request/checkpoint
 observer already exists in e12; no candidate ELF rebuild is needed.
 The log must receive each complete native summary promptly, not a later batch
@@ -92,3 +99,8 @@ production configuration, including MTP1207, before recording deployment success
 Keep the cache-enabled rollback identity distinct from old cold-reference pins.
 The gate does not rewrite selection guards or claim that historical receipts
 belong to the newly selected cache-enabled profile.
+
+OpenCode's `max_completion_tokens` is normalized only on a deep copy passed to
+an older CPU renderer witness. The precedence is the installed frontend's
+`int(max_completion_tokens or max_tokens or 0)`. The original HTTP body and
+package digest remain unchanged; the official harness/renderer code is untouched.

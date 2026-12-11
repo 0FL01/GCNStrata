@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from tools.qualification.prefix_cache import native_frame, turn_boundary, verify_continuation
+from tools.qualification.prefix_cache import cpu_render_request, native_frame, turn_boundary, verify_continuation
 
 
 def fixture(reused=40000):
@@ -15,8 +15,9 @@ def fixture(reused=40000):
            f"strata serve: prompt {len(current)} tokens = {reused} reused + {fresh} read in 810 ms "
            "(2469.1 tok/s), 32 generated in 280 ms (114.3 tok/s), drafts accepted 20 of 40, 4 checkpoints\n")
     response = {"usage": {"prompt_tokens": len(current), "prompt_tokens_details": {"cached_tokens": reused}},
-                "timings": {"cache_n": reused, "prompt_n": fresh}}
-    observed = {"fresh_tokens": fresh, "reused_tokens": reused, "prefill_ms": 809.8, "decode_ms": 280.2}
+                "timings": {"cache_n": reused, "prompt_n": fresh, "predicted_n": 32}}
+    observed = {"fresh_tokens": fresh, "reused_tokens": reused, "prefill_ms": 809.8, "decode_ms": 280.2,
+                "engine_generated": 32}
     return previous, current, response, observed, native_frame(log)
 
 
@@ -81,6 +82,40 @@ class PrefixRegression(unittest.TestCase):
         self.assertIsNone(result["native"]["live_lcp"])
         self.assertIsNone(result["native"]["active_resume"])
         self.assertEqual(result["native"]["decision_observer"], "request-and-completed-summary")
+
+    def test_clean_installed_profile_needs_no_trace_observer(self):
+        log = ("strata serve: prompt 42000 tokens = 40000 reused + 2000 read in 810 ms "
+               "(2469.1 tok/s), 32 generated in 280 ms (114.3 tok/s), drafts accepted 20 of 40, 4 checkpoints\n")
+        data = list(fixture())
+        data[4] = native_frame(log)
+        result = verify_continuation(*data)
+        self.assertTrue(result["qualifying_long_continuation"])
+        self.assertEqual(result["native"]["decision_observer"], "completed-summary-only")
+        self.assertIsNone(result["native"]["live_lcp"])
+        self.assertIsNone(result["native"]["active_resume"])
+        with self.assertRaisesRegex(ValueError, "one joined"):
+            native_frame(log + log)
+
+    def test_wrong_generated_counters_cannot_pass_clean_cache_accounting(self):
+        data = fixture()
+        data[3]["engine_generated"] = 31
+        with self.assertRaisesRegex(ValueError, "generated counters"):
+            verify_continuation(*data)
+
+    def test_actual_opencode_completion_limit_is_normalized_only_in_cpu_copy(self):
+        body = {"max_completion_tokens": 64000, "messages": [{"role": "user", "content": "preserve me"}]}
+        before = copy.deepcopy(body)
+        rendered = cpu_render_request(body)
+        self.assertEqual(rendered["max_tokens"], 64000)
+        rendered["messages"][0]["content"] = "changed only inside the witness"
+        self.assertEqual(body, before)
+        self.assertNotIn("max_tokens", body)
+
+    def test_completion_limit_precedence_matches_http_frontend(self):
+        for body, expected in (({"max_completion_tokens": 64000, "max_tokens": 256}, 64000),
+                               ({"max_completion_tokens": 0, "max_tokens": 256}, 256),
+                               ({"max_tokens": 256}, 256), ({}, 0)):
+            self.assertEqual(cpu_render_request(body)["max_tokens"], expected)
 
     def test_unjoined_native_frames_fail_closed(self):
         for log in ("", "strata trace: pp4 prefix prompt=42000 live_lcp=40003 matched_park_lcp=-1 "
