@@ -23,7 +23,8 @@ class Dflash2Policy {
 public:
     static constexpr int kSteps = 7, kBuckets = 6, kMaxT = 8;
 
-    explicit Dflash2Policy(bool cost_by_width = false) : cost_by_width_(cost_by_width) {
+    explicit Dflash2Policy(bool cost_by_width = false, bool micro4_prior = false)
+        : cost_by_width_(cost_by_width), micro4_(cost_by_width && micro4_prior) {
         static constexpr double prior[kBuckets] = {0.35, 0.55, 0.70, 0.82, 0.92, 0.97};
         for (int d = 0; d < kSteps; ++d)
             for (int b = 0; b < kBuckets; ++b) { n_[d][b] = kPriorWeight; ok_[d][b] = kPriorWeight * prior[b]; }
@@ -65,6 +66,11 @@ public:
             }
             return n % 2 ? values[n / 2] : 0.5 * (values[n / 2 - 1] + values[n / 2]);
         }
+        // The narrow fit cannot extrapolate across MICRO boundaries. In particular
+        // T7 contains a group of three, while T8 consists entirely of pairs.
+        // Anchor unsampled widths to the measured R6 PP4 cost shape, adjusted
+        // for observed slowdown. No prompt, output or acceptance data in the prior.
+        if (micro4_) return micro4_ms(T) * speed_ratio_;
         const double result = affine_cost(T);
         return cost_by_width_ ? std::max(result, 0.1) : result;
     }
@@ -122,6 +128,10 @@ public:
             if (!std::isfinite(ms)) return;
             WidthCost& w = width_[T];
             if (++w.seen == 1) return;   // first timed visit of this width: possible graph construction
+            if (micro4_) {
+                const double ratio = std::clamp(ms / micro4_ms(T), 0.5, 2.0);
+                speed_ratio_ += (ratio - speed_ratio_) / 16.0;
+            }
             w.ms[w.next] = ms;
             w.next = (w.next + 1) % kWidthSamples;
             w.size = std::min(w.size + 1, kWidthSamples);
@@ -139,7 +149,12 @@ private:
         uint64_t seen = 0;
         int size = 0, next = 0;
     };
-    bool cost_by_width_ = false;
+    static double micro4_ms(int t) {
+        constexpr double price[] = {0, 13.46, 15.73, 19.04, 20.00, 23.51, 26.43, 31.75, 30.19};
+        return price[t];
+    }
+    bool cost_by_width_ = false, micro4_ = false;
+    double speed_ratio_ = 1.0;
     std::array<WidthCost, kMaxT + 1> width_{};
     static constexpr double kPriorB = 7.6;
     static double prior_ms(int T) { return 21.0 + kPriorB * (T - 1); }

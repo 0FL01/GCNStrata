@@ -66,6 +66,14 @@ static void tests() {
     require(nonlinear.choose(confident, 0, 3.0) == 0, "empty available prefix was extended");
     require(nonlinear.choose(confident, 2, 3.0) <= 2, "choice escaped available prefix");
 
+    Dflash2Policy micro(true, true);
+    for (int i = 0; i < 100; ++i) micro.observe_cost(3, i ? 19.04 : 700.0);
+    require(micro.cost(8) < micro.cost(7) && micro.choose(confident, 7, 2.6) == 7,
+            "narrow samples locked out the cheaper T8 schedule");
+    for (int i = 0; i < 5; ++i) micro.observe_cost(8, 92.0);
+    require(micro.cost(8) == 92.0 && micro.choose(confident, 7, 2.6) < 7,
+            "measured price did not supersede the startup prior");
+
     for (bool width_mode : {false, true}) {
         Dflash2Policy conditional(width_mode);
         const float margins[7] = {3, 3, 3, 3, 3, 3, 3};
