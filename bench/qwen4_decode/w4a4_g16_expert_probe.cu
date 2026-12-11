@@ -60,7 +60,11 @@ struct Weights {
         slot.fill(-1);std::ifstream f(path,std::ios::binary);need(bool(f),"open actual expert bank");
         char magic[8];uint64_t h[8];read(f,magic,8);read(f,h,8);
         need(!std::memcmp(magic,"Q4W8PK01",8)&&h[0]==1&&h[1]==uint64_t(expected_layer)&&h[2]==12&&h[3]==13&&h[4]==2048&&h[5]==512&&h[6]>=1&&h[6]<=256&&h[7]==1900544,"original Q4_K/Q5_K bank header");
-        layer=expected_layer;layout=K::native_expert_layout(12,13,2048,512);need(layout.bytes==h[7]&&layout.down_off==1179648,"native original layout");
+        // The strictly admitted fixture has this original Q4_K/Q5_K layout,
+        // also exercised by w4a4_pack_test; do not link every IQ kernel merely
+        // to recompute these row lengths and offsets.
+        layer=expected_layer;layout={12,13,2048,512,1152,352,589824,1179648,1900544,0};
+        need(layout.bytes==h[7],"native original layout");
         ids.resize(size_t(h[6]));read(f,ids.data(),ids.size());
         for(size_t i=0;i<ids.size();++i){int e=ids[i];need(e>=0&&e<256&&slot[e]<0,"bank unique expert");slot[e]=int(i);}
         original.resize(ids.size()*layout.bytes);read(f,original.data(),original.size());char extra;need(!f.read(&extra,1),"trailing bank data");
@@ -70,7 +74,7 @@ struct Weights {
 };
 struct Buffer {
     uint8_t* allocation=nullptr;uint8_t* data=nullptr;size_t n=0;
-    ~Buffer(){if(allocation)cudaFree(allocation);}
+    ~Buffer(){if(allocation)(void)cudaFree(allocation);}
     void init(size_t size){need(!allocation&&size,"buffer extent");n=size;ck(cudaMalloc(reinterpret_cast<void**>(&allocation),n+512),"allocate");data=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"initialize guards");}
     template<class T>T* as(){return reinterpret_cast<T*>(data);}
     template<class T>void put(const std::vector<T>& v){need(v.size()*sizeof(T)==n,"upload extent");ck(cudaMemcpy(data,v.data(),n,cudaMemcpyHostToDevice),"upload");}
@@ -81,8 +85,8 @@ struct Buffer {
 void exact(Buffer& b,const std::vector<uint8_t>& expected,const char* label){auto got=b.get();if(got!=expected){size_t i=0;while(i<std::min(got.size(),expected.size())&&got[i]==expected[i])++i;fail(std::string(label)+" byte "+std::to_string(i));}}
 struct Graph {
     cudaGraphExec_t exec=nullptr;
-    ~Graph(){if(exec)cudaGraphExecDestroy(exec);}
-    template<class Fn>void make(cudaStream_t s,Fn&& fn){ck(cudaStreamBeginCapture(s,cudaStreamCaptureModeThreadLocal),"capture");fn();cudaGraph_t g=nullptr;ck(cudaStreamEndCapture(s,&g),"end capture");auto e=cudaGraphInstantiate(&exec,g,nullptr,nullptr,0);cudaGraphDestroy(g);ck(e,"instantiate");}
+    ~Graph(){if(exec)(void)cudaGraphExecDestroy(exec);}
+    template<class Fn>void make(cudaStream_t s,Fn&& fn){ck(cudaStreamBeginCapture(s,cudaStreamCaptureModeThreadLocal),"capture");fn();cudaGraph_t g=nullptr;ck(cudaStreamEndCapture(s,&g),"end capture");auto e=cudaGraphInstantiate(&exec,g,nullptr,nullptr,0);const auto cleanup=cudaGraphDestroy(g);ck(e,"instantiate");ck(cleanup,"graph close");}
     void run(cudaStream_t s){ck(cudaGraphLaunch(exec,s),"graph launch");}
 };
 struct HostPlan {
@@ -272,7 +276,7 @@ double timed(Graph& g,cudaStream_t s,int iterations){
     cudaEvent_t b,e;ck(cudaEventCreate(&b),"timing event");ck(cudaEventCreate(&e),"timing event");
     for(int i=0;i<3;++i)g.run(s);ck(cudaEventRecord(b,s),"timing start");
     for(int i=0;i<iterations;++i)g.run(s);ck(cudaEventRecord(e,s),"timing end");ck(cudaEventSynchronize(e),"timing join");
-    float ms=0;ck(cudaEventElapsedTime(&ms,b,e),"timing elapsed");cudaEventDestroy(b);cudaEventDestroy(e);return double(ms)/iterations;
+    float ms=0;ck(cudaEventElapsedTime(&ms,b,e),"timing elapsed");ck(cudaEventDestroy(b),"timing start close");ck(cudaEventDestroy(e),"timing end close");return double(ms)/iterations;
 }
 void run_case(const Frame& seed,const Weights& bank,Buffer& weights,int rows,int iterations,bool full_checks,int layout=1,int stride=2048){
     Frame f(seed,rows);cudaStream_t s=nullptr;ck(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking),"component stream");
