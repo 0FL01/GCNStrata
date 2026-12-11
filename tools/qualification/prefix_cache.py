@@ -2,8 +2,9 @@
 """Installed native prefix-cache qualification using real frozen HTTP tool turns.
 
 No engine launch, deployment, cache reset or tool execution. The caller owns an
-isolated inference window and a live native log with STRATA_TRACE=1 and
-STRATA_PP4_SNAPSHOT_TRACE=1. Cold historical receipts remain unchanged.
+isolated inference window and a live native log with STRATA_TRACE=1. Direct
+prefix decisions are also joined when the binary supports their observer.
+Cold historical receipts remain unchanged.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ _spec.loader.exec_module(policy)
 
 PREFIX = re.compile(r"strata trace: pp4 prefix prompt=(\d+) live_lcp=(-?\d+) matched_park_lcp=(-?\d+) "
                     r"active_resume=(\d+) parked_resume=(\d+)")
+REQUEST = re.compile(r"strata trace: request (\d+) [01]\b")
 SUMMARY = re.compile(r"strata serve: prompt (\d+) tokens = (\d+) reused \+ (\d+) read in ([\d.]+) ms "
                     r"\([\d.]+ tok/s\), (\d+) generated in ([\d.]+) ms \([\d.]+ tok/s\), "
                     r"drafts accepted (\d+) of (\d+), (\d+) checkpoints(.*)")
@@ -50,16 +52,26 @@ def process_identity(pid):
 
 
 def native_frame(text):
-    prefixes, summaries = list(PREFIX.finditer(text)), list(SUMMARY.finditer(text))
-    if len(prefixes) != 1 or len(summaries) != 1:
-        raise ValueError("one joined native prefix decision and completed request summary required")
-    p, s = prefixes[0], summaries[0]
+    prefixes, summaries, requests = (list(pattern.finditer(text)) for pattern in (PREFIX, SUMMARY, REQUEST))
+    if len(summaries) != 1 or len(prefixes) > 1 or (not prefixes and len(requests) != 1):
+        raise ValueError("one joined native request/decision and completed request summary required")
+    p, s = (prefixes or requests)[0], summaries[0]
     if p.start() > s.start() or s[10].strip():
         raise ValueError("native request order/cancellation is outside this completed-turn gate")
-    result = dict(zip(("prompt", "live_lcp", "matched_park_lcp", "active_resume", "parked_resume"),
-                      map(int, p.groups())))
+    if prefixes:
+        result = dict(zip(("prompt", "live_lcp", "matched_park_lcp", "active_resume", "parked_resume"),
+                          map(int, p.groups())))
+        result["decision_observer"] = "direct-prefix-trace"
+    else:
+        # e12's PP4 observer only admits the older 48-layer parked-conversation
+        # path. Do not invent its live LCP or selected-source fields for Qwen4.
+        result = {"prompt": int(p[1]), "live_lcp": None, "matched_park_lcp": None,
+                  "active_resume": None, "parked_resume": None,
+                  "decision_observer": "request-and-completed-summary"}
     summary = dict(zip(("prompt", "reused", "read", "prefill_ms", "generated", "decode_ms",
                         "accepted", "offered", "checkpoints"), map(float, s.groups()[:9])))
+    for key in ("prompt", "reused", "read", "generated", "accepted", "offered", "checkpoints"):
+        summary[key] = int(summary[key])
     if summary["prompt"] != result["prompt"]:
         raise ValueError("native decision and summary belong to different prompts")
     result["summary"] = summary
@@ -100,7 +112,10 @@ def verify_continuation(previous_ids, ids, response, observation, native, *, tur
             reused + fresh != len(ids) or summary["reused"] != reused or summary["read"] != fresh or
             observation["reused_tokens"] != reused or timing["cache_n"] != reused or timing["prompt_n"] != fresh):
         raise ValueError("HTTP/native/renderer cache accounting mismatch")
-    if reused >= len(ids) or reused != max(native["active_resume"], native["parked_resume"]):
+    if reused >= len(ids):
+        raise ValueError("native reuse includes the unprocessed last prompt token")
+    if (native["decision_observer"] == "direct-prefix-trace" and
+            reused != max(native["active_resume"], native["parked_resume"])):
         raise ValueError("native selected checkpoint and completed reuse differ")
     for field in ("prefill_ms", "decode_ms"):
         if abs(summary[field] - observation[field]) > 1.1:
@@ -110,7 +125,8 @@ def verify_continuation(previous_ids, ids, response, observation, native, *, tur
     qualifies = common >= min_stable_tokens and len(ids) > len(previous_ids or []) and 0 < boundary <= common
     if qualifies and reused < boundary:
         raise ValueError(f"stable turn checkpoint was lost: LCP={common}, expected>={boundary}, reused={reused}")
-    return {"input_lcp": common, "first_input_divergence": common if previous_ids is not None else None,
+    divergence = common if previous_ids is not None and common < min(len(previous_ids), len(ids)) else None
+    return {"input_lcp": common, "first_input_divergence": divergence,
             "previous_turn_checkpoint": boundary, "qualifying_long_continuation": qualifies,
             "reused": reused, "read": fresh, "native": native}
 

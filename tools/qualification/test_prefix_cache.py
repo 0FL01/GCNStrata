@@ -26,6 +26,7 @@ class PrefixRegression(unittest.TestCase):
         self.assertTrue(result["qualifying_long_continuation"])
         self.assertEqual(result["previous_turn_checkpoint"], 40000)
         self.assertEqual(result["input_lcp"], 40003)
+        self.assertIsNone(result["first_input_divergence"])
         self.assertEqual(result["native"]["saved_checkpoints"][0]["tokens"], 41995)
 
     def test_production_cold_reprefill_is_rejected(self):
@@ -67,6 +68,19 @@ class PrefixRegression(unittest.TestCase):
 
     def test_tail_effort_turn_is_not_in_reusable_checkpoint(self):
         self.assertEqual(turn_boundary([1, 248045, 2, 3, 248045, 4], tail_role_token=2), 1)
+
+    def test_e12_40layer_trace_joins_without_fabricated_live_lcp(self):
+        log = ("strata trace: request 42000 0\n"
+               "strata trace: checkpoint at 41995: sync 0.1 ms, save 9.0 ms (4 stage(s))\n"
+               "strata serve: prompt 42000 tokens = 40000 reused + 2000 read in 810 ms "
+               "(2469.1 tok/s), 32 generated in 280 ms (114.3 tok/s), drafts accepted 20 of 40, 4 checkpoints\n")
+        data = list(fixture())
+        data[4] = native_frame(log)
+        result = verify_continuation(*data)
+        self.assertTrue(result["qualifying_long_continuation"])
+        self.assertIsNone(result["native"]["live_lcp"])
+        self.assertIsNone(result["native"]["active_resume"])
+        self.assertEqual(result["native"]["decision_observer"], "request-and-completed-summary")
 
     def test_unjoined_native_frames_fail_closed(self):
         for log in ("", "strata trace: pp4 prefix prompt=42000 live_lcp=40003 matched_park_lcp=-1 "
