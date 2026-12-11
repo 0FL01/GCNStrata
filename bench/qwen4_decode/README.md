@@ -118,3 +118,84 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### PP7 pre-QSA anchor (research, `fea321a2`)
+
+`STRATA_Q4_EARLY` unset or `0` is the R6 schedule. `serial` and `overlap`
+require the same native Q4 MICRO4/HEAD4 configuration as R6 (live ask,
+no proposal tape). Both submit the identical GPU0 graph for the known
+anchor after context feed. Serial drains before ask; overlap drains after
+ask. No GPU wait for unknown tokens. GPU0 uses private PLE history and
+speculative GDN histories. It leaves R/bo/inj2 pending and does not touch
+QSA or publish a handoff. The continuation processes the first group's
+remaining rows through layers 0–2 and rejoins at layer 3 with absolute
+row offsets. Later groups, all PP handoffs and the accepted-prefix commit
+use R6's schedule. T1 falls back to normal verification. A ready prefix
+is single-use, checked against token and position, and discarded before
+request-end tap publication. Do not combine with whole-window observers.
+
+CPU-only build on amude, `~/strata-rd/pp7-early` (`source` from `6c9eb0fd`
+plus the code patch, `llama` linked to `../pp6/llama`):
+
+```bash
+cd ~/strata-rd/pp7-early
+bash ../pp6/build.sh
+c++ -std=c++20 -Wall -Wextra -Werror -pedantic -Isource/include source/bench/qwen4_decode/micro_pipeline_partition_test.cpp -o early-test
+./early-test
+python3 source/tests/test_serve_stop_bound.py
+```
+
+The retained `matched-early.py` is the existing `pp-screen-r1/matched-anchor.py`
+with only input bindings changed: pinned ELF/source, pinned R6 `combo.json`
+(SHA256 `993575db1ee2994d726ef47a22e382c29c8ffff4869d35cb88453318e0c2e7dd`),
+mode override and effective config digest (sorted JSON). Same e12 inputs,
+reference checks, clean adaptive execution and `gpu_guard(9)`. No arguments
+performs CPU preflight only. No service changes in these commands.
+
+**Hardware screen, not executed:** only from an authorized, already idle lab
+window after the normal host checks. If the caller already owns the lease,
+pass that locked descriptor as fd 9 instead of reopening it. Use a fresh
+output child for each repetition; retain private logs on host.
+
+```bash
+set -eu
+cd ~/strata-rd/pp7-early
+sha256sum -c <<'PINS'
+460e85da129181d28861ea39a76935410510bd3271194bd0d27784404e7e9fd2  build/strata
+823ce62e9f2a6a77b5dde657b71112f64de29cd6b57702255603223f572f123a  matched-early.py
+PINS
+python3 -B matched-early.py
+(
+  flock -n 9
+  python3 -B matched-early.py early-r0 off serial overlap overlap serial off
+) 9<>../gpu.lock
+python3 - <<'PY'
+import json, re
+from pathlib import Path
+for i, mode in enumerate('off serial overlap overlap serial off'.split()):
+    arm = Path('early-r0') / f'{i:02d}-{mode}'
+    log = (arm/'native.private.log').read_text()
+    assert 'HEAD4 active: Q8 owners=0,1,2,3' in log
+    for dev, mask in enumerate(('00000003ff','00000ffc00','003ff00000','ffc0000000')):
+        assert re.search(fr'micro-pipeline: GPU{dev} layers\d+\.\.\d+, up to4 groups', log)
+        assert re.search(fr'direct512 dev={dev} .*init_resident=1 eligible=0x{mask}', log)
+    marks = [line for line in log.splitlines() if 'STRATA_Q4_EARLY mode=' in line]
+    assert len(marks) == (0 if mode == 'off' else 4), (arm, len(marks))
+    for line in marks:
+        m = re.search(fr'STRATA_Q4_EARLY mode={mode} GPU0=0:3 MICRO4 HEAD4 asks=(\d+) resumed=(\d+) discarded=(\d+) .*drained=1', line)
+        assert m and int(m[1]) == int(m[2]) > 0 and int(m[3]) == 0, arm
+    warm = json.loads((arm/'matched.private.json').read_text())['warm']
+    assert warm['generated'] == 1556
+    print(arm, warm['pooled_tg_tps'], *marks[1:], sep='\n')
+PY
+```
+
+`submit_ms` includes lazy capture on first use; `wait_ms` is the exposed
+prefix drain, not GPU duration. `ask_ms` includes contention, not submit or
+drain. Markers count actual continuation launches; they verify treatment,
+not simultaneous kernel execution. Compare pooled warm decode (not just the
+shorter verifier timer), yield and ask cost across both orders. STOP may
+legitimately discard a prefix outside this uninterrupted screen. Before any
+promotion require separate live rejection/STOP, full GDN and prefix-state,
+350K, AgentOps and replay checks. Forced replay bypassing HEAD4 does not
+exercise this overlap.
