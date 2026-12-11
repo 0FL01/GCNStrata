@@ -111,7 +111,7 @@ retain all experts, use no host parking and exit zero. Capacity output and
 prefill-boundary replay are checked; full recurrent-state equality is established
 by the separate state gate rather than claimed for this capacity run.
 
-**R17 continuation remains active.** The first owner window closed with all nine
+**R17 first window closed.** The first owner window closed with all nine
 jobs at exit zero and restored the exact cache6 production selection. Coeff16
 071/072, Front32 081/082 and QSA state/performance 091/092 completed without
 rebuilding the ready candidate ELFs. A subsequent coordinator-only BadFD failure
@@ -130,8 +130,47 @@ Coeff16 complete-operator candidate/control ratios are 0.946203 at actual T2,
 combine. Front32 layer0 actual T2/T3 ratios are 0.641252 / 0.602212; its T512
 ratio 0.794627 uses the explicitly retained layer10 routing/activation proxy.
 These are component costs, not qualified full-model speedups. QSA's same-ELF
-cold 64K prefill ratio is 0.997869 and its own state gate passes; clean decode,
-real task quality and warm production qualification continue separately.
+cold 64K prefill ratio is 0.997869 and its own state gate passes. The remaining
+native measurements and the HTTP qualification outcome are recorded below.
+
+### R17 closes: native QSA evidence retained; Phase text release takes priority
+
+[Closed capacity, decode and HTTP evidence](../../bench/qwen4_decode/receipts/20261211-r17-qsa-capacity-decode-closed.json)
+preserves the unchanged `b7f7b435` candidate ELF and all successful prior jobs.
+Actual job 093 reads 349000 tokens and generates 16 in each arm. The same-ELF
+Phase-only control takes 147276.2 ms prefill and 891.7 ms decode; Phase plus
+QSA-output takes 146744.3 ms and 957.5 ms. Both retain all experts with zero
+streamed experts. This short capacity execution does not establish task
+throughput or quality.
+
+The repaired job 094 completes the original 28-request clean corpus. Phase-only
+generates 11083 tokens in 94443.9 ms: **117.350088 t/s**. QSA-output generates
+11484 in 99742.8 ms: **115.136130 t/s**. Their 16 equal-generated-work requests
+each produce 5901 tokens, at 118.389612 and 118.737411 t/s respectively, only
+**+0.294%** for QSA without a significance claim. The complete corpus provides
+no QSA decode gain over Phase. These are cold native replays, with no live task
+TTCR claim. The earlier 094 refusal was a classifier defect: the functional
+`STRATA_DFLASH2_QWEN_PROFILE=mixed` selector was mistaken for a diagnostic
+control. The repair retained the actual environment, arguments and precision.
+
+Job 096 starts a healthy candidate container but its first trusted HTTP client
+ends with `ConnectionResetError: [Errno 104] Connection reset by peer` before a
+round result or native DONE record. The missing `run.json` is the subsequent
+reporting symptom. Its result remains **FAIL_INFRASTRUCTURE**, not a task-quality
+negative or a successful quality run. No QSA own HTTP replay, warm state,
+warm capacity or warm AgentOps qualification followed. The owner drains and
+closes with lease exit zero, restoring exact e12 cache6 healthy, loaded and
+idle. All failed control/transport evidence and original raw receipts remain.
+
+Following the owner execution reset, QSA continuation stops here. The direct
+text-release choice is the already-built R13 Phase source `96d59d26`, ELF
+`53630831`, whose [separate qualification](../../bench/qwen4_decode/receipts/w4a4-phase-r13-qualification.json)
+contains own state/rollback, actual 349000+16, 8/8 live tasks and own replay.
+R17/091 uses QSA arithmetic even in its T1 reference and cannot qualify
+Phase-only state. R13's cache4/parking state gate and cold task measurements
+also do not prove the new production policy: fresh Phase cache6 warm
+qualification is the remaining release work. No unchanged candidate rebuild
+or repeated successful R17 component/native measurement is needed.
 
 The single-stream **at least 200 t/s** goal remains open; no historical
 cold-only TTCR is presented as warm production performance.
