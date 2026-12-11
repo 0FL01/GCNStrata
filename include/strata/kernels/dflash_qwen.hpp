@@ -49,11 +49,9 @@ void taps_dump_residual(const float* R, int rows, int hc, int n, int tap, int64_
 /// for the same position.  Only rows at or after the sequence's `lo` are kept (the drafter sees 2048 rows).
 constexpr int kSinkRows = 2560;
 bool sink_enabled();
-void sink_begin(int64_t lo);   ///< a new sequence: every row is invalidated, rows < lo are not kept
-/// Only at a quiescent committed boundary. No device work or synchronization is added.
-std::shared_ptr<const strata::core::DflashTapSnapshot> sink_snapshot(int64_t end);
-/// After sink_begin; restore only a snapshot of the actual processed prefix.
-int64_t sink_restore(const strata::core::DflashTapSnapshot& snapshot, int64_t end, int width);
+/// A new request. An authorized quiescent live_end keeps its complete last-2048
+/// suffix in place; otherwise every row is invalidated. Returns the carried rows.
+int64_t sink_begin(int64_t lo, int64_t live_end = -1);
 /// rows [0, rows) of `dev` (row r at position pos0 + r, ld floats apart, n of them): copied, `stream` synchronized
 void sink_rows(const float* dev, int rows, int64_t ld, int n, int tap, int64_t pos0, void* stream);
 void sink_residual(const float* R, int rows, int hc, int n, int tap, int64_t pos0, void* stream);

@@ -99,11 +99,10 @@ bool sink_enabled() {
     return on;
 }
 
-void sink_begin(int64_t lo) {
-    if (!sink_enabled()) return;
+int64_t sink_begin(int64_t lo, int64_t live_end) {
+    if (!sink_enabled()) return 0;
     g_sink.lo = lo < 0 ? 0 : lo;
-    if (g_sink.tag != nullptr)
-        for (size_t i = 0; i < (size_t) kSinkRows * kTaps; ++i) g_sink.tag[i] = -1;
+    return strata::core::dflash_tap_begin(g_sink.tag, kSinkRows, g_sink.lo, live_end);
 }
 
 namespace {
@@ -192,18 +191,6 @@ void sink_residual(const float* R, int rows, int hc, int n, int tap, int64_t pos
         hc_stream_mean(R + (size_t) (r0 - pos0) * hc * n, nr, hc, n, tmp, n, stream);
         sink_rows(tmp, nr, n, n, tap, r0, stream);
     }
-}
-
-std::shared_ptr<const strata::core::DflashTapSnapshot> sink_snapshot(int64_t end) {
-    if (!sink_enabled()) return {};
-    return strata::core::dflash_tap_snapshot(g_sink.ring, g_sink.tag, kSinkRows, g_sink.n, end, g_sink.lo);
-}
-
-int64_t sink_restore(const strata::core::DflashTapSnapshot& snapshot, int64_t end, int width) {
-    if (!sink_enabled() || !snapshot.valid(end, width) || snapshot.rows() == 0) return 0;
-    sink_alloc(width);
-    if (g_sink.n != width) return 0;
-    return strata::core::dflash_tap_restore(g_sink.ring, g_sink.tag, kSinkRows, width, snapshot, end, g_sink.lo);
 }
 
 int64_t sink_complete_from(int64_t a, int64_t b) {

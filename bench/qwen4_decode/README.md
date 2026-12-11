@@ -51,33 +51,29 @@ python3 -m unittest discover -s bench/qwen4_decode -p 'test_*.py'
 C++ arithmetic and layout checks are registered in the root CMake build.
 Host tests do not claim hardware qualification.
 
-## Optional DFlash warm context cache
+## Optional DFlash live context carry
 
-`STRATA_DFLASH2_TAP_CACHE=1` preserves the complete committed suffix of the
-Qwen4 drafter's five target features with the existing prefix checkpoints and
-live continuation. It is off by default and requires native DFlash2 single-stream
-serve, a nonzero prompt cache and `--conversation-cache-mib 0`. The target still
-uses exact proposal acceptance. This changes neither checkpoint matching nor
-committed target state.
+`STRATA_DFLASH2_TAP_CACHE=1` carries the complete committed suffix of the
+Qwen4 drafter's five target features in the existing pinned ring. It is off by
+default and requires native DFlash2 single-stream serve, a nonzero prompt cache
+and `--conversation-cache-mib 0`. Target acceptance and prefix matching are
+unchanged. No tap snapshots, additional feature buffers or checkpoint payloads
+are allocated.
 
-Each immutable snapshot holds at most 2048 rows (80 MiB at Qwen4 width 2048).
-Cache6 plus the live tail holds at most 560 MiB of feature payload, with one
-additional 80 MiB snapshot during replacement. Eviction releases its ownership;
-the checkpoint payload pool does not retain these features. Session files store
-only target state and load with the ordinary fresh-suffix fallback.
-
-Snapshots are taken only after quiescent turn/root checkpoints and completed
-decode commits. A periodic PP4 checkpoint assembled while earlier stages are
-still running gets no feature snapshot; cancellation during prefill likewise
-keeps any valid target continuation without copying an active tap ring. Missing
-or incomplete features fall back to the original contiguous fresh suffix. The
-unprocessed output token and speculative/edited suffix are never restored.
+The runtime publishes a processed-end stamp only after every owner's accepted
+row copies and tags have completed. A subsequent exact live-prefix continuation
+may retain at most 2048 complete rows, clipped to that request's needed context.
+Every other tag is invalidated, including rejected proposals, the last emitted
+but unprocessed output and stale modulo-ring slots. A checkpoint mount, edited
+branch, LOAD, nonfinite result or cancelled prefill takes the ordinary fresh
+suffix fallback. A decode STOP may retain only its actual committed boundary.
 
 The existing DFlash request log adds `tap_cache` with source, actual resume,
-restored rows, initial complete context, initial encoding time, snapshot/restore
-CPU time and retained feature bytes. Live-tail snapshot work is included in
-native decode time. More context can improve proposal acceptance but adds
-encoding/copy cost: qualify on matched warm native requests and live AgentOps
-TTCR before enabling it in production. No hardware gain is claimed by the host
-`dflash_tap_cache_test`, which checks committed-prefix ownership, edits, STOP,
-missing taps, modulo-ring wrap, bounds and eviction lifetime.
+carried rows, initial complete context, initial encoding time, tag-update time
+and the published live end. The final owner drain remains inside native decode
+time when carry is enabled. More context can improve proposal acceptance but
+adds encoding and per-ask work: qualify matched warm native requests and live
+AgentOps TTCR before enabling it in production. The host
+`dflash_tap_cache_test` checks the actual ownership/tag helpers against append,
+edits, checkpoint fallback, STOP, missing taps, wrap and the 2048-row bound; it
+does not establish hardware quality or performance.

@@ -3,7 +3,6 @@
 #pragma once
 
 #include "strata/core/conversation_buffer.hpp"
-#include "strata/core/dflash_tap_cache.hpp"
 
 #include <algorithm>
 #include <array>
@@ -26,8 +25,6 @@ struct ConversationCheckpoint {
     std::vector<int32_t> ids;
     std::vector<ConversationImageKey> imgs;
     std::vector<uint8_t> gdn, ple, tails, dead, block_pos;
-    // Runtime-only Qwen4 proposal cache; immutable, never part of target state or a session file.
-    std::shared_ptr<const DflashTapSnapshot> dflash_taps;
     uint64_t used = 0; // upstream root-pinned/LRU checkpoint retention
     // A shared-prefix pin (the request key pin=N): this checkpoint is the read-only prefix many suffix queries branch
     // from, so retention never evicts it (conv_cache.hpp) and a parked conversation holding it stays parked.  A run-time
@@ -50,8 +47,7 @@ struct ConversationCheckpoint {
     size_t bytes() const {
         size_t n = ids.capacity() * sizeof(int32_t) + imgs.capacity() * sizeof(ConversationImageKey) +
                gdn.capacity() + ple.capacity() + tails.capacity() + dead.capacity() + block_pos.capacity() +
-               stage_parts.capacity() * sizeof(ConversationCheckpoint) +
-               (dflash_taps ? dflash_taps->bytes() : 0);
+               stage_parts.capacity() * sizeof(ConversationCheckpoint);
         for (const auto& part : stage_parts) n += part.bytes();
         return n;
     }
@@ -66,7 +62,6 @@ inline bool conversation_checkpoint_payload_compact(const ConversationCheckpoint
 inline void conversation_checkpoint_payload_swap(ConversationCheckpoint& a, ConversationCheckpoint& b) noexcept {
     a.gdn.swap(b.gdn); a.ple.swap(b.ple); a.tails.swap(b.tails);
     a.dead.swap(b.dead); a.block_pos.swap(b.block_pos);
-    a.dflash_taps.swap(b.dflash_taps);
 }
 
 // Identity-layout K/V pages and completed indexer rows. For streamed layers the
