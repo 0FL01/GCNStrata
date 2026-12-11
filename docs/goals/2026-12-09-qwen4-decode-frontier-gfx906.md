@@ -1,6 +1,6 @@
 # Qwen4 multi-GPU architecture frontier
 
-Architectural reset, **2026-12-11 (UTC+3)**. The ≥200 t/s goal remains open. Cleanup is complete; the next agent receives a separate architectural task.
+Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. The ≥200 t/s goal remains open.
 
 ## Objective and freedom
 
@@ -54,8 +54,22 @@ Exact Git refs are in [EVIDENCE](../EVIDENCE.md); no unqualified numerical targe
 - **Router/commit dataflow:** arithmetic-preserving router 4/4 at 117.507 t/s, 135.395 s; parallel commit matched native 118.714 t/s against 115.658/114.968 controls. Own-state/STOP and combined release qualification remain pending.
 - **Rejected unchanged profiles:** Phase 3/4; Front32+Coeff16 and Coeff16 each 3/4; Front32 alone 4/4 at 118.512 t/s but TTCR 203.163 s versus 137.668. Other numerical compositions and W4A8 GU-only are indexed by [ledger](ledger.md).
 
-## Next-task boundary
+## Active execution contract and experimental plan
+
+The owner authorizes end-to-end hardware R&D, implementation, matched validation, integration/push to `main`, and production promotion of demonstrated improvements. Work autonomously through profiling → hypothesis → prototype → hardware measurement → analysis → implementation. Use independent architecture/measurement review (`general`) and separate worktrees for independent implementation. Root alone owns GPU lifecycle. Preserve credentials, model weights, unrelated processes and a working cache-enabled rollback.
+
+Success remains correct real AgentOps tasks at ≥200 generated tokens/s, improved TTCR/prefill, actual 350K continuation, effective warm prefix reuse and deterministic own commit/rollback/STOP/recovery. Old token trajectories are not a gate. Component wins and synthetic transport are not model wins. Every accepted release becomes the next baseline; otherwise restore qualified e12. Keep this goal and the ledger compact, preserving essential evidence and useful code in Git while removing owned temporary artifacts.
+
+Current investigation, before selecting P1:
+
+1. Re-establish live source/ELF/config, GPU ownership and a matched native warm reference. At 20:54 UTC+3 e12 was healthy, loaded, idle and retained the documented ELF/cache policy; only its engine held KFD.
+2. Measure the complete window and launch/dependency cost on hardware. Reuse the native profiler and actual rendered inputs; distinguish instrumented intervals, complete host wall time and clean throughput. Investigate available gfx906 counters and ISA/resource metadata without assuming profiler support.
+3. Compare 80-phase current EP4 exchange with bounded-residency, chunk-owned push/pull dataflows. Check payload, epochs, failure/reset and complete-window latency. In parallel inspect original-format FFN-intermediate sharding, which could remove whole-expert imbalance without GU allgather, and speculative acceptance/overlap. These are candidates, not selected winners.
+4. Select P1 only after measured cost/quality feasibility. Implement the strongest discriminator in the existing runtime/components; repeat measurements when the bottleneck moves. Reject a hypothesis by its measured complete-path result and explain the discrepancy before changing direction.
+5. Promote only after matching real task/oracle/TTCR and affected state/cache/context evidence. Commit and publish verified work; do not promote an unqualified arithmetic composition.
+
+## Reset boundary retained for reference
 
 Start from the single clean canonical checkout and qualified e12. Recover only implementation needed for an architectural hypothesis from published refs. Do not infer model gain from component sums, synthetic transport or partial quality. Use own deterministic outputs/state and real task TTCR, preserving 350K and effective warm reuse.
 
-This cleanup stops here. The next separate task supplies architectural execution.
+The separate architectural task is now active; historical cleanup instructions do not stop the authorized work above.
