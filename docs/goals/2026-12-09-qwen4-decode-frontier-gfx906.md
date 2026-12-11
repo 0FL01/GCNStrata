@@ -3687,3 +3687,11 @@ Wall 2.871 s (2 generated, stop) vs 3.252 s (32 generated, length). This
 is not an equal-output visual speedup or general recognition claim. Both
 router consumers executed with Phase resident and no image-specific weights.
 Advance this ELF to native and task qualification, not deployment yet.
+
+**R16/048, matched live reference.** Both four-task e12 rounds passed in the
+newly CPU-qualified sandbox: [117.208 native generated t/s, 428.018 s total
+TTCR](../../bench/qwen4_decode/receipts/20261211-r16-fresh-agentops-reference.json).
+All 54 actual task turns and 27 own replay requests were checked against raw
+responses. Adaptive draft counters differed on 26 replay rows; the committed
+messages, usage, finish and work matched. Compare future candidates to this
+window, not to the 478.499 s historical TTCR from the different sandbox.

@@ -1185,3 +1185,8 @@ R16/041: Phase/router passes the same original fixed32 predicate without a
 modality switch, 2 vs 32 tokens generated. [Paired evidence](../../bench/qwen4_decode/receipts/20261211-r16-phase-router-fixed32.json).
 This separates the no-rebind option from the R16/032 expensive correct path;
 fixed32 does not establish text task quality or general vision quality.
+
+R16/048 established a fresh matched e12 comparator for the isolated Phase/router
+experiment: 54 live turns, 8/8 task successes, 117.208 t/s, 428.018 s total TTCR;
+27 own committed replay requests. [Receipt](../../bench/qwen4_decode/receipts/20261211-r16-fresh-agentops-reference.json).
+This does not qualify a candidate or change the installed release.
