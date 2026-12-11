@@ -391,6 +391,15 @@ int main() {
         };
         check(with_dense("qsa-output") != session_config_fingerprint(phase), "QSA output-only cannot restore Phase state");
         check(with_dense("qsa-output") != with_dense("1"), "QSA output-only cannot restore full-dense state");
+        auto expert_identity = [&](const char* math) {
+            auto d=c; d.switches.emplace_back(math,1); return session_config_fingerprint(d);
+        };
+        const auto coeff16=expert_identity(strata::kernels::coeff16::kMath);
+        const auto front32=expert_identity(strata::kernels::kQwen4W4A4Front32Math);
+        check(coeff16!=front32&&coeff16!=session_config_fingerprint(phase)&&
+              front32!=session_config_fingerprint(phase), "Phase, Coeff16 and Front32 cannot restore each other's state");
+        check(front32==expert_identity(strata::kernels::kQwen4W4A4Front32Math)&&
+              coeff16==expert_identity(strata::kernels::coeff16::kMath), "expert profile fingerprints are deterministic");
         // field boundaries: ("ab","c") and ("a","bc") hash differently
         SessionIdentityBuilder x(1), y(1);
         x.str("ab", "c"); y.str("a", "bc");

@@ -54,12 +54,11 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
         }
         if (profile::selected_layer(l)) {
             kernels::NativeExpertLayout runtime;
-            if (source.gu_type!=12 || source.d_type!=13 ||
+            if (!profile::source_layout_valid(l,source) ||
                 !profile::runtime_layout(l,source,runtime) || runtime.bytes!=payload_bytes(l) ||
-                source.down_off!=kernels::kQwen4AffineOriginalGuBytes ||
                 runtime.down_off!=profile::gu_bytes() ||
                 runtime.bytes-runtime.down_off!=(profile::w4a4() ? profile::w4a4_down_bytes() : source.bytes-source.down_off)) {
-                err="affine GU requires exact original Q4_K GU/Q5_K down at layer "+std::to_string(l); return false;
+                err="affine GU requires the exact declared original expert format at layer "+std::to_string(l); return false;
             }
         }
     }
@@ -131,7 +130,11 @@ struct Fill {
             if (!profile::runtime_layout(layer,source,runtime) || runtime.bytes!=payload) {
                 err="affine GU cache fill layout changed"; return false;
             }
-            if (profile::coeff16()) {
+            if (profile::front32()) {
+                staging.resize((size_t)payload);
+                if (!kernels::qwen4_w4a4_pack_front32_expert(int(layer),original,source.bytes,source,
+                        staging.data(),staging.size(),err)) return false;
+            } else if (profile::coeff16()) {
                 phase_staging.resize(kernels::kQwen4W4A4ExpertBytes);
                 if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
                         phase_staging.data(),phase_staging.size(),err)) return false;
@@ -262,13 +265,13 @@ struct Fill {
             std::fprintf(stderr,"QWEN4_MODALITY_BANKS_COMPLETE policy=%s generation=%llu leaf=%s owners=4 "
                 "layers=40 experts=10240 packed_experts=%u storage_extra_bytes=%llu active_extra_bytes=%llu "
                 "verified_bytes=%llu full_byte_readback=1\n",profile::math_identity(),
-                (unsigned long long)generation,profile::leaf_identity(leaf),original_leaf()?0u:6144u,
-                (unsigned long long)(6144*profile::extra_bytes()),
-                (unsigned long long)(original_leaf()?0:6144*profile::extra_bytes()),(unsigned long long)total);
+                (unsigned long long)generation,profile::leaf_identity(leaf),original_leaf()?0u:profile::packed_experts(),
+                (unsigned long long)profile::total_extra_bytes(),
+                (unsigned long long)(original_leaf()?0:profile::total_extra_bytes()),(unsigned long long)total);
         } else std::fprintf(stderr,"AFFINE_GU_BANKS_COMPLETE math=%s dot=%u owners=4 layers=40 experts=10240 "
-            "packed_experts=6144 extra_bytes=%llu verified_bytes=%llu full_byte_readback=1\n",
-            profile::math_identity(),(unsigned)profile::config().dot,
-            (unsigned long long)(6144*profile::extra_bytes()),(unsigned long long)total);
+            "packed_experts=%u extra_bytes=%llu verified_bytes=%llu full_byte_readback=1\n",
+            profile::math_identity(),(unsigned)profile::config().dot,profile::packed_experts(),
+            (unsigned long long)profile::total_extra_bytes(),(unsigned long long)total);
         std::vector<uint8_t>().swap(staging);
         return true;
     }

@@ -163,6 +163,14 @@ class NumericalHTTP(unittest.TestCase):
     def test_phase_http_control_and_closed_set_match_admission(self):
         self.assertEqual(C.W4A4_CONTROLS, N.W4A4_CONTROLS)
         base = {'STRATA_Q4_MICROPIPE': '4', 'STRATA_DFLASH2_T': '0'}
+        for profile, control in ((N.W4A4_COEFF16_PROFILE, 'g16-g32pp-coeff16'),
+                                 (N.W4A4_FRONT32_PROFILE, 'g16-g32pp-front32')):
+            delta = {N.W4A4_CONTROL: control}
+            self.assertEqual(C.normalize_reference_environment(dict(base, **delta), delta, base, profile), base)
+            for other in (N.W4A4_PHASE_PROFILE, N.W4A4_COEFF16_PROFILE, N.W4A4_FRONT32_PROFILE):
+                if other != profile:
+                    with self.assertRaises(RuntimeError):
+                        C.normalize_reference_environment(dict(base, **delta), delta, base, other)
         delta = {N.W4A4_CONTROL: 'g16-g32pp'}
         self.assertEqual(C.normalize_reference_environment(dict(base, **delta), delta, base, N.W4A4_PHASE_PROFILE), base)
         for profile, control in ((N.W4A4_PROFILE, '1'), (N.W4A4_G16_PROFILE, 'g16')):

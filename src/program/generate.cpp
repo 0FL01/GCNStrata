@@ -3530,7 +3530,10 @@ int main(int argc, char** argv) {
         if (phase_router_on)
             std::fprintf(stderr,"QWEN4_PHASE_ROUTER_PROFILE math=%s experts=%s router=%s router_extra_bytes=0\n",
                 native_body::kPhaseRouterMathIdentity, affine_gu::math_identity(), strata::core::qwen4_router::math_identity);
-        std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
+        if(affine_gu::front32()) std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=0:32 storage=replacement "
+            "original_host_layout=1 extra_per_front_expert=%zu extra_per_middle_expert=%zu prefill_chunk=%lld\n",
+            affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::extra_bytes(0),affine_gu::extra_bytes(8),(long long)o.prefill_chunk);
+        else std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
             "original_host_layout=1 extra_per_expert=%zu prefill_chunk=%lld\n",
             affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::extra_bytes(),(long long)o.prefill_chunk);
         if (affine_gu::modality_requested())

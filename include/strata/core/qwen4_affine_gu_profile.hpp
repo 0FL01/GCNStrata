@@ -29,6 +29,7 @@ struct Config {
     bool w4a4_prefill_g32 = false;
     bool image_original = false;
     bool coeff16 = false;
+    bool front32 = false;
 };
 
 inline Config parse(const char* value) noexcept {
@@ -44,15 +45,16 @@ inline Config parse(const char* affine, const char* w4a4) noexcept {
     if (!w4a4 || !*w4a4 || !std::strcmp(w4a4, "0")) return old;
     const bool image_original = !std::strcmp(w4a4, "g16-g32pp-image-original");
     const bool coeff16 = !std::strcmp(w4a4, "g16-g32pp-coeff16");
-    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original || coeff16;
+    const bool front32 = !std::strcmp(w4a4, "g16-g32pp-front32");
+    const bool phase_mixed = !std::strcmp(w4a4, "g16-g32pp") || image_original || coeff16 || front32;
     const bool g16 = !std::strcmp(w4a4, "g16") || phase_mixed;
     if (std::strcmp(w4a4, "1") && !g16)
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original or g16-g32pp-coeff16", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original, g16-g32pp-coeff16 or g16-g32pp-front32", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
-    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, coeff16};
+    return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, coeff16, front32};
 }
 
 // The numerical policy and storage geometry are immutable. Only the explicit
@@ -66,6 +68,9 @@ inline bool requested() noexcept { return config().requested; }
 inline bool w4a4() noexcept { return config().w4a4; }
 inline bool w4a4_g16() noexcept { return config().w4a4_g16; }
 inline bool coeff16() noexcept { return config().coeff16; }
+inline bool front32() noexcept { return config().front32; }
+inline int layer_begin() noexcept { return front32() ? 0 : kLayerBegin; }
+inline unsigned packed_experts() noexcept { return requested() ? unsigned(kLayerEnd-layer_begin())*256u : 0u; }
 enum class ExpertLeaf : unsigned { Phase = 0, Original = 1 };
 inline std::atomic<ExpertLeaf> modality_leaf{ExpertLeaf::Phase};
 inline bool modality_requested() noexcept { return config().image_original; }
@@ -79,6 +84,7 @@ inline ExpertLeaf request_leaf(ExpertLeaf current, bool validated_images, bool c
 }
 inline const char* leaf_identity(ExpertLeaf leaf) noexcept {
     return leaf == ExpertLeaf::Original ? kOriginalLeafIdentity
+         : front32() ? kernels::kQwen4W4A4Front32Math
          : coeff16() ? kernels::coeff16::kMath : kW4A4PhaseMathIdentity;
 }
 inline bool publish_leaf(ExpertLeaf leaf) noexcept {
@@ -88,14 +94,21 @@ inline bool publish_leaf(ExpertLeaf leaf) noexcept {
 }
 inline const char* math_identity() noexcept {
     return modality_requested() ? kModalityMathIdentity
+         : front32() ? kernels::kQwen4W4A4Front32Math
          : coeff16() ? kernels::coeff16::kMath
          : config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
          : w4a4_g16() ? kernels::kQwen4W4A4G16Math
          : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
 }
-inline size_t extra_bytes() noexcept {
-    return coeff16() ? kernels::coeff16::kExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes
+inline size_t extra_bytes(int64_t layer = kLayerBegin) noexcept {
+    return front32() && layer>=0 && layer<8 ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4Iq4XsExpertBytes
+         : coeff16() ? kernels::coeff16::kExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes
          : w4a4() ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes : kExtraBytes;
+}
+inline uint64_t total_extra_bytes() noexcept {
+    uint64_t bytes=0;
+    if(requested()) for(int l=layer_begin();l<kLayerEnd;++l) bytes+=256*extra_bytes(l);
+    return bytes;
 }
 inline size_t gu_bytes() noexcept {
     return coeff16() ? kernels::coeff16::kGuBytes
@@ -145,7 +158,7 @@ inline auto w4a4_down_entry(bool bulk = false, W4A4Consumer consumer = W4A4Consu
         : (bulk ? kernels::qwen4_w4a4_down_grouped_bulk4 : kernels::qwen4_w4a4_down_grouped);
 }
 inline bool selected_layer(int64_t layer) noexcept {
-    return requested() && layer >= kLayerBegin && layer < kLayerEnd;
+    return requested() && layer >= layer_begin() && layer < kLayerEnd;
 }
 // Allocation, source validation and slot offsets always use selected_layer().
 // Only execution dispatch uses this predicate; original payloads occupy the
@@ -159,12 +172,13 @@ inline bool active_layer(int64_t layer) noexcept {
 // increase everywhere; neither profile duplicates an original bank in VRAM.
 inline uint64_t cache_blob_bytes(int64_t layer, uint64_t original_bytes) noexcept {
     if (!selected_layer(layer)) return original_bytes;
-    return original_bytes <= std::numeric_limits<uint64_t>::max() - extra_bytes()
-        ? original_bytes + extra_bytes() : 0;
+    return original_bytes <= std::numeric_limits<uint64_t>::max() - extra_bytes(layer)
+        ? original_bytes + extra_bytes(layer) : 0;
 }
 
 inline bool source_layout_valid(int64_t layer, const kernels::NativeExpertLayout& source) noexcept {
     if (!selected_layer(layer)) return true;
+    if (front32()) return kernels::qwen4_w4a4_front32_source_layout(int(layer),source);
     kernels::NativeExpertLayout runtime;
     return kernels::qwen4_affine_runtime_layout(source, runtime);
 }
@@ -172,7 +186,10 @@ inline bool source_layout_valid(int64_t layer, const kernels::NativeExpertLayout
 inline bool runtime_layout(int64_t layer, const kernels::NativeExpertLayout& source,
                            kernels::NativeExpertLayout& runtime) noexcept {
     if (!selected_layer(layer)) { runtime = source; return true; }
-    if (!kernels::qwen4_affine_runtime_layout(source, runtime)) return false;
+    if (front32()) {
+        if (!kernels::qwen4_w4a4_front32_source_layout(int(layer),source)) return false;
+        runtime=source;
+    } else if (!kernels::qwen4_affine_runtime_layout(source, runtime)) return false;
     if (w4a4()) {
         runtime.down_off = gu_bytes();
         runtime.bytes = runtime.down_off + w4a4_down_bytes();

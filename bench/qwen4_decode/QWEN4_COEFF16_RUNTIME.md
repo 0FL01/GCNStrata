@@ -97,3 +97,17 @@ request replay. Record cold PP, warm PP, decode and TTCR separately.
 
 No HIP build, GPU invocation, model-weight sweep, deployment change or claimed
 speedup is part of this CPU integration receipt.
+
+### R17 complete-operator result and shared-source continuation
+
+R17/071–072 subsequently passed their same-ELF FP32-control screens. Median
+full GU/SwiGLU/Down ratios were 0.946203 at actual T2, 0.962661 at cyclic-T2
+T3, and 0.993549 at actual-T512 routing with synthetic common combine. These
+useful component results admit further runtime preparation; they do not
+qualify this new runtime or establish task throughput. The source now shares
+an eventual build with the independent default-off Front32 profile.
+
+The [runtime qualification plan](QWEN4_FRONT32_RUNTIME.md#next-qualification-of-the-two-independent-profiles)
+requires an actual all-6,144-expert finite-RNE inventory before GPU admission,
+then Coeff16's own cache-enabled state/capacity and task evidence. The earlier
+CPU receipt and ready component source/ELF remain unchanged.

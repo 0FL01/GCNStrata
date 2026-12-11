@@ -49,7 +49,9 @@ ORIGINAL_DENSE_E12_REFERENCE = {
 }
 W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
-W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp'}
+W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp',
+                 'qwen4-expert-affine-w4a4-phase-coeff16-rne-v1': 'g16-g32pp-coeff16',
+                 'qwen4-expert-phase-front32-iq4xs-affine16-v1': 'g16-g32pp-front32'}
 # This probe is copied into the owned container without importing host helpers.
 # Tests keep this closed set equal to the separate admission module's contracts.
 KERNEL_DELTAS = {
