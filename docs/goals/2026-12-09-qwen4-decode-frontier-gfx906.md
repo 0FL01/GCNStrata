@@ -3645,3 +3645,18 @@ HTTP/task qualification follows. Keep default-off. Avoid another whole-bank
 host-copy iteration: check direct resident views only if per-owner 350K
 capacity and immutable original/Phase references can be retained. The ≥200 t/s
 single-stream AgentOps goal remains open.
+
+### R16/031–032: fixed32 compatibility restored, latency still unacceptable for selection
+
+[R16 native and fixed32 evidence](../../bench/qwen4_decode/receipts/20261211-r16-immutable-modality.json).
+Actual T1 and spec8 passed the 13 modality cases each (720 full GDN witnesses
+in total), including state invalidation, parked restore and STOP. The same
+fresh red224 HTTP request, capped at 32, passed the unchanged predicate on both
+e12 and `ec76ae28`. CPU reparse validated raw SSE, native work, owner joins and
+byte readbacks. HTTP wall: **3.969 vs 16.668 s**, startup to healthy: **32.210
+vs 120.191 s**. The candidate's 13.596 s bank switch is included in its
+14.571 s request prefill. This corrects the earlier compatibility failure but
+is not an acceptable low-cost vision path or evidence of live text throughput.
+Do not promote whole-bank host refill on this screen. The text-qualified R13
+rate (127.661 t/s) is not inherited; neither is its task TTCR, including the
+admission slowdown. No changes to the supported MTP1207 alternate.

@@ -37,7 +37,12 @@ def recompute(plan_path, plan_sha, run, job_path, job_sha):
     plan_path, run, job_path = map(lambda p: Path(p).resolve(), (plan_path, run, job_path))
     need(sha(plan_path) == plan_sha and sha(job_path) == job_sha, 'Plan/job pin differs')
     plan, job = load(plan_path), load(job_path)
-    need(plan['schema'] == 'qwen4.modality-paired-red224-plan.v1' and plan['max_tokens'] == 32
+    immutable = plan['schema'] == 'qwen4.modality-immutable-fixed32-plan.v1'
+    if immutable:
+        need((plan_sha, job_sha) == ('54188ba8f112278f78535387bb4ba7647aa7c4112120bcff5b6e44fd22c7de88',
+                                    'e279173e42e8d92357c7b8e327df86055eb4ee28b3d6a2444ad508d29b1027a8'),
+             'Only the frozen R16 immutable pair is supported')
+    need((immutable or plan['schema'] == 'qwen4.modality-paired-red224-plan.v1') and plan['max_tokens'] == 32
          and plan['pair_order'] == ['e12', 'modality'] and plan['production_promotion'] is False,
          'Only the original fixed32 diagnostic is supported')
     need(plan['history'] == 'fresh-process-no-preceding-inference', 'History scope differs')
@@ -75,7 +80,7 @@ def recompute(plan_path, plan_sha, run, job_path, job_sha):
     observed = module('fixed32_observed', root / 'vision_observed_probe.py')
     protocol = observed.load_protocol(root)
     driver = module('modality_fixed32_driver', root / 'run_paired.py')
-    admitted, _, _ = driver.admission(argparse.Namespace(plan=str(plan_path), plan_sha256=plan_sha,
+    admitted, _, _ = driver.admission(argparse.Namespace(plan=str(plan_path), plan_sha256=plan_sha, name=run.name, check_only=True,
         lease_plan=str(run.parent / 'lease-plan.private.json'), lease_plan_sha256=plan['lease_plan_sha256'],
         binding_sha256=plan['binding_sha256']))
     need(admitted == run.parent, 'Frozen driver campaign admission differs')
@@ -145,6 +150,9 @@ def recompute(plan_path, plan_sha, run, job_path, job_sha):
                 logname = 'modality-bank-' + label + '.private.log'
                 bankname = 'modality-banks-' + label + '.private.json'
                 banks = driver.bank_scope((directory / logname).read_text(), plan, after_request)
+                # JSON serializes the strict witness's integer generation keys as strings.
+                if immutable:
+                    banks = json.loads(json.dumps(banks, allow_nan=False))
                 need(banks == load(directory / bankname), 'Raw modality whole-bank witness differs')
             transition = banks['transitions'][0]
             need(observation['prefill_ms'] + .2 >= transition['ms'] and

@@ -1149,3 +1149,12 @@ full readback and repeat leaf outputs hold on the five cold native requests.
 Four-way fill removes serial repacking but still costs 10.09–12.38 s/transition
 and 32.27 GiB of host arena. Retain the cost negative alongside the gain over
 c574; no real task, fixed32 or deployment claim from this screen.
+
+### 2026-12-11 — immutable Phase/Original compatibility versus cost
+
+[R16/031–032](../../bench/qwen4_decode/receipts/20261211-r16-immutable-modality.json):
+26/26 native cases, 720 full GDN witnesses and unchanged fixed32 visible-color
+predicate pass. Paired HTTP 3.969→16.668 s; 13.596 s just for the transition.
+The whole-bank path is functional, not a deployment choice on these costs.
+Changing numerical trajectories is allowed; do not extend the fixed32 budget
+or substitute the historical R13 AgentOps tasks for fresh qualification.
