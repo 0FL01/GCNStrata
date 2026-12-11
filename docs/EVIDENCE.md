@@ -41,6 +41,8 @@ Another 109 source directories had lost their original Git worktree metadata. Th
 
 All 113 non-main remote branch tips were also preserved under `archive/reset-20261211/origin/<original-branch>` before branch cleanup. Additional amude worktree tips and its dirty HIP implementation are published as tags `archive/reset-20261211/amude/{strata-pr-qualification,iq4nl-deliverable,strata-rnd-sgemm}` and retained in the original `refs/archive/cleanup-20261211/amude/` refs. These are historical source snapshots, not active development branches.
 
+The final cleanup runtime build source is tagged `archive/reset-20261211/validated-cleanup-runtime`; its changes are integrated into main. The exact build flags, source manifest, executable hashes and runtime regression outcomes remain in `/home/radneon/strata-rd/cleanup-runtime-20261211/validation.json`. nc-lab host regression logs are consolidated in `~/.local/share/gcnstrata/evidence/reset-20261211-validation.log.gz`. These records qualify the cleanup's build and host checks only, not a new performance release.
+
 ## Current decision evidence
 
 The [compact goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) links exact e12 warm baseline, prefix cache/state, ready Phase cold/native/long-context qualification, Front32/Coeff16, hardware roof and measured budget. The [ledger](goals/ledger.md) links negative directions. [Inkling](INKLING.md) keeps its separate historical entry point.

@@ -19,6 +19,7 @@ cmake -S . -B build-gfx906 \
   -DSTRATA_HIP_GFX906=ON \
   -DCMAKE_HIP_ARCHITECTURES=gfx906 \
   -DSTRATA_NATIVE_EXPERTS=ON \
+  -DSTRATA_GFX906_QWEN4_HC=ON \
   -DSTRATA_GGML_DIR=/absolute/path/llama.cpp \
   -DCMAKE_PREFIX_PATH=/opt/rocm \
   -DCMAKE_HIP_COMPILER=/opt/rocm/core-7.14/lib/llvm/bin/clang++ \

@@ -11,6 +11,7 @@ cmake -S . -B build-gfx906 \
   -DSTRATA_HIP_GFX906=ON \
   -DCMAKE_HIP_ARCHITECTURES=gfx906 \
   -DSTRATA_NATIVE_EXPERTS=ON \
+  -DSTRATA_GFX906_QWEN4_HC=ON \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build-gfx906 --target strata --parallel 2
 ```

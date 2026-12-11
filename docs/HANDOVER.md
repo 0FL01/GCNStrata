@@ -24,6 +24,12 @@ The frozen e12 and Phase configs still contain `--vision` for their original exe
 
 Phase's historical **127.661 t/s / 8/8 / 381.099 s** is a cold reference. Cache6 own-state/rollback, actual350K jobs101/102 and the 43.5K–61.6K OpenCode loop are already complete. Do not rebuild its unchanged ELF or repeat those gates.
 
+## Cleanup verification boundary
+
+The cleaned source compiles and links both `strata` and `strata-poly` for gfx906. Host verification covers retained pack/profile/cache code, request bounds including UBSan, ISA/startup admission and actual-source commit/replay/STOP/capture fixtures. Serving tests: **939 passed, 5 asset-dependent skips**; tools: **253 passed, 3 tokenizer-asset skips**. The unchanged permanent AgentOps harness passed **32/32** real CPU Docker checks without skips.
+
+Build source is preserved as `archive/reset-20261211/validated-cleanup-runtime`. Build flags, ELF hashes and detailed checks are in `/home/radneon/strata-rd/cleanup-runtime-20261211/validation.json`; logs and both executables remain beside it. Full host regression logs are consolidated on nc-lab at `~/.local/share/gcnstrata/evidence/reset-20261211-validation.log.gz`. This proves cleanup build/host closure, not new full-model hardware qualification; current source was not substituted into e12 or Phase.
+
 ## Remaining implementation context
 
 Front32 + Coeff16 and selective 30-matrix GDN QKV W4A8 are in main, with full-model hardware qualification pending. HC W8A8 WIP is archived at `071502fb`; GDN capture/test WIP at `e1df1057`; EP4 QSA rows2 WIP at `9469558c`. [The goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) contains exact refs and component results.
