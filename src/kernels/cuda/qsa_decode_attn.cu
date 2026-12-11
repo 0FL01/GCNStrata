@@ -154,7 +154,7 @@ __device__ __forceinline__ float qk2_reduce12(const float (&part)[16], int lane)
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
 // the default kernel's signature, or the function-pointer types the pre-sm_75 / HIP selections build, changing)
-template <int KV_MODE, bool LANE_CELL, bool QUERY_SWIZZLE, bool REDUCE12, bool PROMPT_V = false, bool PROMPT_QK = false>
+template <int KV_MODE, bool LANE_CELL, bool QUERY_SWIZZLE, bool REDUCE12, bool PROMPT_V = false, bool PROMPT_QK = false, int GROUP = G>
 __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, QsaAttnPools p,
                                                 const int32_t* __restrict__ ids, const int32_t* __restrict__ step,
                                                 int n_kv_heads, int page_size, float scale,
@@ -162,14 +162,14 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
                                                 float* __restrict__ part_l, int n_chunks, int cap,
                                                 long long scratch_stride) {
     // batched form: query blockIdx.z, with its own q row, selection, step and scratch
-    q += (size_t) blockIdx.z * (size_t) (n_kv_heads * G) * HD;
+    q += (size_t) blockIdx.z * (size_t) (n_kv_heads * GROUP) * HD;
     ids += (size_t) blockIdx.z * (size_t) cap;
     step += (size_t) blockIdx.z * kStepCount;
     part_acc += (size_t) blockIdx.z * (size_t) scratch_stride;
     part_m += (size_t) blockIdx.z * (size_t) scratch_stride;
     part_l += (size_t) blockIdx.z * (size_t) scratch_stride;
-    __shared__ __align__(16) float sq[G][HD];     // 12 KB: this KV head's query heads
-    __shared__ float sp[G][CHUNK];                // scores, then probabilities
+    __shared__ __align__(16) float sq[GROUP][HD];     // 12 KB: this KV head's query heads
+    __shared__ float sp[GROUP][CHUNK];                // scores, then probabilities
     __shared__ long long srow[CHUNK];             // pool row of each cell (page, kv head, slot)
     const int n_ids = __ldg(step + kStepWidth);
     const int chunk = blockIdx.x, kvh = blockIdx.y;
@@ -178,17 +178,17 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     const int n_here = min(CHUNK, n_ids - c0);
     const int slot = kvh * n_chunks + chunk;
     if (n_here <= 0) {
-        if (t < G) { part_m[slot * G + t] = -FLT_MAX; part_l[slot * G + t] = 0.0f; }
+        if (t < GROUP) { part_m[slot * GROUP + t] = -FLT_MAX; part_l[slot * GROUP + t] = 0.0f; }
         return;
     }
     // Opt-in gfx906 batched attention: a bijective XOR of query dimensions in LDS only. It swaps the two
     // float4 halves of lanes whose bit 2 is set, retaining 16-byte alignment and the 12 KB tile.
     // The scoring reads undo this permutation; FP operands and operation order are unchanged.
     static_assert(!QUERY_SWIZZLE || !LANE_CELL, "query swizzle is for warp scoring only");
-    for (int i = t; i < G * HD; i += THREADS) {
+    for (int i = t; i < GROUP * HD; i += THREADS) {
         const int d = i % HD;
         const int sd = QUERY_SWIZZLE ? (d ^ ((d >> 3) & 4)) : d;
-        sq[i / HD][sd] = q[(size_t) (kvh * G) * HD + i];
+        sq[i / HD][sd] = q[(size_t) (kvh * GROUP) * HD + i];
     }
     if (t < CHUNK) {
         long long r = -1;
@@ -207,7 +207,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         // 8-dimension partial per former lane (the identical expression), then the former warp_sum's butterfly as
         // lane 0 ran it (a[l] += a[l + o] for o = 16 .. 1), so every score is bit-identical without 12 shuffle
         // reductions per cell
-        constexpr int HPT = G * CHUNK / THREADS;   // heads per thread (3)
+        constexpr int HPT = GROUP * CHUNK / THREADS;   // heads per thread (3)
         const int c = t % CHUNK, h0 = (t / CHUNK) * HPT;
         if (c >= n_here || srow[c] < 0) {
 #pragma unroll
@@ -247,7 +247,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
             const int c = i + warp;
             const long long rows[2] = {srow[c], srow[c + WARPS]};
             if ((rows[0] & rows[1]) < 0) {
-                if (lane < G) sp[lane][c] = sp[lane][c + WARPS] = -FLT_MAX;
+                if (lane < GROUP) sp[lane][c] = sp[lane][c + WARPS] = -FLT_MAX;
                 continue;
             }
             // A partial pair duplicates its valid peer's load, then writes the masked
@@ -261,7 +261,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
             int qv = (lane * 8 + qflip) / 4;
             float pp[2][16] = {};
 #pragma unroll
-            for (int h = 0; h < G; ++h) {
+            for (int h = 0; h < GROUP; ++h) {
                 const auto* qr = reinterpret_cast<const V4f*>(&sq[h][0]);
                 const V4f a = qr[qv], b = qr[qv ^ 1];
 #pragma unroll
@@ -277,7 +277,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
 #pragma unroll
             for (int j = 0; j < 2; ++j) {
                 const float score = qk2_reduce12(pp[j], lane);
-                if ((lane & 1) == 0 && h_out < G)
+                if ((lane & 1) == 0 && h_out < GROUP)
                     sp[h_out][c + j * WARPS] = rows[j] >= 0 ? score * scale : -FLT_MAX;
             }
         }
@@ -285,7 +285,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
     // scores: each warp takes cells warp, warp+8, ...; each lane holds 8 of the 256 dimensions.
     for (int c = warp; c < CHUNK; c += WARPS) {
         if (c >= n_here || srow[c] < 0) {
-            if (lane < G) sp[lane][c] = -FLT_MAX;
+            if (lane < GROUP) sp[lane][c] = -FLT_MAX;
             continue;
         }
         if constexpr (REDUCE12) {
@@ -293,7 +293,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         load8<KV_MODE>(p, false, srow[c], lane * 8, k8);
         float part[16];
 #pragma unroll
-        for (int h = 0; h < G; ++h) {
+        for (int h = 0; h < GROUP; ++h) {
             const int qflip = QUERY_SWIZZLE ? (lane & 4) : 0;
             const float4 qa = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + qflip]);
             const float4 qb = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + (qflip ^ 4)]);
@@ -302,15 +302,15 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
             part[h] = s;
         }
 #pragma unroll
-        for (int h = G; h < 16; ++h) part[h] = 0.0f;
+        for (int h = GROUP; h < 16; ++h) part[h] = 0.0f;
         const float score = reduce12_gfx906(part, lane);
         const int head = reduce12_head_of_lane(lane);
-        if ((lane & 1) == 0 && head < G) sp[head][c] = score * scale;
+        if ((lane & 1) == 0 && head < GROUP) sp[head][c] = score * scale;
         } else {
         float k8[8];
         load8<KV_MODE>(p, false, srow[c], lane * 8, k8);
 #pragma unroll
-        for (int h = 0; h < G; ++h) {
+        for (int h = 0; h < GROUP; ++h) {
             const int qflip = QUERY_SWIZZLE ? (lane & 4) : 0;
             const float4 qa = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + qflip]);
             const float4 qb = *reinterpret_cast<const float4*>(&sq[h][lane * 8 + (qflip ^ 4)]);
@@ -331,7 +331,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         meta[t].w = row >= 0 ? __half2float(__ushort_as_half(p.v_scale[row * 4 + t % 4])) : 0.0f;
     }
     // per-head chunk max and exp-sum: warp w handles heads w and w+8.
-    for (int h = warp; h < G; h += WARPS) {
+    for (int h = warp; h < GROUP; h += WARPS) {
         const float a = sp[h][lane], b = sp[h][lane + 32];
         const float m = warp_max(fmaxf(a, b));
         const float ea = (lane < n_here && srow[lane] >= 0) ? __expf(a - m) : 0.0f;
@@ -345,7 +345,7 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
             sp[h][lane + 32] = eb;
         }
         const float l = warp_sum(ea + eb);
-        if (lane == 0) { part_m[slot * G + h] = m; part_l[slot * G + h] = l; }
+        if (lane == 0) { part_m[slot * GROUP + h] = m; part_l[slot * GROUP + h] = l; }
     }
     __syncthreads();
     if constexpr (PROMPT_V) {
@@ -376,14 +376,14 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
         }
 #pragma unroll
         for (int h = 0; h < 3; ++h)
-            *reinterpret_cast<float4*>(part_acc + ((size_t) slot * G + group * 3 + h) * HD + d) =
+            *reinterpret_cast<float4*>(part_acc + ((size_t) slot * GROUP + group * 3 + h) * HD + d) =
                 make_float4(a[h][0], a[h][1], a[h][2], a[h][3]);
         return;
     }
     // values: thread t owns dimension t for all 12 heads.
-    float acc[G];
+    float acc[GROUP];
 #pragma unroll
-    for (int h = 0; h < G; ++h) acc[h] = 0.0f;
+    for (int h = 0; h < GROUP; ++h) acc[h] = 0.0f;
     for (int c = 0; c < n_here; ++c) {
         if (srow[c] < 0) continue;   // masked above, weight 0
         float v;
@@ -404,20 +404,20 @@ __device__ __forceinline__ void attn_chunk_body(const float* __restrict__ q, Qsa
             v = (float) nibble * d;
         }
 #pragma unroll
-        for (int h = 0; h < G; ++h) acc[h] = fmaf(sp[h][c], v, acc[h]);
+        for (int h = 0; h < GROUP; ++h) acc[h] = fmaf(sp[h][c], v, acc[h]);
     }
 #pragma unroll
-    for (int h = 0; h < G; ++h) part_acc[((size_t) slot * G + h) * HD + t] = acc[h];
+    for (int h = 0; h < GROUP; ++h) part_acc[((size_t) slot * GROUP + h) * HD + t] = acc[h];
 }
 
-template <int KV_MODE, bool LANE_CELL = false, bool QUERY_SWIZZLE = false, bool REDUCE12 = false, bool PROMPT_V = false, bool PROMPT_QK = false>
+template <int KV_MODE, bool LANE_CELL = false, bool QUERY_SWIZZLE = false, bool REDUCE12 = false, bool PROMPT_V = false, bool PROMPT_QK = false, int GROUP = G>
 __global__ void __launch_bounds__(THREADS) attn_chunk_kernel(const float* __restrict__ q, QsaAttnPools p,
                                                              const int32_t* __restrict__ ids,
                                                              const int32_t* __restrict__ step, int n_kv_heads,
                                                              int page_size, float scale, float* __restrict__ part_acc,
                                                              float* __restrict__ part_m, float* __restrict__ part_l,
                                                              int n_chunks, int cap = 0, long long scratch_stride = 0) {
-    attn_chunk_body<KV_MODE, LANE_CELL, QUERY_SWIZZLE, REDUCE12, PROMPT_V, PROMPT_QK>(q, p, ids, step, n_kv_heads, page_size, scale,
+    attn_chunk_body<KV_MODE, LANE_CELL, QUERY_SWIZZLE, REDUCE12, PROMPT_V, PROMPT_QK, GROUP>(q, p, ids, step, n_kv_heads, page_size, scale,
                                                                  part_acc, part_m, part_l, n_chunks, cap,
                                                                  scratch_stride);
 }
@@ -1225,6 +1225,27 @@ void qsa_decode_attn_chunks_only(const float* q, const QsaAttnPools& pools, cons
         std::fprintf(stderr, "qsa_decode_attn_chunks_only: %s\n", cudaGetErrorString(e));
         std::exit(1);
     }
+}
+
+bool qsa_decode_attn_local_g4(const float* q, const QsaAttnPools& pools, const int32_t* ids,
+                              const int32_t* steps, int64_t cap, const QsaShapes& s,
+                              float* scratch, float* attn, int64_t n_q, void* stream) {
+    if (G != 8 || HD != 256 || s.head_dim != HD || s.n_head != 4 || s.n_head_kv != 1 ||
+        s.page_size != 4 || cap < 1 || cap > 2051 || n_q < 1 || n_q > 512 ||
+        !q || !ids || !steps || !scratch || !attn || !stream || !pools.page_table ||
+        !pools.k_q || !pools.v_q || !pools.k_scale || !pools.v_scale || pools.k_q4 || pools.v_q4)
+        return false;
+    const int chunks = int((cap + CHUNK - 1) / CHUNK);
+    const long long stride = qsa_decode_attn_scratch_floats(cap, s);
+    float* const m = scratch + size_t(chunks) * 4 * HD;
+    float* const l = m + size_t(chunks) * 4;
+    const auto st = static_cast<cudaStream_t>(stream);
+    attn_chunk_kernel<1, false, false, false, false, false, 4>
+        <<<dim3(unsigned(chunks), 1, unsigned(n_q)), THREADS, 0, st>>>(q, pools, ids, steps, 1, 4,
+            1.0f / sqrtf(float(HD)), scratch, m, l, chunks, int(cap), stride);
+    if (cudaPeekAtLastError() != cudaSuccess) return false;
+    launch_merge_batch(steps, cap, s, scratch, attn, n_q, 1, st);
+    return cudaPeekAtLastError() == cudaSuccess;
 }
 
 void qsa_decode_attn_merge_only(const int32_t* steps, int64_t cap, const QsaShapes& s, const float* scratch,

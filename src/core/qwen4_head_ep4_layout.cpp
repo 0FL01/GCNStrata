@@ -71,18 +71,19 @@ bool qwen4_head_ep4_pack_q80_output(const void* source, std::size_t source_bytes
                                    std::vector<uint8_t>& destination, std::string& error) {
     constexpr std::size_t rows = 2048, full_blocks = 4096 / 32, block_bytes = 34;
     const bool gdn = role == Qwen4HeadEp4Columns::GdnOutput;
-    if (role != Qwen4HeadEp4Columns::GdnOutput && role != Qwen4HeadEp4Columns::QsaOutput)
+    const bool qsa4 = role == Qwen4HeadEp4Columns::Qsa4Output;
+    if (!gdn && !qsa4 && role != Qwen4HeadEp4Columns::QsaOutput)
         return fail("unknown output role", error);
     if (!source || !L::valid_rank(rank) || source_bytes != rows * full_blocks * block_bytes)
         return fail("output pack extent/rank", error);
-    if (!gdn && !L::qsa_active(rank)) return fail("inactive QSA output producer", error);
-    const std::size_t local_blocks = gdn ? 1024 / 32 : 2048 / 32;
+    if (!gdn && !L::qsa_active(rank, qsa4)) return fail("inactive QSA output producer", error);
+    const std::size_t local_blocks = gdn || qsa4 ? 1024 / 32 : 2048 / 32;
     std::vector<uint8_t> packed(rows * local_blocks * block_bytes);
     const auto* input = static_cast<const uint8_t*>(source);
     for (std::size_t row = 0; row < rows; ++row)
         for (std::size_t block = 0; block < local_blocks; ++block) {
             const int original = gdn ? L::value_row(rank, int(block * 32)) / 32 :
-                                      L::qsa_segment(rank) * 64 + int(block);
+                                      L::qsa_first_head(rank, qsa4) * (256 / 32) + int(block);
             if (original < 0 || original >= int(full_blocks)) return fail("output block mapping", error);
             std::memcpy(packed.data() + (row * local_blocks + block) * block_bytes,
                         input + (row * full_blocks + std::size_t(original)) * block_bytes, block_bytes);

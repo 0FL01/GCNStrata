@@ -8,11 +8,11 @@
 namespace strata::prefill::mmq { class Context; }
 namespace strata::kernels {
 inline constexpr const char* kQwen4EP4QsaMath = "qwen4-ep4-qsa2-q8kv1-nativeq8-fixedg8-v1";
-// One producer owns Q8/KV1, dimension256. Ranks1/2 cover the two disjoint
-// global KV heads; the full four-head128 indexer is replicated, not sharded.
+// A producer owns Q8/KV1 (QSA2) or Q4/KV1 (QSA4), dimension256. QSA4
+// replicates each KV head on its two consumers. Both profiles replicate the indexer.
 struct Qwen4EP4QsaWeights {
     const void *q=nullptr, *k=nullptr, *v=nullptr, *out=nullptr;
-    // Original Q8_0 rows [4096,2048], [256,2048], [256,2048], [2048,2048].
+    // Original Q8_0 rows [q_heads*512,2048], [256,2048], [256,2048], [2048,q_heads*256].
     // q rows are per-head [query256 | gate256], not all-query/all-gate halves.
     const uint16_t *index_q=nullptr, *index_k=nullptr; // BF16 [512,2048], [128,2048]
     const float *q_norm=nullptr, *k_norm=nullptr;     // [256]
@@ -48,7 +48,7 @@ struct Qwen4EP4QsaState {
     Qwen4EP4QsaFrontier* frontier=nullptr;
 };
 struct Qwen4EP4QsaScratch {
-    void* arena=nullptr; size_t bytes=0; int max_cells=0, capacity=0;
+    void* arena=nullptr; size_t bytes=0; int max_cells=0, capacity=0, q_heads=8;
     void* xq=nullptr;
     float *qfull=nullptr, *qcur=nullptr, *kcur=nullptr, *vcur=nullptr;
     float *index_q=nullptr, *index_raw=nullptr, *attn=nullptr, *gated=nullptr;
@@ -92,22 +92,22 @@ inline size_t state(void* arena,int n,Qwen4EP4QsaState* dst) {
     v.block_pos=static_cast<int32_t*>(c.take(4));v.frontier=static_cast<Qwen4EP4QsaFrontier*>(c.take(sizeof(Qwen4EP4QsaFrontier)));
     v.bytes=c.total();if(v.bytes&&dst)*dst=v;return v.bytes;
 }
-inline size_t scratch(void* arena,int n,int t,Qwen4EP4QsaScratch* dst) {
-    if(!cells(n)||t<1||t>512) return 0;
+inline size_t scratch(void* arena,int n,int t,int q_heads,Qwen4EP4QsaScratch* dst) {
+    if(!cells(n)||t<1||t>512||(q_heads!=4&&q_heads!=8)) return 0;
     Cursor c{reinterpret_cast<uintptr_t>(arena)};Qwen4EP4QsaScratch v{};
-    v.arena=arena;v.max_cells=n;v.capacity=t;
+    v.arena=arena;v.max_cells=n;v.capacity=t;v.q_heads=q_heads;
     // Native Q8_1 is2304 bytes/row; MMQ Q8 uses144-byte blocks plus128 guard blocks.
     v.xq=c.take((size_t(t)*16+128)*144);
     auto f=[&](size_t count){return static_cast<float*>(c.take(count*4));};
     auto i=[&](size_t count){return static_cast<int32_t*>(c.take(count*4));};
-    v.qfull=f(size_t(t)*4096);v.qcur=f(size_t(t)*2048);
+    v.qfull=f(size_t(t)*q_heads*512);v.qcur=f(size_t(t)*q_heads*256);
     v.kcur=f(size_t(t)*256);v.vcur=f(size_t(t)*256);
     v.index_q=f(size_t(t)*512);v.index_raw=f(size_t(t)*128);
-    v.attn=f(size_t(t)*2048);v.gated=f(size_t(t)*2048);
+    v.attn=f(size_t(t)*q_heads*256);v.gated=f(size_t(t)*q_heads*256);
     const size_t cap=n<2051?n:2051,blocks=size_t(n)/4+2;
     v.scores=f(size_t(t)*blocks);v.selected=i(size_t(t)*cap);
-    v.attn_scratch=f(size_t(t)*(((cap+63)/64)*8*258+64));
-    v.steps=i(size_t(t)*4);v.q_positions=i(size_t(t)*8);v.k_positions=i(t);
+    v.attn_scratch=f(size_t(t)*(((cap+63)/64)*q_heads*258+64));
+    v.steps=i(size_t(t)*4);v.q_positions=i(size_t(t)*q_heads);v.k_positions=i(t);
     v.index_positions=i(size_t(t)*4);v.commit_positions=i(t);v.bounds=i(2);v.row_ids=i(t);
     v.working_tail=f(3*128);v.working_dead=f(128);v.working_block_pos=i(1);
     v.control=static_cast<Qwen4EP4QsaControl*>(c.take(sizeof(Qwen4EP4QsaControl)));
@@ -115,14 +115,14 @@ inline size_t scratch(void* arena,int n,int t,Qwen4EP4QsaScratch* dst) {
 }
 } // namespace qwen4_ep4_qsa_layout
 inline size_t qwen4_ep4_qsa_state_bytes(int n) { return qwen4_ep4_qsa_layout::state(nullptr,n,nullptr); }
-inline size_t qwen4_ep4_qsa_scratch_bytes(int n,int t) { return qwen4_ep4_qsa_layout::scratch(nullptr,n,t,nullptr); }
+inline size_t qwen4_ep4_qsa_scratch_bytes(int n,int t,int q_heads=8) { return qwen4_ep4_qsa_layout::scratch(nullptr,n,t,q_heads,nullptr); }
 inline bool qwen4_ep4_qsa_bind_state(void* arena,size_t bytes,int n,Qwen4EP4QsaState& out) {
     Qwen4EP4QsaState v;const size_t need=qwen4_ep4_qsa_layout::state(arena,n,&v);
     if(!arena||(reinterpret_cast<uintptr_t>(arena)&255)||!need||bytes<need)return false;
     out=v;return true;
 }
-inline bool qwen4_ep4_qsa_bind_scratch(void* arena,size_t bytes,int n,int t,Qwen4EP4QsaScratch& out) {
-    Qwen4EP4QsaScratch v;const size_t need=qwen4_ep4_qsa_layout::scratch(arena,n,t,&v);
+inline bool qwen4_ep4_qsa_bind_scratch(void* arena,size_t bytes,int n,int t,Qwen4EP4QsaScratch& out,int q_heads=8) {
+    Qwen4EP4QsaScratch v;const size_t need=qwen4_ep4_qsa_layout::scratch(arena,n,t,q_heads,&v);
     if(!arena||(reinterpret_cast<uintptr_t>(arena)&255)||!need||bytes<need)return false;
     out=v;return true;
 }
@@ -133,7 +133,7 @@ inline bool qwen4_ep4_qsa_bind_scratch(void* arena,size_t bytes,int n,int t,Qwen
 bool qwen4_ep4_qsa_reset(const Qwen4EP4QsaState&,const Qwen4EP4QsaScratch&,void* stream,std::string& error);
 // No allocation or synchronization. T<=8 uses original Q8_0 native MMVQ;
 // T>8 uses the caller's already-warmed MMQ context. The fixed G8 chunk and
-// v2 merge consumer is identical across widths. Output is local partial[T,2048].
+// v2 merge consumer is identical across token widths. Output is local partial[T,2048].
 // One pending transaction per State and per scratch. A second produce fails closed; all
 // device status values must be observed before publishing outputs/state.
 // Inputs/weights must be finite and yield representable FP16 indexer/KV scales.

@@ -1319,6 +1319,21 @@ __global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_multi_kernel(co
     block_scores_multi_body(pooled, dead, q_idx, steps, nq, max_blocks, out, early_exit, srow);
 }
 
+// Captured bulk callers cannot supply a host live-context bound. Group eight
+// queries in each grid-y slice and reuse the existing bounded-stride body.
+// The body reads current device steps on every replay. No capacity-sized grid,
+// cross-CTA barrier, precision change, or assumption about context monotonicity.
+__global__ void __launch_bounds__(SCORE_WARPS * 32) block_scores_batch8_kernel(
+    const float* __restrict__ pooled, const float* __restrict__ dead,
+    const float* __restrict__ q_idx, const int32_t* __restrict__ steps,
+    int nq, int64_t max_blocks, float* __restrict__ out) {
+    const int first = int(blockIdx.y) * MQ;
+    const int count = min(MQ, nq - first);
+    block_scores_multi_body(pooled, dead, q_idx + size_t(first) * IDX_HEADS * IDX_DIM,
+        steps + size_t(first) * kStepCount, count, max_blocks,
+        out + size_t(first) * max_blocks, true, QsaScoreRows{});
+}
+
 // Queries of different slots, each with its own indexer keys: blockIdx.y is the query, and its CTAs run exactly the
 // single-query call of block_scores_multi_kernel (qsa_block_scores_slots).
 struct ScoreSlotKeys {
@@ -1666,6 +1681,24 @@ bool scores_thread_on() {
 bool scores_halve_on() {
     static const int env = [] { const char* v = std::getenv("STRATA_SCORES_HALVE"); return v ? (std::atoi(v) != 0 ? 1 : 0) : -1; }();
     return env > 0;
+}
+
+bool qsa_block_scores_batch8(const float* pooled, const float* dead, const float* q_idx,
+    const int32_t* steps, int64_t nq, int64_t max_blocks, const QsaShapes& s,
+    float* scores, void* stream, int ctas_per_group) {
+    if (!pooled || !dead || !q_idx || !steps || !scores || nq < 1 || nq > 512 ||
+        max_blocks < 1 || max_blocks > INT32_MAX ||
+        s.idx_dim != IDX_DIM || s.idx_n_head != IDX_HEADS || s.idx_block != R ||
+        (ctas_per_group != 64 && ctas_per_group != 256)) return false;
+    const dim3 grid{unsigned(ctas_per_group), unsigned((nq + MQ - 1) / MQ)};
+    block_scores_batch8_kernel<<<grid, SCORE_WARPS * 32, 0, (cudaStream_t) stream>>>(
+        pooled, dead, q_idx, steps, int(nq), max_blocks, scores);
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "qsa_block_scores_batch8: %s\n", cudaGetErrorString(e));
+        std::exit(1);
+    }
+    return true;
 }
 
 void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx, const int32_t* steps, int64_t nq,

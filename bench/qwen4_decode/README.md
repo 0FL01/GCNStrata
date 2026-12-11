@@ -50,3 +50,33 @@ python3 -m unittest discover -s bench/qwen4_decode -p 'test_*.py'
 
 C++ arithmetic and layout checks are registered in the root CMake build.
 Host tests do not claim hardware qualification.
+
+## Head EP4 QSA experiments
+
+Build the existing `STRATA_QWEN4_HEAD_EP4_RUNTIME` targets for `q4_lite` / gfx906.
+`qsa_batch_score_probe 5` compares the capacity grid to fixed groups of eight
+queries with 64 or 256 CTAs per group. It checks every output/guard word on
+captured growth/restoration and at the full synthetic 350K score extent. This
+is not an actual-model context or throughput check. In the runtime,
+`STRATA_Q4_EP4_QSA_BATCH8=1` opts into the 256-CTA arm for widths above eight;
+compare against `0` in a fresh process with identical weights, HC, transport
+and fixture. Compare the full40 bulk replay logits and state fingerprints
+across scorer arms. The reset/T512 fixture never reaches sparse selection;
+use the component probe for score parity and a longer real prefix for actual
+sparse-selection qualification.
+
+`qwen4_head_ep4_runtime_probe [--hc-check] [--qsa4] --plan-original-r2 ...`
+prints a host-only memory plan. Switch to `--check-original-r2` for the
+accepted-prefix, keep0/abort, late-verdict and prompt-replay gates. In QSA4 each
+rank owns four contiguous query/gate heads and the corresponding Q8_0 output
+columns. Ranks 0/1 each store KV0, ranks 2/3 each store KV1; all ranks run the
+same indexer. The existing mixer exchange has four contributors rather than
+two, with no extra phase. The new output reduction order means QSA4 is compared
+against its own T1/logits/state, not QSA2 fingerprints. QSA4 session save and
+restore are explicitly unsupported.
+
+For an ownership-only timing pair, pin `STRATA_Q4_EP4_QSA_BATCH8=0`, use the
+same HC/transport and input on both arms, then run
+`qwen4_head_ep4_runtime_cost_probe --original-one-block [--hc-check] [--qsa4] ...`
+in separate matched blocks. That probe times T1/T2/T3/T8 after a 32-token
+prefix. It does not measure filled-350K execution, cache reuse, or AgentOps.

@@ -37,6 +37,8 @@ struct Qwen4HeadEp4Options {
     // Its process-global result cannot be undone: unchecked/checked cost arms
     // must use separate processes. False retains the historical init omission.
     bool check_hc=false;
+    // Diagnostic-only Q4/KV1 local QSA on all four ranks. No QSA2 session I/O.
+    bool qsa4=false;
 };
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};

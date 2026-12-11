@@ -22,7 +22,7 @@ public:
     struct Ref {const GgufFile* file=nullptr;const TensorInfo* tensor=nullptr;size_t bytes=0;};
     Model(const std::string& pack,const std::vector<std::string>& shards,Qwen4HeadEp4ExpertProfile);
     Ref tensor(const std::string&) const;
-    HostLayer layer(int layer,int rank,bool materialize) const;
+    HostLayer layer(int layer,int rank,bool materialize,bool qsa4) const;
     std::vector<Blob> ple(bool materialize) const;
     std::vector<Blob> head(bool materialize) const;
     size_t embedding_row_bytes() const;

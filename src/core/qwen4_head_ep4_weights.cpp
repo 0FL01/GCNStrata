@@ -17,14 +17,14 @@ Blob rows(Blob b,size_t row_bytes,Qwen4HeadEp4Rows role,int rank,bool data){
     if(data){std::vector<uint8_t> out;std::string error;need(qwen4_head_ep4_pack_rows(b.data.data(),b.data.size(),row_bytes,role,rank,out,error),error);b.data=std::move(out);}
     b.bytes=bytes;need(!data||b.data.size()==bytes,"owned row extent");return b;
 }
-Blob columns(Blob b,int k,int m,int rank,bool qsa,bool data){
-    const size_t bytes=b.bytes/(qsa?2:4);
+Blob columns(Blob b,int k,int m,int rank,Qwen4HeadEp4Columns role,bool data){
+    const size_t bytes=b.bytes/(role==Qwen4HeadEp4Columns::QsaOutput?2:4);
     need(k==4096&&m==2048,"owned output projection geometry");
-    if(data){std::vector<uint8_t> out;std::string error;need(qwen4_head_ep4_pack_q80_output(b.data.data(),b.data.size(),qsa?Qwen4HeadEp4Columns::QsaOutput:Qwen4HeadEp4Columns::GdnOutput,rank,out,error),error);b.data=std::move(out);}
+    if(data){std::vector<uint8_t> out;std::string error;need(qwen4_head_ep4_pack_q80_output(b.data.data(),b.data.size(),role,rank,out,error),error);b.data=std::move(out);}
     b.bytes=bytes;need(!data||b.data.size()==bytes,"owned column extent");return b;
 }
-Blob half(Blob b,size_t row_bytes,int first,int count,bool data){
-    const size_t offset=size_t(first)*row_bytes,bytes=size_t(count)*row_bytes;need(offset<=b.bytes&&bytes<=b.bytes-offset,"QSA half extent");
+Blob contiguous_rows(Blob b,size_t row_bytes,int first,int count,bool data){
+    const size_t offset=size_t(first)*row_bytes,bytes=size_t(count)*row_bytes;need(offset<=b.bytes&&bytes<=b.bytes-offset,"QSA row slice extent");
     if(data)b.data=std::vector<uint8_t>(b.data.begin()+offset,b.data.begin()+offset+bytes);b.bytes=bytes;return b;
 }
 }
@@ -60,7 +60,7 @@ Blob Model::packed(const std::string& name,int k,int m,int kind,bool data)const{
         if(kind==4&&n.kind==1){b.data.resize(bytes);for(size_t j=0;j<words;++j){uint32_t x;std::memcpy(&x,v.data()+4*j,4);need((x&65535)==0,"primary BF16 lossless promotion");const uint16_t y=x>>16;std::memcpy(b.data.data()+2*j,&y,2);}}else b.data=std::move(v);
     }return b;
 }
-HostLayer Model::layer(int l,int rank,bool data)const{
+HostLayer Model::layer(int l,int rank,bool data,bool qsa4)const{
     need(l>=0&&l<40&&rank>=0&&rank<4,"layer/rank");const std::string p="blk."+std::to_string(l)+".";HostLayer o;o.qsa=l%4==3;
     auto add=[&](Blob b,const std::string& name){o.blobs.push_back(rename(std::move(b),name));};
     for(int h=0;h<2;++h){const std::string q=p+(h?"hc_ffn_":"hc_attn_"),tag="hc"+std::to_string(h)+"_";
@@ -71,18 +71,22 @@ HostLayer Model::layer(int l,int rank,bool data)const{
     if(!o.qsa){
         add(rows(original(p+"attn_qkv.weight",2048,8192,data,8),2048/32*34,Qwen4HeadEp4Rows::GdnQkv,rank,data),"qkv");
         add(rows(original(p+"attn_gate.weight",2048,4096,data,8),2048/32*34,Qwen4HeadEp4Rows::GdnValue,rank,data),"z");
-        add(columns(original(p+"ssm_out.weight",4096,2048,data,8),4096,2048,rank,false,data),"mixer_out");
+        add(columns(original(p+"ssm_out.weight",4096,2048,data,8),4096,2048,rank,Qwen4HeadEp4Columns::GdnOutput,data),"mixer_out");
         add(rows(packed(p+"ssm_alpha.weight",2048,32,4,data),2048*2,Qwen4HeadEp4Rows::GdnValueHead,rank,data),"alpha");
         add(rows(packed(p+"ssm_beta.weight",2048,32,4,data),2048*2,Qwen4HeadEp4Rows::GdnValueHead,rank,data),"beta");
         add(rows(packed(p+"ssm_conv1d.weight",4,8192,2,data),4*4,Qwen4HeadEp4Rows::GdnQkv,rank,data),"conv");
         add(packed(p+"ssm_norm.weight",128,1,2,data),"gamma");
         add(rows(packed(p+"ssm_dt.bias",32,1,2,data),4,Qwen4HeadEp4Rows::GdnValueHead,rank,data),"dt");
         add(rows(packed(p+"ssm_a",32,1,2,data),4,Qwen4HeadEp4Rows::GdnValueHead,rank,data),"a");
-    }else if(rank==1||rank==2){const int segment=rank-1;
-        add(half(original(p+"attn_q.weight",2048,8192,data,8),2048/32*34,segment*4096,4096,data),"q");
-        add(half(original(p+"attn_k.weight",2048,512,data,8),2048/32*34,segment*256,256,data),"k");
-        add(half(original(p+"attn_v.weight",2048,512,data,8),2048/32*34,segment*256,256,data),"v");
-        add(columns(original(p+"attn_output.weight",4096,2048,data,8),4096,2048,rank,true,data),"mixer_out");
+    }else if(Qwen4HeadEp4Layout::qsa_active(rank,qsa4)){
+        using L=Qwen4HeadEp4Layout;
+        const int q_rows=L::qsa_local_heads(qsa4)*512,q_first=L::qsa_first_head(rank,qsa4)*512;
+        const int kv_first=L::qsa_kv_head(rank,qsa4)*256;
+        add(contiguous_rows(original(p+"attn_q.weight",2048,8192,data,8),2048/32*34,q_first,q_rows,data),"q");
+        add(contiguous_rows(original(p+"attn_k.weight",2048,512,data,8),2048/32*34,kv_first,256,data),"k");
+        add(contiguous_rows(original(p+"attn_v.weight",2048,512,data,8),2048/32*34,kv_first,256,data),"v");
+        add(columns(original(p+"attn_output.weight",4096,2048,data,8),4096,2048,rank,
+            qsa4?Qwen4HeadEp4Columns::Qsa4Output:Qwen4HeadEp4Columns::QsaOutput,data),"mixer_out");
         add(packed(p+"indexer.q_proj.weight",2048,512,4,data),"index_q");add(packed(p+"indexer.k_proj.weight",2048,128,4,data),"index_k");
         add(packed(p+"attn_q_norm.weight",256,1,2,data),"q_norm");add(packed(p+"attn_k_norm.weight",256,1,2,data),"k_norm");
         add(packed(p+"indexer.q_norm.weight",128,1,2,data),"index_q_norm");add(packed(p+"indexer.k_norm.weight",128,1,2,data),"index_k_norm");

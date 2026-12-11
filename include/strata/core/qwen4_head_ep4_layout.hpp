@@ -28,6 +28,15 @@ struct Qwen4HeadEp4Layout {
     static constexpr bool valid_rank(int rank) { return rank >= 0 && rank < ranks; }
     static constexpr bool qsa_active(int rank) { return rank == 1 || rank == 2; }
     static constexpr int qsa_segment(int rank) { return rank == 1 ? 0 : rank == 2 ? 1 : -1; }
+    static constexpr unsigned qsa_mask(bool qsa4) { return qsa4 ? 0xfu : qsa_producers; }
+    static constexpr bool qsa_active(int rank, bool qsa4) { return valid_rank(rank) && (qsa_mask(qsa4) & (1u << rank)); }
+    static constexpr int qsa_local_heads(bool qsa4) { return qsa4 ? 4 : qsa_query_heads; }
+    static constexpr int qsa_first_head(int rank, bool qsa4) {
+        return !qsa_active(rank, qsa4) ? -1 : (qsa4 ? rank * 4 : qsa_segment(rank) * 8);
+    }
+    static constexpr int qsa_kv_head(int rank, bool qsa4) {
+        return !qsa_active(rank, qsa4) ? -1 : qsa_first_head(rank, qsa4) / 8;
+    }
     static constexpr int value_head(int rank, int local) {
         return 4 * rank + local % 4 + (local / 4) * 16;
     }
@@ -50,7 +59,7 @@ struct Qwen4HeadEp4Layout {
 };
 
 enum class Qwen4HeadEp4Rows { GdnQkv, GdnValue, GdnValueHead, QsaQueryGate, QsaKv };
-enum class Qwen4HeadEp4Columns { GdnOutput, QsaOutput };
+enum class Qwen4HeadEp4Columns { GdnOutput, QsaOutput, Qsa4Output };
 
 // Host packing of immutable, original native rows. A destination owns its bytes;
 // no view points into a foreign PP bank. BF16/F32 rows use row_bytes=K*2/K*4;
@@ -61,7 +70,7 @@ bool qwen4_head_ep4_pack_rows(const void* source, std::size_t source_bytes,
 
 // Output-projection K sharding preserves complete Q8_0 blocks; it changes the
 // reduction order and belongs only to the explicit new numerical target.
-// Source is M2048 by K4096. QSA has two K2048 producers; GDN has four K1024.
+// Source is M2048 by K4096. QSA2 has two K2048 producers; QSA4 and GDN have four K1024.
 bool qwen4_head_ep4_pack_q80_output(const void* source, std::size_t source_bytes,
                                    Qwen4HeadEp4Columns role, int rank,
                                    std::vector<uint8_t>& destination, std::string& error);

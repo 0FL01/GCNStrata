@@ -10,15 +10,17 @@
 #include "strata/prefill/moe_mmq.hpp"
 #include <cuda_runtime.h>
 #include <array>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 
 namespace strata::kernels {
 namespace {
 namespace mmq = strata::prefill::mmq;
-constexpr int N=2048,HD=256,QH=8,IH=4,ID=128,PAGE=4;
+constexpr int N=2048,HD=256,IH=4,ID=128,PAGE=4;
 static_assert(strata::core::kCompiledGeometry.n_head==16&&strata::core::kCompiledGeometry.n_head_kv==2&&
-              strata::core::kCompiledGeometry.head_dim==256,"QSA2 requires the unchanged Qwen4 global G8 geometry");
-QsaShapes shapes() { return {QH,1,HD,64,IH,ID,4,2048,PAGE}; }
+              strata::core::kCompiledGeometry.head_dim==256,"EP4 QSA requires the unchanged Qwen4 global G8 geometry");
+QsaShapes shapes(int q_heads) { return {q_heads,1,HD,64,IH,ID,4,2048,PAGE}; }
 struct Span { const void* p; size_t n; };
 bool valid(Span x) {
     const auto p=reinterpret_cast<uintptr_t>(x.p);
@@ -32,8 +34,8 @@ bool binding(const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,void* stream,
     Qwen4EP4QsaState a;Qwen4EP4QsaScratch b;
     if(!stream||!valid({s.arena,s.bytes})||!valid({w.arena,w.bytes})||
        !qwen4_ep4_qsa_bind_state(s.arena,s.bytes,s.max_cells,a)||
-       !qwen4_ep4_qsa_bind_scratch(w.arena,w.bytes,w.max_cells,w.capacity,b)||s.max_cells!=w.max_cells||
-       overlap({s.arena,s.bytes},{w.arena,w.bytes})) { error="QSA2 arena/capacity/stream binding";return false; }
+       !qwen4_ep4_qsa_bind_scratch(w.arena,w.bytes,w.max_cells,w.capacity,b,w.q_heads)||s.max_cells!=w.max_cells||
+       overlap({s.arena,s.bytes},{w.arena,w.bytes})) { error="EP4 QSA arena/capacity/stream binding";return false; }
     const std::array<const void*,10> sa={s.k,s.v,s.k_scale,s.v_scale,s.page_table,s.tail,s.dead,s.pooled,s.block_pos,s.frontier};
     const std::array<const void*,10> aa={a.k,a.v,a.k_scale,a.v_scale,a.page_table,a.tail,a.dead,a.pooled,a.block_pos,a.frontier};
     const std::array<const void*,25> wa={w.xq,w.qfull,w.qcur,w.kcur,w.vcur,w.index_q,w.index_raw,w.attn,w.gated,
@@ -42,31 +44,31 @@ bool binding(const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,void* stream,
     const std::array<const void*,25> ba={b.xq,b.qfull,b.qcur,b.kcur,b.vcur,b.index_q,b.index_raw,b.attn,b.gated,
         b.scores,b.attn_scratch,b.selected,b.steps,b.q_positions,b.k_positions,b.index_positions,b.commit_positions,
         b.bounds,b.row_ids,b.working_tail,b.working_dead,b.working_block_pos,b.control,nullptr,nullptr};
-    if(sa!=aa||wa!=ba||s.bytes!=a.bytes||w.bytes!=b.bytes) {error="QSA2 derived pointer binding";return false;}
+    if(sa!=aa||wa!=ba||s.bytes!=a.bytes||w.bytes!=b.bytes) {error="EP4 QSA derived pointer binding";return false;}
     return true;
 }
 bool arguments(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
                int t,const RopeScaling& rope,const Span* io,int nio,std::string& error) {
-    if(t<1||t>w.capacity||rope_scaling_invalid(rope)) {error="QSA2 tokens/rope";return false;}
-    const Span weights[]={{p.q,4096u*64*34},{p.k,256u*64*34},{p.v,256u*64*34},{p.out,2048u*64*34},
+    if(t<1||t>w.capacity||rope_scaling_invalid(rope)) {error="EP4 QSA tokens/rope";return false;}
+    const Span weights[]={{p.q,size_t(w.q_heads)*512*64*34},{p.k,256u*64*34},{p.v,256u*64*34},{p.out,2048u*w.q_heads*8*34},
         {p.index_q,512u*2048*2},{p.index_k,128u*2048*2},{p.q_norm,256*4},{p.k_norm,256*4},
         {p.index_q_norm,128*4},{p.index_k_norm,128*4}};
     const Span arenas[]={{s.arena,s.bytes},{w.arena,w.bytes}};
     for(int i=0;i<nio;++i) {
-        if(!valid(io[i])||(reinterpret_cast<uintptr_t>(io[i].p)&3)) {error="QSA2 external extent/alignment";return false;}
-        for(const auto& a:arenas)if(overlap(a,io[i])) {error="QSA2 external arena alias";return false;}
-        for(int j=0;j<i;++j)if(overlap(io[i],io[j])) {error="QSA2 external alias";return false;}
+        if(!valid(io[i])||(reinterpret_cast<uintptr_t>(io[i].p)&3)) {error="EP4 QSA external extent/alignment";return false;}
+        for(const auto& a:arenas)if(overlap(a,io[i])) {error="EP4 QSA external arena alias";return false;}
+        for(int j=0;j<i;++j)if(overlap(io[i],io[j])) {error="EP4 QSA external alias";return false;}
     }
     for(const auto& a:weights) {
-        if(!valid(a)||(reinterpret_cast<uintptr_t>(a.p)&15)) {error="QSA2 missing/overflow/misaligned weight";return false;}
-        for(const auto& b:arenas)if(overlap(a,b)) {error="QSA2 weight arena alias";return false;}
-        for(int j=0;j<nio;++j)if(overlap(a,io[j])) {error="QSA2 weight external alias";return false;}
+        if(!valid(a)||(reinterpret_cast<uintptr_t>(a.p)&15)) {error="EP4 QSA missing/overflow/misaligned weight";return false;}
+        for(const auto& b:arenas)if(overlap(a,b)) {error="EP4 QSA weight arena alias";return false;}
+        for(int j=0;j<nio;++j)if(overlap(a,io[j])) {error="EP4 QSA weight external alias";return false;}
     }
     return true;
 }
 bool launched(std::string& error) {
     const auto e=cudaGetLastError();if(e==cudaSuccess)return true;
-    error=std::string("QSA2 launch: ")+cudaGetErrorString(e);return false;
+    error=std::string("EP4 QSA launch: ")+cudaGetErrorString(e);return false;
 }
 __global__ void identity_pages(int32_t* p,int n) {
     const int i=blockIdx.x*blockDim.x+threadIdx.x;if(i<n)p[i]=i;
@@ -118,7 +120,7 @@ __global__ void begin_window(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w,Qwen4EP4Qsa
         w.steps[j*4]=p;w.steps[j*4+1]=n;w.steps[j*4+2]=n/4;w.steps[j*4+3]=n<2051?n:2051;
         w.k_positions[j]=good?p:0;w.row_ids[j]=j;
     }
-    for(int j=threadIdx.x;j<t*8;j+=blockDim.x)w.q_positions[j]=good?base+j/8:0;
+    for(int j=threadIdx.x;j<t*w.q_heads;j+=blockDim.x)w.q_positions[j]=good?base+j/w.q_heads:0;
     for(int j=threadIdx.x;j<t*4;j+=blockDim.x)w.index_positions[j]=good?base+j/4:0;
     if(threadIdx.x==0){w.bounds[0]=0;w.bounds[1]=t;}
 }
@@ -170,15 +172,15 @@ __global__ void finish_commit(Qwen4EP4QsaState s,Qwen4EP4QsaScratch w) {
     if(s.frontier->pending_owner==0&&pos>=0&&pos<=s.max_cells&&threadIdx.x<128)
         s.pooled[size_t(pos/4)*128+threadIdx.x]=s.dead[threadIdx.x];
 }
-void quant(const float* x,const Qwen4EP4QsaScratch& w,int t,void* stream) {
-    if(t<=8)native_quantize_q8_1(x,w.xq,N,t,stream);
-    else mmq::quantize(x,w.row_ids,w.xq,8,N,N,t,stream);
+void quant(const float* x,const Qwen4EP4QsaScratch& w,int cols,int t,void* stream) {
+    if(t<=8)native_quantize_q8_1(x,w.xq,cols,t,stream);
+    else mmq::quantize(x,w.row_ids,w.xq,8,cols,cols,t,stream);
 }
-void project(const void* weights,float* y,int rows,const Qwen4EP4QsaScratch& w,int t,mmq::Context* bulk,void* stream) {
-    if(t<=8)native_mmvq(8,weights,w.xq,y,N,rows,t,stream);
+void project(const void* weights,float* y,int rows,int cols,const Qwen4EP4QsaScratch& w,int t,mmq::Context* bulk,void* stream) {
+    if(t<=8)native_mmvq(8,weights,w.xq,y,cols,rows,t,stream);
     else {
-        mmq::Product p;p.w=weights;p.type=8;p.w_rows=rows;p.w_cols=N;
-        p.expert_bytes=mmq::matrix_bytes(8,rows,N);p.n=1;p.xq=w.xq;
+        mmq::Product p;p.w=weights;p.type=8;p.w_rows=rows;p.w_cols=cols;
+        p.expert_bytes=mmq::matrix_bytes(8,rows,cols);p.n=1;p.xq=w.xq;
         p.bounds=w.bounds;p.ids=w.row_ids;p.total_rows=t;p.max_rows=t;p.dst=y;p.ld_dst=rows;
         bulk->run(p,stream);
     }
@@ -194,44 +196,58 @@ bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s
                           const float* input,float* partial,Qwen4EP4QsaTicket* ticket,int t,const RopeScaling& rope,
                           mmq::Context* bulk,void* stream,std::string& error) {
     const Span io[]={{input,size_t(t>0?t:0)*N*4},{partial,size_t(t>0?t:0)*N*4},{ticket,sizeof(*ticket)}};
-    if(reinterpret_cast<uintptr_t>(ticket)&15){error="QSA2 ticket alignment";return false;}
+    if(reinterpret_cast<uintptr_t>(ticket)&15){error="EP4 QSA ticket alignment";return false;}
     if(!binding(s,w,stream,error)||!arguments(p,s,w,t,rope,io,3,error))return false;
     if((t<=8&&!native_mmvq_multi_exact())||(t>8&&(!bulk||!mmq::built()||!mmq::fits(8,256)))) {
-        error="QSA2 requires exact native narrow or warmed bulk context";return false;
+        error="EP4 QSA requires exact native narrow or warmed bulk context";return false;
     }
-    if(mmq::q8_bytes(w.capacity,N)>(size_t(w.capacity)*16+128)*144) {error="QSA2 MMQ activation bound";return false;}
-    const auto cs=static_cast<cudaStream_t>(stream);const auto g=shapes();
+    if(mmq::q8_bytes(w.capacity,N)>(size_t(w.capacity)*16+128)*144) {error="EP4 QSA MMQ activation bound";return false;}
+    const auto cs=static_cast<cudaStream_t>(stream);const auto g=shapes(w.q_heads);const int q_width=w.q_heads*HD;
     begin_window<<<1,256,0,cs>>>(s,w,ticket,t);
-    quant(input,w,t,stream);project(p.q,w.qfull,4096,w,t,bulk,stream);
-    project(p.k,w.kcur,256,w,t,bulk,stream);project(p.v,w.vcur,256,w,t,bulk,stream);
+    quant(input,w,N,t,stream);project(p.q,w.qfull,2*q_width,N,w,t,bulk,stream);
+    project(p.k,w.kcur,HD,N,w,t,bulk,stream);project(p.v,w.vcur,HD,N,w,t,bulk,stream);
     bf16_gemv_fp32_mmvf_cols(input,p.index_k,w.index_raw,N,128,t,stream);
     bf16_gemv_fp32_mmvf_cols(input,p.index_q,w.index_q,N,512,t,stream);
-    native_qsa_rms_norm_rope(w.qfull,512,p.q_norm,w.qcur,t*8,256,64,1e-6f,rope,w.q_positions,stream);
+    native_qsa_rms_norm_rope(w.qfull,512,p.q_norm,w.qcur,t*w.q_heads,256,64,1e-6f,rope,w.q_positions,stream);
     native_qsa_rms_norm_rope(w.kcur,256,p.k_norm,w.kcur,t,256,64,1e-6f,rope,w.k_positions,stream);
     native_qsa_rms_norm_rope(w.index_q,128,p.index_q_norm,w.index_q,t*4,128,64,1e-6f,rope,w.index_positions,stream);
     append_kv<<<dim3(1,4,2*t),64,0,cs>>>(s,w);
     QsaIndexerBuffers idx{w.working_tail,w.working_dead,s.pooled,w.working_block_pos};
     native_qsa_indexer_append_steps(w.index_raw,w.steps,4,t,0,p.index_k_norm,1e-6f,idx,g,s.max_cells,rope,stream);
     const int cap=s.max_cells<2051?s.max_cells:2051,blocks=s.max_cells/4+2;
-    qsa_block_scores(s.pooled,w.working_dead,w.index_q,w.steps,t,blocks,g,w.scores,stream);
+    static const bool bulk_batch8 = [] {
+        const char* value=std::getenv("STRATA_Q4_EP4_QSA_BATCH8");
+        return value && std::strcmp(value,"1")==0;
+    }();
+    if(t>8 && bulk_batch8) {
+        if(!qsa_block_scores_batch8(s.pooled,w.working_dead,w.index_q,w.steps,t,blocks,g,w.scores,stream)) {
+            error="EP4 QSA batch8 bulk scorer admission";return false;
+        }
+    } else qsa_block_scores(s.pooled,w.working_dead,w.index_q,w.steps,t,blocks,g,w.scores,stream);
     qsa_block_topk(w.scores,w.steps,t,blocks,cap,g,w.selected,stream);
     QsaAttnPools pools;pools.k_q=s.k;pools.v_q=s.v;pools.k_scale=s.k_scale;pools.v_scale=s.v_scale;pools.page_table=s.page_table;
-    qsa_decode_attn_chunks_only(w.qcur,pools,w.selected,w.steps,cap,g,w.attn_scratch,t,0,stream);
-    qsa_decode_attn_merge_only(w.steps,cap,g,w.attn_scratch,w.attn,t,1,stream);
-    native_qsa_gate_apply(w.attn,w.qfull,w.gated,t*8,256,stream);
-    quant(w.gated,w,t,stream);project(p.out,partial,2048,w,t,bulk,stream);
+    if(w.q_heads==4) {
+        if(!qsa_decode_attn_local_g4(w.qcur,pools,w.selected,w.steps,cap,g,w.attn_scratch,w.attn,t,stream)) {
+            error="QSA4 local G4 attention admission/launch";return false;
+        }
+    } else {
+        qsa_decode_attn_chunks_only(w.qcur,pools,w.selected,w.steps,cap,g,w.attn_scratch,t,0,stream);
+        qsa_decode_attn_merge_only(w.steps,cap,g,w.attn_scratch,w.attn,t,1,stream);
+    }
+    native_qsa_gate_apply(w.attn,w.qfull,w.gated,t*w.q_heads,256,stream);
+    quant(w.gated,w,q_width,t,stream);project(p.out,partial,N,q_width,w,t,bulk,stream);
     return launched(error);
 }
 bool qwen4_ep4_qsa_commit(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
                          const Qwen4EP4QsaTicket* ticket,int t,const int32_t* keep,const RopeScaling& rope,
                          void* stream,std::string& error) {
     const Span io[]={{ticket,sizeof(*ticket)},{keep,sizeof(*keep)}};
-    if(reinterpret_cast<uintptr_t>(ticket)&15){error="QSA2 ticket alignment";return false;}
+    if(reinterpret_cast<uintptr_t>(ticket)&15){error="EP4 QSA ticket alignment";return false;}
     if(!binding(s,w,stream,error)||!arguments(p,s,w,t,rope,io,2,error))return false;
     const auto cs=static_cast<cudaStream_t>(stream);
     begin_commit<<<1,256,0,cs>>>(s,w,ticket,keep,t);
     QsaIndexerBuffers idx{s.tail,s.dead,s.pooled,s.block_pos};
-    native_qsa_indexer_append_steps(w.index_raw,w.commit_positions,1,t,0,p.index_k_norm,1e-6f,idx,shapes(),s.max_cells,rope,stream);
+    native_qsa_indexer_append_steps(w.index_raw,w.commit_positions,1,t,0,p.index_k_norm,1e-6f,idx,shapes(w.q_heads),s.max_cells,rope,stream);
     finish_commit<<<1,128,0,cs>>>(s,w);
     return launched(error);
 }

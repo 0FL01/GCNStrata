@@ -83,6 +83,8 @@ void validate(const Qwen4HeadEp4Options& o){
     need(qwen4_head_ep4_gdn_profile_valid(o.gdn_profile),"explicit GDN numerical profile required");
     need(qwen4_head_ep4_expert_profile_valid(o.expert_profile),"explicit expert numerical profile required");
     need(qwen4_head_ep4_transport_valid(o.transport),"explicit exchange transport required");
+    need(!o.qsa4||(o.gdn_profile==Qwen4HeadEp4GdnProfile::Rows2Commit64&&
+        o.expert_profile==Qwen4HeadEp4ExpertProfile::Original),"QSA4 requires original/Rows2Commit64 probe profile");
     need(!o.pack.empty()&&!o.shards.empty()&&!o.ple_shard.empty(),"explicit native pack, original GGUF and PLE shard required");
     need(K::qwen4_ep4_qsa_layout::cells(o.max_context)&&o.bulk_rows>=8&&o.bulk_rows<=512,"350K capacity/bulk extent admission");
 }
@@ -91,12 +93,12 @@ Qwen4HeadEp4Memory plan(const Qwen4HeadEp4Options& o,const head_ep4::Model& mode
     m.mapped_embedding=model.tensor("token_embd.weight").bytes;
     const auto ple=model.ple(false),head=model.head(false);
     for(int d=0;d<4;++d){
-        for(int l=0;l<Layers;++l)m.weights[d]+=model.layer(l,d,false).bytes();
+        for(int l=0;l<Layers;++l)m.weights[d]+=model.layer(l,d,false,o.qsa4).bytes();
         m.weights[d]+=blobs_bytes(ple);if(d==3)m.weights[d]+=blobs_bytes(head);
         m.canonical[d]=30*align256(L::state_words*4)+align256(size_t(Hist)*D*4);
         m.pending[d]=30*align256(K::qwen4_ep4_gdn_scratch_bytes(o.bulk_rows));
-        if(L::qsa_active(d)){m.canonical[d]+=10*align256(K::qwen4_ep4_qsa_state_bytes(o.max_context));
-            m.pending[d]+=10*(align256(K::qwen4_ep4_qsa_scratch_bytes(o.max_context,o.bulk_rows))+align256(sizeof(K::Qwen4EP4QsaTicket)));}
+        if(L::qsa_active(d,o.qsa4)){m.canonical[d]+=10*align256(K::qwen4_ep4_qsa_state_bytes(o.max_context));
+            m.pending[d]+=10*(align256(K::qwen4_ep4_qsa_scratch_bytes(o.max_context,o.bulk_rows,L::qsa_local_heads(o.qsa4)))+align256(sizeof(K::Qwen4EP4QsaTicket)));}
         m.workspace[d]=workspace(nullptr,o.bulk_rows,d,nullptr);
         // At most eight verifier graphs and one prompt graph coexist. A new
         // prompt width destroys the prior prompt graph/arena after a global drain.
@@ -209,13 +211,13 @@ struct Qwen4HeadEp4Runtime::Impl {
             std::fprintf(stderr,"HEAD_EP4_HC_SELECTION dev=%d check_requested=%d selected_variant=%d transport=%s\n",d,int(o.check_hc),K::fused_gr_variant(),qwen4_head_ep4_transport_name(o.transport));}
         tracing=K::qwen4_phase_trace_requested();
         if(tracing)for(int d=0;d<4;++d){std::string e;need(K::qwen4_phase_trace_prepare(d,false,e),e);
-            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc));}
+            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d\n",d,options.qsa4?kQwen4HeadEp4Qsa4Math:qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc));}
         const auto emb=model.tensor("token_embd.weight");embedding_type=emb.tensor->type;embedding_row_bytes=model.embedding_row_bytes();
         need(emb.bytes==embedding_row_bytes*Vocab,"embedding byte census");
         ck(hipHostMalloc(&host_embedding,emb.bytes,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"single mapped original embedding");std::memcpy(host_embedding,emb.file->tensor_data(*emb.tensor),emb.bytes);
         for(int d=0;d<4;++d){device(d);void* alias=nullptr;ck(hipHostGetDevicePointer(&alias,host_embedding,0),"embedding owner alias");rank[d]->embedding=alias;}
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];
-            for(int l=0;l<Layers;++l){auto host=model.layer(l,d,true);auto p=r.upload(host.blobs,l);auto& a=r.layer[l];a.is_qsa=host.qsa;a.phase=host.phase;
+            for(int l=0;l<Layers;++l){auto host=model.layer(l,d,true,o.qsa4);auto p=r.upload(host.blobs,l);auto& a=r.layer[l];a.is_qsa=host.qsa;a.phase=host.phase;
                 auto f=[&](const std::string& s){return static_cast<float*>(p.at(s));};auto h=[&](const std::string& s){return static_cast<uint16_t*>(p.at(s));};
                 for(int k=0;k<2;++k){const auto tag="hc"+std::to_string(k)+"_";a.body.hc[k]={h(tag+"down"),h(tag+"up"),h(tag+"inject"),f(tag+"norm")};}
                 a.body.router=h("router");a.body.shared_gate_scalar=h("shared_scalar");a.body.shared_gate=p.at("shared_gate");a.body.shared_up=p.at("shared_up");a.body.shared_down=p.at("shared_down");
@@ -223,21 +225,21 @@ struct Qwen4HeadEp4Runtime::Impl {
                 if(!a.is_qsa){a.gdn={p.at("qkv"),p.at("z"),p.at("mixer_out"),h("alpha"),h("beta"),f("conv"),f("gamma"),f("dt"),f("a")};
                     a.state_arena=r.allocate(align256(L::state_words*4));a.gdn_state={static_cast<float*>(a.state_arena),static_cast<float*>(a.state_arena)+L::recurrent_words};
                     const auto n=K::qwen4_ep4_gdn_scratch_bytes(o.bulk_rows);a.pending_arena=r.allocate(align256(n));need(K::qwen4_ep4_gdn_bind(a.pending_arena,n,o.bulk_rows,a.gs),"GDN pending bind");
-                }else if(L::qsa_active(d)){a.qsa={p.at("q"),p.at("k"),p.at("v"),p.at("mixer_out"),h("index_q"),h("index_k"),f("q_norm"),f("k_norm"),f("index_q_norm"),f("index_k_norm")};
-                    const auto ns=K::qwen4_ep4_qsa_state_bytes(o.max_context),np=K::qwen4_ep4_qsa_scratch_bytes(o.max_context,o.bulk_rows);
+                }else if(L::qsa_active(d,o.qsa4)){a.qsa={p.at("q"),p.at("k"),p.at("v"),p.at("mixer_out"),h("index_q"),h("index_k"),f("q_norm"),f("k_norm"),f("index_q_norm"),f("index_k_norm")};
+                    const auto ns=K::qwen4_ep4_qsa_state_bytes(o.max_context),np=K::qwen4_ep4_qsa_scratch_bytes(o.max_context,o.bulk_rows,L::qsa_local_heads(o.qsa4));
                     a.state_arena=r.allocate(align256(ns));a.pending_arena=r.allocate(align256(np));a.ticket=static_cast<K::Qwen4EP4QsaTicket*>(r.allocate(align256(sizeof(K::Qwen4EP4QsaTicket))));
-                    need(K::qwen4_ep4_qsa_bind_state(a.state_arena,ns,o.max_context,a.qsa_state),"QSA canonical bind");need(K::qwen4_ep4_qsa_bind_scratch(a.pending_arena,np,o.max_context,o.bulk_rows,a.qs),"QSA pending bind");}
+                    need(K::qwen4_ep4_qsa_bind_state(a.state_arena,ns,o.max_context,a.qsa_state),"QSA canonical bind");need(K::qwen4_ep4_qsa_bind_scratch(a.pending_arena,np,o.max_context,o.bulk_rows,a.qs,L::qsa_local_heads(o.qsa4)),"QSA pending bind");}
                 std::fprintf(stderr,"HEAD_EP4_BANK dev=%d layer=%d experts=64 owner_modulo=4 phase=%d expert_bytes=%zu original_device_copy=0\n",d,l,int(a.phase),bank.bytes);
             }
             auto p=r.upload(model.ple(true),-1);r.ple.key_bf16=static_cast<uint16_t*>(p.at("ple_key"));r.ple.value_bf16=static_cast<uint16_t*>(p.at("ple_value"));
             r.ple.norm_key=static_cast<float*>(p.at("ple_norm_key"));r.ple.norm_query=static_cast<float*>(p.at("ple_norm_query"));r.ple.norm_conv=static_cast<float*>(p.at("ple_norm_conv"));r.ple.conv1d_f16=static_cast<uint16_t*>(p.at("ple_conv"));
             r.history=static_cast<float*>(r.allocate(align256(size_t(Hist)*D*4)));auto* work=r.allocate(census.workspace[d]);workspace(work,o.bulk_rows,d,&r.ws);
-            std::array<CommitView,Layers> views{};for(int l=0;l<Layers;++l){const auto& a=r.layer[l];views[l]={a.is_qsa?(L::qsa_active(d)?&a.qs.control->status:nullptr):a.gs.status,a.is_qsa?a.qsa_state.frontier:nullptr};}
+            std::array<CommitView,Layers> views{};for(int l=0;l<Layers;++l){const auto& a=r.layer[l];views[l]={a.is_qsa?(L::qsa_active(d,o.qsa4)?&a.qs.control->status:nullptr):a.gs.status,a.is_qsa?a.qsa_state.frontier:nullptr};}
             ck(cudaMemcpyAsync(r.ws.commit_views,views.data(),sizeof views,cudaMemcpyHostToDevice,r.stream),"immutable commit status views");ck(cudaStreamSynchronize(r.stream),"commit views host lifetime join");
             if(d==3){p=r.upload(model.head(true),-2);r.head_hc={static_cast<uint16_t*>(p.at("head_down")),static_cast<uint16_t*>(p.at("head_up")),nullptr,static_cast<float*>(p.at("head_norm"))};r.head=p.at("head");r.head_type=model.tensor("output.weight").tensor->type;r.head_row_bytes=K::native_mmvq_weight_bytes(r.head_type,N,1);}
             std::string e;r.gemm=std::make_unique<P::Gemm>();need(r.gemm->init_external(r.stream,nullptr,0,r.ws.blas,BlasWorkspace,e),e);r.mmq=std::make_unique<P::mmq::Context>();
             ck(cudaStreamSynchronize(r.stream),"initialized owner join");need(r.explicit_bytes==census.weights[d]+census.canonical[d]+census.pending[d]+census.workspace[d],"explicit allocation census differs");
-            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
+            std::fprintf(stderr,"HEAD_EP4_OWNER_COMPLETE math=%s dev=%d layers=40 experts=2560 weight_bytes=%zu canonical_bytes=%zu pending_bytes=%zu workspace_bytes=%zu transport_limit_bytes=%zu full_byte_readback=1 original_dense=1 original_head=%d\n",options.qsa4?kQwen4HeadEp4Qsa4Math:qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),d,census.weights[d],census.canonical[d],census.pending[d],census.workspace[d],census.transport[d],int(d==3));
         }
         K::PleIoOptions io;io.mode=K::PleIo::Mmap;io.lock=true;io.head_dim=128;std::string e;need(table.open(o.ple_shard,e,io),e);need(table.head_dim()==128&&table.rows()==160003584ull,"original Qwen4 PLE table extent");ple_consts=K::ple_artifact_consts();
         initialized=true;reset();reserve_check();
@@ -248,7 +250,7 @@ struct Qwen4HeadEp4Runtime::Impl {
         need(drain(),"reset common drain failed");if(discard)graphs_clear();pending_frame=nullptr;
         need(generation<std::numeric_limits<uint64_t>::max(),"runtime generation exhausted");++generation;
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemsetAsync(r.history,0,size_t(Hist)*D*4,r.stream),"reset PLE canonical history");
-            for(auto& a:r.layer){if(!a.is_qsa){ck(cudaMemsetAsync(a.state_arena,0,L::state_words*4,r.stream),"reset GDN canonical state");ck(cudaMemsetAsync(a.gs.status,0,4,r.stream),"reset GDN status");}else if(L::qsa_active(d)){std::string e;need(K::qwen4_ep4_qsa_reset(a.qsa_state,a.qs,r.stream,e),e);}}
+            for(auto& a:r.layer){if(!a.is_qsa){ck(cudaMemsetAsync(a.state_arena,0,L::state_words*4,r.stream),"reset GDN canonical state");ck(cudaMemsetAsync(a.gs.status,0,4,r.stream),"reset GDN status");}else if(L::qsa_active(d,options.qsa4)){std::string e;need(K::qwen4_ep4_qsa_reset(a.qsa_state,a.qs,r.stream,e),e);}}
             ck(cudaMemsetAsync(r.ws.body.hc_sync,0,K::kFusedGrSyncWords*4,r.stream),"reset HC counters");if(d==3)ck(cudaMemsetAsync(r.ws.argmax,0,K::argmax_rows_scratch_bytes(8),r.stream),"reset head counters");}
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemsetAsync(r.ws.expected_pos,0,4,r.stream),"reset logical frontier");status_after_commit<<<1,64,0,r.stream>>>(r.ws.commit_views,r.ws.expected_pos,r.ws.status);}
         need(drain(),"reset state drain failed");check_commit_status();
@@ -293,8 +295,8 @@ struct Qwen4HeadEp4Runtime::Impl {
                     need(K::qwen4_ep4_gdn_produce_narrow(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,r.stream,e),e);
                 else need(K::qwen4_ep4_gdn_produce(a.gdn,a.gdn_state,a.gs,s.body.mixed,s.mixer_partial,t,r.mmq.get(),r.stream,e),e);
             }
-            else if(L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_produce(a.qsa,a.qsa_state,a.qs,s.body.mixed,s.mixer_partial,a.ticket,t,rope,r.mmq.get(),r.stream,e),e);
-            mark(K::Q4Phase::HandoffBegin,l);const unsigned mask=a.is_qsa?L::qsa_producers:15u;
+            else if(L::qsa_active(r.dev,options.qsa4))need(K::qwen4_ep4_qsa_produce(a.qsa,a.qsa_state,a.qs,s.body.mixed,s.mixer_partial,a.ticket,t,rope,r.mmq.get(),r.stream,e),e);
+            mark(K::Q4Phase::HandoffBegin,l);const unsigned mask=a.is_qsa?L::qsa_mask(options.qsa4):15u;
             if(exchange)need(exchange->record(r.dev,2*l,t,mask,s.mixer_partial,s.mixer_sum,e),e);
             else if(mask&(1u<<r.dev))ck(cudaMemcpyAsync(s.mixer_sum,s.mixer_partial,size_t(t)*N*4,cudaMemcpyDeviceToDevice,r.stream),"warm local mixer consumer");
             else ck(cudaMemsetAsync(s.mixer_sum,0,size_t(t)*N*4,r.stream),"warm inactive mixer consumer");
@@ -312,7 +314,7 @@ struct Qwen4HeadEp4Runtime::Impl {
             status_after_layer<<<1,256,0,r.stream>>>(s.R,size_t(t)*D,a.is_qsa?nullptr:a.gs.status,a.is_qsa?a.qsa_state.frontier:nullptr,a.is_qsa?a.qs.control:nullptr,a.ticket,s.expert.plan->counts+2,t,s.status+l);
             if(!warming&&options.allow_diagnostic_verdict_fault&&r.dev==fault_rank&&l==fault_layer)
                 inject_retained_verdict<<<1,1,0,r.stream>>>(s.status+l);
-            if(warming&&a.is_qsa&&L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,s.keep,rope,r.stream,e),e);
+            if(warming&&a.is_qsa&&L::qsa_active(r.dev,options.qsa4))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,s.keep,rope,r.stream,e),e);
             mark(K::Q4Phase::LayerDone,l);
         }
         if(r.dev==3){mark(K::Q4Phase::HeadBegin);head(r,t,mode);mark(K::Q4Phase::HeadPickDone);}
@@ -324,7 +326,7 @@ struct Qwen4HeadEp4Runtime::Impl {
                 if(qwen4_head_ep4_gdn_rows2(options.gdn_profile,t))
                     need(K::qwen4_ep4_gdn_commit_narrow(a.gdn_state,a.gs,t,r.ws.keep,K::Qwen4EP4GdnNarrowProfile::Rows2CommitBounded,nullptr,r.stream,e),e);
                 else need(K::qwen4_ep4_gdn_commit(a.gdn_state,a.gs,t,r.ws.keep,r.stream,e),e);
-            }else if(L::qsa_active(r.dev))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,r.ws.keep,rope,r.stream,e),e);
+            }else if(L::qsa_active(r.dev,options.qsa4))need(K::qwen4_ep4_qsa_commit(a.qsa,a.qsa_state,a.qs,a.ticket,t,r.ws.keep,rope,r.stream,e),e);
         }
         commit_ple_prefix<<<D/256,256,0,r.stream>>>(r.history,r.ws.ple_norm,r.ws.keep,t);
         status_after_commit<<<1,64,0,r.stream>>>(r.ws.commit_views,r.ws.expected_pos,r.ws.status);ck(cudaGetLastError(),"all-layer accepted prefix enqueue");
@@ -392,7 +394,7 @@ struct Qwen4HeadEp4Runtime::Impl {
         need(initialized&&!commit_started,"cannot abort a failed canonical commit or uninitialized runtime");const uint64_t cancellation=cancel_serial.load(std::memory_order_acquire);const bool discard=failed||cancelled.load();
         need(drain(),"abort common join failed");set_active(nullptr);flight=false;const int32_t zero=0,expected=int32_t(pos);
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemcpyAsync(r.ws.keep,&zero,4,cudaMemcpyHostToDevice,r.stream),"abort keep0");ck(cudaMemcpyAsync(r.ws.expected_pos,&expected,4,cudaMemcpyHostToDevice,r.stream),"abort accepted frontier");
-            for(auto& a:r.layer){if(!a.is_qsa){ck(cudaMemsetAsync(a.gs.status,0,4,r.stream),"discard readonly GDN producer status");continue;}if(!L::qsa_active(d))continue;
+            for(auto& a:r.layer){if(!a.is_qsa){ck(cudaMemsetAsync(a.gs.status,0,4,r.stream),"discard readonly GDN producer status");continue;}if(!L::qsa_active(d,options.qsa4))continue;
                 K::Qwen4EP4QsaFrontier f{};K::Qwen4EP4QsaControl c{};K::Qwen4EP4QsaTicket ticket{};
                 ck(cudaMemcpy(&f,a.qsa_state.frontier,sizeof f,cudaMemcpyDeviceToHost),"abort QSA ownership witness");ck(cudaMemcpy(&c,a.qs.control,sizeof c,cudaMemcpyDeviceToHost),"abort QSA control witness");ck(cudaMemcpy(&ticket,a.ticket,sizeof ticket,cudaMemcpyDeviceToHost),"abort QSA ticket witness");
                 need(f.position==pos,"abort cannot restore a changed canonical frontier");
@@ -426,7 +428,7 @@ bool Qwen4HeadEp4Runtime::copy_logits(int row,std::vector<float>& out,std::strin
 bool Qwen4HeadEp4Runtime::state_digest(std::array<uint64_t,4>& out,std::string& e)const{
     std::lock_guard<std::mutex> lock(p_->api);try{need(p_->initialized&&!p_->failed&&!p_->pending&&p_->drain(),"state digest requires healthy committed frontier");
         for(int d=0;d<4;++d){device(d);const auto& r=*p_->rank[d];uint64_t h=fnv(1469598103934665603ull,&p_->pos,sizeof p_->pos);h=hash_device(h,r.history,size_t(Hist)*D*4);
-            for(const auto& a:r.layer){if(!a.is_qsa){h=hash_device(h,a.state_arena,L::state_words*4);continue;}if(!L::qsa_active(d))continue;const auto& s=a.qsa_state;K::Qwen4EP4QsaFrontier f{};ck(cudaMemcpy(&f,s.frontier,sizeof f,cudaMemcpyDeviceToHost),"logical QSA frontier");need(f.position==p_->pos&&f.pending_owner==0,"committed QSA frontier differs");
+            for(const auto& a:r.layer){if(!a.is_qsa){h=hash_device(h,a.state_arena,L::state_words*4);continue;}if(!L::qsa_active(d,p_->options.qsa4))continue;const auto& s=a.qsa_state;K::Qwen4EP4QsaFrontier f{};ck(cudaMemcpy(&f,s.frontier,sizeof f,cudaMemcpyDeviceToHost),"logical QSA frontier");need(f.position==p_->pos&&f.pending_owner==0,"committed QSA frontier differs");
                 for(const void* v:{static_cast<const void*>(s.k),static_cast<const void*>(s.v)})h=hash_device(h,v,size_t(p_->pos)*256);
                 h=hash_device(h,s.k_scale,size_t(p_->pos)*8);h=hash_device(h,s.v_scale,size_t(p_->pos)*8);
                 h=hash_device(h,s.tail,3*128*4);h=hash_device(h,s.dead,128*4);h=hash_device(h,s.pooled,size_t(p_->pos/4+1)*128*4);h=hash_device(h,s.block_pos,4);}

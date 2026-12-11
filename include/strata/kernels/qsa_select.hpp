@@ -40,6 +40,15 @@ void qsa_block_scores(const float* pooled, const float* dead, const float* q_idx
                       int64_t active_blocks = -1);   ///< perf-review C-1: > 0 launches only this many blocks (the
                                                      ///< batch's largest n_bid + 1; not for a captured graph)
 
+/// Bounded captured bulk scorer. Up to512 queries, grouped by8; same scalar
+/// arithmetic and live output bytes as qsa_block_scores. Current device steps
+/// control work after context growth or restoration; no host context bound.
+/// False enqueues nothing on unsupported geometry/pointers/count/grid choice.
+///64 or256 CTAs per query group are explicit scheduling discriminators.
+bool qsa_block_scores_batch8(const float* pooled, const float* dead, const float* q_idx,
+    const int32_t* steps, int64_t nq, int64_t max_blocks, const QsaShapes& s,
+    float* scores, void* stream, int ctas_per_group = 256);
+
 /// qsa_block_scores for `nq` queries of different slots, query i scoring its own slot's keys (pooled[i], dead[i]; host
 /// arrays of device pointers): one launch whose blocks each compute exactly what the single-query call computes.
 /// False (nothing launched) where that call would run another kernel (nq > 8, STRATA_SCORES_MULTI=0): loop instead.

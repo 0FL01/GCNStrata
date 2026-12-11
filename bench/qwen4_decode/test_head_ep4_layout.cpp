@@ -65,20 +65,35 @@ int main() {
         need(channels.size() == 8192 && values.size() == 4096 && query.size() == 16 && kv.size() == 2,
              "incomplete projection coverage");
 
+        std::set<int> qsa4_heads;
+        int qsa4_kv_copies[2] = {};
+        need(L::qsa_mask(false)==0x6 && L::qsa_mask(true)==0xf, "QSA ownership masks");
+        for (int rank = 0; rank < 4; ++rank) {
+            need(L::qsa_active(rank,true), "inactive QSA4 rank");
+            const int kv_head=L::qsa_kv_head(rank,true);
+            need(kv_head==rank/2, "QSA4 must replicate KV within rank pairs");
+            ++qsa4_kv_copies[kv_head];
+            const int first=L::qsa_first_head(rank,true);
+            for (int j=0;j<L::qsa_local_heads(true);++j)
+                need((first+j)/8==kv_head && qsa4_heads.insert(first+j).second, "QSA4 query ownership");
+        }
+        need(qsa4_heads.size()==16 && qsa4_kv_copies[0]==2 && qsa4_kv_copies[1]==2, "QSA4 ownership coverage");
+        need(!L::qsa_active(-1,true) && !L::qsa_active(4,true), "invalid QSA4 rank active");
+
         // Each source byte depends on both its block/row and byte offset.
         constexpr std::size_t source_size = 2048u * 128u * 34u;
         std::vector<uint8_t> source(source_size), destination;
         for (std::size_t i = 0; i < source.size(); ++i) source[i] = uint8_t((i * 131u + i / 34u * 17u) % 251u);
-        for (auto role : {Qwen4HeadEp4Columns::GdnOutput, Qwen4HeadEp4Columns::QsaOutput}) {
+        for (auto role : {Qwen4HeadEp4Columns::GdnOutput, Qwen4HeadEp4Columns::QsaOutput, Qwen4HeadEp4Columns::Qsa4Output}) {
             std::set<int> blocks;
             for (int rank = 0; rank < 4; ++rank) {
                 if (role == Qwen4HeadEp4Columns::QsaOutput && !L::qsa_active(rank)) continue;
                 need(qwen4_head_ep4_pack_q80_output(source.data(), source.size(), role, rank, destination, error), error.c_str());
-                const int nb = role == Qwen4HeadEp4Columns::GdnOutput ? 32 : 64;
+                const int nb = role == Qwen4HeadEp4Columns::QsaOutput ? 64 : 32;
                 for (int b = 0; b < nb; ++b) {
                     const int from = role == Qwen4HeadEp4Columns::GdnOutput ?
                         (rank * 4 + b / 4 % 4 + (b / 16) * 16) * 4 + b % 4 :
-                        (rank - 1) * 64 + b;
+                        (role == Qwen4HeadEp4Columns::QsaOutput ? (rank - 1) * 64 : rank * 32) + b;
                     need(blocks.insert(from).second, "duplicate output K block");
                     for (int row = 0; row < 2048; ++row)
                         need(std::memcmp(destination.data() + (std::size_t(row) * nb + b) * 34,
@@ -111,7 +126,7 @@ int main() {
                                         original.size(), error), "overlapping state unpack accepted");
         std::printf("{\"status\":\"PASS_CPU_HEAD_EP4_LAYOUT\",\"math\":\"%s\","
                     "\"unique_state_words\":%zu,\"unique_conv_channels\":8192,"
-                    "\"qsa_producers\":[1,2],\"qsa_kv_copies\":1,\"gpu_executed\":false}\n",
+                    "\"qsa_producers\":[1,2],\"qsa_kv_copies\":1,\"qsa4_kv_copies\":2,\"gpu_executed\":false}\n",
                     kQwen4HeadEp4Math, original.size());
         return 0;
     } catch (const std::exception& e) {

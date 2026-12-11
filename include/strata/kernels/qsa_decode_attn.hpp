@@ -77,6 +77,11 @@ bool qsa_decode_attn_slots(const float* q, const QsaAttnSlotPools& pools, const 
 void qsa_decode_attn_chunks_only(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps,
                                  int64_t cap, const QsaShapes& s, float* scratch, int64_t n_q, int daily_chunk,
                                  void* stream);
+// Diagnostic Qwen4 QSA4 attention: local Q4 over one replicated INT8 KV
+// head. Uses the fixed scalar chunk and v2 merge, not environment dispatch.
+bool qsa_decode_attn_local_g4(const float* q, const QsaAttnPools&, const int32_t* ids,
+                              const int32_t* steps, int64_t cap, const QsaShapes&,
+                              float* scratch, float* attn, int64_t n_q, void* stream);
 void qsa_decode_attn_merge_only(const int32_t* steps, int64_t cap, const QsaShapes& s, const float* scratch,
                                 float* attn, int64_t n_q, int v2, void* stream);
 /// qsa_decode_attn_batch for up to kAttnRowsMax queries of DIFFERENT sequences (batch slots), query z attending

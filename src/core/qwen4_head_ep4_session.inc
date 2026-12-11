@@ -44,6 +44,7 @@ bool Qwen4HeadEp4Runtime::save_session(const std::string& path,size_t& bytes,Ses
     std::lock_guard<std::mutex> lock(p_->api);status={};bytes=0;bool reading_device=false;
     try{
         need(p_->initialized&&!p_->failed&&!p_->cancelled.load()&&!p_->pending&&p_->pos>0,"SAVE requires a healthy consumed nonempty prefix");
+        need(!p_->options.qsa4,"QSA4 probe does not support session SAVE");
         need(!path.empty(),"SAVE requires a path");
         if(!p_->drain()){p_->failed=true;throw std::runtime_error("head EP4 session: SAVE common join failed");}
         const auto id=p_->session_identity(o);SessionSaveLive live;live.tokens=p_->tokens.size();live.kv_layers=20;
@@ -87,6 +88,7 @@ bool Qwen4HeadEp4Runtime::restore_session(const std::string& path,size_t& bytes,
     std::lock_guard<std::mutex> lock(p_->api);status={};bytes=0;touched=false;
     try{
         need(p_->initialized&&!p_->failed&&!p_->cancelled.load()&&!p_->pending,"RESTORE requires a healthy consumed prefix");
+        need(!p_->options.qsa4,"QSA4 probe does not support session RESTORE");
         need(!path.empty(),"RESTORE requires a path");const auto id=p_->session_identity(o);
         auto limits=head_ep4_session::limits(p_->options.max_context);limits.progress=o.progress;
         limits.admit=[&](uint64_t n,std::string& why){return ep4_session_ram(n,o.memory_reserve_bytes,why);};

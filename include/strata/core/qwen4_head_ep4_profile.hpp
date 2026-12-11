@@ -2,6 +2,8 @@
 #include <string_view>
 
 namespace strata::core {
+inline constexpr char kQwen4HeadEp4Qsa4Math[] =
+    "qwen4-head-ep4-gdn4-r2-commit64-qsa4-replicated-kv-original-experts-dense-head-probe-v1";
 // Immutable constructor option. The default preserves the retained full40
 // target. No environment read or late graph/session profile mutation is allowed.
 enum class Qwen4HeadEp4GdnProfile { Legacy=0, Rows2Commit64=1 };
