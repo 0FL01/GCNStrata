@@ -195,8 +195,8 @@ bool gfx906_opt_in(const char* name) {
 }
 // Empty PCIe-stage idea: closed PR #2223. Runtime gfx906/wave64 guards are local additions.
 // Snapshot per verifier before graph capture, not from the first device queried by the process.
-bool no_pcie_group_device(int device) {
-    if (!gfx906_opt_in("STRATA_NO_PCIE_GROUP") || device < 0) return false;
+bool gfx906_wave64_device(int device) {
+    if (device < 0) return false;
     cudaDeviceProp prop{};
     if (cudaGetDeviceProperties(&prop, device) != cudaSuccess) {
         (void) cudaGetLastError();
@@ -659,7 +659,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     release_gpu_fn().store(&release_live_verifiers);
     const bool device_ok = cudaGetDevice(&device_) == cudaSuccess;   // this stage's actual device
     // Dynamic PCIe balancing can request a nonempty share; retain its original graph.
-    no_pcie_group_ = device_ok && bal_ == nullptr && no_pcie_group_device(device_);
+    no_pcie_group_ = device_ok && bal_ == nullptr && gfx906_opt_in("STRATA_NO_PCIE_GROUP") && gfx906_wave64_device(device_);
     // The existing no-PCIe path rejects nonempty plans before publishing or DMA.
     omit_pcie_staging_ = no_pcie_group_ && gfx906_opt_in("STRATA_VERIFY_NO_PCIE_STAGING");
     rr_stats_ = route_resident_cfg().stats_on(device_);   // STRATA_ROUTE_RESIDENT: this GPU's counters, outside graph capture
@@ -1017,6 +1017,30 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
+    direct512_layers_ = 0;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    const bool iq4 = gfx906_opt_in("STRATA_IQ4_DIRECT512");
+    const bool q4 = gfx906_opt_in("STRATA_Q4_DIRECT512");
+    const bool q5 = gfx906_opt_in("STRATA_Q5_DIRECT512");
+    if (iq4 || q4 || q5) {
+        const auto& layout = strata::kernels::cpu::expert_layout();
+        if (device_ok && gfx906_wave64_device(device_) && g.n_layers == 40 && g.n_expert == 256 &&
+            g.n_embd == 2048 && g.n_ff == 512 && ss.k == 8 && hits.n_slots > 0 && hits.n_slots <= INT32_MAX &&
+            layout.native && layout.fmt.size() == 40 && layout.bytes.size() == 40 &&
+            (!hits.slot_off || slot_off_d_) && !qwen4_affine_gu::requested() && !std::getenv("STRATA_Q4_KQUANT_REUSE")) {
+            for (int l = int(lb_); l < le_; ++l) {
+                const auto& f = layout.fmt[l];
+                const bool selected = l < 8 ? iq4 && f.gu_type == 23 :
+                                      l < 32 ? q4 && f.gu_type == 12 : q5 && f.gu_type == 13;
+                if (selected && strata::kernels::qwen4_direct512_layout(f) && f.bytes == layout.bytes[l] &&
+                    (slot_off_d_ || size_t(hits.blob) >= f.bytes)) direct512_layers_ |= uint64_t(1) << l;
+            }
+        }
+        std::fprintf(stderr, "strata: direct512 dev=%d layers=[%lld,%lld) slots=%lld offsets=%d init_resident=%d eligible=0x%010llx\n",
+            device_, (long long)lb_, (long long)le_, (long long)hits.n_slots, !!slot_off_d_, all_resident_,
+            (unsigned long long)direct512_layers_);
+    }
+#endif
     const char* micro_trace_env = std::getenv("STRATA_Q4_MICRO_TRACE");
     if (qwen4_affine_gu::config().error) { err = qwen4_affine_gu::config().error; return false; }
     if (qwen4_affine_gu::requested()) {
@@ -1183,6 +1207,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     }
     // Each microbatch consumes its resident plan before the next layer/group.
     auto plan_slot = [&](int group) { return micro ? 0 : group; };
+    // One predicate for both plan suppression and consumption. MICRO uses
+    // the local group width, not the enclosing verification window.
+    auto direct512 = [&](int64_t l, int n) {
+        return direct512_layers_ && (direct512_layers_ & (uint64_t(1) << l)) &&
+               ar_on() && !ep4 && !ep_helper_.enabled() && n >= 1 && n <= 4;
+    };
     // S26 STRATA_LFUSE=1: where the shared expert's gate / scale fusions apply (the paths they replace are the ones taken)
     auto lfuse_on = [&](int n) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
@@ -2207,7 +2237,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // Each rank plans only its expert stripe after the Q8_1 image is
             // ready. All ranks return unweighted contributions in original slots.
         } else if (ar_on()) {
-            resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
+            if (!direct512(l, n)) resident_plan(ids_ + tb * K, n * (int) K, (int) K, hits_.d_res + l * g.n_expert, (int) g.n_expert,
                           hits_.cache_base, slot_off_d_, (long long) hits_.blob,
                           plan_ + (size_t) plan_slot(grp) * (size_t) (plan_i32_ + 16), (long long) max_t_ * K, nullptr, 0, cs, m_plan_err_);
         } else {
@@ -2429,6 +2459,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!ep_helper_.owner((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36,
                                       ids_ + tb * K, hit_scratch_, cs, err) ||
                     !ep_helper_.join((int)l, cs, err)) return false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            } else if (direct512(l, n)) {
+                Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
+                native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
+                    hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
+                    hit_scratch_, parts_out, m_plan_err_, cs);
+#endif
             } else grouped(p_ptr, p_start, p_counts, 0, parts_out);
             stamp(l, 20, grp);
             phase_stamp(Q4Phase::RoutedDownDone, int(l));

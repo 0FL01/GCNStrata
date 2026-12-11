@@ -5485,6 +5485,96 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     check("native_expert_grouped/down");
 }
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+namespace {
+static_assert(sizeof(block_iq4_xs) == 136 && sizeof(block_q4_K) == 144 && sizeof(block_q5_K) == 176 &&
+              sizeof(block_q6_K) == 210 && sizeof(block_q8_1) == 36);
+// IQ4_XS mode 7 DotG<23,1> calls the same vec_dot_iq4_xs_q8_1 as
+// Fmt<23>: k=lane,lane+32 then warp_sum. It is not a Q4_K nibble dot.
+// Q5_K GU and Q6_K Down each retain their own native Fmt::ipb and step.
+template<int TG> constexpr int direct_gu_bytes = TG == 23 ? 8 * sizeof(block_iq4_xs) :
+    TG == 12 ? 8 * sizeof(block_q4_K) : 8 * sizeof(block_q5_K);
+
+// One CTA owns exactly one hidden Q8 block. Resolve the actual resident slot
+// once per tile and publish one pointer per entry for the much wider Down.
+template<int TG>
+__global__ void __launch_bounds__(256) direct512_gu(const int32_t* ids, const int32_t* resident, int slots,
+        const uint8_t* cache, const unsigned long long* offsets, size_t stride, const block_q8_1* x,
+        const uint8_t** resolved, block_q8_1* hq, volatile uint32_t* error) {
+    __shared__ uint32_t staged[64 * 9];
+    __shared__ float gate[32], up[32];
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    const int entry = blockIdx.y, first = blockIdx.x * 32;
+    const int id = ids[entry], slot = unsigned(id) < 256 ? resident[id] : -1;
+    const auto* blob = unsigned(slot) < unsigned(slots) ? cache + (offsets ? offsets[slot] : slot * stride) : nullptr;
+    if (!first && !tid) {
+        resolved[entry] = blob;
+        if (!blob) { *error = 1; __threadfence_system(); }
+    }
+    if (!blob) return;
+    const auto* words = reinterpret_cast<const uint32_t*>(x + (entry / 8) * 64);
+    for (int i = tid; i < 64 * 9; i += 256) staged[i] = words[i];
+    __syncthreads();
+    const auto* activation = reinterpret_cast<const block_q8_1*>(staged);
+#pragma unroll
+    for (int j = warp; j < warp + 32; j += 8) {
+        const auto* row = blob + (first + j) * direct_gu_bytes<TG>;
+        const float g = row_dot<TG>(row, activation, 8, lane);
+        const float u = row_dot<TG>(row + 512 * direct_gu_bytes<TG>, activation, 8, lane);
+        if (!lane) { gate[j] = g; up[j] = u; }
+    }
+    __syncthreads();
+    if (tid < 32) {
+#pragma clang fp contract(off)
+        const float g = gate[tid];
+        const float h = (g / (1.0f + __expf(-g))) * up[tid];
+        q8_1_store(h, hq, entry * 512 + first + tid);
+    }
+}
+
+template<int TG>
+__global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* resolved,
+                                                       const block_q8_1* hq, float* parts) {
+    const int entry = blockIdx.y, lane = threadIdx.x & 31;
+    const int row = blockIdx.x * 8 + (threadIdx.x >> 5);
+    const auto* blob = resolved[entry];
+    if (!blob) return;
+    constexpr int TD = TG == 13 ? 14 : 13;
+    constexpr int bytes = 2 * (TD == 14 ? sizeof(block_q6_K) : sizeof(block_q5_K));
+    const auto* w = blob + 1024 * direct_gu_bytes<TG> + row * bytes;
+    const float s = row_dot<TD>(w, hq + entry * 16, 2, lane);
+    if (!lane) parts[entry * 2048 + row] = s;
+}
+} // namespace
+
+void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
+                            const uint8_t* cache, const unsigned long long* offsets, size_t stride,
+                            const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
+    const int entries = tokens * 8;
+    auto s = static_cast<cudaStream_t>(stream);
+    auto resolved = static_cast<const uint8_t**>(scratch);
+    auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
+    auto launch = [&](auto type) {
+        constexpr int TG = decltype(type)::value;
+        direct512_gu<TG><<<dim3(16, entries), 256, 0, s>>>(ids, resident, slots, cache, offsets, stride,
+            static_cast<const block_q8_1*>(xq), resolved, hq, error);
+        check("direct512/gu_hq");
+        qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone, stream);
+        qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone, stream);
+        direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
+        check("direct512/down");
+    };
+    switch (gu_type) {
+        case 23: launch(std::integral_constant<int,23>{}); break;
+        case 12: launch(std::integral_constant<int,12>{}); break;
+#ifdef STRATA_Q6K_EXPERTS
+        case 13: launch(std::integral_constant<int,13>{}); break;
+#endif
+        default: std::fprintf(stderr, "direct512: unsupported GU %d\n", gu_type); std::exit(1);
+    }
+}
+#endif
+
 #include "qwen4_kquant_grouped.cuh"
 
 }  // namespace strata::kernels
