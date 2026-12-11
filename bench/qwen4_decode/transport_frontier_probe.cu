@@ -38,7 +38,7 @@ float payload(int seed,int phase,int rank,int word){return float((seed*47+phase*
 template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
     const float* input,float* output,Peers<float> storage,Peers<unsigned> flags,
     Peers<unsigned> errors,const unsigned* control,int words,int chunks,int rank,
-    int phase,unsigned mask,int omit_rank,int omit_phase) {
+    int phase,unsigned mask,int omit_rank,int omit_phase,int error_poll_stride) {
     const int chunk=blockIdx.x,slot=phase&1;
     const int begin=words*chunk/chunks,end=words*(chunk+1)/chunks;
     __shared__ unsigned failed;
@@ -64,7 +64,7 @@ template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
             for(int d=0;d<Ranks;++d)reinterpret_cast<volatile unsigned*>(flags.p[d])[at]=epoch;
             __threadfence_system();
         }
-        const auto started=wall_clock64();
+        const auto started=wall_clock64();unsigned polls=0;
         for(;;) {
             bool ready=true;
             for(int d=0;d<Ranks;++d) {
@@ -74,9 +74,13 @@ template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
                 ready=ready&&seen==epoch;
             }
             if(failed||ready)break;
-            if(reinterpret_cast<const volatile unsigned*>(control)[1]){failed=4;break;}
-            for(int d=0;d<Ranks;++d)
-                if(reinterpret_cast<const volatile unsigned*>(errors.p[d])[chunk]){failed=16;break;}
+            // Ready flags are local UC reads on every iteration. Amortize
+            // remote cancel/error polls; keep the local timeout unconditional.
+            if((polls++&unsigned(error_poll_stride-1))==0) {
+                if(reinterpret_cast<const volatile unsigned*>(control)[1]){failed=4;break;}
+                for(int d=0;d<Ranks;++d)
+                    if(reinterpret_cast<const volatile unsigned*>(errors.p[d])[chunk]){failed=16;break;}
+            }
             if(failed)break;
             if((wall_clock64()-started)*40ull>WaitNs){failed=1;break;}
             __nanosleep(100);
@@ -107,7 +111,7 @@ template<bool Pull> __global__ __launch_bounds__(Threads) void chunk_exchange(
 __global__ __launch_bounds__(Threads) void chunk_scatter(
     const float* input,float* output,Peers<float> storage,Peers<unsigned> flags,
     Peers<unsigned> errors,const unsigned* control,int words,int chunks,int rank,
-    int phase,unsigned mask,int omit_rank,int omit_phase) {
+    int phase,unsigned mask,int omit_rank,int omit_phase,int error_poll_stride) {
     const int chunk=blockIdx.x,owner=chunk%Ranks,slot=phase&1;
     const int begin=words*chunk/chunks,end=words*(chunk+1)/chunks;
     __shared__ unsigned failed;
@@ -125,7 +129,7 @@ __global__ __launch_bounds__(Threads) void chunk_scatter(
             __threadfence_system();
         }
         if(rank==owner) {
-            const auto started=wall_clock64();
+            const auto started=wall_clock64();unsigned polls=0;
             for(;;) {
                 bool ready=true;
                 for(int d=0;d<Ranks;++d) {
@@ -134,8 +138,10 @@ __global__ __launch_bounds__(Threads) void chunk_scatter(
                     if(seen>epoch){failed=8;break;}ready=ready&&seen==epoch;
                 }
                 if(failed||ready)break;
-                if(reinterpret_cast<const volatile unsigned*>(control)[1]){failed=4;break;}
-                for(int d=0;d<Ranks;++d)if(reinterpret_cast<const volatile unsigned*>(errors.p[d])[chunk]){failed=16;break;}
+                if((polls++&unsigned(error_poll_stride-1))==0) {
+                    if(reinterpret_cast<const volatile unsigned*>(control)[1]){failed=4;break;}
+                    for(int d=0;d<Ranks;++d)if(reinterpret_cast<const volatile unsigned*>(errors.p[d])[chunk]){failed=16;break;}
+                }
                 if(failed)break;
                 if((wall_clock64()-started)*40ull>WaitNs){failed=1;break;}
                 __nanosleep(100);
@@ -161,12 +167,14 @@ __global__ __launch_bounds__(Threads) void chunk_scatter(
         }
     }
     if(threadIdx.x==0) {
-        const auto started=wall_clock64();const size_t at=(size_t(2)*Ranks*chunks+slot*chunks+chunk)*Stride;
+        const auto started=wall_clock64();unsigned polls=0;const size_t at=(size_t(2)*Ranks*chunks+slot*chunks+chunk)*Stride;
         for(;;) {
             const unsigned seen=reinterpret_cast<const volatile unsigned*>(flags.p[rank])[at];
             if(seen>epoch){failed=8;break;}if(seen==epoch)break;
-            if(reinterpret_cast<const volatile unsigned*>(control)[1]){failed=4;break;}
-            for(int d=0;d<Ranks;++d)if(reinterpret_cast<const volatile unsigned*>(errors.p[d])[chunk]){failed=16;break;}
+            if((polls++&unsigned(error_poll_stride-1))==0) {
+                if(reinterpret_cast<const volatile unsigned*>(control)[1]){failed=4;break;}
+                for(int d=0;d<Ranks;++d)if(reinterpret_cast<const volatile unsigned*>(errors.p[d])[chunk]){failed=16;break;}
+            }
             if(failed)break;
             if((wall_clock64()-started)*40ull>WaitNs){failed=1;break;}
             __nanosleep(100);
@@ -182,7 +190,7 @@ __global__ __launch_bounds__(Threads) void chunk_scatter(
 
 struct Sample {double body_us=0,host_us=0;};
 struct Probe {
-    int mode,t,words,chunks,omit_rank=-1,omit_phase=-1;
+    int mode,t,words,chunks,error_poll_stride,omit_rank=-1,omit_phase=-1;
     unsigned epoch=0;
     std::array<hipStream_t,Ranks> stream{};
     std::array<hipGraph_t,Ranks> graph{};
@@ -194,9 +202,10 @@ struct Probe {
     std::array<unsigned*,Ranks> device_control{};
     unsigned* control=nullptr;
     std::unique_ptr<strata::core::Qwen4EP4Exchange> baseline;
-    explicit Probe(int m,int tokens,int width,int c,int omit=-1,int phase=-1):
-        mode(m),t(tokens),words(tokens*width),chunks(c),omit_rank(omit),omit_phase(phase) {
+    explicit Probe(int m,int tokens,int width,int c,int poll_stride,int omit=-1,int phase=-1):
+        mode(m),t(tokens),words(tokens*width),chunks(c),error_poll_stride(poll_stride),omit_rank(omit),omit_phase(phase) {
         need(chunks>=1&&chunks<=MaxChunks&&words%chunks==0,"bounded integral chunks");
+        need(error_poll_stride>=1&&error_poll_stride<=256&&!(error_poll_stride&(error_poll_stride-1)),"power-of-two error poll stride");
         ck(hipHostMalloc(reinterpret_cast<void**>(&control),64,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"control");
         std::fill(control,control+16,0u);
         for(int d=0;d<Ranks;++d) {
@@ -238,9 +247,9 @@ struct Probe {
             for(int p=0;p<Phases;++p) {
                 auto* x=input[d]+size_t(p)*words;auto* y=output[d]+size_t(p)*words;
                 if(!mode){std::string e;need(baseline->record(d,p,words/2048,mask_at(p),x,y,e),e.c_str());}
-                else if(mode==1)chunk_exchange<false><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase);
-                else if(mode==2)chunk_exchange<true><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase);
-                else chunk_scatter<<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase);
+                else if(mode==1)chunk_exchange<false><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
+                else if(mode==2)chunk_exchange<true><<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
+                else chunk_scatter<<<chunks,Threads,0,stream[d]>>>(x,y,storage,flags,errors,device_control[d],words,chunks,d,p,mask_at(p),omit_rank,omit_phase,error_poll_stride);
             }
             ck(hipStreamEndCapture(stream[d],&graph[d]),"capture end");
             ck(hipGraphInstantiate(&exec[d],graph[d],nullptr,nullptr,0),"graph instantiate");
@@ -320,7 +329,9 @@ int main(int argc,char** argv) {
     setvbuf(stdout,nullptr,_IONBF,0);
     try {
         const int cycles=argc>1?std::stoi(argv[1]):8,width=argc>2?std::stoi(argv[2]):2048,chunks=argc>3?std::stoi(argv[3]):8;
-        need(cycles>=3&&cycles<=64&&(width==2048||width==8192)&&chunks>=1&&chunks<=MaxChunks,"usage: probe [cycles3..64] [row_width2048|8192] [chunks1..16]");
+        const int error_poll_stride=argc>4?std::stoi(argv[4]):1;
+        need(cycles>=3&&cycles<=64&&(width==2048||width==8192)&&chunks>=1&&chunks<=MaxChunks&&error_poll_stride>=1&&error_poll_stride<=256&&!(error_poll_stride&(error_poll_stride-1)),"usage: probe [cycles3..64] [row_width2048|8192] [chunks1..16] [error_poll_stride power-of-two1..256]");
+        std::printf("{\"kind\":\"control_policy\",\"error_poll_stride\":%d,\"local_ready_each_iteration\":true,\"timeout_each_iteration\":true,\"initial_cancel_each_phase\":true}\n",error_poll_stride);
         int count=0;ck(hipGetDeviceCount(&count),"device count");need(count==4,"exactly four exclusive devices");
         std::printf("{\"kind\":\"identity\",\"phases\":80,\"row_width\":%d,\"chunks\":%d,\"threads\":256,\"all4_barrier\":true,\"qsa_mask6_phases\":10,\"two_slots\":true,\"separate_kernel_each_phase\":true,\"full_model_claim\":false,\"production_dispatch_changed\":false}\n",width,chunks);
         for(int d=0;d<Ranks;++d) {
@@ -331,7 +342,7 @@ int main(int argc,char** argv) {
             std::printf("{\"kind\":\"gpu\",\"rank\":%d,\"name\":\"%s\",\"arch\":\"%s\",\"CU\":%d,\"HBM_bytes\":%zu,\"push_max_resident_blocks_per_CU\":%d,\"pull_max_resident_blocks_per_CU\":%d,\"scatter_max_resident_blocks_per_CU\":%d}\n",d,prop.name,prop.gcnArchName,prop.multiProcessorCount,prop.totalGlobalMem,push,pull,scatter);
         }
         for(int t:{2,3,8}) {
-            std::array<std::unique_ptr<Probe>,4> p;for(int m=0;m<4;++m)p[m]=std::make_unique<Probe>(m,t,width,chunks);
+            std::array<std::unique_ptr<Probe>,4> p;for(int m=0;m<4;++m)p[m]=std::make_unique<Probe>(m,t,width,chunks,error_poll_stride);
             for(int m=0;m<4;++m){for(int seed:{19,71,19}){p[m]->bind(seed);Sample s;need(p[m]->run(s),"own complete window");p[m]->verify(seed);}std::printf("{\"kind\":\"own_payload_gate\",\"mode\":\"%s\",\"T\":%d,\"AB_A_rebind\":true,\"all80_phases_all4_ranks_all_words\":true,\"monotonic_epoch\":true}\n",name(m),t);}
             std::array<std::vector<double>,4> body,host;
             for(int cycle=0;cycle<cycles;++cycle)for(int m:{0,1,2,3,3,2,1,0}) {
@@ -342,11 +353,11 @@ int main(int argc,char** argv) {
         }
         for(int m:{1,2,3}) {
             for(bool cancel:{false,true}) {
-                Probe broken(m,3,width,chunks,3,20);broken.bind(23);Sample s;
+                Probe broken(m,3,width,chunks,error_poll_stride,3,20);broken.bind(23);Sample s;
                 need(!broken.run(s,cancel),"omitted-rank publication must reject");need(s.host_us<1500000.,"fault drain bounded to1.5s");
                 std::printf("{\"kind\":\"fault_gate\",\"mode\":\"%s\",\"rank\":3,\"phase\":20,\"cancel\":%s,\"common_drain_before_free\":true,\"complete_host_us\":%.6f}\n",name(m),cancel?"true":"false",s.host_us);
             }
-            Probe restored(m,3,width,chunks);restored.bind(91);Sample s;need(restored.run(s),"recreated arena must work");restored.verify(91);
+            Probe restored(m,3,width,chunks,error_poll_stride);restored.bind(91);Sample s;need(restored.run(s),"recreated arena must work");restored.verify(91);
             std::printf("{\"kind\":\"recreate_gate\",\"mode\":\"%s\",\"fresh_arena_payload_exact\":true}\n",name(m));
         }
         std::puts("{\"kind\":\"closure\",\"status\":\"PASS_TRANSPORT_FRONTIER\",\"model_compute\":false,\"AgentOps_qualified\":false}");
