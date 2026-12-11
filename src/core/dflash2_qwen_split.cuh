@@ -1,7 +1,8 @@
-// Inspection executable only. No peer mappings, foreign device pointers, or
+// Synchronous asks only. No peer mappings, foreign device pointers, or
 // cross-device events. Each helper owns one stream and one slab. The pinned
 // mailbox outlives all streams (including on a partially submitted ask).
 constexpr int kShardRows = kVocab / 4, kShardLists = kShardRows / kHeadCta;
+static_assert(kTop * 4 == 64);
 static_assert(kShardLists * kHeadCta * 4 == kVocab);
 
 __global__ void join_heads(const DeviceResult* shards, DeviceResult* out) {
@@ -31,23 +32,46 @@ struct HeadSplit {
     DeviceResult* gathered{};
     bool active = false;
 
+    bool failed = false;
+
+    // Called with GPU3 current. A failed ask must not leave a DMA in flight
+    // when the serve loop unwinds (its other GPU owners may destruct first).
+    void abort_ask(cudaStream_t st) noexcept {
+        failed = true;
+        (void)cudaStreamSynchronize(st);
+        for (int i = 0; i < 3; ++i)
+            if (helpers[i].stream && cudaSetDevice(i) == cudaSuccess)
+                (void)cudaStreamSynchronize(helpers[i].stream);
+        (void)cudaSetDevice(3);
+    }
+
+    // GPU3 stream is drained by Impl before releasing its pinned mailbox.
     ~HeadSplit() {
-        int old = 3;
-        (void)cudaGetDevice(&old);
+        bool drained = true;
         for (int i = 0; i < 3; ++i) {
             auto& h = helpers[i];
             if (!h.stream) continue;
-            (void)cudaSetDevice(i);
-            (void)cudaStreamSynchronize(h.stream);
+            if (cudaSetDevice(i) != cudaSuccess || cudaStreamSynchronize(h.stream) != cudaSuccess) {
+                // Lost device: leave outstanding resources to process teardown.
+                drained = false;
+                continue;
+            }
             (void)cudaStreamDestroy(h.stream);
             if (h.slab) (void)cudaFree(h.slab);
         }
-        (void)cudaSetDevice(3);
-        if (mailbox) (void)cudaFreeHost(mailbox);
-        (void)cudaSetDevice(old);
+        if (cudaSetDevice(3) == cudaSuccess && drained && mailbox) (void)cudaFreeHost(mailbox);
     }
 
-    void init(Packed full, DeviceResult* storage) {
+    static void admit(int owner, size_t floor, size_t extra) {
+        size_t free, total;
+        check(cudaMemGetInfo(&free, &total), "split owner VRAM");
+        std::fprintf(stderr, "DFlash2 HEAD4 owner=%d free=%zu reserve=%zu pending=%zu\n", owner, free, floor, extra);
+        if (free < floor || free - floor < extra)
+            throw std::runtime_error("split head VRAM reserve on GPU" + std::to_string(owner));
+    }
+
+    void init(Packed full, DeviceResult* storage, size_t primary_floor, size_t later_floor) {
+        admit(3, later_floor, 0);
         gathered = storage;
         check(hipHostMalloc(reinterpret_cast<void**>(&mailbox), input + 3 * sizeof(DeviceResult),
                             hipHostMallocPortable), "allocate split mailbox");
@@ -61,10 +85,7 @@ struct HeadSplit {
                 if (p.warpSize != 64 || std::string(p.gcnArchName).rfind("gfx906", 0) != 0)
                     throw std::runtime_error("split head requires four gfx906 owners");
                 check(cudaStreamCreateWithFlags(&h.stream, cudaStreamNonBlocking), "create split stream");
-                size_t free, total;
-                check(cudaMemGetInfo(&free, &total), "split owner VRAM");
-                std::cout << "HEAD4 owner=" << i << " free=" << free << " slab=" << bytes << '\n';
-                if (free < bytes + (256u << 20)) throw std::runtime_error("split head VRAM reserve");
+                admit(i, i ? later_floor : primary_floor, bytes);
                 check(cudaMalloc(reinterpret_cast<void**>(&h.slab), bytes), "allocate split slab");
             }
             // Copy the actual packed bytes, never independently requantize.
@@ -80,6 +101,8 @@ struct HeadSplit {
             const auto w = full.slice(i * kShardRows, kShardRows);
             copy(w.codes, 0, codes);
             copy(w.scales, codes, scales);
+            OnDevice on(i);
+            admit(i, i ? later_floor : primary_floor, 0);
         }
     }
 

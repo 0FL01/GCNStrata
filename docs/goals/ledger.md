@@ -89,3 +89,23 @@ STRATA_DFLASH2_QWEN_FAST=1 STRATA_DFLASH2_QWEN_PROFILE=mixed STRATA_DFLASH2_QWEN
   /mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208/trunk40.gguf head4 \
   "$r/selected-final-p0/candidate-dflash-taps-row18/fixture/agentops" 100
 ```
+
+### DFlash2 HEAD4 update — `research/df-head-pp4`, based on `045ddf0f`
+
+The preceding stand-alone probe ran on four gfx906 devices. Reviewed
+`~/strata-rd/dfhead-980/head4-r0.log`: position 4919, 2048-row ring, mixed
+FAST1 Q8, 5 warmups and 100 samples per bracket. All B2..8 passed bitwise.
+B8 medians in ms (1/4/1): head 0.90824/0.49512/0.90808, wall ask
+3.01032/2.58289/3.00984. B2 wall 2.33569/1.99986/2.34123. No width
+regressed here. This measures a fixed anchor, not a loaded PP4 service.
+
+The opt-in runtime now uses the same shards, merge and transfer schedule.
+Release gfx906 HC ON build in `~/strata-rd/dfhead-pp4-r1` using the unmodified
+`pp-live-topk-r1/hc/build.sh`; 73 native diagnostic host tests passed.
+`strata` SHA256 `20c9088aed2ec3dd04fbe6d61fb121061e2238f0a7bd6bcecea9a285b9eac18b`,
+`strata-poly` `40b71a1781b1ac763a9d74404da575f58ffa7c91c0f43122dcea53d17cb29e5f`.
+No runtime GPU run or deployment. Test matched warm OFF/ON/OFF, comparing
+actual ask wall, yield, accepted prefixes and TTCR. The adaptive policy sees
+ask time: identical top16 on identical inputs need not imply identical widths.
+Check STOP/recovery, state replay and actual filled 350K prefill peak on every
+owner. Reject admission failures rather than shrinking reserve or banks.

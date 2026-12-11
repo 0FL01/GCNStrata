@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <initializer_list>
@@ -474,7 +475,7 @@ void validate_draft(const GgufFile& f) {
 }
 
 #include "dflash2_qwen_fast.cuh"
-#ifdef STRATA_DFLASH2_INSPECT
+#ifdef STRATA_GEOMETRY_Q4_LITE
 #include "dflash2_qwen_split.cuh"
 #endif
 #ifdef STRATA_DFLASH2_INSPECT
@@ -497,8 +498,22 @@ struct Drafter::Impl {
     ~Impl() {
         int old = device;
         (void)cudaGetDevice(&old);
-        (void)cudaSetDevice(device);
-        if (st) (void)cudaStreamSynchronize(st);
+        const bool selected = cudaSetDevice(device) == cudaSuccess;
+        const bool drained = selected && (!st || cudaStreamSynchronize(st) == cudaSuccess);
+#ifdef STRATA_GEOMETRY_Q4_LITE
+        if (split) {
+            // Lost GPU3: its DMA may still reference the mailbox and drafter
+            // buffers. Drain the other owners but defer those frees to exit.
+            if (!drained) split->mailbox = nullptr;
+            split.reset();
+            if (!drained || cudaSetDevice(device) != cudaSuccess) {
+                (void)cudaSetDevice(old);
+                return;
+            }
+        }
+#else
+        (void)drained;
+#endif
         if (blas) (void)cublasDestroy(blas);
         for (auto e : events) if (e) (void)cudaEventDestroy(e);
         if (st) (void)cudaStreamDestroy(st);
@@ -526,8 +541,10 @@ struct Drafter::Impl {
     float *gate, *up, *gated, *hidden, *logits, *sel, *edges, *partial;
     Candidate* parts;
     DeviceResult *result, *readback = nullptr;
-#ifdef STRATA_DFLASH2_INSPECT
+#ifdef STRATA_GEOMETRY_Q4_LITE
     std::unique_ptr<HeadSplit> split;
+#endif
+#ifdef STRATA_DFLASH2_INSPECT
     int last_steps = 0, last_anchor = -1;
     FrozenPrefix refinement{};
     float* inspection_logits = nullptr;
@@ -959,7 +976,7 @@ struct Drafter::Impl {
         else rms_kernel<<<n, 256, 0, st>>>(x, fin, hidden);
     }
     template <int M> void run_fast_head() {
-#ifdef STRATA_DFLASH2_INSPECT
+#ifdef STRATA_GEOMETRY_Q4_LITE
         if (split && split->active) return split->run<M>(phead, aq2.slice(kWidth, 1), parts, result, st);
 #endif
         if (int8) packed_head<M>(phead, head, aq2.slice(kWidth, 1), parts, result, st);
@@ -1023,20 +1040,22 @@ Drafter::Drafter(const std::string& draft, const std::string& target, int device
     impl_->init(draft, target);
 }
 Drafter::~Drafter() = default;
-#ifdef STRATA_DFLASH2_INSPECT
-void Drafter::split_head(bool enabled) {
+void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor) {
+#ifdef STRATA_GEOMETRY_Q4_LITE
     auto& d = *impl_;
     if (enabled && !d.split) {
         if (d.device != 3 || !kQ4Lite || !d.packed || d.head_mode != 8 || !d.phead.codes || d.phead.q4)
             throw std::invalid_argument("head4 requires q4_lite GPU3 FAST1 packed Q8 head");
         OnDevice on(d.device);
         auto split = std::make_unique<HeadSplit>();
-        split->init(d.phead, d.alloc<DeviceResult>(4));
+        split->init(d.phead, d.alloc<DeviceResult>(4), primary_floor, later_floor);
         d.split = std::move(split);
     }
     if (d.split) d.split->active = enabled;
-}
+#else
+    if (enabled) throw std::invalid_argument("head4 requires Qwen4");
 #endif
+}
 
 cudaStream_t Drafter::stream() const { return impl_->st; }
 void Drafter::reset() {
@@ -1074,6 +1093,22 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
         throw std::invalid_argument("DFlash2 ask: invalid anchor, width or position");
     const OnDevice on(d.device);
+#ifdef STRATA_GEOMETRY_Q4_LITE
+    // All four streams are private and nonblocking. Never introduce a host
+    // rendezvous into a capture or let a partial submission reuse the mailbox.
+    struct Pending {
+        HeadSplit* split;
+        cudaStream_t st;
+        ~Pending() { if (split) split->abort_ask(st); }
+    } pending{nullptr, d.st};
+    if (d.split && d.split->active) {
+        if (d.split->failed) throw std::runtime_error("previous split ask failed");
+        hipStreamCaptureStatus status{};
+        check(hipStreamIsCapturing(d.st, &status), "check DFlash2 stream capture");
+        if (status != hipStreamCaptureStatusNone) throw std::runtime_error("head4 ask cannot be captured");
+        pending.split = d.split.get();
+    }
+#endif
     const auto mark = [&](int i) { if (timing) check(cudaEventRecord(d.events[i], d.st), "record ask timing"); };
     const int steps = n - 1;
 #ifdef STRATA_DFLASH2_INSPECT
@@ -1092,6 +1127,9 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     if (host_hidden)
         check(cudaMemcpyAsync(host_hidden, d.hidden, n * kWidth * sizeof(float), cudaMemcpyDeviceToHost, d.st), "read DFlash2 hidden");
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
+#ifdef STRATA_GEOMETRY_Q4_LITE
+    pending.split = nullptr;
+#endif
     if (timing) {
         check(cudaEventElapsedTime(&timing->layers_ms, d.events[0], d.events[1]), "time ask layers");
         check(cudaEventElapsedTime(&timing->head_ms, d.events[1], d.events[2]), "time ask head");

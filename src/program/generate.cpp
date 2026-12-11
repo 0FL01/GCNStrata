@@ -5204,6 +5204,25 @@ int main(int argc, char** argv) {
             : nullptr;
         if(why) {std::fprintf(stderr,"strata generate: STRATA_Q4_MICROPIPE: %s\n",why);return 2;}
     }
+    const char* head4_env = std::getenv("STRATA_DFLASH2_QWEN_HEAD_TP4");
+    const bool df2_head4 = head4_env && !std::strcmp(head4_env, "1");
+    if (head4_env && !df2_head4 && std::strcmp(head4_env, "0")) {
+        std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
+    }
+    if (df2_head4) {
+        // MICRO4 above also enforces single-stream PW0, immutable banks, no
+        // prefill loans and no alternate verifier/peer/branch experiments.
+        const char* dev = std::getenv("STRATA_DFLASH2_DEV");
+        const char* why = !strata::core::kQ4Lite || g.n_layers != 40 || g.n_embd != 2048 || g.n_expert != 256
+            ? "requires Qwen4 main40 N2048 E256"
+            : strata::core::qwen4_micro_pipeline_setting() != 4 || o.spec != 8 || !native_pack
+            ? "requires native PP4 MICRO4 capacity8"
+            : !multi_gpu || split_same || split_auto || primary_device != 0 || stages.size() != 3 ||
+              stages[0]->dev != 1 || stages[1]->dev != 2 || stages[2]->dev != 3 || (dev && std::strcmp(dev, "3"))
+            ? "requires owners 0,1,2,3 in order and drafter on GPU3"
+            : std::getenv("STRATA_DFLASH2_REPLAY") ? "incompatible with replay" : nullptr;
+        if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4: %s\n", why); return 2; }
+    }
     const char* df2_tap_env = std::getenv("STRATA_DFLASH2_TAP_CACHE");
     const bool df2_tap_cache = df2_tap_env && std::strcmp(df2_tap_env, "1") == 0;
     if (df2_tap_env && std::strcmp(df2_tap_env, "0") != 0 && !df2_tap_cache) {
@@ -10005,6 +10024,28 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        if (df2_head4) {
+            // Late admission: caches, owned prefill scratch and verifier buffers
+            // have their normal size. Never trade away an expert or a chunk to
+            // fit a shard. Keep the configured reserve PLUS lazy graph/BLAS room.
+            const auto floor_bytes = [](int reserve_mib) {
+                return (size_t(std::max(768, reserve_mib)) + 512) << 20;
+            };
+            const int later = o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
+            if (!df2 || df2_dev != 3 || xcache.resident() != 2560 ||
+                std::any_of(stages.begin(), stages.end(), [](const auto& st) { return st->cache.resident() != 2560; })) {
+                std::fprintf(stderr, "strata serve: DFlash2 HEAD4 requires GPU3 draft and 2560 resident experts per owner\n");
+                return 1;
+            }
+            try {
+                df2->split_head(true, floor_bytes(o.vram_reserve_mib), floor_bytes(later));
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "strata serve: DFlash2 HEAD4 admission failed: %s\n", e.what());
+                return 1;
+            }
+            std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=62080 prefill=%lld\n",
+                         (long long)o.prefill_chunk);
+        }
         {
             // what is left once everything is allocated: under WDDM a GPU filled to the brim does not fail, it pages -
             // and a page-in while the verify graph spins on a host flag stalls the request for good

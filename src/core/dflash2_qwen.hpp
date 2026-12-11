@@ -75,9 +75,11 @@ public:
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr);
 
-#ifdef STRATA_DFLASH2_INSPECT
-    void split_head(bool enabled);  // Synchronous inspection benchmark only.
+    // Quiescent setup only. Caller verifies PP4 ownership before enabling.
+    // Floors are free bytes required AFTER allocating all resident shards.
+    void split_head(bool enabled, size_t primary_floor = 256u << 20, size_t later_floor = 256u << 20);
 
+#ifdef STRATA_DFLASH2_INSPECT
     // Observe the immediately preceding ask; context/reset invalidate it.
     // trajectory contains its anchor followed by B-1 true continuation IDs.
     // Allocates lazily and reruns only the fast head. Exclude this from timing.
