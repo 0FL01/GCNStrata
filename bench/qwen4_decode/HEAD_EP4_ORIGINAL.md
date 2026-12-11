@@ -73,3 +73,60 @@ The first composition retains the existing four-node exchange and expert
 planner (`counts[0]=64`). Compact route planning, group-grid changes and push8
 transport are independent subsequent hypotheses. No HC arithmetic is changed
 by this discriminator.
+
+## R1 measurement and independent R2 ablations
+
+The December 11 R1 prefix32 gate passed all 18 accepted-prefix cases, full logits,
+canonical state, cancellation/fault recovery and bulk512 RESET replay. Clean
+ABBA Original + Rows2 measured body/complete-host 20.797/21.742ms at T2,
+24.910/25.977ms at T3 and 49.072/50.863ms at T8. The Phase + Rows2 control was
+24.785/25.865ms at T3 and 46.420/48.221ms at T8. Restoring original banks is a
+memory/quality-debt correction, not a measured speedup by itself.
+
+The all40 calibrated phase reader is `head_ep4_phase_trace.py`; it reuses the
+existing observer parser and affine clock constraints. At T3, an active QSA
+rank had about 5.74ms HC, 2.51ms GDN, 2.83ms QSA, 5.06ms routed experts and 4.79ms
+combined mixer/routed exchange waiting. Router/shared were 1.24/1.60ms. These
+are instrumented intervals: body was 26.57ms there, versus 24.91ms clean.
+Ranks 0/3's extra mixer waiting already contains the QSA2 dependency; do not add
+it again. The reader strictly admits all40 coverage, matching rank windows,
+route snapshots and complete calibrated clocks before returning a budget.
+
+R2 keeps two changes independently selectable. `--hc-check` invokes the same
+per-device bitwise selector as the regular verifier, once before any capture.
+R1 omitted that initialization and therefore used the unchecked plain HC read.
+`HEAD_EP4_HC_SELECTION` prints the actual chosen variant on every device. The
+selector caches process-global state and cannot be undone. An HC comparison
+therefore uses four **fresh processes** in A/B/B/A order:
+
+```sh
+# A: one complete Original/Rows2 allocation and all T1/T2/T3/T8 samples.
+qwen4_head_ep4_runtime_cost_probe --original-one-block PACK PLE 350000 512 IDS_TEXT 3 GGUF
+# B: same command and data, with only HC initialization enabled.
+qwen4_head_ep4_runtime_cost_probe --original-one-block --hc-check PACK PLE 350000 512 IDS_TEXT 3 GGUF
+qwen4_head_ep4_runtime_probe --hc-check --check-original-r2 PACK PLE 350000 512 IDS_TEXT GGUF
+```
+
+Every block emits actual canonical-state, all-logit and pick fingerprints for
+cross-process equality checks. One block does not claim an ABBA result itself.
+The selected HC keeps the same arithmetic identity only under these bitwise
+and complete own-state gates; no HC arithmetic implementation is changed.
+
+The second ablation selects reviewed `ChunkPush8` on narrow exchange arenas;
+bulk above 8 retains the baseline protocol. The exact ready-arena census uses
+the exchange API's formula: 4128 bytes per narrow arena, 512 for baseline/bulk,
+adding 28,928 bytes/rank across the eight possible verifier arenas. An allocation
+assert checks every instantiated frame. Its fixed-rank FP32 reduction is
+unchanged. With HC initialization held fixed, the existing cost probe compares
+baseline/push8 in full40 ABBA blocks and checks cross-transport state, head and
+picks directly, in addition to each arm's own replay:
+
+```sh
+qwen4_head_ep4_runtime_probe --hc-check --push8 --check-original-r2 PACK PLE 350000 512 IDS_TEXT GGUF
+qwen4_head_ep4_runtime_cost_probe --transport --hc-check PACK PLE 350000 512 IDS_TEXT 3 GGUF
+```
+
+The flags are also available on the observed probe; the native adapter accepts
+`--hc-check --transport push8`. Neither option changes the math/session identity.
+R1 ELF/source pins stay immutable. Subsequent viable compositions still need
+rendered AgentOps prefixes, task/quality, filled350K and warm-reuse qualification.

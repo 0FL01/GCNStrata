@@ -48,6 +48,9 @@ def analyze(text, minimum):
         owners[gpu] = fields
     require(set(owners) == set(range(4)) and
             len({o['math'] for o in owners.values()}) == 1, 'four matching owners')
+    require(len({o.get('transport', 'baseline') for o in owners.values()}) == 1 and
+            len({o.get('hc_check', '0') for o in owners.values()}) == 1,
+            'matching transport and HC selector scope')
     data = parse(text)
     windows, clocks, route_ids, widths = {}, {}, {}, {}
     for gpu, d in data.items():
@@ -109,6 +112,8 @@ def analyze(text, minimum):
     require(all(widths[g] == widths[0] and set(windows[g]) == set(windows[0]) and
                 route_ids[g] == route_ids[0] for g in range(4)), 'replicated rank census/routing')
     result = {'schema': 'head_ep4_component_phase_v1', 'math': owners[0]['math'],
+              'transport': owners[0].get('transport', 'baseline'),
+              'hc_check': owners[0].get('hc_check', '0') == '1',
               'source_log_sha256': hashlib.sha256(text.encode()).hexdigest(),
               'instrumented': True, 'clean_speed_qualified': False,
               'scopes': {'partition': 'per-owner exclusive elapsed intervals',

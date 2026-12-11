@@ -82,6 +82,7 @@ void validate(const Qwen4HeadEp4Options& o){
     need(kQ4Lite&&kCompiledGeometry.n_layers==40,"q4_lite40 build required");
     need(qwen4_head_ep4_gdn_profile_valid(o.gdn_profile),"explicit GDN numerical profile required");
     need(qwen4_head_ep4_expert_profile_valid(o.expert_profile),"explicit expert numerical profile required");
+    need(qwen4_head_ep4_transport_valid(o.transport),"explicit exchange transport required");
     need(!o.pack.empty()&&!o.shards.empty()&&!o.ple_shard.empty(),"explicit native pack, original GGUF and PLE shard required");
     need(K::qwen4_ep4_qsa_layout::cells(o.max_context)&&o.bulk_rows>=8&&o.bulk_rows<=512,"350K capacity/bulk extent admission");
 }
@@ -99,7 +100,9 @@ Qwen4HeadEp4Memory plan(const Qwen4HeadEp4Options& o,const head_ep4::Model& mode
         m.workspace[d]=workspace(nullptr,o.bulk_rows,d,nullptr);
         // At most eight verifier graphs and one prompt graph coexist. A new
         // prompt width destroys the prior prompt graph/arena after a global drain.
-        m.transport[d]=Qwen4EP4Exchange::inbox_bytes(36+o.bulk_rows)+9*512;
+        const auto transport=o.transport==Qwen4HeadEp4Transport::ChunkPush8?Qwen4EP4Exchange::Transport::ChunkPush8:Qwen4EP4Exchange::Transport::Baseline;
+        m.transport[d]=Qwen4EP4Exchange::inbox_bytes(36+o.bulk_rows)+Qwen4EP4Exchange::ready_bytes(o.bulk_rows,transport);
+        for(int t=1;t<=8;++t)m.transport[d]+=Qwen4EP4Exchange::ready_bytes(t,transport);
         m.total[d]=m.weights[d]+m.canonical[d]+m.pending[d]+m.workspace[d]+m.transport[d];
     }return m;
 }
@@ -202,9 +205,11 @@ struct Qwen4HeadEp4Runtime::Impl {
         for(int d=0;d<4;++d){device(d);cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,d),"device properties");need(std::strncmp(prop.gcnArchName,"gfx906",6)==0&&prop.warpSize==64,"gfx906 wave64 owners required");
             size_t free=0,total=0;ck(cudaMemGetInfo(&free,&total),"device memory admission");need(census.total[d]<=free&&o.reserve_bytes<=free-census.total[d],"explicit 350K arenas plus reserve do not fit rank "+std::to_string(d));
             rank[d]=std::make_unique<Rank>();auto& r=*rank[d];r.dev=d;ck(cudaStreamCreateWithFlags(&r.stream,cudaStreamNonBlocking),"ordered rank stream");ck(cudaEventCreate(&r.started),"start event");ck(cudaEventCreate(&r.ended),"end event");}
+        for(int d=0;d<4;++d){device(d);if(o.check_hc)K::fused_gr_check();
+            std::fprintf(stderr,"HEAD_EP4_HC_SELECTION dev=%d check_requested=%d selected_variant=%d transport=%s\n",d,int(o.check_hc),K::fused_gr_variant(),qwen4_head_ep4_transport_name(o.transport));}
         tracing=K::qwen4_phase_trace_requested();
         if(tracing)for(int d=0;d<4;++d){std::string e;need(K::qwen4_phase_trace_prepare(d,false,e),e);
-            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile));}
+            std::fprintf(stderr,"Q4PHASE_OWNER gpu=%d ownership=head_ep4_all40 layer_lo=0 layer_hi=40 routed_scope=plan_quant_gu_hidden_down_weighted math=%s transport=%s hc_check=%d\n",d,qwen4_head_ep4_math(options.gdn_profile,options.expert_profile),qwen4_head_ep4_transport_name(options.transport),int(options.check_hc));}
         const auto emb=model.tensor("token_embd.weight");embedding_type=emb.tensor->type;embedding_row_bytes=model.embedding_row_bytes();
         need(emb.bytes==embedding_row_bytes*Vocab,"embedding byte census");
         ck(hipHostMalloc(&host_embedding,emb.bytes,hipHostMallocMapped|hipHostMallocPortable|hipHostMallocCoherent),"single mapped original embedding");std::memcpy(host_embedding,emb.file->tensor_data(*emb.tensor),emb.bytes);
@@ -336,7 +341,10 @@ struct Qwen4HeadEp4Runtime::Impl {
         // GDN commit or PLE commit; QSA transactions are consumed with keep0.
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaMemsetAsync(r.ws.keep,0,4,r.stream),"warm keep0");enqueue(r,t,mode,nullptr,true);ck(cudaStreamSynchronize(r.stream),"exact shape MMQ/BLAS warm join");}
         need(!cancelled.load(),"cancelled during shape preparation");reserve_check();auto f=std::make_unique<Frame>();f->t=t;f->mode=mode;f->exchange=std::make_unique<Qwen4EP4Exchange>();
-        std::array<void*,4> streams{};for(int d=0;d<4;++d)streams[d]=rank[d]->stream;std::string e;need(f->exchange->init(streams,t,80,e),e);
+        std::array<void*,4> streams{};for(int d=0;d<4;++d)streams[d]=rank[d]->stream;std::string e;
+        const auto transport=options.transport==Qwen4HeadEp4Transport::ChunkPush8?Qwen4EP4Exchange::Transport::ChunkPush8:Qwen4EP4Exchange::Transport::Baseline;
+        need(f->exchange->init(streams,t,80,e,false,transport),e);
+        need(f->exchange->resident_bytes_per_rank()==Qwen4EP4Exchange::inbox_bytes(t)+Qwen4EP4Exchange::ready_bytes(t,transport),"exchange allocation census differs");
         for(int d=0;d<4;++d){device(d);auto& r=*rank[d];ck(cudaStreamBeginCapture(r.stream,cudaStreamCaptureModeThreadLocal),"begin complete40 capture");
             try{enqueue(r,t,mode,f->exchange.get(),false);ck(cudaStreamEndCapture(r.stream,&f->graph[d]),"end complete40 capture");}
             catch(...){cudaGraph_t broken=nullptr;(void)cudaStreamEndCapture(r.stream,&broken);if(broken)(void)cudaGraphDestroy(broken);throw;}

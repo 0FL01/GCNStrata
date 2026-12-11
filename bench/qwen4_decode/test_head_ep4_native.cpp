@@ -1,5 +1,6 @@
 #include "strata/core/qwen4_head_ep4_native_policy.hpp"
 #include "strata/core/qwen4_head_ep4_profile.hpp"
+#include "strata/core/qwen4_ep4_exchange.hpp"
 #include <cstdio>
 #include <stdexcept>
 namespace N=strata::core::head_ep4_native;
@@ -25,6 +26,14 @@ int main(){try{
         check(std::string(strata::core::qwen4_head_ep4_math(g,E::Original))!=strata::core::qwen4_head_ep4_math(g,E::Phase8To31),"original/Phase session math alias");
         check(strata::core::qwen4_head_ep4_math(g,E(2))==nullptr,"unknown expert bank math admitted");++cases;}
     check(std::string(strata::core::qwen4_head_ep4_math(G::Legacy,E::Original))!=strata::core::qwen4_head_ep4_math(G::Rows2Commit64,E::Original),"original GDN numerical profiles alias");
+    using T=strata::core::Qwen4HeadEp4Transport;T transport=T::Baseline;
+    check(strata::core::qwen4_head_ep4_transport_parse("push8",transport)&&transport==T::ChunkPush8,"explicit push8 transport");
+    check(!strata::core::qwen4_head_ep4_transport_parse("push",transport)&&transport==T::ChunkPush8,"unknown transport changed selection");
+    check(!strata::core::qwen4_head_ep4_transport_valid(T(2))&&strata::core::qwen4_head_ep4_transport_name(T(2))==nullptr,"unknown transport admitted");
+    using X=strata::core::Qwen4EP4Exchange;
+    for(int t:{1,8,9,512}){
+        check(X::ready_bytes(t,X::Transport::Baseline)==512,"baseline ready census changed");
+        check(X::ready_bytes(t,X::Transport::ChunkPush8)==size_t(t<=8?4128:512),"narrow push8 ready census");++cases;}
     check(N::request("GEN 8 temperature=0 top_k=40 top_p=0.9 min_p=0.1 seed=2 turn_at=0 ckpt=0 cvec=1 1,2,3",16,request,e),"greedy neutral options");
     check(request.max_new==8&&request.ids==std::vector<int32_t>({1,2,3}),"parsed request");
     for(const auto* line:{"GEN 0 1","GEN 16 1","GEN 1 248320","GEN 1 1,","GEN 1 1,,2","GEN 1 -1","GEN 1 1 2",

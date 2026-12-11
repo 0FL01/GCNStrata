@@ -6,6 +6,7 @@ namespace strata::core {
 // target. No environment read or late graph/session profile mutation is allowed.
 enum class Qwen4HeadEp4GdnProfile { Legacy=0, Rows2Commit64=1 };
 enum class Qwen4HeadEp4ExpertProfile { Phase8To31=0, Original=1 };
+enum class Qwen4HeadEp4Transport { Baseline=0, ChunkPush8=1 };
 inline constexpr const char* kQwen4HeadEp4PhaseMath =
     "qwen4-head-ep4-gdn4-qsa2-phase-experts-original-dense-head-v1";
 inline constexpr const char* kQwen4HeadEp4Rows2PhaseMath =
@@ -41,6 +42,17 @@ constexpr const char* qwen4_head_ep4_expert_profile_name(Qwen4HeadEp4ExpertProfi
 inline bool qwen4_head_ep4_expert_profile_parse(std::string_view name,Qwen4HeadEp4ExpertProfile& p) {
     if(name=="phase8-31"){p=Qwen4HeadEp4ExpertProfile::Phase8To31;return true;}
     if(name=="original"){p=Qwen4HeadEp4ExpertProfile::Original;return true;}
+    return false;
+}
+constexpr bool qwen4_head_ep4_transport_valid(Qwen4HeadEp4Transport p) {
+    return p==Qwen4HeadEp4Transport::Baseline || p==Qwen4HeadEp4Transport::ChunkPush8;
+}
+constexpr const char* qwen4_head_ep4_transport_name(Qwen4HeadEp4Transport p) {
+    return p==Qwen4HeadEp4Transport::Baseline?"baseline":p==Qwen4HeadEp4Transport::ChunkPush8?"push8":nullptr;
+}
+inline bool qwen4_head_ep4_transport_parse(std::string_view name,Qwen4HeadEp4Transport& p) {
+    if(name=="baseline"){p=Qwen4HeadEp4Transport::Baseline;return true;}
+    if(name=="push8"){p=Qwen4HeadEp4Transport::ChunkPush8;return true;}
     return false;
 }
 constexpr const char* qwen4_head_ep4_gdn_profile_name(Qwen4HeadEp4GdnProfile p) {

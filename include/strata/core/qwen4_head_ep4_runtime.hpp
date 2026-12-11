@@ -30,6 +30,13 @@ struct Qwen4HeadEp4Options {
     Qwen4HeadEp4GdnProfile gdn_profile=Qwen4HeadEp4GdnProfile::Legacy;
     // Immutable choice changes the bank census and the session math identity.
     Qwen4HeadEp4ExpertProfile expert_profile=Qwen4HeadEp4ExpertProfile::Phase8To31;
+    // Transport preserves payloads and the fixed rank-tree reduction. Bulk
+    // widths above8 keep the existing baseline exchange.
+    Qwen4HeadEp4Transport transport=Qwen4HeadEp4Transport::Baseline;
+    // Run the existing bitwise HC selector on every device before capture.
+    // Its process-global result cannot be undone: unchecked/checked cost arms
+    // must use separate processes. False retains the historical init omission.
+    bool check_hc=false;
 };
 struct Qwen4HeadEp4Memory {
     std::array<size_t,4> weights{},canonical{},pending{},workspace{},transport{},total{};
