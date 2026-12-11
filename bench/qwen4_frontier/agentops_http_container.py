@@ -214,7 +214,15 @@ def normalize_reference_environment(env,delta,reference,architecture_profile,ref
 
 
 def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile=None, reference_config=None,
-          head_transition=None,head_candidate=False,numerical_reference_context=None):
+          head_transition=None,head_candidate=False,numerical_reference_context=None,warm_text=None,warm_role=None):
+    if warm_text is not None:
+        import native_text_policy as warm_policy
+        warm_policy.declaration(warm_text)
+        need(warm_role in ('reference','candidate') and architecture_profile is None and delta=={} and
+             head_transition is None and numerical_reference_context is None and
+             warm_text[warm_role]['identity']['elf_sha256']==expected_elf and
+             warm_text[warm_role]['identity']['config_sha256']==config_sha,
+             'Explicit actual warm native text identity required')
     need(architecture_profile in (None,'qwen4-dflash2-adaptive-v1',HEAD_PROFILE,HEAD_T1_PROFILE,MTP_ANNEX_PROFILE,NUMERICAL_PROFILE,DENSE_PROFILE,ROUTER_PROFILE,COMPOSITION_PROFILE,ORIGINAL_DENSE_PROFILE,*W4A4_CONTROLS,*KERNEL_DELTAS),'Unsupported architectural profile')
     need(numerical_reference_context is None or
          (architecture_profile == ORIGINAL_DENSE_PROFILE and numerical_reference_context == ORIGINAL_DENSE_E12_REFERENCE),
@@ -223,7 +231,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
         need(expected_elf == ORIGINAL_DENSE_E12_REFERENCE['identity']['elf_sha256'] and
              config_sha == ORIGINAL_DENSE_E12_REFERENCE['identity']['config_sha256'],
              'Reference process must be the exact restored e12 executable and configuration')
-    speculative=architecture_profile is not None
+    speculative=architecture_profile is not None or warm_text is not None
     head=architecture_profile in (HEAD_PROFILE,HEAD_T1_PROFILE)
     t1=architecture_profile==HEAD_T1_PROFILE
     S, cfg = renderer.S, renderer.cfg
@@ -258,7 +266,9 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
                                                         visible_devices=S.hip_visible(reference_config))
             ref_effort=S.effort_end_args(reference_config,S.engine_exe(reference_config),renderer.tok) or []
         base_argv=[S.engine_exe(reference_config),'--serve',*ref_profile.argv,*ref_effort]
-        if head:
+        if warm_text is not None:
+            base_environment=warm_policy.runtime(argv,relevant(env),base_argv,relevant(ref_profile.environment),warm_text,warm_role)
+        elif head:
             base_environment=normalize_head(argv,relevant(env),base_argv,relevant(ref_profile.environment),
                                             head_transition,t1,head_candidate)
         elif architecture_profile == MTP_ANNEX_PROFILE:
@@ -272,6 +282,8 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
     expected_spec=2 if t1 else 8 if speculative else 4
     checks = {'--prompt-cache':'0','--pipeline-windows':'0','--max-context':'350000','--prefill':'4096',
               '--kv':'int8','--spec':str(expected_spec),'--adapt-every':'0','--prefill-pipe':'512'}
+    if warm_text is not None:
+        checks=dict(warm_policy.NATIVE_OPTIONS)
     for key, value in checks.items():
         need(argv.count(key) == 1 and argv.index(key)+1 < len(argv), 'missing or duplicate policy option')
         actual = argv[argv.index(key)+1]
@@ -306,6 +318,7 @@ def probe(renderer, config_sha, expected_elf, model, delta, architecture_profile
             'base_environment_sha256':sha(encoded(base_environment)),'renderer':renderer.identity,
             **({'base_argv_sha256':sha(encoded(base_argv)),'architecture_profile':architecture_profile} if speculative else {}),
             **({'numerical_reference_context':numerical_reference_context} if numerical_reference_context is not None else {}),
+            **({'warm_text_identity':warm_text[warm_role], 'cache_policy':warm_text['cache_policy']} if warm_text is not None else {}),
             **({'head_target':head_transition['candidate_target' if head_candidate else 'reference_target'],
                 'head_reference_only':t1} if head else {}),
             **({'actual_window_width':1,'verifier_capacity':2} if t1 else {}),
@@ -329,6 +342,18 @@ def render(root, packet, config):
     need(witness['renderer'] == packet['expected_renderer'] and len(witness['rows']) == len(record['rows']), 'witness renderer/count differs')
     for actual, frozen in zip(witness['rows'],record['rows']):
         need(actual['request_sha256'] == frozen['request_sha256'] and actual['token_count'] == frozen['expected_usage']['prompt_tokens'], 'actual HTTP input count differs')
+    if packet.get('warm_text'):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            module=runpy.run_path(str(root/'render.py'),run_name='trusted_warm_prefix_renderer')
+            renderer=module['Renderer'](SOURCE,config)
+            previous={};prefixes=[]
+            for frozen in record['rows']:
+                ids=renderer.render(frozen['request']);old=previous.get(frozen['task_id'],[])
+                lcp=next((i for i,(a,b) in enumerate(zip(old,ids)) if a!=b),min(len(old),len(ids)))
+                stable=max((i for i,token in enumerate(old) if token==248045 and i<=lcp),default=0)
+                prefixes.append({'request_sha256':frozen['request_sha256'],'token_lcp':lcp,'stable_turn_prefix':stable})
+                previous[frozen['task_id']]=ids
+        witness['warm_prefixes']=prefixes
     return witness
 
 
@@ -340,7 +365,8 @@ def main():
     packet=json.loads(raw);config=Path(sys.argv[1])
     need(packet['action'] in ('probe','render'),'unknown CPU action')
     verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
-    need(set(packet['helpers']) == {'render.py','common.py'},'unexpected helper set')
+    expected_helpers={'render.py','common.py'} | ({'native_text_policy.py'} if packet.get('warm_text') else set())
+    need(set(packet['helpers']) == expected_helpers,'unexpected helper set')
     with tempfile.TemporaryDirectory(prefix='agentops-http-proof-',dir='/tmp') as temporary:
         root=Path(temporary)
         for name,text in packet['helpers'].items():
@@ -356,7 +382,8 @@ def main():
             need(renderer.identity==packet['expected_renderer'],'actual renderer differs')
             result={'binding':probe(renderer,packet['config_sha256'],packet['elf_sha256'],packet['model'],packet['environment_delta'],
                                     packet.get('architecture_profile'),packet.get('reference_config'),
-                                    packet.get('head_transition'),packet.get('head_candidate',False),packet.get('numerical_reference_context'))}
+                                    packet.get('head_transition'),packet.get('head_candidate',False),packet.get('numerical_reference_context'),
+                                    packet.get('warm_text'),packet.get('warm_role'))}
         modules_match()
         verify_sources(config,packet['expected_renderer'],packet['config_sha256'])
     signal.alarm(0)

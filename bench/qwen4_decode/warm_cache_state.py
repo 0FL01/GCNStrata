@@ -19,6 +19,7 @@ import sys
 import uuid
 
 SCHEMA = 'qwen4.warm-cache-native-state.v1'
+DIRECT_SCHEMA = 'qwen4.warm-cache-native-state.v2'
 POLICY = {'--prompt-cache': 6, '--prompt-cache-every': 16384,
           '--conversation-cache-mib': 0}
 TURN = 248045
@@ -95,8 +96,38 @@ def edited_tail(ids):
     return result, at
 
 
+def direct_policy(plan):
+    path = Path(__file__).resolve().parents[1] / 'qwen4_frontier/native_text_policy.py'
+    pin({'path': str(path), 'sha256': plan['support_files'].get(str(path), '')})
+    spec = importlib.util.spec_from_file_location('warm_native_text_contract', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def numerical_implementation(Q, plan, env):
+    """Every declared new target must execute its complete resident-bank gate."""
+    if plan['schema'] == DIRECT_SCHEMA:
+        policy = direct_policy(plan)
+        expected = policy.profile(env, plan['profile']['numerical_profile'])['implementation']
+        if expected is not None:
+            need(Q.numerical_policy.resolved_implementation(env) == expected,
+                 'Numerical bank dispatcher differs from the declared warm target')
+        return expected
+    return Q.numerical_policy.resolved_implementation(env) if plan['profile']['numerical_profile'] == 'qsa-output' else None
+
+
+def runtime_witness(Q, log, implementation):
+    # Expert-bank profiles have no additional dense/router consumer observer.
+    # Their full payload readback and own target state remain mandatory.
+    N = Q.numerical_policy
+    if implementation in (N.QSA_OUTPUT_IMPL, N.PHASE_ROUTER_IMPL, 'router-f32', *N.BODY_IMPLEMENTATIONS.values()):
+        return N.runtime_witness(log, implementation)
+    return None
+
+
 def support(plan):
-    need(plan['schema'] == SCHEMA and plan['production_actions'] is False, 'Warm state plan schema/scope')
+    need(plan['schema'] in (SCHEMA, DIRECT_SCHEMA) and plan['production_actions'] is False, 'Warm state plan schema/scope')
     need(plan['cache_policy'] == dict(POLICY, native_prompt_cache_root_default=2048,
                                       parking_enabled=False), 'Warm serving policy differs')
     for path, digest in plan['support_files'].items():
@@ -110,14 +141,18 @@ def support(plan):
     need(plan['image'] == Q.q.IMAGE, 'Qualified runtime image differs')
     for row in plan['dependencies']:
         pin(row)
-    cold = json.loads(pin(plan['profile']['cold_config']).read_text())
     warm = json.loads(pin(plan['profile']['warm_config']).read_text())
-    need(warm == patched_cache_config(cold), 'Warm config changed beyond explicit cache policy')
     p = plan['profile']
     need(re.fullmatch('[0-9a-f]{40}', p['source_commit']), 'Full source commit required')
     binary = pin(p['binary'])
-    args, env = Q.c.resolve(cold, 8, 0, 'dflash2', 'clean', [])
-    args = Q.q.set_args(args, POLICY)
+    if plan['schema'] == DIRECT_SCHEMA:
+        need('cold_config' not in p, 'Direct production qualification does not synthesize a cold profile')
+        args, env = direct_policy(plan).serving_config(warm, p['numerical_profile'])
+    else:
+        cold = json.loads(pin(p['cold_config']).read_text())
+        need(warm == patched_cache_config(cold), 'Warm config changed beyond explicit cache policy')
+        args, env = Q.c.resolve(cold, 8, 0, 'dflash2', 'clean', [])
+        args = Q.q.set_args(args, POLICY)
     need(args == warm['args'], 'Actual native arguments differ from pinned warm config')
     need(env == dict(warm['env'], ROCR_VISIBLE_DEVICES='0,1,2,3'), 'Actual native environment differs from warm config')
     for key in ('STRATA_DFLASH2_RECORD', 'STRATA_DFLASH2_REPLAY', 'STRATA_STATE_HASH', 'STRATA_TRACE'):
@@ -156,7 +191,7 @@ def run(a):
     need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name), 'Sole admitted campaign lease required')
     out = Path(a.out).absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    identity = {'schema': SCHEMA, 'plan_sha256': a.plan_sha256, 'plan': plan,
+    identity = {'schema': plan['schema'], 'plan_sha256': a.plan_sha256, 'plan': plan,
                 'driver_sha256': sha(__file__), 'clean_performance_claim': False,
                 'own_target_equality_required': True, 'old_target_equality_claim': False,
                 'quality_qualified': False, 'http_qualified': False,
@@ -217,8 +252,8 @@ def run(a):
                 startup_deadline = min(native.end, Q.q.time.monotonic() + a.startup_timeout)
                 native.ready(a.startup_timeout)
                 need(native.info.get('spec') == ('2' if arm == 't1' else '8'), 'Actual verifier width differs')
-                if plan['profile']['numerical_profile'] == 'qsa-output':
-                    dot = Q.numerical_policy.resolved_implementation(resolved_env)
+                dot = numerical_implementation(Q, plan, resolved_env)
+                if dot is not None:
                     checks['numerical_resident_banks'] = Q.numerical_bank_startup(
                         native, armout / 'native.private.log', dot, startup_deadline)
                 dump(armout / 'info.private.json', native.info)
@@ -286,10 +321,10 @@ def run(a):
                         offered = sum(row['offered'] for row in rows.values())
                         need(0 < accepted < offered, 'Real DFlash2 accepted and rejected proposals not covered')
                         checks['real_draft_coverage'] = {'accepted': accepted, 'offered': offered}
-                if plan['profile']['numerical_profile'] == 'qsa-output':
-                    checks['numerical_runtime_witness'] = Q.numerical_policy.runtime_witness(
-                        (armout / 'native.private.log').read_text(),
-                        Q.numerical_policy.resolved_implementation(resolved_env))
+                if dot is not None:
+                    witness = runtime_witness(Q, (armout / 'native.private.log').read_text(), dot)
+                    if witness is not None:
+                        checks['numerical_runtime_witness'] = witness
                 complete = True
             finally:
                 dump(armout / 'result.private.json', {'complete': complete, 'rows': rows, 'checks': checks})

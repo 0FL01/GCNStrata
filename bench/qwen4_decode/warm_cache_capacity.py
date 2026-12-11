@@ -108,10 +108,10 @@ def run(a):
             log = (root / 'native.private.log').read_text()
             W.need('ERR ' not in log and 'FATAL ' not in log, 'Native capacity error in retained log')
             banks = None
-            if state_plan['profile']['numerical_profile'] == 'qsa-output':
-                dot = Q.numerical_policy.resolved_implementation(resolved_env)
+            dot = W.numerical_implementation(Q, state_plan, resolved_env)
+            if dot is not None:
                 banks = Q.numerical_policy.bank_witness(log, dot)
-                Q.numerical_policy.runtime_witness(log, dot)
+                W.runtime_witness(Q, log, dot)
             reference = rows
             summary['arms'].append({'arm':arm,'rows':rows,'numerical_banks':banks,
                  'native_log_sha256':sha(root/'native.private.log'),'native_zero_exit':True,

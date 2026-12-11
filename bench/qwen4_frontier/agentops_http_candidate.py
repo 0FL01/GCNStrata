@@ -24,6 +24,7 @@ import agentops_spec_policy as spec_policy
 import agentops_kernel_policy as kernel_policy
 import agentops_numerical_policy as numerical_policy
 import agentops_head_policy as head_policy
+import native_text_policy as warm_policy
 
 HEX = re.compile('[0-9a-f]{64}\\Z')
 SAFE_PATH = re.compile('/[A-Za-z0-9_./-]+\\Z')
@@ -87,7 +88,13 @@ def pin(item):
     return path
 
 
-def config_delta(base,candidate,delta,policy=None,kernel_transition=None,head_transition=None,reference_only=False,numerical_transition=None):
+def config_delta(base,candidate,delta,policy=None,kernel_transition=None,head_transition=None,reference_only=False,numerical_transition=None,warm_text=None):
+    if warm_text is not None:
+        need(numerical_transition is None and kernel_transition is None and head_transition is None and
+             reference_only is False and policy is not None and delta == {},
+             'Warm text arithmetic requires its single explicit serving declaration')
+        warm_policy.transition(base,candidate,warm_text)
+        return
     if numerical_transition is not None:
         need(kernel_transition is None and head_transition is None and reference_only is False and policy is not None and
              delta==numerical_policy.config_transition(base,candidate,policy,numerical_transition),
@@ -176,7 +183,7 @@ def compose_text(original,root,recipe,owner):
     if recipe.get('candidate',{}).get('speculative_policy'):
         for artifact in spec_policy.artifact_closure(recipe['candidate']['speculative_policy']):
             path=path_safe(artifact['path'])
-            if any(recipe['candidate'].get(k) for k in ('kernel_transition','head_transition','numerical_transition')):
+            if any(recipe['candidate'].get(k) for k in ('kernel_transition','head_transition','numerical_transition','warm_text')):
                 source=dict((target,source) for source,target in binds).get(path)
                 need(source is not None and any(row['path']==source and row['sha256']==artifact['sha256']
                      for row in recipe['external_pins']), 'Selected DFlash2 dependency bind/pin differs')
@@ -211,8 +218,9 @@ def validate_recipe(recipe):
     policy=c.get('speculative_policy')
     kernel=c.get('kernel_transition')
     numerical=c.get('numerical_transition')
+    warm=c.get('warm_text')
     head=c.get('head_transition');reference_only=c.get('head_reference_only',False)
-    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy,kernel,head,reference_only,numerical)
+    config_delta(load(p['config']['path']),load(c['config']['path']),c['environment_delta'],policy,kernel,head,reference_only,numerical,warm)
     if head:
         need(c['source_commit']==p['source_commit'] and c['binary']['sha256']==p['binary']['sha256'],
              'Head qualification must preserve the selected source and actual ELF')
@@ -220,7 +228,13 @@ def validate_recipe(recipe):
     if policy:
         for artifact in spec_policy.artifact_closure(policy):pin(artifact)
     gate=load(c['native_qualification']['path'])
-    if numerical:
+    if warm:
+        for role,item in (('reference',p),('candidate',c)):
+            need(warm[role]['identity']=={'source_commit':item['source_commit'],
+                 'elf_sha256':item['binary']['sha256'],'config_sha256':item['config']['sha256']},
+                 'Warm declaration lost the actual source/ELF/config identity')
+        warm_policy.state_gate(gate,warm['candidate'],reference=warm['reference']==warm['candidate'])
+    elif numerical:
         numerical_policy.http_state_gate(gate,p,c,policy)
     elif head:
         identity=gate.get('identity',{});plan=identity.get('plan',{});profile=plan.get('candidate',{})
@@ -283,6 +297,7 @@ def prepare(recipe_path,out):
     sources['agentops_head_policy.py']=str(Path(__file__).with_name('agentops_head_policy.py').resolve())
     sources['agentops_numerical_policy.py']=str(Path(__file__).with_name('agentops_numerical_policy.py').resolve())
     sources['agentops_hc_bank_witness.py']=str(Path(__file__).with_name('agentops_hc_bank_witness.py').resolve())
+    sources['native_text_policy.py']=str(Path(__file__).with_name('native_text_policy.py').resolve())
     sources.update({name:row['path'] for name,row in recipe['helpers'].items()})
     for name,path in sources.items():shutil.copyfile(path,out/name)
     original=Path(recipe['production']['compose']['path']).read_text()
@@ -406,6 +421,9 @@ def numerical_bank_implementation(root,manifest):
     config=root/'candidate.json'
     need(sha(config)==manifest['recipe']['candidate']['config']['sha256'],
          'Owned numerical candidate config changed')
+    warm=manifest['recipe']['candidate'].get('warm_text')
+    if warm:
+        return warm_policy.profile(load(config)['env'],warm['candidate']['math_profile'])['implementation']
     return numerical_policy.resolved_implementation(load(config)['env'])
 
 
@@ -417,7 +435,12 @@ def helper_payload(root,manifest,action,role,record=None):
             'config_sha256':identity['config']['sha256'],'elf_sha256':identity['binary']['sha256'],
             'model':recipe['production']['model'],
             'environment_delta':{} if role=='production' else recipe['candidate']['environment_delta']}
-    if recipe['candidate'].get('head_transition'):
+    if recipe['candidate'].get('warm_text'):
+        result['helpers']['native_text_policy.py']=(root/'native_text_policy.py').read_text()
+        result['helper_sha256']['native_text_policy.py']=manifest['files']['native_text_policy.py']
+        result.update(warm_text=recipe['candidate']['warm_text'],warm_role='reference' if role=='production' else 'candidate',
+                      reference_config=load(recipe['production']['config']['path']))
+    elif recipe['candidate'].get('head_transition'):
         t1=role=='candidate' and recipe['candidate'].get('head_reference_only',False)
         result.update(architecture_profile=head_policy.T1_PROFILE if t1 else head_policy.PROFILE,
                       reference_config=load(recipe['production']['config']['path']),
@@ -576,9 +599,10 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
             need(time.monotonic()<deadline,'candidate startup deadline');time.sleep(1)
         before=snapshot(root,manifest,name,cid);check_pins(root)
         numerical_banks={}
-        if recipe['candidate'].get('numerical_transition'):
+        bank_implementation=(numerical_bank_implementation(root,manifest) if
+            recipe['candidate'].get('numerical_transition') or recipe['candidate'].get('warm_text') else None)
+        if bank_implementation is not None:
             bank_deadline=min(deadline,time.monotonic()+10)
-            bank_implementation=numerical_bank_implementation(root,manifest)
             while True:
                 logs=run(['docker','logs',cid],timeout=30)
                 need(logs.returncode==0,'Numerical startup log unavailable')
@@ -589,6 +613,8 @@ def serve(root,expected_manifest,startup_timeout,hold_timeout):
                 time.sleep(.1)
             (root/'numerical-bank-startup.private.log').write_bytes(raw)
             banks=numerical_policy.bank_witness(raw.decode('utf-8'),bank_implementation)
+            if recipe['candidate'].get('warm_text'):
+                warm_policy.bank_summary(banks,recipe['candidate']['warm_text']['candidate']['math_profile'])
             numerical_banks={'numerical_resident_banks':banks,
                              'numerical_bank_log_sha256':digest(raw)}
             row.update(numerical_banks)
