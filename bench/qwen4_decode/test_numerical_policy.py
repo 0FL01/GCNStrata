@@ -122,7 +122,8 @@ class NumericalPolicyTest(unittest.TestCase):
         base, _, policy, _ = self.fixtures()
         for profile, control, implementation in (
                 (P.W4A4_COEFF16_PROFILE, 'g16-g32pp-coeff16', 'w4a4-phase-coeff16'),
-                (P.W4A4_FRONT32_PROFILE, 'g16-g32pp-front32', 'w4a4-phase-front32')):
+                (P.W4A4_FRONT32_PROFILE, 'g16-g32pp-front32', 'w4a4-phase-front32'),
+                (P.W4A4_FRONT32_COEFF16_PROFILE, 'g16-g32pp-front32-coeff16', 'w4a4-phase-front32-coeff16')):
             candidate = copy.deepcopy(base); candidate['env'][P.W4A4_CONTROL] = control
             declared = {'kind': profile, 'environment_delta': {P.W4A4_CONTROL: control}}
             self.assertEqual(P.config_transition(base, candidate, policy, declared), declared['environment_delta'])
@@ -131,7 +132,7 @@ class NumericalPolicyTest(unittest.TestCase):
                 env = build(copy.deepcopy(candidate['env']))
                 self.assertEqual(env[P.W4A4_CONTROL], control)
                 self.assertEqual(P.resolved_implementation(env), implementation)
-            for other in (P.W4A4_PHASE_PROFILE, P.W4A4_COEFF16_PROFILE, P.W4A4_FRONT32_PROFILE):
+            for other in (P.W4A4_PHASE_PROFILE, P.W4A4_COEFF16_PROFILE, P.W4A4_FRONT32_PROFILE, P.W4A4_FRONT32_COEFF16_PROFILE):
                 if other != profile:
                     with self.subTest(profile=profile, other=other), self.assertRaises(RuntimeError):
                         P.config_transition(base, candidate, policy, dict(declared, kind=other))
@@ -140,17 +141,18 @@ class NumericalPolicyTest(unittest.TestCase):
                 with self.subTest(profile=profile, delta=delta), self.assertRaises(RuntimeError):
                     P.resolved_implementation(env)
         with self.assertRaises(RuntimeError):
-            P.resolved_implementation({P.W4A4_CONTROL: 'g16-g32pp-front32-coeff16'})
+            P.resolved_implementation({P.W4A4_CONTROL: 'g16-g32pp-coeff16-front32'})
 
-    def new_profile_bank_log(self, front):
-        profile = P.W4A4_FRONT32_PROFILE if front else P.W4A4_COEFF16_PROFILE
+    def new_profile_bank_log(self, front, compact):
+        profile = (P.W4A4_FRONT32_COEFF16_PROFILE if front and compact else
+                   P.W4A4_FRONT32_PROFILE if front else P.W4A4_COEFF16_PROFILE)
         lines, total_verified, total_extra = [], 0, 0
         for layer in range(40):
             gu, down = (23, 13) if layer < 8 else (12, 13) if layer < 32 else (13, 14)
             source = 1835008 if layer < 8 else 1900544 if layer < 32 else 2301952
             selected = (0 if front else 8) <= layer < 32
-            runtime = (2359296 if front else 1966080) if selected else source
-            packed = (1572864 if front else 1310720) if selected else 0
+            runtime = (1966080 if compact else 2359296) if selected else source
+            packed = (1310720 if compact else 1572864) if selected else 0
             offset = packed if selected else 1114112 if layer < 8 else 1441792
             total_verified += 256 * runtime; total_extra += 256 * (runtime - source)
             lines.append(f'AFFINE_GU_BANK dev={layer//10} layer={layer} experts=256 gu_type={gu} down_type={down} '
@@ -162,15 +164,16 @@ class NumericalPolicyTest(unittest.TestCase):
         return '\n'.join(lines) + '\n'
 
     def test_new_profile_full_layout_witnesses_do_not_alias(self):
-        for front in (False, True):
-            profile = P.W4A4_FRONT32_PROFILE if front else P.W4A4_COEFF16_PROFILE
-            impl = 'w4a4-phase-front32' if front else 'w4a4-phase-coeff16'
-            log = self.new_profile_bank_log(front)
+        for front, compact in ((False, True), (True, False), (True, True)):
+            profile = (P.W4A4_FRONT32_COEFF16_PROFILE if front and compact else
+                       P.W4A4_FRONT32_PROFILE if front else P.W4A4_COEFF16_PROFILE)
+            impl = P.W4A4_IMPLEMENTATIONS[P.W4A4_CONTROLS[profile]]
+            log = self.new_profile_bank_log(front, compact)
             witness = P.bank_witness(log, impl)
             P.require_bank_summary(witness, profile)
             self.assertEqual(witness['packed_experts'], 8192 if front else 6144)
-            self.assertEqual(witness['extra_bytes'], 3892314112 if front else 402653184)
-            for other in ('w4a4-phase', 'w4a4-phase-coeff16', 'w4a4-phase-front32'):
+            self.assertEqual(witness['extra_bytes'], 671088640 if front and compact else 3892314112 if front else 402653184)
+            for other in ('w4a4-phase', 'w4a4-phase-coeff16', 'w4a4-phase-front32', 'w4a4-phase-front32-coeff16'):
                 if other != impl:
                     with self.assertRaises(RuntimeError): P.bank_witness(log, other)
             for label, bad in (
@@ -178,8 +181,8 @@ class NumericalPolicyTest(unittest.TestCase):
                     ('coda', log.replace('down_type=14', 'down_type=13', 1)),
                     ('count', log.replace(f'packed_experts={8192 if front else 6144}', 'packed_experts=1')),
                     ('partial', '\n'.join(log.splitlines()[1:])),
-                    ('offset', log.replace(f'down_offset={1572864 if front else 1310720}', 'down_offset=1179648', 1))):
-                with self.subTest(front=front, mutation=label), self.assertRaises(RuntimeError): P.bank_witness(bad, impl)
+                    ('offset', log.replace(f'down_offset={1310720 if compact else 1572864}', 'down_offset=1179648', 1))):
+                with self.subTest(front=front, compact=compact, mutation=label), self.assertRaises(RuntimeError): P.bank_witness(bad, impl)
             forged = copy.deepcopy(witness); forged['extra_bytes'] = 2818572288
             with self.assertRaises(RuntimeError): P.require_bank_summary(forged, profile)
 

@@ -1,0 +1,259 @@
+{
+  "additive_performance_claim": false,
+  "admission": {
+    "generic_default_changed": false,
+    "ordinary_phase_exact_enum": true,
+    "prior_review_fix_receipt_sha256": "e291d21d1a40f6518958821bcc77145127a3d441ac649337eca5981b70c32483",
+    "router_qsa_combinations_rejected": true,
+    "session_identity_distinct_from": [
+      "ordinary Phase",
+      "Coeff16",
+      "Front32"
+    ]
+  },
+  "base_commit": "36eb38a145272905155b2b6b51fa2c2d7a3e5076",
+  "compiler": {
+    "flags": [
+      "-O2",
+      "-DNDEBUG",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-ffp-contract=off"
+    ],
+    "half_oracles_flag": "-frounding-math",
+    "language": "c++20",
+    "name": "g++",
+    "old_pack_warning_exception": "pre-existing misleading-indentation only",
+    "version": "14.2.0"
+  },
+  "control": "STRATA_Q4_W4A4=g16-g32pp-front32-coeff16",
+  "date": "2026-12-11",
+  "gpu_execution": false,
+  "hip_build_performed": false,
+  "independent_controls_preserved": [
+    "g16-g32pp-front32",
+    "g16-g32pp-coeff16"
+  ],
+  "independent_oracles": {
+    "coeff16": "Exhaustive finite-half ties/signs/subnormals/carry/overflow and all host rounding modes",
+    "combined_half_payload": "Native _Float16 RNE conversion of 393216 affine coefficient pairs, no production half conversion as reference",
+    "failure_source_and_committed_output_immutable": true,
+    "front32": "Unchanged original GGUF dequant plus full affine-lattice search",
+    "late_failure_scopes": [
+      "Original nonfinite last GU/Down scales",
+      "Finite FP32 last GU/Down affine coefficients overflowing finite half"
+    ]
+  },
+  "inherited_component_quality": false,
+  "math_identity": "qwen4-expert-phase-front32-coeff16-rne-v1",
+  "model_weights_swept": false,
+  "native_program_compiled": false,
+  "next_gates": [
+    "One exact combined-source ELF build containing independent and explicitly combined profiles",
+    "Actual all8192 expert finite inventory through both pack stages and original coda inventory",
+    "Short independent same-ELF runtime screens with measured memory admission",
+    "Combined own cache6/every16384/root2048/parking0 deterministic state, actual checkpoint, STOP/reset and rollback",
+    "Actual349000+16 plus own warm continuation within350000 and fresh replay",
+    "Two unchanged warm AgentOps rounds plus own replay, separate cold PP/warm PP/decode/TTCR"
+  ],
+  "pack_stages": [
+    "Exact Front32 original IQ4_XS/Q4_K/Q5_K to FP32 Phase pack",
+    "Explicit finite-RNE binary16 affine-pair pack",
+    "Full-payload copy/readback before identity publication"
+  ],
+  "payload": {
+    "bounded_host_buffers_bytes": 4325376,
+    "calculated_not_measured_vram": true,
+    "changed_experts": 8192,
+    "down_bytes": 655360,
+    "expert_bytes": 1966080,
+    "extra_front_total_bytes": 268435456,
+    "extra_mib_per_pp4_owner": [
+      288,
+      160,
+      160,
+      32
+    ],
+    "extra_middle_total_bytes": 402653184,
+    "extra_vs_original_total_bytes": 671088640,
+    "full_model_runtime_payload_bytes": 20820525056,
+    "gu_bytes": 1310720,
+    "largest_slot_bytes": 2301952,
+    "layers": [
+      0,
+      32
+    ],
+    "original_coda_expert_bytes": 2301952,
+    "saved_vs_fp32_front32_total_bytes": 3221225472
+  },
+  "production_selected": false,
+  "ready_component_artifacts_changed": false,
+  "schema": "qwen4.front32-coeff16-runtime-cpu.v1",
+  "source_files_sha256": {
+    "CMakeLists.txt": "de58ba197b155d1b7dac897807be8f52129de997fd64b7a804be214a36ee6974",
+    "bench/qwen4_decode/test_numerical_policy.py": "270e0dc762e26b4a19d049cc50d1ff0da2254763bd54f483f6ec1db151bd46e6",
+    "bench/qwen4_decode/w4a4_coeff16_profile_test.cpp": "7cb31215f7b090a393ecea0c71e0218839a20d557304d5eb04c4e2f0118e6a6b",
+    "bench/qwen4_decode/w4a4_front32_cache_test.cpp": "73522ddd3c8db466ab60eec74d7d816f870998cb5fb8befe20e4e8a315c0b194",
+    "bench/qwen4_decode/w4a4_front_pack_test.cpp": "49a49db2d1e38096d9ea30ff73af08984e52a673cbecbb56e89868068c40789e",
+    "bench/qwen4_decode/w4a4_front_reference.hpp": "426a823877e88965cd9802c72bca6dc88954b631d6361edc17dd972080e8a79d",
+    "bench/qwen4_frontier/agentops_http_container.py": "5fca990b6f7365c5624f8634979aa6725df89f55f4e74691afd70f4976b33013",
+    "bench/qwen4_frontier/agentops_numerical_policy.py": "3fccb206e6b6d98d2a0176254074619c1ab75d9c1678d7e0c1041e860dfb5f00",
+    "bench/qwen4_frontier/test_agentops_numerical_http.py": "3f0e2e311f675a5984f46e8d4533a9f03054f7f622049ee88be905a97b628abe",
+    "include/strata/core/qwen4_affine_gu_profile.hpp": "30a61e9becad6fc7cbc49292ae8edcd00d6b4009d6407843fe3d01b4efd3e86f",
+    "include/strata/kernels/qwen4_w4a4_expert.hpp": "6620ee6a784ef76aaf75bef1a9164d247c5c6413461fd062bd450e2e29689c07",
+    "include/strata/program/qwen4_affine_cache.hpp": "f49998c3cb70b1cf8f4d9a638888b8272443b184c69c0865ef91ee1050171937",
+    "src/core/conversation_file_test.cpp": "4c58d7af588e006b5e794e4e0b7668e04e322408a87e175c12ca18bbc9ca72d5",
+    "src/core/qwen4_w4a4_pack.cpp": "b184564ac110a8986bdd65ed64f082e0bf98190730749743e1f1d62d4ebc8f94",
+    "src/program/generate.cpp": "14ec7a47c93584c8dbccae0e8cb016baebe9b51ec4a99f0fef670f014215623a"
+  },
+  "status": "PASS_CPU_COMBINED_RUNTIME_HARDWARE_PENDING",
+  "tests": {
+    "combined_cache_checks": 291,
+    "host_cases": 22,
+    "host_results": [
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=0 checks=40 cpu_dispatch_markers_only=1",
+        "log_sha256": "eada1691a4dee7e20a22d092ff87b22a1508e110f3f68411c53f493d1e03c348",
+        "name": "profile-0",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=1 checks=40 cpu_dispatch_markers_only=1",
+        "log_sha256": "18a81e5210ec9650304c4092f6263f02853233e910bf1a556192214d1deae1c7",
+        "name": "profile-1",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=g16 checks=40 cpu_dispatch_markers_only=1",
+        "log_sha256": "d22d4e93e9e796936a867c141c99e0e7ef685762f741c9bf20d6dc7fff57da94",
+        "name": "profile-g16",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp checks=40 cpu_dispatch_markers_only=1",
+        "log_sha256": "b84c170cee2b040eb7321352d87464db8270cfb59df69a0cfc6ed9c9d8cc98fb",
+        "name": "profile-g16-g32pp",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp-image-original checks=40 cpu_dispatch_markers_only=1",
+        "log_sha256": "249e67f2ce7d235c4ba5f33d0b068cbbd028d8144a18eed60a235bf76eaf24b8",
+        "name": "profile-g16-g32pp-image-original",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp-coeff16 checks=44 cpu_dispatch_markers_only=1",
+        "log_sha256": "73bd16373a4af8b79ff793810d4abec2535b0b4ab2df2de80f3767337f5f050c",
+        "name": "profile-g16-g32pp-coeff16",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp-front32 checks=44 cpu_dispatch_markers_only=1",
+        "log_sha256": "545a4318c11e636d5e98531a8bb7cb16343cd727773375432489b0329a32280f",
+        "name": "profile-g16-g32pp-front32",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PROFILE mode=g16-g32pp-front32-coeff16 checks=44 cpu_dispatch_markers_only=1",
+        "log_sha256": "b362a7032b6b684ae5c7bf3e53eb8db1c455ed1349448014299f8e8464a08414",
+        "name": "profile-g16-g32pp-front32-coeff16",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_FRONT32_CACHE mode=g16-g32pp-front32 checks=259 mock_transport_only=1 actual_weight_inventory=0 independent_half_reference=0",
+        "log_sha256": "9760234ce41e93ce451634a4de59399a0ca9df734ea12c6c03f2673f2a7cf9e5",
+        "name": "front-cache",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_FRONT32_CACHE mode=g16-g32pp-front32-coeff16 checks=291 mock_transport_only=1 actual_weight_inventory=0 independent_half_reference=1",
+        "log_sha256": "da79487f60649ac7d157791a9b5cbf78a570141dad52c338a7686a56c5f0819f",
+        "name": "combined-cache",
+        "returncode": 0
+      },
+      {
+        "last_line": "PASS_COEFF16_PACK: binary16 ties, signs, carry, subnormals, overflow, both matrix planes and transactional failure",
+        "log_sha256": "c3e9b2c68b0269793f7645fc41916bf9dfeb52faf8df698b6a74e194bb2f3126",
+        "name": "coeff16-pack",
+        "returncode": 0
+      },
+      {
+        "last_line": "{\"status\":\"PASS_CPU_FRONT32_PACK\",\"experts\":1,\"actual\":false,\"gu_values\":2097152,\"down_values\":1048576,\"gu_weight_nrmse\":0.0707535543602,\"down_weight_nrmse\":0.0275947387766,\"gu_weight_max_abs\":8,\"down_weight_max_abs\":0.984375}",
+        "log_sha256": "a52fb4868871024996ece091c30d9f9c00a74b17c67110fd789d9309f638a0ca",
+        "name": "front-pack",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=0 checks=113 mock_transport_only=1",
+        "log_sha256": "27db8c8caca7c631530b8dc14e4657b3a4f026af8be6d3a70d50e3ed28452706",
+        "name": "cache-0",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=dot4 checks=131 mock_transport_only=1",
+        "log_sha256": "9f4e63486bd2c2e430f315362d9888f7d4cf724e99927b7905e9681291f42532",
+        "name": "cache-dot4",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=dot8 checks=131 mock_transport_only=1",
+        "log_sha256": "1549c624c7fe988cb1750ce3f713f8d2c7d83acf577a2e93e769d7f6c98c90db",
+        "name": "cache-dot8",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=w4a4 checks=133 mock_transport_only=1",
+        "log_sha256": "7bf42f37d446d5ebb7186cc5a399360ec562c593f88cbaea3c169bbcf192e728",
+        "name": "cache-w4a4",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16 checks=133 mock_transport_only=1",
+        "log_sha256": "af5d68811c14d51a39dd5ea5452f08db078eb301e7935ebef137886d02026dc0",
+        "name": "cache-g16",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16-g32pp checks=133 mock_transport_only=1",
+        "log_sha256": "28ee2b0c880f96fe67ddb8b07fa88aebc3fc7551755b28f888835944d3ec06f6",
+        "name": "cache-g16-g32pp",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16-g32pp-image-original checks=144 mock_transport_only=1",
+        "log_sha256": "b1a412608931c4bb40ea77bae61749a20ebeec1309267d6080c42bc9cdc0249b",
+        "name": "cache-g16-g32pp-image-original",
+        "returncode": 0
+      },
+      {
+        "last_line": "CPU_AFFINE_CACHE_PASS mode=g16-g32pp-coeff16 checks=139 mock_transport_only=1",
+        "log_sha256": "6f3d53ba8a5fa4e708868f61abff0ac19b207e8ef4727d7b7906bb6fe5dca477",
+        "name": "cache-g16-g32pp-coeff16",
+        "returncode": 0
+      },
+      {
+        "last_line": "{\"status\":\"PASS_CPU_W4A4_PACK\",\"experts\":1,\"GU_bytes_equal_affine\":1572864,\"Q5_midpoint_codes\":1048576,\"groups\":32768,\"Q5_code_coverage\":32,\"rejections\":13,\"down_weight_nrmse\":0.0277703162402,\"down_weight_max_abs\":0.984375,\"old_tensor_error_gate\":false,\"gpu_or_quality_qualified\":false}",
+        "log_sha256": "e2f4558dd90044c9113c0682043e58348b7a7d8189ee24fc4b5cd45be799a46c",
+        "name": "old-pack",
+        "returncode": 0
+      },
+      {
+        "last_line": "conversation_file_test: 206 checks passed",
+        "log_sha256": "628c97f1d3bcaf1b660d4c1884ed38635748726332e1ed2517defec29f1c9c05",
+        "name": "session",
+        "returncode": 0
+      }
+    ],
+    "native_footer_cpu_reparse": {
+      "extra_bytes": 671088640,
+      "mock_transport_only": true,
+      "packed_experts": 8192,
+      "status": "PASS",
+      "verified_bytes": 20820525056
+    },
+    "policy_count": 91,
+    "policy_log_sha256": "686cbb422836b8de98a882d7e23ed7f7d5696a28b6f1e0952559e855253d22bb",
+    "session_file_checks": 206
+  }
+}

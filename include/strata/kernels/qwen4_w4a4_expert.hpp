@@ -43,6 +43,7 @@ bool qwen4_w4a4_pack_expert_v1(const void* original, size_t original_bytes,
 // layers. The middle retains v1 packing; layers 32..39 retain original
 // Q5_K/Q6_K. Runtime selection is explicit and default-off; quality is separate.
 inline constexpr char kQwen4W4A4Front32Math[] = "qwen4-expert-phase-front32-iq4xs-affine16-v1";
+inline constexpr char kQwen4W4A4Front32Coeff16Math[] = "qwen4-expert-phase-front32-coeff16-rne-v1";
 inline constexpr size_t kQwen4W4A4Iq4XsGuRoleBytes = 557056;
 inline constexpr size_t kQwen4W4A4Iq4XsExpertBytes = 1835008;
 

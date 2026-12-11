@@ -28,16 +28,20 @@ W4A4_G16_PROFILE = 'qwen4-expert-affine-w4a4-g16-midpoint-v2'
 W4A4_PHASE_PROFILE = 'qwen4-expert-affine-w4a4-g16-decode-g32-prefill-v3'
 W4A4_COEFF16_PROFILE = 'qwen4-expert-affine-w4a4-phase-coeff16-rne-v1'
 W4A4_FRONT32_PROFILE = 'qwen4-expert-phase-front32-iq4xs-affine16-v1'
+W4A4_FRONT32_COEFF16_PROFILE = 'qwen4-expert-phase-front32-coeff16-rne-v1'
 W4A4_CONTROLS = {W4A4_PROFILE: '1', W4A4_G16_PROFILE: 'g16', W4A4_PHASE_PROFILE: 'g16-g32pp',
-                 W4A4_COEFF16_PROFILE: 'g16-g32pp-coeff16', W4A4_FRONT32_PROFILE: 'g16-g32pp-front32'}
+                 W4A4_COEFF16_PROFILE: 'g16-g32pp-coeff16', W4A4_FRONT32_PROFILE: 'g16-g32pp-front32',
+                 W4A4_FRONT32_COEFF16_PROFILE: 'g16-g32pp-front32-coeff16'}
 W4A4_IMPLEMENTATIONS = {'1': 'w4a4', 'g16': 'w4a4-g16', 'g16-g32pp': 'w4a4-phase',
-                        'g16-g32pp-coeff16': 'w4a4-phase-coeff16', 'g16-g32pp-front32': 'w4a4-phase-front32'}
+                        'g16-g32pp-coeff16': 'w4a4-phase-coeff16', 'g16-g32pp-front32': 'w4a4-phase-front32',
+                        'g16-g32pp-front32-coeff16': 'w4a4-phase-front32-coeff16'}
 W4A4_PROFILES = tuple(W4A4_CONTROLS)
-# Full-target inventories differ. A common ELF never grants a combined profile
-# or another numerical target's task/state evidence.
+# Full-target inventories differ. Only an explicit control admits a combined
+# target; a common ELF never grants another target's task/state evidence.
 W4A4_BANK_INVENTORIES = {profile: (6144, 2818572288) for profile in W4A4_PROFILES}
 W4A4_BANK_INVENTORIES[W4A4_COEFF16_PROFILE] = (6144, 402653184)
 W4A4_BANK_INVENTORIES[W4A4_FRONT32_PROFILE] = (8192, 3892314112)
+W4A4_BANK_INVENTORIES[W4A4_FRONT32_COEFF16_PROFILE] = (8192, 671088640)
 W4A4_CONTROL = 'STRATA_Q4_W4A4'
 DENSE_PROFILE = 'qwen4-dense-w4a8-decode-w4f16-prefill-v1'
 DENSE_CONTROL = 'STRATA_Q4_DENSE_W4'
@@ -449,8 +453,8 @@ def bank_witness(log, dot):
     need(dot in ('dot4', 'dot8', *profiles), 'Unknown numerical bank implementation')
     w4a4 = dot in profiles
     profile = profiles[dot] if w4a4 else PROFILE
-    front32 = profile == W4A4_FRONT32_PROFILE
-    coeff16 = profile == W4A4_COEFF16_PROFILE
+    front32 = profile in (W4A4_FRONT32_PROFILE, W4A4_FRONT32_COEFF16_PROFILE)
+    coeff16 = profile in (W4A4_COEFF16_PROFILE, W4A4_FRONT32_COEFF16_PROFILE)
     packed_experts, expected_extra = W4A4_BANK_INVENTORIES.get(profile, (6144, 3221225472))
     pattern = (r'^AFFINE_GU_BANK dev=(\d+) layer=(\d+) experts=(\d+) gu_type=(\d+) down_type=(\d+) '
                r'source_bytes=(\d+) runtime_bytes=(\d+) packed_gu_bytes=(\d+) down_offset=(\d+) '
@@ -466,7 +470,8 @@ def bank_witness(log, dot):
         need(0 < offset < runtime and source > 0 and verified == 256 * runtime,
              'Native bank byte extents/readback differ')
         if front32 and layer < 8:
-            expected = (23, 13, 1835008, 2359296, 1572864, 1572864)
+            expected = ((23, 13, 1835008, 1966080, 1310720, 1310720) if coeff16 else
+                        (23, 13, 1835008, 2359296, 1572864, 1572864))
             need((gu, down, source, runtime, packed, offset) == expected,
                  'Declared IQ4_XS GU/Q5_K down Front32 replacement layout differs')
         elif 8 <= layer < 32:
