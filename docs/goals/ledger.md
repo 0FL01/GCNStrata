@@ -55,8 +55,20 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 
 ### H-qsa4 — invalidate r0 beyond one chunk
 
-`d3884872` G4 producer wrote four heads per chunk, but v2 merge indexed eight. RESET determinism missed this. Prefix32 T3 mixer plus exchange (rank1, instrumented) 3.166→3.573 ms, complete host 23.521→23.893 ms. Do not select r0. `d011b938` needs independent G8 scalar-vs-G4 comparison past 64 and actual replay. [R3](2026-12-11-architectural-frontier-r3.json).
+`d3884872` G4 producer wrote four heads per chunk, but v2 merge indexed eight. RESET determinism missed this. Prefix32 T3 mixer plus exchange (rank1, instrumented) 3.166→3.573 ms, complete host 23.521→23.893 ms. Do not select r0. Independent G8 scalar oracle fails r0 at cell65, row0 head0 dim0. `d011b938` passes five cases through 2051, mixed T512, finite and guards. Corrected Full40 comparison pending. [R3](2026-12-11-architectural-frontier-r3.json).
 
 ### H-compact-routes — admission corrected, performance open
 
 `a33c4026` rejected layer0 IQ4_XS→Q5_K before timing. `6289e062` leaves layers0–7 unchanged, uses compact stride for Q4_K→Q5_K 8–31 and Q5_K→Q6_K 32–39. Verify all branches before selection.
+
+### H-shared128 — partial, no release case
+
+`6d585dcc` sharded shared GU/Down and folded into routed exchange; all 44 own prefix cases, cancellation, fault and RESET pass. Single blocks of 9, Push8 prefix32: T2 19.677→19.656, T3 23.463→23.274, T8 46.604→46.695 ms. No substantial gain justifying this arithmetic change by itself. [R4](2026-12-11-architectural-frontier-r4.json).
+
+### H-perfect-proposals — current suffix insufficient
+
+e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect tape (ask bypassed) 166.96/203.77/205.71/226.81 t/s vs live 110.78/107.61/101.87/100.52. Live B8 yield 3.72 vs 7.82; adaptive clean 116.76/116.01. In the adaptive census 143/447 eligible boundaries predict the next anchor (332 child emission proxy); 40.2 ms saving per hit needed, 30.1 even assuming every ask free. Not a basis to implement suffix-only inter-window overlap. Revisit with materially cheaper verifier or stronger causal prediction. [R4](2026-12-11-architectural-frontier-r4.json).
+
+### H-exact-short-rows — positive native, release checks pending
+
+`980e7b6d`, `STRATA_GFX906_QWEN4_HC=ON` mandatory: earlier no-HC ELF `316455b8` rejected HPA, never run it as a control. New `a8950a39` short selector on synthetic 3500-cell T3 66.28→8.87 µs, unchanged at 350K within noise. Exact warm outputs, cumulative baseline→short→router→parallel 116.61→118.70→121.05→123.95 t/s; reverse parallel/base 123.22/116.11. Live carry 123.90/123.75, not enough evidence to choose it from this one scenario. [R4](2026-12-11-architectural-frontier-r4.json).
