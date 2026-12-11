@@ -12,7 +12,7 @@ e12 cache6 remains selected: direct warm 8/8, 115.587 t/s, 275.712 s. No newer c
 
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.
 - Permanent ownership, helper EP/TP, MICRO, tree speculation and GDN carry: retain code and measured limits. Failure of an implementation is not a permanent ban on EP, TP or a new combination.
-- Live-only DFlash/QSA observer/commit drain source 0efd89bc: host and compile complete; hardware pending.
+- Live-only DFlash/QSA observer/commit drain source 0efd89bc and [R1 + short TopK builds](2026-12-11-pp-live-r1.md) `03d0776e`, `980e7b6d`: host and compile complete; hardware pending.
 - G16 bulk source c4c6a142: actual T512 component −25.0%, with scope restrictions; runtime/full-model pending.
 - Arithmetic-preserving router/parallel commit: measured local gains, incomplete release gates. Preserve error-drain fix and failing-before/passing-after proof.
 
