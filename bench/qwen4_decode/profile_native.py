@@ -5,6 +5,7 @@ This does not acquire a lease, select a profile, render requests or qualify HTTP
 It reuses the established whole-line stdout/stderr reader and DONE accounting.
 """
 import argparse
+import csv
 import importlib.util
 import json
 import math
@@ -28,6 +29,10 @@ MODE_ENV = {
     'phase': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1',
               'STRATA_SPEC_DEPTH': '1', 'STRATA_Q4_PHASE_TRACE': '1',
               'STRATA_Q4_PHASE_TRACE_WARM_ONLY': '1'},
+    'rocprof': {'STRATA_DECODE_TIMING': '1', 'STRATA_SPLIT_TIMING': '1',
+                'STRATA_SPEC_DEPTH': '1'},
+    'hc-capture': {'STRATA_Q4_HC_CAPTURE_WINDOWS': '2',
+                   'STRATA_Q4_HC_CAPTURE_SKIP': '4', 'STRATA_Q4_HC_CAPTURE_LAYERS': '0,3,20,39'},
 }
 TIMING_PREFIX = 'strata decode timing: '
 DEPTH_PREFIX = 'strata serve: spec depth: accepted/tested '
@@ -278,8 +283,9 @@ def validate_cache_policy(args, warm):
 def profile_modes(warm, requested):
     modes = requested or (['clean', 'timing', 'clean'] if warm else ['clean', 'timing', 'verify'])
     if warm:
-        q.need(modes in (['clean', 'timing', 'clean'], ['clean', 'phase', 'clean']),
-               'Warm requires clean/(timing or phase)/clean; VERIFY_PROFILE excludes MICRO4')
+        q.need(modes in (['clean', 'timing', 'clean'], ['clean', 'phase', 'clean'],
+                        ['clean', 'rocprof', 'clean'], ['clean', 'hc-capture', 'clean']),
+               'Warm requires clean/(timing, phase, rocprof or hc-capture)/clean; VERIFY_PROFILE excludes MICRO4')
     else:
         q.need('phase' not in modes, 'Phase mode requires the explicit warm corpus contract')
         q.need(len(modes) == len(set(modes)), 'Repeated profiling mode')
@@ -384,6 +390,32 @@ def pinned(path, expected, label):
     return str(Path(path).resolve())
 
 
+def trace_manifest(directory, arm):
+    files = sorted(p for p in directory.rglob('*.csv') if p.is_file())
+    kernel_records, agents = 0, set()
+    for path in files:
+        if 'kernel_trace' in path.name:
+            with path.open(newline='') as stream:
+                for row in csv.DictReader(stream):
+                    q.need(bool(row.get('Kernel_Name')), 'Missing ROCProfiler kernel name')
+                    try:
+                        start, end = int(row['Start_Timestamp']), int(row['End_Timestamp'])
+                        agent_match = re.fullmatch(r'(?:Agent )?(\d+)', row['Agent_Id'])
+                        q.need(agent_match is not None, 'Invalid ROCProfiler kernel agent')
+                        agent = int(agent_match[1])
+                    except (KeyError, ValueError, TypeError) as exc:
+                        raise RuntimeError('Invalid ROCProfiler kernel timestamps or agent') from exc
+                    q.need(0 <= start <= end and agent >= 0, 'Invalid ROCProfiler kernel interval')
+                    kernel_records += 1
+                    agents.add(agent)
+    q.need(kernel_records,
+           'ROCProfiler produced no kernel trace records; do not infer utilization from an empty capture')
+    return {'scope': 'Instrumented dispatch and memory timeline; not clean kernel or model throughput',
+            'kernel_records': kernel_records, 'agent_ids': sorted(agents),
+            'files': [{'path': str(p.relative_to(arm)), 'bytes': p.stat().st_size,
+                       'sha256': q.sha(p)} for p in files]}
+
+
 def run(a):
     warm = a.cache_semantics == 'warm'
     q.clean_environment(os.environ)
@@ -428,6 +460,8 @@ def run(a):
         q.need(sampling.get(key, value) == value, 'Unsupported corpus sampling: ' + key)
     rows = corpus_rows(corpus_data, a.screen_cap, a.index, warm)
     modes = profile_modes(warm, a.mode)
+    q.need(('hc-capture' in modes) == (a.hc_capture_width is not None),
+           'HC capture requires an explicit --hc-capture-width 2 or 3; split MICRO windows cannot be captured')
     q.need('verify' not in modes or str(env.get('STRATA_Q4_MICROPIPE', '0')) == '0',
            'VERIFY_PROFILE is incompatible with MICRO; do not change production dispatch to make profiling run')
     out = Path(a.out).absolute()
@@ -446,6 +480,7 @@ def run(a):
                 'decode_timer_scope': 'Native loop duration; final wait_commit is after decode_ms, within request wall time',
                 'width_timer_scope': 'Actual noninitial verify+commit/emit; drafter is separate request aggregate',
                 'gpu_phase_costs_requested': 'phase' in modes,
+                'gpu_runtime_trace_requested': 'rocprof' in modes,
                 'phase_reader_sha256': q.sha(Path(__file__).with_name('adaptive_phase_trace.py')) if 'phase' in modes else None,
                 'phase_clock_sha256': q.sha(Path(__file__).with_name('phase_clock.py')) if 'phase' in modes else None,
                 'commit_timing_disabled': 'Static cross-device event-pair observer needs repair before use'}
@@ -460,6 +495,12 @@ def run(a):
             arm.mkdir(mode=0o700)
             owner = uuid.uuid4().hex
             arm_env = dict(env, **MODE_ENV[mode])
+            protocol_mode = 'clean' if mode == 'hc-capture' else mode
+            if mode == 'hc-capture':
+                capture_dir = arm / 'hc-capture'
+                capture_dir.mkdir(mode=0o700)
+                arm_env['STRATA_Q4_HC_CAPTURE_DIR'] = '/hc-capture'
+                arm_env['STRATA_Q4_HC_CAPTURE_T'] = str(a.hc_capture_width)
             cmd = ['docker', 'run', '--rm', '--init', '-i', '--name', name,
                    '--label', 'qwen4.prefill.frontier=owned', '--label', 'qwen4.qualification.owner=' + owner,
                    '--pull', 'never', '--network', 'none', '--device=/dev/kfd', '--device=/dev/dri',
@@ -467,9 +508,20 @@ def run(a):
                    '-v', binary + ':/qualified-strata:ro']
             for path in mounts:
                 cmd.extend(('-v', path + ':' + path + ':ro'))
+            if mode == 'hc-capture':
+                cmd.extend(('-v', str(capture_dir) + ':/hc-capture:rw'))
             for key, value in sorted(arm_env.items()):
                 cmd.extend(('-e', key + '=' + str(value)))
-            cmd.extend(('--entrypoint', '/qualified-strata', a.image, '--serve', *cfg['args']))
+            if mode == 'rocprof':
+                trace_dir = arm / 'rocprof'
+                trace_dir.mkdir(mode=0o700)
+                cmd.extend(('-v', str(trace_dir) + ':/rocprof-out:rw',
+                            '--entrypoint', '/opt/rocm/bin/rocprofv3', a.image,
+                            '--kernel-trace', '--memory-copy-trace', '--output-format', 'csv',
+                            '--output-directory', '/rocprof-out', '--',
+                            '/qualified-strata', '--serve', *cfg['args']))
+            else:
+                cmd.extend(('--entrypoint', '/qualified-strata', a.image, '--serve', *cfg['args']))
             q.dump(arm / 'resolved.private.json', {'cmd': cmd, 'owner': owner, 'env': arm_env})
             native = q.Native(cmd, name, owner, arm / 'native.private.log', a.arm_timeout)
             results, complete = [], False
@@ -485,10 +537,10 @@ def run(a):
                         native.send(q.native_request_line(source['ids'], cap, int(warm), None))
                         until = time.monotonic() + a.request_timeout
                         row = receive_profile(lambda: native.take(until), native.send, source, cap,
-                                              mode, int(native.info['prefill_stages']), begin, warm=warm)
+                                              protocol_mode, int(native.info['prefill_stages']), begin, warm=warm)
                         if warm:
                             row.update(raw_before_ns=raw_begin, raw_after_ns=time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW))
-                        if warm and mode != 'clean':
+                        if warm and protocol_mode != 'clean':
                             current = row['diagnostics']['split_cumulative']
                             row['diagnostics']['split_request_delta'] = split_deltas(previous_split, current)
                             previous_split = current
@@ -520,6 +572,22 @@ def run(a):
                 trace['input_sha256'] = q.sha(arm / 'native.private.log')
                 q.dump(arm / 'phase-analysis.private.json', trace)
             arm_summary = dict(summarize(results), mode=mode, arm=arm_name)
+            if mode == 'hc-capture':
+                from hc_capture import read_hc_capture
+                captures = []
+                for path in sorted(capture_dir.glob('hc-*.bin')):
+                    frame = read_hc_capture(path)
+                    captures.append({'path': str(path.relative_to(arm)), 'sha256': q.sha(path),
+                                     'meta': frame['meta']})
+                q.need({x['meta']['T'] for x in captures} == {a.hc_capture_width},
+                       'HC capture lacks actual selected-width verifier frames')
+                q.need(sorted((x['meta']['layer'], x['meta']['half']) for x in captures) ==
+                       sorted((layer, half) for layer in (0, 3, 20, 39) for half in (0, 1) for _ in range(2)),
+                       'HC capture lacks complete requested layer/half/window coverage')
+                arm_summary['hc_capture'] = {'scope': 'Actual diagnostic frames; copies/export perturb timing',
+                                             'frames': captures}
+            if mode == 'rocprof':
+                arm_summary['runtime_trace'] = trace_manifest(trace_dir, arm)
             if mode == 'phase':
                 arm_summary['warm_phase_analysis'] = {'status': trace['status'], 'widths': trace['widths'],
                                                       'sha256': q.sha(arm / 'phase-analysis.private.json')}
@@ -560,6 +628,7 @@ def main():
     parser.add_argument('--image', default=q.IMAGE)
     parser.add_argument('--mount', action='append', required=True)
     parser.add_argument('--mode', action='append', choices=sorted(MODE_ENV))
+    parser.add_argument('--hc-capture-width', type=int, choices=(2, 3))
     parser.add_argument('--cache-semantics', choices=('cold', 'warm'), default='warm')
     parser.add_argument('--screen-cap', type=int)
     parser.add_argument('--index', type=int, action='append')

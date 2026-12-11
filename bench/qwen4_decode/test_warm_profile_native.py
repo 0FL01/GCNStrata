@@ -81,6 +81,8 @@ class WarmProfileTest(unittest.TestCase):
             with self.assertRaises(RuntimeError): p.validate_cache_policy(args, True)
         self.assertEqual(p.profile_modes(True, None), ['clean', 'timing', 'clean'])
         self.assertEqual(p.profile_modes(True, ['clean', 'phase', 'clean']), ['clean', 'phase', 'clean'])
+        self.assertEqual(p.profile_modes(True, ['clean', 'rocprof', 'clean']), ['clean', 'rocprof', 'clean'])
+        self.assertEqual(p.profile_modes(True, ['clean', 'hc-capture', 'clean']), ['clean', 'hc-capture', 'clean'])
         with self.assertRaises(RuntimeError): p.profile_modes(False, ['phase'])
         for modes in (['timing'], ['clean', 'verify', 'clean'], ['clean', 'timing']):
             with self.assertRaises(RuntimeError): p.profile_modes(True, modes)
@@ -160,6 +162,30 @@ class WarmProfileTest(unittest.TestCase):
         self.assertFalse(value['confidence_interval'])
         self.assertFalse(value['pure_observer_overhead_claim'])
 
+    def test_trace_requires_dispatch_records_and_binds_raw_files(self):
+        with tempfile.TemporaryDirectory(prefix='warm-trace-test-') as directory:
+            arm = Path(directory)
+            trace = arm / 'rocprof'
+            trace.mkdir()
+            with self.assertRaisesRegex(RuntimeError, 'no kernel trace records'):
+                p.trace_manifest(trace, arm)
+            kernel = trace / 'capture_kernel_trace.csv'
+            kernel.write_text('Agent_Id,Kernel_Name,Start_Timestamp,End_Timestamp\n')
+            with self.assertRaisesRegex(RuntimeError, 'no kernel trace records'):
+                p.trace_manifest(trace, arm)
+            with kernel.open('a') as stream:
+                stream.write('1,fixture_only,10,20\n')
+            manifest = p.trace_manifest(trace, arm)
+            self.assertEqual(manifest['files'][0]['sha256'], p.q.sha(kernel))
+            self.assertEqual(manifest['files'][0]['path'], 'rocprof/capture_kernel_trace.csv')
+            self.assertIn('Instrumented', manifest['scope'])
+            self.assertEqual(manifest['kernel_records'], 1)
+            self.assertEqual(manifest['agent_ids'], [1])
+            for record in ['1,,10,20', '1,fixture_only,20,10', '1,fixture_only,invalid,20']:
+                kernel.write_text('Agent_Id,Kernel_Name,Start_Timestamp,End_Timestamp\n' + record + '\n')
+                with self.assertRaises(RuntimeError):
+                    p.trace_manifest(trace, arm)
+
     def test_complete_driver_uses_three_fresh_processes_with_ckpt_one(self):
         instances = []
         changed_arm = None
@@ -206,7 +232,7 @@ class WarmProfileTest(unittest.TestCase):
             args = types.SimpleNamespace(cache_semantics='warm', binary=str(binary), elf_sha256=p.q.sha(binary),
                 source_commit='a'*40, config=str(config), config_sha256=p.q.sha(config), corpus=str(inputs),
                 corpus_sha256=p.q.sha(inputs), image='sha256:'+'b'*64, mount=[str(root)],
-                screen_cap=None, index=None, mode=None, out=str(root/'out'), arm_timeout=10,
+                screen_cap=None, index=None, mode=None, hc_capture_width=None, out=str(root/'out'), arm_timeout=10,
                 startup_timeout=10, request_timeout=10)
             with patch.object(p.q, 'Native', NativeSpy), patch.dict(p.os.environ,
                     {'QWEN4_LAB_NAME': 'qwen4-prefill-frontier-cpu-test'}, clear=True), patch('builtins.print'):
