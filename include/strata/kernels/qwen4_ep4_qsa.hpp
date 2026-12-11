@@ -8,6 +8,7 @@
 namespace strata::prefill::mmq { class Context; }
 namespace strata::kernels {
 inline constexpr const char* kQwen4EP4QsaMath = "qwen4-ep4-qsa2-q8kv1-nativeq8-fixedg8-v1";
+inline constexpr const char* kQwen4EP4QsaOutputRows2Math = "qwen4-ep4-qsa2-q8kv1-output-r2-fixedg8-v1";
 // One producer owns Q8/KV1, dimension256. Ranks1/2 cover the two disjoint
 // global KV heads; the full four-head128 indexer is replicated, not sharded.
 struct Qwen4EP4QsaWeights {
@@ -139,6 +140,17 @@ bool qwen4_ep4_qsa_reset(const Qwen4EP4QsaState&,const Qwen4EP4QsaScratch&,void*
 // Inputs/weights must be finite and yield representable FP16 indexer/KV scales.
 // Weight bases are16-byte aligned; inputs/output/keep4-byte and tickets16-byte.
 bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights&,const Qwen4EP4QsaState&,
+                          const Qwen4EP4QsaScratch&,const float* input,float* partial,
+                          Qwen4EP4QsaTicket* ticket,int tokens,const RopeScaling&,
+                          prefill::mmq::Context* bulk,void* stream,std::string& error);
+// Explicit, default-off component successor. Only the final K2048/M2048
+// Q8_0 output projection at T1..8 uses Rows2 without activation LDS. All Q/K/V,
+// indexer, attention, KV, transactions and T>8 MMQ retain the original path.
+// Requires the gfx906 exact wave backend; false after an enqueue is a fatal
+// component failure and requires RESET before another transaction is attempted.
+// This profile has no production/runtime caller until its complete operator is
+// measured and its own accepted-prefix arithmetic is qualified.
+bool qwen4_ep4_qsa_produce_output_rows2(const Qwen4EP4QsaWeights&,const Qwen4EP4QsaState&,
                           const Qwen4EP4QsaScratch&,const float* input,float* partial,
                           Qwen4EP4QsaTicket* ticket,int tokens,const RopeScaling&,
                           prefill::mmq::Context* bulk,void* stream,std::string& error);

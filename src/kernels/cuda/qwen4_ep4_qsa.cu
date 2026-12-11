@@ -190,9 +190,9 @@ bool qwen4_ep4_qsa_reset(const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,v
     identity_pages<<<(s.max_cells/4+255)/256,256,0,static_cast<cudaStream_t>(stream)>>>(s.page_table,s.max_cells/4);
     return launched(error);
 }
-bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
+static bool qwen4_ep4_qsa_produce_impl(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
                           const float* input,float* partial,Qwen4EP4QsaTicket* ticket,int t,const RopeScaling& rope,
-                          mmq::Context* bulk,void* stream,std::string& error) {
+                          mmq::Context* bulk,void* stream,std::string& error,bool output_rows2) {
     const Span io[]={{input,size_t(t>0?t:0)*N*4},{partial,size_t(t>0?t:0)*N*4},{ticket,sizeof(*ticket)}};
     if(reinterpret_cast<uintptr_t>(ticket)&15){error="QSA2 ticket alignment";return false;}
     if(!binding(s,w,stream,error)||!arguments(p,s,w,t,rope,io,3,error))return false;
@@ -219,8 +219,23 @@ bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s
     qsa_decode_attn_chunks_only(w.qcur,pools,w.selected,w.steps,cap,g,w.attn_scratch,t,0,stream);
     qsa_decode_attn_merge_only(w.steps,cap,g,w.attn_scratch,w.attn,t,1,stream);
     native_qsa_gate_apply(w.attn,w.qfull,w.gated,t*8,256,stream);
-    quant(w.gated,w,t,stream);project(p.out,partial,2048,w,t,bulk,stream);
+    quant(w.gated,w,t,stream);
+    if(output_rows2&&t<=8) {
+        if(!native_qwen4_q8_rows_variant(p.out,w.xq,partial,N,N,N,t,2,false,stream)) {
+            error="QSA2 output Rows2 requires the exact gfx906 wave backend";return false;
+        }
+    } else project(p.out,partial,2048,w,t,bulk,stream);
     return launched(error);
+}
+bool qwen4_ep4_qsa_produce(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
+                          const float* input,float* partial,Qwen4EP4QsaTicket* ticket,int t,const RopeScaling& rope,
+                          mmq::Context* bulk,void* stream,std::string& error) {
+    return qwen4_ep4_qsa_produce_impl(p,s,w,input,partial,ticket,t,rope,bulk,stream,error,false);
+}
+bool qwen4_ep4_qsa_produce_output_rows2(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
+                          const float* input,float* partial,Qwen4EP4QsaTicket* ticket,int t,const RopeScaling& rope,
+                          mmq::Context* bulk,void* stream,std::string& error) {
+    return qwen4_ep4_qsa_produce_impl(p,s,w,input,partial,ticket,t,rope,bulk,stream,error,true);
 }
 bool qwen4_ep4_qsa_commit(const Qwen4EP4QsaWeights& p,const Qwen4EP4QsaState& s,const Qwen4EP4QsaScratch& w,
                          const Qwen4EP4QsaTicket* ticket,int t,const int32_t* keep,const RopeScaling& rope,
