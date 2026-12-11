@@ -1988,6 +1988,12 @@ if(STRATA_QWEN4_NEURON_SHARD_PROBE)
   target_compile_definitions(qwen4_neuron_shard_probe PRIVATE STRATA_NEURON_SHARD_PROBE=1)
   target_include_directories(qwen4_neuron_shard_probe PRIVATE include ${_strata_gpu_include_directories})
   target_link_libraries(qwen4_neuron_shard_probe PRIVATE strata_core strata_kernels strata_artifact ${_strata_gpu_runtime_target})
+  set(_neuron_chain_sources bench/qwen4_decode/neuron_shard_chain_probe.cu src/core/qwen4_ep4_exchange.cu)
+  set_source_files_properties(${_neuron_chain_sources} PROPERTIES LANGUAGE HIP)
+  add_executable(qwen4_neuron_shard_chain_probe ${_neuron_chain_sources})
+  target_compile_definitions(qwen4_neuron_shard_chain_probe PRIVATE STRATA_NEURON_SHARD_PROBE=1)
+  target_include_directories(qwen4_neuron_shard_chain_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_neuron_shard_chain_probe PRIVATE strata_core strata_kernels strata_artifact ${_strata_gpu_runtime_target})
 endif()
 
 # Default `all` builds the product and preparation executables only.
