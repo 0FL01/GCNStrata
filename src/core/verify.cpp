@@ -4098,12 +4098,19 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
             ss_->ple_prev[1] = last_tokens_[t];
         }
     ms_commit += ms_since(t0);
-    if (next_ != nullptr && !next_->commit(n_keep, err)) return false;
+    const bool next_ok = next_ == nullptr || next_->commit(n_keep, err);
     if (sync_after_next) {
+        // A later-stage failure does not release this stage's queued graph or
+        // mapped parameters. Drain every launched ancestor before returning,
+        // including a prompt failure that the caller may handle as STOP.
         const OnDevice again(device_);
         const cudaError_t se = cudaStreamSynchronize(cs_);
-        if (se != cudaSuccess) { err = std::string("verify: commit: ") + cudaGetErrorString(se); return false; }
+        if (se != cudaSuccess) {
+            if (next_ok) err = std::string("verify: commit: ") + cudaGetErrorString(se);
+            return false;
+        }
     }
+    if (!next_ok) return false;
     // Even if legacy global async mode was enabled elsewhere, the drafter's stage must be complete.
     return !defer_this || next_->wait_commit(err);
 }
