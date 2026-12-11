@@ -55,14 +55,14 @@ bool actual(int T) {
 int main() {
     int cases = 0;
     for (bool enabled : {false, true})
-    for (int width : {1, 2, 3, 4, 8}) for (int fail : {0, 1, 2, 3}) {
+    for (int width : {1, 2, 3, 4, 5, 6, 7, 8}) for (int fail : {0, 1, 2, 3}) {
         tracing=enabled; failure=fail; calls.clear();
         const bool result=actual(width);
         std::vector<std::string> expected;
         for (int stage=1; stage<=3; ++stage) {
             expected.push_back(std::to_string(stage));
             if (fail == stage) break;
-            if (enabled && (width == 2 || width == 3) && stage < 3)
+            if (enabled && (width == 3 || width % 2 == 0) && stage < 3)
                 expected.push_back(stage == 1 ? "gu-marker" : "hq-marker");
         }
         if (result != (fail == 0) || calls != expected) return 1;
@@ -78,7 +78,7 @@ int main() {
                             str(path / 'case.cpp'), '-o', str(path / 'case')], check=True,
                            capture_output=True, text=True)
             result = subprocess.run([str(path / 'case')], check=True, capture_output=True, text=True)
-            self.assertEqual(result.stdout, '40 source-derived launch/marker cases PASS\n')
+            self.assertEqual(result.stdout, '64 source-derived launch/marker cases PASS\n')
 
 
 if __name__ == '__main__':
