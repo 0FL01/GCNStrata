@@ -1,9 +1,0 @@
-{
-  "status": "V4_PW2_CHECKPOINT_COMMITTED_NOT_PUSHED_NOT_DEPLOYED",
-  "commit": "9b506394674ac6165c06005c78295221365a50fa",
-  "tree": "32cbe1fec360a02a3d009ede407ccf14657a0e75",
-  "changed_paths": 67,
-  "source_sha256": "5ae295aa2fbb0ed20b69971da9d97aca49dea8df5c48d7d392b3a689afb19934",
-  "goal_sha256": "7d7f804e9df997a5edfa92f1ff95437d63aad1a950ba4d32dcb9132bebff6435",
-  "git_status": ""
-}

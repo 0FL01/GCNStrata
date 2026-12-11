@@ -1,9 +1,0 @@
-{
-  "status": "DRAFT_ROUTING_RETURN1_EVIDENCE_BRANCH_CORRECTED",
-  "before_sha256": "6fe6c461581a443c3975059d603e969753d2af7d3e6317df0f5188bb12426131",
-  "after_sha256": "827fb2859b993ac3342ef06344238204022fb1db05baaf4665cab72f9881ec4d",
-  "source": "actual routing-v2 summary and task outcomes; no failure.json exists",
-  "frozen_raw_unchanged": true,
-  "production_changed": false,
-  "requires_independent_readback": true
-}

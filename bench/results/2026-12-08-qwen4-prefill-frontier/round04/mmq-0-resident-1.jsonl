@@ -1,3 +1,0 @@
-{"kind":"MICRO","pair":[23,13],"tokens":1,"order":"id","hint":0,"active_experts":8,"max_row_inflation":1.00000,"chain_ms":0.133760,"equiv_tops":0.376283,"different":0,"values":16384,"max_abs":0,"nonfinite":0,"iterations":6}
-{"kind":"MICRO","pair":[23,13],"tokens":1,"order":"full","hint":0,"active_experts":8,"max_row_inflation":1.00000,"chain_ms":0.132960,"equiv_tops":0.378547,"different":0,"values":16384,"max_abs":0,"nonfinite":0,"iterations":6}
-{"kind":"MICRO","pair":[23,13],"tokens":1,"order":"sorted","hint":0,"active_experts":8,"max_row_inflation":1.00000,"chain_ms":0.132320,"equiv_tops":0.380378,"different":0,"values":16384,"max_abs":0,"nonfinite":0,"iterations":6}

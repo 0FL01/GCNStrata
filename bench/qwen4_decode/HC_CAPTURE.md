@@ -5,13 +5,6 @@ the ordinary verifier HC read. Ordinary dispatch is unchanged. Run this arm
 separately from clean TG: D2D copies are part of the captured verifier graph,
 and the host exports after its normal completion.
 
-The pinned native `candidate_driver.py --mode hc` owns the fixed writable
-capture bind and exports only HC-named, bounded regular files from its own
-container. It ties every file header to a marker from an actual request before
-indexing. Use this mode with the fixed-T8 DFlash profile and an actual AgentOps
-request; the defaults below are its bounded `--env` controls. The driver owns
-the directory and does not admit a user-supplied directory override.
-
 For a direct verifier diagnostic under an existing caller-owned lease, use an
 existing empty directory and:
 

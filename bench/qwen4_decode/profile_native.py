@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit cold or warm native diagnostics; run only inside the admitted lease.
+"""Explicit cold or warm native diagnostics; the caller owns exclusive GPU use.
 
 This does not acquire a lease, select a profile, render requests or qualify HTTP/TTCR.
 It reuses the established whole-line stdout/stderr reader and DONE accounting.
@@ -15,7 +15,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-QUALIFY = ROOT / 'bench/results/2026-12-08-qwen4-prefill-frontier/qualify.py'
+QUALIFY = Path(__file__).with_name('native_protocol.py')
 spec = importlib.util.spec_from_file_location('decode_native_qualification', QUALIFY)
 q = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(q)
@@ -388,9 +388,9 @@ def run(a):
     warm = a.cache_semantics == 'warm'
     q.clean_environment(os.environ)
     q.need('STRATA_SPEC_DEPTH' not in os.environ, 'Remove inherited STRATA_SPEC_DEPTH')
-    name = os.environ.get('QWEN4_LAB_NAME', '')
-    q.need(re.fullmatch(r'qwen4-prefill-frontier-[A-Za-z0-9_.-]+', name),
-           'Run inside the current admitted lease with its QWEN4_LAB_NAME')
+    name = os.environ.get('QWEN4_LAB_NAME', 'gcnstrata-native-' + uuid.uuid4().hex)
+    q.need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', name),
+           'QWEN4_LAB_NAME must be a valid owned-container name')
     q.need(re.fullmatch(r'[0-9a-f]{40}', a.source_commit), 'Full source commit required')
     q.need(re.fullmatch(r'sha256:[0-9a-f]{64}', a.image), 'Pinned GPU runtime image required')
     binary = pinned(a.binary, a.elf_sha256, 'ELF')
@@ -560,7 +560,7 @@ def main():
     parser.add_argument('--image', default=q.IMAGE)
     parser.add_argument('--mount', action='append', required=True)
     parser.add_argument('--mode', action='append', choices=sorted(MODE_ENV))
-    parser.add_argument('--cache-semantics', choices=('cold', 'warm'), default='cold')
+    parser.add_argument('--cache-semantics', choices=('cold', 'warm'), default='warm')
     parser.add_argument('--screen-cap', type=int)
     parser.add_argument('--index', type=int, action='append')
     parser.add_argument('--startup-timeout', type=int, default=300)

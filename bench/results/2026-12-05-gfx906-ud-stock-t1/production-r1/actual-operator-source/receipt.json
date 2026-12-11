@@ -1,8 +1,0 @@
-{
-  "status": "ACTUAL_OPERATOR_SOURCE_COLLECTED_FOR_REVIEW",
-  "path": "/home/radneon/strata/stratactl",
-  "sha256": "01b0dced081a6ee27da6394f8f4448135bf9fdec380bd903fcd0ed8a442f8fd4",
-  "bytes": 12263,
-  "local": "/home/opencode/ai/strata-mi50-lain/artifacts/ud-loopfast-20261203/t1-selected-operator-source-v1/stratactl",
-  "production_modified": false
-}

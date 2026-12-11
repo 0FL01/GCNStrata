@@ -3,7 +3,7 @@
 import copy
 import unittest
 import full_gdn_state as g
-import qualify_spec as gate
+import full_gdn_state as gate
 
 
 def request():

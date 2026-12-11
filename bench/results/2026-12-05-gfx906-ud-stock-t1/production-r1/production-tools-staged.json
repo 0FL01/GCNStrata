@@ -1,7 +1,0 @@
-{
-  "status": "PINNED_T1_V4_PRODUCTION_TOOLS_STAGED_NOT_EXECUTED",
-  "directory": "/home/radneon/strata-rd/ud-loopfast-20261203/t1-pw2-production-tools-9b506394-v1",
-  "manifest_sha256": "4ddca5fd9eb8fe2bbfa02cb405aeedd49a91c958772c8cd64df04feba1b847f4",
-  "files": 6,
-  "production_selection_changed": false
-}

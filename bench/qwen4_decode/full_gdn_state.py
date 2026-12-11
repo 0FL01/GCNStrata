@@ -7,6 +7,7 @@ binds all 30 full recurrent+conv fingerprints to the completed request. No raw
 MTP or spare-cell equality is implied.
 """
 import re
+import native_protocol as q
 
 OWNER = 'strata serve: STATE_HASH_OWNER '
 STATE = 'strata serve: STATE_HASH '
@@ -116,3 +117,18 @@ def compare(a, b):
     need(all(present), 'comparison arm omitted its declared observer')
     need(a['full_gdn_state'] == b['full_gdn_state'], 'full canonical state differs')
     return bool(a['full_gdn_state']['layers'])
+
+
+class FullGdnNative(q.Native):
+    """Explicit observer adapter; q.Native and q.receive remain unchanged."""
+    def request(self, ids, cap, ckpt, pipe, case, state_mode, timeout=240, stop=None):
+        q.need(state_mode, 'Full GDN observer requires state mode')
+        started = q.time.monotonic_ns()
+        self.send(q.native_request_line(ids, cap, ckpt, pipe))
+        until = q.time.monotonic() + timeout
+        observer = Observer()
+        def take():
+            item = self.take(until)
+            observer.feed(item[1])
+            return item
+        return observer.finish(q.receive(take, self.send, ids, cap, case, state_mode, stop, started))
