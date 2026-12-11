@@ -51,15 +51,15 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 
 ### H-neuron-fused — reject monolithic, retain Split32
 
-`e7e70100` actual layer10 T3 Push8 clean K1/K16 slope: neuron128 106.82 vs fused32/64 139.53/167.10 µs. Only 384/192 waves, VGPR allocation 92, at most 16/8% of device wave slots, 64 serial Down iterations. Tile64 reads less yet loses. `46995064` restores output parallelism with 3456 B hidden/rank at T3; exact native local Down/weighted gates, 105.93→90.20 µs vs neuron128. All paired Push8 cycles favor Split32 at T2/3/8. [Counters and design](https://github.com/0FL01/GCNStrata/blob/46995064/bench/qwen4_decode/FUSED_NEURON_PROBE.md), [R3](2026-12-11-architectural-frontier-r3.json). No model claim.
+`e7e70100` actual layer10 T3 Push8 clean K1/K16 slope: neuron128 106.82 vs fused32/64 139.53/167.10 µs. Only 384/192 waves, VGPR allocation 92, at most 16/8% of device wave slots, 64 serial Down iterations. Tile64 reads less yet loses. `46995064` restores output parallelism with 3456 B hidden/rank at T3; exact native local Down/weighted gates, 105.93→90.20 µs vs neuron128. All paired Push8 cycles favor Split32 at T2/3/8. [Counters and design](https://github.com/0FL01/GCNStrata/blob/46995064/bench/qwen4_decode/FUSED_NEURON_PROBE.md), [R3](2026-12-11-architectural-frontier-r3.json). Full40 `9a90af65`, mask 00ffffff00: T1 regressed 16.512→16.949 ms, T2/3/8 19.658/23.401/46.620→18.491/21.751/42.913 (7 samples, not ABBA). Rank1 T3 routed 5.054→3.320 ms. Independent `00279c5e` L8/10/31 synthetic all experts exact hidden and T8/9/512 crossover, weighted relative L2 ≤1.81e−7. 18 own prefix cases and cancel/abort pass. Gains overlap compact; [not AgentOps](2026-12-12-after-r6.json).
 
 ### H-qsa4 — invalidate r0 beyond one chunk
 
-`d3884872` G4 producer wrote four heads per chunk, but v2 merge indexed eight. RESET determinism missed this. Prefix32 T3 mixer plus exchange (rank1, instrumented) 3.166→3.573 ms, complete host 23.521→23.893 ms. Do not select r0. Independent G8 scalar oracle fails r0 at cell65, row0 head0 dim0. `d011b938` passes five cases through 2051, mixed T512, finite and guards. Corrected Full40 comparison pending. [R3](2026-12-11-architectural-frontier-r3.json).
+`d3884872` G4 producer wrote four heads per chunk, but v2 merge indexed eight. RESET determinism missed this. Prefix32 T3 mixer plus exchange (rank1, instrumented) 3.166→3.573 ms, complete host 23.521→23.893 ms. Do not select r0. Independent G8 scalar oracle fails r0 at cell65, row0 head0 dim0. `d011b938` passes five cases through 2051, mixed T512, finite and guards. Corrected Full40 single blocks (7 samples each): T3 complete 23.349→23.877 ms. Instrumented ten QSA layers through exchange 3.136→3.521 ms on rank1. With tiled scoring, cycled-ID 3072-cell RESET body 9.372 vs 9.348 s; keep0/2 pass. Do not select for narrow decode. [Post-R6](2026-12-12-after-r6.json). [R3](2026-12-11-architectural-frontier-r3.json).
 
-### H-compact-routes — admission corrected, performance open
+### H-compact-routes — faster on EP4, no PP4 claim
 
-`a33c4026` rejected layer0 IQ4_XS→Q5_K before timing. `6289e062` leaves layers0–7 unchanged, uses compact stride for Q4_K→Q5_K 8–31 and Q5_K→Q6_K 32–39. Verify all branches before selection.
+`a33c4026` rejected layer0 IQ4_XS→Q5_K before timing. `6289e062` leaves layers0–7 unchanged, uses compact stride for Q4_K→Q5_K 8–31 and Q5_K→Q6_K 32–39. Push8 ABBA cross-compact state/head/picks PASS; prefix32 complete T2/3/8 19.672/23.438/46.671→18.402/21.803/42.469 ms. T1 16.472→16.479. [Post-R6](2026-12-12-after-r6.json).
 
 ### H-shared128 — partial, no release case
 
@@ -69,7 +69,7 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 
 e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect tape (ask bypassed) 166.96/203.77/205.71/226.81 t/s vs live 110.78/107.61/101.87/100.52. Live B8 yield 3.72 vs 7.82; adaptive clean 116.76/116.01. In the adaptive census 143/447 eligible boundaries predict the next anchor (332 child emission proxy); 40.2 ms saving per hit needed, 30.1 even assuming every ask free. Not a basis to implement suffix-only inter-window overlap. Revisit with materially cheaper verifier or stronger causal prediction. [R4](2026-12-11-architectural-frontier-r4.json).
 
-### H-exact-short-rows — positive native, release checks pending
+### H-exact-short-rows — positive native, qualified with R5
 
 `980e7b6d`, `STRATA_GFX906_QWEN4_HC=ON` mandatory: earlier no-HC ELF `316455b8` rejected HPA, never run it as a control. New `a8950a39` short selector on synthetic 3500-cell T3 66.28→8.87 µs, unchanged at 350K within noise. Exact warm outputs, cumulative baseline→short→router→parallel 116.61→118.70→121.05→123.95 t/s; reverse parallel/base 123.22/116.11. Live carry 123.90/123.75, not enough evidence to choose it from this one scenario. [R4](2026-12-11-architectural-frontier-r4.json).
 
@@ -93,3 +93,11 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 
 - Accepted on four gfx906, original Qwen4 banks, MICRO4 PW0. [R6](2026-12-12-architectural-frontier-r6.json), source `ff97c7db`. Matched warm 1556 tokens: controls 124.69/124.97, index512 127.94, +direct512 133.81, +draft TP4 137.76/137.94. Direct alone 131.51. Pricing uses actual adaptive asks, not additive component deltas.
 - Independent generic index oracle and 20 captured expert cases including invalid slot recovery passed. B2–8 standalone drafter bitwise checks are in R5. Successful on real tasks and deployed. TAP carry only on a live match. TP4 asks require the original packed Q8 head on GPU3 and reserved helper space. Forced rejection replaces the ask, not the target.
+
+### H-anchor-partition — serial loss, partial overlap opportunity
+
+`230ce44a` R6 same-ELF 1556-token warm: 137.14/136.21 controls vs anchor-first 134.73 (T2/3), 134.41 (4/5), 135.05 (6–8). T3 1+2 costs 19.03 ms vs 19.04; T2 +0.86, T4 +2.4, T8 +2.6. No concurrency tested. Revisit with actual concurrent ask and safe early publication for T3, not a global regroup. [Evidence](2026-12-12-after-r6.json).
+
+### H-gdn-pair-short — front-only opportunity
+
+`d6ad19f6` generic comparison misleading: with Q4_Q8_POLICY=1 T1 out 16.66→58.42 µs, T3 QKV+Z 58.63→67.81. Reject full substitution. `42d62a61` only T1/2 front on R6: matched ABBA T2 15.735→15.52 ms, warm 136.06/136.50 vs 137.13/137.31 t/s. Unqualified alone. [Evidence](2026-12-12-after-r6.json).
