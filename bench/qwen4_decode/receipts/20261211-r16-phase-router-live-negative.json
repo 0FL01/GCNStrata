@@ -223,6 +223,18 @@
       "successful_tasks": 4
     }
   },
+  "campaign": {
+    "closure_sha256": "73fe9eaca79e1f51327bdfb7ae7b84ef2c7caff1bd9adcaea4aa9ac202e7ccf1",
+    "completed_zero": 13,
+    "failed_nonzero": 1,
+    "lease_exit": 0,
+    "restored_authenticated_smoke": true,
+    "restored_elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "status": "CLOSED_RECOVERED_SELECTED_PRODUCTION",
+    "submitted": 14,
+    "timed_out": 0,
+    "unresolved": 0
+  },
   "matched_settings": {
     "image_sha256": "sha256:e760829a2fc65d6e416556a993c2b13aba7abe55fb034c39f434ce18cf49b4e5",
     "implementation_sha256": "e150e1061d784b864427d60529e98bd36e8b856857bf331d3708186bec3665d4",
@@ -256,5 +268,14 @@
   },
   "schema": "qwen4.r16.negative-agentops-summary.v1",
   "scope": "All observed generation including failed tasks; not a qualified task rate or a complete candidate TTCR. No replay or deployment claim.",
-  "status": "FAIL_TASK_QUALITY"
+  "status": "FAIL_TASK_QUALITY",
+  "worker": {
+    "cleanup_error": null,
+    "note": "Both four-task rounds had terminal data. No successful candidate replay or paired qualification.",
+    "receipt_reason": "worker signal 15",
+    "receipt_sha256": "559b143a3010761f2947ef3b645729f257b59a2cb6e0c873d43c28ddaf1d9e6c",
+    "returncode": -2,
+    "terminal_sha256": "92b1fd8ceb5a63a61d509ee8d0ddbb9faf0733ac3d8f503cf4fc8528b358219a",
+    "timed_out": false
+  }
 }
