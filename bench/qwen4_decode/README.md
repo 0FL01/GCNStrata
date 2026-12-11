@@ -118,3 +118,17 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### Down5 R0 (research branch only)
+
+`qwen4_head_ep4_cost_probe --down5 GGUF CAPTURE_CSV ABBA_CYCLES` accepts one resident layer 0–31 at a time. Zero cycles checks packing and parses captures on CPU; **it does not execute Down**. On amude from `~/strata-rd/down5-r0` (GPU runs only under the lab owner's exclusive reservation):
+
+```bash
+ROCR_VISIBLE_DEVICES='' bash bench/qwen4_decode/down5_fixtures.sh 0 {0..31} >cpu-all.jsonl
+ROCR_VISIBLE_DEVICES=0 bash bench/qwen4_decode/down5_fixtures.sh 32 0 8 31 >sample.jsonl
+ROCR_VISIBLE_DEVICES=0 bash bench/qwen4_decode/down5_fixtures.sh 32 {0..31} >timing.jsonl
+```
+
+Each layer uses two existing captures per T2/T3/T8/T1. Match by frame, not just T. Each timing array contains two samples per cycle after three discarded ABBA cycles. `*_full_us` includes quantizing captured FFN input, lookup and direct GU/hidden Q8, Down, and ordered combine with captured shared output. `*_down_us` reuses that hidden buffer in isolated graphs. Neither includes repacking, route selection, computing the shared branch, graph creation, CPU reference or readback. The R6 combined result must match capture exactly. `*_fp_rel` is relative L2 on all uncombined route outputs against scalar FP32 dequantized original Q5_K times the same quantized hidden activation, **not** pre-quantization hidden. `own_rel` checks the candidate's half-rounded affine math with integer sums; `combine_rel` compares final output to capture. These are component checks, not task or throughput evidence.
+
+Each G32 uses 20 B of signed five-bit codes plus 4 B half2(a,b), with `a=d*scale`, `b=16*a-dmin*min` before rounding. Four byte columns carry eight signed codes each, unpacked left-aligned into signed bytes for dot4. Each lane computes `hidden_d * (a*(dot>>3) + b*sum(q))`, never the raw Q8_1 sum field. Sixteen lanes reduce an output. Source Down is 704 KiB/expert, candidate 768 KiB (+9.09%, not counting cache reuse). Replacing all 32 layers adds 512 MiB across devices; retaining both for prefill would add 6 GiB. Probe uses both banks for one layer only. No runtime bank or prefill changes.

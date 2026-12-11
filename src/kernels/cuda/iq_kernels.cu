@@ -5547,6 +5547,26 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 }
 } // namespace
 
+// Research probe only: expose the two original stages independently, without
+// changing production dispatch or the compiled GU/hidden kernel.
+void down5_probe_stage(bool gu, int tg, const int32_t* ids, int entries, const int32_t* resident,
+                       const uint8_t* cache, const unsigned long long* offsets, size_t stride,
+                       const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
+    auto s = static_cast<cudaStream_t>(stream);
+    auto resolved = static_cast<const uint8_t**>(scratch);
+    auto hq = reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch) + 3 * entries * 512);
+    auto launch = [&](auto type) {
+        constexpr int TG = decltype(type)::value;
+        if (gu) direct512_gu<TG><<<dim3(16, entries), 256, 0, s>>>(ids, resident, 256, cache, offsets, stride,
+            static_cast<const block_q8_1*>(xq), resolved, hq, error);
+        else direct512_down<TG><<<dim3(256, entries), 256, 0, s>>>(resolved, hq, parts);
+        check("down5/stage");
+    };
+    if (tg == 23) launch(std::integral_constant<int,23>{});
+    else if (tg == 12) launch(std::integral_constant<int,12>{});
+    else std::abort();
+}
+
 void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const int32_t* resident, int slots,
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream) {
