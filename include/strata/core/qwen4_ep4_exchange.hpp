@@ -55,6 +55,13 @@ public:
     static constexpr size_t inbox_bytes(int tokens) {
         return size_t(2)*4*2048*sizeof(float)*size_t(tokens);
     }
+    // Capacity selects the captured transport once at init; use the same
+    // extent in memory census. Includes the narrow per-chunk error words.
+    static constexpr size_t ready_bytes(int capacity, Transport transport = Transport::Baseline) {
+        return transport==Transport::ChunkPush8&&capacity<=8
+            ? (size_t(2)*4*8*16+8)*sizeof(uint32_t)
+            : size_t(2)*4*16*sizeof(uint32_t);
+    }
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;
