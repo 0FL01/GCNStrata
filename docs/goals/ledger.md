@@ -105,3 +105,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-down5-r0 — narrow Q5_K Down, GPU pending
 
 R6 `52d53b2e` branch-only [component](../../bench/qwen4_decode/down5_probe.cuh), not the large-T test. Try 16 lanes/output, signed W5A8 and quantized sum against direct512 on L0–31, charging prep through combine. Down traffic grows 22→24 B/G32; instruction savings must beat this. CPU on amude, `trunk40.gguf`: all 8,589,934,592 signed codes roundtrip; layer weight relative L2 0.000229093–0.000243819, worst absolute 0.000427723 after half2 rounding. Parsed 64 captures each T2/T3/T8/T1. gfx906 ISA: 20 VGPR, no private segment, 8 weight and 8 sum dot4. CPU build `~/strata-rd/down5-r0/build/qwen4_head_ep4_cost_probe` SHA256 `65704ebe3442faf5f3e748bd897eb5b39d3cec9ca6562430144cf45a50e78a50`. No GPU execution, output error or speed claim; [commands](../../bench/qwen4_decode/README.md#down5-r0-research-branch-only). Not deployed.
+
+### Down5 exact — pending device gate, not deployed
+
+From 1e3707a7, replace the rounded W5 affine arm only in the probe. Test whether removing weight extraction and folding XOR16 locally pays for 552 vs 352 B/row. Keep R6 Q5_K dot grouping, integer scale/min, slice sums and half2 d/dmin. amude `~/strata-rd/down5-exact/cpu-all.jsonl`: all 32 layers passed host roundtrip, 256 actual frames parsed. gfx906 ISA has two uint4 loads and the same mixed-FMA sequence per half. No device run: require byte parity on hidden, routes and captured combine before interpreting matched ABBA. No task or speed claim.
