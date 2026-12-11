@@ -1,0 +1,205 @@
+{
+  "cold_requests": 8,
+  "cold_rows": {
+    "decode_ms": 5816.7,
+    "draft_accepted": 346,
+    "draft_offered": 523,
+    "engine_generated": 556,
+    "fresh_tokens": 5650,
+    "http_s": 17.58093309600372,
+    "mtp_acceptance": 0.6615678776290631,
+    "output_tokens": 556,
+    "pp_tps": 518.1537219944792,
+    "prefill_ms": 10904.1,
+    "reasoning_recoveries": 0,
+    "reused_tokens": 0,
+    "tg_tps": 95.58684477452852
+  },
+  "identity": {
+    "config_sha256": "126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "limits": [
+    "This is the fresh warm serving reference; historical cold-only rates/TTCR remain a different cache policy and are not relabeled.",
+    "Cold and warm row classes have different prompts/output work; their decode/acceptance difference is not a causal cache-policy experiment.",
+    "The separate actual OpenCode long-context task provides 43K-58K live-tool coverage; these unchanged official four tasks are not padded to simulate a long context.",
+    "Raw own replay MISMATCH is retained for 19 valid adaptive draft-only changes; committed application text, usage and stable token-work counters pass the declared replay contract.",
+    "No raw drafter-tap equality, whole-state, filled350K or >=200tokens/s claim from this task gate."
+  ],
+  "live_pooled": {
+    "decode_ms": 181866.9,
+    "draft_accepted": 14348,
+    "draft_offered": 19386,
+    "engine_generated": 21026,
+    "fresh_tokens": 19280,
+    "http_s": 228.49234999297187,
+    "mtp_acceptance": 0.740121737336222,
+    "output_tokens": 21026,
+    "pp_tps": 478.2125565521073,
+    "prefill_ms": 40316.8,
+    "reasoning_recoveries": 0,
+    "reused_tokens": 142398,
+    "tg_tps": 115.61202175876974
+  },
+  "live_ttcr_seconds": 420.7814336551819,
+  "native_reset_between_rounds_and_replay": true,
+  "original_report_failure_retained": {
+    "error": "KeyError: 'counts_complete'",
+    "measured_task_rounds_repeated": false,
+    "only_missing_own_replay_executed_by_scoped_continuation": true,
+    "original_report_sha256": "ee3cf62023e72acd0acdbcdc8013443c2cda2f2d749bbf7780ff6a8fa97a3b89",
+    "quality_results_discarded": false
+  },
+  "own_replay": {
+    "changed_adaptive_draft_rows": 19,
+    "package_sha256": "6216aae98dd2d49fbb254d904f11ecc72af8de66f6d0cc2a49d3f7fde75524b5",
+    "raw_status": "MISMATCH",
+    "requests": 28,
+    "status": "OWN_EXACT_COMMITTED_TEXT_REPLAY_PASS",
+    "totals": {
+      "decode_ms": 90864.0,
+      "draft_accepted": 7184,
+      "draft_offered": 9720,
+      "engine_generated": 10513,
+      "fresh_tokens": 9640,
+      "http_s": 114.06061349599622,
+      "mtp_acceptance": 0.7390946502057614,
+      "output_tokens": 10513,
+      "pp_tps": 479.81205701998886,
+      "prefill_ms": 20091.2,
+      "reasoning_recoveries": 0,
+      "reused_tokens": 71199,
+      "tg_tps": 115.70038739214651
+    }
+  },
+  "policy": {
+    "conversation_cache_mib": 0,
+    "prompt_cache": 6,
+    "prompt_cache_every": 16384,
+    "prompt_cache_root_default": 2048
+  },
+  "private_evidence_sha256": {
+    "draft_acceptance_appendix": "73d349f2e45372154c70dce08c7c0daa23b1b4aa2123cca7a6f513b6b6ea9e99",
+    "final_receipt": "b047782801e7e678472816d25ea477b7ba68433ad0bb7fcca844a01e6f234c40",
+    "live_r0": "086cbd0aa6c6780d9aeeef190b1633b9deb9c53e5de912bed3a186dc1b9890cc",
+    "live_r1": "38b4a541809e1f265dd093032d644829a82e8ad776e892054925bcf2002a5cdb",
+    "plan": "baecd5ea7b8efe5637e80ed9402294d99b8e8d69f32d25daa28fe796d26fb711",
+    "replay_continuation_admission": "0497ce5bc72ab3c6b9b618a9cc6571f9eb3216ec8c9216d6bc3c02650fd325ec"
+  },
+  "requests": 56,
+  "root_recomputed_task_and_request_totals": true,
+  "sandbox_cleanup": true,
+  "schema": "qwen4.production-cache6-warm-agentops.v1",
+  "status": "PASS_WARM_E12_AGENTOPS",
+  "task_count": 8,
+  "task_passes": 8,
+  "tasks": [
+    {
+      "final_workspace_sha256": "aec8f9a30af067a62768bfaf0e61c6d6f584eacf08c61dcf82cb6338c460c292",
+      "requests": 4,
+      "round": 0,
+      "status": "success",
+      "task_id": "stream-usage",
+      "tool_calls": 4,
+      "tool_s": 3.8583759169559926,
+      "trajectory_sha256": "d5113fef47df8211e5e6a1198c122474d97e3285b9c25385d46c0867428518f7",
+      "ttcr_s": 32.81717651709914
+    },
+    {
+      "final_workspace_sha256": "847c145019273abf51e1bdd340e76ab4332d77fb72dc78ac9a75090ffc3e7efb",
+      "requests": 7,
+      "round": 0,
+      "status": "success",
+      "task_id": "admission",
+      "tool_calls": 8,
+      "tool_s": 7.882234430988319,
+      "trajectory_sha256": "a1459334c65bdbce2be6b74f0c098dff65cc659591d2160ada57774025ba2c9c",
+      "ttcr_s": 45.802576395100914
+    },
+    {
+      "final_workspace_sha256": "7cdfc149ff912a9cf18a18f1751674f54170db67ee2ad3f8cfe94e4cb68af400",
+      "requests": 11,
+      "round": 0,
+      "status": "success",
+      "task_id": "cache-audit",
+      "tool_calls": 11,
+      "tool_s": 7.171226284117438,
+      "trajectory_sha256": "1eb4f1b9d1863664d1fcffd35a2da90dda42b2e02f74477beb03f11684610f99",
+      "ttcr_s": 68.34095702809282
+    },
+    {
+      "final_workspace_sha256": "697584a6e33911a7f5aac52765587b55b2c7531c6a1d7af77c64c64574c5cf7a",
+      "requests": 6,
+      "round": 0,
+      "status": "success",
+      "task_id": "retry-debug",
+      "tool_calls": 7,
+      "tool_s": 6.347016525105573,
+      "trajectory_sha256": "a80c8d63819d051f7f5637df9662bb3ade54485a48e5aedb6edb7cad7c014c79",
+      "ttcr_s": 63.6708384869853
+    },
+    {
+      "final_workspace_sha256": "aec8f9a30af067a62768bfaf0e61c6d6f584eacf08c61dcf82cb6338c460c292",
+      "requests": 4,
+      "round": 1,
+      "status": "success",
+      "task_id": "stream-usage",
+      "tool_calls": 4,
+      "tool_s": 3.7904878238914534,
+      "trajectory_sha256": "d5113fef47df8211e5e6a1198c122474d97e3285b9c25385d46c0867428518f7",
+      "ttcr_s": 32.67071867501363
+    },
+    {
+      "final_workspace_sha256": "847c145019273abf51e1bdd340e76ab4332d77fb72dc78ac9a75090ffc3e7efb",
+      "requests": 7,
+      "round": 1,
+      "status": "success",
+      "task_id": "admission",
+      "tool_calls": 8,
+      "tool_s": 7.935614219866693,
+      "trajectory_sha256": "a1459334c65bdbce2be6b74f0c098dff65cc659591d2160ada57774025ba2c9c",
+      "ttcr_s": 45.8832130569499
+    },
+    {
+      "final_workspace_sha256": "7cdfc149ff912a9cf18a18f1751674f54170db67ee2ad3f8cfe94e4cb68af400",
+      "requests": 11,
+      "round": 1,
+      "status": "success",
+      "task_id": "cache-audit",
+      "tool_calls": 11,
+      "tool_s": 7.179280933691189,
+      "trajectory_sha256": "1eb4f1b9d1863664d1fcffd35a2da90dda42b2e02f74477beb03f11684610f99",
+      "ttcr_s": 68.18619552603923
+    },
+    {
+      "final_workspace_sha256": "697584a6e33911a7f5aac52765587b55b2c7531c6a1d7af77c64c64574c5cf7a",
+      "requests": 6,
+      "round": 1,
+      "status": "success",
+      "task_id": "retry-debug",
+      "tool_calls": 7,
+      "tool_s": 6.352854945347644,
+      "trajectory_sha256": "a80c8d63819d051f7f5637df9662bb3ade54485a48e5aedb6edb7cad7c014c79",
+      "ttcr_s": 63.409757969900966
+    }
+  ],
+  "transport": "Pinned owned host-loopback relay to container capture proxy; unchanged official systemd client, credentials and task sandbox. Transport overhead included in HTTP/TTCR.",
+  "unchanged_official_tasks": true,
+  "warm_requests": 48,
+  "warm_rows": {
+    "decode_ms": 176050.2,
+    "draft_accepted": 14002,
+    "draft_offered": 18863,
+    "engine_generated": 20470,
+    "fresh_tokens": 13630,
+    "http_s": 210.91141689696815,
+    "mtp_acceptance": 0.7422997402322006,
+    "output_tokens": 20470,
+    "pp_tps": 463.40526371261393,
+    "prefill_ms": 29412.7,
+    "reasoning_recoveries": 0,
+    "reused_tokens": 142398,
+    "tg_tps": 116.27365376466484
+  }
+}

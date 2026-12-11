@@ -1208,3 +1208,25 @@ The installed pre-stop controller refuses historical cache0 rollback profiles;
 old cold receipts and ready R17 ELFs are preserved. Fresh warm AgentOps and
 exact-policy native state/capacity gates remain active. This operational repair
 makes no new arithmetic or 200 t/s claim.
+
+### 2026-12-11 — exact OpenCode wire gate and fresh warm AgentOps baseline
+
+[Installed exact-wire proof](../../bench/qwen4_decode/receipts/20261211-production-prefix-cache-installed.json)
+matches original HTTP bytes and input-ID hashes for 43,510 / 44,120 / 44,726
+tokens. Reused 43,506 / 44,116 with fresh 614 / 610 agrees across HTTP usage,
+native summaries and metrics. Frozen continuation correctly restores the last
+compatible turn checkpoint when newly generated assistant text differs. The
+earlier canonicalized-input gate remains a distinct retained variant.
+
+[Fresh warm official reference](../../bench/qwen4_decode/receipts/20261211-production-warm-agentops-baseline.json):
+8/8 tasks, 115.612022 native generated t/s, TTCR 420.781434 s, 56 requests
+(eight cold, 48 warm), 19,280 fresh / 142,398 reused tokens. Own 28-request
+replay passes committed application text, usage and stable token work, retaining
+19 adaptive draft-only raw mismatches. The report-only KeyError and scoped
+replay continuation are preserved; successful task rounds were not rerun.
+Cold reference receipts keep their original policy and interpretation.
+
+R17 now executes through the sole combined owner. Its cache6 operational guard,
+recovery and closure reader are explicitly separate from frozen cold scientific
+identities. Exact-policy warm state/capacity and new candidate task quality are
+still required; no 200 t/s or new arithmetic qualification follows from P0.

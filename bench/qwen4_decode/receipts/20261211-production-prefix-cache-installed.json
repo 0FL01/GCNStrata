@@ -1,0 +1,130 @@
+{
+  "actual_native_elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+  "argv_policy": {
+    "checkpoint_every": 16384,
+    "checkpoints": 6,
+    "conversation_cache_mib": 0,
+    "profile": "production"
+  },
+  "control_regression": {
+    "all_12_retained_cache0_configs_rejected_before_mutation": true,
+    "control_source_commit": "153fd3c81ecaeec4c9a9aa63b1276ad2fbf42ce3",
+    "historical_cold_receipts_preserved": true
+  },
+  "identity": {
+    "config_sha256": "126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761",
+    "elf_sha256": "ae46a9d6372bee221386f938dc46f307a98de05d9615572ee2b55b408291d0b2",
+    "source_commit": "e12e899feb9d40353267c149f2876946aa184e56"
+  },
+  "installed_controller_sha256": "9ec799d3eb30d47a33be2e38ab6373bdb2e99889a27b964ac81955107fcbd213",
+  "lifecycle": {
+    "checks": [
+      "A-B-A no parking isolation",
+      "long-context owned decode cancellation",
+      "identical own full output after STOP",
+      "full backend unload/load reset cold continuation"
+    ],
+    "status": "PASS_HTTP_STOP_RESET_CONVERSATION",
+    "whole_state_hash_claim": false
+  },
+  "limits": [
+    "Exact-wire replay consumes original recorded requests; it does not execute their tools or assert newly generated replies equal the original OpenCode replies.",
+    "Recorded next turns correctly fall back to the last compatible prompt checkpoint when replay-generated assistant text differs. No incompatible live state is forced.",
+    "Native direct live-LCP/selected-source observer is absent for this e12 Qwen4 path; summary counters and exact HTTP/renderer evidence are joined in the exclusive API window.",
+    "Whole native recurrent state and filled capacity under cache6 remain separate coordinated R17 gates.",
+    "No >=200 tokens/s or matched long-context TTCR speedup claim."
+  ],
+  "mtp1207_alternate": {
+    "actually_selected_and_restored_dflash": true,
+    "prompt_cache": 6,
+    "rows": [
+      {
+        "fresh_tokens": 47537,
+        "http_seconds": 18.091607387992553,
+        "prefill_ms": 17653.8,
+        "prompt_tokens": 47537,
+        "reused_tokens": 0
+      },
+      {
+        "fresh_tokens": 10267,
+        "http_seconds": 5.771920606959611,
+        "prefill_ms": 5455.4,
+        "prompt_tokens": 57829,
+        "reused_tokens": 47562
+      }
+    ]
+  },
+  "policy": {
+    "conversation_cache_mib": 0,
+    "prompt_cache": 6,
+    "prompt_cache_every": 16384,
+    "prompt_cache_root_default": 2048
+  },
+  "private_evidence_sha256": {
+    "controller_installation": "e0f5008f2b9a1f9169a8908b263351e36d70ca2b8e2db22a2121e2556c2aa687",
+    "initial_serving_selection": "9f2b01772e6d005e287bdf38282a268eaaa4acc845ab7cc7da418b2f565b50f8",
+    "installed_wire_gate_original": "b722a288099ea572d31176be4250bd5597e4783f2577fcb7e1b5471d7f5c5a06",
+    "installed_wire_gate_wrapper": "f774ecc6ec9238646bdfa0a7304485564f11d68150d6ad0e30cd1fe1cdc518cd",
+    "lifecycle": "16be503a65491756feab29c2e20bba6f2ed80ba36d0ed350268a5b2de2dba618",
+    "mtp1207_long_loop": "ba092079656a8ec079265f88036822270ef78f2615e4340d43470553280bf48c",
+    "wire_gate_helper": "df53bbfc44dfcf535a88e36c50fe2d2995df890db0ee3d1d36a964bf8d09c776",
+    "wire_package": "6b7b79270bbd3ef9d2650011477d0009f95beb3478b266ebb65dcc0327ae3b83"
+  },
+  "qualified_long_continuations": 2,
+  "raw_wire_rows": [
+    {
+      "decision_observer": "completed-summary-only",
+      "decode_ms": 785.6,
+      "direct_native_live_lcp": null,
+      "fresh_tokens": 43510,
+      "http_cached_tokens": 0,
+      "http_seconds": 17.480637246044353,
+      "input_ids_sha256": "cf4fca707913d18c0b9fddb149808075a31f9739a69e0b09a3e6bb92305adaaa",
+      "input_lcp": 0,
+      "last_turn_checkpoint": -1,
+      "prefill_ms": 16629.3,
+      "prompt_tokens": 43510,
+      "qualifying_continuation": false,
+      "request_wire_sha256": "0956005f9312ccb2a56ec7911c909554a1a861a7e69786b5d9bd971b8f0194dd",
+      "reused_tokens": 0
+    },
+    {
+      "decision_observer": "completed-summary-only",
+      "decode_ms": 1597.4,
+      "direct_native_live_lcp": null,
+      "fresh_tokens": 614,
+      "http_cached_tokens": 43506,
+      "http_seconds": 2.739008505945094,
+      "input_ids_sha256": "f7384b89d201e790ff95c7e5ff0080c403f0aaef15fe4ed1a4e9978c174a9d6a",
+      "input_lcp": 43510,
+      "last_turn_checkpoint": 43506,
+      "prefill_ms": 1092.8,
+      "prompt_tokens": 44120,
+      "qualifying_continuation": true,
+      "request_wire_sha256": "d05026b49869689c536fcc3e03d79f9e44c176b9c05c552f526076800803725c",
+      "reused_tokens": 43506
+    },
+    {
+      "decision_observer": "completed-summary-only",
+      "decode_ms": 16164.4,
+      "direct_native_live_lcp": null,
+      "fresh_tokens": 610,
+      "http_cached_tokens": 44116,
+      "http_seconds": 17.28178233001381,
+      "input_ids_sha256": "e6787b69215db27b3b722ee280424bbc59311a326608dc90adf676b8ec8c08f9",
+      "input_lcp": 44120,
+      "last_turn_checkpoint": 44116,
+      "prefill_ms": 1072.3,
+      "prompt_tokens": 44726,
+      "qualifying_continuation": true,
+      "request_wire_sha256": "7ce1a1384a32566c3ab61feefa0b896c33fb998fa8ffec0c6ecad21bca6b041f",
+      "reused_tokens": 44116
+    }
+  ],
+  "same_process_through_gate": true,
+  "schema": "qwen4.production-cache6-installed.v1",
+  "selected_compose_sha256": "ab8a7d554d2170cc1610e603fe4f6c1a60314f38951bbc13f7f61900dd7fd85b",
+  "selected_config_sha256": "126a3c6ef576835c3968434f589e2ce8fd6747b7966cb38f3979432fb410b761",
+  "source_or_binary_rebuilt_for_cache_repair": false,
+  "status": "INSTALLED_EXACT_WIRE_PREFIX_PASS"
+}

@@ -31,8 +31,33 @@ unload/load reset. The actual MTP1207 switch retains `--prompt-cache 6` and
 reuses 47,562 tokens on its second long tool turn. The clean installed DFlash
 profile has a completed long-prefix regression gate; its initial replay
 canonicalized JSON object key order and is explicitly a separate input
-variation. The exact OpenCode wire-order qualification is being completed
-without rewriting that receipt.
+variation, retained without rewriting its receipt.
+
+**Exact-wire gate completed.** [Installed serving proof](../../bench/qwen4_decode/receipts/20261211-production-prefix-cache-installed.json)
+replays the original UTF-8 bodies and reproduces all input-ID hashes at
+43,510 / 44,120 / 44,726 tokens. The two continuations reuse 43,506 / 44,116
+and read 614 / 610 tokens, with 1,092.8 / 1,072.3 ms prefill. These are the
+compatible preceding turn checkpoints: replay-generated assistant text can
+differ from the original captured replies, so the next frozen request must
+restore its compatible checkpoint. No incompatible live state is forced.
+The clean native observer supplies completed summaries; absent direct live-LCP
+and selected-source traces remain explicitly null.
+
+**Fresh warm reference completed.** [Unchanged official AgentOps](../../bench/qwen4_decode/receipts/20261211-production-warm-agentops-baseline.json)
+passes both four-task rounds: 8/8, 21,026 generated tokens / 181.8669 s native
+decode = **115.612022 t/s**, total successful **TTCR 420.781434 s**. The 56
+requests comprise eight cold task starts and 48 warm turns, reading 19,280
+fresh tokens and reusing 142,398. Cold-start prefill totals 10.9041 s; warm
+prefill totals 29.4127 s. These task shapes remain unchanged and are distinct
+from the separate actual long-context OpenCode task above.
+
+Both rounds and own replay begin with a guarded native unload/load reset.
+The 28-request own replay passes exact committed application text, usage and
+stable token-work counters. Its raw MISMATCH is preserved for 19 valid adaptive
+draft-only differences. A post-round reporting KeyError is retained separately;
+the scoped continuation verified immutable successful rounds and executed only
+the missing replay. Neither measured live round was repeated. The pinned
+loopback relay/capture transport overhead is included in HTTP and TTCR.
 
 The installed control plane now rejects all twelve retained cold production
 configs before a start/rollback can stop the selected service. Its source is
@@ -42,9 +67,9 @@ the exact installed controller hash is
 New native launcher configurations also distinguish `production` from explicit
 `cold-benchmark` cache semantics; see [the deployment gate](../PREFIX_CACHE_QUALIFICATION.md).
 
-**Still active:** a fresh two-round warm AgentOps reference and own replay,
-full native state/rollback and filled-capacity qualification under the exact
-new cache policy, and the prepared R17 Coeff16/QSA-output/Front32 jobs. R17
+**Still active:** full native state/rollback and filled-capacity qualification
+under the exact new cache policy, and the R17 Coeff16/QSA-output/Front32 jobs.
+The sole combined owner has started with the fresh cache6 serving selection. R17
 retains its original cold scientific identities while its operational guard
 and recovery bind explicitly to this cache-enabled selection. Its existing
 cache4/parking state gate is not relabeled as the new production cache6 gate.
