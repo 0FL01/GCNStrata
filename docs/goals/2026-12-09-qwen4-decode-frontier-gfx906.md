@@ -81,12 +81,46 @@ the exact installed controller hash is
 New native launcher configurations also distinguish `production` from explicit
 `cold-benchmark` cache semantics; see [the deployment gate](../PREFIX_CACHE_QUALIFICATION.md).
 
-**Still active:** full native state/rollback and filled-capacity qualification
-under the exact new cache policy, and the R17 Coeff16/QSA-output/Front32 jobs.
-The sole combined owner has started with the fresh cache6 serving selection. R17
-retains its original cold scientific identities while its operational guard
-and recovery bind explicitly to this cache-enabled selection. Its existing
-cache4/parking state gate is not relabeled as the new production cache6 gate.
+**Native cache6 qualification completed.** [Own state and filled-capacity proof](../../bench/qwen4_decode/receipts/20261211-production-prefix-cache-native.json)
+binds the actual installed serving configuration to closed R17 jobs 097/098.
+T1, real DFlash2, a fresh-process replay and forced B8 rejection cover the
+actual tool prefixes, complete own live append, an edited tail with compatible
+periodic fallback, and recovery after decode/prefill STOP. Independent review
+checks 41 recorded rows, 38 complete 30-layer GDN inventories and 44 equal-frontier
+own-output/committed-state comparisons. The edited tail first differs at token
+41462 and correctly restores checkpoint 16384; incompatible state is never forced.
+The diagnostic full-state observer adds material wall time, so these rows are
+state evidence, not clean task-performance measurements.
+
+Actual filled-capacity execution reads 349000 tokens and generates 16. Its next
+349016-token prompt reuses 349015 and reads one; warm prefill is 1.6 ms, or 2.0 ms
+in the independent fresh-process replay. Both produce the same own output IDs,
+retain all experts, use no host parking and exit zero. Capacity output and
+prefill-boundary replay are checked; full recurrent-state equality is established
+by the separate state gate rather than claimed for this capacity run.
+
+**R17 continuation remains active.** The first owner window closed with all nine
+jobs at exit zero and restored the exact cache6 production selection. Coeff16
+071/072, Front32 081/082 and QSA state/performance 091/092 completed without
+rebuilding the ready candidate ELFs. A subsequent coordinator-only BadFD failure
+occurred after fresh-target 001 and before any candidate work; its failed control
+receipt and successful recovery remain retained. Its successor uses independently
+tested read-only observation of the live worker's lease; actual native children
+still validate their inherited descriptors. The owner-confirmed text-first
+continuation omits fixed32 vision as a release gate while retaining own state,
+350K capacity, unchanged task quality, warm prefix reuse and own replay. R17
+keeps original cold scientific identities separate from cache-enabled operational
+selection and recovery, and never relabels its older cache4/parking gate as cache6.
+The [closed first-window receipt](../../bench/qwen4_decode/receipts/20261211-r17-first-window.json)
+recomputes component medians from retained ratios and checks 31 QSA raw-file pins.
+Coeff16 complete-operator candidate/control ratios are 0.946203 at actual T2,
+0.962661 at cyclic T3 replay, and 0.993549 at actual T512 with synthetic common
+combine. Front32 layer0 actual T2/T3 ratios are 0.641252 / 0.602212; its T512
+ratio 0.794627 uses the explicitly retained layer10 routing/activation proxy.
+These are component costs, not qualified full-model speedups. QSA's same-ELF
+cold 64K prefill ratio is 0.997869 and its own state gate passes; clean decode,
+real task quality and warm production qualification continue separately.
+
 The single-stream **at least 200 t/s** goal remains open; no historical
 cold-only TTCR is presented as warm production performance.
 

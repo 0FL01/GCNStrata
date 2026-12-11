@@ -1300,3 +1300,33 @@ Only one coherent source build is planned; ready R17 candidates are untouched.
   explicit consumers and same-ELF recipe are CPU checked. Do not promote
   without the new target's device state, capacity, clean costs and task gates.
 - Evidence and handoff: [Phase QSA output-only](../QWEN4_PHASE_QSA_OUTPUT.md).
+
+### 2026-12-11 — P0 native cache6 gates and first R17 window closed
+
+[Independent native cache evidence](../../bench/qwen4_decode/receipts/20261211-production-prefix-cache-native.json)
+closes the missing e12 cache6 state/rollback and filled-capacity gates. The
+review checks 41 recorded cases, 38 complete 30-layer recurrent-state
+inventories and 44 own-output/committed-state comparisons across T1, DFlash2,
+fresh-process replay and forced rejection. Edited-prefix fallback, own live
+append and recovery after decode/prefill STOP remain coherent. Actual
+349000+16 followed by 349016+16 reuses 349015 tokens and reads one, with
+1.6/2.0 ms diagnostic prefill in first/fresh-replay arms. These state and
+capacity measurements do not replace the separate clean warm AgentOps baseline.
+
+[R17 first-window evidence](../../bench/qwen4_decode/receipts/20261211-r17-first-window.json)
+records nine zero-exit jobs and recovered cache6 selection. Coeff16 complete
+T2/T3 ratios 0.946203/0.962661 and Front32 layer0 T2/T3 ratios
+0.641252/0.602212 justify their own runtime qualification; neither is a
+full-model task-gain claim. Bulk semantics remain explicit: Coeff16 uses
+actual T512 with synthetic common combine, Front32 uses the layer10 proxy.
+QSA own state and same-ELF cold64K pass; its clean decode and live task gates
+are still pending. Ready ELFs and raw cold receipts were not rebuilt or rewritten.
+
+The owner confirmed the newer text-first directive directly. The next
+sequential R17 continuation excludes fixed32 vision as a mandatory release
+gate. A coordinator-only BadFD attempt ran only target001 and recovered the
+selected service; it is retained as an operational failure. The scoped fix
+observes the actual worker's live inherited lock descriptors, while native
+children still enforce their original inherited-FD contract. Thirteen genuine
+fork/flock CPU cases cover positive observation and rejected wrong process
+birth, lineage, inode, missing/unlocked descriptors and expired worker.
