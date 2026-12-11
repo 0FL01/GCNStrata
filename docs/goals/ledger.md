@@ -74,3 +74,47 @@ exclusive GPU admission, source `./fixtures.sh` there and run
 `build/qwen4_head_ep4_cost_probe --direct512 "$model" "$frames" 32`.
 Zero cycles is host-only. Require exact native Q8 bytes after ungrouping and
 all Down output bits, then compare ABBA graph samples before any model gate.
+
+### PP direct512 R2 — independent original-bank switches, not deployed
+
+Keep R0 `ab32c2fe` separate. Its `pp-gu512/direct512-r0.jsonl` actual L10
+MI50 graph medians native→direct including planner (µs, T1/2/3/4) were
+76.88→65.12, 117.76→96.00, 160.80→126.24, 205.44→156.48. These are NOT R2
+measurements. The actual trunk40 GGUF tensor census and compiled R2 resources:
+
+| layers | switch (=1) | GU→Down | row bytes | VGPR GU/Down |
+|---|---|---|---|---|
+| 0–7 | STRATA_IQ4_DIRECT512 | IQ4_XS→Q5_K | 1088/352 | 61/24 |
+| 8–31 | STRATA_Q4_DIRECT512 | Q4_K→Q5_K | 1152/352 | 40/24 |
+| 32–39 | STRATA_Q5_DIRECT512 | Q5_K→Q6_K | 1408/420 | 45/31 |
+
+Each GU uses 2560 B LDS. All six kernels have zero reported spills and
+private bytes. IQ mode 7 uses native LDS (61 VGPR, 9216 dynamic LDS bytes)
+with DotG<23,1> and two logical-32 terms per lane, not the Q4_K fallback.
+Mode 0 uses Split<23> multi (83 VGPR in the SUB16-enabled instantiation;
+2048-wide inputs take the 32-lane path). Both can reuse weights across
+repeated routes where direct cannot. Check this especially at T3/4.
+
+`generate.cpp` supplies slots from xcache and each stage cache; `init`
+copies the map. R2 logs each stage's eligible layer bits, device, slots,
+offsets and initial residency after checking gfx906/wave64 and exact layout.
+Eligibility is not evidence of replay. A missing resident entry disables
+the entire stage via refresh_ar. EP/helper, affine, any defined
+STRATA_Q4_KQUANT_REUSE and local widths outside 1–4 do not run direct.
+
+amude `~/strata-rd/pp-gu512-r2`: Release gfx906 q4_lite HC ON, Q6K ON,
+strata, strata-poly and cost probe linked. `host.jsonl`: 32 host-only
+actual captures across all 16 outer layers plus L10; no GPU opens. Q4MOCAP1
+stores mixed input, routes and combined output, not hidden Q8. Regenerate
+hidden with mode 7, compare all Q8 bytes in route order and every Down bit,
+then replay combine against the stored output. IQ also compares mode 0;
+its timing order is native/multi/direct/direct/multi/native. Hardware pending.
+After exclusive GPU admission, from that directory:
+
+```sh
+. ./fixtures.sh
+for l in 0 3 10 32 39; do
+  frames_for "$l" || exit 1
+  build/qwen4_head_ep4_cost_probe --direct512 "$model" "$frames" 32 || exit 1
+done
+```

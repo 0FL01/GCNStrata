@@ -4,17 +4,19 @@
 #include "head_ep4_layer_probe.cu"
 #undef main
 #include "head_ep4_selected_layer.cuh"
+#include "strata/kernels/gfx_arch.hpp"
 
 namespace {
 void print_numbers(const std::vector<double>& v){std::printf("[");for(size_t i=0;i<v.size();++i)std::printf("%s%.6f",i?",":"",v[i]);std::printf("]");}
 // Single-device PP control, not an EP measurement. Q8 input is common;
-// charge resident_plan only to the native arm. No combine or shared work.
+// charge resident_plan only to the native arm. Combine is an untimed capture gate.
 void direct512_pair(const Weights& w, const Frame& f, Buffer& bank, int cycles) {
     const int entries = f.t * 8;
-    Buffer x, ids, xq, resident, offsets, error, plan, scratch, parts;
-    x.init(0, f.x.size()*4); x.put(f.x);
-    ids.init(0, entries*4); ids.put(f.ids);
-    xq.init(0, f.t*64*36);
+    Shared input(f,0);
+    auto& ids=input.ids;
+    auto& xq=input.q;
+    Buffer resident, offsets, error, plan, scratch, parts, combined;
+    combined.init(0,f.output.size()*sizeof(float));
     std::vector<int32_t> slots(256);
     std::vector<unsigned long long> off(256);
     for (int i=0; i<256; ++i) { slots[i]=255-i; off[255-i]=i*w.layout.bytes; }
@@ -24,11 +26,10 @@ void direct512_pair(const Weights& w, const Frame& f, Buffer& bank, int cycles) 
     plan.init(0, (16+8*Cap)*4);
     scratch.init(0, K::native_expert_scratch_bytes(entries,512));
     parts.init(0, entries*N*4);
-    cudaStream_t stream{}; cudaEvent_t start{}, end{};
-    ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"direct stream");
-    ck(cudaEventCreate(&start),"begin"); ck(cudaEventCreate(&end),"end");
+    const auto stream=input.stream;
+    const auto start=input.begin, end=input.end;
     ck(cudaDeviceSynchronize(),"fixture upload");
-    K::quantize_q8_1_rows(x.as<float>(),f.t,N,xq.data,stream);
+    input.quantize();
     auto* pl=plan.as<int32_t>();
     constexpr int dst=4+Cap+1, po=(dst+2*Cap+1)&~1;
     auto native=[&] {
@@ -38,11 +39,21 @@ void direct512_pair(const Weights& w, const Frame& f, Buffer& bank, int cycles) 
             pl+dst,pl+dst+Cap,entries,entries,xq.data,scratch.data,parts.as<float>(),stream);
     };
     auto direct=[&] {
-        K::native_qwen4_direct512(ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
+        K::native_qwen4_direct512(w.layout.gu_type,ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
             offsets.as<unsigned long long>(),w.layout.bytes,xq.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),stream);
     };
+    K::native_expert_set_mode(7,0);
     native(); ck(cudaStreamSynchronize(stream),"native initialization");
-    Graph a,b; a.make(0,stream,native); b.make(0,stream,direct);
+    Graph a,b,multi;
+    a.make(0,stream,native); b.make(0,stream,direct);
+    const bool iq = w.layout.gu_type==23;
+    if(iq) {
+        // Force native_gu_multi_kernel<23> (Split<23>, not sub16 at N=2048).
+        // The default mode-7 graph above uses native_gu_lds_kernel<23,1,true>.
+        K::native_expert_set_mode(0,0);
+        multi.make(0,stream,native);
+        K::native_expert_set_mode(7,0);
+    }
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(start,stream),"begin");
         ck(cudaGraphLaunch(graph.exec,stream),"replay");
@@ -56,24 +67,40 @@ void direct512_pair(const Weights& w, const Frame& f, Buffer& bank, int cycles) 
     need(error.get()==std::vector<uint8_t>(4),"native plan error");
     need(std::set<int32_t>(index.begin(),index.end()).size()==size_t(entries),"native slot coverage");
     for(int slot:index) need(unsigned(slot)<unsigned(entries),"slot bounds");
-    ck(cudaMemsetAsync(scratch.data,0xff,scratch.bytes,stream),"scratch poison");
-    ck(cudaMemsetAsync(parts.data,0xff,parts.bytes,stream),"parts poison");
-    run(b); exact(ref,parts.get(),"direct Down original slots");
-    const auto candidate=scratch.get();
     const size_t hq=3*entries*512*4;
+    auto poison=[&] {
+        ck(cudaMemsetAsync(scratch.data,0xff,scratch.bytes,stream),"scratch poison");
+        ck(cudaMemsetAsync(parts.data,0xff,parts.bytes,stream),"parts poison");
+    };
+    if(iq) {
+        poison(); run(multi); exact(ref,parts.get(),"IQ multi Down original slots");
+        const auto m=scratch.get();
+        need(!std::memcmp(m.data()+hq,hidden.data()+hq,entries*576),"IQ multi Q8 vs mode7");
+    }
+    poison(); run(b); exact(ref,parts.get(),"direct Down original slots");
+    const auto candidate=scratch.get();
     for(int i=0;i<entries;++i)
         need(!std::memcmp(hidden.data()+hq+i*576,candidate.data()+hq+index[i]*576,576),"direct Q8 block mismatch");
-    std::vector<double> base,trial;
+    // Q4MOCAP1 contains the original FFN input and combined output, NOT
+    // intermediate Q8. Reconstruct the latter above with native grouped.
+    input.combine(parts,combined); ck(cudaStreamSynchronize(stream),"capture combine");
+    require_exact(combined,f.output,"direct512 vs captured combine");
+    std::vector<double> base,trial,iq_multi;
     for(int i=0;i<cycles;++i) {
-        base.push_back(run(a)); trial.push_back(run(b)); trial.push_back(run(b)); base.push_back(run(a));
+        base.push_back(run(a));
+        if(iq) iq_multi.push_back(run(multi));
+        trial.push_back(run(b)); trial.push_back(run(b));
+        if(iq) iq_multi.push_back(run(multi));
+        base.push_back(run(a));
     }
     run(b); exact(ref,parts.get(),"direct repeat");
     need(error.get()==std::vector<uint8_t>(4),"direct plan error");
-    for(auto* buf:{&bank,&x,&ids,&xq,&resident,&offsets,&error,&plan,&scratch,&parts}) buf->check();
-    ck(cudaEventDestroy(start),"start release"); ck(cudaEventDestroy(end),"end release");
-    ck(cudaStreamDestroy(stream),"stream release");
-    std::printf(R"({"kind":"direct512","T":%d,"hq_exact":true,"parts_exact":true,"native_us":)",f.t);
-    print_numbers(base); std::printf(",\"direct_us\":"); print_numbers(trial); std::puts("}");
+    input.integrity();
+    for(auto* buf:{&bank,&resident,&offsets,&error,&plan,&scratch,&parts,&combined}) buf->check();
+    std::printf(R"({"kind":"direct512","layer":%d,"T":%d,"hq_exact":true,"parts_exact":true,"capture_exact":true,"native_us":)",f.layer,f.t);
+    print_numbers(base); std::printf(",\"direct_us\":"); print_numbers(trial);
+    if(iq) { std::printf(",\"iq_multi_us\":"); print_numbers(iq_multi); }
+    std::puts("}");
 }
 void phase_event_preflight(Layer& l){
     for(int d=0;d<4;++d){auto& r=*l.rank[d];On on(d);PhaseMarks marks(d,2);Graph graph;
@@ -132,19 +159,25 @@ int main(int argc,char** argv){
     try{
         if(argc==5 && std::string(argv[1])=="--direct512") {
             const int cycles=number(argv[4],0,100);
-            Weights w(argv[2],10);
-            need(w.layout.gu_type==12 && w.layout.d_type==13 && w.layout.bytes==1900544,"layer10 Q4/Q5");
+            const auto paths=split(argv[3]);
+            const int layer=Frame(paths.front().c_str()).layer;
+            Weights w(argv[2],layer);
+            need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
+                 "unexpected original direct512 bank");
             Buffer bank;
             if(cycles) {
                 ck(cudaSetDevice(0),"direct device"); cudaDeviceProp p{};
                 ck(cudaGetDeviceProperties(&p,0),"direct properties");
-                need(std::string(p.gcnArchName).find("gfx906")==0,"gfx906 only");
+                need(K::gfx_arch_is(p.gcnArchName,"gfx906") && p.warpSize==64,"gfx906 wave64 only");
+                K::iq_set_old_kernels(false); K::native_expert_set_expdec(0);
+                need(!std::getenv("STRATA_EXPERT_V2K") && !std::getenv("STRATA_HIP_SWIGLU_FUSED"),"use default native control");
                 bank.init(0,w.blobs.size()); bank.put(w.blobs);
             }
-            for(const auto& path:split(argv[3])) {
-                Frame f(path.c_str()); need(f.layer==10 && f.t<=4,"narrow actual layer10");
-                std::printf(R"({"kind":"actual_fixture","T":%d,"unique":%zu,"cpu_only":%s})" "\n",
-                    f.t,std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
+            for(const auto& path:paths) {
+                Frame f(path.c_str()); need(f.layer==layer && f.t<=4 && f.h[12]==65536,"one narrow resident layer per run");
+                std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
+                    layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
+                    std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
                 if(cycles) direct512_pair(w,f,bank,cycles);
             }
             return 0;
