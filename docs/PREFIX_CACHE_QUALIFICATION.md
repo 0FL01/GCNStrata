@@ -1,0 +1,86 @@
+# Installed native prefix-cache qualification
+
+The December 2026 Qwen4 production regression inherited `--prompt-cache 0` from
+cold benchmarking. A configuration diff is insufficient closure: the selected
+native process and the actual HTTP continuation must both prove caching works.
+
+`tools/qualification/prefix_cache.py` is a standalone deployment gate. It does
+not alter the frozen AgentOps harness identity, start or stop an engine, acquire
+a lease, reset caches, execute tools, or change historical cold receipts. Run it
+inside the already admitted, isolated serving window, in the process namespace
+where the actual native PID and installed source/tokenizer paths are visible.
+
+For a diagnostic window, enable `STRATA_PP4_SNAPSHOT_TRACE=1` and `STRATA_TRACE=1`
+in the explicitly bound profile and continuously capture the native stderr into
+a file. These observers already exist in e12; no candidate ELF rebuild is needed.
+The log must receive each complete native summary promptly, not a later batch
+export. Retain its identity with the serving profile. Clean warm timing should
+use a separately bound window without the diagnostic observers.
+
+First verify the installed process, using its native `--serve` PID:
+
+```sh
+python3 tools/qualification/prefix_cache.py \
+  --config /selected/production.json --pid NATIVE_PID --check-only
+```
+
+The command reads `/proc/PID/cmdline`, process start time and actual executable
+SHA-256. It rejects cache0 even if a different source JSON says cache6, checks the
+selected checkpoint count/spacing/parking budget against that process, and
+requires the production profile. The output contains operational paths and
+belongs with private deployment provenance.
+
+Replay a freshly captured real long tool conversation through HTTP:
+
+```sh
+python3 tools/qualification/prefix_cache.py \
+  --source-root /installed/source --config /selected/production.json \
+  --pid NATIVE_PID --base-url http://127.0.0.1:8095/v1 \
+  --key-env QUALIFICATION_API_KEY \
+  --record /private/long-conversation-replay.json \
+  --native-log /private/native-live.log --out /private/fresh-prefix-qualification
+```
+
+The input uses the existing `agentops-exact-http-requests` format: ordered
+`rows` with the original `request`, `request_sha256`, `task_id` and `index`.
+It may be exported from a real OpenCode capture, preserving exact HTTP bodies,
+or come from the live AgentOps harness. It must include at least two append-only
+tool-result continuations with at least 40000 stable rendered tokens; the first
+request may be cold. Limits can be changed explicitly, and are retained in the
+receipt. A short harness package cannot silently substitute for this long-context
+deployment regression. Each body remains byte-identical to its frozen request.
+
+For every request the gate uses the installed renderer/tokenizer to calculate
+input IDs and LCP, captures the actual HTTP reply and joins its counters to native
+metrics and the prefix-decision/completed-summary log frame. It verifies:
+
+- `prompt_tokens = prompt_read + reused` and the installed rendered token count;
+- HTTP `prompt_tokens_details.cached_tokens`, `timings.cache_n`, native metrics
+  `reused`, and the native summary all agree;
+- the native selected checkpoint equals completed reuse and log/HTTP durations
+  agree within the log's integer-millisecond rounding;
+- stable append-only tool turns reuse at least the preceding prompt's last-turn
+  checkpoint (including the configured trailing-effort boundary), not merely a
+  token or a small shared system prefix;
+- the installed process/ELF/argv identity is unchanged throughout the window.
+
+The receipt also records checkpoint save positions/costs, input LCP and first
+input divergence, native committed-tip LCP, reused/read counters, PP/decode and
+HTTP wall times. No arbitrary LCP is forced into a recurrent state. A live tip
+may legally reuse more than the preceding *input* LCP because it includes the
+previous generated suffix. Renderer/client rewrites are localized at their
+first token divergence; insufficient stable tool continuations fail the gate.
+
+The gate's `PASS` is specifically a production prefix-cache regression result.
+It is not a new live task-quality, state/rollback, STOP/reset, vision, capacity or
+TTCR qualification. Those gates remain separate. DFlash resets its tap sink and
+drafter context for each request; warm requests feed only newly recomputed
+available taps. Measure actual warm decode and quality instead of inheriting
+cold-only performance. Interleaved parked conversations require their separate
+memory/restore qualification before increasing the host parking budget.
+
+Promotion and recovery automation should run this gate on the newly selected
+production configuration, including MTP1207, before recording deployment success.
+Keep the cache-enabled rollback identity distinct from old cold-reference pins.
+The gate does not rewrite selection guards or claim that historical receipts
+belong to the newly selected cache-enabled profile.
