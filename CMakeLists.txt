@@ -442,6 +442,15 @@ if(STRATA_HIP_GFX906)
                           src/ngram/ple_reader.cpp
                           src/platform/direct_file.cpp)
   target_link_libraries(strata_kernels PUBLIC strata_core strata_artifact)
+  # Same-target G16 bulk control/candidate on retained real prefill fixtures.
+  # Keep the component standalone: no retired GU-only/MMQ probe dependency.
+  add_executable(w4a4_g16_expert_probe EXCLUDE_FROM_ALL
+    bench/qwen4_decode/w4a4_g16_expert_probe.cu
+    src/kernels/cuda/qwen4_w4a4_g16_expert.cu
+    src/kernels/cuda/native_moe.cu
+    src/core/qwen4_w4a4_pack.cpp src/core/qwen4_affine_pack.cpp)
+  set_source_files_properties(bench/qwen4_decode/w4a4_g16_expert_probe.cu PROPERTIES LANGUAGE HIP)
+  target_link_libraries(w4a4_g16_expert_probe PRIVATE strata_artifact ${_strata_gpu_runtime_target})
   if(STRATA_QWEN4_MICRO_TRACE)
     # Only this TU contains the private observer implementation. Default builds
     # compile its begin/end hooks to empty stubs, retaining ordinary Q8 codegen.

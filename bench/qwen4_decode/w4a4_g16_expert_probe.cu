@@ -1,33 +1,113 @@
-// Complete per16-A4 numerical successor, with original selected native/MMQ controls.
-// Reuse validated fixture/routing/guard machinery; the W4A4 oracle below reads
-// original Q4/Q5 bytes and never the transformed device bank.
-#define STRATA_Q4_TILE_NO_MAIN 1
-#include "q4_affine_tile_probe.cpp"
+// Same-target G16 bulk control/candidate on retained real prefill activations,
+// routes and original Q4_K/Q5_K expert bytes. No legacy GU-only/MMQ dependency.
 #include "strata/kernels/qwen4_w4a4_g16_expert.hpp"
+#include "strata/kernels/native_moe.hpp"
+#include "strata/artifact/dequant.hpp"
+#include <cuda_runtime.h>
+#include <algorithm>
+#include <array>
 #include <cfenv>
-#include <exception>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
+namespace K=strata::kernels;
 namespace {
-size_t w4_gu_words=0,w4_down_words=0,w4_combine_words=0,w4_image_bytes=0;
-bool bulk4=false;
-bool automatic_bulk4=false;
-float divide_rn(float a,float b){volatile float r=a/b;return r;}
+[[noreturn]] void fail(const std::string& s){throw std::runtime_error(s);}
+void need(bool x,const char* s){if(!x)fail(s);}
+void ck(cudaError_t e,const char* s){if(e!=cudaSuccess)fail(std::string(s)+": "+cudaGetErrorString(e));}
+template<class T> void read(std::ifstream& f,T* p,size_t n){
+    if(!f.read(reinterpret_cast<char*>(p),n*sizeof(T)))fail("truncated fixture");
+}
+template<class T>T load(const uint8_t* p){T v;std::memcpy(&v,p,sizeof v);return v;}
 template<class T>void wstore(uint8_t* p,T v){std::memcpy(p,&v,sizeof v);}
-
-struct W4Packed {
-    K::NativeExpertLayout layout;std::vector<uint8_t> blobs;
-    explicit W4Packed(const Weights& source):layout(source.layout) {
-        need(source.layer>=8&&source.layer<=31,"W4A4 original Q4 layer scope");
-        // Plan uses only the byte stride. This descriptor is never dispatched
-        // through a legacy typed GU/down kernel.
-        layout.bytes=K::kQwen4W4A4ExpertBytes;layout.down_off=K::kQwen4W4A4GuBytes;
-        blobs.resize(source.ids.size()*layout.bytes);std::string message;
-        for(size_t e=0;e<source.ids.size();++e)
-            need(K::qwen4_w4a4_pack_expert_v1(source.blobs.data()+e*source.layout.bytes,
-                source.layout.bytes,source.layout,blobs.data()+e*layout.bytes,layout.bytes,message),message.c_str());
+template<class T>std::vector<uint8_t> bytes(const std::vector<T>& v){
+    std::vector<uint8_t> b(v.size()*sizeof(T));std::memcpy(b.data(),v.data(),b.size());return b;
+}
+float mul(float a,float b){volatile float r=a*b;return r;}
+float add(float a,float b){volatile float r=a+b;return r;}
+float sub(float a,float b){volatile float r=a-b;return r;}
+float divide_rn(float a,float b){volatile float r=a/b;return r;}
+int number(const char* s,int lo,int hi){
+    char* end=nullptr;long x=std::strtol(s,&end,10);need(*s&&end&&!*end&&x>=lo&&x<=hi,"integer argument");return int(x);
+}
+struct Frame {
+    int t;std::vector<float> x;std::vector<int32_t> ids;
+    explicit Frame(const char* path){
+        std::ifstream f(path,std::ios::binary);need(bool(f),"open actual prefill");
+        int64_t h[3];read(f,h,3);need(h[0]>=32&&h[0]<=4096&&h[1]==2048&&h[2]==8,"actual prefill geometry");
+        t=int(h[0]);x.resize(size_t(t)*2048);ids.resize(size_t(t)*8);read(f,x.data(),x.size());read(f,ids.data(),ids.size());
+        char extra;need(!f.read(&extra,1),"trailing prefill data");
+        for(float v:x)need(std::isfinite(v),"finite actual activation");
+        for(int i=0;i<t;++i){std::set<int> unique;for(int k=0;k<8;++k){const int e=ids[i*8+k];need(e>=0&&e<256&&unique.insert(e).second,"actual unique routes");}}
+    }
+    Frame(const Frame& f,int rows):t(rows),x(size_t(rows)*2048),ids(size_t(rows)*8){
+        for(int r=0;r<rows;++r){std::copy_n(f.x.data()+size_t(r%f.t)*2048,2048,x.data()+size_t(r)*2048);std::copy_n(f.ids.data()+size_t(r%f.t)*8,8,ids.data()+size_t(r)*8);}
     }
 };
-
+struct Weights {
+    int layer;K::NativeExpertLayout layout;std::vector<int32_t> ids;std::array<int,256> slot{};
+    std::vector<uint8_t> original,packed;
+    explicit Weights(const char* path,int expected_layer){
+        slot.fill(-1);std::ifstream f(path,std::ios::binary);need(bool(f),"open actual expert bank");
+        char magic[8];uint64_t h[8];read(f,magic,8);read(f,h,8);
+        need(!std::memcmp(magic,"Q4W8PK01",8)&&h[0]==1&&h[1]==uint64_t(expected_layer)&&h[2]==12&&h[3]==13&&h[4]==2048&&h[5]==512&&h[6]>=1&&h[6]<=256&&h[7]==1900544,"original Q4_K/Q5_K bank header");
+        layer=expected_layer;layout=K::native_expert_layout(12,13,2048,512);need(layout.bytes==h[7]&&layout.down_off==1179648,"native original layout");
+        ids.resize(size_t(h[6]));read(f,ids.data(),ids.size());
+        for(size_t i=0;i<ids.size();++i){int e=ids[i];need(e>=0&&e<256&&slot[e]<0,"bank unique expert");slot[e]=int(i);}
+        original.resize(ids.size()*layout.bytes);read(f,original.data(),original.size());char extra;need(!f.read(&extra,1),"trailing bank data");
+        packed.resize(ids.size()*K::kQwen4W4A4ExpertBytes);std::string error;
+        for(size_t i=0;i<ids.size();++i)need(K::qwen4_w4a4_pack_expert_v1(original.data()+i*layout.bytes,layout.bytes,layout,packed.data()+i*K::kQwen4W4A4ExpertBytes,K::kQwen4W4A4ExpertBytes,error),error.c_str());
+    }
+};
+struct Buffer {
+    uint8_t* allocation=nullptr;uint8_t* data=nullptr;size_t n=0;
+    ~Buffer(){if(allocation)cudaFree(allocation);}
+    void init(size_t size){need(!allocation&&size,"buffer extent");n=size;ck(cudaMalloc(reinterpret_cast<void**>(&allocation),n+512),"allocate");data=allocation+256;ck(cudaMemset(allocation,0xa7,n+512),"initialize guards");}
+    template<class T>T* as(){return reinterpret_cast<T*>(data);}
+    template<class T>void put(const std::vector<T>& v){need(v.size()*sizeof(T)==n,"upload extent");ck(cudaMemcpy(data,v.data(),n,cudaMemcpyHostToDevice),"upload");}
+    void poison(int v=0xa7){ck(cudaMemset(data,v,n),"poison");}
+    std::vector<uint8_t> get(){std::vector<uint8_t> b(n);ck(cudaMemcpy(b.data(),data,n,cudaMemcpyDeviceToHost),"readback");return b;}
+    void guards(){uint8_t g[512];ck(cudaMemcpy(g,allocation,256,cudaMemcpyDeviceToHost),"front guard");ck(cudaMemcpy(g+256,data+n,256,cudaMemcpyDeviceToHost),"tail guard");for(uint8_t v:g)need(v==0xa7,"device guard changed");}
+};
+void exact(Buffer& b,const std::vector<uint8_t>& expected,const char* label){auto got=b.get();if(got!=expected){size_t i=0;while(i<std::min(got.size(),expected.size())&&got[i]==expected[i])++i;fail(std::string(label)+" byte "+std::to_string(i));}}
+struct Graph {
+    cudaGraphExec_t exec=nullptr;
+    ~Graph(){if(exec)cudaGraphExecDestroy(exec);}
+    template<class Fn>void make(cudaStream_t s,Fn&& fn){ck(cudaStreamBeginCapture(s,cudaStreamCaptureModeThreadLocal),"capture");fn();cudaGraph_t g=nullptr;ck(cudaStreamEndCapture(s,&g),"end capture");auto e=cudaGraphInstantiate(&exec,g,nullptr,nullptr,0);cudaGraphDestroy(g);ck(e,"instantiate");}
+    void run(cudaStream_t s){ck(cudaGraphLaunch(exec,s),"graph launch");}
+};
+struct HostPlan {
+    std::vector<int32_t> starts,token,slot,expert;
+    explicit HostPlan(const Frame& f,const Weights& w){
+        for(int e=0;e<256;++e){bool used=std::find(f.ids.begin(),f.ids.end(),e)!=f.ids.end();if(!used)continue;need(w.slot[e]>=0,"route missing original bank");expert.push_back(e);starts.push_back(int(token.size()));for(size_t i=0;i<f.ids.size();++i)if(f.ids[i]==e){token.push_back(int32_t(i/8));slot.push_back(int32_t(i));}}
+        starts.push_back(int(token.size()));need(token.size()==size_t(f.t)*8&&expert.size()<=256,"complete grouped plan");
+    }
+};
+struct Plan {
+    HostPlan host;Buffer ptr,starts,count,token,slot;int cap;
+    Plan(const Frame& f,const Weights& w,Buffer& bank):host(f,w),cap(f.t*8+5){
+        std::vector<unsigned long long> pointers(host.expert.size());
+        for(size_t i=0;i<pointers.size();++i)pointers[i]=reinterpret_cast<unsigned long long>(bank.data+size_t(w.slot[host.expert[i]])*K::kQwen4W4A4ExpertBytes);
+        ptr.init(pointers.size()*8);ptr.put(pointers);starts.init(host.starts.size()*4);starts.put(host.starts);count.init(4);restore();
+        std::vector<int32_t> tokens(cap,-1),slots(cap,-1);std::copy(host.token.begin(),host.token.end(),tokens.begin());std::copy(host.slot.begin(),host.slot.end(),slots.begin());token.init(tokens.size()*4);token.put(tokens);slot.init(slots.size()*4);slot.put(slots);
+    }
+    void restore(){count.put(std::vector<int32_t>{int(host.expert.size())});}
+    void empty(){count.put(std::vector<int32_t>{0});}
+    void guards(){for(auto* p:{&ptr,&starts,&count,&token,&slot})p->guards();}
+};
+__global__ void scatter_parts(const float* grouped,const int32_t* slot,float* canonical,int entries,int stride){
+    const int row=blockIdx.y,c=blockIdx.x*blockDim.x+threadIdx.x;
+    if(row<entries&&c<2048)canonical[size_t(slot[row])*2048+c]=grouped[size_t(row)*stride+c];
+}
 // CPU image uses scalar nearest-even conversion and explicit FP32 division.
 // It retains poison in every inactive row/plane and final alignment byte.
 struct A4Reference {
@@ -92,209 +172,151 @@ struct RefMatrix {
         return lane[0];
     }
 };
-struct RefExpert {
-    RefMatrix gu,down;
-    explicit RefExpert(const uint8_t* original):gu(original,false),down(original+1179648,true){}
-};
-struct ReferenceBank {
-    const Weights& w;std::vector<std::unique_ptr<RefExpert>> experts;
-    explicit ReferenceBank(const Weights& source):w(source){
-        for(size_t e=0;e<w.ids.size();++e)experts.push_back(std::make_unique<RefExpert>(w.blobs.data()+e*w.layout.bytes));
-    }
-    const RefExpert& at(int id)const{need(id>=0&&id<256&&w.slots[id]>=0,"CPU expert route");return *experts[w.slots[id]];}
-};
 
-struct W4Arm {
-    Common& c;Plan& plan;int entries,input_capacity,layout;
-    Buffer prepared,gu,h,parts,out;
-    W4Arm(Common& common,Plan& p,int row_layout=1,int cap_entries=0,int cap_input=0):c(common),plan(p),
-        entries(cap_entries?cap_entries:p.cap),input_capacity(cap_input?cap_input:common.f.t),layout(row_layout){
-        need(entries>=plan.cap&&input_capacity>=c.f.t,"W4 arm capacity");
-        prepared.init(c.dev,K::qwen4_w4a4_g16_activation_bytes(input_capacity,2048));gu.init(c.dev,size_t(entries)*1024*4);
-        h.init(c.dev,K::qwen4_w4a4_g16_activation_bytes(entries,512));parts.init(c.dev,size_t(entries)*2048*4);out.init(c.dev,size_t(c.f.t)*2048*4);
+struct Arm {
+    Frame& f;Plan& plan;cudaStream_t stream;bool candidate;int layout,stride,input_cap;
+    Buffer x,prepared,gu,hidden,parts,canonical,weights,output;
+    Arm(Frame& frame,Plan& p,cudaStream_t s,bool on,int l=1,int st=2048):f(frame),plan(p),stream(s),candidate(on),layout(l),stride(st),input_cap(f.t+3){
+        x.init(f.x.size()*4);x.put(f.x);prepared.init(K::qwen4_w4a4_g16_activation_bytes(input_cap,2048));
+        gu.init(size_t(plan.cap)*1024*4);hidden.init(K::qwen4_w4a4_g16_activation_bytes(plan.cap,512));
+        parts.init(size_t(plan.cap)*stride*4);canonical.init(size_t(f.t)*8*2048*4);
+        weights.init(size_t(f.t)*8*4);weights.put(std::vector<float>(size_t(f.t)*8,0.125f));output.init(size_t(f.t)*2048*4);
     }
-    K::Qwen4AffineGuOutput view(){
-        if(layout==0)return {gu.as<float>(),gu.as<float>()+size_t(entries)*512,512,1};
-        if(layout==1)return {gu.as<float>(),gu.as<float>()+512,1024,1};
-        return {gu.as<float>(),gu.as<float>()+1,1024,2};
+    K::Qwen4AffineGuOutput view(){if(layout==0)return {gu.as<float>(),gu.as<float>()+size_t(plan.cap)*512,512,1};if(layout==1)return {gu.as<float>(),gu.as<float>()+512,1024,1};return {gu.as<float>(),gu.as<float>()+1,1024,2};}
+    void run(int phase=0){
+        if(!phase)need(K::qwen4_w4a4_g16_prepare_f32(x.as<float>(),f.t,2048,prepared.data,input_cap,stream),"prepare");
+        if(phase==0||phase==1){
+            auto fn=candidate?K::qwen4_w4a4_g16_gu_grouped_prefill:K::qwen4_w4a4_g16_gu_grouped_bulk4;
+            need(fn(plan.ptr.as<unsigned long long>(),plan.starts.as<int32_t>(),plan.count.as<int32_t>(),plan.token.as<int32_t>(),int(plan.host.expert.size()),plan.cap,prepared.data,input_cap,view(),stream),"GU");
+        }
+        if(phase==0||phase==2)need(K::qwen4_w4a4_g16_swiglu_grouped(view(),plan.starts.as<int32_t>(),plan.count.as<int32_t>(),plan.cap,hidden.data,stream),"hidden A4");
+        if(phase==0||phase==3){
+            auto fn=candidate?K::qwen4_w4a4_g16_down_grouped_prefill:K::qwen4_w4a4_g16_down_grouped_bulk4;
+            need(fn(plan.ptr.as<unsigned long long>(),plan.starts.as<int32_t>(),plan.count.as<int32_t>(),nullptr,int(plan.host.expert.size()),plan.cap,hidden.data,parts.as<float>(),stride,stream),"Down");
+        }
+        if(!phase){scatter_parts<<<dim3(8,f.t*8),256,0,stream>>>(parts.as<float>(),plan.slot.as<int32_t>(),canonical.as<float>(),f.t*8,stride);ck(cudaGetLastError(),"canonical scatter");K::native_moe_combine_multi(canonical.as<float>(),weights.as<float>(),nullptr,output.as<float>(),2048,8,f.t,stream);}
     }
-    void prepare(){need(K::qwen4_w4a4_g16_prepare_f32(c.x.as<float>(),c.f.t,2048,prepared.data,input_capacity,c.stream),"W4 input preparation");}
-    void gu_hidden(){
-        const auto fn=bulk4?K::qwen4_w4a4_g16_gu_grouped_bulk4:K::qwen4_w4a4_g16_gu_grouped;
-        need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.tok(),plan.cap_groups,entries,prepared.data,input_capacity,view(),c.stream),"W4 GU");
-        need(K::qwen4_w4a4_g16_swiglu_grouped(view(),plan.starts(),plan.p.as<int32_t>(),entries,h.data,c.stream),"W4 SwiGLU/image");
+    void guards(){for(auto* p:{&x,&prepared,&gu,&hidden,&parts,&canonical,&weights,&output})p->guards();}
+    size_t gu_offset(int entry,int row)const {
+        return layout==0?size_t(row/512)*plan.cap*512+size_t(entry)*512+row%512:
+               layout==1?size_t(entry)*1024+row:size_t(entry)*1024+2*(row%512)+row/512;
     }
-    void down(){const auto fn=bulk4?K::qwen4_w4a4_g16_down_grouped_bulk4:K::qwen4_w4a4_g16_down_grouped;
-        need(fn(plan.gp(),plan.starts(),plan.p.as<int32_t>(),plan.dst(),plan.cap_groups,entries,h.data,parts.as<float>(),2048,c.stream),"W4 down");}
-    void run(int phase){if(phase==0){prepare();plan.refresh();}if(phase!=2)gu_hidden();if(phase!=1)down();if(phase==0)c.combine(parts,out);}
     std::vector<uint8_t> canonical_gu(){
-        auto raw=gu.get();std::vector<uint8_t> out(size_t(plan.cap)*1024*4);
-        for(int entry=0;entry<plan.cap;++entry)for(int row=0;row<1024;++row){
-            const size_t index=layout==0?size_t(row/512)*entries*512+size_t(entry)*512+row%512:
-                layout==1?size_t(entry)*1024+row:size_t(entry)*1024+2*(row%512)+row/512;
-            std::memcpy(out.data()+(size_t(entry)*1024+row)*4,raw.data()+index*4,4);
-        }return out;
+        auto raw=gu.get();std::vector<uint8_t> b(size_t(f.t)*8*1024*4);
+        for(int e=0;e<f.t*8;++e)for(int r=0;r<1024;++r)std::memcpy(b.data()+(size_t(e)*1024+r)*4,raw.data()+gu_offset(e,r)*4,4);return b;
     }
-    void guards(){for(auto* p:{&prepared,&gu,&h,&parts,&out})p->check();}
 };
-
-// Separate unfused control for the device exp primitive. It materializes FP32
-// SwiGLU only; the CPU independently quantizes that image. This is a fusion/
-// preparation oracle, not an independent implementation of GPU exp itself.
-__global__ void w4_reference_swiglu(K::Qwen4AffineGuOutput gu,float* values,int entries){
+__global__ void reference_swiglu(K::Qwen4AffineGuOutput gu,float* values,int entries){
     const int64_t i=int64_t(blockIdx.x)*blockDim.x+threadIdx.x;if(i>=int64_t(entries)*512)return;
     const int64_t p=(i/512)*gu.row_stride+(i%512)*gu.column_stride;const float g=gu.gate[p];
     values[i]=__fmul_rn(g/__fadd_rn(1.0f,__expf(-g)),gu.up[p]);
 }
-template<class Fn>void parallel_jobs(int count,Fn&& fn){
-    const int threads=std::min(count,8);std::atomic<int> next{0};std::vector<std::thread> workers;
-    std::vector<std::exception_ptr> errors(threads);
-    for(int t=0;t<threads;++t)workers.emplace_back([&,t]{try{for(;;){int j=next.fetch_add(1);if(j>=count)break;fn(j);}}catch(...){errors[t]=std::current_exception();}});
-    for(auto& worker:workers)worker.join();for(auto& error:errors)if(error)std::rethrow_exception(error);
-}
-
-void own_reference(const ReferenceBank& refs,W4Arm& arm){
-    auto& c=arm.c;auto& p=arm.plan;
-    A4Reference x(c.f.x.data(),c.f.t,2048,arm.input_capacity);
-    exact(arm.prepared,x.image,"independent input A4 image");w4_image_bytes+=x.image.size();
-    const auto got_gu=arm.canonical_gu();
-    struct Job{int expert,token,entry;std::vector<float> gu,down;};
-    std::vector<Job> jobs;std::map<std::pair<int,int>,int> index;std::vector<int> job_for(p.cap);
-    for(int entry=0;entry<p.cap;++entry){const int dst=p.host[4+p.cap+1+entry],token=p.host[4+2*p.cap+1+entry],expert=c.f.ids[dst];
-        auto [it,inserted]=index.emplace(std::pair{expert,token%c.seed_rows},int(jobs.size()));
-        if(inserted)jobs.push_back({expert,token,entry,{},{}});job_for[entry]=it->second;
+size_t oracle_words=0,image_bytes=0;
+void own_oracle(const Weights& bank,Arm& a){
+    A4Reference x(a.f.x.data(),a.f.t,2048,a.input_cap);exact(a.prepared,x.image,"CPU input A4");image_bytes+=x.image.size();
+    Buffer raw;raw.init(size_t(a.f.t)*8*512*4);reference_swiglu<<<unsigned(a.f.t)*16,256,0,a.stream>>>(a.view(),raw.as<float>(),a.f.t*8);ck(cudaGetLastError(),"unfused SwiGLU");ck(cudaStreamSynchronize(a.stream),"oracle join");
+    auto hb=raw.get();std::vector<float> hf(hb.size()/4);std::memcpy(hf.data(),hb.data(),hb.size());A4Reference h(hf.data(),a.f.t*8,512,a.plan.cap);exact(a.hidden,h.image,"CPU hidden A4");image_bytes+=h.image.size();raw.guards();
+    const auto gu=a.canonical_gu(),parts=a.parts.get();
+    for(size_t i=0;i<gu.size();i+=4)need(std::isfinite(load<float>(gu.data()+i)),"finite every live GU value");
+    for(int e=0;e<a.f.t*8;++e)for(int r=0;r<2048;++r)need(std::isfinite(load<float>(parts.data()+(size_t(e)*a.stride+r)*4)),"finite every live Down value");
+    const int gu_rows[]={0,1,7,8,15,16,31,32,63,64,127,255,511,512,767,1023};
+    const int down_rows[]={0,1,15,16,31,32,63,64,127,255,511,512,1023,1024,1535,2047};
+    for(size_t i=0;i<a.plan.host.expert.size();++i){
+        const int e=a.plan.host.expert[i],entry=a.plan.host.starts[i],token=a.plan.host.token[entry];
+        const auto* original=bank.original.data()+size_t(bank.slot[e])*bank.layout.bytes;
+        RefMatrix gm(original,false),dm(original+bank.layout.down_off,true);
+        for(int r:gu_rows){float expected=gm.row(x,token,r),got=load<float>(gu.data()+(size_t(entry)*1024+r)*4);need(std::isfinite(got)&&!std::memcmp(&got,&expected,4),"independent original-byte GU row");++oracle_words;}
+        for(int r:down_rows){float expected=dm.row(h,entry,r),got=load<float>(parts.data()+(size_t(entry)*a.stride+r)*4);need(std::isfinite(got)&&!std::memcmp(&got,&expected,4),"independent original-byte Down row");++oracle_words;}
     }
-    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.gu.resize(1024);const auto& matrix=refs.at(job.expert).gu;
-        for(int row=0;row<1024;++row)job.gu[row]=matrix.row(x,job.token,row);});
-    std::vector<uint8_t> expected_gu(arm.gu.bytes,0xa7);
-    for(int entry=0;entry<p.cap;++entry){const auto& expected=jobs[job_for[entry]].gu;
-        for(int row=0;row<1024;++row){const float actual=load<float>(got_gu.data()+(size_t(entry)*1024+row)*4);
-            if(!std::isfinite(actual)||std::memcmp(&actual,&expected[row],4))fail("W4 CPU GU mismatch entry "+std::to_string(entry)+" row "+std::to_string(row));++w4_gu_words;
-            const size_t offset=arm.layout==0?size_t(row/512)*arm.entries*512+size_t(entry)*512+row%512:
-                arm.layout==1?size_t(entry)*1024+row:size_t(entry)*1024+2*(row%512)+row/512;
-            wstore(expected_gu.data()+offset*4,expected[row]);}}
-    exact(arm.gu,expected_gu,"independent GU output strides/inactive capacity");
-    Buffer hidden;hidden.init(c.dev,size_t(p.cap)*512*4);
-    w4_reference_swiglu<<<unsigned(p.cap)*2,256,0,c.stream>>>(arm.view(),hidden.as<float>(),p.cap);
-    ck(cudaGetLastError(),"unfused reference SwiGLU launch");ck(cudaStreamSynchronize(c.stream),"unfused reference join");
-    const auto raw_hidden=hidden.get();std::vector<float> hf(size_t(p.cap)*512);std::memcpy(hf.data(),raw_hidden.data(),raw_hidden.size());
-    A4Reference h(hf.data(),p.cap,512,arm.entries);exact(arm.h,h.image,"independent hidden A4 image");w4_image_bytes+=h.image.size();hidden.check();
-    // Repeated narrow rows use a cache only after proving the whole hidden
-    // A4 row equals the first occurrence; actual T512 has distinct route jobs.
-    for(int entry=0;entry<p.cap;++entry){const int first=jobs[job_for[entry]].entry;
-        need(!std::memcmp(h.values.data()+size_t(entry)*512,h.values.data()+size_t(first)*512,512)&&
-             !std::memcmp(h.scales.data()+size_t(entry)*32,h.scales.data()+size_t(first)*32,128)&&
-             !std::memcmp(h.sums.data()+size_t(entry)*32,h.sums.data()+size_t(first)*32,64),"cached hidden reference identity");}
-    parallel_jobs(int(jobs.size()),[&](int j){auto& job=jobs[j];job.down.resize(2048);const auto& matrix=refs.at(job.expert).down;
-        for(int row=0;row<2048;++row)job.down[row]=matrix.row(h,job.entry,row);});
-    std::vector<uint8_t> expected_parts(arm.parts.bytes,0xa7);
-    for(int entry=0;entry<p.cap;++entry){const int dst=p.host[4+p.cap+1+entry];const auto& values=jobs[job_for[entry]].down;
-        std::memcpy(expected_parts.data()+size_t(dst)*2048*4,values.data(),2048*4);w4_down_words+=2048;}
-    exact(arm.parts,expected_parts,"independent W4 midpoint down/canonical dst");
-    std::vector<float> expected_output(size_t(c.f.t)*2048);
-    for(int token=0;token<c.f.t;++token)for(int col=0;col<2048;++col){
-        const auto* parts=expected_parts.data()+size_t(token)*8*2048*4;
-        float sum=mul(load<float>(parts+col*4),c.f.w[token*8]);
-        for(int slot=1;slot<8;++slot)sum=std::fma(load<float>(parts+(size_t(slot)*2048+col)*4),c.f.w[token*8+slot],sum);
-        expected_output[size_t(token)*2048+col]=add(sum,c.f.shared[size_t(token)*2048+col]);++w4_combine_words;
-    }
-    exact(arm.out,bytes(expected_output),"independent ordered complete combine");
+    std::vector<float> expected(size_t(a.f.t)*2048);
+    auto canonical=a.canonical.get();
+    for(int t=0;t<a.f.t;++t)for(int col=0;col<2048;++col){const uint8_t* base=canonical.data()+(size_t(t)*8*2048+col)*4;float v=mul(load<float>(base),0.125f);for(int k=1;k<8;++k)v=std::fma(load<float>(base+size_t(k)*2048*4),0.125f,v);expected[size_t(t)*2048+col]=v;}
+    for(float v:expected)need(std::isfinite(v),"finite every combined output");
+    exact(a.output,bytes(expected),"ordered native combine");
 }
-
-void image_edges(int dev){
-    for(int columns:{512,2048})for(int rows:{1,3,7}){
-        const int cap=8;std::vector<float> x(size_t(rows)*columns);
-        for(size_t g=0;g<x.size()/16;++g)for(int k=0;k<16;++k){
-            const float values[8]={7.0f,-7.0f,0.5f,1.5f,-0.5f,-1.5f,0.0f,-0.0f};
-            x[g*16+k]=g%3==0?0.0f:mul(values[k&7],g%3==1?1.0f:0.0009765625f);
+// Device maps are graph inputs. Check actual nonidentity destinations, both
+// invalid-map sentinels, unchanged inactive bytes and restoration in-place.
+void mapped_guards(Arm& a,Arm& b){
+    Plan& p=a.plan;const int entries=a.f.t*8;
+    const auto gu=a.gu.get(),parts=a.parts.get();
+    std::vector<int32_t> tokens(p.cap,-1),slots(p.cap,-1);
+    std::copy(p.host.token.begin(),p.host.token.end(),tokens.begin());
+    std::copy(p.host.slot.begin(),p.host.slot.end(),slots.begin());
+    const auto original_tokens=tokens;
+    tokens[0]=-1;tokens[1]=a.input_cap;p.token.put(tokens);
+    for(auto* arm:{&a,&b}){arm->gu.poison();arm->run(1);}
+    ck(cudaStreamSynchronize(a.stream),"invalid token map join");
+    auto expected=gu;for(int e:{0,1})for(int r=0;r<1024;++r)std::memset(expected.data()+a.gu_offset(e,r)*4,0xa7,4);
+    exact(a.gu,expected,"old invalid token map");exact(b.gu,expected,"new invalid token map");
+    p.token.put(original_tokens);for(auto* arm:{&a,&b})arm->run(1);
+    ck(cudaStreamSynchronize(a.stream),"token map restore");exact(a.gu,gu,"old token map restore");exact(b.gu,gu,"new token map restore");
+    for(bool invalid:{false,true}){
+        if(invalid){slots[0]=-1;slots[1]=p.cap;}p.slot.put(slots);
+        expected.assign(a.parts.n,0xa7);
+        for(int e=0;e<entries;++e)if(slots[e]>=0&&slots[e]<p.cap)std::memcpy(expected.data()+size_t(slots[e])*a.stride*4,parts.data()+size_t(e)*a.stride*4,2048*4);
+        for(auto* arm:{&a,&b}){
+            arm->parts.poison();auto fn=arm->candidate?K::qwen4_w4a4_g16_down_grouped_prefill:K::qwen4_w4a4_g16_down_grouped_bulk4;
+            need(fn(p.ptr.as<unsigned long long>(),p.starts.as<int32_t>(),p.count.as<int32_t>(),p.slot.as<int32_t>(),int(p.host.expert.size()),p.cap,arm->hidden.data,arm->parts.as<float>(),arm->stride,arm->stream),"mapped Down");
         }
-        Buffer input,prepared;input.init(dev,x.size()*4);input.put(x);prepared.init(dev,K::qwen4_w4a4_g16_activation_bytes(cap,columns));
-        cudaStream_t stream=nullptr;ck(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking),"A4 edge stream");
-        need(!K::qwen4_w4a4_g16_prepare_f32(input.as<float>(),rows,columns,prepared.data+4,cap,stream),"misaligned image rejected");
-        need(!K::qwen4_w4a4_g16_prepare_f32(input.as<float>(),cap+1,columns,prepared.data,cap,stream),"oversized image rejected");
-        need(K::qwen4_w4a4_g16_prepare_f32(input.as<float>(),rows,columns,prepared.data,cap,stream),"A4 edge image");
-        ck(cudaStreamSynchronize(stream),"A4 edge join");A4Reference expected(x.data(),rows,columns,cap);exact(prepared,expected.image,"RNE ties/zero/inactive image");
-        input.equal(x.data(),x.size()*4,"A4 edge input");input.check();w4_image_bytes+=expected.image.size();ck(cudaStreamDestroy(stream),"A4 edge stream close");
+        ck(cudaStreamSynchronize(a.stream),"destination map join");exact(a.parts,expected,"old mapped Down");exact(b.parts,expected,"new mapped Down");
     }
+    std::copy(p.host.slot.begin(),p.host.slot.end(),slots.begin());p.slot.put(slots);
+    for(auto* arm:{&a,&b}){arm->parts.poison();arm->run(3);}
+    ck(cudaStreamSynchronize(a.stream),"destination map restore");exact(a.parts,parts,"old destination map restore");exact(b.parts,parts,"new destination map restore");
 }
-
-void w4_case(const Frame& seed,const Weights& weights,const W4Packed& packed,const ReferenceBank& refs,
-        const Buffer& old_bank,const Buffer& new_bank,ResidentFixture* resident,int dev,int t,int iterations,bool actual){
-    if(automatic_bulk4)bulk4=t>=16;
-    Common c(seed,t,dev);Plan old_plan(c,weights,old_bank,weights.layout),plan(c,weights,new_bank,packed.layout);
-    std::unique_ptr<BulkRoutes> routes;std::unique_ptr<BucketControl> mmq;std::unique_ptr<Legacy> legacy;
-    if(t>=32){need(resident,"MMQ resident control required");routes=std::make_unique<BulkRoutes>(c,actual);routes->arrange(old_plan);routes->arrange(plan);mmq=std::make_unique<BucketControl>(c,*routes,*resident);}
-    else legacy=std::make_unique<Legacy>(c,old_plan);
-    W4Arm candidate(c,plan);
-    auto control=[&](int phase){if(mmq){need(phase==0,"MMQ full phase only");mmq->run();}else legacy->run(phase);};
-    candidate.run(0);control(0);ck(cudaStreamSynchronize(c.stream),"W4/selected eager join");
-    own_reference(refs,candidate);const auto a_gu=candidate.gu.get(),a_h=candidate.h.get(),a_parts=candidate.parts.get(),a_y=candidate.out.get();
-    const auto old_y=mmq?mmq->out.get():legacy->out.get();const auto difference=error(a_y,old_y);
-    if(!actual&&t==seed.t){const auto captured=bytes(seed.output);need(old_y==captured,"selected native actual-frame output differs");checked_bytes+=old_y.size();}
-    std::printf("{\"kind\":\"w4a4_difference\",\"T\":%d,\"nrmse\":%.12g,\"max_abs\":%.12g,\"changed_words\":%zu,\"old_tensor_error_gate\":false,\"task_quality_claim\":false}\n",t,difference.nrmse,difference.max_abs,difference.changed);
-    Graph graphs[3][2];
-    for(int phase=0;phase<3;++phase){graphs[phase][1].make(dev,c.stream,[&,phase]{candidate.run(phase);});if(phase==0||legacy)graphs[phase][0].make(dev,c.stream,[&,phase]{control(phase);});}
-    for(auto* b:{&candidate.gu,&candidate.parts,&candidate.out})ck(cudaMemsetAsync(b->data,0xcd,b->bytes,c.stream),"W4 output poison");
-    ck(cudaMemsetAsync(candidate.prepared.data,0xcd,size_t(t)*1792,c.stream),"W4 prepared poison");
-    ck(cudaMemsetAsync(candidate.h.data,0xcd,size_t(plan.cap)*448,c.stream),"W4 hidden poison");
-    for(int a:{0,1,1,0,1})ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"W4/selected graph A/B/A");
-    ck(cudaStreamSynchronize(c.stream),"W4 graph join");exact(candidate.gu,a_gu,"W4 graph GU");exact(candidate.h,a_h,"W4 graph hidden");exact(candidate.parts,a_parts,"W4 graph parts");exact(candidate.out,a_y,"W4 graph output");
-    if(mmq)exact(mmq->out,old_y,"MMQ own graph output");else exact(legacy->out,old_y,"selected native own graph output");
-    const int timed=t>=768?std::min(iterations,3):t>=64?std::min(iterations,10):iterations;
-    for(int phase=0;phase<3;++phase){std::vector<double> samples[2];
-        for(int pass=0;pass<2;++pass)for(int j=0;j<2;++j){const int arm=pass?1-j:j;if(arm==0&&phase>0&&!legacy)continue;samples[arm].push_back(time_graph(graphs[phase][arm],c,timed));}
-        for(int arm=0;arm<2;++arm){if(samples[arm].empty())continue;
-            std::printf("{\"kind\":\"w4a4_timing\",\"T\":%d,\"entries\":%d,\"groups\":%d,\"phase\":%d,\"arm\":\"%s\",\"iterations\":%d,\"order\":\"control,candidate,candidate,control\",\"ms\":[%.12g,%.12g],\"complete_includes_preparation_plan_swiglu_hidden_down_combine\":%s}\n",t,plan.cap,plan.groups,phase,arm==1?"complete_w4a4":mmq?"selected_bucket_mmq":"selected_native",timed,samples[arm][0],samples[arm][1],phase==0?"true":"false");
-        }std::fflush(stdout);
-    }
-    // Changed-input A/B/A is required at every width, including actual T512.
-    const auto original_x=c.f.x;for(float& v:c.f.x)v=mul(-0.75f,v);c.x.put(c.f.x);
-    ck(cudaGraphLaunch(graphs[0][1].exec,c.stream),"changed W4 input");ck(cudaGraphLaunch(graphs[0][0].exec,c.stream),"changed selected input");ck(cudaStreamSynchronize(c.stream),"changed input join");
-    need(candidate.out.get()!=a_y,"W4 changed input consumed");own_reference(refs,candidate);
-    const auto by=mmq?mmq->out.get():legacy->out.get();(void)error(by,by);need(by!=old_y,"selected changed input consumed");control(0);ck(cudaStreamSynchronize(c.stream),"selected changed eager join");if(mmq)exact(mmq->out,by,"MMQ changed eager/graph");else exact(legacy->out,by,"native changed eager/graph");
-    c.f.x=original_x;c.x.put(original_x);for(int a:{0,1})ck(cudaGraphLaunch(graphs[0][a].exec,c.stream),"W4 input restore");ck(cudaStreamSynchronize(c.stream),"input reset join");exact(candidate.out,a_y,"W4 A/B/A output reset");exact(candidate.h,a_h,"W4 A/B/A hidden reset");
-    if(mmq)exact(mmq->out,old_y,"MMQ A/B/A reset");else exact(legacy->out,old_y,"native A/B/A reset");
-    const int32_t zero=0;ck(cudaMemcpyAsync(plan.p.data,&zero,4,cudaMemcpyHostToDevice,c.stream),"W4 empty plan");
-    for(auto* b:{&candidate.gu,&candidate.h,&candidate.parts})ck(cudaMemsetAsync(b->data,0xcd,b->bytes,c.stream),"W4 empty poison");
-    candidate.gu_hidden();candidate.down();ck(cudaStreamSynchronize(c.stream),"W4 empty join");
-    for(auto* b:{&candidate.gu,&candidate.h,&candidate.parts})exact(*b,std::vector<uint8_t>(b->bytes,0xcd),"W4 empty group untouched");
-    // Restore padding as well as payload before the valid replay.
-    for(auto* b:{&candidate.gu,&candidate.h,&candidate.parts})ck(cudaMemsetAsync(b->data,0xa7,b->bytes,c.stream),"W4 reset poison");
-    plan.p.put(plan.host);ck(cudaGraphLaunch(graphs[0][1].exec,c.stream),"W4 valid plan restore");ck(cudaStreamSynchronize(c.stream),"W4 valid reset join");exact(candidate.out,a_y,"W4 empty/valid output restore");exact(candidate.h,a_h,"W4 empty/valid hidden restore");
-    if(!actual&&t==seed.t){
-        for(int layout:{0,1,2}){W4Arm tail(c,plan,layout,64,8);tail.run(0);ck(cudaStreamSynchronize(c.stream),"strided capacity join");own_reference(refs,tail);
-            need(tail.canonical_gu()==candidate.canonical_gu(),"W4 GU stride equivalence");exact(tail.out,a_y,"W4 capacity output");tail.guards();}
-    }
-    if(mmq){mmq->diagnostic();mmq->guards();routes->integrity();}
-    else for(auto* b:{&legacy->scratch,&legacy->parts,&legacy->out})b->check();
-    candidate.guards();c.integrity();plan.integrity();old_plan.integrity();
-    std::printf("{\"kind\":\"w4a4_case_pass\",\"T\":%d,\"actual_capture_T\":%d,\"actual_prefill_activation_routes\":%s,\"synthetic_common_combine_scaffold\":%s,\"repeated_capture_for_other_widths\":%s,\"independent_GU_words_cumulative\":%zu,\"independent_down_words_cumulative\":%zu,\"independent_combine_words_cumulative\":%zu,\"independent_A4_image_bytes_cumulative\":%zu,\"unfused_swiglu_shares_device_exp_primitive\":true,\"task_quality_qualified\":false}\n",t,seed.t,actual?"true":"false",actual?"true":"false",t==seed.t?"false":"true",w4_gu_words,w4_down_words,w4_combine_words,w4_image_bytes);std::fflush(stdout);
+void paired_exact(Arm& a,Arm& b){
+    for(auto pair:{std::pair{&a.prepared,&b.prepared},std::pair{&a.gu,&b.gu},std::pair{&a.hidden,&b.hidden},std::pair{&a.parts,&b.parts},std::pair{&a.canonical,&b.canonical},std::pair{&a.output,&b.output}})
+        exact(*pair.second,pair.first->get(),"same-target old/new full image");
 }
-} // namespace
-
+double timed(Graph& g,cudaStream_t s,int iterations){
+    cudaEvent_t b,e;ck(cudaEventCreate(&b),"timing event");ck(cudaEventCreate(&e),"timing event");
+    for(int i=0;i<3;++i)g.run(s);ck(cudaEventRecord(b,s),"timing start");
+    for(int i=0;i<iterations;++i)g.run(s);ck(cudaEventRecord(e,s),"timing end");ck(cudaEventSynchronize(e),"timing join");
+    float ms=0;ck(cudaEventElapsedTime(&ms,b,e),"timing elapsed");cudaEventDestroy(b);cudaEventDestroy(e);return double(ms)/iterations;
+}
+void run_case(const Frame& seed,const Weights& bank,Buffer& weights,int rows,int iterations,bool full_checks,int layout=1,int stride=2048){
+    Frame f(seed,rows);cudaStream_t s=nullptr;ck(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking),"component stream");
+    {
+        Plan plan(f,bank,weights);Arm old(f,plan,s,false,layout,stride),candidate(f,plan,s,true,layout,stride);
+        old.run();candidate.run();ck(cudaStreamSynchronize(s),"eager join");paired_exact(old,candidate);
+        if(full_checks){own_oracle(bank,candidate);mapped_guards(old,candidate);}
+        const auto original_x=f.x;const auto expected_output=old.output.get();
+        Graph graphs[2][4];for(int arm=0;arm<2;++arm)for(int phase=0;phase<4;++phase)graphs[arm][phase].make(s,[&,arm,phase]{(arm?candidate:old).run(phase);});
+        for(auto* a:{&old,&candidate})for(auto* b:{&a->prepared,&a->gu,&a->hidden,&a->parts,&a->canonical,&a->output})b->poison();
+        for(int arm:{0,1,1,0})graphs[arm][0].run(s);ck(cudaStreamSynchronize(s),"graph replay");paired_exact(old,candidate);exact(candidate.output,expected_output,"eager/graph output");
+        if(layout==1&&stride==2048){
+            for(int phase=0;phase<4;++phase){double ms[2][2];for(int pass=0;pass<2;++pass)for(int j=0;j<2;++j){int arm=pass?1-j:j;ms[arm][pass]=timed(graphs[arm][phase],s,iterations);}
+                std::printf("{\"kind\":\"g16_bulk_timing\",\"T\":%d,\"captured_T\":%d,\"repeated_input\":%s,\"groups\":%zu,\"phase\":%d,\"old_ms\":[%.9g,%.9g],\"rows2_ms\":[%.9g,%.9g],\"order\":\"old,new,new,old\",\"complete_includes_prepare_GU_SwiGLU_Down_scatter_combine\":%s,\"plan_upload_included\":false}\n",rows,seed.t,rows>seed.t?"true":"false",plan.host.expert.size(),phase,ms[0][0],ms[0][1],ms[1][0],ms[1][1],phase==0?"true":"false");std::fflush(stdout);}
+        }
+        for(float& v:f.x)v=mul(-0.75f,v);old.x.put(f.x);candidate.x.put(f.x);for(int arm:{0,1})graphs[arm][0].run(s);ck(cudaStreamSynchronize(s),"changed input");paired_exact(old,candidate);need(candidate.output.get()!=expected_output,"changed input consumed");
+        f.x=original_x;old.x.put(f.x);candidate.x.put(f.x);for(int arm:{0,1})graphs[arm][0].run(s);ck(cudaStreamSynchronize(s),"A/B/A restore");paired_exact(old,candidate);exact(candidate.output,expected_output,"A/B/A output");
+        plan.empty();for(auto* a:{&old,&candidate}){for(auto* b:{&a->gu,&a->hidden,&a->parts})b->poison(0xcd);a->run(1);a->run(2);a->run(3);}ck(cudaStreamSynchronize(s),"empty plan");
+        for(auto* a:{&old,&candidate})for(auto* b:{&a->gu,&a->hidden,&a->parts})exact(*b,std::vector<uint8_t>(b->n,0xcd),"empty plan untouched");
+        plan.restore();for(auto* a:{&old,&candidate})for(auto* b:{&a->gu,&a->hidden,&a->parts})b->poison();
+        for(int arm:{0,1})graphs[arm][0].run(s);ck(cudaStreamSynchronize(s),"restore plan");paired_exact(old,candidate);exact(candidate.output,expected_output,"empty/valid output restore");
+        exact(old.x,bytes(original_x),"original input immutable");exact(candidate.x,bytes(original_x),"candidate input immutable");old.guards();candidate.guards();plan.guards();
+        std::printf("{\"kind\":\"g16_bulk_case_pass\",\"T\":%d,\"captured_T\":%d,\"actual_activation_routes\":%s,\"prefix_of_actual\":%s,\"repeated_input\":%s,\"layout\":%d,\"down_stride\":%d,\"same_target_full_bytes\":true,\"independent_sampled_GU_Down_words\":%zu,\"independent_image_bytes\":%zu,\"synthetic_routing_weights_and_combine_scaffold\":true}\n",rows,seed.t,rows==seed.t?"true":"false",rows<seed.t?"true":"false",rows>seed.t?"true":"false",layout,stride,oracle_words,image_bytes);std::fflush(stdout);
+    }
+    ck(cudaStreamDestroy(s),"component stream close");
+}
+}
 int main(int argc,char** argv)try{
-    if(const char* variant=std::getenv("STRATA_PROBE_W4A4_BULK4")){
-        need(std::string(variant)=="0" || std::string(variant)=="1" || std::string(variant)=="auto","explicit bulk4 probe mode");
-        bulk4=std::string(variant)=="1";
-        automatic_bulk4=std::string(variant)=="auto";
+    need(std::fesetround(FE_TONEAREST)==0,"host RNE");
+    if(argc==5&&std::string(argv[1])=="--host-check"){
+        const int layer=number(argv[4],8,31);Frame frame(argv[3]);Weights weights(argv[2],layer);HostPlan p(frame,weights);
+        std::printf("{\"status\":\"PASS_G16_ACTUAL_HOST_INPUTS\",\"T\":%d,\"layer\":%d,\"groups\":%zu,\"original_experts\":%zu,\"entries\":%zu,\"packed_bytes\":%zu,\"GPU_executed\":false}\n",frame.t,layer,p.expert.size(),weights.ids.size(),p.token.size(),weights.packed.size());return 0;
     }
-    std::fprintf(stderr,"W4A4_G16_DATAFLOW=%s\n",automatic_bulk4?"narrow-plus-bulk4":bulk4?"bulk4-lds":"original-register-loop");
-    if(argc!=6&&argc!=7)fail("usage: w4a4_expert_probe DEVICE ITERATIONS WIDTHS_CSV ORIGINAL_BANK CAPTURE; or DEVICE ITERATIONS actual ORIGINAL_BANK RAW_PREFILL LAYER");
-    need(std::fesetround(FE_TONEAREST)==0,"CPU nearest-even rounding");const bool actual=argc==7;if(actual)need(std::string(argv[3])=="actual","explicit actual-prefill mode");
-    for(const char* name:{"STRATA_EXPERT_V2","STRATA_EXPERT_V2K","STRATA_GROUPED_V1","STRATA_EXP_MODE","STRATA_EXPDEC","STRATA_HIP_SWIGLU_FUSED","STRATA_OLD_KERNELS","STRATA_NO_SUB16_GU","STRATA_TSUM","STRATA_Q4_KQUANT_REUSE","STRATA_MMQ_QWEN4_COMPACT","STRATA_MMQ_GROUP","STRATA_QUANT_GATHER"})
-        if(std::getenv(name))fail(std::string("unselected component override: ")+name);
-    for(const char* name:{"STRATA_MMQ_KQ","STRATA_MMQ_QWEN4_RESIDENT","STRATA_MMQ_QWEN4_BUCKET","STRATA_MMQ_QWEN4_GROUP_SORT"}){
-        const char* value=std::getenv(name);need(value&&std::string(value)=="1","exact selected MMQ flags required");}
-    const int dev=number(argv[1],0,3),iterations=number(argv[2],1,1000);
-    Weights weights(argv[4],actual?256:64);Frame frame=actual?actual_prefill_frame(argv[5],number(argv[6],8,31)):Frame(argv[5]);
-    need(frame.layer==weights.layer&&frame.h[12]==65536&&(actual||weights.ids.size()<16),"actual selected W4 fixture");
-    const auto widths=actual?std::vector<std::string>{std::to_string(frame.t)}:split(argv[3]);std::set<int> unique;bool bulk=actual;
-    for(const auto& item:widths){const int t=number(item,1,4096);need(t<=8||t>=32,"admitted narrow/MMQ width");need(unique.insert(t).second,"duplicate width");bulk|=t>=32;}
-    W4Packed packed(weights);ReferenceBank refs(weights);
-    ck(cudaSetDevice(dev),"W4 component device");cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,dev),"W4 device properties");need(std::string(prop.gcnArchName).find("gfx906")==0,"W4 gfx906 only");image_edges(dev);
-    Buffer old_bank,new_bank;old_bank.init(dev,weights.blobs.size());old_bank.put(weights.blobs);new_bank.init(dev,packed.blobs.size());new_bank.put(packed.blobs);
-    std::unique_ptr<ResidentFixture> resident;if(bulk)resident=std::make_unique<ResidentFixture>(weights);
-    for(const auto& item:widths)w4_case(frame,weights,packed,refs,old_bank,new_bank,resident.get(),dev,number(item,1,4096),iterations,actual);
-    if(resident)resident->verify(true);old_bank.equal(weights.blobs.data(),weights.blobs.size(),"original weights");new_bank.equal(packed.blobs.data(),packed.blobs.size(),"W4 packed weights");old_bank.check();new_bank.check();
-    std::printf("{\"status\":\"PASS_W4A4_COMPLETE_COMPONENT\",\"profile\":\"%s\",\"cases\":%zu,\"independent_GU_words\":%zu,\"independent_down_words\":%zu,\"independent_combine_words\":%zu,\"independent_A4_image_bytes\":%zu,\"checked_bytes\":%zu,\"expert_bytes\":%zu,\"model_quality_qualified\":false,\"model_capacity_qualified\":false,\"runtime_changed\":false}\n",K::kQwen4W4A4G16Math,widths.size(),w4_gu_words,w4_down_words,w4_combine_words,w4_image_bytes,checked_bytes,K::kQwen4W4A4ExpertBytes);return 0;
+    need(argc==6||argc==7,"usage: DEVICE ITERATIONS ORIGINAL_BANK ACTUAL_PREFILL LAYER [ROWS]; or --host-check ORIGINAL_BANK ACTUAL_PREFILL LAYER");
+    const int dev=number(argv[1],0,3),iterations=number(argv[2],1,1000),layer=number(argv[5],8,31);
+    Frame frame(argv[4]);Weights weights(argv[3],layer);ck(cudaSetDevice(dev),"select GPU");
+    cudaDeviceProp prop{};ck(cudaGetDeviceProperties(&prop,dev),"device properties");need(std::string(prop.gcnArchName).find("gfx906")==0,"gfx906 only");
+    Buffer bank;bank.init(weights.packed.size());bank.put(weights.packed);
+    if(argc==7){const int rows=number(argv[6],1,4096);run_case(frame,weights,bank,rows,iterations,true);}
+    else{
+        for(int rows:{1,2,3,7,8,15,16,17,31,32})run_case(frame,weights,bank,rows,std::min(iterations,10),rows==3||rows==17);
+        run_case(frame,weights,bank,frame.t,iterations,true);
+        for(int layout:{0,2})run_case(frame,weights,bank,17,1,true,layout,2057);
+    }
+    exact(bank,weights.packed,"packed bank immutable");bank.guards();
+    std::printf("{\"status\":\"PASS_G16_BULK_OWN_INVARIANCE\",\"math\":\"%s\",\"runtime_dispatch_changed\":false,\"model_quality_claim\":false}\n",K::kQwen4W4A4G16Math);return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}

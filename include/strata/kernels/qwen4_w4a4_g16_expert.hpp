@@ -60,4 +60,13 @@ bool qwen4_w4a4_g16_gu_grouped_bulk4(const unsigned long long*,const int32_t*,co
 bool qwen4_w4a4_g16_down_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,
                                  const int32_t*,int,int,const void*,float*,int64_t,void*);
 
+// Candidate bulk dataflow: two output rows share each four-token A4 tile
+// per logical warp. Coefficients remain FP32; activation image and every
+// per-row rounded operation/XOR reduction match the original bulk4 above.
+// Component entry points only until actual-input hardware qualification.
+bool qwen4_w4a4_g16_gu_grouped_prefill(const unsigned long long*,const int32_t*,const int32_t*,
+                                 const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,void*);
+bool qwen4_w4a4_g16_down_grouped_prefill(const unsigned long long*,const int32_t*,const int32_t*,
+                                   const int32_t*,int,int,const void*,float*,int64_t,void*);
+
 } // namespace strata::kernels

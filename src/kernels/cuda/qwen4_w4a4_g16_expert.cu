@@ -82,6 +82,15 @@ struct WeightGroup {
         const uint4 q=*reinterpret_cast<const uint4*>(x.codes+group*4);
         return apply_values(q,x.scale[group*2],x.sum[group*2],x.scale[group*2+1],x.sum[group*2+1]);
     }
+    // Integer sums are exactly representable in FP32. Convert once in the
+    // shared tile; retain the exact rounded multiply/FMA/add order above.
+    __device__ __forceinline__ float apply_metadata(uint4 q,float4 m)const{
+        int dot0=dot8(words.x,q.x,0);dot0=dot8(words.y,q.y,dot0);
+        int dot1=dot8(words.z,q.z,0);dot1=dot8(words.w,q.w,dot1);
+        const float first=__fmul_rn(m.x,__fmaf_rn(a,float(dot0),__fmul_rn(b,m.y)));
+        const float second=__fmul_rn(m.z,__fmaf_rn(a,float(dot1),__fmul_rn(b,m.w)));
+        return __fadd_rn(first,second);
+    }
 };
 
 template<bool Packed>
@@ -223,6 +232,98 @@ __global__ void __launch_bounds__(Threads) bulk4_kernel(
         __syncthreads();
     }
 }
+// Two output rows per logical warp reuse each loaded A4 code/metadata vector.
+// The original bulk4 above remains the same-ELF control. This path changes no
+// external tensor, quantization or per-row reduction: GU still sums K lanes
+// 0/32 before XOR16..1; Down still uses XOR8..1.
+template<bool Down>
+__global__ void __launch_bounds__(Threads) prefill_rows2_kernel(
+        const unsigned long long* gp,const int32_t* starts,const int32_t* ng,
+        const int32_t* map,int cap_groups,int cap_entries,
+        Qwen4W4A4G16ActivationView x,Qwen4AffineGuOutput gu,float* parts,int64_t stride){
+    constexpr int Groups=Down?16:64,Lanes=Down?16:32,Rows=Threads/Lanes,OutputRows=Rows*2;
+    __shared__ uint4 codes[4*Groups];
+    __shared__ float4 metadata[4*Groups];
+    __shared__ float output[4*OutputRows];
+    const int group=blockIdx.y,count=*ng;
+    if(count<0 || count>cap_groups || group>=count)return;
+    const int begin=starts[group],end=starts[group+1];
+    if(begin<0 || end<begin || end>cap_entries)return;
+    const auto* expert=reinterpret_cast<const uint8_t*>(gp[group]);
+    if(!expert || (reinterpret_cast<uintptr_t>(expert)&15u))return;
+    const auto* bank=expert+(Down?kQwen4W4A4GuBytes:0);
+    const int lane=threadIdx.x&(Lanes-1),local_row=threadIdx.x/Lanes;
+    const int row0=int(blockIdx.x)*OutputRows+local_row;
+    constexpr size_t A=Down?kQwen4W4A4DownAOffset:kQwen4W4A4GuAOffset;
+    constexpr size_t B=Down?kQwen4W4A4DownBOffset:kQwen4W4A4GuBOffset;
+    WeightGroup<false> first[2],second[2];
+#pragma unroll
+    for(int r=0;r<2;++r){
+        first[r].load(bank,size_t(row0+r*Rows)*Groups+lane,A,B);
+        if constexpr(!Down)second[r].load(bank,size_t(row0+r*Rows)*Groups+lane+32,A,B);
+    }
+    for(int base=begin;base<end;base+=4){
+        for(int i=threadIdx.x;i<4*Groups;i+=Threads){
+            const int entry=base+i/Groups,g=i%Groups;
+            int input=-1;
+            if(entry<end)input=Down?entry:(map?map[entry]:entry);
+            if(input>=0 && input<x.capacity){
+                const size_t j=size_t(input)*Groups+g;
+                codes[i]=*reinterpret_cast<const uint4*>(x.codes+j*4);
+                metadata[i]=make_float4(x.scale[2*j],float(x.sum[2*j]),x.scale[2*j+1],float(x.sum[2*j+1]));
+            }else{
+                codes[i]=make_uint4(0,0,0,0);metadata[i]=make_float4(0,0,0,0);
+            }
+        }
+        __syncthreads();
+        float values[2][4];
+#pragma unroll
+        for(int t=0;t<4;++t){
+            const int j=t*Groups+lane;
+            const uint4 q=codes[j];const float4 m=metadata[j];
+            uint4 q2{};float4 m2{};
+            if constexpr(!Down){q2=codes[j+32];m2=metadata[j+32];}
+#pragma unroll
+            for(int r=0;r<2;++r){
+                float value=first[r].apply_metadata(q,m);
+                if constexpr(!Down)value=__fadd_rn(value,second[r].apply_metadata(q2,m2));
+                values[r][t]=value;
+            }
+        }
+#pragma unroll
+        for(int delta=Lanes/2;delta;delta>>=1){
+#pragma unroll
+            for(int r=0;r<2;++r){
+#pragma unroll
+                for(int t=0;t<4;++t)
+                    values[r][t]=__fadd_rn(values[r][t],__shfl_xor_sync(0xffffffffu,values[r][t],delta,Lanes));
+            }
+        }
+        if(!lane){
+#pragma unroll
+            for(int r=0;r<2;++r){
+#pragma unroll
+                for(int t=0;t<4;++t)output[t*OutputRows+r*Rows+local_row]=values[r][t];
+            }
+        }
+        // The original end-of-tile barrier also joins the compact output
+        // tile. Contiguous lanes perform the global stores. The next input
+        // barrier completes these reads before output is written again.
+        __syncthreads();
+        for(int i=threadIdx.x;i<4*OutputRows;i+=Threads){
+            const int t=i/OutputRows,entry=base+t;
+            const int mapped=entry<end?(map?map[entry]:entry):-1;
+            if(entry<end && mapped>=0 && mapped<(Down?cap_entries:x.capacity)){
+                const int row=int(blockIdx.x)*OutputRows+i%OutputRows;
+                if constexpr(Down)parts[int64_t(mapped)*stride+row]=output[i];
+                else{
+                    float* target=row<512?gu.gate:gu.up;
+                    target[int64_t(entry)*gu.row_stride+int64_t(row&511)*gu.column_stride]=output[i];
+                }
+            }
+        }
+    }
+}
 } // namespace
 
 bool qwen4_w4a4_g16_prepare_f32(const float* x,int rows,int columns,void* out,int capacity,void* stream){
@@ -276,6 +377,25 @@ bool qwen4_w4a4_g16_down_grouped_bulk4(const unsigned long long* gp,const int32_
         gp,starts,ng,dst,groups,entries,view,{},out,stride);
     return cudaGetLastError()==cudaSuccess;
 }
+bool qwen4_w4a4_g16_gu_grouped_prefill(const unsigned long long* gp,const int32_t* starts,const int32_t* ng,
+        const int32_t* tok,int groups,int entries,const void* prepared,int capacity,
+        Qwen4AffineGuOutput out,void* stream){
+    if(!valid_plan(gp,starts,ng,groups,entries) || !aligned(prepared) ||
+       !qwen4_w4a4_g16_activation_bytes(capacity,2048) || !valid_output(out,entries))return false;
+    const auto view=qwen4_w4a4_g16_activation_view(const_cast<void*>(prepared),capacity,2048);
+    prefill_rows2_kernel<false><<<dim3(64,groups),Threads,0,static_cast<cudaStream_t>(stream)>>>(
+        gp,starts,ng,tok,groups,entries,view,out,nullptr,0);
+    return cudaGetLastError()==cudaSuccess;
+}
+bool qwen4_w4a4_g16_down_grouped_prefill(const unsigned long long* gp,const int32_t* starts,const int32_t* ng,
+        const int32_t* dst,int groups,int entries,const void* hidden,float* out,int64_t stride,void* stream){
+    if(!valid_plan(gp,starts,ng,groups,entries) || !aligned(hidden) || !out ||
+       !qwen4_w4a4_g16_activation_bytes(entries,512) || stride<2048 || stride>INT64_MAX/(int64_t(entries)+1))return false;
+    const auto view=qwen4_w4a4_g16_activation_view(const_cast<void*>(hidden),entries,512);
+    prefill_rows2_kernel<true><<<dim3(64,groups),Threads,0,static_cast<cudaStream_t>(stream)>>>(
+        gp,starts,ng,dst,groups,entries,view,{},out,stride);
+    return cudaGetLastError()==cudaSuccess;
+}
 namespace coeff16 {
 bool gu_g16_bulk4(const unsigned long long* gp,const int32_t* starts,const int32_t* ng,
         const int32_t* tok,int groups,int entries,const void* prepared,int capacity,
@@ -324,6 +444,8 @@ bool qwen4_w4a4_g16_swiglu_grouped(Qwen4AffineGuOutput,const int32_t*,const int3
 bool qwen4_w4a4_g16_down_grouped(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,float*,int64_t,void*){return false;}
 bool qwen4_w4a4_g16_gu_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,void*){return false;}
 bool qwen4_w4a4_g16_down_grouped_bulk4(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,float*,int64_t,void*){return false;}
+bool qwen4_w4a4_g16_gu_grouped_prefill(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,void*){return false;}
+bool qwen4_w4a4_g16_down_grouped_prefill(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,float*,int64_t,void*){return false;}
 namespace coeff16 {
 bool gu_g16(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,int,Qwen4AffineGuOutput,void*){return false;}
 bool down_g16(const unsigned long long*,const int32_t*,const int32_t*,const int32_t*,int,int,const void*,float*,int64_t,void*){return false;}
