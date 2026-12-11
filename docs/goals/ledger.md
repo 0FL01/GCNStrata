@@ -46,3 +46,7 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 ### H-qsa-bulk — partial
 
 `qsa-score-r0.jsonl`: GPU0 synthetic keys, 14 samples/arm. Batch8 grid64 wins at 512, 2048 and 16384, loses 21.5% at 350000 despite exact score/guard checks. Captured steps remove empty CTAs, not long-context dot products. Do not select universally from short scores.
+
+### H-hc-down-col — built, GPU screen pending
+
+[Probe and receipt](../../bench/qwen4_decode/HC_MAP.md) from `980e7b6d`: adjacent tokens per down row group, then token-local norm readiness. Both preserve selected HC5 BF16 work and compiler occupancy (3 waves/SIMD, no spills). No runtime change or hardware speed result. Require bitwise capture agreement and matched actual-width timing before considering integration.
