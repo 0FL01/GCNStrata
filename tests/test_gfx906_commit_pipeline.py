@@ -19,7 +19,7 @@ def extract(s, marker):
     while depth:
         depth += (s[pos]=='{')-(s[pos]=='}'); pos+=1
     return s[start:pos]
-methods='\n'.join(extract(src,m) for m in ['bool gfx906_opt_in(', 'bool no_pcie_group_device(', 'bool Verifier::can_defer_primary_commit(', 'bool Verifier::commit(', 'bool Verifier::wait_commit(', 'void Verifier::publish_plan('])
+methods='\n'.join(extract(src,m) for m in ['bool gfx906_opt_in(', 'bool gfx906_wave64_device(', 'bool Verifier::can_defer_primary_commit(', 'bool Verifier::commit(', 'bool Verifier::wait_commit(', 'void Verifier::publish_plan('])
 context=extract(hdr,'struct PrimaryCommitContext')+';'
 preamble=r'''
 #include <atomic>
@@ -141,11 +141,11 @@ static void parallel_tests(){
 int main(int argc,char** argv){
  if(argc==2&&std::string(argv[1])=="parallel"){parallel_tests();return 0;}
  reset(); Verifier a,b; a.next_=&b;b.device_=1;std::string err;
- for(const char* value:{"","0","true","10","01"}){setenv("STRATA_NO_PCIE_GROUP",value,1);CHECK(!no_pcie_group_device(0));}
- setenv("STRATA_NO_PCIE_GROUP","1",1);CHECK(no_pcie_group_device(0));
- props[1].warpSize=32;CHECK(!no_pcie_group_device(1));props[1].warpSize=64;
- std::strcpy(props[1].gcnArchName,"gfx1100");CHECK(!no_pcie_group_device(1));props[1]=cudaDeviceProp{};
- prop_error=1;CHECK(!no_pcie_group_device(0));prop_error=0;
+ for(const char* value:{"","0","true","10","01"}){setenv("STRATA_NO_PCIE_GROUP",value,1);CHECK(!gfx906_opt_in("STRATA_NO_PCIE_GROUP"));}
+ setenv("STRATA_NO_PCIE_GROUP","1",1);CHECK(gfx906_opt_in("STRATA_NO_PCIE_GROUP") && gfx906_wave64_device(0));
+ props[1].warpSize=32;CHECK(!gfx906_wave64_device(1));props[1].warpSize=64;
+ std::strcpy(props[1].gcnArchName,"gfx1100");CHECK(!gfx906_wave64_device(1));props[1]=cudaDeviceProp{};
+ prop_error=1;CHECK(!gfx906_wave64_device(0));prop_error=0;
  // Serial DFlash uses the no-context commit API. Every stage must finish,
  // and a pending final-stage event is drained before request completion.
  reset();CHECK(a.commit(2,err));CHECK(syncs[0]==1&&syncs[1]==1);CHECK(device==0);
@@ -169,7 +169,7 @@ int main(int argc,char** argv){
 '''
 # Also bind insertion sites which the reduced host class cannot exercise.
 assert 'if (primary_commit_live_) { err = "verify: primary commit must drain before the next run";' in src
-assert 'no_pcie_group_ = device_ok && bal_ == nullptr && no_pcie_group_device(device_);' in src
+assert 'no_pcie_group_ = device_ok && bal_ == nullptr && gfx906_opt_in("STRATA_NO_PCIE_GROUP") && gfx906_wave64_device(device_);' in src
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp); (p/'test.cpp').write_text(preamble+'\n'+methods+'\n'+tests)
  subprocess.run([*shlex.split(os.environ.get('CXX', 'c++')),'-std=c++17','-O2','-pthread','-DSTRATA_USE_HIP',str(p/'test.cpp'),'-o',str(p/'hip')],check=True)

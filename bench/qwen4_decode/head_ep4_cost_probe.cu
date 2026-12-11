@@ -95,9 +95,31 @@ void direct512_pair(const Weights& w, const Frame& f, Buffer& bank, int cycles) 
     }
     run(b); exact(ref,parts.get(),"direct repeat");
     need(error.get()==std::vector<uint8_t>(4),"direct plan error");
+    // A single bad route must veto the entire frame. Poison output to
+    // ensure it cannot be confused with a successful computation; the next
+    // launch must recover all slots after the owner clears the error.
+    for (int invalid : {-1, 256}) {
+        auto bad_ids = f.ids;
+        bad_ids[entries/2] = invalid;
+        ids.put(bad_ids);
+        poison(); run(b);
+        need(error.get()!=std::vector<uint8_t>(4),"direct invalid id accepted");
+        ids.put(f.ids);
+        ck(cudaMemsetAsync(error.data,0,4,stream),"clear invalid id");
+        auto bad_slots = slots;
+        bad_slots[f.ids.back()] = invalid;
+        resident.put(bad_slots);
+        poison(); run(b);
+        need(error.get()!=std::vector<uint8_t>(4),"direct invalid slot accepted");
+        resident.put(slots);
+        ck(cudaMemsetAsync(error.data,0,4,stream),"clear invalid slot");
+        poison(); run(b);
+        exact(ref,parts.get(),"direct recovery");
+        need(error.get()==std::vector<uint8_t>(4),"direct stale error");
+    }
     input.integrity();
     for(auto* buf:{&bank,&resident,&offsets,&error,&plan,&scratch,&parts,&combined}) buf->check();
-    std::printf(R"({"kind":"direct512","layer":%d,"T":%d,"hq_exact":true,"parts_exact":true,"capture_exact":true,"native_us":)",f.layer,f.t);
+    std::printf(R"({"kind":"direct512","layer":%d,"T":%d,"hq_exact":true,"parts_exact":true,"capture_exact":true,"invalid_route_reset":true,"native_us":)",f.layer,f.t);
     print_numbers(base); std::printf(",\"direct_us\":"); print_numbers(trial);
     if(iq) { std::printf(",\"iq_multi_us\":"); print_numbers(iq_multi); }
     std::puts("}");

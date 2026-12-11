@@ -21,11 +21,11 @@ int main() {
     if (!flag || flag[0] != '1') { std::fprintf(stderr, "set STRATA_MMVF_ROWS=1\n"); return 2; }
     cudaStream_t s; ck(cudaStreamCreate(&s));
     const int shapes[][2] = {{64,64},{192,67},{512,65},{640,128},{2560,48},
-                             {2560,128},{2560,512},{2560,2560},{10240,320}};
+                             {2048,512},{2560,128},{2560,512},{2560,2560},{10240,320}};
     size_t cases = 0, values = 0, mismatches = 0;
     for (const auto& shape : shapes) for (int nt = 1; nt <= 8; ++nt)
     for (int pad : {0,2}) for (int range : {0,1,2}) {
-        const int ni = shape[0], no = shape[1], ldx = ni + pad, ldy = no + pad + 1;
+        const int ni = shape[0], no = shape[1], ldx = ni + pad, ldy = no + pad + (ni == 2048 ? 0 : 1);
         std::mt19937 rng(1234 + nt * 17 + pad * 31 + range * 53 + ni + no);
         std::uniform_real_distribution<float> d(-1.f, 1.f);
         const float xs = range == 0 ? 1.f : range == 1 ? 1.e-12f : 1.e12f;
@@ -42,8 +42,12 @@ int main() {
         ck(cudaMemcpy(dw,w.data(),w.size()*2,cudaMemcpyHostToDevice));
         ck(cudaMemset(ref,0xff,count*4)); ck(cudaMemset(got,0xff,count*4));
         ck(cudaMemset(aux,0xff,(size_t)nt*12)); ck(cudaMemset(aref,0xff,(size_t)nt*12));
+        // The extra row forces the independent generic T1 kernel even when
+        // the index512 specialization is enabled for both T1 and multi-row.
+        float* tmp = alloc<float>(no+1);
         for (int t = 0; t < nt; ++t) {
-            k::bf16_gemv_fp32_mmvf(dx+(size_t)t*ldx,dw,ref+(size_t)t*ldy,ni,no,s);
+            k::bf16_gemv_fp32_mmvf(dx+(size_t)t*ldx,dw,tmp,ni,no+1,s);
+            ck(cudaMemcpyAsync(ref+(size_t)t*ldy,tmp,no*4,cudaMemcpyDeviceToDevice,s));
             k::bf16_gemv_fp32_mmvf(dx+(size_t)t*ldx,dw+(size_t)no*ni,aref+t*3,ni,1,s);
         }
         ck(cudaStreamSynchronize(s));
@@ -67,7 +71,7 @@ int main() {
         if (fused) { ck(cudaStreamSynchronize(s)); compare(ref,got,count); compare(aref,aux,(size_t)nt*3); }
         if (fused != (nt >= 2 && no >= 64)) { std::printf("FAIL eligibility\n"); ++mismatches; }
         ck(cudaGraphExecDestroy(exec)); ck(cudaGraphDestroy(graph));
-        ck(cudaFree(dx)); ck(cudaFree(dw)); ck(cudaFree(ref)); ck(cudaFree(got)); ck(cudaFree(aux)); ck(cudaFree(aref));
+        ck(cudaFree(tmp)); ck(cudaFree(dx)); ck(cudaFree(dw)); ck(cudaFree(ref)); ck(cudaFree(got)); ck(cudaFree(aux)); ck(cudaFree(aref));
         ++cases;
     }
     ck(cudaStreamDestroy(s));
