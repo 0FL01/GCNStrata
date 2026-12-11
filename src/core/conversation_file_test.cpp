@@ -396,10 +396,14 @@ int main() {
         };
         const auto coeff16=expert_identity(strata::kernels::coeff16::kMath);
         const auto front32=expert_identity(strata::kernels::kQwen4W4A4Front32Math);
+        const auto combined=expert_identity(strata::kernels::kQwen4W4A4Front32Coeff16Math);
         check(coeff16!=front32&&coeff16!=session_config_fingerprint(phase)&&
               front32!=session_config_fingerprint(phase), "Phase, Coeff16 and Front32 cannot restore each other's state");
         check(front32==expert_identity(strata::kernels::kQwen4W4A4Front32Math)&&
               coeff16==expert_identity(strata::kernels::coeff16::kMath), "expert profile fingerprints are deterministic");
+        check(combined!=front32&&combined!=coeff16&&combined!=session_config_fingerprint(phase)&&
+              combined==expert_identity(strata::kernels::kQwen4W4A4Front32Coeff16Math),
+              "combined Front32/Coeff16 has its own deterministic state identity");
         // field boundaries: ("ab","c") and ("a","bc") hash differently
         SessionIdentityBuilder x(1), y(1);
         x.str("ab", "c"); y.str("a", "bc");

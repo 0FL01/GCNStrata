@@ -3834,6 +3834,18 @@ contains 19 passing host process cases and 91 passing qualification regressions.
 The calculated owner 0 growth is 1 GiB over ordinary Phase; actual memory fit,
 own recurrent state/capacity and task quality are not established by component
 screens or CPU mocks. No ready ELF was rebuilt. The
-[next qualification plan](../../bench/qwen4_decode/QWEN4_FRONT32_RUNTIME.md#next-qualification-of-the-two-independent-profiles)
+[next qualification plan](../../bench/qwen4_decode/QWEN4_FRONT32_RUNTIME.md#next-qualification-of-the-independent-profiles)
 includes the full actual Coeff16 finite-RNE inventory and separate cache-enabled
 state, 350K continuation and unchanged AgentOps evidence for each new profile.
+
+The subsequent explicit `g16-g32pp-front32-coeff16` target combines the two
+pack stages under a third enum, math identity and typed bank inventory.
+It preserves the independent controls for same-ELF screens. Calculated growth
+is 640 MiB over original expert weights, saving 3 GiB versus FP32 Front32;
+no additive speed or task-quality claim follows. Both pack stages complete
+before GPU publication, and exact ordinary-Phase admission rejects accidental
+QSA/router composition. [Combined CPU receipt](../../bench/qwen4_decode/receipts/20261211-front32-coeff16-runtime-cpu.json)
+records 22 passing host cases and 91 qualification regressions. The next
+full target gate requires actual all-8,192-expert finite packing, its own warm
+state/350K continuation and unchanged AgentOps quality. No new ELF has yet
+been built; one coherent source build replaces separate interim builds.

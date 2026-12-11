@@ -107,7 +107,7 @@ useful component results admit further runtime preparation; they do not
 qualify this new runtime or establish task throughput. The source now shares
 an eventual build with the independent default-off Front32 profile.
 
-The [runtime qualification plan](QWEN4_FRONT32_RUNTIME.md#next-qualification-of-the-two-independent-profiles)
+The [runtime qualification plan](QWEN4_FRONT32_RUNTIME.md#next-qualification-of-the-independent-profiles)
 requires an actual all-6,144-expert finite-RNE inventory before GPU admission,
 then Coeff16's own cache-enabled state/capacity and task evidence. The earlier
 CPU receipt and ready component source/ELF remain unchanged.

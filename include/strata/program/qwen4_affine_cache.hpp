@@ -130,18 +130,22 @@ struct Fill {
             if (!profile::runtime_layout(layer,source,runtime) || runtime.bytes!=payload) {
                 err="affine GU cache fill layout changed"; return false;
             }
-            if (profile::front32()) {
-                staging.resize((size_t)payload);
-                if (!kernels::qwen4_w4a4_pack_front32_expert(int(layer),original,source.bytes,source,
-                        staging.data(),staging.size(),err)) return false;
-            } else if (profile::coeff16()) {
+            if (profile::coeff16()) {
                 phase_staging.resize(kernels::kQwen4W4A4ExpertBytes);
-                if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
-                        phase_staging.data(),phase_staging.size(),err)) return false;
+                const bool phase_ok=profile::front32()
+                    ? kernels::qwen4_w4a4_pack_front32_expert(int(layer),original,source.bytes,source,
+                        phase_staging.data(),phase_staging.size(),err)
+                    : kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,
+                        phase_staging.data(),phase_staging.size(),err);
+                if (!phase_ok) return false;
                 if (!kernels::coeff16::pack(phase_staging.data(),phase_staging.size(),staging)) {
                     err="Coeff16 affine coefficient is nonfinite or overflows finite binary16 after RNE";
                     return false;
                 }
+            } else if (profile::front32()) {
+                staging.resize((size_t)payload);
+                if (!kernels::qwen4_w4a4_pack_front32_expert(int(layer),original,source.bytes,source,
+                        staging.data(),staging.size(),err)) return false;
             } else if (profile::w4a4()) {
                 staging.resize((size_t)payload);
                 if (!kernels::qwen4_w4a4_pack_expert_v1(original,source.bytes,source,

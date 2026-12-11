@@ -1266,6 +1266,27 @@ include the all-6,144-expert Coeff16 finite-RNE inventory before its separate
 state/capacity/warm-task qualification. A later common ELF may contain both
 opt-ins; neither profile inherits the other's evidence.
 
+### 2026-12-11 — Explicit Front32 + Coeff16 runtime target
+
+`g16-g32pp-front32-coeff16` has a separate immutable enum, arithmetic identity,
+native session fingerprint and complete typed inventory. It composes the exact
+Front32 pack with finite-RNE coefficient packing before any device copy or
+publication. Independent Front32 and Coeff16 controls remain available; the
+combined control does not inherit their future state or quality results.
+
+The compact 8,192-expert payload saves 3 GiB versus FP32 Front32 and grows
+640 MiB over original weights: PP4 owners 288 / 160 / 160 / 32 MiB. Both
+figures are storage calculations. The source includes the earlier review fix:
+native QSA/router admission uses the exact ordinary-Phase enum, so the combined
+profile is refused there even though it shares the same consumer schedule.
+
+[CPU receipt](../../bench/qwen4_decode/receipts/20261211-front32-coeff16-runtime-cpu.json):
+22 host cases, 91 qualification regressions, 291 combined-cache checks with
+independent half-conversion payload reference and late-GU/late-Down overflow,
+and 206 session-file checks passed. Actual all-8,192-expert finite inventory,
+new ELF, hardware memory/state/350K and warm AgentOps gates remain pending.
+Only one coherent source build is planned; ready R17 candidates are untouched.
+
 ### H-QWEN4-PHASE-QSA-OUTPUT — isolate the QSA output projection
 
 - **Verdict:** implemented as a default-off diagnostic; device result open.

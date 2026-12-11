@@ -22,7 +22,7 @@ static_assert(kExtraBytes == 524288);
 
 // A phase consumer schedule is shared by several distinct numerical targets.
 // Compositions must select an exact target, never infer it from that schedule.
-enum class W4A4Profile { Disabled, Group32, Group16, Phase, ImageOriginal, Coeff16, Front32 };
+enum class W4A4Profile { Disabled, Group32, Group16, Phase, ImageOriginal, Coeff16, Front32, Front32Coeff16 };
 struct Config {
     bool requested = false;
     kernels::Qwen4AffineDot dot = kernels::Qwen4AffineDot::Dot8;
@@ -54,15 +54,16 @@ inline Config parse(const char* affine, const char* w4a4) noexcept {
     else if (!std::strcmp(w4a4, "g16-g32pp-image-original")) profile=W4A4Profile::ImageOriginal;
     else if (!std::strcmp(w4a4, "g16-g32pp-coeff16")) profile=W4A4Profile::Coeff16;
     else if (!std::strcmp(w4a4, "g16-g32pp-front32")) profile=W4A4Profile::Front32;
+    else if (!std::strcmp(w4a4, "g16-g32pp-front32-coeff16")) profile=W4A4Profile::Front32Coeff16;
     else
         return {true, kernels::Qwen4AffineDot::Dot8,
-                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original, g16-g32pp-coeff16 or g16-g32pp-front32", true};
+                "STRATA_Q4_W4A4 accepts only 0, 1, g16, g16-g32pp, g16-g32pp-image-original, g16-g32pp-coeff16, g16-g32pp-front32 or g16-g32pp-front32-coeff16", true};
     if (old.requested)
         return {true, kernels::Qwen4AffineDot::Dot8,
                 "STRATA_Q4_W4A4 and STRATA_Q4_AFFINE_GU are mutually exclusive", true};
     const bool image_original=profile==W4A4Profile::ImageOriginal;
-    const bool coeff16=profile==W4A4Profile::Coeff16;
-    const bool front32=profile==W4A4Profile::Front32;
+    const bool coeff16=profile==W4A4Profile::Coeff16 || profile==W4A4Profile::Front32Coeff16;
+    const bool front32=profile==W4A4Profile::Front32 || profile==W4A4Profile::Front32Coeff16;
     const bool phase_mixed=profile==W4A4Profile::Phase || image_original || coeff16 || front32;
     const bool g16=profile==W4A4Profile::Group16 || phase_mixed;
     return {true, kernels::Qwen4AffineDot::Dot8, nullptr, true, g16, phase_mixed, image_original, coeff16, front32, profile};
@@ -84,6 +85,7 @@ inline bool w4a4() noexcept { return config().w4a4; }
 inline bool w4a4_g16() noexcept { return config().w4a4_g16; }
 inline bool coeff16() noexcept { return config().coeff16; }
 inline bool front32() noexcept { return config().front32; }
+inline bool front32_coeff16() noexcept { return config().profile==W4A4Profile::Front32Coeff16; }
 inline int layer_begin() noexcept { return front32() ? 0 : kLayerBegin; }
 inline unsigned packed_experts() noexcept { return requested() ? unsigned(kLayerEnd-layer_begin())*256u : 0u; }
 enum class ExpertLeaf : unsigned { Phase = 0, Original = 1 };
@@ -99,6 +101,7 @@ inline ExpertLeaf request_leaf(ExpertLeaf current, bool validated_images, bool c
 }
 inline const char* leaf_identity(ExpertLeaf leaf) noexcept {
     return leaf == ExpertLeaf::Original ? kOriginalLeafIdentity
+         : front32_coeff16() ? kernels::kQwen4W4A4Front32Coeff16Math
          : front32() ? kernels::kQwen4W4A4Front32Math
          : coeff16() ? kernels::coeff16::kMath : kW4A4PhaseMathIdentity;
 }
@@ -109,6 +112,7 @@ inline bool publish_leaf(ExpertLeaf leaf) noexcept {
 }
 inline const char* math_identity() noexcept {
     return modality_requested() ? kModalityMathIdentity
+         : front32_coeff16() ? kernels::kQwen4W4A4Front32Coeff16Math
          : front32() ? kernels::kQwen4W4A4Front32Math
          : coeff16() ? kernels::coeff16::kMath
          : config().w4a4_prefill_g32 ? kW4A4PhaseMathIdentity
@@ -116,7 +120,8 @@ inline const char* math_identity() noexcept {
          : w4a4() ? kernels::kQwen4W4A4Math : kMathIdentity;
 }
 inline size_t extra_bytes(int64_t layer = kLayerBegin) noexcept {
-    return front32() && layer>=0 && layer<8 ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4Iq4XsExpertBytes
+    return front32() && layer>=0 && layer<8
+         ? (coeff16() ? kernels::coeff16::kExpertBytes : kernels::kQwen4W4A4ExpertBytes)-kernels::kQwen4W4A4Iq4XsExpertBytes
          : coeff16() ? kernels::coeff16::kExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes
          : w4a4() ? kernels::kQwen4W4A4ExpertBytes-kernels::kQwen4W4A4OriginalExpertBytes : kExtraBytes;
 }

@@ -105,9 +105,46 @@ unknown future enum even when its prefill flag is true. All nineteen host
 cases passed again. The [admission correction receipt](receipts/20261211-front32-runtime-admission-cpu.json)
 pins the corrected source and fresh logs; the initial receipt is retained.
 
-## Next qualification of the two independent profiles
+## Explicit Front32 + Coeff16 target
 
-A later single ELF may contain both profiles, but each needs its own config,
+The additional control `STRATA_Q4_W4A4=g16-g32pp-front32-coeff16` selects a
+third target with its own enum and identity:
+`qwen4-expert-phase-front32-coeff16-rne-v1`. The independent Front32 and
+Coeff16 controls retain their meaning for matched same-ELF screens. The
+combined profile does not add QSA quantization, router changes or another
+body composition; exact ordinary-Phase admission rejects those combinations.
+
+All 8,192 selected experts first pass through the exact Front32 FP32 pack,
+then through the existing finite-RNE binary16 coefficient-pair conversion.
+Only a successful complete result is copied, read back and published. The
+two bounded host buffers total 4,325,376 bytes. A nonfinite original scale
+fails the first stage; a finite original scale whose final affine coefficient
+overflows finite binary16 fails the second stage. Both failures leave the
+source, committed compact output and publication counters unchanged.
+
+Each selected expert occupies 1,966,080 bytes: 1,310,720 GU and 655,360 Down.
+The calculated saving from FP32 Front32 is 3,221,225,472 bytes (3 GiB).
+Additional payload over original weights is 671,088,640 bytes (640 MiB):
+256 MiB for the front eight layers and 384 MiB for the middle twenty-four.
+PP4 owner increments are 288 / 160 / 160 / 32 MiB. Original coda experts
+remain 2,301,952 bytes, so they determine the largest single slot in this
+profile. These exact storage figures are not additive performance or quality
+claims from the two component experiments.
+
+[Combined CPU receipt](receipts/20261211-front32-coeff16-runtime-cpu.json)
+records twenty-two host cases and ninety-one qualification tests. The actual
+loader pipeline is compared byte-for-byte with an independent `_Float16`
+conversion for 393,216 coefficient pairs across front and middle boundary
+layers; the unchanged independent IQ4_XS lattice oracle validates the first
+stage. The 291 combined-cache checks cover both late-GU and late-Down finite
+overflow, unchanged source and destination on failure, complete layouts and
+readback publication. The exhaustive standalone Coeff16 rounding oracle also
+passes. Separate session fingerprints and native QSA/router rejection are
+tested for this third profile.
+
+## Next qualification of the independent profiles
+
+A later single ELF may contain all three profiles, but each needs its own config,
 bank census, state evidence and task result. The old Coeff16 source packet
 and the ready component ELFs do not need rebuilding to preserve their evidence.
 
@@ -120,9 +157,12 @@ layer/expert identity, source format, source and output extent, finite results
 and source/output digests; preserve original bytes. Do not substitute a routed
 sample or synthetic scales for the complete inventory. For Front32, apply
 the analogous exact finite pack to all 8,192 selected experts and verify the
-2,048 unchanged coda identities. This scan is planned, not performed here.
+2,048 unchanged coda identities. The combined profile requires all 8,192
+experts through both stages with its own compact-output identity, not a union
+of the independent profiles' receipts. This scan is planned, not performed here.
 
-After the agreed build window, each profile separately needs:
+After the agreed build window, short independent same-ELF screens may precede
+the combined target's full qualification. Each advanced profile needs its own:
 
 1. Actual full-bank readback and resident PP4 capacity, then real narrow/bulk
    GU/SwiGLU/Down execution including prefill boundary widths and tails.
