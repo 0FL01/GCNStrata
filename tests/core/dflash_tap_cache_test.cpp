@@ -4,14 +4,13 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
-#include <memory>
 #include <vector>
 
 namespace {
 using namespace strata::core;
-int failures = 0;
+int failures = 0, checks = 0;
 void check(bool ok, const char* text) {
+    ++checks;
     if (!ok) { std::fprintf(stderr, "FAIL %s\n", text); ++failures; }
 }
 struct Ring {
@@ -26,12 +25,9 @@ struct Ring {
                 data[(size_t(q % rows) * 5 + k) * width + i] = float(q * 100 + k * 10 + i);
         }
     }
-    auto capture(int64_t end, int64_t minimum = 0) {
-        return dflash_tap_snapshot(data.data(), tags.data(), rows, width, end, minimum);
-    }
-    int64_t restore(const DflashTapSnapshot& s, int64_t end, int64_t minimum = 0) {
-        std::fill(tags.begin(), tags.end(), -1);  // the runtime's sink_begin
-        return dflash_tap_restore(data.data(), tags.data(), rows, width, s, end, minimum);
+    void fill(int64_t first, int64_t end) { for (int64_t q = first; q < end; ++q) put(q); }
+    int64_t begin(DflashTapCarry& owner, bool from_live, int64_t end, int64_t minimum = 0) {
+        return dflash_tap_begin(tags.data(), rows, minimum, owner.take_live(from_live, end));
     }
     bool contains(int64_t q) const {
         for (int k = 0; k < 5; ++k)
@@ -45,77 +41,98 @@ struct Ring {
                 if (data[(size_t(q % rows) * 5 + k) * width + i] != float(q * 100 + k * 10 + i)) return false;
         return true;
     }
+    bool empty() const { return std::all_of(tags.begin(), tags.end(), [](int64_t q) { return q == -1; }); }
 };
 }
 
 int main() {
     using namespace strata::core;
-    Ring source(12, 2), restored(12, 2);
-    for (int64_t q = 0; q < 10; ++q) source.put(q);
-    auto checkpoint = source.capture(6);
-    check(checkpoint && checkpoint->first == 0 && checkpoint->end == 6, "checkpoint ends at its processed input prefix");
-    // A longer live branch has used the same ring since this checkpoint was saved.
-    for (int64_t q = 10; q < 22; ++q) source.put(q);
-    check(checkpoint && restored.restore(*checkpoint, 6) == 6, "edited suffix can restore an older immutable checkpoint");
-    for (int64_t q = 0; q < 6; ++q) check(restored.correct(q), "restored checkpoint features retain exact values");
-    check(!restored.contains(6) && !restored.contains(7), "pending output and edited suffix are not restored");
-    check(restored.restore(*checkpoint, 7) == 0 && !restored.contains(0), "snapshot from another processed boundary is refused");
-    check(restored.restore(*checkpoint, 6, 4) == 2 && !restored.contains(3) && restored.correct(4), "only the new request's needed tail is restored");
-    restored.put(6); restored.put(7);
-    auto live = restored.capture(8);
-    check(live && live->first == 4 && live->end == 8, "fresh suffix appends to restored context without a hole");
+    DflashTapCarry owner;
+    Ring live(16, 2);
+    live.fill(0, 10);  // Rows after the committed prefix must not survive, even if tagged.
+    owner.publish(6, true);
+    const auto original_data = live.data;
+    const auto* original_address = live.data.data();
+    check(live.begin(owner, true, 6) == 6, "exact live boundary carries the complete committed suffix");
+    check(owner.end() == -1, "request consumes ownership before any writer can use the ring");
+    check(live.data == original_data && live.data.data() == original_address, "live carry changes no feature bytes or storage");
+    for (int64_t q = 0; q < 6; ++q) check(live.correct(q), "carried features retain their exact values");
+    for (int64_t q = 6; q < 10; ++q) check(!live.contains(q), "unprocessed output and rejected tail are invalidated");
+    live.fill(6, 9);
+    check(dflash_tap_complete_from(live.tags.data(), live.rows, 0, 9) == 0,
+          "fresh suffix appends to carried rows without a gap");
+    owner.publish(9, true);
+    check(live.begin(owner, true, 9, 7) == 2 && !live.contains(6) && live.correct(7),
+          "new prompt minimum clips the retained suffix");
 
-    Ring wrap(12, 2);
-    for (int64_t q = 350000 - 12; q < 350000; ++q) wrap.put(q);
-    auto long_tail = wrap.capture(350000);
-    check(long_tail && long_tail->rows() == 12 && restored.restore(*long_tail, 350000) == 12, "350K position ring wrap preserves the absolute boundary");
-    for (int64_t q = 350000 - 12; q < 350000; ++q) check(restored.correct(q), "wrapped restore copies both ring segments");
-    wrap.tags[size_t(349995 % wrap.rows) * 5 + 2] = -1;
-    auto partial = wrap.capture(350000);
-    check(partial && partial->first == 349996 && partial->rows() == 4, "one missing owner tap excludes the incomplete row and older prefix");
-    wrap.tags[size_t(349999 % wrap.rows) * 5] = 349999 - wrap.rows;
-    check(!wrap.capture(350000), "an old modulo-ring tag is not a committed current row");
+    // The target's exact token-prefix rule, not a length, authorizes from_live.
+    ConversationCheckpoint tokens;
+    tokens.ids = {1, 2, 3, 4, 5, 6};
+    const std::vector<int64_t> matching = {1, 2, 3, 4, 5, 6, 9};
+    const std::vector<int64_t> edited = {1, 2, 3, 4, 77, 6, 9};
+    const bool match = conversation_prefix(tokens, matching, {}) == int64_t(tokens.ids.size());
+    const bool edit = conversation_prefix(tokens, edited, {}) == int64_t(tokens.ids.size());
+    check(match && !edit, "actual prefix matcher rejects an edited branch of the same length");
+    live.fill(0, 6); owner.publish(6, true);
+    check(live.begin(owner, match, 6) == 6, "matched token prefix may carry its own ring");
+    owner.publish(6, true);
+    check(live.begin(owner, edit, 6) == 0 && live.empty(), "edited branch drops all live feature tags");
+    live.fill(0, 6); owner.publish(6, true);
+    check(live.begin(owner, false, 6) == 0 && live.empty(), "same-length checkpoint mount uses fresh-suffix fallback");
+    live.fill(0, 6); owner.publish(6, true);
+    check(live.begin(owner, true, 5) == 0 && live.empty(), "a different processed boundary cannot reuse live features");
+    live.fill(0, 6); owner.publish(6, true); owner.clear();
+    check(live.begin(owner, true, 6) == 0 && live.empty(), "LOAD invalidates ownership even at the same token count");
 
-    Ring stop(16, 2);
-    for (int64_t q = 0; q < 4; ++q) stop.put(q);
-    // The verifier computed six rows, but EOS/length allows only two input rows
-    // to commit. Rejected scratch and the last emitted output are not context.
+    // Real accepted-prefix truncation: EOS commits the input rows producing
+    // these two outputs, but the final emitted output is not yet a target input.
+    Ring stopped(16, 2);
+    stopped.fill(0, 4);
     const int32_t output[] = {7, 99, 8, 9, 10, 11};
     const int keep = serve_stop_bound(6, 20, output, [](int32_t token) { return token == 99; });
-    check(keep == 2, "real stop bound clamps the accepted input prefix");
-    for (int i = 0; i < 6; ++i) stop.put(4 + i, i < keep);
-    auto stopped = stop.capture(4 + keep);
-    check(stopped && stopped->end == 6 && stopped->rows() == 6, "STOP snapshot contains only committed rows");
-    check(!stop.capture(10), "uncommitted future rows cannot be snapshotted as live context");
-    check(restored.restore(*stopped, 6) == 6 && !restored.contains(6), "STOP continuation begins before pending EOS input");
+    check(keep == 2, "actual stop helper clamps the accepted input prefix");
+    for (int i = 0; i < 6; ++i) stopped.put(4 + i, i < keep);
+    owner.publish(4 + keep, true);  // decode STOP after wait_commit
+    check(stopped.begin(owner, true, 6) == 6 && !stopped.contains(6), "decode STOP carries only committed input rows");
+    stopped.fill(6, 10); owner.publish(10, false);  // cancelled prefill / nonfinite
+    check(stopped.begin(owner, true, 10) == 0 && stopped.empty(), "incomplete prefill or nonfinite output cannot publish carry");
+    stopped.fill(0, 4); owner.publish(4, true);
+    check(stopped.begin(owner, true, 4) == 4, "a completed request publishes a new owner after fallback");
+    check(stopped.begin(owner, true, 4) == 0 && stopped.empty(), "consumed ownership cannot survive an aborted next request");
+
+    Ring wrap(12, 2);
+    wrap.fill(350000 - 12, 350000);
+    owner.publish(350000, true);
+    check(wrap.begin(owner, true, 350000) == 12, "350K absolute positions survive modulo-ring wrap");
+    for (int64_t q = 350000 - 12; q < 350000; ++q) check(wrap.correct(q), "wrapped features stay in their original ring slots");
+    wrap.tags[size_t(349995 % wrap.rows) * 5 + 2] = -1;
+    owner.publish(350000, true);
+    check(wrap.begin(owner, true, 350000) == 4 && !wrap.contains(349994),
+          "a missing owner tap excludes that row and the older noncontiguous prefix");
+    wrap.tags[size_t(349999 % wrap.rows) * 5] = 349999 - wrap.rows;
+    owner.publish(350000, true);
+    check(wrap.begin(owner, true, 350000) == 0 && wrap.empty(), "stale modulo-ring tag cannot authorize a current row");
+    wrap.fill(350000 - 12, 350000); owner.publish(350000, true);
+    check(wrap.begin(owner, true, 350000, 350001) == 0 && wrap.empty(), "a fresh suffix beyond the old context needs no carry");
 
     Ring bounded(2560, 1);
-    for (int64_t q = 0; q < 2560; ++q) bounded.put(q);
-    auto tail = bounded.capture(2560);
-    check(tail && tail->rows() == 2048 && tail->first == 512, "each snapshot has at most 2048 rows");
-    check(tail && tail->bytes() <= size_t(2048) * 5 * 2048 * sizeof(float), "Qwen4 snapshot payload is bounded by 80 MiB");
-    check(!dflash_tap_snapshot(bounded.data.data(), bounded.tags.data(), 2560, 2049, 2560), "unexpected tensor width is rejected before allocation");
-    DflashTapSnapshot malformed = *checkpoint;
-    malformed.values.pop_back();
-    check(restored.restore(malformed, 6) == 0, "truncated snapshot cannot publish valid tags");
-    check(!restored.contains(5), "invalid snapshot leaves the destination empty");
+    bounded.fill(0, 2560); owner.publish(2560, true);
+    check(bounded.begin(owner, true, 2560) == 2048, "carry never expands draft context beyond the last2048 rows");
+    for (int64_t q = 0; q < 512; ++q) check(!bounded.contains(q), "older complete rows are invalidated");
+    for (int64_t q = 512; q < 2560; ++q) check(bounded.correct(q), "every row in the bounded suffix remains exact");
+    // A speculative write near ring wrap may overwrite only old slots. Its
+    // future tags are still excluded at the accepted processed boundary.
+    bounded.fill(2560, 2567); owner.publish(2560, true);
+    check(bounded.begin(owner, true, 2560) == 2048 && !bounded.contains(2560),
+          "rejected future rows at modulo wrap do not replace committed context");
+    for (int64_t q = 512; q < 2560; ++q) check(bounded.correct(q), "wrap rejection leaves the complete retained suffix untouched");
 
-    ConversationCheckpoint owner;
-    owner.ids = {1, 2, 3, 4, 5, 6}; owner.dflash_taps = checkpoint;
-    const std::vector<int64_t> matching_prompt = {1, 2, 3, 4, 5, 6, 9};
-    const std::vector<int64_t> edited_prompt = {1, 2, 3, 4, 77, 6, 9};
-    check(conversation_prefix(owner, matching_prompt, {}) == 6, "feature owner uses the actual target prefix selection");
-    check(conversation_prefix(owner, edited_prompt, {}) == 0, "same-length checkpoint on an edited branch cannot authorize feature reuse");
-    const size_t charged = owner.bytes();
-    check(charged >= checkpoint->bytes(), "existing checkpoint accounting includes optional feature payload");
-    std::weak_ptr<const DflashTapSnapshot> lifetime = checkpoint;
-    ConversationCheckpoint copy = owner;
-    checkpoint.reset(); owner = {};
-    check(!lifetime.expired() && copy.dflash_taps->end == 6, "checkpoint copy retains immutable feature ownership");
-    copy = {};
-    check(lifetime.expired(), "eviction releases feature payload after its last owner");
-    check(!dflash_tap_snapshot(nullptr, nullptr, 2560, 2048, 10), "a checkpoint without captured taps safely falls back");
+    bounded.fill(0, 2560);
+    check(dflash_tap_begin(bounded.tags.data(), bounded.rows, 0) == 0 && bounded.empty(),
+          "default-off request begin still invalidates every row");
+    check(dflash_tap_begin(nullptr, 2560, 0, 12) == 0, "an unallocated ring falls back without allocation");
+    check(dflash_tap_begin(bounded.tags.data(), 0, 0, 12) == 0, "invalid ring extent cannot be accessed");
     if (failures) return 1;
-    std::puts("PASS dflash_tap_cache committed prefixes, checkpoint fallback, STOP, wrap, bounds and lifetime");
+    std::printf("PASS dflash_tap_cache %d checks: live append, edit/checkpoint/LOAD fallback, STOP, wrap, bounds and no-copy ownership\n", checks);
     return 0;
 }

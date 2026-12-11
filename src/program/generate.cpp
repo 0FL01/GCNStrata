@@ -1753,7 +1753,6 @@ public:
 private:
     static void clear_marks(ConvCheckpoint& c) {
         c.ids.clear(); c.imgs.clear(); c.used = 0; c.pinned = false;
-        c.dflash_taps.reset();  // evicted proposal features do not occupy the checkpoint payload pool
         for (ConvCheckpoint& part : c.stage_parts) clear_marks(part);
     }
     bool on_;
@@ -8264,23 +8263,7 @@ int main(int argc, char** argv) {
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
         std::vector<ConvCheckpoint> checks;
-        std::shared_ptr<const strata::core::DflashTapSnapshot> live_taps;
-        struct DflashTapStats {
-            int64_t restored = 0, saved_rows = 0;
-            double save_ms = 0, restore_ms = 0;
-        } df2_tap_stats;
-        auto save_dflash_taps = [&](int64_t end) {
-            const auto t0 = Clock::now();
-            std::shared_ptr<const strata::core::DflashTapSnapshot> saved;
-            try {
-                saved = strata::kernels::dflash_qwen::sink_snapshot(end);
-            } catch (const std::bad_alloc&) {
-                std::fprintf(stderr, "strata dflash2: tap_cache snapshot skipped: insufficient host RAM\n");
-            }
-            df2_tap_stats.save_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
-            if (saved) df2_tap_stats.saved_rows += saved->rows();
-            return saved;
-        };
+        strata::core::DflashTapCarry df2_tap_carry;  // ownership of the existing ring, no feature copies
         // STRATA_CKPT_POOL: the dropped checkpoints' storage, reused.  STRATA_SLOT_CKPT_MOVE turns it on too: a moved
         // checkpoint frees nothing at the next prune, so every save would fault in fresh pages (17 -> 40-60 ms)
         CheckpointPool ckpt_pool(ckpt_pool_env() || slot_ckpt_move_env());
@@ -8782,12 +8765,6 @@ int main(int argc, char** argv) {
                                  (long long) L, sync_ms, save_ms, stages.size() + 1);
                 }
             }
-            // A periodic PP4 checkpoint assembles states while earlier stages are
-            // already ahead. Its shared tap ring is not quiescent: do not race it
-            // or add a device barrier. Such checkpoints keep the original fresh-
-            // suffix fallback. Ordinary turn/root checkpoints have synchronized
-            // all owners above and can retain their complete committed tap tail.
-            if (df2_tap_cache) c.dflash_taps = parts == nullptr ? save_dflash_taps(L) : nullptr;
             c.used = ++check_clock;
             if (seg_plan.chunk > 0 && L > seg_plan.from && L < seg_plan.to) c.plan = seg_plan;   // inside a planned segment
             if (as_tail) {   // only one tail checkpoint stays alive: the previous request's goes
@@ -11213,7 +11190,7 @@ int main(int argc, char** argv) {
 
                     conversations.take_reuse();   // retained K/V described the outgoing session
                     live_ok = false;
-                    live_taps.reset();  // session files intentionally contain target state only
+                    df2_tap_carry.clear();  // loaded target state does not own the current tap ring
                     // host -> device in synchronous copies of the whole state: one bounded allowance
                     blocking("transfer", bytes);
                     if (strata::core::conversation_snapshot_restore(image, ss, g, no_draft, err) !=
@@ -11816,7 +11793,6 @@ int main(int argc, char** argv) {
 
             tr("request", n, 0);
             req_times = ReqTimes{};
-            if (df2_tap_cache) df2_tap_stats = DflashTapStats{};
 
             const int64_t read_from = reread_to > 0 ? 0 : resume;
             conversations.limit_reuse(read_from);
@@ -12870,20 +12846,20 @@ int main(int argc, char** argv) {
                 if (mt < 2) return -1;
                 return std::max(a0, n - mt);
             };
-            // STRATA_DFLASH2: the drafter's context is this prompt's (and then this sequence's) last 2048 rows
-            strata::kernels::dflash_qwen::sink_begin(n - 2048 - 16);
+            // STRATA_DFLASH2: the drafter's context is this prompt's (and then this sequence's) last 2048 rows.
+            // Only the actual live target can retain this ring. Checkpoints and
+            // edited branches use the ordinary freshly computed suffix.
             const char* df2_tap_source = "none";
-            if (df2_tap_cache && read_from > 0) {
-                // Reuse is authorized by the target's existing exact token-prefix
-                // selection above. Features are attached to that very checkpoint,
-                // never selected by a matching length alone on another branch.
-                std::shared_ptr<const strata::core::DflashTapSnapshot> saved;
-                if (from_live) { saved = live_taps; df2_tap_source = "live"; }
-                else for (const ConvCheckpoint& c : checks)
-                    if (int64_t(c.ids.size()) == read_from) { saved = c.dflash_taps; df2_tap_source = "checkpoint"; break; }
+            int64_t df2_carried_rows = 0;
+            double df2_carry_ms = 0;
+            if (df2_tap_cache) {
                 const auto t0 = Clock::now();
-                if (saved) df2_tap_stats.restored = strata::kernels::dflash_qwen::sink_restore(*saved, read_from, int(g.n_embd));
-                df2_tap_stats.restore_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                const int64_t keep = df2_tap_carry.take_live(from_live, read_from);
+                df2_tap_source = keep >= 0 ? "live" : read_from > 0 ? "fallback" : "none";
+                df2_carried_rows = strata::kernels::dflash_qwen::sink_begin(n - 2048 - 16, keep);
+                df2_carry_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            } else {
+                strata::kernels::dflash_qwen::sink_begin(n - 2048 - 16);
             }
             for (const int64_t to : cuts) {
                 if (to <= at) continue;
@@ -13382,12 +13358,11 @@ int main(int argc, char** argv) {
                 p += kept_rows;
             }
             if (df2_tap_cache) {
-                // Complete accepted input rows before reading their host features.
-                // Charge the new live-tail copy to native decode time as well as
-                // TTCR; the default-off timing and wait order remain unchanged.
+                // Every owner's accepted-row copies/tags must land before the
+                // ring can belong to the completed live target. Keep this drain
+                // inside ON decode time; default-off timing is unchanged.
                 if (!ver.wait_commit(err)) { std::printf("ERR %s\n", err.c_str()); return 1; }
-                live_taps = !cancelled && !nf_hit && req_ckpt
-                    ? save_dflash_taps(int64_t(consumed.size())) : nullptr;
+                df2_tap_carry.publish(int64_t(consumed.size()), !cancelled && !nf_hit && req_ckpt);
             }
             const double decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
             // the last commit (set_commit_async): the session is complete before anything reads or copies it
@@ -13477,17 +13452,14 @@ int main(int argc, char** argv) {
                              (long long) pp_reached);
             }
             if (df2_tap_cache) {
-                // wait_commit above completed the accepted input rows, including a
-                // decode STOP. A cancelled prefill can still have stage writers;
-                // retain its target live state but take no tap snapshot from it.
-                if (!live_ok || cancelled) live_taps.reset();
-                size_t retained = live_taps ? live_taps->bytes() : 0;
-                for (const ConvCheckpoint& c : checks) if (c.dflash_taps) retained += c.dflash_taps->bytes();
-                std::fprintf(stderr, "strata dflash2: tap_cache source=%s resume=%lld restored=%lld initial_complete=%lld "
-                                     "initial_encode_ms=%.3f saved_rows=%lld save_ms=%.3f restore_ms=%.3f retained_bytes=%zu\n",
-                             df2_tap_source, (long long) read_from, (long long) df2_tap_stats.restored,
+                // A decode STOP retains the actual committed boundary. A
+                // cancelled prefill may still have stage writers: no carry.
+                if (!live_ok || cancelled) df2_tap_carry.clear();
+                std::fprintf(stderr, "strata dflash2: tap_cache source=%s resume=%lld carried=%lld initial_complete=%lld "
+                                     "initial_encode_ms=%.3f carry_ms=%.3f live_end=%lld\n",
+                             df2_tap_source, (long long) read_from, (long long) df2_carried_rows,
                              (long long) std::max<int64_t>(df2_initial_ctx_rows, 0), df2_initial_ctx_ms,
-                             (long long) df2_tap_stats.saved_rows, df2_tap_stats.save_ms, df2_tap_stats.restore_ms, retained);
+                             df2_carry_ms, (long long) df2_tap_carry.end());
             }
             static const bool state_hash = std::getenv("STRATA_STATE_HASH") != nullptr;
             if (state_hash && !cancelled && o.prompt_cache > 0) {   // every finished request, ckpt=0 too (parity gates)
