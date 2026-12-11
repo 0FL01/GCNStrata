@@ -3981,3 +3981,62 @@ records 22 passing host cases and 91 qualification regressions. The next
 full target gate requires actual all-8,192-expert finite packing, its own warm
 state/350K continuation and unchanged AgentOps quality. No new ELF has yet
 been built; one coherent source build replaces separate interim builds.
+
+
+### Phase text-first cache6 native qualification — 2026-12-11
+
+The ready source `96d59d26` / ELF `53630831` now passes its own
+production-cache native gates with config `4277441e`: six prompt checkpoints,
+period 16,384, root default 2,048 and no host conversation parking. No ELF was
+rebuilt and neither the old cache4 R13 state result nor QSA's R17 state result
+was substituted for these executions.
+
+[The actual native receipt](../../bench/qwen4_decode/receipts/20261211-phase-cache6-native.json)
+retains closed stock jobs 101/102 and raw artifact hashes. State qualification
+completed 41 requests across T1, real DFlash, fresh-process replay and forced
+rejection. There are 38 complete 30-layer GDN inventories and 41 successful
+completed-result comparisons covering own output IDs, committed target state
+and full GDN state. Real DFlash accepted 317/442 proposals; forced B8 rollback
+completed 63 rejected windows on both the cold seed and its own warm append.
+
+The edited-history input has token LCP 41,462 and correctly resumes from the
+compatible 16,384 periodic checkpoint, reading 27,126 tokens. The branch is
+inferred from RESUME and the known prefix; no direct checkpoint-decision
+observer is claimed. Its own append reuses 43,573 and reads one token. Decode
+STOP ends at nine tokens for T1 and eight for DFlash; those stopped snapshots
+are not equal-state evidence. Both recovery paths reproduce their own target
+result/state. Prefill STOP intentionally has incomplete prompt accounting;
+recovery reuses 32,768 and reads 10,742. DFlash resets and reconstructs available
+taps at these boundaries; raw hot drafter-state restoration is not claimed.
+
+Filled-capacity first/replay both process 349,000 fresh tokens and generate 16,
+then reuse 349,015/read one on the 349,016-token own append. Cold PP is
+148,036.2/147,822.1 ms; warm PP is 1.8/1.5 ms. Own outputs are exact, native
+processes exit zero, and no experts stream or host conversations park. The
+short 16-token suffix is a boundary check, not AgentOps throughput; full state
+hash equality at 350K is not claimed. Stock window 01 closed with lease exit
+zero and restored the selected e12 cache6 service.
+
+The separately retained installed 43.5K–61.6K OpenCode tool loop passed its
+28-check external oracle and all 12 warm-prefix boundaries. Fresh matched
+AgentOps reference is running; Phase follows through the same owned HTTP
+transport. These native gates alone do not declare production eligibility,
+matched TTCR improvement or the 200 t/s goal complete.
+
+### Selective GDN QKV successor integration — 2026-12-11
+
+Source `7614312a`, integrated as `f35834a9`, adds the explicit default-off
+`gdn-qkv` dense profile alongside ordinary Phase. Exactly 30 GDN QKV matrices
+use native W4A8 narrow execution and expansion of the same W4 bank for prefill.
+The original gate, GDN output, QSA, router and HC remain selected. A separate
+18,432-byte maximum-T8 verifier A8 scratch preserves the gate's Q8_1 input;
+the scalar path explicitly prepares Q8_1 again before the original gate.
+Other expert profiles and implicit numerical compositions are refused.
+
+Host profile census, the full 2048×8192 pack oracle (32,659,456 checked values),
+208 conversation checks and 25 policy tests pass; root source review and 13
+integration policy tests also pass. Calculated bank payload is 330 MiB across
+owners 8/7/8/7; the selected matrices use 22 rather than 34 bytes per group.
+These are layout calculations, not hardware gains. Existing probes are being
+extended narrowly to measure actual QKV plus original-gate costs, including
+activation preparation; own runtime quality and clean warm TTCR remain pending.
