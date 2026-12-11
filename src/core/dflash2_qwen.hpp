@@ -76,6 +76,8 @@ public:
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr);
 
 #ifdef STRATA_DFLASH2_INSPECT
+    void split_head(bool enabled);  // Synchronous inspection benchmark only.
+
     // Observe the immediately preceding ask; context/reset invalidate it.
     // trajectory contains its anchor followed by B-1 true continuation IDs.
     // Allocates lazily and reruns only the fast head. Exclude this from timing.

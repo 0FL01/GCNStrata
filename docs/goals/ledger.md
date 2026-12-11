@@ -46,3 +46,46 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 ### H-qsa-bulk — partial
 
 `qsa-score-r0.jsonl`: GPU0 synthetic keys, 14 samples/arm. Batch8 grid64 wins at 512, 2048 and 16384, loses 21.5% at 350000 despite exact score/guard checks. Captured steps remove empty CTAs, not long-context dot products. Do not select universally from short scores.
+
+### DFlash2 Q8 vocabulary split — research/df-head, 980e7b6d base
+
+CPU build only, GPU evidence pending. The 502-window e12 observation measured
+3.112 ms for **all** draft work; verifier head timings are not drafter timings.
+The e12 JSON selects FAST1/mixed/q8, trunk40 and Q4_0 draft with Q8/BF16
+siblings. Despite the borrow message in generate.cpp, the packed Q8 branch
+precedes the borrowed head branch. Split its actual codes/scales, not GGUF rows
+requantized independently. Like Inkling's private split this exchanges only
+head inputs and candidates; it does not borrow Inkling arithmetic or transport.
+
+`dflash2_qwen_bench ... head4` only: one real 2048-tap prefix, fixed anchor,
+B=2..8, five warmups then REPS per 1/4/1 bracket. Full head stays on GPU3.
+Each gfx906 helper holds 62,080 rows (135,086,080 B) plus scratch, input and
+result (135,972,280 B total excluding HIP overhead; require another 256 MiB
+free). Identical L8/R2 fused CTA arithmetic and local ordering, 970 lists per
+owner. No candidate below local rank 16 can win globally; add contiguous ID
+bases before the final wave64 merge, retaining lower-ID ties. Compare all active
+IDs, unary bits, selected tokens and probability bits to the original ask on
+every iteration. This single fixture is not a quality or serving gate.
+
+One pinned-host broadcast (2,304 B per step per helper, codes + scales), one
+952 B fixed reply per helper per ask. No peer changes. GPU3 event interval
+includes the host synchronization gap; use median wall_ms as decisive, not
+just head_ms. At illustrative 800 GB/s, weight reads alone cost 0.675 vs
+0.169 ms per critical owner; actual compute, launch and staging costs unknown.
+This synchronous path is **not graph capturable**; only the stand-alone bench
+can enable it. No PP residency, concurrent scheduling or cache safety claim.
+
+Release HC gfx906 build on amude: `~/strata-rd/dfhead-980/build.sh` derives
+from pp-live-topk-r1/hc with tests enabled and only this target linked; also
+compiled the non-inspection strata_engine DFlash TU. Benchmark SHA256
+`f7a893e2743d0b2095220a5b46171b2fd67d9dc5d9329e8d23e1e50e63e75fd2`.
+Only in an authorized exclusive four-GPU lab window under the existing lock:
+
+```sh
+cd ~/strata-rd/dfhead-980
+r=~/strata-rd/qwen4-decode-frontier-20261209
+STRATA_DFLASH2_QWEN_FAST=1 STRATA_DFLASH2_QWEN_PROFILE=mixed STRATA_DFLASH2_QWEN_HEAD=q8 \
+  build/dflash2_qwen_bench "$r/dflash2-artifacts/qwen4-dflash2-Q4_0.gguf" \
+  /mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208/trunk40.gguf head4 \
+  "$r/selected-final-p0/candidate-dflash-taps-row18/fixture/agentops" 100
+```

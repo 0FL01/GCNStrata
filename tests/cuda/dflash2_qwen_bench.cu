@@ -161,7 +161,7 @@ double median(std::vector<double> values) {
     return (values[n / 2] + values[(n - 1) / 2]) / 2;
 }
 
-void latency(df::Drafter& d, const std::string& stem, int reps) {
+void latency(df::Drafter& d, const std::string& stem, int reps, bool head4) {
     constexpr int warmups = 5;
     auto ids = open(stem + ".ids.bin"), start = open(stem + ".start"), taps = open(stem + ".taps.f32");
     int64_t p = 0;
@@ -175,6 +175,34 @@ void latency(df::Drafter& d, const std::string& stem, int reps) {
     append_from_file(d, taps, p - df::kWindow, p, buf);
     std::cout << "LATENCY fixture=" << stem << " pos=" << p << " ring=" << df::kWindow
               << " window=trtllm reps=" << reps << " warmups=" << warmups << '\n';
+    if (head4) {
+        d.split_head(true); // allocate before either timing bracket
+        for (int b = 2; b <= df::kBlock; ++b) {
+            d.split_head(false);
+            const auto ref = d.ask(token, p, b);
+            for (int pass = 0; pass < 3; ++pass) {
+                d.split_head(pass == 1);
+                std::vector<double> head, wall, total;
+                for (int i = -warmups; i < reps; ++i) {
+                    df::Timing t;
+                    const auto begin = std::chrono::steady_clock::now();
+                    const auto r = d.ask(token, p, b, &t);
+                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+                    if (r.tokens != ref.tokens || r.top_ids != ref.top_ids ||
+                        std::memcmp(r.unary.data(), ref.unary.data(), (b - 1) * df::kTop * sizeof(float)) ||
+                        std::memcmp(r.prob.data(), ref.prob.data(), (b - 1) * sizeof(float)))
+                        throw std::runtime_error("head4 bit mismatch B=" + std::to_string(b) + " pass=" +
+                                                 std::to_string(pass) + " sample=" + std::to_string(i));
+                    if (i < 0) continue;
+                    head.push_back(t.head_ms); total.push_back(t.total_ms); wall.push_back(ms);
+                }
+                std::cout << "HEAD4 B=" << b << " pass=" << pass << " owners=" << (pass == 1 ? 4 : 1)
+                          << " head_ms=" << median(head) << " gpu_ms=" << median(total)
+                          << " wall_ms=" << median(wall) << " bitwise=PASS\n";
+            }
+        }
+        return;
+    }
     for (int b : {2, 4, 6, 8}) {
         for (int i = 0; i < warmups; ++i) (void)d.ask(token, p, b);
         std::vector<double> layers, head, selector, total, wall;
@@ -379,28 +407,30 @@ void acceptance(df::Drafter& d, const std::string& stem, Histogram& all) {
 
 int main(int argc, char** argv) try {
     const bool val = argc >= 4 && std::string(argv[3]) == "validate";
-    const bool bench = argc == 6 && std::string(argv[3]) == "latency";
+    const bool head4 = argc == 6 && std::string(argv[3]) == "head4";
+    const bool bench = head4 || (argc == 6 && std::string(argv[3]) == "latency");
     const bool study = argc >= 5 && std::string(argv[3]) == "accept";
     const bool inspection = argc == 8 && std::string(argv[3]) == "inspect";
     const bool refinement = argc == 9 && std::string(argv[3]) == "refine";
     if ((!val || argc < 6 || argc % 2) && !bench && !study && !inspection && !refinement) {
         std::cerr << "usage: " << argv[0] << " DRAFT_GGUF TARGET_SHARD validate TAP_STEM ORACLE [TAP_STEM ORACLE ...]\n"
-                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD latency TAP_STEM REPS\n"
+                  << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD latency|head4 TAP_STEM REPS\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD accept TAP_STEM [TAP_STEM ...]\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD inspect TAP_STEM OUTPUT ANCHORS REPS\n"
                   << "       " << argv[0] << " DRAFT_GGUF TARGET_SHARD refine TAP_STEM OUTPUT ANCHORS REPS FROZEN\n";
         return 2;
     }
-    check(cudaSetDevice(0), "set benchmark device 0");
+    const int device = head4 ? 3 : 0;
+    check(cudaSetDevice(device), "set benchmark device");
     cudaDeviceProp props{};
-    check(cudaGetDeviceProperties(&props, 0), "read GPU properties");
+    check(cudaGetDeviceProperties(&props, device), "read GPU properties");
     std::cout << "DEVICE " << props.name << " arch=" << props.gcnArchName << " wave=" << props.warpSize
               << " draft=" << argv[1] << '\n' << std::setprecision(8);
     size_t free_before = 0, free_after = 0, mem_total = 0;
     check(cudaMemGetInfo(&free_before, &mem_total), "read free VRAM");
     df::Borrow borrow;
-    borrow.host_embed = inspection || refinement;
-    df::Drafter model(argv[1], argv[2], 0, borrow);
+    borrow.host_embed = head4 || inspection || refinement;
+    df::Drafter model(argv[1], argv[2], device, borrow);
     check(cudaMemGetInfo(&free_after, &mem_total), "read initialized free VRAM");
     std::cout << "VRAM init_delta_bytes=" << (int64_t(free_before) - int64_t(free_after)) << '\n';
 #ifdef STRATA_DFLASH2_INSPECT
@@ -444,7 +474,7 @@ int main(int argc, char** argv) try {
     size_t parsed = 0;
     const int reps = std::stoi(argv[5], &parsed);
     if (parsed != std::strlen(argv[5]) || reps < 1 || reps > 10000) throw std::invalid_argument("REPS must be in 1..10000");
-    latency(model, argv[4], reps);
+    latency(model, argv[4], reps, head4);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "dflash2_qwen_bench: " << e.what() << '\n';

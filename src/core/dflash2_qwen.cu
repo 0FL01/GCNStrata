@@ -475,6 +475,9 @@ void validate_draft(const GgufFile& f) {
 
 #include "dflash2_qwen_fast.cuh"
 #ifdef STRATA_DFLASH2_INSPECT
+#include "dflash2_qwen_split.cuh"
+#endif
+#ifdef STRATA_DFLASH2_INSPECT
 #include "dflash2_qwen_inspect.cuh"
 #endif
 
@@ -524,6 +527,7 @@ struct Drafter::Impl {
     Candidate* parts;
     DeviceResult *result, *readback = nullptr;
 #ifdef STRATA_DFLASH2_INSPECT
+    std::unique_ptr<HeadSplit> split;
     int last_steps = 0, last_anchor = -1;
     FrozenPrefix refinement{};
     float* inspection_logits = nullptr;
@@ -955,6 +959,9 @@ struct Drafter::Impl {
         else rms_kernel<<<n, 256, 0, st>>>(x, fin, hidden);
     }
     template <int M> void run_fast_head() {
+#ifdef STRATA_DFLASH2_INSPECT
+        if (split && split->active) return split->run<M>(phead, aq2.slice(kWidth, 1), parts, result, st);
+#endif
         if (int8) packed_head<M>(phead, head, aq2.slice(kWidth, 1), parts, result, st);
         else packed_float_head<M>(phead, hidden + kWidth, parts, result, st);
     }
@@ -1016,6 +1023,21 @@ Drafter::Drafter(const std::string& draft, const std::string& target, int device
     impl_->init(draft, target);
 }
 Drafter::~Drafter() = default;
+#ifdef STRATA_DFLASH2_INSPECT
+void Drafter::split_head(bool enabled) {
+    auto& d = *impl_;
+    if (enabled && !d.split) {
+        if (d.device != 3 || !kQ4Lite || !d.packed || d.head_mode != 8 || !d.phead.codes || d.phead.q4)
+            throw std::invalid_argument("head4 requires q4_lite GPU3 FAST1 packed Q8 head");
+        OnDevice on(d.device);
+        auto split = std::make_unique<HeadSplit>();
+        split->init(d.phead, d.alloc<DeviceResult>(4));
+        d.split = std::move(split);
+    }
+    if (d.split) d.split->active = enabled;
+}
+#endif
+
 cudaStream_t Drafter::stream() const { return impl_->st; }
 void Drafter::reset() {
     impl_->lo = impl_->hi = 0; impl_->empty = true;

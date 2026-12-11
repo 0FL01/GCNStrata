@@ -23,7 +23,7 @@ struct Quant {
 struct Outs { float* y[3]; int n[3]; };
 constexpr int kTileK = kWidth;
 constexpr int kHeadCta = 64, kHeadLists = (kVocab + kHeadCta - 1) / kHeadCta;
-constexpr int kMergeCta = 256, kMergeLists = (kHeadLists + kMergeCta - 1) / kMergeCta;
+constexpr int kMergeCta = 256;
 
 __global__ void pack_kernel(const uint8_t* __restrict__ src, uint8_t* q, __half* d, size_t total) {
     const size_t b = (size_t) blockIdx.x * 8 + threadIdx.x / 32;   // a block of 32 values a 32-thread group
@@ -402,22 +402,24 @@ __global__ void __launch_bounds__(256) q6_head_kernel(Matrix w, Quant x, Candida
     local_top16<M, kHeadCta>(xd, parts, w.out);
 }
 
+template<int Lists>
 __global__ void __launch_bounds__(kMergeCta) fast_top_merge(const Candidate* parts, DeviceResult* out) {
+    constexpr int merge_lists = (Lists + kMergeCta - 1) / kMergeCta;
     __shared__ Candidate waves[kMergeCta / 64];
     const int t = threadIdx.x, row = blockIdx.x;
-    const auto* p = parts + size_t(row) * kHeadLists * kTop;
-    Candidate heads[kMergeLists];
-    int next[kMergeLists];
+    const auto* p = parts + size_t(row) * Lists * kTop;
+    Candidate heads[merge_lists];
+    int next[merge_lists];
 #pragma unroll
-    for (int j = 0; j < kMergeLists; ++j) {
+    for (int j = 0; j < merge_lists; ++j) {
         const int at = t + j * kMergeCta;
-        heads[j] = at < kHeadLists ? p[at] : kInvalid;
+        heads[j] = at < Lists ? p[at] : kInvalid;
         next[j] = 1;
     }
     for (int rank = 0; rank < kTop; ++rank) {
         Candidate best = kInvalid;
 #pragma unroll
-        for (int j = 0; j < kMergeLists; ++j) if (better(heads[j], best)) best = heads[j];
+        for (int j = 0; j < merge_lists; ++j) if (better(heads[j], best)) best = heads[j];
         best = wave_best(best);
         if (t % 64 == 0) waves[t / 64] = best;
         __syncthreads();
@@ -426,9 +428,9 @@ __global__ void __launch_bounds__(kMergeCta) fast_top_merge(const Candidate* par
         __syncthreads();
         if (t == 0) { out->ids[row * kTop + rank] = best.id; out->unary[row * kTop + rank] = best.logit; }
 #pragma unroll
-        for (int j = 0; j < kMergeLists; ++j) if (heads[j].id == best.id && best.id != INT32_MAX) {
+        for (int j = 0; j < merge_lists; ++j) if (heads[j].id == best.id && best.id != INT32_MAX) {
             const int at = t + j * kMergeCta;
-            heads[j] = next[j] < kTop ? p[kHeadLists + size_t(at) * (kTop - 1) + next[j] - 1] : kInvalid;
+            heads[j] = next[j] < kTop ? p[Lists + size_t(at) * (kTop - 1) + next[j] - 1] : kInvalid;
             ++next[j];
         }
     }
@@ -466,7 +468,7 @@ template <int M>
 void packed_head(Packed w, Matrix raw, Quant a, Candidate* parts, DeviceResult* out, cudaStream_t st) {
     if (w.codes) packed_launch<M, 8, 2, true>(w, a, {}, st, 1, parts);
     else q6_head_kernel<M><<<kHeadLists, 256, 0, st>>>(raw, a, parts);
-    fast_top_merge<<<M, kMergeCta, 0, st>>>(parts, out);
+    fast_top_merge<kHeadLists><<<M, kMergeCta, 0, st>>>(parts, out);
 }
 
 // Requantize the target head on load, not on each ask. Q4_0 uses the signed
@@ -544,7 +546,7 @@ template <int M>
 void packed_float_head(Packed w, const float* x, Candidate* parts, DeviceResult* out, cudaStream_t st) {
     if (w.q4) float_head_kernel<M, true><<<kHeadLists, 256, 0, st>>>(w, x, parts);
     else float_head_kernel<M, false><<<kHeadLists, 256, 0, st>>>(w, x, parts);
-    fast_top_merge<<<M, kMergeCta, 0, st>>>(parts, out);
+    fast_top_merge<kHeadLists><<<M, kMergeCta, 0, st>>>(parts, out);
 }
 
 // Weight-BF16 quality control: change only activations; keep the dense
