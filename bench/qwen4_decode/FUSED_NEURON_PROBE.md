@@ -151,3 +151,110 @@ Static resources do not demonstrate attained occupancy or throughput. With
 from the VGPR budget; tile64 at T3 has only 48 CTAs for 60 CUs before considering
 any other resource. The down loop iterates 64 times per CTA for both tile sizes.
 GPU arithmetic, performance and service lifecycle were not exercised here.
+
+## r1 hardware result: monolithic fusion rejected
+
+The coordinating agent's actual-weight `e8d153d3…` runs completed all local
+and K1/K16 gates for both transports and all three widths. Raw receipts on
+`amude` are in `/home/radneon/strata-rd/architectural-frontier-20261211/evidence/`:
+`fused-{push8,current}-r1.jsonl`, their execution JSON, and the isolated rank-0
+`fused-{ep,neuron,tile32,tile64}-pmc{0,1,2}-r1/amude/*_counter_collection.csv`.
+Clean recurring GPU slopes, µs per component, 10 samples per K:
+
+| Transport / width | Modulo EP4 | Neuron128 | Tile32 | Tile64 |
+| --- | ---: | ---: | ---: | ---: |
+| Push8 / T2 | 92.37 | 85.69 | 124.97 | 156.43 |
+| Push8 / T3 | 112.51 | 106.82 | 139.53 | 167.10 |
+| Push8 / T8 | 216.31 | 210.21 | 329.29 | 335.16 |
+| Current / T2 | 106.33 | 93.81 | 131.15 | 163.33 |
+| Current / T3 | 133.17 | 127.24 | 151.67 | 185.01 |
+| Current / T8 | 256.30 | 264.99 | 380.87 | 385.13 |
+
+Push8 T3 Tile32/Tile64 lost 31%/56% against Neuron128. Separate max-rank
+local medians were 84.88/73.68/106.72/155.76 µs (same column order), versus
+85.12/73.36/106.72/156.08 in the Current run. The deficit exists without
+transport; subtraction from the full chain is not a transfer measurement.
+
+Isolated rank-0 T3 clean dispatches (median of the last 16 matching timed
+full-grid replays; `pmc0` timing/waves/VALU, `pmc1` LDS, `pmc2` external reads):
+
+| Kernel | µs | CTAs | SQ waves | VALU instructions | LDS instructions / conflicts | External reads (MB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| EP4 native GU | 24.40 | 1024 | 4096 | 1,134,592 | 103,936 / 0 | 2.983 |
+| EP4 native Down | 24.48 | 2048 | 8192 | 1,050,624 | 93,184 / 0 | 1.807 |
+| Neuron128 native GU | 21.76 | 768 | 3072 | 960,512 | 89,088 / 0 | 2.374 |
+| Neuron128 native Down | 15.68 | 1536 | 6144 | 833,536 | 34,816 / 0 | 1.574 |
+| Tile32 fused | 93.52 | 96 | 384 | 2,137,344 | 111,936 / 49,152 | 3.943 |
+| Tile32 reducer | 4.80 | 24 | 96 | 11,520 | 0 / 0 | 0.394 |
+| Tile64 fused | 144.16 | 48 | 192 | 1,941,024 | 73,632 / 49,152 | 3.949 |
+| Tile64 reducer | 3.20 | 24 | 96 | 6,912 | 0 / 0 | 0.198 |
+
+- **Parallelism:** 60 CUs × 40 wave slots is 2400 waves. The profiler reports
+  92 allocated VGPRs per wave for each fused kernel; HIP reports 2 active
+  256-thread CTAs/CU for both. That is at most 8 waves/CU (20%), with tighter
+  T3 grid-wide instantaneous ceilings of 384/2400 = 16% and 192/2400 = 8%.
+  Tile64 can populate at most 48/60 CUs. These are bounds, not attained
+  occupancy or utilization. Native GU/Down have 48/36 allocated VGPRs in
+  Neuron128 (VGPR-only caps of 20/28 waves per CU). Native wave counts include
+  empty group-grid rows: T3 had 24 routed slots but only 16 unique experts on
+  each Neuron128 rank; rank-0 EP4 had 7 slots in 5 groups. The native grid still
+  distributes output rows independently; the fused grid serializes 64 Down
+  row groups per CTA.
+- **Memory:** 32/64-byte `TCC_EA_RDREQ` transactions give an external-read
+  estimate (`64×RDREQ − 32×RDREQ_32B`; the 32-byte counter was zero in these
+  samples). `TCC_EA1` independently gave nearly the same estimates; do not
+  add the two. Reads for just the profiled major kernels were ~3.95 MB for
+  Neuron128 GU+Down vs ~4.34/~4.15 MB for Tile32/64 including the reducer.
+  This is ~105/~44/~28 GB/s read traffic per corresponding dispatch time,
+  not aggregate HBM bandwidth (writes not included; not an overlap model).
+  Tile64 moves less than Tile32 yet takes much longer. Fused core TCC
+  hits+misses were ~496k/~290k; native Neuron128 GU+Down ~187k: many more
+  requests, not a comparable rise in external bytes.
+- **VALU/LDS:** fused VALU work per wave was 5566/10110 vs 313 for native
+  Neuron128 GU and 136 for Down (native denominators include empty waves).
+  Tile64 issued ~9% fewer total fused VALU instructions than Tile32 but ran
+  ~54% longer. Fused LDS conflicts were identical; LDS wait events were
+  ~21.3k for Tile32 vs ~8.5k for Tile64. Conflicts may cost time but do not
+  explain the ranking. Measured counts and grid shape support serialized
+  work with too few waves to hide latency, not greater HBM volume alone.
+  Native Neuron128's route plan alone took 12.08 µs in this profile, leaving
+  a plausible target for plan bypass without giving up output parallelism.
+
+## r2 Split32: separate the two grids
+
+`split32` removes the route plan and the global FP32 GU/SiLU planes, but stores
+one Q8_1 image (144 bytes per routed entry). A separate CTA grid reads the image
+and performs one group of 32 original output rows per entry. Down issues two
+packed low words and one packed high word per lane using existing lossless
+Down128, not a new layout. It folds groups with the native FP32 order, then uses
+the native ordered top8 reduction. At T3, each rank launches 96 GU32 CTAs and
+1536 Down CTAs; no Down CTA loops over the other 63 row groups. Four kernels
+replace the native seven. The split path gives up native grouping reuse whenever
+an expert is shared across tokens, and the 96-CTA GU grid is still limited at T3;
+this is a discriminator, not a speed claim.
+
+Existing diagnostic gates require GU/SiLU/Q8 parity with native, exact Down128
+per-entry outputs and weighted local partials, exact A/B rank-tree references,
+T1/batched parity, canaries and K1/K16 repeatability. A GPU run is needed to
+execute those gates. The new ELF compiled/linked on `amude` reusing r1's chain
+object and libraries and parsed all three fixtures bit-for-bit identically to
+r1 without touching `/dev/kfd` or `/dev/dri` under `strace`. Static gfx906
+wave64 resources: GU32 clean 86 VGPRs / 22 SGPRs / 2560 B LDS; GU32 debug
+84 / 32 / 2560 B; Down 20 / 20 / 0 B. All have zero scratch and spills. Down
+is no longer VGPR-limited below the 10 waves/SIMD hardware cap from 20 VGPRs
+alone; attained occupancy and timing are unmeasured.
+
+Use the same `weights`, `t2`, `t3` and `t8` definitions above. Run only in the
+coordinating agent's owned GPU window; omit `split32` to keep the r1 comparison
+arms. With `split32`, the chain compares modulo EP4, native Neuron128 and the
+split variant in the same process, excluding the monolithic variants.
+
+```sh
+probe=/home/radneon/strata-rd/architectural-frontier-20261211/p1-neuron-split/qwen4_fused_neuron_probe
+# SHA-256: 8bdaf7831c75a132fbbfeefc771529a61cb853521092bc4a68e7806384b620e1
+"$probe" --check-fixtures "$weights" "$t2,$t3,$t8"
+"$probe" "$weights" "$t3" 1 push8 clean 0,1,2,3 split32
+"$probe" "$weights" "$t2,$t3,$t8" 5 push8 clean 0,1,2,3 split32
+"$probe" "$weights" "$t2,$t3,$t8" 5 current clean 0,1,2,3 split32
+"$probe" "$weights" "$t3" 16 local split32 0
+```
