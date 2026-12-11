@@ -97,7 +97,12 @@ Qwen4EP4Exchange::Qwen4EP4Exchange()=default;
 Qwen4EP4Exchange::~Qwen4EP4Exchange()=default;
 bool Qwen4EP4Exchange::init(const std::array<void*,4>& streams,int capacity,int phases,std::string& error,bool bulk_dma) {
     if(p_)return reject("already initialized",error);
-    if(capacity<1||capacity>512||phases<2||phases>82||(phases&1))return reject("capacity/phase admission",error);
+    bool phase_admitted=phases>=2&&phases<=82&&!(phases&1);
+#if defined(STRATA_NEURON_SHARD_PROBE)
+    // Component probe: exactly one MoE output reduction; product admission is unchanged.
+    phase_admitted=phase_admitted||phases==1;
+#endif
+    if(capacity<1||capacity>512||!phase_admitted)return reject("capacity/phase admission",error);
     for(void* s:streams)if(!s)return reject("all four ordered streams required",error);
     auto p=std::make_unique<Impl>();p->capacity=capacity;p->phases=phases;p->bulk_dma=bulk_dma;p->phase_mask.assign(size_t(phases),~0u);
     int count=0;if(!check(cudaGetDeviceCount(&count),"device count",error)||count!=4)return reject("exactly four visible devices required",error);

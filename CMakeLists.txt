@@ -1977,6 +1977,19 @@ if(STRATA_BUILD_TESTS)
 
 endif()
 
+option(STRATA_QWEN4_NEURON_SHARD_PROBE "Build actual-weight 128-neuron TP4 MoE discriminator" OFF)
+if(STRATA_QWEN4_NEURON_SHARD_PROBE)
+  if(NOT STRATA_HIP_GFX906 OR NOT STRATA_GEOMETRY STREQUAL "q4_lite" OR NOT TARGET strata_kernels)
+    message(FATAL_ERROR "Neuron shard probe requires gfx906 Qwen4 kernels")
+  endif()
+  set(_neuron_probe_sources bench/qwen4_decode/neuron_shard_probe.cu src/core/qwen4_ep4_exchange.cu)
+  set_source_files_properties(${_neuron_probe_sources} PROPERTIES LANGUAGE HIP)
+  add_executable(qwen4_neuron_shard_probe ${_neuron_probe_sources})
+  target_compile_definitions(qwen4_neuron_shard_probe PRIVATE STRATA_NEURON_SHARD_PROBE=1)
+  target_include_directories(qwen4_neuron_shard_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_neuron_shard_probe PRIVATE strata_core strata_kernels strata_artifact ${_strata_gpu_runtime_target})
+endif()
+
 # Default `all` builds the product and preparation executables only.
 # Existing STRATA_BUILD_TESTS enables the full development suite; no new option.
 # Individual helper targets remain explicitly buildable for R&D and qualification.
