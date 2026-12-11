@@ -51,6 +51,42 @@ python3 -m unittest discover -s bench/qwen4_decode -p 'test_*.py'
 C++ arithmetic and layout checks are registered in the root CMake build.
 Host tests do not claim hardware qualification.
 
+## HC W8A8 component admission
+
+`qwen4_hc_w8a8_probe` is an explicit CMake target, excluded from normal builds
+and CTest. It uses two retained Q4HCCAP1 T8 windows and the original native
+pack. Each window must contain both HC halves of the same selected layers.
+It loads the actual down/up/inject matrices and checks captured norms against
+the pack before packing them through the runtime's HC W8A8 packer.
+
+```sh
+cmake --build BUILD --target qwen4_hc_w8a8_probe -j2
+# No CUDA/HIP calls: inspect finite model inputs and pack extents on the host.
+BUILD/qwen4_hc_w8a8_probe PACK FIRST_LIST SECOND_LIST
+# Only in an owned GPU window; stdout is JSONL, stderr carries diagnostics.
+BUILD/qwen4_hc_w8a8_probe PACK FIRST_LIST SECOND_LIST DEVICE 20 512
+```
+
+The new target's complete T8 output is its own row oracle. T1/T2/T3/T7/T8
+prefixes must match it in scalar, window and materialized-row prefill calls;
+each retained graph must also survive changed actual inputs and an A-B-A
+replay. All residual, low projection, norm scale, injection and mixed outputs
+are checked. Native Q8_1 images, including disjoint destinations, and prefill
+BF16/FP16 images are checked separately. Model weights, input payloads,
+inactive rows, scratch bounds and allocation canaries must remain intact.
+Transient scratch contents are not a canonical-state oracle.
+
+Ordinary HC and W8A8 each receive a complete graph-chain timing envelope with
+warm-up and ABBA alternation. State restoration is outside the GPU events;
+the optional Q8_1 consumer is excluded from that envelope. The ordinary arm
+uses the process's normal `fused_gr_read_multi` selection and must reproduce
+its own output. No historical BF16 bitwise comparison constrains W8A8.
+Narrow inputs are prefixes of actual T8 captures, not captured adaptive
+trajectories. Bulk rows17/512 cyclically repeat those actual rows: this covers
+the batch tile and tail, but its timing has no ordinary-prefill comparison.
+These are component results; task quality, full-model prefill and generated
+tokens/s require the maintained execution routes above.
+
 ## Selective GDN QKV candidate
 
 `STRATA_Q4_DENSE_W4=gdn-qkv` with `STRATA_Q4_W4A4=0` evaluates the 30 GDN QKV

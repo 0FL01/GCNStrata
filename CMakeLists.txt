@@ -1999,3 +1999,10 @@ if(NOT STRATA_BUILD_TESTS)
     endif()
   endforeach()
 endif()
+
+# Explicit component target; never run implicitly by CTest or a normal build.
+if(STRATA_HIP_GFX906)
+  add_executable(qwen4_hc_w8a8_probe EXCLUDE_FROM_ALL bench/qwen4_decode/hc_w8a8_probe.cpp)
+  target_include_directories(qwen4_hc_w8a8_probe PRIVATE include ${_strata_gpu_include_directories})
+  target_link_libraries(qwen4_hc_w8a8_probe PRIVATE strata_core strata_kernels)
+endif()
