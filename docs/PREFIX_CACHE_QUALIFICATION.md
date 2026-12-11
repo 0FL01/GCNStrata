@@ -57,13 +57,31 @@ python3 tools/qualification/prefix_cache.py \
 ```
 
 The input uses the existing `agentops-exact-http-requests` format: ordered
-`rows` with the original `request`, `request_sha256`, `task_id` and `index`.
-It may be exported from a real OpenCode capture, preserving exact HTTP bodies,
-or come from the live AgentOps harness. It must include at least two append-only
+`rows` with `request`, `request_sha256`, `task_id` and `index`.
+The unchanged official harness serializes requests as canonical sorted-key JSON;
+rows without the raw-body extension retain that `canonical-harness-json` mode.
+Real OpenCode captures must additionally carry `request_body_utf8` (the exact
+original UTF-8 body), `request_wire_sha256`, `expected_prompt_tokens` and
+`expected_input_ids_sha256` (SHA-256 of little-endian uint32 token IDs).
+Their `request_sha256` remains the canonical semantic digest, while the wire
+digest separately binds exact bytes, whitespace and object-member order.
+
+All raw rows are parsed without reordering, checked against their semantic and
+wire digests, and rendered with the installed tokenizer before the first HTTP
+inference. Original token counts **and** ID hashes must match. The bounded local
+raw transport sends those admitted bytes and uses the unchanged official SSE
+parser. The receipt and private per-request files preserve the actual wire mode
+and digest. This is necessary because reordering nested tool-schema properties
+can change rendered token IDs even when the JSON objects compare equal. A
+canonicalized replay of a noncanonical capture is a distinct input variation,
+not an exact replay of that original client request.
+
+The package must include at least two append-only
 tool-result continuations with at least 40000 stable rendered tokens; the first
 request may be cold. Limits can be changed explicitly, and are retained in the
 receipt. A short harness package cannot silently substitute for this long-context
-deployment regression. Each body remains byte-identical to its frozen request.
+deployment regression. Each body remains byte-identical to its admitted wire
+representation; original-client provenance requires the raw-body extension.
 
 For every request the gate uses the installed renderer/tokenizer to calculate
 input IDs and LCP, captures the actual HTTP reply and joins its counters to native

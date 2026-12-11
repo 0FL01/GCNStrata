@@ -1,7 +1,12 @@
 import copy
+import io
+import json
 import unittest
+from unittest.mock import Mock, patch
 
-from tools.qualification.prefix_cache import cpu_render_request, native_frame, turn_boundary, verify_continuation
+from tools.qualification.prefix_cache import (RawBodyClient, cpu_render_request, digest, encoded, frozen_request,
+                                              native_frame, sha256, turn_boundary, verify_continuation,
+                                              verify_rendered_input)
 
 
 def fixture(reused=40000):
@@ -122,6 +127,83 @@ class PrefixRegression(unittest.TestCase):
                     "active_resume=40000 parked_resume=0\n"):
             with self.assertRaisesRegex(ValueError, "one joined"):
                 native_frame(log)
+
+
+class WireProvenance(unittest.TestCase):
+    @staticmethod
+    def row():
+        raw = '{"tools":[{"function":{"parameters":{"properties":{"zeta":{},"alpha":{}}}}}], "messages":[], "stream":true}'
+        body = json.loads(raw)
+        return {"request": body, "request_sha256": digest(body), "request_body_utf8": raw,
+                "request_wire_sha256": sha256(raw.encode()), "expected_prompt_tokens": 3,
+                "expected_input_ids_sha256": verify_rendered_input({}, [11, 22, 33])["input_ids_sha256"]}
+
+    def test_original_order_and_whitespace_survive_sorted_package(self):
+        row = json.loads(encoded(self.row()))
+        body, payload, proof = frozen_request(row)
+        self.assertEqual(payload, row["request_body_utf8"].encode())
+        self.assertEqual(list(body["tools"][0]["function"]["parameters"]["properties"]), ["zeta", "alpha"])
+        self.assertEqual(list(row["request"]["tools"][0]["function"]["parameters"]["properties"]), ["alpha", "zeta"])
+        self.assertEqual(proof["request_wire_mode"], "original-utf8")
+        self.assertNotEqual(proof["request_wire_sha256"], row["request_sha256"])
+        self.assertEqual(verify_rendered_input(row, [11, 22, 33])["prompt_tokens"], 3)
+
+    def test_canonical_harness_mode_renders_its_actual_wire_order(self):
+        row = self.row()
+        for field in ("request_body_utf8", "request_wire_sha256", "expected_prompt_tokens", "expected_input_ids_sha256"):
+            del row[field]
+        body, payload, proof = frozen_request(row)
+        self.assertEqual(payload, encoded(row["request"]))
+        self.assertEqual(list(body["tools"][0]["function"]["parameters"]["properties"]), ["alpha", "zeta"])
+        self.assertEqual(proof["request_wire_mode"], "canonical-harness-json")
+
+    def test_wire_checksum_semantics_and_required_original_witness(self):
+        for field in ("request_wire_sha256", "expected_prompt_tokens", "expected_input_ids_sha256"):
+            row = self.row()
+            del row[field]
+            with self.assertRaisesRegex(ValueError, "requires wire digest"):
+                frozen_request(row)
+        row = self.row()
+        row["request_body_utf8"] += " "
+        with self.assertRaisesRegex(ValueError, "wire digest"):
+            frozen_request(row)
+        row["request_body_utf8"] = row["request_body_utf8"].replace('"stream":true', '"stream":false')
+        row["request_wire_sha256"] = sha256(row["request_body_utf8"].encode())
+        with self.assertRaisesRegex(ValueError, "semantic request differ"):
+            frozen_request(row)
+
+    def test_original_token_count_and_ids_both_bind_before_http(self):
+        row = self.row()
+        for ids in ([11, 22], [11, 22, 34]):
+            with self.assertRaisesRegex(ValueError, "original HTTP token count or ID digest"):
+                verify_rendered_input(row, ids)
+        row["expected_prompt_tokens"] = True
+        with self.assertRaisesRegex(ValueError, "invalid original rendered"):
+            frozen_request(row)
+
+    def test_duplicate_wire_keys_cannot_hide_behind_semantic_digest(self):
+        row = self.row()
+        row["request_body_utf8"] = row["request_body_utf8"].replace('"stream":true', '"stream":false,"stream":true')
+        row["request_wire_sha256"] = sha256(row["request_body_utf8"].encode())
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            frozen_request(row)
+
+    def test_raw_transport_posts_exact_bytes_and_uses_official_sse_parser(self):
+        client = RawBodyClient("http://127.0.0.1:8095/v1", "local-test")
+        payload = self.row()["request_body_utf8"].encode()
+        stream = io.BytesIO(b'data: {"model":"test","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+        response = Mock(status=200)
+        response.getheader.return_value = "text/event-stream"
+        response.readline.side_effect = stream.readline
+        connection = Mock(sock=None)
+        connection.getresponse.return_value = response
+        with patch.object(client, "connection", return_value=connection):
+            result = client.completion_wire(payload, 5)
+        connection.request.assert_called_once_with("POST", "/v1/chat/completions", body=payload, headers=client.headers)
+        connection.close.assert_called_once()
+        self.assertEqual(result["request_sha256"], sha256(payload))
+        self.assertEqual(result["message"]["content"], "ok")
+        self.assertEqual(result["finish_reason"], "stop")
 
 
 if __name__ == "__main__":

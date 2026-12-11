@@ -16,11 +16,17 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import struct
 import sys
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/agentops"))
+from common import digest, encoded, strict_json, write_json
+from protocol import Client, http_error_detail, idle_metrics, observe_turn, parse_sse
+
 _spec = importlib.util.spec_from_file_location("qualification_cache_policy", ROOT / "serve/cache_policy.py")
 policy = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(policy)
@@ -147,6 +153,115 @@ def cpu_render_request(body):
     return rendered
 
 
+def frozen_request(row):
+    """Return exact HTTP bytes and their order-preserving parsed request.
+
+    The historical harness uses canonical JSON. Real client captures need an
+    explicit raw-body extension: equal tool schemas can tokenize differently
+    when their object members are reordered during serialization.
+    """
+    body = row["request"]
+    if not isinstance(body, dict) or digest(body) != row["request_sha256"]:
+        raise ValueError("recorded request semantic digest changed")
+    raw_fields = {"request_body_utf8", "request_wire_sha256"}
+    witness_fields = {"expected_prompt_tokens", "expected_input_ids_sha256"}
+    raw_mode = bool(raw_fields & row.keys())
+    if raw_mode:
+        if not raw_fields | witness_fields <= row.keys() or not isinstance(row["request_body_utf8"], str):
+            raise ValueError("raw HTTP body requires wire digest and original rendered count/ID digest")
+        payload = row["request_body_utf8"].encode("utf-8")
+        if sha256(payload) != row["request_wire_sha256"]:
+            raise ValueError("recorded original HTTP wire digest changed")
+    else:
+        payload = encoded(body)
+    if not 0 < len(payload) <= 8 << 20:
+        raise ValueError("request body limit")
+    parsed = strict_json(payload)
+    if not isinstance(parsed, dict) or digest(parsed) != row["request_sha256"]:
+        raise ValueError("original HTTP body and semantic request differ")
+    if witness_fields & row.keys():
+        if (not witness_fields <= row.keys() or type(row["expected_prompt_tokens"]) is not int or
+                row["expected_prompt_tokens"] <= 0 or
+                not isinstance(row["expected_input_ids_sha256"], str) or
+                not re.fullmatch(r"[0-9a-f]{64}", row["expected_input_ids_sha256"])):
+            raise ValueError("invalid original rendered input witness")
+    return parsed, payload, {"request_wire_mode": "original-utf8" if raw_mode else "canonical-harness-json",
+                             "request_wire_sha256": sha256(payload)}
+
+
+def verify_rendered_input(row, ids):
+    value = {"prompt_tokens": len(ids), "input_ids_sha256": sha256(struct.pack("<" + "I" * len(ids), *ids))}
+    if "expected_prompt_tokens" in row and (value["prompt_tokens"] != row["expected_prompt_tokens"] or
+            value["input_ids_sha256"] != row["expected_input_ids_sha256"]):
+        raise ValueError("CPU renderer differs from original HTTP token count or ID digest")
+    return value
+
+
+class RawBodyClient(Client):
+    """Bounded loopback transport using the unchanged official SSE parser."""
+
+    def completion_wire(self, payload, timeout):
+        if not isinstance(payload, bytes) or not 0 < len(payload) <= 8 << 20 or timeout <= 0:
+            raise ValueError("bounded raw HTTP body and positive deadline required")
+        connection = self.connection(timeout)
+        started = time.monotonic()
+        expired, sockets = threading.Event(), []
+
+        def expire():
+            expired.set()
+            active = connection.sock
+            for stream in sockets + ([active] if active else []):
+                try:
+                    stream.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            connection.close()
+
+        timer = threading.Timer(timeout, expire)
+        timer.daemon = True
+        timer.start()
+        try:
+            connection.request("POST", self.path, body=payload, headers=self.headers)
+            sock = connection.sock
+            if sock:
+                sockets.append(sock)
+            if expired.is_set():
+                raise TimeoutError("absolute request deadline")
+            response = connection.getresponse()
+            if response.status != 200 or "text/event-stream" not in response.getheader("Content-Type", ""):
+                secret = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                detail = http_error_detail(response, secret)
+                error = RuntimeError("completion HTTP status/type mismatch: " + str(response.status) +
+                                     (": " + detail["message"] if detail.get("message") else ""))
+                error.http_error = detail
+                raise error
+
+            def lines():
+                while True:
+                    remaining = timeout - (time.monotonic() - started)
+                    if remaining <= 0:
+                        raise TimeoutError("absolute request deadline")
+                    if sock is not None:
+                        sock.settimeout(remaining)
+                    line = response.readline((1 << 20) + 1)
+                    if not line:
+                        return
+                    yield line
+
+            result = parse_sse(lines(), lambda: time.monotonic() - started)
+            result.update(http_s=time.monotonic() - started, request_sha256=sha256(payload))
+            if expired.is_set():
+                raise TimeoutError("absolute request deadline")
+            return result
+        except Exception:
+            if expired.is_set():
+                raise TimeoutError("absolute request deadline") from None
+            raise
+        finally:
+            timer.cancel()
+            connection.close()
+
+
 def read_frame(path, offset):
     deadline = time.monotonic() + 5
     while True:
@@ -197,38 +312,42 @@ def main():
         raise ValueError("HTTP package exceeds 64 MiB")
     if not os.environ.get(args.key_env):
         raise ValueError("explicit API key environment variable is empty")
-    sys.path.insert(0, str(ROOT / "tools/agentops"))
-    from common import digest, encoded, strict_json, write_json
-    from protocol import Client, idle_metrics, observe_turn
     from render import Renderer
     package = strict_json(args.record.read_bytes())
     if (package.get("schema") != 1 or package.get("kind") != "agentops-exact-http-requests" or
             not 2 <= len(package.get("rows", [])) <= 256):
         raise ValueError("expected a bounded frozen real AgentOps HTTP package")
     renderer = Renderer(args.source_root, args.config)
-    client = Client(args.base_url, os.environ[args.key_env])
+    client = RawBodyClient(args.base_url, os.environ[args.key_env])
+    prepared = []
+    # Admit all inputs before the first inference. Raw-mode CPU witnesses must
+    # reproduce the original capture's exact count and little-endian ID digest.
+    for row in package["rows"]:
+        body, payload, provenance = frozen_request(row)
+        if body.get("strata_checkpoint") is False:
+            raise ValueError("ordinary tool turns must not send strata_checkpoint:false")
+        if body.get("stream") is not True or body.get("strata_mcp"):
+            raise ValueError("ordinary streaming HTTP requests without server-side tools required")
+        ids = renderer.render(cpu_render_request(body))
+        provenance.update(verify_rendered_input(row, ids))
+        prepared.append((body, payload, ids, provenance))
     args.out.mkdir(mode=0o700, parents=True)
     record = {"schema": 1, "kind": "installed-prefix-cache-qualification", "status": "RUNNING",
               "config_sha256": sha256(args.config.read_bytes()), "installed": installed,
               "package_sha256": digest(package), "renderer": renderer.identity,
+              "request_wire_modes": sorted({item[3]["request_wire_mode"] for item in prepared}),
               "scope": "real frozen tool-turn HTTP replay; no live tool execution, TTCR or state-equivalence claim",
               "min_stable_tokens": args.min_stable_tokens, "min_continuations": args.min_continuations,
               "rows": []}
     write_json(args.out / "qualification.json", record)
     previous_ids = previous_body = previous_task = None
     try:
-        for i, row in enumerate(package["rows"]):
-            body = row["request"]
-            if digest(encoded(body)) != row["request_sha256"]:
-                raise ValueError("recorded HTTP bytes changed")
-            if body.get("strata_checkpoint") is False:
-                raise ValueError("ordinary tool turns must not send strata_checkpoint:false")
-            if body.get("stream") is not True or body.get("strata_mcp"):
-                raise ValueError("ordinary streaming HTTP requests without server-side tools required")
-            ids = renderer.render(cpu_render_request(body))
+        for i, (row, (body, payload, ids, provenance)) in enumerate(zip(package["rows"], prepared)):
             before = idle_metrics(client)
             offset = args.native_log.stat().st_size
-            response = client.completion(body, args.request_timeout)
+            response = client.completion_wire(payload, args.request_timeout)
+            if response["request_sha256"] != provenance["request_wire_sha256"]:
+                raise ValueError("HTTP transport did not preserve admitted wire bytes")
             observation = observe_turn(response, before, idle_metrics(client))
             text, native = read_frame(args.native_log, offset)
             task = row.get("task_id")
@@ -243,12 +362,14 @@ def main():
             audit["appended_tool_result"] = any(m.get("role") == "tool" for m in new_messages)
             audit["qualifying_long_continuation"] &= audit["append_only_messages"] and audit["appended_tool_result"]
             write_json(args.out / f"response-{i:03}.json", response)
+            request_path = args.out / f"request-{i:03}.json"
+            request_path.write_bytes(payload)
+            request_path.chmod(0o600)
             log = args.out / f"native-{i:03}.log"
             log.write_text(text)
             log.chmod(0o600)
             record["rows"].append({"task_id": task, "index": row.get("index", i),
-                       "request_sha256": row["request_sha256"], "prompt_tokens": len(ids),
-                       "input_ids_sha256": sha256(struct.pack("<" + "I" * len(ids), *ids)),
+                       "request_sha256": row["request_sha256"], **provenance,
                        "audit": audit, "observation": observation})
             write_json(args.out / "qualification.json", record)
             previous_ids, previous_body, previous_task = ids, body, task
