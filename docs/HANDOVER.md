@@ -50,4 +50,4 @@ Keep `bench/qwen4_decode/profile_native.py`, permanent `tools/agentops/harness.p
 
 Compatible GLIBC 2.43 image `sha256:4506bd552794158aa2f5fc161f2250b700b5a79be66b17a1e18c77a2a2c47398` remains available for host-built ELFs. e12 retains its original image. Do not silently substitute experimental source into production.
 
-Cleanup is complete. Stop here until the next architectural task.
+The architectural task is active. The goal and ledger supersede the cleanup snapshot above.

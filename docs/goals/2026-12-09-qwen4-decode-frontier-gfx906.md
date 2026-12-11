@@ -74,7 +74,9 @@ Success remains correct real AgentOps tasks at ≥200 generated tokens/s, improv
 
 ### Next discriminators
 
-1. **QSA:** batch8 captured scoring eliminates the capacity grid for bulk only; synthetic nq512/context512 GPU0 20.861 → 0.100 ms (grid64), but at 350K 37.111 → 45.087 ms. Test 64-query exact thread tiles, real Full40 bulk and separately QSA4 ownership. No decode claim from bulk.
-2. **P1:** compare fused Q4_K GU → SiLU/Q8 → Q5_K Down tile32/64 with plan64 neuron128 and modulo grid8 on clean repeated actual T2/T3/T8. Check isolated resources/counters. Compare compact routed grid and shared-work redistribution on the whole path.
+[R3 evidence and raw hashes](2026-12-11-architectural-frontier-r3.json); see [ledger](ledger.md) for negative arms and prerequisites.
+
+1. **QSA:** tile64×512 cuts captured synthetic scores at 350K from 36.96→11.01 ms; QSA2 Full40 6×512 body after RESET 10.623→9.388 s, all fingerprints exact through sparse 3072, keep0/2 PASS. Not decode. G4 r0 invalid beyond 64 cells: wrong merge stride, fixed in `d011b938`; require G8 oracle before retiming.
+2. **P1:** fused tile lost from limited waves/serial Down. `46995064` Split32 keeps fused GU/quant but launches output-parallel Down. Actual layer10 T2/3/8 clean Push8 µs per step modulo → neuron128 → Split32: **90.93→85.47→75.71 / 111.65→105.93→90.20 / 215.79→210.54→182.87**. Test on compatible Full40 layers. Other independent comparisons: compact r1 with IQ4_XS fallback and shared128 folded into existing exchange.
 3. **Speculation:** hiding draft alone at unchanged yield caps the warm diagnostic near 127 t/s. Measure perfect-proposal cost by width and the actual chance of predicting a child anchor from the unused suffix before implementing cross-window lookahead.
 4. **Whole-runtime gate:** use resulting verifier costs to recalibrate speculative widths and draft overlap. Require real AgentOps correctness/TTCR, prefill, actual350K continuation, warm cache6/16384/parking0 and deterministic commit/rollback/STOP/recovery before production. Preserve useful code/evidence in Git and continue until the target or genuinely exhausted measurable hypotheses.

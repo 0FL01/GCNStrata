@@ -46,3 +46,17 @@ Norm-once F32 +27.29%; `87cc59f4` FDOT2 single/dual +29.90/+56.74% vs selected a
 ### H-qsa-bulk — partial
 
 `qsa-score-r0.jsonl`: GPU0 synthetic keys, 14 samples/arm. Batch8 grid64 wins at 512, 2048 and 16384, loses 21.5% at 350000 despite exact score/guard checks. Captured steps remove empty CTAs, not long-context dot products. Do not select universally from short scores.
+
+**Full40 follow-up:** `d3884872` QSA2 batch8 grid256 T512 reset body 1738.06→1533.40 ms. `1c2af53b` captured tile64×512 uses the exact four-lane scorer and causal tail. Synthetic 350K 36.963→11.012 ms (tile64×32: 12.584 ms). On QSA2, six T512 steps through 3072 cells, RESET replay 10.623→9.388 s body; all 12 last-logits and state fingerprints match. Keep0/2 vs T1 passes at sparse positions. Only bulk, not PP4 decode. [R3](2026-12-11-architectural-frontier-r3.json).
+
+### H-neuron-fused — reject monolithic, retain Split32
+
+`e7e70100` actual layer10 T3 Push8 clean K1/K16 slope: neuron128 106.82 vs fused32/64 139.53/167.10 µs. Only 384/192 waves, VGPR allocation 92, at most 16/8% of device wave slots, 64 serial Down iterations. Tile64 reads less yet loses. `46995064` restores output parallelism with 3456 B hidden/rank at T3; exact native local Down/weighted gates, 105.93→90.20 µs vs neuron128. All paired Push8 cycles favor Split32 at T2/3/8. [Counters and design](https://github.com/0FL01/GCNStrata/blob/46995064/bench/qwen4_decode/FUSED_NEURON_PROBE.md), [R3](2026-12-11-architectural-frontier-r3.json). No model claim.
+
+### H-qsa4 — invalidate r0 beyond one chunk
+
+`d3884872` G4 producer wrote four heads per chunk, but v2 merge indexed eight. RESET determinism missed this. Prefix32 T3 mixer plus exchange (rank1, instrumented) 3.166→3.573 ms, complete host 23.521→23.893 ms. Do not select r0. `d011b938` needs independent G8 scalar-vs-G4 comparison past 64 and actual replay. [R3](2026-12-11-architectural-frontier-r3.json).
+
+### H-compact-routes — admission corrected, performance open
+
+`a33c4026` rejected layer0 IQ4_XS→Q5_K before timing. `6289e062` leaves layers0–7 unchanged, uses compact stride for Q4_K→Q5_K 8–31 and Q5_K→Q6_K 32–39. Verify all branches before selection.
