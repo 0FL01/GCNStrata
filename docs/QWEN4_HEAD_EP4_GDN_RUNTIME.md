@@ -140,7 +140,36 @@ inventory and observed memory. Functional host intervals include first-use
 preparation and are not used as clean verifier measurements. AgentOps quality,
 native-adapter/session qualification and full-runtime speed remain separate.
 
-### Environment and session scope
+## R15 clean complete40 verifier result
+
+R15/072 then passed the clean complete40 comparison under the same exact
+environment and prefix32. Four separately loaded allocation blocks ran in
+Legacy, successor, successor, Legacy order. Each block contributed five samples
+at T1/T2/T3/T8; only one complete weight/state allocation set was live at a time.
+Capture, prefix reconstruction and warmup were outside the measured intervals.
+Every sample accepted all supplied input rows. This measures verifier and
+commit cost without drafter work or task generation.
+
+The successor reduced complete verifier-plus-commit host time from 21.123 to
+18.176 ms at T1, from 24.727 to 21.745 ms at T2, from 28.797 to 25.646 ms at T3
+and from 49.346 to 47.872 ms at T8. The corresponding reductions are 13.95%,
+12.06%, 10.94% and 2.99%. At T2 the body GPU interval fell from 23.652 to
+20.823 ms; at T3 it fell from 27.558 to 24.586 ms. The receipt preserves both
+upper-middle and conventional medians of all ten samples per profile and width.
+
+All 16 replay checks passed for the complete canonical state, picks, last full
+original-head row, accepted frontier and accepted-tap extent. Tap values were
+not compared. Each of the four allocation blocks independently closed its
+165 allocation readbacks, 160 expert banks and four owner witnesses.
+
+[`head-ep4-gdn-cost-r15.json`](../bench/qwen4_decode/receipts/head-ep4-gdn-cost-r15.json)
+retains all paired costs and raw pins. The improvement survives composition
+into the full EP4 runtime. This experiment has no selected full-model arm,
+long-context cost, prefill-rate or live AgentOps measurement. The separate073
+selected layer result remains negative; it is not replaced by the Legacy EP4
+comparison.
+
+## Environment and session scope
 
 The new GDN enum does not remove environment selectors consumed by reused
 operators. In frozen649, the standalone adapter fixes only part of that tuple;
