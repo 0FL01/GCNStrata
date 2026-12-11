@@ -2402,7 +2402,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
-        if (qwen4_affine_gu::selected_layer(l)) {
+        if (qwen4_affine_gu::active_layer(l)) {
             // W4A4 quantizes the original finite FP32 mixed activation. The
             // shared expert still needs native Q8_1, which remains the input
             // only for the separate W4A8 profile. Each plan slot owns its image.
@@ -2492,7 +2492,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (ar_on()) {
             stamp(l, 19, grp);
             phase_stamp(Q4Phase::RoutedBegin, int(l));
-            if (qwen4_affine_gu::selected_layer(l)) {
+            if (qwen4_affine_gu::active_layer(l)) {
                 const auto& f = lay.fmt[(size_t)l];
                 NativeExpertLayout runtime;
                 const auto original = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
@@ -3249,6 +3249,10 @@ bool Verifier::capture(int T, std::string& err) {
     // First-request pipeline preparation captures every shape on each stage/parity.
     // Completed graphs are progress; a single stalled capture still has the ordinary watchdog deadline.
     if (ue == cudaSuccess && us == cudaSuccess) progress_beat();
+    else if (qwen4_affine_gu::modality_requested()) {
+        err="verify: modality target graph upload or join failed";
+        cudaGraphExecDestroy(exec_t); exec_t=nullptr; return false;
+    }
     else if (loop_steps_ && always_publish_) { err="known-wave target graph upload failed"; return false; }
     return true;
 }
@@ -3392,7 +3396,14 @@ bool Verifier::capture_commit(std::string& err) {
         return false;
     }
     cudaGraphDestroy(graph);
-    if (loop_steps_ && always_publish_ &&
+    if (qwen4_affine_gu::modality_requested()) {
+        const cudaError_t upload=cudaGraphUpload(commit_exec_,cs_);
+        const cudaError_t joined=cudaStreamSynchronize(cs_);
+        if (upload!=cudaSuccess || joined!=cudaSuccess) {
+            err="verify: modality commit graph upload or join failed";
+            cudaGraphExecDestroy(commit_exec_); commit_exec_=nullptr; return false;
+        }
+    } else if (loop_steps_ && always_publish_ &&
         (cudaGraphUpload(commit_exec_,cs_)!=cudaSuccess || cudaStreamSynchronize(cs_)!=cudaSuccess)) {
         err="known-wave commit graph upload failed"; return false;
     }
@@ -4321,6 +4332,36 @@ bool Verifier::wait_commit(std::string& err) {
 }
 
 
+bool Verifier::invalidate_expert_graphs(std::string& err) {
+    const OnDevice on_device(device_);
+    int current=-1;
+    if (cudaGetDevice(&current)!=cudaSuccess || current!=device_) {
+        err="verify: modality graph invalidation selected the wrong owner"; return false;
+    }
+    if (!qwen4_affine_gu::modality_requested() || !g_ || released_.load() ||
+        fl_active_ || prelaunched_ || loop_steps_ || tree_ || ep_window_ ||
+        ep_helper_.enabled() || dense_peers_.enabled() || hs_n_ != 0) {
+        err = "verify: expert rebind requires an idle admitted ordinary PP4 verifier";
+        return false;
+    }
+    if (!wait_commit(err) || cudaDeviceSynchronize() != cudaSuccess) {
+        if (err.empty()) err = "verify: expert rebind owner drain failed";
+        return false;
+    }
+    auto drop = [&](cudaGraphExec_t& graph) {
+        if (graph && cudaGraphExecDestroy(graph) != cudaSuccess) return false;
+        graph = nullptr; return true;
+    };
+    for (auto& graph : exec_) if (!drop(graph)) { err = "verify: expert graph destroy failed"; return false; }
+    for (auto& graph : exec_nr_) if (!drop(graph)) { err = "verify: nonresident graph destroy failed"; return false; }
+    if (!drop(commit_exec_)) { err = "verify: commit graph destroy failed"; return false; }
+    for (auto& pair : exec_bm_) if (!drop(pair.second)) { err = "verify: batch graph destroy failed"; return false; }
+    for (auto& pair : commit_bm_) if (!drop(pair.second)) { err = "verify: batch commit destroy failed"; return false; }
+    exec_bm_.clear(); commit_bm_.clear();
+    staged_ = false; pl_prestaged_ = false; commit_live_ = false;
+    return true;
+}
+
 // ================================ BATCH WINDOWS (see init_slots) ================================
 
 bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& err) {
@@ -5039,6 +5080,12 @@ void Verifier::diag_pipelined(std::FILE* f, const char* name) const {
 
 bool Verifier::capture_all(std::string& err) {
     const OnDevice on_device(device_);
+    if (qwen4_affine_gu::modality_requested()) {
+        int current=-1;
+        if (cudaGetDevice(&current)!=cudaSuccess || current!=device_) {
+            err="verify: modality graph capture selected the wrong owner"; return false;
+        }
+    }
     if (g_ == nullptr) { err = "verify: capture_all before init"; return false; }
     if (remote_opt_ != nullptr) { err = "verify: pipelined windows do not serve --remote-expert-opt"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }

@@ -72,6 +72,15 @@ inline bool layout_ok(const core::ModelGeometry& g,std::string& err) {
 // Full byte comparisons of all identities precede d_res publication. FNV below
 // is a compact receipt of those compared bytes, not a substitute for memcmp.
 struct Fill {
+    profile::ExpertLeaf leaf;
+    uint64_t generation;
+    explicit Fill(profile::ExpertLeaf target = profile::ExpertLeaf::Phase, uint64_t epoch = 0)
+        : leaf(target), generation(epoch) {}
+    bool original_leaf() const { return leaf == profile::ExpertLeaf::Original; }
+    bool packed(int64_t layer) const { return !original_leaf() && profile::selected_layer(layer); }
+    uint64_t image_bytes(int64_t layer) const {
+        return original_leaf() ? kernels::cpu::expert_layout().blob_bytes(layer) : payload_bytes(layer);
+    }
     std::vector<uint8_t> staging;
     std::array<uint16_t,40> count{};
     std::array<uint64_t,40> bytes{},digest{};
@@ -80,6 +89,10 @@ struct Fill {
     template<class Cache>
     bool slot(Cache& cache,int32_t at,int64_t layer,int64_t expert,
               const uint8_t* original,std::string& err) {
+        if ((original_leaf() && !profile::modality_requested()) ||
+            (leaf != profile::ExpertLeaf::Phase && leaf != profile::ExpertLeaf::Original)) {
+            err="original expert rebind requires the explicit modality policy"; return false;
+        }
         if (!profile::requested())
             return original && cache.fill_slot_blocking(at,original,err,
                 (int64_t)kernels::cpu::expert_layout().blob_bytes(layer));
@@ -89,13 +102,13 @@ struct Fill {
             err="affine GU invalid or duplicate cache fill identity"; return false;
         }
         const auto source=source_layout(layer);
-        const uint64_t payload=payload_bytes(layer);
+        const uint64_t payload=image_bytes(layer);
         if (!payload || payload>uint64_t(std::numeric_limits<int64_t>::max()) ||
-            cache.slot_room(at)<payload || !cache.device_slot(at)) {
+            cache.slot_room(at)<payload_bytes(layer) || !cache.device_slot(at)) {
             err="affine GU cache slot does not cover the full runtime payload"; return false;
         }
         const uint8_t* image=original;
-        if (profile::selected_layer(layer)) {
+        if (packed(layer)) {
             kernels::NativeExpertLayout runtime;
             if (!profile::runtime_layout(layer,source,runtime) || runtime.bytes!=payload) {
                 err="affine GU cache fill layout changed"; return false;
@@ -143,17 +156,27 @@ struct Fill {
             }
         }
         for (int64_t l=lb;l<le;++l) {
-            if (count[(size_t)l]!=256 || bytes[(size_t)l]!=256*payload_bytes(l)) {
+            if (count[(size_t)l]!=256 || bytes[(size_t)l]!=256*image_bytes(l)) {
                 err="affine GU full-byte readback inventory incomplete"; return false;
             }
             const auto source=source_layout(l);
-            const bool packed=profile::selected_layer(l);
+            const bool is_packed=packed(l);
+            if (profile::modality_requested()) {
+                std::fprintf(stderr,"QWEN4_MODALITY_BANK generation=%llu leaf=%s dev=%d layer=%lld experts=256 "
+                    "gu_type=%d down_type=%d source_bytes=%zu slot_payload_bytes=%llu active_payload_bytes=%llu "
+                    "down_offset=%zu verified_bytes=%llu full_payload_fnv=%016llx\n",
+                    (unsigned long long)generation,profile::leaf_identity(leaf),dev,(long long)l,
+                    source.gu_type,source.d_type,source.bytes,(unsigned long long)payload_bytes(l),
+                    (unsigned long long)image_bytes(l),is_packed?profile::gu_bytes():source.down_off,
+                    (unsigned long long)bytes[(size_t)l],(unsigned long long)digest[(size_t)l]);
+                continue;
+            }
             std::fprintf(stderr,"AFFINE_GU_BANK dev=%d layer=%lld experts=256 gu_type=%d down_type=%d "
                 "source_bytes=%zu runtime_bytes=%llu packed_gu_bytes=%zu down_offset=%zu "
                 "verified_bytes=%llu full_payload_fnv=%016llx\n",dev,(long long)l,source.gu_type,source.d_type,
                 source.bytes,(unsigned long long)payload_bytes(l),
-                packed?profile::gu_bytes():size_t(0),
-                packed?profile::gu_bytes():source.down_off,
+                is_packed?profile::gu_bytes():size_t(0),
+                is_packed?profile::gu_bytes():source.down_off,
                 (unsigned long long)bytes[(size_t)l],(unsigned long long)digest[(size_t)l]);
         }
         return true;
@@ -162,7 +185,7 @@ struct Fill {
         if (!profile::requested()) return true;
         uint64_t total=0;
         for (int64_t l=0;l<40;++l) {
-            if (count[(size_t)l]!=256 || bytes[(size_t)l]!=256*payload_bytes(l)) {
+            if (count[(size_t)l]!=256 || bytes[(size_t)l]!=256*image_bytes(l)) {
                 err="affine GU incomplete whole-model byte witness"; return false;
             }
             total+=bytes[(size_t)l];
@@ -170,7 +193,14 @@ struct Fill {
         if (!std::all_of(seen.begin(),seen.end(),[](bool v){return v;})) {
             err="affine GU missing whole-model expert identity"; return false;
         }
-        std::fprintf(stderr,"AFFINE_GU_BANKS_COMPLETE math=%s dot=%u owners=4 layers=40 experts=10240 "
+        if (profile::modality_requested()) {
+            std::fprintf(stderr,"QWEN4_MODALITY_BANKS_COMPLETE policy=%s generation=%llu leaf=%s owners=4 "
+                "layers=40 experts=10240 packed_experts=%u storage_extra_bytes=%llu active_extra_bytes=%llu "
+                "verified_bytes=%llu full_byte_readback=1\n",profile::math_identity(),
+                (unsigned long long)generation,profile::leaf_identity(leaf),original_leaf()?0u:6144u,
+                (unsigned long long)(6144*profile::extra_bytes()),
+                (unsigned long long)(original_leaf()?0:6144*profile::extra_bytes()),(unsigned long long)total);
+        } else std::fprintf(stderr,"AFFINE_GU_BANKS_COMPLETE math=%s dot=%u owners=4 layers=40 experts=10240 "
             "packed_experts=6144 extra_bytes=%llu verified_bytes=%llu full_byte_readback=1\n",
             profile::math_identity(),(unsigned)profile::config().dot,
             (unsigned long long)(6144*profile::extra_bytes()),(unsigned long long)total);

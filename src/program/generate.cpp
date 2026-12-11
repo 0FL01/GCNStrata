@@ -1862,6 +1862,10 @@ public:
         free_.pop_back();
         return c;
     }
+    void clear() {
+        std::lock_guard<std::mutex> lk(mu_);
+        free_.clear();
+    }
     /// v.erase(remove_if(v, drop)) with the dropped ones given to the pool (the kept ones keep their order)
     template <class Drop> void erase_if(std::vector<ConvCheckpoint>& v, Drop drop) {
         size_t w = 0;
@@ -3504,10 +3508,16 @@ int main(int argc, char** argv) {
                 "STRATA_SIDE_MIXER","STRATA_GFX906_HEAD_SPLIT","STRATA_PREFILL_HELP","STRATA_PREFILL_HELPER_SOURCE",
                 "STRATA_PREFILL_CPU_SHARE","STRATA_UD_T1_CPU_ROLE_VIEW","STRATA_GFX906_PIPE_LOAN"})
             if (enabled(key)) {why=key;break;}
+        if (!why && affine_gu::modality_requested() && !o.vision) why="modality policy requires --vision";
         if (why) {std::fprintf(stderr,"strata generate: affine GU admission refused: %s\n",why);return 2;}
         std::fprintf(stderr,"AFFINE_GU_PROFILE math=%s dot=%u layers=8:32 storage=replacement "
             "original_host_layout=1 extra_per_expert=%zu prefill_chunk=%lld\n",
             affine_gu::math_identity(),(unsigned)affine_config.dot,affine_gu::extra_bytes(),(long long)o.prefill_chunk);
+        if (affine_gu::modality_requested())
+            std::fprintf(stderr,"QWEN4_MODALITY_PROFILE policy=%s text_leaf=%s image_leaf=%s "
+                "signal=validated_GENI sticky=compatible_prefix transition=full_cache_flush "
+                "storage=resident_rebind owners=4 disk_sessions=refused\n",affine_gu::math_identity(),
+                affine_gu::kW4A4PhaseMathIdentity,affine_gu::kOriginalLeafIdentity);
     }
     if (!o.native_head_gguf.empty() && !o.stream_token) {
         std::fprintf(stderr, "--native-head-gguf requires --stream-token\n");
@@ -10583,6 +10593,7 @@ int main(int argc, char** argv) {
         std::vector<int32_t> live;
         std::vector<ImgKey> live_imgs, req_imgs;
         bool live_ok = false;
+        uint64_t modality_generation = 0; // startup's complete phase bank witness is generation zero
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
         std::vector<ConvCheckpoint> checks;
@@ -14045,6 +14056,9 @@ int main(int argc, char** argv) {
                     }
                     return ok;
                 };
+                if (ve.empty() && affine_gu::modality_requested() &&
+                    !std::all_of(img_rows.begin(),img_rows.end(),[](float x){return std::isfinite(x);}))
+                    ve = "the image embeddings contain non-finite values";
                 if (ve.empty() && !upload_mrope()) ve = "the image position upload failed";
                 if (!ve.empty()) {
                     // leave the table as the identity so the next text request is untouched
@@ -14095,6 +14109,108 @@ int main(int argc, char** argv) {
             if (!ver.wait_commit(err)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
+            }
+            // The modality profile owns one mathematical cache domain. All source
+            // image/grid/token checks above must succeed before any policy change.
+            // r0 is already running: transfers, readback and graph recapture are
+            // request prefill work, never an untimed setup or a streaming miss.
+            if (affine_gu::modality_requested()) {
+                bool prefix = false;
+                if (o.prompt_cache > 0 && !nan_flush) {
+                    if (want_cvec == cvec_cached) {
+                        prefix = live_ok && starts_with(live, live_imgs);
+                        for (const ConvCheckpoint& c : checks) prefix = prefix || starts_with(c.ids, c.imgs);
+                    }
+                    prefix = prefix || conversations.best(ids,req_imgs,want_cvec).tokens > 0;
+                }
+                const auto before = affine_gu::active_leaf();
+                const auto wanted = affine_gu::request_leaf(before,!req_imgs.empty(),prefix);
+                if (wanted != before) {
+                    const auto transition_t0 = Clock::now();
+                    // No batch/parity/helper graph can exist under the admission
+                    // above. A future caller cannot silently weaken that scope.
+                    if (n_stages != 4 || stages.size() != 3 || !bs.empty() || pipe || !srcp ||
+                        modality_generation == UINT64_MAX) {
+                        std::printf("ERR modality transition is outside the admitted PP4 domain\n");
+                        return 1;
+                    }
+                    strata::core::progress_at("rebinding all resident expert banks");
+                    // Drain ALL owners before destroying the first graph or
+                    // overwriting the first byte, including shared side streams.
+                    for (int st=0;st<n_stages;++st) {
+                        const int expected=stage_ver(st).device();
+                        const strata::core::OnDevice on(expected);
+                        int current=-1;
+                        if (cudaGetDevice(&current)!=cudaSuccess || current!=expected ||
+                            cudaDeviceSynchronize()!=cudaSuccess) {
+                            std::printf("ERR modality all-owner drain or device selection failed\n"); return 1;
+                        }
+                    }
+                    for (int st=0;st<n_stages;++st)
+                        if (!stage_ver(st).invalidate_expert_graphs(err)) {
+                            std::printf("ERR modality graph invalidation: %s\n",err.c_str()); return 1;
+                        }
+                    const size_t dropped_checks=checks.size(), dropped_parked=conversations.size();
+                    live_ok=false; live.clear(); live_imgs.clear(); checks.clear();
+                    conversations.clear(); // includes stage_images and retained K/V on every owner
+                    ckpt_pool.clear(); tail_ckpt_len=-1; check_clock=0; seg_plan={}; nan_flush=false;
+                    {
+                        std::lock_guard<std::mutex> lk(part_mu);
+                        part_at.clear(); std::fill(part_next.begin(),part_next.end(),INT64_MAX);
+                    }
+                    const uint64_t next_generation=modality_generation+1;
+                    affine_cache::Fill refill(wanted,next_generation);
+                    auto rebind_owner = [&](strata::core::ExpertCache& cache,int dev,int64_t lb,int64_t le) {
+                        const strata::core::OnDevice on(dev);
+                        int current=-1;
+                        if (cudaGetDevice(&current)!=cudaSuccess || current!=dev) {
+                            err="modality bank replacement selected the wrong owner"; return false;
+                        }
+                        for (int64_t layer=lb;layer<le;++layer) for (int64_t expert=0;expert<256;++expert) {
+                            const int32_t at=cache.slot_of(layer,expert); // never admit or move a slot
+                            if (!refill.slot(cache,at,layer,expert,srcp->blob_stable(layer,expert),err)) return false;
+                            if ((expert&15)==15) {
+                                strata::core::progress_at("verified resident experts",layer*256+expert+1);
+                                strata::core::progress_beat();
+                            }
+                        }
+                        return refill.owner(cache,dev,lb,le,err);
+                    };
+                    bool complete=false;
+                    try {
+                        complete=rebind_owner(xcache,0,0,10);
+                        for (const auto& stage:stages)
+                            if (complete) complete=rebind_owner(stage->cache,stage->dev,stage->lb,stage->le);
+                        if (complete) complete=refill.finish(err);
+                    } catch (const std::exception& e) { complete=false; err=e.what(); }
+                    if (!complete || !affine_gu::publish_leaf(wanted)) {
+                        // Any touched bank may already have a new format. This
+                        // path is fatal even for STOP: no partially rebound reply.
+                        std::printf("ERR modality whole-bank rebind failed: %s\n",err.c_str()); return 1;
+                    }
+                    for (int st=0;st<n_stages;++st) {
+                        if (!stage_ver(st).capture_all(err)) {
+                            std::printf("ERR modality graph recapture failed: %s\n",err.c_str()); return 1;
+                        }
+                        strata::core::progress_beat();
+                    }
+                    int restored_device=-1;
+                    if (cudaSetDevice(primary_device)!=cudaSuccess || cudaGetDevice(&restored_device)!=cudaSuccess ||
+                        restored_device!=primary_device) {
+                        std::printf("ERR modality primary-device restoration failed\n"); return 1;
+                    }
+                    modality_generation=next_generation;
+                    std::fprintf(stderr,"QWEN4_MODALITY_TRANSITION policy=%s generation=%llu from=%s to=%s "
+                        "owners=4 experts=10240 graphs=recaptured cache=flushed checkpoints=%zu parked=%zu "
+                        "ms=%.6f request_prefill_accounted=1\n",affine_gu::math_identity(),
+                        (unsigned long long)modality_generation,affine_gu::leaf_identity(before),
+                        affine_gu::leaf_identity(wanted),dropped_checks,dropped_parked,
+                        std::chrono::duration<double,std::milli>(Clock::now()-transition_t0).count());
+                    strata::core::progress_at("request");
+                }
+                std::fprintf(stderr,"QWEN4_MODALITY_REQUEST policy=%s generation=%llu leaf=%s images=%zu "
+                    "compatible_prefix=%d\n",affine_gu::math_identity(),(unsigned long long)modality_generation,
+                    affine_gu::leaf_identity(affine_gu::active_leaf()),req_imgs.size(),prefix?1:0);
             }
             if (o.prefill_head_alias && native_head.loaded()) {
                 const auto head_t0 = Clock::now();

@@ -3558,25 +3558,51 @@ quality and filled350K remain separate gates. Public evidence is in
 ## R15 complete40 GDN cost closure
 
 R15/072 completed the same-ELF allocation-block ABBA comparison at prefix32,
-context allocation350000 and exact selected e12 environment. All four sequential
-allocation blocks closed165 allocation readbacks,160 expert banks and4 owners;
+context allocation 350000 and exact selected e12 environment. All four sequential
+allocation blocks closed 165 allocation readbacks, 160 expert banks and 4 owners;
 16 own replays passed complete state, picks, original-head last row and accepted
 frontier/tap extent. Accepted tap values were not compared in this cost probe.
 
 The rows2/commit64 successor reduced complete verifier-plus-commit host upper
-medians from21.122891 to18.176241 ms at T1,24.726927 to21.744784 ms at T2,
-28.796689 to25.646149 ms at T3 and49.345506 to47.872046 ms at T8. T2/T3 reductions
-are12.06%/10.94%; body GPU intervals were23.651516→20.822556 and
-27.557756→24.586077 ms. Both upper-middle and conventional medians of all10
+medians from 21.122891 to 18.176241 ms at T1, 24.726927 to 21.744784 ms at T2,
+28.796689 to 25.646149 ms at T3 and 49.345506 to 47.872046 ms at T8. T2/T3 reductions
+are 12.06%/10.94%; body GPU intervals were 23.651516→20.822556 and
+27.557756→24.586077 ms. Both upper-middle and conventional medians of all 10
 samples per profile/width are retained in
 [`head-ep4-gdn-cost-r15.json`](../../bench/qwen4_decode/receipts/head-ep4-gdn-cost-r15.json).
 
 Every supplied row was accepted and no drafter ran in these intervals. This
 establishes a gain over legacy EP4, not selected PP4 full-model or live AgentOps
-speed. The separate selected layer comparison remains negative. Filled350K,
+speed. The separate selected layer comparison remains negative. Filled 350K,
 long-context, prefill and task quality remain separate gates; strict native
 adapter environment/prompt-partition session identity remains pending. Selected
-production stays e12 and the≥200 native generated t/s goal remains open.
+production stays e12 and the ≥200 native generated t/s goal remains open.
 
 Raw recomputation SHA256:
 `441100b8bd18a5b602cdc7721850ff331010dbb32cf8bb97b5870060a44e0696`.
+
+
+## R15 modality functional closure and selected recovery
+
+The opt-in modality profile from c574 now has native hardware evidence for 26
+requests across actual-T1 and speculative arms. Five bank generations per arm,
+720 GDN witnesses, all 30 GDN states, all four owners, full payload readbacks,
+image embedding identity, prefix reuse, parked restore, STOP and cold return to
+Phase passed. The frozen-source result and its limits are retained in
+[`20261211-r15-modality-native-functional.json`](../../bench/qwen4_decode/receipts/20261211-r15-modality-native-functional.json)
+and [the modality documentation](../QWEN4_PHASE_MODALITY.md).
+
+Every transition remains charged to request prefill and wall time. The serial
+implementation takes 36.63–37.45 seconds to Original and 63.93–64.34 seconds back
+to Phase. This is functional evidence, not deployment or prefill performance
+qualification. A CPU-owned immutable image and parallel owner refill successor
+is being prepared with full byte verification retained.
+
+R15 finished normally with nine terminal jobs: eight worker exits zero and the
+preserved v2 GDN environment-admission exit one. Worker success does not override
+the original-dense 7/8 task failure or the count-bucket performance rejection.
+The unchanged selected e12 release was restored with all 17 selected pins,
+healthy/loaded/idle service, authenticated smoke, unauthorized rejection and an
+independent installed-process probe. Old campaign owner processes are gone.
+[Campaign closure](../../bench/qwen4_decode/receipts/20261211-r15-campaign-closure.json)
+retains the job/result identities. The ≥200 t/s goal is still open.

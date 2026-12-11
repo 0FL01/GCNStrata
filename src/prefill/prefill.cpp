@@ -4571,7 +4571,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         }
                         const size_t mmq_gub = use_mmq ? mmq::matrix_bytes(mmq_gt, kFF2, N) : 0;
                         const size_t mmq_db = use_mmq ? mmq::matrix_bytes(mmq_dt, N, kFF) : 0;
-                        const bool affine_layer = core::qwen4_affine_gu::selected_layer(l);
+                        const bool affine_layer = core::qwen4_affine_gu::active_layer(l);
                         if (affine_layer && (!use_mmq || !lay.native || !m.cache || !m.host_res ||
                             m.borrowed || m.borrow_spill || m.pp || m.help_pp || helper_ || helped ||
                             serial_stage_ || loop || visit >= 0 || m.f16_io || rows_cpu || rows_peer ||
@@ -5565,7 +5565,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         const int64_t gpu_rows = T * K - rows_cpu;
                         const int64_t bgu = bad(m.GU, gpu_rows * kFF2), bdm = bad(m.Dm, T * K * N),
                                       bbo = bad(m.bo, T * N);
-                        const int64_t bh = m.H && !core::qwen4_affine_gu::selected_layer(l)
+                        const int64_t bh = m.H && !core::qwen4_affine_gu::active_layer(l)
                             ? bad(m.H, gpu_rows * kFF) : -1;
                         static int64_t reported = -1;
                         if ((bgu || bdm || bbo || bh > 0) && reported != stats_.chunks) {
