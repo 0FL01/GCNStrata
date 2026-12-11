@@ -57,6 +57,20 @@ def module(name, path):
     return result
 
 
+def close_resources(resources, campaign, execution, owner):
+    after = None
+    try:
+        # The pinned helper waits internally and raises on retained holders;
+        # it does not expose a busy-status polling protocol.
+        after = resources.campaign_kfd([0, 1, 2, 3], timeout=20)
+        need(after['status'] == 'OWN_DEVICES_EMPTY', 'Modality gate left GPU holders')
+        need(resources.validate_lease(campaign, campaign / 'lease-plan.private.json', execution['lease_plan_sha256']) == owner,
+             'Campaign owner changed during modality gate')
+        return {'kfd_after': after}
+    except Exception as error:
+        return {'status': 'FAIL_MODALITY_NATIVE_CLOSURE', 'kfd_after': after, 'closure_error': repr(error)}
+
+
 def receive_rebind_stop(q, take, send, ids, cap, case, started, trigger):
     """Same native accounting, with only an observed in-progress bank STOP admitted."""
     row = {'case': case, 'n': len(ids), 'cap': cap, 'input_sha256': q.ids_sha(ids),
@@ -467,18 +481,7 @@ def run(a):
         result.update(status='FAIL_MODALITY_NATIVE_GATE', error=repr(error))
         raise
     finally:
-        until = time.monotonic() + 20
-        after = resources.campaign_kfd([0, 1, 2, 3])
-        while after['status'] != 'OWN_DEVICES_EMPTY' and time.monotonic() < until:
-            time.sleep(.1)
-            after = resources.campaign_kfd([0, 1, 2, 3])
-        result['kfd_after'] = after
-        try:
-            need(after['status'] == 'OWN_DEVICES_EMPTY', 'Modality gate left GPU holders')
-            need(resources.validate_lease(campaign, campaign / 'lease-plan.private.json', execution['lease_plan_sha256']) == owner,
-                 'Campaign owner changed during modality gate')
-        except Exception as error:
-            result.update(status='FAIL_MODALITY_NATIVE_CLOSURE', closure_error=repr(error))
+        result.update(close_resources(resources, campaign, execution, owner))
         result['finished_ns'] = time.time_ns()
         write(out / 'receipt.private.json', result)
     print(json.dumps({'status': result['status'], 'out': str(out)}, sort_keys=True), flush=True)

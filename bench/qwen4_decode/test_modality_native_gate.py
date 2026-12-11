@@ -159,5 +159,38 @@ class StopBoundaryTests(unittest.TestCase):
             self.receive(changed=lambda raw: raw.replace(' 0 experts_streamed=', ' 91 experts_streamed='))
 
 
+class ClosureBoundaryTests(unittest.TestCase):
+    def test_retained_holders_record_terminal_failure(self):
+        class Resources:
+            def campaign_kfd(self, gpus, timeout):
+                self.args = gpus, timeout
+                raise RuntimeError('synthetic retained holder')
+        resources = Resources()
+        result = G.close_resources(resources, Path('/synthetic'), {'lease_plan_sha256': 'pin'}, {'owner': 1})
+        self.assertEqual(resources.args, ([0, 1, 2, 3], 20))
+        self.assertEqual(result['status'], 'FAIL_MODALITY_NATIVE_CLOSURE')
+        self.assertIsNone(result['kfd_after'])
+        self.assertIn('synthetic retained holder', result['closure_error'])
+
+    def test_empty_and_same_owner(self):
+        class Resources:
+            def campaign_kfd(self, gpus, timeout):
+                return {'status': 'OWN_DEVICES_EMPTY'}
+            def validate_lease(self, *args):
+                return {'owner': 1}
+        result = G.close_resources(Resources(), Path('/synthetic'), {'lease_plan_sha256': 'pin'}, {'owner': 1})
+        self.assertEqual(result, {'kfd_after': {'status': 'OWN_DEVICES_EMPTY'}})
+
+    def test_changed_owner_records_failure(self):
+        class Resources:
+            def campaign_kfd(self, gpus, timeout):
+                return {'status': 'OWN_DEVICES_EMPTY'}
+            def validate_lease(self, *args):
+                return {'owner': 2}
+        result = G.close_resources(Resources(), Path('/synthetic'), {'lease_plan_sha256': 'pin'}, {'owner': 1})
+        self.assertEqual(result['status'], 'FAIL_MODALITY_NATIVE_CLOSURE')
+        self.assertEqual(result['kfd_after']['status'], 'OWN_DEVICES_EMPTY')
+
+
 if __name__ == '__main__':
     unittest.main()
