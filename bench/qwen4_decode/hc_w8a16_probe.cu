@@ -73,7 +73,9 @@ template <class T> struct Buffer {
 };
 #include "hc_w8a16.cuh"
 const char *arm_name(int mode) {
-  constexpr const char *names[] = {"selected", "A8_A8", "A8_A16", "A16_A16"};
+  constexpr const char *names[] = {"selected",    "A8_A16",     "A16_A16",
+                                   "single",      "tile",       "stripe",
+                                   "stripe_pair", "stripe_last"};
   return names[mode];
 }
 struct Frame {
@@ -246,11 +248,21 @@ struct DeviceBank {
   }
 };
 struct Weights {
-  DeviceBank qdown, qup;
+  DeviceBank qdown, qup, striped;
+  static Original stripe(const Original &w) {
+    Original out = w;
+    for (int row = 0; row < LR + HC; ++row)
+      for (int g = 0; g < D / 32; ++g)
+        for (int b = 0; b < 2; ++b)
+          memcpy(out.codes.data() + row * D + b * (D / 2) + g * 16,
+                 w.codes.data() + row * D + g * 32 + b * 16, 16);
+    return out;
+  }
   std::vector<uint16_t> down, up, inject;
   Buffer<uint16_t> d_down{size_t(LR) * D}, d_up{size_t(D) * LR},
       d_inject{size_t(HC) * D};
-  Weights(Pack &p, const Frame &f, const Source &s) : qdown(s.down), qup(s.up) {
+  Weights(Pack &p, const Frame &f, const Source &s)
+      : qdown(s.down), qup(s.up), striped(stripe(s.down)) {
     const std::string stem = "blk." + std::to_string(f.h[4]) + "." +
                              (f.h[5] ? "hc_ffn_" : "hc_attn_");
     down = p.bf16(stem + "down.weight", D, LR);
@@ -382,7 +394,7 @@ struct Op {
     norm.put(f.f[8].data(), D);
   }
   template <int K> void candidate(bool alias) {
-    Native a{w.qdown.view(),
+    Native a{mode >= 5 ? w.striped.view() : w.qdown.view(),
              w.qup.view(),
              {low.p, high.p, scales.p},
              {hlow.p, hhigh.p, hscales.p},
@@ -398,12 +410,31 @@ struct Op {
              mixed.p,
              apply_mask,
              eps};
-    if (mode == 1)
-      launch_native<K, false, false>(a, stream);
-    else if (mode == 2)
+    switch (mode) {
+    case 1:
       launch_native<K, false, true>(a, stream);
-    else
+      break;
+    case 2:
       launch_native<K, true, true>(a, stream);
+      break;
+    case 3:
+      launch_r1<K, 3>(a, sync.p, stream);
+      break;
+    case 4:
+      launch_r1<K, 4>(a, sync.p, stream);
+      break;
+    case 5:
+      launch_r1<K, 5>(a, sync.p, stream);
+      break;
+    case 6:
+      launch_r1<K, 6>(a, sync.p, stream);
+      break;
+    case 7:
+      launch_r1<K, 7>(a, sync.p, stream);
+      break;
+    default:
+      throw std::runtime_error("unexpected native arm");
+    }
   }
   void execute(bool alias = false) {
     if (mode) {
@@ -551,9 +582,11 @@ int main(int argc, char **argv) {
                 "repeats\":%d}\n",
                 repeats);
     const int t = int(a.h[6]);
-    std::array<std::unique_ptr<Op>, 4> op;
-    std::array<Snapshot, 4> own;
-    for (int mode = 0; mode < 4; ++mode) {
+    constexpr int arms = 8;
+    Snapshot wide_b;
+    std::array<std::unique_ptr<Op>, arms> op;
+    std::array<Snapshot, arms> own;
+    for (int mode = 0; mode < arms; ++mode) {
       op[mode] = std::make_unique<Op>(mode, t, repeats, weights, a);
       auto &arm = *op[mode];
       arm.run();
@@ -563,6 +596,12 @@ int main(int argc, char **argv) {
       arm.run();
       auto own_b = arm.snapshot();
       errors(own_b, ref_b, b, arm_name(mode));
+      if (mode == 2)
+        wide_b = own_b;
+      if (mode > 2) {
+        exact(own[mode], own[2], "r1 A vs native A16");
+        exact(own_b, wide_b, "r1 B vs native A16");
+      }
       if (!mode) {
         for (int i = 0; i < 5; ++i)
           need(own[0].f[i] == a.f[i + 3] && own_b.f[i] == b.f[i + 3],
@@ -580,17 +619,18 @@ int main(int argc, char **argv) {
     for (int warm = 0; warm < 3; ++warm)
       for (auto &arm : op)
         arm->run();
-    std::array<std::vector<double>, 4> samples;
+    std::array<std::vector<double>, arms> samples;
     for (int c = 0; c < cycles; ++c)
-      for (int slot : {0, 1, 2, 3, 3, 2, 1, 0}) {
-        int mode = (slot + c) % 4;
+      for (int i = 0; i < 2 * arms; ++i) {
+        int slot = i < arms ? i : 2 * arms - 1 - i;
+        int mode = (slot + c) % arms;
         double cost = op[mode]->run();
         samples[mode].push_back(cost);
         printf("{\"kind\":\"sample\",\"T\":%d,\"cycle\":%d,\"arm\":\"%s\",\"hc_"
                "plus_q8_us\":%.6f}\n",
                t, c, arm_name(mode), cost);
       }
-    for (int mode = 0; mode < 4; ++mode) {
+    for (int mode = 0; mode < arms; ++mode) {
       exact(op[mode]->snapshot(), own[mode], "timed own output differs");
       double med = percentile(samples[mode], .5);
       printf(
