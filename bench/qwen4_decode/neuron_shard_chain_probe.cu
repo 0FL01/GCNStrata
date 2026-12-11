@@ -67,12 +67,19 @@ struct Chain {
     std::vector<int> boundary;
     std::vector<const char*> stage_names;
     bool profile;
+    using Compute = void(*)(DeviceArm&,void*);
+    Compute custom_compute=nullptr;void* compute_context=nullptr;const char* custom_variant=nullptr;
+    const char* name() const {return custom_variant?custom_variant:arm.name;}
+    const char* variant() const {return custom_variant?custom_variant:variant_names[arm.d[0]->variant];}
 
-    Chain(Arm& a,int k,Transport tr,const std::array<int,4>& launch_order,bool prof):
-        arm(a),steps(k),kernels_per_step(tr==Transport::Baseline?12:9),transport(tr),order(launch_order),profile(prof) {
+    Chain(Arm& a,int k,Transport tr,const std::array<int,4>& launch_order,bool prof,
+          Compute compute=nullptr,void* context=nullptr,int compute_nodes=7,const char* label=nullptr):
+        arm(a),steps(k),kernels_per_step(compute_nodes+(tr==Transport::Baseline?5:2)),transport(tr),order(launch_order),profile(prof),
+        custom_compute(compute),compute_context(context),custom_variant(label) {
+        if(compute_nodes<1||compute_nodes>16||bool(compute)!=bool(context)||bool(compute)!=bool(label))fail("custom compute descriptor");
         if(arm.ranks!=4||(steps!=1&&steps!=16))fail("bounded four-rank K1/K16 chain required");
-        if(tr==Transport::Baseline){boundary={0,7,8,9,10,11,12};stage_names={"compute","publish","signal","acquire","reduce","shared"};}
-        else{boundary={0,7,8,9};stage_names={"compute","chunk_push","shared"};}
+        if(tr==Transport::Baseline){boundary={0,compute_nodes,compute_nodes+1,compute_nodes+2,compute_nodes+3,compute_nodes+4,compute_nodes+5};stage_names={"compute","publish","signal","acquire","reduce","shared"};}
+        else{boundary={0,compute_nodes,compute_nodes+1,compute_nodes+2};stage_names={"compute","chunk_push","shared"};}
         try {
             std::array<void*,4> streams;
             for(int r=0;r<4;++r){streams[r]=arm.d[r]->input.stream;d[r]=std::make_unique<ChainRank>();
@@ -82,7 +89,7 @@ struct Chain {
             for(int r=0;r<4;++r)capture(r);
             if(!exchange.seal(error))fail("chain exchange seal: "+error);
             std::printf("{\"kind\":\"chain_inventory\",\"actual_tokens\":%d,\"arm\":\"%s\",\"variant\":\"%s\",\"transport\":\"%s\",\"K\":%d,\"kernel_nodes_per_rank\":%d,\"stage_events_per_rank\":%zu,\"all_step_outputs_retained\":true,\"exchange_bytes_per_rank\":%zu}\n",
-                arm.frame.t,arm.name,variant_names[arm.d[0]->variant],transport_name(transport),steps,kernels_per_step*steps,
+                arm.frame.t,name(),variant(),transport_name(transport),steps,kernels_per_step*steps,
                 profile?1+size_t(steps)*stage_names.size():0,exchange.resident_bytes_per_rank());
         }catch(...){cleanup(true);throw;}
     }
@@ -103,7 +110,7 @@ struct Chain {
             ck(cudaStreamBeginCapture(a.input.stream,cudaStreamCaptureModeThreadLocal),"chain capture begin");capturing=true;
             std::string error;
             for(int step=0;step<steps;++step){
-                a.compute();
+                if(custom_compute)custom_compute(a,compute_context);else a.compute();
                 if(!exchange.record(r,step,arm.frame.t,15,a.partial.as<float>(),a.sum.as<float>(),error))fail("chain record: "+error);
                 add_shared<<<(arm.frame.t*N+255)/256,256,0,a.input.stream>>>(a.sum.as<float>(),a.input.sh.as<float>(),arm.frame.t*N,
                     dest.output.as<float>()+size_t(step)*arm.frame.t*N);
@@ -120,9 +127,9 @@ struct Chain {
                 ck(hipGraphKernelNodeGetParams(nodes[size_t(step)*kernels_per_step+j],&next),"chain repeated kernel params");
                 if(next.func!=first.func||!same_dim(next.gridDim,first.gridDim)||!same_dim(next.blockDim,first.blockDim)||next.sharedMemBytes!=first.sharedMemBytes)
                     fail("recurring kernel/geometry differs");}
-            if(steps==1){const char* name=hipKernelNameRefByPtr(first.func,a.input.stream);
+            if(steps==1){const char* kernel_name=hipKernelNameRefByPtr(first.func,a.input.stream);
                 std::printf("{\"kind\":\"chain_dispatch\",\"actual_tokens\":%d,\"arm\":\"%s\",\"transport\":\"%s\",\"rank\":%d,\"index\":%d,\"kernel\":%s,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u]}\n",
-                    arm.frame.t,arm.name,transport_name(transport),r,j,json_string(name?name:"unavailable").c_str(),first.gridDim.x,first.gridDim.y,first.gridDim.z,
+                    arm.frame.t,name(),transport_name(transport),r,j,json_string(kernel_name?kernel_name:"unavailable").c_str(),first.gridDim.x,first.gridDim.y,first.gridDim.z,
                     first.blockDim.x,first.blockDim.y,first.blockDim.z);}
         }
         dest.clean.dev=r;ck(cudaGraphInstantiate(&dest.clean.exec,graph.graph,nullptr,nullptr,0),"chain clean instantiate");
@@ -176,12 +183,12 @@ struct Chain {
         for(int r=0;r<4;++r)arm.d[r]->input.x.put(arm.frame.x);
         run(false);check(expected_a,"chain restored A");
         if(profile){run(true);check(expected_a,"clean/stage graph");}
-        std::printf("{\"kind\":\"chain_gate\",\"actual_tokens\":%d,\"arm\":\"%s\",\"transport\":\"%s\",\"K\":%d,\"same_graph_ABA\":true,\"all_steps_all_ranks_exact\":true,\"reference\":\"independent_one_step_R2_graph_same_arithmetic\",\"B_scope\":\"diagnostic_minus_0.75_input_with_actual_route_and_shared\",\"epoch_fresh_each_replay\":true,\"output_hash_A\":\"%016llx\"}\n",
-            arm.frame.t,arm.name,transport_name(transport),steps,(unsigned long long)hash_bytes(expected_a.data(),expected_a.size()));
+        std::printf("{\"kind\":\"chain_gate\",\"actual_tokens\":%d,\"arm\":\"%s\",\"transport\":\"%s\",\"K\":%d,\"same_graph_ABA\":true,\"all_steps_all_ranks_exact\":true,\"reference\":\"%s\",\"B_scope\":\"diagnostic_minus_0.75_input_with_actual_route_and_shared\",\"epoch_fresh_each_replay\":true,\"output_hash_A\":\"%016llx\"}\n",
+            arm.frame.t,name(),transport_name(transport),steps,custom_compute?"independent_local_graph_plus_CPU_ranktree":"independent_one_step_R2_graph_same_arithmetic",(unsigned long long)hash_bytes(expected_a.data(),expected_a.size()));
     }
     void print(const ChainMeasurement& m,int sample_id,int cycle,int sample_order,bool instrumented) {
         std::printf("{\"kind\":\"chain_timing\",\"sample_id\":%d,\"cycle\":%d,\"order\":%d,\"actual_tokens\":%d,\"arm\":\"%s\",\"variant\":\"%s\",\"transport\":\"%s\",\"K\":%d,\"instrumented\":%s,\"epoch\":%llu,\"monotonic_ns\":%llu,\"realtime_ns\":%llu,\"host_completion_us\":%.6f,\"host_begin_us\":%.6f,\"host_enqueue_us\":%.6f,\"host_finish_witness_us\":%.6f,\"host_query_us\":%.6f,\"max_rank_gpu_us\":%.6f,\"rank_gpu_us\":[%.6f,%.6f,%.6f,%.6f],\"rank_enqueue_begin_us\":[%.6f,%.6f,%.6f,%.6f],\"rank_enqueue_end_us\":[%.6f,%.6f,%.6f,%.6f]}\n",
-            sample_id,cycle,sample_order,arm.frame.t,arm.name,variant_names[arm.d[0]->variant],transport_name(transport),steps,instrumented?"true":"false",
+            sample_id,cycle,sample_order,arm.frame.t,name(),variant(),transport_name(transport),steps,instrumented?"true":"false",
             (unsigned long long)m.epoch,(unsigned long long)m.monotonic_ns,(unsigned long long)m.realtime_ns,m.host_completion_us,m.begin_us,m.enqueue_us,m.finish_witness_us,m.query_us,m.gpu_us,
             m.rank_us[0],m.rank_us[1],m.rank_us[2],m.rank_us[3],m.enqueue_begin_us[0],m.enqueue_begin_us[1],m.enqueue_begin_us[2],m.enqueue_begin_us[3],
             m.enqueue_end_us[0],m.enqueue_end_us[1],m.enqueue_end_us[2],m.enqueue_end_us[3]);
@@ -209,6 +216,7 @@ double median(std::vector<double> x) {
 }
 } // namespace
 
+#ifndef STRATA_NEURON_CHAIN_NO_MAIN
 int main(int argc,char** argv) {
     try {
         if(argc!=6&&argc!=7)fail("usage: neuron_shard_chain_probe GGUF_CSV ACTUAL_CAPTURE_CSV CYCLES current|push8 clean|stages [LAUNCH_ORDER=0,1,2,3]");
@@ -270,3 +278,5 @@ int main(int argc,char** argv) {
         std::puts("{\"kind\":\"pass\",\"scope\":\"actual-weight repeated component chain; no model or AgentOps qualification\"}");return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"neuron_shard_chain_probe: %s\n",e.what());return 1;}
 }
+
+#endif // STRATA_NEURON_CHAIN_NO_MAIN
