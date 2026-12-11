@@ -1,0 +1,36 @@
+GPU 0 start 2026-11-11T20:28:54Z
+g0-ctest17 rc=0
+g0-L0-T1 rc=0
+g0-L0-T2 rc=0
+g0-L0-T3 rc=0
+g0-L0-T4 rc=0
+g0-L0-mixedT8 rc=0
+g0-L2-T1 rc=0
+g0-L2-T2 rc=0
+g0-L2-T3 rc=0
+g0-L2-T4 rc=0
+g0-L2-mixedT8 rc=0
+g0-L16-T1 rc=0
+g0-L16-T2 rc=0
+g0-L16-T3 rc=0
+g0-L16-T4 rc=0
+g0-L16-mixedT8 rc=0
+GPU 0 done 2026-11-11T20:29:17Z
+GPU 1 start 2026-11-11T20:29:17Z
+g1-ctest17 rc=0
+g1-L0-T1 rc=0
+g1-L0-T2 rc=0
+g1-L0-T3 rc=0
+g1-L0-T4 rc=0
+g1-L0-mixedT8 rc=0
+g1-L2-T1 rc=0
+g1-L2-T2 rc=0
+g1-L2-T3 rc=0
+g1-L2-T4 rc=0
+g1-L2-mixedT8 rc=0
+g1-L16-T1 rc=0
+g1-L16-T2 rc=0
+g1-L16-T3 rc=0
+g1-L16-T4 rc=0
+g1-L16-mixedT8 rc=0
+GPU 1 done 2026-11-11T20:29:39Z
