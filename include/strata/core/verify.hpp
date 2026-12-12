@@ -627,6 +627,7 @@ private:
     void* top_results_ = nullptr;
     void* top_local_ = nullptr;
     uint32_t top_seq_ = 0;
+    int64_t tap_seen_ns_ = 0, tap_merge_ns_ = 0;
     bool top_active(int T) const;
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;

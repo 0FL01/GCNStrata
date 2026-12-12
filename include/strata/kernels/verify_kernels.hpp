@@ -81,16 +81,19 @@ void wait_copy_i32_from_mapped(const uint32_t* flag, uint32_t value, int32_t* ds
 /// calls (the last block resets it).  Volatile because on RDNA a plain store to mapped memory can sit in the L2.
 /// `drop` (mapped, may be null): a test hook - nonzero leaves the flag down, as if the publish were lost.
 void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int64_t nb, const float* c, int64_t nc,
-                     uint32_t* counter, uint32_t* flag, void* stream, const uint32_t* drop = nullptr);
+                     uint32_t* counter, uint32_t* flag, void* stream, const uint32_t* drop = nullptr,
+                     unsigned long long* times = nullptr);
 /// Publish disjoint row slices into an existing full-window [R][bo][inj] image.
 /// All payload stores precede the monotonically increasing microbatch value.
 /// Calls on the producer stream are ordered and leave counter zero.
 void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, const float* b, int64_t nb,
                            float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
-                           uint32_t value, void* stream, const uint32_t* drop = nullptr);
+                           uint32_t value, void* stream, const uint32_t* drop = nullptr,
+                           unsigned long long* published = nullptr);
 /// The reading stage's hand-off wait, bounded: spin until *flag >= value, or after timeout_ns (0: no bound) set
 /// *err = 1 (mapped) and return, so the window's graph completes and the host fails the window cleanly.
-void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream);
+void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream,
+                  unsigned long long* interval = nullptr);
 /// wait_flag_ge, also writing the GPU's clock (ns, gpu_stamp's) as the kernel starts into *t_in and as it returns
 /// into *t_out (either may be null): the verify window's PCIe-share balance, at no extra launch.
 void wait_flag_ge_stamped(const uint32_t* flag, uint32_t value, unsigned long long* t_in, unsigned long long* t_out,
@@ -100,6 +103,8 @@ void wait_flag_ge_stamped(const uint32_t* flag, uint32_t value, unsigned long lo
 void gpu_stamp(unsigned long long* buf, int i, void* stream);
 /// an empty one-thread kernel (a graph node that does nothing: STRATA_DUMMY_NODES measures what a node costs in a window)
 void gpu_noop(void* stream);
+void timed_tap_copy(float* dst, const float* src, int rows, int width, int stride,
+                    unsigned long long* times, void* stream);
 /// dst[r][0, w) = src[r][0, w) for `rows` rows of source stride `src_w` floats (the query half of each q/gate head
 /// pair): the strided device-to-device cudaMemcpy2DAsync as a kernel, so the window's chain stays kernel to kernel.
 /// w and src_w multiples of 4 floats, both pointers 16-byte aligned.
@@ -172,8 +177,10 @@ void row_top_prob(const float* logits, int n_rows, int n_vocab, const int32_t* i
 uint64_t argmax_rows_scratch_bytes(int n_rows);
 /// argmax_rows plus the #879 guard on the same reads (gfx906 STRATA_GFX906_ARGMAX_NF): `flags` as
 /// logits_nonfinite_rows writes them for the host's "any word of the row" test (word 0 holds the row's answer)
-void argmax_rows_nf(const float* logits, int n_rows, int n, void* scratch, int32_t* out, uint32_t* flags, void* stream);
-void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t* out, void* stream);
+void argmax_rows_nf(const float* logits, int n_rows, int n, void* scratch, int32_t* out, uint32_t* flags, void* stream,
+                     unsigned long long* times = nullptr);
+void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t* out, void* stream,
+                     unsigned long long* times = nullptr);
 /// row_top_prob over 8 blocks a row, each computing 4 of its 32 warps' sums, the row's last block adding the 32 in
 /// order: bitwise row_top_prob.  `scratch`: row_top_prob_scratch_bytes(n_rows), zero before the first launch.
 uint64_t row_top_prob_scratch_bytes(int n_rows);
@@ -213,7 +220,8 @@ inline HeadPick merge_head_picks(const HeadPick* first, int rows) {
     }
     return best;
 }
-void head_pick(const float* logits, int T, int rows, void* scratch, HeadPick* mapped, void* stream);
+void head_pick(const float* logits, int T, int rows, void* scratch, HeadPick* mapped, void* stream,
+                     unsigned long long* times = nullptr);
 
 /// gfx906 STRATA_GFX906_HEAD_SPLIT: the verify head's rows over the head's card ("A") and peer cards. A writes the
 /// window's q8_1 input and then its window number into mapped host memory (head_split_publish); the host, polling that
@@ -230,7 +238,8 @@ struct HeadSplitLinks {
     const uint32_t* done[kHeadSplitMaxSlots] = {};      ///< on A: slot j's window number once its rows are in
 };
 /// xq -> hin (mapped host, `bytes`), then ++ctr[0] -> *hseq (mapped host)
-void head_split_publish(const void* xq, int bytes, void* hin, uint32_t* hseq, uint32_t* ctr, void* stream);
+void head_split_publish(const void* xq, int bytes, void* hin, uint32_t* hseq, uint32_t* ctr, void* stream,
+                     unsigned long long* times = nullptr);
 /// `stage`: slot j's rows at stage + (b[j] - b[0]) * max_t, [T][b[j+1] - b[j]]; into logits[t * vocab + row]
 /// `stat` (device, optional): [0] += this window's wait for the slots, [1] = max, [2] += 1 (s_memrealtime ticks)
 void head_split_gather(const HeadSplitLinks& links, const uint32_t* ctr, const float* stage, int max_t, float* logits,

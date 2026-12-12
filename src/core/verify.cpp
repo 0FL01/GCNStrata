@@ -442,6 +442,10 @@ const unsigned long long g_split_wait_ns = [] {
     const char* e = std::getenv("STRATA_SPLIT_WAIT_MS");
     return (unsigned long long) (e != nullptr ? std::atoll(e) : 30000) * 1000000ull;
 }();
+// Diagnostic build only: per-owner wall-clock deltas from existing GPU
+// operations. No graph nodes or extra waits. Never subtract across owners.
+const bool handoff_times = std::getenv("STRATA_SWIFT_TAPS") &&
+                           std::atoi(std::getenv("STRATA_SWIFT_TAPS")) == 1;
 // test hook: STRATA_TEST_HANDOFF_DROP=N - the writing stage's N-th window (1-based) leaves its hand-off flag down, as
 // if the publish were lost; the reading stage's bounded wait (or the host's) must then end the window cleanly.
 const int64_t g_test_drop = [] {
@@ -886,7 +890,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         if (!mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) { err = "verify: hand-off test word allocation failed"; return false; }
     }
     if (hflag_in_d_ != nullptr && herr_h_ == nullptr &&
-        !mapped(64, (void**) &herr_h_, (void**) &herr_d_)) { err = "verify: hand-off error word allocation failed"; return false; }
+        !mapped(handoff_times ? 576 : 64, (void**) &herr_h_, (void**) &herr_d_)) { err = "verify: hand-off error word allocation failed"; return false; }
     if (g_trace && trace_h_ == nullptr) {   // #649: the breadcrumbs, mapped so they read while the GPU hangs
         trace_n_ = (size_t) (g.n_layers + 1) * kProfPer * 2;
         if (!mapped(trace_n_ * 8, (void**) &trace_h_, (void**) &trace_m_)) {
@@ -1124,6 +1128,9 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 
 const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) (g_->hc * g_->n_embd); }
 
+static int64_t tap_host_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
 #include "verify_target_head.inc"
 
 // ================================ THE WINDOW, AS CAPTURED ================================
@@ -1155,6 +1162,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool micro_requested = qwen4_micro_pipeline_requested();
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
+    // After the error cache line: 8 wait words, 5 x 8 tap rows,
+    // TP4 input publication, 8 local pick rows. No prefill/batch sampling.
+    auto* times = handoff_times && herr_d_ && !batch_rec_ && T <= 8 && micro_requested
+        ? reinterpret_cast<unsigned long long*>(herr_d_ + 16) : nullptr;
     const bool micro = micro_requested && G > 1;
     const bool tile_requested = fused_gr_tile32_requested();
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
@@ -1315,7 +1326,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (lb_ > 0 && !micro) {
         const float* hin = hand_in_ + (size_t) hrow0 * HB;   // the group's rows: [R][bo][inj] contiguous
         // the overlapped split: this graph was launched before the previous stage finished - wait for its hand-off
-        if (hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
+        if (hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs, times);
         phase_stamp(Q4Phase::WaitDone);
         copy_from_mapped(R_, hin, (int64_t) T * HC * N, cs);
         if (!loop_steps_) {
@@ -1558,7 +1569,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                 // Qwen4's checkpoint consumes the mixed, normalized block input.
                 // gr_read_group has materialized mixed_ on this stream already.
-                if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
+                if (times) {
+                    timed_tap_copy(dst, mixed_ + (size_t)tb * N, n, int(N), int(KT * N),
+                                   times + 8 + tk * 8 + tb, cs);
+                } else if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
                         (size_t) N * sizeof(float), (size_t) N * sizeof(float), n, cudaMemcpyDeviceToDevice, cs) != cudaSuccess) {
                     err = "verify: Qwen4 DFlash2 block-input tap copy";
                     return false;
@@ -2706,7 +2720,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             micro_stamp(MicroTracePhase::GroupEntry, grp);
             if (lb_ > 0) {
                 const float* hin = hand_in_ + (size_t)hrow0 * HB;
-                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
+                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs,
+                    times ? times + 2 * grp : nullptr);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
                 copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
@@ -2725,7 +2740,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
                     hout + (size_t)T * HC * N + (size_t)tb * N, bo_ + tb * N, (int64_t)n * N,
                     hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
-                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
+                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr,
+                    times && hdrop_d_ ? reinterpret_cast<unsigned long long*>(hdrop_d_ + 8) + grp : nullptr);
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
@@ -2753,7 +2769,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (hflag_out_d_ != nullptr && !batch_rec_) {   // the overlapped split: payload + the next stage's flag
             phase_stamp(Q4Phase::HandoffBegin);
             handoff_publish(hout, R_, (int64_t) T * HC * N, bo_, (int64_t) T * N, inj2_, (int64_t) T * HC, hcount_d_,
-                            hflag_out_d_, cs, g_test_drop > 0 ? hdrop_d_ : nullptr);   // the test word only with the hook on
+                            hflag_out_d_, cs, g_test_drop > 0 ? hdrop_d_ : nullptr,
+                            times ? reinterpret_cast<unsigned long long*>(hdrop_d_ + 8) : nullptr);
             phase_stamp(Q4Phase::HandoffDone);
             phase_stamp(Q4Phase::StageDone);
             return true;
@@ -2837,10 +2854,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
                 phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
                 if (top_active(T)) {
-                    head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs);
+                    head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs, times ? times + 48 : nullptr);
                     if (!target_rows(head_->weights(), xq_, head_logits_, T, cs))
                         throw std::runtime_error("target TP4: local Q8 rows unavailable");
-                    head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
+                    head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs, times ? times + 49 : nullptr);
                     // Comparator only: run the unchanged head and sampler below on the same input.
                     if (top_check_) native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int)N, (int)n_vocab_, T, cs);
                 } else if (dense_peers_.active(T)) {
@@ -2880,9 +2897,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (compact) {
             // Host merges the mapped picks after all four streams finish.
         } else if (nf_fused) {
-            strata::kernels::argmax_rows_nf(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, m_nf_, cs);
+            strata::kernels::argmax_rows_nf(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, m_nf_, cs, times ? times + 49 : nullptr);
         } else if (argmax_rows_wanted()) {   // sm_80 to sm_89: the pick over many blocks a row (bitwise the one-block kernel's)
-            argmax_rows(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, cs);
+            argmax_rows(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, cs, times ? times + 49 : nullptr);
         } else {
             SamplerParams sp;
             sp.greedy = true;
@@ -3615,6 +3632,10 @@ void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
     // the overlapped split: the next stage's graph is launched after this, and must see THIS window's raise
     if (hflag_out_h_ != nullptr) *(volatile uint32_t*) hflag_out_h_ = 0;
     if (herr_h_ != nullptr) *(volatile uint32_t*) herr_h_ = 0;
+    if (handoff_times) {
+        if (herr_h_) std::memset(herr_h_ + 16, 0, 512);
+        if (hdrop_h_) std::memset(hdrop_h_ + 8, 0, 32);
+    }
     if (hdrop_h_ != nullptr) *(volatile uint32_t*) hdrop_h_ = (g_test_drop > 0 && windows + 1 == g_test_drop) ? 1u : 0u;
     std::atomic_thread_fence(std::memory_order_seq_cst);
     _mm_sfence();
@@ -4378,6 +4399,44 @@ bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* 
         return false;
     }
     if (n_keep < 1 || n_keep > last_t_) { err = "verify: commit count out of range"; return false; }
+    if (handoff_times && device_ >= 2 && herr_h_ && taps_ && last_t_ <= 8 && qwen4_micro_pipeline_setting() == 4) {
+        const auto* t = reinterpret_cast<const volatile unsigned long long*>(herr_h_ + 16);
+        const auto* pub = hdrop_h_ ? reinterpret_cast<const volatile unsigned long long*>(hdrop_h_ + 8) : nullptr;
+        const int groups = qwen4_micro_pipeline_groups(last_t_, 4);
+        unsigned long long pick = 0;
+        unsigned long long helper2 = 0;
+        if (device_ == 3 && !t[48]) {
+            // Odd widths bypass TP4: the issuer computes the whole vocabulary.
+            for (int r = 0; r < last_t_; ++r) {
+                if (!t[49+r]) { pick = 0; break; }
+                if (t[49+r] > pick) pick = t[49+r];
+            }
+        } else if (t[48] && top_results_) {
+            // TP4 shard 3 runs on PP2. Report its own clock, never GPU3's.
+            const auto* peer = reinterpret_cast<const volatile unsigned long long*>(
+                static_cast<const strata::kernels::HeadPick*>(top_results_) + 32);
+            for (int r = 0; r < last_t_; ++r) {
+                if (!t[49+r] || !peer[r]) { pick = helper2 = 0; break; }
+                if (t[49+r] > pick) pick = t[49+r];
+                if (peer[r] > helper2) helper2 = peer[r];
+            }
+        }
+        for (int i = 0; i < groups; ++i) {
+            const int begin = qwen4_micro_pipeline_begin(last_t_, groups, i);
+            const int end = qwen4_micro_pipeline_begin(last_t_, groups, i+1);
+            unsigned long long ready[5]{};
+            for (int k = 0; k < 5; ++k)
+                for (int r = begin; r < end; ++r) {
+                    const auto stamp = t[8 + 8*k + r];
+                    if (!stamp) { ready[k] = 0; break; }
+                    if (stamp > ready[k]) ready[k] = stamp;
+                }
+            std::fprintf(stderr, "PP_TAP %d %d %d %lld %d %d %d %d %d %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %lld %lld %llu\n",
+                         device_, int(lb_), int(le_), (long long)last_pos0_, last_t_, n_keep, i, begin, end,
+                         t[2*i], t[2*i+1], pub ? pub[i] : 0ULL, ready[0], ready[1], ready[2], ready[3], ready[4],
+                         t[48], pick, t[48] ? (long long)tap_seen_ns_ : 0LL, t[48] ? (long long)tap_merge_ns_ : 0LL, helper2);
+        }
+    }
     if (strata::kernels::dflash_qwen::taps_dump_enabled() && g_ != nullptr && taps_ != nullptr) {   // measurement: the kept rows' taps
         namespace dq = strata::kernels::dflash_qwen;
         const int64_t le = le_ < 0 ? g_->n_layers : le_;

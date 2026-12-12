@@ -903,7 +903,7 @@ struct ArgRow {
 // word of the row set", so the row mask is logits_nonfinite_rows'
 template <bool NF = false, bool Compact = false>
 __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int per_block, ArgRow* __restrict__ rows,
-                                   int32_t* out, uint32_t* flags = nullptr, HeadPick* picks = nullptr) {
+                                   int32_t* out, uint32_t* flags = nullptr, HeadPick* picks = nullptr, volatile unsigned long long* times = nullptr) {
     const int row = (int) blockIdx.y, b = (int) blockIdx.x, nb = (int) gridDim.x;
     unsigned* counter = &rows[row].counter;
     float* pv = rows[row].v;
@@ -945,8 +945,10 @@ __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int 
     }
     arg_block(bv, bi, n);
     if (threadIdx.x == 0) {
-        if (Compact) picks[row] = {bv, bi, (uint32_t)bad};
-        else out[row] = bi < n ? bi : 0;   // no value above -inf: 0, as the one-block kernel
+        if (Compact) {
+            picks[row] = {bv, bi, (uint32_t)bad};
+        } else out[row] = bi < n ? bi : 0;   // no value above -inf: 0, as the one-block kernel
+        if (times) times[row] = wall_clock64() * 40ull;
         *counter = 0;
     }
 }
@@ -955,26 +957,29 @@ __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int 
 
 uint64_t argmax_rows_scratch_bytes(int n_rows) { return (uint64_t) n_rows * sizeof(ArgRow); }
 
-void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t* out, void* stream) {
+void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t* out, void* stream,
+                     unsigned long long* times) {
     if (n_rows <= 0) return;
     const int nb = std::min(kArgMaxBlocks, std::max(1, (n + 4095) / 4096));
     const int per_block = (n + nb - 1) / nb;
     argmax_rows_kernel<<<dim3((unsigned) nb, (unsigned) n_rows), kArgThreads, 0, (cudaStream_t) stream>>>(
-        logits, n, per_block, (ArgRow*) scratch, out);
+        logits, n, per_block, (ArgRow*) scratch, out, nullptr, nullptr, times);
     check("argmax_rows");
 }
-void head_pick(const float* logits, int T, int rows, void* scratch, HeadPick* mapped, void* stream) {
+void head_pick(const float* logits, int T, int rows, void* scratch, HeadPick* mapped, void* stream,
+                     unsigned long long* times) {
     const int nb = std::min(kArgMaxBlocks, (rows + 4095) / 4096);
     argmax_rows_kernel<true, true><<<dim3((unsigned) nb, (unsigned) T), kArgThreads, 0, (cudaStream_t) stream>>>(
-        logits, rows, (rows + nb - 1) / nb, (ArgRow*) scratch, nullptr, nullptr, mapped);
+        logits, rows, (rows + nb - 1) / nb, (ArgRow*) scratch, nullptr, nullptr, mapped, times);
     check("head_pick");
 }
-void argmax_rows_nf(const float* logits, int n_rows, int n, void* scratch, int32_t* out, uint32_t* flags, void* stream) {
+void argmax_rows_nf(const float* logits, int n_rows, int n, void* scratch, int32_t* out, uint32_t* flags, void* stream,
+                     unsigned long long* times) {
     if (n_rows <= 0) return;
     const int nb = std::min(kArgMaxBlocks, std::max(1, (n + 4095) / 4096));
     const int per_block = (n + nb - 1) / nb;
     argmax_rows_kernel<true><<<dim3((unsigned) nb, (unsigned) n_rows), kArgThreads, 0, (cudaStream_t) stream>>>(
-        logits, n, per_block, (ArgRow*) scratch, out, flags);
+        logits, n, per_block, (ArgRow*) scratch, out, flags, nullptr, times);
     check("argmax_rows_nf");
 }
 
@@ -1264,8 +1269,8 @@ __device__ __forceinline__ unsigned long long strata_now_ns() {
 // marking *err = 1 (mapped) so the host fails the window instead of using a stale hand-off.  The window's later
 // kernels still run (on whatever the hand-off buffer holds) so the graph completes and no stream is left hanging.
 __global__ void wait_handoff_kernel(const volatile uint32_t* flag, uint32_t value, uint32_t* err,
-                                    unsigned long long timeout_ns) {
-    const unsigned long long t0 = timeout_ns ? strata_now_ns() : 0ull;
+                                    unsigned long long timeout_ns, volatile unsigned long long* interval) {
+    const unsigned long long t0 = (timeout_ns || interval) ? strata_now_ns() : 0ull;
     while (*flag < value) {
         strata_spin_pause();
         if (timeout_ns && strata_now_ns() - t0 > timeout_ns) {
@@ -1275,11 +1280,16 @@ __global__ void wait_handoff_kernel(const volatile uint32_t* flag, uint32_t valu
         }
     }
     __threadfence_system();
+    if (interval) {
+        const auto end = strata_now_ns();
+        interval[0] = t0;
+        interval[1] = end;
+    }
 }
 
 __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, int64_t na, const float* __restrict__ b,
                                        int64_t nb, const float* __restrict__ c, int64_t nc, uint32_t* counter,
-                                       uint32_t* flag, const volatile uint32_t* drop) {
+                                       uint32_t* flag, const volatile uint32_t* drop, volatile unsigned long long* times) {
     const int64_t n = na + nb + nc;
     volatile float* const out = dst;
     for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (int64_t) gridDim.x * blockDim.x)
@@ -1291,6 +1301,7 @@ __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, 
         if (prev == gridDim.x - 1) {   // every block's payload is out: raise the next stage's flag
             *(volatile uint32_t*) counter = 0u;
             __threadfence_system();
+            if (times) *times = strata_now_ns();
             if (drop == nullptr || *drop == 0u) {   // test hook (STRATA_TEST_HANDOFF_DROP): a lost publish
                 *(volatile uint32_t*) flag = 1u;
                 __threadfence_system();
@@ -1303,7 +1314,7 @@ __global__ void handoff_publish_parts_kernel(float* da, const float* a, int64_t 
                                               float* db, const float* b, int64_t nb,
                                               float* dc, const float* c, int64_t nc,
                                               uint32_t* counter, uint32_t* flag, uint32_t value,
-                                              const volatile uint32_t* drop) {
+                                              const volatile uint32_t* drop, volatile unsigned long long* published) {
     const int64_t total = na + nb + nc;
     for (int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x; i < total;
          i += (int64_t)gridDim.x * blockDim.x) {
@@ -1318,6 +1329,7 @@ __global__ void handoff_publish_parts_kernel(float* da, const float* a, int64_t 
         if (previous == gridDim.x - 1) {
             *(volatile uint32_t*)counter = 0;
             __threadfence_system();
+            if (published) *published = strata_now_ns();
             if (!drop || *drop == 0) {
                 *(volatile uint32_t*)flag = value;
                 __threadfence_system();
@@ -1336,13 +1348,31 @@ __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint3
 }
 }  // namespace
 
-void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream) {
-    wait_handoff_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, err, timeout_ns);
+// Replace the strided D2D tap copy, not an additional marker dispatch.
+// One CTA owns a complete row. Group readiness is the latest row stamp.
+__global__ void timed_tap_kernel(float* dst, const float* src, int width, int stride,
+                                 volatile unsigned long long* times) {
+    const int row = blockIdx.x;
+    for (int i = threadIdx.x; i < width; i += blockDim.x)
+        dst[row * stride + i] = src[row * width + i];
+    __syncthreads();
+    if (!threadIdx.x) times[row] = strata_now_ns();
+}
+void timed_tap_copy(float* dst, const float* src, int rows, int width, int stride,
+                    unsigned long long* times, void* stream) {
+    timed_tap_kernel<<<rows, 256, 0, (cudaStream_t)stream>>>(dst, src, width, stride, times);
+    check("timed_tap_copy");
+}
+
+void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream,
+                  unsigned long long* interval) {
+    wait_handoff_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, err, timeout_ns, interval);
     check("wait_handoff");
 }
 
 void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int64_t nb, const float* c, int64_t nc,
-                     uint32_t* counter, uint32_t* flag, void* stream, const uint32_t* drop) {
+                     uint32_t* counter, uint32_t* flag, void* stream, const uint32_t* drop,
+                     unsigned long long* times) {
     const int64_t n = na + nb + nc;
     if (n <= 0 || dst == nullptr || counter == nullptr || flag == nullptr) {
         std::fprintf(stderr, "handoff_publish: invalid arguments\n");
@@ -1350,13 +1380,13 @@ void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int
     }
     const int64_t nb256 = (n + 255) / 256;
     const int blocks = (int) (nb256 < 64 ? nb256 : 64);
-    handoff_publish_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(dst, a, na, b, nb, c, nc, counter, flag, drop);
+    handoff_publish_kernel<<<blocks, 256, 0, (cudaStream_t) stream>>>(dst, a, na, b, nb, c, nc, counter, flag, drop, times);
     check("handoff_publish");
 }
 
 void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, const float* b, int64_t nb,
                            float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
-                           uint32_t value, void* stream, const uint32_t* drop) {
+                           uint32_t value, void* stream, const uint32_t* drop, unsigned long long* published) {
     if (!da || !a || !db || !b || !dc || !c || !counter || !flag || na <= 0 || nb <= 0 || nc <= 0 ||
         value < 1 || value > 4) {
         std::fprintf(stderr, "handoff_publish_parts: invalid arguments\n");
@@ -1365,7 +1395,7 @@ void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, con
     const int64_t needed = (na + nb + nc + 255) / 256;
     const int blocks = int(needed < 64 ? needed : 64);
     handoff_publish_parts_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        da, a, na, db, b, nb, dc, c, nc, counter, flag, value, drop);
+        da, a, na, db, b, nb, dc, c, nc, counter, flag, value, drop, published);
     check("handoff_publish_parts");
 }
 
@@ -1704,12 +1734,16 @@ __device__ inline uint32_t hs_ld(const uint32_t* p) { return __hip_atomic_load(p
 __device__ inline void hs_st(uint32_t* p, uint32_t v) { __hip_atomic_store(p, v, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM); }
 constexpr uint64_t kHsTimeout = 375000000ull;   // 15 s of s_memrealtime (25 MHz on gfx906), inside the 20 s window watchdog
 __global__ void head_split_publish_kernel(const uint4* __restrict__ xq, int n16, uint4* hin, uint32_t* hseq,
-                                          uint32_t* ctr) {
+                                          uint32_t* ctr, volatile unsigned long long* times) {
     const uint32_t seq = ctr[0] + 1;
     for (int i = threadIdx.x; i < n16; i += blockDim.x) hin[i] = xq[i];
     __threadfence_system();
     __syncthreads();
-    if (threadIdx.x == 0) { ctr[0] = seq; hs_st(hseq, seq); }
+    if (threadIdx.x == 0) {
+        ctr[0] = seq;
+        if (times) *times = strata_now_ns();
+        hs_st(hseq, seq);
+    }
 }
 __global__ void head_split_gather_kernel(HeadSplitLinks L, const uint32_t* ctr, const float* stage, int MT,
                                          float* logits, int T, int vocab, uint32_t* err, unsigned long long* stat) {
@@ -1759,9 +1793,10 @@ __global__ void head_split_peer_out_kernel(const float4* __restrict__ y, int tot
     }
 }
 }  // namespace
-void head_split_publish(const void* xq, int bytes, void* hin, uint32_t* hseq, uint32_t* ctr, void* stream) {
+void head_split_publish(const void* xq, int bytes, void* hin, uint32_t* hseq, uint32_t* ctr, void* stream,
+                     unsigned long long* times) {
     head_split_publish_kernel<<<1, 256, 0, static_cast<cudaStream_t>(stream)>>>(static_cast<const uint4*>(xq), bytes / 16,
-                                                                              static_cast<uint4*>(hin), hseq, ctr);
+                                                                              static_cast<uint4*>(hin), hseq, ctr, times);
 }
 void head_split_gather(const HeadSplitLinks& links, const uint32_t* ctr, const float* stage, int max_t, float* logits,
                        int T, int vocab, uint32_t* err, unsigned long long* stat, void* stream) {

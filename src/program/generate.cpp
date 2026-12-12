@@ -13386,6 +13386,16 @@ int main(int argc, char** argv) {
                 const int kept_rows = merged ? T : strata::core::serve_stop_bound(a + 1, max_new - produced_n, outv.data(), [&](int32_t y) {
                     return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
                 });
+                // The selected target and STOP-bounded prefix exist only on the host.
+                static const bool tap_probe = std::getenv("STRATA_SWIFT_TAPS") &&
+                    std::atoi(std::getenv("STRATA_SWIFT_TAPS")) == 1;
+                if (tap_probe && target_tp && T <= 8) {
+                    const auto now = Clock::now();
+                    std::fprintf(stderr, "PP_ACCEPT %lld %d %d %d %d %d %lld %lld\n",
+                        (long long)p, T, a, kept_rows, int(first_window), int(merged),
+                        (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(tw0.time_since_epoch()).count(),
+                        (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+                }
                 if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
                 if (chain_n > 0) { ++chain_windows; chain_drafts += chain_n; chain_ok += std::max(0, a - (proposal_width - 1)); }
                 if (!from_sfx && !first_window)

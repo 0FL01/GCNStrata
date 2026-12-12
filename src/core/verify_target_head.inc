@@ -94,7 +94,7 @@ bool Verifier::top_setup(std::string& err) {
     };
     if (!mapped((void**)&hs_in_h_, &hs_in_d_, 8*kTopInput) ||
         !mapped((void**)&hs_seq_h_, (void**)&hs_seq_d_, 64) ||
-        !mapped(&top_results_, &top_local_, 4*8*sizeof(HeadPick)) ||
+        !mapped(&top_results_, &top_local_, 4*8*sizeof(HeadPick) + (handoff_times ? 64 : 0)) ||
         cudaMalloc((void**)&hs_ctr_, 64) != cudaSuccess ||
         cudaMemsetAsync(hs_ctr_, 0, 64, cs_) != cudaSuccess ||
         cudaMemsetAsync(arg_scratch_, 0, argmax_rows_scratch_bytes(8), cs_) != cudaSuccess ||
@@ -134,7 +134,8 @@ bool Verifier::top_setup(std::string& err) {
             try {
                 head_split_peer_in(p.hin_d, p.hseq_d, p.xq, T*kTopInput, p.words, p.s);
                 ok = target_rows(top_bank_[k], p.xq, p.y, T, p.s);
-                if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s);
+                if (ok) head_pick(p.y, T, kTopRows, p.words+16, picks+(k+1)*8, p.s,
+                    handoff_times && k == 2 ? reinterpret_cast<unsigned long long*>(picks + 32) : nullptr);
             } catch (const std::exception&) { ok = false; }
             cudaGraph_t graph = nullptr;
             const auto ce = cudaStreamEndCapture(p.s, &graph);
@@ -152,6 +153,7 @@ bool Verifier::top_setup(std::string& err) {
 bool Verifier::top_launch(int T, std::string& err) {
     // GPU3 publishes after consuming the last MICRO group. Also drain each
     // upstream stage explicitly: even a failed handoff cannot race a helper.
+    if (handoff_times) std::memset(static_cast<strata::kernels::HeadPick*>(top_results_) + 32, 0, 64);
     ++top_seq_;
     unsigned polls = 0;
     while (*(volatile uint32_t*)hs_seq_h_ != top_seq_) {
@@ -163,6 +165,7 @@ bool Verifier::top_launch(int T, std::string& err) {
         }
         _mm_pause();
     }
+    if (handoff_times) tap_seen_ns_ = tap_host_ns();
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
         if (cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||
@@ -207,6 +210,7 @@ bool Verifier::top_finish(int T, std::string& err) {
         std::fill_n(flags, kNonfiniteBlocks, 0u);
         flags[0] = bad;
     }
+    if (handoff_times) tap_merge_ns_ = tap_host_ns();
     if (top_check_) std::fprintf(stderr, "target TP4: exact T=%d rows=%d\n", T, T);
     return true;
 }
