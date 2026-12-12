@@ -166,3 +166,21 @@ census, cumulative rounding and clean bracketing. The extracted
 the old campaign and qualification CLI. These tests are CPU evidence; completed
 hardware gates for an unchanged runtime need not be repeated for documentation
 or tooling cleanup.
+
+### Private V7 matched-width measurement
+
+The trace build alone accepts `STRATA_Q4_WIDTH_DIAGNOSTIC=record` or `match`.
+Use only with the offline pinned greedy corpus. Record the **actual** clean
+schedule first; histogram counts from an older run cannot reconstruct it.
+Each request writes up to 8192 private records under `/q4-width-out` after
+decode. Match mounts the clean directory read-only at `/q4-width-in`. These
+files contain pending token IDs; do not print, publish or commit them.
+
+Match still asks the real drafter, computes margins and calls the adaptive
+selector. Only its prefix length is replaced, after checking the next position,
+pending anchor, available B and returned step count. The actual verifier input
+is checked again. Missing, extra or malformed records fail the measurement.
+No proposal or output is supplied by the schedule. Require identical ordered
+records, output IDs, finish, fresh/reuse, acceptance, ask and depth counters
+across record-clean, matched-phase and matched-clean. Phase overhead still
+perturbs execution; the matched arms do not measure free adaptive selection.
