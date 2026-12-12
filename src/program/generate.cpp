@@ -5235,7 +5235,22 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,"strata generate: STRATA_Q5_DOWN_EXACT requires Qwen4 gfx906\n"); return 2;
 #endif
     }
-    if (df2_head4) {
+    const char* target_env = std::getenv("STRATA_Q4_TARGET_TP4");
+    const char* check_env = std::getenv("STRATA_Q4_TARGET_CHECK");
+    const bool target_tp = target_env && !std::strcmp(target_env, "1");
+    const bool target_check = check_env && !std::strcmp(check_env, "1");
+    const char* const dump_first_logits = std::getenv("STRATA_DUMP_FIRST_LOGITS");
+    if ((target_env && !target_tp && std::strcmp(target_env, "0")) ||
+        (check_env && !target_check && std::strcmp(check_env, "0")) || (target_check && !target_tp)) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_TARGET_TP4 and STRATA_Q4_TARGET_CHECK require 0 or 1; CHECK requires TP4\n");
+        return 2;
+    }
+    if (target_tp && (dump_first_logits || o.no_capture || !o.serve || o.batch || o.pipeline_windows ||
+                      strata::core::qwen4_micro_pipeline_setting() != 4)) {
+        std::fprintf(stderr, "strata generate: target TP4 requires captured single-stream MICRO4 serve without DUMP_FIRST_LOGITS\n");
+        return 2;
+    }
+    if (df2_head4 || target_tp) {
         // MICRO4 above also enforces single-stream PW0, immutable banks, no
         // prefill loans and no alternate verifier/peer/branch experiments.
         const char* dev = std::getenv("STRATA_DFLASH2_DEV");
@@ -5247,7 +5262,7 @@ int main(int argc, char** argv) {
               stages[0]->dev != 1 || stages[1]->dev != 2 || stages[2]->dev != 3 || (dev && std::strcmp(dev, "3"))
             ? "requires owners 0,1,2,3 in order and drafter on GPU3"
             : std::getenv("STRATA_DFLASH2_REPLAY") ? "incompatible with replay" : nullptr;
-        if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4: %s\n", why); return 2; }
+        if (why) { std::fprintf(stderr, "strata generate: %s: %s\n", target_tp ? "STRATA_Q4_TARGET_TP4" : "STRATA_DFLASH2_QWEN_HEAD_TP4", why); return 2; }
     }
     const char* df2_tap_env = std::getenv("STRATA_DFLASH2_TAP_CACHE");
     const bool df2_tap_cache = df2_tap_env && std::strcmp(df2_tap_env, "1") == 0;
@@ -10060,7 +10075,7 @@ int main(int argc, char** argv) {
             return 1;
         }
 
-        if (df2_head4) {
+        if (df2_head4 || target_tp) {
             // Late admission: caches, owned prefill scratch and verifier buffers
             // have their normal size. Never trade away an expert or a chunk to
             // fit a shard. Keep the configured reserve PLUS lazy graph/BLAS room.
@@ -10070,16 +10085,21 @@ int main(int argc, char** argv) {
             const int later = o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
             if (!df2 || df2_dev != 3 || xcache.resident() != 2560 ||
                 std::any_of(stages.begin(), stages.end(), [](const auto& st) { return st->cache.resident() != 2560; })) {
-                std::fprintf(stderr, "strata serve: DFlash2 HEAD4 requires GPU3 draft and 2560 resident experts per owner\n");
+                std::fprintf(stderr, "strata serve: TP4 requires GPU3 draft and 2560 resident experts per owner\n");
                 return 1;
             }
             try {
-                df2->split_head(true, floor_bytes(o.vram_reserve_mib), floor_bytes(later));
+                const size_t primary_floor = floor_bytes(o.vram_reserve_mib), later_floor = floor_bytes(later);
+                if (df2_head4) df2->split_head(true, primary_floor, later_floor);
+                if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err)) {
+                    std::fprintf(stderr, "strata serve: target TP4 admission failed: %s\n", err.c_str());
+                    return 1;
+                }
             } catch (const std::exception& e) {
-                std::fprintf(stderr, "strata serve: DFlash2 HEAD4 admission failed: %s\n", e.what());
+                std::fprintf(stderr, "strata serve: TP4 admission failed: %s\n", e.what());
                 return 1;
             }
-            std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=62080 prefill=%lld\n",
+            if (df2_head4) std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=62080 prefill=%lld\n",
                          (long long)o.prefill_chunk);
         }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
@@ -13243,9 +13263,9 @@ int main(int argc, char** argv) {
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
-                ver.picks_only(std::getenv("STRATA_DUMP_FIRST_LOGITS") == nullptr);
+                if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
-                ver.picks_only(false);
+                if (target_tp) ver.picks_only(false);
                 if (!window_ok || drive.d.failed) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
@@ -13254,7 +13274,7 @@ int main(int argc, char** argv) {
                 // Diagnostics (as in generate): STRATA_DUMP_FIRST_LOGITS=<path> writes the logits of each request's first
                 // window to <path>.<n>, so the prompt paths (a peer card's share, a split) can be compared by KL
                 if (first_window) {
-                    static const char* fl = std::getenv("STRATA_DUMP_FIRST_LOGITS");
+                    const char* fl = dump_first_logits;
                     static int fl_n = 0;
                     if (fl != nullptr) {
                         std::vector<float> row((size_t) ver.vocab());

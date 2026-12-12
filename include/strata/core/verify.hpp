@@ -176,6 +176,7 @@ public:
     /// Counters of the rejection path (windows judged, drafts kept / offered over its rows with a q list).
     int64_t spec_windows = 0;
 
+    bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err);
     // Only the serve decode loop may waive materialization of full target logits.
     void picks_only(bool on) { if (next_) next_->picks_only(on); else picks_only_ = on; }
     /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose
@@ -611,7 +612,9 @@ private:
         cudaGraphExec_t exec[2][kHsMaxT + 1] = {};   ///< [slot][T]
     };
     // Qwen4 target TP4: fixed shard per GPU, separate capture from full-logit callers.
-    bool picks_only_ = false, top_ready_ = false, top_tried_ = false, top_check_ = false;
+    bool picks_only_ = false, top_ready_ = false, top_chain_ = false, top_check_ = false;
+    bool top_poisoned_ = false;
+    size_t top_floor_[4] = {};
     cudaGraphExec_t top_exec_[9] = {};
     cudaGraphExec_t top_peer_[3][9] = {};
     cudaStream_t top_owner_[3] = {};
@@ -620,7 +623,10 @@ private:
     void* top_local_ = nullptr;
     uint32_t top_seq_ = 0;
     bool top_active(int T) const;
-    void top_setup();
+    bool top_setup(std::string& err);
+    bool top_capacity(bool pending, std::string& err) const;
+    bool top_drain() noexcept;
+    bool run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out, std::string& err);
     bool top_launch(int T, std::string& err);
     bool top_finish(int T, std::string& err);
     cudaGraphExec_t& window_exec(int T) { return top_active(T) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }

@@ -570,6 +570,7 @@ void Verifier::diag(std::FILE* f) const {
 }
 
 Verifier::~Verifier() {
+    const OnDevice owner(device_);
     const Verifier* self = this;
     g_diag_verifier.compare_exchange_strong(self, nullptr);
     for (auto& slot : g_live) {
@@ -2875,12 +2876,19 @@ void Verifier::refresh_ar() {
 }
 
 void Verifier::hs_free() {
+    const OnDevice owner(device_);
     const NativeHead::Split* sp = head_ != nullptr ? &head_->split() : nullptr;
+    bool drained = true;
     for (int k = 0; k < 3; ++k) {
         HeadSplitPeer& p = hs_[k];
         if (p.s || top_bank_[k] || (sp && k < sp->n)) {
             const OnDevice on(sp && sp->n ? sp->dev[k] : k);
-            if (p.s) cudaStreamSynchronize(p.s);
+            if (p.s && cudaStreamSynchronize(p.s) != cudaSuccess && top_bank_[k]) {
+                // Lost device: the helper might still address the mailbox.
+                // Leave its allocations to process teardown, not a later retry.
+                drained = false;
+                continue;
+            }
             for (auto& e : top_peer_[k]) {
                 if (e) cudaGraphExecDestroy(e);
                 e = nullptr;
@@ -2899,11 +2907,12 @@ void Verifier::hs_free() {
     for (void* d : {(void*) hs_done_, (void*) hs_stage_, (void*) hs_ctr_, (void*) hs_stat_})
         if (d) cudaFree(d);
     hs_stat_ = nullptr;
-    if (top_results_) cudaFreeHost(top_results_);
+    if (top_results_ && drained) cudaFreeHost(top_results_);
+    if (!drained) std::fprintf(stderr, "target TP4: helper teardown failed; retaining mapped buffers until exit\n");
     top_results_ = top_local_ = nullptr;
     top_ready_ = false;
     for (void* h : {(void*) hs_in_h_, (void*) hs_seq_h_, (void*) hs_err_h_})
-        if (h) cudaFreeHost(h);
+        if (h && drained) cudaFreeHost(h);
     hs_done_ = nullptr; hs_stage_ = nullptr; hs_ctr_ = nullptr;
     hs_in_h_ = nullptr; hs_in_d_ = nullptr; hs_seq_h_ = hs_seq_d_ = nullptr; hs_err_h_ = hs_err_d_ = nullptr;
     hs_n_ = hs_m_ = 0;
@@ -3318,6 +3327,12 @@ bool Verifier::capture(int T, std::string& err) {
     if (!made) return false;
     const cudaError_t ue = cudaGraphUpload(exec_t, cs_);
     const cudaError_t us = cudaStreamSynchronize(cs_);
+    if (top_chain_ && (ue != cudaSuccess || us != cudaSuccess)) {
+        err = "target TP4: owner graph upload/sync failed on GPU" + std::to_string(device_);
+        cudaGraphExecDestroy(exec_t);
+        exec_t = nullptr;
+        return false;
+    }
     // Bind direct-return peer graphs only after owner capture has closed.
     if (dense_peers_.selective() && (ue != cudaSuccess || us != cudaSuccess || !dense_peers_.capture(T,err))) {
         if (err.empty()) err="verify: selective owner graph upload failed";
@@ -3459,7 +3474,16 @@ bool Verifier::capture_commit(std::string& err) {
         return false;
     }
     cudaGraphDestroy(graph);
-    if (loop_steps_ && always_publish_ &&
+    if (top_chain_) {
+        const auto upload = cudaGraphUpload(commit_exec_, cs_);
+        const auto sync = cudaStreamSynchronize(cs_);
+        if (upload != cudaSuccess || sync != cudaSuccess) {
+            err = "target TP4: commit graph upload/sync failed on GPU" + std::to_string(device_);
+            cudaGraphExecDestroy(commit_exec_);
+            commit_exec_ = nullptr;
+            return false;
+        }
+    } else if (loop_steps_ && always_publish_ &&
         (cudaGraphUpload(commit_exec_,cs_)!=cudaSuccess || cudaStreamSynchronize(cs_)!=cudaSuccess)) {
         err="known-wave commit graph upload failed"; return false;
     }
@@ -3608,6 +3632,29 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
 
 bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
                    std::string& err) {
+    if (top_poisoned_) { err = "target TP4: previous window failed; restart required"; return false; }
+    if (!top_chain_ || lb_ != 0) return run_window(T, tokens, pos0, pool, user, out, err);
+    // The root outlives every prelaunch thread and recursive owner. A failed
+    // window (including a partial helper launch) must not reuse the mailbox,
+    // counters or pending state. Drain all slots even if one sync fails.
+    struct TargetRound {
+        Verifier* root;
+        bool complete = false;
+        ~TargetRound() {
+            if (complete) return;
+            for (auto* stage = root; stage; stage = stage->next_) {
+                stage->top_poisoned_ = true;
+                if (stage->top_ready_ && !stage->top_drain())
+                    std::fprintf(stderr, "target TP4: helper drain failed; restart required\n");
+            }
+        }
+    } round{this};
+    round.complete = run_window(T, tokens, pos0, pool, user, out, err);
+    return round.complete;
+}
+
+bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool, void* user, int32_t* out,
+                          std::string& err) {
     using namespace strata::kernels;
     const OnDevice on_device(device_);
     // Owner0 owns the window guard. Each stage drains its three foreign
@@ -3645,19 +3692,6 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         // A peer setup allocates on every participant. Prepare the complete
         // PP chain before any graph can spin on a cross-device phase: the
         // usual one-stage lookahead may otherwise allocate on an active peer.
-        static const bool target_tp = gfx906_opt_in("STRATA_Q4_TARGET_TP4");
-        if (target_tp && qwen4_micro_pipeline_setting() == 4 && next_ && next_->next_ && next_->next_->next_) {
-            auto* last = next_->next_->next_;
-            if (!last->top_tried_ && last->picks_only_ && !last->next_ && last->device_ == 3 &&
-                last->sampling_.greedy && !last->sampling_.logit_bias && !last->hist_d_ && !last->spec_q_ &&
-                T >= 2 && T <= 8 && !(T & 1)) {
-                const OnDevice on(3);
-                last->top_owner_[0] = cs_;
-                last->top_owner_[1] = next_->cs_;
-                last->top_owner_[2] = next_->next_->cs_;
-                last->top_setup();
-            }
-        }
         bool captured = false;
         for (Verifier* stage = this; stage != nullptr; stage = stage->next_) {
             const OnDevice on_stage(stage->device_);
@@ -3695,6 +3729,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                 }
             }
         }
+        if (captured && top_chain_ && !top_capacity(false, err)) return false;
         if (captured && ep_window_ && !ep_window_->check_capacity(err)) return false;
         if (captured && dense_peers_.selective() && !dense_peers_.check_capacity(err)) return false;
     }
@@ -3957,12 +3992,14 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         if (hs_triggered_ < hs_launched_ && cudaStreamQuery(cs_) != cudaErrorNotReady) break;
         _mm_pause();
     }
-    if (top_active(T) && !top_launch(T, err)) return false;
+    // Even if helper submission fails midway, drain the already running
+    // head owner here. TargetRound drains all helpers on either failure.
+    const bool target_submitted = !top_active(T) || top_launch(T, err);
     trace_ev("SYNC", -1, -1, 0);
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
-    if (top_active(T) && !top_finish(T, err)) return false;
+    if (!target_submitted || (top_active(T) && !top_finish(T, err))) return false;
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;
@@ -4225,6 +4262,7 @@ bool Verifier::can_defer_primary_commit(const PrimaryCommitContext& context) con
 }
 
 bool Verifier::commit(int n_keep, std::string& err, const PrimaryCommitContext* context) {
+    if (top_poisoned_) { err = "target TP4: cannot commit a failed window"; return false; }
     const OnDevice on_device(device_);
     const bool defer_this = context != nullptr && can_defer_primary_commit(*context);
     if (primary_commit_live_ || (defer_this && commit_pending_)) {
