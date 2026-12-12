@@ -2628,6 +2628,17 @@ int64_t Prefill::plan_chunk(int64_t n) const {
     const double pipe = pipe_value();
     const int stages = stage_count();
     if (pipe <= 0.0 || hand_in_ != nullptr || stages < 2) return 0;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    // Research only: change the logical segment, not the allocated buffer or
+    // its kernel admission. Record the ordinary plan once for resume/STOP.
+    if (stages == 4 && pipe == 512 && impl_->T == 4096 && n >= 384 && n <= 1024) {
+        static const int pieces = [] {
+            const char* p = std::getenv("STRATA_Q4_WARM_PIECES");
+            return p && (p[0] == '2' || p[0] == '3') && !p[1] ? p[0] - '0' : 0;
+        }();
+        if (pieces) return ((n + pieces * 32 - 1) / (pieces * 32)) * 32;
+    }
+#endif
     return pipeline_chunk(n, impl_->T, stages, pipe > 1.0 ? pipe : 0.0);
 }
 void Prefill::force_chunk(int64_t chunk, bool single, bool planned) {
