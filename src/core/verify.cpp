@@ -2559,6 +2559,24 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
             } else if (direct512(l, n)) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
+                // Independent edge mask: 1=IQ4_XS, 2=Tail56, 3=both. Keep
+                // middle mode 2 independently selectable for matched screens.
+                static const int edges=[] {
+                    const char* v=std::getenv("STRATA_Q4_GU_EDGES");
+                    if(!v) return 0;
+                    if(*v<'0' || *v>'3' || v[1]) { std::fprintf(stderr,"GU_EDGES: expected 0..3\n"); std::exit(1); }
+                    return *v-'0';
+                }();
+                const bool early=lay.fmt[l].gu_type==23 && down5_layer(l);
+                const int edge_mode=n==2 && ((early && (edges&1)) || (tail56_layer(l) && (edges&2))) ? 2 : 0;
+                if(edge_mode) {
+                    static thread_local bool seen[40]={};
+                    if(!seen[l]) {
+                        seen[l]=true;
+                        std::fprintf(stderr,"GU_EDGES=%d dev=%d layer=%d T2 %s cta=1024 extra_bytes=0\n",
+                                     edges,device_,int(l),early?"IQ4_XS/down5":"Q5_K/tail56");
+                    }
+                }
                 if (down5_layer(l)) {
                     static const int interleave=[] {
                         const char* v=std::getenv("STRATA_Q4_GU_INTERLEAVE");
@@ -2578,12 +2596,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     native_qwen4_down5(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,down5_bank_+size_t(l-down5_first_)*256*kDown5Bytes,
                         down5_sources_+size_t(l-down5_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
-                        hit_scratch_,parts_out,m_plan_err_,cs,gu_mode);
+                        hit_scratch_,parts_out,m_plan_err_,cs,early?edge_mode:gu_mode);
                 } else if (tail56_layer(l)) {
                     native_qwen4_tail56(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,tail56_bank_+size_t(l-tail56_first_)*256*kTail56Bytes,
                         tail56_sources_+size_t(l-tail56_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
-                        hit_scratch_,parts_out,m_plan_err_,cs);
+                        hit_scratch_,parts_out,m_plan_err_,cs,edge_mode);
                 } else {
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
                         hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,

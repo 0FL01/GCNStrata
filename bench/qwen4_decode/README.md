@@ -184,3 +184,20 @@ threads with 32-lane dots; 3 uses 512 threads with 16-lane dots and local
 XOR16; 4 repeats 1 without LDS activation staging. Only T2 Q4_K with Down5
 selects a variant. Check `GU_INTERLEAVE=N dev=D layer=L T2 Q4_K down5=1
 extra_bytes=0`. The other widths, IQ4_XS, Q5_K tail and sidecars are unchanged.
+
+### T2 edge owners (research only)
+
+`qwen4_head_ep4_cost_probe --gu-edges TRUNK.gguf frame1.bin,frame2.bin CYCLES`
+selects L0–7 IQ4_XS + Down5 or L32–39 Q5_K + Tail56 from the frame header.
+Zero cycles checks host sidecar roundtrips and captured integer GU terms;
+positive cycles use the same paired full/isolated and native graphs and
+route guards as `--gu-interleave`. Require `kind=gu_edges`, `exact=true`,
+`slot_guards=true`, and `gu=23` or `13` respectively. Compare each format
+separately. Do not mix the native original-Down and R12 sidecar timings.
+
+`STRATA_Q4_GU_EDGES` is a bit mask: unset/0 control, 1 IQ4_XS, 2 Tail56,
+3 both. `STRATA_Q4_GU_INTERLEAVE` still controls only Q4_K. Hold that flag
+constant across edge arms. Expect `GU_EDGES=M dev=D layer=L T2 F cta=1024
+extra_bytes=0`, with F `IQ4_XS/down5` or `Q5_K/tail56`. Both kernels use
+16×16 CTAs of 1024 threads for T2: one 32-lane group per hidden row, one
+Q8 block per CTA. Original weights, sidecars and scratch sizes are unchanged.

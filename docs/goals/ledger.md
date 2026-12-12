@@ -304,3 +304,17 @@ frames L10/20/29 parsed. Device parity, full-chain ABBA, traffic and native
 regressions unmeasured. Use `bash bench.bash '1 2 3 4' 32 10 29` only in an
 exclusive lab. Require exact HQ, parts, captured output, repeat, invalid route
 and recovery guards; reject isolated-only gains. Not deployed.
+
+### Swift13 GU T2 edge owners — pending device screen
+
+Parent reports `113892e6` Q4_K mode 2 on gfx906 GU 63.20→57.28 µs,
+routed chain 96.80→91.52 µs. Do not infer model speed or transfer that
+result to the other formats. `research/swift13-gutail` tests the same
+1024-thread geometry with two independent IQ4_XS integer streams and
+original nonlinear lookup, or Tail56 Q5_K slices using the existing scale
+bank. No additional HBM allocation. CPU-only build and 32 actual T2 frames
+at `amude:~/strata-rd/swift13-gutail` (`cpu.jsonl`): 16,777,216 IQ groups,
+67,108,864 Q5 slice terms exact. VGPR 61→55 / 43→38; LDS 2560→2560 /
+256→4352 bytes; no private segment. Verify device HQ, partials, combine,
+route rejection/recovery and matched full ABBA before native screening.
+Device parity and performance unmeasured; not deployed.

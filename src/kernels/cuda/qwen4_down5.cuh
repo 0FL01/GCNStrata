@@ -1,5 +1,4 @@
 // Included inside strata::kernels next to direct512_gu.
-#include "qwen4_gu_interleave.cuh"
 namespace {
 // Each physical lane owns logical lanes t and t+16. The two uint4 planes
 // store their four dot4 operands in order, not sign-centered: raw 0..31
@@ -109,7 +108,11 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
             static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
         check("down5/gu_hq");
     };
-    if(mode) {
+    if(mode==2 && gu_type==23 && tokens==2) {
+        gu_edges<true><<<dim3(16,entries),1024,0,s>>>(ids,resident,cache,offsets,nullptr,sources,
+            static_cast<const block_q8_1*>(xq),resolved,hq,error);
+        check("down5/gu_edges");
+    } else if(mode) {
         if(gu_type!=12 || tokens!=2) { std::fprintf(stderr,"GU_INTERLEAVE: expected Q4_K T2\n"); std::exit(1); }
         auto interleave=[&](auto variant) {
             constexpr int v=decltype(variant)::value, nt=v==2?1024:512;
