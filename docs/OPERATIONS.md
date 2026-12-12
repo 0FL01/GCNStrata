@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+Promoted **2026-12-12 03:19 UTC+3**. R7 `fb515b602f2abb4c942afd8cbdca018973accf56`. Same image, HC/glibc build, frontend, model, drafter and cache6 as R6. Verify live status before use.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-fb515b60-20261212-v1/strata`, SHA256 `559b04cc7cd4d18d483e48f74917ce586068242b053b12ea5e85c287817d9e84`.
+- `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-fb515b60-cache6-20261212-v1.json`, SHA256 `ce07a89a65fec957b8e1f4aaba9f28eaeddb1b798890d12bf241398573e710c6`. Compose `770991b7b74bd91499809460bec7538ec2c394403a07e9d01143510e0d1bbdf3`. Only the four [R7 switches](goals/2026-12-12-architectural-frontier-r7.json) added, literal 1.
+- Direct AgentOps 8/8, 142.545 generated t/s, TTCR 238.326 s. Installed health, auth/rejection, live ELF and two-turn smoke passed (1222/1238 cached).
+
+## Rollback to R6
+
+After idle and GPU ownership checks use `./stratactl rollback compose.yaml.before-pp7-fb515b60-20261212` in `~/strata`. Verify the following SHA, model health and authenticated inference.
+
 Promoted **2026-12-12 01:10 UTC+3**. Build from `ff97c7dbb9d40d76e02676a8b91ac30abf4b94c9` with the same HC/glibc switches as R5. Verify the host before use.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-ff97c7db-20261212-v1/strata`, SHA256 `504010bd82bd720656a3fe31d9dc39edf48bc908fbb23de1282b739498e71a87`.

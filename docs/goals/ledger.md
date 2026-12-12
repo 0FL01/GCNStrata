@@ -6,7 +6,7 @@ Architectural reset, 2026-12-11. [Active goal](2026-12-09-qwen4-decode-frontier-
 
 PP4 is the working production baseline, not a requirement. The active architectural task seeks a substantially better multi-GPU architecture for ≥200 generated t/s single-stream with correct AgentOps results, useful TTCR, 350K and warm reuse. Ownership, scheduling, memory layout, verification and arithmetic may change. Keep the existing profiler, harness and stratactl.
 
-R6 cache6 selected. See [operations](../OPERATIONS.md) for active identity and rollback.
+R7 cache6 selected. See [operations](../OPERATIONS.md) for active identity and rollback.
 
 ## Preserve under a changed architecture
 
@@ -14,7 +14,7 @@ R6 cache6 selected. See [operations](../OPERATIONS.md) for active identity and r
 - Permanent ownership, helper EP/TP, MICRO, tree speculation and GDN carry: retain code and measured limits. Failure of an implementation is not a permanent ban on EP, TP or a new combination.
 - Live-only DFlash/QSA observer/commit drain from 0efd89bc: hardware follow-up in H-live-pp4-r5.
 - G16 bulk source c4c6a142: actual T512 component −25.0%, with scope restrictions; runtime/full-model pending.
-- Arithmetic-preserving router/parallel commit: measured local gains, incomplete release gates. Preserve error-drain fix and failing-before/passing-after proof.
+- Arithmetic-preserving router/parallel commit: promoted in R5. Preserve error-drain fix and failing-before/passing-after proof.
 
 ## Closed unchanged selections
 
@@ -109,3 +109,23 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-native-signed-gu — partial, real chain improves over Direct512
 
 `a19bd7c9` [actual captured routed chain](2026-12-12-native-planes.json): 48 frames/width, 32 ABBA cycles. T2/T3/T8 speed improves on 48/47/40 frames. Mean of medians −8.1/−8.3/−2.2% latency. Original capture and own single-row parity pass. 0.961/0.990/1.053% pooled combined delta **vs captured output**, not FP32 error. T8 monolithic is not MICRO4. CPU sensitivity including hidden Q8, 176 token-layer inputs: FP32 BLAS proxy 0.96561% for R6-like vs 0.95271% signed oriented half2 (better 108/176 inputs, 18/24 layers), 0.94474% refitting activation scale to fixed codes; even unquantized GU inputs with half coefficients give 0.79142% with hidden Q8. No guarantee of acceptance or quality. Price real verifier, yield and memory before deployment.
+
+### H-r7-live-planes — component wins, reject tested integrations
+
+[Actual four-task screens, component timings and hashes](2026-12-12-native-r7-screen.json) on R6. `2909a6f9` contiguous stripe A16 Down cuts VGPR 38→22, complete HC+Q8 T2/3 42.96/49.32→34.17/38.79 µs, exact against `27edb3f1` A16. Tile, two-row and last-arrival variants lose to stripe. But `352f3fa9` A16 full and `3341f0c0` A16 verifier with BF16 prompt both fail retry-debug protected-file boundary. A8 Down + A16 Up passes 4/4 but 137.15 t/s and 124.78 s vs R6 round 137.78 / 121.85. `bf08a089` signed GU also fails retry-debug. Local numerical error and issue rate do not establish trajectory quality. Revisit with changed arithmetic/coverage or a new predictor, not identical A16 stripe semantics.
+
+### H-down5-repack — preserve the cheaper unpack, not the failed profile
+
+[Same screen](2026-12-12-native-r7-screen.json). L0–31 complete T3 average of 64 capture medians: `1e3707a7` signed affine 129.96→108.47 µs; `cee698bc` fails cache-audit turn budget, 3/4. `93600bdf` 16-lane original-code Down preserves d/dmin, slice sums and XOR16 order; 129.92→117.26 µs, exact and faster 256/256 T1/2/3/8. Extra HBM is real: 552 vs 352 B/row, sidecar 2760/2760/2760/552 MiB in `3dfd742a`. Require integrated parity, memory and TTCR.
+
+### H-r7-micro-service — calibrated shape, not blind width exploration
+
+[Same screen](2026-12-12-native-r7-screen.json). R6 warm 1556-token controls 136.66/135.86 vs 114.44/114.90 t/s with per-width medians extrapolating from narrow samples. T4–8 starved. `e72f84ff` seeds *unseen* widths with the observed nonlinear MICRO shape (including T8 cheaper than T7), scaled online until three usable samples. 136.27/135.19→143.33/143.37 but only 137.78→139.51 live, TTCR 121.85→123.07. `5e463773` four logits per lane + ballot keeps rounded ties exact on 65536 rows, T3 16.67→8.50 µs, warm 136.52/136.65→138.28/138.08. Compose in `fb515b60` with paired GDN front on local rows, preserve history at group offset. No assumption of additive gains.
+
+### H-shared-fold-and-anchor — hiding a launch does not remove its cost
+
+[Same screen](2026-12-12-native-r7-screen.json), warm 1556. `a76d7844` shared into routed grids passes bitwise comparator but falls 136.63/136.40→130.42 t/s; Q4 GU VGPR 40→56. `fea321a2` concurrent PP0 first three layers with real TP4 ask recovers most serial split overhead (133.44/131.28→137.43/137.22) but barely beats ordinary 136.85/136.59. No promotion. A deeper cut needs QSA snapshot safety and evidence of net hidden service, not subtracted ask time.
+
+### H-pp4-r7 — accepted on real tasks, V7 adaptive feedback is a confounder
+
+[Qualification](2026-12-12-architectural-frontier-r7.json), four gfx906 `fb515b60`. Same ELF 1556-token 136.56/136.41→145.51/145.26 with prior + wave + local GDN; prior alone 143.39, prior+wave 145.10. Direct 8/8, 137.647→142.545 t/s, 244.546→238.326 s TTCR with unchanged tasks and workspaces, replay stable 28/28 (17 exact draft counters). Both actual 349000+16 and append runs pass. Long diagnostic append decode 294/291 ms vs R6 264/264, not clean timing; investigate long-context width pricing. `8d7a167a` observer changes adaptive T4→T5; use `85b21630` ordered matching rather than treating marker overhead as a fixed tax.
