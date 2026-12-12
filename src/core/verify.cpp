@@ -1157,9 +1157,23 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool micro = micro_requested && G > 1;
     const bool tile_requested = fused_gr_tile32_requested();
+    // Graph-record ablations only: no per-replay selection, events or clocks.
+    const char* halves = tile_requested ? std::getenv("STRATA_HC5_HALF") : nullptr;
+    const char* shared = tile_requested ? std::getenv("STRATA_HC5_SHARED") : nullptr;
+    if (!halves) halves = "both";
+    if (!shared) shared = "reuse";
+    const bool select_half[2] = {!std::strcmp(halves, "attn") || !std::strcmp(halves, "both"),
+                                 !std::strcmp(halves, "ffn") || !std::strcmp(halves, "both")};
+    const bool own_shared = !std::strcmp(shared, "own"), pad_shared = !std::strcmp(shared, "pad");
+    if ((!select_half[0] && !select_half[1] && std::strcmp(halves, "none")) ||
+        (!own_shared && !pad_shared && std::strcmp(shared, "reuse"))) {
+        err = "STRATA_HC5_HALF expects none/attn/ffn/both; STRATA_HC5_SHARED expects own/pad/reuse";
+        return false;
+    }
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
     int tile_reads[2]{}, tile_shared = 0, tile_forks = 0, n3_unfused = 0;
+    int attn_quant = 0, shared_quant = 0, routed_quant = 0, gdn_pairs = 0, gdn_m2 = 0, pair_requests = 0;
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
@@ -1527,7 +1541,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (!moe_capture_.hc().before((int)l,half,T,tb,n,G,!batch_rec_&&!loop_steps_&&!remote_opt_,fa,cs,err)) {
                 hc_capture_ok=false;return false;
             }
-            if (hc_tile) {
+            if (hc_tile && select_half[half]) {
                 for (int k = 0; k < n; ++k)
                     fa[k].q8_mixed = (half ? group_xq : xq_) + (size_t) k * q8_stride;
             }
@@ -1635,7 +1649,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                  (int) HV, n, side_);
                     if (cudaEventRecord(mjoin_, side_) != cudaSuccess) { err = "verify: the GDN gates' branch could not join"; return false; }
                 }
-                if (!q8_attn) quant_in(xm, (int) N);
+                if (!q8_attn) {
+                    quant_in(xm, (int) N);
+                    if (n == 2) ++attn_quant;
+                }
                 LoopRows::GdnAttention adapted_gdn;
                 // Native single-group W1/W2 only. Prefill, split/batched windows, profiled/side-stream
                 // routes and all other tensor/layout contracts retain the original target-specific calls.
@@ -1689,6 +1706,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // Admit only after the actual paired launch. Both modes fuse the
                 // two-row gate/conv and produce group-local Q8; 2 also tiles the recurrence.
                 const bool m2 = micro_gdn && paired && n == 2 && HK == 16 && HV == 32;
+                if (n == 2) {
+                    gdn_pairs += paired;
+                    gdn_m2 += m2;
+                }
                 const bool fuse_ab = m2 || ((!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem);
                 if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
@@ -1862,7 +1883,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     err = "verify: QSA phase detail requires the selected batched native norm/RoPE path";
                     return false;
                 }
-                if (!q8_attn) quant_in(xm, (int) N);
+                if (!q8_attn) {
+                    quant_in(xm, (int) N);
+                    if (n == 2) ++attn_quant;
+                }
                 phase_stamp(Q4Phase::QsaInputDone, int(l));
                 // STRATA_DF_BRANCH: the query side (q and its norm/RoPE/rotation on side 0, the indexer query on side 1)
                 // beside the K/V side; the indexer query joins before the block scores, the query before attention
@@ -2360,12 +2384,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // HC5 wrote nat_xq_ before either fork event. Both streams only
             // read it until ev_join_; shared SwiGLU/down still own sh_xq_.
             const bool tile_ready = hc_tile && q8_ffn && !adapted;
-            qdedup = tile_ready || (g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native);
-            if (tile_ready) {
-                ++tile_shared;
-                if (sh_fork) ++tile_forks;
+            qdedup = tile_ready ? !own_shared : (g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native);
+            if (tile_ready && qdedup) ++tile_shared;
+            if (n == 2 && sh_fork) ++tile_forks;
+            if (qdedup && !q8_ffn) {
+                quantize_q8_1_rows(xm, n, N, group_xq, cs);
+                if (n == 2) ++routed_quant;
             }
-            if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, group_xq, cs);
             if (!shared_expert_native_bf16_enabled()) {
                 if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
                 else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
@@ -2386,11 +2411,21 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!lora(LoopTarget::SharedDown,sg,ff,dst,N)) return false;
                     bf16_gemv_fp32_mmvf_multi(xm,N,(const uint16_t*)wgi->data,sh_g_+tb,1,N,1,n,cs);
                     if (!loop_ok(loop_gfx906::shared_scale(dst,sh_g_+tb,N,n,cs),"shared scale")) return false;
-                } else
-                shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
-                                    sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
-                                    qdedup ? group_xq : nullptr,
-                                    (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
+                } else {
+                    // pad preserves own's shared-stream input quantization node
+                    // but gate/up read the same HC image as reuse. Only scratch
+                    // is overwritten; SwiGLU later replaces it on this stream.
+                    const bool pad = tile_ready && pad_shared;
+                    if (pad) native_quantize_q8_1(xm, nsw.q8_1, N, n, sh_stream);
+                    const bool pair = lfuse_on(n) && g_lfuse_pair();
+                    shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
+                                        sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
+                                        qdedup ? group_xq : nullptr, (sg_ready ? 1 : 0) | (pair ? 2 : 0));
+                    if (n == 2) {
+                        shared_quant += pad || !qdedup;
+                        pair_requests += pair;
+                    }
+                }
                 sg_gated_[grp] = sg_ready;
             } catch (const std::exception& e) {
                 err = std::string("verify shared expert: ") + e.what();
@@ -2402,8 +2437,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         phase_stamp(Q4Phase::SharedDone, int(l));
         if (strata::kernels::cpu::expert_layout().native) {
-            if (!qdedup)
-                if (!q8_ffn) quantize_q8_1_rows(xm, n, N, group_xq, cs);
+            if (!qdedup && !q8_ffn) {
+                quantize_q8_1_rows(xm, n, N, group_xq, cs);
+                if (n == 2) ++routed_quant;
+            }
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
@@ -2711,8 +2748,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         int pairs = 0;
         for (int grp = 0; grp < G; ++grp) pairs += te_[grp] - tb_[grp] == 2;
         std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T%d groups=%d attn=%d ffn=%d shared_reuse=%d sh_fork=%d "
-                             "n2_groups=%d layers=%d n3_unfused=%d\n",
-                     device_, T, G, tile_reads[0], tile_reads[1], tile_shared, tile_forks, pairs, int(le_ - lb_), n3_unfused);
+                             "n2_groups=%d layers=%d n3_unfused=%d half=%s shared=%s n2_quant_attn=%d n2_quant_shared=%d "
+                             "n2_quant_routed=%d n2_gdn_pairs=%d n2_m2=%d n2_shared_pair_requests=%d\n",
+                     device_, T, G, tile_reads[0], tile_reads[1], tile_shared, tile_forks, pairs, int(le_ - lb_), n3_unfused,
+                     halves, shared, attn_quant, shared_quant, routed_quant, gdn_pairs, gdn_m2, pair_requests);
     }
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
         if (micro) {
@@ -3319,6 +3358,8 @@ bool Verifier::capture(int T, std::string& err) {
         std::vector<hipGraphNode_t> nodes(nn);
         hipGraphGetNodes(graph, nodes.data(), &nn);
         std::map<std::string, int> kinds;
+        const bool hc_edges = std::atoi(std::getenv("STRATA_VERIFY_NODES")) == 3;
+        std::map<hipGraphNode_t, std::string> labels;
         std::string seq;
         size_t shown = 0;
         for (hipGraphNode_t nd : nodes) {
@@ -3334,14 +3375,47 @@ bool Verifier::capture(int T, std::string& err) {
             } else if (ty == hipGraphNodeTypeMemcpy) name = "memcpy";
             else if (ty == hipGraphNodeTypeMemset) name = "memset";
             ++kinds[name];
-            if (std::atoi(std::getenv("STRATA_VERIFY_NODES")) >= 2 && shown++ < 400) seq += "\n  " + name.substr(0, 110);
+            if (hc_edges) labels.emplace(nd, name);
+            else if (std::atoi(std::getenv("STRATA_VERIFY_NODES")) >= 2 && shown++ < 400) seq += "\n  " + name.substr(0, 110);
+        }
+        // Diagnostic capture only. Count actual HIP edges around HC and input
+        // quantizers, not adjacency in the unordered GraphGetNodes result.
+        if (hc_edges) {
+            size_t ne = 0;
+            const bool found = hipGraphGetEdges(graph, nullptr, nullptr, &ne) == hipSuccess;
+            std::vector<hipGraphNode_t> from(ne), to(ne);
+            if (found && ne && hipGraphGetEdges(graph, from.data(), to.data(), &ne) == hipSuccess) {
+                std::map<std::string, int> edges;
+                auto relevant = [](const std::string& name) {
+                    return name.find("gr_one_kernelILi2") != std::string::npos ||
+                           name.find("quantize_q8_1_kernel") != std::string::npos;
+                };
+                for (size_t i = 0; i < ne; ++i) {
+                    const auto& src = labels.at(from[i]);
+                    const auto& dst = labels.at(to[i]);
+                    if (relevant(src) || relevant(dst)) ++edges[src + " -> " + dst];
+                }
+                std::string report;
+                for (const auto& [edge, count] : edges) report += "\n  " + std::to_string(count) + " x " + edge;
+                std::fprintf(stderr, "strata hc: device%d T%d graph nodes=%zu edges=%zu HC/Q8 deps:%s\n",
+                             device_, T, nn, ne, report.c_str());
+            } else {
+                std::fprintf(stderr, "strata hc: device%d T%d graph edge listing unavailable\n", device_, T);
+            }
         }
         std::vector<std::pair<int, std::string>> v;
         for (auto& [k2, c] : kinds) v.push_back({c, k2});
         std::sort(v.rbegin(), v.rend());
-        std::fprintf(stderr, "strata verify: the %d-token window graph has %zu nodes:", T, nn);
-        for (size_t i = 0; i < v.size() && i < 80; ++i) std::fprintf(stderr, "\n %4d x %.110s", v[i].first, v[i].second.c_str());
-        std::fprintf(stderr, "\n%s\n", seq.c_str());
+        if (hc_edges) {
+            // Preserve full template names: the pair selector is beyond the usual 110-byte cut.
+            std::string report;
+            for (const auto& [count, name] : v) report += "\n  " + std::to_string(count) + " x " + name;
+            std::fprintf(stderr, "strata hc: device%d T%d graph kernels:%s\n", device_, T, report.c_str());
+        } else {
+            std::fprintf(stderr, "strata verify: the %d-token window graph has %zu nodes:", T, nn);
+            for (size_t i = 0; i < v.size() && i < 80; ++i) std::fprintf(stderr, "\n %4d x %.110s", v[i].first, v[i].second.c_str());
+            std::fprintf(stderr, "\n%s\n", seq.c_str());
+        }
     }
 #endif
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)   // a CUDA debug listing (node types, kernel names)

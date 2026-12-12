@@ -157,3 +157,7 @@ Operator reported actual-frame `4de58509` PASS for both halves, HC5+Q8 40.63/43.
 ### HC5 Tile32 MICRO — GPU pending
 
 [Group-local dispatch](../../bench/qwen4_decode/HC_TILE32.md) extends `242def76` to every two-row group, with global FFN offsets, group-local attention and unchanged three-row fallback. R9 histogram implies 1,014/1,022 eligible groups instead of 46. CPU build and host checks only; integrated parity and performance pending.
+
+### HC5 MICRO regression — isolate before further selection
+
+Operator reports 160.10 → 147.99/149.81 → 159.66 t/s with `2e2afbad` between R9 controls. [Same-ELF split](../../bench/qwen4_decode/HC_SPLIT.md) separates attention and FFN Tile32, shared input address and removal of the shared quantization launch. No source-level loss of paired projections identified. GPU counts and causality pending.
