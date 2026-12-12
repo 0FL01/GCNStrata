@@ -129,3 +129,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp4-r7 — accepted on real tasks, V7 adaptive feedback is a confounder
 
 [Qualification](2026-12-12-architectural-frontier-r7.json), four gfx906 `fb515b60`. Same ELF 1556-token 136.56/136.41→145.51/145.26 with prior + wave + local GDN; prior alone 143.39, prior+wave 145.10. Direct 8/8, 137.647→142.545 t/s, 244.546→238.326 s TTCR with unchanged tasks and workspaces, replay stable 28/28 (17 exact draft counters). Both actual 349000+16 and append runs pass. Long diagnostic append decode 294/291 ms vs R6 264/264, not clean timing; investigate long-context width pricing. `8d7a167a` observer changes adaptive T4→T5; use `85b21630` ordered matching rather than treating marker overhead as a fixed tax.
+
+### PP8 exact mixed HC5 — opt-in, integrated CPU build only
+
+Operator reports T2 Mix7 HC+consumer parity and half0/1 40.650/43.145 → 39.515/41.885 µs. [PP8 integration](../../bench/qwen4_decode/PP8_MIX.md) retains BF16 and validates a verifier-local FP16 copy once per MICRO owner (+161.25 MiB). Host conversion exhaustive, 240 actual tensors exact, gfx906 mixed kernel 72 VGPR without spills. Integrated replay, memory headroom and task timing pending; not deployed.

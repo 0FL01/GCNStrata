@@ -77,6 +77,32 @@ __device__ __forceinline__ float dot8(const uint4 w, const float* x) {
     return dot8u_ptr(unpack8(w), x);
 }
 
+// AMD clang folds the weight-only widening into v_fma_mix_f32
+// (op_sel_hi:[1,0,0]); activation and accumulator remain FP32. Keep each
+// pair as a vector to select both halves directly from one packed VGPR.
+__device__ __forceinline__ float mix2(unsigned w, float x, float y, float s) {
+    using pair = _Float16 __attribute__((ext_vector_type(2)));
+    pair h = __builtin_bit_cast(pair, w);
+    s = fmaf(float(h[0]), x, s);
+    s = fmaf(float(h[1]), y, s);
+    return s;
+}
+__device__ __forceinline__ float mix8u(uint4 w, float4 x, float4 y) {
+    float s = mix2(w.x, x.x, x.y, 0.0f);
+    s = mix2(w.y, x.z, x.w, s);
+    s = mix2(w.z, y.x, y.y, s);
+    return mix2(w.w, y.z, y.w, s);
+}
+__device__ __forceinline__ float mix8(uint4 w, const float *x) {
+    auto v = reinterpret_cast<const float4 *>(x);
+    return mix8u(w, v[0], v[1]);
+}
+template <bool Mix>
+__device__ __forceinline__ float hc_dot8(uint4 w, const float* x) {
+    if constexpr (Mix) return mix8(w, x);
+    else return dot8(w, x);
+}
+
 // STRATA_HC_Q8: a weight chunk of 8 values in one uint4 register either way - bf16 (4 words), or Q8 (8 int8 codes in
 // .x/.y and the chunk's 32-value block scale in .z), so the kernels keep their register budget.
 __device__ __forceinline__ float dot8q(const uint32_t a, const uint32_t b, const float* x) {
@@ -958,7 +984,7 @@ __device__ __forceinline__ void stage_htile(const GrMulti& m, int T, int h, floa
 }
 
 // the body: down block `bx` (blockIdx.x) of the tokens from k0; `hbuf` = 2 buffers x [T][2][160] float4 of shared memory
-template <int MAX_T, bool EXACT_T>
+template <int MAX_T, bool EXACT_T, bool Mix = false>
 __device__ __forceinline__ void down_staged_body(const GrMulti& m, float4* hbuf, const int bx, const int k0) {
     const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
     const int T = EXACT_T ? MAX_T : m.T;
@@ -994,12 +1020,16 @@ __device__ __forceinline__ void down_staged_body(const GrMulti& m, float4* hbuf,
 #pragma unroll
             for (int q = 0; q < HQ; ++q) {
                 const int j = lane + 32 * q;
-                const Bf16x8 wvq = unpack8(wv[q]);
+                const auto wvq = [&] {
+                    if constexpr (Mix) return wv[q];
+                    else return unpack8(wv[q]);
+                }();
 #pragma unroll
                 for (int k = 0; k < MAX_T; ++k) {
                     if (EXACT_T || k < T) {
                         const float4* pk = cur + (size_t) k * (H_TILE / 4);
-                        acc[k] += dot8u(wvq, pk[j], pk[H_TILE / 8 + j]);
+                        if constexpr (Mix) acc[k] += mix8u(wvq, pk[j], pk[H_TILE / 8 + j]);
+                        else acc[k] += dot8u(wvq, pk[j], pk[H_TILE / 8 + j]);
                     }
                 }
             }
@@ -1410,7 +1440,7 @@ __device__ __forceinline__ float xor8(float v) {
 __device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
 // k0, TT (the one-kernel read): the tokens k0 .. k0 + TT - 1 of the read (TT 0: all m.T of them, k0 0); each token's
 // outputs are computed exactly as when the block runs every token (the weights are only re-read)
-template <bool ONE, int TT = 0>
+template <bool ONE, int TT = 0, bool Mix = false>
 __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, float* lo_s, float* g_s, unsigned* sync_w,
                                              const unsigned sync_n, const int k0 = 0) {
     float (*lo)[LR] = reinterpret_cast<float (*)[LR]>(lo_s);
@@ -1453,11 +1483,11 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
         for (int k = 0; k < (TT ? TT : kFusedGrMaxT); ++k) {
             if (k >= T) break;
             const float* l = lo[k];
-            float p0 = dot8(w[p][0], l + j * 8);
-            if constexpr (LR == 320) p0 += dot8(w[p][4], l + (32 + j) * 8);   // old lane j
-            const float p1 = dot8(w[p][1], l + (j + 8) * 8);                               // old lane j + 8
-            const float p2 = dot8(w[p][2], l + (j + 16) * 8);                              // old lane j + 16
-            const float p3 = dot8(w[p][3], l + (j + 24) * 8);                              // old lane j + 24
+            float p0 = hc_dot8<Mix>(w[p][0], l + j * 8);
+            if constexpr (LR == 320) p0 += hc_dot8<Mix>(w[p][4], l + (32 + j) * 8);   // old lane j
+            const float p1 = hc_dot8<Mix>(w[p][1], l + (j + 8) * 8);                               // old lane j + 8
+            const float p2 = hc_dot8<Mix>(w[p][2], l + (j + 16) * 8);                              // old lane j + 16
+            const float p3 = hc_dot8<Mix>(w[p][3], l + (j + 24) * 8);                              // old lane j + 24
             const float s = xor8((p0 + p2) + (p1 + p3));   // stage 16: (j, j+16), (j+8, j+24); stage 8; then 4, 2, 1
             if (j == k) mine = s;
         }
@@ -1533,7 +1563,7 @@ __device__ __forceinline__ void one_reset(unsigned* sy) {
 // 2 waves - 119 VGPRs, 120 blocks - T1 45.7 us; 3 waves 38.8 us; 4 waves spills: 70 us)
 #define STRATA_HC_ONE_WPE 3
 #endif
-template <int T, bool UP, int UPT, bool UCOL = true>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Mix = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1545,8 +1575,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             one_signal(sy);
         }
         one_wait(sy, HC * T);
-        if constexpr (T == 1) down_staged_body<1, true>(m, hbuf, b, 0);   // (constant token: no register spilled)
-        else down_staged_body<1, true>(m, hbuf, b % ONE_ND, b / ONE_ND);
+        if constexpr (T == 1) down_staged_body<1, true, Mix>(m, hbuf, b, 0);   // (constant token: no register spilled)
+        else down_staged_body<1, true, Mix>(m, hbuf, b % ONE_ND, b / ONE_ND);
         if (UP) {
             one_signal(sy + 16 + b / ONE_ND);
         } else {
@@ -1567,7 +1597,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         float* sm = reinterpret_cast<float*>(hbuf);
         // the up body waits for the down blocks of its first token; the others (UPT > 1) here first
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
-        up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
+        up_fast_body<true, UPT, Mix>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
         if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
                                     (unsigned) (UPM_BLOCKS * (T / UPT) - 1))
             one_reset(sy);   // every block has passed its waits: the words are free for the next read
@@ -1579,13 +1609,16 @@ int one_upt() {
     static const int v = [] { const char* e = std::getenv("STRATA_HC_ONE_UPT"); return e != nullptr ? std::atoi(e) : 1; }();
     return v;
 }
+bool one_ucol() {
+    static const bool ucol = [] { const char* e = std::getenv("STRATA_HC_ONE_UCOL"); return e == nullptr || std::atoi(e) != 0; }();
+    return ucol;
+}
 template <int T>
 void launch_one_t(const GrMulti& m, bool up, cudaStream_t st) {
     const size_t smem = (size_t) 2 * H_TILE * sizeof(float);
     if (!up) { gr_one_kernel<T, false, T><<<ONE_ND * T, THREADS, smem, st>>>(m); return; }
-    static const bool ucol = [] { const char* e = std::getenv("STRATA_HC_ONE_UCOL"); return e == nullptr || std::atoi(e) != 0; }();
     if (T > 1 && one_upt() == 1) {
-        if (ucol) gr_one_kernel<T, true, 1, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
+        if (one_ucol()) gr_one_kernel<T, true, 1, true><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
         else gr_one_kernel<T, true, 1, false><<<(ONE_ND + UPM_BLOCKS) * T, THREADS, smem, st>>>(m);
     }
     else gr_one_kernel<T, true, T><<<ONE_ND * T + UPM_BLOCKS, THREADS, smem, st>>>(m);
@@ -2287,7 +2320,7 @@ void fused_gr_set_fast(int on) { g_gr_fast = on; }
 #include "qwen4_hc_narrow.cuh"
 
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
-                         int stamp_i0, unsigned* hc_sync) {
+                         int stamp_i0, unsigned* hc_sync, const uint16_t* mix7) {
     if (n_tok < 1 || n_tok > kFusedGrMaxT || xn_scratch == nullptr) {
         std::fprintf(stderr, "fused_gr_read_multi: invalid arguments\n");
         std::exit(1);
@@ -2436,6 +2469,26 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
     bool chunk = q4_chunk4 && n_tok > 4 && hc_sync && variant >= kHcOneDown && gr_fast() && norm_fast_on();
     for (int t = 0; chunk && t < n_tok; ++t)
         chunk = !m.a[t].s_down && !m.a[t].s_up && !m.a[t].q8_down && !m.a[t].q8_up && !m.a[t].q8_mixed;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    // Opt-in from a validated MICRO owner only. Earlier Q8/v3/split/persistent
+    // dispatch and all unsupported reads keep the original BF16 pointers.
+    if (mix7 && n_tok == 2 && variant == kHcOne && hc_sync && !stamp_buf && !q8 &&
+        a[0].w_inject && !a[0].q8_down && !a[0].q8_up && !a[0].q8_inject &&
+        !a[0].s_down && !a[0].s_up && gr_fast() && norm_fast_on() && one_upt() == 1 && one_ucol()) {
+        static_assert(kHcMix7Words == D * (2 * LR + HC));
+        for (int t = 0; t < 2; ++t) {
+            m.a[t].w_down = mix7;
+            m.a[t].w_up = mix7 + D * LR;
+            m.a[t].w_inject = mix7 + 2 * D * LR;
+        }
+        gr_one_kernel<2, true, 1, true, true><<<(ONE_ND + UPM_BLOCKS) * 2, THREADS, 2 * H_TILE * sizeof(float), st>>>(m);
+        static const bool logged = [] {
+            std::fprintf(stderr, "strata hc-mix7: launch HC5 T2 mix-all 322x256\n");
+            return true;
+        }();
+        (void)logged;
+    } else
+#endif
     if (chunk) {
         for (int first = 0; first < n_tok; first += 4) {
             GrMulti part = m;

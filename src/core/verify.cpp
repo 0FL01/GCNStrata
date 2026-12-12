@@ -1,5 +1,6 @@
 // src/core/verify.cpp - see include/strata/core/verify.hpp.
 #include "strata/core/batch_rows.hpp"
+#include "strata/core/hc_mix7.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
@@ -374,6 +375,49 @@ const WeightRef* need(const LayerView& v, const char* suffix, std::string& err) 
     return r;
 }
 
+// Only after the PP4 MICRO ownership checks. Publish all 20 halves or none;
+// never replace canonical WeightRefs (prefill, startup, other widths and fallbacks).
+static uint16_t* prepare_hc_mix7(const WeightTable& wt, int device, int first) {
+    constexpr size_t bytes = 20ull * strata::kernels::kHcMix7Words * sizeof(uint16_t);
+    uint16_t* bank = nullptr;
+    if (cudaMalloc((void**)&bank, bytes) != cudaSuccess) {
+        (void)cudaGetLastError();
+        std::fprintf(stderr, "strata hc-mix7: GPU%d BF16 fallback (allocation %zu bytes)\n", device, bytes);
+        return nullptr;
+    }
+    auto fallback = [&](const char* reason) -> uint16_t* {
+        cudaFree(bank);
+        std::fprintf(stderr, "strata hc-mix7: GPU%d BF16 fallback (%s)\n", device, reason);
+        return nullptr;
+    };
+    try {
+        std::vector<uint16_t> host(8192 * 256);
+        auto dst = bank;
+        for (int l = first; l < first + 10; ++l) {
+            const LayerView v(wt, l);
+            for (const char* prefix : {"hc_attn_", "hc_ffn_"}) {
+                struct Matrix { const char* name; int k, rows; };
+                for (auto m : {Matrix{"down.weight",8192,256}, Matrix{"up.weight",256,8192}, Matrix{"inject.weight",8192,4}}) {
+                    const auto* w = v.get((std::string(prefix) + m.name).c_str());
+                    const size_t n = m.k * m.rows;
+                    if (!w || !w->resident || !w->data || w->kind != WeightKind::Bf16InF32 || w->hc_q8 || w->q8_scale ||
+                        w->ne0 != m.k || w->ne1 != m.rows || w->elements != int64_t(n) || w->bytes != n * 2)
+                        return fallback("unsupported matrix");
+                    if (cudaMemcpy(host.data(), w->data, n * 2, cudaMemcpyDeviceToHost) != cudaSuccess)
+                        return fallback("readback");
+                    if (!hc_mix7_convert(host.data(), n)) return fallback("nonexact weight");
+                    if (cudaMemcpy(dst, host.data(), n * 2, cudaMemcpyHostToDevice) != cudaSuccess)
+                        return fallback("upload");
+                    dst += n;
+                }
+            }
+        }
+    } catch (const std::bad_alloc&) { return fallback("host allocation"); }
+    std::fprintf(stderr, "strata hc-mix7: GPU%d validated=60 layers=%d..%d bytes=%zu BF16 retained\n",
+                 device, first, first + 9, bytes);
+    return bank;
+}
+
 bool native_of(const WeightRef* w, const std::string& name, std::string& err) {
     if (w == nullptr) return false;
     const auto dense_shape=qwen4_dense_w4::selected_shape(name);
@@ -597,6 +641,7 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     if (arena_b_) cudaFree(arena_b_);
     if (h_commitb_) cudaFreeHost(h_commitb_);
+    if (hc_mix7_) cudaFree(hc_mix7_);
     if (qcnt_) cudaFree(qcnt_);
     if (d_spec_) cudaFree(d_spec_);
     if (logit_bias_device_) cudaFree(logit_bias_device_);
@@ -1099,6 +1144,12 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         std::fprintf(stderr, "strata micro-pipeline: GPU%d layers%lld..%lld, up to%d groups/window; retained histories and full-window commit\n",
                      device_, (long long)lb_, (long long)le_, groups);
+        if (gfx906_opt_in("STRATA_Q4_HC_MIX7") && !hc_mix7_) {
+            if (gfx906_wave64_device(device_) && !qcnt_ && g.hc_lr == 256 && g.hc == 4 &&
+                strata::kernels::fused_gr_variant() == 5)
+                hc_mix7_ = prepare_hc_mix7(wt, device_, int(lb_));
+            else std::fprintf(stderr, "strata hc-mix7: GPU%d unsupported, retaining selected read\n", device_);
+        }
         if (strata::kernels::qwen4_micro_trace_requested() && !strata::kernels::qwen4_micro_trace_prepare(device_, err)) return false;
         if (strata::kernels::qwen4_phase_trace_requested() &&
             !strata::kernels::qwen4_phase_trace_prepare(device_, sh_stream_on(), err)) return false;
@@ -1493,7 +1544,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             bool q8_written=false;
             if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
-                                             (int)(l*kProfPer+(half==0?27:30)),hcs_);
+                                             (int)(l*kProfPer+(half==0?27:30)),hcs_,
+                                             hc_mix7_ && n == 2 ? hc_mix7_ + ((l-lb_)*2+half)*kHcMix7Words : nullptr);
             phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));
             if (!moe_capture_.hc().after((int)l,half,T,fa,cs,err)) { hc_capture_ok=false;return false; }
             return q8_written;

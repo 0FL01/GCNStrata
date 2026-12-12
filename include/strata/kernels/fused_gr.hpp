@@ -70,8 +70,11 @@ constexpr int kFusedGrMaxT = 8;
 /// `hc_sync`: kFusedGrSyncWords zeroed words owned by the caller (per instance: two reads that may run concurrently
 /// need different words), for gfx906's one-kernel read (STRATA_HC_SPLIT=3 / 4); null keeps the multi-launch read.
 constexpr int kFusedGrSyncWords = 64;   // [0, 33): the HC read; [48]: gfx906's fused router chain (router_chain_fused)
+// Optional verifier-owned exact FP16 sidecar for one Q4 half: Down, Up, Inject.
+constexpr int kHcMix7Words = (256 + 256 + 4) * 8192;
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream,
-                         unsigned long long* stamp_buf = nullptr, int stamp_i0 = 0, unsigned* hc_sync = nullptr);
+                         unsigned long long* stamp_buf = nullptr, int stamp_i0 = 0, unsigned* hc_sync = nullptr,
+                         const uint16_t* mix7 = nullptr);
 
 /// The bench only: the AMD latency-hidden kernels on (1) or off (0); -1 = STRATA_GR_FAST.
 void fused_gr_set_fast(int on);

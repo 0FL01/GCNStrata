@@ -695,6 +695,7 @@ private:
         return on;
     }
     float *inj_ = nullptr, *inj2_ = nullptr, *lo_ = nullptr, *rs_ = nullptr, *xn_ = nullptr;
+    uint16_t* hc_mix7_ = nullptr; // optional immutable T2 sidecar, graph lifetime
     unsigned* hcs_ = nullptr;   // the HC read's sync words (gfx906 one-kernel read), kFusedGrSyncWords
     uint8_t* xq_ = nullptr;                                   // T columns of q8_1
     uint8_t* dense_qkv_xq_ = nullptr;                         // selective GDN QKV native A8; never aliases the gate's Q8_1
