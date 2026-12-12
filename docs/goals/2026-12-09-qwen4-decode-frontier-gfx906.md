@@ -12,6 +12,8 @@ Dedicated lab; owner authorizes four GPUs and production downtime for autonomous
 
 **Baseline evidence:** `amude:~/strata-rd/swift-r12-frontier-1249/` (README, service.json, anchors.patch, price.py, {base,wide,prefix}-price.json, gdn.hip and gdn-results.json). Basic 8/8 **179.03 t/s**, advanced 8192/low 2/4 **153.52 t/s on successes**; 4.034 vs 3.210 generated/window. Need 10.48% / 23.24% less latency. [Swift diagnostics](2026-12-12-swift13.json) separate private all-anchor counterfactuals and measured controls.
 
+**[Swift13 hardware](2026-12-12-swift13-overlap.json):** PP0 private B8 body (1.912 ms) added just 0.017 ms to matched join vs mirror sham when queued without intermediate host fences. This is spare compute, **not** a usable next ask. On T4 the last kept group's L28→PP2 helper pick median was 4.40 ms, L36→PP3 local pick 1.60 ms. Current ring is too late. Measure actual provisional tap transport and inference before TP4, predict missing inputs, test delayed correction on all rows using an independent synthetic teacher. Neither a restored anchor row alone nor zeroed late taps pays. The 26-bank GDN, combined Down and deferred combine screens do not justify promotion. Next P2: price composed fast Tile32 and router vs same-ELF controls. Research refs: `archive/swift13-*`.
+
 ## Objective and freedom
 
 Deliver **≥200 generated tokens/s single-stream on correctly completed real AgentOps tasks**, with useful TTCR, prefill, actual 350K continuation and warm prefix reuse. Target budget: **5 ms per generated token**.
