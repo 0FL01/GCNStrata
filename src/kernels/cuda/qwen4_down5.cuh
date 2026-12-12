@@ -95,6 +95,51 @@ bool qwen4_down5_pack(const int32_t* resident, const uint8_t* cache, const unsig
     return cudaGetLastError()==cudaSuccess;
 }
 
+// Isolated diagnostic. Counts actual replays, not host graph capture.
+namespace {
+struct RoutePair17 { unsigned hist[9], same, bad; };
+__device__ RoutePair17 counts17[40][9][4];
+__global__ void pair17(const int32_t* ids, int l, int w, int g) {
+    unsigned n = 0, same = 0, bad = 0;
+    for (int i=0; i<8; ++i) {
+        bad |= unsigned(ids[i]) >= 256 || unsigned(ids[8+i]) >= 256;
+        same += ids[i] == ids[8+i];
+        for (int j=0; j<8; ++j) {
+            n += ids[i] == ids[8+j];
+            bad |= (i<j && (ids[i]==ids[j] || ids[8+i]==ids[8+j]));
+        }
+    }
+    auto& c=counts17[l][w][g];
+    if (bad || n>8) { atomicAdd(&c.bad,1u); return; }
+    atomicAdd(&c.hist[n],1u);
+    atomicAdd(&c.same,same);
+}
+}
+void census17(const int32_t* ids, int l, int w, int g, void* stream) {
+    if (unsigned(l)>=40 || unsigned(w)>8 || unsigned(g)>=4) std::abort();
+    pair17<<<1,1,0,static_cast<cudaStream_t>(stream)>>>(ids,l,w,g);
+    check("route pair census");
+}
+void census17_report() {
+    int prev;
+    if (hipGetDevice(&prev)!=hipSuccess) std::abort();
+    for (int rank=0; rank<4; ++rank) {
+        RoutePair17 h[40][9][4];
+        void* p=nullptr;
+        if (hipSetDevice(rank)!=hipSuccess || hipGetSymbolAddress(&p,HIP_SYMBOL(counts17))!=hipSuccess ||
+            hipMemcpy(h,p,sizeof(h),hipMemcpyDeviceToHost)!=hipSuccess || hipMemset(p,0,sizeof(h))!=hipSuccess ||
+            hipDeviceSynchronize()!=hipSuccess) std::abort();
+        for (int l=0;l<40;++l) for (int w=1;w<=8;++w) for (int g=0;g<4;++g) {
+            auto& c=h[l][w][g]; unsigned n=0;
+            for (auto v:c.hist) n+=v;
+            if (c.bad || (n && rank!=l/10)) std::abort();
+            if (n) std::fprintf(stderr,"PAIR17 %d %d %d %d %u %u %u %u %u %u %u %u %u %u\n",
+                rank,l,w,g,c.same,c.hist[0],c.hist[1],c.hist[2],c.hist[3],c.hist[4],c.hist[5],c.hist[6],c.hist[7],c.hist[8]);
+        }
+    }
+    if (hipSetDevice(prev)!=hipSuccess) std::abort();
+}
+
 void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,

@@ -13613,6 +13613,9 @@ int main(int argc, char** argv) {
                 if (!banks[d].post_graph(dec_windows)) banks[d].fatal("post_graph");
             }
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (df2) strata::kernels::census17_report();
+#endif
             if (swift_early) swift_early->report();
             if (df2 && dec_windows > 0) {
                 std::string depth;
