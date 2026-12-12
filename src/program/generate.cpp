@@ -13194,6 +13194,17 @@ int main(int argc, char** argv) {
                     !std::getenv("STRATA_DFLASH2_RECORD") && !std::getenv("STRATA_DFLASH2_REPLAY"), schedule_request++)) {
                 std::printf("ERR private width schedule configuration or input invalid\n"); return 1;
             }
+            // Diagnostic controls only; no future timing may enter a live choice.
+            const char* pricing = std::getenv("STRATA_PRICE14");
+            const bool price_prior = pricing && !std::strcmp(pricing, "prior");
+            const bool price_fixed = pricing && !std::strcmp(pricing, "t4");
+            if (pricing && (!std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC") ||
+                            (!price_prior && !price_fixed && std::strcmp(pricing, "last")))) {
+                std::printf("ERR invalid pricing diagnostic\n"); return 1;
+            }
+            strata::spec::Dflash2Policy price_snapshot;
+            float price_margin[8] = {};
+            int price_steps = 0;
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             int64_t df2_k_sum = 0, df2_k_n = 0;
@@ -13571,13 +13582,37 @@ int main(int argc, char** argv) {
                             return 1;
                         }
                         df2_ask_last = std::chrono::duration<double, std::milli>(Clock::now() - k0).count();
+                        // Diagnostic for the causal arms only. Price the next ask from earlier
+                        // asks in this request. A cheap cut just consumed is not a forecast.
+                        const double policy_ask_ms = df2_asks > 0
+                            ? df2_ask_ms / static_cast<double>(df2_asks) : df2_ask_last;
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int r_steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, df2_k, df2_ask_last);
+                            const int last_k = df2_pol.choose(df2_margin, r_steps, df2_ask_last);
+                            const int prior_k = pricing ? df2_pol.choose(df2_margin, r_steps, policy_ask_ms) : last_k;
+                            df2_k = price_fixed ? std::min(3, r_steps) : causal && price_prior ? prior_k : last_k;
                             if (!schedule.choose(np, outv[(size_t) kept_rows - 1], B, int(r_steps), df2_k)) {
                                 std::printf("ERR private width schedule ask mismatch\n"); return 1;
+                            }
+                            if (pricing) {
+                                // Retrospective only: evaluate the previous decision against
+                                // this ask's realized cost, before replacing its snapshot.
+                                const int hindsight = price_steps ? 1 + price_snapshot.choose(
+                                    price_margin, price_steps, df2_ask_last) : 0;
+                                price_snapshot = df2_pol;
+                                price_steps = r_steps;
+                                std::copy_n(df2_margin, r_steps, price_margin);
+                                uint64_t full = 14695981039346656037ULL, prefix = full;
+                                for (int j = 0; j < r_steps; ++j) {
+                                    full = (full ^ uint32_t(drafts[size_t(j)])) * 1099511628211ULL;
+                                    if (j < df2_k) prefix = full;
+                                }
+                                std::fprintf(stderr, "PRICE14 %u %lld %d %d %d %d %.12g %.12g %d %llx %llx\n",
+                                    schedule_request-1, (long long)np, int(prior_used), last_k+1, prior_k+1,
+                                    df2_k+1, df2_ask_last, policy_ask_ms, hindsight,
+                                    (unsigned long long)full, (unsigned long long)prefix);
                             }
                             df2_k_sum += df2_k;
                             ++df2_k_n;
