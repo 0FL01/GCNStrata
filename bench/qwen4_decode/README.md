@@ -166,3 +166,25 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### R10 Q4_K GU plane experiment (off by default)
+
+From `~/strata-rd/pp10-gu` on amude, with the same component build as Down above:
+
+```bash
+export PROBE=probe/qwen4_head_ep4_cost_probe MODE=--guplane
+ROCR_VISIBLE_DEVICES='' bash source/bench/qwen4_decode/downexact_fixtures.sh 0 10 20 29
+# Only in an exclusive GPU window: two actual T2 frames per layer, same R8 Down.
+F=~/strata-rd/qwen4-decode-frontier-20261209/ep-window-capture-v1/t2/capture
+G=/mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208/trunk40.gguf
+for L in {10..29}; do
+  files=("$F"/*-l"$L"-w*.bin)
+  (IFS=,; ROCR_VISIBLE_DEVICES=0 "$PROBE" --guplane "$G" "${files[*]}" 32) || exit 1
+done >plane-t2.jsonl
+# Include T1/T3/T8 and other Q4 layers for broader parity.
+ROCR_VISIBLE_DEVICES=0 bash source/bench/qwen4_decode/downexact_fixtures.sh 4 {8..31} >plane-all.jsonl
+```
+
+Zero cycles only constructs a CPU reference image and reads fixtures. With GPU cycles require `guplane_pack.gpu_exact`, `guplane.exact` and `slot_guards`. T2: 40 frames × three CTA sizes, 256 CTAs each. Compare per-frame medians of `r8_gu_us` vs `plane_gu_us` (single fused GU/HQ graph with input Q8 already resident) and `r8_full_us` vs `plane_full_us` (quantize through combine, same guarded Q5 Down). Both use ABBA with three warm cycles. Compare across frames, not across unrelated routes. Reject isolated wins that disappear in the chain. Static VGPR pressure is highest for 256; do not infer a winner from ISA alone.
+
+Only after parity and meaningful chain wins, set `STRATA_Q4_GUPLANE=256`, `512` or `1024` on the existing `STRATA_Q5_DOWN_EXACT=1` R8 arm. Expect two `GUPLANE_READY` records (owners 1,2; 3103784960 bytes each) and `GUPLANE_ACTIVE layers=[10,30)`. Extra planes share Down slot validation. Keep original prefill, KV length, cache policy and configured floor plus 512 MiB through graph capture; reject rather than shrinking context. Require matched warm model results and actual filled 350K continuation separately.

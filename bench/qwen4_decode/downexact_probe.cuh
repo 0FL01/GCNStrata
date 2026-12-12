@@ -24,7 +24,33 @@ struct Raw5 {
     }
 };
 
-void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int layer,bool upload) {
+// Host oracle walks the original blocks and scatters word pairs to
+// the consumer's K-major planes independently of the GPU pack kernel.
+void pack_plane(const Weights& w,Buffer& plane,bool upload) {
+    need(w.layout.gu_type==12 && w.layout.down_off==8192*144,"Q4_K extent");
+    const size_t words=K::kGuPlaneBytes/4;
+    std::vector<unsigned> image(256*words);
+    for(int e=0;e<256;++e) for(int b=0;b<8192;++b) {
+        const auto* raw=w.blobs.data()+e*w.layout.bytes+b*144;
+        auto* dst=image.data()+e*words;
+        int k=(b%8)/2, half=(b/8)*2+b%2;
+        dst[294912+half*4+k]=read5<unsigned>(raw);
+        for(int g=0;g<8;++g) {
+            auto* s=raw+4;
+            unsigned sc=g<4?s[g]&63:(s[g+4]&15)|((s[g-4]>>6)<<4);
+            unsigned mn=g<4?s[g+4]&63:(s[g+4]>>4)|((s[g]>>6)<<4);
+            dst[262144+(half*4+g/2)*4+k]|=(sc|(mn<<16))<<(8*(g%2));
+        }
+        for(int j=0;j<32;++j) {
+            int lane=half*16+(j/8)*4+j%4;
+            dst[(k/2)*131072+lane*4+2*(k%2)+(j/4)%2]=read5<unsigned>(raw+16+4*j);
+        }
+    }
+    if(upload) need(!std::memcmp(plane.get().data(),image.data(),image.size()*4),"GU plane vs host oracle");
+    std::printf(R"({"kind":"guplane_pack","bytes":%zu,"gpu_exact":%s})" "\n",image.size()*4,upload?"true":"false");
+}
+
+void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int layer,bool upload,Buffer* plane=nullptr) {
     need(w.layout.d_type==13 && w.layout.bytes-w.layout.down_off==176*4096,"Q5_K extent");
     std::vector<Bank5> banks(256);
     for(int e=0;e<256;++e) for(int p=0;p<2048*8;++p) {
@@ -74,7 +100,11 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
     }
     std::printf(R"({"kind":"down5_pack","layer":%d,"codes_exact":268435456,"metadata_exact":true,"bytes":%zu})" "\n",layer,sizeof(Bank5));
     static_assert(sizeof(Bank5)==K::kDown5Bytes);
-    if(!upload) return;
+    if(!upload) {
+        if(plane) pack_plane(w,*plane,false);
+        return;
+    }
+    if(plane) plane->init(0,K::kGuPlaneBytes*256);
     Buffer resident,offsets,error;
     std::vector<int32_t> slots(256);
     std::vector<unsigned long long> off(2560);
@@ -88,6 +118,8 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
         ck(cudaMemset(error.data,0,4),"clear pack status");
         need(K::qwen4_down5_pack(resident.as<int32_t>(),bank.data,offsets.as<unsigned long long>(),
             w.layout.down_off,packed.data,sources.as<const uint8_t*>(),error.as<uint32_t>(),nullptr),"pack launch");
+        if(plane) need(K::qwen4_guplane_pack(resident.as<int32_t>(),bank.data,offsets.as<unsigned long long>(),
+            plane->data,error.as<uint32_t>(),nullptr),"GU plane pack launch");
         ck(cudaDeviceSynchronize(),"pack sync");
         return error.get()==std::vector<uint8_t>(4);
     };
@@ -97,13 +129,14 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
     }
     resident.put(slots);
     need(pack(),"valid pack rejected");
+    if(plane) pack_plane(w,*plane,true);
     need(!std::memcmp(packed.get().data(),banks.data(),packed.bytes),"device pack vs host oracle");
     for(auto* buf:{&resident,&offsets,&error,&sources,&packed}) buf->check();
     std::puts(R"({"kind":"downexact_pack","gpu_exact":true,"invalid_slots":true})");
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles) {
+void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,Buffer* plane=nullptr,int nt=0) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -118,20 +151,24 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     scratch.init(0,K::native_expert_scratch_bytes(entries,512));
     parts.init(0,entries*N*4); out.init(0,f.output.size()*4);
     ck(cudaDeviceSynchronize(),"fixture upload");
-    Graph a,b;
+    Graph a,b,gu0,gu1;
+    auto launch=[&](bool candidate,bool only) {
+        K::native_qwen4_down5(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+            offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
+            parts.as<float>(),error.as<uint32_t>(),s,candidate && plane ? plane->data : nullptr,candidate?nt:0,only);
+    };
     a.make(0,s,[&] {
         in.quantize();
-        K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
+        if(plane) launch(false,false);
+        else K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
             offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
     });
-    b.make(0,s,[&] {
-        in.quantize();
-        K::native_qwen4_down5(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
-            offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
+    b.make(0,s,[&] { in.quantize(); launch(true,false); in.combine(parts,out); });
+    if(plane) {
+        gu0.make(0,s,[&] { launch(false,true); });
+        gu1.make(0,s,[&] { launch(true,true); });
+    }
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(in.begin,s),"begin"); ck(cudaGraphLaunch(graph.exec,s),"launch");
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
@@ -152,6 +189,13 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         return us;
     };
     auto full=abba(a,b);
+    std::array<std::vector<double>,2> isolated;
+    if(plane) {
+        isolated=abba(gu0,gu1);
+        run(gu1);
+        need(!std::memcmp(hidden.data()+hq,scratch.get().data()+hq,entries*576),"isolated GU hidden mismatch");
+        plane->check();
+    }
     run(b); exact(trial,parts.get(),"exact repeat"); exact(result,out.get(),"combine repeat");
     need(error.get()==std::vector<uint8_t>(4),"route error"); in.integrity();
     // Reject invalid IDs, both out-of-range slots and a valid permutation
@@ -177,13 +221,18 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
-    std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
+    if(plane) std::printf(R"({"kind":"guplane","slot_guards":true,"layer":%d,"T":%d,"exact":true,"cta":%d,"ctas":%d)",
+                          f.layer,f.t,nt,16*entries);
+    else std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);
         for(size_t i=0;i<v.size();++i) std::printf("%s%.6f",i?",":"",v[i]);
         std::printf("]");
     };
-    emit("r6_full_us",full[0]); emit("exact_full_us",full[1]);
+    if(plane) {
+        emit("r8_gu_us",isolated[0]); emit("plane_gu_us",isolated[1]);
+        emit("r8_full_us",full[0]); emit("plane_full_us",full[1]);
+    } else { emit("r6_full_us",full[0]); emit("exact_full_us",full[1]); }
     std::puts("}");
 }
 }

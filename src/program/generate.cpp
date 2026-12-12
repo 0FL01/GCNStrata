@@ -2255,6 +2255,14 @@ int main(int argc, char** argv) {
     if (down5_env && !down5_on && std::strcmp(down5_env,"0")) {
         std::fprintf(stderr,"strata generate: STRATA_Q5_DOWN_EXACT must be 0 or 1\n"); return 2;
     }
+    const char* plane_env=std::getenv("STRATA_Q4_GUPLANE");
+    int plane_cta=0;
+    if (plane_env && std::strcmp(plane_env,"0")) {
+        for (int n:{256,512,1024}) if (std::to_string(n)==plane_env) plane_cta=n;
+        if (!plane_cta || !down5_on) {
+            std::fprintf(stderr,"STRATA_Q4_GUPLANE needs 256/512/1024 and STRATA_Q5_DOWN_EXACT=1\n"); return 2;
+        }
+    }
     bool explicit_pw0=false;
     const char* tail56_env=std::getenv("STRATA_TAIL56_EXACT");
     const bool tail56_on=tail56_env && !std::strcmp(tail56_env,"1");
@@ -8399,6 +8407,7 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}};
+                if (plane_cta) c.switches.emplace_back("q4k-guplane-v1",plane_cta);
                 if (down5_on) c.switches.emplace_back("q5k-down-exact-direct512-v1",1);
                 if (tail56_on) c.switches.emplace_back("tail56-exact-direct512-v1",1);
                 if (affine_on) {
@@ -10132,12 +10141,13 @@ int main(int argc, char** argv) {
                 const int mib=d && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
                 const int floor=tail56_on && d==3 ? 2048 : down5_on ? 768 : 0;
                 const auto& owner=d ? stages[d-1]->cache : xcache;
-                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
+                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,plane_cta,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
                 }
             }
             std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
                          down5_on,tail56_on,exact_replay ? "forced-replay" : "head4");
+            if (plane_cta) std::fprintf(stderr,"GUPLANE_ACTIVE layers=[10,30) threads=%d prefill=original\n",plane_cta);
             if (down5_on)
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");

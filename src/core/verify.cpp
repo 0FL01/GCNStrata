@@ -2512,7 +2512,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     native_qwen4_down5(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,down5_bank_+size_t(l-down5_first_)*256*kDown5Bytes,
                         down5_sources_+size_t(l-down5_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
-                        hit_scratch_,parts_out,m_plan_err_,cs);
+                        hit_scratch_,parts_out,m_plan_err_,cs,
+                        guplane_ ? guplane_+size_t(l-down5_first_)*256*kGuPlaneBytes : nullptr,guplane_cta_);
                 } else if (tail56_layer(l)) {
                     native_qwen4_tail56(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,tail56_bank_+size_t(l-tail56_first_)*256*kTail56Bytes,
@@ -3091,7 +3092,7 @@ bool Verifier::ep_window_eligible() const {
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err) {
+bool Verifier::prepare_exact(bool down, bool tail, int plane_cta, size_t arena_bytes, size_t reserve, std::string& err) {
     using namespace strata::kernels;
     const OnDevice on(device_);
     const auto reject = [&](const char* reason) {
@@ -3134,13 +3135,17 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
                 return reject("invalid resident slot extent");
         }
     }
-    exact_reserve_=reserve;
+    if (plane_cta && (!down || (plane_cta!=256 && plane_cta!=512 && plane_cta!=1024)))
+        return reject("invalid GU plane selection");
+    if (device_==1 || device_==2) guplane_cta_=plane_cta;
+    exact_reserve_=reserve+(plane_cta ? 512ull<<20 : 0);
     if (down) {
         down5_first_=int(lb_);
         const int limit=std::min(32,int(le_));
         const size_t bank_bytes=size_t(limit-down5_first_)*256*kDown5Bytes;
         const size_t map_bytes=size_t(limit-down5_first_)*256*sizeof(const uint8_t*);
-        const size_t bytes=bank_bytes+map_bytes+sizeof(uint32_t);
+        const size_t plane_bytes=guplane_cta_ ? 2560*kGuPlaneBytes : 0;
+        const size_t bytes=bank_bytes+plane_bytes+map_bytes+sizeof(uint32_t);
         size_t before=0, after=0, total=0;
         // As with draft head TP4, keep the configured floor plus lazy graph/BLAS
         // headroom. There is no full-size staging copy during conversion.
@@ -3150,11 +3155,15 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             return reject("insufficient free VRAM before sidecar allocation");
         }
         if (cudaMalloc((void**)&down5_bank_,bytes)!=cudaSuccess) return reject("allocation failed");
-        down5_sources_=reinterpret_cast<const uint8_t**>(down5_bank_+bank_bytes);
-        auto* status=reinterpret_cast<uint32_t*>(down5_bank_+bank_bytes+map_bytes);
+        if (plane_bytes) guplane_=down5_bank_+bank_bytes;
+        down5_sources_=reinterpret_cast<const uint8_t**>(down5_bank_+bank_bytes+plane_bytes);
+        auto* status=reinterpret_cast<uint32_t*>(down5_bank_+bank_bytes+plane_bytes+map_bytes);
         if (cudaMemsetAsync(status,0,sizeof *status,cs_)!=cudaSuccess) return reject("pack status init");
         for (int l=down5_first_;l<limit;l++) {
             const size_t first=size_t(l-down5_first_)*256;
+            if (guplane_ && !qwen4_guplane_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,
+                                               guplane_+first*kGuPlaneBytes,status,cs_))
+                return reject("GU plane pack launch");
             if (!qwen4_down5_pack(hits_.d_res+l*256,hits_.cache_base,slot_off_d_,layout.fmt[l].down_off,
                                   down5_bank_+first*kDown5Bytes,down5_sources_+first,status,cs_))
                 return reject("pack launch");
@@ -3164,9 +3173,11 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
             cudaMemcpy(&failed,status,sizeof failed,cudaMemcpyDeviceToHost)!=cudaSuccess || failed)
             return reject("pack failed or invalid slot");
         if (cudaMemGetInfo(&after,&total)!=cudaSuccess || after<floor) return reject("post-pack reserve");
+        if (guplane_) std::fprintf(stderr,"GUPLANE_READY dev=%d bytes=%zu threads=%d free=%zu floor=%zu\n",
+                                   device_,plane_bytes,guplane_cta_,after,floor);
         std::fprintf(stderr,"DOWN5_EXACT_READY dev=%d layers=[%d,%d) down_bytes=%zu metadata=%zu free_before=%zu "
-                            "free_after=%zu startup_floor=%zu gu=original schedule=MICRO4-PW0\n",
-                     device_,down5_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
+                            "free_after=%zu startup_floor=%zu gu=%s schedule=MICRO4-PW0\n",
+                     device_,down5_first_,limit,bank_bytes,bytes-bank_bytes-plane_bytes,before,after,floor,guplane_?"plane":"original");
     }
     if (tail && device_==3) {
         tail56_first_=32;

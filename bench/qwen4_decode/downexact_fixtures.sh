@@ -10,5 +10,5 @@ for L in "$@"; do
            "$F"/ep-window-dflash-bridge-64fd1568/capture-t3/capture/*-l"$L"-w*.bin
            "$F"/ep-window-capture-v1/t8/capture/*-l"$L"-w*.bin
            "$F"/ep-window-capture-v1/t1/capture/*-l"$L"-w*.bin)
-    (IFS=,; "${PROBE:-build/qwen4_head_ep4_cost_probe}" --downexact "$G" "${files[*]}" "$cycles")
+    (IFS=,; "${PROBE:-build/qwen4_head_ep4_cost_probe}" "${MODE:---downexact}" "$G" "${files[*]}" "$cycles")
 done

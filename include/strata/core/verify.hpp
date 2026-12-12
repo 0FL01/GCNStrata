@@ -110,7 +110,7 @@ public:
               const NativeHead* head, int max_t, std::string& err);
 
     // Validate every PP4 owner, including peers without a local sidecar.
-    bool prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err);
+    bool prepare_exact(bool down, bool tail, int plane_cta, size_t arena_bytes, size_t reserve, std::string& err);
 
     /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
     /// Retains prefill banks, copies/proves foreign quarters, before serving requests.
@@ -512,6 +512,8 @@ private:
     bool exact_rejected_ = false;
     uint8_t* down5_bank_ = nullptr;       ///< Device-local Down sidecar, source pointers and pack status
     const uint8_t** down5_sources_ = nullptr;
+    uint8_t* guplane_ = nullptr; // suballocation in down5_bank_ on owners 1 and 2 only
+    int guplane_cta_ = 0;
     int down5_first_ = 0;
     bool down5_layer(int64_t l) const { return down5_bank_ && l >= down5_first_ && l < le_ && l < 32; }
     uint8_t* tail56_bank_ = nullptr;       ///< Device-local tail sidecar, source pointers and pack status
