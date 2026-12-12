@@ -332,7 +332,7 @@ void launch_rows(const float* x, int64_t ldx, const uint16_t* w, float* y, int64
 // the existing 256 accumulators and both XOR32 reduction orders. Instead
 // of clearing 32 LDS words and reading 24 zeros per token, each group of
 // eight lanes finishes a different token in the first wave.
-template<int NT, bool WITH_KEY = false>
+template<int NT, bool WITH_KEY = false, int Outputs = 512>
 __global__ void __launch_bounds__(256) mmvf_index512(const float* __restrict__ x,
         const uint16_t* __restrict__ weights, float* __restrict__ y,
         const uint16_t* key = nullptr, float* key_out = nullptr) {
@@ -366,7 +366,7 @@ __global__ void __launch_bounds__(256) mmvf_index512(const float* __restrict__ x
         float z = (part[token][t & 7] + 0.f) + 0.f;
 #pragma unroll
         for (int d = 4; d; d >>= 1) z += __shfl_xor(z, d, 8);
-        if (!(t & 7)) (is_key ? key_out : y)[token * (is_key ? 128 : 512) + row] = z;
+        if (!(t & 7)) (is_key ? key_out : y)[token * (is_key ? 128 : Outputs) + row] = z;
     }
 }
 
@@ -475,6 +475,20 @@ void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, f
         throw std::invalid_argument("bf16_gemv_fp32_mmvf_multi: 1..8 rows, even n_in/ldx, aligned pointers");
     const cudaStream_t st = (cudaStream_t) stream;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    if (n_in == 2048 && n_out == 256 && ldx == n_in && ldy == n_out && n_tok == 2 &&
+        (reinterpret_cast<uintptr_t>(w) & 3u) == 0) {
+        static const bool enabled = [] {
+            const char* e = std::getenv("STRATA_Q4_ROUTE_PAIR");
+            if (!e || *e != '1' || e[1]) return false;
+            std::fprintf(stderr, "Q4_ROUTE_PAIR 2048x256 paired\n");
+            return true;
+        }();
+        if (enabled) {
+            mmvf_index512<2, false, 256><<<256,256,0,st>>>(x,w,y);
+            if (cudaGetLastError() != cudaSuccess) throw std::runtime_error("paired router projection");
+            return;
+        }
+    }
     if (n_in == 2048 && n_out == 512 &&
         ldx == n_in && ldy == n_out && index512(x, w, y, n_tok, st)) return;
 #endif

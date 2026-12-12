@@ -855,6 +855,7 @@ __global__ void __launch_bounds__(THREADS) gr_norm_split_kernel(GrMulti m) {
 // bitwise the same; what goes is the loop's one-iteration-at-a-time loads and the second pass that read xn back from
 // global memory (a write, a barrier, a read: two memory latencies).
 // the body: token `tok`, stream `c` (the kernel's blockIdx.x / .y; the gfx906 one-kernel read runs it in its first blocks)
+template <bool Publish = false>
 __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int tok, const int c) {
     __shared__ float part[WARPS];
     __shared__ float s_rs;
@@ -879,6 +880,9 @@ __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int
                 const float4 b = *reinterpret_cast<const float4*>(a.bo_prev + (i - c * N));
                 r[j].x = fmaf(b.x, gw, r[j].x); r[j].y = fmaf(b.y, gw, r[j].y);
                 r[j].z = fmaf(b.z, gw, r[j].z); r[j].w = fmaf(b.w, gw, r[j].w);
+                // Forward the unscaled residual before gamma; the consuming Up CTA
+                // never reads R (R_out may be in-place). xn is published by one_signal.
+                if constexpr (Publish) *reinterpret_cast<float4*>(a.R_out + i) = r[j];
             }
         }
     }
@@ -1413,7 +1417,7 @@ __device__ __forceinline__ float xor8(float v) {
 __device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
 // k0, TT (the one-kernel read): the tokens k0 .. k0 + TT - 1 of the read (TT 0: all m.T of them, k0 0); each token's
 // outputs are computed exactly as when the block runs every token (the weights are only re-read)
-template <bool ONE, int TT = 0, int TilePass = 0>
+template <bool ONE, int TT = 0, int TilePass = 0, bool Forward = false>
 __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, float* lo_s, float* g_s, unsigned* sync_w,
                                              const unsigned sync_n, const int k0 = 0) {
     float (*lo)[LR] = reinterpret_cast<float (*)[LR]>(lo_s);
@@ -1432,7 +1436,7 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
 #pragma unroll
         for (int q = 0; q < 4; ++q) w[p][q] = __ldg(w4 + j + 8 * q);
         if constexpr (LR == 320) w[p][4] = __ldg(w4 + 32 + j);
-        if (j < T) {
+        if (!Forward && j < T) {
             const FusedGrArgs& a = m.a[k0 + j];
             rv[p] = a.R[i];
             wn[p] = a.w_norm[i];
@@ -1444,7 +1448,7 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
         one_wait(sync_w, sync_n);
 #pragma unroll
         for (int p = 0; p < 2; ++p)
-            if (j < T) rsc[p] = m.a[k0 + j].rs[(grp + 32 * p) / UPM_COLS];
+            if (!Forward && j < T) rsc[p] = m.a[k0 + j].rs[(grp + 32 * p) / UPM_COLS];
     }
     if constexpr (TilePass != 2)
         for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[k0 + i / LR].lo[i % LR];
@@ -1466,6 +1470,11 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
             if (j == k) mine = s;
         }
         if (j < T) {
+            if constexpr (Forward) {
+                // Both passes follow the Down acquire and its transitive norm fence.
+                g[j][c][dd] = m.xn[(size_t) (k0 + j) * D + i] * sigmoidf_(mine);
+                continue;
+            }
             float x0 = rv[p];
             if (apply) {
                 x0 = fmaf(bo[p], 2.0f * sigmoidf_(ip[p] / (float) HC), x0);
@@ -1553,7 +1562,7 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1561,11 +1570,34 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
     const int b = blockIdx.x;
     if (b < ONE_ND * T) {
         if (b < HC * T) {
-            norm_split_fast_body(m, b / HC, b % HC);
+            norm_split_fast_body<Forward>(m, b / HC, b % HC);
             one_signal(sy);
         }
         one_wait(sy, HC * T);
-        if constexpr (T == 1) down_staged_body<1, true>(m, hbuf, b, 0);   // (constant token: no register spilled)
+        static_assert(!Forward || Tile32);
+        if constexpr (Forward) {
+            // Single-token Down: trade replicated cache reads for all LDS tile barriers.
+            const int bx = b % ONE_ND, tok = b / ONE_ND;
+            const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+            const bool inj = bx == DOWN_BLOCKS;
+            const int row = inj ? warp : bx * WARPS + warp;
+            if (!inj || (m.a[0].w_inject && warp < HC)) {
+                const auto* w = reinterpret_cast<const uint4*>((inj ? m.a[0].w_inject : m.a[0].w_down) + row * D);
+                const auto* x = reinterpret_cast<const float4*>(m.xn + tok * D);
+                float acc = 0.f;
+#pragma unroll 4
+                for (int j = lane; j < D / 8; j += 32)
+                    acc += dot8u(unpack8(__ldg(w + j)), x[2*j], x[2*j + 1]);
+                const float v = warp_sum(acc);
+                if (!lane) {
+                    if (inj) m.a[tok].inject_out[row] = v;
+                    else {
+                        const float z = v / (float) HC;
+                        m.a[tok].lo[row] = z / (1.f + __expf(-z));
+                    }
+                }
+            }
+        } else if constexpr (T == 1) down_staged_body<1, true>(m, hbuf, b, 0);   // (constant token: no register spilled)
         else down_staged_body<1, true>(m, hbuf, b % ONE_ND, b / ONE_ND);
         if (UP) {
             one_signal(sy + 16 + b / ONE_ND);
@@ -1594,8 +1626,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
             float* g = sm + LR;
-            up_fast_body<true, 1, 1>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
-            up_fast_body<true, 1, 2>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+            up_fast_body<true, 1, 2, Forward>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
             __syncthreads();
             if (threadIdx.x < 32) {
                 const int lane = threadIdx.x;
@@ -1619,7 +1651,15 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
 void launch_tile32(const GrMulti& m, cudaStream_t st) {
     static_assert(N == 2048 && LR == 256 && HC == 4 && sizeof(GrQ81) == 36);
     constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
-    gr_one_kernel<2, true, 1, true, true><<<blocks, THREADS, 2 * H_TILE * sizeof(float), st>>>(m);
+    static const bool direct = [] {
+        const char* e = std::getenv("STRATA_HC_FORWARD_DIRECT");
+        if (!e || *e != '1' || e[1]) return false;
+        std::fprintf(stderr, "Tile32 forward/direct active\n");
+        return true;
+    }();
+    constexpr size_t smem = 2 * H_TILE * sizeof(float);
+    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
 // STRATA_HC_ONE_UPT: tokens per up block - 1 (default: the T = 1 block per token, the second token's w_up from L2) or
