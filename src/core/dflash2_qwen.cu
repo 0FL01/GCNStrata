@@ -602,6 +602,7 @@ struct Drafter::Impl {
         if (st) (void)cudaStreamDestroy(st);
         if (readback) (void)cudaFreeHost(readback);
         if (emb_pin) (void)cudaFreeHost(emb_pin);
+        if (drained && normal_host) (void)cudaFreeHost(normal_host);
         for (void* p : allocations) (void)cudaFree(p);
         (void)cudaSetDevice(old);
     }
@@ -741,7 +742,8 @@ struct Drafter::Impl {
     std::vector<int> lookup;
     std::vector<float> offsets;
     int pilot_cut = 0;
-    float* normal_weights = nullptr;
+    void* normal_host = nullptr;
+    const float* normal_weights = nullptr;
     void normal_init() {
         using namespace normal13;
         std::ifstream f("/pilot/normal.bin", std::ios::binary);
@@ -757,15 +759,25 @@ struct Drafter::Impl {
                 throw std::runtime_error("invalid normal adapter key");
             lookup[token] = i;
         }
-        std::vector<float> weights(normal13::table + count * dim);
-        const size_t bytes = weights.size() * sizeof(float);
-        if (!f.read((char*)weights.data(), bytes) || f.peek() != EOF)
+        // Diagnostic only: keep the frozen adapter off the checkpoint owner's
+        // HBM. Initialize once on the CPU, then expose only a const GPU alias.
+        const size_t elements = normal13::table + size_t(count) * dim;
+        const size_t bytes = elements * sizeof(float);
+        check(cudaHostAlloc(&normal_host, bytes, cudaHostAllocMapped | cudaHostAllocPortable),
+              "pin normal adapter");
+        if (!f.read(static_cast<char*>(normal_host), bytes) || f.peek() != EOF)
             throw std::runtime_error("invalid normal adapter size");
-        for (float v : weights) if (!std::isfinite(v)) throw std::runtime_error("nonfinite normal adapter");
-        normal_weights = alloc<float>(weights.size());
-        observation = alloc<float>(2 * dim + kWidth + ctx + landmarks);
-        check(cudaMemcpy(normal_weights, weights.data(), bytes, cudaMemcpyHostToDevice), "upload normal adapter");
-        std::fprintf(stderr, "PILOT13 normal depth=1 tokens=%d\n", count);
+        const auto* weights = static_cast<const float*>(normal_host);
+        for (size_t i = 0; i < elements; ++i)
+            if (!std::isfinite(weights[i])) throw std::runtime_error("nonfinite normal adapter");
+        void* alias = nullptr;
+        check(cudaHostGetDevicePointer(&alias, normal_host, 0), "map normal adapter");
+        if (!alias) throw std::runtime_error("missing normal adapter alias");
+        normal_weights = static_cast<const float*>(alias);
+        constexpr size_t scratch = 2 * dim + kWidth + ctx + landmarks;
+        observation = alloc<float>(scratch);
+        std::fprintf(stderr, "PILOT13 normal depth=1 tokens=%d storage=mapped-host bytes=%zu scratch=%zu\n",
+                     count, bytes, scratch * sizeof(float));
     }
     void normal_apply(int32_t anchor) {
         using namespace normal13;
