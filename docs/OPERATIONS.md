@@ -4,6 +4,17 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+Promoted **2026-12-12 08:41 UTC+3**. R11 `6fe4c113be5aaf5697673eb6edd7ac435e000b1a`. Same frontend, model, image and cache policy as R8. Always inspect the live selection and GPU holders.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-6fe4c113-20261212-v1/strata`, SHA256 `50a6beee1034a8793c4a4ab233fcc82c70ec9d79ae481866b18e1258d0b86986`.
+- `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-6fe4c113-cache6-20261212-v1.json`, SHA256 `03c1182566ed7016344a9f35ab81e849041178ee069b187c17a93b085b99e391`. Compose `da0dc661a7eac3addc7c4fab7953a06a3cc73d3d564136e1da4851afc01f4701`.
+- R8 plus `STRATA_GFX906_QSA_ROW=1`, `STRATA_HC5_Q8=1`, `STRATA_HC_ONE_UPT=1`, `STRATA_SH_STREAM=1`, `STRATA_QFUSE=0`, `STRATA_QFUSE_HC=0`, `STRATA_Q4_GPU_CKPT=1`. Six prompt checkpoints plus two leased slots on each owner. Do not enable parking, file sessions or batch on this profile.
+- [Direct AgentOps](goals/2026-12-12-architectural-frontier-r11.json) 8/8, 159.229 generated t/s, 219.903 s TTCR. Compose validation, health, auth/rejection, live ELF and two-turn smoke passed (1075/1092 cached).
+
+## Rollback to R8
+
+After idle and GPU ownership checks use `./stratactl rollback compose.yaml.before-pp11-6fe4c113-20261212` in `~/strata`. Verify the following SHA, model health and authenticated inference.
+
 Promoted **2026-12-12 04:38 UTC+3**. R8 `f2f0efd7f81638a236089dcf88f32e0eb57aeb3c`. Same pinned image, HC/glibc build, frontend, model, drafter and cache6 as R7. Check live status before use.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-f2f0efd7-20261212-v1/strata`, SHA256 `917211589697895f8066935cff493fad5aa3aa711798063c959ede7a2ebf4862`.
