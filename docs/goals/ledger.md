@@ -109,3 +109,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-native-signed-gu — partial, real chain improves over Direct512
 
 `a19bd7c9` [actual captured routed chain](2026-12-12-native-planes.json): 48 frames/width, 32 ABBA cycles. T2/T3/T8 speed improves on 48/47/40 frames. Mean of medians −8.1/−8.3/−2.2% latency. Original capture and own single-row parity pass. 0.961/0.990/1.053% pooled combined delta **vs captured output**, not FP32 error. T8 monolithic is not MICRO4. CPU sensitivity including hidden Q8, 176 token-layer inputs: FP32 BLAS proxy 0.96561% for R6-like vs 0.95271% signed oriented half2 (better 108/176 inputs, 18/24 layers), 0.94474% refitting activation scale to fixed codes; even unquantized GU inputs with half coefficients give 0.79142% with hidden Q8. No guarantee of acceptance or quality. Price real verifier, yield and memory before deployment.
+
+### R7 fixed T2 HC5 weight sharing — CPU build only
+
+[Exact pair probe](../../bench/qwen4_decode/HC_EXACT7.md) tests reuse inside each lane, not down-column scheduling. Selected / paired Up / paired both issue 16.125 / 12.125 / 8.0625 MiB BF16, compiled at 73 / 80 / 59 VGPR without spills. Paired Down halves useful wave count; actual HBM, capture parity and HC+Q8 cost pending. Research only.
