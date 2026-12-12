@@ -1,5 +1,6 @@
 // Included inside strata::kernels next to direct512_gu.
 #include "qwen4_gu_slice.cuh"
+#include "qwen4_edge_gu.cuh"
 namespace {
 // Each physical lane owns logical lanes t and t+16. The two uint4 planes
 // store their four dot4 operands in order, not sign-centered: raw 0..31
@@ -123,6 +124,11 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
             seen[layer] = true;
             std::fprintf(stderr, "STRATA_Q4_GU_SLICE=1 layer=%d T2 Q4_K down5=1\n", layer);
         }
+    } else if (gu_type == 23 && swift_edge_gu(tokens)) {
+        iq_edge_gu<<<dim3(16, entries), 256, 0, s>>>(ids, resident, cache, offsets, sources,
+            static_cast<const block_q8_1*>(xq), resolved, hq, error);
+        check("down5/iq_edge_gu");
+        swift_edge_marker<23>();
     } else if (gu_type == 23) {
         expert_launch(dpp.gu, [&](auto mode) { gu(std::integral_constant<int,23>{}, mode); });
     } else if (gu_type == 12) gu(std::integral_constant<int,12>{}, std::false_type{});
