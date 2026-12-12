@@ -210,3 +210,15 @@ report per GPU 0–3 with valid capacity and 64-cell chunk geometry. The flag
 alone is not evidence of dispatch. Reports are emitted once per device and
 cannot establish replay counts or assert row dispatch for other local widths.
 All V8 schedule, exact-bank and compact-gather checks still apply.
+
+R10 retains V8. Check `require_qsa_rows` and `require_r10` against every
+arm, then call `analyze(..., warm=True, qsa_front=True)` for the phase arm.
+The latter requires paired QKV and index markers **before** KV norm and state
+append in every sampled even-width QSA group. The trace build admits the
+same fused front as clean, including gate plus Q8; T3 uses the old partition.
+Tile32 already writes the two-row input images: `qsa_input_ready_subset` and
+the legacy routed input interval are seams, not standalone quantizer costs.
+The log checks require four checkpoint banks and matching post-graph reserve
+checks per request, four HC5 parity passes, full attention and FFN Tile32
+reads and paired front captures on every owner at each used even width.
+This verifies admission and dispatch, not independent checkpoint correctness.

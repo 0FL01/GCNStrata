@@ -53,6 +53,58 @@ QSA_SPANS = {
 }
 
 
+# Same V8 IDs, moved to the real paired launches. Tile32 has already
+# quantized the input, and the gate writes the final Q8 image itself.
+FRONT_SPANS = {
+    'qsa_input_ready_subset': (13,60),
+    'qsa_front_qkv_subset': (60,63),
+    'qsa_front_index_pair_subset': (63,65),
+    'qsa_key_norm_rope_subset': (65,61),
+    'qsa_state_append_subset': (61,62),
+    'qsa_query_norm_rope_subset': (62,64),
+    'qsa_index_query_norm_rope_subset': (64,66),
+    'qsa_scores_topk_subset': (66,67),
+    'qsa_kv_resolve_subset': (67,16),
+    'qsa_attention_subset': (16,17),
+    'qsa_gate_q8_subset': (17,69),
+    'qsa_output_projection_subset': (69,18),
+}
+
+
+def require_r10(log, results):
+    """Check every arm against actual decode counters, not requested flags."""
+    from compare_resident_checkpoints import owner_admission
+    windows = owner_admission(log,len(results))
+    require(windows == [r['diagnostics']['dflash']['windows'] for r in results],
+            'checkpoint post-graph windows disagree with decode')
+    active = {t for t in (2,4,6,8) if any(r['diagnostics']['widths']['noninitial_counts'][t-1]
+                                           for r in results)}
+    require(active, 'no even R10 parent widths')
+    parity = re.findall(r'strata hc: device(\d+) HC5 tile32 T2 parity=(\w+)',log)
+    require(sorted(parity)==[(str(g),'PASS') for g in range(4)] and 'tile32 launch:' not in log,
+            'missing or failed HC5 Tile32 parity')
+    tiles,front = defaultdict(int),defaultdict(int)
+    for line in log.splitlines():
+        if line.startswith('strata hc: device') and 'HC5 tile32 record' in line:
+            match = re.fullmatch(r'strata hc: device([0-3]) HC5 tile32 record T([1-8]) groups=(\d+) '
+                                 r'attn=(\d+) ffn=(\d+) n2_groups=(\d+) layers=10',line)
+            require(match is not None, 'invalid HC5 Tile32 capture')
+            gpu,t,g,a,f,n = map(int,match.groups())
+            if t%2 == 0:
+                require(g == n == t//2 and a == f == 10*g, 'incomplete HC5 Tile32 reads')
+                tiles[gpu,t]+=1
+        elif line.startswith('QSA_FRONT capture'):
+            match = re.fullmatch(r'QSA_FRONT capture dev=([0-3]) T=([2468]) groups=([1-4]) qkv=1 index=1 gate=1',line)
+            require(match is not None, 'invalid QSA front capture')
+            gpu,t,g = map(int,match.groups())
+            require(g == t//2, 'QSA front group count')
+            front[gpu,t]+=1
+    require(tiles == front and all((gpu,t) in tiles for gpu in range(4) for t in active),
+            'missing paired HC5 Tile32 or QSA front activation')
+    return dict(checkpoint_owner_windows=windows, tile32_parity_devices=list(range(4)),
+                paired_captures=[dict(gpu=gpu,T=t,count=count) for (gpu,t),count in sorted(tiles.items())])
+
+
 def require_qsa_rows(text):
     """R9 admission for EACH arm, independent of phase marker sampling.
 
@@ -132,9 +184,11 @@ def sequence(gpu, t, detail):
     return result
 
 
-def r8_sequence(gpu,t):
+def r8_sequence(gpu,t,front=False):
     result = []
     for row,n,l,p in sequence(gpu,t,True):
+        if front and t%2 == 0 and p in (61,62,63,64,65):
+            p = {61:63,62:65,63:61,64:62,65:64}[p]
         if p == 25:
             p = 80 if l < 32 else 81  # actual fused GU + hidden quantization launcher
         result.append((row,n,l,p))
@@ -217,7 +271,7 @@ def add_bounds(rows):
     return [sum(x[i] for x in rows) for i in (0,1)]
 
 
-def analyze(data, requests, minimum_per_width=16, warm=False):
+def analyze(data, requests, minimum_per_width=16, warm=False, qsa_front=False):
     require(type(minimum_per_width) is int and minimum_per_width > 0, 'positive sample coverage required')
     require(len(requests) >= 2 if warm else len(requests) == 2, 'actual adaptive request sequence required')
     if warm:
@@ -243,6 +297,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
         v8 = m['version'] == 8
+        require(not qsa_front or v8, 'paired QSA front requires V8')
         v7 = m['version'] >= 7
         require((v8 and gpu == 3) or not d['gather'], 'foreign compact gather')
         selected = V7_WIDTHS if v7 else (2,3)
@@ -290,7 +345,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             t = ss[0]['T']
             def identity_key(s):
                 return (s.get('row',0),s.get('n',t),s['layer'],s['phase'])
-            require(list(map(identity_key,main)) == (r8_sequence(gpu,t) if v8 else sequence(gpu,t,m['version'] >= 6)) and
+            require(list(map(identity_key,main)) == (r8_sequence(gpu,t,qsa_front) if v8 else sequence(gpu,t,m['version'] >= 6)) and
                     len(side)==20*len(groups(t)) and set(map(identity_key,side))==
                     {(row,n,layer,phase) for row,n in groups(t)
                      for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
@@ -425,8 +480,9 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                     a,b=(16,17) if layer%4==3 else (14,15)
                     row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
                     if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
-                        row.update({name:duration(layer,a,b) for name,(a,b) in QSA_SPANS.items()})
-                        qsa_covered=add_bounds(row[k] for k in QSA_SPANS)
+                        spans = FRONT_SPANS if qsa_front and T%2==0 else QSA_SPANS
+                        row.update({name:duration(layer,a,b) for name,(a,b) in spans.items()})
+                        qsa_covered=add_bounds(row[k] for k in spans)
                         require(all(abs(qsa_covered[i]-row['mixer_including_state'][i]) < 1e-8 for i in (0,1)),
                                 'QSA detail must partition its parent mixer')
                     covered=add_bounds(row[k] for k in PARTITION)
@@ -514,7 +570,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'row':offset,'n':n,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
                       for (layer,t,offset,n),values in sorted(per_layer.items())],
-            'scope':{'exact_sidecar_dispatch_verified':v8,'compact_even_widths_include_host_merge':v8,
+            'scope':{'paired_qsa_front_even_widths':qsa_front,'exact_sidecar_dispatch_verified':v8,'compact_even_widths_include_host_merge':v8,
                      'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
                      'cache_semantics':'warm_continuations_only' if warm else 'historical_cold_fixture',
                      'cold_seed_samples_excluded_from_aggregates':warm,

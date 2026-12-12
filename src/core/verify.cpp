@@ -1375,7 +1375,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // Reject the whole odd window, including any trailing pairs in T5/T7.
     const bool qsa_pairs = front_on && qwen4_micro_pipeline_setting() == 4 && T >= 2 && T <= 8 && T == 2 * G &&
         !loop_steps_ && !batch_rec_ && !side_mixer && !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
-        !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
+        !ep4 && !ep_helper_.enabled() && !micro_trace && g.n_layers == 40 && N == 2048 &&
+#if !STRATA_Q4_PHASE_TRACE_BUILD
+        !phase_trace &&
+#endif
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
     int front_pairs = 0;
 #endif
@@ -1917,8 +1920,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
                                                     qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
                     if (fused_front) {
+                        // V8 R10: mark actual paired QKV and index launches, not
+                        // the skipped single projections after state append.
+                        phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
                                         qidx_ + tb * 512, idx_raw + tb * 128, cs);
+                        phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
                     }
                 }
 #endif
@@ -1957,7 +1964,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         if (!fused_front)
                             bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID,
                                                       IQ * ID, N, IQ * ID, n, ns);
-                        phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
+                        if (!fused_front) phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
                         norm_rope_s(qidx_ + tb * IQ * ID, wiqn, (int) (n * IQ), (int) ID, pos_i + tb * IQ, ns);
                     } else
                         for (int t = tb; t < te; ++t) {
@@ -1987,7 +1994,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     else native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
                                      (int) (NH * 2 * HD), n, ns);
                     if (!lora(LoopTarget::QsaQ,xm,N,qfull_+tb*NH*2*HD,NH*2*HD)) return false;
-                    phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
+                    if (!fused_front) phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
                     if (qb) {
                         if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                             native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
