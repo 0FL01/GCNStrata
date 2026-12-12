@@ -10189,7 +10189,7 @@ int main(int argc, char** argv) {
             if (df2_head4) {
                 const char* ids = std::getenv("STRATA_SWIFT_HEAD4_IDS");
                 std::fprintf(stderr, "strata serve: DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows=%d prefill=%lld\n",
-                             ids && *ids ? 24576 : 62080, (long long)o.prefill_chunk);
+                             ids && *ids ? 12288 : 62080, (long long)o.prefill_chunk);
             }
         }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)

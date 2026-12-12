@@ -1098,6 +1098,9 @@ void Drafter::split_head(bool enabled, size_t primary_floor, size_t later_floor)
 
 cudaStream_t Drafter::stream() const { return impl_->st; }
 void Drafter::reset() {
+#ifdef STRATA_GEOMETRY_Q4_LITE
+    if (impl_->split) impl_->split->reset();
+#endif
     impl_->lo = impl_->hi = 0; impl_->empty = true;
 #ifdef STRATA_DFLASH2_INSPECT
     impl_->last_steps = 0;
@@ -1236,6 +1239,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         check(hipStreamIsCapturing(d.st, &status), "check DFlash2 stream capture");
         if (status != hipStreamCaptureStatusNone) throw std::runtime_error("head4 ask cannot be captured");
         pending.split = d.split.get();
+        d.split->choose(anchor, p);
     }
 #endif
     const auto mark = [&](int i) { if (timing) check(cudaEventRecord(d.events[i], d.st), "record ask timing"); };

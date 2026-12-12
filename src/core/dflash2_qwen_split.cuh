@@ -5,7 +5,7 @@ constexpr int kShardRows = kVocab / 4, kShardLists = kShardRows / kHeadCta;
 static_assert(kTop * 4 == 64);
 static_assert(kShardLists * kHeadCta * 4 == kVocab);
 
-constexpr int kCompactRows = 98304 / 4;
+constexpr int kCompactRows = 49152 / 4;
 static_assert(kCompactRows % kHeadCta == 0 && kCompactRows < kShardRows);
 
 // GPU3 owns both the immutable fallback and a reusable staging quarter.
@@ -21,13 +21,15 @@ template<int Rows>
 __global__ void join_heads(const DeviceResult* shards, DeviceResult* out, const int* ids) {
     const int row = blockIdx.x, t = threadIdx.x, owner = t / kTop;
     const int i = row * kTop + t % kTop;
-    Candidate c{shards[owner].unary[i], shards[owner].ids[i] + owner * Rows};
+    // Do not apply a shard offset to the invalid sentinel or index the map with it.
+    const int local = shards[owner].ids[i];
+    Candidate c{shards[owner].unary[i], unsigned(local) < Rows ? local + owner * Rows : 0};
     for (int rank = 0; rank < kTop; ++rank) {
         const Candidate best = wave_best(c);
         if (!t) {
             // Strictly increasing packing preserves global tie breaks. Restore
             // vocabulary IDs here, before either selector book sees the result.
-            if constexpr (Rows == kCompactRows) out->ids[row * kTop + rank] = ids[best.id];
+            if constexpr (Rows == kCompactRows) out->ids[row * kTop + rank] = unsigned(best.id) < Rows * 4 ? ids[best.id] : 0;
             else out->ids[row * kTop + rank] = best.id;
             out->unary[row * kTop + rank] = best.logit;
         }
@@ -38,11 +40,34 @@ __global__ void join_heads(const DeviceResult* shards, DeviceResult* out, const 
 struct HeadSplit {
     int* ids{};
     uint8_t* quarter{};
-    size_t codes{}, scales{}, scratch{};
+    static constexpr size_t codes = size_t(kShardRows) * kWidth, scales = codes / 16;
+    static constexpr size_t scratch = size_t(kSteps) * kShardLists * kTop * sizeof(Candidate);
+    static constexpr size_t short_codes = size_t(kCompactRows) * kWidth, short_scales = short_codes / 16;
+    size_t extra{};
+    std::vector<uint8_t> member;
+    int64_t miss = -1;
+    bool focus = false;
+    uint64_t small = 0, backoff = 0;
+
+    void choose(int anchor, int64_t pos) {
+        if (!ids) return;
+        // Observe only the actual pending token. Under compact projection a missing ID
+        // cannot be accepted as a draft; it becomes the next anchor.
+        if (!member[anchor]) miss = pos;
+        focus = miss < 0 || pos - miss >= 32;
+        if (focus) ++small;
+        else ++backoff;
+    }
+    void reset() {
+        if (small || backoff)
+            std::fprintf(stderr, "FOCUS small=%llu full=%llu\n", (unsigned long long)small, (unsigned long long)backoff);
+        small = backoff = 0;
+        miss = -1;
+    }
     static constexpr size_t input = kWidth * kSteps * 9 / 8;
-    Packed packed(uint8_t* slab) const {
-        return {reinterpret_cast<int4*>(slab), reinterpret_cast<__half*>(slab + codes),
-                kWidth, ids ? kCompactRows : kShardRows, false};
+    template<int Rows> static Packed packed(uint8_t* slab) {
+        return {reinterpret_cast<int4*>(slab), reinterpret_cast<__half*>(slab + size_t(Rows) * kWidth),
+                kWidth, Rows, false};
     }
     struct Helper {
         cudaStream_t stream{};
@@ -67,6 +92,7 @@ struct HeadSplit {
 
     // GPU3 stream is drained by Impl before releasing its pinned mailbox.
     ~HeadSplit() {
+        reset();
         bool drained = true;
         for (int i = 0; i < 3; ++i) {
             auto& h = helpers[i];
@@ -97,12 +123,10 @@ struct HeadSplit {
         const char* path = std::getenv("STRATA_SWIFT_HEAD4_IDS");
         const bool compact = path && *path;
         const int rows = compact ? kCompactRows : kShardRows;
-        codes = size_t(rows) * kWidth;
-        scales = codes / 16;
-        scratch = size_t(kSteps) * (rows / kHeadCta) * kTop * sizeof(Candidate);
-        const size_t bytes = codes + scales + scratch + input + sizeof(DeviceResult);
+        extra = compact ? short_codes + short_scales : 0;
+        const size_t bytes = extra + codes + scales + scratch + input + sizeof(DeviceResult);
         const size_t map_bytes = size_t(rows) * 4 * sizeof(int);
-        admit(3, later_floor, compact ? codes + scales + map_bytes : 0);
+        admit(3, later_floor, compact ? extra + map_bytes : 0);
         gathered = storage;
         check(hipHostMalloc(reinterpret_cast<void**>(&mailbox), input + 3 * sizeof(DeviceResult),
                             hipHostMallocPortable), "allocate split mailbox");
@@ -114,8 +138,10 @@ struct HeadSplit {
                 map.front() < 0 || map.back() >= kVocab ||
                 std::adjacent_find(map.begin(), map.end(), [](int a, int b) { return a >= b; }) != map.end())
                 throw std::runtime_error("invalid sorted HEAD4 shortlist");
-            check(cudaMalloc(reinterpret_cast<void**>(&quarter), codes + scales + map_bytes), "allocate GPU3 quarter");
-            ids = reinterpret_cast<int*>(quarter + codes + scales);
+            member.resize(kVocab);
+            for (int id : map) member[id] = 1;
+            check(cudaMalloc(reinterpret_cast<void**>(&quarter), extra + map_bytes), "allocate GPU3 quarter");
+            ids = reinterpret_cast<int*>(quarter + extra);
             check(cudaMemcpy(ids, map.data(), map_bytes, cudaMemcpyHostToDevice), "install HEAD4 IDs");
             admit(3, later_floor, 0);
         }
@@ -123,7 +149,7 @@ struct HeadSplit {
         for (int i = 0; i < (compact ? 4 : 3); ++i) {
             if (compact) {
                 gather_q8<<<rows, kWidth / 16>>>(full, ids + i * rows, reinterpret_cast<int4*>(quarter),
-                                               reinterpret_cast<__half*>(quarter + codes));
+                                               reinterpret_cast<__half*>(quarter + short_codes));
                 check(cudaGetLastError(), "gather sparse HEAD4");
                 check(cudaStreamSynchronize(nullptr), "complete sparse HEAD4");
                 if (i == 3) break;  // Keep the last quarter resident here.
@@ -149,9 +175,10 @@ struct HeadSplit {
                     check(cudaMemcpy(h.slab + dst + j, stage.data(), len, cudaMemcpyHostToDevice), "install head shard");
                 }
             };
-            const auto w = compact ? packed(quarter) : full.slice(i * kShardRows, kShardRows);
-            copy(w.codes, 0, codes);
-            copy(w.scales, codes, scales);
+            if (compact) copy(quarter, 0, extra);
+            const auto w = full.slice(i * kShardRows, kShardRows);
+            copy(w.codes, extra, codes);
+            copy(w.scales, extra + codes, scales);
             OnDevice on(i);
             admit(i, i ? later_floor : primary_floor, 0);
         }
@@ -159,7 +186,7 @@ struct HeadSplit {
 
     template<int M>
     void run(Packed full, Quant a, Candidate* parts, DeviceResult* result, cudaStream_t st) {
-        if (ids) project<M, kCompactRows>(packed(quarter), a, parts, result, st);
+        if (focus) project<M, kCompactRows>(packed<kCompactRows>(quarter), a, parts, result, st);
         else project<M, kShardRows>(full.slice(3 * kShardRows, kShardRows), a, parts, result, st);
     }
 
@@ -178,11 +205,11 @@ struct HeadSplit {
         for (int i = 0; i < 3; ++i) {
             OnDevice on(i);
             auto& h = helpers[i];
-            auto* tmp = reinterpret_cast<Candidate*>(h.slab + codes + scales);
-            auto* x = h.slab + codes + scales + scratch;
+            auto* tmp = reinterpret_cast<Candidate*>(h.slab + extra + codes + scales);
+            auto* x = h.slab + extra + codes + scales + scratch;
             auto* out = reinterpret_cast<DeviceResult*>(x + input);
             check(cudaMemcpyAsync(x, mailbox, q + d, cudaMemcpyHostToDevice, h.stream), "receive activation");
-            launch(packed(h.slab),
+            launch(packed<Rows>(h.slab + (Rows == kShardRows ? extra : 0)),
                    {reinterpret_cast<int8_t*>(x), reinterpret_cast<float*>(x + q), nullptr}, tmp, out, h.stream);
             check(cudaMemcpyAsync(mailbox + input + i * sizeof(DeviceResult), out, sizeof(DeviceResult),
                                   cudaMemcpyDeviceToHost, h.stream), "send local top16");
