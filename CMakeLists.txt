@@ -744,6 +744,9 @@ if(STRATA_HIP_GFX906)
   target_link_libraries(strata_prefill PUBLIC strata_engine ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target})
 
   add_executable(strata src/program/generate.cpp)
+  if(STRATA_QWEN4_PHASE_TRACE)
+    set_property(SOURCE src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
+  endif()
   # Opt-in when a glibc >= 2.43 build host targets the existing glibc 2.39
   # production image. Only the host libm symbol is version-pinned.
   option(STRATA_GLIBC_COMPAT_SQRTF "Use the historical x86-64 glibc sqrtf ABI" OFF)

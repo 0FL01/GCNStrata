@@ -68,6 +68,9 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
+#if STRATA_Q4_PHASE_TRACE_BUILD
+#include "phase_widths.hpp"
+#endif
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -13009,6 +13012,15 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
+#if STRATA_Q4_PHASE_TRACE_BUILD
+            static unsigned schedule_request = 0;
+            strata::spec::PhaseWidths schedule;
+            if (!schedule.begin(std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC"), req_sp.greedy,
+                    df2 && df2_T == 0 && !merge_T && !o.suffix_draft && !o.lookup_chain &&
+                    !std::getenv("STRATA_DFLASH2_RECORD") && !std::getenv("STRATA_DFLASH2_REPLAY"), schedule_request++)) {
+                std::printf("ERR private width schedule configuration or input invalid\n"); return 1;
+            }
+#endif
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             int64_t df2_k_sum = 0, df2_k_n = 0;
@@ -13198,6 +13210,11 @@ int main(int argc, char** argv) {
                                cudaMemcpyHostToDevice);
                 }
 
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                if (!schedule.verify(p, window[0], T)) {
+                    std::printf("ERR private width schedule verifier mismatch\n"); return 1;
+                }
+#endif
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
@@ -13338,7 +13355,15 @@ int main(int argc, char** argv) {
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                            const int r_steps = df2_k;
+#endif
                             df2_k = df2_pol.choose(df2_margin, df2_k, df2_ask_last);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+                            if (!schedule.choose(np, outv[(size_t) kept_rows - 1], B, int(r_steps), df2_k)) {
+                                std::printf("ERR private width schedule ask mismatch\n"); return 1;
+                            }
+#endif
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
@@ -13388,6 +13413,11 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+#if STRATA_Q4_PHASE_TRACE_BUILD
+            if (!schedule.finish()) {
+                std::printf("ERR private width schedule incomplete or write failed\n"); return 1;
+            }
+#endif
             if (df2 && dec_windows > 0) {
                 std::string depth;
                 for (int d = 0; d < 7; ++d)
