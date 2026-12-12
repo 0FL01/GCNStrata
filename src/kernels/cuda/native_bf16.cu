@@ -332,11 +332,14 @@ void launch_rows(const float* x, int64_t ldx, const uint16_t* w, float* y, int64
 // the existing 256 accumulators and both XOR32 reduction orders. Instead
 // of clearing 32 LDS words and reading 24 zeros per token, each group of
 // eight lanes finishes a different token in the first wave.
-template<int NT>
+template<int NT, bool WITH_KEY = false>
 __global__ void __launch_bounds__(256) mmvf_index512(const float* __restrict__ x,
-        const uint16_t* __restrict__ weights, float* __restrict__ y) {
+        const uint16_t* __restrict__ weights, float* __restrict__ y,
+        const uint16_t* key = nullptr, float* key_out = nullptr) {
+    const bool is_key = WITH_KEY && blockIdx.x >= 512;
+    const int row = is_key ? blockIdx.x - 512 : blockIdx.x;
     const int t = threadIdx.x;
-    const auto* w = reinterpret_cast<const uint32_t*>(weights) + blockIdx.x * 1024;
+    const auto* w = reinterpret_cast<const uint32_t*>(is_key ? key : weights) + row * 1024;
     const auto* a = reinterpret_cast<const float2*>(x);
     float acc[NT] = {};
 #pragma unroll
@@ -363,7 +366,7 @@ __global__ void __launch_bounds__(256) mmvf_index512(const float* __restrict__ x
         float z = (part[token][t & 7] + 0.f) + 0.f;
 #pragma unroll
         for (int d = 4; d; d >>= 1) z += __shfl_xor(z, d, 8);
-        if (!(t & 7)) y[token * 512 + blockIdx.x] = z;
+        if (!(t & 7)) (is_key ? key_out : y)[token * (is_key ? 128 : 512) + row] = z;
     }
 }
 
@@ -455,6 +458,14 @@ bool bf16_gemv_fp32_mmvf_multi_aux(const float* x, int64_t ldx, const uint16_t* 
         throw std::runtime_error(std::string("bf16_gemv_fp32_mmvf_multi_aux launch: ") + cudaGetErrorString(result));
     return true;
 }
+
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+void bf16_qsa_index2(const float* x, const uint16_t* wq, const uint16_t* wk, float* q, float* k, void* stream) {
+    mmvf_index512<2, true><<<640, 256, 0, (cudaStream_t) stream>>>(x, wq, q, wk, k);
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) throw std::runtime_error(std::string("QSA index2 launch: ") + cudaGetErrorString(e));
+}
+#endif
 
 void bf16_gemv_fp32_mmvf_multi(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
                                int64_t n_in, int64_t n_out, int n_tok, void* stream) {
