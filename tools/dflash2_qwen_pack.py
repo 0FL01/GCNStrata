@@ -124,6 +124,9 @@ def pack(source, config, output, matrix="Q4_0", selector="BF16"):
     source, config, output = map(Path, (source, config, output))
     cfg = json.loads(config.read_text())
     items = inventory(cfg)
+    causal = cfg.get("is_causal", False) if cfg["hidden_size"] == 2048 else False
+    if not isinstance(causal, bool):
+        raise ValueError("invalid is_causal")
     with source.open("rb") as f:
         raw = f.read(8)
         if len(raw) != 8:
@@ -146,7 +149,7 @@ def pack(source, config, output, matrix="Q4_0", selector="BF16"):
     values = {"block_count": 5, "embedding_length": cfg["hidden_size"],
               "feed_forward_length": cfg["intermediate_size"], "attention.head_count": cfg["num_attention_heads"],
               "attention.head_count_kv": cfg["num_key_value_heads"], "attention.key_length": 128,
-              "attention.value_length": 128, "attention.causal": False,
+              "attention.value_length": 128, "attention.causal": causal,
               "attention.layer_norm_rms_epsilon": 1e-6,
               "rope.freq_base": cfg["rope_parameters"]["rope_theta"], "block_size": 8,
               "attention.sliding_window": 2048, "conv_kernel_size": 2, "conv_group_size": 16,
@@ -171,6 +174,8 @@ def pack(source, config, output, matrix="Q4_0", selector="BF16"):
                 raise ValueError(f"{name}: invalid payload extent")
             data = np.memmap(source, dtype="<u2", mode="r", offset=base + lo, shape=shape)
             kind = matrix if role == "matrix" else selector if role == "selector" else role
+            if kind == "FFNQ4":
+                kind = "Q4_0" if ".ffn_" in dst else "Q8_0"
             path = Path(temp) / str(idx)
             rows = data.reshape(-1, shape[-1])
             with path.open("wb") as f:
@@ -206,7 +211,7 @@ def pack(source, config, output, matrix="Q4_0", selector="BF16"):
         tmp.replace(output)
     receipt = {"source_sha256": sha256(source), "config_sha256": sha256(config),
                "output_sha256": sha256(output), "bytes": output.stat().st_size,
-               "matrix": matrix, "selector": selector, "tensors": len(items),
+               "matrix": matrix, "selector": selector, "causal": causal, "tensors": len(items),
                "tap_layers": [i + 1 for i in dc["target_layer_ids"]],
                "tap_style": "block-input" if cfg["hidden_size"] == 2048 else "output"}
     output.with_suffix(output.suffix + ".json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -218,7 +223,7 @@ def main():
     p.add_argument("source", type=Path)
     p.add_argument("config", type=Path)
     p.add_argument("output", type=Path)
-    p.add_argument("--matrix", choices=("Q4_0", "Q8_0", "BF16"), default="Q4_0")
+    p.add_argument("--matrix", choices=("Q4_0", "Q8_0", "BF16", "FFNQ4"), default="Q4_0")
     p.add_argument("--selector", choices=("BF16", "Q4_0", "Q8_0"), default="BF16")
     a = p.parse_args()
     print(json.dumps(pack(a.source, a.config, a.output, a.matrix, a.selector), indent=2))

@@ -232,7 +232,7 @@ __device__ __forceinline__ float ring_read(float v) { return v; }
 template <typename Ring>
 __global__ void __launch_bounds__(256) attention_parts(const float* q, const float* k, const float* v,
                                                         const Ring* kc, const Ring* vc, int64_t first,
-                                                        int prefix, int rows, float* partial, bool causal) {
+                                                        int prefix, int rows, float* partial, bool causal, bool full_ring) {
     constexpr int kQueries = kBlock * 4;
     __shared__ float qs[kQueries][kH + 1], ks[kChunk][kH + 1], vs[kChunk][kH + 1];
     __shared__ float ps[kQueries][kChunk + 1];
@@ -267,7 +267,7 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
                 for (int d = 0; d < kH; ++d) dot = fmaf(qs[qi][d], ks[j][d], dot);
             }
             const int key = chunk * kChunk + j;
-            const bool visible = !kQ4Lite || ((!causal || key <= prefix + qi / 4) && key > prefix + qi / 4 - kWindow);
+            const bool visible = !kQ4Lite || ((!causal || key <= prefix + qi / 4) && (full_ring || key > prefix + qi / 4 - kWindow));
             score[i] = j < count && visible ? dot * 0.08838834764831845f : -INFINITY;
             m = fmaxf(m, score[i]);
         }
@@ -432,7 +432,7 @@ __global__ void walk_kernel(DeviceResult* out, const float* edges, int steps) {
     }
 }
 
-void validate_draft(const GgufFile& f, bool causal = false) {
+void validate_draft(const GgufFile& f, bool dymoo = false, bool b8 = false) {
     const auto& meta = f.metadata();
     const auto require = [&](bool ok, const std::string& name) {
         if (!ok) throw std::runtime_error(f.path() + ": unsupported " + name);
@@ -456,21 +456,21 @@ void validate_draft(const GgufFile& f, bool causal = false) {
     scalar("dflash.attention.head_count_kv", kKVHeads);
     scalar("dflash.attention.key_length", kH);
     scalar("dflash.attention.value_length", kH);
-    scalar("dflash.attention.causal", causal);
+    scalar("dflash.attention.causal", dymoo || b8);
     scalar("dflash.attention.layer_norm_rms_epsilon", kEps);
     scalar("dflash.rope.freq_base", kTheta);
-    scalar("dflash.block_size", causal ? 16 : kBlock); // causal prefix, evaluate only B<=8
+    scalar("dflash.block_size", dymoo ? 16 : kBlock); // causal prefix, evaluate only B<=8
     scalar("dflash.attention.sliding_window", kWindow);
     scalar("dflash.conv_kernel_size", 2);
     scalar("dflash.conv_group_size", kGroup);
     scalar("dflash.selector_rank", kRank);
-    scalar("dflash.selector_top_k", causal ? 32 : kTop); // explicit shortlist ablation
+    scalar("dflash.selector_top_k", dymoo ? 32 : kTop); // explicit shortlist ablation
     scalar("tokenizer.ggml.mask_token_id", kMask);
     if constexpr (kQ4Lite) array("dflash.target_layers", {20, 24, 28, 32, 36});
     else array("dflash.target_layers", {6, 16, 26, 36, 46});
     if constexpr (kQ4Lite) {
         const auto* style = f.get("dflash.tap_style");
-        if (causal) {
+        if (dymoo) {
             // The donor omits tap_style. A renamed hc_mean file can have the
             // same geometry: bind the mapped bytes, not just the basename.
             // Non-cryptographic identity check; deployment also pins SHA256.
@@ -543,7 +543,7 @@ struct Drafter::Impl {
     }
     int device;
     int64_t lo = 0, hi = 0;
-    bool empty = true, int8 = false, packed = false, causal = false;
+    bool empty = true, int8 = false, packed = false, causal = false, full_ring = false;
     int head_mode = 0, layout = 0;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
@@ -723,10 +723,17 @@ struct Drafter::Impl {
         const auto speed = env("STRATA_DFLASH2_QWEN_FAST", "0");
         const auto profile = env("STRATA_DFLASH2_QWEN_PROFILE", "native");
         const auto donor = env("STRATA_DYMOO", "0");
-        causal = donor == "1";
-        if (donor != "0" && (!causal || !kQ4Lite || profile != "native"))
+        const bool dymoo = donor == "1";
+        if (donor != "0" && (!dymoo || !kQ4Lite || profile != "native"))
             throw std::invalid_argument("STRATA_DYMOO requires native Q4 Lite");
-        validate_draft(f, causal);
+        const auto mask = env("STRATA_SWIFT_B8", "0");
+        const bool b8 = mask != "0";
+        if (b8 && ((mask != "causal" && mask != "shared") || dymoo || !kQ4Lite || profile != "native"))
+            throw std::invalid_argument("STRATA_SWIFT_B8 needs a causal B8 native Q4 Lite donor");
+        causal = b8 || dymoo;
+        full_ring = mask == "shared";
+        validate_draft(f, dymoo, b8);
+        if (b8) std::fprintf(stderr, "SWIFT_B8 causal=1 shared=%d\n", int(full_ring));
         if (speed != "0" && speed != "1") throw std::invalid_argument("STRATA_DFLASH2_QWEN_FAST must be 0 or 1");
         if (profile != "native" && profile != "mixed") throw std::invalid_argument("unknown DFlash2 profile");
         int8 = speed == "1";
@@ -952,7 +959,7 @@ struct Drafter::Impl {
     }
     void block_packed(int32_t anchor, int64_t p, int n, int tail = 0) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
+        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? int(!full_ring) : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
@@ -962,8 +969,8 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
-            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
+            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal, full_ring);
+            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal, full_ring);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
@@ -980,7 +987,7 @@ struct Drafter::Impl {
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
+        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? int(!full_ring) : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
@@ -994,8 +1001,8 @@ struct Drafter::Impl {
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (l.kc_reference)
-                attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc_reference, l.vc_reference, first, visible, n, partial, causal);
-            else attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, causal);
+                attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc_reference, l.vc_reference, first, visible, n, partial, causal, full_ring);
+            else attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, causal, full_ring);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             linear(l.o, activation(att, kQ, n), projected, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);

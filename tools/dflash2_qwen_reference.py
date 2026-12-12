@@ -20,7 +20,7 @@ import numpy as np
 from gguf_reader import GGUFFile, BLOCK_GEOMETRY
 
 PRECISIONS = ("BF16", "Q8_0", "Q4_0")
-WINDOW_MODES = ("trtllm", "per-query")
+WINDOW_MODES = ("trtllm", "per-query", "causal", "shared")
 W, FF, LAYERS, NQ, NKV, HD = 2048, 6144, 5, 16, 2, 128
 VOCAB, MASK, WINDOW, GROUP, RANK, TOPK = 248320, 248077, 2048, 16, 256, 16
 TAPS = (19, 23, 27, 31, 35)
@@ -315,7 +315,7 @@ class PrefixKV:
 
 
 def attention(q, k, v, qpos, kpos, window_mode="per-query"):
-    """Grouped heads, noncausal inside the block; see the window-mode contract."""
+    """Grouped attention with explicit upper and lower bounds."""
     nqrows, nkrows = len(q), len(k)
     # [8, 4*B, 128] @ [8, 128, keys] (do not replicate the prefix four times).
     q = np.ascontiguousarray(q.reshape(nqrows, NKV, NQ // NKV, HD).transpose(1, 0, 2, 3)
@@ -324,7 +324,10 @@ def attention(q, k, v, qpos, kpos, window_mode="per-query"):
     vh = np.ascontiguousarray(v.transpose(1, 0, 2))
     scores = (q @ kh.transpose(0, 2, 1)).reshape(NKV, nqrows, NQ // NKV, nkrows)
     scores *= ATTN_SCALE
-    if window_mode == "trtllm":
+    if window_mode in ("causal", "shared"):
+        start = qpos[0] - WINDOW if window_mode == "shared" else qpos[:, None] - WINDOW + 1
+        visible = (kpos[None, :] >= start) & (kpos[None, :] <= qpos[:, None])
+    elif window_mode == "trtllm":
         # SGLang expands each block row to a separate single-query decode with
         # the same K/V length, so the SWA origin is the last block position.
         visible = (kpos[None, :] >= qpos[-1] - WINDOW + 1)
@@ -336,11 +339,14 @@ def attention(q, k, v, qpos, kpos, window_mode="per-query"):
 
 
 class DFlash2:
-    def __init__(self, draft, target, *, window_mode="per-query"):
+    def __init__(self, draft, target, *, window_mode=None):
+        self.src = open_draft(draft) if isinstance(draft, (str, Path)) else draft
+        if window_mode is None:
+            causal = isinstance(self.src, GGUF) and self.src.meta("dflash.attention.causal")
+            window_mode = "causal" if causal else "per-query"
         if window_mode not in WINDOW_MODES:
             raise ValueError(f"unknown window mode: {window_mode}")
         self.window_mode = window_mode
-        self.src = open_draft(draft) if isinstance(draft, (str, Path)) else draft
         self.target = target
         # Keep the large codebooks in mmap-backed native precision; only read
         # selected rows. Everything else is decoded once and shared across calls.
@@ -424,7 +430,7 @@ class DFlash2:
             raise ValueError("expected nonempty matching anchor IDs and nonnegative positions")
         pos = pos.astype(np.int64, copy=False)
         bpos = pos[:, None] + np.arange(B, dtype=np.int64)
-        lo = np.searchsorted(kv_cache.positions, pos - WINDOW + 1)
+        lo = np.searchsorted(kv_cache.positions, pos - WINDOW + int(self.window_mode != "shared"))
         hi = np.searchsorted(kv_cache.positions, pos)
         x = self.target.embed_block(anchors, B)
         if trace is not None:
@@ -494,7 +500,7 @@ def export_oracle(model, stem, output, anchors, widths):
         # Historical magic identifies the generic standalone benchmark protocol.
         f.write(struct.pack("<8sII", b"Q38DF2\0\0", len(positions) * len(widths), first))
         for pos in positions:
-            lo = max(first, int(pos) - WINDOW + 1)
+            lo = max(first, int(pos) - WINDOW + int(model.window_mode != "shared"))
             feats = taps[lo:pos]
             if not np.isfinite(feats).all():
                 raise ValueError(f"{stem}: nonfinite features before anchor {pos}")
@@ -506,7 +512,7 @@ def export_oracle(model, stem, output, anchors, widths):
                     f.write(values.astype(dtype, copy=False).tobytes())
             print(f"{stem.name}: oracle anchor {pos}, widths {widths}", flush=True)
     return {"fixture": str(stem), "oracle": str(output), "positions": positions.tolist(),
-            "prefix_first": first, "widths": widths, "window": "per-query", "precision": "FP32",
+            "prefix_first": first, "widths": widths, "window": model.window_mode, "precision": "FP32",
             "bytes": output.stat().st_size}
 
 
@@ -515,6 +521,7 @@ def main():
     p.add_argument("draft", type=Path)
     p.add_argument("--parity-with", type=Path, help="compare every decoded BF16 coefficient with this Safetensors file")
     p.add_argument("--target", type=Path)
+    p.add_argument("--window-mode", choices=WINDOW_MODES)
     p.add_argument("--fixture", type=Path, action="append", default=[])
     p.add_argument("--out", type=Path)
     p.add_argument("--anchors", type=int, default=4)
@@ -528,7 +535,7 @@ def main():
     if a.fixture:
         if a.target is None or a.out is None:
             p.error("oracle export needs --target and --out")
-        model = DFlash2(src, Target(a.target))
+        model = DFlash2(src, Target(a.target), window_mode=a.window_mode)
         receipts = [export_oracle(model, stem, a.out / (stem.name + ".oracle"), a.anchors, a.widths)
                     for stem in a.fixture]
         (a.out / "oracle.json").write_text(json.dumps(receipts, indent=2) + "\n")

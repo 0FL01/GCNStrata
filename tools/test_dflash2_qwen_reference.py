@@ -31,6 +31,24 @@ class ReferenceTest(unittest.TestCase):
             expected.append(0.25 * scales[g] * q - 0.125 * mins[g])
         np.testing.assert_array_equal(ref.dequantize(np.frombuffer(b, np.uint8), 'Q5_K'), expected)
 
+    def test_causal_block_visibility(self):
+        # Distinguish shared prefix, query-relative SWA and future keys.
+        for p in (0, 2047, 2048, 2049, 349001):
+            qpos = np.arange(p, p+8)
+            kpos = np.arange(max(0, p-2048), p+8)
+            q = np.zeros((8, ref.NQ, ref.HD), np.float32)
+            k = np.zeros((len(kpos), ref.NKV, ref.HD), np.float32)
+            v = np.zeros_like(k)
+            v[0] = 10000
+            v[-1] = -10000
+            for mode in ('causal', 'shared'):
+                got = ref.attention(q, k, v, qpos, kpos, mode)
+                for i, end in enumerate(qpos):
+                    count = min(2048, int(end)+1) if mode == 'causal' else min(2048, p)+i+1
+                    last = len(kpos)-7+i
+                    ref_mean = v[last-count:last].mean(dtype=np.float64)
+                    np.testing.assert_allclose(got[i], ref_mean, rtol=2e-6, atol=1e-5)
+
     def test_gqa_uniform_attention_and_query_specific_cutoff(self):
         # Zero Q makes every visible key equiprobable. Head-specific values then
         # expose both KV ownership and an incorrectly shared sliding cutoff.
