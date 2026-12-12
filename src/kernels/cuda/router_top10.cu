@@ -279,6 +279,7 @@ __global__ void __launch_bounds__(64) router_top10_wave_kernel(const float* __re
 // A single wave owns 64 contiguous runs of four. Resolve ties between
 // runs by first ballot bit, and within a run by the lowest live column.
 // This compares the *rounded probabilities*, not logits or exponentials.
+template<bool Dpp>
 __device__ __forceinline__ void route256_wave(const double* ex, float inv, int* ids, float* weights) {
     const int lane = threadIdx.x;
     float p[4];
@@ -301,8 +302,19 @@ __device__ __forceinline__ void route256_wave(const double* ex, float inv, int* 
     for (int i = 0; i < 8; ++i) {
         const float local = fmaxf(fmaxf(p[0], p[1]), fmaxf(p[2], p[3]));
         float best = local;
+        if constexpr (Dpp) {
+            // Four DPP row operations and four scalar lane reads instead of
+            // six dependent DS permutes. The ballot still resolves exact ties.
+#define R13_DPP(C) best = fmaxf(best, __int_as_float(__builtin_amdgcn_update_dpp(0, __float_as_int(best), C, 15, 15, false)))
+            R13_DPP(0xb1); R13_DPP(0x4e); R13_DPP(0x141); R13_DPP(0x140);
+#undef R13_DPP
+            const int v = __float_as_int(best);
+            best = fmaxf(fmaxf(__int_as_float(__builtin_amdgcn_readlane(v, 0)), __int_as_float(__builtin_amdgcn_readlane(v, 16))),
+                         fmaxf(__int_as_float(__builtin_amdgcn_readlane(v, 32)), __int_as_float(__builtin_amdgcn_readlane(v, 48))));
+        } else {
 #pragma unroll
-        for (int d = 1; d <= 32; d *= 2) best = fmaxf(best, __shfl_xor(best, d, 64));
+            for (int d = 1; d <= 32; d *= 2) best = fmaxf(best, __shfl_xor(best, d, 64));
+        }
         const int run = __ffsll(__ballot(local == best)) - 1;
         const int col = local == p[0] ? 0 : local == p[1] ? 1 : local == p[2] ? 2 : 3;
         const int winner = run * 4 + __shfl(col, run, 64);
@@ -317,7 +329,7 @@ __device__ __forceinline__ void route256_wave(const double* ex, float inv, int* 
     }
 }
 
-template <bool FORCE_SERIAL, bool RUNS = false>
+template <bool FORCE_SERIAL, bool RUNS = false, bool Dpp = false>
 __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n_tokens, int n_expert, int k,
                                          int* __restrict__ ids, float* __restrict__ weights) {
     extern __shared__ unsigned char s_raw[];
@@ -371,7 +383,7 @@ __global__ void router_top10_fast_kernel(const float* __restrict__ logits, int n
         inv = s_inv;
     }
     if constexpr (RUNS) {
-        if (tid < 64) route256_wave(s_ex, inv, ids + 8*t, weights + 8*t);
+        if (tid < 64) route256_wave<Dpp>(s_ex, inv, ids + 8*t, weights + 8*t);
         return;
     }
     if (warp != 0) return;
@@ -430,6 +442,10 @@ void launch_generic(const float* logits, int n_tokens, int n_expert, int k, int*
     threads = (threads + 31) & ~31;
     const size_t taken_bytes = ((size_t) n_expert + 15u) & ~(size_t) 15u;
     const size_t smem = taken_bytes + (size_t) n_expert * sizeof(double) + (size_t) n_expert * sizeof(float);
+    if (mode == 4) {
+        router_top10_fast_kernel<false,true,true><<<n_tokens,256,smem,(cudaStream_t) stream>>>(logits,n_tokens,256,8,ids,weights);
+        return;
+    }
     if (mode == 3) {
         router_top10_fast_kernel<false, true><<<n_tokens, 256, smem, (cudaStream_t) stream>>>(
             logits, n_tokens, 256, 8, ids, weights);
@@ -454,7 +470,7 @@ void launch_generic(const float* logits, int n_tokens, int n_expert, int k, int*
 bool router_top10_variant(const float* logits, int n_tokens, int n_expert, int k, int* ids, float* weights,
                           void* stream, int variant) {
     if (n_tokens <= 0 || n_expert <= 64 || n_expert > 512 || k <= 0 || k > 32) return false;
-    if (variant < 0 || variant > 3 || (variant == 3 && (n_expert != 256 || k != 8))) return false;
+    if (variant < 0 || variant > 4 || (variant >= 3 && (n_expert != 256 || k != 8))) return false;
     launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, variant);
     return cudaGetLastError() == cudaSuccess;
 }
@@ -475,7 +491,11 @@ void router_top10(const float* logits, int n_tokens, int n_expert, int k, int* i
                 return v && v[0] == '1' && !v[1];
             }();
             const bool select = wave && n_expert == 256 && k == 8 && n_tokens <= 4;
-            launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, select ? 3 : 1);
+            static const bool dpp = [] {
+                const char* v = std::getenv("STRATA_R13_DPP");
+                return v && v[0] == '1' && !v[1];
+            }();
+            launch_generic(logits, n_tokens, n_expert, k, ids, weights, stream, select ? (dpp ? 4 : 3) : 1);
             const cudaError_t e = cudaGetLastError();
             if (e != cudaSuccess) {
                 std::fprintf(stderr, "router_top10 launch: %s\n", cudaGetErrorString(e));
