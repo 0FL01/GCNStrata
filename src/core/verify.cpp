@@ -1170,7 +1170,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
     };
     const bool phase_trace = qwen4_phase_trace_requested();
-    const bool phase_width = phase_trace && (T == 2 || T == 3);
+    const bool phase_width = phase_trace && (T == 2 || T == 3 || T == 4 || T == 6 || T == 8);
     auto phase_stamp = [&](Q4Phase phase, int layer = -1, const int32_t* route_ids = nullptr) {
         if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
             qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
@@ -1347,8 +1347,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              row_codes, row_groups, emb_, cs);
         broadcast_streams(emb_, R_, N, (int) HC, T, cs);
     }
-    if (lb_ == 0) phase_stamp(Q4Phase::WaitDone);
-    phase_stamp(Q4Phase::PayloadDone);
+    if (!micro) {
+        if (lb_ == 0) phase_stamp(Q4Phase::WaitDone);
+        phase_stamp(Q4Phase::PayloadDone);
+    }
     auto loop_ok = [&](hipError_t rc, const char* phase) {
         if (rc == hipSuccess) return true;
         err=std::string("verify Loop ")+phase+": "+hipGetErrorString(rc);
@@ -1378,7 +1380,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // Reject the whole odd window, including any trailing pairs in T5/T7.
     const bool qsa_pairs = front_on && qwen4_micro_pipeline_setting() == 4 && T >= 2 && T <= 8 && T == 2 * G &&
         !loop_steps_ && !batch_rec_ && !side_mixer && !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
-        !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
+        !ep4 && !ep_helper_.enabled() && !micro_trace && g.n_layers == 40 && N == 2048 &&
+#if !STRATA_Q4_PHASE_TRACE_BUILD
+        !phase_trace &&
+#endif
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
     int front_pairs = 0;
 #endif
@@ -1922,8 +1927,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
                                                     qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
                     if (fused_front) {
+                        // V8 R10: mark actual paired QKV and index launches, not
+                        // the skipped single projections after state append.
+                        phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
                                         qidx_ + tb * 512, idx_raw + tb * 128, cs);
+                        phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
                     }
                 }
 #endif
@@ -1962,7 +1971,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         if (!fused_front)
                             bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID,
                                                       IQ * ID, N, IQ * ID, n, ns);
-                        phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
+                        if (!fused_front) phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
                         norm_rope_s(qidx_ + tb * IQ * ID, wiqn, (int) (n * IQ), (int) ID, pos_i + tb * IQ, ns);
                     } else
                         for (int t = tb; t < te; ++t) {
@@ -1992,7 +2001,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     else native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
                                      (int) (NH * 2 * HD), n, ns);
                     if (!lora(LoopTarget::QsaQ,xm,N,qfull_+tb*NH*2*HD,NH*2*HD)) return false;
-                    phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
+                    if (!fused_front) phase_stamp(Q4Phase::QsaQueryProjectionDone, int(l));
                     if (qb) {
                         if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                             native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
@@ -2715,6 +2724,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         for (int grp = 0; grp < G; ++grp) {
             const int tb = tb_[grp], n = te_[grp] - tb;
             micro_stamp(MicroTracePhase::GroupEntry, grp);
+            if (phase_width)
+                qwen4_phase_trace_mark(Q4Phase::GroupEntry, n, tb, step_ + kStepPos, cs);
             if (lb_ > 0) {
                 const float* hin = hand_in_ + (size_t)hrow0 * HB;
                 wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
@@ -2724,7 +2735,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 copy_from_mapped(inj2_ + tb * HC, hin + (size_t)T * (HC + 1) * N + (size_t)tb * HC, (int64_t)n * HC, cs);
             }
             if (lb_ == 0) micro_stamp(MicroTracePhase::WaitDone, grp);
+            phase_stamp(Q4Phase::WaitDone);
             micro_stamp(MicroTracePhase::PayloadDone, grp);
+            phase_stamp(Q4Phase::PayloadDone);
             if (!pre(lb_, grp)) return false;
             for (int64_t l = lb_; l < le_; ++l) {
                 if (!post(l, grp)) return false;
@@ -2780,6 +2793,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 native_quantize_q8_1(mixed, packed, (int)N, 2, cs);
                 head_split_publish(packed, kEarlyInput, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
             }
+            phase_stamp(Q4Phase::HandoffBegin);
             if (le_ < g.n_layers) {
                 float* hout = hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
@@ -2788,10 +2802,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
+            phase_stamp(Q4Phase::HandoffDone);
         }
         if (le_ < g.n_layers) {
             report_tile();
             micro_stamp(MicroTracePhase::StageDone);
+            phase_stamp(Q4Phase::StageDone);
             return true; // do not lower ready back to1
         }
     } else {
@@ -2898,8 +2914,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
                 if (top_active(T)) {
                     head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs);
+                    phase_stamp(Q4Phase::TopPublished, int(g.n_layers));
                     if (!target_rows(head_->weights(), xq_, head_logits_, T, cs))
                         throw std::runtime_error("target TP4: local Q8 rows unavailable");
+                    phase_stamp(Q4Phase::TopLocalDot, int(g.n_layers));
                     head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
                     // Comparator only: run the unchanged head and sampler below on the same input.
                     if (top_check_) native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int)N, (int)n_vocab_, T, cs);
