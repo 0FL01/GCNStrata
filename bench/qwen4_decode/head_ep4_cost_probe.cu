@@ -6,6 +6,7 @@
 #include "head_ep4_selected_layer.cuh"
 #include "strata/kernels/gfx_arch.hpp"
 #include "downexact_probe.cuh"
+#include "tailexact_probe.cuh"
 
 namespace {
 void print_numbers(const std::vector<double>& v){std::printf("[");for(size_t i=0;i<v.size();++i)std::printf("%s%.6f",i?",":"",v[i]);std::printf("]");}
@@ -180,8 +181,9 @@ void selected_own_gate(SelectedLayer& selected,const std::vector<float>& a,const
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
-        if(argc==5 && (std::string(argv[1])=="--direct512" || std::string(argv[1])=="--downexact")) {
-            const bool sidecar=std::string(argv[1])=="--downexact";
+        const std::string mode=argc>1 ? argv[1] : "";
+        const bool down=mode=="--downexact", tail=mode=="--tailexact";
+        if(argc==5 && (mode=="--direct512" || down || tail)) {
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);
             const int layer=Frame(paths.front().c_str()).layer;
@@ -189,7 +191,8 @@ int main(int argc,char** argv){
             need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
                  "unexpected original direct512 bank");
             Buffer bank,packed,sources;
-            if(sidecar) need(layer>=0 && layer<32,"exact Down layers 0..31 only");
+            if(down) need(layer>=0 && layer<32,"exact Down layers 0..31 only");
+            if(tail) need(layer>=32 && layer<40,"exact tail layers 32..39 only");
             if(cycles) {
                 ck(cudaSetDevice(0),"direct device"); cudaDeviceProp p{};
                 ck(cudaGetDeviceProperties(&p,0),"direct properties");
@@ -198,13 +201,17 @@ int main(int argc,char** argv){
                 need(!std::getenv("STRATA_EXPERT_V2K") && !std::getenv("STRATA_HIP_SWIGLU_FUSED"),"use default native control");
                 bank.init(0,w.blobs.size()); bank.put(w.blobs);
             }
-            if(sidecar) pack5(w,bank,packed,sources,layer,cycles!=0);
+            if(down) pack5(w,bank,packed,sources,layer,cycles!=0);
+            std::vector<TailBank> banks;
+            if(tail) pack_tail(w,bank,packed,sources,layer,cycles!=0,banks);
             for(const auto& path:paths) {
-                Frame f(path.c_str()); need(f.layer==layer && f.t<=(sidecar?8:4) && f.h[12]==65536,"one narrow resident layer per run");
+                Frame f(path.c_str()); need(f.layer==layer && f.t<=(down?8:4) && f.h[12]==65536,"one narrow resident layer per run");
                 std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
                     layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
                     std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
-                if(cycles && sidecar) down5_pair(w,f,bank,packed,sources,cycles);
+                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles);
+                else if(!cycles && tail) tail56_terms(w,f,banks);
+                else if(cycles && tail) tail56_pair(w,f,bank,packed,sources,cycles);
                 else if(cycles) direct512_pair(w,f,bank,cycles);
             }
             return 0;
