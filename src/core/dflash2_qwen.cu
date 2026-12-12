@@ -232,7 +232,7 @@ __device__ __forceinline__ float ring_read(float v) { return v; }
 template <typename Ring>
 __global__ void __launch_bounds__(256) attention_parts(const float* q, const float* k, const float* v,
                                                         const Ring* kc, const Ring* vc, int64_t first,
-                                                        int prefix, int rows, float* partial) {
+                                                        int prefix, int rows, float* partial, bool causal) {
     constexpr int kQueries = kBlock * 4;
     __shared__ float qs[kQueries][kH + 1], ks[kChunk][kH + 1], vs[kChunk][kH + 1];
     __shared__ float ps[kQueries][kChunk + 1];
@@ -267,7 +267,7 @@ __global__ void __launch_bounds__(256) attention_parts(const float* q, const flo
                 for (int d = 0; d < kH; ++d) dot = fmaf(qs[qi][d], ks[j][d], dot);
             }
             const int key = chunk * kChunk + j;
-            const bool visible = !kQ4Lite || key >= prefix || key > prefix + qi / 4 - kWindow;
+            const bool visible = !kQ4Lite || ((!causal || key <= prefix + qi / 4) && key > prefix + qi / 4 - kWindow);
             score[i] = j < count && visible ? dot * 0.08838834764831845f : -INFINITY;
             m = fmaxf(m, score[i]);
         }
@@ -432,7 +432,7 @@ __global__ void walk_kernel(DeviceResult* out, const float* edges, int steps) {
     }
 }
 
-void validate_draft(const GgufFile& f) {
+void validate_draft(const GgufFile& f, bool causal = false) {
     const auto& meta = f.metadata();
     const auto require = [&](bool ok, const std::string& name) {
         if (!ok) throw std::runtime_error(f.path() + ": unsupported " + name);
@@ -456,21 +456,29 @@ void validate_draft(const GgufFile& f) {
     scalar("dflash.attention.head_count_kv", kKVHeads);
     scalar("dflash.attention.key_length", kH);
     scalar("dflash.attention.value_length", kH);
-    scalar("dflash.attention.causal", 0);
+    scalar("dflash.attention.causal", causal);
     scalar("dflash.attention.layer_norm_rms_epsilon", kEps);
     scalar("dflash.rope.freq_base", kTheta);
-    scalar("dflash.block_size", kBlock);
+    scalar("dflash.block_size", causal ? 16 : kBlock); // causal prefix, evaluate only B<=8
     scalar("dflash.attention.sliding_window", kWindow);
     scalar("dflash.conv_kernel_size", 2);
     scalar("dflash.conv_group_size", kGroup);
     scalar("dflash.selector_rank", kRank);
-    scalar("dflash.selector_top_k", kTop);
+    scalar("dflash.selector_top_k", causal ? 32 : kTop); // explicit shortlist ablation
     scalar("tokenizer.ggml.mask_token_id", kMask);
     if constexpr (kQ4Lite) array("dflash.target_layers", {20, 24, 28, 32, 36});
     else array("dflash.target_layers", {6, 16, 26, 36, 46});
     if constexpr (kQ4Lite) {
         const auto* style = f.get("dflash.tap_style");
-        require(style && style->type == MetaType::STRING && style->s == "block-input", "dflash.tap_style");
+        if (causal) {
+            // Launchers pin the digest before mounting either research file read-only.
+            const std::string file = f.path().substr(f.path().find_last_of('/') + 1);
+            require(!style && (file == "Qwen4-35B-A3B-DFlash2-attn_mix-Q8_0.gguf" ||
+                               file == "Qwen4-35B-A3B-DFlash2-attn_mix-FFNQ4.gguf"), "dymoo attn_mix");
+            std::fprintf(stderr, "DYMOO causal=1 trained=16 prefix=%d shortlist=%d\n", kBlock, kTop);
+        } else {
+            require(style && style->type == MetaType::STRING && style->s == "block-input", "dflash.tap_style");
+        }
     }
     array("dflash.attention.sliding_window_pattern", {1, 1, 1, 1, 1});
     array("dflash.rope.dimension_sections", {64, 0, 0, 0});
@@ -530,7 +538,7 @@ struct Drafter::Impl {
     }
     int device;
     int64_t lo = 0, hi = 0;
-    bool empty = true, int8 = false, packed = false;
+    bool empty = true, int8 = false, packed = false, causal = false;
     int head_mode = 0, layout = 0;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
@@ -698,7 +706,6 @@ struct Drafter::Impl {
     }
     void init(const std::string& draft, const std::string& target) {
         GgufFile f(draft), t(target);
-        validate_draft(f);
         cudaDeviceProp props{};
         check(cudaGetDeviceProperties(&props, device), "DFlash2 device properties");
         if (props.warpSize != 64 || std::string(props.gcnArchName).rfind("gfx906", 0) != 0)
@@ -710,6 +717,11 @@ struct Drafter::Impl {
         };
         const auto speed = env("STRATA_DFLASH2_QWEN_FAST", "0");
         const auto profile = env("STRATA_DFLASH2_QWEN_PROFILE", "native");
+        const auto donor = env("STRATA_DYMOO", "0");
+        causal = donor == "1";
+        if (donor != "0" && (!causal || !kQ4Lite || profile != "native"))
+            throw std::invalid_argument("STRATA_DYMOO requires native Q4 Lite");
+        validate_draft(f, causal);
         if (speed != "0" && speed != "1") throw std::invalid_argument("STRATA_DFLASH2_QWEN_FAST must be 0 or 1");
         if (profile != "native" && profile != "mixed") throw std::invalid_argument("unknown DFlash2 profile");
         int8 = speed == "1";
@@ -945,8 +957,8 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail);
-            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0);
+            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
+            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
@@ -977,8 +989,8 @@ struct Drafter::Impl {
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (l.kc_reference)
-                attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc_reference, l.vc_reference, first, visible, n, partial);
-            else attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+                attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc_reference, l.vc_reference, first, visible, n, partial, causal);
+            else attention_parts<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, causal);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             linear(l.o, activation(att, kQ, n), projected, n);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.abase, 1, x);
