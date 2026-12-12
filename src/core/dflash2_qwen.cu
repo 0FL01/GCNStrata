@@ -364,6 +364,7 @@ __global__ void top_parts(const float* logit, Candidate* out) {
 struct DeviceResult {
     int32_t tokens[kSteps];
     float prob[kSteps];
+    float edge_margin[kSteps];
     int32_t ids[kSteps * kTop];
     float unary[kSteps * kTop];
 };
@@ -425,7 +426,12 @@ __global__ void walk_kernel(DeviceResult* out, const float* edges, int steps) {
     for (int s = 0; s < steps; ++s) {
         const float* e = edges + (s * kTop + prev) * kTop;
         int best = 0;
-        for (int b = 1; b < kTop; ++b) if (e[b] > e[best]) best = b;
+        float runner = -INFINITY;
+        for (int b = 1; b < kTop; ++b) {
+            if (e[b] > e[best]) { runner = e[best]; best = b; }
+            else runner = fmaxf(runner, e[b]);
+        }
+        out->edge_margin[s] = e[best] - runner;
         out->tokens[s] = out->ids[s * kTop + best];
         out->prob[s] = 1.f;  // reference's T=0 is a one-hot proposal law
         prev = best;
@@ -1285,6 +1291,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     r.steps = steps;
     std::copy_n(d.readback->tokens, steps, r.tokens.begin());
     std::copy_n(d.readback->prob, steps, r.prob.begin());
+    std::copy_n(d.readback->edge_margin, steps, r.edge_margin.begin());
     std::copy_n(d.readback->ids, steps * kTop, r.top_ids.begin());
     std::copy_n(d.readback->unary, steps * kTop, r.unary.begin());
 #ifdef STRATA_DFLASH2_INSPECT

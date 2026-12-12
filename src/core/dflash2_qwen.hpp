@@ -16,6 +16,7 @@ inline constexpr int kBlock = 8, kWindow = 2048, kTop = 16, kVocab = 248320, kMa
 
 struct Result {
     int steps = 0;
+    std::array<float, kBlock - 1> edge_margin{};  // winning conditioned edge minus runner-up
     std::array<int32_t, kBlock - 1> tokens{};
     std::array<float, kBlock - 1> prob{};  // realized q of the selected token (1 in greedy mode)
     std::array<int32_t, (kBlock - 1) * kTop> top_ids{};

@@ -13182,6 +13182,14 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
+            const char* pricing = std::getenv("STRATA_SWIFT_CONFIDENCE");
+            const bool edge_price = pricing && !std::strcmp(pricing, "edge");
+            const bool blend_price = pricing && !std::strcmp(pricing, "blend");
+            if (pricing && !edge_price && !blend_price) {
+                std::printf("ERR expected edge or blend confidence\n"); return 1;
+            }
+            int overturned = 0, shadow_width = 0, edge_seen = 0;
+            float original[8] = {};
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             double df2_fresh_price = 3.5;
@@ -13531,7 +13539,13 @@ int main(int argc, char** argv) {
                                     float mine = -INFINITY, other = -INFINITY;
                                     for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
                                         (id[j] == r.tokens[(size_t) i] ? mine : other) = std::max(id[j] == r.tokens[(size_t) i] ? mine : other, u[j]);
-                                    df2_margin[i] = mine - other;
+                                    const float unary = mine - other;
+                                    const float edge = r.edge_margin[i];
+                                    if (!std::isfinite(edge) || edge < 0.f) throw std::runtime_error("invalid conditioned margin");
+                                    original[i] = unary;
+                                    df2_margin[i] = edge_price ? edge : blend_price ? 0.5f * (edge + unary) : unary;
+                                    overturned += unary < 0.f;
+                                    ++edge_seen;
                                 }
                                 if (rec != nullptr) {
                                     const int64_t key[3] = {np, anchor, B};
@@ -13557,6 +13571,7 @@ int main(int argc, char** argv) {
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
                             df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            shadow_width += df2_pol.choose(original, steps, df2_fresh_price) != df2_k;
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
@@ -13606,6 +13621,8 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            if (edge_seen) std::fprintf(stderr, "CONDITIONED mode=%s steps=%d overrides=%d width_delta=%d\n",
+                                        pricing ? pricing : "unary", edge_seen, overturned, shadow_width);
             // Width graphs are lazy. Recheck all owners after each drained
             // request, including STOP, before publishing live state or DONE.
             if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
