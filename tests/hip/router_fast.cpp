@@ -35,14 +35,14 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
         if (r % 1000 == 998) x = 1.0f;
         lg[i] = x;
     }
-    const int variants = n_expert == 256 && topk == 8 ? 4 : 3;
+    const int variants = n_expert == 256 && topk == 8 ? 5 : 3;
     const size_t out = (size_t) rows * topk;
-    float *d_l = nullptr, *d_w[4] = {};
-    int* d_i[4] = {};
+    float *d_l = nullptr, *d_w[5] = {};
+    int* d_i[5] = {};
     CHECK(hipMalloc(&d_l, lg.size() * 4));
     CHECK(hipMemcpy(d_l, lg.data(), lg.size() * 4, hipMemcpyHostToDevice));
-    std::vector<int> ids[4];
-    std::vector<float> w[4];
+    std::vector<int> ids[5];
+    std::vector<float> w[5];
     for (int v = 0; v < variants; ++v) {
         CHECK(hipMalloc(&d_w[v], out * 4));
         CHECK(hipMalloc(&d_i[v], out * 4));
@@ -70,7 +70,7 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
                 ++bad;
             }
         std::printf("%s %d experts, k %d, %d rows: %s vs the portable kernel: %d rows differ\n", bad ? "FAIL" : "PASS",
-                    n_expert, topk, rows, v == 3 ? "four per lane" : v == 1 ? "fast kernel" : "fast kernel, serial path", bad);
+                    n_expert, topk, rows, v == 4 ? "DPP" : v == 3 ? "four per lane" : v == 1 ? "fast kernel" : "fast kernel, serial path", bad);
         fails += bad != 0;
     }
     // time: single-token calls back to back
@@ -79,7 +79,7 @@ static int compare(int n_expert, int topk, int rows, unsigned seed) {
     CHECK(hipEventCreate(&e1));
     hipStream_t stream;
     CHECK(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking));
-    for (int t = 1; t <= 4; ++t) for (int v : {1, 3, 3, 1}) {
+    for (int t = 1; t <= 4; ++t) for (int v : {3, 4, 4, 3}) {
         if (v >= variants) continue;
         hipGraph_t graph;
         hipGraphExec_t exec;
