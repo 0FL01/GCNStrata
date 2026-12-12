@@ -13472,6 +13472,21 @@ int main(int argc, char** argv) {
                                 df2_k = B - 1;
                             } else {
                                 const auto r = df2->ask(anchor, np, B);
+                                // Synthetic research only. No extra asks; do not use observer times for pricing.
+                                static const char* trace = std::getenv("STRATA_DFLASH2_RERANK_TRACE");
+                                if (trace) {
+                                    if (B != 8 || r.steps != 7) throw std::runtime_error("rerank requires B8");
+                                    strata::core::dflash2_qwen::Drafter::EdgeBlock edges;
+                                    df2->read_b8_edges(edges);
+                                    auto* f = std::fopen(trace, "ab");
+                                    if (!f) throw std::runtime_error("cannot open rerank trace");
+                                    const bool ok = std::fwrite(&np, sizeof np, 1, f) == 1 &&
+                                        std::fwrite(&anchor, sizeof anchor, 1, f) == 1 &&
+                                        std::fwrite(r.top_ids.data(), sizeof(int32_t), 112, f) == 112 &&
+                                        std::fwrite(r.unary.data(), sizeof(float), 112, f) == 112 &&
+                                        std::fwrite(edges.data(), sizeof(float), edges.size(), f) == edges.size();
+                                    if (std::fclose(f) || !ok) throw std::runtime_error("incomplete rerank trace");
+                                }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
