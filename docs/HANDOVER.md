@@ -13,7 +13,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift R14**, `1a8041f3`, ELF `c8b3f137…`, JSON `1fade744…`, original IQ4_NL Engram, cache6/16384/parking0. Check the real paths, not the unchanged alias. [Live ABBA and advanced BA](goals/2026-12-12-swift14-live.json): basic 8/8 at 183.96 t/s, advanced 8192/low 2/4 at 156.87 t/s on successes. [Own state, filled capacity, replay and fixed V8](goals/2026-12-12-swift14-gates.json). Keep the two task tiers and different response budgets separate. Raw replay counters vary with adaptive widths. No claim of 200 or long-context throughput.
+[Installed release and rollback](OPERATIONS.md): **Swift R15**, `8a59613e`, ELF `fb28e20c…`, JSON `e74676c6…`, original IQ4_NL Engram, cache6/16384/parking0. Check the real paths, not the unchanged alias. [Live ABBA and advanced BA](goals/2026-12-12-swift15-live.json): basic 8/8 at 184.75 t/s, advanced 8192/low 2/4 at 157.59 t/s on successes. [Own state, filled capacity, replay and fixed V8](goals/2026-12-12-swift15-gates.json). Keep the two task tiers and different response budgets separate. Raw replay counters vary with adaptive widths. No claim of 200 or long-context throughput.
 
 ## Critical path and architectural freedom
 
