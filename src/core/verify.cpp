@@ -1156,6 +1156,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool micro = micro_requested && G > 1;
+    const bool hc_tile = T == 2 && G == 1 && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
+                         !qcnt_ && hcs_ && fused_gr_tile32_requested() && strata::kernels::cpu::expert_layout().native;
+    int tile_reads[2]{}, tile_shared = 0, tile_forks = 0;
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
@@ -1515,11 +1518,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (!moe_capture_.hc().before((int)l,half,T,tb,n,G,!batch_rec_&&!loop_steps_&&!remote_opt_,fa,cs,err)) {
                 hc_capture_ok=false;return false;
             }
+            if (hc_tile) {
+                for (int k = 0; k < n; ++k)
+                    fa[k].q8_mixed = (half ? nat_xq_ : xq_) + (size_t) k * (N / 32) * 36;
+            }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
             if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
+            if (hc_tile && q8_written) ++tile_reads[half];
             phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));
             if (!moe_capture_.hc().after((int)l,half,T,fa,cs,err)) { hc_capture_ok=false;return false; }
             return q8_written;
@@ -2339,7 +2347,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
             // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
             // native_quantize_q8_1 write the same bytes)
-            qdedup = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
+            // HC5 wrote nat_xq_ before either fork event. Both streams only
+            // read it until ev_join_; shared SwiGLU/down still own sh_xq_.
+            const bool tile_ready = hc_tile && q8_ffn && !adapted;
+            qdedup = tile_ready || (g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native);
+            if (tile_ready) {
+                ++tile_shared;
+                if (sh_fork) ++tile_forks;
+            }
             if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
             if (!shared_expert_native_bf16_enabled()) {
                 if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
@@ -2684,6 +2699,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (l + 1 < le_ && !pre(l + 1, grp)) return false;
             }
     }
+    if (T == 2 && fused_gr_tile32_requested())
+        std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T2 groups=%d attn=%d ffn=%d shared_reuse=%d sh_fork=%d\n",
+                     device_, G, tile_reads[0], tile_reads[1], tile_shared, tile_forks);
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
         float* hout = hand_out_ + (size_t) hrow0 * HB;
         if (loop_steps_) {

@@ -43,6 +43,7 @@ struct FusedGrArgs {
     const uint8_t* q8_inject = nullptr;///< Q8_0 [hc][hc*n_embd]
     /// S26 STRATA_QFUSE=1 (fused_gr_read_multi, the default and Q8_0 reads): also write `mixed`'s q8_1 image here (the
     /// bytes native_quantize_q8_1 would write); q8_cnt = n_embd / 32 zeroed counters owned by the caller (token 0's)
+    /// Checked HC5 Tile32 (T2) accepts two destinations without counters. False return means quantize separately.
     uint8_t* q8_mixed = nullptr;
     unsigned* q8_cnt = nullptr;
     /// STRATA_HC_Q8: non-null when w_down / w_up hold int8 codes (same [row][col] layout) with one fp32 scale per
@@ -72,6 +73,9 @@ constexpr int kFusedGrMaxT = 8;
 constexpr int kFusedGrSyncWords = 64;   // [0, 33): the HC read; [48]: gfx906's fused router chain (router_chain_fused)
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream,
                          unsigned long long* stamp_buf = nullptr, int stamp_i0 = 0, unsigned* hc_sync = nullptr);
+
+/// Opt-in request only. Per-device parity and HC5 selection gate actual use.
+bool fused_gr_tile32_requested();
 
 /// The bench only: the AMD latency-hidden kernels on (1) or off (0); -1 = STRATA_GR_FAST.
 void fused_gr_set_fast(int on);

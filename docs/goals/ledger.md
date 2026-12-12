@@ -149,3 +149,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp8-qualified — compact greedy target, paired GDN and exact routed banks
 
 [Qualification](2026-12-12-architectural-frontier-r8.json) on four gfx906 `f2f0efd7`: R7→R8 142.545→152.402 t/s, 238.326→228.566 s TTCR, both 8/8, same 21,026 generated and trajectories. [Device gates](2026-12-12-native-r8-screen.json): 451 shadow windows T2/4/6/8, mode switches with full-logit fallback, 18 paired GDN cases, 320 actual routed fixtures and bad-slot rejection. Sidecars spend ~2760 MiB on owners 0–2 and ~3000 MiB on owner 3, in addition to the helpers. Verify guard space before adding a bank. Full GDN compared against bare native T1; forced rejection keeps the target but replaces the adaptive drafter. State, STOP and both filled continuations pass. 28/28 committed replay, 17/28 all counters; only adaptive offer/accept counts vary. Deployed with unchanged model and warm policy. Not the 200 t/s objective.
+
+### HC5 Tile32 T2 on R9 — native graph pending
+
+Operator reported actual-frame `4de58509` PASS for both halves, HC5+Q8 40.63/43.01 → 38.21/40.74 µs. Neighbor neutral. [Tile32 only](../../bench/qwen4_decode/HC_TILE32.md) on `b4208291` keeps the shared fork and reuses the FFN Q8 image across both streams. Integrated kernel bytes match comparator. CPU build only; no end-to-end speed or qualification claim.
