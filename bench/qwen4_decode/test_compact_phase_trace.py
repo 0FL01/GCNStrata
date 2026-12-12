@@ -70,3 +70,16 @@ class Compact(unittest.TestCase):
                 if bad=='late_merge': g['merged']=r[-1]['raw_after_ns']+1
                 with self.assertRaises(ValueError):
                     a.analyze(d,r,warm=True)
+
+
+class QsaRowAdmission(unittest.TestCase):
+    def test_require_all_actual_launch_reports(self):
+        rows = [f'strata qsa: STRATA_GFX906_QSA_ROW=1 active on device{gpu} G8 INT8 nq=2 cap=2112 chunks=33'
+                for gpu in (2,1,3,0)]
+        log = '\n'.join(['unrelated native status', *rows])
+        self.assertEqual([x['gpu'] for x in a.require_qsa_rows(log)],list(range(4)))
+        for bad in ['STRATA_GFX906_QSA_ROW=1', '\n'.join(rows[:3]), log+'\n'+rows[0],
+                    log.replace('device2','device4'),log.replace('nq=2','nq=3'),
+                    log.replace('chunks=33','chunks=32'),log.replace('cap=2112','cap=2113')]:
+            with self.assertRaises(ValueError):
+                a.require_qsa_rows(bad)

@@ -203,3 +203,10 @@ and subsequent gap use **host merge completion**, not GPU3 StageDone.
 includes overlapping local/helper work, host launch, waits and reduction.
 Do not sum it with the shard spans. T3 retains the full local head. V8 still
 requires the clean matched controls; it cannot measure uninstrumented cost.
+
+For R9, call `require_qsa_rows` on **each** native log before accepting an
+arm, including both clean controls. Require one post-launch G8 INT8 nq=2
+report per GPU 0–3 with valid capacity and 64-cell chunk geometry. The flag
+alone is not evidence of dispatch. Reports are emitted once per device and
+cannot establish replay counts or assert row dispatch for other local widths.
+All V8 schedule, exact-bank and compact-gather checks still apply.
