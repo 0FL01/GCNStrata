@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-12 17:07 UTC+3: Swift R13**, source `3b6e6d8020f75bd02978dfdd31cf99462c02c29d`, merged as `663bea76`. Unchanged R12 PP4 weights (Swift trunk, original IQ4_NL Engram), image, cache6/16384/parking0, DFlash2 and HIP segmentation=2. Add only `STRATA_HC_FORWARD_DIRECT=1`, `STRATA_Q4_ROUTE_DPP=1`, `STRATA_Q4_ROUTE_PAIR=1`.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-3b6e6d80-20261212-v1/strata`, SHA256 `4af286d21080970617e63cf20f01c1937ed723ef9886d16b2f61ff92facf416f`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-3b6e6d80-cache6-20261212-v1.json`, SHA256 `087d70c1d9307ae6c45347e4afe9517941c448d91244d7f72e70df68866f8d00`. Compose `7f78da2fdd65380ae19e653c802d75b0a83a3277a353479bda3df8b08e60de48`.
+- [Live comparison](goals/2026-12-12-swift13-live.json), [gates and matched profile](goals/2026-12-12-swift13-gates.json). Installed via `stratactl`: Compose validation, health, auth/rejection and live ELF verified. [Installed continuation](goals/2026-12-12-swift13-causal.json) read 614/610, reused 43506/44116.
+
+## Rollback to Swift R12
+
+After checking idle, leases and GPU holders use `./stratactl rollback compose.yaml.before-swift13-3b6e6d80-20261212` in `~/strata`. Confirm the paths and hashes below, authentication and continuation.
+
 **2026-12-12 11:24 UTC+3: Swift first shard on R12** `af8dde77`, same ELF, runtime flags, tokenizer, PLE second shard and DFlash2 drafter as below. The API alias still says `Qwen4-35B-A3B-UD-Q4_K_M-abliterated` for client compatibility; it does **not** identify the active weights.
 
 - `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-af8dde77-cache6-20261212-v1.json`, SHA256 `f6832c5e7d92b07b1ad0ecb29b986b70db33738240c3f329e3d57f8fc7c901e2`. Compose `ed551f1886d0e5e47774196000761b7e515567bef4c59616e7ad4e08776c2443`.

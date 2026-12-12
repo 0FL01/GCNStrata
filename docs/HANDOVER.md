@@ -13,7 +13,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift first shard on R12**, `af8dde77`, ELF `581580aa…`, JSON `f6832c5e…`, e12 frontend and drafter, cache6/16384/parking0. Check the actual paths, not the unchanged alias. [Expanded AgentOps](goals/2026-12-12-swift-hard-r12.json) solved 4/8 per round on both shards at 4096/low. Swift took 141.293 vs 217.790 s on common successes across two rounds. [Advanced-only](goals/2026-12-12-swift-extended-r12.json) at 8192/low solved 2/4 vs 0/4. [Own state and filled capacity](goals/2026-12-12-swift-gates-r12.json) passed. Keep the two task tiers and different response budgets separate. Reprofile Swift before using the historical costs below.
+[Installed release and rollback](OPERATIONS.md): **Swift R13**, `3b6e6d80`, ELF `4af286d2…`, JSON `087d70c1…`, original IQ4_NL Engram, cache6/16384/parking0. Check the real paths, not the unchanged alias. [Live ABBA and advanced BA](goals/2026-12-12-swift13-live.json): basic 8/8 at 181.05 t/s, advanced 8192/low 2/4 at 154.18 t/s on successes. [Own state, filled capacity, replay and fixed V8](goals/2026-12-12-swift13-gates.json). Keep the two task tiers and different response budgets separate. Raw replay counters vary with adaptive widths. No claim of 200 or long-context throughput.
 
 ## Critical path and architectural freedom
 
