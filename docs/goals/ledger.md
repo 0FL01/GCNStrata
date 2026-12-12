@@ -153,3 +153,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### HC5 Tile32 T2 on R9 — native graph pending
 
 Operator reported actual-frame `4de58509` PASS for both halves, HC5+Q8 40.63/43.01 → 38.21/40.74 µs. Neighbor neutral. [Tile32 only](../../bench/qwen4_decode/HC_TILE32.md) on `b4208291` keeps the shared fork and reuses the FFN Q8 image across both streams. Integrated kernel bytes match comparator. CPU build only; no end-to-end speed or qualification claim.
+
+### HC5 Tile32 MICRO — GPU pending
+
+[Group-local dispatch](../../bench/qwen4_decode/HC_TILE32.md) extends `242def76` to every two-row group, with global FFN offsets, group-local attention and unchanged three-row fallback. R9 histogram implies 1,014/1,022 eligible groups instead of 46. CPU build and host checks only; integrated parity and performance pending.

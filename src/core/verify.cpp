@@ -1156,9 +1156,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int G = micro_requested ? qwen4_micro_pipeline_groups(T, qwen4_micro_pipeline_setting()) :
                                    (split_ && T >= 2 && !batch_rec_) ? 2 : 1;
     const bool micro = micro_requested && G > 1;
-    const bool hc_tile = T == 2 && G == 1 && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
-                         !qcnt_ && hcs_ && fused_gr_tile32_requested() && strata::kernels::cpu::expert_layout().native;
-    int tile_reads[2]{}, tile_shared = 0, tile_forks = 0;
+    const bool tile_requested = fused_gr_tile32_requested();
+    const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
+                             !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
+    int tile_reads[2]{}, tile_shared = 0, tile_forks = 0, n3_unfused = 0;
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
         if (micro_trace) qwen4_micro_trace_phase(phase, group, step_ + kStepPos, cs);
@@ -1493,6 +1494,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             pending = false;
         }
+        // The enclosing graph may mix widths (MICRO4 T5 = 3+2, T7 = 3+2+2).
+        // Never attach counter-free destinations to a three-row read.
+        const bool hc_tile = tile_window && n == 2;
+        constexpr size_t q8_block_bytes = 36;
+        const size_t q8_stride = (N / 32) * q8_block_bytes;
+        // Attention consumes scratch rows 0..n-1 before the next pre().
+        // MoE keeps rows tb..te-1 through post(), including the shared join.
+        uint8_t* const group_xq = nat_xq_ + (size_t) tb * q8_stride;
         bool hc_capture_ok = true;
         auto gr_read_group = [&](int half, bool apply, float* inj_prev, float* inj_out) {
             FusedGrArgs fa[kFusedGrMaxT];
@@ -1520,7 +1529,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             if (hc_tile) {
                 for (int k = 0; k < n; ++k)
-                    fa[k].q8_mixed = (half ? nat_xq_ : xq_) + (size_t) k * (N / 32) * 36;
+                    fa[k].q8_mixed = (half ? group_xq : xq_) + (size_t) k * q8_stride;
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
@@ -1528,6 +1537,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
             if (hc_tile && q8_written) ++tile_reads[half];
+            if (n == 3 && !q8_written) ++n3_unfused;
             phase_stamp(half == 0 ? Q4Phase::Hc0Done : Q4Phase::Hc1Done, int(l));
             if (!moe_capture_.hc().after((int)l,half,T,fa,cs,err)) { hc_capture_ok=false;return false; }
             return q8_written;
@@ -2355,7 +2365,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 ++tile_shared;
                 if (sh_fork) ++tile_forks;
             }
-            if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
+            if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, group_xq, cs);
             if (!shared_expert_native_bf16_enabled()) {
                 if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
                 else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
@@ -2379,7 +2389,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } else
                 shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
                                     sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
-                                    qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
+                                    qdedup ? group_xq : nullptr,
                                     (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
                 sg_gated_[grp] = sg_ready;
             } catch (const std::exception& e) {
@@ -2393,7 +2403,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         phase_stamp(Q4Phase::SharedDone, int(l));
         if (strata::kernels::cpu::expert_layout().native) {
             if (!qdedup)
-                if (!q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
+                if (!q8_ffn) quantize_q8_1_rows(xm, n, N, group_xq, cs);
         } else
             quantize_q8_0_scaled(xm, hit_xq_ + (size_t) tb * (N / 32) * 34, hit_xs_ + (size_t) tb * (N / 32), (int64_t) n * N, cs);
         if (ep4 && !ep_window_->publish((int)l, n, nat_xq_ + (size_t)tb * (N / 32) * 36, ids_ + tb * K, cs, err)) return false;
@@ -2686,10 +2696,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
-        if (le_ < g.n_layers) {
-            micro_stamp(MicroTracePhase::StageDone);
-            return true; // do not lower ready back to1
-        }
     } else {
         for (int grp = 0; grp < G; ++grp)
             if (!pre(lb_, grp)) return false;
@@ -2699,10 +2705,20 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (l + 1 < le_ && !pre(l + 1, grp)) return false;
             }
     }
-    if (T == 2 && fused_gr_tile32_requested())
-        std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T2 groups=%d attn=%d ffn=%d shared_reuse=%d sh_fork=%d\n",
-                     device_, G, tile_reads[0], tile_reads[1], tile_shared, tile_forks);
+    // Count successful dispatches, not requested shapes. Report all owners
+    // before non-final MICRO stages return; this runs at graph record only.
+    if (tile_requested) {
+        int pairs = 0;
+        for (int grp = 0; grp < G; ++grp) pairs += te_[grp] - tb_[grp] == 2;
+        std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T%d groups=%d attn=%d ffn=%d shared_reuse=%d sh_fork=%d "
+                             "n2_groups=%d layers=%d n3_unfused=%d\n",
+                     device_, T, G, tile_reads[0], tile_reads[1], tile_shared, tile_forks, pairs, int(le_ - lb_), n3_unfused);
+    }
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
+        if (micro) {
+            micro_stamp(MicroTracePhase::StageDone);
+            return true; // handoff_publish_parts already published G; do not lower ready back to 1
+        }
         float* hout = hand_out_ + (size_t) hrow0 * HB;
         if (loop_steps_) {
             copy_from_mapped(hout,R_,(int64_t)T*HC*N,cs);
