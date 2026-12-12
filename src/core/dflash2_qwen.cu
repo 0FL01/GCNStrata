@@ -159,6 +159,13 @@ __global__ void embed_kernel(Matrix emb, int32_t anchor, int32_t mask, float* ou
     if (c < kWidth) out[r * kWidth + c] = row_value(emb, emb.data + size_t(r ? mask : anchor) * emb.stride, c);
 }
 
+// Only row zero changes. Correction at cut zero is an exact copy, avoiding
+// roundoff in mask + (anchor - mask) in the identity control.
+__global__ void delayed_residual(float* state, const float* anchor, Matrix emb, int mask) {
+    const int c = blockIdx.x * 256 + threadIdx.x;
+    if (c < kWidth) state[c] += anchor[c] - row_value(emb, emb.data + size_t(mask) * emb.stride, c);
+}
+
 __device__ __forceinline__ float sum_wave(float x) {
     for (int d = 32; d; d >>= 1) x += __shfl_xor(x, d, 64);
     return x;
@@ -651,7 +658,10 @@ struct Drafter::Impl {
     std::unique_ptr<GgufFile> tfile;     // host_embed: the target shard stays mapped
     const uint8_t* emb_host = nullptr;   // its token_embd rows
     uint8_t* emb_pin = nullptr;          // pinned staging for the anchor's row
-    void embed_rows(int32_t anchor, int n) {
+    int delay_cut = -1;
+    bool oracle = false;
+    float* correction = nullptr;
+    void embed_rows(int32_t anchor, int n, float* dst) {
 #ifdef STRATA_DFLASH2_INSPECT
         if (refinement.count) {
             auto input = refinement;
@@ -673,12 +683,12 @@ struct Drafter::Impl {
                 input_anchor = 0;
                 input_mask = 1;
             }
-            refinement_embed<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, input_anchor, input_mask, input, x);
+            refinement_embed<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, input_anchor, input_mask, input, dst);
             return;
         }
 #endif
         if (!borrow.host_embed) {
-            embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, anchor, kMask, x);
+            embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, anchor, kMask, dst);
             return;
         }
         // device rows: 0 = the anchor's (copied now), 1 = the mask's (copied at init); the stream orders the reuse
@@ -686,7 +696,7 @@ struct Drafter::Impl {
         std::memcpy(emb_pin, emb_host + size_t(anchor) * embedding.stride, embedding.stride);
         check(cudaMemcpyAsync(const_cast<uint8_t*>(embedding.data), emb_pin, embedding.stride, cudaMemcpyHostToDevice, st),
               "DFlash2 anchor embedding");
-        embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, 0, 1, x);
+        embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, 0, 1, dst);
     }
     void init(const std::string& draft, const std::string& target) {
         GgufFile f(draft), t(target);
@@ -821,6 +831,18 @@ struct Drafter::Impl {
         auto* f_gpu = alloc<float>(64);
         check(cudaMemcpy(f_gpu, f_cpu, sizeof(f_cpu), cudaMemcpyHostToDevice), "upload RoPE frequencies");
         freq = f_gpu;
+        if (const char* delay = std::getenv("STRATA_DFLASH2_DELAY")) {
+            if (!kQ4Lite || !packed || std::strlen(delay) != 2 || (delay[0] != 'r' && delay[0] != 'o') ||
+                delay[1] < '0' || delay[1] > '4') throw std::invalid_argument("expected packed Q4-lite delay r0-r4 or o0-o4");
+#ifdef STRATA_DFLASH2_INSPECT
+            throw std::invalid_argument("delay incompatible with inspection/refinement");
+#endif
+            delay_cut = delay[1] - '0';
+            oracle = delay[0] == 'o';
+            correction = alloc<float>(kWidth);
+            std::fprintf(stderr, "DELAY13 mode=%s cut=%d full_reference_ask=%d\n",
+                         oracle ? "ORACLE" : "residual", delay_cut, int(oracle || !delay_cut));
+        }
         x = alloc<float>(kWidth * kContextBatch);
         h = alloc<float>(kWidth * kContextBatch);
         prepared = alloc<float>(kWidth * kBlock);
@@ -914,12 +936,29 @@ struct Drafter::Impl {
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n) {
-        embed_rows(anchor, n);
+    void block_packed(int32_t anchor, int64_t p, int n, bool reference) {
+        const bool delayed = delay_cut >= 0 && !reference;
+        const int mask = borrow.host_embed ? 1 : kMask;
+        if (delayed) embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, mask, mask, x);
+        else embed_rows(anchor, n, x);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
-        for (const auto& l : layers) {
+        for (int i = 0; i < kLayers; ++i) {
+            // Stream order protects the private row across the independent full
+            // reference and masked pass. Never transplant any proposal rows.
+            if (i == delay_cut) {
+                if (reference) {
+                    if (oracle) check(cudaMemcpyAsync(correction, x, kWidth*sizeof(float), cudaMemcpyDeviceToDevice, st),
+                                      "save reference anchor");
+                } else {
+                    if (!oracle) embed_rows(anchor, 1, correction);
+                    if (oracle || !i) check(cudaMemcpyAsync(x, correction, kWidth*sizeof(float), cudaMemcpyDeviceToDevice, st),
+                                            "restore anchor");
+                    else delayed_residual<<<kWidth / 256, 256, 0, st>>>(x, correction, embedding, mask);
+                }
+            }
+            const auto& l = layers[i];
             norm_quant(x, l.an, h, n, aq);
             dense(l.pap, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.abase, 0, aq.q, aq.d, aq.sum);
@@ -942,7 +981,7 @@ struct Drafter::Impl {
         norm_quant(x, fin, hidden, n, aq2);
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
-        embed_rows(anchor, n);
+        embed_rows(anchor, n, x);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
@@ -1114,8 +1153,21 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
 #ifdef STRATA_DFLASH2_INSPECT
     d.last_steps = 0;
 #endif
+    // Oracle is a yield upper-reference only: pay for an entire independent
+    // baseline ask including the split head and selector, then discard its
+    // candidates. At cut 0 also check the residual identity on every ask.
+    DeviceResult sanity{};
     mark(0);
-    if (d.packed) d.block_packed(anchor, p, n);
+    if (d.oracle || d.delay_cut == 0) {
+        d.block_packed(anchor, p, n, true);
+        d.run_head(steps);
+        d.select(steps, anchor);
+        check(cudaGetLastError(), "launch delay reference");
+        check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read delay reference");
+        check(cudaStreamSynchronize(d.st), "complete delay reference");
+        if (d.delay_cut == 0) sanity = *d.readback;
+    }
+    if (d.packed) d.block_packed(anchor, p, n, false);
     else d.block_layers(anchor, p, n);
     mark(1);
     d.run_head(steps);
@@ -1136,6 +1188,12 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         check(cudaEventElapsedTime(&timing->selector_ms, d.events[2], d.events[3]), "time ask selector");
         check(cudaEventElapsedTime(&timing->total_ms, d.events[0], d.events[3]), "time ask total");
     }
+    if (d.delay_cut == 0 &&
+        (std::memcmp(sanity.tokens, d.readback->tokens, steps*sizeof(int32_t)) ||
+         std::memcmp(sanity.ids, d.readback->ids, steps*kTop*sizeof(int32_t)) ||
+         std::memcmp(sanity.unary, d.readback->unary, steps*kTop*sizeof(float)) ||
+         std::memcmp(sanity.prob, d.readback->prob, steps*sizeof(float))))
+        throw std::runtime_error("DFlash2 delay cut0 diverged from independent baseline ask");
     Result r;
     r.steps = steps;
     std::copy_n(d.readback->tokens, steps, r.tokens.begin());
