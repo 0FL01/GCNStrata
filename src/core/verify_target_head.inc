@@ -160,8 +160,15 @@ bool Verifier::top_launch(int T, std::string& err) {
     ++top_seq_;
     unsigned polls = 0;
     while (*(volatile uint32_t*)hs_seq_h_ != top_seq_) {
-        if (early && !verdict_.ready && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq)
+        if (early && !verdict_.ready && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq) {
             verdict_.ready=trace_now_ns();
+            if (verdict_body_) try {
+                verdict_body_->launch(verdict_.host+32);
+            } catch (const std::exception& e) {
+                err=std::string("VERDICT16 body launch: ")+e.what(); return false;
+            }
+        }
+        if (early && verdict_body_) verdict_body_->poll();
         // Poll coherent memory, not the driver, while the pipeline is busy.
         if ((++polls & 4095u) == 0 && cudaStreamQuery(cs_) != cudaErrorNotReady) {
             if (*(volatile uint32_t*)hs_seq_h_ == top_seq_) break;

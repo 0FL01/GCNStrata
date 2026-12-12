@@ -65,6 +65,7 @@
 #include "strata/core/verify.hpp"
 #include "strata/core/qwen4_ep_placement.hpp"
 #include "../core/dflash2_qwen.hpp"
+#include "../core/verdict_body.hpp"
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
@@ -5362,6 +5363,12 @@ int main(int argc, char** argv) {
         if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH: %s\n", why); return 2; }
     }
     std::unique_ptr<strata::core::dflash2_qwen::Drafter> df2;
+    std::unique_ptr<strata::core::VerdictBody> verdict_body;
+    const char* body_mode = std::getenv("STRATA_VERDICT16_BODY");
+    if (body_mode && (!target_tp || !df2_head4 || !micro4_price || !std::getenv("STRATA_VERDICT16") ||
+                      std::strcmp(std::getenv("STRATA_VERDICT16"), "head") || !std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC"))) {
+        std::fprintf(stderr, "VERDICT16_BODY requires head, HEAD4 and matched adaptive Swift\n"); return 2;
+    }
     int df2_dev = -1;
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
         const char* why = !o.serve ? "it needs --serve" : o.pipeline_windows > 0 ? "it needs --pipeline-windows 0" : o.batch > 0 ? "it does not support --batch"
@@ -5392,6 +5399,10 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: head %s, embeddings %s\n",
                          bw.head ? "borrowed from the last stage" : "own copy", bw.host_embed ? "from the host file" : "uploaded");
             df2 = std::make_unique<strata::core::dflash2_qwen::Drafter>(dfp, target, df2_dev, bw);
+            if (body_mode) {
+                verdict_body = std::make_unique<strata::core::VerdictBody>();
+                verdict_body->init(body_mode, dfp, target);
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: %s%s\n", e.what(), vram_free_note().c_str());
             return 1;
@@ -10164,6 +10175,7 @@ int main(int argc, char** argv) {
             try {
                 const size_t primary_floor = floor_bytes(o.vram_reserve_mib), later_floor = floor_bytes(later);
                 if (df2_head4) df2->split_head(true, primary_floor, later_floor);
+                if (verdict_body) ver.verdict_body(verdict_body.get());
                 if (target_tp && !ver.prepare_target_tp4(primary_floor, later_floor, target_check, err)) {
                     std::fprintf(stderr, "strata serve: target TP4 admission failed: %s\n", err.c_str());
                     return 1;
@@ -13187,6 +13199,7 @@ int main(int argc, char** argv) {
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
             if (df2) {
                 df2->reset();
+                if (verdict_body) verdict_body->reset();
                 const strata::core::OnDevice on(df2_dev);
                 if (cudaMalloc(&df2_buf, (size_t) 128 * 5 * (size_t) g.n_embd * sizeof(float)) != cudaSuccess) {
                     std::printf("ERR STRATA_DFLASH2: the context staging buffer failed\n");
@@ -13201,14 +13214,16 @@ int main(int argc, char** argv) {
                 const Clock::time_point c0 = Clock::now();
                 const int64_t a = std::max<int64_t>(df2_hi < 0 ? 0 : df2_hi, end - 2048);
                 const int64_t s0 = dq::sink_complete_from(a, end);
-                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); df2_hi = -1; }   // a gap: start the context again
+                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); if (verdict_body) verdict_body->reset(); df2_hi = -1; }   // a gap: start the context again
                 for (int64_t q = s0; q < end;) {
                     const int cnt = (int) std::min<int64_t>({128, end - q, dq::sink_wrap_rows(q)});
                     const strata::core::OnDevice on(df2_dev);
                     if (cudaMemcpyAsync(df2_buf, dq::sink_row(q), (size_t) cnt * 5 * (size_t) g.n_embd * sizeof(float),
                                         cudaMemcpyHostToDevice, df2->stream()) != cudaSuccess) return false;
+                    if (verdict_body) verdict_body->mirror(dq::sink_row(q), q, cnt);
                     df2->context(df2_buf, q, cnt);
                     if (cudaStreamSynchronize(df2->stream()) != cudaSuccess) return false;
+                    if (verdict_body && !verdict_body->drain()) return false;
                     q += cnt;
                     df2_ctx_rows += cnt;
                 }
@@ -13370,6 +13385,7 @@ int main(int argc, char** argv) {
                 if (!schedule.verify(p, window[0], T)) {
                     std::printf("ERR private width schedule verifier mismatch\n"); return 1;
                 }
+                if (verdict_body) verdict_body->begin(p, window.data(), T);
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
                 if (target_tp) ver.picks_only(false);
@@ -13485,7 +13501,9 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                float* audit = verdict_body ? verdict_body->audit_output(np, anchor, B) : nullptr;
+                                const auto r = df2->ask(anchor, np, B, nullptr, audit);
+                                if (audit) verdict_body->compare();
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's

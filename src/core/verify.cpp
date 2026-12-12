@@ -4,6 +4,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "verdict_body.hpp"
 #include "strata/kernels/qwen4_phase_trace.hpp"
 #include "strata/core/loop_plan.hpp"
 #include "strata/core/loop_device_gfx906.hpp"
@@ -1557,6 +1558,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             constexpr int KT = strata::kernels::dflash_qwen::kTaps;
             float* dst = taps_ + ((size_t) tb * KT + tk) * N;
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
+                if (verdict_body_ && !batch_rec_ && T >= 4 && T <= 8 && !(T & 1) && tb == 0 && n == 2)
+                    verdict_body_->capture(device_, tk, mixed_, cs);
                 // Qwen4's checkpoint consumes the mixed, normalized block input.
                 // gr_read_group has materialized mixed_ on this stream already.
                 if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,

@@ -124,6 +124,9 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     }
     // Compare both predictions to their NEXT input, including row 2 in the next pair.
     const int rejected=h_out_[0]!=tokens[1] ? 1 : h_out_[1]!=tokens[2] ? 2 : 0;
+    if (verdict_body_ && !verdict_body_->finish(v.seq,rejected,merged)) {
+        err="VERDICT16 body drain or depth mismatch"; return false;
+    }
     std::fprintf(stderr,"VERDICT16 seq=%u T=%d checked=%d reject=%d pub_to_tp_us=%lld ready_us=%lld lead_us=%lld merge_us=%lld\n",
                  v.seq,T,v.head?2:0,rejected,(long long)((v.final_input-v.published)/1000),
                  v.ready?(long long)((v.ready-v.published)/1000):-1LL,

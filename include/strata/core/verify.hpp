@@ -84,6 +84,7 @@ struct VerifyHits {
     int64_t blob = 0;
 };
 
+class VerdictBody;
 class Verifier {
 public:
     Verifier() = default;
@@ -178,6 +179,10 @@ public:
 
     bool prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err);
     // Only the serve decode loop may waive materialization of full target logits.
+    void verdict_body(VerdictBody* body) {
+        verdict_body_ = body;
+        if (next_) next_->verdict_body(body);
+    }
     void picks_only(bool on) { if (next_) next_->picks_only(on); else picks_only_ = on; }
     /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose
     /// picks are discarded - a prompt read through windows commits every token - so they cost no sampler launch
@@ -628,6 +633,7 @@ private:
     void* top_local_ = nullptr;
     uint32_t top_seq_ = 0;
     // Research only. Single outstanding window, private PP3 producer and PP0 reader.
+    VerdictBody* verdict_body_ = nullptr;
     struct Verdict16 {
         bool enabled = false, head = false;
         uint32_t *host = nullptr, *producer = nullptr, *reader = nullptr;

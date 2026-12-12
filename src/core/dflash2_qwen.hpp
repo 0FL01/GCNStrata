@@ -51,6 +51,7 @@ struct Borrow {
     size_t head_stride = 0;
     int head_type = 14;           // native GGUF row format; Q4_0, Q8_0 and Q6_K supported
     bool host_embed = false;
+    bool body_only = false;
 };
 
 class Drafter {
@@ -69,6 +70,10 @@ public:
     // abut the preceding ones. Enqueues work on stream(), does not synchronize.
     // The caller orders writes/reads and keeps the input alive until consumed.
     void context(const float* device_taps, int64_t first_pos, int rows);
+
+    // Private PP0 probe; provisional KV never advances the mirror frontier.
+    void mirror(const float* taps, int64_t p, int rows);
+    void provisional(const float* taps, int64_t p, int rows, int anchor, float* audit);
 
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
