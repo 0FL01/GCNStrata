@@ -7,6 +7,7 @@ namespace strata::kernels {
 // dispatch and shared-stream policy are not changed by this observer.
 enum class Q4Phase : int {
     StageEntry = 0, WaitDone, PayloadDone, HandoffBegin, HandoffDone, StageDone,
+    GroupEntry, // width = actual local rows, layer = absolute row offset in parent
     LayerBegin = 10, Hc0Begin, Hc0Done, MixerBegin, GdnRecBegin, GdnRecDone,
     QsaAttnBegin, QsaAttnDone, MixerDone, Hc1Begin, Hc1Done, RouterDone,
     SharedBegin, SharedDone, RoutedBegin, RoutedGuDone, RoutedHqDone,
@@ -15,8 +16,12 @@ enum class Q4Phase : int {
     SharedWorkBegin = 50, SharedWorkDone,
     QsaInputDone = 60, QsaKvDone, QsaStateDone, QsaQueryProjectionDone,
     QsaQueryDone, QsaIndexProjectionDone, QsaIndexQueryDone, QsaSelectDone,
-    QsaGateDone, QsaOutputInputDone
+    QsaGateDone, QsaOutputInputDone,
+    TopPublished = 70, TopLocalDot, TopHelperBegin, TopHelperInput, TopHelperDot, TopHelperPick,
+    Down5GuHq = 80, Tail56GuHq
 };
+enum class TopHost { Published, OwnerSynced, Drained, Merged };
+void qwen4_phase_trace_top(TopHost point, int width, int64_t position);
 bool qwen4_phase_trace_requested() noexcept;
 bool qwen4_phase_trace_prepare(int device, bool shared_fork, std::string& error);
 // Request boundaries are enqueued on the owner's verifier stream, outside

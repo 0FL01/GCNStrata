@@ -21,7 +21,7 @@ def need(ok, message):
         raise ValueError(message)
 
 
-def witness(log, capacity, requests):
+def owner_admission(log, requests):
     need(not re.search(r'PP4_GPU_CKPT (?:exhausted|fatal|sync_failed|reserve_failed|admission failed)', log)
          and 'mapped checkpoint upload active' not in log, 'unexpected path or checkpoint failure')
     need('EXACT_PP4_ACTIVE down=1 tail=1 mode=head4 prefill=original' in log and
@@ -45,6 +45,11 @@ def witness(log, capacity, requests):
     for i, (owner, windows, free, floor) in enumerate(post):
         need(windows == post[i - i % 4][1] and int(free) >= int(floor) == reserves[owner],
              'post-graph window or reserve mismatch')
+    return [int(row[1]) for row in post[::4]]
+
+
+def witness(log, capacity, requests):
+    owner_admission(log, requests)
     events = re.findall(r'PP4_GPU_CKPT (save|restore) owner=(\d+) tokens=(\d+) slot=(\d+)', log)
     slots, saves, restores = {}, {}, {}
     for action, owner, tokens, slot in events:
