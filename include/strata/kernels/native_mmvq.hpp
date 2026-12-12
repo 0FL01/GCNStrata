@@ -253,6 +253,13 @@ bool inkling_gu_window(int ggml_type, const MmvqIds& gu, int n, std::int32_t* gr
 bool inkling_down_window(int ggml_type, const MmvqIds& down, int n, const float* weights, float* fo, float* part,
                          const std::int32_t* group, void* stream);
 
+// gfx906 Q4 Lite two-column verifier. All outputs have their own compact row stride.
+bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
+                       float* q, float* k, float* v, void* stream);
+void native_qsa_gate_q8_2(const float* attn, const float* qfull, void* xq, void* stream);
+void native_qsa_compare(const void* actual, const void* reference, int bytes, unsigned* counts,
+                        int part, void* stream);
+
 // Native Q8_0 2048 -> 8192 QKV + 4096 Z from the same Q8_1 columns.
 // False leaves both destinations untouched; no output-projection dispatch.
 bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void* xq,

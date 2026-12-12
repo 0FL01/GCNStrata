@@ -843,6 +843,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         qkv_L_ = b.take<float>(nG * T * C); h_L_ = b.take<float>(nG * T * C);
         gate_L_ = b.take<float>(nG * T * HV); beta_L_ = b.take<float>(nG * T * HV);
         z_ = b.take<float>(T * ZV); y_ = b.take<float>(T * ZV); y_dummy_ = b.take<float>(T * ZV);
+        if (gfx906_opt_in("STRATA_QSA_FRONT_CHECK") && gfx906_opt_in("STRATA_QSA_FRONT")) {
+            qsa_reference_ = b.take<float>(2 * 8192);
+            qsa_counts_ = b.take<unsigned>(12);
+        }
         qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
         idx_raw_L_ = b.take<float>(nQ * T * ID); qidx_ = b.take<float>(T * IQ * ID);
@@ -1353,6 +1357,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (stacked_mixers &&
         !loop_ok(loop_rows_->prepare_decode_mixer_stack(loop_steps_,loop_count_,T),"mixer stack")) return false;
 
+    if (qsa_counts_ && cudaMemsetAsync(qsa_counts_, 0, 12 * sizeof(unsigned), cs) != cudaSuccess) {
+        err = "verify: QSA parity reset failed";
+        return false;
+    }
     // per-layer state indices (GDN and QSA layers are numbered separately)
     std::vector<int64_t> gdn_idx((size_t) g.n_layers, -1), qsa_idx((size_t) g.n_layers, -1);
     {
@@ -1878,6 +1886,52 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                     norm_rope_on(data, norm, rows, cols, pos, ns);
                 };
+                // Only paired native MICRO groups. In particular T5/T7 keep the
+                // complete original schedule, even for their trailing pairs.
+                bool fused_front = false, fused_index = false, fused_gate = false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                static const bool front_on = gfx906_opt_in("STRATA_QSA_FRONT") && gfx906_opt_in("STRATA_Q4_Q8_POLICY");
+                static const bool index_on = gfx906_opt_in("STRATA_QSA_FRONT_INDEX") && gfx906_opt_in("STRATA_Q4_INDEX512");
+                auto q8_matrix = [](const WeightRef* w, int in, int out) {
+                    return w->native_type == 8 && w->native_data && w->ne0 == in && w->ne1 == out;
+                };
+                if (front_on && qwen4_micro_pipeline_setting() == 4 && T <= 8 && !(T & 1) && n == 2 && qb && !qbr && !sidem &&
+                    !loop && !batch_rec_ && !dense_config.requested && !dense_peers_.enabled() && !ep4 &&
+                    !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
+                    NH == 16 && HD == 256 && NKV == 2 && q8_matrix(wq,2048,8192) && q8_matrix(wk,2048,512) &&
+                    q8_matrix(wv,2048,512) && q8_matrix(wo,4096,2048)) {
+                    float *q = qfull_ + tb * 8192, *k = kcur_ + tb * 512, *value = vcur_ + tb * 512;
+                    fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_, q, k, value, cs);
+                    fused_gate = fused_front && !gfx906_opt_in("STRATA_QSA_FRONT_NO_GATE");
+                    if (fused_front && qsa_counts_) {
+                        auto check = [&](const WeightRef* w, float* actual, int rows, int part) {
+                            mm(w, qsa_reference_, 2048, rows);
+                            native_qsa_compare(actual, qsa_reference_, 2 * rows * sizeof(float), qsa_counts_, part, cs);
+                        };
+                        check(wq, q, 8192, 0);
+                        check(wk, k, 512, 1);
+                        check(wv, value, 512, 2);
+                    }
+                    fused_index = fused_front && index_on && IQ == 4 && ID == 128 && wiq->ne0 == N &&
+                        wik->ne0 == N && wiq->ne1 == 512 && wik->ne1 == 128 && wiq->data && wik->data;
+                    if (fused_index) {
+                        const float* input = mixed_ + tb * N;
+                        float *iq = qidx_ + tb * 512, *ik = idx_raw + tb * 128;
+                        bf16_qsa_index2(input, (const uint16_t*) wiq->data, (const uint16_t*) wik->data, iq, ik, cs);
+                        if (qsa_counts_) {
+                            auto check = [&](const WeightRef* w, float* actual, int rows, int part) {
+                                bf16_gemv_fp32_mmvf_multi(input, N, (const uint16_t*) w->data, qsa_reference_, rows, N, rows, n, cs);
+                                native_qsa_compare(actual, qsa_reference_, 2 * rows * sizeof(float), qsa_counts_, part, cs);
+                            };
+                            check(wiq, iq, 512, 3);
+                            check(wik, ik, 128, 4);
+                        }
+                    }
+                    if (fused_front && grp == 0 && qi == 0)
+                        std::fprintf(stderr, "QSA_FRONT capture T=%d gate=%d index=%d check=%d\n", T, int(fused_gate),
+                                     int(fused_index), int(qsa_counts_ != nullptr));
+                }
+#endif
                 auto idx_key = [&](cudaStream_t ns) {
                     if (qb) bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wik->data, idx_raw + tb * ID, ID, N, ID, n, ns);
                     else for (int t = tb; t < te; ++t)
@@ -1910,7 +1964,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 };
                 auto idx_query = [&](cudaStream_t ns) {
                     if (qb) {
-                        bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID, IQ * ID,
+                        if (!fused_index) bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID, IQ * ID,
                                                   N, IQ * ID, n, ns);
                         phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
                         norm_rope_s(qidx_ + tb * IQ * ID, wiqn, (int) (n * IQ), (int) ID, pos_i + tb * IQ, ns);
@@ -1935,7 +1989,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool q_il = side_proj && g_mmvq_il() &&
                                   strata::kernels::native_mmvq_il_supported(wq->native_type, n, (int) (NH * 2 * HD));
                 auto q_chain = [&](cudaStream_t ns) -> bool {
-                    if (dense_peers_.active(n)) { /* projection already joined; keep norm/RoPE below */ }
+                    if (fused_front || dense_peers_.active(n)) { /* projection already joined; keep norm/RoPE below */ }
                     else if (ns == cs) mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD));
                     else if (q_il) strata::kernels::native_mmvq_il(wq->native_type, wq->native_data, xq_, xil_,
                                                                    qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), n, ns);
@@ -1990,9 +2044,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!branch(pfork_, cs, side2_, "fork") || !q_chain(side2_)) return false;
                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the queries' branch could not join"; return false; }
                 }
-                if (!sidem) idx_key(cs);
+                if (!sidem && !fused_index) idx_key(cs);
                 stamp(l, 7, grp);
-                if (!dense_peers_.active(n)) {
+                if (!fused_front && !dense_peers_.active(n)) {
                     mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
                     mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
                 }
@@ -2167,6 +2221,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 stamp(l, 13, grp);
                 phase_stamp(Q4Phase::QsaAttnDone, int(l));
                 if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(attn_ + tb * NH * HD, (int64_t) n * NH, cs);   // back: H^-1 = H
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (fused_gate) {
+                    const float *a = attn_ + tb * 4096, *q = qfull_ + tb * 8192;
+                    native_qsa_gate_q8_2(a, q, xq_, cs);
+                    il_ready = false;
+                    if (qsa_counts_) {
+                        float* gated = attn32_ + tb * 4096;
+                        native_qsa_gate_apply(a, q, gated, 32, 256, cs);
+                        native_quantize_q8_1(gated, qsa_reference_, 4096, 2, cs);
+                        native_qsa_compare(xq_, qsa_reference_, 2 * 128 * 36, qsa_counts_, 5, cs);
+                    }
+                } else
+#endif
                 if (qb) native_qsa_gate_apply(attn_ + tb * NH * HD, qfull_ + tb * NH * 2 * HD, attn32_ + tb * NH * HD,
                                               (int) (n * NH), (int) HD, cs);
                 else
@@ -2179,7 +2246,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 14, grp);
                 phase_stamp(Q4Phase::QsaGateDone, int(l));
-                quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
+                if (!fused_gate) quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
                 phase_stamp(Q4Phase::QsaOutputInputDone, int(l));
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
@@ -3996,6 +4063,33 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         ms_wait += std::chrono::duration<double, std::milli>(b - a).count();
         ms_pool += ms_since(b);
     }
+    auto check_qsa = [&]() {
+        if (!qsa_counts_) return true;
+        unsigned c[12];
+        if (cudaMemcpy(c, qsa_counts_, sizeof(c), cudaMemcpyDeviceToHost) != cudaSuccess) {
+            err = "verify: QSA parity readback failed";
+            return false;
+        }
+        std::fprintf(stderr, "QSA_FRONT_CHECK dev=%d T=%d q/k/v/iq/ik/q8=%u/%u/%u/%u/%u/%u bad=%u/%u/%u/%u/%u/%u\n",
+                     device_, T, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]);
+        for (int i = 6; i < 12; ++i) if (c[i]) {
+            err = "verify: QSA front bitwise mismatch";
+            return false;
+        }
+        // A disabled or partially admitted candidate must not pass on zero comparisons.
+        unsigned expected = 0;
+        if (!(T & 1) && T <= 8 && qwen4_micro_pipeline_setting() == 4) {
+            for (int l = lb_; l < (le_ < 0 ? g.n_layers : le_); ++l)
+                if (is_qsa_layer(g, l)) expected += T / 2;
+        }
+        const unsigned index = gfx906_opt_in("STRATA_QSA_FRONT_INDEX") ? expected : 0;
+        const unsigned gate = gfx906_opt_in("STRATA_QSA_FRONT_NO_GATE") ? 0 : expected;
+        if (c[0] != expected || c[1] != expected || c[2] != expected || c[3] != index || c[4] != index || c[5] != gate) {
+            err = "verify: QSA front parity coverage mismatch (requires MICRO4)";
+            return false;
+        }
+        return true;
+    };
     // (#646 staged the next stage's inputs here; 0.1.39b keeps the layer split's order: each stage stages its own)
     if (chain) {
         // The overlapped split: no host sync between the stages.  The next stage's GPU starts on this stage's flag;
@@ -4018,6 +4112,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         }
         if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
+        if (!check_qsa()) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
             *(volatile uint32_t*) h_plan_err_ = 0;
@@ -4051,6 +4146,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;
+    if (!check_qsa()) return false;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
         *(volatile uint32_t*) h_plan_err_ = 0;
