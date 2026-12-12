@@ -1562,7 +1562,7 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Lead = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1573,7 +1573,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             norm_split_fast_body<Forward>(m, b / HC, b % HC);
             one_signal(sy);
         }
-        one_wait(sy, HC * T);
+        static_assert(Lead == 0 || (Forward && T == 2 && (Lead == 4 || Lead == 8)));
+        if constexpr (!Lead) one_wait(sy, HC * T);
         static_assert(!Forward || Tile32);
         if constexpr (Forward) {
             // Single-token Down: trade replicated cache reads for all LDS tile barriers.
@@ -1581,12 +1582,31 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
             const bool inj = bx == DOWN_BLOCKS;
             const int row = inj ? warp : bx * WARPS + warp;
-            if (!inj || (m.a[0].w_inject && warp < HC)) {
-                const auto* w = reinterpret_cast<const uint4*>((inj ? m.a[0].w_inject : m.a[0].w_down) + row * D);
+            const bool active = !inj || (m.a[0].w_inject && warp < HC);
+            const auto* w = reinterpret_cast<const uint4*>(active ? (inj ? m.a[0].w_inject : m.a[0].w_down) + row * D : nullptr);
+            uint4 head[Lead ? Lead : 1];
+            if constexpr (Lead) {
+                // Only immutable weights may cross the norm acquire. Even inactive
+                // Inject waves must participate in the CTA-wide wait.
+                if (active) {
+#pragma unroll
+                    for (int i = 0; i < Lead; ++i) head[i] = __ldg(w + lane + 32*i);
+                }
+                one_wait(sy, HC * T);
+            }
+            if (active) {
                 const auto* x = reinterpret_cast<const float4*>(m.xn + tok * D);
                 float acc = 0.f;
+#pragma unroll
+                for (int i = 0; i < Lead; ++i) {
+                    const int j = lane + 32*i;
+                    acc += dot8u(unpack8(head[i]), x[2*j], x[2*j + 1]);
+                    if constexpr (Lead == 8) {
+                        if (i == 3) asm volatile("" : "+v"(acc) :: "memory");
+                    }
+                }
 #pragma unroll 4
-                for (int j = lane; j < D / 8; j += 32)
+                for (int j = lane + 32*Lead; j < D / 8; j += 32)
                     acc += dot8u(unpack8(__ldg(w + j)), x[2*j], x[2*j + 1]);
                 const float v = warp_sum(acc);
                 if (!lane) {
@@ -1658,7 +1678,15 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static const int lead = [] {
+        const char* e = std::getenv("STRATA_HC_DOWN_PREFETCH");
+        if (!direct || !e || (*e != '4' && *e != '8') || e[1]) return 0;
+        std::fprintf(stderr, "Tile32 n2 Down prefetch %c chunks/lane\n", *e);
+        return *e - '0';
+    }();
+    if (lead == 4) gr_one_kernel<2,true,1,true,true,true,4><<<blocks, THREADS, smem, st>>>(m);
+    else if (lead == 8) gr_one_kernel<2,true,1,true,true,true,8><<<blocks, THREADS, smem, st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
