@@ -151,6 +151,144 @@ __device__ __forceinline__ float qk2_reduce12(const float (&part)[16], int lane)
     return r1 + qk2_xor<1>(r1);
 }
 
+// Two verify rows share one physical tile, without requiring identical selections.
+// Each cell has a primary slot and a private second slot only read on a mismatch.
+// Never reorder either row: the 64-term value fold and the merge are order sensitive.
+struct PairTile {
+    uint4 codes[2][CHUNK][HD / 16];
+    float scales[2][CHUNK][4];
+    long long row[2][CHUNK];
+    float prob[2][8][CHUNK];
+};
+
+template<bool Value>
+__device__ __forceinline__ void stage_pair(PairTile& tile, const QsaAttnPools& p) {
+    // One 16-lane team transfers a whole aligned 256-byte cell. Each lane
+    // fetches four vectors for a common chunk, eight for disjoint chunks.
+    const int t = threadIdx.x, col = t & 15;
+    const auto* codes = Value ? p.v_q : p.k_q;
+    const auto* scales = Value ? p.v_scale : p.k_scale;
+#pragma unroll
+    for (int i = t / 16; i < 128; i += 32) {
+        const int r = i / CHUNK, c = i % CHUNK;
+        const long long row = tile.row[r][c];
+        if (row < 0 || (r && row == tile.row[0][c])) continue;
+        tile.codes[r][c][col] = reinterpret_cast<const uint4*>(codes + row * HD)[col];
+        if (col < 4) tile.scales[r][c][col] = __half2float(__ushort_as_half(scales[row * 4 + col]));
+    }
+}
+
+template<bool Max> __device__ __forceinline__ float pair_fold(float a) {
+#define PAIR_STEP(X) a = Max ? fmaxf(a, qk2_xor<X>(a)) : a + qk2_xor<X>(a)
+    PAIR_STEP(16); PAIR_STEP(8); PAIR_STEP(4); PAIR_STEP(2); PAIR_STEP(1);
+#undef PAIR_STEP
+    return a;
+}
+
+__global__ void __launch_bounds__(512) attn_g8_pair(const float* __restrict__ q, QsaAttnPools p,
+        const int32_t* __restrict__ ids, const int32_t* __restrict__ steps, int cap, int page_size,
+        float* __restrict__ pa, float* __restrict__ pm, float* __restrict__ pl, long long stride) {
+    static_assert(KV_Q8_GROUP == 64 && HD == 256 && CHUNK == 64);
+    __shared__ PairTile tile;
+    const int t = threadIdx.x, r = t / HD, d = t % HD, warp = d / 32, lane = t & 31;
+    const int c0 = blockIdx.x * CHUNK, kv = blockIdx.y;
+    const int n = min(CHUNK, steps[r * kStepCount + kStepWidth] - c0);
+    const int slot = (kv * gridDim.x + blockIdx.x) * 8;
+    pm += r * stride + slot;
+    pl += r * stride + slot;
+    pa += r * stride + slot * HD;
+    if (steps[kStepWidth] <= c0 && steps[kStepCount + kStepWidth] <= c0) {
+        if (d < 8) { pm[d] = -FLT_MAX; pl[d] = 0; }
+        return;
+    }
+    if (d < CHUNK) {
+        long long row = -1;
+        if (d < n) {
+            const int cell = ids[r * cap + c0 + d];
+            const long long page = p.page_table[cell / page_size];
+            if (page >= 0) row = (page * 2 + kv) * page_size + cell % page_size;
+        }
+        tile.row[r][d] = row;
+    }
+    __syncthreads();
+    stage_pair<false>(tile, p);
+    // Keep eight heads of Q lane-local for eight cells; no LDS query transpose.
+    float4 qa[8], qb[8];
+#pragma unroll
+    for (int h = 0; h < 8; ++h) {
+        const float* src = q + ((r * 2 + kv) * 8 + h) * HD + lane * 8;
+        qa[h] = *reinterpret_cast<const float4*>(src);
+        qb[h] = *reinterpret_cast<const float4*>(src + 4);
+    }
+    __syncthreads();
+#pragma unroll 1
+    for (int c = warp; c < CHUNK; c += 8) {
+        const long long row = tile.row[r][c];
+        if (row < 0) {
+            if (lane < 8) tile.prob[r][lane][c] = -FLT_MAX;
+            continue;
+        }
+        const int bank = row != tile.row[0][c];
+        const uint2 raw = reinterpret_cast<const uint2*>(tile.codes[bank][c])[lane];
+        const float sc = tile.scales[bank][c][lane / 8];
+        float k[8], part[16] = {};
+#pragma unroll
+        for (int j = 0; j < 8; ++j) k[j] = float(reinterpret_cast<const int8_t*>(&raw)[j]) * sc;
+#pragma unroll
+        for (int h = 0; h < 8; ++h) {
+            const float4 a = qa[h], b = qb[h];
+            part[h] = k[0]*a.x + k[1]*a.y + k[2]*a.z + k[3]*a.w +
+                      k[4]*b.x + k[5]*b.y + k[6]*b.z + k[7]*b.w;
+        }
+        // Both half-warps need all eight xor16 sums. Then reduce-scatter
+        // 8 -> 4 -> 2 -> 1 within each half, in the scalar oracle's order.
+#pragma unroll
+        for (int h = 0; h < 8; ++h) part[h] += qk2_xor<16>(part[h]);
+#pragma unroll
+        for (int h = 0; h < 4; ++h)
+            part[h] = (lane & 8 ? part[h+4] : part[h]) + qk2_xor<8>(lane & 8 ? part[h] : part[h+4]);
+#pragma unroll
+        for (int h = 0; h < 2; ++h)
+            part[h] = (lane & 4 ? part[h+2] : part[h]) + qk2_xor<4>(lane & 4 ? part[h] : part[h+2]);
+        float dot = (lane & 2 ? part[1] : part[0]) + qk2_xor<2>(lane & 2 ? part[0] : part[1]);
+        dot += qk2_xor<1>(dot);
+        if (lane < 16 && !(lane & 1)) tile.prob[r][lane / 2][c] = dot * 0.0625f;
+    }
+    __syncthreads();
+    stage_pair<true>(tile, p);
+    float* prob = tile.prob[r][warp];
+    const float a = prob[lane], b = prob[lane + 32];
+    const float m = pair_fold<true>(fmaxf(a, b));
+    const float ea = tile.row[r][lane] >= 0 ? __expf(a - m) : 0.0f;
+    const float eb = tile.row[r][lane + 32] >= 0 ? __expf(b - m) : 0.0f;
+    prob[lane] = ea; prob[lane + 32] = eb;
+    const float l = pair_fold<false>(ea + eb);
+    if (!lane) { pm[warp] = m; pl[warp] = l; }
+    __syncthreads();
+    // Each wave owns two heads, four dimensions per lane. One aligned
+    // dword load per cell, no VMEM dependency in the sequential FMA chain.
+    const int col = d % 64, h0 = (d / 64) * 2;
+    float acc[2][4] = {};
+#pragma unroll 4
+    for (int c = 0; c < n; ++c) {
+        const long long row = tile.row[r][c];
+        if (row < 0) continue;
+        const int bank = row != tile.row[0][c];
+        const unsigned raw = reinterpret_cast<const unsigned*>(tile.codes[bank][c])[col];
+        const float sc = tile.scales[bank][c][col / 16];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const float v = float(static_cast<int8_t>(raw >> (8 * j))) * sc;
+#pragma unroll
+            for (int h = 0; h < 2; ++h) acc[h][j] = fmaf(tile.prob[r][h0 + h][c], v, acc[h][j]);
+        }
+    }
+#pragma unroll
+    for (int h = 0; h < 2; ++h)
+        reinterpret_cast<float4*>(pa + (h0 + h) * HD)[col] =
+            make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
+}
+
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
 // the default kernel's signature, or the function-pointer types the pre-sm_75 / HIP selections build, changing)
@@ -916,6 +1054,16 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
 #endif
     // S25: STRATA_ATTN_LANECELL=1 - the score phase one cell per thread (bit-identical scores, no shuffle reductions)
     const bool lane_cell = kernel < 0 && lane_cell_attn();
+    static const bool pair = [] {
+        const char* e = std::getenv("STRATA_GFX906_QSA_PAIR");
+        return e && std::strcmp(e, "1") == 0;
+    }();
+    if (pair && G == 8 && s.n_head_kv == 2 && n_q == 2 && kernel == -1 && !lane_cell &&
+        kv_mode == 1 && cap <= 2112 && query_swizzle_gfx906_device()) {
+        attn_g8_pair<<<dim3(n_chunks, 2), 512, 0, st>>>(q, pools, ids, steps, (int) cap,
+            (int) s.page_size, part_acc, part_m, part_l, stride);
+        return;
+    }
     static const bool query_swizzle = [] {
         const char* v = std::getenv("STRATA_GFX906_ATTN_QUERY_SWIZZLE"); return v && v[0] == '1';
     }();

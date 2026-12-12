@@ -114,7 +114,7 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
                   "probe requires IEEE binary32 output");
     const k::QsaShapes s = k::qsa_real_shapes();
     // Match prefill.cpp: use the model's actual 4-cell page layout.
-    if (s.n_head != 24 || s.n_head_kv != 2 || s.head_dim != 256 || s.page_size != 4)
+    if ((s.n_head != 24 && s.n_head != 16) || s.n_head_kv != 2 || s.head_dim != 256 || s.page_size != 4)
         fail("unexpected model geometry");
     const int64_t hd = s.head_dim, nh = s.n_head, nkvh = s.n_head_kv, ps = s.page_size;
     const int64_t pages = (ctx + ps - 1) / ps, rows = pages * nkvh * ps;
@@ -235,6 +235,23 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
     const auto result = read_checked(dout, count);
     if (std::memcmp(first.data(), result.data(), count * sizeof(float)) != 0)
         fail("first and final invocation differ byte-for-byte within this process");
+    if (nh == 16 && nq == 2) {
+        // Force the historical one-dot-per-head kernel and scalar merge,
+        // independent of both production dispatch and the timed scratch.
+        Device<float> ref(count + 2 * kGuard), tmp(size_t(nq) * size_t(stride));
+        HIP_CHECK(hipMemset(ref.p, 0xff, (count + 2 * kGuard) * sizeof(float)));
+        HIP_CHECK(hipMemset(tmp.p, 0xff, size_t(nq) * size_t(stride) * sizeof(float)));
+        k::qsa_decode_attn_chunks_only(dq.p, pools, dids.p, dsteps.p, cap, s, tmp.p, nq, 0, nullptr);
+        k::qsa_decode_attn_merge_only(dsteps.p, cap, s, tmp.p, ref.p + kGuard, nq, 0, nullptr);
+        const auto oracle = read_checked(ref, count);
+        if (std::memcmp(oracle.data(), result.data(), count * sizeof(float)))
+            fail("G8 scalar chunk/merge mismatch");
+        size_t shared = 0;
+        for (int c = 0; c < steps[k::kStepWidth]; ++c)
+            shared += ids[c] == ids[cap + c] && table[ids[c] / ps] >= 0;
+        std::printf("PASS G8 scalar oracle; QSA_PAIR=%s shared_live_offsets=%zu\n",
+                    env("STRATA_GFX906_QSA_PAIR"), shared);
+    }
     const uint64_t output_hash = hash_bytes(14695981039346656037ull, result.data(), count * sizeof(float));
     std::FILE* file = std::fopen(output, "wb");
     if (!file) fail("cannot open output file");
