@@ -144,6 +144,26 @@ ROCR_VISIBLE_DEVICES=0 bash source/bench/qwen4_decode/downexact_fixtures.sh 32 {
 
 Zero cycles verifies host code and metadata roundtrip and parses captures only. With cycles, require 32 `downexact_pack` GPU-vs-host byte matches and 256 `downexact` rows with `exact` and `slot_guards` true. Tests include invalid pack slots, invalid route IDs, out-of-range and in-range wrong slots, untouched poisoned output and recovery. Each frame compares the actual guarded runtime candidate to original DIRECT512 on hidden Q8, route output and captured combine. `r6_full_us` and `exact_full_us` time quantize through combine in ABBA after three warm cycles, not packing or capture. T8 monolithic is a component stress test, not the MICRO4 schedule.
 
+### Q4_K gate/up slices (gfx906, off by default)
+
+With exact Down5 active, `STRATA_Q4_GU_SLICE=1` changes only local T2 on the
+original Q4_K 2048 → 512 bank. Unset or `0` keeps DIRECT512. Require the set of
+`STRATA_Q4_GU_SLICE=1 layer=L T2 Q4_K down5=1` capture markers to cover L8–31
+exactly, and none on control. Markers establish dispatch, not numerical parity.
+
+For Swift, use the captured inputs but compare against DIRECT512 evaluated on
+**the same materialized weights**, not the earlier trunk's captured output:
+
+```bash
+# One layer per invocation; positive cycles require an exclusive GPU reservation.
+STRATA_Q4_GU_SLICE=1 build/qwen4_head_ep4_cost_probe --gu-slice "$GGUF" "$T2_CAPTURE_CSV" 2
+```
+
+Require `gu_slice`, `exact`, `slot_guards` and `hq_exact_bytes:9216` per frame.
+This compares all 16 hidden Q8_1 rows, route outputs and combine; a bad route
+must also leave its poisoned hidden row untouched. Zero cycles only checks host
+packing and fixture geometry. Keep `--downexact` for the strict capture oracle.
+
 ### R7 tail56 candidate (gfx906, off by default)
 
 `STRATA_TAIL56_EXACT=1` requires all three original DIRECT512 controls, explicit

@@ -103,7 +103,7 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles) {
+void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -127,7 +127,7 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     });
     b.make(0,s,[&] {
         in.quantize();
-        K::native_qwen4_down5(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+        K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
             parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
@@ -137,13 +137,22 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
         float ms; ck(cudaEventElapsedTime(&ms,in.begin,in.end),"elapsed"); return double(ms)*1000;
     };
-    run(a); require_exact(out,f.output,"R6 capture");
+    run(a);
+    // Swift uses the captured inputs but not the old trunk's expected output.
+    auto expected = f.output;
+    if (slice) {
+        const auto bytes = out.get();
+        need(bytes.size() == expected.size() * sizeof(float), "combine extent");
+        std::memcpy(expected.data(), bytes.data(), bytes.size());
+        need(std::all_of(expected.begin(), expected.end(), [](float v) { return std::isfinite(v); }),
+             "DIRECT512 nonfinite combine");
+    } else require_exact(out, expected, "R6 capture");
     auto hidden=scratch.get(), ref=parts.get();
     for(auto* buf:{&parts,&scratch,&out}) ck(cudaMemsetAsync(buf->data,255,buf->bytes,s),"poison");
     run(b); auto candidate=scratch.get(), trial=parts.get(), result=out.get();
     need(!std::memcmp(hidden.data()+hq,candidate.data()+hq,entries*576),"GU hidden mismatch");
     exact(ref,trial,"R6 vs exact Down");
-    require_exact(out,f.output,"exact Down combine");
+    require_exact(out,expected,"exact Down combine");
     auto abba=[&](Graph& x,Graph& y) {
         std::array<std::vector<double>,2> us;
         for(int i=-3;i<cycles;++i) for(int arm:{0,1,1,0}) {
@@ -159,9 +168,12 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     const std::vector<uint8_t> clean(4);
     auto reject=[&] {
         ck(cudaMemsetAsync(parts.data,255,parts.bytes,s),"poison routes");
+        if (slice) ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
         run(b);
         need(error.get()!=clean,"corrupt route accepted");
         auto tmp=scratch.get(), y=parts.get();
+        if (slice) need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}),
+                        "invalid route wrote HQ");
         need(read5<const uint8_t*>(tmp.data())==nullptr,"stale GU pointer");
         need(std::all_of(y.begin(),y.begin()+N*4,[](uint8_t v){return v==255;}),"invalid route written");
         ck(cudaMemset(error.data,0,4),"clear route error");
@@ -178,6 +190,7 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
     std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
+    if (slice) std::printf(R"(,"gu_slice":true,"hq_exact_bytes":9216,"reference":"DIRECT512")");
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);
         for(size_t i=0;i<v.size();++i) std::printf("%s%.6f",i?",":"",v[i]);

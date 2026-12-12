@@ -3801,7 +3801,7 @@ __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y
 
 // Four waves per block. Each wave reuses the same activation lanes for two
 // QKV rows and one Z row. Keep native Q8's 16-block stride and XOR64 sum.
-template<int C>
+template<int C, bool Dpp = false>
 __global__ __launch_bounds__(256) void gdn_front_wave(
         const Q80Block* __restrict__ w, const Q80Block* __restrict__ wz,
         const Q81Block* __restrict__ x, float* __restrict__ y, float* __restrict__ z) {
@@ -3828,8 +3828,20 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 #pragma unroll
         for (int t = 0; t < C; ++t) {
             float v = acc[r][t];
+            if constexpr (Dpp) {
+                // Only lane zero stores. After XOR32/16 and row-rotate-8,
+                // it needs lanes 0..7. For lanes 0..3, i+4 equals i^4;
+                // the final two quad permutations retain the XOR tree.
+                v += __shfl_xor(v, 32, 64);
+                v += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), (16 << 10) | 31));
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x104, 15, 15, false));
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x04e, 15, 15, false));
+                v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x0b1, 15, 15, false));
+            } else {
 #pragma unroll
-            for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
+                for (int d = 32; d; d >>= 1) v += __shfl_xor(v, d, 64);
+            }
             if (lane == 0) {
                 if (r == 2) z[t * 4096 + row] = v;
                 else y[t * 8192 + 2 * row + r] = v;
@@ -3868,7 +3880,24 @@ bool native_gdn_front(const void* qkv_weights, const void* z_weights, const void
     const auto* wz = static_cast<const Q80Block*>(z_weights);
     const auto* x = static_cast<const Q81Block*>(xq);
     auto s = static_cast<cudaStream_t>(stream);
-    if (cols == 1) gdn_front_wave<1><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+    static const bool dpp = [] {
+        const char* e = std::getenv("STRATA_GDN_FRONT_DPP");
+        return e && e[0] == '1' && !e[1];
+    }();
+    if (dpp) {
+        static thread_local unsigned reported = 0;
+        int device = -1;
+        if (cudaGetDevice(&device) != cudaSuccess) return false;
+        if (unsigned(device) < 4) {
+            const unsigned bit = 1u << (device * 2 + cols - 1);
+            if (!(reported & bit)) {
+                std::fprintf(stderr, "GDN_FRONT_DPP gpu=%d cols=%d\n", device, cols);
+                reported |= bit;
+            }
+        }
+        if (cols == 1) gdn_front_wave<1, true><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+        else gdn_front_wave<2, true><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
+    } else if (cols == 1) gdn_front_wave<1><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
     else gdn_front_wave<2><<<1024, 256, 0, s>>>(w, wz, x, qkv, z);
     launch_check();
     return true;

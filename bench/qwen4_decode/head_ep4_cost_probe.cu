@@ -182,7 +182,8 @@ int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
         const std::string mode=argc>1 ? argv[1] : "";
-        const bool down=mode=="--downexact", tail=mode=="--tailexact";
+        const bool slice = mode == "--gu-slice";
+        const bool down=slice || mode=="--downexact", tail=mode=="--tailexact";
         if(argc==5 && (mode=="--direct512" || down || tail)) {
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);
@@ -191,6 +192,11 @@ int main(int argc,char** argv){
             need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
                  "unexpected original direct512 bank");
             Buffer bank,packed,sources;
+            if (slice) {
+                const char* flag = std::getenv("STRATA_Q4_GU_SLICE");
+                need(flag && std::string(flag) == "1" && w.layout.gu_type == 12 && w.layout.down_off == 8192 * 144,
+                     "requires STRATA_Q4_GU_SLICE=1 and original Q4_K 2048 -> 512");
+            }
             if(down) need(layer>=0 && layer<32,"exact Down layers 0..31 only");
             if(tail) need(layer>=32 && layer<40,"exact tail layers 32..39 only");
             if(cycles) {
@@ -209,7 +215,8 @@ int main(int argc,char** argv){
                 std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
                     layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
                     std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
-                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles);
+                if (slice) need(f.t == 2, "GU slice requires T2");
+                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles,slice);
                 else if(!cycles && tail) tail56_terms(w,f,banks);
                 else if(cycles && tail) tail56_pair(w,f,bank,packed,sources,cycles);
                 else if(cycles) direct512_pair(w,f,bank,cycles);

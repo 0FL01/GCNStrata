@@ -1,4 +1,5 @@
 // Included inside strata::kernels next to direct512_gu.
+#include "qwen4_gu_slice.cuh"
 namespace {
 // Each physical lane owns logical lanes t and t+16. The two uint4 planes
 // store their four dot4 operands in order, not sign-centered: raw 0..31
@@ -94,7 +95,7 @@ bool qwen4_down5_pack(const int32_t* resident, const uint8_t* cache, const unsig
     return cudaGetLastError()==cudaSuccess;
 }
 
-void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
+void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
                         uint32_t* error, void* stream) {
@@ -108,7 +109,20 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
             static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
         check("down5/gu_hq");
     };
-    if(gu_type==23) gu(std::integral_constant<int,23>{});
+    if (gu_slice_enabled() && gu_type == 12 && tokens == 2) {
+        if (layer < 8 || layer >= 32 || !error || !sources || !offsets) {
+            std::fprintf(stderr, "GU_SLICE: invalid Down5 owner or slot guards\n");
+            std::exit(1);
+        }
+        gu_slice<<<dim3(16, entries), 256, 0, s>>>(ids, resident, cache, offsets, sources,
+            static_cast<const block_q8_1*>(xq), resolved, hq, error);
+        check("down5/gu_slice");
+        static thread_local bool seen[32] = {};
+        if (!seen[layer]) {
+            seen[layer] = true;
+            std::fprintf(stderr, "STRATA_Q4_GU_SLICE=1 layer=%d T2 Q4_K down5=1\n", layer);
+        }
+    } else if(gu_type==23) gu(std::integral_constant<int,23>{});
     else if(gu_type==12) gu(std::integral_constant<int,12>{});
     else { std::fprintf(stderr,"down5: unsupported GU %d\n",gu_type); std::exit(1); }
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
