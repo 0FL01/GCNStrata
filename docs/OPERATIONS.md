@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-12 20:13 UTC+3: Swift R14**, source `1a8041f3d91c0be668ae8b76d3b5e348e38b252a`, merged as `cbbe7341`. Add only `STRATA_GDN_FRONT_DPP=1` and `STRATA_Q4_GU_SLICE=1` to R13. Same cache, weights and HIP 7.14 segmented scheduling. Do not copy scheduling value 2 to HIP 10.2 (DFS there).
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-1a8041f3-20261212-v1/strata`, SHA256 `c8b3f13738e9b247679b904f2cc7191c824b0452e54e39ff66eff0102022ade4`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-1a8041f3-cache6-20261212-v1.json`, SHA256 `1fade7447c665df4cf7b6ed4b794b20048e8880074d9b2c28e13f29e896334d1`. Compose `d6dd1b481c22138f5390d20c4ba497bb975f3c1a86e1f9da76c9d59e842bc9ca`.
+- [Live comparison](goals/2026-12-12-swift14-live.json), [gates](goals/2026-12-12-swift14-gates.json), [installed warm replay](goals/2026-12-12-swift14-installed.json). Compose validation, stratactl health, live ELF and auth/rejection passed.
+
+## Rollback to Swift R13
+
+After checking idle, leases and GPU holders use `./stratactl rollback compose.yaml.before-swift14-1a8041f3-20261212` in `~/strata`. Confirm paths, SHA, auth and warm continuation.
+
 **2026-12-12 17:07 UTC+3: Swift R13**, source `3b6e6d8020f75bd02978dfdd31cf99462c02c29d`, merged as `663bea76`. Unchanged R12 PP4 weights (Swift trunk, original IQ4_NL Engram), image, cache6/16384/parking0, DFlash2 and HIP segmentation=2. Add only `STRATA_HC_FORWARD_DIRECT=1`, `STRATA_Q4_ROUTE_DPP=1`, `STRATA_Q4_ROUTE_PAIR=1`.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-3b6e6d80-20261212-v1/strata`, SHA256 `4af286d21080970617e63cf20f01c1937ed723ef9886d16b2f61ff92facf416f`.
