@@ -23,6 +23,9 @@ struct Result {
 };
 
 struct Timing {
+    // Research replay: 2 or 5 = stop before final norm/head; 6 repeats L2, then full head.
+    int replay = 0;
+    std::array<float, 6> layer_ms{};
     float layers_ms = 0;    // includes embeddings and final RMSNorm
     float head_ms = 0;      // vocabulary projection + top-16
     float selector_ms = 0;  // projection, edges, walk; excludes host readback

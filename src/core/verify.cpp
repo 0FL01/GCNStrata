@@ -3728,6 +3728,7 @@ bool Verifier::prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string
     const cudaError_t le = cudaGraphLaunch(exec_t, cs_);
     trace_ev("LAUNCHED", -1, -1, (int64_t) le);
     if (le != cudaSuccess) { ep_helper_.signal(); dense_peers_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
+    if (submit_) (*submit_)(device_, cs_);
     hs_note_launch(T);
     (void) cudaStreamQuery(cs_);
     prelaunched_ = T;
@@ -3919,6 +3920,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         const cudaError_t le = cudaGraphLaunch(window_exec(T), cs_);
         trace_ev("LAUNCHED", -1, -1, (int64_t) le);
         if (le != cudaSuccess) { ep_helper_.signal(); dense_peers_.signal(); err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
+        if (submit_) (*submit_)(device_, cs_);
         hs_note_launch(T);
         (void) cudaStreamQuery(cs_);
         VDBG("launched\n");

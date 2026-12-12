@@ -532,7 +532,7 @@ struct Drafter::Impl {
     float* rounded = nullptr;
     cudaStream_t st = nullptr;
     cublasHandle_t blas = nullptr;
-    cudaEvent_t events[4]{};
+    cudaEvent_t events[11]{};
     std::vector<void*> allocations;
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
@@ -914,12 +914,16 @@ struct Drafter::Impl {
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n) {
+    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing) {
         embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
-        for (const auto& l : layers) {
+        const int mode = timing ? timing->replay : 0;
+        const int count = mode == 2 ? 2 : mode == 6 ? 6 : kLayers;
+        if (timing) check(cudaEventRecord(events[4], st), "mark embed");
+        for (int i = 0; i < count; ++i) {
+            const auto& l = layers[i - int(mode == 6 && i >= 3)];
             norm_quant(x, l.an, h, n, aq);
             dense(l.pap, aq, dyn, n, 2);
             conv_quantize_kernel<true><<<conv_grid, 256, 0, st>>>(h, dyn, l.abase, 0, aq.q, aq.d, aq.sum);
@@ -938,7 +942,9 @@ struct Drafter::Impl {
             swiglu_quantize_kernel<true><<<dim3(kFF / 256, n), 256, 0, st>>>(gate, up, kFF, aq.q, aq.d, aq.sum);
             dense(l.pdown, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
+            if (timing) check(cudaEventRecord(events[5+i], st), "mark layer");
         }
+        if (mode == 2 || mode == 5) return;
         norm_quant(x, fin, hidden, n, aq2);
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
@@ -1093,6 +1099,9 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
         throw std::invalid_argument("DFlash2 ask: invalid anchor, width or position");
     const OnDevice on(d.device);
+    const int mode = timing ? timing->replay : 0;
+    const bool cut = mode == 2 || mode == 5;
+    if (mode && (!d.packed || (!cut && mode != 6))) throw std::invalid_argument("packed replay mode required");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     // All four streams are private and nonblocking. Never introduce a host
     // rendezvous into a capture or let a partial submission reuse the mailbox.
@@ -1106,7 +1115,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         hipStreamCaptureStatus status{};
         check(hipStreamIsCapturing(d.st, &status), "check DFlash2 stream capture");
         if (status != hipStreamCaptureStatusNone) throw std::runtime_error("head4 ask cannot be captured");
-        pending.split = d.split.get();
+        if (!cut) pending.split = d.split.get();
     }
 #endif
     const auto mark = [&](int i) { if (timing) check(cudaEventRecord(d.events[i], d.st), "record ask timing"); };
@@ -1115,27 +1124,30 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     d.last_steps = 0;
 #endif
     mark(0);
-    if (d.packed) d.block_packed(anchor, p, n);
+    if (d.packed) d.block_packed(anchor, p, n, timing);
     else d.block_layers(anchor, p, n);
     mark(1);
-    d.run_head(steps);
+    if (!cut) d.run_head(steps);
     mark(2);
-    d.select(steps, anchor);
+    if (!cut) d.select(steps, anchor);
     mark(3);
     check(cudaGetLastError(), "launch DFlash2 ask");
-    check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
-    if (host_hidden)
+    if (!cut) check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
+    if (!cut && host_hidden)
         check(cudaMemcpyAsync(host_hidden, d.hidden, n * kWidth * sizeof(float), cudaMemcpyDeviceToHost, d.st), "read DFlash2 hidden");
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
 #endif
     if (timing) {
+        if (d.packed) for (int i = 0; i < (mode == 2 ? 2 : mode == 6 ? 6 : kLayers); ++i)
+            check(cudaEventElapsedTime(&timing->layer_ms[i], d.events[4+i], d.events[5+i]), "time layer");
         check(cudaEventElapsedTime(&timing->layers_ms, d.events[0], d.events[1]), "time ask layers");
         check(cudaEventElapsedTime(&timing->head_ms, d.events[1], d.events[2]), "time ask head");
         check(cudaEventElapsedTime(&timing->selector_ms, d.events[2], d.events[3]), "time ask selector");
         check(cudaEventElapsedTime(&timing->total_ms, d.events[0], d.events[3]), "time ask total");
     }
+    if (cut) return {};
     Result r;
     r.steps = steps;
     std::copy_n(d.readback->tokens, steps, r.tokens.begin());
