@@ -745,7 +745,7 @@ if(STRATA_HIP_GFX906)
 
   add_executable(strata src/program/generate.cpp)
   if(STRATA_QWEN4_PHASE_TRACE)
-    set_property(SOURCE src/program/generate.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
+    set_property(SOURCE src/program/generate.cpp src/core/verify.cpp APPEND PROPERTY COMPILE_DEFINITIONS STRATA_Q4_PHASE_TRACE_BUILD=1)
   endif()
   # Opt-in when a glibc >= 2.43 build host targets the existing glibc 2.39
   # production image. Only the host libm symbol is version-pinned.
