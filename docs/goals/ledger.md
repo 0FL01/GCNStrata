@@ -346,3 +346,15 @@ R13 installed on amude, `stratactl` healthy, correct live SHA and config, auth/r
 
 - Last-price cut5 narrowed on 22/57 matched hits vs sham. But switching **only the price** in the decision changes just 3/57 widths, despite next-ask MAE 1.483→0.730 ms. Among equal widths 112→101 kept. With prior, 126→115 kept and **124→108** leading at common verified depth across all 58 matched hits. Every matched fresh full proposal hash agreed. Even capped T4 loses 252→226 leading, despite 153.45→156.46 t/s vs sham on that slower schedule.
 - Clean/sham/use cut5 last **172.31/170.93/168.36**, prior **172.88/170.08/167.10**. Prior saves 114.57 ms of asks vs sham but adds 243.87 ms elsewhere, 328→342 noninitial windows. Cut2 last **172.65/170.25/169.65**, prior **172.06/169.32/167.17**. Not a production improvement. Reopen with better missing-tap representation and branch coverage, not confidence in the boundary alone. No fitting on these inputs.
+
+### Swift15 — exact expert writer DPP on R14 (CPU only, not deployed)
+
+The R13 four-MI50 `swift14-expert/mix02` result for `f9bf747b` (G+D T4
+16.81 → 16.60 ms; controlled clean 173.51 → 174.65 / 175.13 → 173.29 t/s)
+is motivation, not an R14 speed claim. On `1a8041f3`, independently select
+`STRATA_EXPERT_DOWN_DPP=1` for Down5 and Tail56 and `STRATA_EXPERT_GU_DPP=1`
+for IQ4_XS and Q5_K only. Both default off. No Q4_K GU change or shadow.
+Host writer trees and gfx906 Release links passed. `~/strata-rd/swift15-expert`
+ELF `08bd903067869fb01bbdf5e3601aef8d4816147348c859279c11cd8058571993`.
+Pending warm `screen.py OUT 012210` (0 R14 with front DPP and slice, 1 +Down,
+2 +both), parity, task outcomes, TTCR and rollback checks before promotion.
