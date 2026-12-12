@@ -10145,6 +10145,13 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr,"TAIL56_EXACT_ACTIVE version=1 owner=3 layers=[32,40) math=direct512-exact "
                                 "prefill=original T1=exact\n");
         }
+        if (const char* fill = std::getenv("STRATA_TRACE_OWNER0")) {
+            if (!df2_head4 || !target_tp || !down5_on || !tail56_on || !ver.trace_owner0(fill, err)) {
+                std::fprintf(stderr, "owner0 trace requires R8 HEAD4, target TP4 and both exact banks: %s\n", err.c_str());
+                return 1;
+            }
+            return 0; // No request loop, draft, prefill, prelaunch or peer waits.
+        }
 #endif
         {
             // what is left once everything is allocated: under WDDM a GPU filled to the brim does not fail, it pages -

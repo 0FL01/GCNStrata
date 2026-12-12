@@ -64,6 +64,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+#include <dlfcn.h>
+#include "strata/core/session.hpp"
+#endif
 #include <cstring>
 #include <exception>
 #include <immintrin.h>
@@ -3091,6 +3095,60 @@ bool Verifier::ep_window_eligible() const {
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// Use only the first owner: its real MICRO graph publishes mapped rows but
+// never consumes a handoff. No Verifier::run/commit recursion or TP head.
+bool Verifier::trace_owner0(const char* fill, std::string& err) {
+    constexpr int T = 8, samples = 16;
+    const OnDevice on(device_);
+    char* end = nullptr;
+    const long start = std::strtol(fill, &end, 10);
+    if (*end || start < T || start > 350000 || start % T || device_ != 0 || lb_ != 0 || le_ != 10 ||
+        max_t_ != T || qwen4_micro_pipeline_setting() != 4 || !top_chain_ || !down5_bank_ ||
+        !ar_live() || ss_->ple.ready() || !h_plan_err_ || !hflag_out_h_ || !h_res_ ||
+        exact_slots_.size() != 2560 || std::memcmp(h_res_, exact_slots_.data(), 2560*sizeof(int32_t)) ||
+        start + samples*T > ss_->qsa_states[ss_->qsa_primary()].max_cells) {
+        err = "need resident R8 MICRO4 owner0, fill >=8 aligned to 8, room for 128 rows";
+        return false;
+    }
+    using Control = int (*)(uint64_t);
+    auto resume = reinterpret_cast<Control>(dlsym(RTLD_DEFAULT, "roctxProfilerResume"));
+    auto pause = reinterpret_cast<Control>(dlsym(RTLD_DEFAULT, "roctxProfilerPause"));
+    if (!resume || !pause || pause(0)) { err = "need rocprofv3 --marker-trace --selected-regions"; return false; }
+    session_zero(*ss_, *g_, nullptr, cs_);
+    if (cudaStreamSynchronize(cs_) != cudaSuccess) { err = "session reset failed"; return false; }
+    if (!capture(T, err) || !capture_commit(err)) return false;
+    size_t free = 0, total = 0;
+    if (cudaMemGetInfo(&free, &total) != cudaSuccess || free < exact_reserve_) {
+        err = "owner reserve failed"; return false;
+    }
+    auto launch = [&](cudaGraphExec_t graph) {
+        auto rc = cudaGraphLaunch(graph, cs_);
+        if (rc == cudaSuccess) rc = cudaStreamSynchronize(cs_);
+        if (rc != cudaSuccess) err = cudaGetErrorString(rc);
+        return rc == cudaSuccess;
+    };
+    uint32_t seed = 42;
+    for (int pos = 0; pos < start + samples*T; pos += T) {
+        int32_t ids[T];
+        for (auto& id : ids) id = (seed = seed * 1664525u + 1013904223u) >> 16;
+        stage_inputs(T, ids, pos);
+        if (pos >= start && resume(0)) { err = "ROCTx resume failed"; return false; }
+        const bool ok = launch(window_exec(T));
+        if (pos >= start && pause(0)) { err = "ROCTx pause failed"; return false; }
+        if (!ok) return false;
+        if (*h_plan_err_ || *hflag_out_h_ != 4) { err = "resident plan or group publish failed"; return false; }
+        // Same full-prefix parameters as commit(), without visiting successor owners.
+        h_commit_[0] = T;
+        h_commit_[1] = T - 1;
+        for (int t = 0; t < T; ++t) h_commit_[2+t] = pos+t;
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (!launch(commit_exec_)) return false;
+        progress_beat();
+    }
+    std::fprintf(stderr, "OWNER0_TRACE_DONE synthetic fill=%ld windows=%d T8 groups=4 layers=0..9\n", start, samples);
+    return true;
+}
+
 bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err) {
     using namespace strata::kernels;
     const OnDevice on(device_);

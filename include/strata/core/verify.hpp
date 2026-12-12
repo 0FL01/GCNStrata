@@ -109,6 +109,9 @@ public:
     bool init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
               const NativeHead* head, int max_t, std::string& err);
 
+    // Destructive startup diagnostic. Exit instead of serving after this call.
+    bool trace_owner0(const char* fill, std::string& err);
+
     // Validate every PP4 owner, including peers without a local sidecar.
     bool prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err);
 
