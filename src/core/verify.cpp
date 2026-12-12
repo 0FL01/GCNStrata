@@ -3813,6 +3813,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         bool complete = false;
         ~TargetRound() {
             if (complete) return;
+            if (root->verdict_body_) root->verdict_body_->abort_window();
             for (auto* stage = root; stage; stage = stage->next_) {
                 stage->top_poisoned_ = true;
                 if (stage->top_ready_ && !stage->top_drain())

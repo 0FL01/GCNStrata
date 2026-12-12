@@ -168,7 +168,6 @@ bool Verifier::top_launch(int T, std::string& err) {
                 err=std::string("VERDICT16 body launch: ")+e.what(); return false;
             }
         }
-        if (early && verdict_body_) verdict_body_->poll();
         // Poll coherent memory, not the driver, while the pipeline is busy.
         if ((++polls & 4095u) == 0 && cudaStreamQuery(cs_) != cudaErrorNotReady) {
             if (*(volatile uint32_t*)hs_seq_h_ == top_seq_) break;

@@ -514,6 +514,7 @@ struct Drafter::Impl {
 #else
         (void)drained;
 #endif
+        if (!drained) { (void)cudaSetDevice(old); return; }
         if (blas) (void)cublasDestroy(blas);
         for (auto e : events) if (e) (void)cudaEventDestroy(e);
         if (st) (void)cudaStreamDestroy(st);
@@ -756,7 +757,7 @@ struct Drafter::Impl {
         if (borrow.body_only) {
             if (!kQ4Lite || !packed || !borrow.host_embed || borrow.head || (device != 0 && device != 1))
                 throw std::invalid_argument("expected dedicated packed PP0/1 body");
-            mirror_taps = alloc<float>(kContextBatch * kTapWidth);
+            mirror_taps = alloc<float>(2 * kTapWidth);
         } else {
             const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
             if (head_mode == 4 || head_mode == 8) {
@@ -953,7 +954,7 @@ struct Drafter::Impl {
             dense(l.pdown, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
         }
-        norm_quant(x, fin, hidden, n, aq2);
+        if (!borrow.body_only) norm_quant(x, fin, hidden, n, aq2);
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
@@ -1102,29 +1103,93 @@ void Drafter::context(const float* taps, int64_t p, int rows) {
     d.empty = false;
 }
 
-void Drafter::mirror(const float* taps, int64_t p, int rows) {
-    auto& d = *impl_;
-    if (!d.borrow.body_only || !taps || rows < 1 || rows > kContextBatch)
-        throw std::invalid_argument("VERDICT16 mirror arguments");
-    const OnDevice on(d.device);
-    check(cudaMemcpyAsync(d.mirror_taps, taps, rows*kTapWidth*sizeof(float), cudaMemcpyHostToDevice, d.st), "mirror taps");
-    context(d.mirror_taps, p, rows);
+namespace {
+// Single producer and reader, serialized by the normal context sync and the
+// private body drain. Slots are addressed identically on all three rings.
+struct VerdictRings { uint32_t* plane[2*kLayers]; };
+static_assert(!kQ4Lite || Drafter::verdict_kv_bytes == kWindow*2*kLayers*kKV*sizeof(__half));
+
+template<bool Export>
+__global__ void verdict_kv(VerdictRings rings, volatile uint32_t* wire, int64_t first) {
+    constexpr int words = kKV/2;
+    const int plane = blockIdx.y;
+    const size_t slot = (first+blockIdx.x) & (kWindow-1);
+    for (int c=threadIdx.x; c<words; c+=blockDim.x) {
+        const size_t index = slot*words+c;
+        auto& remote = wire[plane*kWindow*words+index];
+        if constexpr (Export) remote = rings.plane[plane][index];
+        else rings.plane[plane][index] = remote;
+    }
+    if constexpr (Export) __threadfence_system();
 }
 
-void Drafter::provisional(const float* taps, int64_t p, int rows, int anchor, float* audit) {
-    auto& d = *impl_;
-    if (!d.borrow.body_only || d.device != 0 || !taps || d.empty || p != d.hi || rows < 1 || rows > 2 ||
-        anchor < 0 || anchor >= kVocab) throw std::invalid_argument("VERDICT16 provisional arguments");
-    const OnDevice on(d.device);
-    check(cudaMemcpyAsync(d.mirror_taps, taps, rows*kTapWidth*sizeof(float), cudaMemcpyHostToDevice, d.st), "pair taps");
-    // Spare slots after the ring, even on wrap. No mutation of lo/hi or committed slots.
-    d.append(d.mirror_taps, p, rows, true);
-    d.block_packed(anchor, p+rows, kBlock, rows);
-    check(cudaGetLastError(), "VERDICT16 provisional body");
-    if (audit) check(cudaMemcpyAsync(audit, d.hidden, kBlock*kWidth*sizeof(float), cudaMemcpyDeviceToHost, d.st), "audit body");
+__global__ void verdict_taps(const volatile uint32_t* src, uint32_t* dst) {
+    const int row=blockIdx.y, tap=blockIdx.x;
+    for (int c=threadIdx.x; c<kWidth; c+=blockDim.x)
+        dst[(row*kTaps+tap)*kWidth+c] = src[(tap*2+row)*kWidth+c];
 }
 
-Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden) {
+// Release only after every lane has fenced its mapped stores. The host reads
+// two status words only; PP3 consumes the payload after the actual commit.
+__global__ void verdict_publish(const float* x, float* payload, uint32_t* ready, uint32_t epoch) {
+    int bad=0;
+    for (int i=threadIdx.x; i<kBlock*kWidth; i+=blockDim.x) {
+        const float v=x[i];
+        bad |= (__float_as_uint(v)&0x7f800000u)==0x7f800000u;
+        payload[i]=v;
+    }
+    __threadfence_system();
+    bad=__syncthreads_or(bad);
+    if (!threadIdx.x) {
+        ready[1]=bad;
+        __threadfence_system();
+        __hip_atomic_store(ready,epoch,__ATOMIC_RELEASE,__HIP_MEMORY_SCOPE_SYSTEM);
+    }
+}
+
+VerdictRings verdict_rings(Layer* layers) {
+    VerdictRings rings{};
+    for (int i=0;i<kLayers;++i) {
+        rings.plane[2*i]=reinterpret_cast<uint32_t*>(layers[i].kc);
+        rings.plane[2*i+1]=reinterpret_cast<uint32_t*>(layers[i].vc);
+    }
+    return rings;
+}
+} // namespace
+
+void Drafter::export_kv(void* mapped, int64_t p, int rows) {
+    auto& d=*impl_;
+    if (!mapped || d.device!=3 || d.borrow.body_only || !d.packed || !kQ4Lite || d.empty ||
+        p<d.lo || rows<1 || rows>kContextBatch || p+rows!=d.hi)
+        throw std::invalid_argument("VERDICT16 canonical KV range");
+    const OnDevice on(3);
+    verdict_kv<true><<<dim3(rows,2*kLayers),128,0,d.st>>>(verdict_rings(d.layers),static_cast<uint32_t*>(mapped),p);
+    check(cudaGetLastError(),"VERDICT16 export KV");
+}
+
+void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t p, int rows,
+                          int anchor, float* mapped, uint32_t* ready, uint32_t epoch) {
+    auto& d=*impl_;
+    if (!d.borrow.body_only || d.device!=0 || !taps || !kv || !mapped || !ready || !epoch ||
+        lo<0 || lo>=p || p-lo>kWindow || (!d.empty && p<d.hi) || rows<1 || rows>2 ||
+        anchor<0 || anchor>=kVocab) throw std::invalid_argument("VERDICT16 provisional arguments");
+    const OnDevice on(0);
+    // Import once per actual disagreement, not once per ask. A reset or gap
+    // invalidates d.hi. No duplicate context encoding or DMA from sink slots.
+    const int64_t start=d.empty ? lo : std::max(lo,d.hi);
+    if (start<p) verdict_kv<false><<<dim3(unsigned(p-start),2*kLayers),128,0,d.st>>>(
+        verdict_rings(d.layers),static_cast<uint32_t*>(const_cast<void*>(kv)),start);
+    d.empty=false; d.lo=lo; d.hi=p;
+    verdict_taps<<<dim3(kTaps,rows),256,0,d.st>>>(reinterpret_cast<const uint32_t*>(taps),
+                                                 reinterpret_cast<uint32_t*>(d.mirror_taps));
+    d.append(d.mirror_taps,p,rows,true);
+    d.block_packed(anchor,p+rows,kBlock,rows);
+    verdict_publish<<<1,256,0,d.st>>>(d.x,mapped,ready,epoch);
+    check(cudaGetLastError(),"VERDICT16 provisional publication");
+}
+
+Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
+                    const float* verdict_residual) {
     auto& d = *impl_;
     if (d.borrow.body_only) throw std::logic_error("private body cannot ask");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
@@ -1152,7 +1217,17 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     d.last_steps = 0;
 #endif
     mark(0);
-    if (d.packed) d.block_packed(anchor, p, n);
+    if (verdict_residual) {
+#ifdef STRATA_GEOMETRY_Q4_LITE
+        if (!d.packed || d.device!=3 || !d.split || !d.split->active || d.empty || n!=kBlock || p!=d.hi)
+            throw std::logic_error("VERDICT16 requires committed B8 TP4");
+        // Exactly the fresh final normalization and Q8 quantization. Keep all
+        // eight columns: TP4 and the selector independently slice off column 0.
+        d.norm_quant(verdict_residual,d.fin,d.hidden,n,d.aq2);
+#else
+        throw std::logic_error("VERDICT16 requires Qwen4");
+#endif
+    } else if (d.packed) d.block_packed(anchor, p, n);
     else d.block_layers(anchor, p, n);
     mark(1);
     d.run_head(steps);
