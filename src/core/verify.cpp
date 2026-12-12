@@ -1173,7 +1173,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (phase_width || (phase_trace && phase == Q4Phase::StageEntry))
             qwen4_phase_trace_mark(phase, T, layer, step_ + kStepPos, cs, route_ids);
     };
-    if (micro_requested && (G < 1 || G > (forced && T == 8 ? 5 : 4) || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
+    if (micro_requested && (G < 1 || G > (forced && T == 8 ? kMicroMaxGroups : 4) || !ar_on() || batch_rec_ || loop_steps_ || df_branch_ || g_side_mixer() ||
                   prof_on_ || trace_m_ || h_bal_ || g_test_stall)) {
         err = "verify: micro-pipeline lost its ordinary all-resident window contract";
         return false;
@@ -1238,7 +1238,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (prof_on_ && grp == 0) gpu_stamp(prof_, (int) (l * kProfPer + i), cs);
         if (trace_m_ != nullptr) gpu_stamp(trace_m_, (int) ((l * kProfPer + i) * 2 + grp), cs);   // #649
     };
-    int tb_[5] = {0, (T + 1) / 2}, te_[5] = {G == 2 ? (T + 1) / 2 : T, T};
+    int tb_[kMicroMaxGroups] = {0, (T + 1) / 2}, te_[kMicroMaxGroups] = {G == 2 ? (T + 1) / 2 : T, T};
     if (micro) for (int group = 0; group < G; ++group) {
         tb_[group] = forced ? shape.begin(group) : qwen4_micro_pipeline_begin(T, G, group);
         te_[group] = forced ? shape.begin(group + 1) : qwen4_micro_pipeline_begin(T, G, group + 1);
@@ -1265,7 +1265,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return g_lfuse() && ar_on() && native_moe_combine_enabled() && dec_batch && n > 1 && n <= 8 &&
                shared_expert_native_bf16_enabled();
     };
-    bool sg_gated_[5] = {};   // per group: the combine applies the shared gate
+    bool sg_gated_[kMicroMaxGroups] = {};   // per group: the combine applies the shared gate
     if (!batch_rec_) groups_[T] = G;
     // Programmatic dependent launch (pdl.hpp; sm_90+, opt-in: STRATA_DF_PDL=1): the window's quantizations and dense
     // projections may start while the kernel before them finishes, loading their weights before they wait for its

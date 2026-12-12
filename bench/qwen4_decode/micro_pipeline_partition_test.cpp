@@ -28,6 +28,13 @@ int main() {
     assert(!qwen4_micro_shape("0").matches(4));
     const char* invalid[] = {"", "1", "11", "111", "22", "11112", "122221", "121 ", "121,1221", "13", "1120"};
     for (auto rows : invalid) assert(!qwen4_micro_shape(rows).valid(4,8));
+    using strata::kernels::micro_handoff_epoch_valid;
+    static_assert(!micro_handoff_epoch_valid(0) && micro_handoff_epoch_valid(5));
+    static_assert(!micro_handoff_epoch_valid(6) && !micro_handoff_epoch_valid(UINT32_MAX));
+    const auto bookends = qwen4_micro_shape("12221");
+    constexpr int cuts[] = {0, 1, 3, 5, 7, 8};
+    assert(bookends.matches(8) && bookends.count == 5);
+    for (int i=0; i<=5; ++i) assert(bookends.begin(i)==cuts[i]);
     int accepted = 0;
     for (int n=1; n<=6; ++n) for (int mask=0; mask<(1<<n); ++mask) {
         char rows[7] = {};
@@ -43,7 +50,11 @@ int main() {
         assert(n==shape.count && n<=5 && (width==4 || width==6 || width==8));
         for (int t=1; t<=8; ++t) assert(shape.matches(t)==(t==width));
         assert(shape.begin(0)==0 && shape.begin(n)==width);
-        for (int i=0; i<n; ++i) assert(shape.begin(i+1)-shape.begin(i)==rows[i]-'0');
+        assert(n<=strata::kernels::kMicroMaxGroups && (n<5 || width==8));
+        for (int i=0; i<n; ++i) {
+            assert(micro_handoff_epoch_valid(i+1));
+            assert(shape.begin(i+1)-shape.begin(i)==rows[i]-'0');
+        }
     }
     assert(accepted==20); // T4: 3 + all-single, T6: 6, T8: 10
     std::puts("PASS: all T1..8 partitions cover each row once, balanced defaults and 20 single-width overrides");

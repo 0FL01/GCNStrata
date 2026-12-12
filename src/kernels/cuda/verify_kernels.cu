@@ -3,6 +3,7 @@
 // The per-token arithmetic of every kernel here is transcribed from its single-token original (fused_gdn.cu,
 // elementwise.cu) with the same operation order, so a verify window reproduces plain decode bit for bit.
 #include "strata/kernels/verify_kernels.hpp"
+#include "strata/kernels/micro_handoff.hpp"
 #include "strata/core/geometry.hpp"
 #include "strata/kernels/q8_1_finite.hpp"   // #606: q8_1_ds
 #include "strata/kernels/dp4a.hpp"
@@ -1358,7 +1359,7 @@ void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, con
                            float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
                            uint32_t value, void* stream, const uint32_t* drop) {
     if (!da || !a || !db || !b || !dc || !c || !counter || !flag || na <= 0 || nb <= 0 || nc <= 0 ||
-        value < 1 || value > 4) {
+        !micro_handoff_epoch_valid(value)) {
         std::fprintf(stderr, "handoff_publish_parts: invalid arguments\n");
         std::exit(1);
     }

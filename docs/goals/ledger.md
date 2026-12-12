@@ -149,3 +149,18 @@ placements at equal work. PP3 alone cannot predict the result. Use matched
 ordered windows and separate warm prefixes; inspect capture shapes, emitted
 IDs, rollback, STOP, and continuation before interpreting adaptive timing.
 Host partition tests are not GPU state or speed evidence.
+
+Hardware follow-up reported on `cbf1aef6`: tested shorter shapes ran but
+adaptive selection moved away from the costly widths. T8 `12221` aborted
+at `handoff_publish_parts`: its host wrapper still rejected epoch 5 before
+kernel launch. Do not count this as T8 performance evidence.
+
+R2 shares the parser, capture-array and publisher limit. T8 `12221` cuts
+are 0/1/3/5/7/8. All three mapped payload planes are full-window allocations;
+the last publish uses row seven, not a fifth allocation. The producer's
+last block resets the scalar counter per launch, the consumer waits for
+ready >= epoch and stage_inputs clears outgoing ready before successor
+launch. Timeout/drop/release paths are unchanged. Only resident graphs
+reach this loop; CPU staging pairs are not used. Five groups still require
+explicit T8 and exclude affine GU. Host tests cover epochs and geometry,
+not GPU visibility, state, rollback or speed. Research only.

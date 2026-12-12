@@ -1,5 +1,7 @@
 #pragma once
 
+#include "strata/kernels/micro_handoff.hpp"
+
 #include <cstdlib>
 #include <cstring>
 
@@ -45,7 +47,7 @@ inline Qwen4MicroShape qwen4_micro_shape(const char* rows = std::getenv("STRATA_
     if (!rows || !std::strcmp(rows, "0")) return {};
     int count = 0, singles = 0, width = 0;
     for (; rows[count]; ++count) {
-        if (count >= 5 || (rows[count] != '1' && rows[count] != '2')) return {rows};
+        if (count >= kernels::kMicroMaxGroups || (rows[count] != '1' && rows[count] != '2')) return {rows};
         singles += rows[count] == '1';
         width += rows[count] - '0';
     }
