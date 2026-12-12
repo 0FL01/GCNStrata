@@ -178,6 +178,38 @@ __device__ __forceinline__ float sum_wave(float x) {
     return x;
 }
 
+// RES13v01: shared masked sketch, ridge coefficients, bias, delta mean,
+// then independent row PCA bases. Normalization is folded into the ridge.
+constexpr int resSketch = 16, resRank = 64;
+constexpr int resInputs = kWidth + kBlock * resSketch, resCodes = kBlock * resRank;
+constexpr int resMatrix = kWidth * resSketch;
+constexpr int resBias = resMatrix + resCodes * resInputs;
+constexpr int resMean = resBias + resCodes;
+constexpr int resBasis = resMean + kBlock * kWidth;
+constexpr int resSize = resBasis + resCodes * kWidth;
+
+// One wave per output; the first pass concatenates sketches after the anchor.
+template<bool sketch>
+__global__ void residual_project(const float* x, const float* w, float* dst) {
+    const int j = blockIdx.x, lane = threadIdx.x;
+    constexpr int width = sketch ? kWidth : resInputs;
+    const float* input = sketch ? x + (j / resSketch) * kWidth : x;
+    const float* weight = sketch ? w + (j % resSketch) * width : w + resMatrix + j * width;
+    float v = 0;
+    for (int i = lane; i < width; i += 64) v += input[i] * weight[i];
+    v = sum_wave(v);
+    if (!lane) dst[j] = sketch ? v : v + w[resBias + j];
+}
+
+__global__ void residual_add(float* rows, const float* w, const float* codes) {
+    const int j = blockIdx.x * 64 + threadIdx.x;
+    const float* basis = w + resBasis + j * resRank;
+    const float* code = codes + (j / kWidth) * resRank;
+    float v = 0;
+    for (int i = 0; i < resRank; ++i) v += basis[i] * code[i];
+    rows[j] += w[resMean + j] + v;
+}
+
 __global__ void rms_kernel(const float* x, const float* w, float* y) {
     __shared__ float ss[4];
     const int t = threadIdx.x, r = blockIdx.x;
@@ -673,13 +705,28 @@ struct Drafter::Impl {
     std::vector<int> lookup;
     std::vector<float> offsets;
     int pilot_cut = 0;
+    float* residual = nullptr;
     void pilot_init() {
         const bool trace = std::getenv("STRATA_PILOT_TRACE") != nullptr;
         const bool apply = std::getenv("STRATA_PILOT_APPLY") != nullptr;
-        if (!trace && !apply) return;
-        if (!kQ4Lite || !packed || trace == apply || delay_cut >= 0)
+        const bool ridge = std::getenv("STRATA_PILOT_RESIDUAL") != nullptr;
+        if (!trace && !apply && !ridge) return;
+        if (!kQ4Lite || !packed || int(trace) + int(apply) + int(ridge) != 1 || delay_cut >= 0)
             throw std::invalid_argument("pilot requires packed Q4Lite baseline");
-        if (trace) {
+        if (ridge) {
+            std::ifstream f("/pilot/residual.bin", std::ios::binary);
+            char magic[8];
+            std::vector<float> weights(resSize);
+            if (!f.read(magic, 8) || std::memcmp(magic, "RES13v01", 8) ||
+                !f.read((char*)weights.data(), resSize * sizeof(float)) || f.peek() != EOF)
+                throw std::runtime_error("invalid residual adapter");
+            for (float v : weights) if (!std::isfinite(v)) throw std::runtime_error("nonfinite residual");
+            residual = alloc<float>(resSize);
+            observation = alloc<float>(resInputs + resCodes);
+            check(cudaMemcpy(residual, weights.data(), resSize * sizeof(float), cudaMemcpyHostToDevice),
+                  "upload residual adapter");
+            std::fprintf(stderr, "PILOT13 residual depth=1 rank=%d\n", resRank);
+        } else if (trace) {
             // [embedding; mask at depths 1,2; true at depths 1,2].
             sample.resize(kWidth + 4*span);
             observation = alloc<float>(sample.size());
@@ -987,7 +1034,8 @@ struct Drafter::Impl {
     }
     void block_packed(int32_t anchor, int64_t p, int n, bool reference, int trace = 0) {
         const int offset = (pilot_cut && n==kBlock) ? lookup[anchor] : -1;
-        const bool delayed = (delay_cut >= 0 && !reference) || trace==1 || offset>=0;
+        const bool ridge = residual && n == kBlock && !reference;
+        const bool delayed = ridge || (delay_cut >= 0 && !reference) || trace==1 || offset>=0;
         const int mask = borrow.host_embed ? 1 : kMask;
         if (delayed) embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, mask, mask, x);
         else embed_rows(anchor, n, x);
@@ -999,6 +1047,13 @@ struct Drafter::Impl {
             if (trace && i>=1 && i<=2) {
                 check(cudaMemcpyAsync(observation+kWidth+((trace-1)*2+i-1)*span,x,span*sizeof(float),cudaMemcpyDeviceToDevice,st),"pilot cut");
                 if (trace==1 && i==2) return;
+            }
+            if (ridge && i == 1) {
+                embed_rows(anchor, 1, observation);
+                float* codes = observation + resInputs;
+                residual_project<true><<<kBlock * resSketch,64,0,st>>>(x, residual, observation + kWidth);
+                residual_project<false><<<resCodes,64,0,st>>>(observation, residual, codes);
+                residual_add<<<span/64,64,0,st>>>(x, residual, codes);
             }
             if (offset>=0 && i==pilot_cut) {
                 check(cudaMemcpyAsync(observation,offsets.data()+size_t(offset)*span,span*sizeof(float),cudaMemcpyHostToDevice,st),"pilot load");
