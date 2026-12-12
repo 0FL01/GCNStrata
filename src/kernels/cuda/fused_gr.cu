@@ -1562,7 +1562,7 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Stream = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1621,7 +1621,55 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
         static_assert(!Tile32 || (T == 2 && UP && UPT == 1 && UCOL && UPM_COLS == 16));
         constexpr int tiles = Tile32 ? 2 : 1;
-        if constexpr (Tile32) {
+        if constexpr (Stream != 0) {
+            // One logical octet owns a column for all four HC streams. Accumulate
+            // on its leader in original channel order, not through a pair of
+            // 16-col LDS transposes. Pipeline two weight rows across the wait.
+            static_assert(Forward && Tile32 && LR == 256 && HC == 4 && N == 2048);
+            const int t = threadIdx.x, j = t & 7, col = t >> 3;
+            const int d = bx * 32 + col;
+            uint4 w[2][4];
+#pragma unroll
+            for (int c = 0; c < 2; ++c) {
+                const auto* base = reinterpret_cast<const uint4*>(m.a[0].w_up + (c * N + d) * LR);
+#pragma unroll
+                for (int q = 0; q < 4; ++q) w[c][q] = __ldg(base + j + 8*q);
+            }
+            one_wait(sy + 16 + k0, ONE_ND);
+            auto* lo = m.a[k0].lo;
+            if constexpr (Stream == 1) {
+                sm[t] = lo[t];
+                __syncthreads();
+                lo = sm;
+            }
+            float sum = 0.f;
+#pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                if (c >= 2) {
+                    const auto* base = reinterpret_cast<const uint4*>(m.a[0].w_up + (c * N + d) * LR);
+#pragma unroll
+                    for (int q = 0; q < 4; ++q) w[c - 2][q] = __ldg(base + j + 8*q);
+                }
+                const float* l = lo + j * 8;
+                const float p0 = dot8(w[c & 1][0], l);
+                const float p1 = dot8(w[c & 1][1], l + 64);
+                const float p2 = dot8(w[c & 1][2], l + 128);
+                const float p3 = dot8(w[c & 1][3], l + 192);
+                const float v = xor8((p0 + p2) + (p1 + p3));
+                if (j == 0) {
+                    float a = m.xn[k0 * D + c * N + d] * sigmoidf_(v);
+                    asm volatile("" : "+v"(a)); // preserve multiply rounding across the eliminated store
+                    sum += a;
+                }
+            }
+            if (j == 0) sm[LR + col] = sum / float(HC);
+            __syncthreads();
+            if (t < 32) {
+                const float x = sm[LR + t];
+                m.a[k0].mixed[32 * bx + t] = x;
+                one_quant32(m.a[k0], bx, x);
+            }
+        } else if constexpr (Tile32) {
             // Two serial 16-column passes retain the original 8-lane tree and
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
@@ -1658,7 +1706,15 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static const int mode = [] {
+        const char* e = std::getenv("STRATA_HC14");
+        if (!e || (*e != '1' && *e != '2') || e[1]) return 0;
+        std::fprintf(stderr, "HC14 mode=%s\n", e);
+        return *e - '0';
+    }();
+    if (direct && mode == 1) gr_one_kernel<2,true,1,true,true,true,1><<<blocks, THREADS, smem, st>>>(m);
+    else if (direct && mode == 2) gr_one_kernel<2,true,1,true,true,true,2><<<blocks, THREADS, smem, st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
