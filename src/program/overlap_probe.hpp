@@ -33,6 +33,11 @@ public:
     }
     bool begin(OffloadBody& draft, const int32_t* tokens, int T, int64_t p) {
         const int gate=draft.gate;
+        // Sample queue time rather than confusing host wakeup with GPU service.
+        // Only same-device events. In the sham the waited stream is drained by
+        // the next mirror or teardown; the PP graph is independently fenced.
+        const bool enqueue=std::getenv("STRATA_OFF13_QUEUE")!=nullptr;
+        if (enqueue && gate != draft.dev) return false;
         std::array<int,4> anchors{};
         for (int i=0; i<4; ++i) anchors[i]=tokens[i%T];
         timing = {};
@@ -42,18 +47,19 @@ public:
             stage.submitted = false;
             if (!stage.begin && (cudaEventCreate(&stage.begin)!=cudaSuccess || cudaEventCreate(&stage.end)!=cudaSuccess)) return false;
         }
-        submitted = [this,&draft,anchors,p,gate](int dev, cudaStream_t stream) {
+        submitted = [this,&draft,anchors,p,gate,enqueue](int dev, cudaStream_t stream) {
             if (dev<0 || dev>=4 || cudaEventRecord(pp[dev].end,stream)!=cudaSuccess) { failed=true; return; }
             pp[dev].submitted = true;
             if (dev!=gate) return;
             queued=now();
             try {
-                worker = std::thread([this,&draft,anchors,p,gate] {
+                worker = std::thread([this,&draft,anchors,p,gate,enqueue] {
                     try {
                         woke=now();
                         {
                             const core::OnDevice on(gate);
-                            if (cudaEventSynchronize(pp[gate].end)!=cudaSuccess) { failed=true; return; }
+                            if (enqueue) draft.enqueue_after(pp[gate].end);
+                            else if (cudaEventSynchronize(pp[gate].end)!=cudaSuccess) { failed=true; return; }
                         }
                         launch = now();
                         draft.run(anchors,p,timing);

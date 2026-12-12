@@ -82,6 +82,10 @@ public:
         if (output) (void)cudaFreeHost(output);
     }
     void reset() { body->reset(); }
+    void enqueue_after(cudaEvent_t ready) {
+        const core::OnDevice on(dev);
+        check(cudaStreamWaitEvent(body->stream(),ready,0));
+    }
     // Queue in parallel with GPU3's ordinary context update. Await the private
     // encode only after the canonical stream drains, before staging reuse.
     void mirror(const float* host, int64_t p, int rows) {
