@@ -137,6 +137,8 @@ int main(int argc,char** argv) {
   clean_environment();
   ct::need(setenv("STRATA_Q4_HC",mode==1?"1":"2",1)==0,"set mode");
   ct::need(setenv("STRATA_Q4_HC_SMALL_ROWS",o.small?"1":"0",1)==0,"set small admission");
+  ct::need(setenv("STRATA_Q4_HC_SHORT_WAVE",o.wave?"1":"0",1)==0,"set short wave");
+  if(o.wave)std::puts(R"({"kind":"short_wave","tile":"32x16","injection":"library"})");
   auto w=load<uint16_t>(o.down,256*8192),wi=load<uint16_t>(o.inject,4*8192),x=load<uint16_t>(o.x,size_t(o.source_rows)*8192);
   finite_bf16(w);finite_bf16(wi);finite_bf16(x);
   const auto source_x_hash=hash(x.data(),x.size()*2);x.resize(size_t(t)*8192);
@@ -166,7 +168,11 @@ int main(int argc,char** argv) {
   auto pair=[&](bool use_hpa,bool dead_lo){
    down(use_hpa);
    if(dead_lo)ck(cudaMemcpyAsync(observed.dev(),lo.dev(),lo.n*4,cudaMemcpyDeviceToDevice,s));
-   if(mode==1)ct::need(hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(dead_lo?lo.dev():partial.dev()),dead_lo?lo.n*4:partial.n*4,t,device,s),"admitted injection dispatch declined");
+   if(o.wave){
+    ct::need(!hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),lo.n*4,t,device,s),"unexpected injection change");
+    const float one=1,zero=0;
+    bc(cublasGemmEx(blas.value,CUBLAS_OP_T,CUBLAS_OP_N,4,t,8192,&one,dwi.dev(),CUDA_R_16BF,8192,dx.dev(),CUDA_R_16BF,8192,&zero,di.dev(),CUDA_R_32F,4,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT));
+   }else if(mode==1)ct::need(hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(dead_lo?lo.dev():partial.dev()),dead_lo?lo.n*4:partial.n*4,t,device,s),"admitted injection dispatch declined");
   };
   auto library_pair=[&]{const float one=1,zero=0;
    bc(cublasGemmEx(blas.value,CUBLAS_OP_T,CUBLAS_OP_N,256,t,8192,&one,dw.dev(),CUDA_R_16BF,8192,dx.dev(),CUDA_R_16BF,8192,&zero,lo.dev(),CUDA_R_32F,256,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT));
@@ -175,7 +181,7 @@ int main(int argc,char** argv) {
   auto verify=[&](const char* phase,bool dead_lo,bool used_partial){
    ck(cudaStreamSynchronize(s));const auto rd=refd.read(),ri=refi.read(),rawlo=lo.read(),ob=observed.read(),gi=di.read(),pa=partial.read();
    const auto& got=dead_lo?ob:rawlo;equal(rd,got,"down");equal(ri,gi,"inject");
-   const size_t scratch_words=dead_lo&&mode==1?size_t(t)*12:0;
+   const size_t scratch_words=dead_lo&&mode==1&&!o.wave?size_t(t)*12:0;
    if(dead_lo){for(size_t i=scratch_words;i<rawlo.size();++i)ct::need(rawlo[i]==got[i],"dead-lo extent exceeded");finite(rawlo);}
    else poisoned(ob);
    if(used_partial)finite(pa);else poisoned(pa);
@@ -193,7 +199,7 @@ int main(int argc,char** argv) {
   // Negative calls are host admission only; they must not enqueue or change any
   // output. All named tails remain outside both baseline and small whitelists.
   const auto saved_lo=lo.read(),saved_di=di.read();
-  for(int tail:{1,255,511,513,1791,1793,2046,2049,2559,2561,4094,4097}) {
+  for(int tail:{1,o.wave?95:255,o.wave?769:511,o.wave?770:513,1791,1793,2046,2049,2559,2561,4094,4097}) {
    ct::need(hc::down(dx.dev(),dw.dev(),dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),tail,device,s)==0,"unqualified shape admitted");
    ct::need(!hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),lo.n*4,tail,device,s),"unqualified injection shape admitted");
   }
@@ -208,9 +214,9 @@ int main(int argc,char** argv) {
    Event begin,end;
    for(unsigned round=0;round<o.rounds;++round)for(unsigned order=0;order<2;++order){
     const bool b=(round%2==0)?order==1:order==0;
-    const char* arm=o.hpa?(b?"production_hpa":"production_bf16"):(b?"production_bf16":"hipblas_pair");
+    const char* arm=o.hpa?(b?"production_hpa":"production_bf16"):(b?(o.wave?"short_wave":"production_bf16"):"hipblas_pair");
     auto launch=[&]{if(o.hpa)pair(b,false);else if(b)pair(false,false);else library_pair();};
-    const bool used_partial=o.hpa||b;
+    const bool used_partial=!o.wave&&(o.hpa||b);
     reset();for(unsigned warm=0;warm<2;++warm)launch();ck(cudaStreamSynchronize(s));
     reset();ck(cudaStreamSynchronize(s));
     const auto start=std::chrono::steady_clock::now();ck(cudaEventRecord(begin.value,s));

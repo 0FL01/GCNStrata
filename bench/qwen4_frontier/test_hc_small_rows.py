@@ -35,6 +35,9 @@ inline hipError_t hipGetDeviceProperties(hipDeviceProp_t* p,int){
 inline hipError_t hipGetLastError(){return 0;}
 namespace strata::prefill::qwen4_hc {
 namespace {
+void launch_short_wave(const uint16_t*,const uint16_t*,float*,unsigned t,hipStream_t s){
+ assert(t>=96&&t<=768&&t!=512);++down_calls;observed_t=t;observed_stream=s;
+}
 template<int KT,class S,bool SWIZZLE>void launch(const uint16_t*,const uint16_t*,float*,unsigned n,unsigned t,unsigned k,hipStream_t s){
  static_assert(KT==16&&!SWIZZLE&&sizeof(S)==2);assert(n==256&&k==8192);++down_calls;observed_t=t;observed_stream=s;
 }
@@ -65,14 +68,15 @@ int main(int argc,char** argv){
   shapes.push_back(std::numeric_limits<int64_t>::min());shapes.push_back(std::numeric_limits<int64_t>::max());
   for(const int64_t t:shapes){
    down_calls=inject_calls=fused_calls=0;const int before=device_calls;
-   const bool admitted=!unavailable&&mode!=0&&((t==2560||t==4096)||(mode==1&&extension&&small(t)));
+   const bool wave=mode==1&&strata::prefill::qwen4_hc::row_gate::requested(std::getenv("STRATA_Q4_HC_SHORT_WAVE"))&&t>=96&&t<=768&&t!=512;
+   const bool admitted=!unavailable&&mode!=0&&(wave||(t==2560||t==4096)||(mode==1&&extension&&small(t)));
    const int expected=admitted?(mode==2?2:1):0;
    const int got=down(x,wd,wi,lo,inj,t,0,stream);
    assert(got==expected&&down_calls==(expected==1)&&fused_calls==(expected==2));
    const bool injected=inject(x,wi,inj,lo,4096ull*256*4,t,0,stream);
-   assert(injected==(admitted&&mode==1)&&inject_calls==int(injected));
+   assert(injected==(admitted&&mode==1&&!wave)&&inject_calls==int(injected));
    if(admitted){assert(observed_t==t&&observed_stream==stream);}
-   if(mode==0||(!(t==2560||t==4096)&&!(mode==1&&extension&&small(t))))assert(device_calls==before);
+   if(mode==0||(!wave&&!(t==2560||t==4096)&&!(mode==1&&extension&&small(t))))assert(device_calls==before);
   }
  }else{
   assert(!std::strcmp(argv[3],"guards")&&mode==1&&extension&&!unavailable);
@@ -111,7 +115,7 @@ class Gate(unittest.TestCase):
         cls.temp=tempfile.TemporaryDirectory(prefix='hc-small-gate-')
         path=Path(cls.temp.name)
         source=SOURCE.read_text()
-        private=('[[noreturn]] void fatal(', 'bool measured_rows(', 'bool admitted_rows(',
+        private=('[[noreturn]] void fatal(', 'bool short_wave_rows(', 'bool measured_rows(', 'bool admitted_rows(',
                  'bool admitted_device(', 'struct Span {', 'bool span(', 'bool separate(',
                  'bool all_disjoint(', 'void launched(')
         public=('Mode requested_mode(', 'bool report_enabled(', 'int down(', 'bool inject(')
@@ -126,9 +130,10 @@ class Gate(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):cls.temp.cleanup()
 
-    def run_gate(self,mode='1',flag=None,scenario='matrix',bad_arch=False):
+    def run_gate(self,mode='1',flag=None,scenario='matrix',bad_arch=False,wave="0"):
         env=dict(os.environ)
         for key in ('STRATA_Q4_HC','STRATA_Q4_HC_SMALL_ROWS','HC_ROWS_BAD_ARCH'):env.pop(key,None)
+        env["STRATA_Q4_HC_SHORT_WAVE"]=wave
         if mode is not None:env['STRATA_Q4_HC']=mode
         if flag is not None:env['STRATA_Q4_HC_SMALL_ROWS']=flag
         if bad_arch:env['HC_ROWS_BAD_ARCH']='1'
@@ -136,6 +141,30 @@ class Gate(unittest.TestCase):
             env=env,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout,'CPU_ACTUAL_HC_GATE_PASS\n')
+
+    def test_short_wave_parent_mapping(self):
+        for t in (96,97,110,163,210,220,267,291,305,325,361,478,511,513,583,623,651,674,701,708,726,768):
+            seen = bytearray(t*256)
+            for mb in range(0,256,32):
+                for nb in range(0,t,16):
+                    for lane in range(64):
+                        row,col = divmod(lane,8)
+                        for i in range(4):
+                            m = mb+col+8*i
+                            parent_i = m%2+2*((m%64)//32)
+                            self.assertEqual((mb//64)*64*2,(m//64)*128)
+                            for j in range(2):
+                                n = nb+2*row+j
+                                if n >= t:continue
+                                self.assertEqual(j==1 and not (mb&32 and col&1),n%2==1 and parent_i!=3)
+                                seen[n*256+m] += 1
+            self.assertEqual(seen,bytes([1])*len(seen))
+
+    def test_short_wave_down_only(self):
+        for mode in ('0','1','2'):
+            for flag in ('0','1'):
+                self.run_gate(mode,flag,wave='1')
+        self.run_gate('1','1',bad_arch=True,wave='1')
 
     def test_absent_flag_preserves_old_admission(self):
         for mode in (None,'0','1','2'):
@@ -159,7 +188,7 @@ class Gate(unittest.TestCase):
         source=SOURCE.read_text()
         self.assertIn('bool measured_rows(int64_t t) { return t==2560||t==4096; }',source)
         self.assertIn('row_gate::extension_admitted(t,static_cast<int>(mode),small)',source)
-        self.assertIn('if(mode==Mode::off||!admitted_rows(t,mode))return 0;',source)
+        self.assertIn('if(mode==Mode::off||(!wave&&!admitted_rows(t,mode)))return 0;',source)
         self.assertIn('!admitted_rows(t,Mode::separate)||dead_lo_bytes<size_t(t)*3*4*4',source)
 
 

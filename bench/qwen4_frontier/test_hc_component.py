@@ -199,7 +199,11 @@ class Component(unittest.TestCase):
         source = (ROOT/'src/prefill/hc_qwen4.cu').read_text()
         stripped, count = re.subn(r'^#ifdef STRATA_HC_HPA_TEST_(?:ENTER|LEAVE)\n[^\n]+\n#endif\n', '', source, flags=re.M)
         self.assertEqual(count, 2)
-        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), '20ff574279654a901a2cd1d9b2243728c0fdaffca0e86f8e06e8e9558185131a')
+        # The short-wave down option changes this TU. Independently pin the
+        # unchanged HPA implementation from 1a8041f3 under the MODE witness.
+        hpa = stripped[stripped.index('// Weights-only HPA:'):stripped.index('template<int SPLIT> __global__ void sum_n4')]
+        self.assertEqual(hashlib.sha256(hpa.encode()).hexdigest(), 'aad4ab447bd59b76423fe9943b8aa6bc52e90af22c9ac13ebea59aefce44c68c')
+        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), '400b1ceaad295e6c384d448de585fc7c94b61290350033e45c76a56f5968c2d8')
         witness = (ROOT/'tests/hip/hc_qwen4_mode_witness.cu').read_text()
         self.assertIn('#include "../../src/prefill/hc_qwen4.cu"', witness)
         self.assertIn('#define qwen4_hc qwen4_hc_mode_test', witness)

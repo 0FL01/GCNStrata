@@ -346,3 +346,32 @@ R13 installed on amude, `stratactl` healthy, correct live SHA and config, auth/r
 
 - Last-price cut5 narrowed on 22/57 matched hits vs sham. But switching **only the price** in the decision changes just 3/57 widths, despite next-ask MAE 1.483→0.730 ms. Among equal widths 112→101 kept. With prior, 126→115 kept and **124→108** leading at common verified depth across all 58 matched hits. Every matched fresh full proposal hash agreed. Even capped T4 loses 252→226 leading, despite 153.45→156.46 t/s vs sham on that slower schedule.
 - Clean/sham/use cut5 last **172.31/170.93/168.36**, prior **172.88/170.08/167.10**. Prior saves 114.57 ms of asks vs sham but adds 243.87 ms elsewhere, 328→342 noninitial windows. Cut2 last **172.65/170.25/169.65**, prior **172.06/169.32/167.17**. Not a production improvement. Reopen with better missing-tap representation and branch coverage, not confidence in the boundary alone. No fitting on these inputs.
+
+### H-Swift-short-HC — observed bottleneck; down-only wave probe open
+
+Four Vega20, PP4 cache6, `3b26e32d` R13 tile and pipe diagnostics: basic
+4/4 each, same trajectories as R14 `1a8041f3`. Private on-host aggregate:
+`swift15-prefill/reduce.py` over `pp-screen-r1/swift14-pf-{tiles,pipe}01`.
+Fresh = main segment + 3 header windows' tokens + final anchor. Of 25 turns,
+6 main reads used windows (833 ms), 25 headers took 573 ms; the batched
+parts were 1 process-first (1425 ms), 3 other no-reuse (3008), 13 warm
+single chunks (8960), 2 split at 512 (2100). Do not sum overlapping owners.
+
+Warm single chunks T=96,97,110,163,210,220,291,305,361,478,583,623,651:
+8883 ms event service, HC 3059 (34.4%, **1040/1040 declined**), GDN incl
+conv/rec/out 1907, routed GU/down 1829, QSA 1090. T96/97/110 HC alone
+206/204/205 ms. HC includes more than down. Separate host trace: 8838 ms
+owner work / 8851 ms elapsed, 75.04% PP owner slot idle, not device occupancy.
+Both MMQ products used resident buckets, 1340160 routes / 2163864 tiled slots;
+even linear recovery of all padding prices only ~696 ms. Split reads 779/837
+admitted HC only on 512, not tails 267/325. No balanced-pipe change.
+
+`STRATA_Q4_HC_SHORT_WAVE=1` with mode 1 only: opt-in 96..768 excluding
+512, 32x16 single wave down instead of a 64x32 four-wave geometry, original
+64-channel stagger, K order and operand orientation, original injection.
+Check `Q4_HC_SHORT_WAVE` and `QWEN4_HC` with `STRATA_Q4_HC_REPORT=1`.
+Require `qwen4_hc_parity --short-wave 1 --mode 1` full-word BLAS parity on
+both captured roles at each actual T before live testing; BLAS may select a
+different fold. No parity or speedup claim. Clean R14 basic B0+B1 averaged
+16.746 s prefill / 69.547 s TTCR; saving 0.5 ms per down over 1360 single-
+chunk calls would save 0.680 s (~1% TTCR); 10% prefill needs ~1.23 ms each.

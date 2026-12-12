@@ -15,7 +15,9 @@ bool report_enabled();
 // down and injection enqueued. Packed BF16 X[T,8192], down[256,8192],
 // injection[4,8192]; outputs are FP32. Baseline admission is T2560/T4096.
 // Literal STRATA_Q4_HC_SMALL_ROWS=1 additionally admits mode1 only at
-// T512/1024/1792/2047/2048/4095. Other shapes and mode2 keep the baseline gate.
+// T512/1024/1792/2047/2048/4095.
+// STRATA_Q4_HC_SHORT_WAVE=1 probes down only at 96..768 except 512,
+// mode1, aligned packed X. inject() declines, retaining the library injection.
 int down(const uint16_t* x, const uint16_t* wd, const uint16_t* wi,
          float* lo, float* inj, int64_t t, int device, void* stream);
 

@@ -146,6 +146,64 @@ __global__ __launch_bounds__(256) void tile(const uint16_t* __restrict__ W,
 template<int KT,class S,bool SWIZZLE=false> inline void launch(const uint16_t* W,const uint16_t* X,float* Y,unsigned N,unsigned T,unsigned K,hipStream_t s) {
  hipLaunchKernelGGL((tile<KT,S,SWIZZLE>),dim3((N+63)/64,(T+31)/32),dim3(256),0,s,W,X,Y,N,T,K);
 }
+// One wave owns 32 channels x 16 tokens, rather than four waves on 64x32.
+// Keep the parent's channel-dependent K stagger and operand order, including
+// the odd-token exception for odd channels in the upper half of each 64.
+// Preload the next 16 K values while consuming this slab. No split reduction.
+__global__ __launch_bounds__(64) void short_wave_down(const uint32_t* __restrict__ W,
+ const uint32_t* __restrict__ X,float* __restrict__ Y,unsigned T) {
+ constexpr unsigned K=8192, pairs=K/2;
+ __shared__ uint32_t slab[8][52];  // pad the transposed wave stores
+ const unsigned lane=threadIdx.x, mb=blockIdx.x*32, nb=blockIdx.y*16;
+ const unsigned start=((mb/64)&stagger_mask(K))*64;
+ const unsigned row=lane/8, col=lane%8;
+ uint32_t next[6];
+ float acc[2][4]={};
+ auto fetch=[&](unsigned off) {
+  const unsigned k=(start+off+col)&(pairs-1);
+#pragma unroll
+  for(unsigned i=0;i<4;++i)next[i]=W[(mb+row+8*i)*pairs+k];
+#pragma unroll
+  for(unsigned i=0;i<2;++i)next[4+i]=X[min(nb+row+8*i,T-1)*pairs+k];
+ };
+ fetch(0);
+ for(unsigned off=0;off<pairs;off+=8) {
+#pragma unroll
+  for(unsigned i=0;i<6;++i)slab[col][row+8*i]=next[i];
+  if(off+8<pairs)fetch(off+8);
+  __syncthreads();
+#pragma unroll
+  for(unsigned k=0;k<8;++k) {
+   uint32_t w[4],x[2];
+#pragma unroll
+   for(unsigned i=0;i<4;++i)w[i]=slab[k][col+8*i];
+#pragma unroll
+   for(unsigned j=0;j<2;++j)x[j]=slab[k][32+2*row+j];
+#pragma unroll
+   for(unsigned q=0;q<2;++q) {
+#pragma unroll
+    for(unsigned j=0;j<2;++j) {
+     const float a=expand(uint16_t(x[j]>>(16*q)));
+#pragma unroll
+     for(unsigned i=0;i<4;++i) {
+      const float b=expand(uint16_t(w[i]>>(16*q)));
+      acc[j][i]=(j==1&&!((mb&32u)&&(col&1u)))?mac(a,b,acc[j][i]):mac(b,a,acc[j][i]);
+     }
+    }
+   }
+  }
+  __syncthreads();
+ }
+#pragma unroll
+ for(unsigned j=0;j<2;++j)if(nb+2*row+j<T) {
+#pragma unroll
+  for(unsigned i=0;i<4;++i)Y[(nb+2*row+j)*256+mb+col+8*i]=alpha_one(acc[j][i]);
+ }
+}
+void launch_short_wave(const uint16_t* w,const uint16_t* x,float* y,unsigned t,hipStream_t stream) {
+ hipLaunchKernelGGL(short_wave_down,dim3(8,(t+15)/16),dim3(64),0,stream,
+                    reinterpret_cast<const uint32_t*>(w),reinterpret_cast<const uint32_t*>(x),y,t);
+}
 // Weights-only HPA: the measured K16 LDS/FMA fold, with its four static W
 // descriptors passed by value. X stays expanded BF16/F32; there is no X scan
 // or scaling. This is a new kernel identity and requires separate qualification.
@@ -286,6 +344,10 @@ template<int SPLIT,int KT> inline hipError_t launch_n4_lds(const uint16_t* W,con
 [[noreturn]] void fatal(const char* why) {
  std::fprintf(stderr,"QWEN4_HC_FATAL %s\n",why);std::abort();
 }
+bool short_wave_rows(int64_t t,Mode mode) {
+ static const bool wave=row_gate::requested(std::getenv("STRATA_Q4_HC_SHORT_WAVE"));
+ return wave&&mode==Mode::separate&&t>=96&&t<=768&&t!=512;
+}
 bool measured_rows(int64_t t) { return t==2560||t==4096; }
 bool admitted_rows(int64_t t,Mode mode) {
  if(measured_rows(t))return true;
@@ -334,12 +396,22 @@ bool report_enabled() {
 int down(const uint16_t* x,const uint16_t* wd,const uint16_t* wi,
          float* lo,float* inj,int64_t t,int device,void* stream) {
  const Mode mode=requested_mode();
- if(mode==Mode::off||!admitted_rows(t,mode))return 0;
+ const bool wave=short_wave_rows(t,mode);
+ if(mode==Mode::off||(!wave&&!admitted_rows(t,mode)))return 0;
  Span spans[5];
- if(!span(x,size_t(t)*8192*2,2,spans[0])||!span(wd,256*8192*2,4,spans[1])||
+ if(!span(x,size_t(t)*8192*2,wave?4:2,spans[0])||!span(wd,256*8192*2,4,spans[1])||
     !span(wi,4*8192*2,2,spans[2])||!span(lo,size_t(t)*256*4,4,spans[3])||
     !span(inj,size_t(t)*4*4,4,spans[4])||!all_disjoint(spans,5)||!admitted_device(device))return 0;
  const auto st=static_cast<hipStream_t>(stream);
+ if(wave) {
+  launch_short_wave(wd,x,lo,unsigned(t),st);launched();
+  static thread_local bool reported=false;
+  if(!reported&&report_enabled()) {
+   std::fprintf(stderr,"Q4_HC_SHORT_WAVE device=%d rows=%lld tile=32x16 injection=original\n",device,(long long)t);
+   reported=true;
+  }
+  return 1;
+ }
  if(mode==Mode::fused) {
   launch_fused<16,uint16_t,false>(wd,wi,x,lo,inj,unsigned(t),st);launched();return 2;
  }
