@@ -4,6 +4,17 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+Promoted **2026-12-12 09:26 UTC+3**. R12 `af8dde77e56298eafe00fb91f5395533d63d349b`, merged as `b0cd9112`. Same frontend, model, image and cache6/16384/parking0 as R11. Inspect live selection and GPU holders before acting.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-af8dde77-20261212-v1/strata`, SHA256 `581580aadb3fbeec08cd3a6b1883e60e7cd6257a738f62bcdaa001c8c3a959d9`.
+- `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-af8dde77-cache6-20261212-v1.json`, SHA256 `1f7f7f84b30eb1b8163958e0df7f26c11bf72f3071471cd73b5f8c808dd40af6`. Compose `d2044d5702f6e12823c90bec64f18b552f294f9c1cabd552c509c4d5153d6f7f`.
+- R11 plus `STRATA_QSA_FRONT=1` and `DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING=2` together. The latter is process-wide. Image `sha256:bccb7ee7e7a78274519db9a43ba63c34ddd2e74bb60f8764a8f50aaee1f2c646`, loaded HIP `fd42fcb591d673976640e676f52bc843ce560a6b7424285fcb85b9f9cd277419`. Requalify after changing the [graph or HIP version](goals/2026-12-12-hip-segments.json). Keep R11 restrictions on parking, file sessions and batch.
+- [Direct AgentOps](goals/2026-12-12-architectural-frontier-r12.json) 8/8, 162.704 generated t/s, 216.977 s TTCR. Compose validation, health, auth/rejection, live ELF, native argv and two-turn smoke passed (1111/1130 cached). [Installed exact-wire tool continuations](goals/2026-12-12-installed-prefix-r12.json): 43506 + 614 and 44116 + 610 reused + read.
+
+## Rollback to R11
+
+After idle and GPU ownership checks use `./stratactl rollback compose.yaml.before-pp12-af8dde77-20261212` in `~/strata`. Verify the SHA below, model health, authenticated inference and warm continuation. This restores both R11 paths, not just a scheduler setting.
+
 Promoted **2026-12-12 08:41 UTC+3**. R11 `6fe4c113be5aaf5697673eb6edd7ac435e000b1a`. Same frontend, model, image and cache policy as R8. Always inspect the live selection and GPU holders.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-6fe4c113-20261212-v1/strata`, SHA256 `50a6beee1034a8793c4a4ab233fcc82c70ec9d79ae481866b18e1258d0b86986`.

@@ -13,11 +13,11 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): `6fe4c113` text PP4, ELF `50a6beee…`, e12 frontend and drafter, cache6/16384/parking0. Separate research builds are not deployed. [R11 evidence](goals/2026-12-12-architectural-frontier-r11.json): 8/8, 159.229 generated t/s, 219.903 s TTCR vs e12 115.587 / 275.712. Own warm state/STOP and actual 349000+16 with append and fresh-process replay passed. Own HTTP replay matched all 28 results, finish and prefix/usage; adaptive proposal counters varied (raw harness MISMATCH).
+[Installed release and rollback](OPERATIONS.md): `af8dde77` text PP4, ELF `581580aa…`, e12 frontend and drafter, cache6/16384/parking0. Separate research builds are not deployed. [R12 evidence](goals/2026-12-12-architectural-frontier-r12.json): 8/8, 162.704 generated t/s, 216.977 s TTCR vs e12 115.587 / 275.712. Own warm state/STOP and actual 349000+16 with append and fresh-process replay passed. Own HTTP replay matched all 28 results, finish and prefix/usage; adaptive proposal counters varied (raw harness MISMATCH).
 
 ## Critical path and architectural freedom
 
-R11 predominantly uses two-row MICRO groups. V7 markers alone bias the width policy; price ordered clean widths with live asks. V8 fixes the schedule for comparisons. Price all-anchor yield and the PP4 fill/drain interval. The A16 HC and signed GU component gains did not survive task qualification. See the [active goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) before choosing work.
+Keep the qualified HIP scheduler and JSON together: the same ELF regresses with automatic fallback. R12 predominantly uses two-row MICRO groups. V7 markers alone bias the width policy; price ordered clean widths with live asks. V8 fixes the schedule for comparisons. The [live breakdown](goals/2026-12-12-agentops-service-r12.json) shows a 24.099 s gap; the 1556-token stream-usage diagnostic underweights early rejections in cache-audit. V8 MICRO wait includes copies. Use the [handoff measurements](goals/2026-12-12-handoff-r12.json) for exposed waits. The A16 HC and signed GU component gains did not survive task qualification. See the [active goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) before choosing work.
 
 Four Radeon Pro VII / Vega20 gfx906 cards provide **16 GiB HBM each**, wave64 and 60 CU/card. Host usable RAM is about 121 GiB; up to 80 GiB is available when useful. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) retains measured arithmetic roofs, observed PCIe links, transport timings and their limits.
 

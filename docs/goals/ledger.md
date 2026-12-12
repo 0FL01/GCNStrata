@@ -243,3 +243,11 @@ V8 `c6faf0bb` clean/phase/clean **165.64/147.73/165.57** with real asks, identic
 ### H-R12-handoff — reduced local service, not shorter downstream waits
 
 [In-kernel markers](2026-12-12-handoff-r12.json), `b3c3d7c1`, same binary, 1556-token matched outputs/prefix, adaptive (not paired by window). Segmented off/on **timestamps** 166.14/165.67 t/s (T4 16.85/16.89 ms); timestamped auto scheduler 153.60 (18.58 ms). Markers inside existing handoff kernels; nominal 40 ns clock, owner-local intervals. P is before the flag store and B after acquisition fence. Median T4 PP0 P-to-P and PP1/2/3 first B-to-next-wait **3.38/3.42/3.32/3.49 → 3.17/3.17/3.08/3.25 ms**. PP3 second wait 1.76 µs in both arms. PP2 waits *more* (70→118 µs) under the faster scheduler. The big first waits overlap upstream work: PP3 first wait 9.16 ms segmented, not recoverable transport cost. PP0 first and PP3 last service are unobserved, no absolute cross-card timestamp subtraction. Local service includes copies and launch gaps. A budget based on eliminating polling or only rebalancing one adjacent stage does not explain the gap. Prioritize a shorter per-layer path across **all** owners or better proposals, not isolated downstream wait optimization.
+
+### H-R13-shared — no joint win with segmented scheduling
+
+[Screen](2026-12-12-shared-r13.json) `b9016a85` under the changed HIP scheduling premise, preserving fork and scalar GEMV. Q8 reuse + short shared chain passed 174,880 bit comparisons; clean ABBA on 1556 matched warm tokens **165.29/166.20 → 165.08/164.91 t/s**, T4 16.836/16.821 → 17.027/17.035 ms. Reject the combination, not a separate measurement of either switch. No live task or deployment claim.
+
+### H-R12-installed — warm deployment verified
+
+2026-12-12 09:26 UTC+3, [R12 selected](../OPERATIONS.md). Compose validation, health, live ELF, loaded HIP hash and native argv matched. Unauthenticated rejection, authenticated stop/stop and 1111/1130 cached. [Installed original-wire replay](2026-12-12-installed-prefix-r12.json) via existing prefix gate: 43510 cold read then two long appended tool results, 43506 and 44116 reused, 614 and 610 read. Not tool execution or a second TTCR measurement. R11 retained for rollback. Goal active, not reached; night window handed back with no GPU lab.

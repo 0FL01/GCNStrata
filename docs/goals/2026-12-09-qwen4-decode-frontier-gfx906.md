@@ -2,9 +2,9 @@
 
 Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. The ≥200 t/s goal remains open.
 
-## Owner window — 2026-12-12 01:49–09:45 UTC+3 only
+## Overnight handoff — 2026-12-12
 
-The owner designates amude a personal lab with no production clients during this eight-hour overnight window. Work autonomously without questions; GPU experiments, service downtime and hardware changes for the goal are authorized. Do not treat this as permanent permission or evidence of current device ownership. Keep exclusive leases, safety checks, model files, reversible changes and rollback. Before the window ends restore the fastest qualified release, verify authenticated warm inference and record actual results. The 200 t/s criterion is unchanged.
+**Active, paused after the owner's overnight run.** Autonomous no-client lab use was authorized only through 09:45 UTC+3 (06:45 UTC). No extension. R12 restored and checked; no lab left running. Do not assume future client inactivity or GPU ownership.
 
 ## Objective and freedom
 
@@ -16,8 +16,8 @@ Old MMQ bit identity, reduction order, vision, modality rebind, Resident Dual/ho
 
 ## Production and hardware budget
 
-- **Promoted 2026-12-12:** PP4 `6fe4c113`, ELF `50a6beee…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
-- **Direct AgentOps** [R11](2026-12-12-architectural-frontier-r11.json) **8/8, 159.229 t/s, TTCR 219.903 s**, fresh R8 152.605/228.044, [original R8](2026-12-12-architectural-frontier-r8.json) 152.402/228.566, [R7](2026-12-12-architectural-frontier-r7.json) 142.545/238.326, [R6](2026-12-12-architectural-frontier-r6.json) 137.647/244.546, R5 125.956/260.258 and e12 115.587/275.712. 21,026 generated; unchanged trajectories and workspaces. Own replay 28/28 exact app, finish, usage, generated and prefix counts; adaptive proposal work varies (13/28 all counters exact, raw `MISMATCH`). Full GDN/STOP, forced rejection and two 349000+16 fills with 349015 reuse/read1 passed.
+- **Promoted 2026-12-12:** PP4 `af8dde77`, ELF `581580aa…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
+- **Direct AgentOps** [R12](2026-12-12-architectural-frontier-r12.json) **8/8, 162.704 generated t/s, TTCR 216.977 s**, fresh R11 159.039/220.423, [R8](2026-12-12-architectural-frontier-r8.json) 152.402/228.566, [R6](2026-12-12-architectural-frontier-r6.json) 137.647/244.546, e12 115.587/275.712. 21,026 generated; unchanged trajectories and workspaces. Own replay 28/28 exact app, finish, usage, generated and prefix counts; adaptive proposal work varies (15/28 all counters exact, raw `MISMATCH`). Full GDN/STOP, forced rejection, dropped handoff and two 349000+16 fills with 349015 reuse/read1 passed. [Installed HTTP](2026-12-12-installed-prefix-r12.json) original tool-turn bytes: 43506/44116 reused, 614/610 read.
 - **Cards:** four AMD Radeon Pro VII / Vega20 gfx906, wave64, 60 CU and 16 GiB HBM each. 64 GiB is aggregate capacity, not a shared allocation. Host usable RAM≈121 GiB; up to 80 GiB may be used when useful.
 
 Measured per-card roofs: **76.94–76.98 TOP/s INT4, 37.46–37.87 TOP/s INT8, 18.81–19.04 TFLOP/s FDOT2**, and 9.39–9.52 TFLOP/s FP16-input/FP32-accumulator. Logical-copy throughput 752.0–762.4 GB/s counts read+write; it is not model bandwidth or physical DRAM transactions. [Native roof](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
@@ -26,9 +26,9 @@ Fresh full PCIe-chain inspection found **16 GT/s ×16 endpoints/local bridges, b
 
 ## Measured warm critical path
 
-[R11 qualification](2026-12-12-architectural-frontier-r11.json): **6.280 ms/token**, 21,026 generated in 132.049 s; need ≤105.130 s, another 20.39% latency reduction. 22,231 offered, 15,046 accepted. Warm 1556-token native ABBA 155.74/155.37→162.55/162.54 t/s. No sampling-path speed claim.
+[Actual live service](2026-12-12-agentops-service-r12.json): **6.146 ms/token**, 21,026 generated in 129.229 s; need ≤105.130 s, another **18.65% latency reduction**. 6,064 windows at 3.467 generated/window. Noninitial T2/4/6/8 verify through emit 13.55/16.91/20.51/24.24 ms. Even eliminating all 6,008 asks (~15.61 s) at unchanged yield models only 185 t/s. Cache-audit accounts for 43% of the 24.099 s gap, just 2.882 generated/window vs retry-debug 3.721. No sampling or 350K speed claim.
 
-V8 `95a6a8f3`: clean adaptive, phase matched and clean matched **161.62/146.27/161.63** t/s; real asks, identical ordered widths, IDs and counters (440 windows). T4 marked PP0..3 first groups 3.90/3.94/3.75/3.97 ms, head input through host merge 0.463 ms. Mixer/HC/routed GU/Down sum to 10.89/7.08/4.59/2.63 ms **over both groups**, not serial costs. Markers reverse R10/R11 ranking; use clean service costs. Even free asks alone cannot bridge the gap. [Student pricing](ledger.md#h-r12-student--quantify-what-a-stronger-one-pass-proposer-must-change) indicates how much first-pair cost or proposal quality must change.
+V8 `c6faf0bb` clean/phase/clean **165.64/147.73/165.57** t/s on 1556 warm generated; real asks, identical ordered widths, IDs and counters (440 windows). T4 marked mixer/HC/routed GU/Down sum to 10.53/7.10/4.61/2.60 ms **over both groups**, not serial costs. V8 MICRO wait includes copies. [Handoff markers](2026-12-12-handoff-r12.json) without extra nodes: T4 PP0 publication spacing 3.17 ms; PP1/2/3 first nonwait service 3.17/3.08/3.25 ms. Downstream first waits overlap upstream work; PP3 second wait 1.76 µs median. Do not add owner waits or treat them as transfer cost.
 
 ## Native arithmetic priorities (2026-12-12)
 
@@ -61,6 +61,6 @@ Choose the cheapest gfx906 arithmetic **then** fix deterministic own semantics, 
 
 [R9 row tiles](2026-12-12-architectural-frontier-r9.json) `b4208291`: 155.99/155.86→159.30/159.77 matched warm, 8/8 direct 156.164 t/s but **231.420 s TTCR vs 228.566**. Not promoted. First state run failed before prefill RESUME with an XDMA READ fault, not a received STOP. Repeat and both filled-capacity arms passed unchanged. Bounded owner-local checkpoints isolate both transfer directions and match host state; the initiating fault is still unattributed. See [ledger](ledger.md#h-r9-restore--unresolved-dma-fault).
 
-[Combined R10](2026-12-12-architectural-frontier-r10.json) lost at 150.068 t/s despite 8/8. HC5 Tile32 and QSA front win separately but regress together; neither checkpoint placement nor restoring an input-quantization launch explains the loss. [Isolation](ledger.md#h-r10-joint--reject-combined-hc5-and-qsa-front-preserve-independent-wins). R11 removes QSA front, keeps G8 row tiles, HC5 Tile32 and six resident checkpoints plus two leased slots. [R11 qualification and caveats](ledger.md#h-r11-composed--retain-the-shared-quantizer-and-omit-qsa-front).
+[R10](2026-12-12-architectural-frontier-r10.json) 150.068 t/s despite 8/8. [R11](2026-12-12-architectural-frontier-r11.json) removed QSA front, kept G8 row tiles, HC5 Tile32 and 6+2 GPU checkpoints. **R12 restored QSA front** with `DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING=2` on pinned HIP. [HIP fallback](2026-12-12-hip-segments.json) explains R10: fusing below 8 nodes/segment on all owners triggered classic scheduling. Same ELF, T4 18.47→16.89 ms. [R13 combined shared reuse + short fork](2026-12-12-shared-r13.json) still loses under segmented scheduling. No repeat unchanged.
 
-**R12 discriminator:** [HIP fallback](2026-12-12-hip-segments.json) explains R10: QSA front shortened T4 below 8 nodes/segment on all owners. Force segmented execution on the pinned HIP runtime and qualify the entire service, not just T4 (18.47→16.89 ms). [Priced trees and retrieval](2026-12-12-tree-retrieval.json) fail to close the remaining gap even assuming no extra state cost. Test compulsory work under the new scheduler before carrying forward old fusion rankings.
+**Next test:** target compulsory service across all owners, not just PP3 polling. Pair with a stronger single-pass proposer, measuring early rejection on disjoint complete trajectories. At unchanged window cost need 4.26 generated/window. [Student pricing](ledger.md#h-r12-student--quantify-what-a-stronger-one-pass-proposer-must-change) gives a joint cost/yield discriminator; [priced trees and retrieval](2026-12-12-tree-retrieval.json) alone fall short. Keep clean matched service, direct AgentOps and TTCR as separate gates.
