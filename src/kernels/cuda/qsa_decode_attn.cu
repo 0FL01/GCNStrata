@@ -8,6 +8,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <atomic>
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
@@ -150,6 +151,146 @@ __device__ __forceinline__ float qk2_reduce12(const float (&part)[16], int lane)
     const float r1 = (hi2 ? r2[1] : r2[0]) + qk2_xor<2>(hi2 ? r2[0] : r2[1]);
     return r1 + qk2_xor<1>(r1);
 }
+
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+static_assert(G == 8 && HD == 256 && CHUNK == 64 && KV_Q8_GROUP == 64 &&
+              strata::core::kCompiledGeometry.n_head == 16 && strata::core::kCompiledGeometry.n_head_kv == 2);
+template<bool Max> __device__ __forceinline__ float row_fold(float a) {
+#define ROW_STEP(X) a = Max ? fmaxf(a, qk2_xor<X>(a)) : a + qk2_xor<X>(a)
+    ROW_STEP(16); ROW_STEP(8); ROW_STEP(4); ROW_STEP(2); ROW_STEP(1);
+#undef ROW_STEP
+    return a;
+}
+
+// One row per CTA. 132 groups at cap 2051 require three residents on
+// some CUs. Keep the 64-cell chunk intact, but score four heads per sweep
+// so only 32 query words have to survive the loop. Neither the scratch
+// layout nor the softmax/merge head group changes from G8.
+struct RowTile {
+    uint4 codes[CHUNK][HD / 16];
+    float scales[CHUNK][4];
+    long long row[CHUNK];
+    float prob[8][CHUNK];
+};
+static_assert(sizeof(RowTile) * 3 <= 65536);
+
+template<bool Value>
+__device__ __forceinline__ void stage_row(RowTile& tile, const QsaAttnPools& p) {
+    const int t = threadIdx.x, col = t & 15;
+    const auto* codes = Value ? p.v_q : p.k_q;
+    const auto* scales = Value ? p.v_scale : p.k_scale;
+#pragma unroll
+    for (int c = t / 16; c < CHUNK; c += 16) {
+        const long long row = tile.row[c];
+        if (row >= 0) tile.codes[c][col] = reinterpret_cast<const uint4*>(codes + row * HD)[col];
+    }
+    const long long row = tile.row[t / 4];
+    if (row >= 0) tile.scales[t / 4][t % 4] = __half2float(__ushort_as_half(scales[row * 4 + t % 4]));
+}
+
+template<bool Masked>
+__device__ __forceinline__ void fold_row(const RowTile& tile, float* pa, int n) {
+    const int col = threadIdx.x % 64, h0 = (threadIdx.x / 64) * 2;
+    float acc[2][4] = {};
+    // Constant-stride LDS loads on full chunks. Don't evaluate a masked
+    // cell, including the final inactive part of the 33rd chunk.
+#pragma unroll 4
+    for (int c = 0; c < (Masked ? n : CHUNK); ++c) {
+        if constexpr (Masked) if (tile.row[c] < 0) continue;
+        const unsigned raw = reinterpret_cast<const unsigned*>(tile.codes[c])[col];
+        const float sc = tile.scales[c][col / 16];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const float v = float(static_cast<int8_t>(raw >> (8 * j))) * sc;
+#pragma unroll
+            for (int h = 0; h < 2; ++h) acc[h][j] = fmaf(tile.prob[h0 + h][c], v, acc[h][j]);
+        }
+    }
+#pragma unroll
+    for (int h = 0; h < 2; ++h)
+        reinterpret_cast<float4*>(pa + (h0 + h) * HD)[col] =
+            make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
+}
+
+__global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ q, QsaAttnPools p,
+        const int32_t* __restrict__ ids, const int32_t* __restrict__ steps, int cap, int page_size,
+        float* __restrict__ pa, float* __restrict__ pm, float* __restrict__ pl, long long stride) {
+    __shared__ RowTile tile;
+    const int t = threadIdx.x, warp = t / 32, lane = t & 31;
+    // Adjacent CTAs use the same chunk and KV head across queries, allowing
+    // cache reuse without relying on equality of any selected IDs.
+    const int r = blockIdx.x & 1, kv = blockIdx.y, chunk = blockIdx.x / 2;
+    const int c0 = chunk * CHUNK, n = min(CHUNK, min(cap, steps[r * kStepCount + kStepWidth]) - c0);
+    const int slot = (kv * (gridDim.x / 2) + chunk) * 8;
+    pm += r * stride + slot;
+    pl += r * stride + slot;
+    pa += r * stride + slot * HD;
+    if (n <= 0) {
+        if (t < 8) { pm[t] = -FLT_MAX; pl[t] = 0; }
+        return;
+    }
+    long long row = -1;
+    if (t < n) {
+        const int cell = ids[r * cap + c0 + t];
+        const long long page = p.page_table[cell / page_size];
+        if (page >= 0) row = (page * 2 + kv) * page_size + cell % page_size;
+    }
+    if (t < CHUNK) tile.row[t] = row;
+    const bool masked = __syncthreads_or(t < CHUNK && row < 0);
+    stage_row<false>(tile, p);
+    __syncthreads();
+#pragma unroll 1
+    for (int first = 0; first < 8; first += 4) {
+        float4 qa[4], qb[4];
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float* src = q + ((r * 2 + kv) * 8 + first + h) * HD + lane * 8;
+            qa[h] = *reinterpret_cast<const float4*>(src);
+            qb[h] = *reinterpret_cast<const float4*>(src + 4);
+        }
+#pragma unroll 1
+        for (int c = warp; c < CHUNK; c += 8) {
+            if (tile.row[c] < 0) {
+                if (lane < 4) tile.prob[first + lane][c] = -FLT_MAX;
+                continue;
+            }
+            const uint2 raw = reinterpret_cast<const uint2*>(tile.codes[c])[lane];
+            const float sc = tile.scales[c][lane / 8];
+            float k[8], part[4];
+#pragma unroll
+            for (int j = 0; j < 8; ++j) k[j] = float(reinterpret_cast<const int8_t*>(&raw)[j]) * sc;
+#pragma unroll
+            for (int h = 0; h < 4; ++h) {
+                const float4 a = qa[h], b = qb[h];
+                part[h] = k[0]*a.x + k[1]*a.y + k[2]*a.z + k[3]*a.w +
+                          k[4]*b.x + k[5]*b.y + k[6]*b.z + k[7]*b.w;
+                part[h] += qk2_xor<16>(part[h]);
+                part[h] += qk2_xor<8>(part[h]);
+            }
+#pragma unroll
+            for (int h = 0; h < 2; ++h)
+                part[h] = (lane & 4 ? part[h+2] : part[h]) + qk2_xor<4>(lane & 4 ? part[h] : part[h+2]);
+            float dot = (lane & 2 ? part[1] : part[0]) + qk2_xor<2>(lane & 2 ? part[0] : part[1]);
+            dot += qk2_xor<1>(dot);
+            if (lane < 8 && !(lane & 1)) tile.prob[first + lane / 2][c] = dot * 0.0625f;
+        }
+    }
+    __syncthreads();
+    stage_row<true>(tile, p);
+    float* prob = tile.prob[warp];
+    const float a = prob[lane], b = prob[lane + 32];
+    const float m = row_fold<true>(fmaxf(a, b));
+    const float ea = tile.row[lane] >= 0 ? __expf(a - m) : 0.0f;
+    const float eb = tile.row[lane + 32] >= 0 ? __expf(b - m) : 0.0f;
+    prob[lane] = ea; prob[lane + 32] = eb;
+    const float l = row_fold<false>(ea + eb);
+    if (!lane) { pm[warp] = m; pl[warp] = l; }
+    __syncthreads();
+    if (masked) fold_row<true>(tile, pa, n);
+    else fold_row<false>(tile, pa, n);
+}
+
+#endif
 
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
@@ -803,7 +944,7 @@ __global__ void __launch_bounds__(HD) attn_merge_v2_kernel(const float* __restri
 
 // The compat backend can target other architectures. Check the calling thread's current device,
 // caching only its last ordinal so a layer split or another thread cannot reuse the wrong answer.
-bool query_swizzle_gfx906_device() {
+bool query_swizzle_gfx906_device(int* ordinal = nullptr) {
     static thread_local int cached_device = -1;
     static thread_local bool cached_supported = false;
     int device = -1;
@@ -824,6 +965,7 @@ bool query_swizzle_gfx906_device() {
         cached_supported = gfx_arch_is(prop.gcnArchName, "gfx906") && prop.warpSize == 64;
         cached_device = device;
     }
+    if (ordinal) *ordinal = device;
     return cached_supported;
 }
 
@@ -916,6 +1058,26 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
 #endif
     // S25: STRATA_ATTN_LANECELL=1 - the score phase one cell per thread (bit-identical scores, no shuffle reductions)
     const bool lane_cell = kernel < 0 && lane_cell_attn();
+#if defined(STRATA_GEOMETRY_Q4_LITE)
+    static const bool row = [] {
+        const char* e = std::getenv("STRATA_GFX906_QSA_ROW");
+        return e && std::strcmp(e, "1") == 0;
+    }();
+    int device = -1;
+    if (row && kernel == -1 && !lane_cell && n_q == 2 && s.n_head == 16 && s.n_head_kv == 2 &&
+        kv_mode == 1 && pools.v_q && pools.k_scale && pools.v_scale && cap > 0 && cap <= 2112 &&
+        query_swizzle_gfx906_device(&device) && device >= 0 && device < 64) {
+        attn_g8_row<<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
+            (int) s.page_size, part_acc, part_m, part_l, stride);
+        static std::atomic<unsigned long long> reported{0};
+        const auto bit = 1ull << device;
+        if (!(reported.load(std::memory_order_relaxed) & bit) && hipPeekAtLastError() == hipSuccess &&
+            !(reported.fetch_or(bit, std::memory_order_relaxed) & bit))
+            std::fprintf(stderr, "strata qsa: STRATA_GFX906_QSA_ROW=1 active on device%d G8 INT8 nq=2 cap=%lld chunks=%d\n",
+                         device, (long long) cap, n_chunks);
+        return;
+    }
+#endif
     static const bool query_swizzle = [] {
         const char* v = std::getenv("STRATA_GFX906_ATTN_QUERY_SWIZZLE"); return v && v[0] == '1';
     }();

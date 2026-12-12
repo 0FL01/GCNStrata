@@ -2,6 +2,8 @@
 // Adapted from the cell-probability probe; input generation and full-byte dump are unchanged.
 // Build/link in the project with strata_kernels + hip::host (or its HIP runtime target).
 // Usage: gfx906_qsa_query_swizzle_probe [nq=32] [ctx=65536] [reps=20] [output.bin] [--masked-pages]
+// G8 n2: --fixed-cap uses stride 2051 and writes output.bin.scratch for cross-process cmp.
+// Optional --first-ctx N (0 for an empty row) and --shuffle-ids stress asymmetric and non-sorted rows.
 // Output path may instead be supplied by STRATA_QSA_PROBE_OUT. It is required.
 // Run candidate environment settings in SEPARATE processes: the dispatcher caches them.
 // No prompt-attention entry point, architecture skip, model loading, or repository writes.
@@ -20,6 +22,7 @@
 #include <exception>
 #include <limits>
 #include <numeric>
+#include <string>
 #include <vector>
 
 namespace k = strata::kernels;
@@ -106,7 +109,35 @@ std::vector<float> read_checked(const Device<float>& storage, size_t count) {
     return std::vector<float>(host.begin() + kGuard, host.begin() + kGuard + count);
 }
 
-int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
+// Include inactive chunks, both 64-float row pads and both allocation guards.
+// The chunk pass initializes m/l even for empty chunks but leaves their acc untouched.
+std::vector<uint32_t> read_scratch(const Device<float>& buf, size_t stride,
+                                   const std::vector<int32_t>& steps, int chunks) {
+    constexpr int heads = 16, hd = 256;
+    const size_t slots = size_t(chunks) * heads;
+    if (stride != slots * (hd + 2) + kGuard) fail("G8 scratch stride");
+    std::vector<uint32_t> words(2 * stride + 2 * kGuard);
+    HIP_CHECK(hipMemcpy(words.data(), buf.p, words.size() * sizeof(uint32_t), hipMemcpyDeviceToHost));
+    for (size_t i = 0; i < words.size(); ++i) {
+        bool written = false;
+        if (i >= kGuard && i < kGuard + 2 * stride) {
+            const size_t row = (i - kGuard) / stride, offset = (i - kGuard) % stride;
+            if (offset < slots * hd) {
+                const int chunk = int(offset / (hd * 8) % chunks);
+                written = chunk * 64 < steps[row * k::kStepCount + k::kStepWidth];
+            } else written = offset < slots * (hd + 2);
+        }
+        if (written ? (words[i] & 0x7f800000u) == 0x7f800000u : words[i] != UINT32_MAX) {
+            std::fprintf(stderr, "scratch word %zu expected %s, got %08x\n", i,
+                         written ? "finite" : "poison", words[i]);
+            fail("scratch coverage/guard");
+        }
+    }
+    return words;
+}
+
+int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked,
+        bool fixed, int64_t first_ctx, bool shuffle) {
     if (ctx < nq) fail("ctx must be >= nq (query positions are ctx-nq through ctx-1)");
     const char* lane = std::getenv("STRATA_ATTN_LANECELL");
     if (lane && lane[0] == '1') fail("unset STRATA_ATTN_LANECELL or set it to 0 for this probe");
@@ -114,11 +145,14 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
                   "probe requires IEEE binary32 output");
     const k::QsaShapes s = k::qsa_real_shapes();
     // Match prefill.cpp: use the model's actual 4-cell page layout.
-    if (s.n_head != 24 || s.n_head_kv != 2 || s.head_dim != 256 || s.page_size != 4)
+    if ((s.n_head != 24 && s.n_head != 16) || s.n_head_kv != 2 || s.head_dim != 256 || s.page_size != 4)
         fail("unexpected model geometry");
     const int64_t hd = s.head_dim, nh = s.n_head, nkvh = s.n_head_kv, ps = s.page_size;
     const int64_t pages = (ctx + ps - 1) / ps, rows = pages * nkvh * ps;
-    const int64_t cap = k::qsa_selection_width(ctx, s);
+    const bool check = nh == 16 && nq == 2;
+    if ((fixed || shuffle || first_ctx >= 0) && !check) fail("row options require G8 and nq=2");
+    if (first_ctx > ctx) fail("first context exceeds allocated pool");
+    const int64_t cap = fixed ? 2051 : k::qsa_selection_width(ctx, s);
     const size_t count = size_t(nq) * size_t(nh * hd);
     Rng rng;
     std::vector<int8_t> kq(size_t(rows * hd)), vq(kq.size());
@@ -145,9 +179,10 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
     for (auto& x : query) x = float(int(rng.next() % 4096) - 2048) * (1.0f / 1024.0f);
     std::vector<int32_t> old_cells;
     for (int64_t i = 0; i < nq; ++i) {
-        const int64_t pos = ctx - nq + i, nkv = pos + 1;
+        const int64_t nkv = (i == 0 && first_ctx >= 0) ? first_ctx : ctx - nq + i + 1;
+        if (!nkv) continue;  // all-zero step record, all chunks empty
         const int64_t width = k::qsa_selection_width(nkv, s);
-        k::qsa_step_fill(steps.data() + i * k::kStepCount, pos, s);
+        k::qsa_step_fill(steps.data() + i * k::kStepCount, nkv - 1, s);
         int32_t* sel = ids.data() + i * cap;
         if (width == nkv) {
             std::iota(sel, sel + width, 0);
@@ -184,6 +219,11 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
             const size_t page = size_t(sel[0] / ps);
             table[page] = physical[page];
         }
+        if (shuffle) {
+            std::vector<int32_t> perm(sel, sel + width);
+            rng.shuffle(perm);
+            std::copy(perm.begin(), perm.end(), sel);
+        }
     }
     size_t masked_selected = 0;
     for (int64_t i = 0; i < nq; ++i)
@@ -200,16 +240,17 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
     Device<int32_t> dtable(table), dids(ids), dsteps(steps);
     Device<float> dq(query), dout(count + 2 * kGuard);
     const uint64_t stride = k::qsa_decode_attn_scratch_floats(cap, s);
-    Device<float> scratch(size_t(std::min(kBatch, nq)) * size_t(stride));
+    const size_t scratch_words = size_t(std::min(kBatch, nq)) * size_t(stride) + 2 * kGuard;
+    Device<float> scratch(scratch_words);
     k::QsaAttnPools pools;
     pools.k_q = dk.p; pools.v_q = dv.p; pools.k_scale = dks.p; pools.v_scale = dvs.p;
     pools.page_table = dtable.p;
     HIP_CHECK(hipMemset(dout.p, 0xff, (count + 2 * kGuard) * sizeof(float)));
-    HIP_CHECK(hipMemset(scratch.p, 0xff, size_t(std::min(kBatch, nq)) * size_t(stride) * sizeof(float)));
+    HIP_CHECK(hipMemset(scratch.p, 0xff, scratch_words * sizeof(float)));
     auto launch = [&] {
         for (int64_t t = 0; t < nq; t += kBatch)
             k::qsa_decode_attn_batch(dq.p + t * nh * hd, pools, dids.p + t * cap,
-                dsteps.p + t * k::kStepCount, cap, s, scratch.p, dout.p + kGuard + t * nh * hd,
+                dsteps.p + t * k::kStepCount, cap, s, scratch.p + kGuard, dout.p + kGuard + t * nh * hd,
                 std::min(kBatch, nq - t), nullptr);
         HIP_CHECK(hipGetLastError());
     };
@@ -235,6 +276,34 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
     const auto result = read_checked(dout, count);
     if (std::memcmp(first.data(), result.data(), count * sizeof(float)) != 0)
         fail("first and final invocation differ byte-for-byte within this process");
+    if (check) {
+        // Force both historical passes irrespective of the cached environment.
+        // Separate poisoned scratch prevents accidental reuse of the timed result.
+        Device<float> tmp(scratch_words), ref(count + 2 * kGuard);
+        HIP_CHECK(hipMemset(tmp.p, 0xff, scratch_words * sizeof(float)));
+        HIP_CHECK(hipMemset(ref.p, 0xff, (count + 2 * kGuard) * sizeof(float)));
+        k::qsa_decode_attn_chunks_only(dq.p, pools, dids.p, dsteps.p, cap, s, tmp.p + kGuard, nq, 0, nullptr);
+        k::qsa_decode_attn_merge_only(dsteps.p, cap, s, tmp.p + kGuard, ref.p + kGuard, nq, 0, nullptr);
+        const auto oracle = read_checked(ref, count);
+        if (std::memcmp(oracle.data(), result.data(), count * sizeof(float))) fail("G8 scalar output mismatch");
+        const int chunks = int((cap + 63) / 64);
+        const auto actual = read_scratch(scratch, stride, steps, chunks);
+        const auto expected = read_scratch(tmp, stride, steps, chunks);
+        for (size_t i = 0; i < actual.size(); ++i) {
+            if (actual[i] != expected[i]) {
+                std::fprintf(stderr, "scratch word %zu scalar=%08x actual=%08x\n", i, expected[i], actual[i]);
+                fail("G8 scalar partial mismatch");
+            }
+        }
+        if (fixed) {
+            std::FILE* f = std::fopen((std::string(output) + ".scratch").c_str(), "wb");
+            if (!f) fail("cannot open scratch output");
+            const size_t n = std::fwrite(actual.data(), sizeof(uint32_t), actual.size(), f);
+            if (std::fclose(f) || n != actual.size()) fail("cannot write scratch output");
+        }
+        std::printf("PASS G8 scalar output, acc/m/l, pads and guards; QSA_ROW=%s widths=%d,%d shuffled=%d\n",
+                    env("STRATA_GFX906_QSA_ROW"), steps[k::kStepWidth], steps[k::kStepCount + k::kStepWidth], int(shuffle));
+    }
     const uint64_t output_hash = hash_bytes(14695981039346656037ull, result.data(), count * sizeof(float));
     std::FILE* file = std::fopen(output, "wb");
     if (!file) fail("cannot open output file");
@@ -265,18 +334,24 @@ int run(int64_t nq, int64_t ctx, int reps, const char* output, bool masked) {
 int main(int argc, char** argv) {
     try {
         std::vector<const char*> args;
-        bool masked = false;
+        bool masked = false, fixed = false, shuffle = false;
+        int64_t first_ctx = -1;
         for (int i = 1; i < argc; ++i) {
             if (std::strcmp(argv[i], "--masked-pages") == 0) masked = true;
-            else args.push_back(argv[i]);
+            else if (std::strcmp(argv[i], "--fixed-cap") == 0) fixed = true;
+            else if (std::strcmp(argv[i], "--shuffle-ids") == 0) shuffle = true;
+            else if (std::strcmp(argv[i], "--first-ctx") == 0) {
+                if (++i == argc) fail("--first-ctx requires a cell count");
+                first_ctx = std::strcmp(argv[i], "0") == 0 ? 0 : positive(argv[i]);
+            } else args.push_back(argv[i]);
         }
-        if (args.size() > 4) fail("usage: probe [nq] [ctx] [reps] [output.bin] [--masked-pages]");
+        if (args.size() > 4) fail("usage: probe [nq] [ctx] [reps] [output.bin] [--masked-pages] [--fixed-cap] [--first-ctx N] [--shuffle-ids]");
         const int64_t nq = args.size() > 0 ? positive(args[0]) : 32;
         const int64_t ctx = args.size() > 1 ? positive(args[1]) : 65536;
         const int reps = args.size() > 2 ? int(positive(args[2])) : 20;
         const char* output = args.size() > 3 ? args[3] : std::getenv("STRATA_QSA_PROBE_OUT");
         if (!output || !*output) fail("pass output.bin as fourth positional argument or set STRATA_QSA_PROBE_OUT");
-        return run(nq, ctx, reps, output, masked);
+        return run(nq, ctx, reps, output, masked, fixed, first_ctx, shuffle);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "qsa_query_swizzle_probe: %s\n", e.what());
         return 2;
