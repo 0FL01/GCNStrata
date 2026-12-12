@@ -13566,7 +13566,12 @@ int main(int argc, char** argv) {
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            // After keeping r=1 or 2 rows, another token and B8 must still fit.
+                            int credit_depths = 0;
+                            if (verdict_body && verdict_body->price_credit() && B == 8)
+                                credit_depths = (int) std::clamp<int64_t>(
+                                    std::min<int64_t>(max_new - produced_n - 1, o.max_context - np - 8), 0, 2);
+                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price, credit_depths);
                             if (!schedule.choose(np, outv[(size_t) kept_rows - 1], B, steps, df2_k)) {
                                 std::printf("ERR private width schedule ask mismatch\n"); return 1;
                             }

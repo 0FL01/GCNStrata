@@ -74,6 +74,35 @@ static void tests() {
     require(micro.cost(8) == 92.0 && micro.choose(confident, 7, 2.6) < 7,
             "measured price did not supersede the startup prior");
 
+    // Place each candidate just above/below break-even against T1. Only
+    // T4/6/8 may spend a rebate; d1 is conditional, not an independent miss.
+    const float pair[7] = {3, 1, 8, 8, 8, 8, 8};
+    for (int t = 2; t <= 8; ++t) {
+        for (int depth : {0, 1, 2}) {
+            for (double ask : {0.4, 2.5, 3.2}) {
+                Dflash2Policy test(true, true);
+                test.observe_accept(pair, 2, 1);
+                double e = 1, survival = 1;
+                for (int j = 0; j < t - 1; ++j) {
+                    survival *= test.p(j, pair[j]);
+                    e += survival;
+                }
+                const double reject = depth == 1 ? 1 - test.p(0, pair[0]) :
+                                      1 - test.p(0, pair[0]) * test.p(1, pair[1]);
+                const double rebate = depth && (t == 4 || t == 6 || t == 8)
+                    ? std::max(0., ask - .6) * reject : 0.;
+                for (double delta : {-.001, .001}) {
+                    const double boundary = e * (10 + ask) - ask + rebate;
+                    for (int width = 1; width <= 8; ++width)
+                        for (int i = 0; i < 10; ++i)
+                            test.observe_cost(width, width == 1 ? 10 : width == t ? boundary + delta : 200);
+                    require(test.choose(pair, 7, ask, depth) == (delta < 0 ? t - 1 : 0), "next ask credit boundary");
+                    require(test.choose(pair, 7, ask) == (delta + rebate < 0 ? t - 1 : 0), "fresh fallback");
+                }
+            }
+        }
+    }
+
     for (bool width_mode : {false, true}) {
         Dflash2Policy conditional(width_mode);
         const float margins[7] = {3, 3, 3, 3, 3, 3, 3};

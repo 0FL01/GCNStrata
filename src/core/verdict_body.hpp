@@ -23,7 +23,7 @@ class VerdictBody {
     int next[2]{}, rows=0, correction=0;
     uint32_t epoch=0;
     bool active=false, submitted=false, approved=false, poisoned=false;
-    bool use=false, audit=false;
+    bool use=false, audit=false, credit=false;
     struct Stats {
         unsigned pairs=0, rejects=0, launches=0, ready=0, bad=0, eligible=0, used=0, exact=0;
         unsigned fresh=0, reused=0;
@@ -40,8 +40,9 @@ class VerdictBody {
 public:
     void init(const char* mode, const char* path, const std::string& target, Draft& owner) {
         audit=!std::strcmp(mode,"check");
-        use=audit || !std::strcmp(mode,"use");
-        if (!use && std::strcmp(mode,"sham")) throw std::invalid_argument("VERDICT16_BODY: sham/use/check");
+        credit=!std::strcmp(mode,"credit");
+        use=audit || credit || !std::strcmp(mode,"use");
+        if (!use && std::strcmp(mode,"sham")) throw std::invalid_argument("VERDICT16_BODY: sham/use/credit/check");
         canonical=&owner;
         const OnDevice on(0);
         dflash2_qwen::Borrow options;
@@ -166,6 +167,7 @@ public:
             throw std::runtime_error("VERDICT16 B8 exact proposal mismatch");
         ++stats.exact;
     }
+    bool price_credit() const { return credit && active && !poisoned; }
     void price(bool reused, double ms) {
         if (reused) { ++stats.reused; stats.reused_ms+=ms; }
         else { ++stats.fresh; stats.fresh_ms+=ms; }

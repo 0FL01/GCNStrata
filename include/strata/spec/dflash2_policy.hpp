@@ -101,14 +101,21 @@ public:
         }
     }
     /// the number of proposals (0..n) to verify; margins[i] for i < n
-    int choose(const float* margins, int n, double ask_ms) const {
+    int choose(const float* margins, int n, double ask_ms, int credit_depths = 0) const {
         n = std::min(n, kSteps);
         double e = 1.0, surv = 1.0, best = e / (cost(1) + ask_ms);
+        // Only a rejection with a subsequent full B8 ask can save work.
+        // Survival after d1 is P(d0 accepts) * P(d1 accepts | d0 accepts).
+        double rebate = 0.0;
         int k = 0;
         for (int j = 1; j <= n; ++j) {
             surv *= p(j - 1, margins[j - 1]);
             e += surv;
-            const double s = e / (cost(1 + j) + ask_ms);
+            if (j == credit_depths && j <= 2)
+                rebate = std::max(0.0, ask_ms - 0.6) * (1.0 - surv);
+            const int t = 1 + j;
+            const double price = t >= 4 && !(t & 1) ? ask_ms - rebate : ask_ms;
+            const double s = e / (cost(t) + price);
             if (s > best) { best = s; k = j; }
         }
         return k;
