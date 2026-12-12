@@ -424,3 +424,24 @@ Accepted `dce0edad`, installed. [AgentOps](2026-12-13-swift18-live.json) R17 vs 
 [Service](2026-12-13-swift18-prices.json) 2656→2333 / 8727→8412 windows, 4.034→4.592 / 3.208→3.337 generated per window. Advanced ask sum 18.20→17.49 s, noninitial verifier-through-emit 150.64→145.33 s. **2255 of 2261** early rejections used; waiting longer cannot materially help this donor. [Long answers ≥100 tokens](2026-12-13-swift18-turns.json) 198.77→213.65 / 162.87→169.03. Remaining advanced decode excess 25.65 s; at unchanged yield a free drafter still models only 189.01 t/s.
 
 [Qualification](2026-12-13-swift18-gates.json) T1/STOP/forced rejection/recovery and two actual 349000+16 fills followed by 349015 reuse + read1 pass. Replay 25/25 application, finish, usage, committed token and prefix counters; raw MISMATCH only adaptive counters (20/25 exact). Installed SHA and authenticated wire probes 43506/44116 reused. V8 `8005d07f` own schedule, 20 T4 samples: PP0..3 group service 3.67/3.67/3.51/3.74 ms; summed mixer 10.54, HC 6.98 ms overlap. Observer perturbs timing by ~13.5%, use clean only for throughput. No direct comparison with unmatched R17 windows.
+
+### H-Swift19-Down — share repeated Q5_K sidecar loads after R18 Furnace GU
+
+Research only, based on `dd7cee86`. Swift17 census: 58,798/298,752 Q4_K
+assignments repeated; only 12,723 same-rank. Reuse the GU ballot join, not
+rank equality. Keep 16 compact destinations and existing allocations; no
+change to IQ or tail. A second join and idle peer CTAs may cost more than
+the saved reads, especially at zero overlap. No predicted HBM or speed claim.
+
+`amude:~/strata-rd/swift19-down`, HIP 7.14 gfx906 Release, CPU build and
+host checks only. `strata` SHA256 `3cd7a239b967f3d6e3f299bb30ed5f8ce9c517df15170397e25f8355bf8b8e0b`,
+`strata-poly` and `dflash2_qwen_bench` linked. Probe SHA256
+`10a8012f0fc93d0f672e0104037ff52081bf21905a5ac5c66b232aa455be0c80`.
+`iq_kernels.cu.o` device ELF: DPP Down 24 VGPR/28 SGPR → paired 31/31,
+zero scratch and LDS both. Two `global_load_dwordx4` total for both rows,
+32 dot4 and eight DPP moves; EXEC restored after first store before peer
+reduction. GU unchanged at 83 VGPR/35 SGPR, 8704 B LDS, no scratch.
+`host.jsonl`: 24 packs, 48 historical T2 frames (141/768 repeated, 28 same
+rank), 384 forced cases (0/1/4/8 common × rotations 0/3). [Probe commands](../../bench/qwen4_decode/README.md#r18-furnace-paired-down-research-gfx906).
+Pending GPU parity, corruption/recovery and paired through-combine prices
+before any warm comparison. No deployment.

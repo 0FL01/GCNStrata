@@ -186,3 +186,37 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### R18 Furnace paired Down (research, gfx906)
+
+Add only `STRATA_Q4_FURNACE_DOWN=1` to R18 serving flags to test paired
+Q5_K Down. Requires Furnace GU, GU slice, Down DPP and the original sidecar;
+only local T2 Q4_K GU layers 8–31 change. For the component probe leave the
+new flag unset; the probe switches it during graph capture.
+
+```bash
+# From ~/strata-rd/swift19-down on amude, with the staged R18 build.sh
+nice -n 10 bash build.sh
+PATH=/opt/rocm/bin:$PATH nice -n 10 ninja -C build -j2 qwen4_head_ep4_cost_probe
+export STRATA_Q4_GU_SLICE=1 STRATA_Q4_FURNACE=1 STRATA_EXPERT_GU_DPP=1 STRATA_EXPERT_DOWN_DPP=1
+unset STRATA_Q4_FURNACE_DOWN
+G=$HOME/models-nvme/swift-qwen4-derived-r12-20261212/trunk40.gguf
+F=../qwen4-decode-frontier-20261209/ep-window-capture-v1/t2/capture
+# Zero = CPU only. Set cycles=20 only inside an exclusive GPU lab.
+cycles=0
+for L in {8..31}; do
+  files=("$F"/*-l"$L"-w*-t2.bin)
+  [[ ${#files[@]} == 2 ]] || exit 1
+  (IFS=,; nice -n 10 build/qwen4_head_ep4_cost_probe --furnace-down "$G" "${files[*]}" "$cycles") || exit 1
+done
+```
+
+Zero cycles verifies host packing and ownership only. Positive cycles require
+24 GPU pack matches, 24 paired dispatch markers and 432 exact `downexact`
+rows with slot guards. Compare both arms against an untimed unpaired slice
+GU + independent DPP Down + ordered combine graph on identical inputs. Check
+all pointers, HQ bytes, parts and combine; poison invalid routes and replay.
+ABBA `r18_full_us` vs `exact_full_us` includes quantize, actual Furnace GU,
+Down and combine after three warm cycles. Average per-frame medians over the
+48 historical frames (`forced=-1`); report each forced intersection and
+rotation separately, never pooled with historical prices.

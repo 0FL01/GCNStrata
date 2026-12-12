@@ -54,6 +54,37 @@ __global__ void __launch_bounds__(256) down5_kernel(const Bank5* banks,const int
     if(!lane) parts[entry*2048+i/16]=y;
 }
 
+// T2 only. Recompute the same unambiguous owner as Furnace GU so no
+// extra route map or allocation is needed. The peer CTA exits uniformly;
+// both independent reductions run on all lanes of the owner wave.
+__global__ void __launch_bounds__(256) furnace_down5(const Bank5* banks,const int32_t* ids,
+        const uint8_t* const* resolved,const uint8_t* const* sources,const unsigned* hidden,
+        float* parts,volatile uint32_t* error) {
+    const int entry=blockIdx.y, lane=threadIdx.x&15, i=blockIdx.x*256+threadIdx.x;
+    int id;
+    const int peer=furnace_peer(ids,entry,id);
+    if(peer==entry) return;
+    if(unsigned(id)>=256 || !resolved[entry] || resolved[entry]!=sources[id] ||
+       (peer>=0 && resolved[peer]!=resolved[entry])) {
+        if(!i) { *error=1; __threadfence_system(); }
+        return;
+    }
+    const auto& bank=banks[id];
+    const int pair=(i/16)*8+lane/4;
+    const uint4 w0=bank.words[0][i], w1=bank.words[1][i];
+    const unsigned sm0=bank.sm[pair], sm1=bank.sm[pair+4];
+    const unsigned dm0=bank.dm[2*(i/16)], dm1=bank.dm[2*(i/16)+1];
+    auto project=[&](int dst) {
+        const unsigned* x=hidden+dst*144+(lane/4)*18;
+        const float lo=partial5(w0,sm0,dm0,x);
+        const float hi=partial5(w1,sm1,dm1,x+72);
+        const float y=expert_writer_sum<true,16>(lo+hi);
+        if(!lane) parts[dst*2048+i/16]=y;
+    };
+    project(entry);
+    if(peer>=0) project(peer);
+}
+
 // No intermediate expansion: expand Q5_K directly into
 // the two coalesced planes directly. Save the original blob for replay checks.
 __global__ void down5_pack(const int32_t* resident,const uint8_t* cache,const unsigned long long* offsets,
@@ -106,6 +137,7 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
     auto** resolved=static_cast<const uint8_t**>(scratch);
     auto* hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*entries*512);
     const auto dpp = expert_dpp(gu_type, tokens);
+    bool paired_down=false;
     auto gu=[&](auto type, auto mode) {
         constexpr int TG=decltype(type)::value;
         direct512_gu<TG,true,decltype(mode)::value><<<dim3(16,entries),256,0,s>>>(ids,resident,2560,cache,offsets,0,
@@ -118,6 +150,7 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
             std::exit(1);
         }
         if (expert_opt_in("STRATA_Q4_FURNACE")) {
+            paired_down=dpp.down && expert_opt_in("STRATA_Q4_FURNACE_DOWN");
             furnace_gu<<<dim3(16, entries), 256, 0, s>>>(ids, resident, cache, offsets, sources,
                 static_cast<const block_q8_1*>(xq), resolved, hq, error);
             check("down5/furnace");
@@ -149,6 +182,17 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
     else { std::fprintf(stderr,"down5: unsupported GU %d\n",gu_type); std::exit(1); }
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
+    if (paired_down) {
+        furnace_down5<<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
+            sources,reinterpret_cast<const unsigned*>(hq),parts,error);
+        check("down5/furnace_down");
+        static thread_local unsigned fired;
+        if (!(fired & (1u << layer))) {
+            fired |= 1u << layer;
+            std::fprintf(stderr, "STRATA_Q4_FURNACE_DOWN=1 layer=%d T2 Q5_K DPP\n", layer);
+        }
+        return;
+    }
     expert_launch(dpp.down, [&](auto mode) {
         down5_kernel<decltype(mode)::value><<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
             sources,reinterpret_cast<const unsigned*>(hq),parts,error);
