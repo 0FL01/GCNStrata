@@ -49,7 +49,9 @@ request replay can be reused with its original package identity.
 
 ## Task set and correctness
 
-Four public, self-contained repositories exercise serving-software work:
+The default suite includes eight self-contained serving-software tasks. The
+original four remain selectable with
+`--tasks stream-usage,admission,cache-audit,retry-debug`:
 
 - **stream-usage / bugfix:** repair fresh/reused token accounting, weighted PP/TG,
   zero denominators and invalid counters. The external oracle checks 28 cases.
@@ -62,6 +64,28 @@ Four public, self-contained repositories exercise serving-software work:
 - **retry-debug / iterative debugging:** repair interacting retry-count, backoff,
   Retry-After and deadline defects. The oracle checks 57 cases. The model chooses
   its own debugging sequence and may fix more than one defect in a turn.
+
+The advanced four (`--tasks prefix-arena,spec-journal,batch-plan,trace-rollup`)
+use the same tools, budgets and acceptance rule:
+
+- **prefix-arena** (51 cases): maintain shared physical pages across prefix
+  forks, copy-on-write, eviction, failed allocations and immutable snapshots.
+- **spec-journal** (102): reconcile out-of-order speculative deliveries, worker
+  epochs, corrections, cross-token stop matches and charged usage.
+- **batch-plan** (47): find the exact optimum under deadlines, dependencies,
+  memory, adapter setup time and a deterministic nested tie-break. Two 12-job
+  queues distinguish feasible pruning from enumerating every schedule.
+- **trace-rollup** (69): debug a multi-file collector with clock offsets,
+  duplicate partial spans, concurrent retries and exclusive GPU attribution.
+
+For these four, the supervisor computes exact discrete JSON answers using
+separate `oracle_*.py` modules. `check` returns the number of failures but
+only shows counterexamples for public examples, not the held-out answers.
+These are public source fixtures, not a private test corpus. The oracle code
+is part of both task and harness identity. Requalify and run **both** arms
+anew; don't pool old four-task TTCR with eight-task runs. Compare solved
+counts first. A failed task has no TTCR; the comparator withholds a suite
+speed ratio unless all tasks pass on both sides.
 
 Every task has a fixed initial snapshot, specification, permitted files and a
 reference artifact. `qualify` first proves that initial variants fail and the

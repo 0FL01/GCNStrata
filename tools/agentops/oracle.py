@@ -13,11 +13,22 @@ import random
 import stat
 import time
 
+import oracle_batch_plan
+import oracle_prefix_arena
+import oracle_spec_journal
+import oracle_trace_rollup
 from common import digest, encoded, equivalent, strict_json
 from sandbox import BoundaryError, validate_workspace, workspace_digest
 
 ROOT = Path(__file__).resolve().parent
-TASK_IDS = ('stream-usage', 'admission', 'cache-audit', 'retry-debug')
+# Only trusted host modules, never paths supplied by the workspace or a request.
+ADVANCED = {
+    'prefix-arena': oracle_prefix_arena,
+    'spec-journal': oracle_spec_journal,
+    'batch-plan': oracle_batch_plan,
+    'trace-rollup': oracle_trace_rollup,
+}
+TASK_IDS = ('stream-usage', 'admission', 'cache-audit', 'retry-debug', *ADVANCED)
 
 
 def read_tree(root):
@@ -63,8 +74,11 @@ def load_task(task_id):
         for name in ('runner.py', 'test_public.py'):
             initial[name] = (ROOT / name).read_bytes()
     reference = dict(initial, **read_tree(root / 'reference'))
-    identity = digest({'spec': spec, 'initial': workspace_digest(initial),
-                       'reference': workspace_digest(reference), 'oracle': digest(Path(__file__).read_bytes())})
+    binding = {'spec': spec, 'initial': workspace_digest(initial),
+               'reference': workspace_digest(reference), 'oracle': digest(Path(__file__).read_bytes())}
+    if task_id in ADVANCED:
+        binding['case_oracle'] = digest(Path(ADVANCED[task_id].__file__).read_bytes())
+    identity = digest(binding)
     return Task(task_id, spec['category'], prompt, tuple(spec['allowed_write']), initial, reference, identity)
 
 
@@ -164,7 +178,11 @@ def cases_for(task):
     randomizer = random.Random(20261209)
     examples = json.loads(task.initial.get('examples.json', b'[]'))
     cases = [row['request'] for row in examples]
-    if task.id == 'stream-usage':
+    if task.id in ADVANCED:
+        suite = ADVANCED[task.id]
+        cases.extend(suite.cases(randomizer))
+        reference = suite.expected
+    elif task.id == 'stream-usage':
         for count in range(18):
             rows = []
             for _ in range(count):
@@ -218,6 +236,13 @@ def cases_for(task):
     return cases, expected
 
 
+def matches(task_id, expected, actual):
+    if task_id in ADVANCED:
+        # Discrete state: even nested counters and identifiers must be exact.
+        return encoded(expected) == encoded(actual)
+    return equivalent(expected, actual) and output_types(task_id, actual)
+
+
 def output_types(task_id, envelope):
     if not isinstance(envelope, dict) or 'value' not in envelope:
         return True
@@ -262,8 +287,11 @@ def check(task, files, sandbox, timeout=20):
             return {'ok': False, 'tests_pass': False, 'tests_run': 0, 'reason': 'invalid_analysis',
                     'detail': str(exc)[:200], 'wall_s': time.monotonic() - started}
     cases, expected = cases_for(task)
-    result = sandbox.run(files, ['python3', '-I', '-B', '/work/task/runner.py'],
-                         stdin=encoded({'cases': cases}), timeout=timeout)
+    # Preserve reordered duplicate packets in the journal instead of sorting keys.
+    payload = {'cases': cases}
+    stdin = (json.dumps(payload, allow_nan=False, separators=(',', ':')).encode()
+             if task.id == 'spec-journal' else encoded(payload))
+    result = sandbox.run(files, ['python3', '-I', '-B', '/work/task/runner.py'], stdin=stdin, timeout=timeout)
     if result['workspace'] != files:
         return {'ok': False, 'tests_pass': False, 'tests_run': len(cases), 'reason': 'candidate_modified_workspace_during_oracle',
                 'wall_s': time.monotonic() - started}
@@ -273,9 +301,14 @@ def check(task, files, sandbox, timeout=20):
             raise ValueError('candidate protocol shape/exit mismatch')
         failures = [{'index': i, 'input': cases[i], 'expected': want, 'actual': got}
                     for i, (want, got) in enumerate(zip(expected, observed['results']))
-                    if not equivalent(want, got) or not output_types(task.id, got)]
+                    if not matches(task.id, want, got)]
         passed = not failures
-        return {'ok': passed, 'tests_pass': passed, 'tests_run': len(cases), 'failures': failures[:3],
+        visible = failures
+        if task.id in ADVANCED:
+            # Keep the check tool useful without handing out the held-out answers.
+            public = len(strict_json(task.initial['examples.json']))
+            visible = [failure for failure in failures if failure['index'] < public]
+        return {'ok': passed, 'tests_pass': passed, 'tests_run': len(cases), 'failures': visible[:3],
                 'failed_count': len(failures), 'wall_s': time.monotonic() - started}
     except (ValueError, KeyError, TypeError) as exc:
         return {'ok': False, 'tests_pass': False, 'tests_run': len(cases), 'reason': 'candidate_protocol',

@@ -37,6 +37,8 @@ def compare(a, b, allow_policy_change=False):
             if success:
                 row['ttcr_candidate_over_baseline'] = y['ttcr_s'] / x['ttcr_s']
             result['rows'].append(row)
+        result['solved'] = {side: sum(row[side + '_status'] == 'success' for row in result['rows'])
+                            for side in ('baseline', 'candidate')}
         result['all_tasks_successful_both_arms'] = complete
         result['scope'] = 'Live task TTCR, including tools and independent acceptance. Seed does not ensure the same trajectory.'
         if complete:

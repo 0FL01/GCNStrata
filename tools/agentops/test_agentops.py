@@ -23,7 +23,7 @@ from unittest import mock
 from common import digest, encoded, strict_json
 from compare import compare
 from harness import DEFAULT_LIMITS, DEFAULT_SAMPLING, TOOLS, attempt, replay, tool_arguments, validate_request
-from oracle import TASK_IDS, check, load_task, output_types
+from oracle import ADVANCED, TASK_IDS, cases_for, check, load_task, matches, output_types
 from protocol import Client, ERROR_BODY_LIMIT, canonical_message, http_error_detail, parse_sse
 from sandbox import BoundaryError, Sandbox, bounded_process, pack_workspace, unpack_workspace
 
@@ -247,6 +247,30 @@ class HostTests(unittest.TestCase):
         self.assertFalse(output_types('admission', {'value': {'used': 1.0}}))
         self.assertFalse(output_types('retry-debug', {'value': {'attempts': True, 'elapsed_ms': 0, 'delays_ms': []}}))
 
+    def test_advanced_cases_and_held_out_feedback(self):
+        for name in ADVANCED:
+            with self.subTest(task=name):
+                task = load_task(name)
+                self.assertFalse(task.illegal_changes(task.reference))
+                self.assertNotEqual(task.initial, task.reference)
+                examples = strict_json(task.initial['examples.json'])
+                cases, answers = cases_for(task)
+                self.assertEqual(encoded([cases, answers]), encoded(cases_for(task)))
+                self.assertGreater(len(cases), len(examples))
+                self.assertEqual(encoded(answers[:len(examples)]),
+                                 encoded([{'value': row['expected']} for row in examples]))
+                self.assertFalse(matches(name, {'value': {'x': [1]}}, {'value': {'x': [True]}}))
+                self.assertFalse(matches(name, {'value': {'x': [1]}}, {'value': {'x': [1.0]}}))
+                # Passing every visible case alone must not qualify a solution.
+                answers[-1] = {'error': 'NotImplementedError'}
+                sandbox = mock.Mock()
+                sandbox.run.return_value = dict(workspace=task.initial, stdout=encoded({'results': answers}),
+                                                exit_code=0, stderr='')
+                result = check(task, task.initial, sandbox)
+                self.assertFalse(result['ok'])
+                self.assertEqual(result['failed_count'], 1)
+                self.assertEqual(result['failures'], [])
+
     def test_protected_or_new_file_change_is_not_success(self):
         task = load_task('cache-audit')
         for files in (dict(task.reference, **{'TASK.md': b'weakened'}), dict(task.reference, **{'extra.py': b'pass'})):
@@ -293,7 +317,10 @@ class HostTests(unittest.TestCase):
         base = {'kind': 'agentops-live', 'implementation_sha256': 'a', 'tasks': {'x': 't'}, 'sampling': {},
                 'limits': {}, 'image_sha256': 'i', 'model': 'm', 'clock_scope': 'c', 'runtime_policy': {}, 'identity': {},
                 'results': [{'task_id': 'x', 'status': 'failure', 'ttcr_s': None}]}
-        result = compare(base, copy.deepcopy(base))
+        other = copy.deepcopy(base)
+        other['results'][0].update(status='success', ttcr_s=1)
+        result = compare(base, other)
+        self.assertEqual(result['solved'], {'baseline': 0, 'candidate': 1})
         self.assertIn('aggregate_speed_claim', result)
         self.assertNotIn('ttcr_candidate_over_baseline', result)
 
