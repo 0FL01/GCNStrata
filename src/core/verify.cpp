@@ -18,6 +18,7 @@
 #include "strata/kernels/qwen4_kquant_policy.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
+#include "strata/kernels/router_top10.hpp"
 #include "strata/kernels/native_router.hpp"
 #include "strata/kernels/native_moe.hpp"
 #include "strata/kernels/cpu/expert.hpp"
@@ -75,6 +76,18 @@ constexpr float EPS = 1e-6f;
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 const bool g_dbg = std::getenv("STRATA_VERIFY_DEBUG") != nullptr;
+int q4_router_mode() {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    static const int mode = [] {
+        const char* e = std::getenv("STRATA_Q4_ROUTER_AUX");
+        return e && (e[0] == '1' || e[0] == '2') && !e[1] ? e[0] - '0' : 0;
+    }();
+    return mode;
+#else
+    return 0;
+#endif
+}
+
 inline bool g_lfuse() { static const bool on = [] { const char* v = std::getenv("STRATA_LFUSE"); return v != nullptr && v[0] == '1'; }(); return on; }
 // STRATA_ROUTE_RESIDENT=<margin logits> (+ STRATA_ROUTE_RESIDENT_RANKS=lo-hi, default 6-9): residency-biased routing.
 struct RouteResidentCfg;
@@ -2233,6 +2246,35 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } catch (const std::exception& e) { err = "verify router chain: " + std::string(e.what()); return false; }
             }
         }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        const int aux_mode = direct512(l, n) ? q4_router_mode() : 0;
+        if (aux_mode) {
+            const auto* aux = v.get("ffn_gate_inp_shexp.weight");
+            if (!sh_fork || !dec_batch || !shared_expert_native_bf16_enabled() || !native_moe_combine_enabled() ||
+                !w_router || !w_router->data || !aux || !aux->data || aux->kind != WeightKind::Bf16InF32 ||
+                !m_plan_err_ || N != 2048 || NE != 256 || K != 8 || g.n_ff != 512 || remote_opt_ ||
+                std::getenv("STRATA_ROUTE_PER_TOKEN") || std::getenv("STRATA_ROUTE_PROJ_PER_TOKEN")) {
+                err = "verify: Q4_ROUTER_AUX requires forked native Q4 Lite direct groups"; return false;
+            }
+            try {
+                q4_share_router(n, xm, (const uint16_t*)w_router->data, logits_ + tb*NE,
+                                (const uint16_t*)aux->data, sh_g_ + tb, cs);
+                router_top10(logits_ + tb*NE, n, NE, K, ids_ + tb*K, w_ + tb*K, cs);
+                sg_ready = true;
+                if (aux_mode == 2) {
+                    // Direct groups write parts_, not hit_out_. Reserve its first n*N
+                    // words for main-stream routing, then reuse for reference combine.
+                    float* ref = hit_out_ + size_t(tb)*K*N;
+                    auto* ri = reinterpret_cast<int32_t*>(ref + n*NE);
+                    float* rw = ref + n*(NE+K);
+                    if (!moe_route_window(wt, g, l, K, ss.moe, xm, ref, ri, rw, n, cs, err)) return false;
+                    q4_router_compare(logits_ + tb*NE, ref, n*NE, m_plan_err_, 2, cs);
+                    q4_router_compare(ids_ + tb*K, ri, n*K, m_plan_err_, 3, cs);
+                    q4_router_compare(w_ + tb*K, rw, n*K, m_plan_err_, 4, cs);
+                }
+            } catch (const std::exception& e) { err = std::string("verify Q4 router: ") + e.what(); return false; }
+        } else
+#endif
         if (adapted) {
             if (!w_router || NE!=512 || K!=10) { err="verify Loop: router weights or geometry"; return false; }
             try {
@@ -2334,6 +2376,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             nsw.up_type = wsu->native_type; nsw.up_data = wsu->native_data;
             nsw.down_type = wsd->native_type; nsw.down_data = wsd->native_data;
             nsw.q8_1 = sh_fork ? sh_xq_ : xq_;
+            const bool pair = lfuse_on(n) && g_lfuse_pair();
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (aux_mode) {
+                if (nsw.gate_type != 8 || nsw.up_type != 8 || nsw.down_type != 8) {
+                    err = "verify: Q4_ROUTER_AUX requires native Q8 shared matrices"; return false;
+                }
+                if (l == lb_ && grp == 0)
+                    std::fprintf(stderr, "strata: Q4_ROUTER_AUX capture dev=%d layer=%d T=%d n=%d mode=%d cta=257 fork=1 deferred=1 pair_request=%d\n",
+                                 device_, int(l), T, n, aux_mode, int(pair));
+            }
+#endif
             if (phase_width)
                 qwen4_phase_trace_mark(Q4Phase::SharedWorkBegin, T, int(l), step_ + kStepPos, sh_stream);
             // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
@@ -2365,7 +2418,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
                                     sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
                                     qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
-                                    (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
+                                    (sg_ready ? 1 : 0) | (pair ? 2 : 0));
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (aux_mode == 2) {
+                    // Side stream: no read of the router scalar before the join.
+                    float* ref = hit_out_ + size_t(tb)*K*N + n*N;
+                    shared_expert_multi(n, xm, sh_bf16_ + tb*N, nsw, (const uint16_t*)wgi->data,
+                                        sh_gate_ + tb*g.n_ff, sh_up_ + tb*g.n_ff, ref + n*N, ref, N, g.n_ff, sh_stream);
+                }
+#endif
                 sg_gated_[grp] = sg_ready;
             } catch (const std::exception& e) {
                 err = std::string("verify shared expert: ") + e.what();
@@ -2601,6 +2662,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (q4_router_mode() == 2 && direct512(l, n)) {
+                    const float* ref = hit_out + n*N;
+                    q4_router_compare(sh_g_ + tb, ref + n*N, n, m_plan_err_, 5, cs);
+                    native_moe_combine_multi(parts_out, w_ + tb*K, ref, hit_out, N, K, n, cs);
+                    q4_router_compare(bo_ + tb*N, hit_out, n*N, m_plan_err_, 6, cs);
+                }
+#endif
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
         } else
         if (hits_in_combine) {
@@ -4020,8 +4089,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
+            const auto code = *(volatile uint32_t*) h_plan_err_;
             *(volatile uint32_t*) h_plan_err_ = 0;
-            err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+            err = q4_router_mode() == 2 && code >= 2 ? "verify: Q4_ROUTER_AUX bit mismatch code " + std::to_string(code) :
+                  "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
             return false;
         }
         commit_pending_ = false;
@@ -4053,8 +4124,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
+        const auto code = *(volatile uint32_t*) h_plan_err_;
         *(volatile uint32_t*) h_plan_err_ = 0;
-        err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+        err = q4_router_mode() == 2 && code >= 2 ? "verify: Q4_ROUTER_AUX bit mismatch code " + std::to_string(code) :
+              "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
         return false;
     }
     commit_pending_ = false;

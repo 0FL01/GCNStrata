@@ -18,6 +18,12 @@
 
 namespace strata::kernels {
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// R8 uses the one-row MMVF order, not the global MMVF_ROWS switch.
+void q4_share_router(int n, const float* x, const uint16_t* w, float* logits, const uint16_t* aux, float* scalar, void* stream);
+void q4_router_compare(const void* a, const void* b, int words, uint32_t* error, unsigned code, void* stream);
+#endif
+
 /// `y[o] = sum_i f32(x[i]) * f32(w[o*n_in + i])`, with both sides bf16-valued so every product is exact in
 /// f32 and only the summation order differs.
 ///

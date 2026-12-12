@@ -430,6 +430,33 @@ bool bf16_dense_w2_selected(int64_t n_in, int64_t n_out, int n_tok,
 
 }  // namespace
 
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// R8 uses the one-row MMVF order, not the global MMVF_ROWS switch.
+void q4_share_router(int n, const float* x, const uint16_t* w, float* logits, const uint16_t* aux, float* scalar, void* stream) {
+    bf16_f32_mmvf_rows_kernel<256, 4, 1, false, true><<<257, 256, 0, static_cast<cudaStream_t>(stream)>>>(
+        x, 2048, w, logits, 256, 2048, 256, n, aux, scalar, 1);
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) throw std::runtime_error(std::string("share/router: ") + cudaGetErrorString(e));
+}
+
+// Diagnostic only. One writer, ordered on the main stream; preserve the first failure.
+__global__ void q4_router_check(const uint32_t* a, const uint32_t* b, int words, volatile uint32_t* error, unsigned code) {
+    bool mismatch = false;
+    for (int i = threadIdx.x; i < words; i += blockDim.x) mismatch |= a[i] != b[i];
+    if (__syncthreads_or(mismatch) && threadIdx.x == 0 && !*error) {
+        *error = code;
+        __threadfence_system();
+    }
+}
+
+void q4_router_compare(const void* a, const void* b, int words, uint32_t* error, unsigned code, void* stream) {
+    q4_router_check<<<1, 256, 0, static_cast<cudaStream_t>(stream)>>>(
+        static_cast<const uint32_t*>(a), static_cast<const uint32_t*>(b), words, error, code);
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) throw std::runtime_error(cudaGetErrorString(e));
+}
+#endif
+
 bool bf16_gemv_fp32_mmvf_multi_aux(const float* x, int64_t ldx, const uint16_t* w, float* y, int64_t ldy,
                                    int64_t n_in, int64_t n_out, int n_tok, const uint16_t* w_aux, float* y_aux,
                                    int64_t ldy_aux, void* stream) {
