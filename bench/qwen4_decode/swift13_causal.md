@@ -23,13 +23,16 @@ Only in an authorized idle GPU window under the lab locks:
 
 ```sh
 sha256sum -c elf.sha
-python3 -B native.py causal01 swift12 5
+python3 -B native.py scale01 swift12 5
 # Optional independent split run: two provisional and three canonical layers.
-python3 -B native.py causal02 swift12 2
+python3 -B native.py scale02 swift12 2
 ```
 
 The arms are clean, sham (execute the entire private path but discard), and
-use (consume a finite landed FP16 residual only on a validated hit). A cut of
+use (consume a finite landed FP16 residual only on a validated hit). The wire
+encodes residual/256 in FP16 and restores the factor in FP32, leaving tap
+transport unchanged. `used_only_ms` averages only asks consuming that payload,
+not all key matches (including nonfinite fallbacks). A cut of
 5 still runs final RMSNorm, head and selector on the normal drafter. For a
 smaller cut, PP3 resumes at the next layer with its true, committed ring. The
 private provisional rows occupy spare slots only. Misses, missing proposals,

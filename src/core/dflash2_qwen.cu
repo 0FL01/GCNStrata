@@ -1116,8 +1116,7 @@ void Drafter::context(const float* taps, int64_t p, int rows) {
     d.empty = false;
 }
 
-// Distinct storage and KV. Only completed, kept rows are mirrored. The half
-// payload is diagnostic and never flows back into the real drafter or target.
+// Only committed rows enter the private mirror. Tap transport is unscaled.
 __global__ void offload_unpack(const __half* src, float* dst) {
     const int i = blockIdx.x * 256 + threadIdx.x;
     dst[i] = __half2float(src[i]);
@@ -1125,6 +1124,17 @@ __global__ void offload_unpack(const __half* src, float* dst) {
 __global__ void offload_pack(const float* src, __half* dst) {
     const int i = blockIdx.x * 256 + threadIdx.x;
     dst[i] = __float2half(src[i]);
+}
+// Only the provisional residual crosses this scaled wire. The power-of-two
+// inverse is exact in float; rounding/underflow can still occur in FP16.
+constexpr float kResidualScale = 256.f;
+__global__ void residual_pack(const float* src, __half* dst) {
+    const int i = blockIdx.x * 256 + threadIdx.x;
+    dst[i] = __float2half(src[i] * (1.f / kResidualScale));
+}
+__global__ void residual_unpack(const __half* src, float* dst) {
+    const int i = blockIdx.x * 256 + threadIdx.x;
+    dst[i] = __half2float(src[i]) * kResidualScale;
 }
 void Drafter::mirror(const uint16_t* host_half, int64_t p, int rows) {
     auto& d = *impl_;
@@ -1181,7 +1191,7 @@ void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor
     d.block_packed(anchor,p+rows,kBlock,&t,rows);
     check(cudaEventRecord(d.events[1],d.st), "partial body");
     if (output) {
-        offload_pack<<<kBlock*kWidth/256,256,0,d.st>>>(d.x,d.mirror_half);
+        residual_pack<<<kBlock*kWidth/256,256,0,d.st>>>(d.x,d.mirror_half);
         check(cudaMemcpyAsync(output,d.mirror_half,kBlock*kWidth*sizeof(__half),cudaMemcpyDeviceToHost,d.st), "partial residual");
         check(cudaEventRecord(d.events[2],d.st), "partial returned");
     }
@@ -1261,7 +1271,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
             throw std::invalid_argument("invalid landed Swift residual");
         // The wire stream is fenced by the caller. Even a full body must run
         // the canonical final RMSNorm/quantization before the ordinary head.
-        offload_unpack<<<n*kWidth/256,256,0,d.st>>>(reinterpret_cast<const __half*>(landed),d.x);
+        residual_unpack<<<n*kWidth/256,256,0,d.st>>>(reinterpret_cast<const __half*>(landed),d.x);
         d.block_packed(anchor,p,n,nullptr,0,completed_layers);
     } else if (d.packed) d.block_packed(anchor, p, n, nullptr);
     else d.block_layers(anchor, p, n);

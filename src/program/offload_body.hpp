@@ -22,7 +22,7 @@ class OffloadBody {
     static constexpr int taps = core::dflash2_qwen::kTapWidth;
     std::unique_ptr<Draft> body;
     uint16_t *input = nullptr, *output = nullptr, *payload = nullptr;
-    cudaStream_t landing{};
+    cudaStream_t landing{}, consumer_stream{};
     cudaEvent_t arrival[2]{};
     struct Completion {
         uint32_t *host=nullptr, *device=nullptr;
@@ -53,13 +53,14 @@ class OffloadBody {
 public:
     bool late=false, causal=false, use=false;
     int cut=5;
-    // Only the just-joined worker owns the current payload. Caller checks the
-    // exact consumed prefix and pending token before requesting this pointer.
-    const uint16_t* residual(cudaStream_t consumer) const {
-        if (!use || !wire) return nullptr;
+    // After worker join the canonical drafter may consume the scaled payload
+    // only on a keyed hit. Any half Inf/NaN falls back to a fresh ask.
+    const uint16_t* residual(cudaStream_t consumer) {
+        if (!use || !wire || !consumer || (consumer_stream && consumer_stream!=consumer)) return nullptr;
         for (int i=0; i<n*width; ++i)
             if ((output[i]&0x7c00)==0x7c00) return nullptr;
         const core::OnDevice receiver(3);
+        consumer_stream=consumer;
         check(cudaStreamWaitEvent(consumer,arrival[1],0));
         return payload;
     }
@@ -125,6 +126,10 @@ public:
         }
         const core::OnDevice receiver(3);
         if (landing && cudaStreamSynchronize(landing)!=cudaSuccess) return;
+        // OffloadBody dies before the canonical drafter. An interrupted ask
+        // may still read payload even after the landing DMA has completed.
+        // If the consumer cannot be drained, retain PP3 resources until exit.
+        if (consumer_stream && cudaStreamSynchronize(consumer_stream)!=cudaSuccess) return;
         for (auto ev:arrival) if (ev) (void)cudaEventDestroy(ev);
         if (landing) (void)cudaStreamDestroy(landing);
         if (landed.host) (void)cudaFreeHost(landed.host);

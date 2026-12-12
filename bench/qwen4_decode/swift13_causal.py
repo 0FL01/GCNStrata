@@ -1,5 +1,5 @@
 """Prepare the adaptive diagnostic from the pinned Swift native admission code.
-Run from swift13-causal after the CPU build and synthetic fit. No inference here.
+Run from swift13-scale after the CPU build and synthetic fit. No inference here.
 """
 import hashlib
 import re
@@ -96,6 +96,7 @@ for ordinal,tag in enumerate(['clean','sham','use']):
             hits_before_tp4=sum(x[13]==1 for x in matched),hits_with_tp4=sum(x[13]>=0 for x in matched),
             hits_before_decision=sum(x[14] for x in matched),
             exposed_join_ms=sum(x[11] for x in samples),predict_ms=sum(x[10] for x in samples),
+            used_only_ms=mean([x[12] for x in samples if x[7]]),
             hit_ask_ms=mean([x[12] for x in samples if x[6]]),fresh_ask_ms=mean([x[12] for x in samples if not x[7] and x[12]]),
             used_yield=mean([x[4] for x in samples if x[8]]),fresh_yield=mean([x[4] for x in samples if not x[8]]),
             all_yield=mean([x[4] for x in samples]),
