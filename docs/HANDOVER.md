@@ -13,11 +13,11 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): `fb515b60` text PP4, ELF `559b04cc…`, e12 frontend and drafter, cache6/16384/parking0. Separate research builds are not deployed. [R7 evidence](goals/2026-12-12-architectural-frontier-r7.json): 8/8, 142.545 generated t/s, 238.326 s TTCR vs e12 115.587 / 275.712. Own warm state/STOP and actual 349000+16 with append and fresh-process replay passed. Own HTTP replay matched all 28 results, finish and prefix/usage; adaptive proposal counters varied (raw harness MISMATCH).
+[Installed release and rollback](OPERATIONS.md): `f2f0efd7` text PP4, ELF `91721158…`, e12 frontend and drafter, cache6/16384/parking0. Separate research builds are not deployed. [R8 evidence](goals/2026-12-12-architectural-frontier-r8.json): 8/8, 152.402 generated t/s, 228.566 s TTCR vs e12 115.587 / 275.712. Own warm state/STOP and actual 349000+16 with append and fresh-process replay passed. Own HTTP replay matched all 28 results, finish and prefix/usage; adaptive proposal counters varied (raw harness MISMATCH).
 
 ## Critical path and architectural freedom
 
-R7 predominantly uses two-row MICRO groups. V7 markers alone bias the width policy; price ordered clean widths with live asks. Test exact Down, GDN and multi-token alternatives. The A16 HC and signed GU component gains did not survive task qualification. See the [active goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) before choosing work.
+R8 predominantly uses two-row MICRO groups. V7 markers alone bias the width policy; price ordered clean widths with live asks. V8 fixes the schedule for comparisons. Price all-anchor yield and the PP4 fill/drain interval. The A16 HC and signed GU component gains did not survive task qualification. See the [active goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) before choosing work.
 
 Four Radeon Pro VII / Vega20 gfx906 cards provide **16 GiB HBM each**, wave64 and 60 CU/card. Host usable RAM is about 121 GiB; up to 80 GiB is available when useful. The [goal](goals/2026-12-09-qwen4-decode-frontier-gfx906.md) retains measured arithmetic roofs, observed PCIe links, transport timings and their limits.
 

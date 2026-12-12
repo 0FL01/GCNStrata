@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+Promoted **2026-12-12 04:38 UTC+3**. R8 `f2f0efd7f81638a236089dcf88f32e0eb57aeb3c`. Same pinned image, HC/glibc build, frontend, model, drafter and cache6 as R7. Check live status before use.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-f2f0efd7-20261212-v1/strata`, SHA256 `917211589697895f8066935cff493fad5aa3aa711798063c959ede7a2ebf4862`.
+- `~/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-f2f0efd7-cache6-20261212-v1.json`, SHA256 `ae18a6048a9fd432721a1a92566d8ea5d3813cc347b48f97a701a980fc012a32`. Compose `0a4ddb722ddb949eb22ae8a093cf3cb9d33735fa46745ec38e91ddd879374279`. R7 plus `STRATA_Q4_TARGET_TP4=1`, `STRATA_GDN_MICRO2=2`, `STRATA_Q5_DOWN_EXACT=1`, `STRATA_TAIL56_EXACT=1`.
+- [Direct AgentOps](goals/2026-12-12-architectural-frontier-r8.json) 8/8, 152.402 generated t/s, TTCR 228.566 s. Installed Compose validation, health, auth/rejection, live ELF and two-turn smoke passed (1233/1249 cached). The compact target is for eligible greedy reads; penalties, bias and sampled reads retain full logits.
+
+## Rollback to R7
+
+After idle and GPU ownership checks use `./stratactl rollback compose.yaml.before-pp8-f2f0efd7-20261212` in `~/strata`. Verify the following SHA, model health and authenticated inference.
+
 Promoted **2026-12-12 03:19 UTC+3**. R7 `fb515b602f2abb4c942afd8cbdca018973accf56`. Same image, HC/glibc build, frontend, model, drafter and cache6 as R6. Verify live status before use.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-fb515b60-20261212-v1/strata`, SHA256 `559b04cc7cd4d18d483e48f74917ce586068242b053b12ea5e85c287817d9e84`.

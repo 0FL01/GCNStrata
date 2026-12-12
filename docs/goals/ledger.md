@@ -6,7 +6,7 @@ Architectural reset, 2026-12-11. [Active goal](2026-12-09-qwen4-decode-frontier-
 
 PP4 is the working production baseline, not a requirement. The active architectural task seeks a substantially better multi-GPU architecture for ≥200 generated t/s single-stream with correct AgentOps results, useful TTCR, 350K and warm reuse. Ownership, scheduling, memory layout, verification and arithmetic may change. Keep the existing profiler, harness and stratactl.
 
-R7 cache6 selected. See [operations](../OPERATIONS.md) for active identity and rollback.
+R8 cache6 selected. See [operations](../OPERATIONS.md) for active identity and rollback.
 
 ## Preserve under a changed architecture
 
@@ -129,3 +129,23 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp4-r7 — accepted on real tasks, V7 adaptive feedback is a confounder
 
 [Qualification](2026-12-12-architectural-frontier-r7.json), four gfx906 `fb515b60`. Same ELF 1556-token 136.56/136.41→145.51/145.26 with prior + wave + local GDN; prior alone 143.39, prior+wave 145.10. Direct 8/8, 137.647→142.545 t/s, 244.546→238.326 s TTCR with unchanged tasks and workspaces, replay stable 28/28 (17 exact draft counters). Both actual 349000+16 and append runs pass. Long diagnostic append decode 294/291 ms vs R6 264/264, not clean timing; investigate long-context width pricing. `8d7a167a` observer changes adaptive T4→T5; use `85b21630` ordered matching rather than treating marker overhead as a fixed tax.
+
+### H-R7-ordered-MICRO — match the schedule, not marker overhead
+
+[Screen and hashes](2026-12-12-native-r8-screen.json). `85b21630` records clean width decisions, then requires identical anchor, position, available width, actual ask/selector, emitted IDs, counts and schedule in phase and clean controls. All three 0/49/4/264/3/41/0/77 noninitial windows T1–8. Clean 145.75/145.71 vs traced 132.99 t/s. 441 windows/1556 tokens; T4 first group PP0..3 layer totals 4.06/4.10/3.98/4.37 ms. PP3 spends ~0.63 ms GU and 0.47 Down vs PP0 0.47/0.37. These are overlapping intervals, not a clean model decomposition.
+
+### H-conditioned-shadow — reject unilateral depth-1/2 alternate rescue
+
+`b62087c9` [held-out 1407-token request](2026-12-12-native-r8-screen.json). Real second DFlash pass conditioned on the alternate at the lower-margin offered depth 1/2, never fed to the target. 44 hits in 383 windows; 113 extra B8 advances vs 293 with perfect continuation, needing 657 at this ask cost even with free extra verification. Margin ≤1 gate: 90 vs perfect 229, need 542; break-even row cost only 0.176 ms. Not an engine speedup. Revisit only with substantially better causal coverage, shared work or different topology.
+
+### H-pp8-components — exact throughput vs traffic
+
+[Four Vega20 diagnostic](2026-12-12-native-r8-screen.json). Paired HC Up neutral; paired both loses T2 half1 43.00→54.51 µs even with half the issued weight reads. `3ab62782` exact FP16 weight × FP32 mixed FMA, 240 tensors, no loss converting 338M BF16 values including FP16 subnormals. T2 40.65/43.14→39.51/41.88 µs, `28d4d54c` adds 161 MiB per owner for ~1 t/s. `45ee4995` GU T2 chain 103.73→100.38 µs yet warm 145.76/145.37 vs 145.74/145.97. Do not select. `d56f02af` critical L32–39 T2 chain 123.90→105.58 µs and warm 146.07/145.63→147.13/147.56. `2942ec93` GDN mode 2 uses 256 wave tiles without recurrent scratch, paired conv+gates and fused Q8; warm 145.26/145.60→147.62/147.85. `1fed63dd` target vocabulary split returns only score/id/nonfinite; same-process penalties, seeded sampling and bias use the full head. Combined comparator covers T2/4/6/8. Evaluate actual task TTCR and memory before promotion.
+
+### H-short-balanced-prefill — limited short segment benefit
+
+`ad59d492` [isolated disjoint prompt slices](2026-12-12-native-r8-screen.json), one generated token, no checkpoint reuse, cache6 configured. Logical 2-way split 661/705 reads ~902/911 ms vs ~962/988, no useful 587 improvement and slower 385 cold. Three pieces lose. Earlier pipe128 changed generated count on warm inputs; no paired decode claim. No reason to impose the changed trajectory and chunk boundary globally for that saving.
+
+### H-pp8-qualified — compact greedy target, paired GDN and exact routed banks
+
+[Qualification](2026-12-12-architectural-frontier-r8.json) on four gfx906 `f2f0efd7`: R7→R8 142.545→152.402 t/s, 238.326→228.566 s TTCR, both 8/8, same 21,026 generated and trajectories. [Device gates](2026-12-12-native-r8-screen.json): 451 shadow windows T2/4/6/8, mode switches with full-logit fallback, 18 paired GDN cases, 320 actual routed fixtures and bad-slot rejection. Sidecars spend ~2760 MiB on owners 0–2 and ~3000 MiB on owner 3, in addition to the helpers. Verify guard space before adding a bank. Full GDN compared against bare native T1; forced rejection keeps the target but replaces the adaptive drafter. State, STOP and both filled continuations pass. 28/28 committed replay, 17/28 all counters; only adaptive offer/accept counts vary. Deployed with unchanged model and warm policy. Not the 200 t/s objective.
