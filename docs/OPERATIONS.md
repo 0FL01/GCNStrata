@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-12 22:37 UTC+3: Swift R16**, source `7243effa7c58c495a9bf922fce8839f7f2c4366c`, merged as `eebf5ee5`. Add `STRATA_SWIFT_EARLY=1` to R15. No weight, driver, scheduler, sampler or cache changes. The additional PP0 Q8 head and private Swift body are optional. The canonical PP3 drafter, TP4 verifier, full committed state and rejection checks remain authoritative.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-7243effa-20261212-v1/strata`, SHA256 `bf8f1bf192b7a400710e2f834d4153058f21de860cb2d250838b9a4ff234595d`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-7243effa-cache6-20261212-v1.json`, SHA256 `21fda516a538a556c14292fb552f14f536b81be342da39aa902ddf280e79baf6`. Compose `9b7e3a5a6ae114b944a9137d20e2126ffff64d9ab2cb32297c9c0cf9b9b1e3c7`.
+- [Live comparison](goals/2026-12-12-swift16-live.json), [gates and installed warm checks](goals/2026-12-12-swift16-gates.json). Compose validation, authenticated smoke, rejection, live ELF and two warm continuations passed. A lab can temporarily own the cards; check status before inferring availability.
+
+## Rollback to Swift R15
+
+After checking idle, leases and GPU holders use `./stratactl rollback compose.yaml.before-swift16-7243effa-20261212` in `~/strata`. Confirm paths, SHA, auth and warm continuation.
+
 **2026-12-12 21:02 UTC+3: Swift R15**, source `8a59613e3af319da0b4d33f9ce250667a7d6e160`, merged as `06f6f955`. R14 plus `STRATA_EXPERT_DOWN_DPP=1`, `STRATA_EXPERT_GU_DPP=1`, `STRATA_Q4_HC_SHORT_INJECT=1`. Unchanged weights, HIP 7.14 segmented 2, cache 6/16384/parking0.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-8a59613e-20261212-v1/strata`, SHA256 `fb28e20c8b3eb98a7e6576b3ac0d644d8916a70d74082ec7dcb0be52deeb7389`.
