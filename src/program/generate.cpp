@@ -13129,6 +13129,12 @@ int main(int argc, char** argv) {
             if (census && (!df2 || !df2_cost_by_width || df2_T || S < 8)) {
                 std::printf("ERR all-anchor census requires adaptive B8\n"); return 1;
             }
+            const char* edge_path = std::getenv("STRATA_DFLASH2_EDGE_CENSUS");
+            using EdgeBlock = strata::core::dflash2_qwen::Drafter::EdgeBlock;
+            std::vector<EdgeBlock> edge_rows;
+            auto capture_edges = [&] {
+                if (edge_path) df2->read_b8_edges(edge_rows.emplace_back());
+            };
             // the drafter's context through position end - 1 (the committed rows; at most the last 2048)
             auto df2_feed = [&](int64_t end) -> bool {
                 namespace dq = strata::kernels::dflash_qwen;
@@ -13400,6 +13406,7 @@ int main(int argc, char** argv) {
                                 throw std::runtime_error("incomplete committed tap frontier");
                             const int32_t id = outv[(size_t)i];
                             observations.push_back({frontier, id, 0, df2->ask(id, frontier, 8)});
+                            capture_edges();
                         }
                     } catch (const std::exception& e) {
                         std::printf("ERR census: %s\n", e.what()); return 1;
@@ -13470,7 +13477,18 @@ int main(int argc, char** argv) {
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
-                        if (census) observations.push_back({np, outv[(size_t)kept_rows - 1], 0, live});
+                        if (census) {
+                            observations.push_back({np, outv[(size_t)kept_rows - 1], 0, live});
+                            // Read the original selector scratch only after pricing this live ask.
+                            if (edge_path) {
+                                try {
+                                    if (live.steps != 7) throw std::runtime_error("edge census requires real B8");
+                                    capture_edges();
+                                } catch (const std::exception& e) {
+                                    std::printf("ERR edge census: %s\n", e.what()); return 1;
+                                }
+                            }
+                        }
                     }
                 }
                 {
@@ -13532,6 +13550,21 @@ int main(int argc, char** argv) {
                 }
                 if (!file || std::fclose(file) || !ok) {
                     std::printf("ERR incomplete DFlash census\n"); return 1;
+                }
+            }
+            if (edge_path) {
+                std::FILE* file = std::fopen(edge_path, "ab");
+                const int64_t count = (int64_t)edge_rows.size();
+                bool ok = file && census && edge_rows.size() == observations.size()
+                    && std::fwrite(&count, sizeof(count), 1, file) == 1;
+                for (size_t i = 0; ok && i < edge_rows.size(); ++i) {
+                    const auto& row = observations[i];
+                    ok = std::fwrite(&row.pos, sizeof(row.pos), 1, file) == 1
+                        && std::fwrite(&row.anchor, sizeof(row.anchor), 1, file) == 1
+                        && std::fwrite(edge_rows[i].data(), sizeof(float), edge_rows[i].size(), file) == edge_rows[i].size();
+                }
+                if (!file || std::fclose(file) || !ok) {
+                    std::printf("ERR incomplete DFlash edge census\n"); return 1;
                 }
             }
             if (df2 && dec_windows > 0) {
