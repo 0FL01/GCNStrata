@@ -8,8 +8,8 @@ import warm_oracle as w
 q=profile.q
 w.READERS=R/'pp10-fixed/source/bench/qwen4_decode'
 # Load baseline via its own checked corpus binding, not a modified reference.
-rows,refs,_,_=w.pinned_inputs();w.ELF=here/'build/strata';sha='7737fef6517430c3ccba9be187261a3cb4a0ccadc050c22cb3d32924ffdb3087';profile.pinned(w.ELF,sha,'combined ELF');assert w.profile is profile
-source='f4792a4f4aa18ea90a9ed762715c772476680ded'
+rows,refs,_,_=w.pinned_inputs();w.ELF=here/'build/strata';sha='41de34aa31f13c1de43fdf730194d9ce8e1b6c03f51eeb7f47bac2e42889dabf';profile.pinned(w.ELF,sha,'combined ELF');assert w.profile is profile
+source='cfee419795262b31beca13ea98264bae8bc344c9'
 root=R/'pp-screen-r1'
 profile.pinned(root/'swift12.json','f6832c5e7d92b07b1ad0ecb29b986b70db33738240c3f329e3d57f8fc7c901e2','R12 config')
 profile.pinned(w.READERS/'adaptive_phase_trace.py','5e4fe5de3a9ae1114385506a9968eec9c897e61b9a2f35b3f15cf40e2421a06b','V8 reader')
@@ -27,11 +27,8 @@ for name in ['swift12']:
  assert '--vision' not in cfg['args'] and 'vision' not in cfg and cfg['exe']=='/qualified-strata'
  assert not any(re.search('API_KEY|SECRET|PASSWORD|ACCESS_TOKEN',k) for k in cfg['env'])
 q.need(all(cfg['env'].get(k)=='1' for k in ('STRATA_Q4_GPU_CKPT','STRATA_HC5_Q8','STRATA_QSA_FRONT','STRATA_GFX906_QSA_ROW','STRATA_Q5_DOWN_EXACT','STRATA_TAIL56_EXACT','STRATA_Q4_TARGET_TP4','STRATA_DFLASH2_QWEN_HEAD_TP4')) and cfg['env'].get('STRATA_Q4_TARGET_CHECK','0')=='0','R10 selection')
-fit=here/'fit.bin'
-fit_sha='88c8fd48a69667df9fa4a8e6f35da54e5f9b976f19583fabf1cea34eef19949f'
-profile.pinned(fit,fit_sha,'synthetic suffix fit')
 if len(sys.argv)==1:print('input pins, flags, text launch config OK',sha);sys.exit()
-q.need(len(sys.argv)==5 and sys.argv[4] in ('last','prior','t4') and sys.argv[3] in ('2','5') and sys.argv[2]=='swift12' and re.fullmatch('[a-zA-Z0-9_-]+',sys.argv[1]),'expected OUT swift12 CUT last|prior|t4')
+q.need(len(sys.argv)==5 and sys.argv[4] in ('check','run') and sys.argv[3] in ('1','2','3') and sys.argv[2]=='swift12' and re.fullmatch('[a-zA-Z0-9_-]+',sys.argv[1]),'expected OUT swift12 CUT check|run')
 os.umask(0o077);w.gpu_guard(9);out=here/sys.argv[1];assert out.parent==here;out.mkdir(mode=0o700)
 sys.path.insert(0,str(R/'pp10-fixed/source/bench/qwen4_decode'))
 import adaptive_phase_trace as phase
@@ -44,7 +41,6 @@ runs=[]
 original_native=q.Native
 def native(cmd,*args,**kwargs):
     mounts=['-v',f'{schedule}:/q4-width-out:rw']
-    if ordinal: mounts+=['-v',f'{fit}:/swift-fit.bin:ro']
     cmd[cmd.index('--entrypoint'):cmd.index('--entrypoint')]=mounts
     return original_native(cmd,*args,**kwargs)
 q.Native=native
@@ -98,10 +94,10 @@ for ordinal,tag in enumerate(['clean','sham','use']):
     arm=out/(str(ordinal)+'-'+tag)
     schedule=out/f'schedule-{ordinal}';schedule.mkdir(mode=0o700)
     print(arm.name,flush=True)
-    env=dict(cfg['env'],STRATA_PRICE14=sys.argv[4],STRATA_Q4_WIDTH_DIAGNOSTIC='record',**profile.MODE_ENV[mode])
+    env=dict(cfg['env'],STRATA_PRICE14='last',STRATA_Q4_WIDTH_DIAGNOSTIC='record',**profile.MODE_ENV[mode])
     if ordinal:
         env.update(STRATA_OFF13='0:2:5:8:1:1',STRATA_OFF13_EAGER='1',STRATA_OFF13_CAUSAL=tag,
-                   STRATA_OFF13_FIT='/swift-fit.bin',STRATA_OFF13_CUT=cut,STRATA_OFF13_CPU='31')
+                   STRATA_EXACT14=sys.argv[4],STRATA_OFF13_CUT=cut,STRATA_OFF13_CPU='31')
     result,startup=w.one_arm(arm,'clean',0,cfg['args'],env,rows)
     activation,r10=admission(arm,result,mode)
     timeline,digests=check_schedule(result)
@@ -114,21 +110,24 @@ for ordinal,tag in enumerate(['clean','sham','use']):
     runs.append(result)
     warm=profile.summarize(result[1:]); summary[tag]=stats13=dict(warm=warm,identity=identity)
     q.dump(arm/'adaptive.private.json',dict(r10_admission=r10,qsa_row_activation=activation,parity=parity,
-        width_policy=sys.argv[4],schedule_sha256=digests,source=source,elf=sha,fit_sha=fit_sha,cut=cut,
+        width_policy='last',exact_mode=sys.argv[4],schedule_sha256=digests,source=source,elf=sha,cut=cut,
         config=q.sha(root/(name+'.json')),warm=warm,original_corpus=w.PIN[w.CORPUS]))
     lines=(arm/'native.private.log').read_text().splitlines()
     q.need(sum(x.startswith("PRICE14 ") for x in lines)==len(timeline)-len(result),"pricing coverage")
     if not ordinal:
-        q.need(not any(x.startswith(('CAUSAL13','EAGER13','OFF13')) for x in lines),'probe in clean')
+        q.need(not any(x.startswith(('CAUSAL13','EAGER13','OFF13','TAP14','PREFIX14','EXACT14','MIR13','PIN13')) for x in lines),'probe in clean')
     else:
-        q.need(lines.count(f'CAUSAL13_READY {tag} cut={cut} fit_bytes=65536 adaptive=1')==1,'causal admission')
-        q.need(any(x.startswith('EAGER13_READY owner=2 layers=20,24,28 ') for x in lines),'PP2 admission')
+        q.need(lines.count(f'EXACT14_READY {tag} cut={cut} mode={sys.argv[4]} fp32=1')==1,'exact admission')
+        for owner,layer in [(2,28),(3,36)]:
+            q.need(lines.count(f'TAP14_READY owner={owner} final={layer} fp32=1')==1,'tap owner')
+        q.need(not any(x.startswith(('CAUSAL13_READY','EAGER13_READY')) for x in lines),'legacy staging')
         q.need(sum(int(x.split()[2]) for x in lines if x.startswith('MIR13 '))==sum(r['diagnostics']['dflash']['context_rows'] for r in result),'mirror census')
         def markers(key,n):
             v=[list(map(float,x.split()[1:])) for x in lines if x.startswith(key+' ')]
             q.need(all(len(r)==n and all(map(math.isfinite,r)) for r in v),key+' format')
             return v
         obs=markers('CAUSAL13',13); eager=iter(markers('EAGER13',15)); pins=iter(markers('PIN13',14))
+        taps=iter(markers('TAP14',7)); prefixes=iter(markers('PREFIX14',4)); bodies=iter(markers('OFF13',27))
         expected=[(i,p,t) for i,p,t in timeline if p!=result[i]['n']-1]
         q.need(len(obs)==len(expected),'causal coverage')
         prior=-1; prev_used=0; samples=[]; flights=[]; matched=[]; placement=[]
@@ -138,6 +137,7 @@ for ordinal,tag in enumerate(['clean','sham','use']):
             q.need((p,t)==(pos,T) and 0<=k<=T and 1<=kept<=raw<=T and incoming==prev_used and
                    used<=hit<=eligible and (not hit or k==raw==kept) and (not used or tag=='use'),'key or ownership')
             prev_used=used
+            q.need(not used or k,'unlaunched use')
             if k:
                 pin=next(pins)
                 q.need(pin[:2]==[p,t] and pin[2]!=pin[4] and pin[3]==(-1 if t%2 else pin[2]) and
@@ -145,13 +145,24 @@ for ordinal,tag in enumerate(['clean','sham','use']):
                 if i: placement.append(pin)
                 flight=next(eager)
                 q.need(flight[:2]==[p,t] and flight[2]<=flight[3]<=flight[4] and (flight[5]<0)==bool(t%2),'branch timeline')
+                tap=next(taps);body=next(bodies)
+                end=t if t%2 else (int(k)+1)//2*2
+                q.need(tap[:4]==[p,t,int(cut),end] and body[:8]==[p,t,0,2,5,8,1,1] and
+                       abs(tap[4]-(flight[4]-flight[2]))<.00002 and abs(tap[5]-(flight[6]-flight[2]))<.00002 and
+                       tap[6]==flight[14] and tap[6] in (0,1) and abs(body[18]-flight[10])<.00002 and
+                       all(x>0 for x in body[21:21+int(cut)]) and not any(body[21+int(cut):]),'tap/body coverage')
+                q.need(used==int(tag=='use' and hit and tap[6]),'late or missing use')
+                if used and sys.argv[4]=='check':
+                    q.need(next(prefixes)==[p+kept,int(cut),16384,0],'fresh/reused prefix')
                 if i: flights.append(flight)
                 if i and hit: matched.append(flight)
             if i: samples.append(r)
         q.need(next(eager,None) is None and next(pins,None) is None and placement,'unaccounted or absent branch')
+        q.need(all(next(it,None) is None for it in (taps,prefixes,bodies)),'extra exact markers')
         def mean(v):return statistics.mean(v) if v else None
         def ratio(a,b):return a/b if b else None
         eligible=sum(x[5] for x in samples); hits=sum(x[6] for x in samples); used=sum(x[7] for x in samples)
+        if tag=='use' and sys.argv[4]=='check': q.need(used>0,'no warm bitwise comparisons')
         asks=sum(x['diagnostics']['dflash']['asks'] for x in result[1:])
         q.need(sum(x[8] for x in samples)==used and sum(x[4] for x in samples)==sum(x['generated']-1 for x in result[1:]),'warm yield census')
         stats13.update(windows=len(samples),asks=asks,launched=len(flights),eligible=eligible,hits=hits,used=used,
