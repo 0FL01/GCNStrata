@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -20,6 +21,8 @@ struct ConversationImageKey {
     uint64_t hash = 0;
     bool operator==(const ConversationImageKey&) const = default;
 };
+
+struct ResidentCheckpointLease;
 
 struct ConversationCheckpoint {
     std::vector<int32_t> ids;
@@ -43,6 +46,8 @@ struct ConversationCheckpoint {
     // Ordinary layer-split checkpoints retain each device's running state.
     // Whole-session parking is currently single-GPU and rejects these parts.
     std::vector<ConversationCheckpoint> stage_parts;
+    // Runtime-only immutable PP4 lease. Never part of a host or disk image.
+    std::shared_ptr<const ResidentCheckpointLease> resident;
 
     size_t bytes() const {
         size_t n = ids.capacity() * sizeof(int32_t) + imgs.capacity() * sizeof(ConversationImageKey) +

@@ -102,6 +102,7 @@
 #endif
 
 #include <cuda_runtime.h>
+#include "resident_checkpoint.hpp"
 
 #include <array>
 #include <chrono>
@@ -1723,7 +1724,8 @@ public:
     explicit CheckpointPool(bool on, size_t cap = 2) : on_(on), cap_(cap) {}
     bool on() const { return on_; }
     void give(ConvCheckpoint&& c) {
-        if (!on_ || c.gdn.empty()) return;
+        // Device leases recycle on last release, never through this host pool.
+        if (!on_ || c.resident || c.gdn.empty()) return;
         clear_marks(c);
         std::lock_guard<std::mutex> lk(mu_);
         if (free_.size() < cap_) free_.push_back(std::move(c));
@@ -5311,6 +5313,35 @@ int main(int argc, char** argv) {
     if (prior_env && !micro4_price && std::strcmp(prior_env, "0")) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_R6_PRIOR must be 0 or 1\n"); return 2;
     }
+    const char* gpu_ckpt_env = std::getenv("STRATA_Q4_GPU_CKPT");
+    const bool gpu_ckpt = gpu_ckpt_env && !std::strcmp(gpu_ckpt_env, "1");
+    if (gpu_ckpt_env && !gpu_ckpt && std::strcmp(gpu_ckpt_env, "0")) {
+        std::fprintf(stderr, "strata generate: STRATA_Q4_GPU_CKPT must be 0 or 1\n"); return 2;
+    }
+    if (gpu_ckpt) {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        // Inherit the MICRO4, HEAD4 and adaptive admission checks (including
+        // fixed owners, native pack, single stream, no loans or replay).
+        const auto one = [](const char* name) {
+            const char* v = std::getenv(name);
+            return v && !std::strcmp(v, "1");
+        };
+        const char* why = !df2_head4 || !target_tp || !down5_on || !tail56_on || !df2_tap_cache ||
+            !micro4_price || !one("STRATA_GFX906_QSA_ROW") || !one("STRATA_VERIFY_ALL_RESIDENT") ||
+            o.native_preset.empty() || !o.stream_token || o.kv != "int8" || o.kv_resident || o.peer_device >= 0 || o.batch ||
+            o.prefill_auto || o.prefill_chunk < 1 || o.prefill_chunk > 4096 || o.max_context > 350000
+            ? "requires native R9 PP4, resident KV, fixed prefill <=4096, context <=350000"
+            : o.prompt_cache != 6 || o.prompt_cache_every != 16384 || o.conversation_cache_mib != 0
+            ? "requires prompt cache 6/16384 and parking disabled"
+            : slot_ckpt_move_env() || slot_copy_batchsync_env() || ckpt_park_payload_move_env() ||
+              std::getenv("STRATA_CKPT_REREAD") || std::getenv("STRATA_Q4_MAPPED_RESTORE") ||
+              std::getenv("STRATA_SLOT_COPY_DIRECT")
+            ? "incompatible slot, parking or restore controls" : nullptr;
+#else
+        const char* why = "requires gfx906 q4_lite";
+#endif
+        if (why) { std::fprintf(stderr, "strata generate: STRATA_Q4_GPU_CKPT: %s\n", why); return 2; }
+    }
     if (micro4_price && (!df2_cost_by_width || !df2_head4)) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_R6_PRIOR requires COST_BY_WIDTH and PP4 MICRO4 HEAD_TP4\n");
         return 2;
@@ -8324,6 +8355,17 @@ int main(int argc, char** argv) {
         bool live_ok = false;
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
+        std::array<strata::program::ResidentCheckpoints, 4> banks;
+        auto save_part_state = [&](size_t owner, ConvCheckpoint& c, const strata::core::SessionState& state) {
+            if (!gpu_ckpt) return checkpoint_save(c, state, g);
+            banks[owner].save_or_die(c, state);
+            return true;
+        };
+        auto restore_part_state = [&](size_t owner, const ConvCheckpoint& c, strata::core::SessionState& state) {
+            if (!gpu_ckpt) return checkpoint_restore(c, state, g);
+            banks[owner].restore_or_die(c, state);
+            return true;
+        };
         std::vector<ConvCheckpoint> checks;
         strata::core::DflashTapCarry df2_tap_carry;  // ownership of the existing ring, no feature copies
         // STRATA_CKPT_POOL: the dropped checkpoints' storage, reused.  STRATA_SLOT_CKPT_MOVE turns it on too: a moved
@@ -8727,6 +8769,7 @@ int main(int argc, char** argv) {
             c.imgs = imgs_below(req_imgs, L);
             if (parts != nullptr) {
                 if (parts->size() != stages.size() + 1) return false;
+                c.resident = std::move((*parts)[0].resident);
                 c.gdn = std::move((*parts)[0].gdn);
                 c.ple = std::move((*parts)[0].ple);
                 c.tails = std::move((*parts)[0].tails);
@@ -8756,7 +8799,7 @@ int main(int argc, char** argv) {
                         }
                         synced[k] = 1;
                         const Clock::time_point p1 = Clock::now();
-                        saved[k] = checkpoint_save(k == 0 ? c : c.stage_parts[k - 1], k == 0 ? ss : stages[k - 1]->ss, g);
+                        saved[k] = save_part_state(k, k == 0 ? c : c.stage_parts[k - 1], k == 0 ? ss : stages[k - 1]->ss);
                         sync_part[k] = std::chrono::duration<double, std::milli>(p1 - p0).count();
                         part_ms[k] = std::chrono::duration<double, std::milli>(Clock::now() - p0).count();
                     } catch (...) {
@@ -8805,7 +8848,7 @@ int main(int argc, char** argv) {
                 double sync_ms = 0.0, save_ms = 0.0;
                 if (!gpu_sync_ok()) return false;
                 lap(sync_ms);
-                if (!checkpoint_save(c, ss, g)) return false;
+                if (!save_part_state(0, c, ss)) return false;
                 lap(save_ms);
                 for (auto& st : stages) {   // a layer split's later stages: their sessions' part
                     const strata::core::OnDevice on(st->dev);
@@ -8813,7 +8856,7 @@ int main(int argc, char** argv) {
                     part.ids = c.ids;
                     if (!gpu_sync_ok()) return false;
                     lap(sync_ms);
-                    if (!checkpoint_save(part, st->ss, g)) return false;
+                    if (!save_part_state(c.stage_parts.size() + 1, part, st->ss)) return false;
                     c.stage_parts.push_back(std::move(part));
                     lap(save_ms);
                 }
@@ -8905,11 +8948,14 @@ int main(int argc, char** argv) {
                         part_at.erase(part_at.begin(), part_at.upper_bound(done));
                     }
                     bool complete = parts.size() == stages.size() + 1;
-                    for (const ConvCheckpoint& k : parts) complete = complete && !k.gdn.empty();
+                    for (const ConvCheckpoint& k : parts) complete = complete &&
+                        (gpu_ckpt ? bool(k.resident) : !k.gdn.empty());
+                    if (gpu_ckpt && !complete) banks.back().fatal("incomplete");
                     saved = !complete || checkpoint_at(done, &parts);   // an incomplete set: no checkpoint here
                 } else {
                     saved = checkpoint_at(done, nullptr, tail_checkpoint && !periodic_checkpoint);
                 }
+                if (gpu_ckpt && !saved) banks.back().fatal("publish");
                 if (!saved) { e = "saving a conversation checkpoint failed" + ckpt_why; return false; }
                 if (periodic_checkpoint) pp_next_check = done + o.prompt_cache_every;
                 if (tail_checkpoint) pp_tail_saved = true;
@@ -8931,7 +8977,7 @@ int main(int argc, char** argv) {
                     part_next[i] = done + o.prompt_cache_every;
                     ConvCheckpoint part;   // this stage's state at `done` (its stream is synchronized)
                     part.ids.assign(cur.begin(), cur.begin() + done);
-                    if (!checkpoint_save(part, stage_ss, g)) { e = "saving a checkpoint part failed"; return false; }
+                    if (!save_part_state(i, part, stage_ss)) { e = "saving a checkpoint part failed"; return false; }
                     std::lock_guard<std::mutex> lk(part_mu);
                     auto& v = part_at[done];
                     v.resize(stages.size() + 1);
@@ -10147,6 +10193,17 @@ int main(int argc, char** argv) {
         }
 #endif
         {
+            // Charge the actual post-HEAD4/TP4/EXACT free memory. Never
+            // shrink expert residency, prefill, context or lazy graph room.
+            if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
+                const strata::core::OnDevice on(d);
+                const int mib = d && o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
+                const size_t floor = size_t(std::max(d == 3 ? 2048 : 768, mib)) << 20;
+                if (!banks[d].init(d, d ? stages[d - 1]->ss : ss, g, floor)) {
+                    std::fprintf(stderr, "PP4_GPU_CKPT admission failed owner=%d reserve=%zu\n", d, floor);
+                    return 1;
+                }
+            }
             // what is left once everything is allocated: under WDDM a GPU filled to the brim does not fail, it pages -
             // and a page-in while the verify graph spins on a host flag stalls the request for good
             size_t free_b = 0, total_b = 0;
@@ -11018,6 +11075,12 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            if (gpu_ckpt && (line.rfind("BSTOP ", 0) == 0 || line.rfind("BYIELD", 0) == 0 ||
+                             line.rfind("BGEN ", 0) == 0)) {
+                std::printf("ERR GPU checkpoints do not support batch slots\n");
+                std::fflush(stdout);
+                continue;
+            }
             // --batch: BSTOP <slot> ends that slot at its next batch window; BGEN <slot> <max_new> ... reads the
             // request's prompt and first token as a GEN 1, then continues it in that slot
             if (line.rfind("BSTOP ", 0) == 0) {
@@ -11144,6 +11207,7 @@ int main(int argc, char** argv) {
                     std::fflush(stdout);
                 };
                 strata::core::progress_at(save ? "saving a session" : "restoring a session");
+                if (gpu_ckpt) { refuse("GPU checkpoints do not support session files"); continue; }
                 if (path.empty()) { refuse("missing path"); continue; }
                 if (!stages.empty() || multi_gpu) { refuse("session files do not support --layer-split"); continue; }
                 if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
@@ -11848,11 +11912,11 @@ int main(int argc, char** argv) {
                     reread_to = resume;
                     std::fprintf(stderr, "strata serve: STRATA_CKPT_REREAD: reading %lld tokens again instead of "
                                          "restoring\n", (long long) resume);
-                } else if (c == nullptr || !checkpoint_restore(*c, ss, g) || c->stage_parts.size() != stages.size() ||
+                } else if (c == nullptr || !restore_part_state(0, *c, ss) || c->stage_parts.size() != stages.size() ||
                            [&] {
                                for (size_t i = 0; i < stages.size(); ++i) {
                                    const strata::core::OnDevice on(stages[i]->dev);
-                                   if (!checkpoint_restore(c->stage_parts[i], stages[i]->ss, g)) return true;
+                                   if (!restore_part_state(i + 1, c->stage_parts[i], stages[i]->ss)) return true;
                                }
                                return false;
                            }()) {
@@ -13484,6 +13548,13 @@ int main(int argc, char** argv) {
             if (!ver.wait_commit(err)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
+            }
+
+            // Width graphs are lazy. Recheck all owners after each drained
+            // request, including STOP, before publishing live state or DONE.
+            if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
+                const strata::core::OnDevice on(d);
+                if (!banks[d].post_graph(dec_windows)) banks[d].fatal("post_graph");
             }
 
             if (df2 && dec_windows > 0) {
