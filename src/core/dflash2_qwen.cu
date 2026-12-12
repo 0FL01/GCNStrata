@@ -532,7 +532,7 @@ struct Drafter::Impl {
     float* rounded = nullptr;
     cudaStream_t st = nullptr;
     cublasHandle_t blas = nullptr;
-    cudaEvent_t events[11]{};
+    cudaEvent_t events[13]{};
     __half* mirror_half = nullptr;
     float* mirror_taps = nullptr;
     std::vector<void*> allocations;
@@ -824,8 +824,8 @@ struct Drafter::Impl {
                 l.kc_reference = alloc<float>(kWindow * kKV);
                 l.vc_reference = alloc<float>(kWindow * kKV);
             } else {
-                l.kc = alloc<__half>(kWindow * kKV);
-                l.vc = alloc<__half>(kWindow * kKV);
+                l.kc = alloc<__half>((kWindow + (borrow.body_only ? kBlock : 0)) * kKV);
+                l.vc = alloc<__half>((kWindow + (borrow.body_only ? kBlock : 0)) * kKV);
             }
         }
         float f_cpu[64];
@@ -906,7 +906,7 @@ struct Drafter::Impl {
     void dense(Packed w, Quant a, float* y, int n, int hint = 0) {
         packed_product(w, a, {{y, nullptr, nullptr}, {w.out, 0, 0}}, n, layout ? layout : hint, st);
     }
-    void append(const float* taps, int64_t p, int n) {
+    void append(const float* taps, int64_t p, int n, bool spare = false) {
         if (packed) {
             quantize(taps, kTapWidth, n, aq);
             dense(pfc, aq, x, n, 2);
@@ -926,11 +926,12 @@ struct Drafter::Impl {
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (l.kc_reference)
                 store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc_reference, l.vc_reference, p);
+            else if (spare) store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc + kWindow*kKV, l.vc + kWindow*kKV, 0);
             else store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc, l.vc, p);
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing) {
+    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing, int tail = 0) {
         embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
@@ -946,7 +947,8 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            attend3_part_kernel<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail);
+            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
@@ -1132,6 +1134,36 @@ void Drafter::mirror(const uint16_t* host_half, int64_t p, int rows) {
     offload_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
     context(d.mirror_taps,p,rows);
     check(cudaEventRecord(d.events[2],d.st), "mirror end");
+}
+// Spare suffix slots never alias the rolling committed mirror, even on wrap.
+// Do not advance lo/hi: the next real mirror starts at p, not p+rows.
+void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor, Timing& t, uint16_t* output) {
+    auto& d = *impl_;
+    if (!d.borrow.body_only || d.device != 0 || !input || d.empty || p != d.hi || rows < 1 || rows > kBlock ||
+        anchor < 0 || anchor >= kVocab || t.replay != 5)
+        throw std::invalid_argument("invalid provisional context");
+    const OnDevice on(d.device);
+    const int size = rows * kTapWidth;
+    check(cudaEventRecord(d.events[11],d.st), "partial start");
+    check(cudaMemcpyAsync(d.mirror_half,input,size*sizeof(__half),cudaMemcpyHostToDevice,d.st), "partial taps");
+    check(cudaEventRecord(d.events[12],d.st), "partial copied");
+    offload_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
+    d.append(d.mirror_taps,p,rows,true);
+    check(cudaEventRecord(d.events[0],d.st), "partial encoded");
+    d.block_packed(anchor,p+rows,kBlock,&t,rows);
+    check(cudaEventRecord(d.events[1],d.st), "partial body");
+    if (output) {
+        offload_pack<<<kBlock*kWidth/256,256,0,d.st>>>(d.x,d.mirror_half);
+        check(cudaMemcpyAsync(output,d.mirror_half,kBlock*kWidth*sizeof(__half),cudaMemcpyDeviceToHost,d.st), "partial residual");
+        check(cudaEventRecord(d.events[2],d.st), "partial returned");
+    }
+    check(cudaGetLastError(), "partial launch");
+}
+void Drafter::provisional_times(float& copy, float& encode) {
+    auto& d = *impl_;
+    const OnDevice on(d.device);
+    check(cudaEventElapsedTime(&copy,d.events[11],d.events[12]), "partial DMA time");
+    check(cudaEventElapsedTime(&encode,d.events[12],d.events[0]), "partial encode time");
 }
 void Drafter::mirror_done(float& copy_ms, float& encode_ms) {
     auto& d = *impl_;

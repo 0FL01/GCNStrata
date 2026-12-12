@@ -14,6 +14,8 @@ class OverlapProbe {
     struct Stamp { cudaEvent_t begin{}, end{}; float ms{}; bool submitted{}; } pp[4];
     core::Verifier& ver;
     core::Verifier::Submit submitted;
+    core::Verifier::LateProbe hooks;
+    double helpers{}, submitted_at{};
     std::thread worker;
     Clock::time_point start;
     double launch{}, done{}, queued{}, woke{};
@@ -41,6 +43,37 @@ public:
         std::array<int,4> anchors{};
         for (int i=0; i<4; ++i) anchors[i]=tokens[i%T];
         timing = {};
+        helpers=-1; // odd widths have no target TP4 publication
+        if (draft.late) {
+            if (T<1 || T>8) return false;
+            hooks.before_helpers=[this]{ helpers=now(); };
+            // Called on the PP2 owner only AFTER this epoch's sink event record.
+            // The ring cannot be reused until finish joins this worker.
+            hooks.staged=[this,&draft,p,T,anchor=tokens[T-1]](cudaEvent_t ev) {
+                if (worker.joinable()) { failed=true; return; }
+                queued=now();
+                try {
+                    worker=std::thread([this,&draft,p,T,anchor,ev] {
+                        try {
+                            woke=now();
+                            const auto deadline=Clock::now()+std::chrono::seconds(5);
+                            {
+                                const core::OnDevice on(2);
+                                OffloadBody::await([&]{return cudaEventQuery(ev);},deadline);
+                            }
+                            launch=now();
+                            draft.partial(p,T,anchor,timing);
+                            submitted_at=now();
+                            draft.complete_partial(deadline);
+                            done=now();
+                        } catch (const std::exception& e) {
+                            std::fprintf(stderr,"late replay: %s\n",e.what());
+                            failed=true;
+                        }
+                    });
+                } catch (...) { failed=true; }
+            };
+        }
         for (int i=0; i<4; ++i) {
             const core::OnDevice on(i);
             auto& stage = pp[i];
@@ -50,7 +83,7 @@ public:
         submitted = [this,&draft,anchors,p,gate,enqueue](int dev, cudaStream_t stream) {
             if (dev<0 || dev>=4 || cudaEventRecord(pp[dev].end,stream)!=cudaSuccess) { failed=true; return; }
             pp[dev].submitted = true;
-            if (dev!=gate) return;
+            if (draft.late || dev!=gate) return;
             queued=now();
             try {
                 worker = std::thread([this,&draft,anchors,p,gate,enqueue] {
@@ -71,7 +104,7 @@ public:
                 });
             } catch (...) { failed=true; }
         };
-        ver.observe_submit(&submitted);
+        ver.observe_submit(&submitted,draft.late ? &hooks : nullptr);
         start = Clock::now();
         for (int i=0; i<4; ++i) {
             const core::OnDevice on(i);
@@ -85,6 +118,16 @@ public:
         if (!worker.joinable()) return false;
         worker.join();
         if (!ok || failed) return false;
+        const double joined_worker=now();
+        if (draft.late) {
+            if ((T%2==0) != (helpers>=0)) return false;
+            float dma=0,encode=0;
+            try { draft.partial_times(timing,dma,encode); }
+            catch (const std::exception& e) { std::fprintf(stderr,"late timing: %s\n",e.what()); return false; }
+            std::fprintf(stderr,"LATE13 %lld %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %d %d\n",
+                         (long long)p,T,launch,submitted_at,done,helpers,verify,joined_worker,dma,encode,
+                         timing.layers_ms,timing.total_ms,timing.selector_ms,helpers<0 ? -1 : int(done<=helpers),int(done<=verify));
+        }
         if (draft.defer()) {
             try {
                 // No completion timestamp for already finished device work.
@@ -94,7 +137,7 @@ public:
                 done=ready ? verify : now();
             } catch (...) { return false; }
         }
-        const double joined = now();
+        const double joined = draft.late ? joined_worker : now();
         for (int i=0; i<4; ++i) {
             const core::OnDevice on(i);
             auto& stage = pp[i];

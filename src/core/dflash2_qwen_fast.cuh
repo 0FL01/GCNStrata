@@ -256,10 +256,11 @@ __global__ void __launch_bounds__(256) planar_kernel(
     }
 }
 
+template<bool Provisional>
 __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restrict__ q, const float* __restrict__ kb,
                                                             const float* __restrict__ vb, const __half* __restrict__ kc,
                                                             const __half* __restrict__ vc, int64_t lo0,
-                                                            int n_ring, int rows, float* part) {
+                                                            int n_ring, int rows, float* part, int tail) {
     __shared__ __half2 qs[kBlock * 4][kH / 2 + 1];
     __shared__ __half2 ks[kChunk][kH / 2 + 1];
     __shared__ __half2 vs[kChunk][kH / 2 + 1];
@@ -275,7 +276,8 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
         const int j = i / (kH / 2), d2 = i % (kH / 2), kk = k0 + j;
         __half2 kv = __floats2half2_rn(0.f, 0.f), vv = kv;
         if (kk < n_ring) {
-            const size_t slot = (size_t) ((lo0 + kk) & (kWindow - 1));
+            size_t slot = (size_t) ((lo0 + kk) & (kWindow - 1));
+            if constexpr (Provisional) if (kk >= n_ring - tail) slot = kWindow + kk - (n_ring - tail);
             kv = reinterpret_cast<const __half2*>(kc + slot * kKV + kvh * kH)[d2];
             vv = reinterpret_cast<const __half2*>(vc + slot * kKV + kvh * kH)[d2];
         } else if (kk < n_keys) {

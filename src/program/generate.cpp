@@ -13389,7 +13389,7 @@ int main(int argc, char** argv) {
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
                 if (target_tp) ver.picks_only(false);
-                if (probing && !overlap->finish(window_ok,T,p,*offload)) {
+                if (probing && (!offload->late || !window_ok || drive.d.failed) && !overlap->finish(window_ok,T,p,*offload)) {
                     std::printf("ERR overlap replay or verification failed: %s\n",err.c_str()); return 1;
                 }
                 if (!window_ok || drive.d.failed) {
@@ -13419,6 +13419,9 @@ int main(int argc, char** argv) {
                 const int kept_rows = merged ? T : strata::core::serve_stop_bound(a + 1, max_new - produced_n, outv.data(), [&](int32_t y) {
                     return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
                 });
+                if (probing && offload->late && !overlap->finish(true,T,p,*offload)) {
+                    std::printf("ERR late replay failed\n"); return 1;
+                }
                 if (from_sfx) { ++sfx_windows; sfx_drafts += T - 1; sfx_ok += a; }
                 if (chain_n > 0) { ++chain_windows; chain_drafts += chain_n; chain_ok += std::max(0, a - (proposal_width - 1)); }
                 if (!from_sfx && !first_window)

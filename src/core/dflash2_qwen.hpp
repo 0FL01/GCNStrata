@@ -77,6 +77,8 @@ public:
     // Private PP offload only. Caller owns the FP16 staging buffers and
     // must keep them live until the body stream has drained.
     void mirror(const uint16_t* host_half, int64_t p, int rows);
+    void provisional(const uint16_t* host_half, int64_t p, int rows, int anchor, Timing& t, uint16_t* output);
+    void provisional_times(float& copy, float& encode);
     void mirror_done(float& copy_ms, float& encode_ms);
     void replay_body(int32_t anchor, int64_t p, int n, Timing& timing, uint16_t* host_out, bool defer=false);
     void drain_body(Timing& timing, bool host_out);

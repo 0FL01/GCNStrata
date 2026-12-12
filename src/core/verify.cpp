@@ -3871,6 +3871,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
             if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
                 dq::sink_stage_rows(taps_ + (size_t) k * g.n_embd, T, (int64_t) dq::kTaps * g.n_embd, (int) g.n_embd, k, pos0, cs_);
         if (cudaEventRecord(sink_ev_, cs_) != cudaSuccess) { err = "verify: DFlash2 taps event record"; return false; }
+        if (late_probe_ && device_ == 2) {
+            if (lb_ > 20 || le <= 28 || !dq::kBlockInput || T > 8) { err = "late PP2 tap ownership"; return false; }
+            late_probe_->staged(sink_ev_);
+        }
         return true;
     };
     if (chain) {   // capture the next stage's window here, on this thread, so the helper only stages and launches

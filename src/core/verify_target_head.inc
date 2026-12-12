@@ -163,6 +163,7 @@ bool Verifier::top_launch(int T, std::string& err) {
         }
         _mm_pause();
     }
+    if (late_probe_) late_probe_->before_helpers();
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
         if (cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||

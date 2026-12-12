@@ -1,5 +1,7 @@
 #pragma once
 #include <chrono>
+#include <cstring>
+#include <thread>
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
@@ -38,6 +40,7 @@ class OffloadBody {
     static void pack(const float*, uint16_t*, int) { throw std::runtime_error("F16C required"); }
 #endif
 public:
+    bool late=false;
     int dev=-1, gate=-1, mode=-1, n=0, passes=0, wire=0;
     void init(const char* config, const char* path, const std::string& target) {
         char extra;
@@ -48,6 +51,10 @@ public:
 #if defined(__x86_64__) && defined(__GNUC__)
         if (!__builtin_cpu_supports("f16c")) throw std::runtime_error("F16C required");
 #endif
+        late=std::getenv("STRATA_OFF13_LATE")!=nullptr;
+        if (late && (dev!=0 || gate!=2 || (mode && mode!=5) || n!=8 || passes!=1 ||
+                     std::getenv("STRATA_OFF13_QUEUE") || std::getenv("STRATA_OFF13_DEFER")))
+            throw std::invalid_argument("late probe requires PP2 -> PP0 single B8");
         const core::OnDevice on(dev);
         size_t before=0, after=0, total=0;
         check(cudaMemGetInfo(&before,&total));
@@ -105,6 +112,51 @@ public:
         std::fprintf(stderr,"MIR13 %d %d %.6f %.6f %.6f %.6f %.6f %.6f\n",int(initial),copied,
                      pack_ms,submit_ms,dma,encode,wait,elapsed(started));
         copied=0;
+    }
+    // Only the worker polls; never wait inside a coupled graph or enqueue a
+    // device-side gate. Stop the diagnostic on timeout, without reusing buffers.
+    template<class Query> static void await(Query query, Clock::time_point deadline) {
+        for (;;) {
+            auto status=query();
+            if (status==cudaSuccess) return;
+            if (status!=cudaErrorNotReady) check(status);
+            if (Clock::now()>=deadline) throw std::runtime_error("late probe timeout");
+            std::this_thread::yield();
+        }
+    }
+    void partial(int64_t p, int rows, int anchor, core::dflash2_qwen::Timing& t) {
+        if (copied || rows<1 || rows>8) throw std::logic_error("partial staging reuse");
+        for (int r=0; r<rows; ++r) {
+            auto* dst=input+r*taps;
+            pack(kernels::dflash_qwen::sink_row(p+r),dst,3*width);
+            for (int j=3; j<5; ++j) std::memcpy(dst+j*width,dst+2*width,width*sizeof(*dst));
+        }
+        if (!mode) return; // matched sham includes CPU pack
+        t.replay=5;
+        body->provisional(input,p,rows,anchor,t,output);
+    }
+    void complete_partial(Clock::time_point deadline) {
+        if (!mode) return;
+        const core::OnDevice on(dev);
+        await([&]{return cudaStreamQuery(body->stream());},deadline);
+        if (wire) {
+            const core::OnDevice receiver(3);
+            check(cudaEventRecord(arrival[0],landing));
+            check(cudaMemcpyAsync(discard,output,n*width*sizeof(uint16_t),cudaMemcpyHostToDevice,landing));
+            check(cudaEventRecord(arrival[1],landing));
+            await([&]{return cudaEventQuery(arrival[1]);},deadline);
+        }
+    }
+    void partial_times(core::dflash2_qwen::Timing& t, float& dma, float& encode) const {
+        if (!mode) return;
+        body->drain_body(t,wire);
+        body->provisional_times(dma,encode);
+        if (wire) {
+            const core::OnDevice receiver(3);
+            float upload=0;
+            check(cudaEventElapsedTime(&upload,arrival[0],arrival[1]));
+            t.selector_ms=upload;
+        }
     }
     bool defer() const {
         return mode && !wire && passes==1 && std::getenv("STRATA_OFF13_DEFER");
