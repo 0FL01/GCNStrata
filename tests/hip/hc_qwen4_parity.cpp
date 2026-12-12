@@ -133,31 +133,39 @@ int main(int argc,char** argv) {
  setvbuf(stdout,nullptr,_IONBF,0);
  if(argc==1){std::puts("qwen4_hc_parity requires actual --down/--inject/--x fixtures under an owned lease");return 77;}
  try {
-  const auto o=ct::options(argc,argv);const auto t=o.t;const int device=int(o.device),mode=int(o.mode);
+  const auto o=ct::options(argc,argv);const int device=int(o.device),mode=int(o.mode);
   clean_environment();
   ct::need(setenv("STRATA_Q4_HC",mode==1?"1":"2",1)==0,"set mode");
   ct::need(setenv("STRATA_Q4_HC_SMALL_ROWS",o.small?"1":"0",1)==0,"set small admission");
   ct::need(setenv("STRATA_Q4_HC_SHORT_INJECT",o.tiny?"1":"0",1)==0,"set short injection");
   if(o.tiny)std::puts(R"({"kind":"short_inject","tile":"16x4","split":3,"down":"library"})");
+  if(o.sweep)std::puts(R"({"kind":"short_inject_sweep","first":96,"last":768,"exclude":512,"shapes":672,"bench":0})");
   auto w=load<uint16_t>(o.down,256*8192),wi=load<uint16_t>(o.inject,4*8192),x=load<uint16_t>(o.x,size_t(o.source_rows)*8192);
   finite_bf16(w);finite_bf16(wi);finite_bf16(x);
-  const auto source_x_hash=hash(x.data(),x.size()*2);x.resize(size_t(t)*8192);
+  const auto source_x_hash=hash(x.data(),x.size()*2);x.resize(size_t(o.t)*8192);
   const auto metadata=hp::scan(w.data());
   std::printf("{\"kind\":\"identity\",\"protocol\":3,\"mode\":%d,\"hpa\":%u,\"small\":%u,\"device\":%d,\"T\":%u,\"N\":256,\"K\":8192,\"source_rows\":%u,\"actual_weight\":true,\"actual_activation\":true,\"actual_prefix_replay\":%s,\"runtime_small_chunk_capture\":false,\"down_weight_fnv64\":\"%016llx\",\"inject_weight_fnv64\":\"%016llx\",\"source_activation_fnv64\":\"%016llx\",\"activation_fnv64\":\"%016llx\",\"bench\":%u,\"reps\":%u,\"rounds\":%u,\"witnesses\":%u}\n",
-   mode,o.hpa,o.small,device,t,o.source_rows,o.source_rows!=t?"true":"false",(unsigned long long)hash(w.data(),w.size()*2),(unsigned long long)hash(wi.data(),wi.size()*2),(unsigned long long)source_x_hash,(unsigned long long)hash(x.data(),x.size()*2),o.bench,o.reps,o.rounds,o.witnesses);
+   mode,o.hpa,o.small,device,o.t,o.source_rows,o.source_rows!=o.t?"true":"false",(unsigned long long)hash(w.data(),w.size()*2),(unsigned long long)hash(wi.data(),wi.size()*2),(unsigned long long)source_x_hash,(unsigned long long)hash(x.data(),x.size()*2),o.bench,o.reps,o.rounds,o.witnesses);
   if(o.check_only){std::puts("{\"kind\":\"done\",\"status\":\"CPU_INPUTS_ONLY\",\"device_parity\":false}");return 0;}
   ck(cudaSetDevice(device));cudaDeviceProp p{};ck(cudaGetDeviceProperties(&p,device));
   ct::need(!std::strncmp(p.gcnArchName,"gfx906",6)&&(p.gcnArchName[6]==0||p.gcnArchName[6]==':')&&p.warpSize==64,"gfx906 wave64 required");
   std::printf("{\"kind\":\"device\",\"device\":%d,\"arch\":\"%s\",\"wave_size\":%d}\n",device,p.gcnArchName,p.warpSize);
   if(o.hpa)std::printf("{\"kind\":\"weights_hpa_metadata\",\"descriptor\":\"by_value\",\"descriptor_bytes\":48,\"slabs\":4,\"admitted_slabs\":%u,\"requested_device_bytes\":0,\"startup_scan_timed\":false}\n",hp::admitted_slabs(metadata));
   Stream stream;const auto s=stream.value;Blas blas(s);
-  Buffer<uint16_t> dw(w.size()),dwi(wi.size()),dx(x.size());dw.put(w);dwi.put(wi);dx.put(x);
+  Buffer<uint16_t> dw(w.size()),dwi(wi.size());dw.put(w);dwi.put(wi);
+  // Reuse the fixture, stream and BLAS handle. Keep allocation canaries at
+  // the actual prefix boundary, including the final partial wave.
+  for(unsigned t=o.sweep?96:o.t;t<=o.t;++t) {
+  if(o.sweep && t==512)continue;
+  Buffer<uint16_t> dx(size_t(t)*8192);
+  if(o.sweep)dx.put(std::vector<uint16_t>(x.begin(),x.begin()+dx.n));else dx.put(x);
   Buffer<uint32_t> lo(size_t(t)*256),observed(size_t(t)*256),di(size_t(t)*4),partial(size_t(t)*12),refd(size_t(t)*256),refi(size_t(t)*4);
   Drain drain{s};
   auto reset=[&]{lo.poison();observed.poison();di.poison();partial.poison();};
   auto reference=[&]{const float one=1,zero=0;refd.poison();refi.poison();
    bc(cublasGemmEx(blas.value,CUBLAS_OP_T,CUBLAS_OP_N,256,t,8192,&one,dw.dev(),CUDA_R_16BF,8192,dx.dev(),CUDA_R_16BF,8192,&zero,refd.dev(),CUDA_R_32F,256,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT));
    bc(cublasGemmEx(blas.value,CUBLAS_OP_T,CUBLAS_OP_N,4,t,8192,&one,dwi.dev(),CUDA_R_16BF,8192,dx.dev(),CUDA_R_16BF,8192,&zero,refi.dev(),CUDA_R_32F,4,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT));
+   if(o.sweep)return; // same-stream verify reads both references and all guards
    ck(cudaStreamSynchronize(s));finite(refd.read());finite(refi.read());dw.read(true);dwi.read(true);dx.read(true);
   };
   auto down=[&](bool use_hpa){
@@ -190,6 +198,7 @@ int main(int argc,char** argv) {
    return hash(got.data(),got.size()*4)^hash(gi.data(),gi.size()*4);
   };
   reference();reset();pair(o.hpa,true);const uint64_t original=verify("stream_actual_capture",true,false);
+  if(o.sweep)continue; // stream full-word check only; single-shape gate owns graph and timing
   Graph graph;ck(cudaStreamBeginCapture(s,cudaStreamCaptureModeThreadLocal));pair(o.hpa,true);ck(cudaStreamEndCapture(s,&graph.graph));
   ck(cudaGraphInstantiate(&graph.executable,graph.graph,nullptr,nullptr,0));reset();ck(cudaGraphLaunch(graph.executable,s));ct::need(verify("graph_actual_capture",true,false)==original,"graph fingerprint changed");
   for(size_t i=0;i<std::min<size_t>(64,x.size());++i)dx.host()[i]^=0x8000u;
@@ -236,6 +245,7 @@ int main(int argc,char** argv) {
     std::printf("{\"kind\":\"timing\",\"arm\":\"%s\",\"round\":%u,\"order\":%u,\"reps\":%u,\"T\":%u,\"gpu_ms\":%.9g,\"wall_ms\":%.9g,\"scope\":\"%s\",\"fullword\":true,\"immutable_inputs\":true,\"guards_pass\":true,\"private_partial_storage\":true,\"observer_copy_timed\":false,\"startup_scan_timed\":false,\"runtime_cache_lookup_timed\":false}\n",arm,round,order,o.reps,t,gpu_ms/o.reps,wall_ms,isolated?"injection_only":"complete_down_plus_injection_pair");
    }
   }
+  } // shape loop
   std::printf("{\"kind\":\"done\",\"status\":\"PASS\",\"protocol\":3,\"timing_records\":%u,\"adverse_records\":%u,\"mode_records\":%u,\"scope\":\"production HC component; not E2E qualification\"}\n",o.bench?o.rounds*2*(1+o.tiny):0,o.witnesses?unsigned(ct::Adverse::count):0,o.witnesses?4:0);
   return 0;
  }catch(const std::exception& e){std::fprintf(stderr,"qwen4_hc_parity: %s\n",e.what());return 1;}

@@ -24,7 +24,7 @@ inline bool small_rows(unsigned t) {
 }
 struct Options {
     unsigned t=0, device=0, mode=0, hpa=0, small=0, source_rows=0;
-    unsigned tiny=0, bench=0, reps=8, rounds=2, witnesses=0, check_only=0;
+    unsigned tiny=0, sweep=0, bench=0, reps=8, rounds=2, witnesses=0, check_only=0;
     std::string down, inject, x;
 };
 inline Options options(int argc, const char* const* argv) {
@@ -42,6 +42,7 @@ inline Options options(int argc, const char* const* argv) {
         else if (key=="--mode") o.mode=integer(v);
         else if (key=="--hpa") o.hpa=integer(v);
         else if (key=="--short-inject") o.tiny=integer(v);
+        else if (key=="--sweep") o.sweep=integer(v);
         else if (key=="--small") o.small=integer(v);
         else if (key=="--x-source-rows") o.source_rows=integer(v);
         else if (key=="--bench") o.bench=integer(v);
@@ -54,6 +55,10 @@ inline Options options(int argc, const char* const* argv) {
     need((o.mode==1 || o.mode==2) && o.device<64 && o.hpa<=1 && o.small<=1 &&
          o.bench<=1 && o.witnesses<=1 && o.check_only<=1,
          "unsupported mode/device/boolean option");
+    need(o.sweep<=1 && (!o.sweep || (o.tiny==1 && !o.bench && o.source_rows==4096 &&
+         !seen.count("--t") && !seen.count("--rounds") && !seen.count("--reps"))),
+         "sweep requires short injection, X4096, bench=0 and no shape/timing overrides");
+    if (o.sweep) o.t=768; // identity pins the maximum prefix; each shape uses its exact extent
     need(o.tiny<=1 && (!o.tiny || (o.mode==1 && !o.small && !o.hpa && o.t>=96 && o.t<=768 && o.t!=512)),
          "short injection requires mode1, T96..768 except T512 and no other HC options");
     need(o.tiny || baseline_rows(o.t) || (o.small==1 && o.mode==1 && small_rows(o.t)),
