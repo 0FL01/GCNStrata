@@ -13514,13 +13514,18 @@ int main(int argc, char** argv) {
                                 const float* residual = swift_early ? swift_early->take(
                                     p, kept_rows, a, anchor, B, merged || !timed_round || stop_req.load()) : nullptr;
                                 reused_body = residual != nullptr;
-                                auto r = df2->ask(anchor, np, B, nullptr, nullptr, residual);
+                                static const char* trace = std::getenv("STRATA_SWIFT17_AUDIT");
+                                static thread_local std::array<float, 8 * strata::core::dflash2_qwen::kWidth> hidden;
+                                strata::core::dflash2_qwen::Timing timing;
+                                auto r = df2->ask(anchor, np, B, trace ? &timing : nullptr,
+                                                  trace ? hidden.data() : nullptr, residual);
                                 if (reused_body && !swift_early->valid_proposal(r)) {
                                     // Numerical rejection after a fully drained ask is recoverable;
                                     // submission or synchronization errors are not.
                                     reused_body = false;
                                     retried = true;
-                                    r = df2->ask(anchor, np, B);
+                                    r = df2->ask(anchor, np, B, trace ? &timing : nullptr,
+                                                 trace ? hidden.data() : nullptr);
                                 }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
@@ -13532,6 +13537,33 @@ int main(int argc, char** argv) {
                                     for (int j = 0; j < strata::core::dflash2_qwen::kTop; ++j)
                                         (id[j] == r.tokens[(size_t) i] ? mine : other) = std::max(id[j] == r.tokens[(size_t) i] ? mine : other, u[j]);
                                     df2_margin[i] = mine - other;
+                                }
+                                if (trace) {
+                                    // Separate observer: never request RECORD/REPLAY (incompatible with early).
+                                    static int remaining = 3600;
+                                    if (remaining-- <= 0 || !req_sp.greedy || B != 8 || r.steps != 7 || retried ||
+                                        !swift_early || rec || !std::getenv("STRATA_SWIFT17") ||
+                                        std::strcmp(trace, std::getenv("STRATA_SWIFT17")) != 0)
+                                        throw std::runtime_error("invalid Swift17 audit");
+                                    strata::core::dflash2_qwen::Drafter::EdgeBlock edges;
+                                    static thread_local std::array<float, 7 * strata::core::dflash2_qwen::kWidth> corrected;
+                                    df2->read_b8_edges(edges, corrected.data());
+                                    const bool native = !std::strcmp(trace, "native");
+                                    int32_t shadow[14];
+                                    if (native) df2->shadow_b8(anchor, shadow);
+                                    const int32_t hit = reused_body;
+                                    const float ms[] = {timing.layers_ms, timing.head_ms, timing.selector_ms, timing.total_ms};
+                                    auto* f = std::fopen("/pilot/audit.bin", "ab");
+                                    if (!f) throw std::runtime_error("cannot open Swift17 trace");
+                                    const auto put = [f](const auto* ptr, size_t n) {
+                                        return std::fwrite(ptr, sizeof(*ptr), n, f) == n;
+                                    };
+                                    const bool ok = put(&np, 1) && put(&anchor, 1) && put(r.top_ids.data(), 112) &&
+                                        put(r.unary.data(), 112) && put(edges.data(), edges.size()) &&
+                                        put(hidden.data(), hidden.size()) && put(df2_margin, 7) && put(r.tokens.data(), 7) &&
+                                        put(&hit, 1) && put(ms, 4) && (native ? put(shadow, 14) :
+                                                                      put(corrected.data(), corrected.size()));
+                                    if (std::fclose(f) || !ok) throw std::runtime_error("incomplete Swift17 trace");
                                 }
                                 if (rec != nullptr) {
                                     const int64_t key[3] = {np, anchor, B};

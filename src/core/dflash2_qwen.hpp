@@ -83,6 +83,12 @@ public:
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
                const float* verdict_residual = nullptr);
 
+    // Immediately after a synchronous B8 ask, before the next context/ask.
+    // Skip unused predecessor rows at step zero (never initialized).
+    using EdgeBlock = std::array<float, kTop + (kBlock - 2) * kTop * kTop>;
+    void shadow_b8(int anchor, int32_t* tokens);
+    void read_b8_edges(EdgeBlock& dst, float* corrected) const;
+
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.
     void split_head(bool enabled, size_t primary_floor = 256u << 20, size_t later_floor = 256u << 20);

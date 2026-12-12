@@ -420,12 +420,18 @@ __global__ void edges_kernel(const DeviceResult* raw, const float* projected, Ma
     }
 }
 
+template <bool Calibrated>
 __global__ void walk_kernel(DeviceResult* out, const float* edges, int steps) {
     int prev = 0;
     for (int s = 0; s < steps; ++s) {
         const float* e = edges + (s * kTop + prev) * kTop;
         int best = 0;
-        for (int b = 1; b < kTop; ++b) if (e[b] > e[best]) best = b;
+        float high = -INFINITY;
+        for (int b = 0; b < kTop; ++b) {
+            const float u = out->unary[s * kTop + b];
+            const float score = Calibrated ? u + .75f * (e[b] - u) : e[b];
+            if (score > high) { best = b; high = score; }
+        }
         out->tokens[s] = out->ids[s * kTop + best];
         out->prob[s] = 1.f;  // reference's T=0 is a one-hot proposal law
         prev = best;
@@ -487,6 +493,40 @@ void validate_draft(const GgufFile& f) {
 #include "dflash2_qwen_inspect.cuh"
 #endif
 
+// Swift16 pilot export, down transposed for coalesced wave reads. No selector weights.
+struct Swift16 {
+    float mean[2048], inv[2048], down[32][3][2048], depth[7][32], up[32][2048];
+};
+
+__global__ void swift16_down(const Swift16* w, const float* h, float* z) {
+    const int t = blockIdx.y, r = blockIdx.x, i = threadIdx.x;
+    float sum = 0;
+    for (int j = i; j < 2048; j += 256) {
+        const float mean = w->mean[j], inv = w->inv[j];
+        #pragma unroll
+        for (int a = 0; a < 3; ++a) {
+            const int row = a == 2 ? 0 : t + 1 - a;
+            const float x = fminf(5.f, fmaxf(-5.f, (h[row * 2048 + j] - mean) * inv));
+            sum = fmaf(a ? .5f * x : x, w->down[r][a][j], sum);
+        }
+    }
+    __shared__ float waves[4];
+    for (int d = 32; d; d >>= 1) sum += __shfl_xor(sum, d, 64);
+    if (!(i & 63)) waves[i >> 6] = sum;
+    __syncthreads();
+    if (!i) z[t * 32 + r] = tanhf(waves[0] + waves[1] + waves[2] + waves[3] + w->depth[t][r]);
+}
+
+__global__ void swift16_up(const Swift16* w, const float* h, const float* z, Quant dst, float* audit) {
+    const int t = blockIdx.y, j = blockIdx.x * 256 + threadIdx.x, k = t * 2048 + j;
+    float delta = 0;
+    #pragma unroll
+    for (int r = 0; r < 32; ++r) delta = fmaf(z[t * 32 + r], w->up[r][j], delta);
+    const float y = h[2048 + k] + .5f * delta;
+    if (audit) audit[k] = y;
+    quant_block<true>(y, j & 31, dst.q + k, dst.d, dst.sum, k / 32);
+}
+
 struct Layer {
     Matrix ap, fp, q, k, v, o, gate, up, down;
     Packed pap, pfp, qkv, po, gu, pdown;
@@ -534,6 +574,9 @@ struct Drafter::Impl {
     int head_mode = 0, layout = 0;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
+    Swift16* adapter = nullptr;
+    Swift16* shadows[2]{};
+    bool calibrated = false, audit = false;
     Packed pfc, phead, psel;
     float* rounded = nullptr;
     cudaStream_t st = nullptr;
@@ -864,6 +907,34 @@ struct Drafter::Impl {
             check(cudaStreamSynchronize(st), "initialize private body");
             return;
         }
+        const auto mode = env("STRATA_SWIFT17", "native");
+        calibrated = mode != "native";
+        audit = std::getenv("STRATA_SWIFT17_AUDIT") != nullptr;
+        if ((calibrated || audit) && ((calibrated && mode != "base" && mode != "strict") || !packed ||
+            kWidth != 2048 || head_mode != 8 || map(t, "output.weight", {kWidth, kVocab}, {Q8_0}).type != Q8_0))
+            throw std::invalid_argument("invalid Swift17 mode or head");
+        const auto load_frozen = [&](bool strict) {
+            auto w = std::make_unique<Swift16>();
+            auto* file = std::fopen(strict ? "/pilot/strict.bin" : "/pilot/base.bin", "rb");
+            if (!file) throw std::runtime_error("missing Swift17 export");
+            const bool ok = std::fread(w.get(), sizeof(Swift16), 1, file) == 1 && std::fgetc(file) == EOF;
+            std::fclose(file);
+            uint64_t hash = 14695981039346656037ull;
+            for (size_t i = 0; i < sizeof(Swift16); ++i)
+                hash = (hash ^ reinterpret_cast<const unsigned char*>(w.get())[i]) * 1099511628211ull;
+            if (!ok || hash != (strict ? 0x94eeaf4b0fa78193ull : 0x3811f9fe4328e1b0ull))
+                throw std::runtime_error("wrong Swift17 export");
+            auto* dst = alloc<Swift16>(1);
+            check(cudaMemcpy(dst, w.get(), sizeof(Swift16), cudaMemcpyHostToDevice), "Swift17 setup");
+            return dst;
+        };
+        if (calibrated) adapter = load_frozen(mode == "strict");
+        if (audit && !calibrated) {
+            shadows[0] = load_frozen(false);
+            shadows[1] = load_frozen(true);
+        }
+        std::fprintf(stderr, "SWIFT17 mode=%s audit=%d gain=%.2f scale=%.2f shadows=%d\n", mode.c_str(),
+                     int(audit), adapter ? .5 : 0., calibrated ? .75 : 1., shadows[0] ? 2 : 0);
         sel = alloc<float>(kRank * kSteps);
         edges = alloc<float>(kTop * kTop * kSteps);
         parts = alloc<Candidate>((head_mode ? kHeadLists : kTopParts) * kTop * kSteps);
@@ -996,13 +1067,20 @@ struct Drafter::Impl {
         else rms_kernel<<<n, 256, 0, st>>>(x, fin, hidden);
     }
     template <int M> void run_fast_head() {
+        // Body is complete. Reuse its dead aq and projected; preserve aq2 for psel.
+        const Quant input = adapter ? aq : aq2.slice(kWidth, 1);
 #ifdef STRATA_GEOMETRY_Q4_LITE
-        if (split && split->active) return split->run<M>(phead, aq2.slice(kWidth, 1), parts, result, st);
+        if (split && split->active) return split->run<M>(phead, input, parts, result, st);
 #endif
-        if (int8) packed_head<M>(phead, head, aq2.slice(kWidth, 1), parts, result, st);
+        if (int8) packed_head<M>(phead, head, input, parts, result, st);
         else packed_float_head<M>(phead, hidden + kWidth, parts, result, st);
     }
     void run_head(int steps) {
+        if ((calibrated || audit) && steps != 7) throw std::invalid_argument("Swift16 requires B8");
+        if (adapter) {
+            swift16_down<<<dim3(32, 7), 256, 0, st>>>(adapter, hidden, projected);
+            swift16_up<<<dim3(8, 7), 256, 0, st>>>(adapter, hidden, projected, aq, audit ? h : nullptr);
+        }
         if (!head_mode) {
             // Reference mode always uses the original float-activation head.
             linear(head, hidden + kWidth, logits, steps);
@@ -1028,7 +1106,8 @@ struct Drafter::Impl {
         }
 #endif
         edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges);
-        walk_kernel<<<1, 1, 0, st>>>(result, edges, steps);
+        if (calibrated) walk_kernel<true><<<1, 1, 0, st>>>(result, edges, steps);
+        else walk_kernel<false><<<1, 1, 0, st>>>(result, edges, steps);
     }
 #ifdef STRATA_DFLASH2_INSPECT
     template <int M> void inspection_fast_head() {
@@ -1194,6 +1273,41 @@ void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t
     d.block_packed(anchor,p+rows,kBlock,rows);
     verdict_publish<<<1,256,0,d.st>>>(d.x,mapped,ready,epoch);
     check(cudaGetLastError(),"Swift early provisional publication");
+}
+
+// Native audit only. Both alternatives see identical final RMS rows and selector
+// input. They overwrite dead head scratch, never the chosen result or body KV.
+void Drafter::shadow_b8(int anchor, int32_t* tokens) {
+    auto& d = *impl_;
+    if (!d.shadows[0] || d.adapter || d.calibrated) throw std::logic_error("not a native audit");
+    const OnDevice on(d.device);
+    for (auto* w : d.shadows) {
+        d.adapter = w;
+        d.calibrated = true;
+        d.run_head(7);
+        d.select(7, anchor);
+        check(cudaGetLastError(), "Swift17 shadow head");
+        check(cudaMemcpyAsync(tokens, d.result->tokens, 7 * sizeof(int32_t), cudaMemcpyDeviceToHost, d.st),
+              "Swift17 shadow proposals");
+        check(cudaStreamSynchronize(d.st), "complete Swift17 shadow");
+        tokens += 7;
+        d.adapter = nullptr;
+        d.calibrated = false;
+    }
+}
+
+void Drafter::read_b8_edges(EdgeBlock& dst, float* corrected) const {
+    const auto& d = *impl_;
+    const OnDevice on(d.device);
+    check(cudaMemcpyAsync(dst.data(), d.edges, kTop * sizeof(float), cudaMemcpyDeviceToHost, d.st),
+          "read DFlash2 anchor edges");
+    check(cudaMemcpyAsync(dst.data() + kTop, d.edges + kTop * kTop,
+                          (dst.size() - kTop) * sizeof(float), cudaMemcpyDeviceToHost, d.st),
+          "read DFlash2 transition edges");
+    if (d.adapter && d.audit)
+        check(cudaMemcpyAsync(corrected, d.h, kSteps * kWidth * sizeof(float), cudaMemcpyDeviceToHost, d.st),
+              "read Swift16 corrected rows");
+    check(cudaStreamSynchronize(d.st), "complete DFlash2 edge readback");
 }
 
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
