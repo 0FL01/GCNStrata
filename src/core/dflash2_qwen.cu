@@ -1140,7 +1140,7 @@ void Drafter::mirror_done(float& copy_ms, float& encode_ms) {
     check(cudaEventElapsedTime(&copy_ms,d.events[0],d.events[1]), "mirror transport");
     check(cudaEventElapsedTime(&encode_ms,d.events[1],d.events[2]), "mirror context");
 }
-void Drafter::replay_body(int32_t anchor, int64_t p, int n, Timing& t, uint16_t* host_out) {
+void Drafter::replay_body(int32_t anchor, int64_t p, int n, Timing& t, uint16_t* host_out, bool defer) {
     auto& d = *impl_;
     if (!d.borrow.body_only || d.empty || p != d.hi || anchor < 0 || anchor >= kVocab ||
         (n != 4 && n != 8) || (t.replay != 5 && t.replay != 6))
@@ -1155,6 +1155,11 @@ void Drafter::replay_body(int32_t anchor, int64_t p, int n, Timing& t, uint16_t*
         check(cudaEventRecord(d.events[2],d.st), "return residual");
     }
     check(cudaGetLastError(), "private body launch");
+    if (!defer) drain_body(t,host_out!=nullptr);
+}
+void Drafter::drain_body(Timing& t, bool host_out) {
+    auto& d = *impl_;
+    const OnDevice on(d.device);
     check(cudaStreamSynchronize(d.st), "private body drain");
     check(cudaEventElapsedTime(&t.layers_ms,d.events[0],d.events[1]), "time private body");
     if (host_out) check(cudaEventElapsedTime(&t.total_ms,d.events[1],d.events[2]), "time residual");

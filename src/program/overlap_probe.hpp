@@ -84,8 +84,17 @@ public:
         ver.observe_submit(nullptr);
         if (!worker.joinable()) return false;
         worker.join();
-        const double joined = now();
         if (!ok || failed) return false;
+        if (draft.defer()) {
+            try {
+                // No completion timestamp for already finished device work.
+                // Censor at verify; late rows include host drain overhead.
+                const bool ready=draft.drain(timing);
+                std::fprintf(stderr,"DEFER13 %d %.5f\n",int(ready),done);
+                done=ready ? verify : now();
+            } catch (...) { return false; }
+        }
+        const double joined = now();
         for (int i=0; i<4; ++i) {
             const core::OnDevice on(i);
             auto& stage = pp[i];

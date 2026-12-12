@@ -78,7 +78,8 @@ public:
     // must keep them live until the body stream has drained.
     void mirror(const uint16_t* host_half, int64_t p, int rows);
     void mirror_done(float& copy_ms, float& encode_ms);
-    void replay_body(int32_t anchor, int64_t p, int n, Timing& timing, uint16_t* host_out);
+    void replay_body(int32_t anchor, int64_t p, int n, Timing& timing, uint16_t* host_out, bool defer=false);
+    void drain_body(Timing& timing, bool host_out);
 
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.

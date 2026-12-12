@@ -106,8 +106,23 @@ public:
                      pack_ms,submit_ms,dma,encode,wait,elapsed(started));
         copied=0;
     }
+    bool defer() const {
+        return mode && !wire && passes==1 && std::getenv("STRATA_OFF13_DEFER");
+    }
+    bool drain(core::dflash2_qwen::Timing& t) const {
+        const core::OnDevice on(dev);
+        auto status=cudaStreamQuery(body->stream());
+        if (status!=cudaSuccess && status!=cudaErrorNotReady) check(status);
+        body->drain_body(t,false);
+        return status==cudaSuccess;
+    }
     void run(const std::array<int,4>& anchors, int64_t p, core::dflash2_qwen::Timing& sum) {
         if (!mode) return;
+        if (defer()) {
+            sum.replay=mode;
+            body->replay_body(anchors[0],p,n,sum,nullptr,true);
+            return;
+        }
         for (int j=0; j<passes; ++j) {
             core::dflash2_qwen::Timing t{};
             t.replay=mode;
