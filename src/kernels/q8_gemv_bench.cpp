@@ -43,19 +43,35 @@ std::vector<int> ints(const std::string& s) {
 }
 }  // namespace
 
+#ifdef STRATA_GDN_SPLIT_BENCH
+#include "gdn_split_bench.inc"
+#endif
+
 int main(int argc, char** argv) {
     std::vector<int> cols = {1, 2, 3, 4, 6};
-    int iters = 50;
+    int iters = 50, rounds = 7;
+    std::string gdn;
     double bw = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--cols" && i + 1 < argc) cols = ints(argv[++i]);
+        if (a == "--gdn-abba") gdn = i + 1 < argc ? argv[++i] : "invalid";
+        else if (a == "--rounds" && i + 1 < argc) rounds = std::atoi(argv[++i]);
+        else if (a == "--cols" && i + 1 < argc) cols = ints(argv[++i]);
         else if (a == "--iters" && i + 1 < argc) iters = std::atoi(argv[++i]);
         else if (a == "--bw" && i + 1 < argc) bw = std::atof(argv[++i]);
     }
     cudaDeviceProp prop;
     ck(cudaGetDeviceProperties(&prop, 0), "props");
     std::printf("q8_gemv_bench: %s\n", prop.name);
+    if (!gdn.empty()) {
+#ifdef STRATA_GDN_SPLIT_BENCH
+        if ((gdn == "qkvz" || gdn == "out") && iters > 0 && rounds > 0 && rounds % 2 == 1 &&
+            prop.warpSize == 64 && std::strncmp(prop.gcnArchName, "gfx906", 6) == 0)
+            return gdn_abba(gdn == "qkvz", iters, rounds);
+#endif
+        std::fprintf(stderr, "--gdn-abba qkvz|out requires gfx906 q4_lite, positive iters and odd positive rounds\n");
+        return 2;
+    }
     std::mt19937 rng(7);
     for (const Shape& s : SHAPES) {
         const size_t bytes = (size_t) s.n_out * (s.n_in / 32) * 34;

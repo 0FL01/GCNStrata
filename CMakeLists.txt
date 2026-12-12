@@ -1625,6 +1625,11 @@ if(STRATA_NATIVE_EXPERTS)
     add_executable(q8_gemv_bench src/kernels/q8_gemv_bench.cpp)
     target_include_directories(q8_gemv_bench PRIVATE ${_strata_gpu_include_directories})
     target_link_libraries(q8_gemv_bench PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+    if(STRATA_HIP_GFX906 AND STRATA_GEOMETRY STREQUAL "q4_lite")
+      target_sources(q8_gemv_bench PRIVATE src/kernels/gdn_split.hip)
+      target_compile_definitions(q8_gemv_bench PRIVATE STRATA_GDN_SPLIT_BENCH=1)
+      set_target_properties(q8_gemv_bench PROPERTIES HIP_STANDARD 20 HIP_STANDARD_REQUIRED ON)
+    endif()
     if(STRATA_HIP_GFX906)
       # EXPDEC (docs/EXPERTDEC.md): the grouped experts' default kernels against STRATA_EXPDEC=1 at T = 1..4, bit for bit
       # and in microseconds, on synthetic blobs read cold from DRAM

@@ -149,3 +149,17 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp8-qualified — compact greedy target, paired GDN and exact routed banks
 
 [Qualification](2026-12-12-architectural-frontier-r8.json) on four gfx906 `f2f0efd7`: R7→R8 142.545→152.402 t/s, 238.326→228.566 s TTCR, both 8/8, same 21,026 generated and trajectories. [Device gates](2026-12-12-native-r8-screen.json): 451 shadow windows T2/4/6/8, mode switches with full-logit fallback, 18 paired GDN cases, 320 actual routed fixtures and bad-slot rejection. Sidecars spend ~2760 MiB on owners 0–2 and ~3000 MiB on owner 3, in addition to the helpers. Verify guard space before adding a bank. Full GDN compared against bare native T1; forced rejection keeps the target but replaces the adaptive drafter. State, STOP and both filled continuations pass. 28/28 committed replay, 17/28 all counters; only adaptive offer/accept counts vary. Deployed with unchanged model and warm policy. Not the 200 t/s objective.
+
+### H-pp10-gdn — T2 split original Q8_0 by successive wave steps (open)
+
+`b4208291` baseline. Benchmark only, not a runtime bank. Pair steps at blocks b and b+16, not adjacent chunks of the same block: a lane reads 16 aligned bytes and a quartet shares one half2 scale. Keep both signed dot8s separate, native Q8_1, FP32 accumulation order and XOR32..1. No byte expansion; retaining originals would cost an additional 25.5+8.5 MiB per layer (1020 MiB across 30). Targets <35 µs front, <15 µs out. CPU full-shape byte mapping passed; gfx906 device assembly shows dwordx4 loads, signed dot4 and zero scratch. GPU timing/parity **not run**.
+
+From the lab build root, under an exclusive GPU lease only:
+
+```sh
+export STRATA_Q4_Q8_POLICY=1 STRATA_GDN_FRONT=1
+./build/q8_gemv_bench --gdn-abba qkvz --iters 32 --rounds 7
+./build/q8_gemv_bench --gdn-abba out --iters 32 --rounds 7
+```
+
+Each leg replays a graph of eight distinct synthetic matrices `iters` times. Before timing, check all finite output bits against paired `native_gdn_front` or policy `native_mmvq` R2 LDS. One fixed T2 activation per component. No quantization or pack in timing. Each B gets its own ABBA versus A. Four waves/CTA. Front R3 (2 QKV + Z, 1024 CTAs) full/loop 70/39 VGPR, R1 (3072 CTAs) 37. Out R1 (512 CTAs) full/loop 61/21, loop + 9216 B LDS 28. Compare matched legs, not absolute times from previous runs. Needs real-weight checks and bank/lifetime planning before integration.
