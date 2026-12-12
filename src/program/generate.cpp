@@ -68,6 +68,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 #include "strata/kernels/native_mmvq.hpp"
 #include "strata/spec/dflash2_policy.hpp"
+#include "phase_widths.hpp"
 #include "strata/prefill/prefill.hpp"
 #if defined(STRATA_PREFILL_MMQ)
 #include "strata/prefill/moe_mmq.hpp"
@@ -5262,6 +5263,9 @@ int main(int argc, char** argv) {
     const char* target_env = std::getenv("STRATA_Q4_TARGET_TP4");
     const char* check_env = std::getenv("STRATA_Q4_TARGET_CHECK");
     const bool target_tp = target_env && !std::strcmp(target_env, "1");
+    if (std::getenv("STRATA_VERDICT16") && !target_tp) {
+        std::fprintf(stderr, "VERDICT16 requires target TP4\n"); return 1;
+    }
     const bool target_check = check_env && !std::strcmp(check_env, "1");
     const char* const dump_first_logits = std::getenv("STRATA_DUMP_FIRST_LOGITS");
     if ((target_env && !target_tp && std::strcmp(target_env, "0")) ||
@@ -13161,6 +13165,13 @@ int main(int argc, char** argv) {
                 const char* e = std::getenv("STRATA_DFLASH2_T");
                 return std::clamp(e != nullptr ? std::atoi(e) : 0, 0, 8);
             }();
+            static unsigned schedule_request = 0;
+            strata::spec::PhaseWidths schedule;
+            if (!schedule.begin(std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC"), req_sp.greedy,
+                    df2 && df2_T == 0 && !merge_T && !o.suffix_draft && !o.lookup_chain &&
+                    !std::getenv("STRATA_DFLASH2_RECORD") && !std::getenv("STRATA_DFLASH2_REPLAY"), schedule_request++)) {
+                std::printf("ERR private width schedule configuration or input invalid\n"); return 1;
+            }
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
@@ -13356,6 +13367,9 @@ int main(int argc, char** argv) {
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
+                if (!schedule.verify(p, window[0], T)) {
+                    std::printf("ERR private width schedule verifier mismatch\n"); return 1;
+                }
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
                 if (target_tp) ver.picks_only(false);
@@ -13500,7 +13514,11 @@ int main(int argc, char** argv) {
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
-                            df2_k = df2_pol.choose(df2_margin, df2_k, df2_ask_last);
+                            const int steps = df2_k;
+                            df2_k = df2_pol.choose(df2_margin, steps, df2_ask_last);
+                            if (!schedule.choose(np, outv[(size_t) kept_rows - 1], B, steps, df2_k)) {
+                                std::printf("ERR private width schedule ask mismatch\n"); return 1;
+                            }
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
@@ -13550,6 +13568,9 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            if (!schedule.finish()) {
+                std::printf("ERR private width schedule incomplete or write failed\n"); return 1;
+            }
             // Width graphs are lazy. Recheck all owners after each drained
             // request, including STOP, before publishing live state or DONE.
             if (gpu_ckpt) for (int d = 0; d < 4; ++d) {

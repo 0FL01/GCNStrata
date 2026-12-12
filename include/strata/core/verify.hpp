@@ -627,6 +627,19 @@ private:
     void* top_results_ = nullptr;
     void* top_local_ = nullptr;
     uint32_t top_seq_ = 0;
+    // Research only. Single outstanding window, private PP3 producer and PP0 reader.
+    struct Verdict16 {
+        bool enabled = false, head = false;
+        uint32_t *host = nullptr, *producer = nullptr, *reader = nullptr;
+        uint32_t *scratch3 = nullptr, *scratch0 = nullptr;
+        void* bank = nullptr;
+        cudaGraphExec_t graph = nullptr;
+        uint32_t seq = 0;
+        int64_t published = 0, ready = 0, final_input = 0;
+    } verdict_;
+    bool verdict_setup(std::string& err);
+    bool verdict_launch(std::string& err);
+    bool verdict_check(int T, const int32_t* tokens, std::string& err);
     bool top_active(int T) const;
     bool top_setup(std::string& err);
     bool top_capacity(bool pending, std::string& err) const;

@@ -1125,6 +1125,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
 const float* Verifier::final_R(int t) const { return R_ + (size_t) t * (size_t) (g_->hc * g_->n_embd); }
 
 #include "verify_target_head.inc"
+#include "verify_verdict16.inc"
 
 // ================================ THE WINDOW, AS CAPTURED ================================
 //
@@ -2699,6 +2700,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         std::fprintf(stderr, "strata hc: device%d HC5 tile32 record T%d groups=%d attn=%d ffn=%d n2_groups=%d layers=%d\n",
                      device_, T, G, tile_reads[0], tile_reads[1], pairs, int(le_ - lb_));
     };
+    const bool early_pair = verdict_.enabled && top_active(T) && T >= 4;
+    if (early_pair && (!micro || G*2 != T || te_[0] != 2 || fuse_head_gr)) {
+        err = "VERDICT16 requires materialized paired final residuals"; return false;
+    }
     if (micro) {
         // Publish each known group through the stage in canonical row order.
         for (int grp = 0; grp < G; ++grp) {
@@ -2720,6 +2725,33 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (l + 1 < le_ && !pre(l + 1, grp)) return false;
             }
             micro_stamp(MicroTracePhase::ComputeDone, grp);
+            if (early_pair && grp == 0) {
+                // No pending residual, no changes to canonical scratch, flags or final head.
+                const auto* hn = wt.find("output_hc_norm.weight");
+                const auto* hd = wt.find("output_hc_down.weight");
+                const auto* hu = wt.find("output_hc_up.weight");
+                if (!hn || !hd || !hu || !hd->hc_q8 || !hu->hc_q8) {
+                    err = "VERDICT16 requires Q8 final HC"; return false;
+                }
+                auto* sync = verdict_.scratch3 + 64;
+                auto* packed = reinterpret_cast<uint8_t*>(sync + v16Sync);
+                auto* xn = reinterpret_cast<float*>(packed + v16Input);
+                auto* mixed = xn + 2*HC*N;
+                auto* lo = mixed + 2*N;
+                auto* rs = lo + 2*g.hc_lr;
+                FusedGrArgs fa[kFusedGrMaxT]{};
+                for (int t = 0; t < 2; ++t) {
+                    auto& a = fa[t];
+                    a.R = Rt(t); a.R_out = Rt(t); a.apply = false;
+                    a.w_norm = (const float*) hn->data; a.w_down = (const uint16_t*) hd->data;
+                    a.w_up = (const uint16_t*) hu->data;
+                    a.q8_down = (const uint8_t*) hd->hc_q8; a.q8_up = (const uint8_t*) hu->hc_q8;
+                    a.eps = EPS; a.lo = lo + t*g.hc_lr; a.rs = rs + t*HC; a.mixed = mixed + t*N;
+                }
+                fused_gr_read_multi(fa, 2, xn, cs, nullptr, 0, sync);
+                native_quantize_q8_1(mixed, packed, (int)N, 2, cs);
+                head_split_publish(packed, v16Input, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
+            }
             if (le_ < g.n_layers) {
                 float* hout = hand_out_ + (size_t)hrow0 * HB;
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
@@ -2958,6 +2990,11 @@ void Verifier::hs_free() {
                 drained = false;
                 continue;
             }
+            if (k == 0) {
+                if (verdict_.graph) cudaGraphExecDestroy(verdict_.graph);
+                if (verdict_.scratch0) cudaFree(verdict_.scratch0);
+                if (verdict_.bank) cudaFree(verdict_.bank);
+            }
             for (auto& e : top_peer_[k]) {
                 if (e) cudaGraphExecDestroy(e);
                 e = nullptr;
@@ -2976,6 +3013,9 @@ void Verifier::hs_free() {
     for (void* d : {(void*) hs_done_, (void*) hs_stage_, (void*) hs_ctr_, (void*) hs_stat_})
         if (d) cudaFree(d);
     hs_stat_ = nullptr;
+    if (verdict_.scratch3) cudaFree(verdict_.scratch3);
+    if (verdict_.host && drained) cudaFreeHost(verdict_.host);
+    verdict_ = {};
     if (top_results_ && drained) cudaFreeHost(top_results_);
     if (!drained) std::fprintf(stderr, "target TP4: helper teardown failed; retaining mapped buffers until exit\n");
     top_results_ = top_local_ = nullptr;
@@ -4108,6 +4148,7 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     trace_ev("SYNCED", -1, -1, (int64_t) se);
     if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
     if (!target_submitted || (top_active(T) && !top_finish(T, err))) return false;
+    if (verdict_.enabled && T >= 4 && top_active(T) && !verdict_check(T, tokens, err)) return false;
     if (ep_window_ && ep_window_->active(T) && !ep_window_->finish_stage(device_, err)) return false;
     if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
     dense_round.complete=true;

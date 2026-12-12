@@ -31,8 +31,11 @@ bool Verifier::top_capacity(bool pending, std::string& err) const {
             err = "target TP4: capacity query failed on GPU" + std::to_string(k);
             return false;
         }
-        const size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
+        size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
             64 + strata::kernels::argmax_rows_scratch_bytes(8);
+        if (pending && k == 0 && std::getenv("STRATA_VERDICT16"))
+            extra += 4*kTopBytes + 2*4*kTopRows*sizeof(float) + 2*kTopInput + 256 +
+                     strata::kernels::argmax_rows_scratch_bytes(2);
         std::fprintf(stderr, "target TP4: GPU%d free=%zu floor=%zu pending=%zu\n", k, free, top_floor_[k], extra);
         if (free < top_floor_[k] || free - top_floor_[k] < extra) {
             err = "target TP4: insufficient VRAM reserve on GPU" + std::to_string(k);
@@ -63,7 +66,7 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     last.top_check_ = check;
     // Only the helper graphs are independent of request sampling and PLE.
     // Owner graphs remain lazy, checked as a group before their first launch.
-    if (!last.top_setup(err) || !top_capacity(false, err)) {
+    if (!last.top_setup(err) || !last.verdict_setup(err) || !top_capacity(false, err)) {
         last.hs_free();
         return false;
     }
@@ -152,9 +155,13 @@ bool Verifier::top_setup(std::string& err) {
 bool Verifier::top_launch(int T, std::string& err) {
     // GPU3 publishes after consuming the last MICRO group. Also drain each
     // upstream stage explicitly: even a failed handoff cannot race a helper.
+    const bool early = verdict_.enabled && T >= 4;
+    if (early && !verdict_launch(err)) return false;
     ++top_seq_;
     unsigned polls = 0;
     while (*(volatile uint32_t*)hs_seq_h_ != top_seq_) {
+        if (early && !verdict_.ready && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq)
+            verdict_.ready=trace_now_ns();
         // Poll coherent memory, not the driver, while the pipeline is busy.
         if ((++polls & 4095u) == 0 && cudaStreamQuery(cs_) != cudaErrorNotReady) {
             if (*(volatile uint32_t*)hs_seq_h_ == top_seq_) break;
@@ -163,6 +170,7 @@ bool Verifier::top_launch(int T, std::string& err) {
         }
         _mm_pause();
     }
+    if (early) verdict_.final_input=trace_now_ns();
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
         if (cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||
