@@ -183,16 +183,22 @@ __global__ void rms_kernel(const float* x, const float* w, float* y) {
     for (int c = t; c < kWidth; c += 256) y[c] = (x[c] * scale) * w[c];
 }
 
+__device__ __forceinline__ float2 norm_rope_pair(const float* x, const float* w, const float* freq,
+                                                 int64_t pos, int c) {
+    const float u = x[0], v = x[64];
+    const float scale = rsqrtf(sum_wave(u * u + v * v) / kH + kEps);
+    float s, cs;
+    sincosf(float(pos) * freq[c], &s, &cs);
+    const float a = (u * scale) * w[c], b = (v * scale) * w[c + 64];
+    return make_float2(a * cs - b * s, b * cs + a * s);
+}
+
 __global__ void norm_rope_kernel(const float* x, const float* w, const float* freq, float* y, int64_t first) {
     const int c = threadIdx.x, row = blockIdx.y;
     const size_t off = (size_t(row) * gridDim.x + blockIdx.x) * kH;
-    const float u = x[off + c], v = x[off + c + 64];
-    const float scale = rsqrtf(sum_wave(u * u + v * v) / kH + kEps);
-    float s, cs;
-    sincosf(float(first + row) * freq[c], &s, &cs);
-    const float a = (u * scale) * w[c], b = (v * scale) * w[c + 64];
-    y[off + c] = a * cs - b * s;
-    y[off + c + 64] = b * cs + a * s;
+    const auto key = norm_rope_pair(x + off + c, w, freq, first + row, c);
+    y[off + c] = key.x;
+    y[off + c + 64] = key.y;
 }
 
 __global__ void conv_kernel(const float* x, const float* dyn, const float* base, int stage, float* out) {
@@ -544,6 +550,9 @@ struct Drafter::Impl {
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
     Layer layers[kLayers]{};
+    KvWeights kv_weights{};
+    KvRings kv_rings{};
+    bool kv_grid = false, kv_seen = false, kv_wrap = false;
     float *x, *h, *prepared, *dyn, *q, *qr, *k, *kr, *v, *att, *projected;
     float *gate, *up, *gated, *hidden, *logits, *sel, *edges, *partial;
     Candidate* parts;
@@ -830,6 +839,20 @@ struct Drafter::Impl {
                 l.vc = alloc<__half>((kWindow + (borrow.body_only ? kBlock : 0)) * kKV);
             }
         }
+        const auto grid = env("STRATA_SWIFT_KV_GRID", "0");
+        if (grid != "0" && grid != "1") throw std::invalid_argument("STRATA_SWIFT_KV_GRID must be 0 or 1");
+        kv_grid = grid == "1" && kQ4Lite && packed;
+        for (int i = 0; kv_grid && i < kLayers; ++i) {
+            const auto& l = layers[i];
+            // A single grid specializes the weight format. Mixed layers stay serial.
+            kv_grid = l.qkv.q4 == layers[0].qkv.q4 && !l.kc_reference;
+            const auto kv = l.qkv.slice(kQ, 2 * kKV);
+            kv_weights.codes[i] = kv.codes;
+            kv_weights.scales[i] = kv.scales;
+            kv_rings.norm[i] = l.kn;
+            kv_rings.keys[i] = l.kc;
+            kv_rings.values[i] = l.vc;
+        }
         float f_cpu[64];
         for (int j = 0; j < 64; ++j) f_cpu[j] = 1.f / std::pow(kTheta, float(j) / 64.f);
         auto* f_gpu = alloc<float>(64);
@@ -860,6 +883,9 @@ struct Drafter::Impl {
             if (!packed) rounded = alloc<float>(kContextBatch * kTapWidth);
         }
         partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
+        const auto verify = env("STRATA_SWIFT_KV_CHECK", "0");
+        if (verify == "1") check_kv_grid();
+        else if (verify != "0") throw std::invalid_argument("STRATA_SWIFT_KV_CHECK must be 0 or 1");
         if (borrow.body_only) {
             check(cudaStreamSynchronize(st), "initialize private body");
             return;
@@ -908,7 +934,7 @@ struct Drafter::Impl {
     void dense(Packed w, Quant a, float* y, int n, int hint = 0) {
         packed_product(w, a, {{y, nullptr, nullptr}, {w.out, 0, 0}}, n, layout ? layout : hint, st);
     }
-    void append(const float* taps, int64_t p, int n, bool spare = false) {
+    bool append(const float* taps, int64_t p, int n, bool spare = false) {
         if (packed) {
             quantize(taps, kTapWidth, n, aq);
             dense(pfc, aq, x, n, 2);
@@ -916,6 +942,28 @@ struct Drafter::Impl {
         } else {
             context_product(fc, bulk_fc, activation(taps, kTapWidth, n), x, n);
             rms_kernel<<<n, 256, 0, st>>>(x, cn, h);
+        }
+        // The next block reuses k/v on st only after all layers have stored.
+        if (kv_grid && n >= 1 && n <= kBlock) {
+            switch (n) {
+#define KV_ROWS(M) case M: project_layers<M>(kv_weights, layers[0].qkv.q4, aq, k, v, st); break
+                KV_ROWS(1); KV_ROWS(2); KV_ROWS(3); KV_ROWS(4);
+                KV_ROWS(5); KV_ROWS(6); KV_ROWS(7); KV_ROWS(8);
+#undef KV_ROWS
+            }
+            check(cudaGetLastError(), "Swift KV projection grid");
+            kv_norm_store<<<dim3(kKVHeads, n, kLayers), 64, 0, st>>>(kv_rings, freq, k, v, p, spare);
+            check(cudaGetLastError(), "Swift KV norm/store grid");
+            if (!kv_seen) {
+                std::fprintf(stderr, "STRATA_SWIFT_KV_GRID=1 gpu=%d spare=%d layers=%d q4=%d\n",
+                             device, int(spare), kLayers, int(layers[0].qkv.q4));
+                kv_seen = true;
+            }
+            if (!spare && !kv_wrap && p <= kWindow && p + n > kWindow) {
+                std::fprintf(stderr, "SWIFT_KV_WRAP gpu=%d first=%lld rows=%d\n", device, (long long)p, n);
+                kv_wrap = true;
+            }
+            return true;
         }
         const float* inp = packed ? nullptr : activation(h, kWidth, n);
         for (auto& l : layers) {
@@ -932,6 +980,74 @@ struct Drafter::Impl {
             else store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc, l.vc, p);
         }
         check(cudaGetLastError(), "append DFlash2 context");
+        return false;
+    }
+    // Diagnostic only, before any prefix exists. Exercise the actual packed
+    // weights, stream, scratch and ring allocations, not descriptor replicas.
+    void check_kv_grid() {
+        if (!empty || !kv_grid) throw std::logic_error("Swift KV check requires a fresh packed grid");
+        static_assert(kBlock * kTapWidth <= kContextBatch * kWidth);
+        const bool spare = borrow.body_only;
+        const int slots = kWindow + (spare ? kBlock : 0);
+        const size_t words = size_t(slots) * kKV;
+        const size_t bytes = words * sizeof(uint16_t);
+        std::vector<uint16_t> reference(2 * kLayers * words), actual(words);
+        std::vector<float> taps(kBlock * kTapWidth);
+        uint32_t seed = 0x918ebd51u;
+        for (auto& t : taps) {
+            seed = 1664525u * seed + 1013904223u;
+            t = float(int(seed >> 16) - 32768) / 32768.f;
+        }
+        auto plane = [&](int i) { return i % 2 ? layers[i / 2].vc : layers[i / 2].kc; };
+        // Do not let synthetic launches satisfy either native execution marker.
+        kv_seen = kv_wrap = true;
+        int cases = 0;
+        for (int n = 1; n <= kBlock; ++n) {
+            for (int p : {0, kWindow - 1, kWindow, 2 * kWindow - (n + 1) / 2, 350000 - n}) {
+                for (int trial = 0; trial < 2; ++trial) {
+                    kv_grid = trial != 0;
+                    // Different half NaN sentinels. Missing writes, stale K/V
+                    // from the serial arm and nonfinite results must all fail.
+                    const int poison = trial ? 0xff : 0xfe;
+                    for (int i = 0; i < 2 * kLayers; ++i)
+                        check(cudaMemsetAsync(plane(i), poison, bytes, st), "poison Swift KV ring");
+                    for (float* buf : {k, v, kr})
+                        check(cudaMemsetAsync(buf, 0xff, kContextBatch * kKV * sizeof(float), st), "poison Swift KV scratch");
+                    // quantize consumes x before dense overwrites it on st.
+                    check(cudaStreamSynchronize(st), "prepare Swift KV check");
+                    check(cudaMemcpy(x, taps.data(), n * kTapWidth * sizeof(float), cudaMemcpyHostToDevice), "Swift KV taps");
+                    if (append(x, p, n, spare) != kv_grid) throw std::logic_error("unexpected Swift KV dispatch");
+                    check(cudaStreamSynchronize(st), "drain Swift KV check");
+                    for (int i = 0; i < 2 * kLayers; ++i) {
+                        auto* ref = reference.data() + i * words;
+                        auto* got = trial ? actual.data() : ref;
+                        check(cudaMemcpy(got, plane(i), bytes, cudaMemcpyDeviceToHost), "read Swift KV ring");
+                        for (int slot = 0; slot < slots; ++slot) {
+                            const bool live = spare ? slot >= kWindow && slot < kWindow + n
+                                : (slot + kWindow - p % kWindow) % kWindow < n;
+                            for (int c = 0; c < kKV; ++c) {
+                                const int j = slot * kKV + c;
+                                const uint16_t expected = live ? ref[j] : uint16_t(poison * 257);
+                                if (got[j] != expected || (live && (got[j] & 0x7c00) == 0x7c00)) {
+                                    std::fprintf(stderr, "SWIFT_KV_FAIL gpu=%d grid=%d first=%d n=%d layer=%d plane=%c "
+                                                 "slot=%d c=%d live=%d expected=%04x got=%04x\n", device, trial, p, n,
+                                                 i / 2, i % 2 ? 'V' : 'K', slot, c, int(live), unsigned(expected), unsigned(got[j]));
+                                    throw std::runtime_error("Swift KV ring mismatch");
+                                }
+                            }
+                        }
+                    }
+                }
+                ++cases;
+            }
+        }
+        kv_seen = kv_wrap = false;
+        // Never expose diagnostic NaNs to speculative reads of invalid slots.
+        for (int i = 0; i < 2 * kLayers; ++i)
+            check(cudaMemsetAsync(plane(i), 0, bytes, st), "clear Swift KV check");
+        check(cudaStreamSynchronize(st), "finish Swift KV check");
+        std::fprintf(stderr, "SWIFT_KV_CHECK gpu=%d spare=%d cases=%d planes=%d slots=%d exact=1 sentinel=1\n",
+                     device, int(spare), cases, 2 * kLayers, slots);
     }
     void block_packed(int32_t anchor, int64_t p, int n, int tail = 0) {
         embed_rows(anchor, n);

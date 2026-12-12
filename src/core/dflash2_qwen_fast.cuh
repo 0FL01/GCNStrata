@@ -156,7 +156,7 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
 }
 
 template <int M, int L, int R, bool Q4, bool Fused = false>
-__global__ void __launch_bounds__(256) planar_kernel(
+__device__ __forceinline__ void planar_tile(
         const int4* __restrict__ wq, const __half* __restrict__ wd,
         const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
         Outs out, Candidate* __restrict__ parts, int k, int n) {
@@ -254,6 +254,55 @@ __global__ void __launch_bounds__(256) planar_kernel(
         __syncthreads();
         local_top16<M, rows>(xds, parts, n);
     }
+}
+
+template <int M, int L, int R, bool Q4, bool Fused = false>
+__global__ void __launch_bounds__(256) planar_kernel(
+        const int4* __restrict__ wq, const __half* __restrict__ wd,
+        const int8_t* __restrict__ xq, const float* __restrict__ xd, const int32_t* __restrict__ xsum,
+        Outs out, Candidate* __restrict__ parts, int k, int n) {
+    planar_tile<M, L, R, Q4, Fused>(wq, wd, xq, xd, xsum, out, parts, k, n);
+}
+
+// One z plane per layer. Pass immutable views by value, not through shared
+// device globals: the owner and provisional body have independent weights.
+struct KvWeights {
+    const int4* codes[kLayers];
+    const __half* scales[kLayers];
+};
+struct KvRings {
+    const float* norm[kLayers];
+    __half *keys[kLayers], *values[kLayers];
+};
+static_assert(kLayers * kBlock <= kContextBatch);
+constexpr int kKvStride = kBlock * kKV;
+
+template<int M, bool Q4>
+__global__ void __launch_bounds__(256) kv_projection(KvWeights weights, Quant a, float* k, float* v) {
+    const int l = blockIdx.z;
+    Outs out{{k + l * kKvStride, v + l * kKvStride, nullptr}, {kKV, kKV, 0}};
+    planar_tile<M, 16, 1, Q4>(weights.codes[l], weights.scales[l], a.q, a.d, a.sum,
+                              out, nullptr, kWidth, 2 * kKV);
+}
+
+template<int M>
+void project_layers(KvWeights weights, bool q4, Quant a, float* k, float* v, cudaStream_t st) {
+    const dim3 grid(2 * kKV / 16, 1, kLayers);
+    if (q4) kv_projection<M, true><<<grid, 256, 0, st>>>(weights, a, k, v);
+    else kv_projection<M, false><<<grid, 256, 0, st>>>(weights, a, k, v);
+}
+
+__global__ void kv_norm_store(KvRings rings, const float* freq, const float* k, const float* v,
+                              int64_t first, bool spare) {
+    const int l = blockIdx.z, row = blockIdx.y, c = threadIdx.x;
+    const int src = l * kKvStride + row * kKV + blockIdx.x * kH + c;
+    const int slot = spare ? kWindow + row : int((first + row) & (kWindow - 1));
+    const int dst = slot * kKV + blockIdx.x * kH + c;
+    const auto key = norm_rope_pair(k + src, rings.norm[l], freq, first + row, c);
+    rings.keys[l][dst] = __float2half(key.x);
+    rings.keys[l][dst + 64] = __float2half(key.y);
+    rings.values[l][dst] = __float2half(v[src]);
+    rings.values[l][dst + 64] = __float2half(v[src + 64]);
 }
 
 template<bool Provisional>
