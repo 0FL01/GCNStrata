@@ -127,8 +127,8 @@ __global__ void __launch_bounds__(256) swiglu_quantize_kernel(const float* __res
 }
 
 template <int M, int Rows>
-__device__ __forceinline__ void local_top16(const float* stage, Candidate* parts, int n) {
-    static_assert(Rows <= 64);
+__device__ __forceinline__ void local_topk(const float* stage, Candidate* parts, int n) {
+    static_assert(kTop <= Rows && Rows <= 64);
     const int t = threadIdx.x, wave = t / 64, lane = t % 64;
     const int out = int(blockIdx.x) * Rows + lane;
     for (int m = wave; m < M; m += 4) {
@@ -148,7 +148,7 @@ __device__ __forceinline__ void local_top16(const float* stage, Candidate* parts
         }
         if (lane < kTop) {
             // Make rank 0 contiguous across CTAs for the merge; the remaining
-            // 15 are contiguous within a CTA's list. Exactly 16 pairs/CTA/pos.
+            // kTop - 1 are contiguous within a CTA's list.
             const size_t i = lane == 0 ? blockIdx.x : gridDim.x + size_t(blockIdx.x) * (kTop - 1) + lane - 1;
             parts[size_t(m) * gridDim.x * kTop + i] = a;
         }
@@ -252,7 +252,7 @@ __global__ void __launch_bounds__(256) planar_kernel(
     }
     if constexpr (Fused) {
         __syncthreads();
-        local_top16<M, rows>(xds, parts, n);
+        local_topk<M, rows>(xds, parts, n);
     }
 }
 
@@ -401,7 +401,7 @@ __global__ void __launch_bounds__(256) q6_head_kernel(Matrix w, Quant x, Candida
         }
     }
     __syncthreads();
-    local_top16<M, kHeadCta>(xd, parts, w.out);
+    local_topk<M, kHeadCta>(xd, parts, w.out);
 }
 
 template<int Lists>
@@ -541,7 +541,7 @@ __global__ void __launch_bounds__(256) float_head_kernel(Packed w, const float* 
         }
     }
     __syncthreads();
-    local_top16<M, kHeadCta>(scores, parts, w.out);
+    local_topk<M, kHeadCta>(scores, parts, w.out);
 }
 
 template <int M>
