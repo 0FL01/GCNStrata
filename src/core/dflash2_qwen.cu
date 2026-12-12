@@ -950,9 +950,9 @@ struct Drafter::Impl {
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n, int tail = 0) {
+    void block_packed(int32_t anchor, int64_t p, int n, int tail = 0, bool full_ring = false) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
+        const int64_t first = empty ? p : std::max(lo, p - (full_ring ? kWindow : kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
@@ -962,8 +962,8 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal);
-            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal);
+            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail, causal, full_ring);
+            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0, causal, full_ring);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);

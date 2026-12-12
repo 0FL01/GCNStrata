@@ -260,7 +260,7 @@ template<bool Provisional>
 __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restrict__ q, const float* __restrict__ kb,
                                                             const float* __restrict__ vb, const __half* __restrict__ kc,
                                                             const __half* __restrict__ vc, int64_t lo0,
-                                                            int n_ring, int rows, float* part, int tail, bool causal) {
+                                                            int n_ring, int rows, float* part, int tail, bool causal, bool full_ring) {
     __shared__ __half2 qs[kBlock * 4][kH / 2 + 1];
     __shared__ __half2 ks[kChunk][kH / 2 + 1];
     __shared__ __half2 vs[kChunk][kH / 2 + 1];
@@ -305,7 +305,7 @@ __global__ void __launch_bounds__(256) attend3_part_kernel(const float* __restri
         for (int j = 0; j < 4; ++j) {
             const int kj = sub + 8 * j;
             const int key = k0 + kj;
-            const bool ok = key < n_keys && (!kQ4Lite || ((!causal || key <= n_ring + qi / 4) && key > n_ring + qi / 4 - kWindow));
+            const bool ok = key < n_keys && (!kQ4Lite || ((!causal || key <= n_ring + qi / 4) && (full_ring || key > n_ring + qi / 4 - kWindow)));
             s[j] = ok ? s[j] : -INFINITY;
             m = fmaxf(m, s[j]);
         }
