@@ -855,8 +855,27 @@ __global__ void __launch_bounds__(THREADS) gr_norm_split_kernel(GrMulti m) {
 // bitwise the same; what goes is the loop's one-iteration-at-a-time loads and the second pass that read xn back from
 // global memory (a write, a barrier, a read: two memory latencies).
 // the body: token `tok`, stream `c` (the kernel's blockIdx.x / .y; the gfx906 one-kernel read runs it in its first blocks)
-template <bool Publish = false>
-__device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int tok, const int c) {
+struct CombinePair : GrMulti {
+    const float *parts, *weights, *shared;
+};
+// native_moe.cu combine<false,false>, K=8, vectorized across columns only.
+// Each HC stream recomputes its own input. No CTA publishes or reads bo_prev.
+__device__ __forceinline__ float4 combine_pair4(const CombinePair& m, int tok, int col) {
+    const float* w = m.weights + tok * 8;
+    const float4* p = reinterpret_cast<const float4*>(m.parts + tok * 8 * N + col);
+    float4 v = *p;
+    float4 sum = make_float4(v.x*w[0], v.y*w[0], v.z*w[0], v.w*w[0]);
+#pragma unroll
+    for (int k = 1; k < 8; ++k) {
+        v = p[k * (N / 4)];
+        sum.x += v.x * w[k]; sum.y += v.y * w[k];
+        sum.z += v.z * w[k]; sum.w += v.w * w[k];
+    }
+    v = *reinterpret_cast<const float4*>(m.shared + tok * N + col);
+    return make_float4(sum.x + v.x, sum.y + v.y, sum.z + v.z, sum.w + v.w);
+}
+template <bool Publish = false, bool Combine = false, class Args>
+__device__ __forceinline__ void norm_split_fast_body(const Args& m, const int tok, const int c) {
     __shared__ float part[WARPS];
     __shared__ float s_rs;
     const FusedGrArgs& a = m.a[tok];
@@ -877,7 +896,9 @@ __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int
             r[j] = *reinterpret_cast<const float4*>(a.R + i);
             g[j] = *reinterpret_cast<const float4*>(a.w_norm + i);
             if (a.apply) {
-                const float4 b = *reinterpret_cast<const float4*>(a.bo_prev + (i - c * N));
+                float4 b;
+                if constexpr (Combine) b = combine_pair4(m, tok, i - c * N);
+                else b = *reinterpret_cast<const float4*>(a.bo_prev + (i - c * N));
                 r[j].x = fmaf(b.x, gw, r[j].x); r[j].y = fmaf(b.y, gw, r[j].y);
                 r[j].z = fmaf(b.z, gw, r[j].z); r[j].w = fmaf(b.w, gw, r[j].w);
                 // Forward the unscaled residual before gamma; the consuming Up CTA
@@ -1562,15 +1583,16 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, bool Direct = false>
-__global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, bool Direct = false,
+          bool Combine = false, class Args = GrMulti>
+__global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(Args m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
     unsigned* sy = m.sync;
     const int b = blockIdx.x;
     if (b < ONE_ND * T) {
         if (b < HC * T) {
-            norm_split_fast_body<Forward>(m, b / HC, b % HC);
+            norm_split_fast_body<Forward, Combine>(m, b / HC, b % HC);
             one_signal(sy);
         }
         one_wait(sy, HC * T);
@@ -1648,9 +1670,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
     }
 }
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-void launch_tile32(const GrMulti& m, cudaStream_t st) {
-    static_assert(N == 2048 && LR == 256 && HC == 4 && sizeof(GrQ81) == 36);
-    constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
+int tile_flow() {
     static const int mode = [] {
         const char* e = std::getenv("STRATA_HC_FLOW");
         if (!e) return 0;
@@ -1658,6 +1678,12 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         std::fprintf(stderr, "HC_FLOW=%s Tile32 forward/direct\n", e);
         return *e - '0';
     }();
+    return mode;
+}
+void launch_tile32(const GrMulti& m, cudaStream_t st) {
+    static_assert(N == 2048 && LR == 256 && HC == 4 && sizeof(GrQ81) == 36);
+    constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
+    const int mode = tile_flow();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
     switch (mode) {
     case 1: gr_one_kernel<2,true,1,true,true,true,false><<<blocks, THREADS, smem, st>>>(m); break;
@@ -2379,6 +2405,52 @@ int g_gr_fast = -1;
 void fused_gr_set_fast(int on) { g_gr_fast = on; }
 
 #include "qwen4_hc_narrow.cuh"
+
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+bool fused_gr_combine_requested() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_HC_COMBINE");
+        if (!e || (*e == '0' && !e[1])) return false;
+        if (*e != '1' || e[1] || tile_flow() != 3 || !fused_gr_tile32_requested()) {
+            std::fprintf(stderr, "STRATA_HC_COMBINE requires 0 or 1 (1 requires HC_FLOW=3 and Tile32)\n");
+            std::abort();
+        }
+        return true;
+    }();
+    return on;
+}
+
+bool fused_gr_combine_pair(const FusedGrArgs* a, float* xn, unsigned* sync, const float* parts,
+                           const float* weights, const float* shared, void* stream) {
+    int dev = -1;
+    if (!fused_gr_combine_requested() || !xn || !sync || !parts || !weights || !shared || !stream ||
+        ((uintptr_t(parts) | uintptr_t(shared) | uintptr_t(xn)) & 15) || fused_gr_variant() != kHcOne ||
+        !gr_fast() || !norm_fast_on() || one_upt() != 1 || std::getenv("STRATA_GR_V3") ||
+        std::getenv("STRATA_GR_SPLIT") || std::getenv("STRATA_HC_PERSIST") ||
+        cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64 || !g_tile_checked[dev].load()) return false;
+    CombinePair m{};
+    for (int t = 0; t < 2; ++t) {
+        const auto& x = a[t];
+        if (!x.apply || !x.R || x.R_out != x.R || !x.inj_prev || !x.w_norm || !x.w_down || !x.w_up ||
+            !x.w_inject || !x.inject_out || !x.lo || !x.rs || !x.mixed || !x.q8_mixed || x.q8_cnt ||
+            x.s_down || x.s_up || x.q8_down || x.q8_up || x.q8_inject || x.w_norm != a->w_norm ||
+            x.w_down != a->w_down || x.w_up != a->w_up || x.w_inject != a->w_inject ||
+            x.R != a->R + t * D || x.q8_mixed != a->q8_mixed + t * (N / 32) * sizeof(GrQ81)) return false;
+        m.a[t] = x;
+    }
+    m.T = 2; m.xn = xn; m.sync = sync;
+    m.parts = parts; m.weights = weights; m.shared = shared;
+    constexpr int blocks = (ONE_ND + UPM_BLOCKS / 2) * 2;
+    gr_one_kernel<2,true,1,true,true,true,true,true>
+        <<<blocks, THREADS, 2 * H_TILE * sizeof(float), (cudaStream_t)stream>>>(m);
+    const auto e = cudaGetLastError();
+    if (e != cudaSuccess) {
+        std::fprintf(stderr, "HC_COMBINE launch: %s\n", cudaGetErrorString(e));
+        std::abort();
+    }
+    return true;
+}
+#endif
 
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
                          int stamp_i0, unsigned* hc_sync) {

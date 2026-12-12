@@ -1376,6 +1376,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
     int front_pairs = 0;
+    const bool combine_on = fused_gr_combine_requested();
+    const bool combine_window = combine_on && tile_window && dec_batch && native_moe_combine_enabled() &&
+        ar_on() && !ep4 && !ep_helper_.enabled() && !side_mixer && !df_branch_ && !dense_config.requested &&
+        !dense_peers_.enabled() && !phase_trace && !micro_trace && !trace_m_ && !h_bal_ &&
+        !std::getenv("STRATA_Q4_HC_CAPTURE_DIR") && !std::getenv("STRATA_Q4_VERIFY_CAPTURE_DIR") &&
+        g.n_layers == 40 && N == 2048 && HC == 4 && g.hc_lr == 256 && K == 8 &&
+        T >= 2 && T <= 8 && T <= max_t_ && T == 2 * G && (G == 1 || micro) &&
+        parts_ && w_ && shared_ && bo_ && xn_ && xq_ && R_ && inj2_;
+    // post(l,g) -> pre(l+1,g) is adjacent on cs. Only one outstanding pair;
+    // absolute row spans survive until HC0, before the next router or fork.
+    int combine_layer = -1, combine_group = -1, combined = 0, fallback = 0;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
     auto pre = [&](int64_t l, int grp) -> bool {
@@ -1398,6 +1409,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // already applied it)
         bool pending = l > 0 && !cvec().covers(l - 1) &&
                        (!loop || (l>lb_ && !loop_steps_[l-lb_-1].save_message_after));
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (combine_layer >= 0 && (combine_layer != l || combine_group != grp || !pending || (l == 1 && ple_on))) {
+            err = "verify: lost local HC combine consumer"; return false;
+        }
+#endif
         if (loop && (loop->save_anchor_before || loop->mixer_before)) {
             if (pending) gr_write_multi(Rt(tb),bo_+tb*N,inj2_+tb*HC,gs,Rt(tb),n,cs);
             pending=false;
@@ -1541,7 +1557,21 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             phase_stamp(half == 0 ? Q4Phase::Hc0Begin : Q4Phase::Hc1Begin, int(l));
             bool q8_written=false;
-            if (!strata::kernels::fused_gr_read_persist(fa,n,cs))
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+            if (half == 0 && combine_layer >= 0) {
+                const float* parts = parts_ + (size_t)tb * K * N;
+                q8_written = tile && apply && fused_gr_combine_pair(fa, xn_ + (size_t)tb * HC * N, hcs_,
+                                                                    parts, w_ + tb*K, shared_ + tb*N, cs);
+                if (q8_written) ++combined;
+                else {
+                    ++fallback;
+                    try { native_moe_combine_multi(parts, w_ + tb*K, shared_ + tb*N, bo_ + tb*N, N, K, n, cs); }
+                    catch (const std::exception& e) { err = e.what(); hc_capture_ok = false; return false; }
+                }
+                combine_layer = combine_group = -1;
+            }
+#endif
+            if (!q8_written && !strata::kernels::fused_gr_read_persist(fa,n,cs))
                 q8_written=fused_gr_read_multi(fa,n,xn_+(size_t)tb*HC*N,cs,(prof_on_&&grp==0)?prof_:nullptr,
                                              (int)(l*kProfPer+(half==0?27:30)),hcs_);
             if (tile && q8_written) ++tile_reads[half];
@@ -2649,6 +2679,16 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
         phase_stamp(Q4Phase::SharedJoinDone, int(l));
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        // Never defer an owner boundary (including the head), PLE, control
+        // write, gated shared row, hit-add, or an incomplete MICRO span.
+        if (combine_window && n == 2 && tb == 2 * grp && te <= T && all_parts == parts_ &&
+            !sg_gated_[grp] && !hits_in_combine && l >= lb_ && l + 1 < le_ && l + 1 < g.n_layers &&
+            !(l == 0 && ple_on) && !cvec().covers(l)) {
+            if (combine_layer >= 0) { err = "verify: conflicting HC combine"; return false; }
+            combine_layer = int(l + 1); combine_group = grp;
+        } else
+#endif
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
@@ -2693,6 +2733,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     };
 
     auto report_tile = [&] {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (combine_on) std::fprintf(stderr, "HC_COMBINE=1 device%d owner=[%d,%d) T%d groups=%d fused=%d fallback=%d\n",
+                                     device_, int(lb_), int(le_), T, G, combined, fallback);
+#endif
         if (!tile_requested) return;
         int pairs = 0;
         for (int grp = 0; grp < G; ++grp) pairs += te_[grp] - tb_[grp] == 2;

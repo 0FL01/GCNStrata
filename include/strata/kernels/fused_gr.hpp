@@ -76,6 +76,12 @@ bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, voi
 
 /// Opt-in request only. Per-device parity and HC5 selection gate actual use.
 bool fused_gr_tile32_requested();
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+// Only verifier-owned contiguous pairs; false leaves all outputs untouched.
+bool fused_gr_combine_requested();
+bool fused_gr_combine_pair(const FusedGrArgs* a, float* xn, unsigned* sync, const float* parts,
+                           const float* weights, const float* shared, void* stream);
+#endif
 
 /// The bench only: the AMD latency-hidden kernels on (1) or off (0); -1 = STRATA_GR_FAST.
 void fused_gr_set_fast(int on);
