@@ -12,6 +12,7 @@
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "swift_capture.cuh"
 
 #include <algorithm>
 #include <atomic>
@@ -1660,6 +1661,9 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
     if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
+#if STRATA_Q4_PHASE_TRACE_BUILD
+    if (direct) swift_capture(st, "hc_direct");
+#endif
 }
 #endif
 // STRATA_HC_ONE_UPT: tokens per up block - 1 (default: the T = 1 block per token, the second token's w_up from L2) or
