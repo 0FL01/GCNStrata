@@ -178,6 +178,74 @@ __device__ __forceinline__ float sum_wave(float x) {
     return x;
 }
 
+// NRM13v01: normalized direction plus log RMS at the first layer boundary.
+// A known anchor selects an intercept. Unseen anchors interpolate with a
+// centered embedding kernel. Both use the same masked context and skip path.
+namespace normal13 {
+constexpr int landmarks = 512, sketch = 32, ctx = sketch * kBlock;
+constexpr int stride = kWidth + 1, dim = stride * kBlock;
+constexpr int proj = (landmarks + 1) * kWidth, slope = proj + ctx * kWidth;
+constexpr int context = slope + dim, kernel = context + ctx * dim;
+constexpr int intercept = kernel + landmarks * dim, table = intercept + dim;
+
+__device__ float length256(float sum) {
+    __shared__ float ss[4];
+    sum = sum_wave(sum);
+    if (!(threadIdx.x % 64)) ss[threadIdx.x / 64] = sum;
+    __syncthreads();
+    return sqrtf(fmaxf(ss[0] + ss[1] + ss[2] + ss[3], 1.e-20f));
+}
+
+// One block per masked row plus, only on misses, the true embedding.
+__global__ void prepare(const float* x, const float* w, float* input, float* emb) {
+    const int r = blockIdx.x;
+    const bool anchor = r == kBlock;
+    float sum = 0;
+    for (int i = threadIdx.x; i < kWidth; i += 256) {
+        const float v = anchor ? emb[i] - w[i] : x[r * kWidth + i];
+        sum += v * v;
+    }
+    const float len = length256(sum);
+    const float rms = len / sqrtf(float(kWidth));
+    for (int i = threadIdx.x; i < kWidth; i += 256) {
+        if (anchor) emb[i] = (emb[i] - w[i]) / len;
+        else input[r * stride + i] = x[r * kWidth + i] / rms;
+    }
+    if (!anchor && !threadIdx.x) input[r * stride + kWidth] = logf(rms);
+}
+
+__global__ void features(const float* input, const float* emb, const float* w, float* feat) {
+    const int j = blockIdx.x;
+    const bool anchor = j >= ctx;
+    const float* v = anchor ? emb : input + (j / sketch) * stride;
+    const float* p = anchor ? w + (1 + j - ctx) * kWidth : w + proj + j * kWidth;
+    float a = 0;
+    for (int i = threadIdx.x; i < kWidth; i += 64) a += v[i] * p[i];
+    a = sum_wave(a);
+    if (!threadIdx.x) feat[j] = anchor ? .45f*a + .25f*a*a + .30f*expf(6.f*(a-1.f)) : a;
+}
+
+__global__ void predict(const float* input, const float* feat, const float* w, int key, float* out) {
+    const int j = blockIdx.x, lane = threadIdx.x;
+    float a = 0;
+    for (int i = lane; i < ctx; i += 64) a += feat[i] * w[context + j*ctx + i];
+    if (key < 0) {
+        for (int i = lane; i < landmarks; i += 64) a += feat[ctx+i] * w[kernel + j*landmarks + i];
+    }
+    a = sum_wave(a);
+    const int bias = key < 0 ? intercept : table + key * dim;
+    if (!lane) out[j] = w[bias+j] + w[slope+j] * input[j] + a;
+}
+
+__global__ void restore(const float* out, float* x) {
+    const float* row = out + blockIdx.x * stride;
+    float sum = 0;
+    for (int i = threadIdx.x; i < kWidth; i += 256) sum += row[i] * row[i];
+    const float scale = expf(row[kWidth]) * sqrtf(float(kWidth)) / length256(sum);
+    for (int i = threadIdx.x; i < kWidth; i += 256) x[blockIdx.x * kWidth + i] = row[i] * scale;
+}
+} // namespace normal13
+
 __global__ void rms_kernel(const float* x, const float* w, float* y) {
     __shared__ float ss[4];
     const int t = threadIdx.x, r = blockIdx.x;
@@ -673,12 +741,53 @@ struct Drafter::Impl {
     std::vector<int> lookup;
     std::vector<float> offsets;
     int pilot_cut = 0;
+    float* normal_weights = nullptr;
+    void normal_init() {
+        using namespace normal13;
+        std::ifstream f("/pilot/normal.bin", std::ios::binary);
+        char magic[8];
+        int32_t count;
+        if (!f.read(magic, 8) || std::memcmp(magic, "NRM13v01", 8) ||
+            !f.read((char*)&count, 4) || count < 1 || count > 4096)
+            throw std::runtime_error("invalid normal adapter header");
+        lookup.assign(kVocab, -1);
+        for (int i = 0; i < count; ++i) {
+            int32_t token;
+            if (!f.read((char*)&token, 4) || token < 0 || token >= kVocab || lookup[token] >= 0)
+                throw std::runtime_error("invalid normal adapter key");
+            lookup[token] = i;
+        }
+        std::vector<float> weights(normal13::table + count * dim);
+        const size_t bytes = weights.size() * sizeof(float);
+        if (!f.read((char*)weights.data(), bytes) || f.peek() != EOF)
+            throw std::runtime_error("invalid normal adapter size");
+        for (float v : weights) if (!std::isfinite(v)) throw std::runtime_error("nonfinite normal adapter");
+        normal_weights = alloc<float>(weights.size());
+        observation = alloc<float>(2 * dim + kWidth + ctx + landmarks);
+        check(cudaMemcpy(normal_weights, weights.data(), bytes, cudaMemcpyHostToDevice), "upload normal adapter");
+        std::fprintf(stderr, "PILOT13 normal depth=1 tokens=%d\n", count);
+    }
+    void normal_apply(int32_t anchor) {
+        using namespace normal13;
+        const int key = lookup[anchor];
+        float* input = observation;
+        float* out = input + dim;
+        float* emb = out + dim;
+        float* feat = emb + kWidth;
+        if (key < 0) embed_rows(anchor, 1, emb);
+        prepare<<<kBlock + (key < 0),256,0,st>>>(x, normal_weights, input, emb);
+        features<<<ctx + (key < 0 ? landmarks : 0),64,0,st>>>(input, emb, normal_weights, feat);
+        predict<<<dim,64,0,st>>>(input, feat, normal_weights, key, out);
+        restore<<<kBlock,256,0,st>>>(out, x);
+    }
     void pilot_init() {
         const bool trace = std::getenv("STRATA_PILOT_TRACE") != nullptr;
         const bool apply = std::getenv("STRATA_PILOT_APPLY") != nullptr;
-        if (!trace && !apply) return;
-        if (!kQ4Lite || !packed || trace == apply || delay_cut >= 0)
+        const bool normal = std::getenv("STRATA_PILOT_NORMAL") != nullptr;
+        if (!trace && !apply && !normal) return;
+        if (!kQ4Lite || !packed || int(trace) + int(apply) + int(normal) != 1 || delay_cut >= 0)
             throw std::invalid_argument("pilot requires packed Q4Lite baseline");
+        if (normal) return normal_init();
         if (trace) {
             // [embedding; mask at depths 1,2; true at depths 1,2].
             sample.resize(kWidth + 4*span);
@@ -987,7 +1096,8 @@ struct Drafter::Impl {
     }
     void block_packed(int32_t anchor, int64_t p, int n, bool reference, int trace = 0) {
         const int offset = (pilot_cut && n==kBlock) ? lookup[anchor] : -1;
-        const bool delayed = (delay_cut >= 0 && !reference) || trace==1 || offset>=0;
+        const bool normal = normal_weights && n == kBlock && !reference;
+        const bool delayed = normal || (delay_cut >= 0 && !reference) || trace==1 || offset>=0;
         const int mask = borrow.host_embed ? 1 : kMask;
         if (delayed) embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, mask, mask, x);
         else embed_rows(anchor, n, x);
@@ -1000,6 +1110,7 @@ struct Drafter::Impl {
                 check(cudaMemcpyAsync(observation+kWidth+((trace-1)*2+i-1)*span,x,span*sizeof(float),cudaMemcpyDeviceToDevice,st),"pilot cut");
                 if (trace==1 && i==2) return;
             }
+            if (normal && i == 1) normal_apply(anchor);
             if (offset>=0 && i==pilot_cut) {
                 check(cudaMemcpyAsync(observation,offsets.data()+size_t(offset)*span,span*sizeof(float),cudaMemcpyHostToDevice,st),"pilot load");
                 pilot_correct<<<span/256,256,0,st>>>(x,observation);
