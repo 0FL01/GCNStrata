@@ -151,3 +151,47 @@ census, cumulative rounding and clean bracketing. The extracted
 the old campaign and qualification CLI. These tests are CPU evidence; completed
 hardware gates for an unchanged runtime need not be repeated for documentation
 or tooling cleanup.
+
+### R8 diagnostic branch only: host owner-0 trace
+
+Not a normal `profile_native.py` arm: the process exits before READY. Only
+run after production has been stopped and the GPUs proven free. The command
+acquires the lab lock itself. The privileged step raises the child memlock
+limit, then drops to radneon **before** running Python or loading ROCm.
+`--preload` explicitly prepends the SDK ROCTx library to the target's
+`LD_PRELOAD`; suppress the duplicate automatic marker preload.
+
+```bash
+set -eu
+cd /home/radneon/strata-rd/pp9-iso-ple
+umask 077
+exec /usr/bin/flock -n /home/radneon/strata-rd/gpu.lock \
+  sudo -n /usr/bin/prlimit --memlock=unlimited:unlimited -- \
+  /usr/bin/setpriv --reuid=radneon --regid=radneon --init-groups \
+  /usr/bin/env -i HOME=/home/radneon PATH=/opt/rocm/bin:/usr/bin:/bin \
+  /usr/bin/python3 - <<'PY'
+import hashlib, json, os, resource, tempfile
+from pathlib import Path
+cfg = Path('/home/radneon/strata/configs/qwen4-35b-a3b-q4km-pp4-dflash-live-f2f0efd7-cache6-20261212-v1.json').read_bytes()
+elf = Path.cwd() / 'build/strata'
+assert hashlib.sha256(cfg).hexdigest() == 'ae18a6048a9fd432721a1a92566d8ea5d3813cc347b48f97a701a980fc012a32'
+assert hashlib.sha256(elf.read_bytes()).hexdigest() == 'a03f9166baee79bbe7ead0bc8e96be47e81d54781f0a97d814f87f642ff3f73c'
+assert os.geteuid() == 1000 and resource.getrlimit(resource.RLIMIT_MEMLOCK)[0] == resource.RLIM_INFINITY
+assert Path('/proc/sys/vm/compact_unevictable_allowed').read_text().strip() == '0'
+c = json.loads(cfg)
+env = dict(os.environ, **{k: str(v) for k, v in c['env'].items()})
+env.update(ROCR_VISIBLE_DEVICES='0,1,2,3', STRATA_TRACE_OWNER0='1408')
+out = tempfile.mkdtemp(prefix='owner0-', dir=str(Path.cwd()))
+print(out, flush=True)
+prof = '/opt/rocm/bin/rocprofv3'
+os.execve(prof, [prof, '--kernel-trace', '--marker-trace', '--selected-regions',
+    '--preload', '/opt/rocm/lib/librocprofiler-sdk-roctx.so', '--suppress-marker-preload',
+    '--output-format', 'csv', '--output-directory', out, '--', str(elf), '--serve', *c['args']], env)
+PY
+```
+
+Require `OWNER0_TRACE_DONE ple=1 synthetic fill=1408 windows=16 T8 groups=4 layers=0..9`.
+Expect 64 `handoff_publish_parts_kernel` dispatches on one GPU, no
+`wait_handoff` or TP head, and one already-satisfied PLE flag check per
+window. Reject traces leaking fill or commit kernels. PLE gather runs before
+launch; these are synthetic local device costs, not host overlap or TTCR.

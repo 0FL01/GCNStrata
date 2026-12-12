@@ -3104,10 +3104,10 @@ bool Verifier::trace_owner0(const char* fill, std::string& err) {
     const long start = std::strtol(fill, &end, 10);
     if (*end || start < T || start > 350000 || start % T || device_ != 0 || lb_ != 0 || le_ != 10 ||
         max_t_ != T || qwen4_micro_pipeline_setting() != 4 || !top_chain_ || !down5_bank_ ||
-        !ar_live() || ss_->ple.ready() || !h_plan_err_ || !hflag_out_h_ || !h_res_ ||
+        !ar_live() || !ss_->ple.ready() || !ple_stage() || !h_ple_ || !h_flag_ || !h_plan_err_ || !hflag_out_h_ || !h_res_ ||
         exact_slots_.size() != 2560 || std::memcmp(h_res_, exact_slots_.data(), 2560*sizeof(int32_t)) ||
         start + samples*T > ss_->qsa_states[ss_->qsa_primary()].max_cells) {
-        err = "need resident R8 MICRO4 owner0, fill >=8 aligned to 8, room for 128 rows";
+        err = "need resident R8 MICRO4 owner0 with PLE, fill >=8 aligned to 8, room for 128 rows";
         return false;
     }
     using Control = int (*)(uint64_t);
@@ -3127,11 +3127,21 @@ bool Verifier::trace_owner0(const char* fill, std::string& err) {
         if (rc != cudaSuccess) err = cudaGetErrorString(rc);
         return rc == cudaSuccess;
     };
+    pl_ple_rows_.resize(T * strata::kernels::PLE_N_HEADS);
     uint32_t seed = 42;
     for (int pos = 0; pos < start + samples*T; pos += T) {
         int32_t ids[T];
         for (auto& id : ids) id = (seed = seed * 1664525u + 1013904223u) >> 16;
-        stage_inputs(T, ids, pos);
+        // Native staging resets the mapped flags and prefetches all n-grams.
+        // Unlike run_window(), publish BEFORE launch: no host work is needed
+        // to satisfy layer 1's wait, even if the profiler serializes dispatch.
+        pl_stage(T, ids, pos, ss_->ple_prev);
+        if (!ss_->ple.table->gather_batch(pl_ple_rows_.data(), T, h_ple_, err)) return false;
+        *static_cast<volatile uint32_t*>(h_plan_err_) = 0;
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        _mm_sfence();
+        *static_cast<volatile uint32_t*>(h_flag_) = 1;
+        _mm_sfence();
         if (pos >= start && resume(0)) { err = "ROCTx resume failed"; return false; }
         const bool ok = launch(window_exec(T));
         if (pos >= start && pause(0)) { err = "ROCTx pause failed"; return false; }
@@ -3143,9 +3153,13 @@ bool Verifier::trace_owner0(const char* fill, std::string& err) {
         for (int t = 0; t < T; ++t) h_commit_[2+t] = pos+t;
         std::atomic_thread_fence(std::memory_order_seq_cst);
         if (!launch(commit_exec_)) return false;
+        // capture_commit restores hist_snap_[T-1]; advance the matching host
+        // hash history only after that commit has completed successfully.
+        ss_->ple_prev[0] = last_tokens_[T-2];
+        ss_->ple_prev[1] = last_tokens_[T-1];
         progress_beat();
     }
-    std::fprintf(stderr, "OWNER0_TRACE_DONE synthetic fill=%ld windows=%d T8 groups=4 layers=0..9\n", start, samples);
+    std::fprintf(stderr, "OWNER0_TRACE_DONE ple=1 synthetic fill=%ld windows=%d T8 groups=4 layers=0..9\n", start, samples);
     return true;
 }
 
