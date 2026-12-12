@@ -13,7 +13,7 @@
 
 ## Working production
 
-[Installed release and rollback](OPERATIONS.md): **Swift R17**, `a3730791`, ELF `57eb3e1b…`, JSON `07f2ba99…`, original IQ4_NL Engram, cache6/16384/parking0. Check the real paths, not the unchanged alias. [Live ABBA and advanced BA](goals/2026-12-12-swift17-live.json): basic 8/8 at 190.22 t/s, advanced 8192/low 2/4 at 162.94 t/s on successes. [Own state, filled capacity, replay and fixed V8](goals/2026-12-12-swift17-gates.json). Keep the two task tiers and different response budgets separate. Raw replay counters vary with adaptive widths. No claim of 200 or long-context throughput.
+[Installed release and rollback](OPERATIONS.md): **Swift R18**, `dce0edad`, ELF `c6ec21c4…`, JSON `79a308b7…`, original IQ4_NL Engram, Dymoo attn_mix FFN Q4, cache6/16384/parking0. Check real status. **Prioritize AgentOps English reasoning and code**; Russian is rare, report separately. [Live](goals/2026-12-13-swift18-live.json): basic 8/8 at 209.38 t/s, advanced 8192/low 2/4 at 169.09 on successes. [State, 350K, replay, V8](goals/2026-12-13-swift18-gates.json). Keep independent tiers and budgets. Full goal remains open.
 
 ## Critical path and architectural freedom
 

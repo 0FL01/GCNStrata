@@ -4,6 +4,17 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-13 01:40 UTC+3: Swift R18** `dce0edad7142110165a87a447e3df7cd80af08cd`, merged as `ffb3e611`. R17 + `STRATA_Q4_FURNACE=1`, `STRATA_DYMOO=1`, native single-file drafter. Keep original Swift target, IQ4_NL Engram, full vocabulary heads, cache6 and HIP 7.14 segmented scheduling. No driver change.
+
+- `~/strata/releases/gfx906-qwen4-pp4-live-dce0edad-20261213-v1/strata`, SHA256 `c6ec21c4008136e619d35f8a9d7bd881cac7c7255cea84339f6af6980a9f0be4`.
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-dce0edad-cache6-20261213-v1.json`, SHA256 `79a308b75947534151338235df073fa7e8b51090308b72bab467bcb858c1032b`. Compose `c2e21e445c754ba9ce8e61affaddecc08e212a0cfbfc5a1d3ba3c5adb80f3916`.
+- `~/models-nvme/swift-dflash2-attn-mix-20261213/Qwen4-35B-A3B-DFlash2-attn_mix-FFNQ4.gguf` on existing read-only mount. Verify SHA256 `463c19a1b6fc0aa78602d0286e6e1d0022855ea951504a759eda2ad4393afb9c` independently before promotion. The internal fingerprint detects accidental substitution, not authenticity.
+- [Live](goals/2026-12-13-swift18-live.json), [gates](goals/2026-12-13-swift18-gates.json): Compose -q, health, live SHA, authenticated smoke, rejection and two long warm continuations passed. Lab work can stop serving temporarily.
+
+## Rollback to Swift R17
+
+After checking idle, leases and GPU holders use `./stratactl rollback compose.yaml.before-swift18-dce0edad-20261213` in `~/strata`. Confirm paths, SHA, auth and warm continuation. The previous drafter and all three sibling binds are intact.
+
 **2026-12-13 00:08 UTC+3: Swift R17**, source `a373079121bfcd7deb8af972087ba3875856a4df`, merged as `5c2e1392`. Add `STRATA_SWIFT_EDGE_GU=1` to R16. No weight, driver, scheduler, sampler or cache changes. The additional PP0 Q8 head and private Swift body are optional. The canonical PP3 drafter, TP4 verifier, full committed state and rejection checks remain authoritative.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-a3730791-20261213-v1/strata`, SHA256 `57eb3e1b4f078e0d03e5514a8da5f4b28f1a86109358bf02b4ca1828c829c27f`.
