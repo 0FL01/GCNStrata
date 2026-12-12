@@ -400,23 +400,31 @@ __device__ __forceinline__ float code_at(Matrix w, int id, int c) {
     }
 }
 
+// One CTA per predecessor tile, all successors. 40 KiB + padding on gfx906;
+// staging both full 32 x 257 matrices would exceed the 64 KiB LDS limit.
+constexpr int kEdgeThreads = 256, kPredTile = kEdgeThreads / kTop;
+static_assert(kPredTile * kTop == kEdgeThreads && kTop % kPredTile == 0);
+static_assert((kPredTile + kTop) * (kRank + 1) * sizeof(float) <= 64 * 1024);
 __global__ void edges_kernel(const DeviceResult* raw, const float* projected, Matrix pred, Matrix succ,
-                             int anchor, float* edges) {
-    __shared__ float ps[kTop][kRank + 1], ss[kTop][kRank + 1];
-    const int s = blockIdx.x, tid = threadIdx.x;
-    const int pred_rows = s == 0 ? 1 : kTop;
-    for (int i = tid; i < kTop * kRank; i += 256) {
+                             int anchor, float* edges, int start) {
+    __shared__ float ps[kPredTile][kRank + 1], ss[kTop][kRank + 1];
+    const int s = start + blockIdx.x, tid = threadIdx.x, base = blockIdx.y * kPredTile;
+    const int pred_rows = s == start ? 1 : kTop;
+    if (base >= pred_rows) return;
+    for (int i = tid; i < kTop * kRank; i += kEdgeThreads) {
         const int j = i / kRank, c = i % kRank;
-        if (j < pred_rows) ps[j][c] = code_at(pred, s ? raw->ids[(s - 1) * kTop + j] : anchor, c)
-                                     * projected[s * kRank + c];
+        if (j < kPredTile && base + j < pred_rows) {
+            const int previous = s == start ? anchor : raw->ids[(s - 1) * kTop + base + j];
+            ps[j][c] = code_at(pred, previous, c) * projected[s * kRank + c];
+        }
         ss[j][c] = code_at(succ, raw->ids[s * kTop + j], c);
     }
     __syncthreads();
     const int a = tid / kTop, b = tid % kTop;
-    if (a < pred_rows) {
+    if (base + a < pred_rows) {
         float dot = 0.f;
         for (int c = 0; c < kRank; ++c) dot = fmaf(ps[a][c], ss[b][c], dot);
-        edges[s * kTop * kTop + tid] = raw->unary[s * kTop + b] + dot;
+        edges[(s * kTop + base) * kTop + tid] = raw->unary[s * kTop + b] + dot;
     }
 }
 
@@ -1026,18 +1034,19 @@ struct Drafter::Impl {
         else linear(selector, activation(hidden + kWidth, kWidth, steps), sel, steps);
 #ifdef STRATA_DFLASH2_INSPECT
         if (refinement.count) {
-            refinement_edges<<<steps - refinement.count, 256, 0, st>>>(result, sel, pred, succ, refinement, edges);
+            edges_kernel<<<dim3(steps - refinement.count, kTop / kPredTile), kEdgeThreads, 0, st>>>(
+                result, sel, pred, succ, refinement.tokens[refinement.count - 1], edges, refinement.count);
             refinement_walk<<<1, 1, 0, st>>>(result, edges, steps, refinement);
             return;
         }
 #endif
-        edges_kernel<<<steps, 256, 0, st>>>(result, sel, pred, succ, anchor, edges);
+        edges_kernel<<<dim3(steps, kTop / kPredTile), kEdgeThreads, 0, st>>>(result, sel, pred, succ, anchor, edges, 0);
         walk_kernel<<<1, 1, 0, st>>>(result, edges, steps);
     }
 #ifdef STRATA_DFLASH2_INSPECT
     template <int M> void inspection_fast_head() {
         // Same Q8 DP4A block arithmetic and L=8,R=2 reduction as packed_head.
-        // Only the epilogue differs: materialize logits instead of local top16.
+        // Only the epilogue differs: materialize logits instead of local top-k.
         packed_launch<M, 8, 2>(phead, aq2.slice(kWidth, 1), {{inspection_logits, nullptr, nullptr}, {kVocab, 0, 0}}, st);
     }
     const float* inspection_head(int steps) {
@@ -1324,7 +1333,7 @@ Inspection Drafter::inspect_last(const std::array<int32_t, kBlock>& trajectory, 
         for (int i = 0; i < kTop; ++i) {
             const int at = s * kInspectTop + i, old = s * kTop + i;
             if (raw.ids[at] != d.readback->ids[old] || std::abs(raw.unary[at] - d.readback->unary[old]) > 1e-4f)
-                throw std::runtime_error("DFlash2 diagnostic head differs from ordinary top16");
+                throw std::runtime_error("DFlash2 diagnostic head differs from ordinary top-k");
         }
     }
     std::copy_n(raw.gold_rank, n - 1, result.gold_rank.begin());

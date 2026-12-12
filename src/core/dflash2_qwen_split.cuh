@@ -2,20 +2,24 @@
 // cross-device events. Each helper owns one stream and one slab. The pinned
 // mailbox outlives all streams (including on a partially submitted ask).
 constexpr int kShardRows = kVocab / 4, kShardLists = kShardRows / kHeadCta;
-static_assert(kTop * 4 == 64);
+static_assert(kTop * 2 == 64);
 static_assert(kShardLists * kHeadCta * 4 == kVocab);
 
 __global__ void join_heads(const DeviceResult* shards, DeviceResult* out) {
     const int row = blockIdx.x, t = threadIdx.x, owner = t / kTop;
     const int i = row * kTop + t % kTop;
-    Candidate c{shards[owner].unary[i], shards[owner].ids[i] + owner * kShardRows};
+    // One wave, two absolute-ID candidates per lane. Keep the loser live
+    // even when all 32 winners come from the same shard.
+    Candidate a{shards[owner].unary[i], shards[owner].ids[i] + owner * kShardRows};
+    Candidate b{shards[owner + 2].unary[i], shards[owner + 2].ids[i] + (owner + 2) * kShardRows};
     for (int rank = 0; rank < kTop; ++rank) {
-        const Candidate best = wave_best(c);
+        const Candidate best = wave_best(better(a, b) ? a : b);
         if (!t) {
             out->ids[row * kTop + rank] = best.id;
             out->unary[row * kTop + rank] = best.logit;
         }
-        if (c.id == best.id) c = kInvalid;
+        if (a.id == best.id) a = kInvalid;
+        if (b.id == best.id) b = kInvalid;
     }
 }
 
@@ -116,7 +120,7 @@ struct HeadSplit {
             packed_launch<M, 8, 2, true>(w, x, {}, s, 1, tmp);
             check(cudaGetLastError(), "launch head projection");
             fast_top_merge<kShardLists><<<M, kMergeCta, 0, s>>>(tmp, out);
-            check(cudaGetLastError(), "launch local top16");
+            check(cudaGetLastError(), "launch local top-k");
         };
         for (int i = 0; i < 3; ++i) {
             OnDevice on(i);
@@ -128,7 +132,7 @@ struct HeadSplit {
             launch({reinterpret_cast<int4*>(h.slab), reinterpret_cast<__half*>(h.slab + codes), kWidth, kShardRows, false},
                    {reinterpret_cast<int8_t*>(x), reinterpret_cast<float*>(x + q), nullptr}, tmp, out, h.stream);
             check(cudaMemcpyAsync(mailbox + input + i * sizeof(DeviceResult), out, sizeof(DeviceResult),
-                                  cudaMemcpyDeviceToHost, h.stream), "send local top16");
+                                  cudaMemcpyDeviceToHost, h.stream), "send local top-k");
         }
         launch(full.slice(3 * kShardRows, kShardRows), a, parts, gathered + 3, st);
         for (int i = 0; i < 3; ++i) {
@@ -136,7 +140,7 @@ struct HeadSplit {
             check(cudaStreamSynchronize(helpers[i].stream), "complete head shard");
         }
         check(cudaMemcpyAsync(gathered, mailbox + input, 3 * sizeof(DeviceResult), cudaMemcpyHostToDevice, st),
-              "gather local top16");
+              "gather local top-k");
         join_heads<<<M, 64, 0, st>>>(gathered, result);
         check(cudaGetLastError(), "merge split head results");
     }

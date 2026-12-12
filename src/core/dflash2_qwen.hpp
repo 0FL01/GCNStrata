@@ -12,7 +12,7 @@
 namespace strata::core::dflash2_qwen {
 
 inline constexpr int kWidth = (int) kCompiledGeometry.n_embd, kTaps = 5, kTapWidth = kWidth * kTaps;
-inline constexpr int kBlock = 8, kWindow = 2048, kTop = 16, kVocab = 248320, kMask = 248077;
+inline constexpr int kBlock = 8, kWindow = 2048, kTop = 32, kVocab = 248320, kMask = 248077;
 
 struct Result {
     int steps = 0;
@@ -24,7 +24,7 @@ struct Result {
 
 struct Timing {
     float layers_ms = 0;    // includes embeddings and final RMSNorm
-    float head_ms = 0;      // vocabulary projection + top-16
+    float head_ms = 0;      // vocabulary projection + top-k
     float selector_ms = 0;  // projection, edges, walk; excludes host readback
     float total_ms = 0;     // GPU events, from embeddings through walk
 };

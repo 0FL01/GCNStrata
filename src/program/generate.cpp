@@ -13182,7 +13182,7 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
-            float df2_margin[8] = {};
+            float df2_margin[strata::core::dflash2_qwen::kBlock] = {};
             double df2_ask_last = 3.5;
             double df2_fresh_price = 3.5;
             int64_t df2_k_sum = 0, df2_k_n = 0;
@@ -13499,6 +13499,8 @@ int main(int argc, char** argv) {
                                 static std::FILE* replay = [] { const char* f = std::getenv("STRATA_DFLASH2_REPLAY"); return f ? std::fopen(f, "rb") : nullptr; }();
                                 rep = replay;
                             }
+                            if (B > strata::core::dflash2_qwen::kBlock || size_t(B - 1) > drafts.size())
+                                throw std::logic_error("DFlash2 proposal exceeds host capacity");
                             const int32_t anchor = outv[(size_t) kept_rows - 1];
                             if (rep != nullptr) {
                                 int64_t key[3];
@@ -13522,6 +13524,7 @@ int main(int argc, char** argv) {
                                     retried = true;
                                     r = df2->ask(anchor, np, B);
                                 }
+                                if (r.steps != B - 1) throw std::logic_error("DFlash2 proposal width mismatch");
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's

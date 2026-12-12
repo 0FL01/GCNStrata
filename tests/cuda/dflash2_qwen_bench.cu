@@ -77,7 +77,7 @@ struct Metrics {
             const int base = t * df::kTop;
             const auto* row = r.top_ids.data() + base;
             if (std::find(row, row + df::kTop, r.tokens[t]) == row + df::kTop)
-                throw std::runtime_error("proposal absent from top-16");
+                throw std::runtime_error("proposal absent from top-k");
             int common = 0;
             for (int i = 0; i < df::kTop; ++i) {
                 const float u = r.unary[base + i];
@@ -108,7 +108,7 @@ struct Metrics {
     void print(const std::string& key, int b) const {
         std::cout << "PARITY " << key << " B=" << b << " exact_blocks=" << exact << '/' << blocks
                   << " exact_ids=" << correct << '/' << steps << " exact_sets=" << same_sets << '/' << steps
-                  << " top16_overlap=" << overlap << '/' << steps * df::kTop
+                  << " top" << df::kTop << "_overlap=" << overlap << '/' << steps * df::kTop
                   << " hidden_rel_mean=" << hidden_rel / blocks << " hidden_rel_max=" << worst_rel
                   << " logit_abs_max=" << max_logit << '\n';
     }
@@ -497,7 +497,7 @@ int main(int argc, char** argv) try {
             m.print("ALL", b);
             pass &= m.exact >= 0.9 * m.blocks && m.overlap >= 0.98 * m.steps * df::kTop && m.worst_rel <= 0.01;
         }
-        std::cout << (pass ? "PASS" : "FAIL") << " (>=90% exact blocks, >=98% top-16 overlap, <=1% max hidden relative L2)\n";
+        std::cout << (pass ? "PASS" : "FAIL") << " (>=90% exact blocks, >=98% top-k overlap, <=1% max hidden relative L2)\n";
         return pass ? 0 : 1;
     }
     size_t parsed = 0;
