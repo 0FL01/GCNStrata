@@ -5359,6 +5359,11 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<strata::core::dflash2_qwen::Drafter> df2;
     int df2_dev = -1;
+    auto free_dense = [&](void* ptr) {
+        const strata::core::OnDevice on(df2_dev);
+        cudaFree(ptr);
+    };
+    std::unique_ptr<void, decltype(free_dense)> dense(nullptr, free_dense);
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
         const char* why = !o.serve ? "it needs --serve" : o.pipeline_windows > 0 ? "it needs --pipeline-windows 0" : o.batch > 0 ? "it does not support --batch"
                         : o.spec < 2 ? "it needs --spec T (2..8)" : nullptr;
@@ -5388,6 +5393,21 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: head %s, embeddings %s\n",
                          bw.head ? "borrowed from the last stage" : "own copy", bw.host_embed ? "from the host file" : "uploaded");
             df2 = std::make_unique<strata::core::dflash2_qwen::Drafter>(dfp, target, df2_dev, bw);
+            const char* dm = std::getenv("STRATA_DEPTH_MASK");
+            if (dm && std::strlen(dm) == 3 && dm[2] == 'd') {
+                namespace dq = strata::kernels::dflash_qwen;
+                const strata::core::OnDevice on(df2_dev);
+                std::vector<char> blob(dq::kDenseBytes);
+                std::ifstream in("/pilot/dense.bin", std::ios::binary);
+                if (!in.read(blob.data(), blob.size()) || in.peek() != EOF)
+                    throw std::runtime_error("dense tap predictor format");
+                void* ptr = nullptr;
+                if (cudaMalloc(&ptr, blob.size()) != cudaSuccess)
+                    throw std::runtime_error("dense tap predictor allocation");
+                dense.reset(ptr);
+                if (cudaMemcpy(ptr, blob.data(), blob.size(), cudaMemcpyHostToDevice) != cudaSuccess)
+                    throw std::runtime_error("dense tap predictor upload");
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: %s%s\n", e.what(), vram_free_note().c_str());
             return 1;
@@ -13481,7 +13501,7 @@ int main(int argc, char** argv) {
                                     namespace dq = strata::kernels::dflash_qwen;
                                     const strata::core::OnDevice on(df2_dev);
                                     if (!dm || std::strlen(dm) != 3 || dm[0]<'1' || dm[0]>'5' ||
-                                        dm[1]<'1' || dm[1]>'5' || (dm[2]!='z' && dm[2]!='r' && !(dm[0]=='3' && dm[2]=='f')) ||
+                                        dm[1]<'1' || dm[1]>'5' || (dm[2]!='z' && dm[2]!='r' && !(dm[0]=='3' && (dm[2]=='f' || (dm[2]=='d' && dense)))) ||
                                         kept_rows<1 || kept_rows>8 || g.n_embd!=2048 ||
                                         dq::sink_complete_from(p,np)!=p)
                                         throw std::logic_error("invalid depth-mask or incomplete branch");
@@ -13494,6 +13514,7 @@ int main(int argc, char** argv) {
                                         const float* h = dq::sink_row(p+j);
                                         if (cudaMemcpyAsync(x,h,bytes*nt,cudaMemcpyHostToDevice,df2->stream())!=cudaSuccess)
                                             throw std::runtime_error("branch prefix");
+                                        if (dm[2]=='d') continue;
                                         for (int i=nt; i<5; ++i) {
                                             if (dm[2]=='f') {
                                                 static const auto coef=[] {
@@ -13516,6 +13537,11 @@ int main(int argc, char** argv) {
                                                 cudaMemcpyAsync(x+2048*i,h+2048*(nt-1),bytes,cudaMemcpyHostToDevice,df2->stream());
                                             if (status!=cudaSuccess) throw std::runtime_error("branch mask");
                                         }
+                                    }
+                                    if (!restore && dm[2]=='d') {
+                                        dq::dense_late(df2_buf, kept_rows, dense.get(), df2->stream());
+                                        if (cudaGetLastError()!=cudaSuccess)
+                                            throw std::runtime_error("dense tap projection");
                                     }
                                     df2->revise(df2_buf,p,kept_rows,dm[1]-'0');
                                     if (cudaStreamSynchronize(df2->stream())!=cudaSuccess)

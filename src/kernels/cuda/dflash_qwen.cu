@@ -2,6 +2,7 @@
 #include "strata/kernels/dflash_qwen.hpp"
 
 #include <cuda_runtime.h>
+#include <cuda_fp16.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -11,6 +12,40 @@
 
 namespace strata::kernels::dflash_qwen {
 namespace {
+
+// One wave per output, amortize the weight read over all accepted rows.
+// Inputs and outputs are disjoint slices of the same [rows][5][2048].
+template<int Rows>
+__global__ void dense_late_kernel(float2* taps, const __half2* weights, const float* bias) {
+    const int lane = threadIdx.x % 64;
+    const int out = blockIdx.x * 4 + threadIdx.x / 64;
+    float a[Rows] = {};
+    #pragma unroll 4
+    for (int k = lane; k < 3072; k += 64) {
+        const float2 w = __half22float2(weights[out * 3072 + k]);
+        #pragma unroll
+        for (int r = 0; r < Rows; ++r) {
+            const float2 x = taps[r * 5120 + k];
+            a[r] = fmaf(x.y, w.y, fmaf(x.x, w.x, a[r]));
+        }
+    }
+    #pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+        for (int d = 32; d; d >>= 1) a[r] += __shfl_xor(a[r], d, 64);
+        if (!lane) reinterpret_cast<float*>(taps)[r * 10240 + 6144 + out] = a[r] + bias[out];
+    }
+}
+
+template<int Rows>
+void project(float* taps, int rows, const void* adapter, cudaStream_t stream) {
+    if (rows == Rows) {
+        const auto* w = static_cast<const __half2*>(adapter);
+        const auto* b = reinterpret_cast<const float*>(w + 4096 * 3072);
+        dense_late_kernel<Rows><<<1024, 256, 0, stream>>>(reinterpret_cast<float2*>(taps), w, b);
+    } else if constexpr (Rows > 1) {
+        project<Rows - 1>(taps, rows, adapter, stream);
+    }
+}
 
 __global__ void hc_stream_mean_kernel(const float* __restrict__ R, int n, float* __restrict__ out, long long out_ld) {
     const int r = blockIdx.y;
@@ -26,6 +61,10 @@ std::mutex g_mu;
 std::FILE* g_file = nullptr;
 
 }  // namespace
+
+void dense_late(float* taps, int rows, const void* adapter, void* stream) {
+    project<8>(taps, rows, adapter, (cudaStream_t) stream);
+}
 
 void hc_stream_mean(const float* R, int rows, int hc, int n, float* out, int64_t out_ld, void* stream) {
     if (rows <= 0) return;

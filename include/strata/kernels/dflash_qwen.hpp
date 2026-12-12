@@ -16,6 +16,10 @@
 namespace strata::kernels::dflash_qwen {
 
 constexpr int kTaps = 5;
+
+// Swift depth probe: [4096][6144] fp16 weights then [4096] fp32 biases.
+constexpr int kDenseBytes = 4096 * (6144 * 2 + 4);
+void dense_late(float* taps, int rows, const void* adapter, void* stream);
 // Qwen4 is trained on the next block's mixed attention input, not a stream mean.
 // Keep predecessor IDs here: the verifier captures both styles at layer ID + 1.
 constexpr bool kBlockInput = strata::core::kQ4Lite;

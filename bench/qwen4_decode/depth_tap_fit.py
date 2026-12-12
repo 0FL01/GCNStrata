@@ -15,7 +15,7 @@ D = 2048
 ROW = np.dtype([('pos', '<i8'), ('tap', '<i4'), ('width', '<i4'), ('x', '<f4', D)])
 
 
-def fit(path, out):
+def aligned(path):
     if not path.stat().st_size or path.stat().st_size % ROW.itemsize:
         raise ValueError('empty or partial dump')
     a = np.memmap(path, dtype=ROW, mode='r')
@@ -25,6 +25,11 @@ def fit(path, out):
     pos = a['pos'][ids]
     if (pos < 0).any() or (pos != pos[0]).any():
         raise ValueError('unaligned teacher taps')
+    return a, ids
+
+
+def fit(path, out):
+    a, ids = aligned(path)
     gram = np.zeros((D, 6, 6), dtype=np.float64)
     for i in range(0, ids.shape[1], 256):
         # [20,24,28,bias] -> [32,36]. Every channel is independent.
