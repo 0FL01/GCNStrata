@@ -149,3 +149,25 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### H-pp8-qualified — compact greedy target, paired GDN and exact routed banks
 
 [Qualification](2026-12-12-architectural-frontier-r8.json) on four gfx906 `f2f0efd7`: R7→R8 142.545→152.402 t/s, 238.326→228.566 s TTCR, both 8/8, same 21,026 generated and trajectories. [Device gates](2026-12-12-native-r8-screen.json): 451 shadow windows T2/4/6/8, mode switches with full-logit fallback, 18 paired GDN cases, 320 actual routed fixtures and bad-slot rejection. Sidecars spend ~2760 MiB on owners 0–2 and ~3000 MiB on owner 3, in addition to the helpers. Verify guard space before adding a bank. Full GDN compared against bare native T1; forced rejection keeps the target but replaces the adaptive drafter. State, STOP and both filled continuations pass. 28/28 committed replay, 17/28 all counters; only adaptive offer/accept counts vary. Deployed with unchanged model and warm policy. Not the 200 t/s objective.
+
+### H-R9-restore — bounded resident PP4 checkpoints (research only)
+
+`STRATA_Q4_GPU_CKPT=1` on `b4208291` R9 removes host transfers of the
+running state in both directions. The earlier XDMA read fault is not a
+proven checkpoint failure; this does not remove other DMA or claim a fix.
+Six logical entries, 16384 stride, no parking. Each owner preallocates eight
+slices after all sidecars (six retained, publication plus pipeline spare),
+keeping the reserve plus lazy graph room. Failed admission, missing parts
+and exhaustion are errors, never a smaller cache or a host fallback.
+The host simulation covers 21 periodic positions, outstanding and copied
+leases, saturation, pruning, owner checks and partial/whole-block rewinds.
+The GPU build linked `strata` and `strata-poly`; not hardware qualified.
+
+Use the existing pinned warm state and filled-capacity gates on amude, with
+only the real adaptive arms enabled (T1 and forced tape remain flag-off).
+Compare against `pp9-row/qual/nine/{state-recheck,capacity-output}` using
+`bench/qwen4_decode/compare_resident_checkpoints.py ten ../../pp9-row/qual/nine`
+from `pp10-ckpt/qual` (add `--capacity` for the filled run). Require all
+four owners' `PP4_GPU_CKPT ready`, matched save/restore markers at 16384,
+32768 and the turn, unchanged reuse and committed/full GDN equality after
+STOP recovery. No clean timing claim from traced gates.
