@@ -1264,8 +1264,8 @@ __device__ __forceinline__ unsigned long long strata_now_ns() {
 // marking *err = 1 (mapped) so the host fails the window instead of using a stale hand-off.  The window's later
 // kernels still run (on whatever the hand-off buffer holds) so the graph completes and no stream is left hanging.
 __global__ void wait_handoff_kernel(const volatile uint32_t* flag, uint32_t value, uint32_t* err,
-                                    unsigned long long timeout_ns) {
-    const unsigned long long t0 = timeout_ns ? strata_now_ns() : 0ull;
+                                    unsigned long long timeout_ns, volatile unsigned long long* interval) {
+    const unsigned long long t0 = (timeout_ns || interval) ? strata_now_ns() : 0ull;
     while (*flag < value) {
         strata_spin_pause();
         if (timeout_ns && strata_now_ns() - t0 > timeout_ns) {
@@ -1275,6 +1275,11 @@ __global__ void wait_handoff_kernel(const volatile uint32_t* flag, uint32_t valu
         }
     }
     __threadfence_system();
+    if (interval) {
+        const auto end = strata_now_ns();
+        interval[0] = t0;
+        interval[1] = end;
+    }
 }
 
 __global__ void handoff_publish_kernel(float* dst, const float* __restrict__ a, int64_t na, const float* __restrict__ b,
@@ -1303,7 +1308,7 @@ __global__ void handoff_publish_parts_kernel(float* da, const float* a, int64_t 
                                               float* db, const float* b, int64_t nb,
                                               float* dc, const float* c, int64_t nc,
                                               uint32_t* counter, uint32_t* flag, uint32_t value,
-                                              const volatile uint32_t* drop) {
+                                              const volatile uint32_t* drop, volatile unsigned long long* published) {
     const int64_t total = na + nb + nc;
     for (int64_t i = (int64_t)blockIdx.x * blockDim.x + threadIdx.x; i < total;
          i += (int64_t)gridDim.x * blockDim.x) {
@@ -1318,6 +1323,7 @@ __global__ void handoff_publish_parts_kernel(float* da, const float* a, int64_t 
         if (previous == gridDim.x - 1) {
             *(volatile uint32_t*)counter = 0;
             __threadfence_system();
+            if (published) *published = strata_now_ns();
             if (!drop || *drop == 0) {
                 *(volatile uint32_t*)flag = value;
                 __threadfence_system();
@@ -1336,8 +1342,9 @@ __global__ void wait_flag_ge_stamped_kernel(const volatile uint32_t* flag, uint3
 }
 }  // namespace
 
-void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream) {
-    wait_handoff_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, err, timeout_ns);
+void wait_handoff(const uint32_t* flag, uint32_t value, uint32_t* err, unsigned long long timeout_ns, void* stream,
+                  unsigned long long* interval) {
+    wait_handoff_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(flag, value, err, timeout_ns, interval);
     check("wait_handoff");
 }
 
@@ -1356,7 +1363,7 @@ void handoff_publish(float* dst, const float* a, int64_t na, const float* b, int
 
 void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, const float* b, int64_t nb,
                            float* dc, const float* c, int64_t nc, uint32_t* counter, uint32_t* flag,
-                           uint32_t value, void* stream, const uint32_t* drop) {
+                           uint32_t value, void* stream, const uint32_t* drop, unsigned long long* published) {
     if (!da || !a || !db || !b || !dc || !c || !counter || !flag || na <= 0 || nb <= 0 || nc <= 0 ||
         value < 1 || value > 4) {
         std::fprintf(stderr, "handoff_publish_parts: invalid arguments\n");
@@ -1365,7 +1372,7 @@ void handoff_publish_parts(float* da, const float* a, int64_t na, float* db, con
     const int64_t needed = (na + nb + nc + 255) / 256;
     const int blocks = int(needed < 64 ? needed : 64);
     handoff_publish_parts_kernel<<<blocks, 256, 0, (cudaStream_t)stream>>>(
-        da, a, na, db, b, nb, dc, c, nc, counter, flag, value, drop);
+        da, a, na, db, b, nb, dc, c, nc, counter, flag, value, drop, published);
     check("handoff_publish_parts");
 }
 

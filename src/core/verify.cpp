@@ -442,6 +442,10 @@ const unsigned long long g_split_wait_ns = [] {
     const char* e = std::getenv("STRATA_SPLIT_WAIT_MS");
     return (unsigned long long) (e != nullptr ? std::atoll(e) : 30000) * 1000000ull;
 }();
+// Diagnostic build only: per-owner wall-clock deltas from existing GPU
+// operations. No graph nodes or extra waits. Never subtract across owners.
+const bool handoff_times = std::getenv("STRATA_MICRO_HANDOFF_TIMES") &&
+                           std::atoi(std::getenv("STRATA_MICRO_HANDOFF_TIMES")) == 1;
 // test hook: STRATA_TEST_HANDOFF_DROP=N - the writing stage's N-th window (1-based) leaves its hand-off flag down, as
 // if the publish were lost; the reading stage's bounded wait (or the host's) must then end the window cleanly.
 const int64_t g_test_drop = [] {
@@ -886,7 +890,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         if (!mapped(64, (void**) &hdrop_h_, (void**) &hdrop_d_)) { err = "verify: hand-off test word allocation failed"; return false; }
     }
     if (hflag_in_d_ != nullptr && herr_h_ == nullptr &&
-        !mapped(64, (void**) &herr_h_, (void**) &herr_d_)) { err = "verify: hand-off error word allocation failed"; return false; }
+        !mapped(128, (void**) &herr_h_, (void**) &herr_d_)) { err = "verify: hand-off error word allocation failed"; return false; }
     if (g_trace && trace_h_ == nullptr) {   // #649: the breadcrumbs, mapped so they read while the GPU hangs
         trace_n_ = (size_t) (g.n_layers + 1) * kProfPer * 2;
         if (!mapped(trace_n_ * 8, (void**) &trace_h_, (void**) &trace_m_)) {
@@ -2706,7 +2710,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             micro_stamp(MicroTracePhase::GroupEntry, grp);
             if (lb_ > 0) {
                 const float* hin = hand_in_ + (size_t)hrow0 * HB;
-                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs);
+                wait_handoff(hflag_in_d_, uint32_t(grp + 1), herr_d_, g_split_wait_ns, cs,
+                    handoff_times && herr_d_ ? reinterpret_cast<unsigned long long*>(herr_d_ + 16) + 2 * grp : nullptr);
                 micro_stamp(MicroTracePhase::WaitDone, grp);
                 copy_from_mapped(Rt(tb), hin + (size_t)tb * HC * N, (int64_t)n * HC * N, cs);
                 copy_from_mapped(bo_ + tb * N, hin + (size_t)T * HC * N + (size_t)tb * N, (int64_t)n * N, cs);
@@ -2725,7 +2730,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 handoff_publish_parts(hout + (size_t)tb * HC * N, Rt(tb), (int64_t)n * HC * N,
                     hout + (size_t)T * HC * N + (size_t)tb * N, bo_ + tb * N, (int64_t)n * N,
                     hout + (size_t)T * (HC + 1) * N + (size_t)tb * HC, inj2_ + tb * HC, (int64_t)n * HC,
-                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr);
+                    hcount_d_, hflag_out_d_, uint32_t(grp + 1), cs, g_test_drop > 0 ? hdrop_d_ : nullptr,
+                    handoff_times && hdrop_d_ ? reinterpret_cast<unsigned long long*>(hdrop_d_ + 8) + grp : nullptr);
             }
             micro_stamp(MicroTracePhase::PublishDone, grp);
         }
@@ -3615,6 +3621,10 @@ void Verifier::stage_inputs(int T, const int32_t* tokens, int64_t pos0) {
     // the overlapped split: the next stage's graph is launched after this, and must see THIS window's raise
     if (hflag_out_h_ != nullptr) *(volatile uint32_t*) hflag_out_h_ = 0;
     if (herr_h_ != nullptr) *(volatile uint32_t*) herr_h_ = 0;
+    if (handoff_times) {
+        if (herr_h_) std::memset(herr_h_ + 16, 0, 64);
+        if (hdrop_h_) std::memset(hdrop_h_ + 8, 0, 32);
+    }
     if (hdrop_h_ != nullptr) *(volatile uint32_t*) hdrop_h_ = (g_test_drop > 0 && windows + 1 == g_test_drop) ? 1u : 0u;
     std::atomic_thread_fence(std::memory_order_seq_cst);
     _mm_sfence();
@@ -3691,6 +3701,13 @@ bool Verifier::adapt_gate_wait(int32_t layer, std::string& err) {
 }
 
 bool Verifier::handoff_failed(std::string& err) const {
+    if (handoff_times && qwen4_micro_pipeline_setting() == 4 && last_t_ >= 4 && last_t_ <= 8 && !(last_t_ % 2)) {
+        const auto* in = herr_h_ ? reinterpret_cast<const volatile unsigned long long*>(herr_h_ + 16) : nullptr;
+        const auto* out = hdrop_h_ ? reinterpret_cast<const volatile unsigned long long*>(hdrop_h_ + 8) : nullptr;
+        for (int i = 0; i < last_t_ / 2; ++i)
+            std::fprintf(stderr, "PP_EDGE %d %lld %d %d %llu %llu %llu\n", device_, (long long) last_pos0_,
+                         last_t_, i, in ? in[2*i] : 0ULL, in ? in[2*i+1] : 0ULL, out ? out[i] : 0ULL);
+    }
     if (herr_h_ == nullptr || *(const volatile uint32_t*) herr_h_ == 0) return false;
     err = "verify: layer split: the hand-off into layer " + std::to_string(lb_) + " did not arrive within " +
           std::to_string(g_split_wait_ns / 1000000ull) + " ms (STRATA_SPLIT_WAIT_MS); the window was not used. "
