@@ -2,6 +2,8 @@
 #include "strata/core/loop_plan.hpp"
 #include "conversation_checked.hpp"
 #include "conversation_copy.hpp"
+#include "strata/kernels/elementwise.hpp"
+#include <atomic>
 
 #include <algorithm>
 #include <array>
@@ -253,22 +255,74 @@ bool conversation_checkpoint_save(ConversationCheckpoint& c, const SessionState&
     return true;
 }
 
+CheckpointUpload::~CheckpointUpload() {
+    // On a failed drain the process must exit without recycling a live mapping.
+    if (host_ && !poisoned_) cudaFreeHost(host_);
+}
+
+bool CheckpointUpload::put(void* dst, const void* src, size_t bytes, std::string& error) {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    constexpr size_t capacity = 4u << 20;
+    if (poisoned_) return fail(error, "checkpoint upload previously failed");
+    if (!bytes) return true;
+    if (!dst || !src || ((uintptr_t(dst) | bytes) & 3)) return fail(error, "invalid checkpoint upload range");
+    if (!host_) {
+        if (cudaHostAlloc(&host_, capacity, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess)
+            return fail(error, "checkpoint upload allocation failed");
+        if (mlock(host_, capacity) != 0) {
+            cudaFreeHost(host_); host_ = nullptr;
+            return fail(error, "checkpoint upload requires locked host memory");
+        }
+        std::fprintf(stderr, "strata: mapped checkpoint upload active (%zu bytes, compute copy)\n", capacity);
+    }
+    void* mapped = nullptr;
+    cudaStream_t stream = nullptr;
+    if (cudaHostGetDevicePointer(&mapped, host_, 0) != cudaSuccess || !mapped ||
+        conversation_detail::private_stream(stream) != cudaSuccess)
+        return fail(error, "checkpoint upload mapping or stream failed");
+    for (size_t offset = 0; offset < bytes;) {
+        const size_t n = std::min(bytes - offset, capacity);
+        auto* out = static_cast<uint8_t*>(dst) + offset;
+        std::memcpy(host_, static_cast<const uint8_t*>(src) + offset, n);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (((uintptr_t(out) | uintptr_t(mapped) | n) & 15) == 0)
+            kernels::copy_from_mapped(reinterpret_cast<float*>(out), static_cast<const float*>(mapped), n / 4, stream);
+        else
+            kernels::copy_i32_from_mapped(reinterpret_cast<int32_t*>(out), static_cast<const int32_t*>(mapped), n / 4, stream);
+        const auto status = cudaStreamSynchronize(stream);
+        if (status != cudaSuccess) {
+            poisoned_ = true;
+            error = std::string("checkpoint upload drain: ") + cudaGetErrorString(status);
+            return false;
+        }
+        progress_beat();
+        offset += n;
+    }
+    return true;
+#else
+    return copy(dst, src, bytes, error);
+#endif
+}
+
 bool conversation_checkpoint_restore(const ConversationCheckpoint& c, SessionState& ss,
-                                     const ModelGeometry& g, std::string& error) {
+                                     const ModelGeometry& g, std::string& error, CheckpointUpload* upload) {
     if (!conversation_checkpoint_validate(c, ss, g, error)) return false;
     ConversationStateSizes z;
     if (!conversation_session_sizes(g, ss, z, error)) return false;
     if (!sync(error)) return false;   // the copies below no longer ride the legacy stream's implicit ordering
-    if (!copy(ss.gdn_state, c.gdn.data(), c.gdn.size(), error) ||
-        !copy(ss.ple_hist, c.ple.data(), c.ple.size(), error)) return false;
+    auto restore = [&](void* dst, const void* src, size_t bytes, std::string& err) {
+        return upload ? upload->put(dst, src, bytes, err) : copy(dst, src, bytes, err);
+    };
+    if (!restore(ss.gdn_state, c.gdn.data(), c.gdn.size(), error) ||
+        !restore(ss.ple_hist, c.ple.data(), c.ple.size(), error)) return false;
     for (size_t j = 0; j < owned_qsa(ss); ++j) {
         const auto& st = owned(ss, j);
-        if (!copy(st.idx_tail, c.tails.data() + j * z.tail, z.tail, error) ||
-            !copy(st.idx_dead, c.dead.data() + j * z.dead, z.dead, error) ||
-            !copy(st.idx_block_pos, c.block_pos.data() + j * z.block_pos, z.block_pos, error)) return false;
+        if (!restore(st.idx_tail, c.tails.data() + j * z.tail, z.tail, error) ||
+            !restore(st.idx_dead, c.dead.data() + j * z.dead, z.dead, error) ||
+            !restore(st.idx_block_pos, c.block_pos.data() + j * z.block_pos, z.block_pos, error)) return false;
         if (!c.ids.empty()) {
             const size_t row = c.ids.size() / strata::kernels::qsa_real_shapes().idx_block;
-            if (!copy(st.idx_pooled + row * g.idx_key_dim, c.dead.data() + j * z.dead, z.dead, error)) return false;
+            if (!restore(st.idx_pooled + row * g.idx_key_dim, c.dead.data() + j * z.dead, z.dead, error)) return false;
         }
     }
     const size_t tokens = c.ids.size();
