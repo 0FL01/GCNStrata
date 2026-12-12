@@ -5360,6 +5360,7 @@ int main(int argc, char** argv) {
         if (why) { std::fprintf(stderr, "strata generate: STRATA_DFLASH2_COST_BY_WIDTH: %s\n", why); return 2; }
     }
     std::unique_ptr<strata::core::dflash2_qwen::Drafter> df2;
+    std::unique_ptr<strata::program::OffloadBody> offload;
     int df2_dev = -1;
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
         const char* why = !o.serve ? "it needs --serve" : o.pipeline_windows > 0 ? "it needs --pipeline-windows 0" : o.batch > 0 ? "it does not support --batch"
@@ -5390,6 +5391,12 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: head %s, embeddings %s\n",
                          bw.head ? "borrowed from the last stage" : "own copy", bw.host_embed ? "from the host file" : "uploaded");
             df2 = std::make_unique<strata::core::dflash2_qwen::Drafter>(dfp, target, df2_dev, bw);
+            if (const char* off = std::getenv("STRATA_OFF13")) {
+                if (!target_tp || !df2_head4 || !exact_on || df2_dev!=3 || !std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC"))
+                    throw std::invalid_argument("OFF13 requires R12 TP4 and matched widths");
+                offload=std::make_unique<strata::program::OffloadBody>();
+                offload->init(off,dfp,target);
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "strata generate: STRATA_DFLASH2: %s%s\n", e.what(), vram_free_note().c_str());
             return 1;
@@ -13167,16 +13174,9 @@ int main(int argc, char** argv) {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
             static unsigned schedule_request = 0;
-            const char* probe = std::getenv("STRATA_OV13");
-            int gate = -1, mode = -1;
             std::unique_ptr<strata::program::OverlapProbe> overlap;
-            if (probe) {
-                char extra;
-                if (!target_tp || !df2_head4 || !exact_on || df2_dev != 3 || !std::getenv("STRATA_Q4_WIDTH_DIAGNOSTIC") ||
-                    std::sscanf(probe, "%d:%d%c", &gate, &mode, &extra) != 2 || gate < -1 || gate > 2 ||
-                    (mode != -1 && mode != 0 && mode != 2 && mode != 5 && mode != 6)) {
-                    std::printf("ERR expected R12 PP4 and OV13 gate:mode\n"); return 1;
-                }
+            if (offload) {
+                offload->reset();
                 overlap = std::make_unique<strata::program::OverlapProbe>(ver);
             }
             strata::spec::PhaseWidths schedule;
@@ -13211,14 +13211,16 @@ int main(int argc, char** argv) {
                 const Clock::time_point c0 = Clock::now();
                 const int64_t a = std::max<int64_t>(df2_hi < 0 ? 0 : df2_hi, end - 2048);
                 const int64_t s0 = dq::sink_complete_from(a, end);
-                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); df2_hi = -1; }   // a gap: start the context again
+                if (df2_hi >= 0 && s0 != df2_hi) { df2->reset(); if (offload) offload->reset(); df2_hi = -1; }   // a gap: start the context again
                 for (int64_t q = s0; q < end;) {
                     const int cnt = (int) std::min<int64_t>({128, end - q, dq::sink_wrap_rows(q)});
                     const strata::core::OnDevice on(df2_dev);
                     if (cudaMemcpyAsync(df2_buf, dq::sink_row(q), (size_t) cnt * 5 * (size_t) g.n_embd * sizeof(float),
                                         cudaMemcpyHostToDevice, df2->stream()) != cudaSuccess) return false;
+                    if (offload) offload->mirror(dq::sink_row(q),q,cnt);
                     df2->context(df2_buf, q, cnt);
                     if (cudaStreamSynchronize(df2->stream()) != cudaSuccess) return false;
+                    if (offload) offload->drain(df2_hi<0);
                     q += cnt;
                     df2_ctx_rows += cnt;
                 }
@@ -13381,13 +13383,13 @@ int main(int argc, char** argv) {
                 const Clock::time_point tw0 = Clock::now();
 
                 const bool probing = overlap && !first_window;
-                if (probing && (df2_hi != p || o.max_context-p < 8 || !overlap->begin(*df2, window[0], p, gate, mode))) {
+                if (probing && (df2_hi != p || o.max_context-p < 8 || !overlap->begin(*offload,window.data(),T,p))) {
                     std::printf("ERR overlap begin\n"); return 1;
                 }
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
                 if (target_tp) ver.picks_only(false);
-                if (probing && !overlap->finish(window_ok,T,p,gate,mode)) {
+                if (probing && !overlap->finish(window_ok,T,p,*offload)) {
                     std::printf("ERR overlap replay or verification failed: %s\n",err.c_str()); return 1;
                 }
                 if (!window_ok || drive.d.failed) {

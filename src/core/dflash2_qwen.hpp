@@ -23,7 +23,7 @@ struct Result {
 };
 
 struct Timing {
-    // Research replay: 2 or 5 = stop before final norm/head; 6 repeats L2, then full head.
+    // Private body replay only: 5 layers, or 6 including a repeated L2.
     int replay = 0;
     std::array<float, 6> layer_ms{};
     float layers_ms = 0;    // includes embeddings and final RMSNorm
@@ -54,6 +54,7 @@ struct Borrow {
     size_t head_stride = 0;
     int head_type = 14;           // native GGUF row format; Q4_0, Q8_0 and Q6_K supported
     bool host_embed = false;
+    bool body_only = false;
 };
 
 class Drafter {
@@ -72,6 +73,12 @@ public:
     // abut the preceding ones. Enqueues work on stream(), does not synchronize.
     // The caller orders writes/reads and keeps the input alive until consumed.
     void context(const float* device_taps, int64_t first_pos, int rows);
+
+    // Private PP offload only. Caller owns the FP16 staging buffers and
+    // must keep them live until the body stream has drained.
+    void mirror(const uint16_t* host_half, int64_t p, int rows);
+    void mirror_done(float& copy_ms, float& encode_ms);
+    void replay_body(int32_t anchor, int64_t p, int n, Timing& timing, uint16_t* host_out);
 
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.

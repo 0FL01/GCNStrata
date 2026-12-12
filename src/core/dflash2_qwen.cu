@@ -533,6 +533,8 @@ struct Drafter::Impl {
     cudaStream_t st = nullptr;
     cublasHandle_t blas = nullptr;
     cudaEvent_t events[11]{};
+    __half* mirror_half = nullptr;
+    float* mirror_taps = nullptr;
     std::vector<void*> allocations;
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
@@ -751,22 +753,29 @@ struct Drafter::Impl {
             check(cudaMallocHost(reinterpret_cast<void**>(&emb_pin), (1 + extra_rows) * stride), "DFlash2 embedding staging");
             embedding = {rows, stride, kWidth, 2 + extra_rows, em.type};
         } else embedding = load(t, "token_embd.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, F16, BF16});
-        const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
-        if (head_mode == 4 || head_mode == 8) {
-            const bool same_format = (head_mode == 4 && source_head.type == Q4_0) || (head_mode == 8 && source_head.type == Q8_0);
-            phead = pack({source_head}, !same_format);
-            head_bytes = (size_t) phead.in / 32 * phead.out * (phead.q4 ? 18 : 34);
+        if (borrow.body_only) {
+            if (!kQ4Lite || !packed || !borrow.host_embed || borrow.head || (device != 0 && device != 1))
+                throw std::invalid_argument("expected dedicated packed PP0/1 body");
+            mirror_half = alloc<__half>(kContextBatch * kTapWidth);
+            mirror_taps = alloc<float>(kContextBatch * kTapWidth);
+        } else {
+            const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
+            if (head_mode == 4 || head_mode == 8) {
+                const bool same_format = (head_mode == 4 && source_head.type == Q4_0) || (head_mode == 8 && source_head.type == Q8_0);
+                phead = pack({source_head}, !same_format);
+                head_bytes = (size_t) phead.in / 32 * phead.out * (phead.q4 ? 18 : 34);
+            }
+            else if (borrow.head != nullptr) {
+                if (borrow.head_stride != source_head.stride || borrow.head_type != (int)source_head.type)
+                    throw std::invalid_argument("DFlash2: the borrowed head format does not match the target GGUF");
+                head = {static_cast<const uint8_t*>(borrow.head), borrow.head_stride, kWidth, kVocab, source_head.type};
+            } else head = load(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
+            if (head_mode == 6 && head.type != Q6_K)
+                throw std::invalid_argument("DFlash2: q6 head mode requires a native Q6_K head; use q8 or q4");
         }
-        else if (borrow.head != nullptr) {
-            if (borrow.head_stride != source_head.stride || borrow.head_type != (int)source_head.type)
-                throw std::invalid_argument("DFlash2: the borrowed head format does not match the target GGUF");
-            head = {static_cast<const uint8_t*>(borrow.head), borrow.head_stride, kWidth, kVocab, source_head.type};
-        } else head = load(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
-        if (head_mode == 6 && head.type != Q6_K)
-            throw std::invalid_argument("DFlash2: q6 head mode requires a native Q6_K head; use q8 or q4");
         if (packed) {
             pfc = pack({source(sensitive, "fc.weight", kTapWidth, kWidth)});
-            psel = pack({source(sensitive, "selector_hidden.weight", kWidth, kRank)});
+            if (!borrow.body_only) psel = pack({source(sensitive, "selector_hidden.weight", kWidth, kRank)});
         } else {
             fc = mat(sensitive, "fc.weight", kTapWidth, kWidth);
             bulk_fc = expand(fc);
@@ -774,8 +783,8 @@ struct Drafter::Impl {
         }
         cn = param(f, "enc.output_norm.weight", {kWidth});
         fin = param(f, "output_norm.weight", {kWidth});
-        pred = mat(books, "selector_predecessor.weight", kRank, kVocab);
-        succ = mat(books, "selector_successor.weight", kRank, kVocab);
+        if (!borrow.body_only) pred = mat(books, "selector_predecessor.weight", kRank, kVocab);
+        if (!borrow.body_only) succ = mat(books, "selector_successor.weight", kRank, kVocab);
         for (int i = 0; i < kLayers; ++i) {
             auto& l = layers[i];
             const auto name = [&](const char* suffix) { return "blk." + std::to_string(i) + '.' + suffix; };
@@ -836,7 +845,7 @@ struct Drafter::Impl {
         up = alloc<float>(kFF * kBlock);
         gated = alloc<float>(kFF * kBlock);
         hidden = alloc<float>(kWidth * kBlock);
-        if (!head_mode) logits = alloc<float>(kVocab * kSteps);
+        if (!borrow.body_only && !head_mode) logits = alloc<float>(kVocab * kSteps);
         if (int8) {
             const auto scratch = [&](size_t n) {
                 return Quant{alloc<int8_t>(n), alloc<float>(n / 32), alloc<int32_t>(n / 32)};
@@ -845,9 +854,13 @@ struct Drafter::Impl {
             aq2 = scratch(kBlock * kFF);
             if (!packed) rounded = alloc<float>(kContextBatch * kTapWidth);
         }
+        partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
+        if (borrow.body_only) {
+            check(cudaStreamSynchronize(st), "initialize private body");
+            return;
+        }
         sel = alloc<float>(kRank * kSteps);
         edges = alloc<float>(kTop * kTop * kSteps);
-        partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
         parts = alloc<Candidate>((head_mode ? kHeadLists : kTopParts) * kTop * kSteps);
         result = alloc<DeviceResult>(1);
         check(cudaMallocHost(reinterpret_cast<void**>(&readback), sizeof(DeviceResult)), "allocate DFlash2 readback");
@@ -920,7 +933,7 @@ struct Drafter::Impl {
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         const int mode = timing ? timing->replay : 0;
-        const int count = mode == 2 ? 2 : mode == 6 ? 6 : kLayers;
+        const int count = mode == 6 ? 6 : kLayers;
         if (timing) check(cudaEventRecord(events[4], st), "mark embed");
         for (int i = 0; i < count; ++i) {
             const auto& l = layers[i - int(mode == 6 && i >= 3)];
@@ -944,7 +957,7 @@ struct Drafter::Impl {
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
             if (timing) check(cudaEventRecord(events[5+i], st), "mark layer");
         }
-        if (mode == 2 || mode == 5) return;
+        if (borrow.body_only) return;
         norm_quant(x, fin, hidden, n, aq2);
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
@@ -1094,14 +1107,64 @@ void Drafter::context(const float* taps, int64_t p, int rows) {
     d.empty = false;
 }
 
+// Distinct storage and KV. Only completed, kept rows are mirrored. The half
+// payload is diagnostic and never flows back into the real drafter or target.
+__global__ void offload_unpack(const __half* src, float* dst) {
+    const int i = blockIdx.x * 256 + threadIdx.x;
+    dst[i] = __half2float(src[i]);
+}
+__global__ void offload_pack(const float* src, __half* dst) {
+    const int i = blockIdx.x * 256 + threadIdx.x;
+    dst[i] = __float2half(src[i]);
+}
+void Drafter::mirror(const uint16_t* host_half, int64_t p, int rows) {
+    auto& d = *impl_;
+    if (!d.borrow.body_only || !host_half || rows < 1 || rows > kContextBatch)
+        throw std::invalid_argument("invalid offload mirror");
+    const OnDevice on(d.device);
+    const int size = rows * kTapWidth;
+    check(cudaEventRecord(d.events[0],d.st), "mirror start");
+    check(cudaMemcpyAsync(d.mirror_half,host_half,size*sizeof(__half),cudaMemcpyHostToDevice,d.st), "mirror FP16 taps");
+    check(cudaEventRecord(d.events[1],d.st), "mirror copy");
+    offload_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
+    context(d.mirror_taps,p,rows);
+    check(cudaEventRecord(d.events[2],d.st), "mirror end");
+}
+void Drafter::mirror_done(float& copy_ms, float& encode_ms) {
+    auto& d = *impl_;
+    const OnDevice on(d.device);
+    check(cudaEventSynchronize(d.events[2]), "mirror drain");
+    check(cudaEventElapsedTime(&copy_ms,d.events[0],d.events[1]), "mirror transport");
+    check(cudaEventElapsedTime(&encode_ms,d.events[1],d.events[2]), "mirror context");
+}
+void Drafter::replay_body(int32_t anchor, int64_t p, int n, Timing& t, uint16_t* host_out) {
+    auto& d = *impl_;
+    if (!d.borrow.body_only || d.empty || p != d.hi || anchor < 0 || anchor >= kVocab ||
+        (n != 4 && n != 8) || (t.replay != 5 && t.replay != 6))
+        throw std::invalid_argument("invalid private replay");
+    const OnDevice on(d.device);
+    check(cudaEventRecord(d.events[0],d.st), "body start");
+    d.block_packed(anchor,p,n,&t);
+    check(cudaEventRecord(d.events[1],d.st), "body end");
+    if (host_out) {
+        offload_pack<<<n*kWidth/256,256,0,d.st>>>(d.x,d.mirror_half);
+        check(cudaMemcpyAsync(host_out,d.mirror_half,n*kWidth*sizeof(__half),cudaMemcpyDeviceToHost,d.st), "return FP16 residual");
+        check(cudaEventRecord(d.events[2],d.st), "return residual");
+    }
+    check(cudaGetLastError(), "private body launch");
+    check(cudaStreamSynchronize(d.st), "private body drain");
+    check(cudaEventElapsedTime(&t.layers_ms,d.events[0],d.events[1]), "time private body");
+    if (host_out) check(cudaEventElapsedTime(&t.total_ms,d.events[1],d.events[2]), "time residual");
+    for (int i=0; i<t.replay; ++i)
+        check(cudaEventElapsedTime(&t.layer_ms[i],d.events[4+i],d.events[5+i]), "time private layer");
+}
+
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden) {
     auto& d = *impl_;
+    if (d.borrow.body_only) throw std::logic_error("private body cannot propose");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
         throw std::invalid_argument("DFlash2 ask: invalid anchor, width or position");
     const OnDevice on(d.device);
-    const int mode = timing ? timing->replay : 0;
-    const bool cut = mode == 2 || mode == 5;
-    if (mode && (!d.packed || (!cut && mode != 6))) throw std::invalid_argument("packed replay mode required");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     // All four streams are private and nonblocking. Never introduce a host
     // rendezvous into a capture or let a partial submission reuse the mailbox.
@@ -1115,7 +1178,7 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         hipStreamCaptureStatus status{};
         check(hipStreamIsCapturing(d.st, &status), "check DFlash2 stream capture");
         if (status != hipStreamCaptureStatusNone) throw std::runtime_error("head4 ask cannot be captured");
-        if (!cut) pending.split = d.split.get();
+        pending.split = d.split.get();
     }
 #endif
     const auto mark = [&](int i) { if (timing) check(cudaEventRecord(d.events[i], d.st), "record ask timing"); };
@@ -1124,30 +1187,27 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     d.last_steps = 0;
 #endif
     mark(0);
-    if (d.packed) d.block_packed(anchor, p, n, timing);
+    if (d.packed) d.block_packed(anchor, p, n, nullptr);
     else d.block_layers(anchor, p, n);
     mark(1);
-    if (!cut) d.run_head(steps);
+    d.run_head(steps);
     mark(2);
-    if (!cut) d.select(steps, anchor);
+    d.select(steps, anchor);
     mark(3);
     check(cudaGetLastError(), "launch DFlash2 ask");
-    if (!cut) check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
-    if (!cut && host_hidden)
+    check(cudaMemcpyAsync(d.readback, d.result, sizeof(DeviceResult), cudaMemcpyDeviceToHost, d.st), "read DFlash2 candidates");
+    if (host_hidden)
         check(cudaMemcpyAsync(host_hidden, d.hidden, n * kWidth * sizeof(float), cudaMemcpyDeviceToHost, d.st), "read DFlash2 hidden");
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
 #endif
     if (timing) {
-        if (d.packed) for (int i = 0; i < (mode == 2 ? 2 : mode == 6 ? 6 : kLayers); ++i)
-            check(cudaEventElapsedTime(&timing->layer_ms[i], d.events[4+i], d.events[5+i]), "time layer");
         check(cudaEventElapsedTime(&timing->layers_ms, d.events[0], d.events[1]), "time ask layers");
         check(cudaEventElapsedTime(&timing->head_ms, d.events[1], d.events[2]), "time ask head");
         check(cudaEventElapsedTime(&timing->selector_ms, d.events[2], d.events[3]), "time ask selector");
         check(cudaEventElapsedTime(&timing->total_ms, d.events[0], d.events[3]), "time ask total");
     }
-    if (cut) return {};
     Result r;
     r.steps = steps;
     std::copy_n(d.readback->tokens, steps, r.tokens.begin());
