@@ -1222,6 +1222,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         (G == 1 || micro) && !loop_steps_ && !batch_rec_ && !side_mixer &&
         !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
         !ep4 && !ep_helper_.enabled() && !prof_on_ && !trace_m_;
+    using strata::kernels::Dense14;
+    using strata::kernels::Dense14Scope;
+    const bool dense14 = kQ4Lite && head_sampling_ && !batch_rec_ && !loop_steps_ && !ep4;
     auto branch = [&](cudaEvent_t e, cudaStream_t from, cudaStream_t to, const char* what) {
         if (cudaEventRecord(e, from) == cudaSuccess && cudaStreamWaitEvent(to, e, 0) == cudaSuccess) return true;
         err = std::string("verify: the mixer branch could not ") + what;
@@ -1817,7 +1820,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 else il_ready = false;
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
-                } else gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
+                } else {
+                    Dense14Scope scope(dense14 ? Dense14::Gdn : Dense14::None);
+                    gdn_mm(wout, bo_ + tb * N, (int) ZV, (int) N);
+                }
                 if (!lora(LoopTarget::GdnOut,y_+tb*ZV,ZV,bo_+tb*N,N)) return false;
             } else {
                 // ======================= QSA =======================
@@ -2234,7 +2240,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 phase_stamp(Q4Phase::QsaOutputInputDone, int(l));
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
-                } else mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);
+                } else {
+                    Dense14Scope scope(dense14 ? Dense14::Qsa : Dense14::None);
+                    mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N);
+                }
                 if (!lora(LoopTarget::QsaOut,attn32_+tb*NH*HD,NH*HD,bo_+tb*N,N)) return false;
             }
         } catch (const std::exception& e) {
@@ -2412,11 +2421,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!lora(LoopTarget::SharedDown,sg,ff,dst,N)) return false;
                     bf16_gemv_fp32_mmvf_multi(xm,N,(const uint16_t*)wgi->data,sh_g_+tb,1,N,1,n,cs);
                     if (!loop_ok(loop_gfx906::shared_scale(dst,sh_g_+tb,N,n,cs),"shared scale")) return false;
-                } else
-                shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
-                                    sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
-                                    qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
-                                    (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
+                } else {
+                    Dense14Scope scope(dense14 ? Dense14::Shared : Dense14::None);
+                    shared_expert_multi(n, xm, sh_bf16_ + tb * N, nsw, (const uint16_t*) wgi->data, sh_gate_ + (size_t) tb * g.n_ff,
+                                        sh_up_ + (size_t) tb * g.n_ff, sh_g_ + tb, shared_ + tb * N, N, g.n_ff, sh_stream,
+                                        qdedup ? (const void*) (nat_xq_ + (size_t) tb * (N / 32) * 36) : nullptr,
+                                        (sg_ready ? 1 : 0) | (lfuse_on(n) && g_lfuse_pair() ? 2 : 0));
+                }
                 sg_gated_[grp] = sg_ready;
             } catch (const std::exception& e) {
                 err = std::string("verify shared expert: ") + e.what();

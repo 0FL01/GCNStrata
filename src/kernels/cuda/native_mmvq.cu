@@ -1570,7 +1570,35 @@ void launch_check() {
 // 2 KB row spent most of its time being launched and joined.  The SAME kernel serves every column count 1..8, so a
 // column's sums do not depend on how many columns (verify tokens) ride along.  STRATA_MMVQ_WAVE=0: the CUDA layout.
 bool g_wave_off = std::getenv("STRATA_MMVQ_WAVE") && std::string(std::getenv("STRATA_MMVQ_WAVE")) == "0";
-template<typename F, int NCOLS, int R>
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+// Only lane 0 may consume this result. After XOR 32, 16 and 8 only
+// lanes 0..7 are live for that output. For lanes 0..3, i+4 == i^4.
+// Keep the original addition tree and the quantized dot products.
+template<int Mode>
+__device__ __forceinline__ float dense14_lane0(float a) {
+    float old = a;
+    if constexpr (Mode != 1) {
+#pragma unroll
+        for (int d = 32; d; d >>= 1) old += __shfl_xor(old, d, 64);
+        if constexpr (!Mode) return old;
+    }
+    a += __shfl_xor(a, 32, 64);
+    a += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(a), (16 << 10) | 31));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x128, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x104, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x04e, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x0b1, 15, 15, false));
+    if constexpr (Mode == 2) {
+        if (!(threadIdx.x & 63) && __float_as_int(old) != __float_as_int(a)) {
+            printf("DENSE14_MISMATCH %d %d\n", int(blockIdx.x), int(threadIdx.x));
+            __builtin_trap();
+        }
+    }
+    return a;
+}
+
+#endif
+template<typename F, int NCOLS, int R, int Mode = 0>
 __launch_bounds__(256)
 __global__ void native_mmvq_wave_kernel(const typename F::Block* __restrict__ w, const Q81Block* __restrict__ x,
                                         float* __restrict__ y, int n_in, int n_out, int ldy) {
@@ -1601,8 +1629,14 @@ __global__ void native_mmvq_wave_kernel(const typename F::Block* __restrict__ w,
 #pragma unroll
         for (int i = 0; i < R; ++i) {
             float v = tmp[j][i];
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+            if constexpr (Mode) v = dense14_lane0<Mode>(v);
+            else
+#endif
+            {
 #pragma unroll
-            for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
+                for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
+            }
             if (lane == 0 && row0 + i < n_out) y[std::size_t(j) * ldy + row0 + i] = v;
         }
     if constexpr (std::is_same_v<typename F::Block, Q80Block>) micro_trace_detail::end(trace_begin, 0, n_in, n_out, NCOLS, R);
@@ -1771,7 +1805,7 @@ bool try_q6k_hoist_lds(const void* w, const void* x, float* y, int n_in, int n_o
 // STRATA_MMVQ_WAVE_LDS=1: native_mmvq_wave_kernel for 2..8 columns with the columns' Q8_1 activations staged in
 // LDS once per block.  The same rows, lanes, loads, applies and butterfly: every output word is the stock kernel's.
 // The stock kernel re-read each column's activation block through L1/L2 for every weight row it applied it to.
-template<typename F, int NCOLS, int R>
+template<typename F, int NCOLS, int R, int Mode = 0>
 __launch_bounds__(256)
 __global__ void native_mmvq_wave_lds_kernel(const typename F::Block* __restrict__ w, const Q81Block* __restrict__ xg,
                                             float* __restrict__ y, int n_in, int n_out, int ldy) {
@@ -1809,8 +1843,14 @@ __global__ void native_mmvq_wave_lds_kernel(const typename F::Block* __restrict_
 #pragma unroll
         for (int i = 0; i < R; ++i) {
             float v = tmp[j][i];
+#if defined(__HIP_PLATFORM_AMD__) && defined(STRATA_HIP_GFX906)
+            if constexpr (Mode) v = dense14_lane0<Mode>(v);
+            else
+#endif
+            {
 #pragma unroll
-            for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
+                for (int off = 32; off > 0; off >>= 1) v += __shfl_xor(v, off, 64);
+            }
             if (lane == 0 && row0 + i < n_out) y[std::size_t(j) * ldy + row0 + i] = v;
         }
     if constexpr (std::is_same_v<typename F::Block, Q80Block>) micro_trace_detail::end(trace_begin, 1, n_in, n_out, NCOLS, R);
@@ -3897,6 +3937,41 @@ bool native_qwen4_q8_rows(const void* weights, const void* x_q8_1, float* y,
 }
 
 namespace {
+// Hex bit mask: GDN out 1, QSA out 2, shared 4, target TP4 8.
+// 's' shadows all selected reductions. Unset means stock without reports.
+int dense14_flags() {
+    static const int flags = [] {
+        const char* v = std::getenv("STRATA_DENSE14");
+        if (!v) return -1;
+        const char* modes = "0123456789abcdefs";
+        const char* p = std::strchr(modes, *v);
+        if (!p || !*v || v[1]) throw std::invalid_argument("invalid STRATA_DENSE14");
+        return int(p - modes);
+    }();
+    return flags;
+}
+
+int dense14_bit(int k, int rows) {
+    switch (Dense14Scope::current) {
+        case Dense14::Gdn: return k == 4096 && rows == 2048 ? 1 : 0;
+        case Dense14::Qsa: return k == 4096 && rows == 2048 ? 2 : 0;
+        case Dense14::Shared: return (k == 2048 && rows == 512) || (k == 512 && rows == 2048) ? 4 : 0;
+        case Dense14::Target: return k == 2048 && rows == 62080 ? 8 : 0;
+        default: return 0;
+    }
+}
+
+void dense14_report(int bit, int flags, int mode, int k, int rows, int c, int r, bool lds) {
+    int device = -1;
+    if (cudaGetDevice(&device) != cudaSuccess || unsigned(device) >= 4) return;
+    static thread_local unsigned seen[4][9];
+    const unsigned key = 1u << (bit == 4 && k == 512 ? 5 : bit);
+    if (seen[device][c] & key) return;
+    seen[device][c] |= key;
+    std::fprintf(stderr, "DENSE14 gpu=%d flags=%d bit=%d mode=%d K=%d N=%d C=%d R=%d LDS=%d\n",
+                 device, flags, bit, mode, k, rows, c, r, int(lds));
+}
+
 template<int C, int R>
 void qwen4_q8_variant_n(const void* weights, const void* x, float* y,
                        int k, int rows, int ldy, bool lds, cudaStream_t stream) {
@@ -3904,12 +3979,29 @@ void qwen4_q8_variant_n(const void* weights, const void* x, float* y,
     const unsigned blocks = unsigned((std::size_t(rows) + 4 * R - 1) / (4 * R));
     const auto* w = static_cast<const Q80Block*>(weights);
     const auto* q = static_cast<const Q81Block*>(x);
-    if (lds) {
-        const std::size_t bytes = std::size_t(C) * (k / 32) * sizeof(Q81Block);
-        native_mmvq_wave_lds_kernel<F, C, R><<<blocks, 256, bytes, stream>>>(w, q, y, k, rows, ldy);
-    } else {
-        native_mmvq_wave_kernel<F, C, R><<<blocks, 256, 0, stream>>>(w, q, y, k, rows, ldy);
+    const auto launch = [&](auto tag) {
+        constexpr int mode = decltype(tag)::value;
+        if (lds) {
+            const std::size_t bytes = std::size_t(C) * (k / 32) * sizeof(Q81Block);
+            native_mmvq_wave_lds_kernel<F, C, R, mode><<<blocks, 256, bytes, stream>>>(w, q, y, k, rows, ldy);
+        } else {
+            native_mmvq_wave_kernel<F, C, R, mode><<<blocks, 256, 0, stream>>>(w, q, y, k, rows, ldy);
+        }
+    };
+    if constexpr (C % 2 == 0 && R <= 2) {
+        const int bit = dense14_bit(k, rows);
+        if (bit && dense14_flags() >= 0) {
+            const int flags = dense14_flags();
+            const int mode = flags == 16 ? 2 : int(bool(flags & bit));
+            if (mode == 2) launch(std::integral_constant<int, 2>{});
+            else if (mode == 1) launch(std::integral_constant<int, 1>{});
+            else launch(std::integral_constant<int, 0>{});
+            launch_check();
+            dense14_report(bit, flags, mode, k, rows, C, R, lds);
+            return;
+        }
     }
+    launch(std::integral_constant<int, 0>{});
 }
 template<int R>
 void qwen4_q8_variant(const void* w, const void* x, float* y,

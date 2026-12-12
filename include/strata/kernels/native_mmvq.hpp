@@ -5,6 +5,16 @@
 
 namespace strata::kernels {
 
+// Host launch provenance: identical shapes occur in prefill and in both
+// output projections. Restore the caller's selection even on launch errors.
+enum class Dense14 { None, Gdn, Qsa, Shared, Target };
+struct Dense14Scope {
+    static inline thread_local Dense14 current = Dense14::None;
+    Dense14 previous = current;
+    explicit Dense14Scope(Dense14 site) { current = site; }
+    ~Dense14Scope() { current = previous; }
+};
+
 // Native GGUF Q2_0, Q4_0, Q5_0, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL
 // and IQ4_XS / CUDA Q8_1 adapters, pinned to llama.cpp
 // 3cf03257f219afbe7334045ff7c6a06ac68c627d, sm_120 generic MMVQ.

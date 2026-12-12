@@ -7,6 +7,7 @@ constexpr size_t kTopBytes = size_t(kTopRows) * 64 * 34;
 constexpr int kTopInput = 64 * 36;
 
 bool target_rows(const void* weights, const void* input, float* logits, int T, cudaStream_t stream) {
+    strata::kernels::Dense14Scope scope(strata::kernels::Dense14::Target);
     // Select by the ORIGINAL matrix extent, not the shard shape.
     const auto policy = strata::kernels::qwen4_q8_policy(2048, 248320, T);
     return strata::kernels::native_qwen4_q8_rows_variant(weights, input, logits, 2048, kTopRows, kTopRows,
