@@ -441,6 +441,9 @@ if(STRATA_HIP_GFX906)
                           src/kernels/ngram.cpp
                           src/ngram/ple_reader.cpp
                           src/platform/direct_file.cpp)
+  if(STRATA_HIP_GFX906 AND STRATA_GEOMETRY STREQUAL "q4_lite")
+    target_sources(strata_kernels PRIVATE src/kernels/gdn_p2.hip)
+  endif()
   target_link_libraries(strata_kernels PUBLIC strata_core strata_artifact)
   if(STRATA_QWEN4_MICRO_TRACE)
     # Only this TU contains the private observer implementation. Default builds

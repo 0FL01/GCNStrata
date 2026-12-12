@@ -24,6 +24,7 @@
 // SOFTWARE.
 
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/gdn_p2.hpp"
 #include "strata/kernels/qwen4_q8_policy.hpp"
 #include "strata/kernels/dp4a.hpp"
 #include "strata/kernels/q8_1_finite.hpp"
@@ -3801,7 +3802,19 @@ __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y
 
 // Four waves per block. Each wave reuses the same activation lanes for two
 // QKV rows and one Z row. Keep native Q8's 16-block stride and XOR64 sum.
-template<int C>
+// P2: adjacent int2s contain the same lane's two successive 16-block
+// steps. Keep scales in native block order, separate for each projection.
+template<bool P2>
+__device__ __forceinline__ SmallTraits<Q80Block, 8>::W gdn_weight(
+        const Q80Block* w, int row, int rows, int b, int q) {
+    if constexpr (!P2) return SmallTraits<Q80Block, 8>::load(w + row * 64 + b, q);
+    const auto* scales = reinterpret_cast<const half*>(reinterpret_cast<const char*>(w) + rows * 2048);
+    const int k = row * 256 + (b / 32) * 128 + (b % 16) * 8 + q + ((b / 16) & 1);
+    const int2 a = reinterpret_cast<const int2*>(w)[k];
+    return {{a.x, a.y}, float(scales[row * 64 + b])};
+}
+
+template<int C, bool P2 = false>
 __global__ __launch_bounds__(256) void gdn_front_wave(
         const Q80Block* __restrict__ w, const Q80Block* __restrict__ wz,
         const Q81Block* __restrict__ x, float* __restrict__ y, float* __restrict__ z) {
@@ -3813,9 +3826,9 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 #pragma unroll
     for (int step = 0; step < NB / 16; ++step) {
         const int b = step * 16 + lane / 4;
-        const F::W a[3] = {F::load(w + (2 * row) * NB + b, q),
-                           F::load(w + (2 * row + 1) * NB + b, q),
-                           F::load(wz + row * NB + b, q)};
+        const F::W a[3] = {gdn_weight<P2>(w, 2 * row, 8192, b, q),
+                           gdn_weight<P2>(w, 2 * row + 1, 8192, b, q),
+                           gdn_weight<P2>(wz, row, 4096, b, q)};
 #pragma unroll
         for (int t = 0; t < C; ++t) {
             const Q81Block* xb = x + t * NB + b;
@@ -3841,6 +3854,13 @@ __global__ __launch_bounds__(256) void gdn_front_wave(
 #endif
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+bool gdn_p2_t2(const void* bank, const void* xq, float* qkv, float* z, void* stream) {
+    const auto* w = static_cast<const Q80Block*>(bank);
+    gdn_front_wave<2, true><<<1024, 256, 0, static_cast<cudaStream_t>(stream)>>>(
+        w, w + 8192 * 64, static_cast<const Q81Block*>(xq), qkv, z);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
                        float* q, float* k, float* v, void* stream) {
     if (g_wave_off || g_wave_lds || !g_multi_exact || native_q8_0_packed_enabled() || !qwen4_wave64_device()) return false;

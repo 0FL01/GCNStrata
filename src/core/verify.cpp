@@ -29,6 +29,7 @@
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/native_mmvq.hpp"
+#include "strata/kernels/gdn_p2.hpp"
 #include "strata/kernels/qwen4_q8_policy.hpp"
 #include "strata/core/qwen4_dense_w4_profile.hpp"
 #include "strata/kernels/qwen4_micro_trace.hpp"
@@ -599,6 +600,10 @@ Verifier::~Verifier() {
         if (kv.second) cudaGraphExecDestroy(kv.second);
     for (auto& kv : commit_bm_)
         if (kv.second) cudaGraphExecDestroy(kv.second);
+    if (gdn_p2_bank_) {
+        const OnDevice on(device_);
+        cudaFree(gdn_p2_bank_);
+    }
     if (down5_bank_) {
         const OnDevice on(device_);
         cudaFree(down5_bank_);
@@ -1689,10 +1694,22 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!gdn_seg(wg, z, (int) N, (int) ZV, df_side_[1]))
                         native_mmvq(wg->native_type, wg->native_data, xq_, z, (int) N, (int) ZV, n, df_side_[1]);
                 }
-                const bool paired = gdn_front && (n == 1 || n == 2) && N == 2048 && C == 8192 && ZV == 4096 &&
+                bool paired = false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (gdn_p2_bank_ && n == 2) {
+                    const size_t local = size_t(gi - (lb_ - lb_ / 4));
+                    if (!gdn_front || !gdn_p2_t2(gdn_p2_bank_ + local * kGdnP2Bytes, xq_,
+                                                 qkv + size_t(tb)*C, z, cs)) {
+                        err = "verify: GDN P2 lost its paired T2 front"; return false;
+                    }
+                    ++gdn_p2_launches_;
+                    paired = true;
+                } else
+#endif
+                if (gdn_front && (n == 1 || n == 2) && N == 2048 && C == 8192 && ZV == 4096 &&
                     wqkv->native_type == 8 && wqkv->ne0 == N && wqkv->ne1 == C &&
-                    wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV &&
-                    native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs);
+                    wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV)
+                    paired = native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs);
                 // Admit only after the actual paired launch. Both modes fuse the
                 // two-row gate/conv and produce group-local Q8; 2 also tiles the recurrence.
                 const bool m2 = micro_gdn && paired && n == 2 && HK == 16 && HV == 32;
@@ -3151,7 +3168,7 @@ bool Verifier::ep_window_eligible() const {
 }
 
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err) {
+bool Verifier::prepare_exact(bool down, bool tail, bool p2, size_t arena_bytes, size_t reserve, std::string& err) {
     using namespace strata::kernels;
     const OnDevice on(device_);
     const auto reject = [&](const char* reason) {
@@ -3261,6 +3278,49 @@ bool Verifier::prepare_exact(bool down, bool tail, size_t arena_bytes, size_t re
                             "free_after=%zu startup_floor=%zu schedule=MICRO4-PW0\n",
                      device_,tail56_first_,limit,bank_bytes,bytes-bank_bytes,before,after,floor);
     }
+    if (p2) {
+        if (!wt_ || !g_ || !xq_ || g_->n_layers != 40 || g_->qsa_interval != 4 || g_->n_embd != 2048 ||
+            g_->ssm_conv_channels != 8192 || g_->ssm_value_dim != 4096 || native_q8_0_packed_enabled())
+            return reject("GDN P2 requires original Qwen4 Lite Q8_0");
+        const int count = 10 - int(le_ / 4 - lb_ / 4);
+        const size_t bytes = count * kGdnP2Bytes;
+        exact_reserve_ = std::max(reserve, size_t(2048) << 20);
+        // Existing exact banks already passed their own admission. Leave 256 MiB
+        // for lazy graphs here; recheck the full hard floor after each new capture.
+        const size_t floor = exact_reserve_ + (256ull << 20);
+        size_t before = 0, after = 0, total = 0;
+        if (cudaMemGetInfo(&before, &total) != cudaSuccess || before < floor + bytes + kGdnP2CheckBytes) {
+            std::fprintf(stderr,"GDN_P2_REJECT dev=%d free=%zu bytes=%zu floor=%zu\n",device_,before,bytes,floor);
+            return reject("GDN P2 startup reserve");
+        }
+        if (cudaMalloc((void**)&gdn_p2_bank_, bytes) != cudaSuccess) return reject("GDN P2 allocation");
+        void* scratch = nullptr;
+        if (cudaMalloc(&scratch, kGdnP2CheckBytes) != cudaSuccess) return reject("GDN P2 check scratch");
+        std::unique_ptr<void, decltype(&cudaFree)> release(scratch, &cudaFree);
+        int checked = 0;
+        for (int l = int(lb_); l < le_; ++l) {
+            if (is_qsa_layer(*g_, l)) continue;
+            const LayerView v(*wt_, l);
+            const auto* a = v.get("attn_qkv.weight");
+            const auto* b = v.get("attn_gate.weight");
+            const auto valid = [](const WeightRef* w, int rows) {
+                return w && w->native_data && w->native_type == 8 && w->ne0 == 2048 && w->ne1 == rows;
+            };
+            if (!valid(a, 8192) || !valid(b, 4096) || checked >= count ||
+                !gdn_p2_prepare(a->native_data, b->native_data, gdn_p2_bank_ + checked * kGdnP2Bytes,
+                                scratch, xq_, cs_)) {
+                std::fprintf(stderr,"GDN_P2_REJECT dev=%d layer=%d\n",device_,l);
+                return reject("GDN P2 source, pack or T2 parity check failed");
+            }
+            ++checked;
+        }
+        release.reset();
+        if (checked != count || cudaMemGetInfo(&after, &total) != cudaSuccess || after < floor)
+            return reject("GDN P2 incomplete owner or insufficient post-pack reserve");
+        std::fprintf(stderr,"GDN_P2_READY dev=%d banks=%d bytes=%zu byte_exact=1 t2_exact=1 "
+                            "free_before=%zu free_after=%zu startup_floor=%zu graph_floor=%zu\n",
+                     device_,checked,bytes,before,after,floor,exact_reserve_);
+    }
     return true;
 }
 #endif
@@ -3318,6 +3378,7 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     std::string rerr;
+    gdn_p2_launches_ = 0;
     const bool ok = record_window(T, cs_, rerr);
     cudaGraph_t graph = nullptr;
     const cudaError_t ce = cudaStreamEndCapture(cs_, &graph);
@@ -3329,6 +3390,17 @@ bool Verifier::capture(int T, std::string& err) {
     if (ce != cudaSuccess) {
         err = std::string("verify: end capture: ") + cudaGetErrorString(ce);
         return false;
+    }
+    if (gdn_p2_bank_) {
+        int pairs = 0;
+        const int groups = qwen4_micro_pipeline_groups(T, 4);
+        for (int i = 0; i < groups; ++i)
+            pairs += qwen4_micro_pipeline_begin(T, groups, i + 1) - qwen4_micro_pipeline_begin(T, groups, i) == 2;
+        if (gdn_p2_launches_ != pairs * (10 - int(le_ / 4 - lb_ / 4))) {
+            cudaGraphDestroy(graph);
+            err = "verify: incomplete GDN P2 graph";
+            return false;
+        }
     }
     if (ep_window_ && !ep_window_->validate_owner_graph(device_, T, graph, err)) {
         if (graph) cudaGraphDestroy(graph);
@@ -3431,12 +3503,15 @@ bool Verifier::capture(int T, std::string& err) {
     if (!made) return false;
     const cudaError_t ue = cudaGraphUpload(exec_t, cs_);
     const cudaError_t us = cudaStreamSynchronize(cs_);
-    if (top_chain_ && (ue != cudaSuccess || us != cudaSuccess)) {
-        err = "target TP4: owner graph upload/sync failed on GPU" + std::to_string(device_);
+    if ((top_chain_ || gdn_p2_bank_) && (ue != cudaSuccess || us != cudaSuccess)) {
+        err = "verify: owner graph upload/sync failed on GPU" + std::to_string(device_);
         cudaGraphExecDestroy(exec_t);
         exec_t = nullptr;
         return false;
     }
+    if (gdn_p2_bank_ && gdn_p2_launches_)
+        std::fprintf(stderr,"GDN_P2_ACTIVE dev=%d T=%d launches=%d rows_per_wave=3 lane_steps=2\n",
+                     device_,T,gdn_p2_launches_);
     // Bind direct-return peer graphs only after owner capture has closed.
     if (dense_peers_.selective() && (ue != cudaSuccess || us != cudaSuccess || !dense_peers_.capture(T,err))) {
         if (err.empty()) err="verify: selective owner graph upload failed";
@@ -3835,6 +3910,9 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
                     err="verify: exact DIRECT512 post-capture owner reserve failed";
                     return false;
                 }
+                if (owner->gdn_p2_bank_)
+                    std::fprintf(stderr,"GDN_P2_GRAPH dev=%d T=%d free=%zu floor=%zu\n",
+                                 owner->device_,T,free,owner->exact_reserve_);
             }
         }
         if (captured && top_chain_ && !top_capacity(false, err)) return false;
