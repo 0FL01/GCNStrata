@@ -6,6 +6,7 @@
 #include <cuda_runtime.h>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 namespace strata::program { class ResidentCheckpoints; }
@@ -31,6 +32,10 @@ class ResidentCheckpoints {
     // tokens), less than the periodic stride. Prompt saves run after drain.
     static constexpr size_t slots = 8;
     std::array<std::weak_ptr<const Lease>, slots> busy_;
+    // A failed sync does NOT establish completion. This strong reference
+    // pins the slice and poisons BOTH directions for the bank's lifetime.
+    std::shared_ptr<const Lease> unconfirmed_;
+    size_t reserve_ = 0;
     const core::SessionState* session_ = nullptr;
     core::ConversationStateSizes z_{};
     int owner_ = -1;
@@ -43,7 +48,7 @@ class ResidentCheckpoints {
         return cudaGetDevice(&device) == cudaSuccess && device == owner_;
     }
     bool targets(const core::SessionState& ss, size_t n) const {
-        if (&ss != session_ || !current() || !n || n > size_t(ss.max_cells)) return false;
+        if (unconfirmed_ || &ss != session_ || !current() || !n || n > size_t(ss.max_cells)) return false;
         for (int j = 0; j < ss.qsa_alloc; ++j) {
             const auto& q = ss.qsa_states[ss.qsa_ord0 + j];
             if (q.kv_mode || !q.kv_int8 || !q.idx_tail || !q.idx_dead || !q.idx_block_pos || !q.idx_pooled ||
@@ -51,7 +56,9 @@ class ResidentCheckpoints {
         }
         return true;
     }
-    bool transfer(const core::SessionState& ss, const Lease& lease, bool restore) {
+    bool transfer(const core::SessionState& ss, const std::shared_ptr<const Lease>& handle, bool restore) {
+        unconfirmed_ = handle;
+        const Lease& lease = *handle;
         auto* p = base_ + stride_ * lease.slot;
         auto floats = [&](float* live, size_t bytes) {
             auto* saved = reinterpret_cast<float*>(p);
@@ -75,22 +82,59 @@ class ResidentCheckpoints {
             }
         }
         // Never publish or recycle a lease with work still in flight.
-        if (cudaStreamSynchronize(stream_) != cudaSuccess) return false;
+        const auto status = cudaStreamSynchronize(stream_);
+        if (status != cudaSuccess) {
+            std::fprintf(stderr, "PP4_GPU_CKPT sync_failed op=%s owner=%d tokens=%zu slot=%zu status=%d\n",
+                         restore ? "restore" : "save", owner_, lease.tokens, lease.slot, int(status));
+            return false;
+        }
+        unconfirmed_.reset();
         std::fprintf(stderr, "PP4_GPU_CKPT %s owner=%d tokens=%zu slot=%zu\n",
                      restore ? "restore" : "save", owner_, lease.tokens, lease.slot);
         return true;
     }
 public:
+    // Called at the failure site, including on pipeline workers. Do not rely
+    // on run_impl/drain error precedence, STOP, or thread-local CUDA status.
+    // Never unwind/free a session or arena with an unconfirmed transfer.
+    [[noreturn]] void fatal(const char* operation) const {
+        std::fprintf(stderr, "PP4_GPU_CKPT fatal owner=%d op=%s unconfirmed=%d\n",
+                     owner_, operation, int(bool(unconfirmed_)));
+        std::fflush(stderr);
+        std::printf("FATAL GPU checkpoint %s failed on owner %d\n", operation, owner_);
+        std::fflush(stdout);
+        std::_Exit(1);
+    }
+    void save_or_die(Checkpoint& c, const core::SessionState& ss) {
+        if (!save(c, ss)) fatal("save");
+    }
+    void restore_or_die(const Checkpoint& c, core::SessionState& ss) {
+        if (!restore(c, ss)) fatal("restore");
+    }
+    bool post_graph(size_t windows) const {
+        size_t free = 0, total = 0;
+        if (unconfirmed_ || !current() || cudaMemGetInfo(&free, &total) != cudaSuccess || free < reserve_) {
+            std::fprintf(stderr, "PP4_GPU_CKPT reserve_failed owner=%d free=%zu floor=%zu\n", owner_, free, reserve_);
+            return false;
+        }
+        std::fprintf(stderr, "PP4_GPU_CKPT post_graph owner=%d windows=%zu free=%zu floor=%zu\n",
+                     owner_, windows, free, reserve_);
+        return true;
+    }
     ResidentCheckpoints() = default;
     ResidentCheckpoints(const ResidentCheckpoints&) = delete;
     ResidentCheckpoints& operator=(const ResidentCheckpoints&) = delete;
     ~ResidentCheckpoints() {
+        if (unconfirmed_) fatal("teardown");
         if (!base_ && !stream_) return;
         const core::OnDevice on(owner_);
         if (stream_) cudaStreamDestroy(stream_);
         if (base_) cudaFree(base_);
     }
-    bool init(int device, const core::SessionState& ss, const core::ModelGeometry& g, size_t floor) {
+    bool init(int device, const core::SessionState& ss, const core::ModelGeometry& g, size_t reserve) {
+        if (session_) return false;
+        reserve_ = reserve;
+        const size_t floor = reserve + (size_t(512) << 20); // lazy graph/BLAS allowance
         owner_ = device;
         session_ = &ss;
         std::string error;
@@ -116,7 +160,7 @@ public:
         for (size_t i = 0; i < slots; ++i) if (busy_[i].expired()) {
             auto lease = std::make_shared<const Lease>(Lease{this, i, c.ids.size()});
             busy_[i] = lease;
-            if (!transfer(ss, *lease, false)) return false;
+            if (!transfer(ss, lease, false)) return false;
             c.resident = std::move(lease);
             return true;
         }
@@ -127,7 +171,7 @@ public:
         const auto* lease = c.resident.get();
         const size_t n = c.ids.size();
         if (!lease || lease->bank != this || lease->tokens != n || !targets(ss, n) ||
-            cudaDeviceSynchronize() != cudaSuccess || !transfer(ss, *lease, true)) return false;
+            cudaDeviceSynchronize() != cudaSuccess || !transfer(ss, c.resident, true)) return false;
         ss.ple_prev[0] = n >= 2 ? c.ids[n - 2] : -1;
         ss.ple_prev[1] = c.ids.back();
         return true;

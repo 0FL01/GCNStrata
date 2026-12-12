@@ -171,3 +171,18 @@ from `pp10-ckpt/qual` (add `--capacity` for the filled run). Require all
 four owners' `PP4_GPU_CKPT ready`, matched save/restore markers at 16384,
 32768 and the turn, unchanged reuse and committed/full GDN equality after
 STOP recovery. No clean timing claim from traced gates.
+
+#### R1 failure handling and graph reserve
+
+`26fd9ccd` is superseded: a failed stream sync did not prove completion,
+yet STOP could mask a periodic callback failure. The bank now holds the
+unconfirmed lease and rejects both directions. A failed transfer terminates
+at the calling worker without unwinding, independent of pipeline drain or
+cancellation. CPU failure injection exercises failed save and restore with
+STOP and attempted reuse, including dropping all caller references. After
+each request drain, before DONE (including cancellation), require the
+configured floor, minimum 768 MiB on owners 0–2 and 2048 MiB on owner 3.
+The extra 512 MiB at startup is for lazy graph/BLAS allocations. The old-run
+comparator checks `post_graph` for all owners on every request and exact
+bank geometry. R1 lab: `pp10-ckpt-r1/qual`, binding `ten`, comparator one
+directory above. No GPU execution or fault-cause claim.

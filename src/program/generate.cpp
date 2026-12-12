@@ -8357,10 +8357,14 @@ int main(int argc, char** argv) {
         bool nan_flush = false;
         std::array<strata::program::ResidentCheckpoints, 4> banks;
         auto save_part_state = [&](size_t owner, ConvCheckpoint& c, const strata::core::SessionState& state) {
-            return gpu_ckpt ? banks[owner].save(c, state) : checkpoint_save(c, state, g);
+            if (!gpu_ckpt) return checkpoint_save(c, state, g);
+            banks[owner].save_or_die(c, state);
+            return true;
         };
         auto restore_part_state = [&](size_t owner, const ConvCheckpoint& c, strata::core::SessionState& state) {
-            return gpu_ckpt ? banks[owner].restore(c, state) : checkpoint_restore(c, state, g);
+            if (!gpu_ckpt) return checkpoint_restore(c, state, g);
+            banks[owner].restore_or_die(c, state);
+            return true;
         };
         std::vector<ConvCheckpoint> checks;
         strata::core::DflashTapCarry df2_tap_carry;  // ownership of the existing ring, no feature copies
@@ -8946,11 +8950,12 @@ int main(int argc, char** argv) {
                     bool complete = parts.size() == stages.size() + 1;
                     for (const ConvCheckpoint& k : parts) complete = complete &&
                         (gpu_ckpt ? bool(k.resident) : !k.gdn.empty());
-                    if (gpu_ckpt && !complete) { e = "incomplete GPU checkpoint"; return false; }
+                    if (gpu_ckpt && !complete) banks.back().fatal("incomplete");
                     saved = !complete || checkpoint_at(done, &parts);   // an incomplete set: no checkpoint here
                 } else {
                     saved = checkpoint_at(done, nullptr, tail_checkpoint && !periodic_checkpoint);
                 }
+                if (gpu_ckpt && !saved) banks.back().fatal("publish");
                 if (!saved) { e = "saving a conversation checkpoint failed" + ckpt_why; return false; }
                 if (periodic_checkpoint) pp_next_check = done + o.prompt_cache_every;
                 if (tail_checkpoint) pp_tail_saved = true;
@@ -10193,9 +10198,9 @@ int main(int argc, char** argv) {
             if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
                 const strata::core::OnDevice on(d);
                 const int mib = d && o.vram_reserve_later_mib >= 0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
-                const size_t floor = (size_t(std::max(d == 3 ? 2048 : 768, mib)) + 512) << 20;
+                const size_t floor = size_t(std::max(d == 3 ? 2048 : 768, mib)) << 20;
                 if (!banks[d].init(d, d ? stages[d - 1]->ss : ss, g, floor)) {
-                    std::fprintf(stderr, "PP4_GPU_CKPT admission failed owner=%d floor=%zu\n", d, floor);
+                    std::fprintf(stderr, "PP4_GPU_CKPT admission failed owner=%d reserve=%zu\n", d, floor);
                     return 1;
                 }
             }
@@ -13543,6 +13548,13 @@ int main(int argc, char** argv) {
             if (!ver.wait_commit(err)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
+            }
+
+            // Width graphs are lazy. Recheck all owners after each drained
+            // request, including STOP, before publishing live state or DONE.
+            if (gpu_ckpt) for (int d = 0; d < 4; ++d) {
+                const strata::core::OnDevice on(d);
+                if (!banks[d].post_graph(dec_windows)) banks[d].fatal("post_graph");
             }
 
             if (df2 && dec_windows > 0) {

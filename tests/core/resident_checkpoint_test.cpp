@@ -3,6 +3,8 @@
 #include <cassert>
 #include <cstring>
 #include <map>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace strata::kernels {
 void copy_from_mapped(float* dst, const float* src, int64_t n, void* stream) {
@@ -49,6 +51,12 @@ int main() {
     device = 3;
     assert(!low.init(3, ss, g, available));
     assert(bank.init(3, ss, g, 1024) && other.init(3, ss, g, 1024));
+    const size_t initial_free = available;
+    available = 1024;
+    assert(bank.post_graph(8)); // graph allowance consumed, reserve intact
+    available = 1023;
+    assert(!bank.post_graph(8));
+    available = initial_free;
     auto fill = [&](int v) {
         std::fill_n(state, 16, v); std::fill_n(ple, 8, v + 1);
         for (int j = 0; j < 3; ++j) {
@@ -88,6 +96,58 @@ int main() {
             const size_t row = c->ids.size() / 4;
             assert(pooled[j][row * 128 + 127] == dead[j][127] && pooled[j][(row + 1) * 128] == 0);
         }
+    }
+    // A worker-local sync failure must not be reduced to the cancellation
+    // returned by run_impl, nor allow a later successful sync to clear it.
+    for (bool restore : {false, true}) for (bool direct : {false, true}) {
+        int fds[2];
+        assert(pipe(fds) == 0);
+        std::fflush(nullptr);
+        const auto pid = fork();
+        assert(pid >= 0);
+        if (!pid) {
+            close(fds[0]);
+            assert(dup2(fds[1], STDERR_FILENO) >= 0 && dup2(fds[1], STDOUT_FILENO) >= 0);
+            close(fds[1]);
+            ResidentCheckpoints trial;
+            assert(trial.init(3, ss, g, 1024));
+            ConversationCheckpoint saved, part;
+            saved.ids = {11, 12}; part.ids.assign(32768, 13);
+            trial.save_or_die(saved, ss);
+            const bool stop_requested = true;
+            sync_status = 77;
+            if (direct) {
+                if (restore) trial.restore_or_die(saved, ss);
+                else trial.save_or_die(part, ss);
+            } else {
+                std::weak_ptr<const ResidentCheckpointLease> old = saved.resident;
+                assert(!(restore ? trial.restore(saved, ss) : trial.save(part, ss)));
+                assert(!part.resident);
+                const int before = sync_count;
+                sync_status = 0;
+                assert(!trial.save(part, ss) && !trial.restore(saved, ss) && sync_count == before);
+                saved = {}; // simulate cancellation pruning everything
+                assert(!restore || !old.expired());
+                assert(!trial.init(3, ss, g, 1024));
+                trial.fatal("poisoned");
+            }
+            if (stop_requested) std::_Exit(42); // simulated DONE cancel would be a bug
+            std::_Exit(43);
+        }
+        close(fds[1]);
+        std::string log;
+        char buf[512];
+        ssize_t got;
+        while ((got = read(fds[0], buf, sizeof(buf))) > 0) log.append(buf, got);
+        close(fds[0]);
+        int status = 0;
+        assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 1);
+        const std::string op = restore ? "restore" : "save";
+        assert(log.find("PP4_GPU_CKPT sync_failed op=" + op) != std::string::npos);
+        assert(log.find("status=77") != std::string::npos && log.find("unconfirmed=1") != std::string::npos);
+        assert(log.find("FATAL GPU checkpoint " + (direct ? op : "poisoned")) != std::string::npos);
+        assert(log.find("PP4_GPU_CKPT save owner=3 tokens=32768") == std::string::npos &&
+               log.find("PP4_GPU_CKPT restore owner=") == std::string::npos);
     }
     retained.ids.pop_back(); assert(!bank.restore(retained, ss));
     puts("PASS PP4 GPU checkpoint host simulation");
