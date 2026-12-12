@@ -86,7 +86,7 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
 inline constexpr size_t kDown5Bytes = 2048 * 552;
 bool qwen4_down5_pack(const int32_t* resident, const uint8_t* cache, const unsigned long long* offsets,
                       size_t down_off, uint8_t* bank, const uint8_t** sources, uint32_t* error, void* stream);
-void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
+void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
                         uint32_t* error, void* stream);

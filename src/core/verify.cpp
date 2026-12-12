@@ -2560,7 +2560,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             } else if (direct512(l, n)) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
                 if (down5_layer(l)) {
-                    native_qwen4_down5(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
+                    native_qwen4_down5(int(l),lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,down5_bank_+size_t(l-down5_first_)*256*kDown5Bytes,
                         down5_sources_+size_t(l-down5_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
                         hit_scratch_,parts_out,m_plan_err_,cs);
