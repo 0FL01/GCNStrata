@@ -103,19 +103,21 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice) {
+void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice,
+                Buffer* mixed=nullptr,bool tail=false) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
     auto s=in.stream;
-    Buffer resident,offsets,error,scratch,parts,out;
+    Buffer resident,offsets,error,local,parts,out;
+    Buffer& scratch=mixed?*mixed:local;
     std::vector<int32_t> slots(256);
     std::vector<unsigned long long> off(2560);
     for(int i=0;i<256;++i) { slots[i]=255-i; off[255-i]=i*w.layout.bytes; }
     resident.init(0,1024); resident.put(slots);
     offsets.init(0,off.size()*8); offsets.put(off);
     error.init(0,4); ck(cudaMemset(error.data,0,4),"clear error");
-    scratch.init(0,K::native_expert_scratch_bytes(entries,512));
+    if(!mixed) scratch.init(0,K::native_expert_scratch_bytes(entries,512));
     parts.init(0,entries*N*4); out.init(0,f.output.size()*4);
     ck(cudaDeviceSynchronize(),"fixture upload");
     Graph a,b;
@@ -127,7 +129,10 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     });
     b.make(0,s,[&] {
         in.quantize();
-        K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+        if(tail) K::native_qwen4_tail56(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+            offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
+            parts.as<float>(),error.as<uint32_t>(),s);
+        else K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
             parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
@@ -137,10 +142,15 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
         float ms; ck(cudaEventElapsedTime(&ms,in.begin,in.end),"elapsed"); return double(ms)*1000;
     };
+    // First packed replay inherits the preceding width's recovered scratch.
+    std::vector<uint8_t> prior, prior_parts, prior_out;
+    if(mixed) {
+        run(b); prior=scratch.get(); prior_parts=parts.get(); prior_out=out.get();
+    }
     run(a);
     // Swift uses the captured inputs but not the old trunk's expected output.
     auto expected = f.output;
-    if (slice) {
+    if (slice || mixed) {
         const auto bytes = out.get();
         need(bytes.size() == expected.size() * sizeof(float), "combine extent");
         std::memcpy(expected.data(), bytes.data(), bytes.size());
@@ -153,6 +163,19 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     need(!std::memcmp(hidden.data()+hq,candidate.data()+hq,entries*576),"GU hidden mismatch");
     exact(ref,trial,"R6 vs exact Down");
     require_exact(out,expected,"exact Down combine");
+    auto check_hq=[&](const std::vector<uint8_t>& bytes) {
+        need(!std::memcmp(bytes.data()+hq,candidate.data()+hq,entries*576),"HQ replay mismatch");
+    };
+    if(mixed) {
+        check_hq(prior); exact(prior_parts,trial,"mixed Down"); exact(prior_out,result,"mixed combine");
+        // Concatenated active bytes only, no pointers or scratch padding.
+        const char* path=std::getenv("DPP_BYTES");
+        need(path && *path,"set DPP_BYTES for comparison");
+        std::ofstream file(path,std::ios::binary|std::ios::app);
+        file.write(reinterpret_cast<const char*>(candidate.data()+hq),entries*576);
+        for(const auto* v:{&trial,&result}) file.write(reinterpret_cast<const char*>(v->data()),v->size());
+        file.close(); need(bool(file),"write DPP bytes");
+    }
     auto abba=[&](Graph& x,Graph& y) {
         std::array<std::vector<double>,2> us;
         for(int i=-3;i<cycles;++i) for(int arm:{0,1,1,0}) {
@@ -161,18 +184,18 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         return us;
     };
     auto full=abba(a,b);
-    run(b); exact(trial,parts.get(),"exact repeat"); exact(result,out.get(),"combine repeat");
+    run(b); check_hq(scratch.get()); exact(trial,parts.get(),"exact repeat"); exact(result,out.get(),"combine repeat");
     need(error.get()==std::vector<uint8_t>(4),"route error"); in.integrity();
     // Reject invalid IDs, both out-of-range slots and a valid permutation
     // before GU reads. No stale resolved pointer or partially updated output.
     const std::vector<uint8_t> clean(4);
     auto reject=[&] {
         ck(cudaMemsetAsync(parts.data,255,parts.bytes,s),"poison routes");
-        if (slice) ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
+        if (slice || mixed) ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
         run(b);
         need(error.get()!=clean,"corrupt route accepted");
         auto tmp=scratch.get(), y=parts.get();
-        if (slice) need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}),
+        if (slice || mixed) need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}),
                         "invalid route wrote HQ");
         need(read5<const uint8_t*>(tmp.data())==nullptr,"stale GU pointer");
         need(std::all_of(y.begin(),y.begin()+N*4,[](uint8_t v){return v==255;}),"invalid route written");
@@ -186,10 +209,11 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         auto bad=slots; bad[f.ids[0]]=slot; resident.put(bad); reject();
     }
     resident.put(slots);
-    run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
+    run(b); check_hq(scratch.get()); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
     std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
+    if (mixed) std::printf(R"(,"mixed":true,"hq_exact_bytes":%d,"tail":%d)",entries*576,int(tail));
     if (slice) std::printf(R"(,"gu_slice":true,"hq_exact_bytes":9216,"reference":"DIRECT512")");
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);

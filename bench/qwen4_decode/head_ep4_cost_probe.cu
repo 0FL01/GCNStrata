@@ -183,15 +183,21 @@ int main(int argc,char** argv){
     try{
         const std::string mode=argc>1 ? argv[1] : "";
         const bool slice = mode == "--gu-slice";
-        const bool down=slice || mode=="--downexact", tail=mode=="--tailexact";
-        if(argc==5 && (mode=="--direct512" || down || tail)) {
+        const bool dpp = mode == "--dpp-check";
+        bool down=slice || mode=="--downexact", tail=mode=="--tailexact";
+        if(argc==5 && (mode=="--direct512" || dpp || down || tail)) {
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);
             const int layer=Frame(paths.front().c_str()).layer;
             Weights w(argv[2],layer);
             need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
                  "unexpected original direct512 bank");
-            Buffer bank,packed,sources;
+            Buffer bank,packed,sources,mixed;
+            if (dpp) {
+                need(std::getenv("STRATA_Q4_GU_SLICE") && std::string(std::getenv("STRATA_Q4_GU_SLICE"))=="1",
+                     "DPP check requires R14 slice");
+                down=layer<32; tail=!down;
+            }
             if (slice) {
                 const char* flag = std::getenv("STRATA_Q4_GU_SLICE");
                 need(flag && std::string(flag) == "1" && w.layout.gu_type == 12 && w.layout.down_off == 8192 * 144,
@@ -206,18 +212,20 @@ int main(int argc,char** argv){
                 K::iq_set_old_kernels(false); K::native_expert_set_expdec(0);
                 need(!std::getenv("STRATA_EXPERT_V2K") && !std::getenv("STRATA_HIP_SWIGLU_FUSED"),"use default native control");
                 bank.init(0,w.blobs.size()); bank.put(w.blobs);
+                if(dpp) mixed.init(0,K::native_expert_scratch_bytes(32,512));
             }
             if(down) pack5(w,bank,packed,sources,layer,cycles!=0);
             std::vector<TailBank> banks;
             if(tail) pack_tail(w,bank,packed,sources,layer,cycles!=0,banks);
             for(const auto& path:paths) {
-                Frame f(path.c_str()); need(f.layer==layer && f.t<=(down?8:4) && f.h[12]==65536,"one narrow resident layer per run");
+                Frame f(path.c_str()); need(f.layer==layer && f.t<=(down&&!dpp?8:4) && f.h[12]==65536,"one narrow resident layer per run");
                 std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
                     layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
                     std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
                 if (slice) need(f.t == 2, "GU slice requires T2");
-                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles,slice);
-                else if(!cycles && tail) tail56_terms(w,f,banks);
+                if(cycles && dpp) down5_pair(w,f,bank,packed,sources,cycles,false,&mixed,tail);
+                else if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles,slice);
+                else if(!cycles && tail && !dpp) tail56_terms(w,f,banks);
                 else if(cycles && tail) tail56_pair(w,f,bank,packed,sources,cycles);
                 else if(cycles) direct512_pair(w,f,bank,cycles);
             }
