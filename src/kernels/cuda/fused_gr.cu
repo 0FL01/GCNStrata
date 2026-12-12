@@ -1562,8 +1562,80 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
-__global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
+// HC16: one aligned octet owns a column, four independent stream dots.
+// DPP row_shl:4 supplies XOR4 for the lower quad of each octet; only its
+// leader survives the next two quad permutations. Keep the 16,8,4,2,1 tree.
+__device__ __forceinline__ float hc16_leader(float x) {
+#if defined(STRATA_HIP_GFX906) && defined(__HIP_PLATFORM_AMD__)
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x104, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x04e, 15, 15, false));
+    x += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(x), 0x0b1, 15, 15, false));
+    return x;
+#else
+    return xor8(x);
+#endif
+}
+
+template <int Early>
+__device__ __forceinline__ void hc16_up(const GrMulti& m, int k, int bx, float* gates) {
+    const int t = threadIdx.x, j = t & 7, col = t >> 3;
+    const int d = bx * 32;
+    const auto* w = reinterpret_cast<const uint4*>(m.a[0].w_up + (d + col) * LR);
+    uint4 wt[4][HC];
+    // Visit chunks in reduction order. Overlap either half or all of the
+    // weight stream with Down. No extra acquire for the second 16 columns.
+#pragma unroll
+    for (int q = 0; q < Early; ++q)
+#pragma unroll
+        for (int c = 0; c < HC; ++c)
+            wt[q][c] = __ldg(w + c * N * (LR / 8) + j + (q & 1) * 16 + (q >> 1) * 8);
+    one_wait(m.sync + 16 + k, ONE_ND);
+    const float* xn = m.xn + k * D + d;
+    float x[HC];
+    if (t < 32) {
+#pragma unroll
+        for (int c = 0; c < HC; ++c) x[c] = xn[c * N + t];
+    }
+    float pair[2][HC];
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+        int off = j + h * 8;
+#if defined(STRATA_HIP_GFX906) && defined(__HIP_DEVICE_COMPILE__)
+        // A compiler-only dependency keeps the second stripe's loads from
+        // being hoisted across the first stripe's FMAs (spills at three waves).
+        if constexpr (Early == 2) {
+            if (h) asm volatile("" : "+v"(off) : "v"(pair[0][0]), "v"(pair[0][1]), "v"(pair[0][2]), "v"(pair[0][3]));
+        }
+#endif
+        const float* lo = m.a[k].lo + off * 8;
+#pragma unroll
+        for (int c = 0; c < HC; ++c) {
+            if (2 * h >= Early) {
+                wt[2*h][c] = __ldg(w + c * N * (LR / 8) + off);
+                wt[2*h+1][c] = __ldg(w + c * N * (LR / 8) + off + 16);
+            }
+            pair[h][c] = dot8(wt[2*h][c], lo) + dot8(wt[2*h+1][c], lo + 128);
+        }
+    }
+#pragma unroll
+    for (int c = 0; c < HC; ++c) {
+        const float v = hc16_leader(pair[0][c] + pair[1][c]);
+        if (!j) gates[c * 32 + col] = sigmoidf_(v);
+    }
+    __syncthreads();
+    if (t < 32) {
+        float sum = 0.f;
+#pragma unroll
+        for (int c = 0; c < HC; ++c) sum += __fmul_rn(x[c], gates[c * 32 + t]);
+        const float mixed = sum / (float) HC;
+        m.a[k].mixed[d + t] = mixed;
+        one_quant32(m.a[k], bx, mixed);
+    }
+}
+
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false,
+          int Early = 0, int Wpe = STRATA_HC_ONE_WPE>
+__global__ void __launch_bounds__(THREADS, Wpe) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
     unsigned* sy = m.sync;
@@ -1621,7 +1693,10 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
         static_assert(!Tile32 || (T == 2 && UP && UPT == 1 && UCOL && UPM_COLS == 16));
         constexpr int tiles = Tile32 ? 2 : 1;
-        if constexpr (Tile32) {
+        if constexpr (Early) {
+            static_assert(Forward && Tile32 && LR == 256 && HC == 4 && THREADS == 256);
+            hc16_up<Early>(m, k0, bx, sm);
+        } else if constexpr (Tile32) {
             // Two serial 16-column passes retain the original 8-lane tree and
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
@@ -1658,7 +1733,17 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static const int mode = [] {
+        const char* e = std::getenv("STRATA_HC16_UP");
+        const int v = e && e[0] && !e[1] ? e[0] - '0' : 0;
+        if (!direct || v < 1 || v > 2) return 0;
+        std::fprintf(stderr, "HC16 up=%d threads=256 early=%d wpe=%d\n", v, 2 * v, 4 - v);
+        return v;
+    }();
+    constexpr size_t gates = HC * 32 * sizeof(float);
+    if (mode == 1) gr_one_kernel<2,true,1,true,true,true,2,3><<<blocks, THREADS, gates, st>>>(m);
+    else if (mode == 2) gr_one_kernel<2,true,1,true,true,true,4,2><<<blocks, THREADS, gates, st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif

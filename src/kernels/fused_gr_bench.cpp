@@ -69,7 +69,12 @@ int main(int argc, char** argv) {
     const int cold_sets = argc > 4 ? std::atoi(argv[4]) : 0;
     // STRATA_BENCH_HC_CHECK=1: pick the read variant as the engine does (fused_gr_check: the newest one bitwise equal to
     // the plain read on this card, e.g. staged) instead of the unchecked default (plain)
-    if (std::getenv("STRATA_BENCH_HC_CHECK") != nullptr) K::fused_gr_check();
+    const bool tile = std::getenv("STRATA_BENCH_TILE32") != nullptr;
+    if (tile && (cold_sets < 2 || t_lo != 2 || t_hi != 2 || !K::fused_gr_tile32_requested())) {
+        std::fprintf(stderr, "Tile32 requires STRATA_HC5_Q8=1 and args: iters 2 2 cold_sets>=2\n");
+        return 1;
+    }
+    if (tile || std::getenv("STRATA_BENCH_HC_CHECK") != nullptr) K::fused_gr_check();
     const int N = strata::core::kCompiledGeometry.n_embd;
     const int HC = strata::core::kCompiledGeometry.hc;
     const int D = N * HC, LR = strata::core::kCompiledGeometry.hc_lr, TM = K::kFusedGrMaxT;
@@ -117,7 +122,7 @@ int main(int argc, char** argv) {
     cudaEventCreate(&e0);
     cudaEventCreate(&e1);
     int failures = 0;
-    for (int T = t_lo; T <= t_hi; ++T)
+    if (!tile) for (int T = t_lo; T <= t_hi; ++T)
         for (int apply = 0; apply < 2; ++apply)
             for (int inject = 0; inject < 2; ++inject) {
                 K::FusedGrArgs a[TM];
@@ -198,7 +203,7 @@ int main(int argc, char** argv) {
                             us[0], us[1], same ? "bitwise equal" : "DIFFERS", h);
                 if (!same) ++failures;
             }
-    {   // the Q8_0 read against the bf16 read: relative RMS error of lo / mixed / R / inject, and the q8_1 image against mixed
+    if (!tile) {   // the Q8_0 read against the bf16 read: relative RMS error of lo / mixed / R / inject, and the q8_1 image against mixed
         const std::vector<uint8_t> qd = q8_0_of_bf16(wd, D), qu = q8_0_of_bf16(wu, LR);
         uint8_t *dqd, *dqu, *dqm; unsigned* dcnt;
         cudaMalloc((void**) &dqd, qd.size()); gpu_check(cudaMemcpy(dqd, qd.data(), qd.size(), cudaMemcpyHostToDevice), "cudaMemcpy");
@@ -280,6 +285,7 @@ int main(int argc, char** argv) {
         std::vector<unsigned long long> hst((size_t) iters * 4);
         std::vector<K::FusedGrArgs> as((size_t) cold_sets * 8);
         for (int T = t_lo; T <= t_hi; ++T) for (int f = 0; f < 3; ++f) {
+            if (tile && f != 1) continue;
             K::fused_gr_set_fast(f == 1);
             for (int c = 0; c < cold_sets; ++c)
                 for (int t = 0; t < T; ++t) {
@@ -288,11 +294,31 @@ int main(int argc, char** argv) {
                     a.R = dR + (size_t) t * D; a.R_out = dR + (size_t) t * D; a.apply = 1;
                     a.bo_prev = dbo + (size_t) t * N; a.inj_prev = dinj + (size_t) t * HC;
                     a.w_norm = cwn[c]; a.w_down = cwd[c]; a.w_up = cwu[c]; a.w_inject = cwi[c];
-                    if (with_q) { a.q8_mixed = dqm + (size_t) t * (N / 32) * 36; a.q8_cnt = dcnt; }
+                    if (tile || with_q) { a.q8_mixed = dqm + (size_t) t * (N / 32) * 36; a.q8_cnt = tile ? nullptr : dcnt; }
                     if (f == 2) { a.q8_down = cqd[c]; a.q8_up = cqu[c]; }
                     a.lo = dlo + (size_t) t * LR; a.rs = drs + (size_t) t * HC;
                     a.inject_out = dio + (size_t) t * HC; a.mixed = dmix + (size_t) t * N;
                 }
+            if (tile) {
+                // The stamp path disables Tile32. Use the actual unstamped dispatch
+                // and reject any fallback. Restore in-place R before each batch.
+                for (int rep = 0; rep < 6; ++rep) {
+                    gpu_check(cudaMemcpy(dR, R.data(), R.size() * 4, cudaMemcpyHostToDevice), "reset R");
+                    gpu_check(cudaEventRecord(e0, s), "start");
+                    for (int i = 0; i < iters; ++i) {
+                        if (!K::fused_gr_read_multi(&as[(size_t) (i % cold_sets) * 8], 2, dxn, s, nullptr, 0, dsy)) {
+                            std::fprintf(stderr, "HC16 Tile32 fallback\n");
+                            return 1;
+                        }
+                    }
+                    gpu_check(cudaEventRecord(e1, s), "end");
+                    gpu_check(cudaEventSynchronize(e1), "sync");
+                    float ms = 0;
+                    gpu_check(cudaEventElapsedTime(&ms, e0, e1), "elapsed");
+                    if (rep) std::printf("HC16 Tile32 T2 sets=%d rep=%d us=%.3f\n", cold_sets, rep, 1000.f * ms / iters);
+                }
+                continue;
+            }
             for (int rep = 0; rep < 2; ++rep) {
                 for (int i = 0; i < iters; ++i) {
                     K::gpu_stamp(dst, i * 4, s);

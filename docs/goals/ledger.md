@@ -354,3 +354,36 @@ Four Vega20, R13 Swift cache6, linked both executables side by side, no host cha
 - Nightly handoff passed 32 graph replays per edge 0→1→2→3→0 with mapped host, P2P, event fork/join and checksums, four modes. Separate logger audits, level 5 mask **decimal 16384**, confirm both cores use round-robin in auto for all deep graphs (levels 20/40/60/80, 31/61/91/121 segments). Only 16 one-segment graphs were collapse-eligible. `1` forces RR, `2` forces **DFS**, classic separate. Neither an env string nor a smoke checksum alone demonstrates the actual model scheduler.
 - Timed adaptive native 1235 generated after seed, exact outputs and prefix, widths not pinned (constant T4 incompatible with checkpoint pricing). Nightly new ELF auto **171.10/173.08**, RR 171.31/171.77, DFS 166.18/165.67, classic 157.46/156.23 vs 7.14 control 172.80/173.77 t/s. Same historical R13 ELF T4 16.83/16.75 ms on 7.14 vs 17.54/17.48 on nightly DFS; recompiling to LLVM 24 gives 17.56/17.56 under the same DFS. Not primarily compiler loss.
 - Stable-core override auto 172.01/171.75, RR 171.08/171.67, DFS 165.89/165.72, classic 153.73/154.39. Same historical ELF auto 172.26/174.55 vs 173.22/174.32 on baseline, no consistent win. Keep HIP 7.14 segmented 2. Not promoted to state/350K/live gates.
+
+### HC16 / single-pass Forward Tile32 (research only, 8a59613e base)
+
+Replace two serial 16-column passes with one 256-thread CTA (32 octets,
+four stream rows each). Acquire once, broadcast lo from cache, read each
+xn once from wave zero, store gates in LDS and mix with rounded products.
+No Down pairing or Down prefetch. A 512-thread mixed grid would leave
+only 60 CTA slots at three waves/SIMD on 60 CUs, fewer than the 66 Down
+CTAs; separate launch would lose the overlap. Keep the 256-thread grid.
+
+HIP 7.14 gfx906 Release object (not measured occupancy): control / mode 1 /
+mode 2 = 84/73/119 VGPR, 1/0/0 spills, 8/0/0 private bytes. Up path has
+4/2/2 barriers and 8/8/16 vector weight loads per lane before the wait.
+Mode 1 pins the second stripe behind the first dot pair (without dependency:
+25 spills); mode 2 buys full prefetch with only 120 vs 180 possible resident
+CTAs, so 54 vs 114 Up slots alongside Down. DPP leader tree, not general
+all-lane reduction. Host coverage and 1024 FP32 tree checks passed; no GPU
+execution or speed claim. Candidate threshold: >4 us per T2 half, then
+matched native R15 trials with all other gates unchanged.
+
+Build `fused_gr_bench strata` with R15 flags and `STRATA_BUILD_TESTS=ON`.
+For m in 0 1 2 2 1 0 run:
+
+```sh
+STRATA_BENCH_TILE32=1 STRATA_HC5_Q8=1 STRATA_HC_FORWARD_DIRECT=1 STRATA_HC_SPLIT=4 STRATA_HC16_UP=$m build/fused_gr_bench 512 2 2 16
+```
+
+Require `Tile32 forward/direct active`, `HC5 tile32 T2 parity=PASS`,
+`HC16 up=1 threads=256 early=2 wpe=3` or `HC16 up=2 threads=256 early=4 wpe=2`
+(no `HC16 up=` on control), five `HC16 Tile32 T2` samples. Native: only
+vary `STRATA_HC16_UP`, require per-device parity and HC5 tile32 record
+with actual attention/FFN groups. The standalone benchmark is synthetic,
+cold rotating, in-place apply=1, no stamps, not a graph latency measurement.
