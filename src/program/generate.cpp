@@ -13100,6 +13100,9 @@ int main(int argc, char** argv) {
             static strata::spec::Dflash2Policy df2_pols[2] = {
                 strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price), strata::spec::Dflash2Policy(df2_cost_by_width, micro4_price)};
             strata::spec::Dflash2Policy& df2_pol = df2_pols[req_sp.greedy ? 0 : 1];
+            const char* early_path = std::getenv("STRATA_PP10_ENDPOINTS");
+            static int64_t early_request = -1;
+            if (early_path) ++early_request;
             float df2_margin[8] = {};
             double df2_ask_last = 3.5;
             int64_t df2_k_sum = 0, df2_k_n = 0;
@@ -13290,7 +13293,7 @@ int main(int argc, char** argv) {
                 }
 
                 tr("window", p, T);
-                const Clock::time_point tw0 = Clock::now();
+                Clock::time_point tw0 = Clock::now();
 
                 if (target_tp) ver.picks_only(true);
                 const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
@@ -13298,6 +13301,25 @@ int main(int argc, char** argv) {
                 if (!window_ok || drive.d.failed) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
+                }
+                if (early_path && df2 && !first_window) {
+                    const auto capture_start = Clock::now();
+                    const int64_t meta[] = {1010203040, early_request, p, T};
+                    std::vector<float> rows(size_t(T) * 4 * 4 * 2048);
+                    if (!ver.early_rows(T, rows.data())) {
+                        std::printf("ERR PP10 requires stock R9 PP4 endpoints\n"); return 1;
+                    }
+                    std::FILE* f = std::fopen(early_path, "ab");
+                    const bool ok = f && std::fwrite(meta, sizeof meta, 1, f) == 1 &&
+                        std::fwrite(window.data(), sizeof(int32_t)*T, 1, f) == 1 &&
+                        std::fwrite(df2_margin, sizeof(float), T-1, f) == size_t(T-1) &&
+                        std::fwrite(rows.data(), sizeof(float)*rows.size(), 1, f) == 1 &&
+                        std::fwrite(outv.data(), sizeof(int32_t)*T, 1, f) == 1;
+                    if ((f && std::fclose(f)) || !ok) {
+                        std::printf("ERR PP10 endpoint write failed\n"); return 1;
+                    }
+                    // Do not directly price diagnostic copies in the adaptive policy.
+                    tw0 += Clock::now() - capture_start;
                 }
                 if (aflipped) apply_pending(true);   // 0.1.43: every layer's copies were waited for in the window; the bookkeeping now
                 // Diagnostics (as in generate): STRATA_DUMP_FIRST_LOGITS=<path> writes the logits of each request's first

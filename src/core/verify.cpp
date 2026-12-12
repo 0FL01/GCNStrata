@@ -5129,6 +5129,32 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     if (nf_row_ >= 0) nf_pos_ = pos_b != nullptr ? pos_b[nf_row_] : last_pos0_ + nf_row_;
 }
 
+bool Verifier::early_rows(int T, float* host) const {
+    using namespace strata::kernels;
+    if (T < 1 || T > 8 || !host) return false;
+    const Verifier* v = this;
+    const size_t count = size_t(T) * 4 * 2048;
+    for (int k = 0; k < 4; ++k, v = v->next_) {
+        if (!v || !v->g_ || v->g_->n_embd != 2048 || v->g_->hc != 4 || v->g_->n_layers != 40 ||
+            v->lb_ != 10*k || v->le_ != 10*(k+1) || v->loop_steps_ || v->max_t_ < T ||
+            v->device_ != k || cvec().covers(v->le_-1)) return false;
+        const OnDevice on(k);
+        // PP0..2 hand off R, bo and inj2 separately. Never materialize in place:
+        // commit and the next graph still own these buffers. PP3 already wrote R.
+        float* tmp = nullptr;
+        if (k < 3) {
+            if (cudaMalloc((void**)&tmp, count*sizeof(float)) != cudaSuccess) return false;
+            const GrShapes gs{2048, 4, v->g_->hc_lr};
+            gr_write_multi(v->R_, v->bo_, v->inj2_, gs, tmp, T, nullptr);
+        }
+        const bool ok = cudaMemcpy(host + k*count, tmp ? tmp : v->R_, count*sizeof(float),
+                                   cudaMemcpyDeviceToHost) == cudaSuccess;
+        if (tmp && cudaFree(tmp) != cudaSuccess) return false;
+        if (!ok) return false;
+    }
+    return !v;
+}
+
 bool Verifier::copy_logits(int t, float* host) const {
     if (next_ != nullptr) return next_->copy_logits(t, host);   // a layer split: the head is on the last stage
     if (head_logits_ == nullptr || host == nullptr || t < 0 || n_vocab_ <= 0) return false;
