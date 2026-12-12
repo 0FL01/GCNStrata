@@ -12,7 +12,11 @@
 
 namespace strata::kernels {
 namespace {
+#ifdef HC_MIX7
+#include "r7_mix.cuh"
+#else
 #include "r7_pair.cuh"
+#endif
 void mapped(const FusedGrArgs *args, float *xn, unsigned *sync, hipStream_t stream, int mode) {
     GrMulti m{};
     m.T = 2;
@@ -22,8 +26,13 @@ void mapped(const FusedGrArgs *args, float *xn, unsigned *sync, hipStream_t stre
     m.a[1] = args[1];
     constexpr int bytes = 2 * H_TILE * sizeof(float);
     if (!mode) gr_one_kernel<2, true, 1, true><<<322, 256, bytes, stream>>>(m);
+#ifdef HC_MIX7
+    else if (mode == 1) gr_mix7<2, true, 1, true, false><<<322, 256, bytes, stream>>>(m);
+    else gr_mix7<2, true, 1, true, true><<<322, 256, bytes, stream>>>(m);
+#else
     else if (mode == 1) gr_exact7<256><<<66 + 256, 256, bytes, stream>>>(m);
     else gr_exact7<128><<<65 + 512, 128, bytes, stream>>>(m);
+#endif
 }
 } // namespace
 } // namespace strata::kernels
@@ -70,7 +79,11 @@ template <class T> struct Buffer {
     Buffer(const Buffer &) = delete;
     Buffer &operator=(const Buffer &) = delete;
 };
+#ifdef HC_MIX7
+const char *arm_name(int mode) { return mode == 0 ? "selected" : mode == 1 ? "mix-down-inject" : "mix-all"; }
+#else
 const char *arm_name(int mode) { return mode == 0 ? "selected" : mode == 1 ? "pair-up256" : "pair-both128"; }
+#endif
 struct Frame {
     std::array<int64_t, 18> h{};
     std::array<std::vector<float>, 9> f;
@@ -177,6 +190,28 @@ struct Pack {
 struct Weights {
     std::vector<uint16_t> down, up, inject;
     Buffer<uint16_t> d_down{size_t(LR) * D}, d_up{size_t(D) * LR}, d_inject{size_t(HC) * D};
+#ifdef HC_MIX7
+    Buffer<uint16_t> h_down{size_t(LR)*D}, h_up{size_t(D)*LR}, h_inject{size_t(HC)*D};
+    static void upload(Buffer<uint16_t> &dst, const std::vector<uint16_t> &src, const char *projection) {
+        std::vector<uint16_t> bits(src.size());
+        size_t sub = 0;
+        for (size_t i = 0; i < src.size(); ++i) {
+            uint32_t raw = uint32_t(src[i]) << 16, back;
+            float x;
+            std::memcpy(&x, &raw, 4);
+            _Float16 h = static_cast<_Float16>(x);
+            float y = static_cast<float>(h);
+            std::memcpy(&back, &y, 4);
+            if (!std::isfinite(x) || back != raw) throw std::runtime_error("lossy FP16 weight");
+            std::memcpy(&bits[i], &h, 2);
+            unsigned mag = bits[i] & 0x7fff;
+            sub += mag != 0 && mag < 1024;
+        }
+        dst.put(bits.data(), bits.size());
+        std::printf(R"({"kind":"mix7_upload","projection":"%s","exact":%zu,"subnormal":%zu})" "\n",
+                    projection, bits.size(), sub);
+    }
+#endif
     Weights(Pack &p, const Frame &f) {
         const std::string stem = "blk." + std::to_string(f.h[4]) + "." + (f.h[5] ? "hc_ffn_" : "hc_attn_");
         down = p.bf16(stem + "down.weight", D, LR);
@@ -185,6 +220,11 @@ struct Weights {
         d_down.put(down.data(), down.size());
         d_up.put(up.data(), up.size());
         d_inject.put(inject.data(), inject.size());
+#ifdef HC_MIX7
+        upload(h_down, down, "down");
+        upload(h_inject, inject, "inject");
+        upload(h_up, up, "up");
+#endif
     }
 };
 // Same first consumer as native_quantize_q8_1_kernel, no PDL on gfx906.
@@ -284,6 +324,13 @@ struct Op {
             x.w_down = w.d_down.p;
             x.w_up = w.d_up.p;
             x.w_inject = inject ? w.d_inject.p : nullptr;
+#ifdef HC_MIX7
+            if (mode) {
+                x.w_down = w.h_down.p;
+                x.w_inject = w.h_inject.p;
+                if (mode == 2) x.w_up = w.h_up.p;
+            }
+#endif
             x.eps = eps;
             x.lo = lo.p + t * LR;
             x.rs = rs.p + t * HC;
@@ -440,6 +487,9 @@ int main(int argc, char **argv) {
                         arm_name(mode), t, samples[0].size(), percentile(samples[0], .5), percentile(samples[mode], .5),
                         percentile(samples[0], .95), percentile(samples[mode], .95),
                         percentile(samples[mode], .5) / percentile(samples[0], .5), 2, "true");
+#ifdef HC_MIX7
+        std::puts(R"({"kind":"mix7_gate","status":"PASS_MIX7_T2","visible_arrays":5,"xn_exact":true,"q8_exact":true})");
+#endif
         std::puts("{\"kind\":\"closure\",\"status\":\"PASS_REAL_HC_EXACT7_SCREEN\",\"runtime_dispatch_changed\":false,"
                   "\"AgentOps_qualified\":false}");
         return 0;

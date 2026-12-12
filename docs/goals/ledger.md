@@ -113,3 +113,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### R7 fixed T2 HC5 weight sharing — CPU build only
 
 [Exact pair probe](../../bench/qwen4_decode/HC_EXACT7.md) tests reuse inside each lane, not down-column scheduling. Selected / paired Up / paired both issue 16.125 / 12.125 / 8.0625 MiB BF16, compiled at 73 / 80 / 59 VGPR without spills. Paired Down halves useful wave count; actual HBM, capture parity and HC+Q8 cost pending. Research only.
+
+### R7 HC5 exact weight widening — CPU only
+
+PP7 operator reports `6c27b019` pair-up neutral and pair-both losing half0/1 40.60/43.00 → 51.88/54.51 µs. [Mix7](../../bench/qwen4_decode/HC_MIX7.md) restores selected ownership. All 338,165,760 BF16 projection weights round-trip through FP16 exactly, including 153 subnormals. Compiler folds weight widening into 96 static mixed FMAs for all projections, 73 → 72 VGPR without occupancy change. GPU arrays and costs pending; no deployment.
