@@ -384,3 +384,33 @@ Four Vega20, R13 Swift cache6, linked both executables side by side, no host cha
 - Release `7243effa` adaptive ABBA 177.99/177.10→181.41/179.38, pooled decode latency −1.58%. Alternating greedy, penalties, seeded sampling, bias and greedy again matched all outputs and GDN state. Compact windows 62/0/0/0/62 and actual reuse 35/0/0/0/15. [Live](2026-12-12-swift16-live.json) basic 8/8 each **184.59→186.96**, TTCR 138.254→136.887 s; all trajectories identical. Prefill **31.819→31.835 s**, not an improvement. Advanced BA 2/4 each, solved **156.86→160.79**, TTCR 218.383→213.113 s. Same artifacts but trace-rollup 50 fewer generated. No suite TTCR; spec-journal and batch-plan still fail.
 - [Service](2026-12-12-swift16-prices.json): 561/565 and 2262/2263 early disagreements used on successes, zero bad. Advanced exposed ask sum ~22.77→18.37 s; noninitial verify-through-emit ~152.67→152.86 s. [Gates](2026-12-12-swift16-gates.json): forced rollback, STOP, GDN state, 349000+16 with 349015 reuse + read1 pass twice, minimum logged owner 3 margin 477626368 bytes over 2 GiB floor. Replay 25/25 application, finish, usage and committed counts; raw MISMATCH only on draft counters (19/25 all exact). V8 `d400a294` matched widths, 92/92 potential warm carries in both clean arms. T4 verifier +0.07/+0.11 ms but full clean 180.10/179.07 vs 175.99/176.47. Installed, authenticated and warm checks passed.
 - `042db16e` synthetic-only 80 fit / 16 validation / 32 disjoint heldout, rank-32 residual through frozen Q8 vocabulary. Held-out 3552 fixed asks: leading streak 2.875→2.949. `3e2f7d33` real full-vocabulary GPU proposer: synthetic 12511 generated 174.07→176.74 vs calibration only 173.25. Separate actual basic 4/4 183.71 t/s and 69.094 s vs R15 b0 184.68/68.447, advanced solved 2/4 156.11/217.736 vs 157.59/216.489. No generalization win; reject. `3ba48ca6` HC Up single-pass removes a spill and two barriers but only 40.95→40.63 µs and warm 177.66/177.17→177.33/177.32. Not promoted.
+
+### H-Swift18-furnace — reprice matched middle layers against faster edges
+
+`amude:~/strata-rd/swift17-furnace/furnace01` measured 48 historical T2
+pairs on Swift layers 8–31 and 384 forced permutations per schedule. Mode 3
+mixed, two-pass matches, frame median means 85.262→80.308 µs, 48/48 wins;
+forced zero overlap +1.00/+0.98%, eight +10.13/+9.87% (aligned/rotated).
+Split mode 2 regressed 85.283→93.200. Mode 3 warm ABBA **−0.131%** decode
+latency vs R16. `swift17-edge/edge01` separately −2.577% vs R16. Not additive.
+
+`f3a3014f` on `a3730791`: only former mode 3, now `STRATA_Q4_FURNACE=1`.
+Lab `~/strata-rd/swift18-furnace`, `resources-final.txt` and `isa.diff`:
+product `2e173931a87daa552b1003b8479d01ab213c566a067e599cc1bb582ace65b4d7`.
+Both edge kernels and the old Q4 slice byte-identical to edge-only. Furnace
+1514 instructions, only ten integer scheduling/register differences from
+mode 3. Host fixture and all nonempty 16-slot ownership masks checked.
+
+- gfx906 resource ceiling, not observed occupancy: 74/83 VGPR round to
+  76/84, both allow three waves per SIMD, 12 per CU or three 256-thread
+  CTAs. LDS 4352/8704 B admits 15/7 CTAs before other limits. Separate
+  device-only `bypass.py` avoids LDS activation staging for matches: 79
+  VGPR/4608 B, still three waves per SIMD, static global loads 47→53,
+  dot4 70→74, one fewer barrier. Zero scratch throughout. Not linked.
+- Coordinator after idle admission, leases 9 RD and 8 host: `./gate.bash
+  furnace18a`. Probe patch from `3f468487` only in the lab. Require exact
+  HQ, pointers, parts, combine, slot/alias guards and positive actual-route
+  gain. Same-ELF edge-only vs edge+Furnace ABBA, R16 early active throughout;
+  require edge markers on both arms, Furnace markers for all 24 layers only
+  when enabled, exact warm IDs/prefix, healthy early coverage, ≥1% decode
+  gain with no wall regression. New hardware checks pending; not deployed.
