@@ -38,6 +38,11 @@ static_assert(kWindow % kChunk == 0 && (kWindow & (kWindow - 1)) == 0);
 void check(cudaError_t e, const char* what) {
     if (e != cudaSuccess) throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(e));
 }
+void require_device(int device) {
+    int current=-1;
+    check(cudaGetDevice(&current),"DFlash2 device query");
+    if (current!=device) throw std::runtime_error("DFlash2 device selection failed");
+}
 void blas_check(cublasStatus_t s, const char* what) {
     if (s != CUBLAS_STATUS_SUCCESS) throw std::runtime_error(std::string(what) + ": " + std::to_string(s));
 }
@@ -514,6 +519,7 @@ struct Drafter::Impl {
 #else
         (void)drained;
 #endif
+        if (!drained) { (void)cudaSetDevice(old); return; }
         if (blas) (void)cublasDestroy(blas);
         for (auto e : events) if (e) (void)cudaEventDestroy(e);
         if (st) (void)cudaStreamDestroy(st);
@@ -533,6 +539,7 @@ struct Drafter::Impl {
     cudaStream_t st = nullptr;
     cublasHandle_t blas = nullptr;
     cudaEvent_t events[4]{};
+    float* mirror_taps = nullptr;
     std::vector<void*> allocations;
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
@@ -682,7 +689,8 @@ struct Drafter::Impl {
             return;
         }
         // device rows: 0 = the anchor's (copied now), 1 = the mask's (copied at init); the stream orders the reuse
-        check(cudaStreamSynchronize(st), "DFlash2 embedding staging reuse");
+        // A private verdict window is drained before the next anchor upload.
+        if (!borrow.body_only) check(cudaStreamSynchronize(st), "DFlash2 embedding staging reuse");
         std::memcpy(emb_pin, emb_host + size_t(anchor) * embedding.stride, embedding.stride);
         check(cudaMemcpyAsync(const_cast<uint8_t*>(embedding.data), emb_pin, embedding.stride, cudaMemcpyHostToDevice, st),
               "DFlash2 anchor embedding");
@@ -751,22 +759,28 @@ struct Drafter::Impl {
             check(cudaMallocHost(reinterpret_cast<void**>(&emb_pin), (1 + extra_rows) * stride), "DFlash2 embedding staging");
             embedding = {rows, stride, kWidth, 2 + extra_rows, em.type};
         } else embedding = load(t, "token_embd.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q4_K, Q5_K, Q6_K, F16, BF16});
-        const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
-        if (head_mode == 4 || head_mode == 8) {
-            const bool same_format = (head_mode == 4 && source_head.type == Q4_0) || (head_mode == 8 && source_head.type == Q8_0);
-            phead = pack({source_head}, !same_format);
-            head_bytes = (size_t) phead.in / 32 * phead.out * (phead.q4 ? 18 : 34);
+        if (borrow.body_only) {
+            if (!kQ4Lite || !packed || !borrow.host_embed || borrow.head || device != 0)
+                throw std::invalid_argument("expected dedicated packed PP0 body");
+            mirror_taps = alloc<float>(2 * kTapWidth);
+        } else {
+            const Matrix source_head = map(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
+            if (head_mode == 4 || head_mode == 8) {
+                const bool same_format = (head_mode == 4 && source_head.type == Q4_0) || (head_mode == 8 && source_head.type == Q8_0);
+                phead = pack({source_head}, !same_format);
+                head_bytes = (size_t) phead.in / 32 * phead.out * (phead.q4 ? 18 : 34);
+            }
+            else if (borrow.head != nullptr) {
+                if (borrow.head_stride != source_head.stride || borrow.head_type != (int)source_head.type)
+                    throw std::invalid_argument("DFlash2: the borrowed head format does not match the target GGUF");
+                head = {static_cast<const uint8_t*>(borrow.head), borrow.head_stride, kWidth, kVocab, source_head.type};
+            } else head = load(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
+            if (head_mode == 6 && head.type != Q6_K)
+                throw std::invalid_argument("DFlash2: q6 head mode requires a native Q6_K head; use q8 or q4");
         }
-        else if (borrow.head != nullptr) {
-            if (borrow.head_stride != source_head.stride || borrow.head_type != (int)source_head.type)
-                throw std::invalid_argument("DFlash2: the borrowed head format does not match the target GGUF");
-            head = {static_cast<const uint8_t*>(borrow.head), borrow.head_stride, kWidth, kVocab, source_head.type};
-        } else head = load(t, "output.weight", {kWidth, kVocab}, {Q4_0, Q8_0, Q6_K});
-        if (head_mode == 6 && head.type != Q6_K)
-            throw std::invalid_argument("DFlash2: q6 head mode requires a native Q6_K head; use q8 or q4");
         if (packed) {
             pfc = pack({source(sensitive, "fc.weight", kTapWidth, kWidth)});
-            psel = pack({source(sensitive, "selector_hidden.weight", kWidth, kRank)});
+            if (!borrow.body_only) psel = pack({source(sensitive, "selector_hidden.weight", kWidth, kRank)});
         } else {
             fc = mat(sensitive, "fc.weight", kTapWidth, kWidth);
             bulk_fc = expand(fc);
@@ -774,8 +788,8 @@ struct Drafter::Impl {
         }
         cn = param(f, "enc.output_norm.weight", {kWidth});
         fin = param(f, "output_norm.weight", {kWidth});
-        pred = mat(books, "selector_predecessor.weight", kRank, kVocab);
-        succ = mat(books, "selector_successor.weight", kRank, kVocab);
+        if (!borrow.body_only) pred = mat(books, "selector_predecessor.weight", kRank, kVocab);
+        if (!borrow.body_only) succ = mat(books, "selector_successor.weight", kRank, kVocab);
         for (int i = 0; i < kLayers; ++i) {
             auto& l = layers[i];
             const auto name = [&](const char* suffix) { return "blk." + std::to_string(i) + '.' + suffix; };
@@ -812,8 +826,8 @@ struct Drafter::Impl {
                 l.kc_reference = alloc<float>(kWindow * kKV);
                 l.vc_reference = alloc<float>(kWindow * kKV);
             } else {
-                l.kc = alloc<__half>(kWindow * kKV);
-                l.vc = alloc<__half>(kWindow * kKV);
+                l.kc = alloc<__half>((kWindow + (borrow.body_only ? kBlock : 0)) * kKV);
+                l.vc = alloc<__half>((kWindow + (borrow.body_only ? kBlock : 0)) * kKV);
             }
         }
         float f_cpu[64];
@@ -836,7 +850,7 @@ struct Drafter::Impl {
         up = alloc<float>(kFF * kBlock);
         gated = alloc<float>(kFF * kBlock);
         hidden = alloc<float>(kWidth * kBlock);
-        if (!head_mode) logits = alloc<float>(kVocab * kSteps);
+        if (!borrow.body_only && !head_mode) logits = alloc<float>(kVocab * kSteps);
         if (int8) {
             const auto scratch = [&](size_t n) {
                 return Quant{alloc<int8_t>(n), alloc<float>(n / 32), alloc<int32_t>(n / 32)};
@@ -845,9 +859,13 @@ struct Drafter::Impl {
             aq2 = scratch(kBlock * kFF);
             if (!packed) rounded = alloc<float>(kContextBatch * kTapWidth);
         }
+        partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
+        if (borrow.body_only) {
+            check(cudaStreamSynchronize(st), "initialize private body");
+            return;
+        }
         sel = alloc<float>(kRank * kSteps);
         edges = alloc<float>(kTop * kTop * kSteps);
-        partial = alloc<float>(kAttnGroups * kMaxParts * (kBlock * 4) * (kH + 2));
         parts = alloc<Candidate>((head_mode ? kHeadLists : kTopParts) * kTop * kSteps);
         result = alloc<DeviceResult>(1);
         check(cudaMallocHost(reinterpret_cast<void**>(&readback), sizeof(DeviceResult)), "allocate DFlash2 readback");
@@ -890,7 +908,7 @@ struct Drafter::Impl {
     void dense(Packed w, Quant a, float* y, int n, int hint = 0) {
         packed_product(w, a, {{y, nullptr, nullptr}, {w.out, 0, 0}}, n, layout ? layout : hint, st);
     }
-    void append(const float* taps, int64_t p, int n) {
+    void append(const float* taps, int64_t p, int n, bool spare = false) {
         if (packed) {
             quantize(taps, kTapWidth, n, aq);
             dense(pfc, aq, x, n, 2);
@@ -910,11 +928,12 @@ struct Drafter::Impl {
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
             if (l.kc_reference)
                 store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc_reference, l.vc_reference, p);
+            else if (spare) store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc + kWindow*kKV, l.vc + kWindow*kKV, 0);
             else store_kernel<<<dim3(n, 2), 256, 0, st>>>(kr, v, l.kc, l.vc, p);
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n) {
+    void block_packed(int32_t anchor, int64_t p, int n, int tail = 0) {
         embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
@@ -926,7 +945,8 @@ struct Drafter::Impl {
             packed_product(l.qkv, aq, {{q, k, v}, {kQ, kKV, kKV}}, n, layout, st);
             norm_rope_kernel<<<dim3(kQHeads, n), 64, 0, st>>>(q, l.qn, freq, qr, p);
             norm_rope_kernel<<<dim3(kKVHeads, n), 64, 0, st>>>(k, l.kn, freq, kr, p);
-            attend3_part_kernel<<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial);
+            if (tail) attend3_part_kernel<true><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, tail);
+            else attend3_part_kernel<false><<<dim3(kAttnGroups, np), 256, 0, st>>>(qr, kr, v, l.kc, l.vc, first, visible, n, partial, 0);
             attention_merge<<<dim3(kAttnGroups, n * 4), kH, 0, st>>>(partial, np, n * 4, att);
             quantize(att, kQ, n, aq);
             dense(l.po, aq, projected, n, 2);
@@ -939,7 +959,7 @@ struct Drafter::Impl {
             dense(l.pdown, aq, projected, n, 2);
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
         }
-        norm_quant(x, fin, hidden, n, aq2);
+        if (!borrow.body_only) norm_quant(x, fin, hidden, n, aq2);
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
@@ -1036,6 +1056,7 @@ struct Drafter::Impl {
 Drafter::Drafter(const std::string& draft, const std::string& target, int device, Borrow borrow)
     : impl_(std::make_unique<Impl>(device)) {
     const OnDevice on(device);
+    require_device(device);
     impl_->borrow = borrow;
     impl_->init(draft, target);
 }
@@ -1088,11 +1109,101 @@ void Drafter::context(const float* taps, int64_t p, int rows) {
     d.empty = false;
 }
 
-Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden) {
+namespace {
+// Single producer and reader, serialized by the normal context sync and the
+// private body drain. Slots are addressed identically on all three rings.
+struct VerdictRings { uint32_t* plane[2*kLayers]; };
+static_assert(!kQ4Lite || Drafter::verdict_kv_bytes == kWindow*2*kLayers*kKV*sizeof(__half));
+
+template<bool Export>
+__global__ void verdict_kv(VerdictRings rings, volatile uint32_t* wire, int64_t first) {
+    constexpr int words = kKV/2;
+    const int plane = blockIdx.y;
+    const size_t slot = (first+blockIdx.x) & (kWindow-1);
+    for (int c=threadIdx.x; c<words; c+=blockDim.x) {
+        const size_t index = slot*words+c;
+        auto& remote = wire[plane*kWindow*words+index];
+        if constexpr (Export) remote = rings.plane[plane][index];
+        else rings.plane[plane][index] = remote;
+    }
+    if constexpr (Export) __threadfence_system();
+}
+
+__global__ void verdict_taps(const volatile uint32_t* src, uint32_t* dst) {
+    const int row=blockIdx.y, tap=blockIdx.x;
+    for (int c=threadIdx.x; c<kWidth; c+=blockDim.x)
+        dst[(row*kTaps+tap)*kWidth+c] = src[(tap*2+row)*kWidth+c];
+}
+
+// Release only after every lane has fenced its mapped stores. The host reads
+// two status words only; PP3 consumes the payload after the actual commit.
+__global__ void verdict_publish(const float* x, float* payload, uint32_t* ready, uint32_t epoch) {
+    int bad=0;
+    for (int i=threadIdx.x; i<kBlock*kWidth; i+=blockDim.x) {
+        const float v=x[i];
+        bad |= (__float_as_uint(v)&0x7f800000u)==0x7f800000u;
+        payload[i]=v;
+    }
+    __threadfence_system();
+    bad=__syncthreads_or(bad);
+    if (!threadIdx.x) {
+        ready[1]=bad;
+        __threadfence_system();
+        __hip_atomic_store(ready,epoch,__ATOMIC_RELEASE,__HIP_MEMORY_SCOPE_SYSTEM);
+    }
+}
+
+VerdictRings verdict_rings(Layer* layers) {
+    VerdictRings rings{};
+    for (int i=0;i<kLayers;++i) {
+        rings.plane[2*i]=reinterpret_cast<uint32_t*>(layers[i].kc);
+        rings.plane[2*i+1]=reinterpret_cast<uint32_t*>(layers[i].vc);
+    }
+    return rings;
+}
+} // namespace
+
+void Drafter::export_kv(void* mapped, int64_t p, int rows) {
+    auto& d=*impl_;
+    if (!mapped || d.device!=3 || d.borrow.body_only || !d.packed || !kQ4Lite || d.empty ||
+        p<d.lo || rows<1 || rows>kContextBatch || p+rows!=d.hi)
+        throw std::invalid_argument("Swift early canonical KV range");
+    const OnDevice on(3);
+    require_device(3);
+    verdict_kv<true><<<dim3(rows,2*kLayers),128,0,d.st>>>(verdict_rings(d.layers),static_cast<uint32_t*>(mapped),p);
+    check(cudaGetLastError(),"Swift early export KV");
+}
+
+void Drafter::provisional(const float* taps, const void* kv, int64_t lo, int64_t p, int rows,
+                          int anchor, float* mapped, uint32_t* ready, uint32_t epoch) {
+    auto& d=*impl_;
+    if (!d.borrow.body_only || d.device!=0 || !taps || !kv || !mapped || !ready || !epoch ||
+        lo<0 || lo>=p || p-lo>kWindow || (!d.empty && p<d.hi) || rows<1 || rows>2 ||
+        anchor<0 || anchor>=kVocab) throw std::invalid_argument("Swift early provisional arguments");
+    const OnDevice on(0);
+    require_device(0);
+    // Import once per actual disagreement, not once per ask. A reset or gap
+    // invalidates d.hi. No duplicate context encoding or DMA from sink slots.
+    const int64_t start=d.empty ? lo : std::max(lo,d.hi);
+    if (start<p) verdict_kv<false><<<dim3(unsigned(p-start),2*kLayers),128,0,d.st>>>(
+        verdict_rings(d.layers),static_cast<uint32_t*>(const_cast<void*>(kv)),start);
+    d.empty=false; d.lo=lo; d.hi=p;
+    verdict_taps<<<dim3(kTaps,rows),256,0,d.st>>>(reinterpret_cast<const uint32_t*>(taps),
+                                                 reinterpret_cast<uint32_t*>(d.mirror_taps));
+    d.append(d.mirror_taps,p,rows,true);
+    d.block_packed(anchor,p+rows,kBlock,rows);
+    verdict_publish<<<1,256,0,d.st>>>(d.x,mapped,ready,epoch);
+    check(cudaGetLastError(),"Swift early provisional publication");
+}
+
+Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
+                    const float* verdict_residual) {
     auto& d = *impl_;
+    if (d.borrow.body_only) throw std::logic_error("private body cannot ask");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
         throw std::invalid_argument("DFlash2 ask: invalid anchor, width or position");
     const OnDevice on(d.device);
+    if (verdict_residual) require_device(3);
 #ifdef STRATA_GEOMETRY_Q4_LITE
     // All four streams are private and nonblocking. Never introduce a host
     // rendezvous into a capture or let a partial submission reuse the mailbox.
@@ -1115,7 +1226,17 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     d.last_steps = 0;
 #endif
     mark(0);
-    if (d.packed) d.block_packed(anchor, p, n);
+    if (verdict_residual) {
+#ifdef STRATA_GEOMETRY_Q4_LITE
+        if (!d.packed || d.device!=3 || !d.split || !d.split->active || d.empty || n!=kBlock || p!=d.hi)
+            throw std::logic_error("Swift early requires committed B8 TP4");
+        // Exactly the fresh final normalization and Q8 quantization. Keep all
+        // eight columns: TP4 and the selector independently slice off column 0.
+        d.norm_quant(verdict_residual,d.fin,d.hidden,n,d.aq2);
+#else
+        throw std::logic_error("Swift early requires Qwen4");
+#endif
+    } else if (d.packed) d.block_packed(anchor, p, n);
     else d.block_layers(anchor, p, n);
     mark(1);
     d.run_head(steps);

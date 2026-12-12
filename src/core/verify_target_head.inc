@@ -14,12 +14,13 @@ bool target_rows(const void* weights, const void* input, float* logits, int T, c
 }
 } // namespace
 
+bool Verifier::top_eligible() const {
+    return top_ready_ && !batch_rec_ && !ar_off_ && head_sampling_ &&
+           swift::neutral(sampling_, hist_d_ || hist_len_, spec_q_ != nullptr);
+}
+
 bool Verifier::top_active(int T) const {
-    return top_ready_ && picks_only_ && !batch_rec_ && !ar_off_ && T >= 2 && T <= 8 && !(T & 1) &&
-           head_sampling_ && sampling_.greedy && sampling_.temperature <= 0.0f &&
-           !hist_d_ && !hist_len_ && !sampling_.penalty_last_n && sampling_.penalty_repeat == 1.0f &&
-           sampling_.penalty_freq == 0.0f && sampling_.penalty_present == 0.0f &&
-           !sampling_.logit_bias && !spec_q_;
+    return picks_only_ && T >= 2 && T <= 8 && !(T & 1) && top_eligible();
 }
 
 bool Verifier::top_capacity(bool pending, std::string& err) const {
@@ -31,8 +32,11 @@ bool Verifier::top_capacity(bool pending, std::string& err) const {
             err = "target TP4: capacity query failed on GPU" + std::to_string(k);
             return false;
         }
-        const size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
+        size_t extra = !pending ? 0 : k == 3 ? 64 : kTopBytes + 8*kTopInput + 8*kTopRows*sizeof(float) +
             64 + strata::kernels::argmax_rows_scratch_bytes(8);
+        if (pending && k == 0 && swift_early_)
+            extra += 4*kTopBytes + 2*4*kTopRows*sizeof(float) + 2*kTopInput + 256 +
+                     strata::kernels::argmax_rows_scratch_bytes(2);
         std::fprintf(stderr, "target TP4: GPU%d free=%zu floor=%zu pending=%zu\n", k, free, top_floor_[k], extra);
         if (free < top_floor_[k] || free - top_floor_[k] < extra) {
             err = "target TP4: insufficient VRAM reserve on GPU" + std::to_string(k);
@@ -42,7 +46,7 @@ bool Verifier::top_capacity(bool pending, std::string& err) const {
     return true;
 }
 
-bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err) {
+bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool check, std::string& err, SwiftEarly* early) {
     Verifier* owners[4];
     Verifier* stage = this;
     for (int k = 0; k < 4; ++k) {
@@ -56,6 +60,10 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
         top_floor_[k] = k ? later_floor : primary_floor;
         stage = stage->next_;
     }
+    if (early && (!owners[2]->taps_ || !owners[3]->taps_)) {
+        err = "Swift early: missing PP2/PP3 block taps"; return false;
+    }
+    for (auto* owner : owners) owner->swift_early_ = early;
     if (!top_capacity(true, err)) return false;
     auto& last = *owners[3];
     const OnDevice on(3);
@@ -63,7 +71,7 @@ bool Verifier::prepare_target_tp4(size_t primary_floor, size_t later_floor, bool
     last.top_check_ = check;
     // Only the helper graphs are independent of request sampling and PLE.
     // Owner graphs remain lazy, checked as a group before their first launch.
-    if (!last.top_setup(err) || !top_capacity(false, err)) {
+    if (!last.top_setup(err) || (early && !last.verdict_setup(err)) || !top_capacity(false, err)) {
         last.hs_free();
         return false;
     }
@@ -152,9 +160,20 @@ bool Verifier::top_setup(std::string& err) {
 bool Verifier::top_launch(int T, std::string& err) {
     // GPU3 publishes after consuming the last MICRO group. Also drain each
     // upstream stage explicitly: even a failed handoff cannot race a helper.
+    const bool early = verdict_.enabled && T >= 4;
+    if (early && !verdict_launch(err)) return false;
+    bool dispatched = false;
     ++top_seq_;
     unsigned polls = 0;
     while (*(volatile uint32_t*)hs_seq_h_ != top_seq_) {
+        if (early && !dispatched && __atomic_load_n(verdict_.host+16,__ATOMIC_ACQUIRE)==verdict_.seq) {
+            dispatched = true;
+            try {
+                swift_early_->launch(verdict_.host+32);
+            } catch (const std::exception& e) {
+                err=std::string("Swift early body launch: ")+e.what(); return false;
+            }
+        }
         // Poll coherent memory, not the driver, while the pipeline is busy.
         if ((++polls & 4095u) == 0 && cudaStreamQuery(cs_) != cudaErrorNotReady) {
             if (*(volatile uint32_t*)hs_seq_h_ == top_seq_) break;
@@ -165,7 +184,7 @@ bool Verifier::top_launch(int T, std::string& err) {
     }
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
-        if (cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||
+        if (!SwiftEarly::selected(k) || cudaStreamSynchronize(top_owner_[k]) != cudaSuccess ||
             cudaGraphLaunch(top_peer_[k][T], hs_[k].s) != cudaSuccess) {
             err = "target TP4: owner drain or helper launch failed";
             return false;
@@ -178,7 +197,10 @@ bool Verifier::top_drain() noexcept {
     bool ok = true;
     for (int k = 0; k < 3; ++k) {
         const OnDevice on(k);
-        if (cudaStreamSynchronize(hs_[k].s) != cudaSuccess) ok = false;
+        if (!SwiftEarly::selected(k) || cudaStreamSynchronize(hs_[k].s) != cudaSuccess) {
+            helper_lost_[k] = true;
+            ok = false;
+        }
     }
     return ok;
 }

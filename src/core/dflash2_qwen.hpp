@@ -51,6 +51,7 @@ struct Borrow {
     size_t head_stride = 0;
     int head_type = 14;           // native GGUF row format; Q4_0, Q8_0 and Q6_K supported
     bool host_embed = false;
+    bool body_only = false;
 };
 
 class Drafter {
@@ -70,10 +71,17 @@ public:
     // The caller orders writes/reads and keeps the input alive until consumed.
     void context(const float* device_taps, int64_t first_pos, int rows);
 
+    // Private B8 only. PP3 exports the committed half KV ring, never scratch.
+    static constexpr size_t verdict_kv_bytes = size_t(kWindow)*5*2*256*2;
+    void export_kv(void* mapped, int64_t p, int rows);
+    void provisional(const float* taps, const void* kv, int64_t lo, int64_t p, int rows,
+                     int anchor, float* mapped, uint32_t* ready, uint32_t epoch);
+
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
-    Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr);
+    Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
+               const float* verdict_residual = nullptr);
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.
