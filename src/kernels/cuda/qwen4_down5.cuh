@@ -31,6 +31,7 @@ __device__ __forceinline__ float partial5(uint4 w,unsigned sm,unsigned dm,const 
     return 0.0f+(d*sd-m*mn);
 }
 
+template<bool Dpp>
 __global__ void __launch_bounds__(256) down5_kernel(const Bank5* banks,const int32_t* ids,
         const uint8_t* const* resolved,const uint8_t* const* sources,const unsigned* hidden,
         float* parts,volatile uint32_t* error) {
@@ -47,8 +48,7 @@ __global__ void __launch_bounds__(256) down5_kernel(const Bank5* banks,const int
     const float lo=partial5(bank.words[0][i],bank.sm[pair],bank.dm[2*(i/16)],x);
     const float hi=partial5(bank.words[1][i],bank.sm[pair+4],bank.dm[2*(i/16)+1],x+72);
     float y=lo+hi; // original XOR 16
-#pragma unroll
-    for(int delta=8;delta;delta>>=1) y+=__shfl_xor_sync(0xffffffff,y,delta,16);
+    y=expert_writer_sum<Dpp,16>(y);
     if(!lane) parts[entry*2048+i/16]=y;
 }
 
@@ -103,9 +103,10 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
     int entries=tokens*8;
     auto** resolved=static_cast<const uint8_t**>(scratch);
     auto* hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*entries*512);
-    auto gu=[&](auto type) {
+    const auto dpp = expert_dpp(gu_type, tokens);
+    auto gu=[&](auto type, auto mode) {
         constexpr int TG=decltype(type)::value;
-        direct512_gu<TG,true><<<dim3(16,entries),256,0,s>>>(ids,resident,2560,cache,offsets,0,
+        direct512_gu<TG,true,decltype(mode)::value><<<dim3(16,entries),256,0,s>>>(ids,resident,2560,cache,offsets,0,
             static_cast<const block_q8_1*>(xq),resolved,hq,error,sources);
         check("down5/gu_hq");
     };
@@ -122,12 +123,15 @@ void native_qwen4_down5(int layer, int gu_type, const int32_t* ids, int tokens, 
             seen[layer] = true;
             std::fprintf(stderr, "STRATA_Q4_GU_SLICE=1 layer=%d T2 Q4_K down5=1\n", layer);
         }
-    } else if(gu_type==23) gu(std::integral_constant<int,23>{});
-    else if(gu_type==12) gu(std::integral_constant<int,12>{});
+    } else if (gu_type == 23) {
+        expert_launch(dpp.gu, [&](auto mode) { gu(std::integral_constant<int,23>{}, mode); });
+    } else if (gu_type == 12) gu(std::integral_constant<int,12>{}, std::false_type{});
     else { std::fprintf(stderr,"down5: unsupported GU %d\n",gu_type); std::exit(1); }
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
-    down5_kernel<<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
-        sources,reinterpret_cast<const unsigned*>(hq),parts,error);
-    check("down5/down");
+    expert_launch(dpp.down, [&](auto mode) {
+        down5_kernel<decltype(mode)::value><<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
+            sources,reinterpret_cast<const unsigned*>(hq),parts,error);
+        check("down5/down");
+    });
 }
