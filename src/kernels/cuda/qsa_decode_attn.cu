@@ -289,6 +289,134 @@ __global__ void __launch_bounds__(512) attn_g8_pair(const float* __restrict__ q,
             make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
 }
 
+// R1: one row per CTA. 132 groups at cap 2051 require three residents on
+// some CUs. Keep the 64-cell chunk intact, but score four heads per sweep
+// so only 32 query words have to survive the loop. Neither the scratch
+// layout nor the softmax/merge head group changes from G8.
+struct RowTile {
+    uint4 codes[CHUNK][HD / 16];
+    float scales[CHUNK][4];
+    long long row[CHUNK];
+    float prob[8][CHUNK];
+};
+static_assert(sizeof(RowTile) * 3 <= 65536);
+
+template<bool Value>
+__device__ __forceinline__ void stage_row(RowTile& tile, const QsaAttnPools& p) {
+    const int t = threadIdx.x, col = t & 15;
+    const auto* codes = Value ? p.v_q : p.k_q;
+    const auto* scales = Value ? p.v_scale : p.k_scale;
+#pragma unroll
+    for (int c = t / 16; c < CHUNK; c += 16) {
+        const long long row = tile.row[c];
+        if (row >= 0) tile.codes[c][col] = reinterpret_cast<const uint4*>(codes + row * HD)[col];
+    }
+    const long long row = tile.row[t / 4];
+    if (row >= 0) tile.scales[t / 4][t % 4] = __half2float(__ushort_as_half(scales[row * 4 + t % 4]));
+}
+
+template<bool Masked>
+__device__ __forceinline__ void fold_row(const RowTile& tile, float* pa, int n) {
+    const int col = threadIdx.x % 64, h0 = (threadIdx.x / 64) * 2;
+    float acc[2][4] = {};
+    // Constant-stride LDS loads on full chunks. Don't evaluate a masked
+    // cell, including the final inactive part of the 33rd chunk.
+#pragma unroll 4
+    for (int c = 0; c < (Masked ? n : CHUNK); ++c) {
+        if constexpr (Masked) if (tile.row[c] < 0) continue;
+        const unsigned raw = reinterpret_cast<const unsigned*>(tile.codes[c])[col];
+        const float sc = tile.scales[c][col / 16];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const float v = float(static_cast<int8_t>(raw >> (8 * j))) * sc;
+#pragma unroll
+            for (int h = 0; h < 2; ++h) acc[h][j] = fmaf(tile.prob[h0 + h][c], v, acc[h][j]);
+        }
+    }
+#pragma unroll
+    for (int h = 0; h < 2; ++h)
+        reinterpret_cast<float4*>(pa + (h0 + h) * HD)[col] =
+            make_float4(acc[h][0], acc[h][1], acc[h][2], acc[h][3]);
+}
+
+__global__ void __launch_bounds__(256, 3) attn_g8_row(const float* __restrict__ q, QsaAttnPools p,
+        const int32_t* __restrict__ ids, const int32_t* __restrict__ steps, int cap, int page_size,
+        float* __restrict__ pa, float* __restrict__ pm, float* __restrict__ pl, long long stride) {
+    __shared__ RowTile tile;
+    const int t = threadIdx.x, warp = t / 32, lane = t & 31;
+    // Adjacent CTAs use the same chunk and KV head across queries, allowing
+    // cache reuse without relying on equality of any selected IDs.
+    const int r = blockIdx.x & 1, kv = blockIdx.y, chunk = blockIdx.x / 2;
+    const int c0 = chunk * CHUNK, n = min(CHUNK, steps[r * kStepCount + kStepWidth] - c0);
+    const int slot = (kv * (gridDim.x / 2) + chunk) * 8;
+    pm += r * stride + slot;
+    pl += r * stride + slot;
+    pa += r * stride + slot * HD;
+    if (n <= 0) {
+        if (t < 8) { pm[t] = -FLT_MAX; pl[t] = 0; }
+        return;
+    }
+    long long row = -1;
+    if (t < n) {
+        const int cell = ids[r * cap + c0 + t];
+        const long long page = p.page_table[cell / page_size];
+        if (page >= 0) row = (page * 2 + kv) * page_size + cell % page_size;
+    }
+    if (t < CHUNK) tile.row[t] = row;
+    const bool masked = __syncthreads_or(t < CHUNK && row < 0);
+    stage_row<false>(tile, p);
+    __syncthreads();
+#pragma unroll 1
+    for (int first = 0; first < 8; first += 4) {
+        float4 qa[4], qb[4];
+#pragma unroll
+        for (int h = 0; h < 4; ++h) {
+            const float* src = q + ((r * 2 + kv) * 8 + first + h) * HD + lane * 8;
+            qa[h] = *reinterpret_cast<const float4*>(src);
+            qb[h] = *reinterpret_cast<const float4*>(src + 4);
+        }
+#pragma unroll 1
+        for (int c = warp; c < CHUNK; c += 8) {
+            if (tile.row[c] < 0) {
+                if (lane < 4) tile.prob[first + lane][c] = -FLT_MAX;
+                continue;
+            }
+            const uint2 raw = reinterpret_cast<const uint2*>(tile.codes[c])[lane];
+            const float sc = tile.scales[c][lane / 8];
+            float k[8], part[4];
+#pragma unroll
+            for (int j = 0; j < 8; ++j) k[j] = float(reinterpret_cast<const int8_t*>(&raw)[j]) * sc;
+#pragma unroll
+            for (int h = 0; h < 4; ++h) {
+                const float4 a = qa[h], b = qb[h];
+                part[h] = k[0]*a.x + k[1]*a.y + k[2]*a.z + k[3]*a.w +
+                          k[4]*b.x + k[5]*b.y + k[6]*b.z + k[7]*b.w;
+                part[h] += qk2_xor<16>(part[h]);
+                part[h] += qk2_xor<8>(part[h]);
+            }
+#pragma unroll
+            for (int h = 0; h < 2; ++h)
+                part[h] = (lane & 4 ? part[h+2] : part[h]) + qk2_xor<4>(lane & 4 ? part[h] : part[h+2]);
+            float dot = (lane & 2 ? part[1] : part[0]) + qk2_xor<2>(lane & 2 ? part[0] : part[1]);
+            dot += qk2_xor<1>(dot);
+            if (lane < 8 && !(lane & 1)) tile.prob[first + lane / 2][c] = dot * 0.0625f;
+        }
+    }
+    __syncthreads();
+    stage_row<true>(tile, p);
+    float* prob = tile.prob[warp];
+    const float a = prob[lane], b = prob[lane + 32];
+    const float m = pair_fold<true>(fmaxf(a, b));
+    const float ea = tile.row[lane] >= 0 ? __expf(a - m) : 0.0f;
+    const float eb = tile.row[lane + 32] >= 0 ? __expf(b - m) : 0.0f;
+    prob[lane] = ea; prob[lane + 32] = eb;
+    const float l = pair_fold<false>(ea + eb);
+    if (!lane) { pm[warp] = m; pl[warp] = l; }
+    __syncthreads();
+    if (masked) fold_row<true>(tile, pa, n);
+    else fold_row<false>(tile, pa, n);
+}
+
 // The chunk kernel's body; `p` is the query's KV pools (the call's one set, or blockIdx.z's slot's set).
 // (the body is a device function so the batch window's rows kernel below can run it over each query's own pools without
 // the default kernel's signature, or the function-pointer types the pre-sm_75 / HIP selections build, changing)
@@ -1054,12 +1182,17 @@ void launch_chunks_batch(const float* q, const QsaAttnPools& pools, const int32_
 #endif
     // S25: STRATA_ATTN_LANECELL=1 - the score phase one cell per thread (bit-identical scores, no shuffle reductions)
     const bool lane_cell = kernel < 0 && lane_cell_attn();
-    static const bool pair = [] {
+    static const int pair = [] {
         const char* e = std::getenv("STRATA_GFX906_QSA_PAIR");
-        return e && std::strcmp(e, "1") == 0;
+        return e && std::strcmp(e, "2") == 0 ? 2 : int(e && std::strcmp(e, "1") == 0);
     }();
     if (pair && G == 8 && s.n_head_kv == 2 && n_q == 2 && kernel == -1 && !lane_cell &&
         kv_mode == 1 && cap <= 2112 && query_swizzle_gfx906_device()) {
+        if (pair == 2) {
+            attn_g8_row<<<dim3(2 * n_chunks, 2), 256, 0, st>>>(q, pools, ids, steps, (int) cap,
+                (int) s.page_size, part_acc, part_m, part_l, stride);
+            return;
+        }
         attn_g8_pair<<<dim3(n_chunks, 2), 512, 0, st>>>(q, pools, ids, steps, (int) cap,
             (int) s.page_size, part_acc, part_m, part_l, stride);
         return;
