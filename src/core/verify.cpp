@@ -1159,6 +1159,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const bool tile_requested = fused_gr_tile32_requested();
     const bool tile_window = tile_requested && !batch_rec_ && !loop_steps_ && !remote_opt_ && !prof_on_ &&
                              !qcnt_ && hcs_ && strata::kernels::cpu::expert_layout().native;
+    // Research only: select at recording, never in the replay loop.
+    const char* halves = tile_requested ? std::getenv("STRATA_HC5_HALF") : nullptr;
+    if (!halves) halves = "both";
+    const bool select_half[2]{std::strcmp(halves, "ffn") != 0, std::strcmp(halves, "attn") != 0};
+    if (select_half[0] && select_half[1] && std::strcmp(halves, "both")) {
+        err = "STRATA_HC5_HALF expects both/attn/ffn";
+        return false;
+    }
     int tile_reads[2]{};
     const bool micro_trace = qwen4_micro_trace_requested() && T == 8;
     auto micro_stamp = [&](MicroTracePhase phase, int group = -1) {
@@ -1375,6 +1383,23 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         !loop_steps_ && !batch_rec_ && !side_mixer && !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
         !ep4 && !ep_helper_.enabled() && !phase_trace && !micro_trace && g.n_layers == 40 && N == 2048 &&
         NH == 16 && HD == 256 && NKV == 2 && IQ == 4 && ID == 128;
+    // QKV=1, BF16 index pair=2, gate+quant=4. Preserve all original guards.
+    const char* mask = front_on ? std::getenv("STRATA_CLIFF_MASK") : nullptr;
+    if (!mask) mask = "7";
+    const char* rq = front_on ? std::getenv("STRATA_CLIFF_RQ") : nullptr;
+    if (!rq) rq = "off";
+    const bool same = !std::strcmp(rq, "same"), pad = !std::strcmp(rq, "pad"), late = !std::strcmp(rq, "late");
+    const bool index_first = gfx906_opt_in("STRATA_CLIFF_INDEX_FIRST");
+    if (*mask < '0' || *mask > '7' || mask[1] || (!same && !pad && !late && std::strcmp(rq, "off"))) {
+        err = "STRATA_CLIFF_MASK expects 0..7; STRATA_CLIFF_RQ expects off/same/pad/late";
+        return false;
+    }
+    const int parts = *mask - '0';
+    if (front_on && (((same || pad || late) && (!(parts & 1) || !tile_requested || !select_half[0])) ||
+                     (index_first && (parts & 3) != 3))) {
+        err = "cliff requant requires HC attention + QKV; index-first requires QKV + index";
+        return false;
+    }
     int front_pairs = 0;
 #endif
     // ---------------------------------------------------------------- pre(l, group): up to the ring
@@ -1532,7 +1557,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // Tile32 owns only a two-row group. Attention scratch starts at
             // zero; routed MoE and legacy QDEDUP both read absolute rows tb..te.
             // Do not change the forked shared expert's private quantization.
-            const bool tile = tile_window && n == 2;
+            const bool tile = tile_window && n == 2 && select_half[half];
             if (tile) {
                 constexpr size_t block_bytes = 36;
                 const size_t stride = (N / 32) * block_bytes;
@@ -1903,21 +1928,44 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                     norm_rope_on(data, norm, rows, cols, pos, ns);
                 };
-                bool fused_front = false;
+                bool fused_front = false, fused_index = false, fused_gate = false;
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
                 auto q8_matrix = [](const WeightRef* w, int in, int out) {
                     return w->native_type == 8 && w->native_data && w->ne0 == in && w->ne1 == out;
                 };
-                // Admit all three fusions together before skipping any original projection.
+                // Keep admission identical across masks, including the 0 (unfused) control.
                 if (qsa_pairs && qb && n == 2 && q8_matrix(wq, 2048, 8192) && q8_matrix(wk, 2048, 512) &&
                     q8_matrix(wv, 2048, 512) && q8_matrix(wo, 4096, 2048) && wiq->data && wik->data &&
                     wiq->ne0 == N && wik->ne0 == N && wiq->ne1 == 512 && wik->ne1 == 128) {
-                    fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
-                                                    qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
-                    if (fused_front) {
+                    // attn32_ is dead until the post-attention gate. Its two FP32 rows
+                    // provide 32768 bytes for a disposable 4608-byte Q8 pair. No new
+                    // allocation, event, or interleave; every operation stays on cs.
+                    auto requant = [&](void* dst) {
+                        native_quantize_q8_1(xm, dst, (int) N, n, cs);
+                    };
+                    auto index_pair = [&] {
                         bf16_qsa_index2(mixed_ + tb * N, (const uint16_t*) wiq->data, (const uint16_t*) wik->data,
                                         qidx_ + tb * 512, idx_raw + tb * 128, cs);
+                    };
+                    float* scratch = attn32_ + tb * 4096;
+                    if ((same || pad || late) && !q8_attn) {
+                        err = "cliff requant missing HC Q8 producer";
+                        return false;
                     }
+                    if (index_first) index_pair();
+                    if (same || pad) requant(same ? static_cast<void*>(xq_) : scratch);
+                    if (parts & 1) {
+                        fused_front = native_qsa_front2(wq->native_data, wk->native_data, wv->native_data, xq_,
+                                                       qfull_ + tb * 8192, kcur_ + tb * 512, vcur_ + tb * 512, cs);
+                        if (!fused_front) { err = "cliff QKV dispatch failed"; return false; }
+                    }
+                    if (late) requant(scratch);
+                    fused_index = parts & 2;
+                    if (fused_index && !index_first) index_pair();
+                    fused_gate = parts & 4;
+                    if (++front_pairs == 1)
+                        std::fprintf(stderr, "QSA_FRONT capture dev=%d T=%d groups=%d qkv=%d index=%d gate=%d rq=%s first=%d\n",
+                                     device_, T, G, int(fused_front), int(fused_index), int(fused_gate), rq, int(index_first));
                 }
 #endif
                 auto idx_key = [&](cudaStream_t ns) {
@@ -1952,7 +2000,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 };
                 auto idx_query = [&](cudaStream_t ns) {
                     if (qb) {
-                        if (!fused_front)
+                        if (!fused_index)
                             bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) wiq->data, qidx_ + tb * IQ * ID,
                                                       IQ * ID, N, IQ * ID, n, ns);
                         phase_stamp(Q4Phase::QsaIndexProjectionDone, int(l));
@@ -2033,7 +2081,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (!branch(pfork_, cs, side2_, "fork") || !q_chain(side2_)) return false;
                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the queries' branch could not join"; return false; }
                 }
-                if (!sidem && !fused_front) idx_key(cs);
+                if (!sidem && !fused_index) idx_key(cs);
                 stamp(l, 7, grp);
                 if (!fused_front && !dense_peers_.active(n)) {
                     mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD));
@@ -2211,11 +2259,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 phase_stamp(Q4Phase::QsaAttnDone, int(l));
                 if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(attn_ + tb * NH * HD, (int64_t) n * NH, cs);   // back: H^-1 = H
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
-                if (fused_front) {
+                if (fused_gate) {
                     native_qsa_gate_q8_2(attn_ + tb * 4096, qfull_ + tb * 8192, xq_, cs);
                     il_ready = false;
-                    if (++front_pairs == 1)
-                        std::fprintf(stderr, "QSA_FRONT capture dev=%d T=%d groups=%d qkv=1 index=1 gate=1\n", device_, T, G);
                 } else
 #endif
                 if (qb) native_qsa_gate_apply(attn_ + tb * NH * HD, qfull_ + tb * NH * 2 * HD, attn32_ + tb * NH * HD,
@@ -2230,7 +2276,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 14, grp);
                 phase_stamp(Q4Phase::QsaGateDone, int(l));
-                if (!fused_front) quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
+                if (!fused_gate) quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
                 phase_stamp(Q4Phase::QsaOutputInputDone, int(l));
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
