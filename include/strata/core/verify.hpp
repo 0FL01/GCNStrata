@@ -110,7 +110,7 @@ public:
               const NativeHead* head, int max_t, std::string& err);
 
     // Validate every PP4 owner, including peers without a local sidecar.
-    bool prepare_exact(bool down, bool tail, size_t arena_bytes, size_t reserve, std::string& err);
+    bool prepare_exact(bool down, bool tail, bool r3, size_t arena_bytes, size_t reserve, std::string& err);
 
     /// Opt-in EP4 startup: all four linked/initialized PP4 owners are required.
     /// Retains prefill banks, copies/proves foreign quarters, before serving requests.
@@ -510,6 +510,8 @@ private:
     std::vector<int32_t> exact_slots_;
     size_t exact_reserve_ = 0;
     bool exact_rejected_ = false;
+    uint8_t* gdn_r3_bank_ = nullptr;  // Local GDN ordinal, independent of history placement.
+    int gdn_r3_launches_ = 0;         // Capture-time only, never touched on warm replay.
     uint8_t* down5_bank_ = nullptr;       ///< Device-local Down sidecar, source pointers and pack status
     const uint8_t** down5_sources_ = nullptr;
     int down5_first_ = 0;

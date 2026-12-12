@@ -5222,6 +5222,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: STRATA_DFLASH2_QWEN_HEAD_TP4 must be 0 or 1\n"); return 2;
     }
     const bool exact_on=down5_on || tail56_on;
+    const char* r3_env = std::getenv("STRATA_GDN_R3");
+    const bool gdn_r3 = r3_env && !std::strcmp(r3_env, "1");
+    if (r3_env && !gdn_r3 && std::strcmp(r3_env, "0")) {
+        std::fprintf(stderr, "strata generate: STRATA_GDN_R3 must be 0 or 1\n"); return 2;
+    }
+    if (gdn_r3) {
+        const auto enabled = [](const char* key) {
+            const char* value = std::getenv(key);
+            return value && !std::strcmp(value, "1");
+        };
+        if (!exact_on || o.no_capture || !enabled("STRATA_GDN_FRONT") || !enabled("STRATA_Q4_Q8_POLICY")) {
+            std::fprintf(stderr, "strata generate: GDN R3 requires captured exact PP4, GDN_FRONT=1 and Q4_Q8_POLICY=1\n");
+            return 2;
+        }
+    }
     std::unique_ptr<std::FILE,decltype(&std::fclose)> exact_replay(nullptr,&std::fclose);
     if (exact_on) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
@@ -10132,12 +10147,14 @@ int main(int argc, char** argv) {
                 const int mib=d && o.vram_reserve_later_mib>=0 ? o.vram_reserve_later_mib : o.vram_reserve_mib;
                 const int floor=tail56_on && d==3 ? 2048 : down5_on ? 768 : 0;
                 const auto& owner=d ? stages[d-1]->cache : xcache;
-                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
+                if (!stage_ver(d).prepare_exact(down5_on,tail56_on,gdn_r3,owner.bytes(),size_t(std::max(floor,mib))<<20,err)) {
                     std::fprintf(stderr,"strata serve: %s\n",err.c_str()); return 1;
                 }
             }
             std::fprintf(stderr,"EXACT_PP4_ACTIVE down=%d tail=%d mode=%s prefill=original\n",
                          down5_on,tail56_on,exact_replay ? "forced-replay" : "head4");
+            if (gdn_r3)
+                std::fprintf(stderr,"GDN_R3_VERIFIED owners=4 banks=30 T2=split T1=original prefill=original\n");
             if (down5_on)
                 std::fprintf(stderr,"DOWN5_EXACT_ACTIVE version=1 owners=4 layers=[0,32) math=q5k-direct512-exact "
                                 "bytes_per_expert=1130496 prefill=original T1=exact\n");
