@@ -30,10 +30,11 @@ __global__ void join_heads(const DeviceResult* shards, DeviceResult* out, const 
             // Strictly increasing packing preserves global tie breaks. Restore
             // vocabulary IDs here, before either selector book sees the result.
             const int slot = row * kTop + rank;
-            const bool valid = unsigned(best.id) < Rows * 4;
+            const int id = unsigned(best.id) < Rows * 4 ? (Rows == kCompactRows ? ids[best.id] : best.id) : -1;
+            const bool valid = unsigned(id) < kVocab;
             // Never send a sentinel to either selector table. Mark a missing
             // winner for rejection on host readback, not as a real proposal.
-            out->ids[slot] = valid ? (Rows == kCompactRows ? ids[best.id] : best.id) : 0;
+            out->ids[slot] = valid ? id : 0;
             out->unary[slot] = valid ? best.logit : NAN;
         }
         if (c.id == best.id) c = kInvalid;

@@ -1108,9 +1108,9 @@ void Drafter::report_head4() const {
     }
 #endif
 }
-void Drafter::reset(bool new_request) {
+void Drafter::reset(bool new_request, bool eligible) {
 #ifdef STRATA_GEOMETRY_Q4_LITE
-    if (new_request && impl_->split) impl_->split->policy = {};
+    if (impl_->split) impl_->split->policy.reset(new_request, eligible);
 #endif
     impl_->lo = impl_->hi = 0; impl_->empty = true;
 #ifdef STRATA_DFLASH2_INSPECT
@@ -1283,19 +1283,8 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
     check(cudaStreamSynchronize(d.st), "complete DFlash2 ask");
 #ifdef STRATA_GEOMETRY_Q4_LITE
     pending.split = nullptr;
-    if (d.split && d.split->active && d.split->ids) {
-        for (int row = 0; row < steps; ++row) {
-            bool found = false;
-            for (int i = row * kTop; i < (row + 1) * kTop; ++i) {
-                const int id = d.readback->ids[i];
-                if (unsigned(id) >= kVocab || std::isnan(d.readback->unary[i]) ||
-                    (d.split->policy.sparse && !d.split->member[id]))
-                    throw std::runtime_error("invalid HEAD4 proposal slot");
-                found |= id == d.readback->tokens[row];
-            }
-            if (!found) throw std::runtime_error("HEAD4 token outside selector row");
-        }
-    }
+    if (d.split && d.split->active && d.split->ids)
+        swift::check_head4<kTop>(*d.readback, steps, d.split->member, d.split->policy.sparse, verdict_residual != nullptr);
 #endif
     if (timing) {
         check(cudaEventElapsedTime(&timing->layers_ms, d.events[0], d.events[1]), "time ask layers");

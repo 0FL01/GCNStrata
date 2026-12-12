@@ -62,7 +62,7 @@ public:
     Drafter& operator=(const Drafter&) = delete;
 
     cudaStream_t stream() const;
-    void reset(bool new_request = true);
+    void reset(bool new_request = true, bool eligible = false);
 
     // Taps are contiguous device float32 [rows,5,kWidth] after each *committed* token,
     // at absolute positions first_pos .. first_pos+rows-1. The first append after

@@ -13209,8 +13209,9 @@ int main(int argc, char** argv) {
             std::array<double, 9> df2_width_ms{};
             float* df2_buf = nullptr;   // [128][5][n_embd] on the drafter's GPU
             if (df2) {
-                df2->reset();
-                if (swift_early) swift_early->reset(ver.swift_eligible());
+                const bool eligible = swift_early && ver.swift_eligible();
+                df2->reset(true, eligible);
+                if (swift_early) swift_early->reset(eligible);
                 const strata::core::OnDevice on(df2_dev);
                 if (cudaMalloc(&df2_buf, (size_t) 128 * 5 * (size_t) g.n_embd * sizeof(float)) != cudaSuccess) {
                     std::printf("ERR STRATA_DFLASH2: the context staging buffer failed\n");

@@ -1,0 +1,117 @@
+"""CPU: python3 -B swift19_final.py check. Native with inherited leases:
+python3 -Bu swift19_final.py OUT fresh|warm
+"""
+import fcntl
+import swift19_abba as abba
+from swift19_abba import RD, FRESH, KEY, INPUTS, pin, price, receive
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+from swift19_ids import SHA, verify
+import sys
+
+HOME = RD/'swift19-final'
+ELF = '95f8cd8d715237cb7814984dbea6c56dda4c1becad95cea805c9c6d83ded2550'
+CONFIG = 'd4ff69c4deee9bbf4fba1dd935e86fcbe32155e94dbf7902a667328739c9ffe5'
+
+
+if __name__ == '__main__':
+    if not __debug__ or Path.cwd() != HOME:
+        raise SystemExit('run without -O in the final lab')
+    os.umask(0o077)
+    check = sys.argv[1:] == ['check']
+    if not check:
+        assert len(sys.argv) == 3 and sys.argv[2] in ('fresh', 'warm')
+        assert re.fullmatch('[a-zA-Z0-9_-]+', sys.argv[1])
+        out = HOME/sys.argv[1]
+        for fd, lock in ((9, RD/'gpu.lock'), (8, RD.parent/'gpu.lock')):
+            assert os.path.samestat(os.fstat(fd), lock.stat())
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    dual = runpy.run_path(str(pin(RD/'swift18-dual/screen.py',
+                                  '2271d7f4a860e338e512ec91c535246f5474ac42f2c57e0285ad0dd3d51cce63')))
+    donor = pin(RD/'swift13-fixed/bound-fd.py', dual['DONOR']).read_text()
+    pin(RD/'warm-oracle/warm_oracle.py', dual['ORACLE'])
+    readers = RD/'swift13-fixed/source/bench/qwen4_decode'
+    pin(readers/'profile_native.py', '2bf284e92e15deead1929b51f6594776f95bd392cca8ef6563751754fec10077')
+    pin(readers/'native_protocol.py', 'e6006ae87922db4c15b5a82a4ddbd7c70dec622414fc55190624dcf751e7a715')
+    # Reuse the pinned Swift native controls only. Never load the schedule wrapper.
+    ns = dict(__file__=__file__)
+    exec(donor.split('prior = R /')[0], ns)
+    w, q, profile = (ns[k] for k in ('w', 'q', 'profile'))
+    w.ELF = pin(HOME/'build/strata', ELF)
+    abba.profile, abba.q = profile, q
+    cfg = json.loads(pin(RD/'pp-screen-r1/swift19.json', CONFIG).read_bytes())
+    profile.validate_cache_policy(cfg['args'], True)
+    assert cfg['exe'] == '/qualified-strata'
+    draft = pin(Path(cfg['env']['STRATA_DFLASH2']), dual['PINS']['mix18'][1])
+    ids = pin(Path(cfg['env'][KEY]), SHA)
+    allowed = {'original': verify(ids)}
+    synthetic = list(map(json.loads, pin(INPUTS/'fresh.private.jsonl', FRESH).read_text().splitlines()))
+    assert len(synthetic) == 13 and all(q.ids_sha(r['ids']) == r['input_sha256'] for r in synthetic)
+    assert [r['case'] for r in synthetic[1:3]] == ['ru-beekeeping', 'ru-restoration']
+    if check:
+        print('pins OK', CONFIG, ELF, SHA, 'warm rows', len(ns['rows']), 'fresh', len(synthetic))
+        sys.exit()
+    model, scope = 'swift19', sys.argv[2]
+    w.MOUNTS += (draft, ids)
+    fresh = scope == 'fresh'
+    rows = synthetic if fresh else ns['rows']
+    if fresh:
+        profile.receive_profile = receive
+    reference = None if fresh else ns['refs']['swift']
+    out.mkdir(mode=0o700)
+    results = {'full': [], 'original': []}
+    for i, variant in enumerate(('full', 'original', 'original', 'full')):
+        env = cfg['env'].copy()
+        pin(ids, SHA)
+        if variant == 'full':
+            del env[KEY]
+        arm = out/f'{i}-{variant}'
+        pin(w.ELF, ELF)
+        w.gpu_guard(9)
+        result, startup = w.one_arm(arm, 'clean', 0, cfg['args'], env, rows)
+        if reference is None:
+            reference = result
+        match = profile.compare(reference, result, warm=True)
+        log = (arm/'native.private.log').read_text()
+        n = 62080 if variant == 'full' else 24576
+        assert log.count(f'DFlash2 HEAD4 active: Q8 owners=0,1,2,3 rows={n} ') == 1
+        probe = dual['activation'](log, model, result)
+        counts = re.findall(r'^DFlash2 HEAD4 compact=(\d+) backoff=(\d+) misses=(\d+)$', log, re.M)
+        assert log.count('DFlash2 HEAD4 shortlist=98304 backoff_positions=32') == int(variant != 'full')
+        assert len(counts) == (0 if variant == 'full' else len(result))
+        for j, row in enumerate(result):
+            d = row['diagnostics']['dflash']
+            widths = row['diagnostics']['widths']
+            if counts:
+                compact, backoff, misses = map(int, counts[j])
+                assert compact + backoff == d['asks'] and misses <= backoff and bool(misses) == bool(backoff)
+            else:
+                compact = backoff = misses = 0
+            row.update(compact=compact, backoff=backoff, misses=misses)
+            assert d['capacity'] == 0 and widths['cost_mode'] == 'micro4-median'
+            assert d['asks'] == d['windows'] - 1 == sum(widths['noninitial_counts'])
+            assert row['generated'] == len(row['tokens']) and row['output_sha256'] == q.ids_sha(row['tokens'])
+        z = price(result[1:], allowed)
+        if not fresh:
+            assert (z['generated'], z['read_n'], z['reused']) == (1235, 2761, 4126)
+        q.dump(arm/'matched.private.json', dict(elf=ELF, model=model, variant=variant, matched=match,
+                                                stats=z, probe=probe, startup_s=startup))
+        results[variant].extend(result[1:])
+        print('RESULT', i, variant, z, flush=True)
+    prices = {}
+    for variant, group in results.items():
+        mid = len(rows)-1
+        prices[variant] = dict(pooled=price(group, allowed), turns=[price(group[j::mid], allowed) for j in range(mid)])
+        if fresh:
+            ru = [r for r in group if r['case'].startswith('ru-')]
+            assert len(ru) == 4
+            prices[variant]['ru'] = price(ru, allowed)
+            print(variant, 'RU', prices[variant]['ru'])
+        print(variant, prices[variant]['pooled'])
+    q.dump(out/'prices.json', dict(model=model, scope=scope, config=CONFIG, elf=ELF, ids=SHA, prices=prices))
+    assert prices['original']['pooled']['compact'] > 0
+    if fresh:
+        assert prices['original']['ru']['backoff'] > 0
