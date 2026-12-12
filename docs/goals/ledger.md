@@ -350,3 +350,26 @@ and six T2 captures L10/20/29 parsed, no device execution. Clean ELF SHA256
 Next: require captured packed-device parity and guards, then full-chain ABBA
 before native Swift13 clean runs. Adaptive census parity alone does not prove
 ordered width identity. No performance, task, replay or capacity result yet.
+
+### H-Swift14-edge — share activation slices on both outer owners
+
+Research branch from `db0fcdca`. Coordinator reports 40 original T2 captures:
+Q4_K mode 3 full chain 96.80 → 85.84 µs, mode 2 86.56, mode 4 regresses.
+No inference about Swift full-model speed. `6ed854e8`'s 1024-thread edge
+variants are not retried. Use 256 threads, original resident weights and
+unchanged Down5/Tail56. IQ4_XS reuses 32-value groups across rows and
+projections. Tail56 already inverts K/rows; stage exact partial sums once
+per CTA, not the rounded Q8 block sum. Compare 4/8 accumulators with/without
+writer-only DPP. Local T2 only. [Commands](../../bench/qwen4_decode/README.md#swift14-gu-extension-l07-iq4_xs-and-l3239-q5_k).
+
+CPU builds and gfx906 assembly in `amude:~/strata-rd/swift14-tail`:
+`next_free_vgpr` control / modes 1–4 IQ 61 / 45 40 43 43, Q5 43 / 61 56
+42 42. Private zero. Mode 4 vs 3 static `ds_bpermute` 50 → 10 in both;
+`s_waitcnt` IQ 82 → 51, Q5 91 → 60. LDS IQ 2560, Q5 4352 vs 256 bytes.
+Host simulation: 131072 FP32 lane results vs native helper with contraction
+off, plus ordered trees on lanes 0 and 32. Original and Swift host packs
+passed all 40 layers and 80 T2 frames each, including 16777216 IQ groups and
+67108864 tail slice pairs per trunk. Host output is counters, not a weight
+fingerprint. Strict original oracle and separate same-weight Swift DIRECT512
+oracle still require GPU. No hardware parity, speed or deployment claim.
+ELF `e7d77720bad70e429d0246a06fcfac1497a2dc7bf24197a73e8383d9a125e20d`.

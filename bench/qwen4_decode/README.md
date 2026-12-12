@@ -191,3 +191,40 @@ Check `GU_SLICE=N dev=D layer=L T2 Q4_K down5=1 extra_bytes=0` across L8–31.
 Non-T2 groups, IQ4_XS and the Q5_K tail stay on the original path. Compare
 clean native 0/B/B/0 on the same ELF with Swift13 router and HC flags held
 fixed; check the actual ordered width schedule and output IDs before timing.
+
+### Swift14 GU extension: L0–7 IQ4_XS and L32–39 Q5_K
+
+`--gu-slice` now selects the format of the captured layer, including the two
+edges. Use the original capture trunk for strict stored-output equality first.
+`--gu-slice-native` takes the same arguments but runs DIRECT512 on the supplied
+weights as the output oracle. This is for the Swift trunk with the older frame
+inputs, route IDs, combine weights and shared result held fixed; **not** a
+Swift trajectory or a claim that the old output matches. The `reference` field
+is `capture` or `native`. Both paths compare exact HQ, parts and combine,
+validate uploaded sidecars, poison rejected writes and check recovery. Zero
+cycles checks the host pack, T2 frame metadata and edge integer terms only.
+
+The independent `STRATA_IQ4_GU_SLICE` and `STRATA_Q5_GU_SLICE` controls
+apply only to their respective local T2 sidecar paths. Off/unset is stock.
+On the edges 1/2 use two passes of two pairs, 3/4 one pass of four. Even
+modes use lane-zero DPP **not** prefetch. `STRATA_Q4_GU_SLICE` still uses
+the original mode table above. No substitution in Down or HQ quantization.
+
+On the prepared `amude:~/strata-rd/swift14-tail` lab, `sha256sum -c pins.sha256`
+checks the binaries and helpers. After exclusive GPU admission only:
+
+```bash
+# Arguments: reference, cycles, IQ modes, Q4 modes, Q5 modes. '-' skips a band.
+bash bench.bash original 8 4 3 4 > capture40.jsonl
+bash bench.bash swift 8 4 3 4 > swift40.jsonl
+bash bench.bash swift 20 321 - 321 > other-edges.jsonl
+```
+
+Each full pass covers 80 frames, two per layer. Gate `gpu_exact`,
+`invalid_slots`, `exact`, `slot_guards` and successful exit before comparing
+`r12_full_us` and `trial_full_us` by format. `screen.py NAME ARMS SHA256`
+uses comma-separated three-digit arms in IQ/Q4/Q5 order. For example,
+`030,430,430,030` prices IQ mode 4 against Q4-only mode 3; `030,034,034,030`
+prices Q5 instead. The clean route retains the R13 HC/router flags, separate
+output/prefix comparison and adaptive counter report. Confirm ordered widths
+independently before attributing a small timing difference to the kernel.

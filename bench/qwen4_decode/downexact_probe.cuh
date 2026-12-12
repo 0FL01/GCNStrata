@@ -103,7 +103,48 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,int mode=0) {
+// Independent scalar IQ4_XS group decode versus the two dot4 chains in
+// edge_slice. Use captured activations; this is not a GPU FP/HQ parity claim.
+void iq_gu_terms(const Weights& w,const Frame& f) {
+    constexpr int lut[]={-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113};
+    need(w.layout.gu_type==23 && w.layout.down_off==136*8192,"IQ4_XS extent");
+    for(int t=0;t<f.t;++t) {
+        int x[2048];
+        for(int g=0;g<64;++g) {
+            const float* v=f.x.data()+2048*t+32*g;
+            float a=0;
+            for(int i=0;i<32;++i) a=std::max(a,std::abs(v[i]));
+            const float d=std::min(a/127.f,65504.f);
+            for(int i=0;i<32;++i) x[32*g+i]=a?int(std::clamp(std::round(v[i]/d),-127.f,127.f)):0;
+        }
+        for(int route=0;route<8;++route) {
+            const auto* base=w.blobs.data()+f.ids[8*t+route]*w.layout.bytes;
+            for(int row=0;row<512;++row) for(int h=0;h<2;++h) for(int lane=0;lane<32;++lane)
+            for(int k=lane;k<64;k+=32) {
+                int g=lane%8;
+                const auto* b=base+136*(8*row+4096*h+k/8);
+                const auto* v=x+32*k;
+                const int scale=int(((read5<unsigned>(b+4)>>(4*g))&15)|(((read5<uint16_t>(b+2)>>(2*g))&3)<<4))-32;
+                int lo=0,hi=0;
+                for(int j=0;j<4;++j) {
+                    unsigned q=read5<unsigned>(b+8+16*g+4*j);
+                    for(int i=0;i<4;++i,q>>=8) {
+                        lo+=lut[q&15]*v[4*j+i]; hi+=lut[(q>>4)&15]*v[16+4*j+i];
+                    }
+                }
+                const auto* r=base+136*((row+512*h)*8+k/8);
+                int sc=((r[4+(k%8)/2]>>(4*(k%2)))&15)+16*((r[2+(k%8)/4]>>(2*(k%4)))&3)-32;
+                int sum=0;
+                for(int i=0;i<32;++i) sum+=lut[(r[8+16*(k%8)+i%16]>>(4*(i/16)))&15]*v[i];
+                need(sc==scale && sum==lo+hi,"IQ4_XS GU integer terms");
+            }
+        }
+    }
+    std::printf(R"({"kind":"iq_gu_terms","layer":%d,"T":%d,"groups":%d,"integer_exact":true})" "\n",
+                f.layer,f.t,f.t*8*1024*64);
+}
+
+void sidecar_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,int mode,bool native_reference) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -126,7 +167,8 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         in.combine(parts,out);
     });
     auto launch=[&](int variant,bool only) {
-        K::native_qwen4_down5(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+        auto fn=w.layout.gu_type==13?K::native_qwen4_tail56:K::native_qwen4_down5;
+        fn(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
             parts.as<float>(),error.as<uint32_t>(),s,variant,only);
     };
@@ -141,13 +183,23 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
         float ms; ck(cudaEventElapsedTime(&ms,in.begin,in.end),"elapsed"); return double(ms)*1000;
     };
-    run(a); require_exact(out,f.output,"R6 capture");
+    run(a);
+    // The original T2 fixtures predate the Swift weights. Keep the strict
+    // capture gate by default. A separate command compares all three arms
+    // against DIRECT512 on the supplied weights, never the older output.
+    auto expected=f.output;
+    if(native_reference) {
+        const auto bytes=out.get();
+        need(bytes.size()==expected.size()*sizeof(float),"combine extent");
+        std::memcpy(expected.data(),bytes.data(),bytes.size());
+        need(std::all_of(expected.begin(),expected.end(),[](float v){return std::isfinite(v);}),"native combine nonfinite");
+    } else require_exact(out,expected,"R6 capture");
     auto hidden=scratch.get(), ref=parts.get();
     for(auto* buf:{&parts,&scratch,&out}) ck(cudaMemsetAsync(buf->data,255,buf->bytes,s),"poison");
     run(b); auto candidate=scratch.get(), trial=parts.get(), result=out.get();
     need(!std::memcmp(hidden.data()+hq,candidate.data()+hq,entries*576),"GU hidden mismatch");
     exact(ref,trial,"R6 vs exact Down");
-    require_exact(out,f.output,"exact Down combine");
+    require_exact(out,expected,"exact sidecar combine");
     auto abba=[&](Graph& x,Graph& y) {
         std::array<std::vector<double>,2> us;
         for(int i=-3;i<cycles;++i) for(int arm:{0,1,1,0}) {
@@ -159,7 +211,7 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     if(mode) {
         run(r12);
         need(!std::memcmp(hidden.data()+hq,scratch.get().data()+hq,entries*576),"R12 hidden mismatch");
-        exact(ref,parts.get(),"R12 vs native"); require_exact(out,f.output,"R12 combine");
+        exact(ref,parts.get(),"R12 vs native"); require_exact(out,expected,"R12 combine");
         paired=abba(r12,b);
         isolated=abba(gu0,gu1);
         ck(cudaMemsetAsync(scratch.data,255,scratch.bytes,s),"poison isolated GU");
@@ -194,7 +246,7 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
-    if(mode) std::printf(R"({"kind":"gu_slice","slot_guards":true,"layer":%d,"T":%d,"exact":true,"mode":%d,"extra_bytes":0)",f.layer,f.t,mode);
+    if(mode) std::printf(R"({"kind":"gu_slice","slot_guards":true,"layer":%d,"T":%d,"exact":true,"mode":%d,"gu":%d,"reference":"%s","extra_bytes":0)",f.layer,f.t,mode,w.layout.gu_type,native_reference?"native":"capture");
     else std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);

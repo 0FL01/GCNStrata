@@ -73,6 +73,8 @@ __device__ __forceinline__ float tail56_partial(const block_q5_K& b,unsigned sca
     return dm.x*sd-dm.y*mn;
 }
 
+#include "qwen4_edge_slice.cuh"
+
 __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const int32_t* resident,
         const uint8_t* cache,const unsigned long long* offsets,const Tail56Bank* bank,
         const uint8_t* const* sources,const block_q8_1* x,const uint8_t** resolved,
@@ -166,15 +168,18 @@ bool qwen4_tail56_pack(const int32_t* resident,const uint8_t* cache,const unsign
 void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t* resident,
                        const uint8_t* cache,const unsigned long long* offsets,const uint8_t* bank,
                        const uint8_t* const* sources,const void* xq,void* scratch,float* parts,
-                       uint32_t* error,void* stream) {
+                       uint32_t* error,void* stream,int mode,bool gu_only) {
     if(gu_type!=13 || tokens<1 || tokens>4) { std::fprintf(stderr,"tail56: unexpected format or width\n"); std::exit(1); }
     auto s=static_cast<cudaStream_t>(stream);
     int entries=tokens*8;
     auto** resolved=static_cast<const uint8_t**>(scratch);
     auto* hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*entries*512);
-    tail56_kernel<<<dim3(16,entries),256,0,s>>>(ids,resident,cache,offsets,reinterpret_cast<const Tail56Bank*>(bank),
+    if(mode) launch_edge_slice<false>(mode,tokens,ids,resident,cache,offsets,
+        reinterpret_cast<const Tail56Bank*>(bank),sources,xq,resolved,hq,error,s);
+    else tail56_kernel<<<dim3(16,entries),256,0,s>>>(ids,resident,cache,offsets,reinterpret_cast<const Tail56Bank*>(bank),
         sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
     check("tail56/gu_hq");
+    if(gu_only) return;
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
     tail56_down<<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts);
