@@ -13120,6 +13120,15 @@ int main(int argc, char** argv) {
             }
             struct Df2BufFree { float* p; int dev; ~Df2BufFree() { if (p) { const strata::core::OnDevice on(dev); cudaFree(p); } } }
                 df2_buf_free{df2_buf, df2_dev};
+            // Diagnostic only. Buffer privately until decode ends. The ordinary ask at
+            // the last frontier remains the sole input to the live width policy.
+            const char* census = std::getenv("STRATA_DFLASH2_ALL_ANCHORS");
+            using CensusResult = strata::core::dflash2_qwen::Result;
+            struct CensusRow { int64_t pos; int32_t anchor, width; CensusResult result; };
+            std::vector<CensusRow> observations;
+            if (census && (!df2 || !df2_cost_by_width || df2_T || S < 8)) {
+                std::printf("ERR all-anchor census requires adaptive B8\n"); return 1;
+            }
             // the drafter's context through position end - 1 (the committed rows; at most the last 2048)
             auto df2_feed = [&](int64_t end) -> bool {
                 namespace dq = strata::kernels::dflash_qwen;
@@ -13377,6 +13386,25 @@ int main(int argc, char** argv) {
                     // The initial/merged prompt window is outside this timing model.
                     if (df2_cost_by_width) df2_pol.observe_cost(T, ms);
                 }
+                if (census && timed_round) {
+                    if (observations.empty() || observations.back().pos != p || observations.back().anchor != x) {
+                        std::printf("ERR missing live census anchor\n"); return 1;
+                    }
+                    observations.back().width = T;
+                    // outv[i] is pending at p+i+1. Never feed beyond this point
+                    // before asking. Include interiors of the final STOP/cap window.
+                    try {
+                        for (int i = 0; i + 1 < kept_rows; ++i) {
+                            const int64_t frontier = p + i + 1;
+                            if (df2_hi != frontier - 1 || !df2_feed(frontier) || df2_hi != frontier)
+                                throw std::runtime_error("incomplete committed tap frontier");
+                            const int32_t id = outv[(size_t)i];
+                            observations.push_back({frontier, id, 0, df2->ask(id, frontier, 8)});
+                        }
+                    } catch (const std::exception& e) {
+                        std::printf("ERR census: %s\n", e.what()); return 1;
+                    }
+                }
                 df2_k = 0;
                 if (df2 && !eos && produced_n < max_new && !stop_req.load()) {
                     // the kept rows' taps are in the ring (every stage's commit); the next window's anchor is pending
@@ -13384,6 +13412,7 @@ int main(int argc, char** argv) {
                     const int B = (int) std::min<int64_t>({(int64_t) (df2_T > 0 ? df2_T : 8), (int64_t) S, o.max_context - np});
                     if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
                     if (B >= 2 && df2_hi == np) {
+                        CensusResult live;
                         const Clock::time_point k0 = Clock::now();
                         try {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
@@ -13407,7 +13436,8 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
-                                const auto r = df2->ask(anchor, np, B);
+                                live = df2->ask(anchor, np, B);
+                                const auto& r = live;
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
@@ -13440,6 +13470,7 @@ int main(int argc, char** argv) {
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
+                        if (census) observations.push_back({np, outv[(size_t)kept_rows - 1], 0, live});
                     }
                 }
                 {
@@ -13486,6 +13517,23 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            if (census) {
+                // Little-endian gfx906 host. Explicit fields, no struct padding.
+                std::FILE* file = std::fopen(census, "ab");
+                const int64_t count = (int64_t)observations.size();
+                auto put = [&](const auto& value) {
+                    return file && std::fwrite(&value, sizeof(value), 1, file) == 1;
+                };
+                bool ok = count + 1 == produced_n && put(count);
+                for (const auto& row : observations) {
+                    const auto& r = row.result;
+                    ok = ok && r.steps == 7 && put(row.pos) && put(row.anchor) && put(row.width)
+                        && put(r.tokens) && put(r.top_ids) && put(r.unary);
+                }
+                if (!file || std::fclose(file) || !ok) {
+                    std::printf("ERR incomplete DFlash census\n"); return 1;
+                }
+            }
             if (df2 && dec_windows > 0) {
                 std::string depth;
                 for (int d = 0; d < 7; ++d)
