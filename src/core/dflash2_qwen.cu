@@ -183,16 +183,22 @@ __global__ void rms_kernel(const float* x, const float* w, float* y) {
     for (int c = t; c < kWidth; c += 256) y[c] = (x[c] * scale) * w[c];
 }
 
+__device__ __forceinline__ float2 norm_rope_pair(const float* x, const float* w, const float* freq,
+                                                 int64_t pos, int c) {
+    const float u = x[0], v = x[64];
+    const float scale = rsqrtf(sum_wave(u * u + v * v) / kH + kEps);
+    float s, cs;
+    sincosf(float(pos) * freq[c], &s, &cs);
+    const float a = (u * scale) * w[c], b = (v * scale) * w[c + 64];
+    return make_float2(a * cs - b * s, b * cs + a * s);
+}
+
 __global__ void norm_rope_kernel(const float* x, const float* w, const float* freq, float* y, int64_t first) {
     const int c = threadIdx.x, row = blockIdx.y;
     const size_t off = (size_t(row) * gridDim.x + blockIdx.x) * kH;
-    const float u = x[off + c], v = x[off + c + 64];
-    const float scale = rsqrtf(sum_wave(u * u + v * v) / kH + kEps);
-    float s, cs;
-    sincosf(float(first + row) * freq[c], &s, &cs);
-    const float a = (u * scale) * w[c], b = (v * scale) * w[c + 64];
-    y[off + c] = a * cs - b * s;
-    y[off + c + 64] = b * cs + a * s;
+    const auto key = norm_rope_pair(x + off + c, w, freq, first + row, c);
+    y[off + c] = key.x;
+    y[off + c + 64] = key.y;
 }
 
 __global__ void conv_kernel(const float* x, const float* dyn, const float* base, int stage, float* out) {
@@ -544,6 +550,9 @@ struct Drafter::Impl {
     Matrix fc, embedding, head, selector, pred, succ;
     const float *cn, *fin, *freq, *bulk_fc;
     Layer layers[kLayers]{};
+    KvWeights kv_weights{};
+    KvRings kv_rings{};
+    bool kv_grid = false, kv_seen = false, kv_wrap = false;
     float *x, *h, *prepared, *dyn, *q, *qr, *k, *kr, *v, *att, *projected;
     float *gate, *up, *gated, *hidden, *logits, *sel, *edges, *partial;
     Candidate* parts;
@@ -830,6 +839,20 @@ struct Drafter::Impl {
                 l.vc = alloc<__half>((kWindow + (borrow.body_only ? kBlock : 0)) * kKV);
             }
         }
+        const auto grid = env("STRATA_SWIFT_KV_GRID", "0");
+        if (grid != "0" && grid != "1") throw std::invalid_argument("STRATA_SWIFT_KV_GRID must be 0 or 1");
+        kv_grid = grid == "1" && kQ4Lite && packed;
+        for (int i = 0; kv_grid && i < kLayers; ++i) {
+            const auto& l = layers[i];
+            // A single grid specializes the weight format. Mixed layers stay serial.
+            kv_grid = l.qkv.q4 == layers[0].qkv.q4 && !l.kc_reference;
+            const auto kv = l.qkv.slice(kQ, 2 * kKV);
+            kv_weights.codes[i] = kv.codes;
+            kv_weights.scales[i] = kv.scales;
+            kv_rings.norm[i] = l.kn;
+            kv_rings.keys[i] = l.kc;
+            kv_rings.values[i] = l.vc;
+        }
         float f_cpu[64];
         for (int j = 0; j < 64; ++j) f_cpu[j] = 1.f / std::pow(kTheta, float(j) / 64.f);
         auto* f_gpu = alloc<float>(64);
@@ -916,6 +939,28 @@ struct Drafter::Impl {
         } else {
             context_product(fc, bulk_fc, activation(taps, kTapWidth, n), x, n);
             rms_kernel<<<n, 256, 0, st>>>(x, cn, h);
+        }
+        // The next block reuses k/v on st only after all layers have stored.
+        if (kv_grid && n >= 1 && n <= kBlock) {
+            switch (n) {
+#define KV_ROWS(M) case M: project_layers<M>(kv_weights, layers[0].qkv.q4, aq, k, v, st); break
+                KV_ROWS(1); KV_ROWS(2); KV_ROWS(3); KV_ROWS(4);
+                KV_ROWS(5); KV_ROWS(6); KV_ROWS(7); KV_ROWS(8);
+#undef KV_ROWS
+            }
+            check(cudaGetLastError(), "Swift KV projection grid");
+            kv_norm_store<<<dim3(kKVHeads, n, kLayers), 64, 0, st>>>(kv_rings, freq, k, v, p, spare);
+            check(cudaGetLastError(), "Swift KV norm/store grid");
+            if (!kv_seen) {
+                std::fprintf(stderr, "STRATA_SWIFT_KV_GRID=1 gpu=%d spare=%d layers=%d q4=%d\n",
+                             device, int(spare), kLayers, int(layers[0].qkv.q4));
+                kv_seen = true;
+            }
+            if (!spare && !kv_wrap && p <= kWindow && p + n > kWindow) {
+                std::fprintf(stderr, "SWIFT_KV_WRAP gpu=%d first=%lld rows=%d\n", device, (long long)p, n);
+                kv_wrap = true;
+            }
+            return;
         }
         const float* inp = packed ? nullptr : activation(h, kWidth, n);
         for (auto& l : layers) {
