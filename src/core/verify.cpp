@@ -2787,8 +2787,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 phase_stamp(Q4Phase::HeadInputDone, int(g.n_layers));
                 if (top_active(T)) {
                     head_split_publish(xq_, T*kTopInput, hs_in_d_, hs_seq_d_, hs_ctr_, cs);
+                    phase_stamp(Q4Phase::TopPublished, int(g.n_layers));
                     if (!target_rows(head_->weights(), xq_, head_logits_, T, cs))
                         throw std::runtime_error("target TP4: local Q8 rows unavailable");
+                    phase_stamp(Q4Phase::TopLocalDot, int(g.n_layers));
                     head_pick(head_logits_, T, kTopRows, arg_scratch_, static_cast<HeadPick*>(top_local_), cs);
                     // Comparator only: run the unchanged head and sampler below on the same input.
                     if (top_check_) native_mmvq(head_->type(), head_->weights(), xq_, head_logits_, (int)N, (int)n_vocab_, T, cs);

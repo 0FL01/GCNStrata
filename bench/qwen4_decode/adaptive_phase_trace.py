@@ -22,6 +22,7 @@ FIELDS = {
     'sample': {'tick','window','pos','T','phase','layer'},
     'route': {'window','pos','T','layer','c0','c1','c2','c3','d0','d1','d2','d3'},
     'ids': {'window','pos','T','layer'} | {'i'+str(i) for i in range(24)},
+    'gather': {'T','pos','published','synced','drained','merged'},
     'complete': {'count','dropped'},
 }
 SPANS = {
@@ -108,6 +109,48 @@ def sequence(gpu, t, detail):
     return result
 
 
+def r8_sequence(gpu,t):
+    result = []
+    for row,n,l,p in sequence(gpu,t,True):
+        if p == 25:
+            p = 80 if l < 32 else 81  # actual fused GU + hidden quantization launcher
+        result.append((row,n,l,p))
+        if p == 42 and t%2 == 0:
+            result.extend((0,t,40,k) for k in (70,71))
+    if gpu < 3 and t%2 == 0:
+        result.extend((0,t,40,k) for k in (72,73,74,75))
+    return result
+
+
+def compact_head(windows,clocks,window,host,request):
+    # Helper graphs execute only after their own PP streams drain. GPU3's
+    # StageDone is NOT the end of the compact head: host syncs and merges.
+    published,synced,drained,merged = (host[k] for k in ('published','synced','drained','merged'))
+    require(request['raw_before_ns'] <= published <= synced <= drained <= merged <= request['raw_after_ns'],
+            'compact gather order/request')
+    h = {s['phase']:s['tick'] for s in windows[3][window] if s['layer']==40 or s['phase']==5}
+    owner = clocks[3]
+    require(owner.bounds(h[42])[0] <= published and owner.bounds(h[5])[0] <= synced,
+            'compact owner sync order')
+    done = [owner.bounds(h[43])]
+    peers = []
+    for gpu in range(3):
+        c = clocks[gpu]
+        peer = {s['phase']:s['tick'] for s in windows[gpu][window] if s['layer']==40}
+        begin,end = c.bounds(peer[72]),c.bounds(peer[75])
+        require(published <= begin[1] and end[0] <= drained, 'compact helper outside publish/drain')
+        done.append(end)
+        peers.append(dict(gpu=gpu,shard=gpu+1,launch_gap_ms_bounds=gap(begin,[published]*2),
+                          input_ms_bounds=c.duration(peer[72],peer[73]),matrix_ms_bounds=c.duration(peer[73],peer[74]),
+                          pick_ms_bounds=c.duration(peer[74],peer[75]),end_ns_bounds=list(map(float,end))))
+    latest = [max(x[i] for x in done) for i in (0,1)]
+    return dict(host_ns=host,helpers=peers,latest_pick_ns_bounds=list(map(float,latest)),
+                local_pick_to_merge_ms_bounds=gap([merged]*2,done[0]),
+                latest_pick_to_merge_ms_bounds=gap([merged]*2,latest),
+                critical_ms_bounds=gap([merged]*2,owner.bounds(h[42])),
+                host_helper_drain_ms=(drained-synced)/1e6,host_merge_ms=(merged-drained)/1e6)
+
+
 def gap(end, start):
     return [float((end[i]-start[1-i])/1000000) for i in (0,1)]
 
@@ -176,9 +219,11 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         d = data[gpu]
         require(len(d['meta']) == len(d['complete']) == 1, 'unique metadata and completion required')
         m, footer = d['meta'][0], d['complete'][0]
-        v7 = m['version'] == 7
+        v8 = m['version'] == 8
+        v7 = m['version'] >= 7
+        require((v8 and gpu == 3) or not d['gather'], 'foreign compact gather')
         selected = V7_WIDTHS if v7 else (2,3)
-        require(m['version'] in (4,5,6,7) and (m['capacity'],m['limit']) == ((65536,20) if v7 else (32768,48)) and
+        require(m['version'] in (4,5,6,7,8) and (m['capacity'],m['limit']) == ((65536,20) if v7 else (32768,48)) and
                 m['shared_fork'] in (0,1),
                 'observer version/capacity/limit')
         require((m['version'] == 4 and 'warm_only' not in m) or
@@ -222,7 +267,7 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             t = ss[0]['T']
             def identity_key(s):
                 return (s.get('row',0),s.get('n',t),s['layer'],s['phase'])
-            require(list(map(identity_key,main)) == sequence(gpu,t,m['version'] >= 6) and
+            require(list(map(identity_key,main)) == (r8_sequence(gpu,t) if v8 else sequence(gpu,t,m['version'] >= 6)) and
                     len(side)==20*len(groups(t)) and set(map(identity_key,side))==
                     {(row,n,layer,phase) for row,n in groups(t)
                      for layer in range(gpu*10,gpu*10+10) for phase in (50,51)},
@@ -284,6 +329,14 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
     by_width = defaultdict(list)
     per_layer = defaultdict(lambda:defaultdict(list))
     all_windows = []
+    gathers = {}
+    if v8:
+        compact = [w for w,ss in windows[3].items() if ss[0]['T']%2==0]
+        require(len(compact)==len(data[3]['gather']), 'compact gather coverage')
+        for w,host in zip(compact,data[3]['gather']):
+            first = windows[3][w][0]
+            require((host['T'],host['pos'])==(first['T'],first['pos']), 'compact gather identity')
+            gathers[w] = host
     previous_pick = None
     remaining = {}
     if v7:
@@ -316,12 +369,13 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
         totals = defaultdict(lambda:[0.,0.]); stages = []; route_load=[]
         for gpu in range(4):
             ss = windows[gpu][window];clock=clocks[gpu]
-            first,last = ss[0]['tick'],ss[-1]['tick']
+            first,last = ss[0]['tick'],next(s['tick'] for s in ss if s['phase']==5)
             stage = {'gpu':gpu,'stage_ms_bounds':clock.duration(first,last), 'groups':[],
                      'host_entry_ns_bounds':list(map(float,clock.bounds(first))),
                      'host_done_ns_bounds':list(map(float,clock.bounds(last)))}
             for offset,n in groups(T):
-                phases = {(s['layer'],s['phase']):s['tick'] for s in ss if s.get('row',0)==offset}
+                phases = {(s['layer'],25 if s['phase'] in (80,81) else s['phase']):s['tick']
+                          for s in ss if s.get('row',0)==offset}
                 duration = lambda layer,a,b:clock.duration(phases[layer,a],phases[layer,b])
                 entry = phases[offset,6] if T>=4 else first
                 local = defaultdict(lambda:[0.,0.])
@@ -340,6 +394,11 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                 for layer in range(gpu*10,gpu*10+10):
                     route_load.append({'layer':layer,'row':offset,'n':n,**routes[gpu][window,offset,layer]})
                     row = {name:duration(layer,a,b) for name,(a,b) in SPANS.items()}
+                    if v8:
+                        # Both exact sidecars fuse GU and HQ. Marker 26 is
+                        # adjacent to marker 80/81, not another quantizer.
+                        row['exact_gu_hq'] = row['routed_gu']
+                        row['exact_down5' if layer < 32 else 'exact_tail56'] = row['routed_down']
                     a,b=(16,17) if layer%4==3 else (14,15)
                     row['qsa_attention_subset' if layer%4==3 else 'gdn_recurrence_subset']=duration(layer,a,b)
                     if layer%4==3 and cards[str(gpu)]['observer_version'] >= 6:
@@ -365,8 +424,12 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
                             local[key][i]+=value[i]
             if gpu==3:
                 head = {s['phase']:s['tick'] for s in ss if s['layer']==40}
-                for name,a,b in [('head_hc',40,41),('head_input_quantize',41,42),
-                                 ('head_matrix',42,43),('head_pick',43,44)]:
+                spans = [('head_hc',40,41),('head_input_quantize',41,42)]
+                if window in gathers:
+                    spans.extend([('head_publish',42,70),('head_local_matrix',70,71),('head_local_pick',71,43)])
+                else:
+                    spans.extend([('head_matrix',42,43),('head_pick',43,44)])
+                for name,a,b in spans:
                     totals[name]=clock.duration(head[a],head[b])
             if not v7:
                 stage.pop('groups')
@@ -385,6 +448,11 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             result.update(pipeline(stages))
             pick = next(s for s in windows[3][window] if s['phase']==44)
             pick_bounds = clocks[3].bounds(pick['tick'])
+            if window in gathers:
+                top = compact_head(windows,clocks,window,gathers[window],req)
+                result['compact_target'] = top
+                result['phase_ms_bounds']['head_input_to_host_merge_critical'] = top['critical_ms_bounds']
+                pick_bounds = [gathers[window]['merged']]*2
             result['first_entry_to_final_pick_ms_bounds'] = gap(pick_bounds,start)
             if previous_pick and previous_pick[:2] == (window-1,req['corpus_index']):
                 result['previous_pick_to_entry_ms_bounds'] = gap(start,previous_pick[2])
@@ -418,12 +486,13 @@ def analyze(data, requests, minimum_per_width=16, warm=False):
             width_report[str(t)]['route_count_imbalance_'+str(ranks)]={
                 'mean_max_over_balanced':statistics.fmean(loads),'max_max_over_balanced':max(loads),
                 'scope':'Counts per actual layer/group, not weighted kernel cost or achieved EP speedup'}
-    return {'schema':'qwen4.adaptive-phase-timeline.v7' if v7 else 'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
+    return {'schema':'qwen4.adaptive-phase-timeline.v8' if v8 else 'qwen4.adaptive-phase-timeline.v7' if v7 else 'qwen4.adaptive-phase-timeline.v6' if cards['0']['observer_version'] >= 6 else 'qwen4.adaptive-phase-timeline.v5',
             'status':'MICRO4_OBSERVER_DIAGNOSTIC' if v7 else 'VALID_ACTUAL_WARM_ADAPTIVE_T2_T3_DIAGNOSTIC' if warm else 'VALID_ACTUAL_ADAPTIVE_T2_T3_DIAGNOSTIC',
             'cards':cards,'widths':width_report,'windows':all_windows,
             'layers':[{'layer':layer,'T':t,'row':offset,'n':n,'mean_ms_bounds':{k:mean_bounds(v) for k,v in values.items()}}
                       for (layer,t,offset,n),values in sorted(per_layer.items())],
-            'scope':{'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
+            'scope':{'exact_sidecar_dispatch_verified':v8,'compact_even_widths_include_host_merge':v8,
+                     'native_operators_unchanged':True,'adaptive_policy_unchanged':True,
                      'cache_semantics':'warm_continuations_only' if warm else 'historical_cold_fixture',
                      'cold_seed_samples_excluded_from_aggregates':warm,
                      'route_census_verified_from_native_ID_snapshots':True,
