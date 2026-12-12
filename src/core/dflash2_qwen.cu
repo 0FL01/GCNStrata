@@ -684,7 +684,10 @@ struct Drafter::Impl {
             return;
         }
         // device rows: 0 = the anchor's (copied now), 1 = the mask's (copied at init); the stream orders the reuse
-        check(cudaStreamSynchronize(st), "DFlash2 embedding staging reuse");
+        // This private replica is synchronous between calls to replay_body:
+        // even serial branches drain before reusing emb_pin. At entry the
+        // only pending work is a gate, NOT an upload from the pinned row.
+        if (!borrow.body_only) check(cudaStreamSynchronize(st), "DFlash2 embedding staging reuse");
         std::memcpy(emb_pin, emb_host + size_t(anchor) * embedding.stride, embedding.stride);
         check(cudaMemcpyAsync(const_cast<uint8_t*>(embedding.data), emb_pin, embedding.stride, cudaMemcpyHostToDevice, st),
               "DFlash2 anchor embedding");
