@@ -849,13 +849,39 @@ __global__ void __launch_bounds__(THREADS) gr_norm_split_kernel(GrMulti m) {
     for (int d = t; d < N; d += THREADS) xn[c * N + d] *= rs;
 }
 
+// HC14: only the leader of each aligned 8/32-lane subgroup contributes.
+// Shift by 4 equals XOR4 for lanes 0..3, including 8..11 of a DPP row.
+template<int Width, int Mode>
+__device__ __forceinline__ float hc_leader(float v) {
+    static_assert(Width == 8 || Width == 32);
+#if defined(STRATA_HIP_GFX906) && defined(__HIP_PLATFORM_AMD__)
+    float a = v;
+    if constexpr (Width == 32) {
+        a += __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(a), (16 << 10) | 31));
+        a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x128, 15, 15, false));
+    }
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x104, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x04e, 15, 15, false));
+    a += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(a), 0x0b1, 15, 15, false));
+    if constexpr (Mode == 2) {
+#pragma unroll
+        for (int d = Width / 2; d; d >>= 1) v += __shfl_xor(v, d, 32);
+        if (!(threadIdx.x % Width) && __float_as_int(a) != __float_as_int(v))
+            printf("HC14_MISMATCH %d %d\n", int(blockIdx.x), int(threadIdx.x));
+    }
+    return a;
+#else
+    return v;
+#endif
+}
+
 // 143-amdk: gr_norm_split_kernel with the loads of a thread's (at most three) float4 issued together and the scaled
 // product written once from registers.  The same elements go through the same operations in the same order (the
 // thread's own sum of squares ascends in k; the warp sum, part[] sum and rsqrt are the kernel's), so rs and xn are
 // bitwise the same; what goes is the loop's one-iteration-at-a-time loads and the second pass that read xn back from
 // global memory (a write, a barrier, a read: two memory latencies).
 // the body: token `tok`, stream `c` (the kernel's blockIdx.x / .y; the gfx906 one-kernel read runs it in its first blocks)
-template <bool Publish = false>
+template <bool Publish = false, int Mode = 0>
 __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int tok, const int c) {
     __shared__ float part[WARPS];
     __shared__ float s_rs;
@@ -895,7 +921,7 @@ __device__ __forceinline__ void norm_split_fast_body(const GrMulti& m, const int
             r[j] = make_float4(r[j].x * g[j].x, r[j].y * g[j].y, r[j].z * g[j].z, r[j].w * g[j].w);
         }
     }
-    const float v = warp_sum(ss);
+    const float v = Mode ? hc_leader<32, Mode>(ss) : warp_sum(ss);
     if (lane == 0) part[warp] = v;
     __syncthreads();
     if (t == 0) {
@@ -1417,7 +1443,7 @@ __device__ __forceinline__ float xor8(float v) {
 __device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
 // k0, TT (the one-kernel read): the tokens k0 .. k0 + TT - 1 of the read (TT 0: all m.T of them, k0 0); each token's
 // outputs are computed exactly as when the block runs every token (the weights are only re-read)
-template <bool ONE, int TT = 0, int TilePass = 0, bool Forward = false>
+template <bool ONE, int TT = 0, int TilePass = 0, bool Forward = false, int Mode = 0>
 __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, float* lo_s, float* g_s, unsigned* sync_w,
                                              const unsigned sync_n, const int k0 = 0) {
     float (*lo)[LR] = reinterpret_cast<float (*)[LR]>(lo_s);
@@ -1466,7 +1492,8 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
             const float p1 = dot8(w[p][1], l + (j + 8) * 8);                               // old lane j + 8
             const float p2 = dot8(w[p][2], l + (j + 16) * 8);                              // old lane j + 16
             const float p3 = dot8(w[p][3], l + (j + 24) * 8);                              // old lane j + 24
-            const float s = xor8((p0 + p2) + (p1 + p3));   // stage 16: (j, j+16), (j+8, j+24); stage 8; then 4, 2, 1
+            const float z = (p0 + p2) + (p1 + p3);
+            const float s = Mode ? hc_leader<8, Mode>(z) : xor8(z);   // stage 16: (j, j+16), (j+8, j+24); stage 8; then 4, 2, 1
             if (j == k) mine = s;
         }
         if (j < T) {
@@ -1562,7 +1589,7 @@ __device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, flo
     if (!lane) out.ds = q8_1_ds(scale, sum);
 }
 
-template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false>
+template <int T, bool UP, int UPT, bool UCOL = true, bool Tile32 = false, bool Forward = false, int Mode = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1570,7 +1597,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
     const int b = blockIdx.x;
     if (b < ONE_ND * T) {
         if (b < HC * T) {
-            norm_split_fast_body<Forward>(m, b / HC, b % HC);
+            norm_split_fast_body<Forward,Mode>(m, b / HC, b % HC);
             one_signal(sy);
         }
         one_wait(sy, HC * T);
@@ -1588,7 +1615,7 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
 #pragma unroll 4
                 for (int j = lane; j < D / 8; j += 32)
                     acc += dot8u(unpack8(__ldg(w + j)), x[2*j], x[2*j + 1]);
-                const float v = warp_sum(acc);
+                const float v = Mode ? hc_leader<32, Mode>(acc) : warp_sum(acc);
                 if (!lane) {
                     if (inj) m.a[tok].inject_out[row] = v;
                     else {
@@ -1626,8 +1653,8 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
             // prefetch just the first 64 rows. Second pass reuses immutable lo.
             static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
             float* g = sm + LR;
-            up_fast_body<true, 1, 1, Forward>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
-            up_fast_body<true, 1, 2, Forward>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            up_fast_body<true, 1, 1, Forward, Mode>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+            up_fast_body<true, 1, 2, Forward, Mode>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
             __syncthreads();
             if (threadIdx.x < 32) {
                 const int lane = threadIdx.x;
@@ -1658,7 +1685,15 @@ void launch_tile32(const GrMulti& m, cudaStream_t st) {
         return true;
     }();
     constexpr size_t smem = 2 * H_TILE * sizeof(float);
-    if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
+    static int p = [] {
+        const char* e = std::getenv("STRATA_HC14");
+        if (!e || !*e || e[1] || *e < '1' || *e > '2') return 0;
+        std::fprintf(stderr, "HC14 mode=%s\n", e);
+        return *e-'0';
+    }();
+    if (direct && p == 1) gr_one_kernel<2,true,1,true,true,true,1><<<blocks,THREADS,smem,st>>>(m);
+    else if (direct && p == 2) gr_one_kernel<2,true,1,true,true,true,2><<<blocks,THREADS,smem,st>>>(m);
+    else if (direct) gr_one_kernel<2,true,1,true,true,true><<<blocks, THREADS, smem, st>>>(m);
     else gr_one_kernel<2,true,1,true,true><<<blocks, THREADS, smem, st>>>(m);
 }
 #endif
