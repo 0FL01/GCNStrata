@@ -251,3 +251,15 @@ V8 `c6faf0bb` clean/phase/clean **165.64/147.73/165.57** with real asks, identic
 ### H-R12-installed — warm deployment verified
 
 2026-12-12 09:26 UTC+3, [R12 selected](../OPERATIONS.md). Compose validation, health, live ELF, loaded HIP hash and native argv matched. Unauthenticated rejection, authenticated stop/stop and 1111/1130 cached. [Installed original-wire replay](2026-12-12-installed-prefix-r12.json) via existing prefix gate: 43510 cold read then two long appended tool results, 43506 and 44116 reused, 614 and 610 read. Not tool execution or a second TTCR measurement. R11 retained for rollback. Goal active, not reached; night window handed back with no GPU lab.
+
+### H-R12-first-shard — Swift changes the trajectory, not just decode speed
+
+[Original four tasks, live ABBA](2026-12-12-swift-abba-r12.json), amude 4× Vega20, one fresh R12 process per run. A = production UD-Q4_K_M abliterated, B = Swift first shard. Retain the second PLE shard, tokenizer, drafter, sampling, cache, alias and ELF. Separate 40-layer trunk (no predictor) and matching pack; 291/1021 tensors changed. Both **8/8**; A→B **218.458→141.421 s** summed TTCR, **162.721→179.031 generated t/s**. Generated work fell 21,026→10,714. The within-shard repeats reproduced all four trajectories, but none matched across shards. This is a task result, not a 35% kernel improvement or eight independent problems.
+
+[Swift qualification](2026-12-12-swift-gates-r12.json): own GDN/STOP, forced rejection, two actual 349000+16 runs and 349015 reuse + read1 passed. Raw HTTP replay `MISMATCH`: application, finish, usage, generated and prefix counts matched 25/25, all counters 19/25; only adaptive offer/accept counts differed. Task quality on the expanded suite is a separate comparison; never pool its TTCR with the original suite.
+
+### H-AgentOps-depth — separate truncation from incorrect solutions
+
+[Expanded live ABBA](2026-12-12-swift-hard-r12.json), `27831a14`, amude R12. [CPU qualification](../../tools/agentops/CPU_QUALIFICATION_V4.json): all eight starters rejected, references passed 401 checks (269 advanced). On greedy low, seed 1234, 4096 tokens/response, 16384/task, 12 turns, 24 tools, both A and B solved **4/8 in each run**. All advanced attempts ended in `length`, including when the remaining task budget cut the last turn. No suite TTCR. The common four successes took **217.790 vs 141.293 s** across both runs. Repeats reproduced all trajectories within each arm.
+
+Rechecking the final workspaces by digest in isolated CPU guests found 48/51, 98/102 and 47/47 cases failing on prefix-arena, spec-journal and batch-plan for both arms. Trace-rollup failed 21/69 on A and 42/69 on B. No credit for truncated edits or passing only public examples. The frontend can spend 3072/4096 tokens on reasoning; vary answer room separately before inferring an algorithmic limit from this result.

@@ -166,6 +166,13 @@ The [workspace-metadata CPU receipt](CPU_QUALIFICATION_V3.json) adds identical
 directory-listing evidence from independent sandboxes and checks the nested
 workspace export boundary. Its live baseline requires a new, matched run.
 
+The [eight-task receipt](CPU_QUALIFICATION_V4.json) covers 401 checks and 40
+unit and integration tests. At 4096 tokens per completion, a truncation during a
+tool call can leave even a long attempt with an unchanged starter. Report the
+finish reason and check the delivered artifact separately. For a paired budget
+diagnostic use `--max-tokens 8192 --max-output-tokens 16384` on both arms;
+keep these results separate from the 4096-token runs.
+
 ## Live model baseline
 
 The caller establishes an exclusive, idle API window using the installed
