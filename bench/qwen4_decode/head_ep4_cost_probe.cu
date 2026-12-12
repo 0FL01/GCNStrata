@@ -5,6 +5,7 @@
 #undef main
 #include "head_ep4_selected_layer.cuh"
 #include "strata/kernels/gfx_arch.hpp"
+#include "guexact_probe.cuh"
 
 namespace {
 void print_numbers(const std::vector<double>& v){std::printf("[");for(size_t i=0;i<v.size();++i)std::printf("%s%.6f",i?",":"",v[i]);std::printf("]");}
@@ -179,14 +180,16 @@ void selected_own_gate(SelectedLayer& selected,const std::vector<float>& a,const
 int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
-        if(argc==5 && std::string(argv[1])=="--direct512") {
+        if(argc==5 && (std::string(argv[1])=="--direct512" || std::string(argv[1])=="--guexact")) {
+            const bool sidecar=std::string(argv[1])=="--guexact";
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);
             const int layer=Frame(paths.front().c_str()).layer;
             Weights w(argv[2],layer);
             need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
                  "unexpected original direct512 bank");
-            Buffer bank;
+            Buffer bank,packed,sources;
+            if(sidecar) need(layer>=8 && layer<32,"exact GU layers 8..31 only");
             if(cycles) {
                 ck(cudaSetDevice(0),"direct device"); cudaDeviceProp p{};
                 ck(cudaGetDeviceProperties(&p,0),"direct properties");
@@ -195,12 +198,16 @@ int main(int argc,char** argv){
                 need(!std::getenv("STRATA_EXPERT_V2K") && !std::getenv("STRATA_HIP_SWIGLU_FUSED"),"use default native control");
                 bank.init(0,w.blobs.size()); bank.put(w.blobs);
             }
+            std::vector<Bank4> banks;
+            if(sidecar) pack4(w,bank,packed,sources,layer,cycles!=0,banks);
             for(const auto& path:paths) {
                 Frame f(path.c_str()); need(f.layer==layer && f.t<=4 && f.h[12]==65536,"one narrow resident layer per run");
                 std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
                     layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
                     std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
-                if(cycles) direct512_pair(w,f,bank,cycles);
+                if(!cycles && sidecar) gu4_terms(w,f,banks);
+                else if(cycles && sidecar) gu4_pair(w,f,bank,packed,sources,cycles);
+                else if(cycles) direct512_pair(w,f,bank,cycles);
             }
             return 0;
         }

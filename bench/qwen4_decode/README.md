@@ -118,3 +118,21 @@ and restarting with the known-good config/ELF pair.
 
 - `STRATA_Q4_INDEX512=1` specializes contiguous BF16 2048→512 columns at T1–4. The final reduction joins the eight live logical-warp sums per output without materializing the other 24 zeros. The original FMAs and XOR order are retained.
 - `STRATA_IQ4_DIRECT512=1`, `STRATA_Q4_DIRECT512=1`, `STRATA_Q5_DIRECT512=1` independently select the 0–7, 8–31 and 32–39 original expert layouts. Fully resident, local PW0 only, no batch or EP. Do not mix with `STRATA_Q4_KQUANT_REUSE=1`. Each 32-neuron tile publishes hidden Q8 directly, followed by output-parallel Down in original route slots. Check four `direct512` startup masks before interpreting a timing. Test `qwen4_head_ep4_cost_probe --direct512 GGUF CAPTURE_CSV 32` on actual mixed inputs; require hidden, per-entry Down and combined parity. Use a matched native arm to price the whole runtime.
+
+### Exact Q4_K GU metadata experiment (R7, gfx906)
+
+Toggle `STRATA_Q4_GU_EXACT=0` (default DIRECT512 control) vs `1` on the same ELF. Requires original all-resident PP4 split 10/20/30, HEAD_TP4, MICRO4, spec8 single-stream serve, explicit `--pipeline-windows 0`, and `STRATA_IQ4_DIRECT512=1 STRATA_Q4_DIRECT512=1 STRATA_Q5_DIRECT512=1`. Keep cache6, separate prefixes (`q4k-gu-exact-direct512-v1`), no other sidecar. Require four `GU4_EXACT_READY` lines and `GU4_EXACT_ACTIVE`; `GU4_EXACT_REJECT` means insufficient preallocation capacity. Preserve max(configured reserve,768 MiB) plus 512 MiB at startup, recheck reserve after capture.
+
+L8–31 only: expand the 12 scale/min bytes per 256 weights to four little-endian words (s0,s1,m0,m1), not the weights. Cost 64/320/320/64 MiB plus pointers and status. With a future independent 3dfd742a Down bank, budget 2824/3080/3080/616 MiB plus metadata before reserves, not measured admission. Original FP16 dm and raw 4-bit codes stay in place. Two masked DP4A inputs use `q·x = (q−8)·x + 8 sum(x)` without computing a signed correction. Reuse each lane's two Q8 slices and sums over four gates and four ups, preserve both FP scale/min accumulations, block sequence and XOR tree. Includes T1; original Down, other layers and prefill untouched.
+
+From `~/strata-rd/pp8-gu` with the HEAD_EP4_COMPONENTS probe built:
+
+```bash
+export PROBE=probe/qwen4_head_ep4_cost_probe
+ROCR_VISIBLE_DEVICES='' bash source/bench/qwen4_decode/guexact_fixtures.sh 0 {8..31} >cpu-terms.jsonl
+# Only under a separate exclusive GPU reservation:
+ROCR_VISIBLE_DEVICES=0 bash source/bench/qwen4_decode/guexact_fixtures.sh 2 8 20 31 >smoke.jsonl
+ROCR_VISIBLE_DEVICES=0 bash source/bench/qwen4_decode/guexact_fixtures.sh 32 {8..31} >timing.jsonl
+```
+
+Zero cycles: require 24 `gu4_pack` metadata roundtrips and 192 `gu4_terms` integer checks using host quantization of actual T1–4 inputs. This does not test GPU rounding. With cycles require 24 `guexact_pack` device-vs-host matches and 192 `guexact` rows with `exact` and `slot_guards` true. Compare hidden Q8 bytes, Down parts and captured combines; check bad IDs, invalid/permuted slots, poison and recovery. `r6_full_us` and `exact_full_us` measure quantization through combine in ABBA after three warm cycles. Require integrated warm replay, rollback, STOP, 350K, task outcomes, yield and TTCR before promotion.

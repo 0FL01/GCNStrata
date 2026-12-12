@@ -82,6 +82,15 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
                             const uint8_t* cache, const unsigned long long* offsets, size_t stride,
                             const void* xq, void* scratch, float* parts, uint32_t* error, void* stream);
 
+// MICRO4 immutable owners: original Down, resident-only exact Q4_K GU metadata sidecar.
+inline constexpr size_t kGu4Bytes = 8192 * 16;
+bool qwen4_gu4_pack(const int32_t* resident, const uint8_t* cache, const unsigned long long* offsets,
+                      uint8_t* bank, const uint8_t** sources, uint32_t* error, void* stream);
+void native_qwen4_gu4(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
+                        const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
+                        const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
+                        uint32_t* error, void* stream);
+
 /// A770 port (STRATA_PF_XMX=2): up to kXmxGroupMax experts' products in one XMX launch, the weights decoded from the
 /// quantized rows into local memory.  Expert i: Y_i[cnt[i]][N] = X_i . W_i^T (X FP16, Y FP32, rows back to back).
 /// gate/up: b != nullptr (a = gate, b = up rows of n_embd = K; the output's virtual rows interleave gate/up);
