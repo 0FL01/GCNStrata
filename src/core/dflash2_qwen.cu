@@ -1135,6 +1135,14 @@ void Drafter::mirror(const uint16_t* host_half, int64_t p, int rows) {
     context(d.mirror_taps,p,rows);
     check(cudaEventRecord(d.events[2],d.st), "mirror end");
 }
+// Only the three real PP2 taps traverse PCIe. Expand L28 into the two
+// unavailable positions while converting the private suffix to float.
+__global__ void eager_unpack(const __half* src, float* dst) {
+    const int i = blockIdx.x * 256 + threadIdx.x;
+    const int tap = (i / kWidth) % 5;
+    const int row = i / kTapWidth;
+    dst[i] = __half2float(src[(row * 3 + (tap < 3 ? tap : 2)) * kWidth + i % kWidth]);
+}
 // Spare suffix slots never alias the rolling committed mirror, even on wrap.
 // Do not advance lo/hi: the next real mirror starts at p, not p+rows.
 void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor, Timing& t, uint16_t* output) {
@@ -1145,9 +1153,9 @@ void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor
     const OnDevice on(d.device);
     const int size = rows * kTapWidth;
     check(cudaEventRecord(d.events[11],d.st), "partial start");
-    check(cudaMemcpyAsync(d.mirror_half,input,size*sizeof(__half),cudaMemcpyHostToDevice,d.st), "partial taps");
+    check(cudaMemcpyAsync(d.mirror_half,input,rows*3*kWidth*sizeof(__half),cudaMemcpyHostToDevice,d.st), "partial taps");
     check(cudaEventRecord(d.events[12],d.st), "partial copied");
-    offload_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
+    eager_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
     d.append(d.mirror_taps,p,rows,true);
     check(cudaEventRecord(d.events[0],d.st), "partial encoded");
     d.block_packed(anchor,p+rows,kBlock,&t,rows);
@@ -1189,10 +1197,10 @@ void Drafter::replay_body(int32_t anchor, int64_t p, int n, Timing& t, uint16_t*
     check(cudaGetLastError(), "private body launch");
     if (!defer) drain_body(t,host_out!=nullptr);
 }
-void Drafter::drain_body(Timing& t, bool host_out) {
+void Drafter::drain_body(Timing& t, bool host_out, bool signaled) {
     auto& d = *impl_;
     const OnDevice on(d.device);
-    check(cudaStreamSynchronize(d.st), "private body drain");
+    if (!signaled) check(cudaStreamSynchronize(d.st), "private body drain");
     check(cudaEventElapsedTime(&t.layers_ms,d.events[0],d.events[1]), "time private body");
     if (host_out) check(cudaEventElapsedTime(&t.total_ms,d.events[1],d.events[2]), "time residual");
     for (int i=0; i<t.replay; ++i)

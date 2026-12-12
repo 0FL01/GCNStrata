@@ -21,6 +21,14 @@ class OffloadBody {
     uint16_t *input = nullptr, *output = nullptr, *discard = nullptr;
     cudaStream_t landing{};
     cudaEvent_t arrival[2]{};
+    struct Completion {
+        uint32_t *host=nullptr, *device=nullptr;
+        void init() {
+            check(hipHostMalloc((void**)&host,64,hipHostMallocMapped | hipHostMallocCoherent));
+            check(cudaHostGetDevicePointer((void**)&device,host,0));
+        }
+        void reset() const { __atomic_store_n(host,0u,__ATOMIC_RELEASE); }
+    } returned, landed;
     int copied = 0;
     Clock::time_point started;
     double pack_ms = 0, submit_ms = 0;
@@ -51,7 +59,7 @@ public:
 #if defined(__x86_64__) && defined(__GNUC__)
         if (!__builtin_cpu_supports("f16c")) throw std::runtime_error("F16C required");
 #endif
-        late=std::getenv("STRATA_OFF13_LATE")!=nullptr;
+        late=std::getenv("STRATA_OFF13_EAGER")!=nullptr;
         if (late && (dev!=0 || gate!=2 || (mode && mode!=5) || n!=8 || passes!=1 ||
                      std::getenv("STRATA_OFF13_QUEUE") || std::getenv("STRATA_OFF13_DEFER")))
             throw std::invalid_argument("late probe requires PP2 -> PP0 single B8");
@@ -63,9 +71,11 @@ public:
         options.body_only=true;
         body=std::make_unique<Draft>(path,target,dev,options);
         check(cudaMallocHost(reinterpret_cast<void**>(&input),128*taps*sizeof(uint16_t)));
+        if (late) returned.init();
         if (wire) {
             check(cudaMallocHost(reinterpret_cast<void**>(&output),n*width*sizeof(uint16_t)));
             const core::OnDevice receiver(3);
+            if (late) landed.init();
             check(cudaStreamCreateWithFlags(&landing,cudaStreamNonBlocking));
             for (auto& ev:arrival) check(cudaEventCreate(&ev));
             check(cudaMalloc(&discard,n*width*sizeof(uint16_t)));
@@ -78,12 +88,14 @@ public:
         if (body) {
             const core::OnDevice on(dev);
             if (cudaStreamSynchronize(body->stream())!=cudaSuccess) return;
+            if (returned.host) (void)cudaFreeHost(returned.host);
             body.reset();
         }
         const core::OnDevice receiver(3);
         if (landing && cudaStreamSynchronize(landing)!=cudaSuccess) return;
         for (auto ev:arrival) if (ev) (void)cudaEventDestroy(ev);
         if (landing) (void)cudaStreamDestroy(landing);
+        if (landed.host) (void)cudaFreeHost(landed.host);
         if (discard) (void)cudaFree(discard);
         if (input) (void)cudaFreeHost(input);
         if (output) (void)cudaFreeHost(output);
@@ -113,43 +125,45 @@ public:
                      pack_ms,submit_ms,dma,encode,wait,elapsed(started));
         copied=0;
     }
-    // Only the worker polls; never wait inside a coupled graph or enqueue a
-    // device-side gate. Stop the diagnostic on timeout, without reusing buffers.
-    template<class Query> static void await(Query query, Clock::time_point deadline) {
-        for (;;) {
-            auto status=query();
-            if (status==cudaSuccess) return;
-            if (status!=cudaErrorNotReady) check(status);
-            if (Clock::now()>=deadline) throw std::runtime_error("late probe timeout");
+    // No HIP query or GPU wait in the coupled window. A signaled stream
+    // has passed its DMA and final timing event before releasing the CPU.
+    static void await(const uint32_t* word, uint32_t expected, Clock::time_point deadline) {
+        unsigned polls=0;
+        while (__atomic_load_n(word,__ATOMIC_ACQUIRE)!=expected) {
+            if (!(++polls & 4095u) && Clock::now()>=deadline)
+                throw std::runtime_error("eager probe timeout");
+#if defined(__x86_64__)
+            _mm_pause();
+#else
             std::this_thread::yield();
+#endif
         }
     }
-    void partial(int64_t p, int rows, int anchor, core::dflash2_qwen::Timing& t) {
+    void partial(const uint16_t* mailbox, int64_t p, int rows, int anchor, core::dflash2_qwen::Timing& t) {
         if (copied || rows<1 || rows>8) throw std::logic_error("partial staging reuse");
-        for (int r=0; r<rows; ++r) {
-            auto* dst=input+r*taps;
-            pack(kernels::dflash_qwen::sink_row(p+r),dst,3*width);
-            for (int j=3; j<5; ++j) std::memcpy(dst+j*width,dst+2*width,width*sizeof(*dst));
-        }
-        if (!mode) return; // matched sham includes CPU pack
+        if (!mode) return;
+        const core::OnDevice on(dev);
+        returned.reset();
         t.replay=5;
-        body->provisional(input,p,rows,anchor,t,output);
+        body->provisional(mailbox,p,rows,anchor,t,output);
+        kernels::eager_done(returned.device,body->stream());
     }
     void complete_partial(Clock::time_point deadline) {
         if (!mode) return;
-        const core::OnDevice on(dev);
-        await([&]{return cudaStreamQuery(body->stream());},deadline);
+        await(returned.host,1,deadline);
         if (wire) {
             const core::OnDevice receiver(3);
+            landed.reset();
             check(cudaEventRecord(arrival[0],landing));
             check(cudaMemcpyAsync(discard,output,n*width*sizeof(uint16_t),cudaMemcpyHostToDevice,landing));
             check(cudaEventRecord(arrival[1],landing));
-            await([&]{return cudaEventQuery(arrival[1]);},deadline);
+            kernels::eager_done(landed.device,landing);
+            await(landed.host,1,deadline);
         }
     }
     void partial_times(core::dflash2_qwen::Timing& t, float& dma, float& encode) const {
         if (!mode) return;
-        body->drain_body(t,wire);
+        body->drain_body(t,wire,true);
         body->provisional_times(dma,encode);
         if (wire) {
             const core::OnDevice receiver(3);

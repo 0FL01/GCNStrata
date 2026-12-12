@@ -634,7 +634,7 @@ Verifier::~Verifier() {
     if (arena_) cudaFree(arena_);
     if (hcount_d_) cudaFree(hcount_d_);
     void* hosts[] = {h_tok_, h_step_, h_pos_, h_commit_, h_ple_, h_out_, h_x_, h_ids_, h_w_, h_seq_, h_flag_, h_ymiss_,
-                     h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
+                     h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_, eager_host_};
     for (void* h : hosts)
         if (h) cudaFreeHost(h);
 }
@@ -915,6 +915,19 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     Bump real;
     real.base = (uint8_t*) arena_;
     carve(real);
+    if (device_ == 2 && std::getenv("STRATA_OFF13_EAGER") && !eager_host_) {
+        constexpr size_t bytes = 64 + 8 * 3 * 2048 * sizeof(uint16_t);
+        if (!strata::kernels::dflash_qwen::kBlockInput || N != 2048 || lb_ != 20 || le_ != 30 ||
+            !std::getenv("STRATA_OFF13") || !taps_ ||
+            hipHostMalloc((void**)&eager_host_, bytes, hipHostMallocMapped | hipHostMallocPortable |
+                          hipHostMallocCoherent) != hipSuccess ||
+            cudaHostGetDevicePointer((void**)&eager_dev_, eager_host_, 0) != cudaSuccess) {
+            err = "eager probe needs coherent PP2 20:30 block taps"; return false;
+        }
+        std::memset(eager_host_, 0, bytes);
+        std::fprintf(stderr,"EAGER13_READY owner=2 layers=20,24,28 width=2048 bytes=%zu\n",bytes);
+    }
+
     if (Qwen4DensePeers::selective_requested()) {
         if (g.n_layers != 40 || N != 2048 || C != 8192 || ZV != 4096 || NH*2*HD != 8192 || n_vocab_ != 248320) {
             err="verify: selective TP output geometry differs"; return false;
@@ -1558,7 +1571,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                 // Qwen4's checkpoint consumes the mixed, normalized block input.
                 // gr_read_group has materialized mixed_ on this stream already.
-                if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
+                if (eager_dev_ && !batch_rec_ && T <= 8 && tk < 3) {
+                    eager_tap(dst, mixed_ + (size_t)tb * N, n, tb, tk,
+                              tk == 2 && te == T ? T : 0, eager_dev_, cs);
+                } else if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
                         (size_t) N * sizeof(float), (size_t) N * sizeof(float), n, cudaMemcpyDeviceToDevice, cs) != cudaSuccess) {
                     err = "verify: Qwen4 DFlash2 block-input tap copy";
                     return false;
@@ -3871,10 +3887,6 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
             if (dq::kTapLayers[k] + 1 >= lb_ && dq::kTapLayers[k] + 1 < le)
                 dq::sink_stage_rows(taps_ + (size_t) k * g.n_embd, T, (int64_t) dq::kTaps * g.n_embd, (int) g.n_embd, k, pos0, cs_);
         if (cudaEventRecord(sink_ev_, cs_) != cudaSuccess) { err = "verify: DFlash2 taps event record"; return false; }
-        if (late_probe_ && device_ == 2) {
-            if (lb_ > 20 || le <= 28 || !dq::kBlockInput || T > 8) { err = "late PP2 tap ownership"; return false; }
-            late_probe_->staged(sink_ev_);
-        }
         return true;
     };
     if (chain) {   // capture the next stage's window here, on this thread, so the helper only stages and launches

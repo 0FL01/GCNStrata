@@ -1702,6 +1702,27 @@ bool pdl_supported() {
 namespace {
 __device__ inline uint32_t hs_ld(const uint32_t* p) { return __hip_atomic_load(p, __ATOMIC_ACQUIRE, __HIP_MEMORY_SCOPE_SYSTEM); }
 __device__ inline void hs_st(uint32_t* p, uint32_t v) { __hip_atomic_store(p, v, __ATOMIC_RELEASE, __HIP_MEMORY_SCOPE_SYSTEM); }
+// One CTA per group/tap replaces the strided D2D graph node. Keep the
+// original FP32 values in taps_; only the disposable mirror is quantized.
+// The owner stream serializes taps and groups. Fence each lane's PCIe stores
+// before leaving each CTA; only the last L28 CTA releases the whole suffix.
+__global__ void eager_tap_kernel(float* dst, const float* src, int rows, int first, int tap,
+                                 int last_width, uint32_t* box) {
+    auto* out = reinterpret_cast<__half*>(box + 16);
+    for (int i = threadIdx.x; i < rows * 2048; i += blockDim.x) {
+        const int row = i / 2048, c = i % 2048;
+        const float x = src[i];
+        dst[row * 5 * 2048 + c] = x;
+        out[((first + row) * 3 + tap) * 2048 + c] = __float2half(x);
+    }
+    __threadfence_system();
+    __syncthreads();
+    if (threadIdx.x == 0 && last_width) hs_st(box, uint32_t(last_width));
+}
+__global__ void eager_done_kernel(uint32_t* word) {
+    __threadfence_system();
+    hs_st(word, 1);
+}
 constexpr uint64_t kHsTimeout = 375000000ull;   // 15 s of s_memrealtime (25 MHz on gfx906), inside the 20 s window watchdog
 __global__ void head_split_publish_kernel(const uint4* __restrict__ xq, int n16, uint4* hin, uint32_t* hseq,
                                           uint32_t* ctr) {
@@ -1759,6 +1780,15 @@ __global__ void head_split_peer_out_kernel(const float4* __restrict__ y, int tot
     }
 }
 }  // namespace
+void eager_tap(float* dst, const float* src, int rows, int first, int tap, int last_width,
+               uint32_t* mapped, void* stream) {
+    eager_tap_kernel<<<1,256,0,static_cast<cudaStream_t>(stream)>>>(dst,src,rows,first,tap,last_width,mapped);
+    check("eager_tap");
+}
+void eager_done(uint32_t* mapped, void* stream) {
+    eager_done_kernel<<<1,1,0,static_cast<cudaStream_t>(stream)>>>(mapped);
+    check("eager_done");
+}
 void head_split_publish(const void* xq, int bytes, void* hin, uint32_t* hseq, uint32_t* ctr, void* stream) {
     head_split_publish_kernel<<<1, 256, 0, static_cast<cudaStream_t>(stream)>>>(static_cast<const uint4*>(xq), bytes / 16,
                                                                               static_cast<uint4*>(hin), hseq, ctr);

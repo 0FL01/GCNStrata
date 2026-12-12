@@ -44,35 +44,15 @@ public:
         for (int i=0; i<4; ++i) anchors[i]=tokens[i%T];
         timing = {};
         helpers=-1; // odd widths have no target TP4 publication
+        uint32_t* box=nullptr;
         if (draft.late) {
-            if (T<1 || T>8) return false;
+            box=ver.eager_box();
+            if (!box || T<1 || T>8 || worker.joinable()) return false;
+            // Single in-flight window. Prior run drained PP2 and finish joined
+            // the consumer (including PP0 DMA) before this reset. No captured
+            // node resets the box, so first-window and replay flags cannot race.
+            __atomic_store_n(box,0u,__ATOMIC_RELEASE);
             hooks.before_helpers=[this]{ helpers=now(); };
-            // Called on the PP2 owner only AFTER this epoch's sink event record.
-            // The ring cannot be reused until finish joins this worker.
-            hooks.staged=[this,&draft,p,T,anchor=tokens[T-1]](cudaEvent_t ev) {
-                if (worker.joinable()) { failed=true; return; }
-                queued=now();
-                try {
-                    worker=std::thread([this,&draft,p,T,anchor,ev] {
-                        try {
-                            woke=now();
-                            const auto deadline=Clock::now()+std::chrono::seconds(5);
-                            {
-                                const core::OnDevice on(2);
-                                OffloadBody::await([&]{return cudaEventQuery(ev);},deadline);
-                            }
-                            launch=now();
-                            draft.partial(p,T,anchor,timing);
-                            submitted_at=now();
-                            draft.complete_partial(deadline);
-                            done=now();
-                        } catch (const std::exception& e) {
-                            std::fprintf(stderr,"late replay: %s\n",e.what());
-                            failed=true;
-                        }
-                    });
-                } catch (...) { failed=true; }
-            };
         }
         for (int i=0; i<4; ++i) {
             const core::OnDevice on(i);
@@ -80,15 +60,25 @@ public:
             stage.submitted = false;
             if (!stage.begin && (cudaEventCreate(&stage.begin)!=cudaSuccess || cudaEventCreate(&stage.end)!=cudaSuccess)) return false;
         }
-        submitted = [this,&draft,anchors,p,gate,enqueue](int dev, cudaStream_t stream) {
+        submitted = [this,&draft,anchors,p,gate,enqueue,box,T,anchor=tokens[T-1]](int dev, cudaStream_t stream) {
             if (dev<0 || dev>=4 || cudaEventRecord(pp[dev].end,stream)!=cudaSuccess) { failed=true; return; }
             pp[dev].submitted = true;
-            if (draft.late || dev!=gate) return;
+            if (dev!=gate) return;
             queued=now();
             try {
-                worker = std::thread([this,&draft,anchors,p,gate,enqueue] {
+                worker = std::thread([this,&draft,anchors,p,gate,enqueue,box,T,anchor] {
                     try {
                         woke=now();
+                        if (box) {
+                            const auto deadline=Clock::now()+std::chrono::seconds(5);
+                            OffloadBody::await(box,T,deadline);
+                            launch=now();
+                            draft.partial(reinterpret_cast<const uint16_t*>(box+16),p,T,anchor,timing);
+                            submitted_at=now();
+                            draft.complete_partial(deadline);
+                            done=now();
+                            return;
+                        }
                         {
                             const core::OnDevice on(gate);
                             if (enqueue) draft.enqueue_after(pp[gate].end);
@@ -124,7 +114,7 @@ public:
             float dma=0,encode=0;
             try { draft.partial_times(timing,dma,encode); }
             catch (const std::exception& e) { std::fprintf(stderr,"late timing: %s\n",e.what()); return false; }
-            std::fprintf(stderr,"LATE13 %lld %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %d %d\n",
+            std::fprintf(stderr,"EAGER13 %lld %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %d %d\n",
                          (long long)p,T,launch,submitted_at,done,helpers,verify,joined_worker,dma,encode,
                          timing.layers_ms,timing.total_ms,timing.selector_ms,helpers<0 ? -1 : int(done<=helpers),int(done<=verify));
         }
