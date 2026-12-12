@@ -1247,6 +1247,27 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         return !batch_rec_ && direct512_layers_ && (direct512_layers_ & (uint64_t(1) << l)) &&
                ar_on() && !ep4 && !ep_helper_.enabled() && n >= 1 && n <= 4;
     };
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    // Bit 0 selects local T1, bit 1 selects local T2..4, including MICRO.
+    static const int down_k8 = [] {
+        const char* e = std::getenv("STRATA_Q4_DOWN_K8");
+        if (!e) return 0;
+        if (*e < '0' || *e > '3' || e[1]) {
+            std::fprintf(stderr,"STRATA_Q4_DOWN_K8 requires 0..3\n"); std::abort();
+        }
+        return *e - '0';
+    }();
+    int k8_count[2]{};
+    if (down_k8 && (!micro_requested || qwen4_micro_pipeline_setting()!=4 || exact_slots_.size()!=2560 ||
+        max_t_!=8 || T<1 || T>max_t_ || K!=8 || N!=2048 || NE!=256 || g.n_ff!=512 ||
+        !ar_on() || !native_moe_combine_enabled() || !dec_batch || !w_ || !shared_ || !bo_ ||
+        !m_plan_err_ || !hit_scratch_ || !nat_xq_ || !ids_ || !slot_off_d_ || hits_.n_slots!=2560 ||
+        ep4 || ep_helper_.enabled() || remote_opt_ || loop_steps_ || batch_rec_ || prof_on_ || phase_trace ||
+        g_lfuse() || !strata::kernels::cpu::expert_layout().native)) {
+        err="verify: DOWN_K8 requires exact resident MICRO4, native K8 combine and plain shared output";
+        return false;
+    }
+#endif
     // Require the selected exact path on a width change (including T1).
     if (!exact_slots_.empty()) {
         for (int group=0; group<G; ++group)
@@ -2466,6 +2487,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #endif
     const bool fuse_head_gr = !loop_steps_ && fuse_head_gr_env && (le_ == g.n_layers) && (head_ != nullptr && head_->loaded()) &&
                               !cvec().covers(g.n_layers - 1);
+    const bool shared_join = sh_stream_on() && !prof_on_ && sh_cs_ && ev_fork_ && ev_join_;
     auto post = [&](int64_t l, int grp) -> bool {
         const int tb = tb_[grp], te = te_[grp], n = te - tb;
         const uint32_t ring = (uint32_t) ((l - lb_) * G + grp + 1);
@@ -2515,6 +2537,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                hit_xs_ + (size_t) tb * (N / 32), hit_scratch_, dst_buf, cs);
             }
         };
+        bool down_combined = false;
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        const bool fuse_k8 = (down_k8 & (n == 1 ? 1 : 2)) != 0;
+        if (fuse_k8 && (!direct512(l,n) || !lay.native || tb<0 || te>T || sg_gated_[grp] ||
+            qwen4_affine_gu::active_layer(l) || l<lb_ || l>=le_ ||
+            !(l<32 ? down5_layer(l) && down5_sources_ : tail56_layer(l) && tail56_sources_))) {
+            err="verify: DOWN_K8 lost exact sidecar or shared ownership"; return false;
+        }
+#endif
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
@@ -2559,16 +2590,21 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
 #if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
             } else if (direct512(l, n)) {
                 Q4PhaseExpertScope phase_scope(phase_width, T, int(l), step_ + kStepPos, cs);
+                // GU and shared remain concurrent. Only the fused Down reads
+                // shared, so the exact launcher consumes the join after GU.
+                const Qwen4DownK8 k8{w_+tb*K, shared_+tb*N, bo_+tb*N, shared_join ? ev_join_ : nullptr};
+                down_combined = fuse_k8;
+                if (down_combined) ++k8_count[l>=32];
                 if (down5_layer(l)) {
                     native_qwen4_down5(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,down5_bank_+size_t(l-down5_first_)*256*kDown5Bytes,
                         down5_sources_+size_t(l-down5_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
-                        hit_scratch_,parts_out,m_plan_err_,cs);
+                        hit_scratch_,parts_out,m_plan_err_,cs,fuse_k8 ? &k8 : nullptr);
                 } else if (tail56_layer(l)) {
                     native_qwen4_tail56(lay.fmt[l].gu_type,ids_+tb*K,n,hits_.d_res+l*NE,hits_.cache_base,
                         slot_off_d_,tail56_bank_+size_t(l-tail56_first_)*256*kTail56Bytes,
                         tail56_sources_+size_t(l-tail56_first_)*256,nat_xq_+size_t(tb)*(N/32)*36,
-                        hit_scratch_,parts_out,m_plan_err_,cs);
+                        hit_scratch_,parts_out,m_plan_err_,cs,fuse_k8 ? &k8 : nullptr);
                 } else {
                     native_qwen4_direct512(lay.fmt[l].gu_type, ids_ + tb * K, n, hits_.d_res + l * NE, int(hits_.n_slots),
                         hits_.cache_base, slot_off_d_, hits_.blob, nat_xq_ + (size_t)tb * (N / 32) * 36,
@@ -2645,11 +2681,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         // Same condition as `sh_fork` above, which is per group and out of scope here: wait only when the fork
         // actually ran (a wait on an event never recorded is a no-op, but saying it outright reads better).
-        if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
+        if (!down_combined && shared_join) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
         phase_stamp(Q4Phase::SharedJoinDone, int(l));
-        if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
+        if (down_combined) {
+            // bo_ is final. Capture, control vectors, handoff and head are unchanged.
+        } else if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
             } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
@@ -2693,6 +2731,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     };
 
     auto report_tile = [&] {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (down_k8) std::fprintf(stderr,"DOWN_K8=%d device%d T%d groups=%d down5=%d tail56=%d join=%s\n",
+            down_k8,device_,T,G,k8_count[0],k8_count[1],shared_join ? "after_gu" : "serial");
+#endif
         if (!tile_requested) return;
         int pairs = 0;
         for (int grp = 0; grp < G; ++grp) pairs += te_[grp] - tb_[grp] == 2;

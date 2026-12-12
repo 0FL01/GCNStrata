@@ -30,6 +30,66 @@ __device__ __forceinline__ float partial5(uint4 w,unsigned sm,unsigned dm,const 
     return 0.0f+(d*sd-m*mn);
 }
 
+__device__ __forceinline__ float exact_down_value(const Bank5& bank,const unsigned* hidden,int entry,int i,int lane) {
+    const unsigned* x=hidden+entry*144+(lane/4)*18;
+    const int pair=(i/16)*8+lane/4;
+    const float lo=partial5(bank.words[0][i],bank.sm[pair],bank.dm[2*(i/16)],x);
+    const float hi=partial5(bank.words[1][i],bank.sm[pair+4],bank.dm[2*(i/16)+1],x+72);
+    float y=lo+hi; // original XOR 16
+#pragma unroll
+    for(int delta=8;delta;delta>>=1) y+=__shfl_xor_sync(0xffffffff,y,delta,16);
+    return y;
+}
+
+// Four output columns per CTA. Wave e owns expert e; each 16-lane
+// subgroup computes one unweighted column with the original sidecar tree.
+// Bad routes must still reach the barrier and suppress the entire token.
+template<class Bank,class Hidden>
+__global__ void __launch_bounds__(512) exact_down_k8(const Bank* banks,const int32_t* ids,
+        const uint8_t* const* resolved,const uint8_t* const* sources,const Hidden* hidden,
+        const float* weights,const float* shared,float* output,volatile uint32_t* error) {
+    __shared__ float part[8][4];
+    __shared__ unsigned invalid[8];
+    const int tid=threadIdx.x, wave=tid/64, lane=tid%16, token=blockIdx.y;
+    const int entry=8*token+wave, id=ids[entry], i=64*blockIdx.x+tid%64;
+    const bool valid=unsigned(id)<256 && resolved[entry] && resolved[entry]==sources[id];
+    if(!(tid%64)) {
+        invalid[wave]=!valid;
+        if(!valid && !blockIdx.x) { *error=1; __threadfence_system(); }
+    }
+    if(valid) {
+        const float y=exact_down_value(banks[id],hidden,entry,i,lane);
+        if(!lane) part[wave][(tid%64)/16]=y;
+    }
+    __syncthreads();
+    if(tid<4) {
+        unsigned bad=0;
+#pragma unroll
+        for(int e=0;e<8;++e) bad|=invalid[e];
+        if(bad) return;
+        // native_moe.cu combine<false,false>: one rounded product, then
+        // seven contracted additions in router order, then shared plain.
+        const float* w=weights+8*token;
+        float sum=part[0][tid]*w[0];
+#pragma unroll
+        for(int e=1;e<8;++e) sum=fmaf(part[e][tid],w[e],sum);
+        const int col=token*2048+4*blockIdx.x+tid;
+        output[col]=sum+shared[col];
+    }
+}
+
+template<class Bank,class Hidden>
+void launch_down_k8(const Bank* banks,const int32_t* ids,const uint8_t* const* resolved,
+                    const uint8_t* const* sources,const Hidden* hidden,int tokens,const Qwen4DownK8& k,
+                    uint32_t* error,cudaStream_t s) {
+    // Do not wait before GU/HQ: it is independent of the shared fork.
+    if(k.join && cudaStreamWaitEvent(s,static_cast<cudaEvent_t>(k.join),0)!=cudaSuccess) {
+        std::fprintf(stderr,"down_k8: shared join failed\n"); std::exit(1);
+    }
+    exact_down_k8<<<dim3(512,tokens),512,0,s>>>(banks,ids,resolved,sources,hidden,k.weights,k.shared,k.output,error);
+    check("exact_down_k8");
+}
+
 __global__ void __launch_bounds__(256) down5_kernel(const Bank5* banks,const int32_t* ids,
         const uint8_t* const* resolved,const uint8_t* const* sources,const unsigned* hidden,
         float* parts,volatile uint32_t* error) {
@@ -41,13 +101,7 @@ __global__ void __launch_bounds__(256) down5_kernel(const Bank5* banks,const int
         return;
     }
     const auto& bank=banks[id];
-    const unsigned* x=hidden+entry*144+(lane/4)*18;
-    const int pair=(i/16)*8+lane/4;
-    const float lo=partial5(bank.words[0][i],bank.sm[pair],bank.dm[2*(i/16)],x);
-    const float hi=partial5(bank.words[1][i],bank.sm[pair+4],bank.dm[2*(i/16)+1],x+72);
-    float y=lo+hi; // original XOR 16
-#pragma unroll
-    for(int delta=8;delta;delta>>=1) y+=__shfl_xor_sync(0xffffffff,y,delta,16);
+    const float y=exact_down_value(bank,hidden,entry,i,lane);
     if(!lane) parts[entry*2048+i/16]=y;
 }
 
@@ -97,7 +151,8 @@ bool qwen4_down5_pack(const int32_t* resident, const uint8_t* cache, const unsig
 void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
-                        uint32_t* error, void* stream) {
+                        uint32_t* error, void* stream, const Qwen4DownK8* k8) {
+    if(tokens<1 || tokens>8) { std::fprintf(stderr,"down5: invalid width\n"); std::exit(1); }
     auto s=static_cast<cudaStream_t>(stream);
     int entries=tokens*8;
     auto** resolved=static_cast<const uint8_t**>(scratch);
@@ -113,6 +168,8 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
     else { std::fprintf(stderr,"down5: unsupported GU %d\n",gu_type); std::exit(1); }
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
+    if(k8) return launch_down_k8(reinterpret_cast<const Bank5*>(bank),ids,resolved,sources,
+                                  reinterpret_cast<const unsigned*>(hq),tokens,*k8,error,s);
     down5_kernel<<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
         sources,reinterpret_cast<const unsigned*>(hq),parts,error);
     check("down5/down");

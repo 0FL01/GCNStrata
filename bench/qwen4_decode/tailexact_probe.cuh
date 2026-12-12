@@ -174,13 +174,14 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
             offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
     });
-    b.make(0,s,[&] {
+    auto sidecar=[&](const K::Qwen4DownK8* k8) {
         in.quantize();
         K::native_qwen4_tail56(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
+            parts.as<float>(),error.as<uint32_t>(),s,k8);
+        if(!k8) in.combine(parts,out);
+    };
+    b.make(0,s,[&] { sidecar(nullptr); });
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(in.begin,s),"begin"); ck(cudaGraphLaunch(graph.exec,s),"launch");
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
@@ -225,6 +226,7 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
     resident.put(slots);
     run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
+    const auto k8=probe_down_k8(in,b,sidecar,run,abba,parts,out,error,resident,slots,scratch,hidden,hq);
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
     std::printf(R"({"kind":"tailexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
     auto emit=[](const char* key,const std::vector<double>& v) {
@@ -233,6 +235,10 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
         std::printf("]");
     };
     emit("r7_full_us",full[0]); emit("exact_full_us",full[1]);
+    if(!k8[0].empty()) {
+        std::printf(",\"k8_exact\":true,\"k8_slot_guards\":true");
+        emit("sidecar_full_us",k8[0]); emit("k8_full_us",k8[1]);
+    }
     std::puts("}");
 }
 }

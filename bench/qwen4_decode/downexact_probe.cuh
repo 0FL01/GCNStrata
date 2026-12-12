@@ -103,6 +103,51 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
+// Same captured fixture, GU, pack and quantization for both full chains.
+// This measures a ready shared input; only matched Swift measures fork slack.
+template<class Sidecar,class Run,class Abba>
+std::array<std::vector<double>,2> probe_down_k8(Shared& in,Graph& base,Sidecar sidecar,Run run,Abba abba,
+        Buffer& parts,Buffer& out,Buffer& error,Buffer& resident,const std::vector<int32_t>& slots,
+        Buffer& scratch,const std::vector<uint8_t>& hidden,size_t hq) {
+    const char* mode=std::getenv("STRATA_Q4_DOWN_K8");
+    if(!mode) return {};
+    need(*mode>='0' && *mode<='3' && !mode[1],"DOWN_K8 mode");
+    const auto& f=in.f;
+    if(!((*mode-'0') & (f.t==1 ? 1 : 2))) return {};
+    Graph fused;
+    const K::Qwen4DownK8 k{in.w.as<float>(),in.sh.as<float>(),out.as<float>(),nullptr};
+    fused.make(0,in.stream,[&] { sidecar(&k); });
+    auto poison=[&](Buffer& b) { ck(cudaMemsetAsync(b.data,255,b.bytes,in.stream),"K8 poison"); };
+    poison(parts); poison(out); poison(scratch);
+    run(fused); require_exact(out,f.output,"K8 captured combine");
+    auto tmp=scratch.get();
+    need(!std::memcmp(hidden.data()+hq,tmp.data()+hq,f.t*8*576),"K8 hidden mismatch");
+    need(parts.get()==std::vector<uint8_t>(parts.bytes,255),"K8 wrote parts");
+    const std::vector<uint8_t> clean(4);
+    need(error.get()==clean,"K8 valid route error");
+    auto us=abba(base,fused);
+    require_exact(out,f.output,"K8 ABBA repeat");
+    auto reject=[&](int entry) {
+        poison(out); run(fused);
+        need(error.get()!=clean,"K8 corrupt route accepted");
+        const auto x=scratch.get(), y=out.get();
+        need(!read5<const uint8_t*>(x.data()+entry*sizeof(void*)),"K8 stale GU pointer");
+        const auto start=y.begin()+(entry/8)*N*4;
+        need(std::all_of(start,start+N*4,[](uint8_t v){return v==255;}),"K8 invalid token published");
+        ck(cudaMemset(error.data,0,4),"K8 clear route error");
+    };
+    for(int entry:{0,f.t*8-1}) for(int id:{-1,256}) {
+        auto bad=f.ids; bad[entry]=id; in.ids.put(bad); reject(entry);
+    }
+    in.ids.put(f.ids);
+    for(int slot:{-1,2560,slots[(f.ids[0]+1)%256]}) {
+        auto bad=slots; bad[f.ids[0]]=slot; resident.put(bad); reject(0);
+    }
+    resident.put(slots); run(fused); require_exact(out,f.output,"K8 route recovery");
+    need(error.get()==clean,"K8 stale route error"); in.integrity();
+    return us;
+}
+
 void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles) {
     Shared in(f,0);
     const int entries=f.t*8;
@@ -125,13 +170,14 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
             offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
     });
-    b.make(0,s,[&] {
+    auto sidecar=[&](const K::Qwen4DownK8* k8) {
         in.quantize();
         K::native_qwen4_down5(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
+            parts.as<float>(),error.as<uint32_t>(),s,k8);
+        if(!k8) in.combine(parts,out);
+    };
+    b.make(0,s,[&] { sidecar(nullptr); });
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(in.begin,s),"begin"); ck(cudaGraphLaunch(graph.exec,s),"launch");
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
@@ -176,6 +222,7 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     resident.put(slots);
     run(b); exact(ref,parts.get(),"slot recovery"); exact(result,out.get(),"combine recovery");
     need(error.get()==clean,"stale route error"); in.integrity();
+    const auto k8=probe_down_k8(in,b,sidecar,run,abba,parts,out,error,resident,slots,scratch,hidden,hq);
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
     std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
     auto emit=[](const char* key,const std::vector<double>& v) {
@@ -184,6 +231,10 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
         std::printf("]");
     };
     emit("r6_full_us",full[0]); emit("exact_full_us",full[1]);
+    if(!k8[0].empty()) {
+        std::printf(",\"k8_exact\":true,\"k8_slot_guards\":true");
+        emit("sidecar_full_us",k8[0]); emit("k8_full_us",k8[1]);
+    }
     std::puts("}");
 }
 }

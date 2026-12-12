@@ -86,10 +86,18 @@ void native_qwen4_direct512(int gu_type, const int32_t* ids, int tokens, const i
 inline constexpr size_t kDown5Bytes = 2048 * 552;
 bool qwen4_down5_pack(const int32_t* resident, const uint8_t* cache, const unsigned long long* offsets,
                       size_t down_off, uint8_t* bank, const uint8_t** sources, uint32_t* error, void* stream);
+// Optional resident K8 epilogue: replace parts with final block output.
+// join is the shared stream's already recorded event (null for serial work).
+struct Qwen4DownK8 {
+    const float* weights;
+    const float* shared;
+    float* output;
+    void* join;
+};
 void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
-                        uint32_t* error, void* stream);
+                        uint32_t* error, void* stream, const Qwen4DownK8* k8 = nullptr);
 
 // MICRO4 immutable owners: resident Q5_K GU metadata and signed Q6_K Down.
 inline constexpr size_t kTail56Bytes = 8192 * 16 + 2048 * 548;
@@ -98,7 +106,7 @@ bool qwen4_tail56_pack(const int32_t* resident, const uint8_t* cache, const unsi
 void native_qwen4_tail56(int gu_type, const int32_t* ids, int tokens, const int32_t* resident,
                         const uint8_t* cache, const unsigned long long* offsets, const uint8_t* bank,
                         const uint8_t* const* sources, const void* xq, void* scratch, float* parts,
-                        uint32_t* error, void* stream);
+                        uint32_t* error, void* stream, const Qwen4DownK8* k8 = nullptr);
 
 /// A770 port (STRATA_PF_XMX=2): up to kXmxGroupMax experts' products in one XMX launch, the weights decoded from the
 /// quantized rows into local memory.  Expert i: Y_i[cnt[i]][N] = X_i . W_i^T (X FP16, Y FP32, rows back to back).

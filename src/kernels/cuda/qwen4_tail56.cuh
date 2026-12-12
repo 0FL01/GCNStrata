@@ -123,11 +123,7 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
     }
 }
 
-__global__ void __launch_bounds__(256) tail56_down(const Tail56Bank* banks,const int32_t* ids,
-        const uint8_t* const* resolved,const block_q8_1* hq,float* parts) {
-    const int entry=blockIdx.y, i=blockIdx.x*256+threadIdx.x, lane=i%16;
-    if(!resolved[entry]) return; // GU already validated the immutable route
-    const auto& bank=banks[ids[entry]];
+__device__ __forceinline__ float exact_down_value(const Tail56Bank& bank,const block_q8_1* hq,int entry,int i,int lane) {
     const unsigned d=bank.d[i/16];
     float acc[2]={};
 #pragma unroll
@@ -152,6 +148,15 @@ __global__ void __launch_bounds__(256) tail56_down(const Tail56Bank* banks,const
     float y=acc[0]+acc[1];
 #pragma unroll
     for(int delta=8;delta;delta>>=1) y+=__shfl_xor_sync(0xffffffffu,y,delta,16);
+    return y;
+}
+
+__global__ void __launch_bounds__(256) tail56_down(const Tail56Bank* banks,const int32_t* ids,
+        const uint8_t* const* resolved,const block_q8_1* hq,float* parts) {
+    const int entry=blockIdx.y, i=blockIdx.x*256+threadIdx.x, lane=i%16;
+    if(!resolved[entry]) return; // GU already validated the immutable route
+    const auto& bank=banks[ids[entry]];
+    const float y=exact_down_value(bank,hq,entry,i,lane);
     if(!lane) parts[entry*2048+i/16]=y;
 }
 } // namespace
@@ -166,7 +171,7 @@ bool qwen4_tail56_pack(const int32_t* resident,const uint8_t* cache,const unsign
 void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t* resident,
                        const uint8_t* cache,const unsigned long long* offsets,const uint8_t* bank,
                        const uint8_t* const* sources,const void* xq,void* scratch,float* parts,
-                       uint32_t* error,void* stream) {
+                       uint32_t* error,void* stream,const Qwen4DownK8* k8) {
     if(gu_type!=13 || tokens<1 || tokens>4) { std::fprintf(stderr,"tail56: unexpected format or width\n"); std::exit(1); }
     auto s=static_cast<cudaStream_t>(stream);
     int entries=tokens*8;
@@ -177,6 +182,7 @@ void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t
     check("tail56/gu_hq");
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
+    if(k8) return launch_down_k8(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,sources,hq,tokens,*k8,error,s);
     tail56_down<<<dim3(128,entries),256,0,s>>>(reinterpret_cast<const Tail56Bank*>(bank),ids,resolved,hq,parts);
     check("tail56/down");
 }
