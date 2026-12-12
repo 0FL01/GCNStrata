@@ -111,7 +111,7 @@ void native_qwen4_down5(int gu_type, const int32_t* ids, int tokens, const int32
     if(gu_type==23) gu(std::integral_constant<int,23>{});
     else if(gu_type==12) gu(std::integral_constant<int,12>{});
     else { std::fprintf(stderr,"down5: unsupported GU %d\n",gu_type); std::exit(1); }
-    qwen4_phase_trace_expert_mark(Q4Phase::RoutedGuDone,stream);
+    qwen4_phase_trace_expert_mark(Q4Phase::Down5GuHq,stream);
     qwen4_phase_trace_expert_mark(Q4Phase::RoutedHqDone,stream);
     down5_kernel<<<dim3(groups5/256,entries),256,0,s>>>(reinterpret_cast<const Bank5*>(bank),ids,resolved,
         sources,reinterpret_cast<const unsigned*>(hq),parts,error);
