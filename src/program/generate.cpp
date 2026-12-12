@@ -13481,18 +13481,37 @@ int main(int argc, char** argv) {
                                     namespace dq = strata::kernels::dflash_qwen;
                                     const strata::core::OnDevice on(df2_dev);
                                     if (!dm || std::strlen(dm) != 3 || dm[0]<'1' || dm[0]>'5' ||
-                                        dm[1]<'1' || dm[1]>'5' || (dm[2]!='z' && dm[2]!='r') ||
+                                        dm[1]<'1' || dm[1]>'5' || (dm[2]!='z' && dm[2]!='r' && !(dm[0]=='3' && dm[2]=='f')) ||
                                         kept_rows<1 || kept_rows>8 || g.n_embd!=2048 ||
                                         dq::sink_complete_from(p,np)!=p)
                                         throw std::logic_error("invalid depth-mask or incomplete branch");
                                     const int nt = restore ? 5 : dm[0]-'0';
                                     const size_t bytes = 2048 * sizeof(float);
+                                    // Persist until the stream drain; never reuse an in-flight host row.
+                                    static std::array<float, 8*2*2048> predicted;
                                     for (int j=0; j<kept_rows; ++j) {
                                         float* x = df2_buf + 5*2048*j;
                                         const float* h = dq::sink_row(p+j);
                                         if (cudaMemcpyAsync(x,h,bytes*nt,cudaMemcpyHostToDevice,df2->stream())!=cudaSuccess)
                                             throw std::runtime_error("branch prefix");
                                         for (int i=nt; i<5; ++i) {
+                                            if (dm[2]=='f') {
+                                                static const auto coef=[] {
+                                                    std::array<float, 2*4*2048> a;
+                                                    std::ifstream in("/pilot/adapter.bin",std::ios::binary);
+                                                    if (!in.read(reinterpret_cast<char*>(a.data()),sizeof(a)) || in.peek()!=EOF)
+                                                        throw std::runtime_error("tap predictor format");
+                                                    for (float v:a) if (!std::isfinite(v)) throw std::runtime_error("bad coefficient");
+                                                    return a;
+                                                }();
+                                                auto* dst=predicted.data()+2048*(2*j+i-3);
+                                                const auto* w=coef.data()+4*2048*(i-3);
+                                                for (int c=0;c<2048;++c)
+                                                    dst[c]=w[c]*h[c]+w[c+2048]*h[c+2048]+w[c+4096]*h[c+4096]+w[c+6144];
+                                                if (cudaMemcpyAsync(x+2048*i,dst,bytes,cudaMemcpyHostToDevice,df2->stream())!=cudaSuccess)
+                                                    throw std::runtime_error("tap predictor upload");
+                                                continue;
+                                            }
                                             auto status = dm[2]=='z' ? cudaMemsetAsync(x+2048*i,0,bytes,df2->stream()) :
                                                 cudaMemcpyAsync(x+2048*i,h+2048*(nt-1),bytes,cudaMemcpyHostToDevice,df2->stream());
                                             if (status!=cudaSuccess) throw std::runtime_error("branch mask");
