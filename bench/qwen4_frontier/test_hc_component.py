@@ -174,6 +174,16 @@ class Component(unittest.TestCase):
             self.assertIn('fixture length' if 96 <= t <= 768 and t != 512 else 'short injection requires', r.stderr)
             self.assertNotIn('GPU STUB', r.stderr)
 
+    def test_sweep_requires_full_matrix_and_no_timing(self):
+        args = ['--mode','1','--short-inject','1','--sweep','1','--x-source-rows','4096',
+                '--down','missing','--inject','missing','--x','missing']
+        self.assertIn('fixture length', self.execute(*args).stderr)
+        for opt in ('--t','--bench','--rounds','--reps'):
+            self.assertIn('sweep requires', self.execute(*args,opt,'1').stderr)
+        for i in (3,7):
+            bad=args.copy();bad[i]='0'
+            self.assertIn('sweep requires', self.execute(*bad).stderr)
+
     def test_short_injection_strip_order(self):
         strips = []
         for r in range(3):

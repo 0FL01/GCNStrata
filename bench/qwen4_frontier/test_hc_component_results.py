@@ -55,6 +55,29 @@ def sample(t=2560, hpa=1, witnesses=1):
     return e,rows
 
 
+def short_sample(sweep=False):
+    e, rows = sample(768, 0, 0)
+    e['small'] = rows[0]['small'] = 0
+    rows.insert(0, dict(kind='short_inject', tile='16x4', split=3, down='library'))
+    if sweep:
+        rows[1]['bench'] = 0
+        rows[-1]['timing_records'] = 0
+        header = dict(kind='short_inject_sweep', first=96, last=768, exclude=512, shapes=672, bench=0)
+        checks = [dict(rows[3], T=t, down_words=t*256, inject_words=t*4, scratch_words=t*12)
+                  for t in range(96,769) if t != 512]
+        return e, [rows[0], header, *rows[1:3], *checks, rows[-1]]
+    isolated = copy.deepcopy(rows[8:-1])
+    for r in rows:
+        if r.get('arm') == 'production_bf16':r['arm'] = 'short_inject_pair'
+    for r in isolated:
+        if r['kind'] == 'timing':
+            r['scope'] = 'injection_only'
+            r['arm'] = 'hipblas_inject_only' if r['arm']=='hipblas_pair' else 'short_inject_only'
+        else:r['phase'] = r['phase'].replace('pair','injection')
+    rows[-1]['timing_records'] = 8
+    return e, rows[:-1] + isolated + rows[-1:]
+
+
 def text(rows):
     return ''.join(json.dumps(r,separators=(',',':'))+'\n' for r in rows)
 
@@ -72,6 +95,35 @@ class Parser(unittest.TestCase):
             self.assertEqual(result['timing_records'],4)
             self.assertFalse(result['runtime_qualified'])
             self.assertAlmostEqual(result['comparisons']['gpu_ms']['latency_reduction_percent'],10.0)
+
+    def test_short_inject_explicit_four_arm_gate(self):
+        e, rows = short_sample()
+        self.rejects(rows,e)
+        result = p.validate(text(rows),'',0,e,short_inject=True)
+        self.assertEqual(result['timing_records'],8)
+        self.assertEqual(result['comparisons']['gpu_ms']['candidate_arm'],'short_inject_pair')
+        self.assertEqual(result['injection_only']['wall_ms']['candidate_arm'],'short_inject_only')
+        for i,k,v in [(0,'tile','64x4'),(1,'small',1),(7,'shape_calls',0),(10,'arm','short_inject_pair'),
+                      (20,'phase','last_timed_pair'),(22,'scope','complete_down_plus_injection_pair'),
+                      (25,'arm','hipblas_inject_only'),(25,'order',0),(-1,'timing_records',4)]:
+            bad=copy.deepcopy(rows);bad[i][k]=v
+            with self.assertRaises(RuntimeError):p.validate(text(bad),'',0,e,short_inject=True)
+
+    def test_short_sweep_complete_ordered_stream_only(self):
+        e, rows = short_sample(True)
+        def check(r):return p.validate(text(r),'',0,e,short_inject=True,sweep=True)
+        result = check(rows)
+        self.assertEqual((result['shapes'],result['timing_records']),(672,0))
+        self.assertEqual(result['inject_words'],4*(sum(range(96,769))-512))
+        self.assertFalse(result['runtime_qualified'])
+        with self.assertRaises(RuntimeError):p.validate(text(rows),'',0,e,short_inject=True)
+        with self.assertRaises(RuntimeError):p.validate(text(rows),'',0,e,sweep=True)
+        for bad in [rows[:-2]+rows[-1:],rows[:5]+rows[4:],rows+[rows[-1]],rows[:4]+[rows[5],rows[4]]+rows[6:]]:
+            with self.assertRaises(RuntimeError):check(bad)
+        for i,k,v in [(1,'exclude',511),(2,'bench',1),(4,'T',512),(5,'differ',1),(-2,'inject_words',1),
+                      (-2,'scratch_words',0),(-2,'nonfinite',False),(-1,'timing_records',8)]:
+            bad=rows.copy();bad[i]=dict(rows[i],**{k:v})
+            with self.assertRaises(RuntimeError):check(bad)
 
     def test_failure_exit_or_stderr_cannot_admit_timings(self):
         e,rows=sample()
