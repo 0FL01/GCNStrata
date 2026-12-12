@@ -53,7 +53,7 @@ int main() {
 
     def test_order(self):
         source = (ROOT/'src/program/generate.cpp').read_text()
-        tokens = ['schedule.begin(', 'schedule.verify(', 'if (!ver.run(T, window.data()',
+        tokens = ['schedule.begin(', 'schedule.verify(', 'ver.picks_only(true)', 'ver.run(T, window.data()', 'ver.picks_only(false)',
                   'df2->ask(anchor, np, B)', 'df2_pol.choose(', 'schedule.choose(', 'schedule.finish()']
         start = 0
         for token in tokens:

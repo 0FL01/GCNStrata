@@ -184,3 +184,22 @@ No proposal or output is supplied by the schedule. Require identical ordered
 records, output IDs, finish, fresh/reuse, acceptance, ask and depth counters
 across record-clean, matched-phase and matched-clean. Phase overhead still
 perturbs execution; the matched arms do not measure free adaptive selection.
+
+### R8 exact banks and compact target (V8)
+
+This research emitter is specific to R8 with both exact banks and compact
+TP4 enabled, comparator disabled. The reader also accepts earlier versions.
+For every sampled group it requires marker 80 (Down5, layers 0–31) or 81
+(Tail56, layers 32–39) from the selected launcher. `exact_gu_hq` is fused;
+the legacy hidden-quantize interval is just the adjacent marker gap. Exact
+bank and GU/HQ fields are subsets, not additions to the partition.
+
+For T2/4/6/8 GPU3 marks publication, local dot and local pick. Each helper
+on GPUs 0–2 marks input, dot and pick after its PP stage. `compact_target`
+relates these GPU intervals to host publication observation, owner sync,
+helper drain and mapped-pick merge on CLOCK_MONOTONIC_RAW. The final pick
+and subsequent gap use **host merge completion**, not GPU3 StageDone.
+`head_input_to_host_merge_critical` starts at quantized input ready; it
+includes overlapping local/helper work, host launch, waits and reduction.
+Do not sum it with the shard spans. T3 retains the full local head. V8 still
+requires the clean matched controls; it cannot measure uninstrumented cost.
