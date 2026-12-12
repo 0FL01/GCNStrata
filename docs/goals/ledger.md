@@ -325,3 +325,28 @@ P2 `113892e6`: 1024-thread Q4_K GU on 40 older T2 frames reduces full chain 96.8
 - Basic live ABBA 8/8 each, identical application trajectories and final artifacts. 10,714 generated; 179.954→181.053 t/s, TTCR sums 141.523→140.796 s. Both pairs improve. Prefill 33.563→33.663 s, **not** a win. Advanced 8192/low BA 2/4 each; failures spec-journal and batch-plan. Solved subset 153.485→154.184 t/s, 222.118→221.216 s, 28,083→28,088 generated. Three of four trajectories equal, all final artifacts equal. trace-rollup TTCR +0.001 s. No suite TTCR, no inference of significance from one advanced pair.
 - 25/25 application, usage, finish, fresh/reuse and generated counts exact vs own live; raw harness MISMATCH, 18/25 all counters exact, offered differs on 7 and accepted on 3. As in R12 these are adaptive-width counts, not committed-state differences. State, forced rollback, STOP and both 349000+16 fills followed by 349015 reuse + read1 pass. Host regressions: 75 profiler tests and all top-level tests/test_*.py scripts. Both executables linked.
 - Diagnostic `4a5303ee`, same ordered schedule and counters on 1235 warm tokens. Clean T4 verify+commit 16.860→16.763 ms in opening pair. Marked T4 aggregate HC 7.093→7.010 ms, router/plan 1.965→1.914; mixer 10.469, routed GU+Down 7.184. Sums across two groups and four owners are **not serial**. Last owner remains slowest at 3.95/3.92 ms marked local layer service. Small repeatable improvement; still need 9.47%/22.91% less time per token on these basic/advanced successes.
+
+### H-Swift14-GU — Q4_K slice reuse at DIRECT512 geometry (unmeasured)
+
+Research on `663bea76`, not a deployment. `113892e6` already interleaved rows
+at 512/1024 threads; `06d3fe8c` used transposed banks. Instead retain 256
+threads, original Q4_K GU and existing Down5. Stage exact Q8 lane sums once;
+compare 4/8 live accumulators with and without a one-K-step lead for the first
+gate/up pair. All modes preserve the 32-lane tree. See the [component
+commands](../../bench/qwen4_decode/README.md#swift14-original-q4_k-gu-slice-reuse-research).
+
+CPU builds on amude, `~/strata-rd/swift14-gu`, HIP 7.14 gfx906 -O3. Device
+assembly `next_free_vgpr/sgpr` control 40/30; modes 1–4 56/28, 77/28,
+74/26, 131/26. LDS 2560 → 4352 bytes, private 0. Carrying the whole next
+fragment tile cost 95/154 VGPR and drained VMEM before dots; fully unrolling
+K cost 131–214. Final pipelined inner loops issue offset-288 header loads
+and retain nonzero vmcnt through part of the dot work; this is not measured
+overlap. Watch occupancy especially in mode 4.
+
+Host-only checks: independent emulation of permutation and DP4A vs original
+lane helper, 131072 FP32 lane results with contraction off. Down5 host pack
+and six T2 captures L10/20/29 parsed, no device execution. Clean ELF SHA256
+`1294d9316f09fa511331919c8a8f1acb298152ce4032c4f095303cc26775196c`.
+Next: require captured packed-device parity and guards, then full-chain ABBA
+before native Swift13 clean runs. Adaptive census parity alone does not prove
+ordered width identity. No performance, task, replay or capacity result yet.

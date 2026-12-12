@@ -166,3 +166,28 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### Swift14 original Q4_K GU slice reuse (research)
+
+Build `qwen4_head_ep4_cost_probe` with `STRATA_QWEN4_HEAD_EP4_COMPONENTS=ON`.
+`qwen4_head_ep4_cost_probe --gu-slice TRUNK.gguf frame1.bin,frame2.bin CYCLES MODE`
+requires captured T2 frames for one Q4_K GU/Q5_K Down layer (L8–31).
+Zero cycles checks the host Down5 oracle and frame metadata only. Positive
+cycles (1–100) require an exclusive gfx906 lab. Require successful exit,
+`gpu_exact` pack and `exact` + `slot_guards` for every `gu_slice` record.
+The checks compare hidden Q8 bytes, expert partials and final combine, then
+poison invalid routes (IDs, slot range and permutation) and verify recovery.
+
+Use `r12_full_us` vs `trial_full_us` as primary: matched captured ABBA from
+quantization through combine with identical packed Down5. `r12_gu_us` vs
+`trial_gu_us` isolates GU/HQ; `native_full_us` vs `trial_vs_native_full_us`
+is a separate ABBA with original Q5_K Down as reference. None measures PP4.
+
+`STRATA_Q4_GU_SLICE=0` or unset keeps DIRECT512. Modes 1/2 use two passes
+of two gate/up pairs per logical warp; 3/4 use one pass of four. Even modes
+prefetch the next K fragment. All use 256 threads, grid (16,16) at local T2,
+original GGUF weights, unchanged Down5 sidecar and no extra resident storage.
+Check `GU_SLICE=N dev=D layer=L T2 Q4_K down5=1 extra_bytes=0` across L8–31.
+Non-T2 groups, IQ4_XS and the Q5_K tail stay on the original path. Compare
+clean native 0/B/B/0 on the same ELF with Swift13 router and HC flags held
+fixed; check the actual ordered width schedule and output IDs before timing.

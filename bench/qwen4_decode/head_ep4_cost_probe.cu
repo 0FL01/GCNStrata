@@ -182,8 +182,9 @@ int main(int argc,char** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     try{
         const std::string mode=argc>1 ? argv[1] : "";
-        const bool down=mode=="--downexact", tail=mode=="--tailexact";
-        if(argc==5 && (mode=="--direct512" || down || tail)) {
+        const bool gu=mode=="--gu-slice", down=gu || mode=="--downexact", tail=mode=="--tailexact";
+        if(argc==(gu?6:5) && (mode=="--direct512" || down || tail)) {
+            const int variant=gu?number(argv[5],1,4):0;
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);
             const int layer=Frame(paths.front().c_str()).layer;
@@ -191,6 +192,7 @@ int main(int argc,char** argv){
             need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
                  "unexpected original direct512 bank");
             Buffer bank,packed,sources;
+            if(gu) need(w.layout.gu_type==12,"GU slice needs Q4_K");
             if(down) need(layer>=0 && layer<32,"exact Down layers 0..31 only");
             if(tail) need(layer>=32 && layer<40,"exact tail layers 32..39 only");
             if(cycles) {
@@ -209,7 +211,8 @@ int main(int argc,char** argv){
                 std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
                     layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
                     std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
-                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles);
+                if(gu) need(f.t==2,"GU slice needs T2");
+                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles,variant);
                 else if(!cycles && tail) tail56_terms(w,f,banks);
                 else if(cycles && tail) tail56_pair(w,f,bank,packed,sources,cycles);
                 else if(cycles) direct512_pair(w,f,bank,cycles);
