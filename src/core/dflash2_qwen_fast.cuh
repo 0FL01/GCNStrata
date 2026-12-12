@@ -298,7 +298,11 @@ __global__ void kv_norm_store(KvRings rings, const float* freq, const float* k, 
     const int src = l * kKvStride + row * kKV + blockIdx.x * kH + c;
     const int slot = spare ? kWindow + row : int((first + row) & (kWindow - 1));
     const int dst = slot * kKV + blockIdx.x * kH + c;
-    const auto key = norm_rope_pair(k + src, rings.norm[l], freq, first + row, c);
+    auto key = norm_rope_pair(k + src, rings.norm[l], freq, first + row, c);
+#if defined(__HIP_DEVICE_COMPILE__) && defined(__AMDGCN__)
+    // Keep the serial FP32 RoPE result before its separate conversion to FP16.
+    asm volatile("" : "+v"(key.x), "+v"(key.y));
+#endif
     rings.keys[l][dst] = __float2half(key.x);
     rings.keys[l][dst + 64] = __float2half(key.y);
     rings.values[l][dst] = __float2half(v[src]);
