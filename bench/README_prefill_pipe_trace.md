@@ -54,3 +54,20 @@ Existing real-input capture is independent:
 matching chunk as three int64 values `(T,N,K)`, `T*N` FP32 mixed activations,
 and `T*K` int32 routed IDs. This capture adds device synchronization; run it
 only in a diagnostic arm.
+
+### Swift short-read attribution
+
+`STRATA_PREFILL_TIMING=tiles` retains phase timing and additionally brackets
+nonempty Qwen4 resident bucket launches on the same stream. No extra stream
+sync, tensor readback or per-launch printing. `PFTILES` reports per owner/run
+(not necessarily per chunk) `guJ=count:ms` and `downJ=count:ms`. Reject
+`valid=0`. Missing J fields mean no measured bucket launch, **not** zero-cost
+MoE. Width times are subsets of the existing gate/up and down phases, which
+also include SwiGLU and H quantization respectively. These are event intervals,
+not counters; host starvation can be included. `PFPART` closes each nonempty
+successful read segment: `from` is the restored prefix, `pos` the segment start,
+`rows` its actual length, `windows=1` bypasses batched prefill. The final prompt
+anchor, checkpoints and other request costs need not be included in part times.
+Use `STRATA_Q4_HC_REPORT=1` for HC admission. Separately run
+`STRATA_PREFILL_PIPE_TRACE=1` for launch geometry, owner gaps and overlap;
+never add overlapping device totals or measure clean TTCR with observers.

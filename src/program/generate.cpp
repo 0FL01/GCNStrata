@@ -13053,7 +13053,13 @@ int main(int argc, char** argv) {
                 const int64_t read_to = merge_at >= 0 ? merge_at : to;   // (merge_at > at: the part's windows before it)
                 const auto tsp = Clock::now();
                 pp_exact = false;   // a batched or pipelined part is in flight: a cancel may leave the state past pp_reached
+                const char* pf_mode = std::getenv("STRATA_PREFILL_TIMING");
+                const bool pf_tiles = pf_mode && std::strcmp(pf_mode,"tiles") == 0;
                 const bool sp_ok = read_to <= at || (win ? read_windows(at, read_to, err) : read_part(at, to, err));
+                if (pf_tiles && sp_ok && read_to > at)
+                    std::fprintf(stderr,"PFPART from=%lld pos=%lld rows=%lld windows=%d ms=%.3f\n",
+                                 (long long)pp_from,(long long)at,(long long)((win ? read_to : to)-at),int(win),
+                                 std::chrono::duration<double,std::milli>(Clock::now()-tsp).count());
                 if (sp_ok) pp_exact = true;
                 if (trace) {
                     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tsp).count();

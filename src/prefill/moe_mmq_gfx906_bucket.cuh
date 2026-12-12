@@ -71,8 +71,10 @@ void launch_qwen4_bucket(const Qwen4BucketRequest& r, bool down, const Qwen4Buck
 }
 
 template<ggml_type T>
-void launch_qwen4_bucket_set(const Qwen4BucketRequest& r, bool down, Qwen4BucketSet& set, cudaStream_t stream) {
+void launch_qwen4_bucket_set(const Qwen4BucketRequest& r, bool down, Qwen4BucketSet& set, cudaStream_t stream,
+                              const Qwen4BucketHooks& hooks) {
     for (int wi = 0; wi < kQwen4BucketWidths; ++wi) if (set.plans[wi].n) {
+        if (hooks.tile) hooks.tile(hooks.context,down,wi,stream);
 #define QWEN4_BUCKET(J) case J: launch_qwen4_bucket<T,J>(r,down,set.plans[wi],set.launch[wi],stream); break
         switch (detail::qwen4_bucket_widths[wi]) {
             QWEN4_BUCKET(8); QWEN4_BUCKET(16); QWEN4_BUCKET(24); QWEN4_BUCKET(32);
@@ -81,14 +83,16 @@ void launch_qwen4_bucket_set(const Qwen4BucketRequest& r, bool down, Qwen4Bucket
         }
 #undef QWEN4_BUCKET
     }
+    if (hooks.tile) hooks.tile(hooks.context,down,-1,stream);
 }
 
-void launch_qwen4_bucket_type(const Qwen4BucketRequest& r, bool down, Qwen4BucketSet& set, cudaStream_t stream) {
+void launch_qwen4_bucket_type(const Qwen4BucketRequest& r, bool down, Qwen4BucketSet& set, cudaStream_t stream,
+                              const Qwen4BucketHooks& hooks) {
     switch (down ? r.down_type : r.gu_type) {
-        case GGML_TYPE_Q4_K: launch_qwen4_bucket_set<GGML_TYPE_Q4_K>(r,down,set,stream); break;
-        case GGML_TYPE_Q5_K: launch_qwen4_bucket_set<GGML_TYPE_Q5_K>(r,down,set,stream); break;
-        case GGML_TYPE_Q6_K: launch_qwen4_bucket_set<GGML_TYPE_Q6_K>(r,down,set,stream); break;
-        case GGML_TYPE_IQ4_XS: launch_qwen4_bucket_set<GGML_TYPE_IQ4_XS>(r,down,set,stream); break;
+        case GGML_TYPE_Q4_K: launch_qwen4_bucket_set<GGML_TYPE_Q4_K>(r,down,set,stream,hooks); break;
+        case GGML_TYPE_Q5_K: launch_qwen4_bucket_set<GGML_TYPE_Q5_K>(r,down,set,stream,hooks); break;
+        case GGML_TYPE_Q6_K: launch_qwen4_bucket_set<GGML_TYPE_Q6_K>(r,down,set,stream,hooks); break;
+        case GGML_TYPE_IQ4_XS: launch_qwen4_bucket_set<GGML_TYPE_IQ4_XS>(r,down,set,stream,hooks); break;
         default: GGML_ABORT("unexpected Qwen4 bucket type after preflight");
     }
 }

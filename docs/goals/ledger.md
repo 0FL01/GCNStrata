@@ -325,3 +325,26 @@ P2 `113892e6`: 1024-thread Q4_K GU on 40 older T2 frames reduces full chain 96.8
 - Basic live ABBA 8/8 each, identical application trajectories and final artifacts. 10,714 generated; 179.954→181.053 t/s, TTCR sums 141.523→140.796 s. Both pairs improve. Prefill 33.563→33.663 s, **not** a win. Advanced 8192/low BA 2/4 each; failures spec-journal and batch-plan. Solved subset 153.485→154.184 t/s, 222.118→221.216 s, 28,083→28,088 generated. Three of four trajectories equal, all final artifacts equal. trace-rollup TTCR +0.001 s. No suite TTCR, no inference of significance from one advanced pair.
 - 25/25 application, usage, finish, fresh/reuse and generated counts exact vs own live; raw harness MISMATCH, 18/25 all counters exact, offered differs on 7 and accepted on 3. As in R12 these are adaptive-width counts, not committed-state differences. State, forced rollback, STOP and both 349000+16 fills followed by 349015 reuse + read1 pass. Host regressions: 75 profiler tests and all top-level tests/test_*.py scripts. Both executables linked.
 - Diagnostic `4a5303ee`, same ordered schedule and counters on 1235 warm tokens. Clean T4 verify+commit 16.860→16.763 ms in opening pair. Marked T4 aggregate HC 7.093→7.010 ms, router/plan 1.965→1.914; mixer 10.469, routed GU+Down 7.184. Sums across two groups and four owners are **not serial**. Last owner remains slowest at 3.95/3.92 ms marked local layer service. Small repeatable improvement; still need 9.47%/22.91% less time per token on these basic/advanced successes.
+
+### H-Swift-short-service — open; not a new balanced-pipe screen
+
+R13 basic B0+B1 live, four gfx906 PP4 cache6, 50 turns / 8 solved tasks:
+33.6628 s prefill / 140.796 s TTCR. No reuse: 8 × 678–730 fresh = 9.364 s
+(includes two process-first 705s at 1694/1555 ms; not eight cold starts).
+Reused: 42 turns = 24.2988 s. Of these 38 × 32–768 = 19.8529 s:
+36/41/46/47/58 twice = 1.6737 s, 100/101/114 twice = 2.8221 s,
+167/214/224/295/309/365/482 twice = 9.4559 s, 587/627/655 twice =
+5.9012 s. Outside: 31 twice and 783/841 twice. Aggregate source: on-host
+`pp-screen-r1/svc13-b{0,1}/run/run.json`, results/turns. Fresh is not a
+kernel T. The short-read threshold is 64 per segment; only 779 and 837
+logged pipe splits per run (512+267/325). Single-chunk batched reads cannot
+overlap PP owners for that chunk; this is not measured GPU occupancy.
+
+Use [tile timing](../../bench/README_prefill_pipe_trace.md) on real basic
+turns before choosing kernels. K=8, E=256 means T/32 mean rows per expert
+including inactive; J≥8 chosen by max of groups of up to 16, then coalesced
+by J. Price narrower direct low-count dispatch vs bucket padding on GU
+1024×2048 and down 2048×512; the existing bucket already avoids empty CTAs.
+Also check HC: the small-row extension admits 512 but not arbitrary short T.
+A 2× component needs >20% critical share for >10% prefill, not >10% TTCR.
+No R13 kernel share, speedup or hardware qualification inferred from turn times.

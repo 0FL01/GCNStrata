@@ -23,6 +23,7 @@
 #endif
 #include "mmq_resident_sort.hpp"
 #include "pp_trace.hpp"
+#include "mmq_bucket_plan.hpp"
 #include "strata/core/mtp.hpp"
 #include "strata/core/qwen4_affine_gu_profile.hpp"
 #include "strata/core/pinned_ring.hpp"
@@ -2810,7 +2811,13 @@ const char* const kPfNames[kPfCount] = {"embed+steps", "hc read", "gdn", "qsa pr
                                         "gemm gate/up", "gemm down", "combine", "ple", "kv stage", "gdn conv+gates",
                                         "gdn recurrence", "gdn out proj", "loop adapter", "handoff upload"};
 struct PfTimer {
-    bool on = std::getenv("STRATA_PREFILL_TIMING") != nullptr;
+    static constexpr int widths = mmq::kQwen4BucketWidths;
+    const char* mode = std::getenv("STRATA_PREFILL_TIMING");
+    bool tiles = mode && std::strcmp(mode, "tiles") == 0;
+    double tile_ms[2*widths] = {};
+    int launches[2*widths] = {};
+    bool valid = true;
+    bool on = mode != nullptr;
     std::vector<cudaEvent_t> ev;
     std::vector<int> ph;
     size_t used = 0;
@@ -2819,12 +2826,12 @@ struct PfTimer {
         if (!on) return;
         if (used == ev.size()) {
             cudaEvent_t e = nullptr;
-            cudaEventCreate(&e);
+            if (cudaEventCreate(&e) != cudaSuccess) valid = false;
             ev.push_back(e);
             ph.push_back(0);
         }
         ph[used] = phase;
-        cudaEventRecord(ev[used], s);
+        if (!ev[used] || cudaEventRecord(ev[used], s) != cudaSuccess) valid = false;
         ++used;
     }
     // every recorded mark has completed (the stream was synchronized): charge the gaps, keep the last mark
@@ -2832,7 +2839,17 @@ struct PfTimer {
         if (!on || used < 2) return;
         for (size_t i = 0; i + 1 < used; ++i) {
             float t = 0.0f;
-            if (cudaEventElapsedTime(&t, ev[i], ev[i + 1]) == cudaSuccess) ms[ph[i]] += t;
+            if (!valid || cudaEventElapsedTime(&t, ev[i], ev[i + 1]) != cudaSuccess) {
+                valid = false;
+                continue;
+            }
+            const int tile = ph[i] - kPfCount;
+            if (tile < 0) ms[ph[i]] += t;
+            else {
+                tile_ms[tile] += t;
+                ++launches[tile];
+                ms[tile < widths ? kPfGemmGU : kPfGemmD] += t;
+            }
         }
         std::swap(ev[0], ev[used - 1]);
         std::swap(ph[0], ph[used - 1]);
@@ -5253,6 +5270,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         kPfGemmGU : kPfGemmD, (cudaStream_t)stream);
                                 };
                             }
+                            if (pt.tiles) {
+                                hooks.tile = [](void* p, bool down, int wi, void* stream) {
+                                    const int phase = wi < 0 ? (down ? kPfGemmD : kPfGemmGU)
+                                        : kPfCount + (down ? PfTimer::widths : 0) + wi;
+                                    static_cast<PfTimer*>(p)->mark(phase, (cudaStream_t)stream);
+                                };
+                            }
                             mmq::Qwen4BucketReceipt receipt;
                             if (!mmq::try_qwen4_bucket(r,m.cs,hooks,trace.begin ? &receipt : nullptr)) return false;
                             stats_.experts_resident += (int64_t)order.size();
@@ -5768,6 +5792,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
     }
     if (pt.on) {
         pt.fold();
+        if (pt.tiles) {
+            std::string times;
+            for (int i = 0; i < 2*PfTimer::widths; ++i) if (pt.launches[i]) {
+                char field[96];
+                std::snprintf(field,sizeof field," %s%d=%d:%.3f",i < PfTimer::widths ? "gu" : "down",
+                              mmq::detail::qwen4_bucket_widths[i % PfTimer::widths],pt.launches[i],pt.tile_ms[i]);
+                times += field;
+            }
+            std::fprintf(stderr,"PFTILES device=%d pos=%lld rows=%lld valid=%d gu_ms=%.3f down_ms=%.3f%s\n",
+                         m.device,(long long)pos0,(long long)n,int(pt.valid),pt.ms[kPfGemmGU],pt.ms[kPfGemmD],times.c_str());
+        }
         double total = 0.0;
         for (double v : pt.ms) total += v;
         std::string line;

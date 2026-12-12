@@ -557,13 +557,13 @@ bool try_qwen4_bucket(const Qwen4BucketRequest& r, void* stream,
     if (!detail::qwen4_bucket_plan(r,false,select,gu) ||
         !detail::qwen4_bucket_plan(r,true,select,down)) return false;
     if (hooks.phase) hooks.phase(hooks.context,Qwen4BucketPhase::GateUp,stream);
-    launch_qwen4_bucket_type(r,false,gu,(cudaStream_t)stream);
+    launch_qwen4_bucket_type(r,false,gu,(cudaStream_t)stream,hooks);
     swiglu(r.gu,r.h,r.tokens*8,512,false,stream);
     if (hooks.phase) hooks.phase(hooks.context,Qwen4BucketPhase::Down,stream);
     quantize(r.h,nullptr,r.hq,r.down_type,512,512,r.tokens*8,stream);
     // Hq now covers all R rows. Both bounds and identity indices are absolute;
     // the destination stays at the original full-R Dm base, never a group tail.
-    launch_qwen4_bucket_type(r,true,down,(cudaStream_t)stream);
+    launch_qwen4_bucket_type(r,true,down,(cudaStream_t)stream,hooks);
     if (receipt) for (int wi = 0; wi < kQwen4BucketWidths; ++wi) {
         receipt->gu[wi] = gu.launch[wi]; receipt->down[wi] = down.launch[wi];
     }

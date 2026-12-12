@@ -51,6 +51,8 @@ enum class Qwen4BucketPhase { GateUp, Down };
 struct Qwen4BucketHooks {
     void* context = nullptr;
     void (*phase)(void*, Qwen4BucketPhase, void* stream) = nullptr;
+    // Existing compute stream only. Index -1 closes the last tile interval.
+    void (*tile)(void*, bool down, int index, void* stream) = nullptr;
 };
 
 bool qwen4_bucket_requested();
