@@ -935,13 +935,13 @@ struct Drafter::Impl {
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing, int tail = 0, int resume = 0) {
+    void block_packed(int32_t anchor, int64_t p, int n, Timing* timing, int tail = 0, int resume = 0, int stop = 0) {
         if (!resume) embed_rows(anchor, n);
         const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         const int mode = timing ? timing->replay : 0;
-        const int count = tail ? suffix_layers : mode == 6 ? 6 : kLayers;
+        const int count = stop ? stop : tail ? suffix_layers : mode == 6 ? 6 : kLayers;
         if (timing) check(cudaEventRecord(events[4], st), "mark embed");
         for (int i = resume; i < count; ++i) {
             const auto& l = layers[i - int(mode == 6 && i >= 3)];
@@ -966,7 +966,7 @@ struct Drafter::Impl {
             conv_kernel<<<conv_grid, 256, 0, st>>>(projected, dyn, l.fbase, 1, x);
             if (timing) check(cudaEventRecord(events[5+i], st), "mark layer");
         }
-        if (borrow.body_only) return;
+        if (borrow.body_only || stop) return;
         norm_quant(x, fin, hidden, n, aq2);
     }
     void block_layers(int32_t anchor, int64_t p, int n) {
@@ -1136,26 +1136,28 @@ __global__ void residual_unpack(const __half* src, float* dst) {
     const int i = blockIdx.x * 256 + threadIdx.x;
     dst[i] = __half2float(src[i]) * kResidualScale;
 }
-void Drafter::mirror(const uint16_t* host_half, int64_t p, int rows) {
+void Drafter::mirror(const void* host_half, int64_t p, int rows, bool exact) {
     auto& d = *impl_;
     if (!d.borrow.body_only || !host_half || rows < 1 || rows > kContextBatch)
         throw std::invalid_argument("invalid offload mirror");
     const OnDevice on(d.device);
     const int size = rows * kTapWidth;
     check(cudaEventRecord(d.events[0],d.st), "mirror start");
-    check(cudaMemcpyAsync(d.mirror_half,host_half,size*sizeof(__half),cudaMemcpyHostToDevice,d.st), "mirror FP16 taps");
+    if (exact) check(cudaMemcpyAsync(d.mirror_taps,host_half,size*sizeof(float),cudaMemcpyHostToDevice,d.st), "mirror FP32 taps");
+    else check(cudaMemcpyAsync(d.mirror_half,host_half,size*sizeof(__half),cudaMemcpyHostToDevice,d.st), "mirror FP16 taps");
     check(cudaEventRecord(d.events[1],d.st), "mirror copy");
-    offload_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
+    if (!exact) offload_unpack<<<size/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps);
     context(d.mirror_taps,p,rows);
     check(cudaEventRecord(d.events[2],d.st), "mirror end");
 }
 // Synthetic-only channel regression [2][4][width]: L20,L24,L28,bias.
 void Drafter::fit_suffix(const float* coefficients, int layers) {
     auto& d=*impl_;
-    if (!d.borrow.body_only || d.device!=0 || !coefficients || d.suffix_fit || layers<1 || layers>kLayers)
+    if (!d.borrow.body_only || d.device!=0 || d.suffix_fit || layers<1 || layers>kLayers)
         throw std::invalid_argument("invalid causal suffix setup");
     const OnDevice on(d.device);
     d.suffix_layers=layers;
+    if (!coefficients) return; // Real L32/L36, no regression weights.
     d.suffix_fit=d.alloc<float>(8*kWidth);
     check(cudaMemcpy(d.suffix_fit,coefficients,8*kWidth*sizeof(float),cudaMemcpyHostToDevice),"load suffix fit");
 }
@@ -1176,21 +1178,29 @@ __global__ void eager_unpack(const __half* src, float* dst, const float* fit) {
 }
 // Spare suffix slots never alias the rolling committed mirror, even on wrap.
 // Do not advance lo/hi: the next real mirror starts at p, not p+rows.
-void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor, Timing& t, uint16_t* output) {
+void Drafter::provisional(const uint16_t* input, int64_t p, int rows, int anchor, Timing& t, uint16_t* output, const float* late) {
     auto& d = *impl_;
     if (!d.borrow.body_only || d.device != 0 || !input || d.empty || p != d.hi || rows < 1 || rows > kBlock ||
         anchor < 0 || anchor >= kVocab || t.replay != d.suffix_layers)
         throw std::invalid_argument("invalid provisional context");
     const OnDevice on(d.device);
     check(cudaEventRecord(d.events[11],d.st), "partial start");
-    check(cudaMemcpyAsync(d.mirror_half,input,rows*3*kWidth*sizeof(__half),cudaMemcpyHostToDevice,d.st), "partial taps");
+    if (late) {
+        // Independent, fenced prefixes only. No DMA reads a still-writing group.
+        const size_t row = kWidth*sizeof(float);
+        check(cudaMemcpy2DAsync(d.mirror_taps,5*row,input,3*row,3*row,rows,cudaMemcpyHostToDevice,d.st), "L20..28");
+        check(cudaMemcpy2DAsync(d.mirror_taps+3*kWidth,5*row,late,2*row,2*row,rows,cudaMemcpyHostToDevice,d.st), "L32..36");
+    } else check(cudaMemcpyAsync(d.mirror_half,input,rows*3*kWidth*sizeof(__half),cudaMemcpyHostToDevice,d.st), "partial taps");
     check(cudaEventRecord(d.events[12],d.st), "partial copied");
-    eager_unpack<<<rows*kWidth/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps,d.suffix_fit);
+    if (!late) eager_unpack<<<rows*kWidth/256,256,0,d.st>>>(d.mirror_half,d.mirror_taps,d.suffix_fit);
     d.append(d.mirror_taps,p,rows,true);
     check(cudaEventRecord(d.events[0],d.st), "partial encoded");
     d.block_packed(anchor,p+rows,kBlock,&t,rows);
     check(cudaEventRecord(d.events[1],d.st), "partial body");
-    if (output) {
+    if (output && late) {
+        check(cudaMemcpyAsync(output,d.x,kBlock*kWidth*sizeof(float),cudaMemcpyDeviceToHost,d.st), "exact residual");
+        check(cudaEventRecord(d.events[2],d.st), "exact returned");
+    } else if (output) {
         residual_pack<<<kBlock*kWidth/256,256,0,d.st>>>(d.x,d.mirror_half);
         check(cudaMemcpyAsync(output,d.mirror_half,kBlock*kWidth*sizeof(__half),cudaMemcpyDeviceToHost,d.st), "partial residual");
         check(cudaEventRecord(d.events[2],d.st), "partial returned");
@@ -1237,8 +1247,26 @@ void Drafter::drain_body(Timing& t, bool host_out, bool signaled) {
         check(cudaEventElapsedTime(&t.layer_ms[i],d.events[4+i],d.events[5+i]), "time private layer");
 }
 
+// Diagnostic only. Recompute from the committed PP3 KV at exactly this
+// pending anchor. Scratch is overwritten by ask; no cache or head writes.
+void Drafter::check_prefix(int anchor, int64_t p, int cut, const uint16_t* landed) {
+    auto& d=*impl_;
+    if (!landed || d.device!=3 || !d.packed || d.empty || p!=d.hi || cut<1 || cut>3)
+        throw std::invalid_argument("invalid exact prefix comparison");
+    const OnDevice on(d.device);
+    d.block_packed(anchor,p,kBlock,nullptr,0,0,cut);
+    std::array<uint32_t,kBlock*kWidth> fresh, reused;
+    check(cudaMemcpyAsync(fresh.data(),d.x,sizeof(fresh),cudaMemcpyDeviceToHost,d.st),"fresh prefix");
+    check(cudaMemcpyAsync(reused.data(),landed,sizeof(reused),cudaMemcpyDeviceToHost,d.st),"reused prefix");
+    check(cudaStreamSynchronize(d.st),"compare prefixes");
+    int diff=0;
+    for (size_t j=0;j<fresh.size();++j) diff+=fresh[j]!=reused[j];
+    std::fprintf(stderr,"PREFIX14 %lld %d %zu %d\n",(long long)p,cut,fresh.size(),diff);
+    if (diff) throw std::runtime_error("FP32 prefix mismatch");
+}
+
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden,
-                    const uint16_t* landed, int completed_layers) {
+                    const uint16_t* landed, int completed_layers, bool exact) {
     auto& d = *impl_;
     if (d.borrow.body_only) throw std::logic_error("private body cannot propose");
     if (anchor < 0 || anchor >= kVocab || n < 2 || n > kBlock || p < 0 || p > INT64_MAX - n || (!d.empty && p != d.hi))
@@ -1271,7 +1299,8 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
             throw std::invalid_argument("invalid landed Swift residual");
         // The wire stream is fenced by the caller. Even a full body must run
         // the canonical final RMSNorm/quantization before the ordinary head.
-        residual_unpack<<<n*kWidth/256,256,0,d.st>>>(reinterpret_cast<const __half*>(landed),d.x);
+        if (exact) check(cudaMemcpyAsync(d.x,landed,n*kWidth*sizeof(float),cudaMemcpyDeviceToDevice,d.st),"exact prefix");
+        else residual_unpack<<<n*kWidth/256,256,0,d.st>>>(reinterpret_cast<const __half*>(landed),d.x);
         d.block_packed(anchor,p,n,nullptr,0,completed_layers);
     } else if (d.packed) d.block_packed(anchor, p, n, nullptr);
     else d.block_layers(anchor, p, n);

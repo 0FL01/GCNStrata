@@ -91,8 +91,8 @@ public:
         return dev == device_ ? cs_ : next_ ? next_->owner_stream(dev) : nullptr;
     }
     using Submit = std::function<void(int, cudaStream_t)>;
-    uint32_t* eager_box() const {
-        return device_ == 2 ? eager_host_ : next_ ? next_->eager_box() : nullptr;
+    uint32_t* eager_box(int owner=2) const {
+        return device_ == owner ? eager_host_ : next_ ? next_->eager_box(owner) : nullptr;
     }
     struct LateProbe {
         std::function<void()> before_helpers;
@@ -572,6 +572,7 @@ private:
     /// flag); `run` then only serves the host side.  Called on a helper thread while the previous stage runs.
     bool prelaunch(int T, const int32_t* tokens, int64_t pos0, std::string& err);
     bool chain_overlap() const;          ///< this stage hands off through a flag to a next stage that waits on it
+    bool exact_tap_ = false;
     uint32_t *eager_host_ = nullptr, *eager_dev_ = nullptr;
     const LateProbe* late_probe_ = nullptr;
     const Submit* submit_ = nullptr;

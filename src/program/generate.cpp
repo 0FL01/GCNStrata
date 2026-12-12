@@ -13526,7 +13526,7 @@ int main(int argc, char** argv) {
                     const bool contiguous=causal && df2_hi==p && strata::kernels::dflash_qwen::sink_complete_from(p,np)==p;
                     if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
                     if (B >= 2 && df2_hi == np) {
-                        const Clock::time_point k0 = Clock::now();
+                        Clock::time_point k0 = Clock::now();
                         try {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
                             // STRATA_DFLASH2_REPLAY=<file>: the recorded blocks are proposed instead (the key must
@@ -13551,8 +13551,14 @@ int main(int argc, char** argv) {
                             } else {
                                 eligible=causal && timed_round && B==8 && contiguous && !stop_req.load();
                                 hit=eligible && probing && prediction.matches(a+1,kept_rows,anchor,B,contiguous);
-                                const uint16_t* landed=hit ? offload->residual(df2->stream()) : nullptr;
-                                const auto r=df2->ask(anchor,np,B,nullptr,nullptr,landed,landed ? offload->cut : 0);
+                                const bool exact=hit && offload->exact;
+                                const uint16_t* landed=hit && (!exact || overlap->on_time()) ? offload->residual(df2->stream()) : nullptr;
+                                if (landed && offload->audit) {
+                                    const auto start_check=Clock::now();
+                                    df2->check_prefix(anchor,np,offload->cut,landed);
+                                    k0+=Clock::now()-start_check; // check arm only, never price the audit
+                                }
+                                const auto r=df2->ask(anchor,np,B,nullptr,nullptr,landed,landed ? offload->cut : 0,exact);
                                 if (causal) {
                                     prior_ask=r; prior_pos=np; prior_anchor=anchor;
                                     prior_used=landed!=nullptr;

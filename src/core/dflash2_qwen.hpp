@@ -74,12 +74,13 @@ public:
     // The caller orders writes/reads and keeps the input alive until consumed.
     void context(const float* device_taps, int64_t first_pos, int rows);
 
-    // Private PP offload only. Caller owns the FP16 staging buffers and
+    // Private PP offload only. Caller owns the staging buffers and
     // must keep them live until the body stream has drained.
-    void mirror(const uint16_t* host_half, int64_t p, int rows);
-    // Host input: [rows,3,kWidth] FP16 from the private PP2 mailbox.
+    void mirror(const void* host_half, int64_t p, int rows, bool exact=false);
+    // Legacy host input: PP2 FP16. With late != nullptr both inputs and
+    // output are FP32, [rows,3,width], [rows,2,width], [8,width].
     void fit_suffix(const float* coefficients, int layers);
-    void provisional(const uint16_t* host_half, int64_t p, int rows, int anchor, Timing& t, uint16_t* output);
+    void provisional(const uint16_t* host_half, int64_t p, int rows, int anchor, Timing& t, uint16_t* output, const float* late=nullptr);
     void provisional_times(float& copy, float& encode);
     void mirror_done(float& copy_ms, float& encode_ms);
     void replay_body(int32_t anchor, int64_t p, int n, Timing& timing, uint16_t* host_out, bool defer=false);
@@ -89,7 +90,8 @@ public:
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.
     Result ask(int32_t anchor_id, int64_t p, int B, Timing* timing = nullptr, float* host_hidden = nullptr,
-               const uint16_t* landed = nullptr, int completed_layers = 0);
+               const uint16_t* landed = nullptr, int completed_layers = 0, bool exact = false);
+    void check_prefix(int anchor, int64_t p, int cut, const uint16_t* landed);
 
     // Quiescent setup only. Caller verifies PP4 ownership before enabling.
     // Floors are free bytes required AFTER allocating all resident shards.

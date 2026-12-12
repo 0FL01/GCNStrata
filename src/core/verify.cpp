@@ -915,17 +915,19 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     Bump real;
     real.base = (uint8_t*) arena_;
     carve(real);
-    if (device_ == 2 && std::getenv("STRATA_OFF13_EAGER") && !eager_host_) {
-        constexpr size_t bytes = 64 + 8 * 3 * 2048 * sizeof(uint16_t);
-        if (!strata::kernels::dflash_qwen::kBlockInput || N != 2048 || lb_ != 20 || le_ != 30 ||
+    exact_tap_ = std::getenv("STRATA_EXACT14") != nullptr;
+    if ((device_ == 2 || (exact_tap_ && device_ == 3)) && std::getenv("STRATA_OFF13_EAGER") && !eager_host_) {
+        const size_t bytes = 64 + 8 * 3 * 2048 * (exact_tap_ ? sizeof(float) : sizeof(uint16_t));
+        if (!strata::kernels::dflash_qwen::kBlockInput || N != 2048 || lb_ != device_*10 || le_ != lb_+10 ||
             !std::getenv("STRATA_OFF13") || !taps_ ||
             hipHostMalloc((void**)&eager_host_, bytes, hipHostMallocMapped | hipHostMallocPortable |
                           hipHostMallocCoherent) != hipSuccess ||
             cudaHostGetDevicePointer((void**)&eager_dev_, eager_host_, 0) != cudaSuccess) {
-            err = "eager probe needs coherent PP2 20:30 block taps"; return false;
+            err = "eager probe needs coherent PP block taps"; return false;
         }
         std::memset(eager_host_, 0, bytes);
-        std::fprintf(stderr,"EAGER13_READY owner=2 layers=20,24,28 width=2048 bytes=%zu\n",bytes);
+        if (exact_tap_) std::fprintf(stderr,"TAP14_READY owner=%d final=%d fp32=1\n",device_,device_==2 ? 28 : 36);
+        else std::fprintf(stderr,"EAGER13_READY owner=2 layers=20,24,28 width=2048 bytes=%zu\n",bytes);
     }
 
     if (Qwen4DensePeers::selective_requested()) {
@@ -1571,9 +1573,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if constexpr (strata::kernels::dflash_qwen::kBlockInput) {
                 // Qwen4's checkpoint consumes the mixed, normalized block input.
                 // gr_read_group has materialized mixed_ on this stream already.
-                if (eager_dev_ && !batch_rec_ && T <= 8 && tk < 3) {
+                if (eager_dev_ && !batch_rec_ && T <= 8 && (tk < 3 || exact_tap_)) {
                     eager_tap(dst, mixed_ + (size_t)tb * N, n, tb, tk,
-                              tk == 2 && te == T ? T : 0, eager_dev_, cs);
+                              tk == 2 && te == T ? T : 0, eager_dev_, cs, exact_tap_ ? T : 0);
                 } else if (cudaMemcpy2DAsync(dst, (size_t) KT * N * sizeof(float), mixed_ + (size_t) tb * N,
                         (size_t) N * sizeof(float), (size_t) N * sizeof(float), n, cudaMemcpyDeviceToDevice, cs) != cudaSuccess) {
                     err = "verify: Qwen4 DFlash2 block-input tap copy";

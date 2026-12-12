@@ -229,9 +229,10 @@ struct HeadSplitLinks {
     int b[kHeadSplitMaxSlots + 1] = {};                 ///< slot j: rows [b[j], b[j+1]); b[0] = A's rows, b[n] = vocab
     const uint32_t* done[kHeadSplitMaxSlots] = {};      ///< on A: slot j's window number once its rows are in
 };
-// Private PP2 staging: one cache line of control then [T,3,2048] FP16.
+// Legacy PP2: [T,3,2048] FP16. Exact: independent PP2/PP3 FP32 mailboxes,
+// header indexed by group end (1..T), then [T,3 or 2,2048].
 void eager_tap(float* dst, const float* src, int rows, int first, int tap, int last_width,
-               uint32_t* mapped, void* stream);
+               uint32_t* mapped, void* stream, int exact_width);
 void eager_done(uint32_t* mapped, void* stream);
 /// xq -> hin (mapped host, `bytes`), then ++ctr[0] -> *hseq (mapped host)
 void head_split_publish(const void* xq, int bytes, void* hin, uint32_t* hseq, uint32_t* ctr, void* stream);

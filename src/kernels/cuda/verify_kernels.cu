@@ -1705,19 +1705,25 @@ __device__ inline void hs_st(uint32_t* p, uint32_t v) { __hip_atomic_store(p, v,
 // One CTA per group/tap replaces the strided D2D graph node. Keep the
 // original FP32 values in taps_; only the disposable mirror is quantized.
 // The owner stream serializes taps and groups. Fence each lane's PCIe stores
-// before leaving each CTA; only the last L28 CTA releases the whole suffix.
+// before leaving each CTA; each exact L28/L36 CTA releases its own group.
 __global__ void eager_tap_kernel(float* dst, const float* src, int rows, int first, int tap,
-                                 int last_width, uint32_t* box) {
+                                 int last_width, uint32_t* box, int exact_width) {
     auto* out = reinterpret_cast<__half*>(box + 16);
     for (int i = threadIdx.x; i < rows * 2048; i += blockDim.x) {
         const int row = i / 2048, c = i % 2048;
         const float x = src[i];
         dst[row * 5 * 2048 + c] = x;
-        out[((first + row) * 3 + tap) * 2048 + c] = __float2half(x);
+        if (exact_width) {
+            const int cols = tap < 3 ? 3 : 2;
+            const int col = tap < 3 ? tap : tap - 3;
+            reinterpret_cast<float*>(box+16)[((first+row)*cols+col)*2048+c] = x;
+        } else out[((first + row) * 3 + tap) * 2048 + c] = __float2half(x);
     }
     __threadfence_system();
     __syncthreads();
-    if (threadIdx.x == 0 && last_width) hs_st(box, uint32_t(last_width));
+    if (threadIdx.x == 0 && exact_width && (tap==2 || tap==4))
+        hs_st(box+first+rows, uint32_t(exact_width));
+    else if (threadIdx.x == 0 && last_width) hs_st(box, uint32_t(last_width));
 }
 __global__ void eager_done_kernel(uint32_t* word) {
     __threadfence_system();
@@ -1781,8 +1787,8 @@ __global__ void head_split_peer_out_kernel(const float4* __restrict__ y, int tot
 }
 }  // namespace
 void eager_tap(float* dst, const float* src, int rows, int first, int tap, int last_width,
-               uint32_t* mapped, void* stream) {
-    eager_tap_kernel<<<1,256,0,static_cast<cudaStream_t>(stream)>>>(dst,src,rows,first,tap,last_width,mapped);
+               uint32_t* mapped, void* stream, int exact_width) {
+    eager_tap_kernel<<<1,256,0,static_cast<cudaStream_t>(stream)>>>(dst,src,rows,first,tap,last_width,mapped,exact_width);
     check("eager_tap");
 }
 void eager_done(uint32_t* mapped, void* stream) {

@@ -21,6 +21,7 @@ class OverlapProbe {
     std::thread worker;
     Clock::time_point start;
     double launch{}, done{}, queued{}, woke{};
+    int group_end{};
     std::atomic<bool> failed{false};
     core::dflash2_qwen::Timing timing{};
     double now() const { return std::chrono::duration<double, std::milli>(Clock::now()-start).count(); }
@@ -35,6 +36,7 @@ public:
             if (pp[i].end) (void)cudaEventDestroy(pp[i].end);
         }
     }
+    bool on_time() const { return decision>0 && done<=decision; }
     bool begin(OffloadBody& draft, const int32_t* tokens, int T, int64_t p, int k=0, int predicted=-1) {
         const int gate=draft.gate;
         if (draft.causal && (k<1 || k>T || predicted<0 || predicted>=core::dflash2_qwen::kVocab)) return false;
@@ -54,14 +56,24 @@ public:
         timing = {};
         decision=0;
         helpers=-1; // odd widths have no target TP4 publication
-        uint32_t* box=nullptr;
+        uint32_t *box=nullptr, *last=nullptr;
         if (draft.late) {
             box=ver.eager_box();
             if (!box || T<1 || T>8 || worker.joinable()) return false;
             // Single in-flight window. Prior run drained PP2 and finish joined
             // the consumer (including PP0 DMA) before this reset. No captured
             // node resets the box, so first-window and replay flags cannot race.
-            __atomic_store_n(box,0u,__ATOMIC_RELEASE);
+            if (draft.exact) {
+                last=ver.eager_box(3);
+                if (!last || last==box) return false;
+                // Both owner graphs (including any intervening unprobed
+                // window) are drained by run. Reset every possible end,
+                // including repeated widths and request boundaries.
+                for (int i=1;i<=8;++i) {
+                    __atomic_store_n(box+i,0u,__ATOMIC_RELEASE);
+                    __atomic_store_n(last+i,0u,__ATOMIC_RELEASE);
+                }
+            } else __atomic_store_n(box,0u,__ATOMIC_RELEASE);
             hooks.before_helpers=[this,measure=draft.causal]{
                 helpers=now();
                 if (measure) placement.poll=sched_getcpu();
@@ -73,25 +85,32 @@ public:
             stage.submitted = false;
             if (!stage.begin && (cudaEventCreate(&stage.begin)!=cudaSuccess || cudaEventCreate(&stage.end)!=cudaSuccess)) return false;
         }
-        submitted = [this,&draft,anchors,p,gate,enqueue,box,T,rows,anchor](int dev, cudaStream_t stream) {
+        submitted = [this,&draft,anchors,p,gate,enqueue,box,last,T,rows,anchor](int dev, cudaStream_t stream) {
             if (dev<0 || dev>=4 || cudaEventRecord(pp[dev].end,stream)!=cudaSuccess) { failed=true; return; }
             pp[dev].submitted = true;
             if (dev!=gate) return;
             queued=now();
             try {
-                worker = std::thread([this,&draft,anchors,p,gate,enqueue,box,T,rows,anchor] {
+                worker = std::thread([this,&draft,anchors,p,gate,enqueue,box,last,T,rows,anchor] {
                     try {
                         if (draft.causal) placement.pin();
                         woke=now();
                         if (box) {
                             const auto deadline=Clock::now()+std::chrono::seconds(5);
-                            OffloadBody::await(box,T,deadline);
+                            if (last) {
+                                // MICRO4 even groups have two rows. Odd widths
+                                // may use a different partition; wait for T.
+                                const int end=T%2 ? T : (rows+1)/2*2;
+                                group_end=end;
+                                OffloadBody::await(box+end,T,deadline);
+                                OffloadBody::await(last+end,T,deadline);
+                            } else OffloadBody::await(box,T,deadline);
                             launch=now();
                             if (draft.causal) {
                                 placement.at_ready=sched_getcpu();
                                 placement.cpu_start=BranchPlacement::cpu_ms();
                             }
-                            draft.partial(reinterpret_cast<const uint16_t*>(box+16),p,rows,anchor,timing);
+                            draft.partial(reinterpret_cast<const uint16_t*>(box+16),p,rows,anchor,timing,last ? reinterpret_cast<const float*>(last+16) : nullptr);
                             submitted_at=now();
                             if (draft.causal) placement.cpu_submit=BranchPlacement::cpu_ms();
                             draft.complete_partial(deadline);
@@ -148,6 +167,8 @@ public:
                          done-launch,c.cpu_done-c.cpu_start);
         }
         if (draft.late) {
+            if (draft.exact) std::fprintf(stderr,"TAP14 %lld %d %d %d %.6f %.6f %d\n",
+                (long long)p,T,draft.cut,group_end,done-launch,verify-launch,int(on_time()));
             if ((T%2==0) != (helpers>=0)) return false;
             float dma=0,encode=0;
             try { draft.partial_times(timing,dma,encode); }
