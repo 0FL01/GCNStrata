@@ -890,7 +890,7 @@ struct Drafter::Impl {
     void dense(Packed w, Quant a, float* y, int n, int hint = 0) {
         packed_product(w, a, {{y, nullptr, nullptr}, {w.out, 0, 0}}, n, layout ? layout : hint, st);
     }
-    void append(const float* taps, int64_t p, int n) {
+    void append(const float* taps, int64_t p, int n, int depth = kLayers) {
         if (packed) {
             quantize(taps, kTapWidth, n, aq);
             dense(pfc, aq, x, n, 2);
@@ -900,7 +900,8 @@ struct Drafter::Impl {
             rms_kernel<<<n, 256, 0, st>>>(x, cn, h);
         }
         const float* inp = packed ? nullptr : activation(h, kWidth, n);
-        for (auto& l : layers) {
+        for (int i = 0; i < depth; ++i) {
+            auto& l = layers[i];
             if (packed) {
                 packed_product(l.qkv.slice(kQ, 2 * kKV), aq, {{k, v, nullptr}, {kKV, kKV, 0}}, n, 2, st);
             } else {
@@ -1086,6 +1087,15 @@ void Drafter::context(const float* taps, int64_t p, int rows) {
     d.hi = p + rows;
     d.lo = std::max(d.empty ? p : d.lo, d.hi - kWindow);
     d.empty = false;
+}
+
+void Drafter::revise(const float* taps, int64_t p, int rows, int layers) {
+    auto& d = *impl_;
+    if (!d.packed || !taps || d.empty || p < d.lo || rows < 1 || rows > kBlock ||
+        p > d.hi - rows || layers < 1 || layers > kLayers)
+        throw std::invalid_argument("invalid partial branch");
+    const OnDevice on(d.device);
+    d.append(taps, p, rows, layers);
 }
 
 Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* host_hidden) {

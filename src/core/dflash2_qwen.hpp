@@ -70,6 +70,10 @@ public:
     // The caller orders writes/reads and keeps the input alive until consumed.
     void context(const float* device_taps, int64_t first_pos, int rows);
 
+    // Diagnostic only: re-encode recent rows for a subset of DFlash layers.
+    // Restore with the complete taps before advancing the next window.
+    void revise(const float* taps, int64_t p, int rows, int layers);
+
     // Positions p .. p+B-1 belong to [anchor, mask, ...]. Requires p at the end
     // of the committed prefix (or an empty prefix). Does not mutate the cache.
     // Synchronous result; optional host_hidden has room for B*kWidth floats.

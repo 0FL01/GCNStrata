@@ -13449,6 +13449,7 @@ int main(int argc, char** argv) {
                     if (!df2_feed(np)) { std::printf("ERR STRATA_DFLASH2: the drafter's context failed\n"); return 1; }
                     if (B >= 2 && df2_hi == np) {
                         const Clock::time_point k0 = Clock::now();
+                        double observed_ask = -1;
                         try {
                             // STRATA_DFLASH2_RECORD=<file>: every ask's block {p, anchor, B, tokens} is appended;
                             // STRATA_DFLASH2_REPLAY=<file>: the recorded blocks are proposed instead (the key must
@@ -13471,7 +13472,44 @@ int main(int argc, char** argv) {
                                 for (int i = 0; i < B - 1; ++i) drafts[(size_t) i] = tok[i];
                                 df2_k = B - 1;
                             } else {
+                                // Factor out the unknown correction and boundary: use the actual
+                                // pending token but remove late taps of ONLY this branch. Older
+                                // context, including earlier partial experiments, remains complete.
+                                const char* dm = std::getenv("STRATA_DEPTH_MASK");
+                                const bool probe = dm && timed_round;
+                                auto overwrite = [&](bool restore) {
+                                    namespace dq = strata::kernels::dflash_qwen;
+                                    const strata::core::OnDevice on(df2_dev);
+                                    if (!dm || std::strlen(dm) != 3 || dm[0]<'1' || dm[0]>'5' ||
+                                        dm[1]<'1' || dm[1]>'5' || (dm[2]!='z' && dm[2]!='r') ||
+                                        kept_rows<1 || kept_rows>8 || g.n_embd!=2048 ||
+                                        dq::sink_complete_from(p,np)!=p)
+                                        throw std::logic_error("invalid depth-mask or incomplete branch");
+                                    const int nt = restore ? 5 : dm[0]-'0';
+                                    const size_t bytes = 2048 * sizeof(float);
+                                    for (int j=0; j<kept_rows; ++j) {
+                                        float* x = df2_buf + 5*2048*j;
+                                        const float* h = dq::sink_row(p+j);
+                                        if (cudaMemcpyAsync(x,h,bytes*nt,cudaMemcpyHostToDevice,df2->stream())!=cudaSuccess)
+                                            throw std::runtime_error("branch prefix");
+                                        for (int i=nt; i<5; ++i) {
+                                            auto status = dm[2]=='z' ? cudaMemsetAsync(x+2048*i,0,bytes,df2->stream()) :
+                                                cudaMemcpyAsync(x+2048*i,h+2048*(nt-1),bytes,cudaMemcpyHostToDevice,df2->stream());
+                                            if (status!=cudaSuccess) throw std::runtime_error("branch mask");
+                                        }
+                                    }
+                                    df2->revise(df2_buf,p,kept_rows,dm[1]-'0');
+                                    if (cudaStreamSynchronize(df2->stream())!=cudaSuccess)
+                                        throw std::runtime_error("partial branch update");
+                                };
+                                if (probe) overwrite(false);
+                                const auto before_ask = Clock::now();
                                 const auto r = df2->ask(anchor, np, B);
+                                if (probe) {
+                                    observed_ask = std::chrono::duration<double, std::milli>(Clock::now()-before_ask).count();
+                                    overwrite(true);
+                                    std::fprintf(stderr,"DM13 %s rows=%d\n",dm,int(kept_rows));
+                                }
                                 for (int i = 0; i < r.steps; ++i) drafts[(size_t) i] = r.tokens[(size_t) i];
                                 df2_k = r.steps;
                                 // the proposal's unary margin: its target-head logit minus the best other candidate's
@@ -13500,7 +13538,7 @@ int main(int argc, char** argv) {
                         df2_ask_ms += df2_ask_last;
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
-                            df2_k = df2_pol.choose(df2_margin, df2_k, df2_ask_last);
+                            df2_k = df2_pol.choose(df2_margin, df2_k, observed_ask >= 0 ? observed_ask : df2_ask_last);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }
