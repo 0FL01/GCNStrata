@@ -13201,7 +13201,10 @@ int main(int argc, char** argv) {
                 tr("window", p, T);
                 const Clock::time_point tw0 = Clock::now();
 
-                if (!ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err) || drive.d.failed) {
+                ver.picks_only(std::getenv("STRATA_DUMP_FIRST_LOGITS") == nullptr);
+                const bool window_ok = ver.run(T, window.data(), p, win_pool_fn, win_pool_user, outv.data(), err);
+                ver.picks_only(false);
+                if (!window_ok || drive.d.failed) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
                 }

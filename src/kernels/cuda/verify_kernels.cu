@@ -839,9 +839,9 @@ struct ArgRow {
 // reads - the last block writes flags[row * kNonfiniteBlocks + 0] = whether any slice holds a NaN or an infinity
 // (the exponent bits, as logits_nonfinite_kernel tests them) and zeroes the row's other words: the host reads "any
 // word of the row set", so the row mask is logits_nonfinite_rows'
-template <bool NF = false>
+template <bool NF = false, bool Compact = false>
 __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int per_block, ArgRow* __restrict__ rows,
-                                   int32_t* out, uint32_t* flags = nullptr) {
+                                   int32_t* out, uint32_t* flags = nullptr, HeadPick* picks = nullptr) {
     const int row = (int) blockIdx.y, b = (int) blockIdx.x, nb = (int) gridDim.x;
     unsigned* counter = &rows[row].counter;
     float* pv = rows[row].v;
@@ -876,13 +876,15 @@ __global__ void argmax_rows_kernel(const float* __restrict__ logits, int n, int 
         bi = ((volatile const int*) pi)[threadIdx.x];
     }
     if (NF) {
-        int any = (int) threadIdx.x < nb ? (int) ((volatile const unsigned*) rows[row].bad)[threadIdx.x] : 0;
-        any = __syncthreads_or(any);
-        if ((int) threadIdx.x < kNonfiniteBlocks) flags[row * kNonfiniteBlocks + threadIdx.x] = threadIdx.x == 0 && any ? 1u : 0u;
+        bad = (int) threadIdx.x < nb ? (int) ((volatile const unsigned*) rows[row].bad)[threadIdx.x] : 0;
+        bad = __syncthreads_or(bad);
+        if (!Compact && (int) threadIdx.x < kNonfiniteBlocks)
+            flags[row * kNonfiniteBlocks + threadIdx.x] = threadIdx.x == 0 && bad ? 1u : 0u;
     }
     arg_block(bv, bi, n);
     if (threadIdx.x == 0) {
-        out[row] = bi < n ? bi : 0;   // no value above -inf: 0, as the one-block kernel
+        if (Compact) picks[row] = {bv, bi, (uint32_t)bad};
+        else out[row] = bi < n ? bi : 0;   // no value above -inf: 0, as the one-block kernel
         *counter = 0;
     }
 }
@@ -898,6 +900,12 @@ void argmax_rows(const float* logits, int n_rows, int n, void* scratch, int32_t*
     argmax_rows_kernel<<<dim3((unsigned) nb, (unsigned) n_rows), kArgThreads, 0, (cudaStream_t) stream>>>(
         logits, n, per_block, (ArgRow*) scratch, out);
     check("argmax_rows");
+}
+void head_pick(const float* logits, int T, int rows, void* scratch, HeadPick* mapped, void* stream) {
+    const int nb = std::min(kArgMaxBlocks, (rows + 4095) / 4096);
+    argmax_rows_kernel<true, true><<<dim3((unsigned) nb, (unsigned) T), kArgThreads, 0, (cudaStream_t) stream>>>(
+        logits, rows, (rows + nb - 1) / nb, (ArgRow*) scratch, nullptr, nullptr, mapped);
+    check("head_pick");
 }
 void argmax_rows_nf(const float* logits, int n_rows, int n, void* scratch, int32_t* out, uint32_t* flags, void* stream) {
     if (n_rows <= 0) return;

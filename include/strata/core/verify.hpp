@@ -173,6 +173,8 @@ public:
     /// Counters of the rejection path (windows judged, drafts kept / offered over its rows with a q list).
     int64_t spec_windows = 0;
 
+    // Only the serve decode loop may waive materialization of full target logits.
+    void picks_only(bool on) { if (next_) next_->picks_only(on); else picks_only_ = on; }
     /// Off: `run` skips the request's head sampling and `out` is the recorded greedy pick.  For windows whose
     /// picks are discarded - a prompt read through windows commits every token - so they cost no sampler launch
     /// or sync and never read a history staged for another position.
@@ -599,6 +601,20 @@ private:
         uint32_t* hseq_d = nullptr;
         cudaGraphExec_t exec[2][kHsMaxT + 1] = {};   ///< [slot][T]
     };
+    // Qwen4 target TP4: fixed shard per GPU, separate capture from full-logit callers.
+    bool picks_only_ = false, top_ready_ = false, top_tried_ = false, top_check_ = false;
+    cudaGraphExec_t top_exec_[9] = {};
+    cudaGraphExec_t top_peer_[3][9] = {};
+    cudaStream_t top_owner_[3] = {};
+    void* top_bank_[3] = {};
+    void* top_results_ = nullptr;
+    void* top_local_ = nullptr;
+    uint32_t top_seq_ = 0;
+    bool top_active(int T) const;
+    void top_setup();
+    bool top_launch(int T, std::string& err);
+    bool top_finish(int T, std::string& err);
+    cudaGraphExec_t& window_exec(int T) { return top_active(T) ? top_exec_[T] : (ar_off_ ? exec_nr_[T] : exec_[T]); }
     int hs_n_ = 0;                       ///< candidates; 0: the head is not split here
     int hs_m_ = 0;                       ///< slots
     HeadSplitPeer hs_[3];
