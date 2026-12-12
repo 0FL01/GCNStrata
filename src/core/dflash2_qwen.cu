@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <fstream>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <initializer_list>
@@ -161,6 +163,11 @@ __global__ void embed_kernel(Matrix emb, int32_t anchor, int32_t mask, float* ou
 
 // Only row zero changes. Correction at cut zero is an exact copy, avoiding
 // roundoff in mask + (anchor - mask) in the identity control.
+__global__ void pilot_correct(float* rows, const float* delta) {
+    const int j = blockIdx.x * 256 + threadIdx.x;
+    rows[j] += delta[j];
+}
+
 __global__ void delayed_residual(float* state, const float* anchor, Matrix emb, int mask) {
     const int c = blockIdx.x * 256 + threadIdx.x;
     if (c < kWidth) state[c] += anchor[c] - row_value(emb, emb.data + size_t(mask) * emb.stride, c);
@@ -503,6 +510,7 @@ struct Layer {
 struct Drafter::Impl {
     explicit Impl(int d) : device(d) {}
     ~Impl() {
+        if (pilot_file) std::fclose(pilot_file);
         int old = device;
         (void)cudaGetDevice(&old);
         const bool selected = cudaSetDevice(device) == cudaSuccess;
@@ -658,6 +666,46 @@ struct Drafter::Impl {
     std::unique_ptr<GgufFile> tfile;     // host_embed: the target shard stays mapped
     const uint8_t* emb_host = nullptr;   // its token_embd rows
     uint8_t* emb_pin = nullptr;          // pinned staging for the anchor's row
+    static constexpr int span = kBlock * kWidth;
+    FILE* pilot_file = nullptr;
+    float* observation = nullptr;
+    std::vector<float> sample;
+    std::vector<int> lookup;
+    std::vector<float> offsets;
+    int pilot_cut = 0;
+    void pilot_init() {
+        const bool trace = std::getenv("STRATA_PILOT_TRACE") != nullptr;
+        const bool apply = std::getenv("STRATA_PILOT_APPLY") != nullptr;
+        if (!trace && !apply) return;
+        if (!kQ4Lite || !packed || trace == apply || delay_cut >= 0)
+            throw std::invalid_argument("pilot requires packed Q4Lite baseline");
+        if (trace) {
+            // [embedding; mask at depths 1,2; true at depths 1,2].
+            sample.resize(kWidth + 4*span);
+            observation = alloc<float>(sample.size());
+            pilot_file = std::fopen("/pilot/rows.bin", "wbx");
+            if (!pilot_file) throw std::runtime_error("open new private trace");
+            std::fprintf(stderr, "PILOT13 trace active\n");
+        } else {
+            std::ifstream f("/pilot/adapter.bin",std::ios::binary);
+            int32_t count;
+            if (!f.read((char*)&pilot_cut,4) || !f.read((char*)&count,4) || count<1 || count>16384 ||
+                pilot_cut<1 || pilot_cut>2) throw std::runtime_error("bad pilot header");
+            lookup.assign(kVocab,-1);
+            offsets.resize(size_t(count)*span);
+            for (int i=0;i<count;++i) {
+                int32_t token;
+                if (!f.read((char*)&token,4) || token<0 || token>=kVocab || lookup[token]!=-1 ||
+                    !f.read((char*)(offsets.data()+size_t(i)*span),span*sizeof(float)))
+                    throw std::runtime_error("bad pilot record");
+                lookup[token]=i;
+            }
+            for (float v : offsets) if (!std::isfinite(v)) throw std::runtime_error("nonfinite pilot");
+            if (f.peek()!=EOF) throw std::runtime_error("pilot trailing data");
+            observation=alloc<float>(span);
+            std::fprintf(stderr,"PILOT13 adapter depth=%d tokens=%d\n",pilot_cut,count);
+        }
+    }
     int delay_cut = -1;
     bool oracle = false;
     float* correction = nullptr;
@@ -843,6 +891,7 @@ struct Drafter::Impl {
             std::fprintf(stderr, "DELAY13 mode=%s cut=%d full_reference_ask=%d\n",
                          oracle ? "ORACLE" : "residual", delay_cut, int(oracle || !delay_cut));
         }
+        pilot_init();
         x = alloc<float>(kWidth * kContextBatch);
         h = alloc<float>(kWidth * kContextBatch);
         prepared = alloc<float>(kWidth * kBlock);
@@ -936,8 +985,9 @@ struct Drafter::Impl {
         }
         check(cudaGetLastError(), "append DFlash2 context");
     }
-    void block_packed(int32_t anchor, int64_t p, int n, bool reference) {
-        const bool delayed = delay_cut >= 0 && !reference;
+    void block_packed(int32_t anchor, int64_t p, int n, bool reference, int trace = 0) {
+        const int offset = (pilot_cut && n==kBlock) ? lookup[anchor] : -1;
+        const bool delayed = (delay_cut >= 0 && !reference) || trace==1 || offset>=0;
         const int mask = borrow.host_embed ? 1 : kMask;
         if (delayed) embed_kernel<<<dim3(kWidth / 256, n), 256, 0, st>>>(embedding, mask, mask, x);
         else embed_rows(anchor, n, x);
@@ -945,6 +995,15 @@ struct Drafter::Impl {
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (int i = 0; i < kLayers; ++i) {
+            if (trace==2 && !i) check(cudaMemcpyAsync(observation,x,kWidth*sizeof(float),cudaMemcpyDeviceToDevice,st),"pilot anchor");
+            if (trace && i>=1 && i<=2) {
+                check(cudaMemcpyAsync(observation+kWidth+((trace-1)*2+i-1)*span,x,span*sizeof(float),cudaMemcpyDeviceToDevice,st),"pilot cut");
+                if (trace==1 && i==2) return;
+            }
+            if (offset>=0 && i==pilot_cut) {
+                check(cudaMemcpyAsync(observation,offsets.data()+size_t(offset)*span,span*sizeof(float),cudaMemcpyHostToDevice,st),"pilot load");
+                pilot_correct<<<span/256,256,0,st>>>(x,observation);
+            }
             // Stream order protects the private row across the independent full
             // reference and masked pass. Never transplant any proposal rows.
             if (i == delay_cut) {
@@ -1167,7 +1226,11 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         check(cudaStreamSynchronize(d.st), "complete delay reference");
         if (d.delay_cut == 0) sanity = *d.readback;
     }
-    if (d.packed) d.block_packed(anchor, p, n, false);
+    if (d.pilot_file && n==kBlock) {
+        d.block_packed(anchor,p,n,false,1);
+        d.block_packed(anchor,p,n,false,2);
+        check(cudaMemcpyAsync(d.sample.data(),d.observation,d.sample.size()*sizeof(float),cudaMemcpyDeviceToHost,d.st),"pilot extract");
+    } else if (d.packed) d.block_packed(anchor, p, n, false);
     else d.block_layers(anchor, p, n);
     mark(1);
     d.run_head(steps);
@@ -1187,6 +1250,10 @@ Result Drafter::ask(int32_t anchor, int64_t p, int n, Timing* timing, float* hos
         check(cudaEventElapsedTime(&timing->head_ms, d.events[1], d.events[2]), "time ask head");
         check(cudaEventElapsedTime(&timing->selector_ms, d.events[2], d.events[3]), "time ask selector");
         check(cudaEventElapsedTime(&timing->total_ms, d.events[0], d.events[3]), "time ask total");
+    }
+    if (d.pilot_file && n==kBlock) {
+        if (std::fwrite(&anchor,4,1,d.pilot_file)!=1 || std::fwrite(d.sample.data(),4,d.sample.size(),d.pilot_file)!=d.sample.size() || std::fflush(d.pilot_file))
+            throw std::runtime_error("write pilot");
     }
     if (d.delay_cut == 0 &&
         (std::memcmp(sanity.tokens, d.readback->tokens, steps*sizeof(int32_t)) ||
