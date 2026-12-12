@@ -137,6 +137,8 @@ int main(int argc,char** argv) {
   clean_environment();
   ct::need(setenv("STRATA_Q4_HC",mode==1?"1":"2",1)==0,"set mode");
   ct::need(setenv("STRATA_Q4_HC_SMALL_ROWS",o.small?"1":"0",1)==0,"set small admission");
+  ct::need(setenv("STRATA_Q4_HC_SHORT_INJECT",o.tiny?"1":"0",1)==0,"set short injection");
+  if(o.tiny)std::puts(R"({"kind":"short_inject","tile":"16x4","split":3,"down":"library"})");
   auto w=load<uint16_t>(o.down,256*8192),wi=load<uint16_t>(o.inject,4*8192),x=load<uint16_t>(o.x,size_t(o.source_rows)*8192);
   finite_bf16(w);finite_bf16(wi);finite_bf16(x);
   const auto source_x_hash=hash(x.data(),x.size()*2);x.resize(size_t(t)*8192);
@@ -163,14 +165,18 @@ int main(int argc,char** argv) {
     :hc::down(dx.dev(),dw.dev(),dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),t,device,s);
    ct::need(route==mode,"admitted production dispatch declined");
   };
-  auto pair=[&](bool use_hpa,bool dead_lo){
-   down(use_hpa);
-   if(dead_lo)ck(cudaMemcpyAsync(observed.dev(),lo.dev(),lo.n*4,cudaMemcpyDeviceToDevice,s));
-   if(mode==1)ct::need(hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(dead_lo?lo.dev():partial.dev()),dead_lo?lo.n*4:partial.n*4,t,device,s),"admitted injection dispatch declined");
-  };
-  auto library_pair=[&]{const float one=1,zero=0;
+  auto library_down=[&]{const float one=1,zero=0;
    bc(cublasGemmEx(blas.value,CUBLAS_OP_T,CUBLAS_OP_N,256,t,8192,&one,dw.dev(),CUDA_R_16BF,8192,dx.dev(),CUDA_R_16BF,8192,&zero,lo.dev(),CUDA_R_32F,256,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT));
+  };
+  auto library_inject=[&]{const float one=1,zero=0;
    bc(cublasGemmEx(blas.value,CUBLAS_OP_T,CUBLAS_OP_N,4,t,8192,&one,dwi.dev(),CUDA_R_16BF,8192,dx.dev(),CUDA_R_16BF,8192,&zero,di.dev(),CUDA_R_32F,4,CUBLAS_COMPUTE_32F,CUBLAS_GEMM_DEFAULT));
+  };
+  auto candidate_inject=o.tiny?hc::short_inject:hc::inject;
+  if(o.tiny)ct::need(!hc::down(dx.dev(),dw.dev(),dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),t,device,s),"short injection must leave down unchanged");
+  auto pair=[&](bool use_hpa,bool dead_lo){
+   if(o.tiny)library_down();else down(use_hpa);
+   if(dead_lo)ck(cudaMemcpyAsync(observed.dev(),lo.dev(),lo.n*4,cudaMemcpyDeviceToDevice,s));
+   if(mode==1)ct::need(candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(dead_lo?lo.dev():partial.dev()),dead_lo?lo.n*4:partial.n*4,t,device,s),"admitted injection dispatch declined");
   };
   auto verify=[&](const char* phase,bool dead_lo,bool used_partial){
    ck(cudaStreamSynchronize(s));const auto rd=refd.read(),ri=refi.read(),rawlo=lo.read(),ob=observed.read(),gi=di.read(),pa=partial.read();
@@ -193,36 +199,44 @@ int main(int argc,char** argv) {
   // Negative calls are host admission only; they must not enqueue or change any
   // output. All named tails remain outside both baseline and small whitelists.
   const auto saved_lo=lo.read(),saved_di=di.read();
-  for(int tail:{1,255,511,513,1791,1793,2046,2049,2559,2561,4094,4097}) {
+  for(int tail:{1,o.tiny?95:255,o.tiny?769:511,o.tiny?512:513,1791,1793,2046,2049,2559,2561,4094,4097}) {
    ct::need(hc::down(dx.dev(),dw.dev(),dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),tail,device,s)==0,"unqualified shape admitted");
-   ct::need(!hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),lo.n*4,tail,device,s),"unqualified injection shape admitted");
+   ct::need(!candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),lo.n*4,tail,device,s),"unqualified injection shape admitted");
   }
   for(int small:{512,1024,1792,2047,2048,4095})ct::need(!hc::down_weights_hpa(dx.dev(),dw.dev(),reinterpret_cast<float*>(lo.dev()),small,device,s,metadata),"small shape widened HPA admission");
   ct::need(hc::down(dx.dev(),dw.dev()+1,dwi.dev(),reinterpret_cast<float*>(lo.dev()),reinterpret_cast<float*>(di.dev()),t,device,s)==0,"misaligned down W admitted");
-  ct::need(!hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(di.dev()),lo.n*4,t,device,s),"overlapping injection scratch admitted");
-  ct::need(!hc::inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),size_t(t)*12*4-4,t,device,s),"undersized injection scratch admitted");
+  ct::need(!candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(di.dev()),lo.n*4,t,device,s),"overlapping injection scratch admitted");
+  ct::need(!candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(lo.dev()),size_t(t)*12*4-4,t,device,s),"undersized injection scratch admitted");
   ck(cudaStreamSynchronize(s));ct::need(lo.read()==saved_lo&&di.read()==saved_di,"declined call wrote output");
   dw.read(true);dwi.read(true);dx.read(true);
   std::puts("{\"kind\":\"admission_negatives\",\"shape_calls\":24,\"hpa_small_calls\":6,\"pointer_calls\":3,\"outputs_unchanged\":true,\"immutable_inputs\":true,\"guards_pass\":true}");
   if(o.bench){
    Event begin,end;
+   for(unsigned isolated=0;isolated<=o.tiny;++isolated)
    for(unsigned round=0;round<o.rounds;++round)for(unsigned order=0;order<2;++order){
     const bool b=(round%2==0)?order==1:order==0;
     const char* arm=o.hpa?(b?"production_hpa":"production_bf16"):(b?"production_bf16":"hipblas_pair");
-    auto launch=[&]{if(o.hpa)pair(b,false);else if(b)pair(false,false);else library_pair();};
+    if(o.tiny)arm=isolated?(b?"short_inject_only":"hipblas_inject_only"):(b?"short_inject_pair":"hipblas_pair");
+    auto launch=[&]{
+     if(isolated){
+      if(b)ct::need(candidate_inject(dx.dev(),dwi.dev(),reinterpret_cast<float*>(di.dev()),reinterpret_cast<float*>(partial.dev()),partial.n*4,t,device,s),"isolated injection declined");
+      else library_inject();
+     }else if(o.hpa)pair(b,false);else if(b)pair(false,false);else {library_down();library_inject();}
+    };
+    auto prepare=[&]{reset();if(isolated)library_down();};
     const bool used_partial=o.hpa||b;
-    reset();for(unsigned warm=0;warm<2;++warm)launch();ck(cudaStreamSynchronize(s));
-    reset();ck(cudaStreamSynchronize(s));
+    prepare();for(unsigned warm=0;warm<2;++warm)launch();ck(cudaStreamSynchronize(s));
+    prepare();ck(cudaStreamSynchronize(s));
     const auto start=std::chrono::steady_clock::now();ck(cudaEventRecord(begin.value,s));
     for(unsigned r=0;r<o.reps;++r)launch();
     ck(cudaEventRecord(end.value,s));ck(cudaEventSynchronize(end.value));
     const double wall_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/o.reps;
     float gpu_ms=0;ck(cudaEventElapsedTime(&gpu_ms,begin.value,end.value));
-    verify("last_timed_pair",false,used_partial);reset();launch();verify("post_timing_poisoned_pair",false,used_partial);
-    std::printf("{\"kind\":\"timing\",\"arm\":\"%s\",\"round\":%u,\"order\":%u,\"reps\":%u,\"T\":%u,\"gpu_ms\":%.9g,\"wall_ms\":%.9g,\"scope\":\"complete_down_plus_injection_pair\",\"fullword\":true,\"immutable_inputs\":true,\"guards_pass\":true,\"private_partial_storage\":true,\"observer_copy_timed\":false,\"startup_scan_timed\":false,\"runtime_cache_lookup_timed\":false}\n",arm,round,order,o.reps,t,gpu_ms/o.reps,wall_ms);
+    verify(isolated?"last_timed_injection":"last_timed_pair",false,used_partial);prepare();launch();verify(isolated?"post_timing_poisoned_injection":"post_timing_poisoned_pair",false,used_partial);
+    std::printf("{\"kind\":\"timing\",\"arm\":\"%s\",\"round\":%u,\"order\":%u,\"reps\":%u,\"T\":%u,\"gpu_ms\":%.9g,\"wall_ms\":%.9g,\"scope\":\"%s\",\"fullword\":true,\"immutable_inputs\":true,\"guards_pass\":true,\"private_partial_storage\":true,\"observer_copy_timed\":false,\"startup_scan_timed\":false,\"runtime_cache_lookup_timed\":false}\n",arm,round,order,o.reps,t,gpu_ms/o.reps,wall_ms,isolated?"injection_only":"complete_down_plus_injection_pair");
    }
   }
-  std::printf("{\"kind\":\"done\",\"status\":\"PASS\",\"protocol\":3,\"timing_records\":%u,\"adverse_records\":%u,\"mode_records\":%u,\"scope\":\"production HC component; not E2E qualification\"}\n",o.bench?o.rounds*2:0,o.witnesses?unsigned(ct::Adverse::count):0,o.witnesses?4:0);
+  std::printf("{\"kind\":\"done\",\"status\":\"PASS\",\"protocol\":3,\"timing_records\":%u,\"adverse_records\":%u,\"mode_records\":%u,\"scope\":\"production HC component; not E2E qualification\"}\n",o.bench?o.rounds*2*(1+o.tiny):0,o.witnesses?unsigned(ct::Adverse::count):0,o.witnesses?4:0);
   return 0;
  }catch(const std::exception& e){std::fprintf(stderr,"qwen4_hc_parity: %s\n",e.what());return 1;}
 }

@@ -34,6 +34,7 @@ namespace strata::prefill::qwen4_hc {
 int down(const uint16_t*,const uint16_t*,const uint16_t*,float*,float*,int64_t,int,void*) {throw std::runtime_error("GPU STUB WAS REACHED");}
 bool down_weights_hpa(const uint16_t*,const uint16_t*,float*,int64_t,int,void*,qwen4_hpa::Metadata) {throw std::runtime_error("GPU STUB WAS REACHED");}
 bool inject(const uint16_t*,const uint16_t*,float*,float*,size_t,int64_t,int,void*) {throw std::runtime_error("GPU STUB WAS REACHED");}
+bool short_inject(const uint16_t*,const uint16_t*,float*,float*,size_t,int64_t,int,void*) {throw std::runtime_error("GPU STUB WAS REACHED");}
 }
 namespace strata::test::hc_component {
 ModeReport mode_witness(const uint16_t*,const uint16_t*,float*,unsigned,int,void*,prefill::qwen4_hpa::Metadata,unsigned) {throw std::runtime_error("GPU STUB WAS REACHED");}
@@ -165,6 +166,23 @@ class Component(unittest.TestCase):
         self.assertIn('outside production admission', r.stderr)
         self.assertNotIn('GPU STUB', r.stderr)
 
+    def test_short_injection_contract(self):
+        for t in (95, 96, 97, 511, 512, 513, 768, 769):
+            args = ['--t', str(t), '--mode', '1', '--short-inject', '1', '--x-source-rows', '4096',
+                    '--down', 'missing', '--inject', 'missing', '--x', 'missing']
+            r = self.execute(*args)
+            self.assertIn('fixture length' if 96 <= t <= 768 and t != 512 else 'short injection requires', r.stderr)
+            self.assertNotIn('GPU STUB', r.stderr)
+
+    def test_short_injection_strip_order(self):
+        strips = []
+        for r in range(3):
+            got = [k+q for k in range(16*r, 8192, 48) for q in range(16)]
+            self.assertEqual(got, [k for k in range(8192) if k//16%3 == r])
+            self.assertEqual(len(got) + (16 if r == 2 else 0), 171*16)
+            strips.extend(got)
+        self.assertEqual(sorted(strips), list(range(8192)))
+
     def test_clean_environment_rejects_extra_solution_controls(self):
         for key in ('TENSILE_DB2', 'TENSILE_SOLUTION_INDEX', 'ROCBLAS_LAYER', 'HIP_LAUNCH_BLOCKING'):
             with self.subTest(key=key):
@@ -199,7 +217,7 @@ class Component(unittest.TestCase):
         source = (ROOT/'src/prefill/hc_qwen4.cu').read_text()
         stripped, count = re.subn(r'^#ifdef STRATA_HC_HPA_TEST_(?:ENTER|LEAVE)\n[^\n]+\n#endif\n', '', source, flags=re.M)
         self.assertEqual(count, 2)
-        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), '20ff574279654a901a2cd1d9b2243728c0fdaffca0e86f8e06e8e9558185131a')
+        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), 'a140df04aa7adc057f8b5bac90d9fbfb477493ab5f7a1988c33ff97b612941c4')
         witness = (ROOT/'tests/hip/hc_qwen4_mode_witness.cu').read_text()
         self.assertIn('#include "../../src/prefill/hc_qwen4.cu"', witness)
         self.assertIn('#define qwen4_hc qwen4_hc_mode_test', witness)

@@ -8,6 +8,12 @@ PP4 is the working production baseline, not a requirement. The active architectu
 
 Cache6 is required. See [operations](../OPERATIONS.md) for active identity and rollback.
 
+## H-short-HC-injection — research only, 2026-12-12
+
+- Close Down-only 84e587fa unchanged: 38/38 component parity and 4/4 basic but prefill 16.75 → 17.19 s. The 13 warm single-segment lengths averaged 2.603 → 2.670 ms per pair across two captured prefixes. Pairs cannot price injection separately.
+- Hold R14 Down fixed. Installed gfx906 BS HPA TN fallback matching predicts MT128x32x16 GSU3 at M4 K8192 T96..768 (one M tile, zero stagger). Probe `STRATA_Q4_HC_SHORT_INJECT=1` in mode 1 only, excluding existing T512. Trade duplicated register loads for wave64 16x4 strips without LDS barriers. Same K16 sequence and reduction, device parity pending.
+- `qwen4_hc_parity --short-inject 1` requires all 19 lengths × attention/FFN, full-word stream and graph parity; compare injection-only and complete pair separately before matched warm TTCR. No deployment.
+
 ## Preserve under a changed architecture
 
 - Full40 head-sharded EP4 source 6499676c and QSA WIP 9469558c: replacement expert banks, 80 exchanges and useful ownership/state proof. Faster than its prior EP4; not fully qualified or faster against production.
