@@ -103,7 +103,7 @@ void pack5(const Weights& w,Buffer& bank,Buffer& packed,Buffer& sources,int laye
 }
 }
 namespace {
-void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice) {
+void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,bool slice,bool edge=false) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -118,20 +118,31 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     scratch.init(0,K::native_expert_scratch_bytes(entries,512));
     parts.init(0,entries*N*4); out.init(0,f.output.size()*4);
     ck(cudaDeviceSynchronize(),"fixture upload");
+    // Capture two immutable graphs from the same runtime and bank. Only
+    // construction sees the environment; no mutation during ABBA replay.
     Graph a,b;
-    a.make(0,s,[&] {
-        in.quantize();
-        K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
-            offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
-    b.make(0,s,[&] {
-        in.quantize();
-        K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
-            offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
-        in.combine(parts,out);
-    });
+    auto capture = [&](Graph& graph, bool candidate) {
+        if (edge) need(setenv("STRATA_SWIFT_EDGE_GU", candidate ? "1" : "0", 1)==0,"edge opt-in");
+        graph.make(0,s,[&] {
+            in.quantize();
+            if (!edge && !candidate) {
+                K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
+                    offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
+            } else if (w.layout.gu_type==13) {
+                K::native_qwen4_tail56(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+                    offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
+                    parts.as<float>(),error.as<uint32_t>(),s);
+            } else {
+                K::native_qwen4_down5(f.layer,w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+                    offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
+                    parts.as<float>(),error.as<uint32_t>(),s);
+            }
+            in.combine(parts,out);
+        });
+    };
+    capture(a,false);
+    capture(b,true);
+    if (edge) need(unsetenv("STRATA_SWIFT_EDGE_GU")==0,"edge reset");
     auto run=[&](Graph& graph) {
         ck(cudaEventRecord(in.begin,s),"begin"); ck(cudaGraphLaunch(graph.exec,s),"launch");
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
@@ -140,18 +151,18 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     run(a);
     // Swift uses the captured inputs but not the old trunk's expected output.
     auto expected = f.output;
-    if (slice) {
+    if (slice || edge) {
         const auto bytes = out.get();
         need(bytes.size() == expected.size() * sizeof(float), "combine extent");
         std::memcpy(expected.data(), bytes.data(), bytes.size());
         need(std::all_of(expected.begin(), expected.end(), [](float v) { return std::isfinite(v); }),
-             "DIRECT512 nonfinite combine");
+             "reference nonfinite combine");
     } else require_exact(out, expected, "R6 capture");
     auto hidden=scratch.get(), ref=parts.get();
     for(auto* buf:{&parts,&scratch,&out}) ck(cudaMemsetAsync(buf->data,255,buf->bytes,s),"poison");
     run(b); auto candidate=scratch.get(), trial=parts.get(), result=out.get();
     need(!std::memcmp(hidden.data()+hq,candidate.data()+hq,entries*576),"GU hidden mismatch");
-    exact(ref,trial,"R6 vs exact Down");
+    exact(ref,trial,"reference vs exact Down");
     require_exact(out,expected,"exact Down combine");
     auto abba=[&](Graph& x,Graph& y) {
         std::array<std::vector<double>,2> us;
@@ -168,11 +179,11 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     const std::vector<uint8_t> clean(4);
     auto reject=[&] {
         ck(cudaMemsetAsync(parts.data,255,parts.bytes,s),"poison routes");
-        if (slice) ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
+        if (slice || edge) ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
         run(b);
         need(error.get()!=clean,"corrupt route accepted");
         auto tmp=scratch.get(), y=parts.get();
-        if (slice) need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}),
+        if (slice || edge) need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}),
                         "invalid route wrote HQ");
         need(read5<const uint8_t*>(tmp.data())==nullptr,"stale GU pointer");
         need(std::all_of(y.begin(),y.begin()+N*4,[](uint8_t v){return v==255;}),"invalid route written");
@@ -190,13 +201,14 @@ void down5_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buff
     need(error.get()==clean,"stale route error"); in.integrity();
     for(auto* buf:{&resident,&offsets,&bank,&packed,&sources,&parts,&scratch,&out,&error}) buf->check();
     std::printf(R"({"kind":"downexact","slot_guards":true,"layer":%d,"T":%d,"exact":true)",f.layer,f.t);
-    if (slice) std::printf(R"(,"gu_slice":true,"hq_exact_bytes":9216,"reference":"DIRECT512")");
+    if (edge) std::printf(R"(,"swift_edge":true,"hq_exact_bytes":9216,"reference":"R16-DPP","invalid_ids":2,"invalid_slots":2,"permutation":true)");
+    else if (slice) std::printf(R"(,"gu_slice":true,"hq_exact_bytes":9216,"reference":"DIRECT512")");
     auto emit=[](const char* key,const std::vector<double>& v) {
         std::printf(",\"%s\":[",key);
         for(size_t i=0;i<v.size();++i) std::printf("%s%.6f",i?",":"",v[i]);
         std::printf("]");
     };
-    emit("r6_full_us",full[0]); emit("exact_full_us",full[1]);
+    emit(edge?"r16_full_us":"r6_full_us",full[0]); emit("exact_full_us",full[1]);
     std::puts("}");
 }
 }

@@ -186,3 +186,24 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### Swift outer GU (gfx906, opt-in T2)
+
+Use the existing component target with Swift trunk40 and the two historical
+T2 captures for each layer 0..7 and 32..39. With a reserved idle GPU:
+
+```bash
+unset STRATA_SWIFT_EDGE_GU
+export STRATA_EXPERT_GU_DPP=1 STRATA_EXPERT_DOWN_DPP=1 STRATA_Q4_GU_SLICE=1
+build/qwen4_head_ep4_cost_probe --swift-edge "$GGUF" "$T2_CAPTURE_CSV" 20
+```
+
+Zero cycles is host packing only (also checks Q5 integer terms). Positive
+cycles capture separate off/on graphs in one process. A is the same Swift
+bank and R16 packed GU/Down dispatch, **not** DIRECT512 or stored outputs.
+Require one first-launch `STRATA_SWIFT_EDGE_GU=1` marker for the corresponding
+format per process. Require `exact`, `hq_exact_bytes:9216`, invalid ID and
+slot rejection, permutation and recovery on every frame. Pair `r16_full_us`
+with `exact_full_us` (quantize through combine, ABBA). Check IQ and Q5
+separately before running the native model with all R16 flags and only
+`STRATA_SWIFT_EDGE_GU` toggled. No activation expected at other widths.

@@ -183,11 +183,18 @@ int main(int argc,char** argv){
     try{
         const std::string mode=argc>1 ? argv[1] : "";
         const bool slice = mode == "--gu-slice";
-        const bool down=slice || mode=="--downexact", tail=mode=="--tailexact";
-        if(argc==5 && (mode=="--direct512" || down || tail)) {
+        const bool edge = mode == "--swift-edge";
+        if(argc==5 && (mode=="--direct512" || slice || mode=="--downexact" || mode=="--tailexact" || edge)) {
             const int cycles=number(argv[4],0,100);
             const auto paths=split(argv[3]);
             const int layer=Frame(paths.front().c_str()).layer;
+            const bool down=slice || mode=="--downexact" || (edge && layer<8);
+            const bool tail=mode=="--tailexact" || (edge && layer>=32);
+            if (edge) {
+                need((down || tail) && !std::getenv("STRATA_SWIFT_EDGE_GU"), "requires outer layers and unset edge flag");
+                for (auto key : {"STRATA_EXPERT_GU_DPP", "STRATA_EXPERT_DOWN_DPP"})
+                    need(std::getenv(key) && std::string(std::getenv(key))=="1", "requires R16 DPP");
+            }
             Weights w(argv[2],layer);
             need(K::qwen4_direct512_layout(w.layout) && w.layout.gu_type==(layer<8?23:layer<32?12:13),
                  "unexpected original direct512 bank");
@@ -215,8 +222,8 @@ int main(int argc,char** argv){
                 std::printf(R"({"kind":"actual_fixture","layer":%d,"gu":%d,"down":%d,"bytes":%zu,"T":%d,"unique":%zu,"cpu_only":%s})" "\n",
                     layer,w.layout.gu_type,w.layout.d_type,w.layout.bytes,f.t,
                     std::set<int32_t>(f.ids.begin(),f.ids.end()).size(),cycles?"false":"true");
-                if (slice) need(f.t == 2, "GU slice requires T2");
-                if(cycles && down) down5_pair(w,f,bank,packed,sources,cycles,slice);
+                if (slice || edge) need(f.t == 2, "GU slice requires T2");
+                if(cycles && (down || edge)) down5_pair(w,f,bank,packed,sources,cycles,slice,edge);
                 else if(!cycles && tail) tail56_terms(w,f,banks);
                 else if(cycles && tail) tail56_pair(w,f,bank,packed,sources,cycles);
                 else if(cycles) direct512_pair(w,f,bank,cycles);

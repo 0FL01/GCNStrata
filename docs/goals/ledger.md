@@ -384,3 +384,26 @@ Four Vega20, R13 Swift cache6, linked both executables side by side, no host cha
 - Release `7243effa` adaptive ABBA 177.99/177.10→181.41/179.38, pooled decode latency −1.58%. Alternating greedy, penalties, seeded sampling, bias and greedy again matched all outputs and GDN state. Compact windows 62/0/0/0/62 and actual reuse 35/0/0/0/15. [Live](2026-12-12-swift16-live.json) basic 8/8 each **184.59→186.96**, TTCR 138.254→136.887 s; all trajectories identical. Prefill **31.819→31.835 s**, not an improvement. Advanced BA 2/4 each, solved **156.86→160.79**, TTCR 218.383→213.113 s. Same artifacts but trace-rollup 50 fewer generated. No suite TTCR; spec-journal and batch-plan still fail.
 - [Service](2026-12-12-swift16-prices.json): 561/565 and 2262/2263 early disagreements used on successes, zero bad. Advanced exposed ask sum ~22.77→18.37 s; noninitial verify-through-emit ~152.67→152.86 s. [Gates](2026-12-12-swift16-gates.json): forced rollback, STOP, GDN state, 349000+16 with 349015 reuse + read1 pass twice, minimum logged owner 3 margin 477626368 bytes over 2 GiB floor. Replay 25/25 application, finish, usage and committed counts; raw MISMATCH only on draft counters (19/25 all exact). V8 `d400a294` matched widths, 92/92 potential warm carries in both clean arms. T4 verifier +0.07/+0.11 ms but full clean 180.10/179.07 vs 175.99/176.47. Installed, authenticated and warm checks passed.
 - `042db16e` synthetic-only 80 fit / 16 validation / 32 disjoint heldout, rank-32 residual through frozen Q8 vocabulary. Held-out 3552 fixed asks: leading streak 2.875→2.949. `3e2f7d33` real full-vocabulary GPU proposer: synthetic 12511 generated 174.07→176.74 vs calibration only 173.25. Separate actual basic 4/4 183.71 t/s and 69.094 s vs R15 b0 184.68/68.447, advanced solved 2/4 156.11/217.736 vs 157.59/216.489. No generalization win; reject. `3ba48ca6` HC Up single-pass removes a spill and two barriers but only 40.95→40.63 µs and warm 177.66/177.17→177.33/177.32. Not promoted.
+
+### H-Swift17-edge — shorten both outer owners without a new bank
+
+`c38a8999` Q5-only hardware screen on amude, `swift17-tail/trial.jsonl`:
+Swift layers 32..39, two historical T2 inputs each, same-bank R16 packed
+DPP. Mean frame medians 104.580→87.590 µs, 16/16 wins for mode 2 (quad
+metadata). Modes 1/3/4 90.845/88.405/88.725 µs. Warm adaptive same-ELF
+`abba01` decode latency −0.669%, wall −0.425%, below the 1% screen gate.
+
+`a3730791` on `b3e7b120` pairs only mode 2 with `2d89f70f` IQ mode 4,
+retaining writer DPP. `amude:~/strata-rd/swift17-edge` built from the R16
+source plus `runtime.patch`; component-only `probe.patch` did not change
+product hashes. Kernel instructions differ from the experimental ELFs:
+IQ/Q5 43/82 VGPR, 26/39 static global loads, no scratch. Host pack checks
+passed across 16 layers, 32 frames; not proof of device parity. New ELF
+`57eb3e1b4f078e0d03e5514a8da5f4b28f1a86109358bf02b4ca1828c829c27f`.
+
+GPU coordinator only, with both leases inherited (9 RD, 8 host) and idle
+GPUs: `./gate.bash edge01`. Require positive component means on **both**
+formats plus all equality/guard checks. Native same-ELF off/on/on/off uses
+R16 early in every arm; require exact warm outputs and prefix, both outer
+activation markers only on, healthy early coverage, ≥1% pooled decode
+latency reduction and non-regressing wall. Hardware pending; not deployed.
