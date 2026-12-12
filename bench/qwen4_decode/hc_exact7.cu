@@ -14,7 +14,7 @@ namespace strata::kernels {
 namespace {
 #ifdef HC_MIX7
 #include "r7_mix.cuh"
-#else
+#elif !defined(HC_FUSE9)
 #include "r7_pair.cuh"
 #endif
 void mapped(const FusedGrArgs *args, float *xn, unsigned *sync, hipStream_t stream, int mode) {
@@ -29,6 +29,9 @@ void mapped(const FusedGrArgs *args, float *xn, unsigned *sync, hipStream_t stre
 #ifdef HC_MIX7
     else if (mode == 1) gr_mix7<2, true, 1, true, false><<<322, 256, bytes, stream>>>(m);
     else gr_mix7<2, true, 1, true, true><<<322, 256, bytes, stream>>>(m);
+#elif defined(HC_FUSE9)
+    else if (mode == 1) gr_one_kernel<2, true, 1, true, 1><<<194, 256, bytes, stream>>>(m);
+    else gr_one_kernel<2, true, 1, true, 2><<<322, 256, bytes, stream>>>(m);
 #else
     else if (mode == 1) gr_exact7<256><<<66 + 256, 256, bytes, stream>>>(m);
     else gr_exact7<128><<<65 + 512, 128, bytes, stream>>>(m);
@@ -81,6 +84,8 @@ template <class T> struct Buffer {
 };
 #ifdef HC_MIX7
 const char *arm_name(int mode) { return mode == 0 ? "selected" : mode == 1 ? "mix-down-inject" : "mix-all"; }
+#elif defined(HC_FUSE9)
+const char *arm_name(int mode) { return mode == 0 ? "selected" : mode == 1 ? "tile32" : "neighbor"; }
 #else
 const char *arm_name(int mode) { return mode == 0 ? "selected" : mode == 1 ? "pair-up256" : "pair-both128"; }
 #endif
@@ -264,6 +269,9 @@ struct Op {
     Buffer<float> R{8 * D}, R_after{8 * D}, bo{8 * N}, inj{8 * HC}, norm{D}, xn{8 * D}, lo{8 * LR}, rs{8 * HC},
         inject_out{8 * HC}, mixed{8 * N};
     Buffer<unsigned char> image{2 * (N/32) * sizeof(strata::kernels::GrQ81)};
+#ifdef HC_FUSE9
+    Buffer<unsigned> cnt{N/32};
+#endif
     Buffer<unsigned> sync{strata::kernels::kFusedGrSyncWords};
     unsigned apply_mask;
     bool inject;
@@ -272,6 +280,9 @@ struct Op {
         ck(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking), "HC stream");
         ck(hipEventCreate(&begin), "HC begin event");
         ck(hipEventCreate(&end), "HC end event");
+#ifdef HC_FUSE9
+        ck(hipMemsetAsync(cnt.p, 0, cnt.n * sizeof(unsigned), stream), "neighbor init");
+#endif
         ck(hipMemset(sync.p, 0, sync.n * 4), "HC sync init");
         ck(hipMemset(inject_out.p, 0, inject_out.n * 4), "empty inject output init");
         apply_mask = unsigned(f.h[14]);
@@ -336,9 +347,18 @@ struct Op {
             x.rs = rs.p + t * HC;
             x.inject_out = inject_out.p + t * HC;
             x.mixed = mixed.p + t * N;
+#ifdef HC_FUSE9
+            if (mode) {
+                x.q8_cnt = cnt.p;
+                x.q8_mixed = image.p + t * (N/32) * sizeof(strata::kernels::GrQ81);
+            }
+#endif
         }
         strata::kernels::mapped(q.data(), xn.p, sync.p, stream, mode);
         ck(hipGetLastError(), "HC launch");
+#ifdef HC_FUSE9
+        if (mode) return;
+#endif
         hc_consume<<<T*N/256, 256, 0, stream>>>(mixed.p, reinterpret_cast<strata::kernels::GrQ81 *>(image.p));
         ck(hipGetLastError(), "consumer launch");
     }
@@ -352,6 +372,9 @@ struct Op {
         return double(ms) * 1000. / repeats;
     }
     Snapshot snapshot() const {
+#ifdef HC_FUSE9
+        for (unsigned word : cnt.get(cnt.n)) need(!word, "neighbor not reset");
+#endif
         for (unsigned word : sync.get(33))
             need(word == 0, "HC counter not reset");
         Snapshot s;
@@ -479,6 +502,11 @@ int main(int argc, char **argv) {
             }
         for (int mode = 0; mode < 3; ++mode)
             exact(op[mode]->snapshot(), own[mode], "timed own output differs");
+#ifdef HC_FUSE9
+        constexpr int launches = 1;
+#else
+        constexpr int launches = 2;
+#endif
         for (int mode = 1; mode <= 2; ++mode)
             std::printf("{\"kind\":\"cost\",\"arm\":\"%s\",\"T\":%d,\"samples_per_arm\":%zu,\"selected_p50_us\":%.6f,"
                         "\"native_p50_us\":%.6f,\"selected_p95_us\":%.6f,\"native_p95_us\":%.6f,\"ratio\":%.9f,\"own_"
@@ -486,12 +514,16 @@ int main(int argc, char **argv) {
                         "\"kernels_per_HC_plus_Q8\":%d,\"actual_width\":%s}\n",
                         arm_name(mode), t, samples[0].size(), percentile(samples[0], .5), percentile(samples[mode], .5),
                         percentile(samples[0], .95), percentile(samples[mode], .95),
-                        percentile(samples[mode], .5) / percentile(samples[0], .5), 2, "true");
+                        percentile(samples[mode], .5) / percentile(samples[0], .5), launches, "true");
 #ifdef HC_MIX7
         std::puts(R"({"kind":"mix7_gate","status":"PASS_MIX7_T2","visible_arrays":5,"xn_exact":true,"q8_exact":true})");
 #endif
+#ifdef HC_FUSE9
+        std::puts(R"({"kind":"fuse9_gate","status":"PASS_FUSE9_T2","visible_arrays":5,"xn_exact":true,"q8_exact":true})");
+#else
         std::puts("{\"kind\":\"closure\",\"status\":\"PASS_REAL_HC_EXACT7_SCREEN\",\"runtime_dispatch_changed\":false,"
                   "\"AgentOps_qualified\":false}");
+#endif
         return 0;
     } catch (const std::exception &e) {
         std::fprintf(stderr, "hc_exact7: %s\n", e.what());

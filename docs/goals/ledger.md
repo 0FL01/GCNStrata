@@ -117,3 +117,7 @@ e12 matched stream-usage, 1556 warm generated, 11 processes. B4/6/7/8 perfect ta
 ### R7 HC5 exact weight widening — CPU only
 
 PP7 operator reports `6c27b019` pair-up neutral and pair-both losing half0/1 40.60/43.00 → 51.88/54.51 µs. [Mix7](../../bench/qwen4_decode/HC_MIX7.md) restores selected ownership. All 338,165,760 BF16 projection weights round-trip through FP16 exactly, including 153 subnormals. Compiler folds weight widening into 96 static mixed FMAs for all projections, 73 → 72 VGPR without occupancy change. GPU arrays and costs pending; no deployment.
+
+### R9 HC5 T2 consumer fusion — CPU only
+
+[Tile32 and neighbor](../../bench/qwen4_decode/HC_FUSE9.md) remove the separate Q8_1 launch without a new CTA wait. Both retain 3 waves/SIMD and zero spills on gfx906. GPU capture parity and complete HC+consumer timing pending; opt-in research only.

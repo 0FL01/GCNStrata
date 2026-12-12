@@ -1410,7 +1410,7 @@ __device__ __forceinline__ float xor8(float v) {
 __device__ __forceinline__ void one_wait(unsigned* w, unsigned target);
 // k0, TT (the one-kernel read): the tokens k0 .. k0 + TT - 1 of the read (TT 0: all m.T of them, k0 0); each token's
 // outputs are computed exactly as when the block runs every token (the weights are only re-read)
-template <bool ONE, int TT = 0>
+template <bool ONE, int TT = 0, int TilePass = 0>
 __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, float* lo_s, float* g_s, unsigned* sync_w,
                                              const unsigned sync_n, const int k0 = 0) {
     float (*lo)[LR] = reinterpret_cast<float (*)[LR]>(lo_s);
@@ -1433,17 +1433,18 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
             const FusedGrArgs& a = m.a[k0 + j];
             rv[p] = a.R[i];
             wn[p] = a.w_norm[i];
-            if (!ONE) rsc[p] = a.rs[c];
+            if (!ONE || TilePass == 2) rsc[p] = a.rs[c];
             if (apply) { bo[p] = a.bo_prev[d0 + dd]; ip[p] = a.inj_prev[c]; }
         }
     }
-    if (ONE) {
+    if (ONE && TilePass != 2) {
         one_wait(sync_w, sync_n);
 #pragma unroll
         for (int p = 0; p < 2; ++p)
             if (j < T) rsc[p] = m.a[k0 + j].rs[(grp + 32 * p) / UPM_COLS];
     }
-    for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[k0 + i / LR].lo[i % LR];
+    if constexpr (TilePass != 2)
+        for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[k0 + i / LR].lo[i % LR];
     __syncthreads();
 #pragma unroll
     for (int p = 0; p < 2; ++p) {
@@ -1471,6 +1472,7 @@ __device__ __forceinline__ void up_fast_body(const GrMulti& m, const int bx, flo
             g[j][c][dd] = x * sigmoidf_(mine);
         }
     }
+    if constexpr (TilePass != 0) return; // caller combines two disjoint g tiles
     __syncthreads();
     for (int i = t; i < T * UPM_COLS; i += THREADS) {
         const int k = i / UPM_COLS, col = i - k * UPM_COLS;
@@ -1533,7 +1535,41 @@ __device__ __forceinline__ void one_reset(unsigned* sy) {
 // 2 waves - 119 VGPRs, 120 blocks - T1 45.7 us; 3 waves 38.8 us; 4 waves spills: 70 us)
 #define STRATA_HC_ONE_WPE 3
 #endif
-template <int T, bool UP, int UPT, bool UCOL = true>
+// Only lanes 0..31 of wave zero participate, exactly one token and one Q8_1 group.
+__device__ __forceinline__ void one_quant32(const FusedGrArgs& a, int group, float x) {
+    const int lane = threadIdx.x;
+    float peak = fabsf(x), sum = x;
+#pragma unroll
+    for (int d = 16; d; d >>= 1) {
+        peak = fmaxf(peak, __shfl_xor(peak, d, 32));
+        sum += __shfl_xor(sum, d, 32);
+    }
+    const float scale = q8_1_finite(peak / 127.f);
+    GrQ81& out = reinterpret_cast<GrQ81*>(a.q8_mixed)[group];
+    out.qs[lane] = q8_1_quant(x, scale, peak);
+    if (!lane) out.ds = q8_1_ds(scale, sum);
+}
+
+// Each bit has exactly two arrivals. XOR returns it to zero without disturbing
+// the other token. The second arrival acquires the first's mixed stores; the
+// first leaves immediately. No CTA waits for a peer to become resident.
+__device__ __forceinline__ void one_neighbor(const GrMulti& m, int k, int group) {
+    __shared__ unsigned second;
+    __threadfence();
+    __syncthreads();
+    if (!threadIdx.x) {
+        const unsigned bit = 1u << k;
+        second = __hip_atomic_fetch_xor(m.a[0].q8_cnt + group, bit, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) & bit;
+    }
+    __syncthreads();
+    if (second && threadIdx.x < 32) {
+        __threadfence();
+        const volatile float* x = m.a[k].mixed + group * 32;
+        one_quant32(m.a[k], group, x[threadIdx.x]);
+    }
+}
+
+template <int T, bool UP, int UPT, bool UCOL = true, int Fuse = 0>
 __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMulti m) {
     extern __shared__ __align__(16) float4 hbuf[];   // down: 2 x [2][160] float4 (one token); up: lo [UPT][LR], g [UPT][HC][16]
     static_assert(T % UPT == 0, "whole up token groups");
@@ -1567,9 +1603,32 @@ __global__ void __launch_bounds__(THREADS, STRATA_HC_ONE_WPE) gr_one_kernel(GrMu
         float* sm = reinterpret_cast<float*>(hbuf);
         // the up body waits for the down blocks of its first token; the others (UPT > 1) here first
         for (int k = 1; k < UPT; ++k) one_wait(sy + 16 + k0 + k, ONE_ND);
-        up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
+        static_assert(!Fuse || (T == 2 && UP && UPT == 1 && UCOL && UPM_COLS == 16));
+        constexpr int tiles = Fuse == 1 ? 2 : 1;
+        if constexpr (Fuse == 1) {
+            // Two serial 16-column passes retain the original 8-lane tree and
+            // prefetch just the first 64 rows. Second pass reuses immutable lo.
+            static_assert(LR + 2 * HC * UPM_COLS <= 2 * H_TILE);
+            float* g = sm + LR;
+            up_fast_body<true, 1, 1>(m, 2 * bx, sm, g, sy + 16 + k0, ONE_ND, k0);
+            up_fast_body<true, 1, 2>(m, 2 * bx + 1, sm, g + HC * UPM_COLS, nullptr, 0, k0);
+            __syncthreads();
+            if (threadIdx.x < 32) {
+                const int lane = threadIdx.x;
+                const float* col = g + (lane / 16) * HC * UPM_COLS + lane % 16;
+                float sum = 0.f;
+#pragma unroll
+                for (int c = 0; c < HC; ++c) sum += col[c * UPM_COLS];
+                const float x = sum / (float) HC;
+                m.a[k0].mixed[32 * bx + lane] = x;
+                one_quant32(m.a[k0], bx, x);
+            }
+        } else {
+            up_fast_body<true, UPT>(m, bx, sm, sm + UPT * LR, sy + 16 + k0, ONE_ND, k0);
+            if constexpr (Fuse == 2) one_neighbor(m, k0, bx / 2);
+        }
         if (threadIdx.x == 0 && __hip_atomic_fetch_add(sy + 32, 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT) ==
-                                    (unsigned) (UPM_BLOCKS * (T / UPT) - 1))
+                                    (unsigned) (UPM_BLOCKS / tiles * (T / UPT) - 1))
             one_reset(sy);   // every block has passed its waits: the words are free for the next read
     }
 }
@@ -1591,11 +1650,22 @@ void launch_one_t(const GrMulti& m, bool up, cudaStream_t st) {
     else gr_one_kernel<T, true, T><<<ONE_ND * T + UPM_BLOCKS, THREADS, smem, st>>>(m);
 }
 bool launch_one(const GrMulti& m, int variant, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0) {
-    if (m.sync == nullptr || m.T < 1 || m.T > kHcOneMaxT || m.a[0].s_down != nullptr || m.a[0].q8_mixed != nullptr ||
+    if (m.sync == nullptr || m.T < 1 || m.T > kHcOneMaxT || m.a[0].s_down != nullptr ||
         !gr_fast() || !norm_fast_on())
         return false;
     const bool up = variant >= kHcOne;
-    switch (m.T) {
+    if (m.a[0].q8_mixed != nullptr) {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        if (!up || m.T != 2 || one_upt() != 1 || !hc5_q8_mode()) return false;
+        constexpr size_t bytes = 2 * H_TILE * sizeof(float);
+        if (hc5_q8_mode() == 1)
+            gr_one_kernel<2, true, 1, true, 1><<<(ONE_ND + UPM_BLOCKS / 2) * 2, THREADS, bytes, st>>>(m);
+        else
+            gr_one_kernel<2, true, 1, true, 2><<<(ONE_ND + UPM_BLOCKS) * 2, THREADS, bytes, st>>>(m);
+#else
+        return false;
+#endif
+    } else switch (m.T) {
         case 1: launch_one_t<1>(m, up, st); break;
         case 2: launch_one_t<2>(m, up, st); break;
         case 3: launch_one_t<3>(m, up, st); break;

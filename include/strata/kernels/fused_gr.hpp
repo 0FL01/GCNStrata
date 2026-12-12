@@ -18,8 +18,22 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
 
 namespace strata::kernels {
+// R9 T2 only. Do not select the staged QFUSE path for other widths.
+inline int hc5_q8_mode() {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    static const int mode = [] {
+        const char* e = std::getenv("STRATA_HC5_Q8");
+        return e && (*e == '1' || *e == '2') && !e[1] ? *e - '0' : 0;
+    }();
+    return mode;
+#else
+    return 0;
+#endif
+}
+
 
 struct FusedGrArgs {
     const float* R = nullptr;          ///< (hc, n_embd), read by `down`; `up` updates it in place when apply

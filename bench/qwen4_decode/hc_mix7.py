@@ -98,7 +98,7 @@ def generate():
     one = sub(body('gr_one_kernel'), 'gr_one_kernel', 'gr_mix7')
     one = sub(one, 'bool UCOL = true', 'bool UCOL, bool MixUp')
     one = sub(one, 'down_staged_body<', 'mix_down<', 2)
-    line = next(x for x in one.splitlines() if 'up_fast_body<' in x).strip()
+    line = next(x for x in one.splitlines() if 'up_fast_body<true, UPT>' in x).strip()
     one = sub(one, line, 'if constexpr (MixUp) ' + line.replace('up_fast_body', 'mix_up') + '\n        else ' + line)
     print('// Generated from fused_gr.cu by hc_mix7.py', down, up, one, sep='\n')
 
