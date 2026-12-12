@@ -5363,14 +5363,21 @@ int main(int argc, char** argv) {
     // Existing target/HEAD4 and GPU checkpoint admission above validates the
     // immutable four owners, resident experts, context, cache and live policy.
     const char* fuse_hc = std::getenv("STRATA_FUSE_HEAD_GR");
-    const auto early = strata::core::swift::admit(std::getenv("STRATA_SWIFT_EARLY"),
-        !std::getenv("STRATA_DFLASH2") && !df2_head4 && !target_tp && o.spec <= 2,
+    const bool bare_t1 = !std::getenv("STRATA_DFLASH2") && !df2_head4 && !target_tp && o.spec <= 2;
+    const auto early = strata::core::swift::admit(std::getenv("STRATA_SWIFT_EARLY"), bare_t1,
         bool(exact_replay), gpu_ckpt && df2_head4 && target_tp && micro4_price,
         std::getenv("STRATA_DFLASH2_RECORD") != nullptr, fuse_hc && *fuse_hc == '1');
     if (early == strata::core::swift::Admission::invalid) {
         std::fprintf(stderr, "STRATA_SWIFT_EARLY must be 0 or 1; requires live PP4 Swift with GPU checkpoints and materialized final HC\n");
         return 2;
     }
+    const auto credit = strata::core::swift::admit(std::getenv("STRATA_SWIFT_CREDIT"), bare_t1,
+        bool(exact_replay), early == strata::core::swift::Admission::on, false, false);
+    if (credit == strata::core::swift::Admission::invalid) {
+        std::fprintf(stderr, "STRATA_SWIFT_CREDIT must be 0 or 1; requires STRATA_SWIFT_EARLY=1\n");
+        return 2;
+    }
+    if (credit == strata::core::swift::Admission::on) std::fprintf(stderr, "STRATA_SWIFT_CREDIT=1\n");
     std::shared_ptr<strata::core::dflash2_qwen::Drafter> df2;
     int df2_dev = -1;
     if (const char* dfp = std::getenv("STRATA_DFLASH2"); dfp != nullptr && dfp[0] != 0) {
@@ -13556,7 +13563,10 @@ int main(int argc, char** argv) {
                         ++df2_asks;
                         if (df2_T == 0 && df2_k > 0) {
                             const int steps = df2_k;
-                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price);
+                            const int depths = credit == strata::core::swift::Admission::on && swift_early
+                                ? strata::core::swift::credit_depths(swift_early->enabled(), stop_req.load(), B,
+                                                                    max_new - produced_n, o.max_context - np) : 0;
+                            df2_k = df2_pol.choose(df2_margin, steps, df2_fresh_price, depths);
                             df2_k_sum += df2_k;
                             ++df2_k_n;
                         }

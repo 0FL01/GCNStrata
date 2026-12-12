@@ -34,6 +34,17 @@ int main() {
     s={}; s.greedy=false; assert(!swift::neutral(s,false,false));
     s={}; assert(swift::neutral(s,false,false));
 
+    using swift::credit_depths;
+    assert(credit_depths(true,false,8,3,10)==2);
+    assert(credit_depths(true,false,8,2,10)==1);
+    assert(credit_depths(true,false,8,3,9)==1);
+    assert(credit_depths(true,false,8,1,10)==0);
+    assert(credit_depths(true,false,8,3,8)==0);
+    assert(credit_depths(true,false,7,3,10)==0);
+    assert(credit_depths(true,true,8,3,10)==0);
+    s.penalty_present=1;
+    assert(credit_depths(swift::neutral(s,false,false),false,8,3,10)==0);
+
     struct Pick { float value; int id, bad; } pick{1,7,0};
     assert(swift::normalize(pick,8));
     pick={1,8,0}; assert(!swift::normalize(pick,8) && pick.id==0);

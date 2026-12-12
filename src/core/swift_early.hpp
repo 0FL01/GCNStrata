@@ -81,6 +81,7 @@ public:
     void gap() {
         draft->reset(); lo=hi=-1; lease.invalidate();
     }
+    bool enabled() const { return active && !streams.lost; }
     void reset(bool enabled) {
         gap(); active=enabled && !streams.lost; stats={};
     }

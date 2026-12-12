@@ -13,6 +13,13 @@ inline Admission admit(const char* flag, bool t1, bool tape, bool pp4, bool reco
     return pp4 && !record && !pending_hc ? Admission::on : Admission::invalid;
 }
 
+// After a d0/d1 rejection the next ask must still have a token to
+// generate and room for all eight rows of the corrected body.
+inline int credit_depths(bool active, bool stopped, int block, int64_t remaining, int64_t capacity) {
+    if (!active || stopped || block != 8 || remaining < 2 || capacity < 9) return 0;
+    return remaining >= 3 && capacity >= 10 ? 2 : 1;
+}
+
 template<class Sampling>
 bool neutral(const Sampling& s, bool history, bool speculative) {
     return s.greedy && s.temperature <= 0.0f && !history && !speculative && !s.logit_bias &&
