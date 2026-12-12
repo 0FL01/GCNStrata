@@ -83,3 +83,37 @@ class QsaRowAdmission(unittest.TestCase):
                     log.replace('chunks=33','chunks=32'),log.replace('cap=2112','cap=2113')]:
             with self.assertRaises(ValueError):
                 a.require_qsa_rows(bad)
+
+
+class R11Admission(unittest.TestCase):
+    def test_owner_and_actual_launch_gates(self):
+        from test_resident_checkpoints import markers
+        lines = [markers()]
+        for gpu in range(4):
+            lines.append(f'strata hc: device{gpu} HC5 tile32 T2 parity=PASS (HC+XN+native/MoE Q8, apply=0/1)')
+            for t in (2,4,6,8):
+                lines.append(f'strata hc: device{gpu} HC5 tile32 record T{t} groups={t//2} attn={5*t} '
+                             f'ffn={5*t} n2_groups={t//2} layers=10')
+        log = '\n'.join(lines)
+        results = [dict(diagnostics=dict(dflash=dict(windows=w),
+                        widths=dict(noninitial_counts=[0,1,1,2,0,1,0,2] if w else [0]*8))) for w in (8,0)]
+        self.assertEqual(len(a.require_r11(log,results)['tile32_captures']),16)
+        for old,new in [('ready owner=3','ready owner=1'), ('windows=8','windows=7'),
+                        ('parity=PASS','parity=DISABLED'), ('attn=20','attn=19'), ('ffn=10','ffn=0'),
+                        ('device3 HC5 tile32 record T6','missing')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                a.require_r11(log.replace(old,new),results)
+        with self.assertRaisesRegex(ValueError,'unexpected R11 QSA front'):
+            a.require_r11(log+'\nQSA_FRONT capture dev=3 T=6 groups=3 qkv=1 index=1 gate=1',results)
+
+    def test_ordinary_qsa_only(self):
+        d,r = compact_fixture()
+        report = a.analyze(d,r,warm=True)
+        for win in report['windows']:
+            self.assertIn('qsa_query_projection_subset',win['phase_ms_bounds'])
+            self.assertNotIn('qsa_front_qkv_subset',win['phase_ms_bounds'])
+        for s in d[0]['sample']:
+            if s['T']==4 and 61<=s['phase']<=65:
+                s['phase'] = [63,65,61,62,64][s['phase']-61]
+        with self.assertRaisesRegex(ValueError,'complete ordered main'):
+            a.analyze(d,r,warm=True)

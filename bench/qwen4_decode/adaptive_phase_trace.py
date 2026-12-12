@@ -53,6 +53,36 @@ QSA_SPANS = {
 }
 
 
+def require_r11(log, results):
+    """Check every arm against actual decode counters, not requested flags."""
+    from compare_resident_checkpoints import owner_admission
+    windows = owner_admission(log,len(results))
+    require(windows == [r['diagnostics']['dflash']['windows'] for r in results],
+            'checkpoint post-graph windows disagree with decode')
+    active = {t for t in (2,4,6,8) if any(r['diagnostics']['widths']['noninitial_counts'][t-1]
+                                           for r in results)}
+    require(active, 'no even R11 parent widths')
+    parity = re.findall(r'strata hc: device(\d+) HC5 tile32 T2 parity=(\w+)',log)
+    require(sorted(parity)==[(str(g),'PASS') for g in range(4)] and 'tile32 launch:' not in log,
+            'missing or failed HC5 Tile32 parity')
+    require('QSA_FRONT' not in log, 'unexpected R11 QSA front activation')
+    tiles = defaultdict(int)
+    for line in log.splitlines():
+        if line.startswith('strata hc: device') and 'HC5 tile32 record' in line:
+            match = re.fullmatch(r'strata hc: device([0-3]) HC5 tile32 record T([1-8]) groups=(\d+) '
+                                 r'attn=(\d+) ffn=(\d+) n2_groups=(\d+) layers=10',line)
+            require(match is not None, 'invalid HC5 Tile32 capture')
+            gpu,t,g,a,f,n = map(int,match.groups())
+            if t%2 == 0:
+                require(g == n == t//2 and a == f == 10*g, 'incomplete HC5 Tile32 reads')
+                tiles[gpu,t]+=1
+    require(all((gpu,t) in tiles for gpu in range(4) for t in active),
+            'missing HC5 Tile32 activation')
+    return dict(checkpoint_owner_windows=windows, tile32_parity_devices=list(range(4)),
+                qsa_front_absent=True,
+                tile32_captures=[dict(gpu=gpu,T=t,count=count) for (gpu,t),count in sorted(tiles.items())])
+
+
 def require_qsa_rows(text):
     """R9 admission for EACH arm, independent of phase marker sampling.
 

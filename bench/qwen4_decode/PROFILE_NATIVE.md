@@ -210,3 +210,12 @@ report per GPU 0–3 with valid capacity and 64-cell chunk geometry. The flag
 alone is not evidence of dispatch. Reports are emitted once per device and
 cannot establish replay counts or assert row dispatch for other local widths.
 All V8 schedule, exact-bank and compact-gather checks still apply.
+
+R11 uses ordinary V8 QSA order on every width. Require `require_r11` and
+`require_qsa_rows` for each arm: all four owner-local checkpoint banks,
+per-request post-graph windows and reserve checks, four HC5 Tile32 parity
+passes, full attention and FFN Tile32 reads on every used even width, and
+G8 row dispatch on all devices. Reject QSA front activation in the log;
+the unchanged V8 sequence check also rejects paired-front phase order.
+HC5 writes the two-row input images, so the input quantization intervals
+on those groups are marker gaps, not standalone quantizer costs.
