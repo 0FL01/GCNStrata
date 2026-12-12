@@ -456,6 +456,75 @@ __global__ void __launch_bounds__(64) gdn_micro2_wave_kernel(
         }
     }
 }
+// REC14: fill LDS once, including both output queries but no prefix queries.
+// A half-wave owns eight columns in Half mode. ds_swizzle maps its source
+// lane to (lane & 7) | (group << 3), preserving bit 5 and the commit order.
+template<int Group>
+__device__ __forceinline__ float rec14_group(float x) {
+    return __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(x), 7 | (Group << 8)));
+}
+
+template<bool Half>
+__device__ __forceinline__ float rec14_sum(float x, int c) {
+    if constexpr (!Half) return micro2_sum(x, c);
+    return rec14_group<0>(x) + rec14_group<1>(x) + rec14_group<2>(x) + rec14_group<3>(x);
+}
+
+template<bool Half>
+__global__ void __launch_bounds__(64) gdn_rec14_kernel(
+    const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
+    const float* __restrict__ beta, float* __restrict__ y, int first) {
+    __shared__ float sk[kVerifyMaxT][S], sq[2][S];
+    const int head = blockIdx.x, lane = threadIdx.x;
+    const int c = Half ? (lane & 7) + (lane >> 5) * 8 : lane % 16;
+    const int rg = Half ? (lane >> 3) & 3 : lane / 16;
+    const int v = head * S + blockIdx.y * 16 + c;
+    const float* q = h + (head % 16) * S;
+#pragma unroll
+    for (int i = lane; i < S; i += 64) {
+        sq[0][i] = q[first * 8192 + i];
+        sq[1][i] = q[(first + 1) * 8192 + i];
+        for (int t = 0; t < first + 2; ++t) sk[t][i] = q[t * 8192 + 2048 + i];
+    }
+    float s[RPG];
+#pragma unroll
+    for (int r = 0; r < RPG; ++r) s[r] = state[(rg * RPG + r) * 4096 + v];
+    __syncthreads();
+    for (int t = 0; t < first + 2; ++t) {
+        const float g = __expf(gate[t * 32 + head]);
+        const float b = beta[t * 32 + head], val = h[t * 8192 + 4096 + v];
+        float kv = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) kv = fmaf(s[r], sk[t][rg * RPG + r], kv);
+        const float delta = (val - g * rec14_sum<Half>(kv, c)) * b;
+        float o = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) {
+            s[r] = fmaf(g, s[r], sk[t][rg * RPG + r] * delta);
+            if (t >= first) o = fmaf(s[r], sq[t - first][rg * RPG + r], o);
+        }
+        if (t >= first) {
+            const float oc = rec14_sum<Half>(o, c) * rsqrtf((float) S);
+            if (rg == 0) y[t * 4096 + v] = oc;
+        }
+    }
+}
+
+int rec14_mode() {
+    static const int mode = [] {
+        const char* v = std::getenv("STRATA_REC14");
+        if (!v) return -1;
+        if (*v < '0' || *v > '2' || v[1]) throw std::invalid_argument("invalid STRATA_REC14");
+        return *v - '0';
+    }();
+    if (mode >= 0) {
+        static std::atomic<bool> seen[64]{};
+        int device = -1;
+        if (cudaGetDevice(&device) == cudaSuccess && device >= 0 && device < 64 && !seen[device].exchange(true))
+            std::fprintf(stderr, "REC14 gpu=%d flags=%d GDN C=2\n", device, mode);
+    }
+    return mode;
+}
 #endif
 
 // S25 (STRATA_GDN_SPLIT=1): the same recurrence with each head's 128 state columns over 4 blocks of 32 columns
@@ -1191,7 +1260,13 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
     if (wave2 && !n_keep && xq && t_out_begin >= 0 && n_tok - t_out_begin == 2 &&
         conv_channels == 8192 && h_k == 16 && h_v == 32) {
         auto st = (cudaStream_t) stream;
-        gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
+        const int mode = rec14_mode();
+        if (mode == 2)
+            gdn_rec14_kernel<true><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
+        else if (mode == 1)
+            gdn_rec14_kernel<false><<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
+        else
+            gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
         check("gdn_micro2_wave");
         gdn_out_norm_kernel<true><<<dim3(32, 2), dim3(S, RG), 0, st>>>(
             z, gamma, eps, y, h_v, n_tok, nullptr, t_out_begin, xq);
