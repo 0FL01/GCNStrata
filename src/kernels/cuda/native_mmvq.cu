@@ -3785,7 +3785,11 @@ __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y
     const int i = blockIdx.x * QUANT_THREADS + threadIdx.x;
     const float raw = qfull[(i / 256) * 512 + 256 + i % 256];
     const float sigmoid = 1.0f / (1.0f + expf(-raw));
-    const float xi = attn[i] * sigmoid;
+    // Reference gate stores FP32 before quantization. Otherwise gfx906
+    // emits both a rounded multiply for max/qs and a contracted v_fmac
+    // for the first sum butterfly. Keep the rounding boundary in a VGPR.
+    float xi = attn[i] * sigmoid;
+    asm volatile("" : "+v"(xi));
     const float amax = warp_max(fabsf(xi));
     const float sum = warp_sum(xi);
     const float d = q8_1_finite(amax / 127.0f);
@@ -3795,9 +3799,25 @@ __global__ void qsa_gate_q8_2(const float* attn, const float* qfull, Q81Block* y
 
 // Diagnostic only. Sticky mismatched-word count, plus a completed-call
 // counter per output. Read after the usual stage sync, never during capture.
-__global__ void qsa_compare_words(const unsigned* a, const unsigned* b, int words, unsigned* counts, int part) {
+__global__ void qsa_compare_words(const unsigned* a, const unsigned* b, int words, unsigned* counts,
+                                  int part, unsigned location) {
     const int i = blockIdx.x * 256 + threadIdx.x;
-    if (i < words && a[i] != b[i]) atomicAdd(counts + 6 + part, 1u);
+    if (i < words && a[i] != b[i]) {
+        atomicAdd(counts + 6 + part, 1u);
+        // First failing launch and one mismatching word, no activation data.
+        atomicCAS(counts + 12 + part, 0u, location | unsigned(i + 1));
+        if (part == 5) {
+            const unsigned delta = a[i] ^ b[i];
+            if (i % 9 == 0) { // little-endian half2(d, sum)
+                if (delta & 0xffffu) atomicAdd(counts + 18, 1u);
+                if (delta >> 16) atomicAdd(counts + 19, 1u);
+            } else {
+                unsigned bad = 0;
+                for (int j = 0; j < 4; ++j) bad += ((delta >> (8 * j)) & 255u) != 0;
+                atomicAdd(counts + 20, bad);
+            }
+        }
+    }
     if (!i) atomicAdd(counts + part, 1u);
 }
 
@@ -3859,9 +3879,10 @@ void native_qsa_gate_q8_2(const float* attn, const float* qfull, void* xq, void*
 }
 
 void native_qsa_compare(const void* actual, const void* reference, int bytes, unsigned* counts,
-                        int part, void* stream) {
+                        int part, int layer, int group, void* stream) {
+    const unsigned location = (unsigned(layer) << 24) | (unsigned(group) << 16);
     qsa_compare_words<<<(bytes + 1023) / 1024, 256, 0, (cudaStream_t) stream>>>(
-        (const unsigned*) actual, (const unsigned*) reference, bytes / 4, counts, part);
+        (const unsigned*) actual, (const unsigned*) reference, bytes / 4, counts, part, location);
     launch_check();
 }
 #endif

@@ -660,6 +660,11 @@ bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) 
 
 bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState& ss, const VerifyHits& hits,
                     const NativeHead* head, int max_t, std::string& err) {
+    if (gfx906_opt_in("STRATA_QSA_FRONT_CHECK") &&
+        (!gfx906_opt_in("STRATA_QSA_FRONT") || qwen4_micro_pipeline_setting() != 4)) {
+        err = "verify: QSA front parity requires STRATA_QSA_FRONT=1 and MICRO4";
+        return false;
+    }
     g_diag_verifier.store(this);
     diag_verify_fn().store(&diag_active_verifier);
     bool registered=false;
@@ -845,7 +850,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         z_ = b.take<float>(T * ZV); y_ = b.take<float>(T * ZV); y_dummy_ = b.take<float>(T * ZV);
         if (gfx906_opt_in("STRATA_QSA_FRONT_CHECK") && gfx906_opt_in("STRATA_QSA_FRONT")) {
             qsa_reference_ = b.take<float>(2 * 8192);
-            qsa_counts_ = b.take<unsigned>(12);
+            qsa_counts_ = b.take<unsigned>(strata::kernels::kQsaCheckWords);
         }
         qfull_ = b.take<float>(T * NH * 2 * HD); qcur_ = b.take<float>(T * NH * HD);
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
@@ -1357,7 +1362,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (stacked_mixers &&
         !loop_ok(loop_rows_->prepare_decode_mixer_stack(loop_steps_,loop_count_,T),"mixer stack")) return false;
 
-    if (qsa_counts_ && cudaMemsetAsync(qsa_counts_, 0, 12 * sizeof(unsigned), cs) != cudaSuccess) {
+    if (qsa_counts_ && cudaMemsetAsync(qsa_counts_, 0, strata::kernels::kQsaCheckWords * sizeof(unsigned), cs) != cudaSuccess) {
         err = "verify: QSA parity reset failed";
         return false;
     }
@@ -1906,7 +1911,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (fused_front && qsa_counts_) {
                         auto check = [&](const WeightRef* w, float* actual, int rows, int part) {
                             mm(w, qsa_reference_, 2048, rows);
-                            native_qsa_compare(actual, qsa_reference_, 2 * rows * sizeof(float), qsa_counts_, part, cs);
+                            native_qsa_compare(actual, qsa_reference_, 2 * rows * sizeof(float), qsa_counts_, part, int(l), grp, cs);
                         };
                         check(wq, q, 8192, 0);
                         check(wk, k, 512, 1);
@@ -1921,7 +1926,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         if (qsa_counts_) {
                             auto check = [&](const WeightRef* w, float* actual, int rows, int part) {
                                 bf16_gemv_fp32_mmvf_multi(input, N, (const uint16_t*) w->data, qsa_reference_, rows, N, rows, n, cs);
-                                native_qsa_compare(actual, qsa_reference_, 2 * rows * sizeof(float), qsa_counts_, part, cs);
+                                native_qsa_compare(actual, qsa_reference_, 2 * rows * sizeof(float), qsa_counts_, part, int(l), grp, cs);
                             };
                             check(wiq, iq, 512, 3);
                             check(wik, ik, 128, 4);
@@ -2230,7 +2235,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         float* gated = attn32_ + tb * 4096;
                         native_qsa_gate_apply(a, q, gated, 32, 256, cs);
                         native_quantize_q8_1(gated, qsa_reference_, 4096, 2, cs);
-                        native_qsa_compare(xq_, qsa_reference_, 2 * 128 * 36, qsa_counts_, 5, cs);
+                        native_qsa_compare(xq_, qsa_reference_, 2 * 128 * 36, qsa_counts_, 5, int(l), grp, cs);
                     }
                 } else
 #endif
@@ -4065,17 +4070,25 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     }
     auto check_qsa = [&]() {
         if (!qsa_counts_) return true;
-        unsigned c[12];
+        unsigned c[strata::kernels::kQsaCheckWords];
         if (cudaMemcpy(c, qsa_counts_, sizeof(c), cudaMemcpyDeviceToHost) != cudaSuccess) {
             err = "verify: QSA parity readback failed";
             return false;
         }
         std::fprintf(stderr, "QSA_FRONT_CHECK dev=%d T=%d q/k/v/iq/ik/q8=%u/%u/%u/%u/%u/%u bad=%u/%u/%u/%u/%u/%u\n",
                      device_, T, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]);
-        for (int i = 6; i < 12; ++i) if (c[i]) {
-            err = "verify: QSA front bitwise mismatch";
-            return false;
+        constexpr const char* names[] = {"Q", "K", "V", "index_Q", "index_K", "gate_Q8_1"};
+        bool mismatch = false;
+        for (int i = 0; i < 6; ++i) if (c[6 + i]) {
+            const unsigned where = c[12 + i];
+            std::fprintf(stderr, "QSA_FRONT_DIFF dev=%d T=%d projection=%s bad_words=%u layer=%u group=%u word=%u\n",
+                         device_, T, names[i], c[6 + i], where >> 24, (where >> 16) & 255u, (where & 65535u) - 1);
+            if (i == 5) std::fprintf(stderr, "QSA_FRONT_Q8_DIFF dev=%d bad_scale=%u bad_sum=%u bad_qbytes=%u\n",
+                                     device_, c[18], c[19], c[20]);
+            if (!mismatch) err = std::string("verify: QSA front bitwise mismatch in ") + names[i];
+            mismatch = true;
         }
+        if (mismatch) return false;
         // A disabled or partially admitted candidate must not pass on zero comparisons.
         unsigned expected = 0;
         if (!(T & 1) && T <= 8 && qwen4_micro_pipeline_setting() == 4) {
@@ -4106,6 +4119,12 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
             copy_used_ = false;
         }
         if (!ok) {
+            // Report the earlier owners too on a downstream parity failure.
+            if (qsa_counts_ && se == cudaSuccess && err.starts_with("verify: QSA front")) {
+                const auto downstream = err;
+                (void)check_qsa();
+                err = downstream;
+            }
             ep_helper_.signal(); dense_peers_.signal();
             (void)ep_helper_.drain(5000); (void)dense_peers_.drain(5000);
             return false;

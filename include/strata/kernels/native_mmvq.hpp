@@ -257,8 +257,11 @@ bool inkling_down_window(int ggml_type, const MmvqIds& down, int n, const float*
 bool native_qsa_front2(const void* wq, const void* wk, const void* wv, const void* xq,
                        float* q, float* k, float* v, void* stream);
 void native_qsa_gate_q8_2(const float* attn, const float* qfull, void* xq, void* stream);
+// Six call counts, six bad-word counts, six first mismatch locations,
+// then Q8_1 scale/sum/quantized-byte mismatch counts.
+inline constexpr int kQsaCheckWords = 21;
 void native_qsa_compare(const void* actual, const void* reference, int bytes, unsigned* counts,
-                        int part, void* stream);
+                        int part, int layer, int group, void* stream);
 
 // Native Q8_0 2048 -> 8192 QKV + 4096 Z from the same Q8_1 columns.
 // False leaves both destinations untouched; no output-projection dispatch.
