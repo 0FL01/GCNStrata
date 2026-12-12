@@ -1196,6 +1196,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const char* policy = std::getenv("STRATA_Q4_Q8_POLICY");
         return e && e[0] == '1' && !e[1] && policy && policy[0] == '1' && !policy[1];
     }();
+    static const int micro_gdn = [] {
+        const char* e = std::getenv("STRATA_GDN_MICRO2");
+        return e && (*e == '1' || *e == '2') && !e[1] ? *e - '0' : 0;
+    }();
     const bool gdn_front = gdn_front_requested && kQ4Lite && g.n_layers == 40 &&
         (G == 1 || micro) && !loop_steps_ && !batch_rec_ && !side_mixer &&
         !df_branch_ && !dense_config.requested && !dense_peers_.enabled() &&
@@ -1642,7 +1646,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     wqkv->native_type == 8 && wqkv->ne0 == N && wqkv->ne1 == C &&
                     wg->native_type == 8 && wg->ne0 == N && wg->ne1 == ZV &&
                     native_gdn_front(wqkv->native_data, wg->native_data, xq_, qkv + size_t(tb)*C, z, n, cs);
-                const bool fuse_ab = (!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;
+                // Admit only after the actual paired launch. Both modes fuse the
+                // two-row gate/conv and produce group-local Q8; 2 also tiles the recurrence.
+                const bool m2 = micro_gdn && paired && n == 2 && HK == 16 && HV == 32;
+                const bool fuse_ab = m2 || ((!loop || !loop->lora) && fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem);
                 if (dense_peers_.active(n)) {
                     if (!dense_peers_.front((int)l, n, xq_, qkv + (size_t)tb*C, z, nullptr, cs, err)) return false;
                 } else if(dense_config.gdn_qkv_only) {
@@ -1682,7 +1689,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     gdn_conv_ab_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, n, tb, self_commit,
                                       xm, (const uint16_t*) wa->data, (const uint16_t*) wb->data, (const float*) wdt->data,
                                       (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
-                                      (int) HV, cs);
+                                      (int) HV, cs, m2);
                 else
                 gdn_conv_l2_multi(conv, qkv, (const float*) wc->data, hb, (int) C, (int) (2 * HK), EPS, n, cs, tb,
                                   self_commit);
@@ -1753,12 +1760,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     }
                 } else
                 gdn_step_norm_multi(state, hb, (int) C, gate, beta, z_, (const float*) wnm->data, EPS, y_, (int) HK,
-                                    (int) HV, te, self_commit ? one_ : nullptr, cs, tb, g_qfuse() ? (void*) xq_ : nullptr);
+                                    (int) HV, te, self_commit ? one_ : nullptr, cs, tb, (m2 || g_qfuse()) ? (void*) xq_ : nullptr,
+                                    m2 && micro_gdn == 2);
                 stamp(l, 6, grp);
                 phase_stamp(Q4Phase::GdnRecDone, int(l));
                 // STRATA_QFUSE: done above by gdn_step_norm_multi - but a batch's per-slot recurrence passes it no q8_1
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
-                if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
+                if ((!m2 && !g_qfuse()) || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
                 if (dense_peers_.out_active(n)) {
                     if (!dense_peers_.out((int)l, n, xq_, bo_ + tb*N, cs, err)) return false;
