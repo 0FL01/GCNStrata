@@ -4,7 +4,7 @@ Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` a
 
 ## Handoff — 2026-12-12
 
-**Active.** The overnight no-client authorization expired at 06:45 UTC. The owner separately requested a first-shard A/B, harder tasks and installation by TTCR. Swift is installed. Do not assume client inactivity or GPU ownership.
+**Active.** The overnight no-client authorization expired at 06:45 UTC. The owner separately requested a first-shard A/B, harder tasks and installation by TTCR. Swift first shard and original IQ4_NL Engram retained after the separate second-shard A/B. Do not assume client inactivity or GPU ownership.
 
 ## Objective and freedom
 
@@ -17,6 +17,7 @@ Old MMQ bit identity, reduction order, vision, modality rebind, Resident Dual/ho
 ## Production and hardware budget
 
 - **Swift first shard, 2026-12-12:** JSON `f6832c5e…`, PP4 `af8dde77`, ELF `581580aa…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
+- [Engram-only A/B](2026-12-12-engram-r12.json): keep the original IQ4_NL second shard. With Swift trunk fixed, IQ4_NL vs Swift Q8_0 solved **8/16 vs 6/16** in the full ABBA, **102.778 vs 128.106 s** across six paired successes. Advanced-only at 8192/low **2/4 vs 0/4**; at 4096/none both 0/4. Production unchanged.
 - [Live ABBA, expanded suite](2026-12-12-swift-hard-r12.json): 4/8 solved each round by each shard at 4096/low. Swift on the four common successes **180.185 t/s, 141.293 s** vs original 162.817/217.790 summed over two rounds. No suite TTCR; all advanced attempts truncated. [Advanced-only](2026-12-12-swift-extended-r12.json): 8192/low Swift 2/4 vs original 0/4, 4096/none both 0/4. [Swift state and capacity](2026-12-12-swift-gates-r12.json): own replay 25/25 application and usage, adaptive counters varied. Both 349000+16 fills followed by 349015 reuse + read1 passed.
 - Historical [R12](2026-12-12-architectural-frontier-r12.json) on the original first shard: 162.704 t/s, 216.977 s on two rounds of four tasks. The Swift switch changes trajectories; it is not a kernel speedup. Re-establish window prices on Swift and measure advanced correctness separately before optimizing for the new mix.
 - **Cards:** four AMD Radeon Pro VII / Vega20 gfx906, wave64, 60 CU and 16 GiB HBM each. 64 GiB is aggregate capacity, not a shared allocation. Host usable RAM≈121 GiB; up to 80 GiB may be used when useful.
