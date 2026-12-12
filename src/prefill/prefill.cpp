@@ -3571,6 +3571,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 bool hdown = false;
                 int q4_hc_route = 0;
 #if defined(STRATA_QWEN4_HC_BUILT)
+                bool q4_library_down = false;
                 // Narrow main-prefill ownership and actual runtime weight/layout gate.
                 // Lo has its own carve; no arena loan or weight representation changes.
                 if (q4_hc_mode != qwen4_hc::Mode::off && core::kQ4Lite && g.n_layers == 40 &&
@@ -3595,6 +3596,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     if (!q4_hc_route) q4_hc_route = qwen4_hc::down(m.xn16, (const uint16_t*)wd->data,
                         (const uint16_t*)wi->data, m.lo, m.inj, T, m.device, m.cs);
                     hdown = q4_hc_route != 0;
+                    q4_library_down = !hdown && q4_hc_mode == qwen4_hc::Mode::separate;
                     ++q4_hc_counts[q4_hc_route == 2 ? 2 : q4_hc_route == 1 ? 0 : 3];
                 }
 #endif
@@ -3672,6 +3674,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     q4_injected = qwen4_hc::inject(m.xn16, (const uint16_t*)wi->data, m.inj,
                         m.lo, size_t(T) * LR * sizeof(float), T, m.device, m.cs);
                     if (q4_injected) ++q4_hc_counts[1];
+                } else if (q4_library_down && !hdown) {
+                    q4_injected = qwen4_hc::short_inject(m.xn16, (const uint16_t*)wi->data, m.inj,
+                        m.lo, size_t(T) * LR * sizeof(float), T, m.device, m.cs);
+                    if (q4_injected) {
+                        ++q4_hc_counts[1]; // declined still counts the down fallback
+                        if (qwen4_hc::report_enabled()) std::fprintf(stderr,
+                            "Q4_HC_SHORT_INJECT device=%d rows=%lld tile=16x4 split=3 down=library\n",
+                            m.device, (long long)T);
+                    }
                 }
 #endif
                 if (!q4_injected) {

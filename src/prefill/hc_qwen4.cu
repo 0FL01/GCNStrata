@@ -367,4 +367,51 @@ bool inject(const uint16_t* x,const uint16_t* wi,float* inj,
   fatal("injection kernel launch failed; no fallback after enqueue");
  return true;
 }
+// M=4 has only one Tensile M tile: stagger starts at zero. Each wave
+// covers 16 tokens x 4 channels of one interleaved K16 split. Keep the
+// original operand swap and zero-padded final strip, without LDS barriers.
+namespace {
+using EightBF = uint16_t __attribute__((ext_vector_type(8)));
+__device__ __forceinline__ EightBF load8(const uint16_t* p) {
+ EightBF v;
+ __builtin_memcpy(&v,__builtin_assume_aligned(p,16),sizeof(v));
+ return v;
+}
+__global__ __launch_bounds__(64) void short_n4(const uint16_t* __restrict__ w,
+ const uint16_t* __restrict__ x,float* __restrict__ partial,unsigned t) {
+ const unsigned row=blockIdx.x*16+threadIdx.x/4,n=threadIdx.x%4,r=blockIdx.y;
+ if(row>=t)return;
+ w+=n*8192; x+=row*8192;
+ float a=__uint_as_float(0);
+#pragma unroll 2
+ for(unsigned k=r*16;k<8192;k+=48) {
+  const EightBF w0=load8(w+k),w1=load8(w+k+8),x0=load8(x+k),x1=load8(x+k+8);
+#pragma unroll
+  for(unsigned q=0;q<16;++q) {
+   const float wi=expand(q<8?w0[q]:w1[q-8]),xi=expand(q<8?x0[q]:x1[q-8]);
+   a=(blockIdx.x%2 && q>=7)?mac(xi,wi,a):mac(wi,xi,a);
+  }
+ }
+ if(r==2) {
+#pragma unroll
+  for(unsigned q=0;q<16;++q)a=mac(0.0f,0.0f,a);
+ }
+ partial[(r*t+row)*4+n]=a;
+}
+} // namespace
+bool short_inject(const uint16_t* x,const uint16_t* wi,float* inj,
+                  float* dead_lo,size_t bytes,int64_t t,int device,void* stream) {
+ static const bool enabled=row_gate::requested(std::getenv("STRATA_Q4_HC_SHORT_INJECT"));
+ if(!enabled||requested_mode()!=Mode::separate||t<96||t>768||t==512||bytes<size_t(t)*48)return false;
+ Span spans[4];
+ if(!span(x,size_t(t)*8192*2,16,spans[0])||!span(wi,4*8192*2,16,spans[1])||
+    !span(inj,size_t(t)*4*4,4,spans[2])||!span(dead_lo,size_t(t)*48,4,spans[3])||
+    !all_disjoint(spans,4)||!admitted_device(device))return false;
+ const auto st=static_cast<hipStream_t>(stream);
+ hipLaunchKernelGGL(short_n4,dim3((unsigned(t)+15)/16,3),dim3(64),0,st,wi,x,dead_lo,unsigned(t));
+ launched();
+ hipLaunchKernelGGL((sum_n4<3>),dim3((unsigned(t)*4+255)/256),dim3(256),0,st,dead_lo,inj,unsigned(t));
+ launched();
+ return true;
+}
 } // namespace strata::prefill::qwen4_hc
