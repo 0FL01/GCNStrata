@@ -5550,6 +5550,7 @@ __global__ void __launch_bounds__(256) direct512_down(const uint8_t* const* reso
 }
 } // namespace
 
+#include "qwen4_share.cuh"
 #include "qwen4_down5.cuh"
 #include "qwen4_tail56.cuh"
 

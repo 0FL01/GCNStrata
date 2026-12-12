@@ -15,6 +15,7 @@
 #include "strata/core/on_device.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/kernels/iq_kernels.hpp"
+#include "strata/kernels/router_top10.hpp"
 #include "strata/kernels/qwen4_kquant_policy.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
@@ -237,7 +238,20 @@ bool batch_self_commits(const int* rows, int S) { return g_batch_self_commit && 
 // gfx1030 (RX 6800, Windows, 42.5 -> 56.4 t/s).  STRATA_SH_STREAM overrides either default: `=1` forks, `=0` does not.
 // Strix Halo (gfx1151, unified memory) is the exception: the fork pays there (+1.8% UD-IQ4_XS, +6.7% UD-Q4_K_XL decode
 // at 8K, ids identical), so the gfx1151 arch table sets STRATA_SH_STREAM=1.  Read on first use, after that table ran.
+int share_mode() {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+    static const int mode = [] {
+        const char* e = std::getenv("STRATA_Q4_SHARE");
+        return e && e[0] && !e[1] && (e[0] == '1' || e[0] == '2') ? e[0] - '0' : 0;
+    }();
+    return mode;
+#else
+    return 0;
+#endif
+}
+
 bool sh_stream_on() {
+    if (share_mode()) return false;
     static const bool on = [] {
         if (const char* v = std::getenv("STRATA_SH_STREAM")) return v[0] != '0';
 #if defined(STRATA_USE_HIP)
@@ -2233,6 +2247,33 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 } catch (const std::exception& e) { err = "verify router chain: " + std::string(e.what()); return false; }
             }
         }
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+        const int share = direct512(l, n) ? share_mode() : 0;
+        if (share) {
+            const auto* aux = v.get("ffn_gate_inp_shexp.weight");
+            if (adapted || !dec_batch || !shared_expert_native_bf16_enabled() || !w_router || !aux ||
+                !w_router->data || !aux->data || aux->kind != WeightKind::Bf16InF32 || !m_plan_err_ ||
+                N != 2048 || NE != 256 || K != 8 || g.n_ff != 512) {
+                err = "verify: SHARE requires native Q4 Lite router and shared gate"; return false;
+            }
+            try {
+                q4_share_router(n, xm, (const uint16_t*)w_router->data, logits_ + tb*NE,
+                                (const uint16_t*)aux->data, sh_g_ + tb, cs);
+                router_top10(logits_ + tb*NE, n, NE, K, ids_ + tb*K, w_ + tb*K, cs);
+                if (share == 2) {
+                    // This group's hit scratch is dead until post(). Run the original
+                    // route independently, including its T1 projection and top-k.
+                    float* ref = hit_out_ + size_t(tb)*K*N;
+                    auto* ri = reinterpret_cast<int32_t*>(ref + n*NE);
+                    float* rw = ref + n*(NE+K);
+                    if (!moe_route_window(wt, g, l, K, ss.moe, xm, ref, ri, rw, n, cs, err)) return false;
+                    q4_share_compare(logits_ + tb*NE, ref, n*NE, m_plan_err_, 2, cs);
+                    q4_share_compare(ids_ + tb*K, ri, n*K, m_plan_err_, 3, cs);
+                    q4_share_compare(w_ + tb*K, rw, n*K, m_plan_err_, 4, cs);
+                }
+            } catch (const std::exception& e) { err = std::string("verify SHARE router: ") + e.what(); return false; }
+        } else
+#endif
         if (adapted) {
             if (!w_router || NE!=512 || K!=10) { err="verify Loop: router weights or geometry"; return false; }
             try {
@@ -2339,13 +2380,37 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // STRATA_VERIFY_QDEDUP=1 (not with the forked shared-expert stream, which quantizes into its own buffer): the
             // experts' q8_1 image of xm is made first and the shared expert's gate/up read it (quantize_q8_1_rows and
             // native_quantize_q8_1 write the same bytes)
-            qdedup = g_qdedup() && !sh_fork && strata::kernels::cpu::expert_layout().native;
+            qdedup = (g_qdedup() || (share_mode() && direct512(l, n))) && !sh_fork && strata::kernels::cpu::expert_layout().native;
             if (qdedup && !q8_ffn) quantize_q8_1_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
             if (!shared_expert_native_bf16_enabled()) {
                 if (dec_batch) f32_to_bf16_bulk(mixed_ + tb * N, sh_bf16_ + tb * N, (int64_t) n * N, sh_stream);   // contiguous rows
                 else for (int t = tb; t < te; ++t) f32_to_bf16_bulk(mixed_ + t * N, sh_bf16_ + t * N, N, sh_stream);
             }
             try {
+#if defined(STRATA_HIP_GFX906) && defined(STRATA_GEOMETRY_Q4_LITE)
+                if (share) {
+                    if (!qdedup || nsw.gate_type != 8 || nsw.up_type != 8 || nsw.down_type != 8 ||
+                        !nsw.gate_data || !nsw.up_data || !nsw.down_data) {
+                        err = "verify: SHARE requires three native Q8_0 matrices"; return false;
+                    }
+                    const void* input = nat_xq_ + size_t(tb)*64*36;
+                    float* dst = shared_ + tb*N;
+                    q4_share(n, nsw.gate_data, nsw.up_data, nsw.down_data, input, xq_, sh_g_ + tb, dst, cs);
+                    if (share == 2) {
+                        float* ref = hit_out_ + size_t(tb)*K*N;
+                        nsw.q8_1 = sh_xq_;
+                        native_quantize_q8_1(xm, sh_xq_, N, n, cs);
+                        q4_share_compare(input, sh_xq_, n*64*9, m_plan_err_, 5, cs);
+                        // No ready input or deferred scalar. The legacy call leaves
+                        // its own quantized SwiGLU in sh_xq_ and raw scalar in ref+n*N.
+                        shared_expert_multi(n, xm, sh_bf16_ + tb*N, nsw, (const uint16_t*)wgi->data,
+                                            sh_gate_ + tb*512, sh_up_ + tb*512, ref + n*N, ref, N, 512, cs);
+                        q4_share_compare(sh_g_ + tb, ref + n*N, n, m_plan_err_, 6, cs);
+                        q4_share_compare(xq_, sh_xq_, n*16*9, m_plan_err_, 7, cs);
+                        q4_share_compare(dst, ref, n*N, m_plan_err_, 8, cs);
+                    }
+                } else
+#endif
                 if (adapted) {
                     float* sg=sh_gate_+tb*g.n_ff;
                     float* su=sh_up_+tb*g.n_ff;
@@ -4020,8 +4085,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
         if (!ep_helper_.finish(err) || !dense_peers_.finish(err)) return false;
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
+            const auto code = *(volatile uint32_t*) h_plan_err_;
             *(volatile uint32_t*) h_plan_err_ = 0;
-            err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+            err = share_mode() == 2 && code >= 2 ? "verify: SHARE bit mismatch code " + std::to_string(code) :
+                  "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
             return false;
         }
         commit_pending_ = false;
@@ -4053,8 +4120,10 @@ bool Verifier::run_window(int T, const int32_t* tokens, int64_t pos0, PoolMultiF
     dense_round.complete=true;
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
+        const auto code = *(volatile uint32_t*) h_plan_err_;
         *(volatile uint32_t*) h_plan_err_ = 0;
-        err = "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
+        err = share_mode() == 2 && code >= 2 ? "verify: SHARE bit mismatch code " + std::to_string(code) :
+              "verify: the all-resident plan met an expert that is not in VRAM (the residency table changed during the window)";
         return false;
     }
     commit_pending_ = false;
