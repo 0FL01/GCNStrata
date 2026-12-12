@@ -443,8 +443,83 @@ void packed_launch(Packed w, Quant a, Outs out, cudaStream_t st, int batches = 1
     else planar_kernel<M, L, R, false, Fused><<<grid, 256, 0, st>>>(w.codes, w.scales, a.q, a.d, a.sum, out, p, w.in, w.out);
 }
 
+// Small live blocks only. Two adjacent output channels share each activation
+// load. No CTA staging, dynamic div/mod, barriers or cross-tile partials.
+// A half wave covers 1024 columns, including both halves of each Q4 block.
+template<int M, int K, bool Q4>
+__global__ void __launch_bounds__(128) draft_pair_kernel(Packed w, Quant a, Outs out) {
+    constexpr int L = 32, blocks = K / 32, mask = 0x0f0f0f0f;
+    static_assert(blocks % L == 0);
+    const int lane = threadIdx.x % L;
+    const int row = blockIdx.x * 8 + (threadIdx.x / L) * 2;
+    float acc[2][M] = {};
+#pragma unroll 1
+    for (int b = lane; b < blocks; b += L) {
+        int4 lo[2], hi[2];
+        float scale[2];
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            const int i = (row + r) * blocks + b;
+            scale[r] = __half2float(w.scales[i]);
+            if constexpr (Q4) {
+                const int4 v = w.codes[i];
+                lo[r] = make_int4(v.x & mask, v.y & mask, v.z & mask, v.w & mask);
+                hi[r] = make_int4((v.x >> 4) & mask, (v.y >> 4) & mask, (v.z >> 4) & mask, (v.w >> 4) & mask);
+            } else {
+                lo[r] = w.codes[2 * i];
+                hi[r] = w.codes[2 * i + 1];
+            }
+        }
+#pragma unroll
+        for (int m = 0; m < M; ++m) {
+            const int j = m * blocks + b;
+            const auto* x = reinterpret_cast<const int4*>(a.q) + 2 * j;
+            const int4 u = x[0], v = x[1];
+            const int bias = Q4 ? -8 * a.sum[j] : 0;
+#pragma unroll
+            for (int r = 0; r < 2; ++r) {
+                int z = __builtin_amdgcn_sdot4(lo[r].x, u.x, bias, false);
+                z = __builtin_amdgcn_sdot4(lo[r].y, u.y, z, false);
+                z = __builtin_amdgcn_sdot4(lo[r].z, u.z, z, false);
+                z = __builtin_amdgcn_sdot4(lo[r].w, u.w, z, false);
+                z = __builtin_amdgcn_sdot4(hi[r].x, v.x, z, false);
+                z = __builtin_amdgcn_sdot4(hi[r].y, v.y, z, false);
+                z = __builtin_amdgcn_sdot4(hi[r].z, v.z, z, false);
+                z = __builtin_amdgcn_sdot4(hi[r].w, v.w, z, false);
+                acc[r][m] += float(z) * (scale[r] * a.d[j]);
+            }
+        }
+    }
+    int seg = 0, col = row;
+    while (seg < 2 && col >= out.n[seg]) col -= out.n[seg++];
+#pragma unroll
+    for (int m = 0; m < M; ++m) {
+        float x = acc[0][m], y = acc[1][m];
+#pragma unroll
+        for (int d = L / 2; d; d >>= 1) {
+            x += __shfl_xor(x, d, L);
+            y += __shfl_xor(y, d, L);
+        }
+        if (!lane) {
+            float* dst = out.y[seg] + m * out.n[seg] + col;
+            dst[0] = x;
+            dst[1] = y;
+        }
+    }
+}
+
+template<int M, int K>
+void draft_pair(Packed w, Quant a, Outs out, cudaStream_t st) {
+    if (w.q4) draft_pair_kernel<M, K, true><<<w.out / 8, 128, 0, st>>>(w, a, out);
+    else draft_pair_kernel<M, K, false><<<w.out / 8, 128, 0, st>>>(w, a, out);
+}
+
 template <int M>
 void packed_rows(Packed w, Quant a, Outs out, int batches, int layout, cudaStream_t st) {
+    if (layout == 3 && batches == 1 && !(w.out % 8) && !((out.n[0] | out.n[1] | out.n[2]) & 1)) {
+        if (w.in == kWidth) return draft_pair<M, kWidth>(w, a, out, st);
+        if (w.in == kFF) return draft_pair<M, kFF>(w, a, out, st);
+    }
     if (layout == 1) packed_launch<M, 8, 4>(w, a, out, st, batches);
     else if (layout == 2) packed_launch<M, 16, 1>(w, a, out, st, batches);
     else packed_launch<M, 8, 2>(w, a, out, st, batches);

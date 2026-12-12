@@ -525,7 +525,7 @@ struct Drafter::Impl {
     int device;
     int64_t lo = 0, hi = 0;
     bool empty = true, int8 = false, packed = false;
-    int head_mode = 0, layout = 0;
+    int head_mode = 0, layout = 0, ask_history = kWindow - 1;
     size_t head_bytes = 0;
     Quant aq{}, aq2{};
     Packed pfc, phead, psel;
@@ -713,9 +713,16 @@ struct Drafter::Impl {
         const auto ly = env("STRATA_DFLASH2_QWEN_LAYOUT", "default");
         if (ly == "wide") layout = 1;
         else if (ly == "narrow") layout = 2;
+        else if (ly == "pair") layout = 3;
         else if (ly != "default") throw std::invalid_argument("unknown DFlash2 packed layout");
         const auto* ft = f.find("fc.weight");
         packed = int8 && ft && (ft->type == Q4_0 || ft->type == Q8_0);
+        const auto history = env("STRATA_DFLASH2_QWEN_HISTORY", "2047");
+        if (history == "256") ask_history = 256;
+        else if (history == "512") ask_history = 512;
+        else if (history != "2047") throw std::invalid_argument("invalid DFlash2 ask history");
+        if ((layout == 3 || ask_history != kWindow - 1) && (!kQ4Lite || !packed || profile != "mixed"))
+            throw std::invalid_argument("pair/history requires q4_lite packed mixed");
         std::unique_ptr<GgufFile> q8_file, bf_file;
         if (profile == "mixed") {
             constexpr const char key[] = "Q4_0.gguf";
@@ -854,7 +861,7 @@ struct Drafter::Impl {
         check(cudaStreamSynchronize(st), "initialize DFlash2 weights");
         if (int8 || head_mode || profile != "native")
             std::cout << "DRAFFAST int8=" << int8 << " planar=" << packed << " profile=" << profile
-                      << " head=" << hmode << " private_head_bytes=" << head_bytes << " layout=" << ly << '\n';
+                      << " head=" << hmode << " private_head_bytes=" << head_bytes << " layout=" << ly << " ask_history=" << ask_history << '\n';
     }
 
     void linear(Matrix w, const float* in, float* out, int rows) {
@@ -893,7 +900,7 @@ struct Drafter::Impl {
     void append(const float* taps, int64_t p, int n) {
         if (packed) {
             quantize(taps, kTapWidth, n, aq);
-            dense(pfc, aq, x, n, 2);
+            packed_product(pfc, aq, {{x, nullptr, nullptr}, {kWidth, 0, 0}}, n, layout == 1 ? 1 : 2, st);
             norm_quant(x, cn, nullptr, n, aq);
         } else {
             context_product(fc, bulk_fc, activation(taps, kTapWidth, n), x, n);
@@ -916,7 +923,7 @@ struct Drafter::Impl {
     }
     void block_packed(int32_t anchor, int64_t p, int n) {
         embed_rows(anchor, n);
-        const int64_t first = empty ? p : std::max(lo, p - (kWindow - (kQ4Lite ? 1 : n)));
+        const int64_t first = empty ? p : std::max(lo, p - (kQ4Lite ? ask_history : kWindow - n));
         const int visible = int(p - first), np = ceil_div(visible + n, kChunk);
         const dim3 conv_grid(kWidth / 256, n);
         for (const auto& l : layers) {
