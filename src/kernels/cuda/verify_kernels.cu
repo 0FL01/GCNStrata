@@ -165,6 +165,21 @@ __global__ void __launch_bounds__(64) gdn_ab_multi_kernel(const float* __restric
     gdn_ab_body<MAX_T, EXACT_T, FIXN>(blockIdx.x, x, wa, wb, dt, ssm_a, gate, beta, n, h_v, T);
 }
 
+// Two tokens per wave, one weight row: each 32-lane half retains its
+// original FMA chain and XOR tree. Schedule these long dots before conv.
+__global__ void __launch_bounds__(128) gdn_micro2_conv_ab_kernel(
+    float* hist, const float* qkv, const float* w, float* h, float eps, int first,
+    const float* x, const uint16_t* wa, const uint16_t* wb, const float* dt,
+    const float* ssm_a, float* gate, float* beta) {
+    const int b = blockIdx.x;
+    if (b < 64) {
+        if (threadIdx.x < 64)
+            gdn_ab_body<1, true, 2048, true>(b, x, wa, wb, dt, ssm_a, gate, beta, 2048, 32, 2);
+    } else {
+        gdn_conv_l2_body((b - 64) % 64, (b - 64) / 64, hist, qkv, w, h, 8192, 32, eps, first, false);
+    }
+}
+
 // 143-amdk (STRATA_FUSE_CONVAB): the conv + L2 norm and the a/b projections in ONE launch.  They read different inputs (the qkv
 // projection and the layer input) and write different outputs, so they only share a node: blocks [0, conv) run the conv body,
 // the following blocks (token row 0 only) the a/b body, each exactly as its own kernel.
@@ -395,6 +410,53 @@ __global__ void __launch_bounds__(S * RG) gdn_step_norm_multi_kernel(float* __re
         for (int r = 0; r < RPG; ++r) base[r * row_stride] = s[r];
     }
 }
+
+#if defined(STRATA_HIP_GFX906)
+// One wave owns 16 columns x four 32-row groups. Gather, do NOT use
+// butterfly addition: commit uses ((r0+r1)+r2)+r3. Width 64 is explicit.
+__device__ __forceinline__ float micro2_sum(float a, int c) {
+    return __shfl(a, c, 64) + __shfl(a, c + 16, 64) + __shfl(a, c + 32, 64) + __shfl(a, c + 48, 64);
+}
+
+__global__ void __launch_bounds__(64) gdn_micro2_wave_kernel(
+    const float* __restrict__ state, const float* __restrict__ h, const float* __restrict__ gate,
+    const float* __restrict__ beta, float* __restrict__ y, int first) {
+    __shared__ float sk[S], sq[S];
+    const int head = blockIdx.x, lane = threadIdx.x, c = lane % 16, rg = lane / 16;
+    const int col = blockIdx.y * 16 + c, v = head * S + col;
+    float s[RPG];
+#pragma unroll
+    for (int r = 0; r < RPG; ++r) s[r] = state[(rg * RPG + r) * 4096 + v];
+    // Replay the prefix from untouched state, but no Q traffic/dot for it.
+    for (int t = 0; t < first + 2; ++t) {
+        const float* ht = h + t * 8192;
+        const float* q = ht + (head % 16) * S;
+        const float g = __expf(gate[t * 32 + head]);
+        const float b = beta[t * 32 + head], val = ht[4096 + v];
+        __syncthreads();
+#pragma unroll
+        for (int i = lane; i < S; i += 64) {
+            sk[i] = q[2048 + i];
+            if (t >= first) sq[i] = q[i];
+        }
+        __syncthreads();
+        float kv = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) kv = fmaf(s[r], sk[rg * RPG + r], kv);
+        const float delta = (val - g * micro2_sum(kv, c)) * b;
+        float o = 0;
+#pragma unroll
+        for (int r = 0; r < RPG; ++r) {
+            s[r] = fmaf(g, s[r], sk[rg * RPG + r] * delta);
+            if (t >= first) o = fmaf(s[r], sq[rg * RPG + r], o);
+        }
+        if (t >= first) {
+            const float oc = micro2_sum(o, c) * rsqrtf((float) S);
+            if (rg == 0) y[t * 4096 + v] = oc;
+        }
+    }
+}
+#endif
 
 // S25 (STRATA_GDN_SPLIT=1): the same recurrence with each head's 128 state columns over 4 blocks of 32 columns
 // (128 threads: the same (column, row group) threads, each with the same 32 state rows), so 4x the blocks of
@@ -986,7 +1048,7 @@ void gdn_conv_l2_multi(const float* history, const float* qkv, const float* conv
 void gdn_conv_ab_multi(const float* history, const float* qkv, const float* conv_w, float* h, int channels, int qk_heads,
                        float eps, int n_tok, int t_begin, bool commit, const float* x, const uint16_t* w_alpha,
                        const uint16_t* w_beta, const float* dt, const float* ssm_a, float* gate, float* beta, int n_embd,
-                       int h_v, void* stream) {
+                       int h_v, void* stream, bool micro2) {
     if (!history || !qkv || !conv_w || !h || channels % S != 0 || n_tok < 1 || n_tok > kVerifyMaxT || n_embd % 8 != 0 ||
         (commit && (n_tok != 1 || t_begin != 0))) {
         std::fprintf(stderr, "gdn_conv_ab_multi: invalid arguments\n");
@@ -996,6 +1058,12 @@ void gdn_conv_ab_multi(const float* history, const float* qkv, const float* conv
     const dim3 grid((unsigned) (conv_blocks + ab_blocks), (unsigned) n_tok);
     cudaStream_t st = (cudaStream_t) stream;
     float* hist = const_cast<float*>(history);
+    if (micro2 && !commit && n_tok == 2 && channels == 8192 && qk_heads == 32 && n_embd == 2048 && h_v == 32) {
+        gdn_micro2_conv_ab_kernel<<<192, S, 0, st>>>(hist, qkv, conv_w, h, eps, t_begin, x, w_alpha, w_beta,
+                                                    dt, ssm_a, gate, beta);
+        check("gdn_micro2_conv_ab");
+        return;
+    }
     switch (n_tok) {
         case 1: gdn_conv_ab_kernel<1, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
         case 2: gdn_conv_ab_kernel<2, true><<<grid, S, 0, st>>>(conv_blocks, hist, qkv, conv_w, h, channels, qk_heads, eps, t_begin, commit, x, w_alpha, w_beta, dt, ssm_a, gate, beta, n_embd, h_v, n_tok); break;
@@ -1104,13 +1172,25 @@ void gdn_step_norm_groups(const GdnGroups& groups, const float* h, int conv_chan
 
 void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const float* gate, const float* beta,
                          const float* z, const float* gamma, float eps, float* y, int h_k, int h_v, int n_tok,
-                         const int32_t* n_keep, void* stream, int t_out_begin, void* xq_out) {
+                         const int32_t* n_keep, void* stream, int t_out_begin, void* xq_out, bool wave2) {
     GdnQ81* const xq = static_cast<GdnQ81*>(xq_out);   // S26: non-null = also the outputs' q8_1 (STRATA_QFUSE)
     if (!state || !h || !gate || !beta || !z || !gamma || !y || h_k <= 0 || h_v % h_k || n_tok < 1 ||
         n_tok > kVerifyMaxT) {
         std::fprintf(stderr, "gdn_step_norm_multi: invalid arguments\n");
         std::exit(1);
     }
+#if defined(STRATA_HIP_GFX906)
+    if (wave2 && !n_keep && xq && t_out_begin >= 0 && n_tok - t_out_begin == 2 &&
+        conv_channels == 8192 && h_k == 16 && h_v == 32) {
+        auto st = (cudaStream_t) stream;
+        gdn_micro2_wave_kernel<<<dim3(32, 8), 64, 0, st>>>(state, h, gate, beta, y, t_out_begin);
+        check("gdn_micro2_wave");
+        gdn_out_norm_kernel<true><<<dim3(32, 2), dim3(S, RG), 0, st>>>(
+            z, gamma, eps, y, h_v, n_tok, nullptr, t_out_begin, xq);
+        check("gdn_micro2_norm_q8");
+        return;
+    }
+#endif
     static const bool split = [] { const char* v = std::getenv("STRATA_GDN_SPLIT"); return v && v[0] == '1'; }();
     // S26: the split runs where it is faster (gfx1151 harness, h_v 48: the commit 8-19% per call; a window of 2+ rows
     // 3-13%; one row: no gain, the old kernel stays) - bitwise equal in every case
