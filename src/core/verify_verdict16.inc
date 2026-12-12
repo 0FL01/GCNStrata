@@ -9,7 +9,10 @@ constexpr size_t v16Bank = 4*kTopBytes;
 constexpr size_t v16Sync = strata::kernels::kFusedGrSyncWords;
 constexpr size_t v16Logits = 2*v16Rows*sizeof(float);
 constexpr size_t v16Scratch0 = 256 + v16Input + v16Logits;
-constexpr size_t v16Scratch3 = 256 + 4*v16Sync + v16Input + 2*sizeof(float)*(4*2048+2048+256+4);
+// Match the canonical width's HC dispatch (not just the T2 kernel). Only the
+// first pair is real; duplicate those read-only inputs for other lanes.
+constexpr size_t v16Scratch3 = 256 + 4*v16Sync + v16Input + 8*sizeof(float)*(4*2048+2048+256+4);
+constexpr size_t v16ScalarOffset = (v16Scratch3 + 255) & ~size_t(255);
 static_assert(sizeof(strata::kernels::HeadPick)*2 <= 32);
 }
 
@@ -26,10 +29,11 @@ bool Verifier::verdict_setup(std::string& err) {
     auto fail = [&](const char* stage) {
         err=std::string("VERDICT16: ")+stage; return false;
     };
+    const size_t scratch3 = v16ScalarOffset + gr_workspace_bytes({g_->n_embd,g_->hc,g_->hc_lr});
     if (cudaHostAlloc((void**)&v.host,v16Box,cudaHostAllocMapped|cudaHostAllocPortable)!=cudaSuccess ||
         cudaHostGetDevicePointer((void**)&v.producer,v.host,0)!=cudaSuccess ||
-        cudaMalloc((void**)&v.scratch3,v16Scratch3)!=cudaSuccess ||
-        cudaMemsetAsync(v.scratch3,0,v16Scratch3,cs_)!=cudaSuccess ||
+        cudaMalloc((void**)&v.scratch3,scratch3)!=cudaSuccess ||
+        cudaMemsetAsync(v.scratch3,0,scratch3,cs_)!=cudaSuccess ||
         cudaStreamSynchronize(cs_)!=cudaSuccess) return fail("PP3 allocation");
     std::memset(v.host,0,v16Box);
     const size_t bytes = v16Scratch0 + argmax_rows_scratch_bytes(2);
@@ -74,7 +78,7 @@ bool Verifier::verdict_setup(std::string& err) {
     cudaGraph_t graph=nullptr;
     const auto end=cudaStreamEndCapture(stream,&graph);
     ok=ok && end==cudaSuccess && cudaGraphInstantiate(&v.graph,graph,nullptr,nullptr,0)==cudaSuccess;
-    if (graph) cudaGraphDestroy(graph);
+    if (graph && cudaGraphDestroy(graph)!=cudaSuccess) return fail("PP0 capture cleanup");
     if (!ok || cudaGraphUpload(v.graph,stream)!=cudaSuccess || cudaStreamSynchronize(stream)!=cudaSuccess)
         return fail("PP0 graph");
     v.enabled=true;
@@ -106,9 +110,11 @@ bool Verifier::verdict_check(int T, const int32_t* tokens, std::string& err) {
     using namespace strata::kernels;
     auto& v=verdict_;
     const auto merged=trace_now_ns();
-    if (__atomic_load_n(v.host+16,__ATOMIC_ACQUIRE)!=v.seq ||
-        std::memcmp(v.host+48,hs_in_h_,v16Input)) {
-        err="VERDICT16: completion epoch or packed input mismatch"; return false;
+    if (__atomic_load_n(v.host+16,__ATOMIC_ACQUIRE)!=v.seq) {
+        err="VERDICT16: completion epoch mismatch"; return false;
+    }
+    if (std::memcmp(v.host+48,hs_in_h_,v16Input)) {
+        err="VERDICT16: packed input mismatch T="+std::to_string(T); return false;
     }
     if (v.head) {
         HeadPick result[2];

@@ -1,5 +1,5 @@
 """amude only, after idle GPU admission. Inherit both exclusive locks (fd 9/8).
-Run from swift16-verdict/source/bench/qwen4_decode; private files stay in the lab.
+Run from swift16-verdict-r1; private files stay in the lab.
 """
 import hashlib
 import os
@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-ELF = 'c8c3f56a4923915efebc9ae0200d455edbed99f9ef0808494fee5bf9d4c5861a'
+ELF = 'd151a2b3fc0d5ffc5aecc7437cf1a293f52a5379e26d006977c30703e0505fea'
 DONOR = 'e82e0052a9e75fdb482d29e0de1c2ada1e2e99e78c3829950b7483507b1fe075'
 PLANS = {'audit': ['clean', 'sham', 'head', 'audit'],
          'head': ['clean', 'sham', 'head', 'head', 'sham', 'clean'],
@@ -34,8 +34,10 @@ def markers(log, label, timeline):
     head = list(events('VERDICT16', 'seq T checked reject pub_to_tp_us ready_us lead_us merge_us'.split()))
     bodies = list(events('VERDICT16_BODY', 'seq rows ready elapsed_us exposed_us'.split()))
     exact = list(events('VERDICT16_BODY_EXACT', ['rows', 'floats']))
+    hc = re.findall(r'^VERDICT16_HC T=([468]) path=(bf16-multi|bf16-row|q8-multi) rows=([2468]) private=1$', log, re.M)
+    require(len(hc) == log.count('VERDICT16_HC '), 'invalid HC capture marker')
     if label == 'clean':
-        require(not head and not bodies and not exact and 'VERDICT16_READY ' not in log, 'probe in control')
+        require(not hc and not head and not bodies and not exact and 'VERDICT16_READY ' not in log, 'probe in control')
         return {}
     arm = 'sham' if label == 'sham' else 'head'
     require(log.count('VERDICT16_READY ') == log.count(f'VERDICT16_READY arm={arm} ') == 1, 'head admission')
@@ -43,6 +45,12 @@ def markers(log, label, timeline):
     require(log.count('VERDICT16_BODY_READY ') == log.count(f'VERDICT16_BODY_READY mode={label} ') == int(body),
             'body admission')
     require(len(head) == len(expected) > 0, 'verdict coverage')
+    require({int(t) for t, _, _ in hc} == {t for _, t, _ in expected}, 'missing PP3 HC capture')
+    require(len({path for _, path, _ in hc}) == 1 and
+            all(n == ('2' if path == 'bf16-row' else t) for t, path, n in hc), 'inconsistent HC dispatch')
+    reserve = [(int(free)-int(floor)-int(pending)) for free, floor, pending in re.findall(
+        r'target TP4: GPU0 free=(\d+) floor=(\d+) pending=(\d+)', log)]
+    require(reserve and min(reserve) >= 0, 'missing or insufficient PP0 headroom')
     launched, audited, warm = [], [], []
     for seq, (h, (request, width, successor)) in enumerate(zip(head, expected), 1):
         require((h['seq'], h['T'], h['checked']) == (seq, width, 0 if arm == 'sham' else 2), 'verdict order')
@@ -59,7 +67,7 @@ def markers(log, label, timeline):
         require(bodies and (label != 'audit' or exact), 'no corrected work')
     ids = {h['seq'] for h in warm}
     active = [r for r in bodies if r['seq'] in ids]
-    return dict(warm_pairs=len(warm), early_rejects=sum(bool(h['reject']) for h in warm),
+    return dict(hc_path=hc[0][1], min_pp0_headroom=min(reserve), warm_pairs=len(warm), early_rejects=sum(bool(h['reject']) for h in warm),
                 warm_bodies=len(active), observed_ready=sum(r['ready'] for r in active),
                 checked_including_seed=len(exact),
                 warm_lead_us=sum(max(0, h['lead_us']) for h in warm if h['reject']))
@@ -69,7 +77,7 @@ if __name__ == '__main__':
     if not __debug__ or len(sys.argv) != 3 or sys.argv[2] not in PLANS:
         raise SystemExit('verdict16.py OUT audit|head|body')
     home = Path(__file__).resolve().parents[3]
-    require(home == Path('/home/radneon/strata-rd/swift16-verdict'), 'wrong lab')
+    require(home == Path('/home/radneon/strata-rd/swift16-verdict-r1'), 'wrong lab')
     for fd, lock in ((9, home.parent/'gpu.lock'), (8, home.parent.parent/'gpu.lock')):
         require(os.path.samestat(os.fstat(fd), lock.stat()), 'wrong lease')
     plan = PLANS[sys.argv[2]]

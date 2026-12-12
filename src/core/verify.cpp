@@ -2733,25 +2733,49 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const auto* hn = wt.find("output_hc_norm.weight");
                 const auto* hd = wt.find("output_hc_down.weight");
                 const auto* hu = wt.find("output_hc_up.weight");
-                if (!hn || !hd || !hu || !hd->hc_q8 || !hu->hc_q8) {
-                    err = "VERDICT16 requires Q8 final HC"; return false;
+                if (!hn || !hd || !hu || !head_ || !head_->loaded()) {
+                    err = "VERDICT16: missing final mixer or target"; return false;
+                }
+                // A native Q8 vocabulary head does NOT imply a Q8 HC mixer. Follow
+                // the same materialized-R dispatch as the unmodified final head.
+                const bool q8 = hd->hc_q8 && hu->hc_q8;
+                const bool multi = q8 || head_mix_multi_enabled();
+                if (!q8 && (hn->kind != WeightKind::F32 || hd->kind != WeightKind::Bf16InF32 ||
+                            hu->kind != WeightKind::Bf16InF32 || !hn->data || !hd->data || !hu->data)) {
+                    err = "VERDICT16: invalid BF16 final mixer"; return false;
                 }
                 auto* sync = verdict_.scratch3 + 64;
                 auto* packed = reinterpret_cast<uint8_t*>(sync + v16Sync);
                 auto* xn = reinterpret_cast<float*>(packed + v16Input);
-                auto* mixed = xn + 2*HC*N;
-                auto* lo = mixed + 2*N;
-                auto* rs = lo + 2*g.hc_lr;
-                FusedGrArgs fa[kFusedGrMaxT]{};
-                for (int t = 0; t < 2; ++t) {
-                    auto& a = fa[t];
-                    a.R = Rt(t); a.R_out = Rt(t); a.apply = false;
-                    a.w_norm = (const float*) hn->data; a.w_down = (const uint16_t*) hd->data;
-                    a.w_up = (const uint16_t*) hu->data;
-                    a.q8_down = (const uint8_t*) hd->hc_q8; a.q8_up = (const uint8_t*) hu->hc_q8;
-                    a.eps = EPS; a.lo = lo + t*g.hc_lr; a.rs = rs + t*HC; a.mixed = mixed + t*N;
+                auto* mixed = xn + 8*HC*N;
+                auto* lo = mixed + 8*N;
+                auto* rs = lo + 8*g.hc_lr;
+                if (multi) {
+                    FusedGrArgs fa[kFusedGrMaxT]{};
+                    for (int t = 0; t < T; ++t) {
+                        auto& a = fa[t];
+                        // The later residuals do not exist yet. With apply=false
+                        // the final mixer reads each R independently, never writes it.
+                        a.R = Rt(t%2); a.R_out = Rt(t%2); a.apply = false;
+                        a.w_norm = (const float*) hn->data; a.w_down = (const uint16_t*) hd->data;
+                        a.w_up = (const uint16_t*) hu->data;
+                        if (q8) {
+                            a.q8_down = (const uint8_t*) hd->hc_q8; a.q8_up = (const uint8_t*) hu->hc_q8;
+                        }
+                        a.eps = EPS; a.lo = lo + t*g.hc_lr; a.rs = rs + t*HC; a.mixed = mixed + t*N;
+                    }
+                    fused_gr_read_multi(fa, T, xn, cs, nullptr, 0, sync);
+                } else {
+                    BlockBuffers bb{};
+                    auto* workspace = reinterpret_cast<uint8_t*>(verdict_.scratch3) + v16ScalarOffset;
+                    gr_workspace_init(gs, workspace, bb.gr);
+                    for (int t = 0; t < 2; ++t) {
+                        bb.R = Rt(t); bb.mixed = mixed + t*N;
+                        if (!lm_head_mix(wt, g, bb, cs, err)) return false;
+                    }
                 }
-                fused_gr_read_multi(fa, 2, xn, cs, nullptr, 0, sync);
+                std::fprintf(stderr, "VERDICT16_HC T=%d path=%s rows=%d private=1\n", T,
+                             q8 ? "q8-multi" : multi ? "bf16-multi" : "bf16-row", multi ? T : 2);
                 native_quantize_q8_1(mixed, packed, (int)N, 2, cs);
                 head_split_publish(packed, v16Input, verdict_.producer+48, verdict_.producer, verdict_.scratch3, cs);
             }
