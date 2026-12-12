@@ -2,9 +2,9 @@
 
 Architectural execution resumed, **2026-12-11 (UTC+3)**, from clean `16cd0abe` after the reset. The ≥200 t/s goal remains open.
 
-## Overnight handoff — 2026-12-12
+## Handoff — 2026-12-12
 
-**Active, paused after the owner's overnight run.** Autonomous no-client lab use was authorized only through 09:45 UTC+3 (06:45 UTC). No extension. R12 restored and checked; no lab left running. Do not assume future client inactivity or GPU ownership.
+**Active.** The overnight no-client authorization expired at 06:45 UTC. The owner separately requested a first-shard A/B, harder tasks and installation by TTCR. Swift is installed. Do not assume client inactivity or GPU ownership.
 
 ## Objective and freedom
 
@@ -16,15 +16,16 @@ Old MMQ bit identity, reduction order, vision, modality rebind, Resident Dual/ho
 
 ## Production and hardware budget
 
-- **Promoted 2026-12-12:** PP4 `af8dde77`, ELF `581580aa…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
-- **Direct AgentOps** [R12](2026-12-12-architectural-frontier-r12.json) **8/8, 162.704 generated t/s, TTCR 216.977 s**, fresh R11 159.039/220.423, [R8](2026-12-12-architectural-frontier-r8.json) 152.402/228.566, [R6](2026-12-12-architectural-frontier-r6.json) 137.647/244.546, e12 115.587/275.712. 21,026 generated; unchanged trajectories and workspaces. Own replay 28/28 exact app, finish, usage, generated and prefix counts; adaptive proposal work varies (15/28 all counters exact, raw `MISMATCH`). Full GDN/STOP, forced rejection, dropped handoff and two 349000+16 fills with 349015 reuse/read1 passed. [Installed HTTP](2026-12-12-installed-prefix-r12.json) original tool-turn bytes: 43506/44116 reused, 614/610 read.
+- **Swift first shard, 2026-12-12:** JSON `f6832c5e…`, PP4 `af8dde77`, ELF `581580aa…`, all 10,240 experts resident, 350000 context, INT8 KV, cache **6/16384/parking0**. [Operations and rollback](../OPERATIONS.md).
+- [Live ABBA, expanded suite](2026-12-12-swift-hard-r12.json): 4/8 solved each round by each shard at 4096/low. Swift on the four common successes **180.185 t/s, 141.293 s** vs original 162.817/217.790 summed over two rounds. No suite TTCR; all advanced attempts truncated. [Advanced-only](2026-12-12-swift-extended-r12.json): 8192/low Swift 2/4 vs original 0/4, 4096/none both 0/4. [Swift state and capacity](2026-12-12-swift-gates-r12.json): own replay 25/25 application and usage, adaptive counters varied. Both 349000+16 fills followed by 349015 reuse + read1 passed.
+- Historical [R12](2026-12-12-architectural-frontier-r12.json) on the original first shard: 162.704 t/s, 216.977 s on two rounds of four tasks. The Swift switch changes trajectories; it is not a kernel speedup. Re-establish window prices on Swift and measure advanced correctness separately before optimizing for the new mix.
 - **Cards:** four AMD Radeon Pro VII / Vega20 gfx906, wave64, 60 CU and 16 GiB HBM each. 64 GiB is aggregate capacity, not a shared allocation. Host usable RAM≈121 GiB; up to 80 GiB may be used when useful.
 
 Measured per-card roofs: **76.94–76.98 TOP/s INT4, 37.46–37.87 TOP/s INT8, 18.81–19.04 TFLOP/s FDOT2**, and 9.39–9.52 TFLOP/s FP16-input/FP32-accumulator. Logical-copy throughput 752.0–762.4 GB/s counts read+write; it is not model bandwidth or physical DRAM transactions. [Native roof](https://github.com/0FL01/GCNStrata/blob/dbecb5fc255a3366f764f116ef84050ea7556628/bench/qwen4_decode/receipts/20261210-vega-native-arithmetic-roof.json).
 
 Fresh full PCIe-chain inspection found **16 GT/s ×16 endpoints/local bridges, but 8 GT/s ×8 upstream bridges/root ports per card** (separate root ports 00:02.0/02.2/03.0/03.2, NUMA0). Endpoint reporting alone concealed this limit. These are negotiated links, not measured physical bandwidth; the 80-phase experiments below measure complete transport. [Topology and raw hashes](2026-12-11-architectural-frontier-recon.json).
 
-## Measured warm critical path
+## Measured warm critical path — original R12 first shard
 
 [Actual live service](2026-12-12-agentops-service-r12.json): **6.146 ms/token**, 21,026 generated in 129.229 s; need ≤105.130 s, another **18.65% latency reduction**. 6,064 windows at 3.467 generated/window. Noninitial T2/4/6/8 verify through emit 13.55/16.91/20.51/24.24 ms. Even eliminating all 6,008 asks (~15.61 s) at unchanged yield models only 185 t/s. Cache-audit accounts for 43% of the 24.099 s gap, just 2.882 generated/window vs retry-debug 3.721. No sampling or 350K speed claim.
 
@@ -63,4 +64,4 @@ Choose the cheapest gfx906 arithmetic **then** fix deterministic own semantics, 
 
 [R10](2026-12-12-architectural-frontier-r10.json) 150.068 t/s despite 8/8. [R11](2026-12-12-architectural-frontier-r11.json) removed QSA front, kept G8 row tiles, HC5 Tile32 and 6+2 GPU checkpoints. **R12 restored QSA front** with `DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING=2` on pinned HIP. [HIP fallback](2026-12-12-hip-segments.json) explains R10: fusing below 8 nodes/segment on all owners triggered classic scheduling. Same ELF, T4 18.47→16.89 ms. [R13 combined shared reuse + short fork](2026-12-12-shared-r13.json) still loses under segmented scheduling. No repeat unchanged.
 
-**Next test:** target compulsory service across all owners, not just PP3 polling. Pair with a stronger single-pass proposer, measuring early rejection on disjoint complete trajectories. At unchanged window cost need 4.26 generated/window. [Student pricing](ledger.md#h-r12-student--quantify-what-a-stronger-one-pass-proposer-must-change) gives a joint cost/yield discriminator; [priced trees and retrieval](2026-12-12-tree-retrieval.json) alone fall short. Keep clean matched service, direct AgentOps and TTCR as separate gates.
+**Next test:** target compulsory service across all owners, not just PP3 polling. Pair with a stronger single-pass proposer, measuring early rejection on disjoint complete trajectories. The original R12 workload needed 4.26 generated/window at unchanged cost. [Student pricing](ledger.md#h-r12-student--quantify-what-a-stronger-one-pass-proposer-must-change) gives a joint cost/yield discriminator; [priced trees and retrieval](2026-12-12-tree-retrieval.json) alone fall short. Keep clean matched service, direct AgentOps and TTCR as separate gates.

@@ -4,6 +4,16 @@ Installed control plane on amude: `/home/radneon/strata/stratactl`. Source main 
 
 ## Current production
 
+**2026-12-12 11:24 UTC+3: Swift first shard on R12** `af8dde77`, same ELF, runtime flags, tokenizer, PLE second shard and DFlash2 drafter as below. The API alias still says `Qwen4-35B-A3B-UD-Q4_K_M-abliterated` for client compatibility; it does **not** identify the active weights.
+
+- `~/strata/configs/swift-qwen4-35b-a3b-q4km-pp4-dflash-live-af8dde77-cache6-20261212-v1.json`, SHA256 `f6832c5e7d92b07b1ad0ecb29b986b70db33738240c3f329e3d57f8fc7c901e2`. Compose `ed551f1886d0e5e47774196000761b7e515567bef4c59616e7ad4e08776c2443`.
+- `~/models-nvme/swift-qwen4-derived-r12-20261212/`: `trunk40.gguf` for `--native`, `--native-dense-gguf` and DFlash target; `pack-trunk40` for `--pack`. Retain both sets of weights. The original pack still supplies the tokenizer. Reuse the image and segmented scheduling below.
+- [Live comparison](goals/2026-12-12-swift-hard-r12.json): four common successes per round in 141.293 vs 217.790 s summed over two rounds. Neither solved the advanced four at 4096/low. [State, STOP, replay and capacity](goals/2026-12-12-swift-gates-r12.json). Compose validation, health, auth/rejection, live ELF and native paths passed; [installed tool continuations](goals/2026-12-12-swift-extended-r12.json) reused 43506/44116, read 614/610.
+
+## Rollback to original R12 weights
+
+After checking idle, leases and GPU holders use `./stratactl rollback compose.yaml.before-swift12-af8dde77-20261212` in `~/strata`. Verify **config and native paths** as well as health, auth and warm continuation: ELF and model alias are identical. Expect the original trunk and pack under `/mnt/data-hdd/models/qwen4-35b-a3b-derived-20261208`.
+
 Promoted **2026-12-12 09:26 UTC+3**. R12 `af8dde77e56298eafe00fb91f5395533d63d349b`, merged as `b0cd9112`. Same frontend, model, image and cache6/16384/parking0 as R11. Inspect live selection and GPU holders before acting.
 
 - `~/strata/releases/gfx906-qwen4-pp4-live-af8dde77-20261212-v1/strata`, SHA256 `581580aadb3fbeec08cd3a6b1883e60e7cd6257a738f62bcdaa001c8c3a959d9`.
