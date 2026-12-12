@@ -152,7 +152,7 @@ void tail56_terms(const Weights& w,const Frame& f,const std::vector<TailBank>& b
                 f.layer,f.t,f.t*8*1024*32*4*2);
 }
 
-void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles) {
+void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buffer& sources,int cycles,int variant) {
     Shared in(f,0);
     const int entries=f.t*8;
     const size_t hq=3*entries*512*4;
@@ -170,7 +170,10 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
     Graph a,b;
     a.make(0,s,[&] {
         in.quantize();
-        K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
+        if (variant) K::native_qwen4_tail56(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
+            offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
+            parts.as<float>(),error.as<uint32_t>(),s,0);
+        else K::native_qwen4_direct512(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),256,bank.data,
             offsets.as<unsigned long long>(),w.layout.bytes,in.q.data,scratch.data,parts.as<float>(),error.as<uint32_t>(),s);
         in.combine(parts,out);
     });
@@ -178,7 +181,7 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
         in.quantize();
         K::native_qwen4_tail56(w.layout.gu_type,in.ids.as<int32_t>(),f.t,resident.as<int32_t>(),bank.data,
             offsets.as<unsigned long long>(),packed.data,sources.as<const uint8_t*>(),in.q.data,scratch.data,
-            parts.as<float>(),error.as<uint32_t>(),s);
+            parts.as<float>(),error.as<uint32_t>(),s,variant);
         in.combine(parts,out);
     });
     auto run=[&](Graph& graph) {
@@ -186,13 +189,21 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
         ck(cudaEventRecord(in.end,s),"end"); ck(cudaStreamSynchronize(s),"join");
         float ms; ck(cudaEventElapsedTime(&ms,in.begin,in.end),"elapsed"); return double(ms)*1000;
     };
-    run(a); require_exact(out,f.output,"R7 capture");
+    run(a);
+    auto expected = f.output;
+    if (variant) {
+        const auto bytes = out.get();
+        need(bytes.size() == expected.size() * sizeof(float), "combine extent");
+        std::memcpy(expected.data(), bytes.data(), bytes.size());
+        need(std::all_of(expected.begin(), expected.end(), [](float v) { return std::isfinite(v); }),
+             "R16 nonfinite combine");
+    } else require_exact(out,expected,"R7 capture");
     auto hidden=scratch.get(), ref=parts.get();
     for(auto* buf:{&parts,&scratch,&out}) ck(cudaMemsetAsync(buf->data,255,buf->bytes,s),"poison");
     run(b); auto candidate=scratch.get(), trial=parts.get(), result=out.get();
     need(!std::memcmp(hidden.data()+hq,candidate.data()+hq,entries*576),"GU hidden mismatch");
     exact(ref,trial,"R7 vs exact tail");
-    require_exact(out,f.output,"exact tail combine");
+    require_exact(out,expected,"exact tail combine");
     auto abba=[&](Graph& x,Graph& y) {
         std::array<std::vector<double>,2> us;
         for(int i=-3;i<cycles;++i) for(int arm:{0,1,1,0}) {
@@ -208,9 +219,11 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
     const std::vector<uint8_t> clean(4);
     auto reject=[&] {
         ck(cudaMemsetAsync(parts.data,255,parts.bytes,s),"poison routes");
+        ck(cudaMemsetAsync(scratch.data+hq,255,576,s),"poison HQ");
         run(b);
         need(error.get()!=clean,"corrupt route accepted");
         auto tmp=scratch.get(), y=parts.get();
+        need(std::all_of(tmp.begin()+hq,tmp.begin()+hq+576,[](uint8_t v){return v==255;}), "invalid HQ write");
         need(read_tail<const uint8_t*>(tmp.data())==nullptr,"stale GU pointer");
         need(std::all_of(y.begin(),y.begin()+N*4,[](uint8_t v){return v==255;}),"invalid route written");
         ck(cudaMemset(error.data,0,4),"clear route error");
@@ -232,7 +245,8 @@ void tail56_pair(const Weights& w,const Frame& f,Buffer& bank,Buffer& packed,Buf
         for(size_t i=0;i<v.size();++i) std::printf("%s%.6f",i?",":"",v[i]);
         std::printf("]");
     };
-    emit("r7_full_us",full[0]); emit("exact_full_us",full[1]);
+    if (variant) std::printf(R"(,"gather":%d,"hq_exact_bytes":9216,"reference":"R16-tail56-DPP")",variant);
+    emit(variant ? "r16_full_us" : "r7_full_us",full[0]); emit("exact_full_us",full[1]);
     std::puts("}");
 }
 }

@@ -186,3 +186,24 @@ and recovery. `r7_full_us` and `exact_full_us` time quantize through combine
 in ABBA order after three warm cycles, not routing or the entire PP stage.
 Compare paired local T2 first, then T1/3/4. These checks do not replace native
 model replay, warm AgentOps or post-capture memory measurements.
+
+### R17 research: local T2 Q5_K gather
+
+Build `qwen4_head_ep4_cost_probe` with `STRATA_QWEN4_HEAD_EP4_COMPONENTS=ON`.
+For each layer 32..39 of the **Swift** trunk, use its two comma-separated
+T2 captures (historical inputs only). With an externally reserved idle GPU:
+
+```bash
+export STRATA_EXPERT_GU_DPP=1 STRATA_EXPERT_DOWN_DPP=1 STRATA_Q4_GU_SLICE=1
+for mode in 1 2 3 4; do
+  build/qwen4_head_ep4_cost_probe --tail-gather "$GGUF" "$T2_CAPTURE_CSV" 20 "$mode"
+done
+```
+
+Zero cycles checks host packing/terms only. Positive cycles compare R16
+`tail56` GU + Down DPP against each candidate using the same actual bank,
+route and Q6_K Down. Require `hq_exact_bytes:9216`, `exact`, `slot_guards`.
+Compare `r16_full_us` and `exact_full_us` within frame (warm ABBA, quantize
+through combine, not isolated GU). Do not use the historical stored output.
+For a later model screen set `STRATA_Q5_GATHER=1`, `2`, `3` or `4` with GU DPP
+on; unset or 0 retains R16. T1/3/4 retain R16 for every setting.

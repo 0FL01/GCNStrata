@@ -73,7 +73,9 @@ __device__ __forceinline__ float tail56_partial(const block_q5_K& b,unsigned sca
     return dm.x*sd-dm.y*mn;
 }
 
-template<bool Dpp>
+#include "qwen4_tail_gather.cuh"
+
+template<bool Dpp, int Mode = 0>
 __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const int32_t* resident,
         const uint8_t* cache,const unsigned long long* offsets,const Tail56Bank* bank,
         const uint8_t* const* sources,const block_q8_1* x,const uint8_t** resolved,
@@ -82,6 +84,8 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
     const int tid=threadIdx.x, lane=tid%32, entry=blockIdx.y, first=32*blockIdx.x;
     const int id=ids[entry], slot=unsigned(id)<256 ? resident[id] : -1;
     const auto* blob=unsigned(slot)<2560 ? cache+offsets[slot] : nullptr;
+    __shared__ GuSlice staged[Mode ? 256 : 1];
+    if constexpr (Mode) staged[tid] = gu_activation(x + (entry / 8) * 64, tid % 128, tid / 128);
     if(blob && blob!=sources[id]) blob=nullptr;
     if(!first && !tid) {
         resolved[entry]=blob;
@@ -91,30 +95,39 @@ __global__ void __launch_bounds__(256) tail56_kernel(const int32_t* ids,const in
     // Invert the row/block loops: carry eight accumulators instead of
     // keeping all 32 activation words live. Same k sequence in every lane.
     float acc[8]={};
-    const int r=first+tid/32;
+    if constexpr (Mode) {
+        __syncthreads();
 #pragma unroll 1
-    for(int k=0;k<4;++k) {
-        Tail56Slice slices[2];
+        for (int k = 0; k < 4; ++k)
+            tail_gather_step<Mode>(acc, reinterpret_cast<const block_q5_K*>(blob), bank[id].sm,
+                                   staged, 8 * (first + 4 * (tid / 32)), k, lane);
+    } else {
+        const int r=first+tid/32;
+#pragma unroll 1
+        for(int k=0;k<4;++k) {
+            Tail56Slice slices[2];
 #pragma unroll
-        for(int j=0;j<2;++j) {
-            const auto& b=x[(entry/8)*64+16*k+2*(lane/4)+j];
-            const auto* q=reinterpret_cast<const int*>(b.qs)+lane%4;
-            int u=q[0],v=q[4];
-            slices[j]={u,v,ggml_cuda_dp4a(0x01010101,v,ggml_cuda_dp4a(0x01010101,u,0)),__low2float(b.ds)};
-        }
-        const int block=2*k+lane/16;
+            for(int j=0;j<2;++j) {
+                const auto& b=x[(entry/8)*64+16*k+2*(lane/4)+j];
+                const auto* q=reinterpret_cast<const int*>(b.qs)+lane%4;
+                int u=q[0],v=q[4];
+                slices[j]={u,v,ggml_cuda_dp4a(0x01010101,v,ggml_cuda_dp4a(0x01010101,u,0)),__low2float(b.ds)};
+            }
+            const int block=2*k+lane/16;
 #pragma unroll
-        for(int i=0;i<8;++i) {
-            const int index=(r+8*(i%4)+512*(i/4))*8+block;
-            const auto& b=reinterpret_cast<const block_q5_K*>(blob)[index];
-            const unsigned sm=bank[id].sm[4*index+(lane/4)%4];
-            acc[i]+=tail56_partial(b,sm,slices,lane);
+            for(int i=0;i<8;++i) {
+                const int index=(r+8*(i%4)+512*(i/4))*8+block;
+                const auto& b=reinterpret_cast<const block_q5_K*>(blob)[index];
+                const unsigned sm=bank[id].sm[4*index+(lane/4)%4];
+                acc[i]+=tail56_partial(b,sm,slices,lane);
+            }
         }
     }
 #pragma unroll
     for(int i=0;i<4;++i) {
         float g=expert_writer_sum<Dpp,32>(acc[i]), u=expert_writer_sum<Dpp,32>(acc[i+4]);
-        if(!lane) { gate[tid/32+i*8]=g; up[tid/32+i*8]=u; }
+        const int row = Mode ? 4 * (tid / 32) + i : tid / 32 + i * 8;
+        if(!lane) { gate[row]=g; up[row]=u; }
     }
     __syncthreads();
     if(tid<32) {
@@ -167,14 +180,38 @@ bool qwen4_tail56_pack(const int32_t* resident,const uint8_t* cache,const unsign
 void native_qwen4_tail56(int gu_type,const int32_t* ids,int tokens,const int32_t* resident,
                        const uint8_t* cache,const unsigned long long* offsets,const uint8_t* bank,
                        const uint8_t* const* sources,const void* xq,void* scratch,float* parts,
-                       uint32_t* error,void* stream) {
+                       uint32_t* error,void* stream,int gather) {
     if(gu_type!=13 || tokens<1 || tokens>4) { std::fprintf(stderr,"tail56: unexpected format or width\n"); std::exit(1); }
     auto s=static_cast<cudaStream_t>(stream);
     int entries=tokens*8;
     auto** resolved=static_cast<const uint8_t**>(scratch);
     auto* hq=reinterpret_cast<block_q8_1*>(static_cast<float*>(scratch)+3*entries*512);
     const auto dpp = expert_dpp(gu_type, tokens);
-    expert_launch(dpp.gu, [&](auto mode) {
+    if (gather == -1) {
+        static const int mode = [] {
+            const char* v = std::getenv("STRATA_Q5_GATHER");
+            if (!v) return 0;
+            if (*v < '0' || *v > '4' || v[1]) std::exit(1);
+            return *v - '0';
+        }();
+        gather = tokens == 2 ? mode : 0;
+    }
+    if (gather) {
+        if (tokens != 2 || !dpp.gu) std::exit(1);
+        auto launch = [&](auto mode) {
+            tail56_kernel<true, decltype(mode)::value><<<dim3(16, entries), 256, 0, s>>>(ids, resident,
+                cache, offsets, reinterpret_cast<const Tail56Bank*>(bank), sources,
+                static_cast<const block_q8_1*>(xq), resolved, hq, error);
+            check("tail56/gather");
+        };
+        switch (gather) {
+            case 1: launch(std::integral_constant<int, 1>{}); break;
+            case 2: launch(std::integral_constant<int, 2>{}); break;
+            case 3: launch(std::integral_constant<int, 3>{}); break;
+            case 4: launch(std::integral_constant<int, 4>{}); break;
+            default: std::exit(1);
+        }
+    } else expert_launch(dpp.gu, [&](auto mode) {
         tail56_kernel<decltype(mode)::value><<<dim3(16,entries),256,0,s>>>(ids,resident,cache,offsets,reinterpret_cast<const Tail56Bank*>(bank),
             sources,static_cast<const block_q8_1*>(xq),resolved,hq,error);
         check("tail56/gu_hq");

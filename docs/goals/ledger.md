@@ -375,3 +375,24 @@ Four Vega20, R13 Swift cache6, linked both executables side by side, no host cha
 - [Live R14→R15](2026-12-12-swift15-live.json), PP4 Swift, original IQ4_NL. Basic ABBA 8/8 each 183.88→184.75 t/s, prefill 33.774→31.764 s, TTCR sums 140.106→136.913 s; identical trajectories. Advanced BA 2/4 both, spec-journal and batch-plan fail. Solved subset 155.78→157.59, TTCR 219.311→216.489 s. Same artifacts but trace-rollup 57 fewer generated; no suite TTCR or pure kernel attribution.
 - [Server counters](2026-12-12-swift15-prices.json) include split internal generations, matched every turn. R15 first-proposal rejection 450/2611 basic vs 2109/8725 advanced successes. Exposed noninitial T4 16.33/16.73 ms. Even if asks were free, advanced still needs ~16 s less total decode service for 200.
 - [Qualification](2026-12-12-swift15-gates.json): forced rejection, STOP, GDN state, 349000+16 and 349015 reuse + read1 pass twice. Own replay 25/25 application, finish, usage, generated and prefix counts; raw MISMATCH on adaptive counters alone (18/25 exact). V8 `1d67f215` ordered 345 windows incl seed, T4 clean 16.38/16.35 vs R14 16.44/16.43. Installed `8a59613e`, two authenticated warm continuations passed, rollback retained.
+
+### H-Swift17-tail — gather Q5_K planes across outputs, not just activation reuse
+
+Research only on `7243effa`. R14's Q5 activation slice was neutral. Keep R16's
+resident weights, scale bank, writer DPP, Q6 Down and narrow fallbacks. T2
+mode 1 stages eight adjacent gate/up rows; 2 loads four rows' dm and scales
+per quad then broadcasts by DPP; 3 also gathers the high planes of two rows
+per 16 lanes and swizzles back to original dot ownership. 4 consumes gate
+before up at source level, but does not reduce compiled register count.
+
+- amude `~/strata-rd/swift17-tail`, gfx906, control/1/2/3/4 static global loads
+  **54/51/39/27/27**, VGPR **43/90/82/83/83**, no scratch instructions. This
+  is not a bandwidth or time measurement. Lower occupancy may erase the win.
+- Built both products and probe (`pins.sha256`), checked 16 Swift T2 host
+  fixtures L32–39 and independently emulated 16,384 high-plane addresses and
+  2048 bit cases. Host terms test the bank, not GPU code. IQ unchanged: no
+  additive evidence against R16. No GPU or lifecycle actions, not deployed.
+- On reserved hardware `bash bench.bash 20 1234 > trial.jsonl` then
+  `python3 price.py < trial.jsonl`. Same-bank R16 packed DPP vs each mode,
+  not DIRECT512 or stored outputs. Require exact HQ, parts, combine, route
+  guards before model timing. See `bench/qwen4_decode/README.md`.
